@@ -19,6 +19,7 @@ Windows Sea Power process (native Windows OR Proton)
 
 - **Adapter:** player-visible observations, lifecycle IDs, explicit native task parameters, command admission and execution feedback. No cloud credentials, model inference, expensive planning or unbounded serialization on the main thread.
 - **Contracts:** portable versioned envelopes, explicit units and timestamps, no proprietary references. Current draft marker is not a frozen API.
+- The [candidate-v1 contract/arbitration specification](CONTRACTS_V1_DRAFT.md) and game-free validators/codecs distinguish controlled-side knowledge, profile settings, mechanical validity, native task-running and actuator ownership. They do not themselves implement native handoff or a network service.
 - **Commander:** directive-aware task/candidate selection, grid/sector summaries, batched atomic judgments, commitment and coordination. One commander per benchmark episode.
 - **Evaluation/optimizer:** immutable run manifests, original scenario opponent/rules, leakage-safe splits, failure diagnosis and bounded prompt/harness experiments. No weight updates. Do not run optimization concurrently with ordinary gameplay by default.
 
