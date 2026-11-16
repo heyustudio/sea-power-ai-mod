@@ -39,3 +39,5 @@ Hosted CI runs cheap offline tests. It cannot certify in-game performance; synth
 ## Optional diagnostic operation attribution
 
 The [bounded operation metrics/proposed verification protocol](OPERATION_METRICS_PROTOCOL.md) separates capture/apply and cold native graph/state calls using nested inclusive/self elapsed-time and optional per-thread allocation histograms. It is explicitly opt-in, offline-tested and compile-tested—not a native performance pass. Unsupported allocation APIs remain unknown; histogram overflow is censored, not a fabricated finite p99. Its on/off calibration and planned workload are distinct from the earlier handoff evidence.
+
+Host CPU/RSS sampling now follows supervised process lifetime under the same launch deadline, with explicit interval/identity/coverage metadata instead of expiring during setup. [Sampling alignment and tail-gap checks](OPERATION_METRICS_PROTOCOL.md#host-process-sampling-across-setup-and-gameplay) remain part of the next native smoke; offline clock tests do not establish native baseline coverage or adapter-attributed CPU.

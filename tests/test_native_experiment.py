@@ -97,7 +97,7 @@ class NativeExperimentToolsTests(unittest.TestCase):
             fields[11], fields[12], fields[19] = "100", "25", "987"
             (process / "stat").write_text("7 (Sea Power (test)) " + " ".join(fields))
             (process / "status").write_text("VmRSS:\t123 kB\nThreads:\t4\n")
-            self.assertEqual(process_sample(7, root), {"pid":7,"start_ticks":987,"cpu_ticks":125,"rss_bytes":125952,"threads":4})
+            self.assertEqual(process_sample(7, root), {"pid":7,"start_ticks":987,"cpu_ticks":125,"rss_bytes":125952,"threads":4,"state":"S"})
 
     def test_summary_does_not_confuse_paused_data_with_simulation_progress(self):
         with tempfile.TemporaryDirectory() as name:

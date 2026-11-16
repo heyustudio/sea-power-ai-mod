@@ -16,8 +16,10 @@ import time
 
 try:
     from tools.operation_metrics import summarize_operation_metrics
+    from tools.process_sampling import LifecycleReader, SamplingControl, monitor_process
 except ModuleNotFoundError:  # Direct `python tools/native_experiment.py` invocation.
     from operation_metrics import summarize_operation_metrics
+    from process_sampling import LifecycleReader, SamplingControl, monitor_process
 
 
 def sha256(path: Path) -> str:
@@ -127,39 +129,32 @@ def process_sample(pid: int, proc: Path = Path("/proc")) -> dict:
         status[key] = value.strip()
     return {"pid": pid, "start_ticks": int(fields[19]),
             "cpu_ticks": int(fields[11]) + int(fields[12]),
-            "rss_bytes": int(status.get("VmRSS", "0 kB").split()[0]) * 1024,
-            "threads": int(status.get("Threads", "0"))}
+            "rss_bytes": int(status["VmRSS"].split()[0]) * 1024 if "VmRSS" in status else None,
+            "threads": int(status["Threads"]) if "Threads" in status else None, "state": fields[0]}
+
+
+def discover_native_process(proc: Path = Path("/proc")) -> dict | None:
+    # Host-side startup discovery only. Once identified, sample only the pinned PID/start-time pair.
+    for index, entry in enumerate(proc.iterdir()):
+        if index >= 8192:
+            raise ValueError("Process discovery limit")
+        if not entry.name.isdigit():
+            continue
+        try:
+            if (entry / "comm").read_text().strip() == "Sea Power.exe":
+                return process_sample(int(entry.name), proc)
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            pass
+    return None
 
 
 def sample_process(pid: int, seconds: int, output: Path) -> dict:
     if not 1 <= seconds <= 600:
         raise ValueError("Sampling duration must be 1..600 seconds")
-    first = process_sample(pid)
-    hz = os.sysconf("SC_CLK_TCK")
     started = time.monotonic()
-    count = 0
-    with output.open("x", encoding="utf-8") as out:
-        out.write(json.dumps({"event": "metadata", "clock_ticks_per_second": hz,
-                              "cpu_percent_basis": "one logical CPU; whole process, not adapter attribution"}) + "\n")
-        previous, previous_time = first, started
-        while True:
-            now = time.monotonic()
-            try:
-                item = process_sample(pid)
-            except FileNotFoundError:
-                break
-            if item["start_ticks"] != first["start_ticks"]:
-                raise ValueError("PID was reused")
-            elapsed = now - previous_time
-            item.update(wall_s=now-started, cpu_percent_one_core=(item["cpu_ticks"]-previous["cpu_ticks"])/hz/elapsed*100 if elapsed else 0)
-            out.write(json.dumps(item) + "\n")
-            out.flush()
-            count += 1
-            previous, previous_time = item, now
-            if now - started >= seconds:
-                break
-            time.sleep(min(1, seconds-(now-started)))
-    return {"samples": count, "duration_s": time.monotonic()-started, "output": str(output)}
+    result = monitor_process(output, control=SamplingControl(), discover=lambda: process_sample(pid), read_process=process_sample,
+                             launch_started=started, deadline=started+seconds, ticks_per_second=os.sysconf("SC_CLK_TCK"), mode="fixed-duration")
+    return dict(result, duration_s=time.monotonic()-started, output=str(output))
 
 
 def launch_environment(environment: dict, steam: Path, game: Path, mission: Path, output: Path,
@@ -195,8 +190,8 @@ def launch_trial(args) -> dict:
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", args.name) or not 10 <= args.seconds <= 600:
         raise ValueError("Invalid run name or bounded duration")
     output.mkdir(parents=True, exist_ok=True)
-    telemetry, log_path, result_path = [output / (args.name + suffix) for suffix in [".jsonl", "-launch.log", "-launch-result.json"]]
-    if any(p.exists() for p in [telemetry, log_path, result_path]):
+    telemetry, log_path, result_path, process_path = [output / (args.name + suffix) for suffix in [".jsonl", "-launch.log", "-launch-result.json", "-process.jsonl"]]
+    if any(p.exists() or p.is_symlink() for p in [telemetry, log_path, result_path, process_path]):
         raise ValueError("Refusing to overwrite an existing trial")
     command = [str(args.runtime.resolve()), "--verb=waitforexitandrun", "--", str(args.proton.resolve()), "waitforexitandrun", str(game / "Sea Power.exe")]
     if not all(p.is_file() for p in [args.runtime, args.proton, game / "Sea Power.exe"]):
@@ -204,23 +199,21 @@ def launch_trial(args) -> dict:
     environment = launch_environment(os.environ, steam, game, mission, telemetry, args.mode, args.kind, args.seconds, args.operation_metrics)
     environment["SPAI_MANUAL_LOAD"] = "yes"
     started = time.monotonic()
-    monitor_stop = threading.Event()
+    control = SamplingControl()
+    reader = LifecycleReader()
     native_process = {}
+    native_process_lock = threading.Lock()
+    sampling_result = {}
+    def remember_process(identity):
+        with native_process_lock:
+            native_process.update(identity)
     def monitor():
-        # Bounded host-side startup discovery, never a Unity per-frame world scan.
-        for _ in range(90):
-            if monitor_stop.is_set():
-                return
-            for entry in Path("/proc").iterdir():
-                if entry.name.isdigit():
-                    try:
-                        if (entry / "comm").read_text().strip() == "Sea Power.exe":
-                            native_process.update(process_sample(int(entry.name)))
-                            sample_process(int(entry.name), min(600, args.seconds+60), output / (args.name+"-process.jsonl"))
-                            return
-                    except (FileNotFoundError, ProcessLookupError, PermissionError):
-                        pass
-            time.sleep(1)
+        try:
+            sampling_result.update(monitor_process(process_path, control=control, discover=discover_native_process,
+                read_process=process_sample, launch_started=started, deadline=started+660,
+                ticks_per_second=os.sysconf("SC_CLK_TCK"), on_identified=remember_process))
+        except Exception as error:
+            sampling_result.update(reason="sampler_error", error_type=type(error).__name__)
     with log_path.open("x", encoding="utf-8") as log:
         process = subprocess.Popen(command, cwd=game, env=environment, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         monitor_thread = threading.Thread(target=monitor, daemon=True)
@@ -228,41 +221,58 @@ def launch_trial(args) -> dict:
         print("Launched bounded", args.mode, "trial; output:", telemetry, flush=True)
         stop_seen = None
         cleanup = "normal-exit"
-        while True:
-            try:
-                code = process.wait(timeout=1)
-                break
-            except subprocess.TimeoutExpired:
+        normal_supervision = False
+        try:
+            while True:
+                try:
+                    code = process.wait(timeout=1)
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
                 now = time.monotonic()
-                if telemetry.is_file():
-                    with telemetry.open("rb") as source:
-                        source.seek(0, 2)
-                        source.seek(max(0, source.tell()-65536))
-                        tail = source.read().splitlines()
-                    if tail:
-                        try:
-                            if json.loads(tail[-1]).get("event") == "stop" and stop_seen is None:
-                                stop_seen = now
-                        except (ValueError, UnicodeError):
-                            pass
+                reader.read(telemetry, control, now)
+                if reader.stop_observed_at is not None and stop_seen is None:
+                    stop_seen = reader.stop_observed_at
                 if now-started >= 660 or (stop_seen is not None and now-stop_seen >= 15):
                     cleanup = "post-stop-shutdown-stall" if stop_seen is not None else "hard-deadline"
-                    if native_process:
+                    with native_process_lock:
+                        identity = dict(native_process)
+                    if identity:
                         try:
-                            current = process_sample(native_process["pid"])
-                            if current["start_ticks"] == native_process["start_ticks"]:
+                            current = process_sample(identity["pid"])
+                            if current["start_ticks"] == identity["start_ticks"]:
                                 os.kill(current["pid"], signal.SIGTERM)
                         except (FileNotFoundError, ProcessLookupError):
                             pass
                     os.killpg(process.pid, signal.SIGTERM)
                     code = process.wait(timeout=20)
                     break
-        monitor_stop.set()
-        monitor_thread.join(timeout=2)
+            normal_supervision = True
+        finally:
+            # Bounded cold drain catches a stop flushed just before normal process exit.
+            for _ in range(41):
+                prior = reader.offset
+                reader.read(telemetry, control, time.monotonic())
+                if reader.offset == prior or reader.disabled:
+                    break
+            reader.finish(control)
+            control.finish("supervisor_exit" if normal_supervision else "supervisor_error")
+            monitor_thread.join(timeout=2)
+        if monitor_thread.is_alive():
+            sampling_report = {"reason": "monitor_did_not_stop"}
+        else:
+            sampling_report = dict(sampling_result)
+        markers, errors, _, _ = control.snapshot()
+        sampling_report["supervisor_lifecycle"] = {"observations": [dict(kind=kind, launch_wall_s=marker["observed_at"]-started,
+            source_wall_s=marker["source_wall_s"], source_sim_s=marker["source_sim_s"]) for kind, marker in markers.items()], "errors":errors,
+            "stop_notice_launch_wall_s":None if reader.stop_observed_at is None else reader.stop_observed_at-started}
+        last_read = sampling_report.get("last_read_started_launch_wall_s")
+        sampling_report["supervisor_last_sample_to_stop_gap_s"] = (None if "stop" not in markers or last_read is None else
+            max(0, markers["stop"]["observed_at"]-started-last_read))
     result = {"mode":args.mode,"name":args.name,"returncode":code,"wall_s":time.monotonic()-started,
               "telemetry_exists":telemetry.exists(),"mission":args.mission,"mission_sha256":args.mission_sha256,
               "persistent_steam_options_modified":False,"model_calls":0,"cleanup":cleanup,
-              "operation_metrics":"bounded-operations-v1" if args.operation_metrics else "disabled"}
+              "operation_metrics":"bounded-operations-v1" if args.operation_metrics else "disabled", "process_sampling":sampling_report}
     with result_path.open("x", encoding="utf-8") as out:
         json.dump(result,out,indent=2)
     return result
@@ -352,7 +362,10 @@ def main() -> int:
             require_stopped_game()
             print(json.dumps(rollback(args.manifest)))
         elif args.command == "sample":
-            print(json.dumps(sample_process(args.pid, args.seconds, args.output)))
+            result = sample_process(args.pid, args.seconds, args.output)
+            print(json.dumps(result))
+            if result["reason"] not in {"hard_deadline", "process_exited", "manual_stop"}:
+                return 1
         elif args.command == "launch":
             print(json.dumps(launch_trial(args)))
         else:
