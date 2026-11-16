@@ -29,6 +29,8 @@ V10 is sufficient to **reject the tested counter for normal-operation byte-budge
 
 The subsequent offline [startup-readiness protocol](STARTUP_READINESS_PROTOCOL.md) implements explicit operator UI attestation bound to an active trace prefix plus independent sustained 1× advancement validation. Missing acknowledgment, pauses/gaps or insufficient post-attestation progress are **not eligible for gameplay review**. It does not repair/rewrite v10, reset deadlines or certify allocation/performance; any future authorized gate-A scope must declare this validation alongside the independent cold-probe result.
 
+The later separately authorized [v11 observer verification](../research/NATIVE_STARTUP_READINESS_V11_2026-11-17.md) records actual readiness/sustained advancement in one case. The unchanged byte control still failed **0 → 0 / `no_increase`**, so normal-operation allocation series remain unmeasured/null; 4096-byte/scaling/GC/thread controls were not promoted into passes. The readiness result does not establish a trustworthy allocation source or authorize another trial/profiler gate.
+
 ## Proposed later GC / thread-locality gate B — not automatically implemented or enabled
 
 Specify a separate conformance profile and observer-effect review before adding this to any native trial. The current production report must not claim these checks ran merely because they passed on the SDK runtime.

@@ -68,6 +68,8 @@ Explicit local operations are in `tools/native_experiment.py --live install|roll
 
 The host-only `--live acknowledge-startup` command records a trusted operator's verified native startup-UI dismissal against an active trace; it sends no game input and changes no deadline/order/profile. [Startup-readiness and sustained-advancement validation](STARTUP_READINESS_PROTOCOL.md) remain separate from initial advancement, cold-probe diagnostics, process-window bracketing and performance acceptance. Missing readiness is never inferred from paused samples or applied retroactively to v10.
 
+The explicitly registered [v11 observer verification](../research/NATIVE_STARTUP_READINESS_V11_2026-11-17.md) exercised that readiness workflow with sustained advancement, final metrics, normal exit and rollback. It used no commands/native gate acquisition and does not establish allocation capability, matched performance budgets or new native reaction/controller coverage.
+
 The [lifecycle-bound host sampler](OPERATION_METRICS_PROTOCOL.md#host-process-sampling-across-setup-and-gameplay) now shares the launcher's 660-second deadline and supervision lifetime instead of a `seconds+60` timer from discovery. It records process identity, intervals, lifecycle observation clocks and explicit coverage/end reasons; source-clock lag and shutdown sample gaps remain visible. Its offline-tested change was followed by the separately authorized [v9 observer smoke](../research/NATIVE_OBSERVER_METRICS_SMOKE_2026-11-17.md), which brackets one actual native window and verifies timing/final metrics/normal exit/rollback, but finds allocation capability unavailable. Older truncated captures remain partial and no budget acceptance follows.
 
 ## Acceptance evidence, not promises
