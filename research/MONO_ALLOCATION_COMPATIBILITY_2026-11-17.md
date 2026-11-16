@@ -2,6 +2,8 @@
 
 17 November 2026. [#41](https://github.com/heyustudio/sea-power-ai-mod/issues/41), prerequisite for [#4](https://github.com/heyustudio/sea-power-ai-mod/issues/4)/[#23](https://github.com/heyustudio/sea-power-ai-mod/issues/23). **Offline metadata/probe-semantics findings and authored tests, not a new game/runtime trial.** No profiler was installed/attached/enabled and no native Mono callback/P/Invoke was invoked.
 
+**Later evidence, kept separate:** [v10](NATIVE_ALLOCATION_CONFORMANCE_V10_2026-11-17.md) ran the subsequently authorized 0.4.0 probe and observed a bound internal call, matching loaded framework MVID, and **0 → 0** across the retained 256-byte control. Allocation measurements remain unavailable. V10 did not acknowledge the mission-start overlay before its deadline, so its session is paused/setup evidence only; it does not supply sustained gameplay, GC/thread/scaling correctness or a runtime root cause. These later diagnostics are not reconstructed v9 readings or a change to the original offline findings.
+
 ## What the actual v9 result did and did not establish
 
 The [v9 observer smoke](NATIVE_OBSERVER_METRICS_SMOKE_2026-11-17.md), diagnostic **0.3.0**, exported `counter_probe_failed` with **zero measured allocation samples**. Those historical values remain **unknown**, not measured zero. Its two-read probe accepted a nonnegative before/after pair only when the retained 256-byte array produced an increase of at least 256 bytes. One status conflated:
@@ -38,7 +40,7 @@ The inspected Unity CoreModule declares `Unity.Profiling.ProfilerRecorder`, incl
 
 ## Bounded conformance diagnostics added for the next candidate
 
-Candidate diagnostic **0.4.0**, measurement **`bounded-operations-v2` / schema 2**, adds a separate **`retained-byte-controls-v1`** diagnostic object. It is offline-tested/compile-tested only and is **not installed or native-validated** by this change. Older v1 capture decoding remains supported; v9 has `allocation_conformance: null`, not invented readings.
+Diagnostic **0.4.0**, measurement **`bounded-operations-v2` / schema 2**, adds a separate **`retained-byte-controls-v1`** diagnostic object. Its implementation change was offline/compile-tested only; the later separately recorded v10 attempt supplies actual cold-probe/paused-session evidence, not a full native validation or allocation pass. Older v1 capture decoding remains supported; v9 has `allocation_conformance: null`, not invented readings.
 
 The cold one-shot probe records binding outcome, framework assembly/version/MVID, implementation category, overall result/reason, at most **three ordered control steps** and **six read attempts**. Each step retains nullable signed raw before/after values and a nullable valid delta; negative sentinels/failed/unattempted reads are not clamped to zero. Exception messages, paths, credentials and world state are not exported.
 
@@ -57,4 +59,4 @@ Runtime launch metadata now distinguishes the tool's requested measurement from 
 
 Authored cases cover API absence/signature mismatch/invocation failure, constant zero/nonzero values, baseline noise, undersized/oversized/non-scaling deltas, within/between-control rewinds, negative sentinels, partial/allocation failure, detached diagnostics, one-shot bounds, owner guards and no fabricated measured-zero values. The test .NET runtime additionally checks one bounded GC/cumulative-counter case and a 64-KiB worker-payload isolation case. **Those are SDK-host tests, not Mono/Unity observations**, and do not update production conformance claims.
 
-The [scoped verification plan](../docs/ALLOCATION_CONFORMANCE_PROTOCOL.md) separates basic native diagnostics from later GC/thread/alternative-backend gates. No proposed native test or profiler setup was executed or automatically authorized by these findings. #41/#4/#23 allocation/performance acceptance and #33 reaction/controller coverage remain open; existing native artifacts, saves/settings and frozen model evaluations remain untouched.
+The [scoped verification plan](../docs/ALLOCATION_CONFORMANCE_PROTOCOL.md) separates basic native diagnostics from later GC/thread/alternative-backend gates. This offline investigation did not execute or automatically authorize them; the subsequent v10 attempt has its own registration, partial/negative outcome and rollback evidence. #41/#4/#23 allocation/performance acceptance and #33 reaction/controller coverage remain open. No alternative backend is selected, and existing native v9/model evaluation artifacts are not reinterpreted using later data.

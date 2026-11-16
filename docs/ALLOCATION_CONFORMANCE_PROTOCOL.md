@@ -2,6 +2,8 @@
 
 Tracking [#41](https://github.com/heyustudio/sea-power-ai-mod/issues/41), informing [#4](https://github.com/heyustudio/sea-power-ai-mod/issues/4)/[#23](https://github.com/heyustudio/sea-power-ai-mod/issues/23). [Offline metadata findings](../research/MONO_ALLOCATION_COMPATIBILITY_2026-11-17.md). **Plan only for native verification: no game launch, profiler install/attach or Mono runtime call occurred in this step.**
 
+**Subsequent execution:** the explicitly authorized and pre-registered [v10 native gate-A attempt](../research/NATIVE_ALLOCATION_CONFORMANCE_V10_2026-11-17.md) ran once with 0.4.0. Binding/loaded identity matched; the retained 256-byte control read **0 → 0**, failing `no_increase`, so allocation measurement remains **unavailable**. The mission stayed at the unacknowledged Start mission overlay after **2.000 simulation seconds**; timing/sampling/exit/rollback evidence is paused-session only, not sustained gameplay or completion of all gate-A criteria. No GC/thread/profiler gate ran, no retry was launched, and no budget acceptance follows. The original plan below is preserved as the pre-run criterion, not rewritten to fit this outcome.
+
 ## Evidence boundary and candidate
 
 The actual 0.3.0/v9 result remains `counter_probe_failed`, with no measured allocation samples. It contains no raw probe readings. Do not infer a zero stub, API absence or a GC implementation from that result or the runtime DLL filename. Metadata shows a public native internal-call entry point, not its behavior.
@@ -14,7 +16,7 @@ The one-shot routine uses one 256-byte allocator warmup, a no-allocation pair, a
 
 Production code creates no conformance worker, calls no `GC.Collect`, touches no Unity/game API and enables no profiler. GC correctness and runtime API thread locality remain **`not_tested`**, distinct from basic byte-control success and from the guard's mechanical ownership checks. Native byte-budget acceptance requires evidence beyond the basic capability label.
 
-## Proposed native gate A — only after separately recorded authorization
+## Native gate A — registered criteria; v10 partial/negative outcome
 
 1. Record run ID, user authorization, source/diagnostic/host hashes and measurement/control-profile IDs against #41 and #4/#23. Do not reuse/overwrite v9 outputs. Confirm unchanged supported assembly and mission hashes, protected saves/settings/recording inventory, no collisions and existing reversible install/rollback constraints.
 2. At most **one fresh observer trial**, same unchanged `Sub Duel Pacific Shield 1971.ini` (SHA-256 `23360062d4b4261c08de89fbe06297a9d406a795f6838a78dd2f0a5b6da3a541`), one own submarine, **1×**, normal native Scenario/briefing/start UI. No commands, side/debug-gate changes, manually saved game, model/service calls or altered opponents/objectives/scoring.
@@ -22,6 +24,8 @@ Production code creates no conformance worker, calls no `GC.Collect`, touches no
 4. Compare the **loaded** framework identity/MVID to the offline evidence; absent/different identity is not silently trusted. Read the actual ordered probe results and compare raw deltas/payload/scaling assumptions. A failed or partial probe means allocations stay **unknown/unmeasured**, including when diagnostics contain literal zero returns. Do not tune against this single result and keep calling it untouched acceptance evidence.
 5. If basic byte controls pass, still report GC/thread isolation as untested. Verify normal-scope coverage counts, nullable means/percentiles, timing integrity, bounded exports and final metrics immediately before stop. Use the existing lifecycle-aligned sampler checks: pinned PID/start identity, read/CPU intervals, host-observed boundaries, terminal footer/end reason and explicit endpoint gaps; do not equate host observation with exact plugin emission/UI readiness.
 6. Verify normal exit/cleanup and hash-matching rollback; preserve original saves/settings/recordings, disclose generated-state changes and retain setup-only/partial/negative attempts. No API-read result or small elapsed-time number certifies the overall performance budget.
+
+V10 is sufficient to **reject the tested counter for normal-operation byte-budget claims** without inferring a universal zero stub or native GC root cause. The unattempted 4096-byte/scaling/GC/thread controls remain untested, not failed or passed. A future gameplay/calibration attempt must verify actual overlay acknowledgment and later sustained advancement separately from `simulation-started` and host sampling bracketing. Do not retry automatically, reset the wall bound, force unpause or treat paused Update counts as gameplay acceptance. No user-only blocker was established; further work still needs its own recorded scope.
 
 ## Proposed later GC / thread-locality gate B — not automatically implemented or enabled
 

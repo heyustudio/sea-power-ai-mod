@@ -15,6 +15,7 @@ Native-scenario conversion and enemy-script takeover are not goals. Two-sided pl
 - **No production bridge, model-driven game commander or episode runner yet.** A separately built, explicitly armed diagnostic BepInEx plugin and reversible local tooling support the [native execution integration experiment](docs/NATIVE_EXECUTION_EXPERIMENT.md) (#32). Game-free [candidate-v1 contracts and actuator-admission rules](docs/CONTRACTS_V1_DRAFT.md) remain a draft, not native controller handoff. Building never deploys into the game. The Python package CLI only provides metadata/help.
 - [Scoped classification-handoff evidence](research/NATIVE_CLASSIFICATION_HANDOFF_2026-11-17.md): one own submarine turns under native route execution after an explicitly profiled controller handoff; task cancellation/gate restoration are verified. Not general navigation, combat reliability, model competence or a performance-budget pass.
 - [Native observer metrics smoke](research/NATIVE_OBSERVER_METRICS_SMOKE_2026-11-17.md): actual timing/final-export and lifecycle-bound host sampling with normal exit/rollback; Mono allocation capability remains unavailable. Not a performance-budget or allocation pass.
+- [Native allocation conformance v10](research/NATIVE_ALLOCATION_CONFORMANCE_V10_2026-11-17.md): retained-256-byte control read **0 → 0**, leaving allocations unmeasured. Only 2.000 simulation seconds advanced before timeout at an unacknowledged start overlay; paused-session exports/exit/rollback are not a gameplay or budget pass.
 
 ## Plans live in issues
 
