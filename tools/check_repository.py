@@ -23,6 +23,8 @@ def path_problem(name: str) -> str | None:
         return "local data, cache or build-output directory"
     if path.suffix.lower() in BINARY_SUFFIXES:
         return "binary, proprietary reference or generated archive"
+    if path.name.lower().endswith((".acmi", ".acmi.gz", ".acmi.zip")):
+        return "raw native referee recording; publish only authored summaries"
     if path.name.endswith((".local.props", ".local.json")):
         return "machine-local configuration"
     return None

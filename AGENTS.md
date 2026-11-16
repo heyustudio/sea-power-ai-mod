@@ -5,6 +5,7 @@
 - Read `README.md`, relevant docs and the linked GitHub issue before implementation. Issues are the actionable source of truth; update the issue/PR with findings, acceptance evidence and blockers.
 - Current scope is one player-side commander evaluated in unchanged native missions, with prompt/harness tuning and no weight updates. New AI-adversary scenarios require a capability gate. No native-scenario conversion; two-sided play is deferred.
 - This repository scaffold does not authorize implementing or installing the game adapter. Work on a selected issue when requested.
+- The user-authorized bounded integration experiment is tracked in #32 and `docs/NATIVE_EXECUTION_EXPERIMENT.md`: native AI execution may be explicitly enabled under a recorded profile for player-owned benchmark units. Vanilla human-player automation is a comparator, not the target architecture. This does not authorize paid model calls, permanent launch-option changes, unrelated planners or arbitrary future native tests.
 
 ## Safety and evidence
 

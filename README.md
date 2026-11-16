@@ -13,6 +13,7 @@ Native-scenario conversion and enemy-script takeover are not goals. Two-sided pl
 - Azure Decision-1 connectivity, primitive shapes and batching probed.
 - Mission-brief-grounded snapshot evaluation v1: **23/24 held-out presentations**, from 12 authored cases—not game victories or evidence of closed-loop competence.
 - **No game adapter or episode runner implemented yet.** The managed projects are buildable scaffolding, not an installable BepInEx plugin. The Python CLI only provides package metadata/help.
+- **No production bridge, model-driven game commander or episode runner yet.** A separately built, explicitly armed diagnostic BepInEx plugin and reversible local tooling support the [native execution integration experiment](docs/NATIVE_EXECUTION_EXPERIMENT.md) (#32). The ordinary adapter/contracts solution remains game-free scaffolding; building never deploys into the game. The Python package CLI only provides metadata/help.
 
 ## Plans live in issues
 

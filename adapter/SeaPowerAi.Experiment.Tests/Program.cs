@@ -1,0 +1,31 @@
+using System;
+using SeaPowerAi.Experiment;
+
+static void Require(bool condition, string message)
+{
+    if (!condition) throw new Exception(message);
+}
+
+int writes = 0;
+bool flag = false;
+var lease = new FlagLease(() => flag, value => { flag = value; writes++; });
+Require(lease.Release() && writes == 0, "Inactive release must be a no-op");
+lease.Acquire();
+Require(flag && lease.Active && !lease.Original && writes == 1, "Acquire captures false and enables once");
+lease.Acquire();
+Require(writes == 1, "Acquire must be idempotent");
+Require(lease.Release() && !flag && !lease.Active, "Release restores false");
+lease.Release();
+Require(writes == 2, "Repeated release must not write");
+flag = true;
+lease.Acquire();
+Require(lease.Original && lease.Release() && flag, "Existing true value must remain true");
+flag = false;
+lease.Acquire();
+flag = false; // Another controller/user changed the leased value.
+int before = writes;
+Require(!lease.Release() && !flag && writes == before, "External changes must not be overwritten");
+var broken = new FlagLease(() => false, _ => throw new InvalidOperationException("synthetic setter failure"));
+try { broken.Acquire(); throw new Exception("Expected synthetic setter failure"); }
+catch (InvalidOperationException) { Require(!broken.Active, "Failed acquire cannot claim ownership"); }
+Console.WriteLine("FlagLease offline invariants passed (no game or proprietary references).");

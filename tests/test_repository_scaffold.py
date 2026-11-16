@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class RepositoryScaffoldTests(unittest.TestCase):
     def test_denies_local_data_and_proprietary_outputs(self):
         for path in [".env", ".env.production", "adapter/GameReferences.local.props", "game-data/mission.ini",
-                     "artifacts/run.json", "adapter/bin/result.dll", "reference/Seapower-Scripts.dll", "saves/private.ini"]:
+                     "artifacts/run.json", "adapter/bin/result.dll", "reference/Seapower-Scripts.dll", "saves/private.ini", "research/raw.acmi", "research/raw.ACMI.gz"]:
             self.assertIsNotNone(path_problem(path), path)
         for path in [".env.example", "src/sea_power_ai/__init__.py", "adapter/GameReferences.props.example", "research/summary.json"]:
             self.assertIsNone(path_problem(path), path)

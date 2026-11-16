@@ -46,3 +46,8 @@ TestResults/
 *.zip
 *.7z
 *.tar.gz
+
+# Raw native referee recordings, never policy fixtures or release inputs
+*.acmi
+*.ACMI
+*.acmi.gz
