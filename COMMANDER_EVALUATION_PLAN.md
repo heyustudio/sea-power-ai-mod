@@ -1,5 +1,7 @@
 # Commander capability evaluation, prompt/harness tuning, and scenario audit
 
+**Planning status:** this document preserves research and evaluation rationale. The [canonical roadmap #1](https://github.com/heyustudio/sea-power-ai-mod/issues/1) and linked issues now own actionable scope, dependencies, acceptance criteria and status. Select an issue before implementation; this research is not authorization to install/launch the game or run paid evaluations.
+
 Research date: **16 November 2026**. Target: installed Sea Power **0.9.2 / build 261113**, Steam build **26651831**. Scope remains private entertainment and automated testing of a video-game mod, not professional operational simulation.
 
 **Model probe update:** user-authorized synthetic API checks succeeded; see [DECISION_MODEL_PROBE_2026-11-16.md](research/DECISION_MODEL_PROBE_2026-11-16.md). Connectivity, all three primitive shapes and batches up to 64 questions have been exercised. These shallow probes do not establish tactical capability or constitute live game runs.

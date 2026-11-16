@@ -1,5 +1,7 @@
 # Future follow-ups — outside the current evaluation plan
 
+Actionable scope/status lives in [roadmap #1](https://github.com/heyustudio/sea-power-ai-mod/issues/1). Two-sided play is retained only in [deferred issue #22](https://github.com/heyustudio/sea-power-ai-mod/issues/22), without an active milestone or implementation authorization.
+
 Scope clarified: 16 November 2026. The current plan is [COMMANDER_EVALUATION_PLAN.md](COMMANDER_EVALUATION_PLAN.md): one commander plays the player role in unchanged native scenarios, prompts/harness are tuned without weight updates, capability is assessed, and only then new scenarios are designed with the commander as adversary.
 
 ## Two-sided play / self-play

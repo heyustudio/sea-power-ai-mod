@@ -10,6 +10,8 @@ Start with the [canonical roadmap #1](https://github.com/heyustudio/sea-power-ai
 4. Open a PR linking `Closes #...` or explaining partial progress. The issue owns the plan; research docs own evidence.
 5. Merge with squash after checks/review; preserve known-good versions and experiment provenance.
 
+**Repository protection limitation (16 November 2026):** GitHub rejected branch protection for this private repository with HTTP 403, requiring GitHub Pro or public visibility. The repository stays private. CI, CODEOWNERS and this PR workflow exist, but required checks/reviews and force-push/deletion protections are **not server-enforced** on the current plan. Revisit protection if the plan changes; do not make the repository public to work around it. See setup evidence in [#2](https://github.com/heyustudio/sea-power-ai-mod/issues/2).
+
 Do not treat research documents, credentials being present, or a passing snapshot benchmark as permission to install/launch/modify the game or run billable evaluations.
 
 ## Python
