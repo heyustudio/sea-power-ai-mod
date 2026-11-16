@@ -13,6 +13,7 @@ Native-scenario conversion and enemy-script takeover are not goals. Two-sided pl
 - Azure Decision-1 connectivity, primitive shapes and batching probed.
 - Mission-brief-grounded snapshot evaluation v1: **23/24 held-out presentations**, from 12 authored cases—not game victories or evidence of closed-loop competence.
 - **No production bridge, model-driven game commander or episode runner yet.** A separately built, explicitly armed diagnostic BepInEx plugin and reversible local tooling support the [native execution integration experiment](docs/NATIVE_EXECUTION_EXPERIMENT.md) (#32). Game-free [candidate-v1 contracts and actuator-admission rules](docs/CONTRACTS_V1_DRAFT.md) remain a draft, not native controller handoff. Building never deploys into the game. The Python package CLI only provides metadata/help.
+- [Scoped classification-handoff evidence](research/NATIVE_CLASSIFICATION_HANDOFF_2026-11-17.md): one own submarine turns under native route execution after an explicitly profiled controller handoff; task cancellation/gate restoration are verified. Not general navigation, combat reliability, model competence or a performance-budget pass.
 
 ## Plans live in issues
 

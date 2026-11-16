@@ -70,6 +70,22 @@ class NativeExperimentToolsTests(unittest.TestCase):
             self.assertEqual(built["WINEDLLOVERRIDES"], "winhttp=n,b")
             self.assertEqual(built["SPAI_NATIVE_EXPERIMENT"], "native")
             self.assertEqual(len(built["SPAI_MISSION_SHA256"]), 64)
+            self.assertNotIn("SPAI_CLASSIFICATION_HANDOFF_CONSENT", built)
+
+    def test_classification_handoff_requires_selected_mode_and_submarine(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            mission = root / "native.ini"; mission.write_text("synthetic native fixture")
+            inherited = {"SPAI_CLASSIFICATION_HANDOFF_CONSENT":"yes"}
+            native = launch_environment(inherited, root, root, mission, root / "native.jsonl", "native", "Submarine", 120)
+            self.assertNotIn("SPAI_CLASSIFICATION_HANDOFF_CONSENT", native)
+            handoff = launch_environment(inherited, root, root, mission, root / "handoff.jsonl", "handoff-sequence", "Submarine", 180)
+            self.assertEqual(handoff["SPAI_CLASSIFICATION_HANDOFF_CONSENT"], "yes")
+            transit = launch_environment(inherited, root, root, mission, root / "transit.jsonl", "handoff-route-sequence", "Submarine", 180)
+            self.assertEqual(transit["SPAI_CLASSIFICATION_HANDOFF_CONSENT"], "yes")
+            self.assertEqual(transit["SPAI_NATIVE_EXPERIMENT"], "handoff-route-sequence")
+            with self.assertRaises(ValueError):
+                launch_environment(inherited, root, root, mission, root / "bad.jsonl", "handoff-sequence", "Vessel", 180)
 
     def test_proc_parser_handles_spaces_and_parentheses_without_command_or_environment_reads(self):
         with tempfile.TemporaryDirectory() as name:
@@ -100,3 +116,17 @@ class NativeExperimentToolsTests(unittest.TestCase):
             path = Path(name) / "trace.jsonl"
             path.write_text('{"event":"sample","sim_s":10}\n')
             with self.assertRaises(ValueError): summarize_trial(path)
+
+    def test_summary_preserves_explicit_handoff_profile_without_inventing_a_pass(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / "trace.jsonl"
+            rows = [{"event":"verified-loader","assembly_sha256":"fixture-only","profile":"native-ai-classification-handoff-v1"},
+                    {"event":"handoff-acquired","sim_s":55,"classification_gate_active":True,"owned_task_status":"Running","owned_task_present":True},
+                    {"event":"sample","sim_s":56,"native_flag":True,"units":[],"classification_gate_active":True,"owned_task_present":True},
+                    {"event":"stop","sim_s":57,"native_flag":False,"classification_gate_active":False}]
+            path.write_text("\n".join(json.dumps(r) for r in rows))
+            summary = summarize_trial(path)
+            self.assertEqual(summary["execution_profile"], "native-ai-classification-handoff-v1")
+            self.assertEqual(summary["classification_gate_active_samples"], 1)
+            self.assertEqual(summary["transitions"][0]["event"], "handoff-acquired")
+            self.assertNotIn("passed", summary)

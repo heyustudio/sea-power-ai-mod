@@ -159,7 +159,11 @@ def sample_process(pid: int, seconds: int, output: Path) -> dict:
 
 def launch_environment(environment: dict, steam: Path, game: Path, mission: Path, output: Path,
                        mode: str, kind: str, seconds: int) -> dict:
+    handoff = mode in {"handoff-sequence", "handoff-route-sequence"}
+    if mode not in {"observe", "native", "driver", "sequence", "handoff-sequence", "handoff-route-sequence"} or (handoff and kind != "Submarine"):
+        raise ValueError("Unsupported native experiment profile/actor")
     result = {k:v for k,v in environment.items() if not re.search(r"AZURE|OPENAI|API_KEY|TOKEN|PASSWORD|SECRET", k, re.I)}
+    result.pop("SPAI_CLASSIFICATION_HANDOFF_CONSENT", None)
     def wine(path):
         return "Z:" + str(path.resolve()).replace("/", "\\")
     result.update(STEAM_COMPAT_CLIENT_INSTALL_PATH=str(steam),
@@ -168,7 +172,9 @@ def launch_environment(environment: dict, steam: Path, game: Path, mission: Path
                   WINEDLLOVERRIDES="winhttp=n,b", WINEDEBUG="-all", SPAI_NATIVE_EXPERIMENT=mode,
                   SPAI_EXPERIMENT_OUTPUT=wine(output), SPAI_SIDE_WIDE_CONSENT="yes", SPAI_EXPERIMENT_SECONDS=str(seconds),
                   SPAI_ACTOR_KIND=kind, SPAI_EXPERIMENT_MISSION=wine(mission), SPAI_MISSION_SHA256=sha256(mission),
-                  SPAI_EXIT_WHEN_DONE="yes")
+                   SPAI_EXIT_WHEN_DONE="yes")
+    if handoff:
+        result["SPAI_CLASSIFICATION_HANDOFF_CONSENT"] = "yes"
     return result
 
 
@@ -261,12 +267,13 @@ def summarize_trial(path: Path) -> dict:
     if len(headers) != 1:
         raise ValueError("Exactly one verified loader record is required")
     samples = [r for r in rows if r.get("event") == "sample"]
-    transitions = [{k:r[k] for k in ["event","detail","wall_s","sim_s","native_flag"] if k in r}
-                   for r in rows if r.get("event") in {"profile-acquired","command-admitted","command-rejected","owned-task-cancelled","simulation-started","stop"}]
+    transitions = [{k:r[k] for k in ["event","detail","wall_s","sim_s","native_flag","owned_task_status","owned_task_present","classification_gate_active","handoff_result"] if k in r}
+                   for r in rows if r.get("event") in {"profile-acquired","command-admitted","command-rejected","handoff-acquired","owned-task-cancelled","simulation-started","stop"}]
     stops = [r for r in rows if r.get("event") == "stop"]
     elapsed = samples[-1]["sim_s"]-samples[0]["sim_s"] if samples else 0
     unit_records = [u for sample in samples for u in sample.get("units", [])]
     return {"schema":1,"raw_trace_sha256":sha256(path),"assembly_sha256":headers[0]["assembly_sha256"],
+            "execution_profile":headers[0].get("profile", "not-recorded"),
             "mode":next((r["mode"] for r in rows if "mode" in r),"unknown"),
             "sample_count":len(samples),"observed_simulation_advancement_s":elapsed,
             "event_counts":dict(Counter(r.get("event","unknown") for r in rows)),"transitions":transitions,
@@ -274,6 +281,8 @@ def summarize_trial(path: Path) -> dict:
             "native_state_sample_counts":dict(Counter(u["state"] for u in unit_records)),
             "observed_native_flag_values":sorted({r["native_flag"] for r in samples}),
             "native_task_status_sample_counts":dict(Counter(r.get("owned_task_status","not-recorded") for r in samples)),
+            "classification_gate_active_samples":sum(r.get("classification_gate_active") is True for r in samples),
+            "owned_task_present_samples":sum(r.get("owned_task_present") is True for r in samples),
             "observed_torpedo_alert_samples":sum(bool(u.get("torpedo_alert")) for u in unit_records),
             "observed_missile_alert_samples":sum(bool(u.get("missile_alert")) for u in unit_records),
             "screen_sizes":sorted({(r["screen_width"],r["screen_height"]) for r in samples if "screen_width" in r}),
@@ -308,7 +317,7 @@ def main() -> int:
     launch.add_argument("--mission", required=True)
     launch.add_argument("--mission-sha256", required=True)
     launch.add_argument("--name", required=True)
-    launch.add_argument("--mode", choices=["observe","native","driver","sequence"], required=True)
+    launch.add_argument("--mode", choices=["observe","native","driver","sequence","handoff-sequence","handoff-route-sequence"], required=True)
     launch.add_argument("--kind", choices=["Vessel","Submarine"], default="Submarine")
     launch.add_argument("--seconds", type=int, default=120)
     launch.add_argument("--manual-load", action="store_true", help="Compatibility flag; normal native UI loading is always required")

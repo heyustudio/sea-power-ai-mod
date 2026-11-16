@@ -4,6 +4,8 @@
 
 Contracts now include the [candidate-v1 DTOs, strict bounded JSON codec, validators, movement-admission table and bounded idempotency ledger](../docs/CONTRACTS_V1_DRAFT.md), with offline invariant/round-trip tests. The schema remains a draft: no claim of a native actuator handoff, final wire compatibility, real observation provider or working transport follows from those tests.
 
+The separate diagnostic also has an explicitly consented [classification-only transition handoff probe](../docs/CLASSIFICATION_HANDOFF_EXPERIMENT.md): one owned actor/transition, identity-checked restoration, normal native state exit/entry and conservative interruption handling. Its v1/v2 profiles are distinct from the original native-execution profile; it is not a production command backend or general controller mapper. Builds never install it.
+
 **These are buildable placeholders, not a loadable plugin or functional adapter.** No entry point, Harmony patches, observation capture, transport or commands have been implemented. The v1 wire schema remains an open issue.
 
 Separate from those placeholders, `SeaPowerAi.Experiment` is the [authorized diagnostic-only native-execution experiment](../docs/NATIVE_EXECUTION_EXPERIMENT.md). It builds only with explicit ignored/local Unity/BepInEx references and is not included in the game-free solution. It defaults disabled, does not call a model or network, and is not a distributable commander. `SeaPowerAi.Experiment.Tests` exercises its pure flag-lease logic offline in the ordinary solution/CI. No build automatically installs any DLL.

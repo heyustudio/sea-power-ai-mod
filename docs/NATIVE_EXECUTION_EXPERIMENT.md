@@ -4,6 +4,8 @@ Tracking: [#32](https://github.com/heyustudio/sea-power-ai-mod/issues/32); stati
 
 Actual [initial results](../research/NATIVE_EXECUTION_PROBE_2026-11-17.md) confirm flag activation but **do not** confirm waypoint actuator control: native `ClassifyContact` persisted. [#33](https://github.com/heyustudio/sea-power-ai-mod/issues/33) owns arbitration/effect-feedback follow-up. Criteria below are protocol/design, not claims that every behavior or budget passed.
 
+The separately consented [classification-only handoff probe](CLASSIFICATION_HANDOFF_EXPERIMENT.md) uses **`native-ai-classification-handoff-v1`**, not a silent change to v0. It is limited to one actor/transition and does not promise a general exclusive-route capability or validated emergency responses.
+
 ## Decision and authorization
 
 The release goal is an **AI-side commander with native AI execution**, not reproduction of vanilla human-player micromanagement. Player-side native missions are test environments. The user approved this profile and explicitly authorized isolated SDK setup, reversible BepInEx/diagnostic-plugin installation, a process-only Proton DLL override, game launch and bounded unchanged-mission tests. No model calls, permanent Steam launch-option edits, replacement of existing files or manual saves are authorized by this experiment.

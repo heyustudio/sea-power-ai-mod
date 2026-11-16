@@ -14,7 +14,7 @@ using UnityEngine;
 namespace SeaPowerAi.Experiment;
 
 /// <summary>Explicitly armed, bounded diagnostic. No transport, inference, enemy observations or automatic install.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.experiment", "Sea Power AI execution experiment", "0.1.1")]
+[BepInPlugin("studio.heyu.seapower.ai.experiment", "Sea Power AI execution experiment", "0.2.1")]
 public sealed class ExperimentPlugin : BaseUnityPlugin
 {
     private const string SupportedHash = "eeced41ce3be33f63d640990dafe8f9206c2826529cd1a35375ea54366439468";
@@ -29,6 +29,8 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
     private Assembly? game;
     private Type? globals, clock, saves, dm;
     private FlagLease? lease;
+    private ReferenceSlotLease? classificationGate;
+    private string profile = "native-ai-execution-v0", handoffResult = "not-requested";
     private string mode = "disabled", output = "", actorKind = "Vessel";
     private string missionPath = "", missionHash = "";
     private bool exitWhenDone;
@@ -37,6 +39,11 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
     private long frames, mainTicks, maxMainTicks;
     private object? mission, actor, ownedTask, ownedRoot;
     private MemberInfo? taskStatus;
+    private MethodInfo? currentRudder;
+    private double? targetLatitude, targetLongitude;
+    private bool IsHandoff => mode == "handoff-sequence" || mode == "handoff-route-sequence";
+    private bool IsSequence => mode == "sequence" || IsHandoff;
+    private bool IsDriver => mode == "driver" || IsSequence;
     private bool issued, cancelled, finished;
     private int dropped;
 
@@ -44,15 +51,17 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
     {
         public string Id = "", Kind = "", State = "", Order = "", Weapons = "", Emcon = "";
         public float X, Y, Z, Speed, Heading;
+        public double? Rudder;
         public bool Torpedo, Missile;
     }
     private sealed class Sample
     {
-        public string Event = "sample", Detail = "", Mode = "", OwnedTaskStatus = "none";
+        public string Event = "sample", Detail = "", Mode = "", OwnedTaskStatus = "none", Profile = "", HandoffResult = "";
+        public double? TargetLatitude, TargetLongitude;
         public double Wall, Simulation, Compression, P95FrameMs, MaxMainMs;
         public long Frames, MainTicks, Heap;
-        public int Gc0, Gc1, Gc2, Dropped, OwnCount, ScreenWidth, ScreenHeight;
-        public bool NativeFlag, Lease;
+        public int Gc0, Gc1, Gc2, Dropped, OwnCount, ScreenWidth, ScreenHeight, NativeTaskCount;
+        public bool NativeFlag, Lease, ClassificationGate, OwnedTaskPresent, CommandPositionMatches, ExternalCourseCommand;
         public Unit[] Units = Array.Empty<Unit>();
         public long[] FrameBins = Array.Empty<long>();
     }
@@ -62,11 +71,17 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
         mode = Environment.GetEnvironmentVariable("SPAI_NATIVE_EXPERIMENT") ?? "disabled";
         output = Environment.GetEnvironmentVariable("SPAI_EXPERIMENT_OUTPUT") ?? "";
         if (mode == "disabled") { enabled = false; return; }
-        if ((mode != "observe" && mode != "native" && mode != "driver" && mode != "sequence") || output.Length == 0)
+        if ((mode != "observe" && mode != "native" && !IsDriver) || output.Length == 0)
         { enabled = false; return; }
         if (mode != "observe" && Environment.GetEnvironmentVariable("SPAI_SIDE_WIDE_CONSENT") != "yes")
         { enabled = false; return; }
         actorKind = Environment.GetEnvironmentVariable("SPAI_ACTOR_KIND") ?? "Vessel";
+        if (IsHandoff)
+        {
+            if (actorKind != "Submarine" || Environment.GetEnvironmentVariable("SPAI_CLASSIFICATION_HANDOFF_CONSENT") != "yes")
+            { enabled = false; return; }
+            profile = mode == "handoff-sequence" ? "native-ai-classification-handoff-v1" : "native-ai-classification-route-v2";
+        }
         missionPath = Environment.GetEnvironmentVariable("SPAI_EXPERIMENT_MISSION") ?? "";
         missionHash = Environment.GetEnvironmentVariable("SPAI_MISSION_SHA256") ?? "";
         exitWhenDone = Environment.GetEnvironmentVariable("SPAI_EXIT_WHEN_DONE") == "yes";
@@ -84,7 +99,7 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
         started = Time.realtimeSinceStartupAsDouble;
         writer = new Thread(WriteLoop) { IsBackground = true, Name = "SeaPowerAi.Experiment.Writer" };
         writer.Start();
-        Enqueue(new Sample { Event = "boot", Mode = mode, Detail = "native-ai-execution-v0; whole player side; no wire/planner patches; hash validation pending" });
+        Enqueue(new Sample { Event = "boot", Mode = mode, Detail = profile + "; whole player side; no wire/planner patches; hash validation pending" });
     }
 
     // Member discovery is cached; Unity/game access occurs only on the main thread at the 1 Hz capture boundary.
@@ -111,6 +126,15 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
     }
     private object? Value(object? reactive) => reactive == null ? null : Read(reactive, "Value");
     private double Number(object? value) => value == null ? 0 : Convert.ToDouble(value, CultureInfo.InvariantCulture);
+    private string OwnedTaskState() => ownedTask == null ? "none" : taskStatus == null ? "unavailable" :
+        Convert.ToString(taskStatus is PropertyInfo property ? property.GetValue(ownedTask, null) : ((FieldInfo)taskStatus).GetValue(ownedTask)) ?? "unknown";
+    private bool CommandPositionMatches()
+    {
+        if (actor == null || !targetLatitude.HasValue || !targetLongitude.HasValue) return false;
+        object? point = Read(actor, "CommandPosition");
+        return point != null && Math.Abs(Number(Read(point, "Latitude")) - targetLatitude.Value) <= 1e-8 &&
+            Math.Abs(Number(Read(point, "Longitude")) - targetLongitude.Value) <= 1e-8;
+    }
 
     private void Update()
     {
@@ -171,16 +195,16 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
         {
             firstRunningWall = now;
             Array.Clear(frameBins, 0, frameBins.Length); frames = 0; mainTicks = 0; maxMainTicks = 0;
-            Emit("simulation-started", "native UI acknowledged; performance window reset after actual simulation advancement", now, sim, Array.Empty<Unit>(), units.Count);
+            Emit("simulation-started", "initial simulation advancement; later native overlays may still require acknowledgment; performance window reset", now, sim, Array.Empty<Unit>(), units.Count);
         }
         if (lease!.Active && !(bool)dm!.GetField("_subAIAppliesToPlayer", All)!.GetValue(null)) { Finish("external-native-flag-change"); return; }
-        bool nativeEnabled = mode == "native" || mode == "driver" || (mode == "sequence" && sim - firstMissionTime >= 25);
+        bool nativeEnabled = mode == "native" || mode == "driver" || (IsSequence && sim - firstMissionTime >= 25);
         if (nativeEnabled && !lease.Active) { lease.Acquire(); Emit("profile-acquired", "global player-side gate enabled; original=" + lease.Original, now, sim, Array.Empty<Unit>(), units.Count); }
         var captured = new List<Unit>(Math.Min(16, units.Count));
         foreach (object unit in units)
         {
             if (unit == null || !(bool)Read(unit, "IsPlayerObject")!) continue;
-            if ((mode == "driver" || mode == "sequence") && actor == null && unit.GetType().Name == actorKind && !(bool)Read(unit, "FollowingFormation")!) actor = unit;
+            if (IsDriver && actor == null && unit.GetType().Name == actorKind && !(bool)Read(unit, "FollowingFormation")!) actor = unit;
             if (captured.Count >= 16) continue;
             var component = unit as Component;
             if (component == null) continue;
@@ -194,21 +218,32 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
                 Emcon = Convert.ToString(Read(unit, "Emcon"), CultureInfo.InvariantCulture) ?? "unknown",
                 X = position.x, Y = position.y, Z = position.z,
                 Speed = Convert.ToSingle(Read(unit, "_velocityInKnots")), Heading = component.transform.eulerAngles.y,
+                Rudder = IsHandoff && ReferenceEquals(unit, actor) ? Number((currentRudder ?? (currentRudder = unit.GetType().GetMethod("getCurrentRudderAngle", All)!)).Invoke(unit, null)) : (double?)null,
                 Torpedo = Read(unit, "ThreatingTorpedo") is UnityEngine.Object torpedo && torpedo != null,
                 Missile = Read(unit, "ThreateningMissile") is UnityEngine.Object missile && missile != null });
         }
-        double commandAt = mode == "sequence" ? 55 : 10;
-        double cancelAt = mode == "sequence" ? 85 : 40;
-        if ((mode == "driver" || mode == "sequence") && actor != null && !issued && sim - firstMissionTime >= commandAt)
-            IssueWaypoint(now, sim);
-        if ((mode == "driver" || mode == "sequence") && ownedTask != null && !cancelled && sim - firstMissionTime >= cancelAt)
+        double commandAt = IsSequence ? 55 : 10;
+        double cancelAt = IsSequence ? 85 : 40;
+        bool mutated = false;
+        if (classificationGate != null && classificationGate.Active)
         {
-            cancelled = true;
-            ownedRoot!.GetType().GetMethod("DeleteTask", All)!.Invoke(ownedRoot, new[] { ownedTask });
-            ownedTask = null;
-            Emit("owned-task-cancelled", "deleted only the recorded experiment task", now, sim, Array.Empty<Unit>(), units.Count);
+            string current = Read(actor!, "StateMachine") is object machine ? Read(machine, "CurrentState")!.GetType().FullName! : "unknown";
+            bool compatible = mode == "handoff-route-sequence" ? NativeTransitPolicy.Compatible(current,
+                Value(Read(actor!, "CourseCommand")) != null, CommandPositionMatches()) : current == "SubmarineStates.Default";
+            if (!classificationGate.OwnsSlot || !compatible || !(bool)Read(actor!, "IsPlayerObject")! ||
+                ownedTask == null || !TaskPresent(ownedRoot!, ownedTask) || OwnedTaskState() != "Running")
+            {
+                handoffResult = "interrupted:" + current;
+                CancelOwnedTask(now, sim, handoffResult);
+                mutated = true;
+            }
         }
-        Emit("sample", "", now, sim, captured.ToArray(), units.Count);
+        if (IsDriver && actor != null && !issued && sim - firstMissionTime >= commandAt)
+        { IssueWaypoint(now, sim); mutated = true; }
+        if (IsDriver && ownedTask != null && !cancelled && sim - firstMissionTime >= cancelAt)
+        { CancelOwnedTask(now, sim, "scheduled-exact-task-cancel"); mutated = true; }
+        Emit("sample", mutated ? "unit records withheld at mutation boundary; next sample verifies current effects" : "",
+            now, sim, mutated ? Array.Empty<Unit>() : captured.ToArray(), units.Count);
     }
 
     private void IssueWaypoint(double now, double sim)
@@ -224,6 +259,9 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
         var trueHeading = game!.GetType("SeaPower.Utils", true)!.GetMethod("UnityYawToTrueHeading", All)!;
         double heading = Number(trueHeading.Invoke(null, new object[] { ((Component)actor!).transform.eulerAngles.y, geo })) + 25;
         object destination = offset.Invoke(geo, new[] { Convert.ChangeType(0.5, parameters[0].ParameterType), Convert.ChangeType(heading, parameters[1].ParameterType) })!;
+        targetLatitude = Number(Read(destination, "Latitude")); targetLongitude = Number(Read(destination, "Longitude"));
+        Action? handoff = IsHandoff ? PrepareClassificationHandoff(actor!) : null;
+        if (((IList)Read(root, "TaskViewModels")!).Count >= 64) throw new InvalidOperationException("native-task-capacity");
         // Explicit native Task.Create + AddTaskNow, not setWaypointTask's UI-selected
         // insertion point or append-behind-authored-route semantics. Preserve every existing task.
         Type waypoint = game.GetType("SeaPower.GoToWaypointTask", true)!;
@@ -257,7 +295,69 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
         ownedRoot = root;
         taskStatus = (MemberInfo?)task.GetType().GetProperty("status", All) ?? FindField(task.GetType(), "status");
         add!.Invoke(root, new[] { task });
+        if (!TaskPresent(root, task)) throw new InvalidOperationException("native-task-membership-not-confirmed");
         Emit("command-admitted", "one 0.5-nmi relative waypoint; existing speed/depth/posture unchanged; effect not yet proven", now, sim, Array.Empty<Unit>(), 0);
+        if (handoff != null)
+        {
+            handoff();
+            handoffResult = "classification-exited-once";
+            Emit("handoff-acquired", "classification entry gated for this actor only; native default transition once; other controllers unchanged", now, sim, Array.Empty<Unit>(), 0);
+        }
+    }
+
+    private bool TaskPresent(object root, object task)
+    {
+        var tasks = (IList)Read(root, "TaskViewModels")!;
+        if (tasks.Count > 64) throw new InvalidOperationException("native-task-membership-limit");
+        foreach (object view in tasks) if (ReferenceEquals(Read(view, "Task"), task)) return true;
+        return false;
+    }
+
+    private Action PrepareClassificationHandoff(object unit)
+    {
+        object machine = Read(unit, "StateMachine")!;
+        object current = Read(machine, "CurrentState")!;
+        object baseline = Read(unit, "state_default")!;
+        if (unit.GetType().FullName != "SeaPower.Submarine" || current.GetType().FullName != "SubmarineStates.ClassifyContact" ||
+            baseline.GetType().FullName != "SubmarineStates.Default") throw new InvalidOperationException("unsupported-handoff-controller");
+        var transitions = (IList)Read(machine, "_anyTransitions")!;
+        if (transitions.Count > 64) throw new InvalidOperationException("native-transition-limit");
+        int selected = -1;
+        object? original = null, replacement = null;
+        MethodInfo? setState = null;
+        for (int index = 0; index < transitions.Count; index++)
+        {
+            object entry = transitions[index]!;
+            object target = Read(entry, "To")!;
+            if (target.GetType().FullName != "SubmarineStates.ClassifyContact") continue;
+            if (selected >= 0 || !ReferenceEquals(target, current) || Read(entry, "TransitionEvent") != null)
+                throw new InvalidOperationException("ambiguous-handoff-transition");
+            var condition = (Func<bool>)Read(entry, "Condition")!;
+            if (condition == null) throw new InvalidOperationException("missing-handoff-condition");
+            Type stateType = entry.GetType().GetProperty("To", All)!.PropertyType;
+            var constructor = entry.GetType().GetConstructor(All, null, new[] { stateType, typeof(Func<bool>) }, null)!;
+            replacement = constructor.Invoke(new object[] { target, new Func<bool>(() => false) });
+            setState = machine.GetType().GetMethod("setState", All, null, new[] { stateType }, null)!;
+            if (setState == null) throw new InvalidOperationException("missing-native-state-transition");
+            selected = index; original = entry;
+        }
+        if (original == null || replacement == null || setState == null) throw new InvalidOperationException("missing-classification-transition");
+        classificationGate = new ReferenceSlotLease(transitions, selected, original, replacement);
+        return () => { classificationGate.Acquire(); setState.Invoke(machine, new[] { baseline }); };
+    }
+
+    private void CancelOwnedTask(double now, double sim, string reason)
+    {
+        cancelled = true;
+        if (ownedTask != null)
+        {
+            ownedRoot!.GetType().GetMethod("DeleteTask", All)!.Invoke(ownedRoot, new[] { ownedTask });
+            if (TaskPresent(ownedRoot, ownedTask)) throw new InvalidOperationException("owned-task-removal-not-confirmed");
+            ownedTask = null;
+        }
+        bool released = classificationGate == null || classificationGate.Release();
+        handoffResult = classificationGate == null ? handoffResult : reason + (released ? ";gate-restored" : ";external-transition-preserved");
+        Emit("owned-task-cancelled", reason + ";exact-task-absence-confirmed", now, sim, Array.Empty<Unit>(), 0);
     }
 
     private void Emit(string kind, string detail, double now, double sim, Unit[] units, int count)
@@ -270,13 +370,20 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
             MainTicks = mainTicks, MaxMainMs = maxMainTicks * 1000.0 / Stopwatch.Frequency,
             Heap = GC.GetTotalMemory(false), Gc0 = GC.CollectionCount(0), Gc1 = GC.CollectionCount(1), Gc2 = GC.CollectionCount(2),
             NativeFlag = (bool)dm!.GetField("_subAIAppliesToPlayer", All)!.GetValue(null), Lease = lease!.Active,
-            OwnedTaskStatus = ownedTask == null ? "none" : taskStatus == null ? "unavailable" : Convert.ToString(taskStatus is PropertyInfo property ? property.GetValue(ownedTask, null) : ((FieldInfo)taskStatus).GetValue(ownedTask)) ?? "unknown",
+            ClassificationGate = classificationGate != null && classificationGate.Active,
+            OwnedTaskPresent = ownedTask != null && TaskPresent(ownedRoot!, ownedTask),
+            NativeTaskCount = ownedRoot == null ? 0 : ((IList)Read(ownedRoot, "TaskViewModels")!).Count,
+            CommandPositionMatches = IsHandoff && CommandPositionMatches(),
+            ExternalCourseCommand = IsHandoff && actor != null && Value(Read(actor, "CourseCommand")) != null,
+            HandoffResult = handoffResult, TargetLatitude = targetLatitude, TargetLongitude = targetLongitude,
+            OwnedTaskStatus = OwnedTaskState(),
             ScreenWidth = Screen.width, ScreenHeight = Screen.height,
             FrameBins = (long[])frameBins.Clone(),
             OwnCount = count, Units = units, Dropped = dropped });
     }
     private void Enqueue(Sample sample)
     {
+        sample.Profile = profile;
         lock (queue) { if (queue.Count >= 64) { dropped++; return; } queue.Enqueue(sample); }
         wake.Set();
     }
@@ -286,10 +393,16 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
         finished = true;
         try
         {
-            if (ownedTask != null && ownedRoot != null) ownedRoot.GetType().GetMethod("DeleteTask", All)!.Invoke(ownedRoot, new[] { ownedTask });
+            if (ownedTask != null && ownedRoot != null)
+            {
+                ownedRoot.GetType().GetMethod("DeleteTask", All)!.Invoke(ownedRoot, new[] { ownedTask });
+                if (TaskPresent(ownedRoot, ownedTask)) throw new InvalidOperationException("owned-task-removal-not-confirmed");
+            }
             ownedTask = null;
         }
         catch (Exception exception) { reason += ";task-release:" + exception.GetType().Name; }
+        try { reason += classificationGate == null || classificationGate.Release() ? ";classification-gate-restored-or-unleased" : ";external-transition-preserved"; }
+        catch (Exception exception) { reason += ";classification-release:" + exception.GetType().Name; }
         try { reason += lease != null && lease.Release() ? ";flag-restored-or-unleased" : ";external-flag-change-preserved"; }
         catch (Exception exception) { reason += ";flag-release:" + exception.GetType().Name; }
         bool restoredFlag = dm != null && (bool)dm.GetField("_subAIAppliesToPlayer", All)!.GetValue(null);
@@ -323,7 +436,7 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
             using (var text = new StreamWriter(stream, new UTF8Encoding(false)))
             {
                 healthy = true;
-                text.WriteLine("{\"event\":\"verified-loader\",\"profile\":\"native-ai-execution-v0\",\"assembly_sha256\":\"" + hash + "\",\"stopwatch_frequency\":" + Stopwatch.Frequency + "}");
+                text.WriteLine("{\"event\":\"verified-loader\",\"profile\":" + Quote(profile) + ",\"assembly_sha256\":\"" + hash + "\",\"stopwatch_frequency\":" + Stopwatch.Frequency + "}");
                 while (true)
                 {
                     Sample? sample = null;
@@ -355,10 +468,18 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
         var b = new StringBuilder();
         b.Append("{\"event\":").Append(Quote(s.Event)).Append(",\"mode\":").Append(Quote(s.Mode)).Append(",\"detail\":").Append(Quote(s.Detail));
         b.Append(",\"owned_task_status\":").Append(Quote(s.OwnedTaskStatus));
+        b.Append(",\"profile\":").Append(Quote(s.Profile)).Append(",\"handoff_result\":").Append(Quote(s.HandoffResult));
+        b.Append(",\"classification_gate_active\":").Append(s.ClassificationGate ? "true" : "false");
+        b.Append(",\"owned_task_present\":").Append(s.OwnedTaskPresent ? "true" : "false");
+        b.Append(",\"command_position_matches\":").Append(s.CommandPositionMatches ? "true" : "false");
+        b.Append(",\"external_course_command\":").Append(s.ExternalCourseCommand ? "true" : "false");
         void N(string key, double value) => b.Append(",\"").Append(key).Append("\":").Append(double.IsNaN(value) || double.IsInfinity(value) ? "null" : value.ToString("R", CultureInfo.InvariantCulture));
+        if (s.TargetLatitude.HasValue) N("target_latitude_deg", s.TargetLatitude.Value);
+        if (s.TargetLongitude.HasValue) N("target_longitude_deg", s.TargetLongitude.Value);
         N("wall_s", s.Wall); N("sim_s", s.Simulation); N("compression", s.Compression); N("frames", s.Frames); N("p95_frame_ms_bucket", s.P95FrameMs);
         N("main_ticks_total", s.MainTicks); N("main_max_ms", s.MaxMainMs); N("heap_bytes", s.Heap); N("gc0", s.Gc0); N("gc1", s.Gc1); N("gc2", s.Gc2); N("dropped", s.Dropped); N("own_count", s.OwnCount);
         N("screen_width", s.ScreenWidth); N("screen_height", s.ScreenHeight);
+        N("native_task_count", s.NativeTaskCount);
         b.Append(",\"frame_buckets_ms\":[");
         bool firstBucket = true;
         for (int i = 0; i < s.FrameBins.Length; i++)
@@ -374,6 +495,7 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
             b.Append("{\"id\":").Append(Quote(u.Id)).Append(",\"kind\":").Append(Quote(u.Kind)).Append(",\"state\":").Append(Quote(u.State)).Append(",\"order\":").Append(Quote(u.Order));
             b.Append(",\"weapons\":").Append(Quote(u.Weapons)).Append(",\"emcon\":").Append(Quote(u.Emcon));
             N("x", u.X); N("y", u.Y); N("z", u.Z); N("speed_knots", u.Speed); N("unity_heading", u.Heading);
+            if (u.Rudder.HasValue) N("rudder_angle_deg", u.Rudder.Value);
             b.Append(",\"torpedo_alert\":").Append(u.Torpedo ? "true" : "false").Append(",\"missile_alert\":").Append(u.Missile ? "true" : "false").Append('}');
         }
         return b.Append("]}").ToString();

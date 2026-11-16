@@ -73,4 +73,4 @@ An allowlist limited to classification is not automatically a complete exclusive
 
 The [candidate-v1 contracts/policy](../docs/CONTRACTS_V1_DRAFT.md) passed 96 game-free managed checks plus lease invariants, 39 Python offline tests and all six Linux/Windows CI jobs in [PR #35](https://github.com/heyustudio/sea-power-ai-mod/pull/35). Those checks validate boundaries and policy, **not** native controller gates, native Mono execution, performance budgets or actual course control.
 
-Desktop window targeting and screenshot capture recovered during this follow-up without logout or untargeted input. A bounded repeat of the existing v0 sequence with the corrected diagnostic status reader is recorded separately; its result must not be inferred from this static audit.
+Desktop window targeting and screenshot capture recovered during this follow-up without logout or untargeted input. [Status-corrected repeats and separately profiled handoff probes](NATIVE_CLASSIFICATION_HANDOFF_2026-11-17.md) record actual outcomes separately; those runtime results must not be inferred from this static audit.
