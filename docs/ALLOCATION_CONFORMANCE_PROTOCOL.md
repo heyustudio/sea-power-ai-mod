@@ -27,6 +27,8 @@ Production code creates no conformance worker, calls no `GC.Collect`, touches no
 
 V10 is sufficient to **reject the tested counter for normal-operation byte-budget claims** without inferring a universal zero stub or native GC root cause. The unattempted 4096-byte/scaling/GC/thread controls remain untested, not failed or passed. A future gameplay/calibration attempt must verify actual overlay acknowledgment and later sustained advancement separately from `simulation-started` and host sampling bracketing. Do not retry automatically, reset the wall bound, force unpause or treat paused Update counts as gameplay acceptance. No user-only blocker was established; further work still needs its own recorded scope.
 
+The subsequent offline [startup-readiness protocol](STARTUP_READINESS_PROTOCOL.md) implements explicit operator UI attestation bound to an active trace prefix plus independent sustained 1× advancement validation. Missing acknowledgment, pauses/gaps or insufficient post-attestation progress are **not eligible for gameplay review**. It does not repair/rewrite v10, reset deadlines or certify allocation/performance; any future authorized gate-A scope must declare this validation alongside the independent cold-probe result.
+
 ## Proposed later GC / thread-locality gate B — not automatically implemented or enabled
 
 Specify a separate conformance profile and observer-effect review before adding this to any native trial. The current production report must not claim these checks ran merely because they passed on the SDK runtime.

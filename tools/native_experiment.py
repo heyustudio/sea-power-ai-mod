@@ -17,9 +17,11 @@ import time
 try:
     from tools.operation_metrics import MEASUREMENT_ID, summarize_operation_metrics
     from tools.process_sampling import LifecycleReader, SamplingControl, monitor_process
+    from tools.startup_readiness import VALIDATION_ID, load_readiness, read_trace, readiness_path, record_startup_readiness, review_gameplay
 except ModuleNotFoundError:  # Direct `python tools/native_experiment.py` invocation.
     from operation_metrics import MEASUREMENT_ID, summarize_operation_metrics
     from process_sampling import LifecycleReader, SamplingControl, monitor_process
+    from startup_readiness import VALIDATION_ID, load_readiness, read_trace, readiness_path, record_startup_readiness, review_gameplay
 
 
 def sha256(path: Path) -> str:
@@ -191,7 +193,8 @@ def launch_trial(args) -> dict:
         raise ValueError("Invalid run name or bounded duration")
     output.mkdir(parents=True, exist_ok=True)
     telemetry, log_path, result_path, process_path = [output / (args.name + suffix) for suffix in [".jsonl", "-launch.log", "-launch-result.json", "-process.jsonl"]]
-    if any(p.exists() or p.is_symlink() for p in [telemetry, log_path, result_path, process_path]):
+    ready_path = readiness_path(telemetry)
+    if any(p.exists() or p.is_symlink() for p in [telemetry, log_path, result_path, process_path, ready_path]):
         raise ValueError("Refusing to overwrite an existing trial")
     command = [str(args.runtime.resolve()), "--verb=waitforexitandrun", "--", str(args.proton.resolve()), "waitforexitandrun", str(game / "Sea Power.exe")]
     if not all(p.is_file() for p in [args.runtime, args.proton, game / "Sea Power.exe"]):
@@ -219,6 +222,7 @@ def launch_trial(args) -> dict:
         monitor_thread = threading.Thread(target=monitor, daemon=True)
         monitor_thread.start()
         print("Launched bounded", args.mode, "trial; output:", telemetry, flush=True)
+        print("Gameplay evidence starts unconfirmed: verify/dismiss native startup UI, then use acknowledge-startup; no deadline is extended.", flush=True)
         stop_seen = None
         cleanup = "normal-exit"
         normal_supervision = False
@@ -274,15 +278,19 @@ def launch_trial(args) -> dict:
               "persistent_steam_options_modified":False,"model_calls":0,"cleanup":cleanup,
               "operation_metrics_requested":MEASUREMENT_ID if args.operation_metrics else "disabled",
               "operation_metrics":reader.operation_metrics_declared or "not-recorded", "process_sampling":sampling_report}
+    try:
+        result["gameplay_validation"] = review_gameplay(read_trace(telemetry), trace_basename=telemetry.name,
+            marker=load_readiness(ready_path) if ready_path.exists() or ready_path.is_symlink() else None)
+    except (OSError, ValueError, UnicodeError):
+        result["gameplay_validation"] = {"validation":VALIDATION_ID, "status":"evidence_unavailable_or_invalid", "eligible_for_gameplay_review":False}
     with result_path.open("x", encoding="utf-8") as out:
         json.dump(result,out,indent=2)
     return result
 
 
-def summarize_trial(path: Path) -> dict:
-    if path.stat().st_size > 10 * 1024 * 1024:
-        raise ValueError("Oversized diagnostic trace")
-    rows = [json.loads(line) for line in path.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
+def summarize_trial(path: Path, readiness: Path | None = None) -> dict:
+    raw = read_trace(path)
+    rows = [json.loads(line) for line in raw.decode("utf-8-sig").splitlines() if line.strip()]
     headers = [r for r in rows if r.get("event") == "verified-loader"]
     if len(headers) != 1:
         raise ValueError("Exactly one verified loader record is required")
@@ -297,10 +305,12 @@ def summarize_trial(path: Path) -> dict:
             (headers[0].get("operation_metrics") in {"bounded-operations-v1", MEASUREMENT_ID} and headers[0]["operation_metrics"] != operation_metrics["measurement"]) or
             ("stopwatch_frequency" in headers[0] and headers[0]["stopwatch_frequency"] != operation_metrics["stopwatch_frequency"])):
         raise ValueError("Operation metrics disagree with loader measurement metadata")
-    return {"schema":1,"raw_trace_sha256":sha256(path),"assembly_sha256":headers[0]["assembly_sha256"],
+    return {"schema":1,"raw_trace_sha256":hashlib.sha256(raw).hexdigest(),"assembly_sha256":headers[0]["assembly_sha256"],
             "execution_profile":headers[0].get("profile", "not-recorded"),
             "operation_metrics_declared":headers[0].get("operation_metrics", "not-recorded"),
             "operation_metrics":operation_metrics,
+            "gameplay_validation":review_gameplay(raw, trace_basename=path.name,
+                marker=load_readiness(readiness) if readiness is not None and (readiness.exists() or readiness.is_symlink()) else None),
             "mode":next((r["mode"] for r in rows if "mode" in r),"unknown"),
             "sample_count":len(samples),"observed_simulation_advancement_s":elapsed,
             "event_counts":dict(Counter(r.get("event","unknown") for r in rows)),"transitions":transitions,
@@ -352,6 +362,11 @@ def main() -> int:
     summary = commands.add_parser("summarize")
     summary.add_argument("--input", type=Path, required=True)
     summary.add_argument("--output", type=Path, required=True)
+    summary.add_argument("--readiness", type=Path, help="Explicit startup UI attestation sidecar; no readiness is inferred when omitted")
+    summary.add_argument("--require-gameplay-evidence", action="store_true", help="Exit nonzero when the startup/sustained evidence prerequisite is not met; still save the review")
+    ready = commands.add_parser("acknowledge-startup", help="Record trusted operator UI verification against an active trace; sends no game input")
+    ready.add_argument("--input", type=Path, required=True)
+    ready.add_argument("--confirm-startup-ui-dismissed", action="store_true", help="Attest that native startup UI was dismissed and the play view was verified")
     args = parser.parse_args()
     if not args.live and args.command != "summarize":
         parser.error("Explicit --live and task authorization are required; nothing was installed/launched")
@@ -370,11 +385,20 @@ def main() -> int:
                 return 1
         elif args.command == "launch":
             print(json.dumps(launch_trial(args)))
+        elif args.command == "acknowledge-startup":
+            evidence = record_startup_readiness(args.input, confirmed=args.confirm_startup_ui_dismissed)
+            print(json.dumps({"output":str(readiness_path(args.input)), "validation":evidence["validation"],
+                              "sample_wall_s":evidence["sample_wall_s"], "sample_sim_s":evidence["sample_sim_s"],
+                              "sustained_advancement":"not_yet_validated"}))
         else:
-            result = summarize_trial(args.input)
+            result = summarize_trial(args.input, readiness=args.readiness)
             with args.output.open("x", encoding="utf-8") as out:
                 json.dump(result, out, indent=2)
-            print(json.dumps({"output":str(args.output),"sample_count":result["sample_count"],"observed_simulation_advancement_s":result["observed_simulation_advancement_s"]}))
+            print(json.dumps({"output":str(args.output),"sample_count":result["sample_count"],"observed_simulation_advancement_s":result["observed_simulation_advancement_s"],
+                              "gameplay_evidence_status":result["gameplay_validation"]["status"],
+                              "eligible_for_gameplay_review":result["gameplay_validation"]["eligible_for_gameplay_review"]}))
+            if args.require_gameplay_evidence and not result["gameplay_validation"]["eligible_for_gameplay_review"]:
+                return 1
     except (OSError, ValueError, KeyError) as error:
         print("Experiment operation stopped:", type(error).__name__, str(error))
         return 1

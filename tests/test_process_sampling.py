@@ -315,6 +315,7 @@ class NativeSamplerWiringTests(unittest.TestCase):
             observations = result["process_sampling"]["supervisor_lifecycle"]["observations"]
             self.assertEqual({row["kind"] for row in observations}, {"simulation-started", "stop"})
             self.assertGreater(result["process_sampling"]["supervisor_last_sample_to_stop_gap_s"], 0)
+            self.assertFalse(result["gameplay_validation"]["eligible_for_gameplay_review"])
 
     def test_shutdown_guard_preserves_reused_pid_and_signals_only_mock_owned_group(self):
         with tempfile.TemporaryDirectory() as name:
