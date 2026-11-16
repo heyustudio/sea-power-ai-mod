@@ -1,0 +1,184 @@
+{
+  "created_utc": "2026-11-16T14:04:12.936651+00:00",
+  "suite_sha256": "67ec4137f4a929b7a3572ac3bc73d8b817b932afe18d408137b7337e05cf6f2d",
+  "unique_cases": 27,
+  "mission_families": 9,
+  "selected_strategy": "direct",
+  "split_summaries": {
+    "development": {
+      "direct": {
+        "presentations": 18,
+        "unique_cases": 9,
+        "passed": 18,
+        "rubric_rejected_selections": 0,
+        "unnecessary_abstentions": 0,
+        "correct_abstentions": 2,
+        "family_pass_rates": {
+          "valor": 1.0,
+          "lombok": 1.0,
+          "paraquet": 1.0
+        },
+        "family_macro_pass_rate": 1.0,
+        "median_latency_ms": 707.35,
+        "reported_input_tokens": 16446
+      },
+      "atomic": {
+        "presentations": 18,
+        "unique_cases": 9,
+        "passed": 18,
+        "rubric_rejected_selections": 0,
+        "unnecessary_abstentions": 0,
+        "correct_abstentions": 2,
+        "family_pass_rates": {
+          "valor": 1.0,
+          "lombok": 1.0,
+          "paraquet": 1.0
+        },
+        "family_macro_pass_rate": 1.0,
+        "median_latency_ms": 913.36,
+        "reported_input_tokens": 58630
+      }
+    },
+    "validation": {
+      "direct": {
+        "presentations": 6,
+        "unique_cases": 6,
+        "passed": 6,
+        "rubric_rejected_selections": 0,
+        "unnecessary_abstentions": 0,
+        "correct_abstentions": 0,
+        "family_pass_rates": {
+          "bergen": 1.0,
+          "pathfinders": 1.0
+        },
+        "family_macro_pass_rate": 1.0,
+        "median_latency_ms": 682.4449999999999,
+        "reported_input_tokens": 5285
+      },
+      "atomic": {
+        "presentations": 6,
+        "unique_cases": 6,
+        "passed": 6,
+        "rubric_rejected_selections": 0,
+        "unnecessary_abstentions": 0,
+        "correct_abstentions": 0,
+        "family_pass_rates": {
+          "bergen": 1.0,
+          "pathfinders": 1.0
+        },
+        "family_macro_pass_rate": 1.0,
+        "median_latency_ms": 974.71,
+        "reported_input_tokens": 19979
+      }
+    },
+    "heldout": {
+      "direct": {
+        "presentations": 24,
+        "unique_cases": 12,
+        "passed": 23,
+        "rubric_rejected_selections": 0,
+        "unnecessary_abstentions": 1,
+        "correct_abstentions": 6,
+        "family_pass_rates": {
+          "san_carlos": 1.0,
+          "first_blows": 1.0,
+          "black_buck": 0.8333333333333334,
+          "lifeline": 1.0
+        },
+        "family_macro_pass_rate": 0.9583333333333334,
+        "median_latency_ms": 630.675,
+        "reported_input_tokens": 21588
+      }
+    }
+  },
+  "presentation_consistency": {
+    "development": {
+      "paired_case_methods": 18,
+      "all_presentations_passed": 18,
+      "acceptance_changed": 0,
+      "selected_plan_changed": 1
+    },
+    "validation": {
+      "paired_case_methods": 0,
+      "all_presentations_passed": 0,
+      "acceptance_changed": 0,
+      "selected_plan_changed": 0
+    },
+    "heldout": {
+      "paired_case_methods": 12,
+      "all_presentations_passed": 11,
+      "acceptance_changed": 1,
+      "selected_plan_changed": 1
+    }
+  },
+  "successful_requests": 72,
+  "typed_answers": 376,
+  "reported_usage": {
+    "input_tokens": 121928,
+    "output_tokens": 376
+  },
+  "failures": [
+    {
+      "split": "heldout",
+      "case_id": "buck_support_sufficient",
+      "family": "black_buck",
+      "strategy": "direct",
+      "variant": "canonical",
+      "selected_plan": null,
+      "raw_preference_plan": "commit",
+      "preference_probability": 0.9896139661696061,
+      "applicability_probability": 0.6513598573567464,
+      "acceptable": [
+        "commit"
+      ],
+      "abstain_acceptable": false,
+      "rationale": "Current support now covers both legs; waiting for unnecessary support would miss the hard latest time."
+    }
+  ],
+  "failure_presentations": [
+    {
+      "case_id": "buck_support_sufficient",
+      "strategy": "direct",
+      "presentations": [
+        {
+          "variant": "relabeled",
+          "selected_plan": "commit",
+          "raw_preference_plan": "commit",
+          "preference_probability": 0.9947402652833511,
+          "applicability_probability": 0.7773030524504614,
+          "passed": true
+        },
+        {
+          "variant": "canonical",
+          "selected_plan": null,
+          "raw_preference_plan": "commit",
+          "preference_probability": 0.9896139661696061,
+          "applicability_probability": 0.6513598573567464,
+          "passed": false
+        }
+      ]
+    }
+  ],
+  "transport": {
+    "api_attempts_in_resumed_pipeline": 50,
+    "quota_retries": 0,
+    "pacing_wait_seconds": 277.65,
+    "wall_seconds": 314.15,
+    "suite_sha256": "67ec4137f4a929b7a3572ac3bc73d8b817b932afe18d408137b7337e05cf6f2d"
+  },
+  "heldout_actionability": {
+    "actionable_presentations": 18,
+    "actionable_presentations_passed": 17,
+    "raw_preference_acceptable_on_actionable_presentations": 18,
+    "no_supported_plan_presentations": 6,
+    "correct_abstentions_on_no_supported_plan_sets": 6
+  },
+  "limitations": [
+    "Snapshots, route/fuel estimates and plans are authored, not captured from a running game.",
+    "Acceptance labels were authored by the same agent that built the fixtures; not independent expert annotation.",
+    "Options are small, pre-generated and often include conspicuous violations; ceiling effects are possible.",
+    "Presentation variants and related snapshots are correlated, not independent episodes.",
+    "Shared campaign/task conventions remain across splits despite disjoint mission families.",
+    "No game executor, closed-loop plan, victory outcome or probability calibration was evaluated."
+  ]
+}

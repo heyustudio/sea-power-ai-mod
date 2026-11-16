@@ -1,0 +1,23 @@
+# Managed adapter scaffold
+
+`SeaPowerAi.Adapter` targets .NET Framework 4.7.2 for the inspected Unity Mono/BepInEx 5 integration path. `SeaPowerAi.Contracts` targets .NET Standard 2.0 and must not reference the game, Unity or BepInEx.
+
+**These are buildable placeholders, not a loadable plugin or functional adapter.** No entry point, Harmony patches, observation capture, transport or commands have been implemented. The v1 wire schema remains an open issue.
+
+Build on Linux or Windows with a .NET 10 SDK:
+
+```text
+dotnet build SeaPowerAi.slnx --configuration Release
+```
+
+Public `Microsoft.NETFramework.ReferenceAssemblies.net472` enables cross-platform compilation. Hosted CI must not need a licensed game installation. A successful build alone does not demonstrate Unity loader/runtime compatibility.
+
+## Local proprietary references — later, only when needed
+
+Copy `GameReferences.props.example` to ignored `GameReferences.local.props` and set `SEA_POWER_GAME_DIR` in the process environment, or pass `-p:GameDir="..."`. Do not modify the example with local paths, enable references in hosted CI, or commit any referenced assemblies. References use `Private=false` to avoid bundling game/loader DLLs.
+
+No build target deploys to `BepInEx/plugins`, rewrites missions, edits Proton settings or launches the game. Installation/testing must be explicit, reversible and separately authorized.
+
+## Platform boundary
+
+The plugin is loaded in the **Windows game process** on both native Windows and Linux/Proton. Do not compile a Linux-native plugin solely because the development host is Linux. Native injection/proxy setup, host process startup and packaging are separate concerns. Future Windows releases must work without Proton/WSL and without requiring an end user to install a development SDK.

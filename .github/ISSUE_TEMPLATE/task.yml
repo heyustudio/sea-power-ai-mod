@@ -1,0 +1,38 @@
+name: Development or research task
+description: Scoped, issue-driven work with acceptance and verification criteria
+title: '[Task] '
+labels: ['type:chore']
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Goal and scope
+      description: Explain the desired outcome, current evidence and explicit non-goals.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Observable completion conditions; separate implementation from in-game/model evidence.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies and related issues
+      placeholder: 'Blocked by #...; parent roadmap #...'
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification, platform and performance
+      description: Tests, Windows/Linux/Proton implications, CPU/allocation/queue budgets, and any authorized live-test needs.
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety and scope
+      options:
+        - label: No secrets or proprietary game files are included; paid/native testing is not implicitly authorized by this issue.
+          required: true

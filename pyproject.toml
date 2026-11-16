@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=77,<81"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sea-power-ai-mod"
+version = "0.1.0.dev0"
+description = "Private Sea Power commander evaluation and development scaffolding"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+sea-power-ai = "sea_power_ai.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["sea_power_ai*"]

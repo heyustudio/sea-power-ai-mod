@@ -1,0 +1,14 @@
+# Research evidence index
+
+Actionable work is tracked in [GitHub issues](https://github.com/heyustudio/sea-power-ai-mod/issues). These files preserve evidence, assumptions and experiment provenance; historical recommendations do not override current issue scope.
+
+- [Current capability/evaluation scope](../COMMANDER_EVALUATION_PLAN.md): one player-side commander, unchanged native benchmarks, prompt/harness tuning without weight updates, then newly authored AI-adversary scenarios after the capability gate.
+- [Native AI audit](../NATIVE_AI_CAPABILITIES.md): implemented unit/formation behavior and incomplete/asymmetric interfaces, based on installed 0.9.2.
+- [Initial feasibility/source research](../RESEARCH_AND_PLAN.md).
+- [Scenario corpus summary](scenario_corpus_summary.json): authored file/feature counts, not scenario conversion.
+- [Decision API probe](DECISION_MODEL_PROBE_2026-11-16.md).
+- [Grounded snapshot evaluation v1](GROUNDED_TASK_EVALUATION_V1.md) and [machine-readable summary](grounded_task_evaluation_v1_summary.json).
+- [Frozen fixture design/reproduction](../evaluation/README.md).
+- [Deferred follow-ups](../FUTURE_FOLLOWUPS.md): two-sided play is outside the current plan.
+
+Raw experiment artifacts remain local/ignored. Do not commit proprietary native files or credentials to improve reproducibility. Record hashes, minimal public metadata and authored fixtures instead. Snapshot acceptance is not game victory, and the same agent authored v1 fixtures/labels; the final capability gate remains open.

@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="adapter/SeaPowerAi.Contracts/SeaPowerAi.Contracts.csproj" />
+  <Project Path="adapter/SeaPowerAi.Adapter/SeaPowerAi.Adapter.csproj" />
+</Solution>

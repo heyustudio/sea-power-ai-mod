@@ -1,0 +1,59 @@
+{
+  "research_date": "2026-11-16",
+  "game_version": "0.9.2",
+  "game_build": "261113",
+  "steam_build": "26651831",
+  "scope": "Built-in original/missions and original/campaigns INIs containing a Mission section; authored file counts, not unique scenario families or live runtime counts",
+  "all_mission_definition_files": 123,
+  "excluded_groups": {
+    "missions/Demo": 4,
+    "missions/Tutorials": 5,
+    "missions/Video Tutorials": 5,
+    "campaigns/campaign-proto-1": 7,
+    "campaigns/linear-campaign-proto-1": 7
+  },
+  "analysis_files": 95,
+  "analysis_groups": {
+    "standalone_intro_legacy_and_campaign_scenario_files": 50,
+    "campaigns/pacific-strike-task-force": 14,
+    "campaigns/south-atlantic-1982-uk": 13,
+    "campaigns/south-atlantic-1982-argentina": 13,
+    "campaigns/strike-group-molniya-campaign": 5
+  },
+  "analysis_features": {
+    "trigger_sections": 1043,
+    "files_with_triggers": 94,
+    "files_with_objective_sections": 89,
+    "files_with_both_opposing_objective_sections": 0,
+    "files_with_trigger_route_replacement": 25,
+    "trigger_route_replacement_keys": 91,
+    "files_with_formation_disband_or_reform_actions": 13,
+    "files_with_unit_enable_disable_actions": 24,
+    "unit_enable_disable_action_keys": 80,
+    "files_with_objective_unhide_or_cancel_actions": 42,
+    "files_with_objective_unhide_actions": 13,
+    "objective_unhide_action_keys": 14,
+    "files_with_variable_set_or_add_actions": 28,
+    "files_with_side_transfer_actions": 9,
+    "side_transfer_action_keys": 11,
+    "files_with_contact_reveal_actions": 18,
+    "contact_reveal_action_keys": 23,
+    "files_with_trigger_airstrike_actions": 4,
+    "files_with_dynamic_unit_generation_fields": 27,
+    "files_with_attack_at_waypoint_macros": 37,
+    "attack_at_waypoint_macros": 225,
+    "files_with_waypoint_loops": 39,
+    "files_with_scheduled_air_operation_routes": 9,
+    "files_with_modern_sides_sections": 35,
+    "files_with_script_module_declarations": 0
+  },
+  "static_runtime_findings": {
+    "configured_max_time_compression": 100,
+    "physics_time_scale_cap": 10,
+    "above_cap_enables_physics_approximation": true,
+    "native_objective_loading_scope": "PlayerSideName + _Objectives",
+    "headless_game_support_verified": false,
+    "live_ai_vs_ai_verified": false,
+    "bit_exact_reproducibility_verified": false
+  }
+}

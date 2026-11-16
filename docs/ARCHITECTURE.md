@@ -1,0 +1,40 @@
+# Architecture and platform boundaries
+
+Status: scaffold and proposed boundaries, not implemented runtime behavior. Actionable scope and acceptance criteria live in [GitHub issues](https://github.com/heyustudio/sea-power-ai-mod/issues).
+
+```text
+Windows Sea Power process (native Windows OR Proton)
+  existing simulation, opponent, missions and native local autonomy
+       ↕ bounded capture/apply at safe main-thread boundaries
+  C# adapter — narrow player-side bridge
+       ↕ versioned, bounded, authenticated local transport
+  external commander process — Python initially
+       ↕ explicit async model calls, no game-thread waiting
+  decision provider (cloud initially)
+
+  Separate cold path: experiment runner / prompt and harness optimization
+```
+
+## Responsibilities
+
+- **Adapter:** player-visible observations, lifecycle IDs, explicit native task parameters, command admission and execution feedback. No cloud credentials, model inference, expensive planning or unbounded serialization on the main thread.
+- **Contracts:** portable versioned envelopes, explicit units and timestamps, no proprietary references. Current draft marker is not a frozen API.
+- **Commander:** directive-aware task/candidate selection, grid/sector summaries, batched atomic judgments, commitment and coordination. One commander per benchmark episode.
+- **Evaluation/optimizer:** immutable run manifests, original scenario opponent/rules, leakage-safe splits, failure diagnosis and bounded prompt/harness experiments. No weight updates. Do not run optimization concurrently with ordinary gameplay by default.
+
+## Windows from the start
+
+- Managed integration target follows the game runtime (`net472` for now), not the external service's SDK.
+- No Linux absolute paths, POSIX-only sockets/signals, shell quoting or WSL assumptions in runtime interfaces. Use process-environment configuration and `Path`/`Path.Combine` as appropriate.
+- Transport is selected through an issue/measurement decision. Loopback TCP/HTTP is a portable starting candidate; Unix sockets are not the only transport.
+- Start with source-based Python development; decide a Windows end-user distribution strategy before release. Do not assume users have Python or a .NET SDK.
+- Keep Steam library discovery, Proton DLL proxy setup, service launch and install/uninstall platform-specific. Never copy or replace loader/proxy files silently.
+- Linux and Windows hosted CI check portable code; manual in-game compatibility/performance tests remain mandatory on each supported platform.
+
+## Data and authority
+
+Respect the player's legitimate sensor picture and released objectives/intelligence. Preserve uncertainty and native contact/reaction mechanics. Commands carry session/snapshot/objective generations and explicit ownership; reject stale, duplicate or unauthorized work. Distinguish queued orders from observed effects and allowed native interruptions.
+
+Natural-language directives define mission intent. Generic code enforces mechanical constraints and compatible actuator/controller ownership. Avoid per-scenario tactical branches. Benchmark scripts and success conditions are not modified to increase scores.
+
+See [performance](PERFORMANCE.md), [development](DEVELOPMENT.md) and [security](../SECURITY.md). Two-sided play is [deferred](../FUTURE_FOLLOWUPS.md); current work must not depend on opposing-controller infrastructure.

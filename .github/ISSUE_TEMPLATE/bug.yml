@@ -1,0 +1,35 @@
+name: Bug or regression
+description: Reproducible integration, policy, platform or performance problem
+title: '[Bug] '
+labels: ['type:bug']
+body:
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and observed behavior
+      description: Distinguish model selection, harness rejection, native task execution and actual game outcome.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      description: Minimal steps without uploading native game files, saves or credentials.
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Linux / Proton
+        - Windows native
+        - Offline tooling / CI
+        - Other or unknown
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions, workload and evidence
+      description: Commit, game/build/loader/Proton versions, unit/track counts, compression, relevant redacted logs and perf measurements. Never include API keys.
