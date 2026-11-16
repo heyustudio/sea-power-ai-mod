@@ -25,7 +25,7 @@ Model/network latency is separate from local CPU time. Provider quota is a ceili
 - Use one lightweight external process initially. No Electron UI, process pool, local model, optimizer, heavyweight ML stack or dashboard during normal gameplay by default.
 - Optimize allocations after measuring attribution; do not make pooled mutable state race-prone merely to reduce a benchmark number.
 - Prefer quiet idle/event-driven behavior. Wall-clock caps still apply under compression. Drop obsolete observations, not accepted irreversible commands without acknowledgment.
-- Native defenses, guidance and immediate safety do not wait for cloud decisions.
+- Verified native defenses, guidance and immediate safety do not wait for cloud decisions. Some player-manual reactions have no equivalent default native automation; see the [role audit](../research/PLAYER_SIDE_AUTOMATION_AUDIT_2026-11-16.md). Any added reaction controller needs separate authorization/design, bounded local execution and explicit evaluation attribution; do not silently enable opponent/debug AI to fill the gap.
 
 ## Required measurements
 

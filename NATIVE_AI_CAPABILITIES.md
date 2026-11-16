@@ -2,6 +2,8 @@
 
 Date: 15 November 2026. Target: the installed **0.9.2 / 261113** build, not an older online description of the game.
 
+**Important player-role correction — 16 November:** the [follow-up role/settings audit](research/PLAYER_SIDE_AUTOMATION_AUDIT_2026-11-16.md) supersedes this document's blanket delegation recommendations wherever player availability was not established. Default player ship/submarine evasion and several submarine/assignment/launch paths are excluded by explicit gates. Aircraft missile evasion, damage control and wire protections have different gates. Implemented/wired native behavior below must not be read as automatically active for player units. See [#29](https://github.com/heyustudio/sea-power-ai-mod/issues/29).
+
 **Scope clarified 16 November:** this is a capability/evidence audit, not a commitment to implement every enemy-control feature below. The active plan is [COMMANDER_EVALUATION_PLAN.md](COMMANDER_EVALUATION_PLAN.md): one commander plays the player role in unchanged native missions, prompts/harness are tuned without weight updates, and capability is assessed before new AI-adversary scenarios are authored. Native-scenario conversion is not a goal; two-sided play is [future follow-up only](FUTURE_FOLLOWUPS.md).
 
 ## Executive finding
@@ -146,7 +148,7 @@ These are **conditional local mechanisms**, affected by platform/data-link/react
 
 Use external coordination for intent and ownership—e.g. which formation investigates versus stays assigned—and retain native coordination within a delegated engagement. Do not run a second per-missile assignment system in parallel with the game's one unless a live test demonstrates a specific need.
 
-## 4. Submarine autonomy: preserve more, not less
+## 4. Submarine machinery: preserve verified player mechanics, not assumed AI delegation
 
 Installed, wired submarine states and supporting routines include:
 
@@ -156,11 +158,11 @@ Installed, wired submarine states and supporting routines include:
 - Torpedo evasion, noisemakers and counter-launch behavior.
 - Clearing datum and reacquiring faded contacts.
 - Firing-range repositioning and missile-guidance depth/speed management.
-- `ApplyWirePreservationLimits`, `HoldCuedFiringConnection`, and grounding precautions.
+- Wire speed/clearance mechanisms, `HoldCuedFiringConnection`, and grounding precautions. **Correction:** the previously named `ApplyWirePreservationLimits` symbol was not found in this assembly; verified consumers are `Submarine.TryGetWireLimits`, `SpeedState.SetSubmarineSpeed` and `Submarine.DepthKeeping`. Automatic wire corrections and guidance-positioning have separate player gates.
 
 The inspected states set depth, telegraph and rudder themselves. A commander that reasserts a requested speed/depth on every update can defeat wire/guidance preservation or emergency behavior.
 
-**Recommended command level:** assign a patrol/search location, contact investigation or explicit engagement authorization; let the native boat manage short-term maneuver, depth/speed safety and weapon guidance.
+**Corrected command boundary:** assign intent and delegate only execution verified for the player's role/settings/state. The ordinary player boat does not receive the entire short-term maneuver/prosecution stack listed above: torpedo evasion, counter-launch, several contact maneuvers, automatic snorkeling and guidance-positioning transitions are gated by a default-off debug override. Native depth/speed wire protections are separate from the non-player-only automatic torpedo-wire controller. Missing manual responsibilities need explicit commands or separately designed/declared local assistance, not an assumption that native AI covers them.
 
 **Not yet established:** a reliable native "search this arbitrary grid polygon" mission interface. A grid patrol would likely be mapped to a route plus policy, with tested native contact-handling behavior underneath.
 
@@ -170,7 +172,7 @@ Do not expose all submarine behaviors in the first playable version. They deserv
 
 ### Aircraft execution
 
-For non-player aircraft, `CanUseAIStates` returns true. For player aircraft it uses the experimental-aircraft-AI option. This reinforces that changing enemy units into player objects is not a harmless control shortcut.
+For non-player aircraft, `CanUseAIStates` returns true. For player aircraft it uses the experimental-aircraft-AI setting on its specific consumers. **This is not a master switch:** the registered player missile-evasion transitions use the separate normal `AircraftMissileEvasion` option (constructor default true), while several engagement transitions use a different debug-backed `AllowAI` gate. This reinforces that changing enemy units into player objects or toggling one global flag is not a harmless control shortcut.
 
 The aircraft state wiring includes formation movement, interception/patrol states, air engagement and surface-attack states. Surface attack has a real internal state machine with ingress, attack-profile and torpedo-approach branches. Native missile-evasion and fuel/ammunition recovery paths also exist.
 
@@ -233,7 +235,7 @@ Assign aircraft → wait for support → launch → assemble/depart
     → transition → applicable attack phase → retreat
 ```
 
-The inspected support-wait, assembly, transition and missile-distribution bodies contain real work. `AI.HandleCarrierFunctions` invokes AEW/CAP/MPA maintenance and automatic airstrike checks; it respects flight-deck AI disablement and inoperable-deck gates.
+The inspected support-wait, assembly, transition and missile-distribution bodies contain real work. `AI.HandleCarrierFunctions` invokes AEW/CAP/MPA maintenance and automatic airstrike checks; it respects flight-deck AI disablement and inoperable-deck gates. **Player-role correction:** this producer explicitly exits for the player taskforce. Its presence does not supply automatic player launch planning; flight-deck execution and separately verified player-available zone/task controllers are distinct.
 
 **Important limitations:** some paths initialize/update targets using actual object positions; `AirStrikeStates.SEAD` has no substantive update body; some state save/load methods are stubs; and the legacy candidate-search path is associated with debug tooling. Bomb/missile/jammer implementations are not proof every combined support mission works correctly.
 
@@ -325,8 +327,8 @@ Owner: commander plan 18
 Movement: route/task controlled by this assignment
 Offense: only authorized engagements under its policy
 Sensors: quiet transit; specified investigation behavior
-Emergency defense: native
-Guidance/wire preservation: native
+Emergency defense: verified native path, or explicit manual/local-controller responsibility
+Guidance/wire protection: verified native mechanics; no assumed player AI wire corrections
 Contact processing: native
 Recovery/abandonment: native event → notify commander
 Completion: identification, contact unavailable, deadline, or cancellation
@@ -355,6 +357,6 @@ Trace native state, active task, ordered versus actual movement/posture, engagem
 
 ## Bottom line
 
-The commander should usually choose **mission intent + formation/asset allocation + sector/route + autonomy policy**. It may authorize a native contact engagement or delegate to a verified patrol/airstrike controller. Native units should retain steering, weapon execution, contact processing and immediate safety/defense behavior.
+The commander should usually choose **mission intent + formation/asset allocation + sector/route + autonomy policy**. It may authorize a native contact engagement or delegate to a verified patrol/airstrike controller. Preserve player-available steering, weapon execution, contact processing and eligible safety/defense mechanics, but explicitly allocate missing player-manual responsibilities. An implemented opponent reaction is not proof of player-side delegation.
 
-For the current evaluation, the main integration work is **fair player observations, reliable generic task execution and repeatable outcome measurement**, not teaching the model how to steer ships or operate individual weapons. Enemy-role delegation/policy differences become relevant only after the capability gate, when new AI-adversary scenarios are authored.
+For the current evaluation, the main integration work is **fair player observations, reliable generic task execution and repeatable outcome measurement**. Player/opponent automation differences constrain that work **now**: determine which decisions the player must supply rather than assuming all short-term execution is native. Any added local controller is declared/evaluated harness assistance. Actual enemy-role integration remains later work for newly authored adversary scenarios after the capability gate.

@@ -24,7 +24,7 @@
 ## Performance and verification
 
 - Read `docs/PERFORMANCE.md` before runtime changes. Bound CPU, allocations, queues, payloads, candidate generation and logging. Use events/deltas and a cold path for optimization; no busy loops or whole-world scans per frame.
-- Preserve native contact processing, steering, weapon execution, guidance and emergency reactions. Observe interruptions instead of blindly resending commands every tick.
+- Preserve verified player-side contact processing, steering, weapon execution, guidance and eligible emergency reactions. Do not assume opponent automation runs for player units; consult `research/PLAYER_SIDE_AUTOMATION_AUDIT_2026-11-16.md`. Never silently enable debug AI/side-control flags. Added local reactions are explicit harness capabilities, not native/model competence. Observe interruptions instead of blindly resending commands every tick.
 - Run `python tools/dev.py check`; run the managed build when its toolchain is available. Report unavailable tooling honestly.
 - Add tests and profiling evidence appropriate to changes. Synthetic microbenchmarks do not replace in-game baseline/regression measurements.
 - Keep CI/model probes offline by default. Hosted CI must never run the game or paid evaluations.

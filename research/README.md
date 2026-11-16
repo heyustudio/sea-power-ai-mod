@@ -4,6 +4,7 @@ Actionable work is tracked in [GitHub issues](https://github.com/heyustudio/sea-
 
 - [Current capability/evaluation scope](../COMMANDER_EVALUATION_PLAN.md): one player-side commander, unchanged native benchmarks, prompt/harness tuning without weight updates, then newly authored AI-adversary scenarios after the capability gate.
 - [Native AI audit](../NATIVE_AI_CAPABILITIES.md): implemented unit/formation behavior and incomplete/asymmetric interfaces, based on installed 0.9.2.
+- [Player-side automation audit](PLAYER_SIDE_AUTOMATION_AUDIT_2026-11-16.md): role/settings/state-gate investigation across player actions and native automation; corrects the assumption that opponent local behavior automatically runs for players. Static evidence, not live validation; tracked in [#29](https://github.com/heyustudio/sea-power-ai-mod/issues/29).
 - [Initial feasibility/source research](../RESEARCH_AND_PLAN.md).
 - [Scenario corpus summary](scenario_corpus_summary.json): authored file/feature counts, not scenario conversion.
 - [Decision API probe](DECISION_MODEL_PROBE_2026-11-16.md).

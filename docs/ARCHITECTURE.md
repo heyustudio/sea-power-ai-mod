@@ -22,6 +22,14 @@ Windows Sea Power process (native Windows OR Proton)
 - **Commander:** directive-aware task/candidate selection, grid/sector summaries, batched atomic judgments, commitment and coordination. One commander per benchmark episode.
 - **Evaluation/optimizer:** immutable run manifests, original scenario opponent/rules, leakage-safe splits, failure diagnosis and bounded prompt/harness experiments. No weight updates. Do not run optimization concurrently with ordinary gameplay by default.
 
+## Player-role automation is not opponent automation
+
+The [static player-role audit](../research/PLAYER_SIDE_AUTOMATION_AUDIT_2026-11-16.md), tracked in [#29](https://github.com/heyustudio/sea-power-ai-mod/issues/29), found default player exclusions in ship/submarine evasion, several submarine tasks and higher-level assignment/launch producers. Other player automation remains native or setting-dependent; aircraft missile evasion has a separate normal option. An implemented AI routine is not a capability guarantee.
+
+Contracts must distinguish **available action**, **automatic producer**, **resolved settings**, **current controller/override** and **observed effect**. Preserve verified native execution, expose missing manual responsibilities explicitly and mark unknown paths unsupported pending evidence. Radio hailing, visual identification and operator-assigned affiliation are distinct actions. Do not invoke hidden-state helpers as model observations or rely on selected-object/keyboard UI state to identify an actor.
+
+Do not enable broad debug AI, change player identity or disable an entire unit AI loop to obtain control. If fast player-manual responsibilities require an added local reaction controller, its policy, information limits, command ownership, timing and performance need a separate design/test decision. It is declared harness assistance, not proof of native automation or model skill. Freeze this automation profile in evaluation manifests; unchanged native mission files alone do not establish parity. Static findings still require authorized runtime confirmation.
+
 ## Windows from the start
 
 - Managed integration target follows the game runtime (`net472` for now), not the external service's SDK.
