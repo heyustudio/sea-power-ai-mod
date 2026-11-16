@@ -3,5 +3,6 @@
   <ItemGroup><Compile Include="../SeaPowerAi.Experiment/FlagLease.cs" Link="FlagLease.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../SeaPowerAi.Experiment/ReferenceSlotLease.cs" Link="ReferenceSlotLease.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../SeaPowerAi.Experiment/NativeTransitPolicy.cs" Link="NativeTransitPolicy.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../SeaPowerAi.Experiment/OperationMetrics.cs" Link="OperationMetrics.cs" /><Compile Include="../SeaPowerAi.Experiment/OperationMetricsJson.cs" Link="OperationMetricsJson.cs" /></ItemGroup>
   <ItemGroup><ProjectReference Include="../SeaPowerAi.Contracts/SeaPowerAi.Contracts.csproj" /></ItemGroup>
 </Project>

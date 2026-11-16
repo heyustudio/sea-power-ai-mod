@@ -35,3 +35,7 @@ Compare baseline game versus adapter-only versus adapter + idle service versus a
 Record game/adapter/service versions, hardware, platform/Proton version, graphics settings, counts, time compression and actual simulation advancement. Validate at 1×, then 5× and 10×. Above the inspected game's 10× physics cap is a separate approximate tier; lower frame rate can also change the game's timestep.
 
 Hosted CI runs cheap offline tests. It cannot certify in-game performance; synthetic throughput is diagnostic only. No automatic perf test may launch the user's game, touch saves or make model calls.
+
+## Optional diagnostic operation attribution
+
+The [bounded operation metrics/proposed verification protocol](OPERATION_METRICS_PROTOCOL.md) separates capture/apply and cold native graph/state calls using nested inclusive/self elapsed-time and optional per-thread allocation histograms. It is explicitly opt-in, offline-tested and compile-tested—not a native performance pass. Unsupported allocation APIs remain unknown; histogram overflow is censored, not a fabricated finite p99. Its on/off calibration and planned workload are distinct from the earlier handoff evidence.

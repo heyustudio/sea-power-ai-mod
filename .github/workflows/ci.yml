@@ -54,5 +54,5 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Build scaffold without game references or deployment
         run: dotnet build SeaPowerAi.slnx --configuration Release
-      - name: Offline lease, contract and arbitration invariants (no game/model)
+      - name: Offline lease, contract, arbitration and metrics invariants (no game/model)
         run: dotnet run --project adapter/SeaPowerAi.Experiment.Tests --configuration Release --no-build

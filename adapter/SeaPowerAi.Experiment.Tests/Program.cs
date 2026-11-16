@@ -56,3 +56,9 @@ foreach (string state in new[] {"Default", "SelectMovementType", "Sprint", "Drif
 foreach (string state in new[] {"ClassifyContact", "TorpedoEvasion", "EmergencySurface", "GuidingMissiles", "PlayerOverride", "Unknown"})
     Require(!NativeTransitPolicy.Compatible("SubmarineStates." + state, false, true), "Non-route/unknown controller interrupts rather than being overridden");
 Console.WriteLine("NativeTransitPolicy offline route/override/mismatch invariants passed (not native runtime proof).");
+SeaPowerAi.Experiment.Tests.OperationMetricsChecks.Run();
+if (args.Length != 0)
+{
+    if (args.Length != 1 || args[0] != "--operation-metrics-fixture") throw new ArgumentException("Unknown offline test option");
+    Console.WriteLine(SeaPowerAi.Experiment.Tests.OperationMetricsChecks.AuthoredFixtureJson());
+}

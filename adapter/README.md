@@ -6,6 +6,8 @@ Contracts now include the [candidate-v1 DTOs, strict bounded JSON codec, validat
 
 The separate diagnostic also has an explicitly consented [classification-only transition handoff probe](../docs/CLASSIFICATION_HANDOFF_EXPERIMENT.md): one owned actor/transition, identity-checked restoration, normal native state exit/entry and conservative interruption handling. Its v1/v2 profiles are distinct from the original native-execution profile; it is not a production command backend or general controller mapper. Builds never install it.
 
+Diagnostic 0.3.0 adds optional [bounded operation timing/allocation metrics](../docs/OPERATION_METRICS_PROTOCOL.md), selected only by `--operation-metrics` / `SPAI_OPERATION_METRICS=yes`. Shared game-free tests exercise the recorder and worker encoder. This instrumentation version has not yet been native-validated; 0.2.1's captured handoff remains separate evidence. No inference or external service is added.
+
 **These are buildable placeholders, not a loadable plugin or functional adapter.** No entry point, Harmony patches, observation capture, transport or commands have been implemented. The v1 wire schema remains an open issue.
 
 Separate from those placeholders, `SeaPowerAi.Experiment` is the [authorized diagnostic-only native-execution experiment](../docs/NATIVE_EXECUTION_EXPERIMENT.md). It builds only with explicit ignored/local Unity/BepInEx references and is not included in the game-free solution. It defaults disabled, does not call a model or network, and is not a distributable commander. `SeaPowerAi.Experiment.Tests` exercises its pure flag-lease logic offline in the ordinary solution/CI. No build automatically installs any DLL.

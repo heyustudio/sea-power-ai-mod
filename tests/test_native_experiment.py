@@ -76,9 +76,12 @@ class NativeExperimentToolsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
             mission = root / "native.ini"; mission.write_text("synthetic native fixture")
-            inherited = {"SPAI_CLASSIFICATION_HANDOFF_CONSENT":"yes"}
+            inherited = {"SPAI_CLASSIFICATION_HANDOFF_CONSENT":"yes", "SPAI_OPERATION_METRICS":"yes"}
             native = launch_environment(inherited, root, root, mission, root / "native.jsonl", "native", "Submarine", 120)
             self.assertNotIn("SPAI_CLASSIFICATION_HANDOFF_CONSENT", native)
+            self.assertNotIn("SPAI_OPERATION_METRICS", native)
+            instrumented = launch_environment(inherited, root, root, mission, root / "instrumented.jsonl", "native", "Submarine", 180, operation_metrics=True)
+            self.assertEqual(instrumented["SPAI_OPERATION_METRICS"], "yes")
             handoff = launch_environment(inherited, root, root, mission, root / "handoff.jsonl", "handoff-sequence", "Submarine", 180)
             self.assertEqual(handoff["SPAI_CLASSIFICATION_HANDOFF_CONSENT"], "yes")
             transit = launch_environment(inherited, root, root, mission, root / "transit.jsonl", "handoff-route-sequence", "Submarine", 180)

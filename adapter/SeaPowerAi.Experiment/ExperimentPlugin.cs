@@ -14,7 +14,7 @@ using UnityEngine;
 namespace SeaPowerAi.Experiment;
 
 /// <summary>Explicitly armed, bounded diagnostic. No transport, inference, enemy observations or automatic install.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.experiment", "Sea Power AI execution experiment", "0.2.1")]
+[BepInPlugin("studio.heyu.seapower.ai.experiment", "Sea Power AI execution experiment", "0.3.0")]
 public sealed class ExperimentPlugin : BaseUnityPlugin
 {
     private const string SupportedHash = "eeced41ce3be33f63d640990dafe8f9206c2826529cd1a35375ea54366439468";
@@ -40,6 +40,10 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
     private object? mission, actor, ownedTask, ownedRoot;
     private MemberInfo? taskStatus;
     private MethodInfo? currentRudder;
+    private OperationMetrics? operationMetrics;
+    private double nextMetricsExport;
+    private bool insideUpdate;
+    private Sample? pendingStop;
     private double? targetLatitude, targetLongitude;
     private bool IsHandoff => mode == "handoff-sequence" || mode == "handoff-route-sequence";
     private bool IsSequence => mode == "sequence" || IsHandoff;
@@ -64,6 +68,7 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
         public bool NativeFlag, Lease, ClassificationGate, OwnedTaskPresent, CommandPositionMatches, ExternalCourseCommand;
         public Unit[] Units = Array.Empty<Unit>();
         public long[] FrameBins = Array.Empty<long>();
+        public OperationMetricsSnapshot? Metrics;
     }
 
     private void Awake()
@@ -97,6 +102,11 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
         var flag = dm!.GetField("_subAIAppliesToPlayer", All)!;
         lease = new FlagLease(() => (bool)flag.GetValue(null), value => flag.SetValue(null, value));
         started = Time.realtimeSinceStartupAsDouble;
+        if (Environment.GetEnvironmentVariable("SPAI_OPERATION_METRICS") == "yes")
+        {
+            operationMetrics = new OperationMetrics(ThreadAllocationCounter.ForRuntime());
+            nextMetricsExport = started + 5;
+        }
         writer = new Thread(WriteLoop) { IsBackground = true, Name = "SeaPowerAi.Experiment.Writer" };
         writer.Start();
         Enqueue(new Sample { Event = "boot", Mode = mode, Detail = profile + "; whole player side; no wire/planner patches; hash validation pending" });
@@ -143,6 +153,52 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
             if (exitWhenDone && writer != null && !writer.IsAlive) { exitWhenDone = false; Application.Quit(); }
             return;
         }
+        insideUpdate = true;
+        var update = Measure(MeasuredOperation.Update);
+        try
+        {
+            UpdateCore();
+            if (!finished) PublishMetrics(false);
+        }
+        finally
+        {
+            update.Dispose();
+            insideUpdate = false;
+            if (finished) { PublishMetrics(true); FlushStop(); }
+        }
+    }
+
+    private OperationMetrics.Scope Measure(MeasuredOperation operation) => operationMetrics == null ? default : operationMetrics.Begin(operation);
+
+    private void PublishMetrics(bool force)
+    {
+        if (operationMetrics == null) return;
+        double now = Time.realtimeSinceStartupAsDouble;
+        if (!force && now < nextMetricsExport) return;
+        nextMetricsExport = now + 5;
+        try
+        {
+            using (Measure(MeasuredOperation.MetricsExport))
+                Enqueue(new Sample { Event = "operation-metrics", Mode = mode, Wall = now - started,
+                    Simulation = lastSimulation, Metrics = operationMetrics.Snapshot() });
+        }
+        catch
+        {
+            // A profiler failure must not change command/lease policy. Stop only the profiler.
+            operationMetrics = null;
+            Enqueue(new Sample { Event = "operation-metrics-error", Mode = mode, Detail = "snapshot_failed", Wall = now - started, Simulation = lastSimulation });
+        }
+    }
+
+    private void FlushStop()
+    {
+        if (pendingStop == null) return;
+        Enqueue(pendingStop); pendingStop = null; // Stop stays the final record for the host watchdog.
+        stopping = true; wake.Set();
+    }
+
+    private void UpdateCore()
+    {
         long workStart = Stopwatch.GetTimestamp();
         frames++;
         int bin = Math.Max(0, Math.Min(1000, (int)Math.Ceiling(Time.unscaledDeltaTime * 1000)));
@@ -171,6 +227,11 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
 
     private void Capture(double now)
     {
+        using (Measure(MeasuredOperation.Capture)) CaptureCore(now);
+    }
+
+    private void CaptureCore(double now)
+    {
         object? taskforce = Read(null, globals!, "_playerTaskforce");
         string currentMission = Convert.ToString(Read(null, globals!, "currentMissionFilePath")) ?? "";
         bool expected = missionPath.Length == 0 || string.Equals(Path.GetFileName(currentMission), Path.GetFileName(missionPath), StringComparison.OrdinalIgnoreCase);
@@ -187,6 +248,7 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
         {
             mission = taskforce; firstMissionTime = sim;
             Array.Clear(frameBins, 0, frameBins.Length); frames = 0; mainTicks = 0; maxMainTicks = 0;
+            operationMetrics?.RequestReset();
         }
         else if (!ReferenceEquals(mission, taskforce) || sim < firstMissionTime) { Finish("mission-generation-changed"); return; }
         var units = (IList)Read(taskforce!, "_taskforceUnits")!;
@@ -195,11 +257,19 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
         {
             firstRunningWall = now;
             Array.Clear(frameBins, 0, frameBins.Length); frames = 0; mainTicks = 0; maxMainTicks = 0;
+            operationMetrics?.RequestReset();
             Emit("simulation-started", "initial simulation advancement; later native overlays may still require acknowledgment; performance window reset", now, sim, Array.Empty<Unit>(), units.Count);
         }
         if (lease!.Active && !(bool)dm!.GetField("_subAIAppliesToPlayer", All)!.GetValue(null)) { Finish("external-native-flag-change"); return; }
         bool nativeEnabled = mode == "native" || mode == "driver" || (IsSequence && sim - firstMissionTime >= 25);
-        if (nativeEnabled && !lease.Active) { lease.Acquire(); Emit("profile-acquired", "global player-side gate enabled; original=" + lease.Original, now, sim, Array.Empty<Unit>(), units.Count); }
+        if (nativeEnabled && !lease.Active)
+        {
+            using (Measure(MeasuredOperation.Apply))
+            {
+                using (Measure(MeasuredOperation.NativeProfileLease)) lease.Acquire();
+                Emit("profile-acquired", "global player-side gate enabled; original=" + lease.Original, now, sim, Array.Empty<Unit>(), units.Count);
+            }
+        }
         var captured = new List<Unit>(Math.Min(16, units.Count));
         foreach (object unit in units)
         {
@@ -222,8 +292,14 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
                 Torpedo = Read(unit, "ThreatingTorpedo") is UnityEngine.Object torpedo && torpedo != null,
                 Missile = Read(unit, "ThreateningMissile") is UnityEngine.Object missile && missile != null });
         }
-        double commandAt = IsSequence ? 55 : 10;
-        double cancelAt = IsSequence ? 85 : 40;
+        bool mutated;
+        using (Measure(MeasuredOperation.Apply)) mutated = ApplyCommands(now, sim);
+        Emit("sample", mutated ? "unit records withheld at mutation boundary; next sample verifies current effects" : "",
+            now, sim, mutated ? Array.Empty<Unit>() : captured.ToArray(), units.Count);
+    }
+
+    private bool ApplyCommands(double now, double sim)
+    {
         bool mutated = false;
         if (classificationGate != null && classificationGate.Active)
         {
@@ -238,12 +314,11 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
                 mutated = true;
             }
         }
-        if (IsDriver && actor != null && !issued && sim - firstMissionTime >= commandAt)
+        if (IsDriver && actor != null && !issued && sim - firstMissionTime >= (IsSequence ? 55 : 10))
         { IssueWaypoint(now, sim); mutated = true; }
-        if (IsDriver && ownedTask != null && !cancelled && sim - firstMissionTime >= cancelAt)
+        if (IsDriver && ownedTask != null && !cancelled && sim - firstMissionTime >= (IsSequence ? 85 : 40))
         { CancelOwnedTask(now, sim, "scheduled-exact-task-cancel"); mutated = true; }
-        Emit("sample", mutated ? "unit records withheld at mutation boundary; next sample verifies current effects" : "",
-            now, sim, mutated ? Array.Empty<Unit>() : captured.ToArray(), units.Count);
+        return mutated;
     }
 
     private void IssueWaypoint(double now, double sim)
@@ -273,7 +348,8 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
             if (candidate.Name == "Create" && candidate.IsGenericMethodDefinition && candidate.GetGenericArguments().Length == 1 &&
                 candidate.GetParameters().Length == 1 && candidate.GetParameters()[0].ParameterType.IsInstanceOfType(graph)) create = candidate;
         if (create == null) throw new MissingMethodException("compatible native Task.Create<T>(owner)");
-        object task = create.MakeGenericMethod(waypoint).Invoke(null, new[] { graph })!;
+        object task;
+        using (Measure(MeasuredOperation.NativeTaskCreate)) task = create.MakeGenericMethod(waypoint).Invoke(null, new[] { graph })!;
         FindField(waypoint, "_baseObject").SetValue(task, actor);
         FindField(waypoint, "_isReachable").SetValue(task, true);
         void SetParameter(string fieldName, object value)
@@ -294,7 +370,7 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
         ownedTask = task;
         ownedRoot = root;
         taskStatus = (MemberInfo?)task.GetType().GetProperty("status", All) ?? FindField(task.GetType(), "status");
-        add!.Invoke(root, new[] { task });
+        using (Measure(MeasuredOperation.NativeTaskInsert)) add!.Invoke(root, new[] { task });
         if (!TaskPresent(root, task)) throw new InvalidOperationException("native-task-membership-not-confirmed");
         Emit("command-admitted", "one 0.5-nmi relative waypoint; existing speed/depth/posture unchanged; effect not yet proven", now, sim, Array.Empty<Unit>(), 0);
         if (handoff != null)
@@ -315,6 +391,7 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
 
     private Action PrepareClassificationHandoff(object unit)
     {
+        using var preparation = Measure(MeasuredOperation.NativeHandoffPrepare);
         object machine = Read(unit, "StateMachine")!;
         object current = Read(machine, "CurrentState")!;
         object baseline = Read(unit, "state_default")!;
@@ -343,7 +420,11 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
         }
         if (original == null || replacement == null || setState == null) throw new InvalidOperationException("missing-classification-transition");
         classificationGate = new ReferenceSlotLease(transitions, selected, original, replacement);
-        return () => { classificationGate.Acquire(); setState.Invoke(machine, new[] { baseline }); };
+        return () =>
+        {
+            using (Measure(MeasuredOperation.NativeHandoffApply))
+            { classificationGate.Acquire(); setState.Invoke(machine, new[] { baseline }); }
+        };
     }
 
     private void CancelOwnedTask(double now, double sim, string reason)
@@ -351,17 +432,18 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
         cancelled = true;
         if (ownedTask != null)
         {
-            ownedRoot!.GetType().GetMethod("DeleteTask", All)!.Invoke(ownedRoot, new[] { ownedTask });
+            using (Measure(MeasuredOperation.NativeTaskCancel)) ownedRoot!.GetType().GetMethod("DeleteTask", All)!.Invoke(ownedRoot, new[] { ownedTask });
             if (TaskPresent(ownedRoot, ownedTask)) throw new InvalidOperationException("owned-task-removal-not-confirmed");
             ownedTask = null;
         }
-        bool released = classificationGate == null || classificationGate.Release();
+        bool released = ReleaseClassificationGate();
         handoffResult = classificationGate == null ? handoffResult : reason + (released ? ";gate-restored" : ";external-transition-preserved");
         Emit("owned-task-cancelled", reason + ";exact-task-absence-confirmed", now, sim, Array.Empty<Unit>(), 0);
     }
 
     private void Emit(string kind, string detail, double now, double sim, Unit[] units, int count)
     {
+        using var telemetry = Measure(MeasuredOperation.Telemetry);
         long threshold = (long)Math.Ceiling(frames * 0.95), cumulative = 0;
         int p95 = 0;
         for (; p95 < 1000; p95++) { cumulative += frameBins[p95]; if (cumulative >= threshold) break; }
@@ -391,24 +473,38 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
     {
         if (finished) return;
         finished = true;
+        using (Measure(MeasuredOperation.Cleanup)) PrepareStop(reason);
+        if (!insideUpdate) { PublishMetrics(true); FlushStop(); }
+    }
+
+    private bool ReleaseClassificationGate()
+    {
+        using (Measure(MeasuredOperation.NativeGateRelease)) return classificationGate == null || classificationGate.Release();
+    }
+
+    private void PrepareStop(string reason)
+    {
         try
         {
             if (ownedTask != null && ownedRoot != null)
             {
-                ownedRoot.GetType().GetMethod("DeleteTask", All)!.Invoke(ownedRoot, new[] { ownedTask });
+                using (Measure(MeasuredOperation.NativeTaskCancel)) ownedRoot.GetType().GetMethod("DeleteTask", All)!.Invoke(ownedRoot, new[] { ownedTask });
                 if (TaskPresent(ownedRoot, ownedTask)) throw new InvalidOperationException("owned-task-removal-not-confirmed");
             }
             ownedTask = null;
         }
         catch (Exception exception) { reason += ";task-release:" + exception.GetType().Name; }
-        try { reason += classificationGate == null || classificationGate.Release() ? ";classification-gate-restored-or-unleased" : ";external-transition-preserved"; }
+        try { reason += ReleaseClassificationGate() ? ";classification-gate-restored-or-unleased" : ";external-transition-preserved"; }
         catch (Exception exception) { reason += ";classification-release:" + exception.GetType().Name; }
-        try { reason += lease != null && lease.Release() ? ";flag-restored-or-unleased" : ";external-flag-change-preserved"; }
+        try
+        {
+            using (Measure(MeasuredOperation.NativeProfileLease))
+                reason += lease != null && lease.Release() ? ";flag-restored-or-unleased" : ";external-flag-change-preserved";
+        }
         catch (Exception exception) { reason += ";flag-release:" + exception.GetType().Name; }
         bool restoredFlag = dm != null && (bool)dm.GetField("_subAIAppliesToPlayer", All)!.GetValue(null);
-        Enqueue(new Sample { Event = "stop", Mode = mode, Detail = reason, NativeFlag = restoredFlag,
-            Wall = Time.realtimeSinceStartupAsDouble - started, Simulation = lastSimulation });
-        stopping = true; wake.Set();
+        pendingStop = new Sample { Event = "stop", Mode = mode, Detail = reason, NativeFlag = restoredFlag,
+            Wall = Time.realtimeSinceStartupAsDouble - started, Simulation = lastSimulation };
     }
     private void OnDestroy() { Finish("plugin-destroyed"); }
     private void OnDisable() { if (writer != null) Finish("plugin-disabled"); }
@@ -436,7 +532,8 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
             using (var text = new StreamWriter(stream, new UTF8Encoding(false)))
             {
                 healthy = true;
-                text.WriteLine("{\"event\":\"verified-loader\",\"profile\":" + Quote(profile) + ",\"assembly_sha256\":\"" + hash + "\",\"stopwatch_frequency\":" + Stopwatch.Frequency + "}");
+                text.WriteLine("{\"event\":\"verified-loader\",\"profile\":" + Quote(profile) + ",\"operation_metrics\":" +
+                    Quote(operationMetrics == null ? "disabled" : "bounded-operations-v1") + ",\"assembly_sha256\":\"" + hash + "\",\"stopwatch_frequency\":" + Stopwatch.Frequency + "}");
                 while (true)
                 {
                     Sample? sample = null;
@@ -465,6 +562,9 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
     }
     private static string Encode(Sample s)
     {
+        if (s.Metrics != null)
+            return "{\"event\":\"operation-metrics\",\"profile\":" + Quote(s.Profile) + ",\"wall_s\":" + s.Wall.ToString("R", CultureInfo.InvariantCulture) +
+                ",\"sim_s\":" + s.Simulation.ToString("R", CultureInfo.InvariantCulture) + ",\"metrics\":" + OperationMetricsJson.Encode(s.Metrics) + "}";
         var b = new StringBuilder();
         b.Append("{\"event\":").Append(Quote(s.Event)).Append(",\"mode\":").Append(Quote(s.Mode)).Append(",\"detail\":").Append(Quote(s.Detail));
         b.Append(",\"owned_task_status\":").Append(Quote(s.OwnedTaskStatus));

@@ -14,6 +14,11 @@ import subprocess
 import threading
 import time
 
+try:
+    from tools.operation_metrics import summarize_operation_metrics
+except ModuleNotFoundError:  # Direct `python tools/native_experiment.py` invocation.
+    from operation_metrics import summarize_operation_metrics
+
 
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -158,12 +163,13 @@ def sample_process(pid: int, seconds: int, output: Path) -> dict:
 
 
 def launch_environment(environment: dict, steam: Path, game: Path, mission: Path, output: Path,
-                       mode: str, kind: str, seconds: int) -> dict:
+                       mode: str, kind: str, seconds: int, operation_metrics: bool = False) -> dict:
     handoff = mode in {"handoff-sequence", "handoff-route-sequence"}
     if mode not in {"observe", "native", "driver", "sequence", "handoff-sequence", "handoff-route-sequence"} or (handoff and kind != "Submarine"):
         raise ValueError("Unsupported native experiment profile/actor")
     result = {k:v for k,v in environment.items() if not re.search(r"AZURE|OPENAI|API_KEY|TOKEN|PASSWORD|SECRET", k, re.I)}
     result.pop("SPAI_CLASSIFICATION_HANDOFF_CONSENT", None)
+    result.pop("SPAI_OPERATION_METRICS", None)
     def wine(path):
         return "Z:" + str(path.resolve()).replace("/", "\\")
     result.update(STEAM_COMPAT_CLIENT_INSTALL_PATH=str(steam),
@@ -175,6 +181,8 @@ def launch_environment(environment: dict, steam: Path, game: Path, mission: Path
                    SPAI_EXIT_WHEN_DONE="yes")
     if handoff:
         result["SPAI_CLASSIFICATION_HANDOFF_CONSENT"] = "yes"
+    if operation_metrics:
+        result["SPAI_OPERATION_METRICS"] = "yes"
     return result
 
 
@@ -193,7 +201,7 @@ def launch_trial(args) -> dict:
     command = [str(args.runtime.resolve()), "--verb=waitforexitandrun", "--", str(args.proton.resolve()), "waitforexitandrun", str(game / "Sea Power.exe")]
     if not all(p.is_file() for p in [args.runtime, args.proton, game / "Sea Power.exe"]):
         raise ValueError("Explicit existing runtime, Proton and game entrypoints required")
-    environment = launch_environment(os.environ, steam, game, mission, telemetry, args.mode, args.kind, args.seconds)
+    environment = launch_environment(os.environ, steam, game, mission, telemetry, args.mode, args.kind, args.seconds, args.operation_metrics)
     environment["SPAI_MANUAL_LOAD"] = "yes"
     started = time.monotonic()
     monitor_stop = threading.Event()
@@ -253,7 +261,8 @@ def launch_trial(args) -> dict:
         monitor_thread.join(timeout=2)
     result = {"mode":args.mode,"name":args.name,"returncode":code,"wall_s":time.monotonic()-started,
               "telemetry_exists":telemetry.exists(),"mission":args.mission,"mission_sha256":args.mission_sha256,
-              "persistent_steam_options_modified":False,"model_calls":0,"cleanup":cleanup}
+              "persistent_steam_options_modified":False,"model_calls":0,"cleanup":cleanup,
+              "operation_metrics":"bounded-operations-v1" if args.operation_metrics else "disabled"}
     with result_path.open("x", encoding="utf-8") as out:
         json.dump(result,out,indent=2)
     return result
@@ -272,8 +281,14 @@ def summarize_trial(path: Path) -> dict:
     stops = [r for r in rows if r.get("event") == "stop"]
     elapsed = samples[-1]["sim_s"]-samples[0]["sim_s"] if samples else 0
     unit_records = [u for sample in samples for u in sample.get("units", [])]
+    operation_metrics = summarize_operation_metrics(rows)
+    if operation_metrics is not None and (headers[0].get("operation_metrics") == "disabled" or
+            ("stopwatch_frequency" in headers[0] and headers[0]["stopwatch_frequency"] != operation_metrics["stopwatch_frequency"])):
+        raise ValueError("Operation metrics disagree with loader measurement metadata")
     return {"schema":1,"raw_trace_sha256":sha256(path),"assembly_sha256":headers[0]["assembly_sha256"],
             "execution_profile":headers[0].get("profile", "not-recorded"),
+            "operation_metrics_declared":headers[0].get("operation_metrics", "not-recorded"),
+            "operation_metrics":operation_metrics,
             "mode":next((r["mode"] for r in rows if "mode" in r),"unknown"),
             "sample_count":len(samples),"observed_simulation_advancement_s":elapsed,
             "event_counts":dict(Counter(r.get("event","unknown") for r in rows)),"transitions":transitions,
@@ -320,6 +335,7 @@ def main() -> int:
     launch.add_argument("--mode", choices=["observe","native","driver","sequence","handoff-sequence","handoff-route-sequence"], required=True)
     launch.add_argument("--kind", choices=["Vessel","Submarine"], default="Submarine")
     launch.add_argument("--seconds", type=int, default=120)
+    launch.add_argument("--operation-metrics", action="store_true", help="Explicit bounded timing/allocation instrumentation; disabled by default")
     launch.add_argument("--manual-load", action="store_true", help="Compatibility flag; normal native UI loading is always required")
     summary = commands.add_parser("summarize")
     summary.add_argument("--input", type=Path, required=True)
