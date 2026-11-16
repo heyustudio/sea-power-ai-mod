@@ -5,7 +5,8 @@ TIME_BOUNDS_US = [0, 1, 2, 4, 8, 16, 32, 64, 125, 250, 375, 500, 750, 1000, 1500
 ALLOCATION_BOUNDS_BYTES = [0, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576]
 OPERATIONS = {"Update", "Capture", "Apply", "NativeProfileLease", "NativeTaskCreate", "NativeTaskInsert", "NativeHandoffPrepare",
               "NativeHandoffApply", "NativeTaskCancel", "NativeGateRelease", "Cleanup", "Telemetry", "MetricsExport"}
-STATUSES = {"available", "api_unavailable", "negative_counter", "runtime_counter_failed", "non_monotonic_counter", "counter_probe_failed"}
+MEASUREMENT_ID = "bounded-operations-v2"
+STATUSES = {"available", "api_unavailable", "negative_counter", "runtime_counter_failed", "non_monotonic_counter", "counter_probe_failed", "counter_owner_mismatch"}
 SERIES = {"inclusive_ticks", "self_ticks", "inclusive_bytes", "self_bytes"}
 LIMIT = 1_000_000
 
@@ -20,6 +21,94 @@ def boolean(value):
     if type(value) is not bool:
         raise ValueError("Invalid operation counter flag")
     return value
+
+
+def conformance(report, status):
+    bindings = {"injected", "bound", "api_absent", "signature_mismatch", "lookup_failed", "bind_failed"}
+    failures = {"counter_rewound", "boundary_rewound", "nonzero_baseline", "no_increase", "below_payload", "above_bound"}
+    reasons = failures | STATUSES | {"not_run", "reader_unavailable", "api_absent", "signature_mismatch", "lookup_failed", "bind_failed",
+                                   "allocation_failed", "owner_mismatch", "scaling_mismatch", "byte_controls_passed"}
+    if (type(report["schema"]) is not int or report["schema"] != 1 or report["probe"] != "retained-byte-controls-v1" or
+            report["binding"] not in bindings or report["implementation"] not in {"injected", "unavailable", "native_internal_call", "managed_or_other"} or
+            report["outcome"] not in {"not_run", "failed", "passed"} or report["reason"] not in reasons or
+            report["owner_guard"] != "enforced" or report["thread_isolation"] != "not_tested" or report["gc_control"] != "not_tested" or
+            type(report["maximum_reads"]) is not int or report["maximum_reads"] != 6 or
+            type(report["payload_limit_bytes"]) is not int or report["payload_limit_bytes"] != 4608):
+        raise ValueError("Unsupported allocation conformance report")
+    for key in ["framework_assembly", "framework_version", "framework_mvid"]:
+        value = report[key]
+        if not isinstance(value, str) or not 1 <= len(value) <= 128 or any(not (ch.isascii() and (ch.isalnum() or ch in "._-")) for ch in value):
+            raise ValueError("Invalid bounded framework identity")
+    reads = integer(report["read_attempts"], 6)
+    payload_total = integer(report["completed_payload_bytes"], 4608)
+    steps = report["steps"]
+    if not isinstance(steps, list) or len(steps) != 3:
+        raise ValueError("Allocation probe step limit")
+    expected_reads, expected_payload = 0, 256 if reads else 0
+    prefix, previous_after = True, None
+    for step, payload in zip(steps, [0, 256, 4096]):
+        if type(step["payload_bytes"]) is not int or step["payload_bytes"] != payload:
+            raise ValueError("Allocation probe payload mismatch")
+        result = step["result"]
+        if result not in failures | {"not_run", "passed", "read_failed_before", "read_failed_after", "allocation_failed"}:
+            raise ValueError("Invalid allocation probe step result")
+        before, after, delta = [step[key] for key in ["before", "after", "delta"]]
+        for value in [before, after, delta]:
+            if value is not None and (type(value) is not int or not -(2**63) <= value <= 2**63-1):
+                raise ValueError("Invalid raw allocation diagnostic reading")
+        expected_delta = after-before if before is not None and after is not None and 0 <= before <= after else None
+        if delta != expected_delta:
+            raise ValueError("Allocation probe delta mismatch")
+        if result == "not_run":
+            if any(value is not None for value in [before, after, delta]):
+                raise ValueError("Unattempted allocation step fabricated readings")
+            prefix = False; continue
+        if not prefix:
+            raise ValueError("Allocation probe resumed after incomplete control")
+        boundary_rewound = previous_after is not None and before is not None and before >= 0 and before < previous_after
+        if boundary_rewound != (result == "boundary_rewound"):
+            raise ValueError("Allocation probe boundary rewind mismatch")
+        if result == "read_failed_before":
+            if (before is not None and before >= 0) or after is not None:
+                raise ValueError("Invalid failed allocation read")
+            expected_reads += 1
+        elif result in {"read_failed_after", "allocation_failed", "boundary_rewound"}:
+            if before is None or before < 0 or (after is not None and (after >= 0 or result != "read_failed_after")):
+                raise ValueError("Invalid partial allocation control")
+            expected_reads += 2 if result == "read_failed_after" else 1
+            if result == "read_failed_after": expected_payload += payload
+        else:
+            if before is None or after is None or min(before, after) < 0:
+                raise ValueError("Missing successful allocation readings")
+            calculated = ("counter_rewound" if after < before else "nonzero_baseline" if payload == 0 and delta else
+                          "no_increase" if payload and delta == 0 else "below_payload" if payload and delta < payload else
+                          "above_bound" if payload and delta > payload+256 else "passed")
+            if result != calculated:
+                raise ValueError("Allocation probe result contradicts readings")
+            expected_reads += 2; expected_payload += payload
+        if result != "passed": prefix = False
+        previous_after = after
+    if reads != expected_reads or payload_total != expected_payload:
+        raise ValueError("Allocation probe resource counters inconsistent")
+    all_passed = all(step["result"] == "passed" for step in steps)
+    scaled = all_passed and abs(steps[2]["delta"]-steps[1]["delta"]-3840) <= 64
+    if report["outcome"] == "passed" and (not scaled or report["reason"] != "byte_controls_passed"):
+        raise ValueError("Invalid allocation conformance pass")
+    if report["outcome"] == "not_run" and (reads or payload_total or any(step["result"] != "not_run" for step in steps)):
+        raise ValueError("Unattempted allocation probe contains measurements")
+    if report["reason"] == "scaling_mismatch" and (not all_passed or scaled):
+        raise ValueError("Invalid allocation scaling failure")
+    if report["outcome"] == "failed":
+        failed = next((step["result"] for step in steps if step["result"] not in {"not_run", "passed"}), None)
+        expected_reasons = ({"scaling_mismatch"} if all_passed and not scaled else {"allocation_failed", "owner_mismatch"} if failed is None else
+                            {"negative_counter", "runtime_counter_failed", "counter_owner_mismatch"} if failed.startswith("read_failed_") else {failed})
+        if report["reason"] not in expected_reasons:
+            raise ValueError("Allocation failure reason contradicts control coverage")
+    if report["binding"] == "bound" and status == "available" and report["outcome"] != "passed":
+        raise ValueError("Unvalidated bound allocation counter advertised as available")
+    if report["outcome"] == "failed" and status == "available":
+        raise ValueError("Failed allocation probe advertised as available")
+    return report
 
 
 def validate_series(series, bounds, samples):
@@ -78,12 +167,21 @@ def _summarize(rows):
     if len(selected) > 256:
         raise ValueError("Operation snapshot count limit")
     previous_epoch, previous, prior_frequency = -1, {}, None
+    prior_version, prior_conformance = None, None
     for _, record in selected:
         metrics = record["metrics"]
-        if (type(metrics["schema"]) is not int or metrics["schema"] != 1 or metrics["measurement"] != "bounded-operations-v1" or
+        version = (metrics["schema"], metrics["measurement"])
+        if (type(metrics["schema"]) is not int or version not in {(1, "bounded-operations-v1"), (2, MEASUREMENT_ID)} or
                 metrics["scope"] != "instrumented_main_thread_only" or metrics["allocation_counter_status"] not in STATUSES or
                 metrics["time_upper_us"] != TIME_BOUNDS_US or metrics["allocation_upper_bytes"] != ALLOCATION_BOUNDS_BYTES):
             raise ValueError("Unsupported operation measurement schema")
+        if prior_version is not None and prior_version != version:
+            raise ValueError("Operation measurement schema changed within capture")
+        prior_version = version
+        report = conformance(metrics["allocation_conformance"], metrics["allocation_counter_status"]) if version[0] == 2 else None
+        if prior_conformance is not None and prior_conformance != report:
+            raise ValueError("Allocation startup conformance changed within capture")
+        prior_conformance = report
         frequency = integer(metrics["stopwatch_frequency"], 1_000_000_000)
         if frequency == 0:
             raise ValueError("Invalid operation clock frequency")
@@ -112,6 +210,8 @@ def _summarize(rows):
             for key in SERIES:
                 bounds = [value*frequency//1_000_000 for value in TIME_BOUNDS_US] if key.endswith("ticks") else ALLOCATION_BOUNDS_BYTES
                 validate_series(operation[key], bounds, samples)
+            if report is not None and (report["outcome"] == "failed" or (report["binding"] != "injected" and report["outcome"] != "passed")) and any(operation[key]["count"] for key in ["inclusive_bytes", "self_bytes"]):
+                raise ValueError("Failed allocation conformance contains measured allocation samples")
             for kind in ["ticks", "bytes"]:
                 inclusive, own = operation["inclusive_"+kind], operation["self_"+kind]
                 if own["count"] > inclusive["count"] or own["maximum"] > inclusive["maximum"] or own["total"] > inclusive["total"]:
@@ -148,6 +248,7 @@ def _summarize(rows):
             "final_snapshot_before_stop": selected[-1][0] == len(rows)-2 and rows[-1].get("event") == "stop",
             "enabled": metrics["enabled"], "faults": metrics["faults"], "reset_pending": metrics["reset_pending"],
             "allocation_counter_status": metrics["allocation_counter_status"], "operations": result,
+            "allocation_conformance": report,
             "limitations": ["Timing is elapsed main-thread scope time, not whole-process CPU or native AI work outside those scopes.",
                             "Inclusive parents overlap children; do not sum them. Self measurements exclude direct child scopes.",
                             "Timing percentile bounds are microseconds; allocation bounds are bytes. Overflow is censored, not a finite percentile.",

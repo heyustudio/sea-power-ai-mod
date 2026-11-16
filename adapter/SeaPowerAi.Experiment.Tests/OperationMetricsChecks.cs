@@ -107,7 +107,7 @@ public static class OperationMetricsChecks
         using (var json = JsonDocument.Parse(OperationMetricsJson.Encode(unavailable.Snapshot())))
         {
             var root = json.RootElement;
-            Check(root.GetProperty("measurement").GetString() == "bounded-operations-v1", "versioned measurement schema");
+            Check(root.GetProperty("measurement").GetString() == OperationMetricsJson.MeasurementId, "versioned measurement schema");
             Check(root.GetProperty("allocation_counter_status").GetString() == "api_unavailable", "JSON preserves unavailable allocations");
             Check(!root.TryGetProperty("passed", out _), "instrumentation does not invent a budget pass");
         }

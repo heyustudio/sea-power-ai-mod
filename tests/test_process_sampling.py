@@ -267,6 +267,14 @@ class LifecycleReaderTests(unittest.TestCase):
             self.assertNotIn("stop", control.snapshot()[0])
             self.assertIn("invalid_lifecycle_clock", control.snapshot()[1])
 
+    def test_runtime_measurement_identity_is_recorded_not_guessed_from_current_tool_version(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name)/"authored.jsonl"; control = SamplingControl(); reader = LifecycleReader()
+            path.write_text('{"event":"verified-loader","operation_metrics":"bounded-operations-v1"}\n')
+            reader.read(path, control, 1)
+            self.assertEqual(reader.operation_metrics_declared, "bounded-operations-v1")
+            self.assertEqual(control.snapshot()[0], {})
+
 
 class NativeSamplerWiringTests(unittest.TestCase):
     def args(self, root):

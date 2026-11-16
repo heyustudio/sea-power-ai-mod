@@ -78,6 +78,7 @@ class LifecycleReader:
         self.disabled = False
         self.discard_line = False
         self.stop_observed_at = None
+        self.operation_metrics_declared = None
 
     def read(self, path: Path, control: SamplingControl, observed_at: float):
         if self.disabled:
@@ -117,6 +118,13 @@ class LifecycleReader:
                 record = json.loads(line)
                 if not isinstance(record, dict):
                     raise ValueError("record_shape")
+                if record.get("event") == "verified-loader" and "operation_metrics" in record:
+                    declared = record["operation_metrics"]
+                    if not isinstance(declared, str) or not 1 <= len(declared) <= 64 or any(not (ch.isascii() and (ch.isalnum() or ch == '-')) for ch in declared):
+                        raise ValueError("measurement_identity")
+                    if self.operation_metrics_declared is not None and declared != self.operation_metrics_declared:
+                        raise ValueError("measurement_identity_changed")
+                    self.operation_metrics_declared = declared
                 # Preserve the watchdog's stop notice even when timing fields are unusable.
                 # Such a record is NOT promoted into a valid alignment marker.
                 if record.get("event") == "stop" and self.stop_observed_at is None and finite(observed_at):

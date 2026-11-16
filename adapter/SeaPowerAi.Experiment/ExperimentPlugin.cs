@@ -14,7 +14,7 @@ using UnityEngine;
 namespace SeaPowerAi.Experiment;
 
 /// <summary>Explicitly armed, bounded diagnostic. No transport, inference, enemy observations or automatic install.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.experiment", "Sea Power AI execution experiment", "0.3.0")]
+[BepInPlugin("studio.heyu.seapower.ai.experiment", "Sea Power AI execution experiment", "0.4.0")]
 public sealed class ExperimentPlugin : BaseUnityPlugin
 {
     private const string SupportedHash = "eeced41ce3be33f63d640990dafe8f9206c2826529cd1a35375ea54366439468";
@@ -533,7 +533,7 @@ public sealed class ExperimentPlugin : BaseUnityPlugin
             {
                 healthy = true;
                 text.WriteLine("{\"event\":\"verified-loader\",\"profile\":" + Quote(profile) + ",\"operation_metrics\":" +
-                    Quote(operationMetrics == null ? "disabled" : "bounded-operations-v1") + ",\"assembly_sha256\":\"" + hash + "\",\"stopwatch_frequency\":" + Stopwatch.Frequency + "}");
+                    Quote(operationMetrics == null ? "disabled" : OperationMetricsJson.MeasurementId) + ",\"assembly_sha256\":\"" + hash + "\",\"stopwatch_frequency\":" + Stopwatch.Frequency + "}");
                 while (true)
                 {
                     Sample? sample = null;

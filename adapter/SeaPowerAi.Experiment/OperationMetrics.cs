@@ -1,7 +1,5 @@
 using System;
 using System.Diagnostics;
-using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Threading;
 
 namespace SeaPowerAi.Experiment;
@@ -11,56 +9,6 @@ public enum MeasuredOperation
     Update, Capture, Apply, NativeProfileLease, NativeTaskCreate, NativeTaskInsert,
     NativeHandoffPrepare, NativeHandoffApply, NativeTaskCancel, NativeGateRelease,
     Cleanup, Telemetry, MetricsExport, Count
-}
-
-/// <summary>Bind once, warm once. Unsupported Mono counters remain unknown, never heap-delta estimates.</summary>
-public sealed class ThreadAllocationCounter
-{
-    private Func<long>? read;
-    public string Status { get; private set; }
-    public ThreadAllocationCounter(Func<long>? read)
-    { this.read = read; Status = read == null ? "api_unavailable" : "available"; }
-
-    public static ThreadAllocationCounter ForRuntime()
-    {
-        ThreadAllocationCounter counter;
-        try
-        {
-            var method = typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", BindingFlags.Public | BindingFlags.Static,
-                null, Type.EmptyTypes, null);
-            counter = new ThreadAllocationCounter(method == null || method.ReturnType != typeof(long) ? null :
-                (Func<long>)Delegate.CreateDelegate(typeof(Func<long>), method));
-            counter.Probe(); // Cold capability/JIT/allocation probe, outside measured callbacks.
-        }
-        catch { counter = new ThreadAllocationCounter(null); }
-        return counter;
-    }
-
-    internal void Probe()
-    {
-        if (!TryRead(out long before)) return;
-        object probe = AllocateProbe();
-        bool known = TryRead(out long after);
-        GC.KeepAlive(probe);
-        if (known && (after < before || after - before < 256)) Invalidate("counter_probe_failed");
-    }
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static object AllocateProbe() => new byte[256];
-
-    public bool TryRead(out long value)
-    {
-        value = 0;
-        if (read == null) return false;
-        try
-        {
-            value = read();
-            if (value >= 0) return true;
-            Invalidate("negative_counter");
-        }
-        catch { Invalidate("runtime_counter_failed"); }
-        return false;
-    }
-    internal void Invalidate(string reason) { read = null; Status = reason; }
 }
 
 public sealed class MetricSeriesSnapshot
@@ -90,9 +38,12 @@ public sealed class OperationMetricsSnapshot
     public readonly long Frequency, Epoch, Faults;
     public readonly bool Enabled, ResetPending;
     public readonly string AllocationCounterStatus;
+    public readonly AllocationConformanceSnapshot AllocationConformance;
     public readonly OperationSnapshot[] Operations;
-    internal OperationMetricsSnapshot(long frequency, long epoch, long faults, bool enabled, bool resetPending, string allocationStatus, OperationSnapshot[] operations)
-    { Frequency = frequency; Epoch = epoch; Faults = faults; Enabled = enabled; ResetPending = resetPending; AllocationCounterStatus = allocationStatus; Operations = operations; }
+    internal OperationMetricsSnapshot(long frequency, long epoch, long faults, bool enabled, bool resetPending, string allocationStatus,
+        AllocationConformanceSnapshot allocationConformance, OperationSnapshot[] operations)
+    { Frequency = frequency; Epoch = epoch; Faults = faults; Enabled = enabled; ResetPending = resetPending;
+        AllocationCounterStatus = allocationStatus; AllocationConformance = allocationConformance; Operations = operations; }
 }
 
 /// <summary>Single-owner-thread, fixed enum/histograms/stack. Begin/Dispose allocate nothing after warmup.</summary>
@@ -254,6 +205,6 @@ public sealed class OperationMetrics
             result[i] = new OperationSnapshot((MeasuredOperation)i, stats.Samples, stats.Dropped, stats.InvalidTime, stats.InvalidAllocation,
                 stats.InclusiveTicks.Snapshot(), stats.SelfTicks.Snapshot(), stats.InclusiveBytes.Snapshot(), stats.SelfBytes.Snapshot());
         }
-        return new OperationMetricsSnapshot(Frequency, epoch, faults, enabled, resetPending, allocations.Status, result);
+        return new OperationMetricsSnapshot(Frequency, epoch, faults, enabled, resetPending, allocations.Status, allocations.ConformanceSnapshot(), result);
     }
 }

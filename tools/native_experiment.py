@@ -15,10 +15,10 @@ import threading
 import time
 
 try:
-    from tools.operation_metrics import summarize_operation_metrics
+    from tools.operation_metrics import MEASUREMENT_ID, summarize_operation_metrics
     from tools.process_sampling import LifecycleReader, SamplingControl, monitor_process
 except ModuleNotFoundError:  # Direct `python tools/native_experiment.py` invocation.
-    from operation_metrics import summarize_operation_metrics
+    from operation_metrics import MEASUREMENT_ID, summarize_operation_metrics
     from process_sampling import LifecycleReader, SamplingControl, monitor_process
 
 
@@ -272,7 +272,8 @@ def launch_trial(args) -> dict:
     result = {"mode":args.mode,"name":args.name,"returncode":code,"wall_s":time.monotonic()-started,
               "telemetry_exists":telemetry.exists(),"mission":args.mission,"mission_sha256":args.mission_sha256,
               "persistent_steam_options_modified":False,"model_calls":0,"cleanup":cleanup,
-              "operation_metrics":"bounded-operations-v1" if args.operation_metrics else "disabled", "process_sampling":sampling_report}
+              "operation_metrics_requested":MEASUREMENT_ID if args.operation_metrics else "disabled",
+              "operation_metrics":reader.operation_metrics_declared or "not-recorded", "process_sampling":sampling_report}
     with result_path.open("x", encoding="utf-8") as out:
         json.dump(result,out,indent=2)
     return result
@@ -293,6 +294,7 @@ def summarize_trial(path: Path) -> dict:
     unit_records = [u for sample in samples for u in sample.get("units", [])]
     operation_metrics = summarize_operation_metrics(rows)
     if operation_metrics is not None and (headers[0].get("operation_metrics") == "disabled" or
+            (headers[0].get("operation_metrics") in {"bounded-operations-v1", MEASUREMENT_ID} and headers[0]["operation_metrics"] != operation_metrics["measurement"]) or
             ("stopwatch_frequency" in headers[0] and headers[0]["stopwatch_frequency"] != operation_metrics["stopwatch_frequency"])):
         raise ValueError("Operation metrics disagree with loader measurement metadata")
     return {"schema":1,"raw_trace_sha256":sha256(path),"assembly_sha256":headers[0]["assembly_sha256"],

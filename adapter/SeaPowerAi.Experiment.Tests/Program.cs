@@ -57,8 +57,11 @@ foreach (string state in new[] {"ClassifyContact", "TorpedoEvasion", "EmergencyS
     Require(!NativeTransitPolicy.Compatible("SubmarineStates." + state, false, true), "Non-route/unknown controller interrupts rather than being overridden");
 Console.WriteLine("NativeTransitPolicy offline route/override/mismatch invariants passed (not native runtime proof).");
 SeaPowerAi.Experiment.Tests.OperationMetricsChecks.Run();
+SeaPowerAi.Experiment.Tests.AllocationConformanceChecks.Run();
 if (args.Length != 0)
 {
-    if (args.Length != 1 || args[0] != "--operation-metrics-fixture") throw new ArgumentException("Unknown offline test option");
-    Console.WriteLine(SeaPowerAi.Experiment.Tests.OperationMetricsChecks.AuthoredFixtureJson());
+    if (args.Length != 1) throw new ArgumentException("Unknown offline test option");
+    if (args[0] == "--operation-metrics-fixture") Console.WriteLine(SeaPowerAi.Experiment.Tests.OperationMetricsChecks.AuthoredFixtureJson());
+    else if (args[0] == "--allocation-conformance-fixture") Console.WriteLine(SeaPowerAi.Experiment.Tests.AllocationConformanceChecks.AuthoredUnavailableFixtureJson());
+    else throw new ArgumentException("Unknown offline test option");
 }

@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 from tools.native_experiment import summarize_trial
-from tools.operation_metrics import ALLOCATION_BOUNDS_BYTES, TIME_BOUNDS_US, summarize_operation_metrics
+from tools.operation_metrics import ALLOCATION_BOUNDS_BYTES, TIME_BOUNDS_US, MEASUREMENT_ID, summarize_operation_metrics
 
 
 def series(value, count, bounds):
@@ -26,6 +26,22 @@ def fixture(value=500, measured_allocations=False):
              "enabled": True, "reset_pending": False, "allocation_counter_status": "available" if measured_allocations else "api_unavailable",
              "time_upper_us": TIME_BOUNDS_US[:], "allocation_upper_bytes": ALLOCATION_BOUNDS_BYTES[:], "operations": [operation]}},
             {"event": "stop"}]
+
+
+def conformance_fixture(failed=True):
+    rows = fixture(measured_allocations=not failed)
+    m = rows[0]["metrics"]; m.update(schema=2, measurement=MEASUREMENT_ID, allocation_counter_status="counter_probe_failed" if failed else "available")
+    def step(payload, before, after, result):
+        return {"payload_bytes": payload, "before": before, "after": after,
+                "delta": after-before if before is not None and after is not None and 0 <= before <= after else None, "result": result}
+    m["allocation_conformance"] = {"schema": 1, "probe": "retained-byte-controls-v1", "binding": "bound", "implementation": "native_internal_call",
+        "framework_assembly": "AuthoredFixture", "framework_version": "1.0.0.0", "framework_mvid": "authored-fixture-not-native",
+        "outcome": "failed" if failed else "passed", "reason": "no_increase" if failed else "byte_controls_passed",
+        "owner_guard": "enforced", "thread_isolation": "not_tested", "gc_control": "not_tested", "maximum_reads": 6, "payload_limit_bytes": 4608,
+        "read_attempts": 4 if failed else 6, "completed_payload_bytes": 512 if failed else 4608,
+        "steps": [step(0,0,0,"passed"),step(256,0,0,"no_increase"),step(4096,None,None,"not_run")] if failed else
+                 [step(0,100,100,"passed"),step(256,100,380,"passed"),step(4096,380,4500,"passed")]}
+    return rows
 
 
 class OperationMetricsTests(unittest.TestCase):
@@ -120,3 +136,57 @@ class OperationMetricsTests(unittest.TestCase):
             rows[0]["stopwatch_frequency"] = 1000
             path.write_text("\n".join(json.dumps(row) for row in rows))
             with self.assertRaises(ValueError): summarize_trial(path)
+
+    def test_v2_failed_probe_preserves_raw_zero_diagnostics_but_no_measured_allocations(self):
+        summary = summarize_operation_metrics(conformance_fixture())
+        self.assertEqual(summary["allocation_conformance"]["reason"], "no_increase")
+        self.assertEqual(summary["allocation_conformance"]["steps"][1]["before"], 0)
+        self.assertEqual(summary["operations"][0]["inclusive_bytes"]["measured_samples"], 0)
+        self.assertIsNone(summary["operations"][0]["inclusive_bytes"]["mean_bytes"])
+
+    def test_v2_byte_controls_do_not_certify_gc_or_thread_isolation(self):
+        report = summarize_operation_metrics(conformance_fixture(False))["allocation_conformance"]
+        self.assertEqual(report["outcome"], "passed")
+        self.assertEqual((report["thread_isolation"], report["gc_control"]), ("not_tested", "not_tested"))
+
+    def test_legacy_v1_probe_failure_does_not_gain_invented_diagnostics(self):
+        rows = fixture(); rows[0]["metrics"]["allocation_counter_status"] = "counter_probe_failed"
+        summary = summarize_operation_metrics(rows)
+        self.assertIsNone(summary["allocation_conformance"])
+        self.assertIsNone(summary["operations"][0]["inclusive_bytes"]["mean_bytes"])
+
+    def test_v2_rejects_forged_control_result_bounds_or_unsupported_claims(self):
+        changes = [lambda m: m.pop("allocation_conformance"),
+                   lambda m: m["allocation_conformance"].update(read_attempts=7),
+                   lambda m: m["allocation_conformance"].update(completed_payload_bytes=100000),
+                   lambda m: m["allocation_conformance"].update(outcome="passed"),
+                   lambda m: m["allocation_conformance"].update(reason="below_payload"),
+                   lambda m: m["allocation_conformance"].update(thread_isolation="passed"),
+                   lambda m: m["allocation_conformance"]["steps"][2].update(before=0),
+                   lambda m: m["allocation_conformance"]["steps"][1].update(delta=256),
+                   lambda m: m["allocation_conformance"]["steps"][1].update(before=True),
+                   lambda m: m.update(allocation_counter_status="available"),
+                   lambda m: m["operations"][0].update(inclusive_bytes=series(0,100,ALLOCATION_BOUNDS_BYTES)),
+                   lambda m: m["allocation_conformance"].update(framework_assembly='unexpected"path')]
+        for change in changes:
+            rows = conformance_fixture(); change(rows[0]["metrics"])
+            with self.assertRaises(ValueError): summarize_operation_metrics(rows)
+
+    def test_v2_cold_conformance_cannot_change_mid_capture(self):
+        first = conformance_fixture()[0]; second = copy.deepcopy(first)
+        second["metrics"]["allocation_conformance"]["framework_version"] = "2.0.0.0"
+        with self.assertRaises(ValueError): summarize_operation_metrics([first,second,{"event":"stop"}])
+
+    def test_v2_negative_reading_and_missing_read_are_diagnostics_not_allocations(self):
+        rows = conformance_fixture(); m = rows[0]["metrics"]; report = m["allocation_conformance"]
+        m["allocation_counter_status"] = "negative_counter"
+        report.update(reason="negative_counter", read_attempts=1, completed_payload_bytes=256)
+        report["steps"][0].update(before=-1, after=None, delta=None, result="read_failed_before")
+        report["steps"][1].update(before=None, after=None, delta=None, result="not_run")
+        summary = summarize_operation_metrics(rows)
+        self.assertEqual(summary["allocation_conformance"]["steps"][0]["before"], -1)
+        self.assertIsNone(summary["operations"][0]["inclusive_bytes"]["mean_bytes"])
+
+    def test_v2_measurement_identity_cannot_silently_change_in_a_capture(self):
+        with self.assertRaises(ValueError):
+            summarize_operation_metrics([fixture()[0],conformance_fixture()[0],{"event":"stop"}])
