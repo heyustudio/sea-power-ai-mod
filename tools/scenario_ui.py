@@ -37,6 +37,8 @@ class GnomeGameWindow:
     def window(self, activate=False):
         windows = json.loads(self.call("ListWindows")[0])
         matches = [w for w in windows if w.get("title") == "Sea Power" and w.get("wm_class") == "steam_app_1286220"]
+        if not matches:
+            raise UiRefused("game_window_not_ready")
         if len(matches) != 1:
             raise UiRefused("exactly_one_game_window_required")
         window = matches[0]
@@ -109,6 +111,7 @@ class AbsoluteInput:
         import fcntl
         self.fcntl = fcntl
         self.desktop = desktop
+        self.expected_window = None
         self.fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
         try:
             for event in (1, 2, 3): fcntl.ioctl(self.fd, 0x40045564, event)
@@ -129,18 +132,24 @@ class AbsoluteInput:
 
     def sync(self): self.event(0, 0, 0)
 
+    def target(self):
+        window = self.desktop.window(activate=True)
+        if self.expected_window is not None and any(window[k] != self.expected_window[k] for k in ("window_id", "pid", "bounds")):
+            raise UiRefused("window_changed_after_screen_guard")
+        return window
+
     def point(self, x, y):
-        window = self.desktop.window(activate=True); monitor = self.desktop.monitors(); b = window["bounds"]
+        window = self.target(); monitor = self.desktop.monitors(); b = window["bounds"]
         if not 0 <= x <= 1 or not 0 <= y <= 1: raise UiRefused("point_outside_window")
         self.event(3, 0, round((b["x"] + x * b["width"]) / monitor["width"] * 65535))
         self.event(3, 1, round((b["y"] + y * b["height"]) / monitor["height"] * 65535)); self.sync()
 
     def click(self, x, y):
-        self.point(x, y); self.desktop.window(activate=True)
+        self.point(x, y); self.target()
         self.event(1, 0x110, 1); self.sync(); time.sleep(0.06); self.event(1, 0x110, 0); self.sync()
 
     def key(self, name):
-        self.desktop.window(activate=True)
+        self.target()
         keys = {"escape": [1], "enter": [28], "tab": [15], "alt+f4": [56, 62], "ctrl+a": [29, 30], "backspace": [14]}
         if name not in keys: raise UiRefused("key_not_allowlisted")
         for code in keys[name]: self.event(1, code, 1)
@@ -178,18 +187,53 @@ def matches(image, reference, anchors, threshold=0.07):
         b = right.convert("L").filter(ImageFilter.FIND_EDGES).point(lambda v: 255 if v >= 64 else 0)
         features = ImageStat.Stat(b).sum[0]
         if features >= 255 * 20:
-            missing = ImageChops.multiply(b, ImageChops.invert(a.filter(ImageFilter.MaxFilter(3))))
-            if ImageStat.Stat(missing).sum[0] / features > 0.25: return False
+            # A bounded GLOBAL capture-pixel shift is allowed. Dilating every edge independently is
+            # unsafe for tiny fonts: different words can then look almost identical.
+            overlap = 0.0
+            for dx in (-2, -1, 0, 1, 2):
+                for dy in (-2, -1, 0, 1, 2):
+                    shifted = ImageChops.offset(a, dx, dy)
+                    intersection = ImageStat.Stat(ImageChops.darker(shifted, b)).sum[0]
+                    union = ImageStat.Stat(ImageChops.lighter(shifted, b)).sum[0]
+                    overlap = max(overlap, intersection / union if union else 1.0)
+            if overlap < 0.55: return False
     return True
+
+
+def validate_recipe(recipe):
+    if type(recipe) is not dict or recipe.get("schema") != 1 or type(recipe.get("steps")) is not list or not 1 <= len(recipe["steps"]) <= 32:
+        raise UiRefused("bounded_recipe_required")
+    if recipe["steps"][-1].get("state") != "active" or recipe["steps"][-1].get("action") is not None:
+        raise UiRefused("scenario_start_recipe_must_end_in_verified_active_state")
+    for step in recipe["steps"]:
+        if type(step) is not dict or step.get("state") not in {"news", "menu", "scenarios", "scenario_selected", "briefing", "layout", "active", "exit_prompt"}:
+            raise UiRefused("state_not_allowlisted")
+        if type(step.get("reference")) is not str or not step["reference"].lower().endswith(".png") or not 1 <= len(step.get("anchors", [])) <= 8:
+            raise UiRefused("bounded_reference_guards_required")
+        if type(step.get("wait_seconds", 180)) not in (int, float) or not 1 <= step.get("wait_seconds", 180) <= 3600:
+            raise UiRefused("bounded_state_watchdog_required")
+        action = step.get("action")
+        if action is None: continue
+        if type(action) is not dict or len(action) != 1: raise UiRefused("action_not_allowlisted")
+        if step["state"] == "active": raise UiRefused("no_gameplay_actions_allowed")
+        if "key" in action:
+            if action["key"] not in {"tab", "enter", "escape", "ctrl+a", "backspace"}: raise UiRefused("key_not_allowlisted")
+        elif "click" in action:
+            point = action["click"]
+            if type(point) is not list or len(point) != 2 or any(type(v) not in (int, float) or not 0 <= v <= 1 for v in point): raise UiRefused("point_outside_window")
+        elif "scroll" in action:
+            scroll = action["scroll"]
+            if type(scroll) is not dict or set(scroll) != {"point", "notches"} or type(scroll["notches"]) is not int or not 1 <= abs(scroll["notches"]) <= 10:
+                raise UiRefused("bounded_scroll_required")
+            if type(scroll["point"]) is not list or len(scroll["point"]) != 2 or any(type(v) not in (int, float) or not 0 <= v <= 1 for v in scroll["point"]): raise UiRefused("point_outside_window")
+        else: raise UiRefused("action_not_allowlisted")
 
 
 def replay(recipe_path, evidence, *, live=False, watchdog=3600):
     if not live: raise UiRefused("explicit_live_required_for_desktop_input")
     from PIL import Image
     recipe = json.loads(recipe_path.read_text())
-    if recipe.get("schema") != 1 or not 1 <= len(recipe.get("steps", [])) <= 32: raise UiRefused("bounded_recipe_required")
-    if recipe["steps"][-1].get("state") != "active" or recipe["steps"][-1].get("action") is not None:
-        raise UiRefused("scenario_start_recipe_must_end_in_verified_active_state")
+    validate_recipe(recipe)
     evidence.mkdir(parents=True, exist_ok=False)
     desktop = GnomeGameWindow(); pointer = None; started = time.monotonic()
     try:
@@ -199,7 +243,11 @@ def replay(recipe_path, evidence, *, live=False, watchdog=3600):
             reference = Image.open(recipe_path.parent / step["reference"]).convert("RGB")
             deadline = min(started + watchdog, time.monotonic() + step.get("wait_seconds", 180))
             while True:
-                image, window = desktop.capture()
+                try: image, window = desktop.capture()
+                except UiRefused as error:
+                    if index==0 and str(error)=="game_window_not_ready" and time.monotonic()<deadline:
+                        time.sleep(0.75); continue
+                    raise
                 if matches(image, reference, step["anchors"]): break
                 if time.monotonic() >= deadline:
                     image.save(evidence / f"{index:02d}-unexpected.png"); raise UiRefused("unexpected_ui_state_no_input_sent")
@@ -209,11 +257,14 @@ def replay(recipe_path, evidence, *, live=False, watchdog=3600):
             if action is None: continue
             if step["state"] == "active" and action != {"key": "alt+f4"}: raise UiRefused("no_gameplay_actions_allowed")
             if pointer is None: pointer = AbsoluteInput(desktop)
+            pointer.expected_window = window
             if set(action) == {"click"}: pointer.click(*action["click"])
             elif set(action) == {"key"}: pointer.key(action["key"])
             elif set(action) == {"scroll"}: pointer.scroll(action["scroll"]["point"], action["scroll"]["notches"])
             else: raise UiRefused("action_not_allowlisted")
-        return {"replay_completed": True, "verified_steps": len(recipe["steps"]), "gameplay_orders": 0}
+        result = {"replay_completed": True, "verified_steps": len(recipe["steps"]), "gameplay_orders": 0, "pid": desktop.pid}
+        with (evidence / "result.json").open("x") as output: json.dump(result, output, indent=2)
+        return result
     finally:
         if pointer is not None: pointer.close()
 
@@ -222,12 +273,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__); commands = parser.add_subparsers(dest="command", required=True)
     sub = commands.add_parser("capture"); sub.add_argument("--output", type=Path, required=True)
     sub = commands.add_parser("replay"); sub.add_argument("--recipe", type=Path, required=True); sub.add_argument("--evidence-dir", type=Path, required=True); sub.add_argument("--live", action="store_true")
+    sub = commands.add_parser("close"); sub.add_argument("--expected-pid", type=int, required=True); sub.add_argument("--live", action="store_true")
     args = parser.parse_args()
     if args.command == "capture":
         if args.output.exists(): raise UiRefused("refusing_existing_capture")
         image, window = GnomeGameWindow().capture(); image.save(args.output)
         print(json.dumps({"captured_game_window": True, "size": image.size, "window_id": window["window_id"]}))
-    else: print(json.dumps(replay(args.recipe, args.evidence_dir, live=args.live)))
+    elif args.command == "replay": print(json.dumps(replay(args.recipe, args.evidence_dir, live=args.live)))
+    else:
+        if not args.live: raise UiRefused("explicit_live_required_for_desktop_input")
+        desktop=GnomeGameWindow();desktop.pid=args.expected_pid;window=desktop.window(activate=True)
+        pointer=AbsoluteInput(desktop)
+        try:
+            pointer.expected_window=window;pointer.key("alt+f4")
+            print(json.dumps({"normal_close_requested":True,"pid":args.expected_pid,"forced_kill":False}))
+        finally: pointer.close()
 
 
 if __name__ == "__main__": main()

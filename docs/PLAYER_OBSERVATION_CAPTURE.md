@@ -1,6 +1,8 @@
 # Bounded read-only player observation capture
 
-Tracking: [#6](https://github.com/heyustudio/sea-power-ai-mod/issues/6), using the unfrozen [candidate contracts](CONTRACTS_V1_DRAFT.md). This is an initial implementation, **not fully native-validated production capture**, a transport, a command backend or a model-driven commander. [One 0.1.0 native read/serialization/UI-comparison case](https://github.com/heyustudio/sea-power-ai-mod/issues/6#issuecomment-6935406740) completed with normal exit/rollback. A [subsequent 0.1.1 run](https://github.com/heyustudio/sea-power-ai-mod/issues/6#issuecomment-6936674357) completed basic capture but exported no classification within its window; the later Whale UI screenshot was after capture ended. **Positive classification lookup is unverified**, not a pass or a proven failure. Plans, native findings and acceptance decisions belong in the issue.
+Tracking: [#6](https://github.com/heyustudio/sea-power-ai-mod/issues/6), using the unfrozen [candidate contracts](CONTRACTS_V1_DRAFT.md). This is an initial implementation, **not fully native-validated production capture**, a transport, a command backend or a model-driven commander. [One 0.1.0 native read/serialization/UI-comparison case](https://github.com/heyustudio/sea-power-ai-mod/issues/6#issuecomment-6935406740) completed with normal exit/rollback. A [subsequent 0.1.1 run](https://github.com/heyustudio/sea-power-ai-mod/issues/6#issuecomment-6936674357) completed basic capture but exported no classification within its window; the later Whale UI screenshot was after capture ended. That historical run remains **inconclusive**, not retroactively passed by later fixes. Plans, native findings and acceptance decisions belong in the issue.
+
+**Current narrow evidence:** [0.1.2 reproduced a live UI/lookup failure; 0.1.3 confirmed the corrected display label](https://github.com/heyustudio/sea-power-ai-mod/issues/6#issuecomment-6937819924), with evidence-driven host stop, normal exit and rollback. The same record verifies a ten-step standalone GNOME scenario replay without MCP/user navigation. Earlier negative/inconclusive runs remain unchanged; this does not establish all contacts/platforms/lifecycle/source boundaries or a performance/combat pass.
 
 ## Code and thread boundary
 
@@ -31,7 +33,7 @@ The initial reader targets assembly SHA-256 `5e9d1a19fb48fefdc1647eeab028021085d
 - Own movement controller and formation control remain Unknown with `controller_not_mapped`; normal aircraft missile-evasion settings are explicitly unknown. Four audited AI gate/settings values and enemy-control=false are recorded without changing them. Changing a recorded setting creates a fresh profile ID. No automatic behavior is asserted merely because a flag is set.
 - Navigation, speed, cancellation and handoff are all Unavailable/BackendNotImplemented. This read-only broker owns no tasks, so its owned-task registry is known empty. This does **not** assert there are no native/user orders. Own native task mapping, player-legitimate alerts and additional resolved settings remain #6 work.
 
-### Display-level classification (0.1.1; not yet native-validated)
+### Display-level classification (initial 0.1.1; corrected 0.1.3 narrow native case)
 
 Only after `Vehicle.Identified.Value` is true may the reader inspect the nullable reported `Vehicle.Class` value. **`IsClassified` is not that gate** in this build: its inspected implementation describes known-side state. The raw reported ID stays private on the main thread; it may encode a species/variant even when the map only says **Whale**.
 
@@ -93,3 +95,15 @@ python3 tools/player_observer.py rollback --manifest "<private-manifest>"
 ```
 
 Compare own position/speed, visible contacts and cached plot estimates against the actual player UI, including a bearing-only case and load/pause/exit behavior. Explicitly acknowledge the Start mission UI and verify sustained advancement rather than calling a loaded/paused overlay gameplay. Check the native module/profile, complete export, normal exit, restored install and original file hashes. Keep raw captures/logs/recordings private and ignored. Neither the summary nor this protocol constitutes actual native acceptance, a performance-budget pass, reaction coverage, model competence or mission victory.
+
+## Reusable UI replay and evidence stop
+
+```text
+python3 tools/scenario_ui.py capture --output <fresh-private-window.png>
+python3 tools/scenario_ui.py replay --recipe <private-authored-recipe.json> --evidence-dir <fresh-private-directory> --live
+python3 tools/observer_evidence.py --input <private-live-jsonl> --label <display-label> --samples 3 --watchdog 3600
+```
+
+The recorded workflow covers optional News dismissal, scenario menu/NATO expansion, a bounded list scroll, exact scenario-selection title, briefing, the actual Start mission overlay, and Tab map layout. Stable local image anchors use both color error and text/edge support so a mostly dark panel cannot make different small labels look equivalent. Captured references contain proprietary UI and are deliberately **not shipped in the repository**. Guard/action validation precedes input; active gameplay states cannot issue actions. Geometry/PID/window/focus changes fail closed. The script observes new states with a modest host wait, never blindly retries input. It requires existing optional GI/Pillow/desktop permissions; no setup, user setting edits or unsafe compositor Eval is performed.
+
+`observer_evidence.py` tails bounded data and waits for consistent label/track/lifecycle observations. Invalidation or sequence gaps reset its streak. It returns **ready_for_ui_review**, not source-fidelity acceptance. The operator/agent then captures the current UI with the standalone backend, verifies the same display label and requests the configured stop file. A clean `hostrequested` footer precedes normal close and hash-checked rollback. A watchdog without the criterion is not success. Labels/criteria live in the host test, not scenario-specific tactical branches in the runtime reader.
