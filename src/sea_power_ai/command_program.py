@@ -207,6 +207,8 @@ class OperationResult:
     task_id:str|None=None
     reason:str=''
     target_result:str=''
+    issued_destination:PointRef|None=None
+    issued_sim_s:float|None=None
 
 
 class Execution:
@@ -214,7 +216,7 @@ class Execution:
     def __init__(self,program:Program,api,snapshot,now_ms,*,max_commands=DEFAULT_MAX_COMMANDS,max_wall_ms=DEFAULT_MAX_WALL_MS,max_sim_s=DEFAULT_MAX_SIM_S,cleanup_wall_ms=DEFAULT_CLEANUP_WALL_MS):
         self.program=program;self.api=api;self.execution_id=uuid.uuid4().hex
         self.epoch=(snapshot['session_id'],snapshot['scene_generation'])
-        self.start_sim=snapshot['simulation_s'];self.last_sim=self.start_sim;self.start_wall=now_ms
+        self.start_sim=snapshot['simulation_s'];self.last_sim=self.start_sim;self.start_wall=now_ms;self.last_wall=now_ms
         self.max_commands=max_commands;self.max_wall_ms=max_wall_ms;self.max_sim_s=max_sim_s
         self.cleanup_wall_ms=cleanup_wall_ms;self.cleanup_started_wall=None
         self.phase='running';self.reason='started';self.results={};self.commands={};self.owned={}
@@ -270,6 +272,8 @@ class Execution:
         command_id='program-'+self.execution_id+'-'+str(self.command_count+1)
         message=self.api.prepare(operation,actor,operand,command_id,snapshot)
         result=OperationResult(operation,actor,command_id,task_id=operand if operation=='release' else None,target_result=target_result)
+        if operation=='navigate':
+            result.issued_destination=PointRef('coordinates',operand['latitude_deg'],operand['longitude_deg']);result.issued_sim_s=snapshot['simulation_s']
         if result_name is not None:self.results[result_name]=result
         self.commands[command_id]=result;self.pending=command_id;self.command_count+=1
         if operation=='release':self.cleanup_attempted.add(operand)
@@ -297,7 +301,7 @@ class Execution:
         if self.phase in ('completed','failed','interrupted'):return None
         if (snapshot['session_id'],snapshot['scene_generation'])!=self.epoch:
             self.phase='interrupted';self.reason='native_lifecycle_changed';return None
-        self.last_sim=snapshot['simulation_s']
+        self.last_sim=snapshot['simulation_s'];self.last_wall=now_ms
         if self.phase!='stopping' and (now_ms-self.start_wall>=self.max_wall_ms or snapshot['simulation_s']-self.start_sim>=self.max_sim_s):
             self.stop('program_budget_exceeded')
         if self.phase=='stopping':return self._cleanup(snapshot,now_ms)
@@ -347,6 +351,8 @@ class Execution:
         return {'program_id':self.program.program_id,'version':self.program.version,'group_id':self.program.group_id,
             'execution_id':self.execution_id,'phase':self.phase,'reason':self.reason,'commands_prepared':self.command_count,
             'started_sim_s':self.start_sim,'elapsed_sim_s':self.last_sim-self.start_sim,'waiting':waiting,
+            'elapsed_wall_ms':self.last_wall-self.start_wall,'remaining_execution_wall_ms':max(0,self.max_wall_ms-(self.last_wall-self.start_wall)),
+            'remaining_execution_sim_s':max(0,self.max_sim_s-(self.last_sim-self.start_sim)),
             'limits':{'ordinary_commands':self.max_commands,'wall_ms':self.max_wall_ms,'simulation_s':self.max_sim_s,'cleanup_wall_ms':self.cleanup_wall_ms},
             'pending_command':self.pending,'owned_task_ids':list(self.owned),'cleanup_confirmed':not self.owned and self.pending is None,
             'results':{name:{'state':r.state,'task_id':r.task_id,'reason':r.reason} for name,r in self.results.items()},'mission_success_claimed':False}

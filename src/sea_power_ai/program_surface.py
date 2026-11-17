@@ -1,10 +1,24 @@
 """Program operations translated to the bounded independent-surface native command path."""
 import json
+import math
 
 from .command_program import OperationFeedback,ProgramError,Scope
 from .commander import distance_nmi
 from .surface_bridge import command_actors
 from .transport import Message,MessageKind
+
+MOTION_HISTORY_FRAMES=8
+MOTION_WINDOW_SIM_S=10
+
+
+def bearing_true_deg(origin,destination):
+    if distance_nmi(origin,destination)<.001:return None
+    a,b=map(math.radians,(origin['latitude_deg'],destination['latitude_deg']));delta=math.radians(destination['longitude_deg']-origin['longitude_deg'])
+    return math.degrees(math.atan2(math.sin(delta)*math.cos(b),math.cos(a)*math.sin(b)-math.sin(a)*math.cos(b)*math.cos(delta)))%360
+
+
+def course_change_deg(course,bearing):
+    return None if course is None or bearing is None else abs((bearing-course+180)%360-180)
 
 
 class SurfaceProgramApi:
@@ -23,18 +37,49 @@ class SurfaceProgramApi:
         value=unit['navigation' if operation=='navigate' else 'cancel_own_task']['availability']
         return None if value==0 else value==2
 
-    def navigation_facts(self,snapshot,scope):
+    def motion_facts(self,snapshot,samples):
+        """Recent owned-position displacement, not hull heading or a turn-rate model."""
+        facts=[];now=snapshot['simulation_s']
+        for unit in snapshot['own_units']:
+            actor=unit['actor_id']
+            if actor not in self.actor_ids:continue
+            previous=next(((sim,points[actor]) for sim,points in samples if 0<now-sim<=MOTION_WINDOW_SIM_S and actor in points),None)
+            position=unit.get('position');start,origin=previous if previous is not None else (None,None)
+            displacement=distance_nmi(origin,position) if origin is not None and position is not None else None
+            facts.append({'actor_id':actor,'course_over_ground_estimate_true_deg':bearing_true_deg(origin,position) if displacement is not None else None,
+                'sample_start_sim_s':start,'sample_end_sim_s':now,'sample_duration_sim_s':now-start if start is not None else None,'displacement_nmi':displacement})
+        return facts
+
+    def navigation_facts(self,snapshot,scope,motion=()):
         """Derived geometry/units, not a route planner or a tactical action recommendation."""
         areas=snapshot.get('mission_areas',{})
         if not areas.get('known'):return []
-        facts=[]
+        facts=[];courses={fact['actor_id']:fact['course_over_ground_estimate_true_deg'] for fact in motion}
         for unit in snapshot['own_units']:
             if unit['actor_id'] not in scope.actors or unit.get('position') is None:continue
             speed=unit.get('speed_knots')
             for area in areas['entries']:
                 distance=distance_nmi(unit['position'],area['center'])
+                bearing=bearing_true_deg(unit['position'],area['center'])
                 facts.append({'actor_id':unit['actor_id'],'area_id':area['area_id'],'distance_to_center_nmi':distance,
+                    'bearing_to_center_true_deg':bearing,'absolute_course_change_to_center_deg':course_change_deg(courses.get(unit['actor_id']),bearing),
                     'observed_speed_knots':speed,'straight_line_eta_sim_s_at_observed_speed':distance/speed*3600 if speed is not None and speed>.1 else None})
+        return facts
+
+    def active_navigation_facts(self,snapshot,execution,motion):
+        facts=[];units={unit['actor_id']:unit for unit in snapshot['own_units']}
+        courses={fact['actor_id']:fact['course_over_ground_estimate_true_deg'] for fact in motion}
+        for name,result in execution.results.items():
+            if result.issued_destination is None or result.state in ('cancelled','rejected') or (result.state=='interrupted' and result.task_id not in execution.owned):continue
+            unit=units.get(result.actor_id);position=None if unit is None else unit.get('position');destination=result.issued_destination.resolve(snapshot)
+            distance=None if position is None else distance_nmi(position,destination)
+            bearing=None if position is None else bearing_true_deg(position,destination)
+            speed=None if unit is None else unit.get('speed_knots')
+            facts.append({'execution_id':execution.execution_id,'result':name,'actor_id':result.actor_id,'command_id':result.command_id,
+                'reported_state':result.state,'task_id':result.task_id,'issued_sim_s':result.issued_sim_s,'issued_destination':destination,
+                'distance_to_issued_destination_nmi':distance,'bearing_to_issued_destination_true_deg':bearing,
+                'absolute_course_change_to_issued_destination_deg':course_change_deg(courses.get(result.actor_id),bearing),
+                'straight_line_eta_sim_s_at_observed_speed':distance/speed*3600 if distance is not None and speed is not None and speed>.1 else None})
         return facts
 
     def prepare(self,operation,actor,operand,command_id,snapshot):

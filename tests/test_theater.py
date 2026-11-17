@@ -8,9 +8,10 @@ import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 from sea_power_ai.theater import TheaterSession
 from sea_power_ai.program_surface import SurfaceProgramApi
+from sea_power_ai.command_program import Execution,compile_program
 from sea_power_ai.surface_bridge import SurfaceSession
 from sea_power_ai.transport import MessageKind
-from test_readonly_bridge import HASH,frame
+from test_readonly_bridge import HASH,frame,invalidation
 from test_surface_bridge import surface_fixture
 from test_commander import feedback
 from test_command_program import active,example
@@ -42,6 +43,8 @@ class TheaterTests(unittest.TestCase):
         self.assertTrue(result['updates'][0]['accepted']);self.assertIs(session.executions['group-1'],execution)
         self.assertEqual(execution.command_count,1);self.assertEqual(session.summary()['decision_1_calls'],0)
         self.assertEqual(execution.summary()['waiting']['deadline_sim_s'],149)
+        self.assertEqual(execution.summary()['remaining_execution_sim_s'],1740)
+        self.assertEqual(execution.summary()['remaining_execution_wall_ms'],540100)
 
     def test_navigation_facts_use_actual_units_and_keep_unknown_eta_unknown(self):
         profile,row=surface_fixture();api=SurfaceProgramApi(profile)
@@ -52,6 +55,47 @@ class TheaterTests(unittest.TestCase):
         self.assertAlmostEqual(facts[0]['straight_line_eta_sim_s_at_observed_speed'],facts[0]['distance_to_center_nmi']/30*3600)
         row['own_units'][0]['speed_knots']=0
         self.assertIsNone(api.navigation_facts(row,api.scope(row))[0]['straight_line_eta_sim_s_at_observed_speed'])
+
+    def test_motion_geometry_handles_date_line_unknown_course_and_large_turns(self):
+        profile,row=surface_fixture();api=SurfaceProgramApi(profile);row['simulation_s']=20
+        row['own_units'][0]['position']={'latitude_deg':0,'longitude_deg':-179.99}
+        samples=[(15,{'actor-1':{'latitude_deg':0,'longitude_deg':179.99}})]
+        motion=api.motion_facts(row,samples)
+        self.assertAlmostEqual(motion[0]['course_over_ground_estimate_true_deg'],90)
+        self.assertEqual(motion[0]['sample_duration_sim_s'],5)
+        row['mission_areas']={'known':True,'entries':[{'area_id':'area-1','center':{'latitude_deg':0,'longitude_deg':179.98}}]}
+        fact=api.navigation_facts(row,api.scope(row),motion)[0]
+        self.assertAlmostEqual(fact['absolute_course_change_to_center_deg'],180)
+        still=api.motion_facts(row,[(15,{'actor-1':row['own_units'][0]['position']})])
+        self.assertIsNone(still[0]['course_over_ground_estimate_true_deg'])
+        self.assertIsNone(api.motion_facts(row,[(1,samples[0][1])])[0]['sample_start_sim_s'])
+
+    def test_active_navigation_geometry_keeps_the_issued_point_when_an_area_moves(self):
+        profile,row=surface_fixture();api=SurfaceProgramApi(profile);raw=example()
+        original={'latitude_deg':30.005,'longitude_deg':40.002}
+        row['mission_areas']={'known':True,'entries':[{'area_id':'area-1','center':original.copy()}]}
+        raw['body']['steps'][0]['destination']={'kind':'area_center','area_id':'area-1'}
+        execution=Execution(compile_program(raw,api.scope(row)),api,row,100)
+        command=json.loads(execution.advance(row,101).payload)
+        row['mission_areas']['entries'][0]['center']={'latitude_deg':31,'longitude_deg':41}
+        fact=api.active_navigation_facts(row,execution,[])[0]
+        self.assertEqual(fact['issued_destination'],original);self.assertEqual(fact['reported_state'],'pending')
+        self.assertEqual(fact['issued_destination'],command['waypoints'][0])
+        self.assertGreater(api.navigation_facts(row,api.scope(row))[0]['distance_to_center_nmi'],fact['distance_to_issued_destination_nmi'])
+
+    def test_motion_history_is_bounded_and_cleared_on_authority_lifecycle_change(self):
+        session,row=self.session()
+        for sim in range(31,45):
+            row['own_units'][0]['position']['longitude_deg']+=.0001;self.observe(session,row,sim)
+        self.assertEqual(len(session.motion_samples),8)
+        motion=session.begin_review().context['own_motion_facts'][0]
+        self.assertIsNotNone(motion['course_over_ground_estimate_true_deg'])
+        session.ingest(frame(MessageKind.INVALIDATE,invalidation(row)),45000)
+        self.assertEqual(len(session.motion_samples),0)
+        row.update(scene_generation=3,simulation_s=0,snapshot_sequence=row['snapshot_sequence']+1)
+        session.ingest(frame(MessageKind.OBSERVATION,row),46000)
+        fresh=session.api.motion_facts(session.native.knowledge(),session.motion_samples)[0]
+        self.assertIsNone(fresh['course_over_ground_estimate_true_deg'])
 
     def test_overdue_reviews_coalesce_without_a_backlog_or_action_ttl(self):
         session,row=self.session();old=session.begin_review();self.observe(session,row,300)

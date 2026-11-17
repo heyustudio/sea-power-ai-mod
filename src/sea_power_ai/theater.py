@@ -5,7 +5,7 @@ import json
 import uuid
 
 from .command_program import DEFAULT_CLEANUP_WALL_MS,DEFAULT_MAX_SIM_S,DEFAULT_MAX_WALL_MS,MAX_WAIT_SIM_S,Execution,ProgramError,compile_program
-from .program_surface import SurfaceProgramApi
+from .program_surface import MOTION_HISTORY_FRAMES,SurfaceProgramApi
 from .transport import MessageKind
 
 
@@ -27,13 +27,15 @@ class TheaterSession:
         self.pending_review=None;self.next_review=None;self.event_sequence=0;self.reviewed_event_sequence=0
         self.events=deque(maxlen=64);self.memory=deque(maxlen=16)
         self.retired=deque(maxlen=8)
+        self.motion_samples=deque(maxlen=MOTION_HISTORY_FRAMES)
 
     def _event(self,kind,simulation_s,**values):
         self.event_sequence+=1;self.events.append({'sequence':self.event_sequence,'simulation_s':simulation_s,'event':kind,**values})
 
     def ingest(self,message,now_ms):
         row=self.native.consume(message)
-        if message.kind==MessageKind.PROFILE:self.api=SurfaceProgramApi(row)
+        if message.kind==MessageKind.PROFILE:
+            self.api=SurfaceProgramApi(row);self.motion_samples.clear()
         elif message.kind==MessageKind.OBSERVATION:
             epoch=(row['session_id'],row['scene_generation'])
             if self.epoch is not None and epoch!=self.epoch:
@@ -43,12 +45,16 @@ class TheaterSession:
                     execution.advance(row,now_ms);self.retired.append(execution.summary())
                 self.executions.clear();self.replacements.clear();self.artifacts.clear();self.memory.clear();self.events.clear()
                 self.event_sequence=self.reviewed_event_sequence=0;self.next_review=None
+                self.motion_samples.clear()
             self.epoch=epoch
+            if self.api is not None and (not self.motion_samples or row['simulation_s']>self.motion_samples[-1][0]):
+                self.motion_samples.append((row['simulation_s'],{u['actor_id']:dict(u['position']) for u in row['own_units'] if u['actor_id'] in self.api.actor_ids and u.get('position') is not None}))
         elif message.kind==MessageKind.FEEDBACK:
             event=SurfaceProgramApi.feedback(row)
             for execution in self.executions.values():execution.receive(event)
             self._event('native_feedback',row['simulation_s'],command_id=event.command_id,state=event.state,reason=event.reason)
         elif message.kind==MessageKind.INVALIDATE:
+            self.motion_samples.clear()
             for execution in self.executions.values():execution.stop('knowledge_invalidated')
         return row
 
@@ -78,11 +84,14 @@ class TheaterSession:
         if not self.review_due():return None
         snapshot=self.native.knowledge();groups=self.groups()
         if not groups:return None
+        motion=self.api.motion_facts(snapshot,self.motion_samples)
         events=[event for event in self.events if event['sequence']>self.reviewed_event_sequence]
         context={'directives':self.directives,'current_snapshot':snapshot,
             'groups':[{'group_id':scope.group_id,'actor_ids':sorted(scope.actors),'supported_operations':sorted(scope.operations)} for scope in groups.values()],
-            'navigation_facts':[fact for scope in groups.values() for fact in self.api.navigation_facts(snapshot,scope)],
-            'navigation_facts_semantics':'Great-circle distance to cached area centers. ETA assumes straight-line travel at observed speed; it excludes turning, terrain and tactical interruptions and is not a clearance/arrival guarantee.',
+            'own_motion_facts':motion,
+            'navigation_facts':[fact for scope in groups.values() for fact in self.api.navigation_facts(snapshot,scope,motion)],
+            'active_navigation_facts':[fact for execution in self.executions.values() for fact in self.api.active_navigation_facts(snapshot,execution,motion)],
+            'navigation_facts_semantics':'Great-circle geometry and straight-line ETA at observed speed, excluding turning, terrain and interruptions. Course over ground estimates recent own displacement over the reported simulation-time sample, not hull heading or a turn-rate/arrival guarantee; absent or negligible motion stays unknown. Active targets are the actual issued operands, not new centers of moving area references; task Running is not goal satisfaction.',
             'active_programs':[{'program':json.loads(execution.program.encoded),'execution':execution.summary()} for execution in self.executions.values()],
             'pending_replacements':[json.loads(program.encoded) for program in self.replacements.values()],
             'events_since_review':events,'omitted_event_count':max(0,self.event_sequence-self.reviewed_event_sequence-len(events)),

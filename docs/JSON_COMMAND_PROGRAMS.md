@@ -18,6 +18,12 @@ Programs compose real multi-step behavior; they are not a closed enum of complet
 
 Ordinary execution deadlines stop new program work, then allow a separate15-second wall-clock grace for late admission and exact-owned release feedback. A confirmed release after budget exhaustion leaves the program failed, not completed; missing feedback leaves pending/owned state explicitly unconfirmed. Focused offline regressions cover this deadline boundary. This follow-up has not been live-exercised and does not change frozen native-v3 evidence.
 
+### Motion, issued targets and remaining time
+
+Current planner context estimates controlled members' recent course over ground from a bounded eight-frame own-position history (only samples within ten simulated seconds). It reports the sample times/displacement; absent or negligible motion stays unknown. This is not hull heading, a fitted turn rate, a route/clearance calculation or a native controller. Great-circle target bearings and angular differences make a large turn visible without choosing a tactic for Terra; straight-line ETA still excludes turning, terrain and interruptions.
+
+For accepted navigation calls, context also reports geometry to the **actual issued operand**, including literal coordinates, result/command identity and reported native state. A later moving-area center does not pretend the already-issued native waypoint moved. Execution summaries expose remaining wall/simulation budgets; continuing an execution does not renew them. These additions have offline coverage, including recorded-own-motion calculation, not a fresh live/model run or evidence that Terra's deadline choices improved.
+
 ## Terra and persistent state
 
 `terra_provider.py` uses Azure v1 Responses with medium reasoning by default, strict JSON output, no provider-side conversation chaining and one request in flight. A review explicitly replaces, continues or stops an exact program ID/version for a group. The shared `azure_http.py` is protocol-neutral transport; phase1 makes no Decision-1 call.
