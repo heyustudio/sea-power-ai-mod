@@ -20,7 +20,7 @@ Research lead retained for that future task: [AlphaStar league/self-play explana
 ## Other optional later work
 
 - Whole-campaign force purchasing, deployment, repair/rearm and campaign navigation; individual campaign-mission instances suffice for current task evaluation.
-- Headless operation and multiple simultaneous game workers, only if runtime compatibility and useful throughput are demonstrated.
+- Running the game engine with rendering disabled and multiple simultaneous game workers, only if runtime compatibility and useful throughput are demonstrated. This is distinct from the commander's required independence from UI panels, selection and human input; that architectural requirement is not deferred.
 
 ## Not a follow-up objective
 

@@ -1,6 +1,6 @@
 # Architecture and platform boundaries
 
-Status: scaffold and proposed boundaries, not implemented runtime behavior. Actionable scope and acceptance criteria live in [GitHub issues](https://github.com/heyustudio/sea-power-ai-mod/issues).
+Goal: a capable AI adversary for a human player, with one commander above native execution. Unchanged player-role missions are the current proving ground, not a requirement to automate the human UI. Actionable scope and acceptance criteria live in [GitHub issues](https://github.com/heyustudio/sea-power-ai-mod/issues); durable direction is in [AGENTS.md](../AGENTS.md). Narrow integration/task pilots exist, not an autonomous whole-mission product.
 
 ```text
 Windows Sea Power process (native Windows OR Proton)
@@ -17,10 +17,10 @@ Windows Sea Power process (native Windows OR Proton)
 
 ## Responsibilities
 
-- **Adapter:** player-visible observations, lifecycle IDs, explicit native task parameters, command admission and execution feedback. No cloud credentials, model inference, expensive planning or unbounded serialization on the main thread.
+- **Adapter:** controlled-side observations and mission intent, lifecycle IDs, explicit native task parameters, command admission and execution feedback. Prefer direct native data/events/caches; no dependency on selected units or rendered UI panels. UI is an audit/cross-check, not the information contract. No cloud credentials, model inference, expensive planning or unbounded serialization on the main thread.
 - **Contracts:** portable versioned envelopes, explicit units and timestamps, no proprietary references. Current draft marker is not a frozen API.
 - The [candidate-v1 contract/arbitration specification](CONTRACTS_V1_DRAFT.md) and game-free validators/codecs distinguish controlled-side knowledge, profile settings, mechanical validity, native task-running and actuator ownership. They do not themselves implement native handoff or a network service.
-- [Portable local transport primitives](LOCAL_TRANSPORT.md) provide authenticated bounded worker-side framing and Python/managed interop checks. The optional [read-only observer bridge](READONLY_BRIDGE.md) applies strict DTO/knowledge validation. The [initial surface task primitive/broker](SURFACE_COMMAND_BACKEND.md) is offline-tested but remains unarmed and disconnected from transport; there is no commander loop yet.
+- [Portable local transport primitives](LOCAL_TRANSPORT.md) provide authenticated bounded worker-side framing and Python/managed interop checks. The optional [read-only observer bridge](READONLY_BRIDGE.md) applies strict DTO/knowledge validation. The separately armed [surface task backend](SURFACE_COMMAND_BACKEND.md) and [bounded commander task loop](SINGLE_COMMANDER.md) have narrow native pilot evidence; broader mission/adversary capability remains unproven.
 - **Commander:** directive-aware task/candidate selection, grid/sector summaries, batched atomic judgments, commitment and coordination. One commander per benchmark episode.
 - **Evaluation/optimizer:** immutable run manifests, original scenario opponent/rules, leakage-safe splits, failure diagnosis and bounded prompt/harness experiments. No weight updates. Do not run optimization concurrently with ordinary gameplay by default.
 
@@ -43,7 +43,7 @@ The goal is an AI-side commander with reusable native execution, not vanilla hum
 
 ## Data and authority
 
-Respect the player's legitimate sensor picture and released objectives/intelligence. Preserve uncertainty and native contact/reaction mechanics. Commands carry session/snapshot/objective generations and explicit ownership; reject stale, duplicate or unauthorized work. Distinguish queued orders from observed effects and allowed native interruptions.
+Use the controlled side's sensor picture, objectives/intelligence and explicitly declared information privileges, without requiring that a human render them first. AI-side permissions need not equal vanilla human controls. Keep cross-side private state and evaluator/future-event truth separate unless explicitly granted by the scenario/profile; preserve uncertainty and native contact/reaction mechanics. Commands carry session/snapshot/objective generations and explicit ownership; reject stale, duplicate or unauthorized work. Distinguish queued orders from observed effects and allowed native interruptions.
 
 Natural-language directives define mission intent. Generic code enforces mechanical constraints and compatible actuator/controller ownership. Avoid per-scenario tactical branches. Benchmark scripts and success conditions are not modified to increase scores.
 

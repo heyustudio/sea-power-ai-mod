@@ -2,13 +2,15 @@
 
 ## Issue-driven work
 
-Start with the [canonical roadmap #1](https://github.com/heyustudio/sea-power-ai-mod/issues/1), then select a scoped child issue. The [performance baseline #4](https://github.com/heyustudio/sea-power-ai-mod/issues/4) and [runtime regression gate #23](https://github.com/heyustudio/sea-power-ai-mod/issues/23) apply before making overhead claims; [Windows packaging #20](https://github.com/heyustudio/sea-power-ai-mod/issues/20) tracks the future native release.
+This is a private hobby project. Follow [AGENTS.md](../AGENTS.md): prioritize useful commander capability and proportionate checks, not production process. Start with the [canonical roadmap #1](https://github.com/heyustudio/sea-power-ai-mod/issues/1), then select a scoped child issue. Use [performance follow-up #4](https://github.com/heyustudio/sea-power-ai-mod/issues/4) for concrete slowdowns or supported overhead claims; old formal regression campaigns are not a prerequisite for each feature. [Windows packaging #20](https://github.com/heyustudio/sea-power-ai-mod/issues/20) is later work, not a per-change release gate.
+
+Prefer simple ownership and one meaningful validation boundary. Locks need an actual shared-state race; repeated internal guards, unchanged-file hashing and speculative integrity/tamper layers need a concrete failure to justify them. Do not build production-style defensive infrastructure around trusted local code.
 
 1. Select an issue with clear scope/acceptance criteria and check its dependencies.
 2. Use a short branch such as `feat/6-player-observations` or `chore/ci-portability`.
 3. Keep changes focused; add verification and performance evidence as appropriate.
 4. Open a PR linking `Closes #...` or explaining partial progress. The issue owns the plan; research docs own evidence.
-5. Merge with squash after checks/review; preserve known-good versions and experiment provenance.
+5. Batch related commits/pushes at coherent checkpoints. Merge only when requested, preserving known-good versions and experiment provenance; do not open a PR or repeat hosted CI for every tiny iteration.
 
 **Repository protection limitation (16 November 2026):** GitHub rejected branch protection for this private repository with HTTP 403, requiring GitHub Pro or public visibility. The repository stays private. CI, CODEOWNERS and this PR workflow exist, but required checks/reviews and force-push/deletion protections are **not server-enforced** on the current plan. Revisit protection if the plan changes; do not make the repository public to work around it. See setup evidence in [#2](https://github.com/heyustudio/sea-power-ai-mod/issues/2).
 
@@ -42,9 +44,11 @@ No SDK is installed automatically by local checks. See [adapter/README.md](../ad
 
 ## Checks and CI
 
-`python tools/dev.py check` performs source/JSON/XML/Markdown sanity, repository/data guardrails and unit tests without network/game/model calls. CI runs Python tests/package smoke checks on Ubuntu and Windows with Python 3.11 and 3.14, and builds the managed solution on both systems. An absent game installation must skip only game-dependent checks, not the entire test suite.
+During iteration, run the affected test module, build or focused probe. Run `python tools/dev.py check` once at a meaningful code-submission checkpoint or for a cross-cutting change, not after every edit. It performs source/JSON/XML/Markdown sanity, repository/data guardrails and unit tests without network/game/model calls. For documentation-only changes, `python tools/dev.py sanity` and a diff/link review suffice; no managed/plugin rebuild or runtime probe is needed.
 
-CI action revisions are pinned. Dependabot proposes action/NuGet/build dependency updates; do not auto-merge runtime/toolchain changes without checking compatibility. Private-repo Actions consume the account's plan minutes; jobs have explicit timeouts/concurrency cancellation and never use Azure secrets.
+CI defaults to **one Ubuntu job with Python 3.11 and .NET 10**, on code changes pushed to `main` or a manual dispatch. Ordinary PR/stacked-branch pushes and documentation-only pushes do not trigger it. A manual `portability` option adds Windows when relevant; do not dispatch it merely for more green checks. Package/release checks and extra Python-version coverage are task-specific rather than routine gates. An absent game installation must skip only game-dependent checks, not the entire test suite. Existing offline tests are retained; this reduces redundant execution, not useful coverage.
+
+CI action revisions are pinned. Dependabot proposes action/NuGet/build dependency updates; do not auto-merge runtime/toolchain changes without checking compatibility. Private-repo Actions consume plan minutes; jobs have explicit timeouts/concurrency cancellation and never use Azure secrets. Avoid repeated polling/retriggering of unchanged runs; use local targeted feedback instead.
 
 Before committing, stage only intended source/docs and run `python tools/check_repository.py --staged`. This checks indexed content, not just working-tree copies. The guard is a backstop, not a substitute for reviewing the staged paths/diff.
 

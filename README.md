@@ -2,7 +2,11 @@
 
 Private development of a model-assisted commander for **Sea Power: Naval Combat in the Missile Age**, for personal gameplay.
 
-**Current objective:** evaluate one commander playing the **player's role in unchanged native scenarios**, tuning prompts and harness—not model weights. After demonstrated capability, author **new scenarios** with it as the adversary.
+This is a private hobby project, not a production or broad-distribution effort. Prefer simple implementation, targeted checks and occasional compact CI over defensive scaffolding and exhaustive validation campaigns.
+
+**Goal:** a capable, adaptable AI commander that serves as an adversary to a human player, using native game execution without depending on the human player's UI.
+
+**Current proving ground:** evaluate one commander playing the **player's role in unchanged native scenarios**, tuning prompts and harness—not model weights. After demonstrated capability, author **new scenarios** with it as the adversary. The benchmark role is not the final product architecture; see [agent instructions](AGENTS.md).
 
 Native-scenario conversion and enemy-script takeover are not goals. Two-sided play/self-play is deferred, not a prerequisite. The game, native opponents, objectives and scoring remain unchanged during benchmark runs.
 

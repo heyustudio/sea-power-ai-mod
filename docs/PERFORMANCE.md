@@ -1,4 +1,6 @@
-# Performance is a release criterion
+# Performance for responsive gameplay
+
+This private hobby project needs a responsive game, not a production certification process. The budgets below are reference candidates for concrete performance work, not mandatory per-change gates. Prefer simple ownership and bounded work; add synchronization, instrumentation and measurements only where a real behavior or slowdown warrants them. See the [development discipline](../AGENTS.md).
 
 The game is CPU-demanding. The adapter and external commander must be cheap when idle, bounded during decisions and measurable independently of the game's own work. These are **initial proposed budgets**, not measured achievements or promises. Establish an in-game baseline and adjust explicitly in the performance issues.
 
