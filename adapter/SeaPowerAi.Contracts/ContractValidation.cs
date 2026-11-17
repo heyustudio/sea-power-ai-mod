@@ -164,7 +164,7 @@ public static class ContractValidation
 
     public static string? Briefing(MissionBriefing? briefing)
     {
-        if (briefing==null || briefing.ExtensionData!=null || briefing.Source!="native_side_cache" || !Token(briefing.ReasonCode) || briefing.TextChunks==null ||
+        if (briefing==null || briefing.ExtensionData!=null || (briefing.Source!="native_side_cache" && briefing.Source!="native_start_orders") || !Token(briefing.ReasonCode) || briefing.TextChunks==null ||
             briefing.TextChunks.Length>64 || (!briefing.Known && briefing.TextChunks.Length!=0)) return "invalid_mission_briefing";
         int length=0;bool nonblank=false;
         foreach (string? chunk in briefing.TextChunks)

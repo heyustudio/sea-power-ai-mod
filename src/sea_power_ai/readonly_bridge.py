@@ -92,7 +92,7 @@ def validate_profile(profile, expected_hash):
         elif setting['code']=='player_objectives_ui':
             if setting.get('value')!='ui-visible-v0':raise TransportError('unsupported_player_objective_projection')
         elif setting['code']=='mission_briefing':
-            if setting.get('value')!='native-side-cache-v0':raise TransportError('unsupported_mission_briefing')
+            if setting.get('value') not in ('native-side-cache-v0','native-side-intent-v1'):raise TransportError('unsupported_mission_briefing')
         elif setting["code"] in {"unit_metadata_cache_version", "unit_catalog_revision"}:
             if type(setting.get("value")) is not str or re.fullmatch(r"-?[0-9]{1,10}", setting["value"]) is None or not -2147483648 <= int(setting["value"]) <= 2147483647:
                 raise TransportError("invalid_metadata_revision")
@@ -113,7 +113,7 @@ def objective_mode(profile):
 
 
 def briefing_mode(profile):
-    return type(profile) is dict and type(profile.get('native_settings')) is list and any(type(s) is dict and s.get('code')=='mission_briefing' and s.get('known') is True and s.get('value')=='native-side-cache-v0' for s in profile['native_settings'])
+    return type(profile) is dict and type(profile.get('native_settings')) is list and any(type(s) is dict and s.get('code')=='mission_briefing' and s.get('known') is True and s.get('value') in ('native-side-cache-v0','native-side-intent-v1') for s in profile['native_settings'])
 
 
 def intent_mode(profile):return objective_mode(profile) or briefing_mode(profile)
@@ -122,7 +122,7 @@ def intent_mode(profile):return objective_mode(profile) or briefing_mode(profile
 def validate_briefing(value):
     fields(value,{'known','source','reason_code','text_chunks'})
     chunks=value['text_chunks']
-    if type(value['known']) is not bool or value['source']!='native_side_cache' or not token(value['reason_code']) or type(chunks) is not list or len(chunks)>64 or (not value['known'] and chunks):
+    if type(value['known']) is not bool or value['source'] not in ('native_side_cache','native_start_orders') or not token(value['reason_code']) or type(chunks) is not list or len(chunks)>64 or (not value['known'] and chunks):
         raise TransportError('invalid_mission_briefing')
     total=0
     for chunk in chunks:

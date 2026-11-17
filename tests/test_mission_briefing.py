@@ -42,12 +42,13 @@ class MissionBriefingTests(unittest.TestCase):
         with self.assertRaises(TransportError):session.consume(frame(MessageKind.OBSERVATION,row))
 
     def test_briefing_feature_preserves_unknown_and_lifecycle_contracts(self):
-        profile,row=native_intent();row['mission_briefing'].update(known=False,reason_code='native_briefing_unavailable',text_chunks=[])
+        profile,row=native_intent();profile['native_settings'][-1]['value']='native-side-intent-v1'
+        row['mission_briefing'].update(known=False,reason_code='native_briefing_unavailable',text_chunks=[])
         session=ReadOnlySession(HASH);session.consume(frame(MessageKind.PROFILE,profile));session.consume(frame(MessageKind.OBSERVATION,row))
         self.assertFalse(session.knowledge()['mission_briefing']['known'])
         session.consume(frame(MessageKind.INVALIDATE,invalidation(row)));self.assertIsNone(session.knowledge())
         row.update(scene_generation=3,snapshot_sequence=2,objective_generation=1,simulation_s=0)
-        row['mission_briefing'].update(known=True,reason_code='native_side_briefing',text_chunks=['New mission orders.'])
+        row['mission_briefing'].update(known=True,source='native_start_orders',reason_code='native_initial_orders',text_chunks=['New mission orders.'])
         session.consume(frame(MessageKind.OBSERVATION,row));self.assertTrue(session.knowledge()['mission_briefing']['known'])
 
     def test_invalid_chunks_are_rejected_at_the_wire_boundary(self):

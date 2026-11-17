@@ -236,14 +236,21 @@ namespace SeaPower
         public static bool Exists=true;
         public static bool InstanceExists(bool log) => log ? throw new Exception("must not enable native debug logging") : Exists;
         public static T Instance => !Exists ? throw new Exception("must not create a singleton") : typeof(T)==typeof(UnitMetadataProvider) ? (T)(object)UnitMetadataProvider.Fixture :
-            typeof(T)==typeof(MissionManager) ? (T)(object)MissionManager.Fixture : typeof(T)==typeof(EventLog) ? (T)(object)EventLog.Fixture : throw new Exception("must not create a singleton");
+            typeof(T)==typeof(MissionManager) ? (T)(object)MissionManager.Fixture : typeof(T)==typeof(EventLog) ? (T)(object)EventLog.Fixture :
+            typeof(T)==typeof(SceneCreator) ? (T)(object)SceneCreator.Fixture : typeof(T)==typeof(LanguageResourceHandler) ? (T)(object)LanguageResourceHandler.Fixture : throw new Exception("must not create a singleton");
     }
     public sealed class OptionsManager
     {
         public static bool UseNatoNames=true;
         public static bool NatoUnitNamesEnabled => Singleton<OptionsManager>.Exists ? UseNatoNames : throw new Exception("must not create options");
     }
-    public sealed class IniHandler {public static int CacheVersion {get;set;}}
+    public sealed class IniHandler
+    {
+        public static int CacheVersion {get;set;}
+        public System.Collections.Generic.Dictionary<(string,string),string> Values=new System.Collections.Generic.Dictionary<(string,string),string>();
+        public string readValue(string section,string key,string fallback,bool performLogging)
+        {if (performLogging) throw new Exception("capture must not emit native INI logs");return Values.TryGetValue((section,key),out var value) ? value : fallback;}
+    }
     public readonly struct SourcedProperty<T>
     {
         private readonly T value;private readonly bool released;

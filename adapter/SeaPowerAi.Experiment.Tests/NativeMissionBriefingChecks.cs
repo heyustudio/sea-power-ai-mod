@@ -42,12 +42,31 @@ namespace SeaPowerAi.Experiment.Tests
             Check(updated.ObjectiveGeneration==2 && updated.SceneGeneration==snapshot.SceneGeneration && updated.ExecutionProfileId==snapshot.ExecutionProfileId,"intent revision preserves actor/scene/profile lifetime");
             source.Invalidate();SeaPower.EventLog.Fixture.MissionBriefing.Value="";
             Check(!source.Capture().Observation!.MissionBriefing!.Known,"new scene never restores an old briefing from adapter memory");
+            SeaPower.SceneCreator.Fixture.PlayerSideName="Taskforce2";
+            SeaPower.SceneCreator.Fixture.MissionIni.Values[("Language_en","Taskforce2StartMessage")]="Initial orders for the controlled side.";
+            SeaPower.SceneCreator.Fixture.MissionIni.Values[("Language_en","Taskforce1StartMessage")]="Another side's private orders.";
+            SeaPower.LanguageResourceHandler.Fixture.Language="fr";
+            var initialOrders=reader.Capture();
+            Check(initialOrders.Known && initialOrders.Source=="native_start_orders" && string.Concat(initialOrders.TextChunks)=="Initial orders for the controlled side.",
+                "empty legacy cache falls back to actual side initial orders in loaded mission memory, including language fallback");
+            SeaPower.SceneCreator.Fixture.MissionIni.Values.Clear();SeaPower.LanguageResourceHandler.Fixture.Language="en";
             Console.WriteLine("Native mission briefing checks passed (authored native cache; no UI/game/model).");
         }
     }
 }
 namespace SeaPower
 {
+    public sealed class SceneCreator
+    {
+        public static SceneCreator Fixture=new SceneCreator();
+        public IniHandler MissionIni {get;}=new IniHandler();
+        public string PlayerSideName {get;set;}="Taskforce1";
+    }
+    public sealed class LanguageResourceHandler
+    {
+        public static LanguageResourceHandler Fixture=new LanguageResourceHandler();
+        public string Language {get;set;}="en";
+    }
     public sealed class BriefingTextValue {public string Value {get;set;}="";}
     public sealed class EventLog
     {
