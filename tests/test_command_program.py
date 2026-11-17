@@ -55,6 +55,7 @@ class CommandProgramTests(unittest.TestCase):
         self.assertEqual(release['source_snapshot_sequence'],8);self.assertEqual(release['objective_generation'],2)
         native_feedback(execution,release,9,'exact_native_task_absence_confirmed');execution.advance(snapshot,20101)
         self.assertEqual(execution.phase,'completed');self.assertTrue(execution.summary()['cleanup_confirmed'])
+        self.assertEqual(execution.summary()['results']['move']['reason'],'exact_native_task_absence_confirmed')
         self.assertFalse(execution.summary()['mission_success_claimed'])
 
     def test_unknown_wait_and_branch_never_become_success_or_else_execution(self):

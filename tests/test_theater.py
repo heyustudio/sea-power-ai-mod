@@ -7,6 +7,7 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 from sea_power_ai.theater import TheaterSession
+from sea_power_ai.program_surface import SurfaceProgramApi
 from sea_power_ai.surface_bridge import SurfaceSession
 from sea_power_ai.transport import MessageKind
 from test_readonly_bridge import HASH,frame
@@ -40,6 +41,17 @@ class TheaterTests(unittest.TestCase):
         result=session.accept_review(ticket,review(action='continue'),60001)
         self.assertTrue(result['updates'][0]['accepted']);self.assertIs(session.executions['group-1'],execution)
         self.assertEqual(execution.command_count,1);self.assertEqual(session.summary()['decision_1_calls'],0)
+        self.assertEqual(execution.summary()['waiting']['deadline_sim_s'],149)
+
+    def test_navigation_facts_use_actual_units_and_keep_unknown_eta_unknown(self):
+        profile,row=surface_fixture();api=SurfaceProgramApi(profile)
+        row['own_units'][0].update(position={'latitude_deg':0,'longitude_deg':0},speed_knots=30)
+        row['mission_areas']={'known':True,'entries':[{'area_id':'area-1','center':{'latitude_deg':1,'longitude_deg':0}}]}
+        facts=api.navigation_facts(row,api.scope(row))
+        self.assertAlmostEqual(facts[0]['distance_to_center_nmi'],60.04046,places=4)
+        self.assertAlmostEqual(facts[0]['straight_line_eta_sim_s_at_observed_speed'],facts[0]['distance_to_center_nmi']/30*3600)
+        row['own_units'][0]['speed_knots']=0
+        self.assertIsNone(api.navigation_facts(row,api.scope(row))[0]['straight_line_eta_sim_s_at_observed_speed'])
 
     def test_overdue_reviews_coalesce_without_a_backlog_or_action_ttl(self):
         session,row=self.session();old=session.begin_review();self.observe(session,row,300)

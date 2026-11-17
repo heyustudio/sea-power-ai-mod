@@ -2,6 +2,7 @@
 import json
 
 from .command_program import OperationFeedback,ProgramError,Scope
+from .commander import distance_nmi
 from .surface_bridge import command_actor
 from .transport import Message,MessageKind
 
@@ -21,6 +22,20 @@ class SurfaceProgramApi:
         if unit is None:return None
         value=unit['navigation' if operation=='navigate' else 'cancel_own_task']['availability']
         return None if value==0 else value==2
+
+    def navigation_facts(self,snapshot,scope):
+        """Derived geometry/units, not a route planner or a tactical action recommendation."""
+        areas=snapshot.get('mission_areas',{})
+        if not areas.get('known'):return []
+        facts=[]
+        for unit in snapshot['own_units']:
+            if unit['actor_id'] not in scope.actors or unit.get('position') is None:continue
+            speed=unit.get('speed_knots')
+            for area in areas['entries']:
+                distance=distance_nmi(unit['position'],area['center'])
+                facts.append({'actor_id':unit['actor_id'],'area_id':area['area_id'],'distance_to_center_nmi':distance,
+                    'observed_speed_knots':speed,'straight_line_eta_sim_s_at_observed_speed':distance/speed*3600 if speed is not None and speed>.1 else None})
+        return facts
 
     def prepare(self,operation,actor,operand,command_id,snapshot):
         # Scope/operation/reference validation happened at program acceptance. This adapter

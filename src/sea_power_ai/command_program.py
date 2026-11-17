@@ -16,6 +16,10 @@ from .commander import distance_nmi
 OPERATIONS=('navigate','release')
 RESULT_STATES=('pending','admitted','running','rejected','interrupted','cancelled')
 OBJECTIVE_STATES={'active':1,'completed':2,'failed':3,'cancelled':4}
+DEFAULT_MAX_COMMANDS=16
+DEFAULT_MAX_WALL_MS=600000
+DEFAULT_MAX_SIM_S=1800
+MAX_WAIT_SIM_S=3600
 
 
 class ProgramError(ValueError):pass
@@ -171,7 +175,7 @@ def compile_program(raw,scope:Scope)->Program:
             return Node(kind,operation=operation,result=result,task_result=reference)
         if kind=='wait':
             _fields(value,('type','until','timeout_sim_s'))
-            if not number(value['timeout_sim_s']) or not 0<value['timeout_sim_s']<=3600:raise ProgramError('invalid_wait_timeout')
+            if not number(value['timeout_sim_s']) or not 0<value['timeout_sim_s']<=MAX_WAIT_SIM_S:raise ProgramError('invalid_wait_timeout')
             return Node(kind,predicate=predicate(value['until']),timeout_sim_s=value['timeout_sim_s'])
         if kind=='branch':
             _fields(value,('type','condition','then','else'))
@@ -206,10 +210,10 @@ class OperationResult:
 
 class Execution:
     """Single-owner/event-driven interpreter; API prepares existing native commands only."""
-    def __init__(self,program:Program,api,snapshot,now_ms,*,max_commands=16,max_wall_ms=600000,max_sim_s=1800):
+    def __init__(self,program:Program,api,snapshot,now_ms,*,max_commands=DEFAULT_MAX_COMMANDS,max_wall_ms=DEFAULT_MAX_WALL_MS,max_sim_s=DEFAULT_MAX_SIM_S):
         self.program=program;self.api=api;self.execution_id=uuid.uuid4().hex
         self.epoch=(snapshot['session_id'],snapshot['scene_generation'])
-        self.start_sim=snapshot['simulation_s'];self.start_wall=now_ms
+        self.start_sim=snapshot['simulation_s'];self.last_sim=self.start_sim;self.start_wall=now_ms
         self.max_commands=max_commands;self.max_wall_ms=max_wall_ms;self.max_sim_s=max_sim_s
         self.phase='running';self.reason='started';self.results={};self.commands={};self.owned={}
         self.events=deque(maxlen=32);self.stack=[program.body];self.pending=None;self.wait_started=None
@@ -227,7 +231,8 @@ class Execution:
         if event.resource_released and result.task_id is not None:
             self.owned.pop(result.task_id,None)
             for other in self.results.values():
-                if other.task_id==result.task_id:other.state='cancelled' if event.state=='cancelled' else event.state
+                if other.task_id==result.task_id:
+                    other.state='cancelled' if event.state=='cancelled' else event.state;other.reason=event.reason
         if event.state!='pending' and self.pending==event.command_id:self.pending=None
         self._event('native_result',command_id=event.command_id,state=event.state,reason=event.reason)
         if event.state=='interrupted':self.stop('native_task_interrupted')
@@ -283,6 +288,7 @@ class Execution:
         if self.phase in ('completed','failed','interrupted'):return None
         if (snapshot['session_id'],snapshot['scene_generation'])!=self.epoch:
             self.phase='interrupted';self.reason='native_lifecycle_changed';return None
+        self.last_sim=snapshot['simulation_s']
         if now_ms-self.start_wall>=self.max_wall_ms or snapshot['simulation_s']-self.start_sim>=self.max_sim_s:
             if self.phase=='stopping':self.phase='interrupted';self.reason='program_budget_cleanup_unconfirmed';return None
             self.stop('program_budget_exceeded')
@@ -325,8 +331,15 @@ class Execution:
         return None
 
     def summary(self):
+        waiting=None
+        if self.stack and self.stack[-1].kind=='wait':
+            node=self.stack[-1];deadline=None if self.wait_started is None else self.wait_started+node.timeout_sim_s
+            waiting={'condition':node.predicate.kind,'started_sim_s':self.wait_started,'timeout_sim_s':node.timeout_sim_s,
+                'deadline_sim_s':deadline,'remaining_sim_s':None if deadline is None else max(0,deadline-self.last_sim)}
         return {'program_id':self.program.program_id,'version':self.program.version,'group_id':self.program.group_id,
             'execution_id':self.execution_id,'phase':self.phase,'reason':self.reason,'commands_prepared':self.command_count,
+            'started_sim_s':self.start_sim,'elapsed_sim_s':self.last_sim-self.start_sim,'waiting':waiting,
+            'limits':{'ordinary_commands':self.max_commands,'wall_ms':self.max_wall_ms,'simulation_s':self.max_sim_s},
             'pending_command':self.pending,'owned_task_ids':list(self.owned),'cleanup_confirmed':not self.owned and self.pending is None,
             'results':{name:{'state':r.state,'task_id':r.task_id,'reason':r.reason} for name,r in self.results.items()},'mission_success_claimed':False}
 
@@ -347,7 +360,7 @@ def program_schema():
             obj({'type':const('sequence'),'steps':{'type':'array','items':node,'maxItems':16}}),
             obj({'type':const('call'),'operation':const('navigate'),'actor_id':name,'destination':point,'result':name}),
             obj({'type':const('call'),'operation':const('release'),'task_result':name,'result':name}),
-            obj({'type':const('wait'),'until':predicate,'timeout_sim_s':{'type':'number','minimum':.001,'maximum':3600}}),
+            obj({'type':const('wait'),'until':predicate,'timeout_sim_s':{'type':'number','minimum':.001,'maximum':MAX_WAIT_SIM_S}}),
             obj({'type':const('branch'),'condition':predicate,'then':node,'else':node})]}}
     result=obj({'format_version':{'type':'integer','enum':[1]},'program_id':name,'version':{'type':'integer','minimum':1},'group_id':name,
         'actor_ids':{'type':'array','items':name,'minItems':1,'maxItems':8},'purpose':{'type':'string','maxLength':2048},

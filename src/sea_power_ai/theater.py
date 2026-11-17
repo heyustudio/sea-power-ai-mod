@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import json
 import uuid
 
-from .command_program import Execution,ProgramError,compile_program
+from .command_program import DEFAULT_MAX_SIM_S,DEFAULT_MAX_WALL_MS,MAX_WAIT_SIM_S,Execution,ProgramError,compile_program
 from .program_surface import SurfaceProgramApi
 from .transport import MessageKind
 
@@ -81,12 +81,16 @@ class TheaterSession:
         events=[event for event in self.events if event['sequence']>self.reviewed_event_sequence]
         context={'directives':self.directives,'current_snapshot':snapshot,
             'groups':[{'group_id':scope.group_id,'actor_ids':sorted(scope.actors),'supported_operations':sorted(scope.operations)} for scope in groups.values()],
+            'navigation_facts':[fact for scope in groups.values() for fact in self.api.navigation_facts(snapshot,scope)],
+            'navigation_facts_semantics':'Great-circle distance to cached area centers. ETA assumes straight-line travel at observed speed; it excludes turning, terrain and tactical interruptions and is not a clearance/arrival guarantee.',
             'active_programs':[{'program':json.loads(execution.program.encoded),'execution':execution.summary()} for execution in self.executions.values()],
             'pending_replacements':[json.loads(program.encoded) for program in self.replacements.values()],
             'events_since_review':events,'omitted_event_count':max(0,self.event_sequence-self.reviewed_event_sequence-len(events)),
             'memory':list(self.memory),'memory_semantics':'Planner notes and old outcomes are historical. The current snapshot is authoritative; old estimates are not current facts.',
             'api_semantics':{'navigate':'Insert one cooperative native waypoint; preserve speed/posture/native queue. Result supplies this execution\'s task reference.',
-                'program_limits':{'nodes':64,'depth':8,'ordinary_native_commands':self.maximum_program_commands,'cleanup':'Reserved exact-owned release attempts; no blind retries.'},
+                'program_limits':{'nodes':64,'depth':8,'ordinary_native_commands':self.maximum_program_commands,
+                    'maximum_wait_sim_s':MAX_WAIT_SIM_S,'maximum_execution_sim_s':DEFAULT_MAX_SIM_S,'maximum_execution_wall_ms':DEFAULT_MAX_WALL_MS,
+                    'cleanup':'Reserved exact-owned release attempts; no blind retries.'},
                 'release':'Release only the task returned by this execution\'s navigate result. No arbitrary native task IDs.',
                 'wait':'Yield on observations/feedback. Unknown conditions do not satisfy waits; timeout is not success.',
                 'branch':'Use typed reported conditions; unknown is not a false/else decision.',
