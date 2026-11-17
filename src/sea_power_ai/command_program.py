@@ -285,10 +285,12 @@ class Execution:
         if now_ms-self.cleanup_started_wall>=self.cleanup_wall_ms:
             self.phase='interrupted';self.reason='owned_cleanup_deadline_exceeded';return None
         if self.pending is not None:return None
+        waiting=False
         for task_id,actor in self.owned.items():
             if task_id in self.cleanup_attempted:continue
-            if self.api.available('release',actor,snapshot) is not True:return None
+            if self.api.available('release',actor,snapshot) is not True:waiting=True;continue
             return self._issue('release',actor,task_id,None,snapshot,cleanup=True)
+        if waiting:return None
         self.phase='interrupted';self.reason='owned_cleanup_unconfirmed';return None
 
     def advance(self,snapshot,now_ms):

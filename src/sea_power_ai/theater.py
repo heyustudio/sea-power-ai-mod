@@ -94,7 +94,7 @@ class TheaterSession:
                 'release':'Release only the task returned by this execution\'s navigate result. No arbitrary native task IDs.',
                 'wait':'Yield on observations/feedback. Unknown conditions do not satisfy waits; timeout is not success.',
                 'branch':'Use typed reported conditions; unknown is not a false/else decision.',
-                'limitations':'One independent surface actor/group initially. No formation/speed/weapon/launch APIs. Local arrival/program completion is not mission victory.'}}
+                'limitations':'One logical group with one or explicitly armed two independent surface actors; one native waypoint task per actor. No formation/speed/weapon/launch APIs. Local arrival/program completion is not mission victory.'}}
         ticket=ReviewTicket(uuid.uuid4().hex,self.epoch,snapshot['simulation_s'],self.event_sequence,context)
         self.pending_review=ticket;self.next_review=snapshot['simulation_s']+self.interval
         return ticket

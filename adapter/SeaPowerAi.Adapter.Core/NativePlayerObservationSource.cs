@@ -73,7 +73,7 @@ public sealed class NativePlayerObservationSource
     private int ownerThread, settingsMask = -1, lastSide, metadataVersion;
     private int? catalogVersion;
     private ExecutionProfileDeclaration? profile;
-    private string? surfaceCommandActorId;
+    private string[] surfaceCommandActorIds=Array.Empty<string>();
 
     // The complete native read allowlist is resolved once. In particular there is NO binding for
     // Vehicle.Object/BaseObject/RealUnityPosition, Track.TrueTargetPosition, hidden targets or scripts.
@@ -156,7 +156,7 @@ public sealed class NativePlayerObservationSource
     private void Clear()
     {
         if (activeSide!=null) generation=checked(generation+1);
-        activeSide=null;activePlot=null;profile=null;surfaceCommandActorId=null;settingsMask=-1;actorIds.Clear();
+        activeSide=null;activePlot=null;profile=null;surfaceCommandActorIds=Array.Empty<string>();settingsMask=-1;actorIds.Clear();
         classifications.Clear();
         objectiveReader?.Reset();briefingReader?.Reset();areaReader?.Reset();missionAreas=null;objectiveGeneration=objectiveRevision=briefingRevision=areaRevision=0;
     }
@@ -210,10 +210,12 @@ public sealed class NativePlayerObservationSource
         object? actor=ResolveControlledActor(sceneGeneration,actorId);
         return actor==null ? null : new ActorCleanupAuthority(actor,activeSide!,lastSide,sceneGeneration);
     }
-    internal bool ConfigureSurfaceCommandActor(long sceneGeneration,string actorId)
+    internal bool ConfigureSurfaceCommandActors(long sceneGeneration,string[] actors)
     {
-        if (!allowSurfaceCommands || ResolveControlledActor(sceneGeneration,actorId)==null || surfaceCommandActorId!=null) return false;
-        surfaceCommandActorId=actorId;profile=null;return true;
+        if (!allowSurfaceCommands || surfaceCommandActorIds.Length!=0 || actors.Length<1 || actors.Length>NativeSurfaceNavigation.MaximumCommandActors) return false;
+        var unique=new HashSet<string>(StringComparer.Ordinal);
+        foreach (string actor in actors) if (!unique.Add(actor) || ResolveControlledActor(sceneGeneration,actor)==null) return false;
+        surfaceCommandActorIds=(string[])actors.Clone();profile=null;return true;
     }
     internal bool CanCleanUpOwnedActor(ActorCleanupAuthority authority)
     {
@@ -239,10 +241,10 @@ public sealed class NativePlayerObservationSource
     internal bool CheckCommandBoundary(CommandEnvelope command,out double simulation,out string reason)
     {
         AssertThread();reason="stale_session_or_profile";simulation=lastSimulation;
-        if (!allowSurfaceCommands || surfaceCommandActorId==null) {reason="surface_commands_unarmed";return false;}
+        if (!allowSurfaceCommands || surfaceCommandActorIds.Length==0) {reason="surface_commands_unarmed";return false;}
         CaptureMissionIntent(out _,out _);
         if (command.SessionId!=session || command.SceneGeneration!=generation || command.ObjectiveGeneration!=objectiveGeneration || profile==null || command.ExecutionProfileId!=profile.ProfileId) return false;
-        if (surfaceCommandActorId!=null && command.ActorId!=surfaceCommandActorId) {reason="actor_outside_command_profile";return false;}
+        if (Array.IndexOf(surfaceCommandActorIds,command.ActorId)<0) {reason="actor_outside_command_profile";return false;}
         int flags=((bool)subAi.Read()! ? 1 : 0)|((bool)aircraftAi.Read()! ? 2 : 0)|((bool)experimentalAir.Read()! ? 4 : 0)|((bool)advancedEvasion.Read()! ? 8 : 0);
         classifications.BeginCapture();
         int names=classifications.NatoNamesEnabled==null ? 0 : classifications.NatoNamesEnabled==true ? 32 : 16;
@@ -322,11 +324,12 @@ public sealed class NativePlayerObservationSource
                         Value=classifications.NatoNamesEnabled==null ? null : classifications.NatoNamesEnabled==true ? "true" : "false"},
                     new NativeSetting {Code="unit_metadata_cache_version",Known=true,Value=metadataVersion.ToString(CultureInfo.InvariantCulture)},
                      new NativeSetting {Code="unit_catalog_revision",Known=catalogVersion!=null,Value=catalogVersion?.ToString(CultureInfo.InvariantCulture)}}};
-            if (surfaceCommandActorId!=null)
+            if (surfaceCommandActorIds.Length>0)
             {
                 var settings=new List<NativeSetting>(profile.NativeSettings);
-                settings.Add(new NativeSetting {Code="command_backend",Known=true,Value=NativeSurfaceNavigation.BackendCode});
-                settings.Add(new NativeSetting {Code="command_actor_id",Known=true,Value=surfaceCommandActorId});
+                bool group=surfaceCommandActorIds.Length>1;
+                settings.Add(new NativeSetting {Code="command_backend",Known=true,Value=group ? NativeSurfaceNavigation.GroupBackendCode : NativeSurfaceNavigation.BackendCode});
+                settings.Add(new NativeSetting {Code=group ? "command_actor_ids" : "command_actor_id",Known=true,Value=string.Join(",",surfaceCommandActorIds)});
                 profile.NativeSettings=settings.ToArray();
             }
             if (objectiveReader!=null)

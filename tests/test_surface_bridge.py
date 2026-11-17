@@ -3,7 +3,7 @@ import copy
 import unittest
 
 from sea_power_ai.readonly_bridge import ReadOnlySession
-from sea_power_ai.surface_bridge import SurfaceSession
+from sea_power_ai.surface_bridge import GROUP_BACKEND,SurfaceSession,command_actor,command_actors
 from sea_power_ai.transport import MessageKind,TransportError
 from test_readonly_bridge import HASH,fixture,frame
 
@@ -13,6 +13,14 @@ def surface_fixture():
     actor['navigation']={'availability':2,'reason':1};actor['cancel_own_task']={'availability':1,'reason':8}
     profile['native_settings'] += [{'code':'command_backend','known':True,'value':'surface-navigation-v0'},
                                    {'code':'command_actor_id','known':True,'value':actor['actor_id']}]
+    return profile,row
+
+
+def surface_group_fixture():
+    profile,row=surface_fixture();second=copy.deepcopy(row['own_units'][0]);second['actor_id']='actor-2'
+    row['own_units'].append(second)
+    profile['native_settings'][-2]['value']=GROUP_BACKEND
+    profile['native_settings'][-1].update(code='command_actor_ids',value='actor-1,actor-2')
     return profile,row
 
 
@@ -59,6 +67,19 @@ class SurfaceBridgeTests(unittest.TestCase):
                        lambda p:p['native_settings'].__setitem__(0,[]),lambda p:p['native_settings'][-1].update(value=[])):
             profile,_=surface_fixture();change(profile);session=SurfaceSession(HASH)
             with self.assertRaises(TransportError):session.consume(frame(MessageKind.PROFILE,profile))
+
+    def test_explicit_group_profile_preserves_both_members_without_arming_foreign_actors(self):
+        profile,row=surface_group_fixture();session=SurfaceSession(HASH)
+        self.assertEqual(command_actors(profile),('actor-1','actor-2'))
+        with self.assertRaises(TransportError):command_actor(profile) # Legacy single-actor pilot cannot silently pick one.
+        session.consume(frame(MessageKind.PROFILE,profile));session.consume(frame(MessageKind.OBSERVATION,row))
+        self.assertEqual([u['navigation']['availability'] for u in session.knowledge()['own_units']],[2,2])
+        foreign=copy.deepcopy(row['own_units'][0]);foreign['actor_id']='actor-3'
+        row['own_units'].append(foreign);row['snapshot_sequence']+=1
+        with self.assertRaises(TransportError):session.consume(frame(MessageKind.OBSERVATION,row))
+        for value in ('actor-1','actor-1,actor-1','actor-1,actor-2,actor-3','actor-1, foreign'):
+            bad,_=surface_group_fixture();bad['native_settings'][-1]['value']=value
+            with self.assertRaises(TransportError):SurfaceSession(HASH).consume(frame(MessageKind.PROFILE,bad))
 
     def test_task_feedback_is_not_actuation_effect_or_completion_evidence(self):
         session,profile,row=self.session()

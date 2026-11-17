@@ -25,9 +25,9 @@ public sealed class SurfaceCommandBroker
     private Dictionary<string,Entry> history=new Dictionary<string,Entry>(StringComparer.Ordinal);
     private CommandLedger ledger=new CommandLedger();
     private Retained? latest;
-    private Entry? activeNavigation;
-    private CommandFeedback? stopOutcome;
-    private SurfaceNavigationStatus owned=new SurfaceNavigationStatus();
+    private readonly Dictionary<string,Entry> activeNavigations=new Dictionary<string,Entry>(StringComparer.Ordinal);
+    private readonly Dictionary<string,CommandFeedback> stopOutcomes=new Dictionary<string,CommandFeedback>(StringComparer.Ordinal);
+    private readonly Dictionary<string,SurfaceNavigationStatus> owned=new Dictionary<string,SurfaceNavigationStatus>(StringComparer.Ordinal);
     private bool applying,stopping;
     private int workerThread,mainThread;
 
@@ -110,7 +110,7 @@ public sealed class SurfaceCommandBroker
             context.Navigation=actor.Navigation;context.MaximumWaypoints=Math.Min(1,actor.MaximumWaypoints);context.Speed=actor.Speed;
             context.ActorMaximumSpeedKnots=actor.MaximumSpeedKnots;context.CancelOwnTask=actor.CancelOwnTask;
             context.ExclusiveNavigationHandoff=actor.ExclusiveNavigationHandoff;context.MovementOwner=actor.MovementOwner;context.FormationControl=actor.FormationControl;
-            if (owned.ActorId==command.ActorId && owned.SceneGeneration==command.SceneGeneration && owned.CanCancelSafely) context.ActorOwnedTaskIds.Add(owned.TaskId);
+            if (owned.TryGetValue(command.ActorId,out var task) && task.SceneGeneration==command.SceneGeneration && task.CanCancelSafely) context.ActorOwnedTaskIds.Add(task.TaskId);
         }
         return context;
     }
@@ -184,7 +184,7 @@ public sealed class SurfaceCommandBroker
                 bool admitted=native.TryStart(command.SceneGeneration,command.ActorId,command.Waypoints![0],out string task,out string reason);
                 result=Outcome(command,admitted ? FeedbackStage.TaskAdmitted : task.Length>0 ? FeedbackStage.Interrupted : FeedbackStage.Rejected,
                     reason,simulation,task.Length==0 ? null : task);
-                if (task.Length>0) lock (gate) activeNavigation=entry;
+                if (task.Length>0) lock (gate) activeNavigations[command.ActorId]=entry;
             }
             else
             {
@@ -192,12 +192,12 @@ public sealed class SurfaceCommandBroker
                 result=Outcome(command,cancelled ? FeedbackStage.Cancelled : FeedbackStage.Rejected,reason,simulation,command.TargetTaskId);
                 if (cancelled) lock (gate)
                 {
-                    if (activeNavigation!=null) activeNavigation.Latest=Outcome(activeNavigation.Command,FeedbackStage.Cancelled,reason,simulation,command.TargetTaskId);
-                    activeNavigation=null;
+                    if (activeNavigations.TryGetValue(command.ActorId,out var active)) active.Latest=Outcome(active.Command,FeedbackStage.Cancelled,reason,simulation,command.TargetTaskId);
+                    activeNavigations.Remove(command.ActorId);
                 }
             }
-            var inspection=native.Inspect();
-            lock (gate) owned=inspection;
+            var inspection=native.Inspect(command.ActorId);
+            lock (gate) owned[command.ActorId]=inspection;
         }
         catch (Exception exception) when (!(exception is OutOfMemoryException))
         {result=Outcome(entry.Command,result.TaskId==null ? FeedbackStage.Rejected : FeedbackStage.Interrupted,
@@ -210,25 +210,47 @@ public sealed class SurfaceCommandBroker
         Thread(ref workerThread);lock (gate)
         {
             if (feedback.Count>0) value=Copy(feedback.Dequeue());
-            else {value=stopOutcome==null ? null : Copy(stopOutcome);stopOutcome=null;}
+            else
+            {
+                value=null;
+                foreach (var terminal in stopOutcomes.Values) {value=Copy(terminal);break;}
+                if (value!=null) stopOutcomes.Remove(value.ActorId);
+            }
             return value!=null;
         }
     }
     public bool PollNative()
     {
-        Thread(ref mainThread);Entry entry;
+        Thread(ref mainThread);Entry[] entries;
         lock (gate)
         {
-            if (stopping || applying || activeNavigation==null || feedback.Count==ContractValidation.MaximumCommandQueue) return false;
-            entry=activeNavigation;
+            if (stopping || applying) return false;
+            entries=new Entry[activeNavigations.Count];activeNavigations.Values.CopyTo(entries,0);
         }
-        var inspection=native.Inspect();
-        double simulation=native.TryReadOwnedClock(out double now) ? now : entry.Latest.SimulationSeconds;
+        bool changed=false;
+        foreach (var entry in entries)
+        {
+            lock (gate)
+            {
+                if (feedback.Count==ContractValidation.MaximumCommandQueue) return changed;
+                // An unresolved member interruption is reported once. Do not retry its
+                // native deletion each tick or stop unrelated members from making progress.
+                if (entry.Latest.Stage==FeedbackStage.Interrupted && entry.Latest.ReasonCode=="native_interruption_cleanup_unconfirmed") continue;
+            }
+            changed=PollMember(entry) || changed;
+        }
+        return changed;
+    }
+    private bool PollMember(Entry entry)
+    {
+        string actor=entry.Command.ActorId;
+        var inspection=native.Inspect(actor);
+        double simulation=native.TryReadOwnedClock(actor,out double now) ? now : entry.Latest.SimulationSeconds;
         CommandFeedback? update=null;
         bool retired=false;
         if (inspection.NativeTaskPresenceKnown && !inspection.NativeTaskPresent)
         {
-            retired=native.TryRetireAbsent(out string reason);
+            retired=native.TryRetireAbsent(actor,out string reason);
             update=Outcome(entry.Command,FeedbackStage.Interrupted,reason,simulation,entry.Latest.TaskId);
         }
         else if (inspection.MovementOwner!=MovementOwner.NativeRoute || !inspection.NativeTaskPresenceKnown || !inspection.RetainedRouteIntact ||
@@ -236,9 +258,8 @@ public sealed class SurfaceCommandBroker
         {
             // Default-only profile: observe interruption, then release only our still-owned
             // task. Never force the native controller back to Default or resend the waypoint.
-            retired=native.TryStopOwned(out _);
+            retired=native.TryStopOwned(actor,out _);
             update=Outcome(entry.Command,FeedbackStage.Interrupted,retired ? "native_interruption_exact_task_released" : "native_interruption_cleanup_unconfirmed",simulation,entry.Latest.TaskId);
-            if (!retired) lock (gate) stopping=true;
         }
         else if (inspection.State==OwnedTaskState.NativeRunning &&
             (entry.Latest.Stage!=FeedbackStage.NativeTaskRunning || entry.Latest.ReasonCode!=inspection.ReasonCode))
@@ -247,35 +268,40 @@ public sealed class SurfaceCommandBroker
             update.MovementOwner=inspection.MovementOwner;
         }
         if (update==null) return false;
-        var after=native.Inspect();
+        var after=native.Inspect(actor);
         lock (gate)
         {
-            owned=after;entry.Latest=update;feedback.Enqueue(update);
-            if (retired) activeNavigation=null;
+            owned[actor]=after;entry.Latest=update;feedback.Enqueue(update);
+            if (retired) activeNavigations.Remove(actor);
         }
         return true;
     }
     // Main-thread explicit stop: prevent further admission first, then release only our exact
-    // native resource. Caller must retain/report an unconfirmed cleanup and drain queued outcomes;
+    // native resources. Caller must retain/report unconfirmed cleanup and drain queued outcomes;
     // disconnecting a transport is not itself proof that accepted native work was cancelled.
     public bool TryStop(out string reason)
     {
-        Thread(ref mainThread);Entry? entry;lock (gate) {stopping=true;entry=activeNavigation;}
-        double simulation=native.TryReadOwnedClock(out double now) ? now : entry?.Latest.SimulationSeconds ?? 0;
-        bool stopped=native.TryStopOwned(out reason);
-        var after=native.Inspect();
-        lock (gate)
+        Thread(ref mainThread);Entry[] entries;
+        lock (gate) {stopping=true;entries=new Entry[activeNavigations.Count];activeNavigations.Values.CopyTo(entries,0);}
+        bool allStopped=true;reason="no_owned_native_resource";
+        foreach (var entry in entries)
         {
-            owned=after;
-            if (entry!=null && stopOutcome==null)
+            string actor=entry.Command.ActorId;
+            double simulation=native.TryReadOwnedClock(actor,out double now) ? now : entry.Latest.SimulationSeconds;
+            bool stopped=native.TryStopOwned(actor,out string memberReason);
+            var after=native.Inspect(actor);
+            if (!stopped || allStopped) reason=memberReason;
+            allStopped=stopped && allStopped;
+            lock (gate)
             {
-                // One reserved terminal slot makes stop cleanup independent of a full normal
-                // outcome queue, without losing the exact accepted-work termination result.
-                var stage=stopped && reason=="exact_native_task_absence_confirmed" ? FeedbackStage.Cancelled : FeedbackStage.Interrupted;
-                stopOutcome=Outcome(entry.Command,stage,reason,simulation,entry.Latest.TaskId);entry.Latest=stopOutcome;
+                owned[actor]=after;
+                // At most two reserved member outcomes, independent of a full normal queue.
+                var stage=stopped && memberReason=="exact_native_task_absence_confirmed" ? FeedbackStage.Cancelled : FeedbackStage.Interrupted;
+                var outcome=Outcome(entry.Command,stage,memberReason,simulation,entry.Latest.TaskId);
+                stopOutcomes[actor]=outcome;entry.Latest=outcome;
+                if (stopped) activeNavigations.Remove(actor);
             }
-            if (stopped) activeNavigation=null;
         }
-        return stopped;
+        return allStopped;
     }
 }

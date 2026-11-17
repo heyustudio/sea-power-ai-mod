@@ -10,7 +10,7 @@ namespace SeaPowerAi.Experiment.Tests;
 
 public static class SurfaceBridgeProbe
 {
-    public static int Run(bool objectives=false,bool briefing=false)
+    public static int Run(bool objectives=false,bool briefing=false,bool group=false)
     {
         Thread? worker=null;bool failed=false;
         using var jobs=new BlockingCollection<Action<SurfaceBridgePublisher>>(1);
@@ -24,6 +24,8 @@ public static class SurfaceBridgeProbe
             {port=json.RootElement.GetProperty("port").GetInt32();key=json.RootElement.GetProperty("key").GetBytesFromBase64();}
             var clock=Stopwatch.StartNew();var world=PlayerObservationChecks.World();world._taskforceUnits.Clear();
             var ship=new SeaPower.Vessel();world._taskforceUnits.Add(ship);
+            var ships=group ? new[] {ship,new SeaPower.Vessel()} : new[] {ship};
+            if (group) world._taskforceUnits.Add(ships[1]);
             if (objectives)
             {
                 SeaPower.Singleton<SeaPower.MissionManager>.Exists=true;SeaPower.MissionManager.Fixture=new SeaPower.MissionManager();
@@ -40,7 +42,8 @@ public static class SurfaceBridgeProbe
             var navigation=new NativeSurfaceNavigation(Assembly.GetExecutingAssembly(),source,requireExplicitSelection:true);
             var broker=new SurfaceCommandBroker(navigation);
             var first=source.Capture(clock.ElapsedMilliseconds);
-            if (!navigation.TrySelectActor(first.SceneGeneration,first.Observation!.OwnUnits[0].ActorId,out _)) throw new Exception("fixture_actor_selection");
+            var members=new string[ships.Length];for (int i=0;i<ships.Length;i++) members[i]=first.Observation!.OwnUnits[i].ActorId;
+            if (!navigation.TrySelectActors(first.SceneGeneration,members,out _)) throw new Exception("fixture_actor_selection");
             first=source.Capture(clock.ElapsedMilliseconds);navigation.ProjectCapabilities(first.Observation!);
             worker=new Thread(()=>
             {
@@ -61,17 +64,23 @@ public static class SurfaceBridgeProbe
                 if (!done.WaitOne(8000) || failed) throw new Exception("probe_worker_operation");
             }
             Work(p=>p.Publish(first));
-            if (Console.ReadLine()!="apply") throw new Exception("missing_apply_control");
-            Work(p=>{if (!p.WaitForCommand(5000)) throw new Exception("missing_command");p.Pump();});
-            if (!broker.ApplyNext(clock.ElapsedMilliseconds)) throw new Exception("not_queued");
-            var nativeTask=(SeaPower.GoToWaypointTask)((NodeCanvas.BehaviourTrees.ActionNode)ship._userRoot.outConnections[0].targetNode).task;
-            nativeTask.status=NodeCanvas.Framework.Status.Running;ship.CommandPosition=nativeTask._waypointGeoPos.value;
-            broker.PollNative();
-            var running=source.Capture(clock.ElapsedMilliseconds);navigation.ProjectCapabilities(running.Observation!);Work(p=>p.Publish(running));
-            if (Console.ReadLine()!="cancel") throw new Exception("missing_cancel_control");
-            Work(p=>{if (!p.WaitForCommand(5000)) throw new Exception("missing_cancel");p.Pump();});
-            if (!broker.ApplyNext(clock.ElapsedMilliseconds) || ship._userRoot.outConnections.Count!=0) throw new Exception("cancel_not_confirmed");
-            var cancelled=source.Capture(clock.ElapsedMilliseconds);navigation.ProjectCapabilities(cancelled.Observation!);Work(p=>p.Publish(cancelled));
+            foreach (var member in ships)
+            {
+                if (Console.ReadLine()!="apply") throw new Exception("missing_apply_control");
+                Work(p=>{if (!p.WaitForCommand(5000)) throw new Exception("missing_command");p.Pump();});
+                if (!broker.ApplyNext(clock.ElapsedMilliseconds)) throw new Exception("not_queued");
+                var nativeTask=(SeaPower.GoToWaypointTask)((NodeCanvas.BehaviourTrees.ActionNode)member._userRoot.outConnections[0].targetNode).task;
+                nativeTask.status=NodeCanvas.Framework.Status.Running;member.CommandPosition=nativeTask._waypointGeoPos.value;
+                broker.PollNative();
+                var running=source.Capture(clock.ElapsedMilliseconds);navigation.ProjectCapabilities(running.Observation!);Work(p=>p.Publish(running));
+            }
+            foreach (var member in ships)
+            {
+                if (Console.ReadLine()!="cancel") throw new Exception("missing_cancel_control");
+                Work(p=>{if (!p.WaitForCommand(5000)) throw new Exception("missing_cancel");p.Pump();});
+                if (!broker.ApplyNext(clock.ElapsedMilliseconds) || member._userRoot.outConnections.Count!=0) throw new Exception("cancel_not_confirmed");
+                var cancelled=source.Capture(clock.ElapsedMilliseconds);navigation.ProjectCapabilities(cancelled.Observation!);Work(p=>p.Publish(cancelled));
+            }
             if (Console.ReadLine()!="stop" || !broker.TryStop(out _)) throw new Exception("missing_safe_stop");
             var marker=source.Invalidate();Work(p=>{p.Publish(marker);p.Complete();});
             jobs.CompleteAdding();if (!worker.Join(5000) || failed) throw new Exception("probe_worker_shutdown");

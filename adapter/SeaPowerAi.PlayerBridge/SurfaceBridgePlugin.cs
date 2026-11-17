@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -11,8 +12,8 @@ using SeaPowerAi.Contracts;
 
 namespace SeaPowerAi.PlayerBridge;
 
-/// <summary>Separately armed one-surface-ship bridge. No model, auto install/load/exit, AI gates or speed commands.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.4.0")]
+/// <summary>Separately armed independent-surface bridge. No model, auto install/load/exit, AI gates or speed commands.</summary>
+[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.5.0")]
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     private readonly Stopwatch lifetime=new Stopwatch();
@@ -24,6 +25,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private volatile bool failed,stopRequested,workerFinished,stopping;
     private bool selected,mailboxCompleted;
     private int mailboxDisposed;
+    private int commandActors=1;
     private long selectedScene;
     private double nextTick,nextDrain,duration;
     private PlayerCapture? stopCapture;
@@ -31,9 +33,11 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 
     private void Awake()
     {
-        if (Environment.GetEnvironmentVariable("SPAI_SURFACE_COMMANDS")!=NativeSurfaceNavigation.BackendCode ||
+        string backend=Environment.GetEnvironmentVariable("SPAI_SURFACE_COMMANDS") ?? "";
+        if ((backend!=NativeSurfaceNavigation.BackendCode && backend!=NativeSurfaceNavigation.GroupBackendCode) ||
             Environment.GetEnvironmentVariable("SPAI_SURFACE_COMMAND_CONSENT")!="yes" || Environment.GetEnvironmentVariable("SPAI_PLAYER_OBSERVER")=="yes")
         {enabled=false;return;}
+        commandActors=backend==NativeSurfaceNavigation.GroupBackendCode ? 2 : 1;
         stopFile=Environment.GetEnvironmentVariable("SPAI_SURFACE_STOP_FILE") ?? "";
         if (!Path.IsPathRooted(stopFile)) {enabled=false;return;}
         double requested;
@@ -63,11 +67,14 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             {
                 if (!selected)
                 {
-                    // Explicit profile: choose only the first eligible independent own surface
-                    // actor from the bounded registry, then freeze it for this episode.
+                    // Freeze the explicitly requested count of eligible independent own actors.
+                    // Group mode never silently falls back to one actor or detaches a formation.
+                    var members=new List<string>(commandActors);
                     foreach (var actor in capture.Observation!.OwnUnits)
-                        if (actor.Kind==UnitKind.Surface && executor.TrySelectActor(capture.SceneGeneration,actor.ActorId,out _))
-                        {selected=true;selectedScene=capture.SceneGeneration;break;}
+                        if (actor.Kind==UnitKind.Surface && executor.CanSelectActor(capture.SceneGeneration,actor.ActorId,out _))
+                        {members.Add(actor.ActorId);if (members.Count==commandActors) break;}
+                    if (members.Count==commandActors && executor.TrySelectActors(capture.SceneGeneration,members.ToArray(),out _))
+                    {selected=true;selectedScene=capture.SceneGeneration;}
                     mailbox!.Publish(PlayerCapture.AwaitingCommandActor(capture.SceneGeneration));
                     return; // Publish only the subsequently rebuilt immutable command profile.
                 }

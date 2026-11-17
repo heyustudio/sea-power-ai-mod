@@ -55,8 +55,8 @@ public sealed class SurfaceBridgePublisher : IDisposable
             bool backend=false,actor=false;
             foreach (var setting in declaration.NativeSettings)
             {
-                if (setting.Code=="command_backend" && setting.Known && setting.Value==NativeSurfaceNavigation.BackendCode) backend=true;
-                if (setting.Code=="command_actor_id" && setting.Known && setting.Value!=null) actor=true;
+                if (setting.Code=="command_backend" && setting.Known && (setting.Value==NativeSurfaceNavigation.BackendCode || setting.Value==NativeSurfaceNavigation.GroupBackendCode)) backend=true;
+                if ((setting.Code=="command_actor_id" || setting.Code=="command_actor_ids") && setting.Known && setting.Value!=null) actor=true;
             }
             if (!backend || !actor || capture.CapturedWallMilliseconds<0 || ContractValidation.Profile(declaration)!=null ||
                 ContractValidation.Observation(row,true)!=null || row.ExecutionProfileId!=declaration.ProfileId) throw new InvalidDataException("invalid_surface_capture");

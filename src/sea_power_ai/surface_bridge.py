@@ -1,4 +1,4 @@
-"""Dedicated strict single-surface-navigation policy. Never weakens ReadOnlySession defaults.
+"""Dedicated strict independent-surface-navigation policy. Never weakens read-only defaults.
 
 No native launch, provider/model, command execution or arming occurs here. Authenticated
 producer declarations remain separate from client commands; UI text is data, not authority.
@@ -9,23 +9,33 @@ from .readonly_bridge import ReadOnlySession,STAMP,fields,integer,number,briefin
 from .transport import MessageKind,TransportError
 
 BACKEND='surface-navigation-v0'
+GROUP_BACKEND='surface-group-navigation-v1'
 OWN={'actor_id','kind','position','speed_knots','movement_owner','formation_control','movement_owner_reason_code','navigation',
      'maximum_waypoints','speed','maximum_speed_knots','exclusive_navigation_handoff','cancel_own_task','owned_tasks_known','owned_tasks'}
 
 
-def command_actor(profile):
+def command_actors(profile):
     settings=profile.get('native_settings')
     if type(settings) is not list or len(settings)!=11+int(objective_mode(profile))+int(briefing_mode(profile)):raise TransportError('surface_profile_settings_required')
     extra={}
     for setting in settings:
         fields(setting,{'code','known'},{'value'})
         if not token(setting['code']):raise TransportError('invalid_surface_setting_code')
-        if setting['code'] in ('command_backend','command_actor_id'):
+        if setting['code'] in ('command_backend','command_actor_id','command_actor_ids'):
             fields(setting,{'code','known','value'})
             if setting['known'] is not True or setting['code'] in extra:raise TransportError('invalid_surface_profile')
             extra[setting['code']]=setting['value']
-    if extra.get('command_backend')!=BACKEND or not token(extra.get('command_actor_id')):raise TransportError('surface_actor_profile_required')
-    return extra['command_actor_id']
+    if extra.get('command_backend')==BACKEND and set(extra)=={'command_backend','command_actor_id'} and token(extra['command_actor_id']):return (extra['command_actor_id'],)
+    if extra.get('command_backend')==GROUP_BACKEND and set(extra)=={'command_backend','command_actor_ids'} and type(extra['command_actor_ids']) is str:
+        actors=tuple(extra['command_actor_ids'].split(','))
+        if len(actors)==2 and len(set(actors))==2 and all(token(actor) for actor in actors):return actors
+    raise TransportError('surface_actor_profile_required')
+
+
+def command_actor(profile):
+    actors=command_actors(profile)
+    if len(actors)!=1:raise TransportError('single_surface_actor_required')
+    return actors[0]
 
 
 def capability(value):
@@ -36,14 +46,14 @@ def capability(value):
 
 
 def validate_surface_observation(row,profile):
-    selected=command_actor(profile)
+    selected=command_actors(profile)
     if type(row.get('own_units')) is not list:raise TransportError('surface_actors_required')
     # Validate selected-actor authority explicitly, then reuse the existing strict knowledge
     # validator on a detached, authority-neutral projection. Return/use the ORIGINAL validated
     # row: this copy is only to avoid duplicating contact/geometry/unknown-field validation.
     shadow=copy.deepcopy(row)
     for original,neutral in zip(row['own_units'],shadow['own_units']):
-        if type(original) is not dict or original.get('actor_id')!=selected:continue
+        if type(original) is not dict or original.get('actor_id') not in selected:continue
         fields(original,OWN)
         if type(original['kind']) is not int or original['kind']!=1:raise TransportError('surface_ship_required')
         if type(original['movement_owner']) is not int or original['movement_owner'] not in (0,1,5) or type(original['formation_control']) is not int or original['formation_control'] not in (0,1) or not token(original['movement_owner_reason_code']):
@@ -72,11 +82,11 @@ class SurfaceSession(ReadOnlySession):
         self._actors={};self._objective_profiles=set();self.feedback=0
 
     def _validate_profile(self,row):
-        actor=command_actor(row)
+        actors=command_actors(row)
         neutral=copy.deepcopy(row)
-        neutral['native_settings']=[s for s in neutral['native_settings'] if s['code'] not in ('command_backend','command_actor_id')]
+        neutral['native_settings']=[s for s in neutral['native_settings'] if s['code'] not in ('command_backend','command_actor_id','command_actor_ids')]
         validate_profile(neutral,self._hash)
-        self._actors[row['profile_id']]=actor
+        self._actors[row['profile_id']]=actors
         if intent_mode(row):self._objective_profiles.add(row['profile_id'])
 
     def _validate_observation(self,row):
@@ -85,10 +95,10 @@ class SurfaceSession(ReadOnlySession):
     def _consume_additional(self,kind,row):
         if kind!=MessageKind.FEEDBACK:raise TransportError('surface_message_kind_forbidden')
         fields(row,STAMP|{'command_id','actor_id','stage','reason_code','simulation_s','movement_owner'},{'task_id'});stamp(row)
-        producer_actor=self._actors.get(row['execution_profile_id'])
+        producer_actors=self._actors.get(row['execution_profile_id'])
         if (row['execution_profile_id'] in self._objective_profiles and row['objective_generation']<1) or (row['execution_profile_id'] not in self._objective_profiles and row['objective_generation']!=0):raise TransportError('invalid_feedback_objective_generation')
         rejected_unknown_actor=row.get('stage')==10 and 'task_id' not in row and token(row['actor_id'])
-        if self._session is None or row['session_id']!=self._session or producer_actor is None or (producer_actor!=row['actor_id'] and not rejected_unknown_actor) or not token(row['command_id']) or not token(row['reason_code']):
+        if self._session is None or row['session_id']!=self._session or producer_actors is None or (row['actor_id'] not in producer_actors and not rejected_unknown_actor) or not token(row['command_id']) or not token(row['reason_code']):
             raise TransportError('invalid_surface_feedback_identity')
         if type(row['stage']) is not int or row['stage'] not in (1,2,3,4,7,9,10,11) or type(row['movement_owner']) is not int or row['movement_owner'] not in (0,1,5) or not number(row['simulation_s']) or row['simulation_s']<0:
             raise TransportError('unsupported_surface_feedback')

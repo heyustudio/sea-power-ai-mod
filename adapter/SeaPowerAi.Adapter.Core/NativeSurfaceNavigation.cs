@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
 using System.Threading;
@@ -24,7 +25,7 @@ public sealed class SurfaceNavigationStatus
 }
 
 /// <summary>
-/// Fingerprint-specific one-independent-surface-actor native task primitive. Bind on a worker;
+/// Fingerprint-specific bounded independent-surface-actor native task primitives. Bind on a worker;
 /// all other methods on the source's main thread. NOT a wire command handler or admission broker.
 /// No profile/AI/state/rudder/selection setters, speed commands or automatic deployment/arming.
 /// The caller must validate command stamps, freshness, expiry, capabilities and idempotency first.
@@ -32,6 +33,8 @@ public sealed class SurfaceNavigationStatus
 public sealed class NativeSurfaceNavigation
 {
     public const string BackendCode="surface-navigation-v0";
+    public const string GroupBackendCode="surface-group-navigation-v1";
+    public const int MaximumCommandActors=2;
     public const int MaximumRootConnections=64;
     private readonly NativePlayerObservationSource source;
     private readonly Type vessel,submarine,defaultState,actionNodeType,actionListType,waypointType;
@@ -44,11 +47,11 @@ public sealed class NativeSurfaceNavigation
     private readonly object noHeightChange;
     private readonly ConstructorInfo makePoint;
     private readonly MethodInfo create,add,delete;
-    private Owned? owned;
+    private readonly Dictionary<string,Owned> owned=new Dictionary<string,Owned>(StringComparer.Ordinal);
     private long nextTask;
     private int thread;
     private readonly bool explicitSelectionRequired;
-    private string? selectedActor;
+    private string[] selectedActors=Array.Empty<string>();
     private long selectedScene;
 
     private sealed class Owned
@@ -130,9 +133,9 @@ public sealed class NativeSurfaceNavigation
         connectionTarget=Bind(connection,"targetNode");
     }
     internal bool CheckCommandBoundary(CommandEnvelope command,out double simulation,out string reason)=>source.CheckCommandBoundary(command,out simulation,out reason);
-    internal bool TryReadOwnedClock(out double simulation)
+    internal bool TryReadOwnedClock(string actorId,out double simulation)
     {
-        AssertThread();simulation=0;return owned!=null && source.TryReadOwnedClock(owned.Authority,out simulation);
+        AssertThread();simulation=0;return owned.TryGetValue(actorId,out var item) && source.TryReadOwnedClock(item.Authority,out simulation);
     }
     private readonly Member connectionTarget;
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
@@ -233,17 +236,24 @@ public sealed class NativeSurfaceNavigation
         return Convert.ToString(status.Read(item.Task),CultureInfo.InvariantCulture)=="Resting" && item.PriorTasks.Length>0 &&
             PointMatches(current,point.Read(item.PriorTasks[0]));
     }
-    public bool TrySelectActor(long sceneGeneration,string actorId,out string reason)
+    public bool CanSelectActor(long sceneGeneration,string actorId,out string reason)
     {
-        AssertThread();reason="command_actor_already_selected";
-        if (!explicitSelectionRequired || selectedActor!=null || owned!=null) return false;
+        AssertThread();
         object? actor=source.ResolveControlledActor(sceneGeneration,actorId);
         if (actor==null) {reason="stale_or_foreign_actor";return false;}
         string? blocked=Preflight(actor,out object? nativeRoot);
         if (blocked!=null) {reason=blocked;return false;}
         if (!ReadPreservableRoute(actor,nativeRoot!,out _,out _)) {reason="unsupported_existing_native_work";return false;}
-        if (!source.ConfigureSurfaceCommandActor(sceneGeneration,actorId)) {reason="command_profile_not_configured";return false;}
-        selectedActor=actorId;selectedScene=sceneGeneration;reason="explicit_single_actor_profile_selected";return true;
+        reason="independent_surface_actor_eligible";return true;
+    }
+    public bool TrySelectActor(long sceneGeneration,string actorId,out string reason)=>TrySelectActors(sceneGeneration,new[] {actorId},out reason);
+    public bool TrySelectActors(long sceneGeneration,string[] actors,out string reason)
+    {
+        AssertThread();reason="command_actors_already_selected_or_invalid";
+        if (!explicitSelectionRequired || selectedActors.Length!=0 || owned.Count!=0 || actors.Length<1 || actors.Length>MaximumCommandActors) return false;
+        foreach (string actor in actors) if (!CanSelectActor(sceneGeneration,actor,out reason)) return false;
+        if (!source.ConfigureSurfaceCommandActors(sceneGeneration,actors)) {reason="command_profile_not_configured";return false;}
+        selectedActors=(string[])actors.Clone();selectedScene=sceneGeneration;reason="explicit_surface_actor_profile_selected";return true;
     }
 
     // Main-thread projection for the separately armed command plugin only. The read-only
@@ -251,10 +261,10 @@ public sealed class NativeSurfaceNavigation
     public void ProjectCapabilities(ObservationEnvelope observation)
     {
         AssertThread();
-        if (!explicitSelectionRequired || selectedActor==null || observation.SceneGeneration!=selectedScene) return;
+        if (!explicitSelectionRequired || observation.SceneGeneration!=selectedScene) return;
         foreach (var actor in observation.OwnUnits)
         {
-            if (actor.ActorId!=selectedActor || actor.Kind!=UnitKind.Surface) continue;
+            if (Array.IndexOf(selectedActors,actor.ActorId)<0 || actor.Kind!=UnitKind.Surface) continue;
             object? nativeActor=source.ResolveControlledActor(observation.SceneGeneration,actor.ActorId);
             if (nativeActor==null) continue;
             actor.FormationControl=formation.Read(nativeActor)==null ? FormationControl.Independent : FormationControl.Unknown;
@@ -264,11 +274,11 @@ public sealed class NativeSurfaceNavigation
             actor.MovementOwner=human ? MovementOwner.HumanOverride : route ? MovementOwner.NativeRoute : MovementOwner.Unknown;
             actor.MovementOwnerReasonCode=human ? "human_override" : route ? "surface_default_route_controller" : "unmapped_or_competing_controller";
             string? blocked=Preflight(nativeActor,out object? nativeRoot);
-            bool eligible=blocked==null && owned==null && ReadPreservableRoute(nativeActor,nativeRoot!,out _,out _);
+            bool eligible=blocked==null && !owned.ContainsKey(actor.ActorId) && ReadPreservableRoute(nativeActor,nativeRoot!,out _,out _);
             actor.Navigation=new ActionCapability {Availability=eligible ? Availability.Eligible : Availability.Unavailable,
                 Reason=eligible ? CapabilityReason.Supported : CapabilityReason.ActorUnavailable};
             actor.MaximumWaypoints=eligible ? 1 : 0;
-            var inspection=Inspect();
+            var inspection=Inspect(actor.ActorId);
             actor.CancelOwnTask=new ActionCapability {Availability=inspection.CanCancelSafely ? Availability.Eligible : Availability.Unavailable,
                 Reason=inspection.CanCancelSafely ? CapabilityReason.Supported : CapabilityReason.ActorUnavailable};
             if (inspection.TaskId.Length>0)
@@ -280,8 +290,9 @@ public sealed class NativeSurfaceNavigation
     public bool TryStart(long sceneGeneration,string actorId,GeoPoint waypoint,out string taskId,out string reason)
     {
         AssertThread();taskId="";reason="unverified";
-        if (explicitSelectionRequired && (selectedActor!=actorId || selectedScene!=sceneGeneration)) {reason="actor_outside_command_profile";return false;}
-        if (owned!=null) {reason="owned_navigation_already_present";return false;}
+        if (explicitSelectionRequired && (Array.IndexOf(selectedActors,actorId)<0 || selectedScene!=sceneGeneration)) {reason="actor_outside_command_profile";return false;}
+        if (owned.ContainsKey(actorId)) {reason="owned_navigation_already_present";return false;}
+        if (owned.Count>=MaximumCommandActors) {reason="owned_navigation_actor_limit";return false;}
         if (waypoint==null || waypoint.ExtensionData!=null || double.IsNaN(waypoint.LatitudeDegrees) || double.IsNaN(waypoint.LongitudeDegrees) ||
             waypoint.LatitudeDegrees< -90 || waypoint.LatitudeDegrees>90 || waypoint.LongitudeDegrees< -180 || waypoint.LongitudeDegrees>180)
         {reason="invalid_waypoint";return false;}
@@ -311,7 +322,7 @@ public sealed class NativeSurfaceNavigation
         var item=new Owned {Actor=actor,Root=nativeRoot!,Task=task,ActorId=actorId,Scene=sceneGeneration,Authority=authority,PriorConnections=priorLinks,PriorTasks=priorTasks,
             Latitude=Convert.ToDouble(latitude.Read(destination),CultureInfo.InvariantCulture),Longitude=Convert.ToDouble(longitude.Read(destination),CultureInfo.InvariantCulture),
             Id="navigation-"+(nextTask=checked(nextTask+1)).ToString(CultureInfo.InvariantCulture)};
-        owned=item;taskId=item.Id; // Record exact resource BEFORE a native call can partially admit/throw.
+        owned.Add(actorId,item);taskId=item.Id; // Record exact resource BEFORE a native call can partially admit/throw.
         try
         {
             add.Invoke(nativeRoot,new[] {task});
@@ -327,10 +338,18 @@ public sealed class NativeSurfaceNavigation
         return position!=null && Math.Abs(Convert.ToDouble(latitude.Read(position),CultureInfo.InvariantCulture)-item.Latitude)<1e-8 &&
             Math.Abs(Convert.ToDouble(longitude.Read(position),CultureInfo.InvariantCulture)-item.Longitude)<1e-8;
     }
-    public SurfaceNavigationStatus Inspect()
+    // Legacy single-actor probes must not silently inspect an arbitrary group member.
+    private string SingleOwnedActor()
+    {
+        if (owned.Count>1) throw new InvalidOperationException("explicit_actor_required_for_group_inspection");
+        foreach (string actor in owned.Keys) return actor;
+        return "";
+    }
+    public SurfaceNavigationStatus Inspect()=>Inspect(SingleOwnedActor());
+    public SurfaceNavigationStatus Inspect(string actorId)
     {
         AssertThread();var result=new SurfaceNavigationStatus();
-        Owned? item=owned;if (item==null) return result;
+        if (!owned.TryGetValue(actorId,out var item)) return result;
         result.TaskId=item.Id;result.ActorId=item.ActorId;result.SceneGeneration=item.Scene;result.State=OwnedTaskState.Interrupted;
         if (!ReferenceEquals(source.ResolveControlledActor(item.Scene,item.ActorId),item.Actor)) {result.ReasonCode="actor_or_lifecycle_changed";return result;}
         if (!ReferenceEquals(root.Read(item.Actor),item.Root)) {result.ReasonCode="native_root_changed";return result;}
@@ -354,11 +373,14 @@ public sealed class NativeSurfaceNavigation
 
     public bool TryCancel(string taskId,out string reason)
     {
-        AssertThread();Owned? item=owned;
-        if (item==null || item.Id!=taskId) {reason="foreign_or_unknown_task";return false;}
-        var inspection=Inspect();
-        if (!inspection.CanCancelSafely) {reason="unsafe_or_unconfirmed_exact_cleanup";return false;}
-        return CleanUp(item,out reason);
+        AssertThread();
+        foreach (var item in owned.Values)
+            if (item.Id==taskId)
+            {
+                if (!Inspect(item.ActorId).CanCancelSafely) {reason="unsafe_or_unconfirmed_exact_cleanup";return false;}
+                return CleanUp(item,out reason);
+            }
+        reason="foreign_or_unknown_task";return false;
     }
     private bool CleanUp(Owned item,out string reason)
     {
@@ -366,7 +388,7 @@ public sealed class NativeSurfaceNavigation
             !ReferenceEquals(rootActor.Read(item.Root),item.Actor) || (bool)graphDestroyed.Read(item.Root)! ||
             !(bool)hasControl.Read(item.Actor)! || !(bool)controllable.Read(item.Actor)! ||
             !CanRemoveWithoutOverwriting(item)) {reason="unsafe_or_unconfirmed_exact_cleanup";return false;}
-        if (!Present(item)) {owned=null;reason="recorded_native_task_already_absent";return true;}
+        if (!Present(item)) {owned.Remove(item.ActorId);reason="recorded_native_task_already_absent";return true;}
         if (!RetainedRouteMatches(item,true)) {reason="native_root_contains_external_work";return false;}
         object? before=commandPosition.Read(item.Actor);
         bool preserveBefore=before!=null && !Matches(item);
@@ -378,22 +400,24 @@ public sealed class NativeSurfaceNavigation
                 {reason="native_cleanup_not_confirmed";return false;}
         }
         catch (Exception exception) when (!(exception is OutOfMemoryException)) {reason="native_cleanup_fault_unconfirmed";return false;}
-        owned=null;reason="exact_native_task_absence_confirmed";return true;
+        owned.Remove(item.ActorId);reason="exact_native_task_absence_confirmed";return true;
     }
     // Trusted lifecycle/stop path only, not a way for caller JSON to regain invalidated handles.
     // May clean a pre-retained exact resource after a contact-capture fault, but cannot mutate an
     // actor that left the original player registry/side or overwrite a newer command position.
-    public bool TryStopOwned(out string reason)
+    public bool TryStopOwned(out string reason)=>TryStopOwned(SingleOwnedActor(),out reason);
+    public bool TryStopOwned(string actorId,out string reason)
     {
-        AssertThread();Owned? item=owned;
-        if (item==null) {reason="no_owned_native_resource";return true;}
+        AssertThread();
+        if (!owned.TryGetValue(actorId,out var item)) {reason="no_owned_native_resource";return true;}
         try {return CleanUp(item,out reason);}
         catch (Exception exception) when (!(exception is OutOfMemoryException)) {reason="native_cleanup_fault_unconfirmed";return false;}
     }
-    public bool TryRetireAbsent(out string reason)
+    public bool TryRetireAbsent(out string reason)=>TryRetireAbsent(SingleOwnedActor(),out reason);
+    public bool TryRetireAbsent(string actorId,out string reason)
     {
-        AssertThread();var inspection=Inspect();
-        if (owned==null || !inspection.NativeTaskPresenceKnown || inspection.NativeTaskPresent) {reason="native_task_absence_unconfirmed";return false;}
-        owned=null;reason="native_task_absent_not_arrival_proof";return true;
+        AssertThread();var inspection=Inspect(actorId);
+        if (!owned.ContainsKey(actorId) || !inspection.NativeTaskPresenceKnown || inspection.NativeTaskPresent) {reason="native_task_absence_unconfirmed";return false;}
+        owned.Remove(actorId);reason="native_task_absent_not_arrival_proof";return true;
     }
 }

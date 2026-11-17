@@ -61,6 +61,8 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(host,'read_settings') as settings,patch.object(host.native_host,'run') as launch:
             self.assertFalse((await host.run(SimpleNamespace(live=False)))['game_launched'])
             with self.assertRaises(ValueError):await host.run(SimpleNamespace(live=True,live_model=False))
+            with self.assertRaisesRegex(ValueError,'one_or_two_surface_command_actors_required'):
+                await host.run(SimpleNamespace(live=True,live_model=True,maximum_planner_requests=2,maximum_program_commands=4,maximum_command_actors=3))
         settings.assert_not_called();launch.assert_not_called()
 
     async def test_failed_review_keeps_unknown_usage_unknown_and_stops_without_retry(self):

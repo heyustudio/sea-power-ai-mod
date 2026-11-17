@@ -12,7 +12,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'src'))
 from tools.native_experiment import PLAYER_BRIDGE_FILES,install_surface_bridge,require_stopped_game,rollback
 from tools.player_observer import preflight,prepare_launch
-from sea_power_ai.surface_bridge import BACKEND
+from sea_power_ai.surface_bridge import BACKEND,GROUP_BACKEND
 
 
 def surface_preflight(game,plugin_dir):
@@ -21,18 +21,20 @@ def surface_preflight(game,plugin_dir):
     allowed=game/'BepInEx/plugins/SeaPowerAi.PlayerBridge'
     for path in (game/'BepInEx/plugins').glob('**/SeaPowerAi.*.dll'):
         if path.parent!=allowed or path.name not in PLAYER_BRIDGE_FILES:raise ValueError('conflicting_own_plugin_bundle')
-    result.update(read_only=False,command_backend=BACKEND,maximum_command_actors=1,speed_commands=False,model_calls=False)
+    result.update(read_only=False,command_backend=BACKEND,group_command_backend=GROUP_BACKEND,maximum_command_actors=2,default_command_actors=1,speed_commands=False,model_calls=False)
     return result
 
 
 def prepare_surface_launch(args,port,key):
     if not getattr(args,'live',False):raise ValueError('explicit_live_required')
+    actors=getattr(args,'maximum_command_actors',1)
+    if type(actors) is not int or actors not in (1,2):raise ValueError('one_or_two_surface_command_actors_required')
     if type(port) is not int or not 1<=port<=65535 or type(key) is not bytes or len(key)!=32:raise ValueError('invalid_private_surface_bootstrap')
     surface_preflight(args.game_dir,args.plugin_dir)
     command,game,environment,log,output=prepare_launch(args,plugin_files=PLAYER_BRIDGE_FILES,plugin_name='SeaPowerAi.PlayerBridge')
     for name in list(environment):
         if name.startswith('SPAI_PLAYER_OBSERVER'):del environment[name]
-    environment.update(SPAI_PLAYER_OBSERVER='disabled',SPAI_SURFACE_COMMANDS=BACKEND,SPAI_SURFACE_COMMAND_CONSENT='yes',
+    environment.update(SPAI_PLAYER_OBSERVER='disabled',SPAI_SURFACE_COMMANDS=GROUP_BACKEND if actors==2 else BACKEND,SPAI_SURFACE_COMMAND_CONSENT='yes',
                        SPAI_SURFACE_PORT=str(port),SPAI_SURFACE_KEY=base64.b64encode(key).decode('ascii'),SPAI_SURFACE_SECONDS=str(args.seconds),
                        SPAI_SURFACE_STOP_FILE='Z:'+str(args.stop_file.resolve()).replace('/','\\'))
     if getattr(args,'player_objectives',False):environment['SPAI_SURFACE_OBJECTIVES']='ui-visible-v0'

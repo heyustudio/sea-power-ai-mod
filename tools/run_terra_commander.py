@@ -108,7 +108,8 @@ async def run(args):
     if not args.live_model:raise ValueError('explicit_live_terra_required')
     if not 1<=args.maximum_planner_requests<=4:raise ValueError('bounded_terra_pilot_requests_required')
     if not 1<=args.maximum_program_commands<=16:raise ValueError('bounded_terra_program_commands_required')
-    if any(not isinstance(getattr(args,name,None),Path) for name in ('game_dir','plugin_dir','steam_dir','runtime','proton','output','stop_file','ui_evidence','replay_recipe')):raise ValueError('explicit_native_paths_required')
+    if type(args.maximum_command_actors) is not int or args.maximum_command_actors not in (1,2):raise ValueError('one_or_two_surface_command_actors_required')
+    if any(not isinstance(getattr(args,name,None),Path) for name in ('game_dir','plugin_dir','steam_dir','runtime','proton','output','stop_file','ui_evidence')):raise ValueError('explicit_native_paths_required')
     args.mission_briefing=True;args.player_objectives=True
     native_host.validate_run(args)
     provider=TerraClient(read_settings(args.config),live=True,maximum_requests=args.maximum_planner_requests,
@@ -119,12 +120,15 @@ async def run(args):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    for name in ('game-dir','plugin-dir','steam-dir','runtime','proton','output','stop-file','ui-evidence','replay-recipe'):parser.add_argument('--'+name,type=Path)
-    parser.set_defaults(ui_ready_file=None)
+    for name in ('game-dir','plugin-dir','steam-dir','runtime','proton','output','stop-file','ui-evidence'):parser.add_argument('--'+name,type=Path)
+    workflow=parser.add_mutually_exclusive_group()
+    workflow.add_argument('--replay-recipe',type=Path)
+    workflow.add_argument('--ui-ready-file',type=Path,help='Fresh verified Active replay receipt while learning a new scenario startup; does not itself automate or authorize gameplay input.')
     parser.add_argument('--live',action='store_true');parser.add_argument('--live-model',action='store_true')
     parser.add_argument('--config',type=Path,default=ROOT/'.env');parser.add_argument('--seconds',type=int,default=3600)
     parser.add_argument('--maximum-planner-requests',type=int,default=2)
     parser.add_argument('--maximum-program-commands',type=int,default=4)
+    parser.add_argument('--maximum-command-actors',type=int,choices=(1,2),default=1,help='Freeze one actor by default; 2 explicitly arms a group of two eligible independent surface actors.')
     parser.add_argument('--maximum-total-tokens',type=int,default=600000);parser.add_argument('--maximum-output-tokens',type=int,default=32768)
     try:print(json.dumps(asyncio.run(run(parser.parse_args())),indent=2))
     except (ValueError,OSError,ProviderError):print('{"terra_pilot":"failed_safely","mission_success_claimed":false}');raise SystemExit(1)

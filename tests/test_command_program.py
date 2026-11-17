@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 from sea_power_ai.command_program import Execution,ProgramError,Scope,compile_program,program_schema
 from sea_power_ai.program_surface import SurfaceProgramApi
-from test_surface_bridge import surface_fixture
+from test_surface_bridge import surface_fixture,surface_group_fixture
 
 
 POINT={'kind':'coordinates','latitude_deg':30.005,'longitude_deg':40.002}
@@ -133,3 +133,24 @@ class CommandProgramTests(unittest.TestCase):
         # The program itself waits for cancellation, then times out; cleanup must not retry the same rejected native deletion.
         execution.advance(snapshot,103);snapshot['simulation_s']+=5;self.assertIsNone(execution.advance(snapshot,5103))
         self.assertEqual(execution.command_count,2);self.assertFalse(execution.summary()['cleanup_confirmed'])
+
+    def test_group_program_keeps_member_results_and_cleans_eligible_member_independently(self):
+        profile,snapshot=surface_group_fixture();api=SurfaceProgramApi(profile);raw=example();raw['actor_ids'].append('actor-2')
+        second=copy.deepcopy(raw['body']['steps'][0]);second.update(actor_id='actor-2',result='second_move')
+        raw['body']['steps'].insert(1,second)
+        execution=Execution(compile_program(raw,api.scope(snapshot)),api,snapshot,100)
+        first=json.loads(execution.advance(snapshot,101).payload);native_feedback(execution,first,3,task='task-1')
+        active(snapshot,'task-1')
+        second=json.loads(execution.advance(snapshot,102).payload);native_feedback(execution,second,3,task='task-2')
+        self.assertEqual([first['actor_id'],second['actor_id']],['actor-1','actor-2'])
+        snapshot['own_units'][0]['cancel_own_task']={'availability':1,'reason':8}
+        snapshot['own_units'][1]['cancel_own_task']={'availability':2,'reason':1}
+        execution.stop();release=json.loads(execution.advance(snapshot,103).payload)
+        self.assertEqual(release['actor_id'],'actor-2');self.assertEqual(release['target_task_id'],'task-2')
+        native_feedback(execution,release,9,task='task-2')
+        self.assertIsNone(execution.advance(snapshot,104));self.assertEqual(execution.summary()['owned_task_ids'],['task-1'])
+        snapshot['own_units'][0]['cancel_own_task']={'availability':2,'reason':1}
+        release=json.loads(execution.advance(snapshot,105).payload)
+        self.assertEqual(release['actor_id'],'actor-1');self.assertEqual(release['target_task_id'],'task-1')
+        native_feedback(execution,release,9,task='task-1');execution.advance(snapshot,106)
+        self.assertTrue(execution.summary()['cleanup_confirmed']);self.assertEqual(execution.phase,'interrupted')
