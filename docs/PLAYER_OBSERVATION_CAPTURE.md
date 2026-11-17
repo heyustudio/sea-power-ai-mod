@@ -1,6 +1,6 @@
 # Bounded read-only player observation capture
 
-Tracking: [#6](https://github.com/heyustudio/sea-power-ai-mod/issues/6), using the unfrozen [candidate contracts](CONTRACTS_V1_DRAFT.md). This is an initial implementation, **not fully native-validated production capture**, a transport, a command backend or a model-driven commander. [One 0.1.0 native read/serialization/UI-comparison case](https://github.com/heyustudio/sea-power-ai-mod/issues/6#issuecomment-6935406740) completed with normal exit/rollback; it does not validate the subsequent **0.1.1 classification extension** below. Plans, native findings and acceptance decisions belong in the issue.
+Tracking: [#6](https://github.com/heyustudio/sea-power-ai-mod/issues/6), using the unfrozen [candidate contracts](CONTRACTS_V1_DRAFT.md). This is an initial implementation, **not fully native-validated production capture**, a transport, a command backend or a model-driven commander. [One 0.1.0 native read/serialization/UI-comparison case](https://github.com/heyustudio/sea-power-ai-mod/issues/6#issuecomment-6935406740) completed with normal exit/rollback. A [subsequent 0.1.1 run](https://github.com/heyustudio/sea-power-ai-mod/issues/6#issuecomment-6936674357) completed basic capture but exported no classification within its window; the later Whale UI screenshot was after capture ended. **Positive classification lookup is unverified**, not a pass or a proven failure. Plans, native findings and acceptance decisions belong in the issue.
 
 ## Code and thread boundary
 

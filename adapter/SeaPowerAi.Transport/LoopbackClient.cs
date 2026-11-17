@@ -1,0 +1,235 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Threading;
+
+namespace SeaPowerAi.Transport;
+
+public enum WireKind : byte { Profile=1, Observation=2, Command=3, Feedback=4, Invalidate=5 }
+
+/// <summary>Immutable opaque bytes. This is NOT contract decoding, information filtering or command admission.</summary>
+public sealed class WireMessage
+{
+    public WireKind Kind {get;}
+    internal byte[] Data {get;}
+    public int Length=>Data.Length;
+    public WireMessage(WireKind kind,byte[] payload)
+    {
+        int limit=Limit(kind);
+        if (payload==null || payload.Length==0 || payload.Length>limit) throw new ArgumentException("payload_limit");
+        Kind=kind;Data=(byte[])payload.Clone();
+    }
+    public byte[] CopyPayload()=>(byte[])Data.Clone();
+    public static int Limit(WireKind kind) => kind==WireKind.Profile ? 65536 : kind==WireKind.Observation ? 1048576 :
+        kind==WireKind.Command || kind==WireKind.Feedback ? 16384 : kind==WireKind.Invalidate ? 1024 : throw new ArgumentException("unknown_message_kind");
+}
+
+/// <summary>
+/// Portable worker-owned TCP client. Public enqueue/take/RequestStop only move detached bytes/signals.
+/// All socket/RNG/authentication work belongs to its two background workers, never Unity's main thread.
+/// No reconnect, game launch, process launch, JSON activation, native objects or command execution.
+/// </summary>
+public sealed class LoopbackClient : IDisposable
+{
+    public const int QueueLimit=64;
+    private static readonly byte[] Magic={83,80,65,73,0,1};
+    private readonly int port;
+    private readonly byte[] key;
+    private readonly object gate=new object();
+    private readonly Queue<WireMessage> outgoing=new Queue<WireMessage>(QueueLimit),incoming=new Queue<WireMessage>(QueueLimit);
+    private readonly AutoResetEvent outgoingChanged=new AutoResetEvent(false),incomingSpace=new AutoResetEvent(false),incomingChanged=new AutoResetEvent(false);
+    private readonly ManualResetEvent stopping=new ManualResetEvent(false),completed=new ManualResetEvent(false);
+    private WireMessage? latest;
+    private bool started,closed,disposed,receiverStarted,senderExited,receiverExited;
+    private volatile bool connected;
+    private Thread? sender,receiver;
+    private string? failure;
+    public bool Connected=>connected;
+    public string? FailureReason {get {lock (gate) return failure;}}
+
+    public LoopbackClient(int port,byte[] runKey)
+    {
+        if (port<1 || port>65535) throw new ArgumentOutOfRangeException(nameof(port));
+        if (runKey==null || runKey.Length!=32) throw new ArgumentException("invalid_run_key");
+        this.port=port;key=(byte[])runKey.Clone();
+    }
+    public void Start()
+    {
+        lock (gate)
+        {
+            if (started || closed || disposed) throw new InvalidOperationException("client_already_started_or_closed");
+            started=true;sender=new Thread(SendWorker) {IsBackground=true,Name="SeaPowerAi.Transport.Send"};
+            try {sender.Start();}
+            catch (Exception exception) when (!(exception is OutOfMemoryException))
+            {started=false;closed=true;failure="worker_start_failed";Array.Clear(key,0,key.Length);completed.Set();throw new InvalidOperationException("worker_start_failed");}
+        }
+    }
+    public bool TryPublish(WireMessage message)
+    {
+        if (message==null) throw new ArgumentNullException(nameof(message));
+        if (message.Kind==WireKind.Command) throw new ArgumentException("wrong_message_direction");
+        lock (gate)
+        {
+            if (closed || disposed) return false;
+            if (message.Kind==WireKind.Profile || message.Kind==WireKind.Invalidate) latest=null;
+            if (message.Kind==WireKind.Observation) latest=message;
+            else {if (outgoing.Count==QueueLimit) return false;outgoing.Enqueue(message);}
+            outgoingChanged.Set();return true;
+        }
+    }
+    public bool TryTakeCommand(out WireMessage? command)
+    {
+        lock (gate)
+        {
+            command=null;
+            if (closed || disposed || incoming.Count==0) return false;
+            command=incoming.Dequeue();incomingSpace.Set();return true;
+        }
+    }
+    // Blocking waits are for external/test/host workers only, not a Unity callback.
+    public bool WaitForCommand(int milliseconds)=>incomingChanged.WaitOne(milliseconds);
+    public bool WaitForStop(int milliseconds)=>completed.WaitOne(milliseconds);
+    public void RequestStop()
+    {
+        lock (gate)
+        {
+            if (closed || disposed) return;
+            closed=true;latest=null;outgoing.Clear();incoming.Clear();
+            stopping.Set();outgoingChanged.Set();incomingSpace.Set();incomingChanged.Set();
+            if (!started) {Array.Clear(key,0,key.Length);completed.Set();}
+        }
+    }
+    private void Fail(string reason) {lock (gate) {if (failure==null) failure=reason;}RequestStop();}
+    private WireMessage? Next()
+    {
+        while (true)
+        {
+            lock (gate)
+            {
+                if (closed) return null;
+                if (outgoing.Count!=0) return outgoing.Dequeue();
+                if (latest!=null) {var value=latest;latest=null;return value;}
+            }
+            outgoingChanged.WaitOne();
+        }
+    }
+    private sealed class Deadline
+    {
+        private readonly Stopwatch clock=Stopwatch.StartNew();
+        private readonly int milliseconds;
+        public Deadline(int milliseconds) {this.milliseconds=milliseconds;}
+        public int Remaining
+        {
+            get {long left=milliseconds-clock.ElapsedMilliseconds;if (left<=0) throw new IOException("transport_deadline");return (int)left;}
+        }
+    }
+    private static byte[] Read(TcpClient client,NetworkStream stream,int size,Deadline deadline)
+    {
+        var result=new byte[size];int offset=0;
+        while (offset<size)
+        {
+            client.ReceiveTimeout=deadline.Remaining;
+            int count=stream.Read(result,offset,size-offset);if (count==0) throw new EndOfStreamException();offset+=count;
+        }
+        return result;
+    }
+    private static void Write(TcpClient client,NetworkStream stream,byte[] data,Deadline deadline)
+    {client.SendTimeout=deadline.Remaining;stream.Write(data,0,data.Length);}
+    private static byte[] Mac(byte[] key,string role,byte[] server,byte[] client)
+    {
+        byte[] tag=System.Text.Encoding.ASCII.GetBytes(role),input=new byte[Magic.Length+tag.Length+64];
+        Buffer.BlockCopy(Magic,0,input,0,Magic.Length);Buffer.BlockCopy(tag,0,input,Magic.Length,tag.Length);
+        Buffer.BlockCopy(server,0,input,Magic.Length+tag.Length,32);Buffer.BlockCopy(client,0,input,Magic.Length+tag.Length+32,32);
+        using (var hmac=new HMACSHA256(key)) return hmac.ComputeHash(input);
+    }
+    private static bool Equal(byte[] left,byte[] right)
+    {if (left.Length!=right.Length) return false;int difference=0;for (int i=0;i<left.Length;i++) difference|=left[i]^right[i];return difference==0;}
+    private void Authenticate(TcpClient client,NetworkStream stream)
+    {
+        var deadline=new Deadline(3000);byte[] hello=Read(client,stream,38,deadline),prefix=new byte[6],server=new byte[32],nonce=new byte[32];
+        Buffer.BlockCopy(hello,0,prefix,0,6);if (!Equal(prefix,Magic)) throw new IOException("unsupported_transport");
+        Buffer.BlockCopy(hello,6,server,0,32);using (var rng=RandomNumberGenerator.Create()) rng.GetBytes(nonce);
+        Write(client,stream,nonce,deadline);Write(client,stream,Mac(key,"adapter",server,nonce),deadline);
+        if (!Equal(Read(client,stream,32,deadline),Mac(key,"service",server,nonce))) throw new IOException("authentication_failed");
+    }
+    private void SendWorker()
+    {
+        TcpClient? client=null;
+        try
+        {
+            client=new TcpClient(AddressFamily.InterNetwork) {NoDelay=true};
+            IAsyncResult pending=client.BeginConnect(IPAddress.Loopback,port,null,null);
+            using (WaitHandle connecting=pending.AsyncWaitHandle)
+            {
+                if (WaitHandle.WaitAny(new[] {connecting,stopping},3000)!=0) throw new IOException("connection_deadline_or_stop");
+                client.EndConnect(pending);
+            }
+            NetworkStream stream=client.GetStream();Authenticate(client,stream);connected=true;
+            var socket=client;
+            receiver=new Thread(()=>ReceiveWorker(socket,stream)) {IsBackground=true,Name="SeaPowerAi.Transport.Receive"};receiver.Start();receiverStarted=true;
+            WireMessage? message;
+            while ((message=Next())!=null)
+            {
+                var deadline=new Deadline(5000);int length=message.Length+1;
+                byte[] header={(byte)(length>>24),(byte)(length>>16),(byte)(length>>8),(byte)length,(byte)message.Kind};
+                Write(client,stream,header,deadline);Write(client,stream,message.Data,deadline);
+            }
+        }
+        catch (Exception exception) when (!(exception is OutOfMemoryException))
+        {lock (gate) {if (!closed) failure="connection_authentication_or_send_failed";}}
+        finally
+        {
+            RequestStop();connected=false;
+            client?.Close(); // Worker-owned close wakes the idle receiver; no socket close on RequestStop's caller.
+            if (receiverStarted && !receiver!.Join(6000))
+                lock (gate) {failure="receiver_shutdown_timeout";}
+            Array.Clear(key,0,key.Length);
+            lock (gate) {senderExited=true;if (!receiverStarted || receiverExited) completed.Set();}
+        }
+    }
+    private void ReceiveWorker(TcpClient client,NetworkStream stream)
+    {
+        var rate=Stopwatch.StartNew();int messages=0;
+        try
+        {
+            while (!stopping.WaitOne(0))
+            {
+                client.ReceiveTimeout=0;int first=stream.ReadByte();if (first<0) throw new EndOfStreamException();
+                var deadline=new Deadline(5000);byte[] rest=Read(client,stream,3,deadline);
+                long length=((long)first<<24)|((long)rest[0]<<16)|((long)rest[1]<<8)|rest[2];
+                if (length<2 || length>16385) throw new IOException("command_frame_limit");
+                if (Read(client,stream,1,deadline)[0]!=(byte)WireKind.Command) throw new IOException("wrong_message_direction");
+                var command=new WireMessage(WireKind.Command,Read(client,stream,(int)length-1,deadline));
+                if (rate.ElapsedMilliseconds>=1000) {rate.Restart();messages=0;}
+                if (++messages>256) throw new IOException("message_rate_limit");
+                while (true)
+                {
+                    lock (gate)
+                    {
+                        if (closed) return;
+                        if (incoming.Count<QueueLimit) {incoming.Enqueue(command);incomingChanged.Set();break;}
+                    }
+                    if (WaitHandle.WaitAny(new WaitHandle[] {incomingSpace,stopping})!=0) return;
+                }
+            }
+        }
+        catch (Exception exception) when (!(exception is OutOfMemoryException))
+        {if (!stopping.WaitOne(0)) Fail("peer_disconnected_or_invalid_command_frame");}
+        finally {lock (gate) {receiverExited=true;if (senderExited) completed.Set();}}
+    }
+    public void Dispose()
+    {
+        RequestStop();
+        // No joining or network work on this caller. The host can wait on a worker and
+        // dispose again after completion; safe handles also retain normal GC cleanup.
+        lock (gate)
+        {
+            if (disposed || !completed.WaitOne(0)) return;
+            disposed=true;outgoingChanged.Dispose();incomingSpace.Dispose();incomingChanged.Dispose();stopping.Dispose();completed.Dispose();
+        }
+    }
+}

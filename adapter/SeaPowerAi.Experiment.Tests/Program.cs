@@ -3,6 +3,8 @@ using SeaPowerAi.Experiment;
 
 if (args.Length!=0)
 {
+    if (args.Length==1 && args[0]=="--loopback-probe")
+    {Environment.ExitCode=SeaPowerAi.Experiment.Tests.LoopbackTransportChecks.Probe();return;}
     if (args.Length!=2 || args[0]!="--write-authored-observer-export") throw new ArgumentException("Unknown offline test-runner arguments");
     SeaPowerAi.Experiment.Tests.PlayerObservationChecks.ExportAuthored(args[1]);return;
 }
@@ -39,3 +41,4 @@ SeaPowerAi.Experiment.Tests.ContractChecks.Run();
 SeaPowerAi.Experiment.Tests.CapabilityChecks.Run();
 SeaPowerAi.Experiment.Tests.PlayerObservationChecks.Run();
 SeaPowerAi.Experiment.Tests.PlayerClassificationChecks.Run();
+SeaPowerAi.Experiment.Tests.LoopbackTransportChecks.Run();

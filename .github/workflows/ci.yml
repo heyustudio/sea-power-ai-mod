@@ -56,3 +56,8 @@ jobs:
         run: dotnet build SeaPowerAi.slnx --configuration Release
       - name: Offline lease, contract, arbitration and player-observation invariants (no game/model)
         run: dotnet run --project adapter/SeaPowerAi.Experiment.Tests --configuration Release --no-build
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+      - name: Python service and managed client interop (local loopback only)
+        run: python tools/loopback_interop.py

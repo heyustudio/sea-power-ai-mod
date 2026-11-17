@@ -13,7 +13,8 @@ Native-scenario conversion and enemy-script takeover are not goals. Two-sided pl
 - Azure Decision-1 connectivity, primitive shapes and batching probed.
 - Mission-brief-grounded snapshot evaluation v1: **23/24 held-out presentations**, from 12 authored cases—not game victories or evidence of closed-loop competence.
 - **No production bridge, model-driven game commander or episode runner yet.** A separately built, explicitly armed diagnostic BepInEx plugin and reversible local tooling support the [native execution integration experiment](docs/NATIVE_EXECUTION_EXPERIMENT.md) (#32). Game-free [candidate-v1 contracts and actuator-admission rules](docs/CONTRACTS_V1_DRAFT.md) remain a draft, not native controller handoff. Building never deploys into the game. The Python package CLI only provides metadata/help.
-- Initial [read-only player observation capture](docs/PLAYER_OBSERVATION_CAPTURE.md) has game-free poison-source/worker tests and a separately built opt-in plugin. One 0.1.0 native read/serialization/UI comparison completed with normal exit/rollback; wider source fidelity is not claimed. A subsequent 0.1.1 display-classification extension remains offline-tested only. All commands stay unavailable; this is not production transport or a commander loop.
+- Initial [read-only player observation capture](docs/PLAYER_OBSERVATION_CAPTURE.md) has game-free poison-source/worker tests and a separately built opt-in plugin. One 0.1.0 native read/serialization/UI comparison completed with normal exit/rollback; wider source fidelity is not claimed. A subsequent 0.1.1 run completed, but positive display-classification mapping remains unverified after an inconclusive capture window. All commands stay unavailable; this is not production transport or a commander loop.
+- [Bounded local transport primitives](docs/LOCAL_TRANSPORT.md) connect a Python service and managed worker in offline loopback checks, with per-run mutual authentication, latest observations and bounded reliable queues. They are not yet wired into the native observer, command broker or commander.
 
 ## Plans live in issues
 
@@ -39,7 +40,7 @@ python tools/dev.py check
 python tools/dev.py version
 ```
 
-On Linux, use `python3` if `python` is unavailable. The same Python entry points work in PowerShell; shell-specific Make/bash scripts are not required. Checks must not launch Sea Power or call a model. Game-source checks skip when the installation is absent; the remaining contract/fixture/unit checks still run.
+On Linux, use `python3` if `python` is unavailable. The same Python entry points work in PowerShell; shell-specific Make/bash scripts are not required. Checks must not launch Sea Power or call a model. Transport tests use local loopback sockets only, with no external network. Game-source checks skip when the installation is absent; the remaining contract/fixture/unit checks still run.
 
 Managed scaffold, using a **.NET 10 SDK**:
 

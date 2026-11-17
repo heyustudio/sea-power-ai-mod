@@ -3,4 +3,5 @@
   <ItemGroup><Compile Include="../SeaPowerAi.Experiment/FlagLease.cs" Link="FlagLease.cs" /></ItemGroup>
   <ItemGroup><ProjectReference Include="../SeaPowerAi.Contracts/SeaPowerAi.Contracts.csproj" /></ItemGroup>
   <ItemGroup><ProjectReference Include="../SeaPowerAi.Adapter.Core/SeaPowerAi.Adapter.Core.csproj" /></ItemGroup>
+  <ItemGroup><ProjectReference Include="../SeaPowerAi.Transport/SeaPowerAi.Transport.csproj" /></ItemGroup>
 </Project>
