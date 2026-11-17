@@ -39,3 +39,10 @@ class ScenarioUiSafetyTests(unittest.TestCase):
             with self.assertRaises(UiRefused):
                 validate_recipe({"schema":1,"steps":[{"state":"menu","reference":"private.png","anchors":[[0,0,1,1]],"action":action},terminal]})
         with self.assertRaises(UiRefused): validate_recipe({"schema":1,"steps":[]})
+
+    def test_menu_learning_is_explicit_and_never_accepted_as_active_launch(self):
+        menu={'schema':1,'steps':[{'state':'scenarios','reference':'private.png','anchors':[[0,0,1,1]],'action':None}]}
+        validate_recipe(menu,navigation_only=True)
+        with self.assertRaises(UiRefused):validate_recipe(menu)
+        active={'schema':1,'steps':[{'state':'active','reference':'private.png','anchors':[[0,0,1,1]],'action':None}]}
+        with self.assertRaises(UiRefused):validate_recipe(active,navigation_only=True)

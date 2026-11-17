@@ -1,0 +1,80 @@
+"""Authored strict command-profile policy tests, not native execution or model results."""
+import copy
+import unittest
+
+from sea_power_ai.readonly_bridge import ReadOnlySession
+from sea_power_ai.surface_bridge import SurfaceSession
+from sea_power_ai.transport import MessageKind,TransportError
+from test_readonly_bridge import HASH,fixture,frame
+
+
+def surface_fixture():
+    profile,row=fixture();actor=row['own_units'][0];actor.update(kind=1,movement_owner=1,formation_control=1,movement_owner_reason_code='surface_default_route_controller',maximum_waypoints=1)
+    actor['navigation']={'availability':2,'reason':1};actor['cancel_own_task']={'availability':1,'reason':8}
+    profile['native_settings'] += [{'code':'command_backend','known':True,'value':'surface-navigation-v0'},
+                                   {'code':'command_actor_id','known':True,'value':actor['actor_id']}]
+    return profile,row
+
+
+class SurfaceBridgeTests(unittest.TestCase):
+    def session(self):
+        profile,row=surface_fixture();session=SurfaceSession(HASH)
+        session.consume(frame(MessageKind.PROFILE,profile));session.consume(frame(MessageKind.OBSERVATION,row))
+        return session,profile,row
+
+    def test_readonly_receiver_never_accepts_command_profile(self):
+        profile,_=surface_fixture();session=ReadOnlySession(HASH)
+        with self.assertRaises(TransportError):session.consume(frame(MessageKind.PROFILE,profile))
+        self.assertFalse(session.connected)
+
+    def test_explicit_actor_capabilities_and_all_original_knowledge_are_preserved(self):
+        session,_,_=self.session();known=session.knowledge()
+        self.assertEqual(known['own_units'][0]['navigation']['availability'],2)
+        self.assertEqual(known['contacts'][0]['classification']['detail_label'],'Humpback whale')
+        self.assertEqual(known['contacts'][0]['uncertainty_ellipse']['semi_major_nmi'],8)
+        known['own_units'][0]['navigation']['availability']=0
+        self.assertEqual(session.knowledge()['own_units'][0]['navigation']['availability'],2)
+
+    def test_only_selected_surface_actor_can_advertise_navigation(self):
+        changes=[lambda x:x.update(kind=2),lambda x:x.update(actor_id='different'),lambda x:x.update(formation_control=2),
+                 lambda x:x.update(movement_owner=3),lambda x:x.update(maximum_waypoints=8),
+                 lambda x:x['navigation'].update(reason=2),lambda x:x['speed'].update(availability=2,reason=1),
+                 lambda x:x.update(owned_tasks_known=False),lambda x:x.pop('movement_owner'),lambda x:x.update(native_object='hidden')]
+        for change in changes:
+            session,_,row=self.session();row['snapshot_sequence']=2;change(row['own_units'][0])
+            with self.assertRaises(TransportError):session.consume(frame(MessageKind.OBSERVATION,row))
+            self.assertIsNone(session.knowledge())
+
+    def test_owned_task_cancellation_requires_fixed_shape_and_known_live_task(self):
+        session,_,row=self.session();row['snapshot_sequence']=2;actor=row['own_units'][0]
+        actor.update(maximum_waypoints=0,navigation={'availability':1,'reason':8},cancel_own_task={'availability':2,'reason':1},
+                     owned_tasks=[{'task_id':'navigation-1','kind':1,'state':2,'last_update_sim_s':row['simulation_s'],'reason_code':'native_running_target_matches'}])
+        session.consume(frame(MessageKind.OBSERVATION,row));self.assertEqual(session.knowledge()['own_units'][0]['owned_tasks'][0]['state'],2)
+        for changes in ({'kind':2},{'state':4},{'native_handle':'hidden'},{'last_update_sim_s':row['simulation_s']+1}):
+            fresh,_,_=self.session();bad=copy.deepcopy(row);bad['own_units'][0]['owned_tasks'][0].update(changes)
+            with self.assertRaises(TransportError):fresh.consume(frame(MessageKind.OBSERVATION,bad))
+
+    def test_command_mode_setting_shapes_are_not_client_assertions(self):
+        for change in (lambda p:p['native_settings'][-2].update(value='arbitrary-backend'),lambda p:p['native_settings'][-1].update(known=False),
+                       lambda p:p['native_settings'].__setitem__(0,[]),lambda p:p['native_settings'][-1].update(value=[])):
+            profile,_=surface_fixture();change(profile);session=SurfaceSession(HASH)
+            with self.assertRaises(TransportError):session.consume(frame(MessageKind.PROFILE,profile))
+
+    def test_task_feedback_is_not_actuation_effect_or_completion_evidence(self):
+        session,profile,row=self.session()
+        feedback={key:row[key] for key in ('schema_version','session_id','scene_generation','objective_generation','execution_profile_id')}
+        feedback.update(command_id='request-1',actor_id=row['own_units'][0]['actor_id'],task_id='navigation-1',stage=4,
+                        reason_code='native_running_target_matches',simulation_s=row['simulation_s'],movement_owner=1)
+        session.consume(frame(MessageKind.FEEDBACK,feedback));self.assertEqual(session.feedback,1)
+        for stage in (5,6,8):
+            fresh,_,_=self.session();bad=copy.deepcopy(feedback);bad['stage']=stage
+            with self.assertRaises(TransportError):fresh.consume(frame(MessageKind.FEEDBACK,bad))
+            self.assertIsNone(fresh.knowledge())
+        rejected=copy.deepcopy(feedback);rejected.update(actor_id='caller-invented',stage=10,reason_code='foreign_actor');del rejected['task_id']
+        session.consume(frame(MessageKind.FEEDBACK,rejected));self.assertEqual(session.feedback,2)
+
+    def test_contact_and_geometry_whitelists_are_not_lost_by_command_projection(self):
+        for change in (dict(true_position={}),dict(uncertainty_ellipse={'semi_major_nmi':1}),dict(affiliation_basis=99)):
+            session,_,row=self.session();row['snapshot_sequence']=2;row['contacts'][0].update(change)
+            with self.assertRaises(TransportError):session.consume(frame(MessageKind.OBSERVATION,row))
+            self.assertIsNone(session.knowledge())

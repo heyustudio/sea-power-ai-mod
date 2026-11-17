@@ -200,10 +200,11 @@ def matches(image, reference, anchors, threshold=0.07):
     return True
 
 
-def validate_recipe(recipe):
+def validate_recipe(recipe, *, navigation_only=False):
     if type(recipe) is not dict or recipe.get("schema") != 1 or type(recipe.get("steps")) is not list or not 1 <= len(recipe["steps"]) <= 32:
         raise UiRefused("bounded_recipe_required")
-    if recipe["steps"][-1].get("state") != "active" or recipe["steps"][-1].get("action") is not None:
+    terminal={"menu","scenarios","scenario_selected","briefing"} if navigation_only else {"active"}
+    if recipe["steps"][-1].get("state") not in terminal or recipe["steps"][-1].get("action") is not None:
         raise UiRefused("scenario_start_recipe_must_end_in_verified_active_state")
     for step in recipe["steps"]:
         if type(step) is not dict or step.get("state") not in {"news", "menu", "scenarios", "scenario_selected", "briefing", "layout", "active", "exit_prompt"}:
@@ -229,11 +230,11 @@ def validate_recipe(recipe):
         else: raise UiRefused("action_not_allowlisted")
 
 
-def replay(recipe_path, evidence, *, live=False, watchdog=3600):
+def replay(recipe_path, evidence, *, live=False, watchdog=3600, navigation_only=False):
     if not live: raise UiRefused("explicit_live_required_for_desktop_input")
     from PIL import Image
     recipe = json.loads(recipe_path.read_text())
-    validate_recipe(recipe)
+    validate_recipe(recipe,navigation_only=navigation_only)
     evidence.mkdir(parents=True, exist_ok=False)
     desktop = GnomeGameWindow(); pointer = None; started = time.monotonic()
     try:
@@ -262,7 +263,8 @@ def replay(recipe_path, evidence, *, live=False, watchdog=3600):
             elif set(action) == {"key"}: pointer.key(action["key"])
             elif set(action) == {"scroll"}: pointer.scroll(action["scroll"]["point"], action["scroll"]["notches"])
             else: raise UiRefused("action_not_allowlisted")
-        result = {"replay_completed": True, "verified_steps": len(recipe["steps"]), "gameplay_orders": 0, "pid": desktop.pid}
+        result = {"replay_completed": True, "scenario_launch_completed":not navigation_only,"terminal_state":recipe['steps'][-1]['state'],
+                  "verified_steps": len(recipe["steps"]), "gameplay_orders": 0, "pid": desktop.pid}
         with (evidence / "result.json").open("x") as output: json.dump(result, output, indent=2)
         return result
     finally:
@@ -273,13 +275,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__); commands = parser.add_subparsers(dest="command", required=True)
     sub = commands.add_parser("capture"); sub.add_argument("--output", type=Path, required=True)
     sub = commands.add_parser("replay"); sub.add_argument("--recipe", type=Path, required=True); sub.add_argument("--evidence-dir", type=Path, required=True); sub.add_argument("--live", action="store_true")
+    sub.add_argument('--navigation-only',action='store_true',help='Guarded menu-learning prefix only; never claims a started mission')
     sub = commands.add_parser("close"); sub.add_argument("--expected-pid", type=int, required=True); sub.add_argument("--live", action="store_true")
     args = parser.parse_args()
     if args.command == "capture":
         if args.output.exists(): raise UiRefused("refusing_existing_capture")
         image, window = GnomeGameWindow().capture(); image.save(args.output)
         print(json.dumps({"captured_game_window": True, "size": image.size, "window_id": window["window_id"]}))
-    elif args.command == "replay": print(json.dumps(replay(args.recipe, args.evidence_dir, live=args.live)))
+    elif args.command == "replay": print(json.dumps(replay(args.recipe,args.evidence_dir,live=args.live,navigation_only=args.navigation_only)))
     else:
         if not args.live: raise UiRefused("explicit_live_required_for_desktop_input")
         desktop=GnomeGameWindow();desktop.pid=args.expected_pid;window=desktop.window(activate=True)

@@ -22,11 +22,11 @@ MAX_EXPORT_BYTES = 16 * 1024 * 1024
 MAX_LINE_BYTES = 1048576
 
 
-def preflight(game: Path, plugin_dir: Path) -> dict:
+def preflight(game: Path, plugin_dir: Path, *, files=PLAYER_OBSERVER_FILES) -> dict:
     assembly = game / "Sea Power_Data/Managed/Seapower-Scripts.dll"
     if not (game / "Sea Power.exe").is_file() or not assembly.is_file():
         raise ValueError("explicit_game_install_required")
-    files = [plugin_dir / name for name in PLAYER_OBSERVER_FILES]
+    files = [plugin_dir / name for name in files]
     if any(not path.is_file() or path.is_symlink() for path in files):
         raise ValueError("complete_own_code_bundle_required")
     actual = sha256(assembly)
@@ -59,15 +59,15 @@ def launch_environment(environment: dict, steam: Path, game: Path, output: Path,
     return result
 
 
-def prepare_launch(args, *, bridge_port=None, bridge_key=None):
+def prepare_launch(args, *, bridge_port=None, bridge_key=None, plugin_files=PLAYER_OBSERVER_FILES, plugin_name="SeaPowerAi.PlayerObserver"):
     require_stopped_game()
-    preflight(args.game_dir, args.plugin_dir)
+    preflight(args.game_dir,args.plugin_dir,files=plugin_files)
     game, steam, output = args.game_dir.resolve(), args.steam_dir.resolve(), args.output.resolve()
     command = [str(args.runtime.resolve()), "--verb=waitforexitandrun", "--", str(args.proton.resolve()), "waitforexitandrun", str(game / "Sea Power.exe")]
     if not all(path.is_file() for path in [args.runtime, args.proton]):
         raise ValueError("explicit_runtime_and_proton_required")
-    for name in PLAYER_OBSERVER_FILES:
-        installed = game / "BepInEx/plugins/SeaPowerAi.PlayerObserver" / name
+    for name in plugin_files:
+        installed = game / "BepInEx/plugins" / plugin_name / name
         if not installed.is_file() or installed.is_symlink() or sha256(installed) != sha256(args.plugin_dir / name):
             raise ValueError("matching_explicit_install_required")
     if not (game / "winhttp.dll").is_file():

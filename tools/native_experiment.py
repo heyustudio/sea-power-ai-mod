@@ -31,10 +31,12 @@ def safe_target(root: Path, relative: str) -> Path:
 
 def loader_path(relative: str) -> bool:
     return relative in {"winhttp.dll", "doorstop_config.ini", "BepInEx/plugins/SeaPowerAi.Experiment.dll", *(
-        "BepInEx/plugins/SeaPowerAi.PlayerObserver/" + name for name in PLAYER_OBSERVER_FILES)} or relative.startswith("BepInEx/core/")
+        "BepInEx/plugins/SeaPowerAi.PlayerObserver/" + name for name in PLAYER_OBSERVER_FILES), *(
+        "BepInEx/plugins/SeaPowerAi.PlayerBridge/" + name for name in PLAYER_BRIDGE_FILES)} or relative.startswith("BepInEx/core/")
 
 
 PLAYER_OBSERVER_FILES = ("SeaPowerAi.PlayerObserver.dll", "SeaPowerAi.Adapter.Core.dll", "SeaPowerAi.Contracts.dll", "SeaPowerAi.Transport.dll")
+PLAYER_BRIDGE_FILES = ("SeaPowerAi.PlayerBridge.dll", "SeaPowerAi.Adapter.Core.dll", "SeaPowerAi.Contracts.dll", "SeaPowerAi.Transport.dll")
 
 
 def require_stopped_game() -> None:
@@ -58,7 +60,13 @@ def install(game: Path, staged: Path, plugin: Path, manifest: Path) -> dict:
 def install_player_observer(game: Path, staged: Path, plugin_dir: Path, manifest: Path) -> dict:
     """Explicit allowlisted own-code bundle. Never deploy from a build or reuse the native-AI experiment."""
     return _install_plugins(game, staged, {"BepInEx/plugins/SeaPowerAi.PlayerObserver/" + name: plugin_dir / name
-                                          for name in PLAYER_OBSERVER_FILES}, manifest)
+                                           for name in PLAYER_OBSERVER_FILES}, manifest)
+
+
+def install_surface_bridge(game: Path, staged: Path, plugin_dir: Path, manifest: Path) -> dict:
+    """Explicit separate command-plugin bundle; never install/arm from a build."""
+    return _install_plugins(game,staged,{"BepInEx/plugins/SeaPowerAi.PlayerBridge/"+name:plugin_dir/name
+                                      for name in PLAYER_BRIDGE_FILES},manifest)
 
 
 def _install_plugins(game: Path, staged: Path, plugins: dict[str, Path], manifest: Path) -> dict:

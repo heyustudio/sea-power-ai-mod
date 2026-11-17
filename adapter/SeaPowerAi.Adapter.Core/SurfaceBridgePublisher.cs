@@ -1,0 +1,99 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using SeaPowerAi.Contracts;
+using SeaPowerAi.Transport;
+
+namespace SeaPowerAi.Adapter.Core;
+
+/// <summary>Dedicated worker-only surface-command transport. Never used by the read-only publisher.</summary>
+public sealed class SurfaceBridgePublisher : IDisposable
+{
+    private readonly LoopbackClient client;
+    private readonly SurfaceCommandBroker broker;
+    private readonly Func<long> milliseconds;
+    private WireMessage? blocked;
+    private ObservationEnvelope? last;
+    private string? profile;
+    private bool completed,disposed;
+    // Blocking host/probe worker wait only; never call from Unity callbacks.
+    public bool WaitForCommand(int milliseconds)=>client.WaitForCommand(milliseconds);
+    public SurfaceBridgePublisher(int port,byte[] key,SurfaceCommandBroker broker,Func<long> monotonicMilliseconds)
+    {
+        this.broker=broker;milliseconds=monotonicMilliseconds;
+        client=new LoopbackClient(port,key);client.Start();
+    }
+    private void Check()
+    {
+        if (completed || disposed || client.FailureReason!=null) throw new InvalidDataException("surface_bridge_closed_or_failed");
+    }
+    private bool Send(CommandFeedback feedback)
+    {
+        if (ContractValidation.Feedback(feedback)!=null) throw new InvalidDataException("invalid_surface_feedback");
+        var message=new WireMessage(WireKind.Feedback,ContractJson.Encode(feedback));
+        if (client.TryPublish(message)) return true;
+        blocked=message;return false;
+    }
+    public bool Pump(int maximumCommands=8)
+    {
+        Check();
+        if (maximumCommands<0 || maximumCommands>64) throw new ArgumentOutOfRangeException(nameof(maximumCommands));
+        if (blocked!=null) {if (!client.TryPublish(blocked)) return false;blocked=null;}
+        // Reliable outcomes precede admission of more work. A dequeued frame remains in
+        // this one bounded blocked slot if transport backpressures; it is never dropped.
+        while (broker.TryTakeFeedback(out var feedback)) if (!Send(feedback!)) return false;
+        for (int i=0;i<maximumCommands && client.TryTakeCommand(out var command);i++)
+            if (!Send(broker.Submit(command!.CopyPayload(),milliseconds()))) return false;
+        return true;
+    }
+    public void Publish(PlayerCapture capture)
+    {
+        Check();
+        if (capture.State==CaptureState.Snapshot)
+        {
+            var row=capture.Observation!;var declaration=capture.Profile!;
+            bool backend=false,actor=false;
+            foreach (var setting in declaration.NativeSettings)
+            {
+                if (setting.Code=="command_backend" && setting.Known && setting.Value==NativeSurfaceNavigation.BackendCode) backend=true;
+                if (setting.Code=="command_actor_id" && setting.Known && setting.Value!=null) actor=true;
+            }
+            if (!backend || !actor || capture.CapturedWallMilliseconds<0 || ContractValidation.Profile(declaration)!=null ||
+                ContractValidation.Observation(row,true)!=null || row.ExecutionProfileId!=declaration.ProfileId) throw new InvalidDataException("invalid_surface_capture");
+            broker.Retain(row,capture.CapturedWallMilliseconds);
+            if (profile!=declaration.ProfileId)
+            {
+                if (!client.TryPublish(new WireMessage(WireKind.Profile,ContractJson.Encode(declaration)))) throw new InvalidDataException("surface_profile_backpressure");
+                profile=declaration.ProfileId;
+            }
+            if (!client.TryPublish(new WireMessage(WireKind.Observation,ContractJson.Encode(row)))) throw new InvalidDataException("surface_snapshot_closed");
+            last=row;
+        }
+        else if (last!=null)
+        {
+            var barrier=new ObservationInvalidation {SchemaVersion=last.SchemaVersion,SessionId=last.SessionId,SceneGeneration=Math.Max(capture.SceneGeneration,last.SceneGeneration+1),
+                ObjectiveGeneration=last.ObjectiveGeneration,ExecutionProfileId=last.ExecutionProfileId,LastSnapshotSequence=last.SnapshotSequence,ReasonCode=capture.ReasonCode};
+            if (ContractValidation.Invalidation(barrier)!=null || !client.TryPublish(new WireMessage(WireKind.Invalidate,ContractJson.Encode(barrier))))
+                throw new InvalidDataException("surface_invalidation_backpressure");
+            last=null;
+        }
+        Pump();
+    }
+    public void Complete()
+    {
+        if (completed) return;
+        var deadline=Stopwatch.StartNew();
+        while (!Pump(64))
+        {
+            if (deadline.ElapsedMilliseconds>=15000 || !client.WaitForDrain(5000)) throw new InvalidDataException("surface_terminal_backpressure");
+        }
+        if (!client.WaitForDrain(5000)) throw new InvalidDataException("surface_terminal_not_drained");
+        client.RequestStop();if (!client.WaitForStop(7000) || client.FailureReason!=null) throw new InvalidDataException("surface_shutdown_unconfirmed");
+        completed=true;
+    }
+    public void Dispose()
+    {
+        if (disposed) return;client.RequestStop();
+        if (client.WaitForStop(7000)) {client.Dispose();disposed=true;}
+    }
+}

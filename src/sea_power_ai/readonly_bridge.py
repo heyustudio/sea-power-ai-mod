@@ -169,12 +169,21 @@ class ReadOnlySession:
         self._session = None; self._sequence = 0; self._generation = 0; self._invalidated = 0; self._simulation = 0
         self.connected = True; self.profiles = self.snapshots = self.invalidations = 0
 
+    def _validate_profile(self,row):
+        validate_profile(row,self._hash)
+
+    def _validate_observation(self,row):
+        validate_observation(row,self._profile)
+
+    def _consume_additional(self,kind,row):
+        raise TransportError("readonly_message_kind_forbidden")
+
     def consume(self, message: Message):
         if not self.connected: raise TransportError("readonly_session_closed")
         try:
             row = decode(message.payload)
             if message.kind == MessageKind.PROFILE:
-                validate_profile(row, self._hash); identity = row["profile_id"]; digest = hashlib.sha256(message.payload).digest()
+                self._validate_profile(row); identity = row["profile_id"]; digest = hashlib.sha256(message.payload).digest()
                 if identity in self._seen and self._seen[identity] != digest: raise TransportError("profile_redefinition")
                 if identity in self._seen and self._profile is not None and identity != self._profile["profile_id"]:
                     raise TransportError("superseded_profile")
@@ -182,7 +191,7 @@ class ReadOnlySession:
                 self._seen[identity] = digest; self._profile = row; self._latest = None; self.profiles += 1
             elif message.kind == MessageKind.OBSERVATION:
                 if self._profile is None: raise TransportError("profile_required")
-                validate_observation(row, self._profile)
+                self._validate_observation(row)
                 if self._session is not None and row["session_id"] != self._session: raise TransportError("session_changed_without_reconnect")
                 if row["snapshot_sequence"] <= self._sequence or row["scene_generation"] < self._generation or row["scene_generation"] <= self._invalidated:
                     raise TransportError("stale_observation")
@@ -197,7 +206,7 @@ class ReadOnlySession:
                 # barrier. Bind its session/sequence even when no snapshot was delivered.
                 self._session = row["session_id"]; self._sequence = row["last_snapshot_sequence"]
                 self._invalidated = row["scene_generation"]; self._latest = None; self.invalidations += 1
-            else: raise TransportError("readonly_message_kind_forbidden")
+            else: self._consume_additional(message.kind,row)
             return copy.deepcopy(row)
         except Exception:
             self.disconnect(); raise

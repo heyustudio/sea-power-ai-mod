@@ -1,0 +1,162 @@
+using System;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Threading;
+using BepInEx;
+using SeaPowerAi.Adapter.Core;
+using SeaPowerAi.Contracts;
+
+namespace SeaPowerAi.PlayerBridge;
+
+/// <summary>Separately armed one-surface-ship bridge. No model, auto install/load/exit, AI gates or speed commands.</summary>
+[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.1.0")]
+public sealed class SurfaceBridgePlugin : BaseUnityPlugin
+{
+    private readonly Stopwatch lifetime=new Stopwatch();
+    private readonly ManualResetEvent mainStopped=new ManualResetEvent(false);
+    private LatestPlayerCapture? mailbox;
+    private volatile NativePlayerObservationSource? source;
+    private volatile NativeSurfaceNavigation? navigation;
+    private volatile SurfaceCommandBroker? broker;
+    private volatile bool failed,stopRequested,workerFinished,stopping;
+    private bool selected,mailboxCompleted;
+    private int mailboxDisposed;
+    private long selectedScene;
+    private double nextTick,nextDrain,duration;
+    private PlayerCapture? stopCapture;
+    private string stopFile="";
+
+    private void Awake()
+    {
+        if (Environment.GetEnvironmentVariable("SPAI_SURFACE_COMMANDS")!=NativeSurfaceNavigation.BackendCode ||
+            Environment.GetEnvironmentVariable("SPAI_SURFACE_COMMAND_CONSENT")!="yes" || Environment.GetEnvironmentVariable("SPAI_PLAYER_OBSERVER")=="yes")
+        {enabled=false;return;}
+        stopFile=Environment.GetEnvironmentVariable("SPAI_SURFACE_STOP_FILE") ?? "";
+        if (!Path.IsPathRooted(stopFile)) {enabled=false;return;}
+        double requested;
+        duration=double.TryParse(Environment.GetEnvironmentVariable("SPAI_SURFACE_SECONDS"),NumberStyles.Float,CultureInfo.InvariantCulture,out requested) &&
+            !double.IsNaN(requested) && !double.IsInfinity(requested) ? Math.Max(10,Math.Min(3600,requested)) : 3600;
+        Assembly? game=null;
+        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies()) if (assembly.GetName().Name=="Seapower-Scripts") game=assembly;
+        if (game==null) {enabled=false;return;}
+        mailbox=new LatestPlayerCapture();lifetime.Start();Assembly found=game;
+        new Thread(()=>Run(found)) {IsBackground=true,Name="SeaPowerAi.SurfaceBridge.Worker"}.Start();
+    }
+    private void Update()
+    {
+        if (workerFinished && !stopping) failed=true;
+        if (workerFinished && mailboxCompleted) return;
+        if (failed || stopRequested || lifetime.Elapsed.TotalSeconds>=duration) StopMain();
+        if (stopping) {DrainStopping();return;}
+        if (lifetime.Elapsed.TotalSeconds<nextTick) return;
+        nextTick=lifetime.Elapsed.TotalSeconds+1; // No per-frame native scans/reflection.
+        var reader=source;var executor=navigation;var commands=broker;
+        if (reader==null || executor==null || commands==null) return;
+        try
+        {
+            if (selected) {commands.ApplyNext(lifetime.ElapsedMilliseconds);commands.PollNative();}
+            var capture=reader.Capture(lifetime.ElapsedMilliseconds);
+            if (capture.State==CaptureState.Snapshot)
+            {
+                if (!selected)
+                {
+                    // Explicit profile: choose only the first eligible independent own surface
+                    // actor from the bounded registry, then freeze it for this episode.
+                    foreach (var actor in capture.Observation!.OwnUnits)
+                        if (actor.Kind==UnitKind.Surface && executor.TrySelectActor(capture.SceneGeneration,actor.ActorId,out _))
+                        {selected=true;selectedScene=capture.SceneGeneration;break;}
+                    mailbox!.Publish(PlayerCapture.AwaitingCommandActor(capture.SceneGeneration));
+                    return; // Publish only the subsequently rebuilt immutable command profile.
+                }
+                if (capture.SceneGeneration!=selectedScene) {StopMain();DrainStopping();return;}
+                executor.ProjectCapabilities(capture.Observation!);
+                mailbox!.Publish(capture);
+            }
+            else if (selected || capture.State==CaptureState.Fault) {StopMain();DrainStopping();}
+            else mailbox!.Publish(capture);
+        }
+        catch (Exception exception) when (!(exception is OutOfMemoryException)) {failed=true;StopMain();DrainStopping();}
+    }
+    private void StopMain()
+    {
+        if (stopping) return;stopping=true;
+        try {broker?.TryStop(out _);}
+        catch (Exception exception) when (!(exception is OutOfMemoryException)) {failed=true;}
+        try {stopCapture=source?.Invalidate();}
+        catch (Exception exception) when (!(exception is OutOfMemoryException)) {failed=true;}
+    }
+    private void DrainStopping(bool force=false)
+    {
+        if (mailboxCompleted) return;
+        if (!force && lifetime.Elapsed.TotalSeconds<nextDrain) return;
+        nextDrain=lifetime.Elapsed.TotalSeconds+.25;
+        try
+        {
+            var commands=broker;
+            if (commands!=null)
+            {
+                if (failed) commands.DiscardUnappliedAfterTransportFailure();
+                else for (int i=0;i<8 && commands.ApplyNext(lifetime.ElapsedMilliseconds);i++) { }
+            }
+            // Wake the worker to flush bounded outcomes while the main thread drains rejected
+            // pending applications. No disk probe, network or joining happens here.
+            if (stopCapture!=null) mailbox!.Publish(stopCapture);
+            if (commands==null || !commands.HasPendingApplications)
+                {mailboxCompleted=true;mailbox?.CloseAfterPending();mainStopped.Set();DisposeCompletedMailbox();}
+        }
+        catch (Exception exception) when (!(exception is OutOfMemoryException))
+        {failed=true;mailboxCompleted=true;mailbox?.CloseAfterPending();mainStopped.Set();DisposeCompletedMailbox();}
+    }
+    private void DisposeCompletedMailbox()
+    {if (workerFinished && mainStopped.WaitOne(0) && Interlocked.Exchange(ref mailboxDisposed,1)==0) mailbox?.Dispose();}
+    private void OnDestroy() {if (!stopping) failed=true;StopMain();DrainStopping(force:true);}
+    private void Run(Assembly game)
+    {
+        SurfaceBridgePublisher? publisher=null;
+        try
+        {
+            string portText=Environment.GetEnvironmentVariable("SPAI_SURFACE_PORT") ?? "";
+            string secret=Environment.GetEnvironmentVariable("SPAI_SURFACE_KEY") ?? "";
+            Environment.SetEnvironmentVariable("SPAI_SURFACE_KEY",null);
+            string hash;
+            using (var stream=File.OpenRead(game.Location)) using (var sha=SHA256.Create())
+                hash=BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","").ToLowerInvariant();
+            if (hash!=NativePlayerObservationSource.SupportedAssemblySha256 || game.ManifestModule.ModuleVersionId.ToString("D")!=NativePlayerObservationSource.SupportedModuleVersionId)
+                throw new InvalidDataException("unsupported_surface_assembly");
+            int port;
+            if (!int.TryParse(portText,NumberStyles.None,CultureInfo.InvariantCulture,out port) || port<1 || port>65535 || secret.Length>64)
+                throw new InvalidDataException("invalid_surface_bootstrap");
+            var reader=new NativePlayerObservationSource(game,Guid.NewGuid().ToString("N"),allowSurfaceCommands:true);
+            var executor=new NativeSurfaceNavigation(game,reader,requireExplicitSelection:true);
+            var commands=new SurfaceCommandBroker(executor);
+            byte[] key=Convert.FromBase64String(secret);
+            try {publisher=new SurfaceBridgePublisher(port,key,commands,()=>lifetime.ElapsedMilliseconds);}
+            finally {Array.Clear(key,0,key.Length);}
+            secret="";
+            if (stopping) return;
+            broker=commands;navigation=executor;source=reader;
+            PlayerCapture? capture;
+            while ((capture=mailbox!.Take())!=null)
+            {
+                publisher.Publish(capture);
+                if (File.Exists(stopFile)) stopRequested=true; // Worker-owned host stop signal.
+            }
+            publisher.Complete();
+        }
+        catch (Exception exception) when (!(exception is OutOfMemoryException))
+        {
+            failed=true;
+            mainStopped.WaitOne(5000); // Unity handles exact cleanup; never execute native work here.
+        }
+        finally
+        {
+            // Retain main-thread state if Unity has not acknowledged stop yet. A slow main
+            // thread must still be able to clean accepted work after this worker exits.
+            publisher?.Dispose();
+            workerFinished=true;DisposeCompletedMailbox();
+        }
+    }
+}

@@ -310,10 +310,12 @@ namespace SeaPower
     public readonly struct GeoPosition
     {
         public GeoPosition(double latitude,double longitude) {Latitude=latitude;Longitude=longitude;}
+        public GeoPosition(double latitude,double longitude,double height) {Latitude=latitude;Longitude=longitude==180 ? -180 : longitude;}
         public double Latitude {get;}public double Longitude {get;}
     }
     public class ObjectBase
     {
+        public ObjectBase() {_userRoot=new UserRootNode {TargetObject=this};}
         public static int ForeignPositionReads=0;
         public bool Owned=true;
         public bool IsPlayerObject=>Owned;
@@ -321,6 +323,14 @@ namespace SeaPower
         public GeoPosition _geoPosition {get {if (!Owned) {ForeignPositionReads++;throw new Exception("foreign pose");}return Position;}}
         public float _velocityInKnots=12;
         public object ThreatingTorpedo=>throw new Exception("internal threat must not be read");
+        public bool IsControllable {get;set;}=true;
+        public bool HasControl {get;set;}=true;
+        public object? Formation {get;set;}
+        public bool _playerCommandOverride=false;
+        public StateMachine StateMachine {get;}=new StateMachine();
+        public ReferenceValue<object> CourseCommand {get;}=new ReferenceValue<object>();
+        public UserRootNode _userRoot;
+        public GeoPosition? CommandPosition {get;set;}
     }
     public sealed class Vessel : ObjectBase {}
     public sealed class Submarine : ObjectBase {}
