@@ -77,11 +77,12 @@ class TerraResult:
     usage:dict
     rate_limits:dict
     input_upper_bound_tokens:int
+    output_info:dict=field(default_factory=dict)
 
 
 class TerraClient:
-    def __init__(self,settings:TerraSettings,*,live=False,maximum_requests=2,maximum_total_tokens=600000,maximum_output_tokens=8192,timeout_s=90):
-        if not 1<=maximum_requests<=16 or not 256<=maximum_output_tokens<=16384 or not 1<=timeout_s<=180:raise ProviderError('invalid_terra_request_budget')
+    def __init__(self,settings:TerraSettings,*,live=False,maximum_requests=2,maximum_total_tokens=600000,maximum_output_tokens=32768,timeout_s=180):
+        if not 1<=maximum_requests<=16 or not 256<=maximum_output_tokens<=32768 or not 1<=timeout_s<=180:raise ProviderError('invalid_terra_request_budget')
         self.settings=settings;self.live=live;self.maximum_requests=maximum_requests;self.maximum_total_tokens=maximum_total_tokens
         self.maximum_output_tokens=maximum_output_tokens;self.timeout_s=timeout_s;self.requests=0;self.reserved_tokens=0;self.busy=False
 
@@ -104,12 +105,28 @@ class TerraClient:
         reservation=upper_bound+self.maximum_output_tokens
         if self.requests>=self.maximum_requests or self.reserved_tokens+reservation>self.maximum_total_tokens:raise ProviderError('terra_spend_or_request_budget_exceeded')
         self.busy=True;self.requests+=1;self.reserved_tokens+=reservation;start=time.monotonic()
+        usage={};output_info={}
         try:
             async with asyncio.timeout(self.timeout_s):raw,headers,status=await self._request(body)
             quotas=rate_limits(headers)
             if status!=200:raise ProviderError('terra_http_status_'+str(status),status=status,rate_limits=quotas)
             payload=decode_json(raw)
-            if payload.get('status')!='completed':raise ProviderError('terra_response_incomplete')
+            for name in ('input_tokens','output_tokens'):
+                value=payload.get('usage',{}).get(name)
+                if type(value) is int and value>=0:usage[name]=value
+            reasoning=payload.get('usage',{}).get('output_tokens_details',{}).get('reasoning_tokens')
+            if type(reasoning) is int and reasoning>=0:usage['reasoning_tokens']=reasoning
+            output_info={'output_text_chars':0,'encrypted_reasoning_chars':0,'output_item_count':len(payload.get('output',[]))}
+            for item in payload.get('output',[]):
+                encrypted=item.get('encrypted_content')
+                if type(encrypted) is str:output_info['encrypted_reasoning_chars']+=len(encrypted)
+                for content in item.get('content',[]):
+                    if content.get('type')=='output_text':output_info['output_text_chars']+=len(content.get('text',''))
+            if payload.get('status')!='completed':
+                detail=payload.get('incomplete_details') or {}
+                reason=detail.get('reason')
+                suffix='_'+reason if reason in ('max_output_tokens','content_filter') else ''
+                raise ProviderError('terra_response_incomplete'+suffix,usage=usage,elapsed_ms=(time.monotonic()-start)*1000,rate_limits=quotas,output_info=output_info)
             output=[]
             for item in payload.get('output',[]):
                 if item.get('type')!='message':continue
@@ -117,17 +134,21 @@ class TerraClient:
                     if content.get('type')=='refusal':raise ProviderError('terra_refused')
                     if content.get('type')=='output_text':output.append(content['text'])
             if not output:raise ProviderError('terra_structured_output_missing')
-            review=decode_json(''.join(output));usage={}
-            for name in ('input_tokens','output_tokens'):
-                value=payload.get('usage',{}).get(name)
-                if type(value) is int and value>=0:usage[name]=value
+            review=decode_json(''.join(output))
             if usage.get('input_tokens',0)>272000:raise ProviderError('terra_reported_input_exceeds_budget')
-            return TerraResult(review,(time.monotonic()-start)*1000,usage,quotas,upper_bound)
-        except ProviderError:raise
-        except TimeoutError:raise ProviderError('terra_deadline_exceeded_no_retry') from None
-        except (OSError,ValueError,TypeError,KeyError,AttributeError,asyncio.IncompleteReadError,asyncio.LimitOverrunError):raise ProviderError('terra_transport_or_response_failed_no_retry') from None
+            return TerraResult(review,(time.monotonic()-start)*1000,usage,quotas,upper_bound,output_info)
+        except ProviderError as error:
+            if not error.usage:error.usage=usage
+            if error.elapsed_ms is None:error.elapsed_ms=(time.monotonic()-start)*1000
+            if not error.output_info:error.output_info=output_info
+            raise
+        except TimeoutError:raise ProviderError('terra_deadline_exceeded_no_retry',usage=usage,elapsed_ms=(time.monotonic()-start)*1000) from None
+        except (OSError,ValueError,TypeError,KeyError,AttributeError,asyncio.IncompleteReadError,asyncio.LimitOverrunError):
+            raise ProviderError('terra_transport_or_response_failed_no_retry',usage=usage,elapsed_ms=(time.monotonic()-start)*1000) from None
         finally:self.busy=False
 
     async def _request(self,body):
         host,path=self.settings.origin_and_path()
-        return await post_json(host,path,self.settings.api_key,body,maximum_response=262144)
+        # Responses may carry opaque encrypted reasoning alongside the bounded JSON text.
+        # The token/request budgets control inference; do not truncate valid envelopes at256K.
+        return await post_json(host,path,self.settings.api_key,body,maximum_response=2*1024*1024)

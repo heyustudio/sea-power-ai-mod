@@ -6,8 +6,10 @@ import ssl
 
 
 class ProviderError(RuntimeError):
-    def __init__(self,reason,*,status=None,rate_limits=None):
+    def __init__(self,reason,*,status=None,rate_limits=None,usage=None,elapsed_ms=None,output_info=None):
         super().__init__(reason);self.status=status;self.rate_limits=rate_limits or {}
+        self.usage=usage or {};self.elapsed_ms=elapsed_ms
+        self.output_info=output_info or {}
 
 
 def rate_limits(headers):

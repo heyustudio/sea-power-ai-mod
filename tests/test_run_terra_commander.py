@@ -11,6 +11,7 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'src'))
 from tools import run_terra_commander as host
+from sea_power_ai.azure_http import ProviderError
 from sea_power_ai.surface_bridge import SurfaceSession
 from sea_power_ai.terra_provider import TerraResult
 from test_readonly_bridge import HASH,frame
@@ -61,3 +62,15 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse((await host.run(SimpleNamespace(live=False)))['game_launched'])
             with self.assertRaises(ValueError):await host.run(SimpleNamespace(live=True,live_model=False))
         settings.assert_not_called();launch.assert_not_called()
+
+    async def test_failed_review_keeps_unknown_usage_unknown_and_stops_without_retry(self):
+        class Incomplete(Provider):
+            async def review(self,context):
+                self.requests+=1;raise ProviderError('terra_response_incomplete')
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=2)
+            endpoint=Endpoint();provider=Incomplete()
+            _,result=await asyncio.wait_for(host.collect_terra(endpoint,SurfaceSession(HASH),args,asyncio.create_task(ui()),provider,
+                source_kind='authored_fixture',stop_notifier=endpoint.stop),2)
+            self.assertIsNone(result['usage']);self.assertFalse(result['usage_complete'])
+            self.assertEqual(provider.requests,1);self.assertEqual(endpoint.sent,[])

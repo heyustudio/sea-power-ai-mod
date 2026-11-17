@@ -27,7 +27,7 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
     theater=TheaterSession(native,interval_sim_s=provider.settings.interval_sim_s,maximum_program_commands=getattr(args,'maximum_program_commands',4))
     receive=asyncio.create_task(endpoint.inbox.get());planning=None;ticket=None
     ui_ready=False;pid=None;completed_reviews=0;stopping_at=None;stop_sent=False;commands_sent=0
-    usage={'input_tokens':0,'output_tokens':0};failures=[];trace_bytes=0
+    usage={};usage_complete=True;failures=[];trace_bytes=0
     try:
       with args.output.open('x') as output:
         def trace(row):
@@ -55,11 +55,17 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                 try:
                     result=planning.result()
                     accepted=theater.accept_review(ticket,result.review,now_ms())
-                    for name in usage:usage[name]+=result.usage.get(name,0)
+                    for name,value in result.usage.items():usage[name]=usage.get(name,0)+value
+                    usage_complete=usage_complete and {'input_tokens','output_tokens'}<=result.usage.keys()
                     trace({'event':'terra_review','review':result.review,'reconciliation':accepted,'latency_ms':result.elapsed_ms,
-                        'usage':result.usage,'input_upper_bound_tokens':result.input_upper_bound_tokens})
+                        'usage':result.usage,'output_info':result.output_info,'input_upper_bound_tokens':result.input_upper_bound_tokens})
                 except (ProviderError,ProgramError) as error:
-                    theater.review_failed(ticket,str(error));failures.append(str(error));trace({'event':'terra_review_failed','reason':str(error)})
+                    reported=getattr(error,'usage',{})
+                    for name,value in reported.items():usage[name]=usage.get(name,0)+value
+                    usage_complete=usage_complete and {'input_tokens','output_tokens'}<=reported.keys()
+                    theater.review_failed(ticket,str(error));failures.append(str(error))
+                    trace({'event':'terra_review_failed','reason':str(error),'reported_usage':reported or None,'provider_elapsed_ms':getattr(error,'elapsed_ms',None),
+                        'output_info':getattr(error,'output_info',{})})
                 completed_reviews+=1;planning=None;ticket=None
             snapshot=native.knowledge()
             if snapshot is not None and ui_ready and not stop_sent:
@@ -83,7 +89,7 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
         summary=theater.summary();native.disconnect()
         trace({'event':'producer_disconnected','knowledge_invalidated':True,'theater':summary})
       if not ui_ready or not stop_sent or native.invalidations<1:raise ValueError('terra_episode_stop_unconfirmed')
-      summary.update(provider_calls=provider.requests,completed_reviews=completed_reviews,usage=usage,review_failures=failures,
+      summary.update(provider_calls=provider.requests,completed_reviews=completed_reviews,usage=usage or None,usage_complete=usage_complete,review_failures=failures,
           commands_sent=commands_sent,validated_snapshots=native.snapshots,typed_feedback=native.feedback,
           program_cleanup_confirmed=all(e.summary()['cleanup_confirmed'] for e in theater.executions.values()),
           model_calls=provider.requests>0,knowledge_cleared_on_disconnect=native.knowledge() is None)
@@ -119,7 +125,7 @@ def main():
     parser.add_argument('--config',type=Path,default=ROOT/'.env');parser.add_argument('--seconds',type=int,default=3600)
     parser.add_argument('--maximum-planner-requests',type=int,default=2)
     parser.add_argument('--maximum-program-commands',type=int,default=4)
-    parser.add_argument('--maximum-total-tokens',type=int,default=600000);parser.add_argument('--maximum-output-tokens',type=int,default=8192)
+    parser.add_argument('--maximum-total-tokens',type=int,default=600000);parser.add_argument('--maximum-output-tokens',type=int,default=32768)
     try:print(json.dumps(asyncio.run(run(parser.parse_args())),indent=2))
     except (ValueError,OSError,ProviderError):print('{"terra_pilot":"failed_safely","mission_success_claimed":false}');raise SystemExit(1)
 

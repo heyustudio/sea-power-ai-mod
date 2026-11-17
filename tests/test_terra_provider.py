@@ -55,6 +55,16 @@ class TerraProviderTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ProviderError,'already_in_flight'):await client.review({})
         released.set();await task;self.assertEqual(client.requests,1)
 
+    async def test_incomplete_response_preserves_safe_reason_and_actual_usage(self):
+        payload={'status':'incomplete','incomplete_details':{'reason':'max_output_tokens'},'output':[{'type':'reasoning','encrypted_content':'authored opaque placeholder'}],
+            'usage':{'input_tokens':1200,'output_tokens':8192,'output_tokens_details':{'reasoning_tokens':8192}}}
+        with self.assertRaises(ProviderError) as raised:await FakeClient(payload,live=True).review({})
+        self.assertEqual(str(raised.exception),'terra_response_incomplete_max_output_tokens')
+        self.assertEqual(raised.exception.usage,{'input_tokens':1200,'output_tokens':8192,'reasoning_tokens':8192})
+        self.assertEqual(raised.exception.output_info['output_text_chars'],0)
+        self.assertNotIn('authored opaque placeholder',json.dumps(raised.exception.output_info))
+        self.assertIsNotNone(raised.exception.elapsed_ms)
+
     def test_saved_settings_names_load_without_decision1_configuration(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'authored.env';path.write_text('planner_endpoint="https://authored-test.openai.azure.com/openai/v1"\napi_key="authored-placeholder"\nplanner_reasoning_effort="medium"\nplanner_context_window_tokens=272000\nplanner_interval_sim_s=60\n')
