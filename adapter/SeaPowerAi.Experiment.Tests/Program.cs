@@ -1,6 +1,12 @@
 using System;
 using SeaPowerAi.Experiment;
 
+if (args.Length!=0)
+{
+    if (args.Length!=2 || args[0]!="--write-authored-observer-export") throw new ArgumentException("Unknown offline test-runner arguments");
+    SeaPowerAi.Experiment.Tests.PlayerObservationChecks.ExportAuthored(args[1]);return;
+}
+
 static void Require(bool condition, string message)
 {
     if (!condition) throw new Exception(message);
@@ -31,3 +37,4 @@ catch (InvalidOperationException) { Require(!broken.Active, "Failed acquire cann
 Console.WriteLine("FlagLease offline invariants passed (no game or proprietary references).");
 SeaPowerAi.Experiment.Tests.ContractChecks.Run();
 SeaPowerAi.Experiment.Tests.CapabilityChecks.Run();
+SeaPowerAi.Experiment.Tests.PlayerObservationChecks.Run();

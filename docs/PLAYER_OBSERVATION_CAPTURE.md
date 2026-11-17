@@ -1,0 +1,81 @@
+# Bounded read-only player observation capture
+
+Tracking: [#6](https://github.com/heyustudio/sea-power-ai-mod/issues/6), using the unfrozen [candidate contracts](CONTRACTS_V1_DRAFT.md). This is an initial implementation, **not native-validated production capture**, a transport, a command backend or a model-driven commander. Plans, native findings and acceptance decisions belong in the issue.
+
+## Code and thread boundary
+
+`SeaPowerAi.Adapter.Core` is game-free `netstandard2.0`; its fingerprint-specific native reader uses a fixed, cold-bound reflection allowlist. It has no Unity/BepInEx references. `SeaPowerAi.PlayerObserver` is a separate, optional `net472` BepInEx entry point, excluded from the game-free solution/CI. No build installs anything.
+
+```text
+worker: verify disk assembly hash AND loaded module ID; bind metadata
+main thread, at most 1/wall second: read player taskforce + its UI plot → detached DTOs
+single-slot mailbox: replace obsolete snapshots; publish unload/fault invalidations
+worker: validate/encode candidate DTOs → explicitly selected private JSONL export
+```
+
+The worker never receives native unit/plot/Unity references. The main thread does no hashing, serialization, file/network/model I/O or worker joining. The idle worker blocks on an event rather than polling. Export is bounded to **16 MiB**, with space reserved for an honest stop marker. Capture stops after **10–600 wall seconds** (default 300), including setup; it does not quit the game, load a scenario or claim that this wall interval was active gameplay. Repeated idle markers coalesce. Missing/error completion is not repaired by disposal.
+
+### Compatibility, not inherited validation
+
+The initial reader targets assembly SHA-256 `5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44`, loaded module ID `f8b0a944-adb6-4c08-bf6c-352196ebb729`. These differ from the earlier execution experiments' assembly. The plugin refuses any other combination **before native capture**. Reading the new metadata/building is not a Mono runtime or native behavior pass, and does not upgrade the old experiments' evidence.
+
+## Information boundary and deliberate omissions
+
+- Own actors come only from the current player's bounded taskforce registry, with an ownership check before pose/speed reads. Actor IDs are adapter-local, reference-identity handles; no game object ID or UI selection dependency is exported.
+- Contacts come only from that side's `PlottingTable.Vehicles`. Table/reporting-side identities must match the current player table. Self records and non-reactive records are excluded. The fixed native `Vehicle.IsVisible()` display-admission predicate is also applied. That native predicate internally uses object/type checks to determine UI eligibility; those internal attributes are **not returned as knowledge** or separately queried by the adapter.
+- Position is the cached native `Vehicle.PositionEstimate` tuple's geographic estimate, not `Vehicle.Position.Value`, `Object`/`BaseObject`, a true-world position, an internal target, or raw sensor `Track` data. For this fingerprint, the audited getter chooses cached detected/extrapolated estimates; it does not query the underlying target pose. Source filtering still requires the native UI comparison below.
+- A bearing fan currently produces **unknown location**, even if a TMA position estimate exists. No observer actor-origin mapping has been verified, so inventing a position, range or bearing origin is forbidden. General bearing-only export is a follow-up, not a silently inferred capability.
+- Contact age and uncertainty radius remain **null/unknown**. A UI refresh epoch is not a detection timestamp; an unavailable covariance is not zero error. Affiliation/basis remain Unknown; true side/class/status, hidden compliance/weapon attributes and future scenario state have no wire fields or direct read bindings.
+- Own movement controller and formation control remain Unknown with `controller_not_mapped`; normal aircraft missile-evasion settings are explicitly unknown. Four audited AI gate/settings values and enemy-control=false are recorded without changing them. Changing a recorded setting creates a fresh profile ID. No automatic behavior is asserted merely because a flag is set.
+- Navigation, speed, cancellation and handoff are all Unavailable/BackendNotImplemented. This read-only broker owns no tasks, so its owned-task registry is known empty. This does **not** assert there are no native/user orders. Own native task mapping, player-legitimate alerts and additional resolved settings remain #6 work.
+
+Resource limits are **64 own registry records, 448 plot records inspected, 384 admitted contacts**; limits are checked before iteration and overflow fails the entire capture, not a secretly truncated “complete” snapshot. The actor map retains only current registry members. There is no global world scan, per-frame discovery or reflection-driven RPC.
+
+Session IDs are fresh per plugin run. Scene load events, player taskforce/table/side-identity changes, clock/tick rewind, unload or capture failure invalidate prior scene work and clear actor identities. Snapshot sequences remain monotonic across scenes. Bad native reads emit no partial DTO or native exception message; invalidation replaces a pending old-scene snapshot. These are capture invalidations, not an implemented command/episode lifecycle.
+
+## Offline development
+
+```text
+python3 tools/dev.py check
+dotnet build SeaPowerAi.slnx --configuration Release
+dotnet run --project adapter/SeaPowerAi.Experiment.Tests --configuration Release --no-build
+```
+
+The authored poison-source doubles test direct hidden-state access, displayed estimates, unknown fields, ownership, collection bounds, lifecycle/profile changes, thread confinement, latest-only wake/close, strict worker encoding and export limits. They are **not copied game implementation or captured native evidence**.
+
+Cross-language writer/summary smoke, using a fresh local path:
+
+```text
+dotnet run --project adapter/SeaPowerAi.Experiment.Tests --configuration Release --no-build -- --write-authored-observer-export <fresh-authored-jsonl-path>
+python3 tools/player_observer.py summarize --input <fresh-authored-jsonl-path>
+```
+
+The header explicitly says `source_kind=authored_fixture`, distinct from a native capture. The summary emits counts/clock deltas, never unit/contact positions or IDs. It rejects unexpected shape/authority/knowledge, unknown profiles, duplicate JSON members, stale identities and snapshots following an invalidation. The narrow smoke parser is **not the future general transport codec**. Its readiness and source-boundary-verification flags are always false: structural checks and time advancement cannot prove either.
+
+Optional local plugin compilation, with existing local references (no deployment):
+
+```text
+dotnet build adapter/SeaPowerAi.PlayerObserver --configuration Release -p:GameDir="<game-install>" -p:BepInExDir="<staged-loader>/BepInEx/core"
+python3 tools/player_observer.py preflight --game-dir "<game-install>" --plugin-dir adapter/SeaPowerAi.PlayerObserver/bin/Release/net472
+```
+
+Preflight reads hashes only, requires the pinned game and exactly the three named own DLLs, and performs no install. No proprietary reference is copied into build output or the install bundle. Linux-hosted core tests/builds do not establish native Windows or Unity Mono runtime compatibility.
+
+## Native check requires scoped user authorization
+
+Do not install or launch just because the commands exist. The explicit `install`/`rollback` commands share collision-refusing, hash-checked manifest tooling with the prior diagnostic, with a separate three-file own-code allowlist. Existing loaders/mods are not overwritten. The prototype live-operation guards/launcher are Linux-hosted; the core and plugin are Windows-runtime compatible by target, not a released native-Windows installer.
+
+An authorized test can use **one unchanged small native mission at 1×**, loaded through the normal UI, with no adapter orders or AI/debug flag changes. Record the current original mission hash; do not copy it into Git. Before launch, preserve settings/save/recording originals and confirm autosave will not overwrite user saves during the bounded check. Leave display/Tacview/Steam settings unchanged; close normally without saving. No automatic repeats.
+
+The launcher passes the profile and `WINEDLLOVERRIDES` only to the child process, removes old SPAI experiment/consent flags and cloud-credential variables, and explicitly disables the old diagnostic mode. It never writes permanent Steam options, loads a mission, simulates UI input, quits/kills the game or calls a model. Its small launch log contains authored lifecycle metadata only, not unbounded game stdout.
+
+After explicit install consent, the operation shapes are:
+
+```text
+python3 tools/player_observer.py install --game-dir "<game-install>" --plugin-dir "<built-plugin-directory>" --staged-loader "<verified-staged-loader>" --manifest "<fresh-private-manifest>"
+python3 tools/player_observer.py launch --game-dir "<game-install>" --plugin-dir "<built-plugin-directory>" --steam-dir "<steam-root>" --runtime "<existing-runtime-entrypoint>" --proton "<existing-proton-entrypoint>" --output "<fresh-private-native-jsonl>" --seconds 300
+python3 tools/player_observer.py summarize --input "<private-native-jsonl>"
+python3 tools/player_observer.py rollback --manifest "<private-manifest>"
+```
+
+Compare own position/speed, visible contacts and cached plot estimates against the actual player UI, including a bearing-only case and load/pause/exit behavior. Explicitly acknowledge the Start mission UI and verify sustained advancement rather than calling a loaded/paused overlay gameplay. Check the native module/profile, complete export, normal exit, restored install and original file hashes. Keep raw captures/logs/recordings private and ignored. Neither the summary nor this protocol constitutes actual native acceptance, a performance-budget pass, reaction coverage, model competence or mission victory.

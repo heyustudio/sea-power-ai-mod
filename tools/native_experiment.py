@@ -30,7 +30,11 @@ def safe_target(root: Path, relative: str) -> Path:
 
 
 def loader_path(relative: str) -> bool:
-    return relative in {"winhttp.dll", "doorstop_config.ini", "BepInEx/plugins/SeaPowerAi.Experiment.dll"} or relative.startswith("BepInEx/core/")
+    return relative in {"winhttp.dll", "doorstop_config.ini", "BepInEx/plugins/SeaPowerAi.Experiment.dll", *(
+        "BepInEx/plugins/SeaPowerAi.PlayerObserver/" + name for name in PLAYER_OBSERVER_FILES)} or relative.startswith("BepInEx/core/")
+
+
+PLAYER_OBSERVER_FILES = ("SeaPowerAi.PlayerObserver.dll", "SeaPowerAi.Adapter.Core.dll", "SeaPowerAi.Contracts.dll")
 
 
 def require_stopped_game() -> None:
@@ -48,6 +52,16 @@ def require_stopped_game() -> None:
 
 
 def install(game: Path, staged: Path, plugin: Path, manifest: Path) -> dict:
+    return _install_plugins(game, staged, {"BepInEx/plugins/SeaPowerAi.Experiment.dll": plugin}, manifest)
+
+
+def install_player_observer(game: Path, staged: Path, plugin_dir: Path, manifest: Path) -> dict:
+    """Explicit allowlisted own-code bundle. Never deploy from a build or reuse the native-AI experiment."""
+    return _install_plugins(game, staged, {"BepInEx/plugins/SeaPowerAi.PlayerObserver/" + name: plugin_dir / name
+                                          for name in PLAYER_OBSERVER_FILES}, manifest)
+
+
+def _install_plugins(game: Path, staged: Path, plugins: dict[str, Path], manifest: Path) -> dict:
     game, staged = game.resolve(), staged.resolve()
     if not (game / "Sea Power.exe").is_file():
         raise ValueError("Explicit Sea Power install root required")
@@ -57,7 +71,7 @@ def install(game: Path, staged: Path, plugin: Path, manifest: Path) -> dict:
     for source in (staged / "BepInEx/core").rglob("*"):
         if source.is_file():
             sources[source.relative_to(staged).as_posix()] = source
-    sources["BepInEx/plugins/SeaPowerAi.Experiment.dll"] = plugin
+    sources.update(plugins)
     if len(sources) < 4 or any(not p.is_file() or p.is_symlink() for p in sources.values()):
         raise ValueError("Incomplete staged loader/plugin or unexpected symlink")
     for relative in sources:
