@@ -15,7 +15,7 @@ sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'src'))
 from sea_power_ai.surface_bridge import SurfaceSession,command_actor
 from sea_power_ai.transport import LoopbackService,Message,MessageKind,TransportClosed,new_run_key
 from tools.player_observer import SUPPORTED_SHA256
-from tools.scenario_ui import GnomeGameWindow,validate_recipe
+from tools.scenario_ui import GnomeGameWindow,UiRefused,validate_recipe
 from tools.surface_player_bridge import prepare_surface_launch
 from tools.native_experiment import require_stopped_game
 
@@ -65,15 +65,31 @@ async def await_verified_ui(path):
     return path.read_bytes(),None
 
 
+async def wait_for_game_exit():
+    # Proton's launcher can exit before the actual game process finishes normal shutdown.
+    try:
+        async with asyncio.timeout(15):
+            while True:
+                try:require_stopped_game();return
+                except ValueError:await asyncio.sleep(.25)
+    except TimeoutError:raise ValueError('native_exit_needs_operator') from None
+
+
 async def close_normally(pid=None):
+    try:require_stopped_game();return
+    except ValueError:pass
     if pid is None:
         # Discovery reads the same exact process/window guard; it does not send desktop input.
-        window=await asyncio.to_thread(lambda:GnomeGameWindow().window())
+        try:window=await asyncio.to_thread(lambda:GnomeGameWindow().window())
+        except UiRefused as error:
+            if str(error)!='game_window_not_ready':raise
+            await wait_for_game_exit();return
         pid=window['pid']
     process=await asyncio.create_subprocess_exec(sys.executable,str(ROOT/'tools/scenario_ui.py'),'close','--expected-pid',str(pid),'--live',
         stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
     await asyncio.wait_for(process.communicate(),20)
     if process.returncode!=0:raise ValueError('normal_game_close_needs_operator')
+    await wait_for_game_exit()
 
 
 async def collect(endpoint,session,args,ui_task,*,source_kind='native'):
@@ -198,7 +214,7 @@ def main():
     workflow.add_argument('--ui-ready-file',type=Path,help='Fresh verified Active replay receipt for an agent/operator learning session; never a model-generated acknowledgment')
     parser.add_argument('--seconds',type=int,default=3600);parser.add_argument('--live',action='store_true')
     parser.add_argument('--player-objectives',action='store_true',help='Explicit opt-in to the bounded UI-visible objective projection')
-    parser.add_argument('--mission-briefing',action='store_true',help='Read the native current-side briefing cache, without UI objects')
+    parser.add_argument('--mission-briefing','--mission-context',dest='mission_briefing',action='store_true',help='Read native current-side briefing/orders and area references, without UI objects')
     print(json.dumps(asyncio.run(run(parser.parse_args())),indent=2))
 
 

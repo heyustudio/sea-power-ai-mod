@@ -42,7 +42,9 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
             if planning is not None:waiting.append(planning)
             done,_=await asyncio.wait(waiting,return_when=asyncio.FIRST_COMPLETED)
             if ui_task in done and not ui_ready:
-                stdout,_=ui_task.result();receipt=json.loads(stdout)
+                stdout,_=ui_task.result()
+                try:receipt=json.loads(stdout)
+                except (ValueError,UnicodeError):raise ValueError('terra_native_ui_replay_failed') from None
                 if receipt.get('scenario_launch_completed') is not True or receipt.get('terminal_state')!='active':raise ValueError('terra_native_episode_not_active')
                 ui_ready=True;pid=receipt['pid'];trace({'event':'native_episode_active','pid':pid})
             if receive in done:
@@ -85,6 +87,9 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
           commands_sent=commands_sent,validated_snapshots=native.snapshots,typed_feedback=native.feedback,
           program_cleanup_confirmed=all(e.summary()['cleanup_confirmed'] for e in theater.executions.values()),
           model_calls=provider.requests>0,knowledge_cleared_on_disconnect=native.knowledge() is None)
+      summary['planner_configuration']={'reasoning_effort':getattr(provider.settings,'reasoning_effort','medium'),
+          'interval_sim_s':provider.settings.interval_sim_s,'context_window_tokens':getattr(provider.settings,'context_window_tokens',272000),
+          'context_accounting':'complete_request_utf8_upper_bound_plus_framing_reserve'}
       return pid,summary
     finally:
         native.disconnect();receive.cancel();pending=[receive]

@@ -7,7 +7,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock,patch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'src'))
@@ -57,6 +57,19 @@ async def verified_ui():return json.dumps({'replay_completed':True,'scenario_lau
 
 
 class SurfaceHostTests(unittest.IsolatedAsyncioTestCase):
+    async def test_normal_close_waits_for_the_actual_game_process(self):
+        process=SimpleNamespace(returncode=0,communicate=AsyncMock(return_value=(b'{}',None)))
+        with patch.object(host,'require_stopped_game',side_effect=[ValueError('running'),ValueError('closing'),None]) as stopped,\
+             patch.object(host.asyncio,'create_subprocess_exec',new_callable=AsyncMock,return_value=process) as launch,\
+             patch.object(host.asyncio,'sleep',new_callable=AsyncMock):
+            await host.close_normally(1234)
+        self.assertEqual(stopped.call_count,3);self.assertIn('1234',launch.call_args.args)
+
+    async def test_already_exited_game_does_not_require_a_window_or_more_input(self):
+        with patch.object(host,'require_stopped_game'),patch.object(host.asyncio,'create_subprocess_exec',new_callable=AsyncMock) as launch:
+            await host.close_normally()
+        launch.assert_not_called()
+
     async def test_no_launch_without_explicit_bounded_live_and_fresh_paths(self):
         for change in (dict(live=False),dict(seconds=0),dict(seconds=3601)):
             with tempfile.TemporaryDirectory() as directory:

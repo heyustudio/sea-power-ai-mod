@@ -1,7 +1,8 @@
 import importlib.util
+import json
 import unittest
 
-from tools.scenario_ui import UiRefused, matches, replay, validate_recipe
+from tools.scenario_ui import AbsoluteInput,GnomeGameWindow,UiRefused,matches,replay,validate_recipe
 
 
 @unittest.skipUnless(importlib.util.find_spec("PIL"), "Optional Pillow desktop image backend unavailable")
@@ -27,8 +28,38 @@ class ScenarioUiImageTests(unittest.TestCase):
         ImageDraw.Draw(current).text((5,20),"A different unrelated mission",fill="white")
         self.assertFalse(matches(current,reference,[[0,0,1,1]]))
 
+    def test_scaled_capture_keeps_text_discrimination_without_exact_pixel_edges(self):
+        from PIL import Image,ImageDraw
+        reference=Image.new('RGB',(400,60),(30,30,30));wrong=reference.copy()
+        ImageDraw.Draw(reference).text((5,20),'Sea Power mission selection',fill='white')
+        ImageDraw.Draw(wrong).text((5,20),'Different unrelated mission',fill='white')
+        self.assertTrue(matches(reference.resize((360,54)),reference,[[0,0,1,1]]))
+        self.assertFalse(matches(wrong.resize((360,54)),reference,[[0,0,1,1]]))
+
 
 class ScenarioUiSafetyTests(unittest.TestCase):
+    def test_window_relative_point_follows_movement_and_current_monitor_layout(self):
+        class Desktop:
+            bounds={'x':300,'y':200,'width':800,'height':600}
+            layout={'x':0,'y':0,'width':1600,'height':900}
+            def window(self,activate=False):return {'window_id':7,'pid':1234,'bounds':self.bounds}
+            def monitors(self):return self.layout
+        desktop=Desktop();pointer=AbsoluteInput.__new__(AbsoluteInput);pointer.desktop=desktop
+        pointer.expected_window={'window_id':7,'pid':1234,'bounds':{'x':0,'y':0,'width':800,'height':600}}
+        events=[];pointer.event=lambda kind,code,value:events.append((kind,code,value))
+        pointer.point(.25,.5)
+        self.assertIn((3,0,round(500/1600*65535)),events)
+        desktop.layout={'x':-1920,'y':0,'width':4480,'height':1440}
+        desktop.bounds={'x':-1600,'y':120,'width':960,'height':540};events.clear()
+        pointer.point(.5,.5)
+        self.assertIn((3,0,round(800/4480*65535)),events)
+        self.assertIn((3,1,round(390/1440*65535)),events)
+
+    def test_virtual_desktop_bounds_include_nonprimary_negative_origin_monitor(self):
+        desktop=GnomeGameWindow.__new__(GnomeGameWindow)
+        desktop.call=lambda _: (json.dumps([{'x':0,'y':0,'width':2560,'height':1440},{'x':-1920,'y':0,'width':1920,'height':1080}]),)
+        self.assertEqual(desktop.monitors(),{'x':-1920,'y':0,'width':4480,'height':1440})
+
     def test_no_desktop_action_without_explicit_live(self):
         with self.assertRaises(UiRefused): replay(None, None, live=False)
 

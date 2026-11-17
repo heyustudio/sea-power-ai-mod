@@ -62,9 +62,10 @@ class GnomeGameWindow:
 
     def monitors(self):
         values = json.loads(self.call("GetMonitorLayout")[0])
-        if len(values) != 1 or values[0]["x"] != 0 or values[0]["y"] != 0:
-            raise UiRefused("current_runner_requires_one_origin_monitor")
-        return values[0]
+        if not values: raise UiRefused("monitor_layout_unavailable")
+        left=min(m['x'] for m in values);top=min(m['y'] for m in values)
+        return {'x':left,'y':top,'width':max(m['x']+m['width'] for m in values)-left,
+                'height':max(m['y']+m['height'] for m in values)-top}
 
     def capture(self):
         from PIL import Image
@@ -94,7 +95,8 @@ class GnomeGameWindow:
                 if abs(sx - sy) > 0.02:
                     raise UiRefused("nonuniform_desktop_scaling")
                 b = window["bounds"]
-                box = tuple(round(v) for v in (b["x"] * sx, b["y"] * sy, (b["x"] + b["width"]) * sx, (b["y"] + b["height"]) * sy))
+                x,y=b['x']-monitor['x'],b['y']-monitor['y']
+                box = tuple(round(v) for v in (x * sx, y * sy, (x + b["width"]) * sx, (y + b["height"]) * sy))
                 if box[0] < 0 or box[1] < 0 or box[2] > screen.width or box[3] > screen.height:
                     raise UiRefused("game_window_off_screen")
                 image = screen.crop(box).convert("RGB")
@@ -134,18 +136,23 @@ class AbsoluteInput:
 
     def target(self):
         window = self.desktop.window(activate=True)
-        if self.expected_window is not None and any(window[k] != self.expected_window[k] for k in ("window_id", "pid", "bounds")):
+        if self.expected_window is not None and any(window[k] != self.expected_window[k] for k in ("window_id", "pid")):
             raise UiRefused("window_changed_after_screen_guard")
         return window
 
     def point(self, x, y):
         window = self.target(); monitor = self.desktop.monitors(); b = window["bounds"]
         if not 0 <= x <= 1 or not 0 <= y <= 1: raise UiRefused("point_outside_window")
-        self.event(3, 0, round((b["x"] + x * b["width"]) / monitor["width"] * 65535))
-        self.event(3, 1, round((b["y"] + y * b["height"]) / monitor["height"] * 65535)); self.sync()
+        # Recipes contain fractions of the game window, never desktop pixels. Resolve both
+        # the current window bounds and virtual desktop immediately before each action.
+        px=(b['x']+x*b['width']-monitor['x'])/monitor['width']
+        py=(b['y']+y*b['height']-monitor['y'])/monitor['height']
+        if not 0<=px<=1 or not 0<=py<=1:raise UiRefused('window_point_off_screen')
+        self.event(3, 0, round(px * 65535))
+        self.event(3, 1, round(py * 65535)); self.sync()
 
     def click(self, x, y):
-        self.point(x, y); self.target()
+        self.point(x, y)
         self.event(1, 0x110, 1); self.sync(); time.sleep(0.06); self.event(1, 0x110, 0); self.sync()
 
     def key(self, name):
@@ -196,7 +203,9 @@ def matches(image, reference, anchors, threshold=0.07):
                     intersection = ImageStat.Stat(ImageChops.darker(shifted, b)).sum[0]
                     union = ImageStat.Stat(ImageChops.lighter(shifted, b)).sum[0]
                     overlap = max(overlap, intersection / union if union else 1.0)
-            if overlap < 0.55: return False
+            # Resampling small fonts changes binary edge support substantially even when
+            # the visible text/layout is unchanged. Keep exact-size comparison stricter.
+            if overlap < (0.40 if image.size != reference.size else 0.55): return False
     return True
 
 
