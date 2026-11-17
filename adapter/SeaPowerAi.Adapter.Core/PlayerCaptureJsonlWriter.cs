@@ -12,6 +12,7 @@ public enum CaptureProvenance { Native, AuthoredFixture }
 /// <summary>Worker-only private smoke export, NOT a transport or a model-input file format.</summary>
 public sealed class PlayerCaptureJsonlWriter : IDisposable
 {
+    public const string PluginVersion="0.1.1";
     public const int MaximumExportBytes=16*1024*1024;
     private const int FooterReserve=256;
     private readonly StreamWriter writer;
@@ -29,7 +30,7 @@ public sealed class PlayerCaptureJsonlWriter : IDisposable
         this.maximumBytes=maximumBytes;
         writer=new StreamWriter(stream,new UTF8Encoding(false),4096,true) {NewLine="\n"};
         Line("{\"observer_format\":1,\"read_only\":true,\"source_kind\":\""+(provenance==CaptureProvenance.Native ? "native" : "authored_fixture")+
-            "\",\"plugin_version\":\"0.1.0\",\"game_assembly_sha256\":\""+
+            "\",\"plugin_version\":\""+PluginVersion+"\",\"game_assembly_sha256\":\""+
             assemblySha256+"\",\"game_module_version_id\":\""+mvid.ToString("D")+"\"}");writer.Flush();
     }
     private void Line(string line)

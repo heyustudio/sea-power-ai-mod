@@ -12,7 +12,7 @@ using UnityEngine;
 namespace SeaPowerAi.PlayerObserver;
 
 /// <summary>Explicitly armed read-only capture smoke. No commands, native flags, model, networking or automatic deployment.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.player-observer","Sea Power AI player observer","0.1.0")]
+[BepInPlugin("studio.heyu.seapower.ai.player-observer","Sea Power AI player observer",PlayerCaptureJsonlWriter.PluginVersion)]
 public sealed class PlayerObserverPlugin : BaseUnityPlugin
 {
     private LatestPlayerCapture? mailbox;

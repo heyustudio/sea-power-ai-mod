@@ -40,12 +40,13 @@ public sealed class NativePlayerObservationSource
     private readonly Member trackTable, trackSide, self, reactive, trackId, estimate, tuplePoint, bearingFan;
     private readonly Member subAi, aircraftAi, experimentalAir, advancedEvasion;
     private readonly MethodInfo paused, visible;
+    private readonly PlayerPlotClassificationReader classifications;
     private readonly Type vessel, submarine, aircraft, helicopter;
     private Dictionary<object, string> actorIds = new Dictionary<object, string>(IdentityComparer.Instance);
     private object? activeSide, activePlot;
     private long generation, sequence, nextActor, profileRevision, lastTick;
     private double lastSimulation;
-    private int ownerThread, settingsMask = -1, lastSide;
+    private int ownerThread, settingsMask = -1, lastSide, metadataVersion;
     private ExecutionProfileDeclaration? profile;
 
     // The complete native read allowlist is resolved once. In particular there is NO binding for
@@ -72,6 +73,7 @@ public sealed class NativePlayerObservationSource
         subAi=Bind(Type(game,"DM"),"_subAIAppliesToPlayer");aircraftAi=Bind(Type(game,"DM_TestTools"),"_aircraftAIWorksForPlayer");
         experimentalAir=Bind(globals,"useExperimentalAircraftAI");advancedEvasion=Bind(globals,"useAdvancedEvasion");
         vessel=Type(game,"Vessel");submarine=Type(game,"Submarine");aircraft=Type(game,"Aircraft");helicopter=Type(game,"Helicopter");
+        classifications=new PlayerPlotClassificationReader(game);
     }
 
     private static Type Type(Assembly assembly, string name) => assembly.GetType("SeaPower."+name,true)!;
@@ -81,7 +83,7 @@ public sealed class NativePlayerObservationSource
         public new bool Equals(object? left, object? right) => ReferenceEquals(left,right);
         public int GetHashCode(object value) => RuntimeHelpers.GetHashCode(value);
     }
-    private sealed class Member
+    internal sealed class Member
     {
         private readonly FieldInfo? field;
         private readonly PropertyInfo? property;
@@ -90,7 +92,7 @@ public sealed class NativePlayerObservationSource
         public Member(PropertyInfo value) {property=value;ValueType=value.PropertyType;}
         public object? Read(object? instance = null) => field!=null ? field.GetValue(instance) : property!.GetValue(instance,null);
     }
-    private static Member Bind(Type type, string name)
+    internal static Member Bind(Type type, string name)
     {
         const BindingFlags flags=BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance|BindingFlags.Static|BindingFlags.DeclaredOnly;
         for (Type? current=type;current!=null;current=current.BaseType)
@@ -117,6 +119,7 @@ public sealed class NativePlayerObservationSource
     {
         if (activeSide!=null) generation=checked(generation+1);
         activeSide=null;activePlot=null;profile=null;settingsMask=-1;actorIds.Clear();
+        classifications.Clear();
     }
     public PlayerCapture Invalidate()
     {AssertThread();Clear();return new PlayerCapture(CaptureState.Waiting,"scene_invalidated",generation);}
@@ -171,17 +174,22 @@ public sealed class NativePlayerObservationSource
         var plots=(IList)(vehicles.Read(currentPlot) ?? throw new InvalidOperationException("missing_plot_records"));
         // Check collection counts BEFORE iteration; never search a global object registry.
         if (own.Count>ContractValidation.MaximumOwnUnits||plots.Count>MaximumPlotRecords) throw new InvalidOperationException("capture_limit");
+        classifications.BeginCapture();
         int mask=((bool)subAi.Read()! ? 1 : 0)|((bool)aircraftAi.Read()! ? 2 : 0)|
-            ((bool)experimentalAir.Read()! ? 4 : 0)|((bool)advancedEvasion.Read()! ? 8 : 0);
-        if (profile==null || mask!=settingsMask)
+            ((bool)experimentalAir.Read()! ? 4 : 0)|((bool)advancedEvasion.Read()! ? 8 : 0)|
+            (classifications.NatoNamesEnabled==null ? 0 : classifications.NatoNamesEnabled==true ? 32 : 16);
+        if (profile==null || mask!=settingsMask || metadataVersion!=classifications.MetadataVersion)
         {
-            settingsMask=mask;profileRevision=checked(profileRevision+1);
+            settingsMask=mask;metadataVersion=classifications.MetadataVersion;profileRevision=checked(profileRevision+1);
             profile=new ExecutionProfileDeclaration {SchemaVersion=ProtocolVersion.CandidateV1,ProfileId=profileNamespace+"-"+profileRevision.ToString(CultureInfo.InvariantCulture),
                 GameAssemblySha256=SupportedAssemblySha256,ControlledSideId="side-"+sideValue.ToString(CultureInfo.InvariantCulture),
                 Role=ControlRole.PlayerBenchmark,Scope=ExecutionScope.ControlledUnits,
                 NativeSettings=new[] {Setting("sub_ai_gate",(mask&1)!=0),Setting("aircraft_ai_player",(mask&2)!=0),
                     Setting("experimental_aircraft_ai",(mask&4)!=0),Setting("advanced_evasion",(mask&8)!=0),
-                    Setting("enemy_control",false),new NativeSetting {Code="aircraft_missile_evasion",Known=false}}};
+                    Setting("enemy_control",false),new NativeSetting {Code="aircraft_missile_evasion",Known=false},
+                    new NativeSetting {Code="nato_unit_names",Known=classifications.NatoNamesEnabled!=null,
+                        Value=classifications.NatoNamesEnabled==null ? null : classifications.NatoNamesEnabled==true ? "true" : "false"},
+                    new NativeSetting {Code="unit_metadata_cache_version",Known=true,Value=metadataVersion.ToString(CultureInfo.InvariantCulture)}}};
         }
         var ownRecords=new List<OwnUnitObservation>(own.Count);
         var retained=new Dictionary<object,string>(IdentityComparer.Instance);
@@ -214,7 +222,7 @@ public sealed class NativePlayerObservationSource
             object? position=bearingFan.Read(vehicle)==null ? estimate.Read(vehicle) : null;
             contacts.Add(new ContactObservation {TrackId="track-"+id.ToString(CultureInfo.InvariantCulture),AgeSimulationSeconds=null,
                 LocationKind=position==null ? ContactLocationKind.Unknown : ContactLocationKind.PositionEstimate,
-                PositionEstimate=position==null ? null : Point(tuplePoint.Read(position))});
+                PositionEstimate=position==null ? null : Point(tuplePoint.Read(position)),Classification=classifications.Read(vehicle)});
         }
         actorIds=retained;
         var observation=new ObservationEnvelope {SchemaVersion=ProtocolVersion.CandidateV1,SessionId=session,SceneGeneration=generation,

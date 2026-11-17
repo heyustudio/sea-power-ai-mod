@@ -106,7 +106,7 @@ def _positive(value):
     return type(value) is int and 0 < value <= 9223372036854775807
 
 
-def _observation(row, profile):
+def _observation(row, profile, classification_supported=False):
     """Narrow read-only smoke shape, not a second general-purpose production protocol codec."""
     _fields(row, {"schema_version", "session_id", "scene_generation", "objective_generation", "execution_profile_id", "snapshot_sequence",
                   "simulation_s", "simulation_rate", "lane", "own_units", "contacts"})
@@ -134,7 +134,8 @@ def _observation(row, profile):
             if any(type(unit[key][field]) is not int or unit[key][field] != value for field, value in (("availability", 1), ("reason", 2))):
                 raise ValueError("unexpected_action_authority")
     for contact in row["contacts"]:
-        _fields(contact, {"track_id", "age_sim_s", "affiliation", "affiliation_basis", "location_kind"}, {"position_estimate"})
+        _fields(contact, {"track_id", "age_sim_s", "affiliation", "affiliation_basis", "location_kind"},
+                {"position_estimate", "classification"} if classification_supported else {"position_estimate"})
         if not _token(contact["track_id"]) or contact["track_id"] in tracks:
             raise ValueError("invalid_plot_record")
         tracks.add(contact["track_id"])
@@ -146,6 +147,16 @@ def _observation(row, profile):
             _point(contact.get("position_estimate"))
         elif contact["location_kind"] != 0 or "position_estimate" in contact:
             raise ValueError("unexpected_contact_geometry")
+        if "classification" in contact:
+            if not any(s["code"] == "nato_unit_names" and s["known"] is True for s in profile["native_settings"]):
+                raise ValueError("classification_without_resolved_display_option")
+            assessment = contact["classification"]
+            _fields(assessment, {"label", "basis"})
+            label = assessment["label"]
+            if type(label) is not str or not label.strip() or len(label.encode("utf-16-le")) > 256 or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in label):
+                raise ValueError("invalid_classification_label")
+            if type(assessment["basis"]) is not int or assessment["basis"] != 1:
+                raise ValueError("unexpected_classification_basis")
 
 
 def summarize(path: Path) -> dict:
@@ -153,7 +164,7 @@ def summarize(path: Path) -> dict:
         raise ValueError("export_byte_limit")
     header = profile = session = footer = None
     previous_sequence, invalidated_generation = 0, -1
-    scenes, profiles, snapshots, faults, waiting, max_own, max_contacts, unknown = {}, 0, 0, 0, 0, 0, 0, 0
+    scenes, profiles, snapshots, faults, waiting, max_own, max_contacts, unknown, classified = {}, 0, 0, 0, 0, 0, 0, 0, 0
     with path.open("rb") as source:
         for index in range(2001):
             line = source.readline(MAX_LINE_BYTES + 1)
@@ -168,7 +179,7 @@ def summarize(path: Path) -> dict:
                 raise ValueError("records_after_stop")
             if index == 0:
                 _fields(row, {"observer_format", "read_only", "source_kind", "plugin_version", "game_assembly_sha256", "game_module_version_id"})
-                if type(row["observer_format"]) is not int or row["observer_format"] != 1 or row["read_only"] is not True or row["source_kind"] not in ("native", "authored_fixture") or row["plugin_version"] != "0.1.0" or row["game_assembly_sha256"] != SUPPORTED_SHA256 or row["game_module_version_id"] != SUPPORTED_MVID:
+                if type(row["observer_format"]) is not int or row["observer_format"] != 1 or row["read_only"] is not True or row["source_kind"] not in ("native", "authored_fixture") or row["plugin_version"] not in ("0.1.0", "0.1.1") or row["game_assembly_sha256"] != SUPPORTED_SHA256 or row["game_module_version_id"] != SUPPORTED_MVID:
                     raise ValueError("unsupported_observer_provenance")
                 header = row
             elif "profile_id" in row:
@@ -177,18 +188,24 @@ def summarize(path: Path) -> dict:
                     raise ValueError("invalid_read_only_profile")
                 settings = row["native_settings"]
                 expected = {"sub_ai_gate", "aircraft_ai_player", "experimental_aircraft_ai", "advanced_evasion", "enemy_control", "aircraft_missile_evasion"}
-                if type(settings) is not list or len(settings) != 6 or any(type(s) is not dict or not _token(s.get("code")) for s in settings) or {s["code"] for s in settings} != expected:
+                if header["plugin_version"] == "0.1.1":
+                    expected |= {"nato_unit_names", "unit_metadata_cache_version"}
+                if type(settings) is not list or len(settings) != len(expected) or any(type(s) is not dict or not _token(s.get("code")) for s in settings) or {s["code"] for s in settings} != expected:
                     raise ValueError("invalid_setting_declaration")
                 for setting in settings:
                     _fields(setting, {"code", "known"}, {"value"})
-                    if setting["code"] == "aircraft_missile_evasion":
+                    if setting["code"] == "aircraft_missile_evasion" or (setting["code"] == "nato_unit_names" and setting["known"] is False):
                         if setting["known"] is not False or "value" in setting:
                             raise ValueError("invented_native_setting")
+                    elif setting["code"] == "unit_metadata_cache_version":
+                        version = setting.get("value")
+                        if setting["known"] is not True or type(version) is not str or re.fullmatch(r"-?[0-9]{1,10}", version) is None or not -2147483648 <= int(version) <= 2147483647:
+                            raise ValueError("invalid_metadata_version")
                     elif setting["known"] is not True or setting.get("value") not in ("true", "false") or (setting["code"] == "enemy_control" and setting["value"] != "false"):
                         raise ValueError("invalid_native_setting")
                 profile = row; profiles += 1
             elif "snapshot_sequence" in row:
-                _observation(row, profile)
+                _observation(row, profile, header["plugin_version"] == "0.1.1")
                 if row["snapshot_sequence"] <= previous_sequence or (session is not None and row["session_id"] != session):
                     raise ValueError("stale_export_identity")
                 session, previous_sequence = row["session_id"], row["snapshot_sequence"]
@@ -201,6 +218,7 @@ def summarize(path: Path) -> dict:
                 scenes[generation] = (first, seconds)
                 snapshots += 1; max_own = max(max_own, len(row["own_units"])); max_contacts = max(max_contacts, len(row["contacts"]))
                 unknown += sum(c["location_kind"] == 0 for c in row["contacts"])
+                classified += sum("classification" in c for c in row["contacts"])
             elif row.get("capture_state") == "stopped":
                 _fields(row, {"capture_state", "reason_code"})
                 if row["reason_code"] not in {"stopped", "outputlimit", "sourcefault", "unsupportedassembly", "bindingfailed", "workerfault"}:
@@ -214,9 +232,9 @@ def summarize(path: Path) -> dict:
                 invalidated_generation = max(invalidated_generation, row["scene_generation"])
     if header is None:
         raise ValueError("missing_observer_provenance")
-    return {"format": "read-only-player-observer-v1", "source_kind": header["source_kind"], "snapshot_count": snapshots, "profile_count": profiles,
+    return {"format": "read-only-player-observer-v1", "observer_plugin_version": header["plugin_version"], "source_kind": header["source_kind"], "snapshot_count": snapshots, "profile_count": profiles,
             "scene_count": len(scenes), "max_own_count": max_own, "max_contact_count": max_contacts,
-            "unknown_location_records": unknown, "waiting_markers": waiting, "fault_markers": faults, "stop_reason": footer,
+            "unknown_location_records": unknown, "classified_records": classified, "waiting_markers": waiting, "fault_markers": faults, "stop_reason": footer,
             "export_completed_without_fault": footer == "stopped" and not faults and snapshots > 0,
             "observed_simulation_advancement_s": sum(last - first for first, last in scenes.values()),
             "gameplay_readiness_verified": False, "source_information_boundary_verified_by_summary": False,

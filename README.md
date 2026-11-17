@@ -13,7 +13,7 @@ Native-scenario conversion and enemy-script takeover are not goals. Two-sided pl
 - Azure Decision-1 connectivity, primitive shapes and batching probed.
 - Mission-brief-grounded snapshot evaluation v1: **23/24 held-out presentations**, from 12 authored cases—not game victories or evidence of closed-loop competence.
 - **No production bridge, model-driven game commander or episode runner yet.** A separately built, explicitly armed diagnostic BepInEx plugin and reversible local tooling support the [native execution integration experiment](docs/NATIVE_EXECUTION_EXPERIMENT.md) (#32). Game-free [candidate-v1 contracts and actuator-admission rules](docs/CONTRACTS_V1_DRAFT.md) remain a draft, not native controller handoff. Building never deploys into the game. The Python package CLI only provides metadata/help.
-- Initial [read-only player observation capture](docs/PLAYER_OBSERVATION_CAPTURE.md) has game-free poison-source/worker tests and a separately built opt-in plugin. It uses only own units/current-side UI plot estimates, with unmapped information kept unknown and all commands unavailable. It is not yet native-validated source filtering, production transport or a commander loop.
+- Initial [read-only player observation capture](docs/PLAYER_OBSERVATION_CAPTURE.md) has game-free poison-source/worker tests and a separately built opt-in plugin. One 0.1.0 native read/serialization/UI comparison completed with normal exit/rollback; wider source fidelity is not claimed. A subsequent 0.1.1 display-classification extension remains offline-tested only. All commands stay unavailable; this is not production transport or a commander loop.
 
 ## Plans live in issues
 

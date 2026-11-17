@@ -38,3 +38,4 @@ Console.WriteLine("FlagLease offline invariants passed (no game or proprietary r
 SeaPowerAi.Experiment.Tests.ContractChecks.Run();
 SeaPowerAi.Experiment.Tests.CapabilityChecks.Run();
 SeaPowerAi.Experiment.Tests.PlayerObservationChecks.Run();
+SeaPowerAi.Experiment.Tests.PlayerClassificationChecks.Run();

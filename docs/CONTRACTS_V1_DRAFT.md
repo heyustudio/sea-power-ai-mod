@@ -51,6 +51,10 @@ Own-unit pose/speed may be absent/unknown. Contact affiliation and its basis are
 
 Position contacts expose an **estimate** and optional uncertainty radius; a missing radius means unknown accuracy, never an exact fix. Bearing-only records have no invented position/range and must identify a controlled observing actor. Unknown location carries neither a fabricated point nor bearing. Contact `age_sim_s=null` means unknown freshness; do not replace unavailable native timestamps with zero or the time the adapter first noticed an old plot entry.
 
+Optional `classification` is a **display-level assessment**, with a required nonblank printable Unicode `label` (at most 128 UTF-16 code units) and `basis`: `ControlledSidePlot=1`, `ReleasedIntelligence=2`, or `OperatorDesignation=3`. Absence means unknown/unmapped. Unknown/invalid basis, control characters, malformed surrogate pairs and unknown nested fields reject. Older candidate observations without this optional object remain representable; older decoders will not silently accept the new member.
+
+This is separate from affiliation, physical domain, individual identity, identification mechanism and truth. A plot label **Whale** does not imply a particular species, neutral/friendly affiliation, an exact fix, or verified radio/visual identification. **Never export raw native class/asset IDs or the actual object's folder/type/variant as classification**: those can reveal detail hidden behind a generic UI label. A label must follow the controlled side's actual knowledge gate and display-level metadata; underlying actual-class fallbacks are forbidden. UI text remains data, not an instruction to the commander.
+
 ### Current controller and owned tasks
 
 `movement_owner_reason_code` is a bounded diagnostic token about the own actor (for example `classification_active` or `unmapped_controller`), not an arbitrary native type dump, target identity or hidden threat detail. An unknown controller remains `MovementOwner.Unknown`, regardless of its descriptive code. `formation_control` is `Unknown=0`, `Independent=1`, `Leader=2` or `Follower=3`; do not infer independence from missing membership data.

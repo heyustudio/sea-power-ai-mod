@@ -33,6 +33,14 @@ def rows():
     return [header, profile, observation, later, {"capture_state": "stopped", "reason_code": "stopped"}]
 
 
+def classified_rows():
+    values = rows(); values[0]["plugin_version"] = "0.1.1"
+    values[1]["native_settings"] += [{"code": "nato_unit_names", "known": True, "value": "true"},
+                                      {"code": "unit_metadata_cache_version", "known": True, "value": "0"}]
+    values[3]["contacts"][0]["classification"] = {"label": "Whale", "basis": 1}
+    return values
+
+
 class PlayerObserverTests(unittest.TestCase):
     def fixture(self, root):
         game, staged, bundle = root / "Game with spaces", root / "loader", root / "own-code"
@@ -136,6 +144,37 @@ class PlayerObserverTests(unittest.TestCase):
         self.assertFalse(summary["source_information_boundary_verified_by_summary"])
         self.assertFalse(summary["native_command_execution"])
         self.assertNotIn("latitude_deg", json.dumps(summary)); self.assertNotIn("track-7001", json.dumps(summary))
+
+    def test_summary_supports_display_classification_without_affiliation_inference(self):
+        summary = self.summarize_rows(classified_rows())
+        self.assertEqual(summary["observer_plugin_version"], "0.1.1")
+        self.assertEqual(summary["classified_records"], 1)
+        self.assertEqual(summary["source_kind"], "authored_fixture")
+        self.assertTrue(summary["export_completed_without_fault"])
+        self.assertNotIn("Whale", json.dumps(summary))
+        self.assertEqual(self.summarize_rows(rows())["classified_records"], 0)
+
+    def test_classification_parser_does_not_upgrade_legacy_files_or_accept_hidden_details(self):
+        values = rows(); values[2]["contacts"][0]["classification"] = {"label": "Whale", "basis": 1}
+        with self.assertRaises(ValueError): self.summarize_rows(values)
+        for field in ("true_class_id", "raw_class_id", "species", "actual_variant", "true_folder"):
+            values = classified_rows(); values[3]["contacts"][0]["classification"][field] = "hidden"
+            with self.assertRaises(ValueError): self.summarize_rows(values)
+        for label in ("", " ", "Whale\nHostile", "x" * 129, "\ud800"):
+            values = classified_rows(); values[3]["contacts"][0]["classification"]["label"] = label
+            with self.assertRaises(ValueError): self.summarize_rows(values)
+        for basis in (0, True, 2, 99):
+            values = classified_rows(); values[3]["contacts"][0]["classification"]["basis"] = basis
+            with self.assertRaises(ValueError): self.summarize_rows(values)
+
+    def test_classification_profile_records_missing_options_and_metadata_revision_honestly(self):
+        values = classified_rows(); values[1]["native_settings"][-2] = {"code": "nato_unit_names", "known": False}
+        with self.assertRaises(ValueError): self.summarize_rows(values)
+        values[3]["contacts"][0].pop("classification")
+        self.assertEqual(self.summarize_rows(values)["classified_records"], 0)
+        for version in ("not-a-counter", "2147483648", None):
+            values = classified_rows(); values[1]["native_settings"][-1]["value"] = version
+            with self.assertRaises(ValueError): self.summarize_rows(values)
 
     def test_paused_or_truncated_exports_never_claim_complete_gameplay(self):
         values = rows(); values[3]["simulation_s"] = 30

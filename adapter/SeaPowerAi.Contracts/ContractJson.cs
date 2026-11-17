@@ -26,7 +26,7 @@ public static class ContractJson
         if (type != typeof(CommandEnvelope) && type != typeof(ObservationEnvelope) && type != typeof(CommandFeedback) &&
             type != typeof(ExecutionProfileDeclaration) && type != typeof(GeoPoint) && type != typeof(OwnUnitObservation) &&
             type != typeof(ContactObservation) && type != typeof(NativeSetting) && type != typeof(AutomaticBehavior) &&
-            type != typeof(ActionCapability) && type != typeof(OwnedTaskObservation))
+            type != typeof(ActionCapability) && type != typeof(OwnedTaskObservation) && type != typeof(ContactClassification))
             throw new SerializationException("unsupported_contract_type");
         lock (CacheLock)
         {

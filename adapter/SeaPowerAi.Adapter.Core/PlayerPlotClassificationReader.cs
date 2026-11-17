@@ -1,0 +1,86 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using SeaPowerAi.Contracts;
+using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
+
+namespace SeaPowerAi.Adapter.Core;
+
+/// <summary>Fixed read-only player-knowledge gate + public cached display-class metadata, main-thread only.</summary>
+internal sealed class PlayerPlotClassificationReader
+{
+    internal const int MaximumCachedClasses=128, MaximumNewClassesPerCapture=16;
+    // Public metadata namespaces for this pinned build, not a unit's hidden folder/type.
+    private static readonly string[] Folders={"aircraft","ammunition","biologic","land_units","vessels"};
+    private readonly Member identified, boolean, reportedClass, classValue, variants, displayName, natoNames, cacheVersion;
+    private readonly MethodInfo findCached, optionsExist;
+    private readonly Dictionary<string,string> labels=new Dictionary<string,string>(StringComparer.Ordinal);
+    private readonly HashSet<string> attempted=new HashSet<string>(StringComparer.Ordinal);
+    public bool? NatoNamesEnabled {get;private set;}
+    public int MetadataVersion {get;private set;}
+
+    public PlayerPlotClassificationReader(Assembly game)
+    {
+        Type vehicle=game.GetType("SeaPower.Vehicle",true)!,parameters=game.GetType("SeaPower.SimpleObjectParameters",true)!,
+            options=game.GetType("SeaPower.OptionsManager",true)!;
+        identified=NativePlayerObservationSource.Bind(vehicle,"Identified");boolean=NativePlayerObservationSource.Bind(identified.ValueType,"Value");
+        reportedClass=NativePlayerObservationSource.Bind(vehicle,"Class");
+        Type sourced=Nullable.GetUnderlyingType(reportedClass.ValueType) ?? throw new InvalidOperationException("unsupported_class_shape");
+        classValue=NativePlayerObservationSource.Bind(sourced,"Value");
+        if (classValue.ValueType!=typeof(string)) throw new InvalidOperationException("unsupported_class_shape");
+        variants=NativePlayerObservationSource.Bind(parameters,"_variants");
+        displayName=NativePlayerObservationSource.Bind(game.GetType("SeaPower.VariantInfo",true)!,"ClassName");
+        natoNames=NativePlayerObservationSource.Bind(options,"NatoUnitNamesEnabled");
+        cacheVersion=NativePlayerObservationSource.Bind(game.GetType("SeaPower.IniHandler",true)!,"CacheVersion");
+        Type singleton=game.GetType("SeaPower.Singleton`1",true)!.MakeGenericType(options);
+        optionsExist=singleton.GetMethod("InstanceExists",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static,null,new[] {typeof(bool)},null)
+            ?? throw new MissingMethodException("existing_options_guard");
+        findCached=game.GetType("SeaPower.UnitMetadataProvider",true)!.GetMethod("FindCached",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static,
+            null,new[] {typeof(string),typeof(string)},null) ?? throw new MissingMethodException("cached_class_metadata");
+        if (optionsExist.ReturnType!=typeof(bool) || findCached.ReturnType!=parameters || displayName.ValueType!=typeof(string))
+            throw new InvalidOperationException("unsupported_class_metadata_shape");
+    }
+    public void Clear() {labels.Clear();attempted.Clear();}
+    public void BeginCapture()
+    {
+        // InstanceExists(false) and FindCached are audited cache-only paths: no lazy instance
+        // creation, file reads, catalog/world enumeration or metadata EnsureStart/Start calls.
+        bool? names=(bool)optionsExist.Invoke(null,new object[] {false})! ? (bool?)natoNames.Read() : null;
+        int version=(int)cacheVersion.Read()!;
+        if (names!=NatoNamesEnabled || version!=MetadataVersion) Clear();
+        NatoNamesEnabled=names;MetadataVersion=version;attempted.Clear();
+    }
+    public ContactClassification? Read(object vehicle)
+    {
+        // IsClassified is NOT this gate in the inspected build. Never read a cached class ID
+        // before the plot's Identified.Value gate, even if some internal class value exists.
+        if (NatoNamesEnabled==null || !(bool)boolean.Read(identified.Read(vehicle))!) return null;
+        object? sourced=reportedClass.Read(vehicle);
+        if (sourced==null) return null;
+        string? code=classValue.Read(sourced) as string;
+        if (string.IsNullOrEmpty(code) || code!.Length>128) return null;
+        string label;
+        if (!labels.TryGetValue(code,out label))
+        {
+            if (labels.Count>=MaximumCachedClasses || attempted.Count>=MaximumNewClassesPerCapture || !attempted.Add(code)) return null;
+            string? found=null;
+            foreach (string folder in Folders)
+            {
+                object? metadata=findCached.Invoke(null,new object[] {folder,code});
+                if (metadata==null) continue;
+                var defaults=variants.Read(metadata) as IDictionary;
+                if (defaults==null || !defaults.Contains("Default")) return null; // No true-object/actual-variant fallback.
+                string? candidate=displayName.Read(defaults["Default"]) as string;
+                var assessment=new ContactClassification {Label=candidate ?? "",Basis=ClassificationBasis.ControlledSidePlot};
+                if (!ContractValidation.Classification(assessment) || (found!=null && !string.Equals(found,candidate,StringComparison.Ordinal))) return null;
+                found=candidate;
+            }
+            if (found==null) return null;
+            label=found;labels.Add(code,label);
+        }
+        // Only the generic display label leaves this reader. Raw IDs may disclose species,
+        // variant, nationality or other details not shown by the player UI (e.g. "Whale").
+        return new ContactClassification {Label=label,Basis=ClassificationBasis.ControlledSidePlot};
+    }
+}

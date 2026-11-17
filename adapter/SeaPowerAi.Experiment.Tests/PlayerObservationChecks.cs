@@ -14,7 +14,7 @@ namespace SeaPowerAi.Experiment.Tests
         private static int assertions;
         private static void Check(bool value,string name) {assertions++;if (!value) throw new Exception("Player observation invariant: "+name);}
         private static NativePlayerObservationSource Source() => new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"authored-session");
-        private static SeaPower.Taskforce World()
+        internal static SeaPower.Taskforce World()
         {
             var side=new SeaPower.Taskforce();side.PlottingTable.ReportingSide=side;
             side._taskforceUnits.Add(new SeaPower.Submarine());
@@ -24,6 +24,8 @@ namespace SeaPowerAi.Experiment.Tests
             SeaPower.Globals.AllowControlOfEnemyUnits.Value=false;SeaPower.Globals.useExperimentalAircraftAI=false;
             SeaPower.Globals.useAdvancedEvasion=true;SeaPower.DM._subAIAppliesToPlayer=false;SeaPower.DM_TestTools._aircraftAIWorksForPlayer=true;
             SeaPower.Vehicle.ForbiddenReads=0;SeaPower.ObjectBase.ForeignPositionReads=0;
+            SeaPower.Singleton<SeaPower.OptionsManager>.Exists=true;SeaPower.OptionsManager.UseNatoNames=true;SeaPower.IniHandler.CacheVersion=0;
+            SeaPower.UnitMetadataProvider.Cache.Clear();SeaPower.UnitMetadataProvider.LookupCount=0;
             return side;
         }
         private static void Fault(Action<SeaPower.Taskforce> change,string label)
@@ -198,6 +200,10 @@ namespace SeaPowerAi.Experiment.Tests
                 NativePlayerObservationSource.SupportedModuleVersionId,CaptureProvenance.AuthoredFixture))
             {
                 writer.Write(source.Capture());SeaPower.GameTime.missionElapsedTime=31;SeaPower.GameTime.simulationTick=310;
+                var vehicle=(SeaPower.Vehicle)SeaPower.Globals._playerTaskforce!.PlottingTable.Vehicles[0]!;
+                vehicle.Identified.Value=true;vehicle.CachedClass=new SeaPower.SourcedProperty<string>("authored_private_species_code");
+                var metadata=new SeaPower.SimpleObjectParameters();metadata._variants["Default"]=new SeaPower.VariantInfo("Whale");
+                SeaPower.UnitMetadataProvider.Cache[("biologic","authored_private_species_code")]=metadata;
                 writer.Write(source.Capture());writer.Write(source.Invalidate());writer.Complete();
             }
             Console.WriteLine("Authored observer-format fixture exported; NOT captured game data or native evidence.");
@@ -221,6 +227,41 @@ namespace SeaPowerAi.Experiment.Tests
 namespace SeaPower
 {
     public sealed class BoolValue {public bool Value {get;set;}}
+    public class Singleton<T> where T : class
+    {
+        public static bool Exists=true;
+        public static bool InstanceExists(bool log) => log ? throw new Exception("must not enable native debug logging") : Exists;
+    }
+    public sealed class OptionsManager
+    {
+        public static bool UseNatoNames=true;
+        public static bool NatoUnitNamesEnabled => Singleton<OptionsManager>.Exists ? UseNatoNames : throw new Exception("must not create options");
+    }
+    public sealed class IniHandler {public static int CacheVersion {get;set;}}
+    public readonly struct SourcedProperty<T>
+    {
+        public SourcedProperty(T value) {Value=value;}
+        public T Value {get;}
+        public object Source => throw new Exception("raw sensor/true target must not be read");
+    }
+    public readonly struct VariantInfo
+    {
+        public VariantInfo(string nativeName,string natoName="") {NativeName=nativeName;NatoName=natoName;}
+        public string NativeName {get;}public string NatoName {get;}
+        public string ClassName => OptionsManager.NatoUnitNamesEnabled && NatoName.Length!=0 ? NatoName : NativeName;
+    }
+    public sealed class SimpleObjectParameters
+    {
+        public IDictionary _variants=new System.Collections.Generic.Dictionary<string,VariantInfo>();
+        public object _objectType => throw new Exception("hidden catalog attributes must not be read");
+    }
+    public sealed class UnitMetadataProvider
+    {
+        public static readonly System.Collections.Generic.Dictionary<(string,string),SimpleObjectParameters> Cache=new System.Collections.Generic.Dictionary<(string,string),SimpleObjectParameters>();
+        public static int LookupCount=0;
+        public static SimpleObjectParameters? FindCached(string folder,string code)
+        {LookupCount++;return Cache.TryGetValue((folder,code),out var value) ? value : null;}
+    }
     public static class Globals
     {
         public static Taskforce? _playerTaskforce=null;
@@ -278,10 +319,14 @@ namespace SeaPower
         public bool HasReactiveState {get;set;}=true;
         public int Id {get;set;}=7001;
         public object? BearingFan {get;set;}
+        public BoolValue Identified {get;}=new BoolValue();
+        public SourcedProperty<string>? CachedClass {get;set;}
+        public SourcedProperty<string>? Class {get {if (!Identified.Value) {Forbidden();}return CachedClass;}}
+        public bool IsClassified => throw new Exception("known-side flag is not an identification gate");
         public (GeoPosition,int,int)? CachedPosition=(new GeoPosition(45,55),0,0);
         public (GeoPosition,int,int)? PositionEstimate=>ThrowOnEstimate ? throw new Exception("estimate must not be read") : CachedPosition;
         public bool IsVisible()=>Shown;
         public object Object=>Forbidden();public object BaseObject=>Forbidden();public object RealUnityPosition=>Forbidden();
-        public object Position=>Forbidden();public object Class=>Forbidden();public object Side=>Forbidden();public object UpdateEpoch=>Forbidden();
+        public object Position=>Forbidden();public object Side=>Forbidden();public object UpdateEpoch=>Forbidden();
     }
 }

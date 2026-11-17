@@ -11,6 +11,7 @@ public enum ObservationLane { Unknown = 0, ControlledSideKnowledge = 1, Diagnost
 public enum ContactAffiliation { Unknown = 0, Friendly = 1, Neutral = 2, Hostile = 3 }
 public enum AffiliationBasis { Unknown = 0, SensorAssessment = 1, ReleasedIntelligence = 2, OperatorDesignation = 3 }
 public enum ContactLocationKind { Unknown = 0, PositionEstimate = 1, BearingOnly = 2 }
+public enum ClassificationBasis { Unknown = 0, ControlledSidePlot = 1, ReleasedIntelligence = 2, OperatorDesignation = 3 }
 public enum UnitKind { Unknown = 0, Surface = 1, Submarine = 2, Aircraft = 3, Helicopter = 4, Land = 5 }
 public enum ControlRole { Unknown = 0, PlayerBenchmark = 1, Adversary = 2 }
 public enum ExecutionScope { Unknown = 0, ControlledUnits = 1, WholeControlledSideExperiment = 2 }
@@ -141,6 +142,14 @@ public sealed class ExecutionProfileDeclaration : StrictMessage
 }
 
 [DataContract]
+public sealed class ContactClassification : StrictMessage
+{
+    // Display-level assessment, NOT a native asset/class ID, true type, species or allegiance.
+    [DataMember(Name = "label", IsRequired = true)] public string Label { get; set; } = "";
+    [DataMember(Name = "basis", IsRequired = true)] public ClassificationBasis Basis { get; set; }
+}
+
+[DataContract]
 public sealed class ContactObservation : StrictMessage
 {
     // This is a controlled-side plot handle, never an underlying true-object ID.
@@ -153,6 +162,7 @@ public sealed class ContactObservation : StrictMessage
     [DataMember(Name = "uncertainty_radius_nmi", EmitDefaultValue = false)] public double? UncertaintyRadiusNauticalMiles { get; set; }
     [DataMember(Name = "bearing_deg", EmitDefaultValue = false)] public double? BearingDegrees { get; set; }
     [DataMember(Name = "bearing_from_actor_id", EmitDefaultValue = false)] public string? BearingFromActorId { get; set; }
+    [DataMember(Name = "classification", EmitDefaultValue = false)] public ContactClassification? Classification { get; set; }
 }
 
 [DataContract]

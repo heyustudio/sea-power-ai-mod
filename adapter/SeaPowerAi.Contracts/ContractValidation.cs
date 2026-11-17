@@ -94,6 +94,24 @@ public static class ContractValidation
     private static string? Action(ActionCapability capability) => capability.Availability == Availability.Unknown ? "action_availability_unknown" :
         Eligible(capability) ? null : "unsupported_action";
 
+    public static bool Classification(ContactClassification? classification)
+    {
+        if (classification==null || classification.ExtensionData!=null || string.IsNullOrWhiteSpace(classification.Label) ||
+            classification.Label.Length>128 || classification.Basis==ClassificationBasis.Unknown ||
+            !Enum.IsDefined(typeof(ClassificationBasis),classification.Basis)) return false;
+        for (int i=0;i<classification.Label.Length;i++)
+        {
+            char value=classification.Label[i];
+            if (char.IsControl(value)) return false;
+            if (char.IsHighSurrogate(value))
+            {
+                if (++i==classification.Label.Length || !char.IsLowSurrogate(classification.Label[i])) return false;
+            }
+            else if (char.IsLowSurrogate(value)) return false;
+        }
+        return true;
+    }
+
     /// <returns>Null for a mechanically valid request; this does not mean applied or that a native actuator is owned.</returns>
     public static string? Command(CommandEnvelope? command, AdmissionContext context)
     {
@@ -196,6 +214,7 @@ public static class ContractValidation
         foreach (var track in observation.Contacts)
         {
             if (track == null || track.ExtensionData != null || !Token(track.TrackId) || !tracks.Add(track.TrackId)) return "invalid_track";
+            if (track.Classification!=null && !Classification(track.Classification)) return "invalid_classification";
             if ((track.AgeSimulationSeconds != null && (!Finite(track.AgeSimulationSeconds.Value) || track.AgeSimulationSeconds < 0)) ||
                 !Enum.IsDefined(typeof(ContactAffiliation), track.Affiliation) || !Enum.IsDefined(typeof(AffiliationBasis), track.AffiliationBasis)) return "invalid_track_knowledge";
             if (track.LocationKind == ContactLocationKind.PositionEstimate)
