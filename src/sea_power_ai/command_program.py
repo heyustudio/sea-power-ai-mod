@@ -19,6 +19,7 @@ OBJECTIVE_STATES={'active':1,'completed':2,'failed':3,'cancelled':4}
 DEFAULT_MAX_COMMANDS=16
 DEFAULT_MAX_WALL_MS=600000
 DEFAULT_MAX_SIM_S=1800
+DEFAULT_CLEANUP_WALL_MS=15000
 MAX_WAIT_SIM_S=3600
 
 
@@ -210,11 +211,12 @@ class OperationResult:
 
 class Execution:
     """Single-owner/event-driven interpreter; API prepares existing native commands only."""
-    def __init__(self,program:Program,api,snapshot,now_ms,*,max_commands=DEFAULT_MAX_COMMANDS,max_wall_ms=DEFAULT_MAX_WALL_MS,max_sim_s=DEFAULT_MAX_SIM_S):
+    def __init__(self,program:Program,api,snapshot,now_ms,*,max_commands=DEFAULT_MAX_COMMANDS,max_wall_ms=DEFAULT_MAX_WALL_MS,max_sim_s=DEFAULT_MAX_SIM_S,cleanup_wall_ms=DEFAULT_CLEANUP_WALL_MS):
         self.program=program;self.api=api;self.execution_id=uuid.uuid4().hex
         self.epoch=(snapshot['session_id'],snapshot['scene_generation'])
         self.start_sim=snapshot['simulation_s'];self.last_sim=self.start_sim;self.start_wall=now_ms
         self.max_commands=max_commands;self.max_wall_ms=max_wall_ms;self.max_sim_s=max_sim_s
+        self.cleanup_wall_ms=cleanup_wall_ms;self.cleanup_started_wall=None
         self.phase='running';self.reason='started';self.results={};self.commands={};self.owned={}
         self.events=deque(maxlen=32);self.stack=[program.body];self.pending=None;self.wait_started=None
         self.command_count=0;self.final_phase='completed';self.cleanup_attempted=set()
@@ -274,10 +276,15 @@ class Execution:
         self._event('command_prepared',operation=operation,result=result_name,command_id=command_id)
         return message
 
-    def _cleanup(self,snapshot):
-        if self.pending is not None:return None
-        if not self.owned:
+    def _cleanup(self,snapshot,now_ms):
+        # A run deadline stops ordinary work, not the acknowledgement of work already sent.
+        # Cleanup has its own wall bound, including late admission and release feedback.
+        if self.cleanup_started_wall is None:self.cleanup_started_wall=now_ms
+        if self.pending is None and not self.owned:
             self.phase=self.final_phase;return None
+        if now_ms-self.cleanup_started_wall>=self.cleanup_wall_ms:
+            self.phase='interrupted';self.reason='owned_cleanup_deadline_exceeded';return None
+        if self.pending is not None:return None
         for task_id,actor in self.owned.items():
             if task_id in self.cleanup_attempted:continue
             if self.api.available('release',actor,snapshot) is not True:return None
@@ -289,36 +296,35 @@ class Execution:
         if (snapshot['session_id'],snapshot['scene_generation'])!=self.epoch:
             self.phase='interrupted';self.reason='native_lifecycle_changed';return None
         self.last_sim=snapshot['simulation_s']
-        if now_ms-self.start_wall>=self.max_wall_ms or snapshot['simulation_s']-self.start_sim>=self.max_sim_s:
-            if self.phase=='stopping':self.phase='interrupted';self.reason='program_budget_cleanup_unconfirmed';return None
+        if self.phase!='stopping' and (now_ms-self.start_wall>=self.max_wall_ms or snapshot['simulation_s']-self.start_sim>=self.max_sim_s):
             self.stop('program_budget_exceeded')
-        if self.phase=='stopping':return self._cleanup(snapshot)
+        if self.phase=='stopping':return self._cleanup(snapshot,now_ms)
         if self.pending is not None:return None
         for _ in range(16):
             if not self.stack:
                 self.phase='stopping';self.reason='program_steps_finished';self.final_phase='completed'
-                return self._cleanup(snapshot)
+                return self._cleanup(snapshot,now_ms)
             node=self.stack[-1]
             if node.kind=='sequence':
                 self.stack.pop();self.stack.extend(reversed(node.steps));continue
             if node.kind=='branch':
                 answer=self._condition(node.predicate,snapshot)
-                if answer is None:self.stop('condition_unknown');return self._cleanup(snapshot)
+                if answer is None:self.stop('condition_unknown');return self._cleanup(snapshot,now_ms)
                 self.stack.pop();self.stack.append(node.yes if answer else node.no);continue
             if node.kind=='wait':
                 if self.wait_started is None:self.wait_started=snapshot['simulation_s']
                 if self._condition(node.predicate,snapshot) is True:
                     self._event('condition_satisfied',condition=node.predicate.kind);self.wait_started=None;self.stack.pop();continue
                 if snapshot['simulation_s']-self.wait_started>=node.timeout_sim_s:
-                    self.stop('wait_timeout');return self._cleanup(snapshot)
+                    self.stop('wait_timeout');return self._cleanup(snapshot,now_ms)
                 return None
             if node.operation=='navigate':
                 point=node.destination.resolve(snapshot)
-                if point is None:self.stop('point_reference_unavailable');return self._cleanup(snapshot)
+                if point is None:self.stop('point_reference_unavailable');return self._cleanup(snapshot,now_ms)
                 actor=node.actor_id;operand=point
             else:
                 target=self.results.get(node.task_result)
-                if target is None or target.task_id is None:self.stop('task_reference_unavailable');return self._cleanup(snapshot)
+                if target is None or target.task_id is None:self.stop('task_reference_unavailable');return self._cleanup(snapshot,now_ms)
                 actor=target.actor_id;operand=target.task_id
                 if target.state=='cancelled':
                     self.results[node.result]=OperationResult('release',actor,'',state='cancelled',task_id=operand);self.stack.pop();continue
@@ -339,7 +345,7 @@ class Execution:
         return {'program_id':self.program.program_id,'version':self.program.version,'group_id':self.program.group_id,
             'execution_id':self.execution_id,'phase':self.phase,'reason':self.reason,'commands_prepared':self.command_count,
             'started_sim_s':self.start_sim,'elapsed_sim_s':self.last_sim-self.start_sim,'waiting':waiting,
-            'limits':{'ordinary_commands':self.max_commands,'wall_ms':self.max_wall_ms,'simulation_s':self.max_sim_s},
+            'limits':{'ordinary_commands':self.max_commands,'wall_ms':self.max_wall_ms,'simulation_s':self.max_sim_s,'cleanup_wall_ms':self.cleanup_wall_ms},
             'pending_command':self.pending,'owned_task_ids':list(self.owned),'cleanup_confirmed':not self.owned and self.pending is None,
             'results':{name:{'state':r.state,'task_id':r.task_id,'reason':r.reason} for name,r in self.results.items()},'mission_success_claimed':False}
 

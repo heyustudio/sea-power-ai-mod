@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import json
 import uuid
 
-from .command_program import DEFAULT_MAX_SIM_S,DEFAULT_MAX_WALL_MS,MAX_WAIT_SIM_S,Execution,ProgramError,compile_program
+from .command_program import DEFAULT_CLEANUP_WALL_MS,DEFAULT_MAX_SIM_S,DEFAULT_MAX_WALL_MS,MAX_WAIT_SIM_S,Execution,ProgramError,compile_program
 from .program_surface import SurfaceProgramApi
 from .transport import MessageKind
 
@@ -90,7 +90,7 @@ class TheaterSession:
             'api_semantics':{'navigate':'Insert one cooperative native waypoint; preserve speed/posture/native queue. Result supplies this execution\'s task reference.',
                 'program_limits':{'nodes':64,'depth':8,'ordinary_native_commands':self.maximum_program_commands,
                     'maximum_wait_sim_s':MAX_WAIT_SIM_S,'maximum_execution_sim_s':DEFAULT_MAX_SIM_S,'maximum_execution_wall_ms':DEFAULT_MAX_WALL_MS,
-                    'cleanup':'Reserved exact-owned release attempts; no blind retries.'},
+                    'cleanup_wall_ms':DEFAULT_CLEANUP_WALL_MS,'cleanup':'Separate wall-bounded grace for late admission and exact-owned release feedback; no blind retries.'},
                 'release':'Release only the task returned by this execution\'s navigate result. No arbitrary native task IDs.',
                 'wait':'Yield on observations/feedback. Unknown conditions do not satisfy waits; timeout is not success.',
                 'branch':'Use typed reported conditions; unknown is not a false/else decision.',

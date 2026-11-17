@@ -78,6 +78,35 @@ class CommandProgramTests(unittest.TestCase):
         native_feedback(execution,release,9,'exact_native_task_absence_confirmed');execution.advance(snapshot,104)
         self.assertEqual(execution.phase,'interrupted');self.assertTrue(execution.summary()['cleanup_confirmed'])
 
+    def test_execution_deadline_drains_late_admission_before_finishing_failed(self):
+        execution,snapshot=self.execution(max_wall_ms=50)
+        move=json.loads(execution.advance(snapshot,101).payload)
+        # Execution time is exhausted while navigation admission is still outstanding.
+        self.assertIsNone(execution.advance(snapshot,150));self.assertEqual(execution.phase,'stopping')
+        self.assertIsNone(execution.advance(snapshot,151));self.assertEqual(execution.phase,'stopping')
+        native_feedback(execution,move,3);active(snapshot)
+        release=json.loads(execution.advance(snapshot,152).payload)
+        self.assertEqual(release['target_task_id'],'native-task-1')
+        self.assertIsNone(execution.advance(snapshot,153));self.assertEqual(execution.phase,'stopping')
+        native_feedback(execution,release,9,'exact_native_task_absence_confirmed')
+        self.assertIsNone(execution.advance(snapshot,154))
+        self.assertEqual(execution.phase,'failed');self.assertEqual(execution.reason,'program_budget_exceeded')
+        self.assertTrue(execution.summary()['cleanup_confirmed']);self.assertEqual(execution.command_count,2)
+
+    def test_simulation_deadline_reserves_cleanup_but_missing_ack_remains_unconfirmed(self):
+        execution,snapshot=self.execution(max_sim_s=5,cleanup_wall_ms=10)
+        move=json.loads(execution.advance(snapshot,101).payload)
+        native_feedback(execution,move,3);active(snapshot);snapshot['simulation_s']+=5
+        release=json.loads(execution.advance(snapshot,102).payload)
+        self.assertEqual(release['target_task_id'],'native-task-1')
+        # Paused game time cannot extend the separate wall-clock cleanup grace forever.
+        self.assertIsNone(execution.advance(snapshot,111));self.assertEqual(execution.phase,'stopping')
+        self.assertIsNone(execution.advance(snapshot,112));self.assertEqual(execution.phase,'interrupted')
+        self.assertEqual(execution.reason,'owned_cleanup_deadline_exceeded')
+        self.assertFalse(execution.summary()['cleanup_confirmed'])
+        self.assertEqual(execution.summary()['owned_task_ids'],['native-task-1'])
+        self.assertEqual(execution.pending,release['command_id']);self.assertEqual(execution.command_count,2)
+
     def test_acceptance_rejects_source_escape_foreign_actor_and_bad_task_reference(self):
         profile,snapshot=surface_fixture();scope=SurfaceProgramApi(profile).scope(snapshot)
         for mutate in (lambda p:p['body']['steps'][0].update(operation='python',source='print(1)'),
