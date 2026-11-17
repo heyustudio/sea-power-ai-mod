@@ -15,6 +15,14 @@ public enum UnitKind { Unknown = 0, Surface = 1, Submarine = 2, Aircraft = 3, He
 public enum ControlRole { Unknown = 0, PlayerBenchmark = 1, Adversary = 2 }
 public enum ExecutionScope { Unknown = 0, ControlledUnits = 1, WholeControlledSideExperiment = 2 }
 public enum Availability { Unknown = 0, Unavailable = 1, Eligible = 2 }
+public enum CapabilityReason
+{
+    Unverified = 0, Supported = 1, BackendNotImplemented = 2, PlatformUnsupported = 3,
+    RoleUnsupported = 4, TaskUnsupported = 5, SettingDisabled = 6, SettingUnknown = 7, ActorUnavailable = 8
+}
+public enum BehaviorSource { Unknown = 0, Native = 1, Harness = 2 }
+public enum OwnedTaskState { Unknown = 0, Admitted = 1, NativeRunning = 2, Interrupted = 3, Completed = 4, Cancelled = 5 }
+public enum FormationControl { Unknown = 0, Independent = 1, Leader = 2, Follower = 3 }
 public enum FeedbackStage
 {
     Unknown = 0, Received = 1, Queued = 2, TaskAdmitted = 3, NativeTaskRunning = 4,
@@ -62,6 +70,24 @@ public sealed class CommandEnvelope : StampedMessage
 }
 
 [DataContract]
+public sealed class ActionCapability : StrictMessage
+{
+    [DataMember(Name = "availability", IsRequired = true)] public Availability Availability { get; set; }
+    [DataMember(Name = "reason", IsRequired = true)] public CapabilityReason Reason { get; set; }
+}
+
+/// <summary>Broker-owned work only, never a native/user task handle or proof of actuator ownership.</summary>
+[DataContract]
+public sealed class OwnedTaskObservation : StrictMessage
+{
+    [DataMember(Name = "task_id", IsRequired = true)] public string TaskId { get; set; } = "";
+    [DataMember(Name = "kind", IsRequired = true)] public CommandKind Kind { get; set; }
+    [DataMember(Name = "state", IsRequired = true)] public OwnedTaskState State { get; set; }
+    [DataMember(Name = "last_update_sim_s", IsRequired = true)] public double? LastUpdateSimulationSeconds { get; set; }
+    [DataMember(Name = "reason_code", IsRequired = true)] public string ReasonCode { get; set; } = "unverified";
+}
+
+[DataContract]
 public sealed class OwnUnitObservation : StrictMessage
 {
     [DataMember(Name = "actor_id", IsRequired = true)] public string ActorId { get; set; } = "";
@@ -69,10 +95,16 @@ public sealed class OwnUnitObservation : StrictMessage
     [DataMember(Name = "position", EmitDefaultValue = false)] public GeoPoint? Position { get; set; }
     [DataMember(Name = "speed_knots", EmitDefaultValue = false)] public double? SpeedKnots { get; set; }
     [DataMember(Name = "movement_owner", IsRequired = true)] public MovementOwner MovementOwner { get; set; }
-    [DataMember(Name = "navigation_available", IsRequired = true)] public bool NavigationAvailable { get; set; }
+    [DataMember(Name = "formation_control", IsRequired = true)] public FormationControl FormationControl { get; set; }
+    [DataMember(Name = "movement_owner_reason_code", IsRequired = true)] public string MovementOwnerReasonCode { get; set; } = "unverified";
+    [DataMember(Name = "navigation", IsRequired = true)] public ActionCapability Navigation { get; set; } = new ActionCapability();
     [DataMember(Name = "maximum_waypoints", IsRequired = true)] public int MaximumWaypoints { get; set; }
-    [DataMember(Name = "speed_available", IsRequired = true)] public bool SpeedAvailable { get; set; }
-    [DataMember(Name = "exclusive_navigation_handoff_available", IsRequired = true)] public bool ExclusiveNavigationHandoffAvailable { get; set; }
+    [DataMember(Name = "speed", IsRequired = true)] public ActionCapability Speed { get; set; } = new ActionCapability();
+    [DataMember(Name = "maximum_speed_knots", IsRequired = true)] public double? MaximumSpeedKnots { get; set; }
+    [DataMember(Name = "exclusive_navigation_handoff", IsRequired = true)] public ActionCapability ExclusiveNavigationHandoff { get; set; } = new ActionCapability();
+    [DataMember(Name = "cancel_own_task", IsRequired = true)] public ActionCapability CancelOwnTask { get; set; } = new ActionCapability();
+    [DataMember(Name = "owned_tasks_known", IsRequired = true)] public bool OwnedTasksKnown { get; set; }
+    [DataMember(Name = "owned_tasks", IsRequired = true)] public OwnedTaskObservation[] OwnedTasks { get; set; } = Array.Empty<OwnedTaskObservation>();
 }
 
 [DataContract]
@@ -89,7 +121,9 @@ public sealed class AutomaticBehavior : StrictMessage
     [DataMember(Name = "code", IsRequired = true)] public string Code { get; set; } = "";
     [DataMember(Name = "kind", IsRequired = true)] public UnitKind Kind { get; set; }
     [DataMember(Name = "availability", IsRequired = true)] public Availability Availability { get; set; }
-    [DataMember(Name = "native_observed", IsRequired = true)] public bool NativeObserved { get; set; }
+    [DataMember(Name = "reason", IsRequired = true)] public CapabilityReason Reason { get; set; }
+    [DataMember(Name = "source", IsRequired = true)] public BehaviorSource Source { get; set; }
+    [DataMember(Name = "observed", IsRequired = true)] public bool Observed { get; set; }
 }
 
 /// <summary>Trusted immutable handshake/cached declaration, not a model-controllable setting request.</summary>

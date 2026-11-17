@@ -27,7 +27,10 @@ public static class ContractChecks
         var context = new AdmissionContext { SessionId="session-1", SceneGeneration=1, ObjectiveGeneration=2,
             ExecutionProfileId="native-ai-execution-v0", ActorId="own-1", SourceSnapshotSequence=5,
             SourceSnapshotKnown=true, SourceSnapshotWallAgeMs=250, CurrentSimulationSeconds=30,
-            NavigationAvailable=true, SpeedAvailable=true, ActorMaximumSpeedKnots=30, MovementOwner=MovementOwner.NativeRoute };
+            Navigation=new ActionCapability {Availability=Availability.Eligible,Reason=CapabilityReason.Supported}, MaximumWaypoints=1,
+            Speed=new ActionCapability {Availability=Availability.Eligible,Reason=CapabilityReason.Supported},
+            CancelOwnTask=new ActionCapability {Availability=Availability.Eligible,Reason=CapabilityReason.Supported},
+            ActorMaximumSpeedKnots=30, MovementOwner=MovementOwner.NativeRoute, FormationControl=FormationControl.Independent };
         context.ControlledActorIds.Add("own-1"); context.ControlledActorIds.Add("own-2");
         context.ActorOwnedTaskIds.Add("our-task-1");
         return context;
@@ -175,8 +178,10 @@ public static class ContractChecks
         var profile=new ExecutionProfileDeclaration {SchemaVersion=1,ProfileId="native-ai-execution-v0",GameAssemblySha256=new string('a',64),
             ControlledSideId="side-1",Role=ControlRole.PlayerBenchmark,Scope=ExecutionScope.WholeControlledSideExperiment,
             NativeSettings=new[] {new NativeSetting {Code="sub_ai_gate",Known=true,Value="true"}},
-            AutomaticBehaviors=new[] {new AutomaticBehavior {Code="contact_classification",Kind=UnitKind.Submarine,Availability=Availability.Eligible,NativeObserved=true},
-                                     new AutomaticBehavior {Code="torpedo_evasion",Kind=UnitKind.Submarine,Availability=Availability.Eligible,NativeObserved=false}}};
+            AutomaticBehaviors=new[] {new AutomaticBehavior {Code="contact_classification",Kind=UnitKind.Submarine,Availability=Availability.Eligible,
+                                         Reason=CapabilityReason.Supported,Source=BehaviorSource.Native,Observed=true},
+                                     new AutomaticBehavior {Code="torpedo_evasion",Kind=UnitKind.Submarine,Availability=Availability.Eligible,
+                                         Reason=CapabilityReason.Supported,Source=BehaviorSource.Native,Observed=false}}};
         Check(ContractValidation.Profile(Read<ExecutionProfileDeclaration>(Write(profile)))==null,"profile scope/settings distinguish eligibility from evidence");
         profile.NativeSettings[0].Known=false;
         Check(ContractValidation.Profile(profile)=="invalid_native_setting_value","unknown is not a silently known value");

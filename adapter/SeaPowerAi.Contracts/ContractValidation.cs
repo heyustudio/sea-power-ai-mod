@@ -18,13 +18,17 @@ public sealed class AdmissionContext
     public double CurrentSimulationSeconds { get; set; }
     public double MaximumAdmissionHorizonSeconds { get; set; } = 60;
     public ISet<string> ControlledActorIds { get; } = new HashSet<string>(StringComparer.Ordinal);
+    // Populate only with live, safely cancellable work owned by ActorId in this session/scene.
+    // Never derive this authority from a caller's task list or retained terminal observations.
     public ISet<string> ActorOwnedTaskIds { get; } = new HashSet<string>(StringComparer.Ordinal);
-    public bool NavigationAvailable { get; set; }
-    public int MaximumWaypoints { get; set; } = 1;
-    public bool SpeedAvailable { get; set; }
-    public double ActorMaximumSpeedKnots { get; set; }
+    public ActionCapability Navigation { get; set; } = new ActionCapability();
+    public int MaximumWaypoints { get; set; }
+    public ActionCapability Speed { get; set; } = new ActionCapability();
+    public double? ActorMaximumSpeedKnots { get; set; }
+    public ActionCapability CancelOwnTask { get; set; } = new ActionCapability();
     public MovementOwner MovementOwner { get; set; }
-    public bool SupportsExplicitNavigationHandoff { get; set; }
+    public FormationControl FormationControl { get; set; }
+    public ActionCapability ExclusiveNavigationHandoff { get; set; } = new ActionCapability();
 }
 
 public static class ContractValidation
@@ -32,6 +36,7 @@ public static class ContractValidation
     public const int MaximumOwnUnits = 64;
     public const int MaximumContacts = 384;
     public const int MaximumWaypoints = 8;
+    public const int MaximumOwnedTasksPerUnit = 8;
     public const int MaximumCommandBytes = 16384;
     public const int MaximumObservationBytes = 1048576;
     public const int MaximumCommandQueue = 64;
@@ -57,13 +62,46 @@ public static class ContractValidation
         Finite(point.LatitudeDegrees) && Finite(point.LongitudeDegrees) &&
         point.LatitudeDegrees >= -90 && point.LatitudeDegrees <= 90 && point.LongitudeDegrees >= -180 && point.LongitudeDegrees <= 180;
 
+    public static bool Capability(Availability availability, CapabilityReason reason)
+    {
+        switch (availability)
+        {
+            case Availability.Unknown:
+                return reason == CapabilityReason.Unverified || reason == CapabilityReason.SettingUnknown;
+            case Availability.Eligible:
+                return reason == CapabilityReason.Supported;
+            case Availability.Unavailable:
+                return reason == CapabilityReason.BackendNotImplemented || reason == CapabilityReason.PlatformUnsupported ||
+                    reason == CapabilityReason.RoleUnsupported || reason == CapabilityReason.TaskUnsupported ||
+                    reason == CapabilityReason.SettingDisabled || reason == CapabilityReason.ActorUnavailable;
+            default:
+                return false;
+        }
+    }
+
+    public static bool Capability(ActionCapability? capability) => capability != null && capability.ExtensionData == null &&
+        Capability(capability.Availability, capability.Reason);
+
+    private static bool Eligible(ActionCapability capability) => capability.Availability == Availability.Eligible;
+    private static bool Capabilities(ActionCapability navigation, int maximumWaypoints, ActionCapability speed, double? maximumSpeed,
+        ActionCapability handoff, ActionCapability cancel) =>
+        Capability(navigation) && Capability(speed) && Capability(handoff) && Capability(cancel) &&
+        maximumWaypoints >= 0 && maximumWaypoints <= MaximumWaypoints &&
+        (Eligible(navigation) ? maximumWaypoints > 0 : maximumWaypoints == 0) &&
+        (maximumSpeed == null || (Finite(maximumSpeed.Value) && maximumSpeed >= 0)) &&
+        (!Eligible(speed) || maximumSpeed != null) && (!Eligible(handoff) || Eligible(navigation));
+
+    private static string? Action(ActionCapability capability) => capability.Availability == Availability.Unknown ? "action_availability_unknown" :
+        Eligible(capability) ? null : "unsupported_action";
+
     /// <returns>Null for a mechanically valid request; this does not mean applied or that a native actuator is owned.</returns>
     public static string? Command(CommandEnvelope? command, AdmissionContext context)
     {
         if (command == null) return "missing_command";
         if (context == null || !Finite(context.MaximumAdmissionHorizonSeconds) || context.MaximumAdmissionHorizonSeconds <= 0 ||
             context.MaximumSnapshotWallAgeMs <= 0 || !Finite(context.CurrentSimulationSeconds) || context.CurrentSimulationSeconds < 0 ||
-            context.MaximumWaypoints < 1 || context.MaximumWaypoints > MaximumWaypoints) return "invalid_trusted_context";
+            !Capabilities(context.Navigation, context.MaximumWaypoints, context.Speed, context.ActorMaximumSpeedKnots,
+                context.ExclusiveNavigationHandoff, context.CancelOwnTask)) return "invalid_trusted_context";
         string? error = Stamp(command);
         if (error != null) return error;
         if (!Token(command.CommandId) || !Token(command.ActorId)) return "invalid_identity";
@@ -81,20 +119,23 @@ public static class ContractValidation
         switch (command.Kind)
         {
             case CommandKind.Navigate:
-                if (!context.NavigationAvailable) return "unsupported_action";
+                error = Action(context.Navigation); if (error != null) return error;
+                if (context.FormationControl != FormationControl.Independent) return "unsupported_formation_control";
                 if (command.Waypoints == null || command.Waypoints.Length < 1 || command.Waypoints.Length > context.MaximumWaypoints) return "invalid_waypoints";
                 foreach (var point in command.Waypoints) if (!Point(point)) return "invalid_waypoint";
                 if (command.SpeedKnots != null || command.TargetTaskId != null) return "unexpected_body";
-                if (MovementArbitration.Decide(context.MovementOwner, command.NavigationPolicy, context.SupportsExplicitNavigationHandoff) == NavigationAdmission.Reject) return "unsupported_navigation_policy_or_owner";
+                if (MovementArbitration.Decide(context.MovementOwner, command.NavigationPolicy, Eligible(context.ExclusiveNavigationHandoff)) == NavigationAdmission.Reject) return "unsupported_navigation_policy_or_owner";
                 break;
             case CommandKind.SetSpeed:
-                if (!context.SpeedAvailable) return "unsupported_action";
+                error = Action(context.Speed); if (error != null) return error;
+                if (context.FormationControl != FormationControl.Independent) return "unsupported_formation_control";
                 if (command.SpeedKnots == null || !Finite(command.SpeedKnots.Value) || command.SpeedKnots < 0 ||
-                    !Finite(context.ActorMaximumSpeedKnots) || command.SpeedKnots > context.ActorMaximumSpeedKnots) return "invalid_speed";
+                    command.SpeedKnots > context.ActorMaximumSpeedKnots) return "invalid_speed";
                 if (command.Waypoints != null || command.TargetTaskId != null || command.NavigationPolicy != NavigationPolicy.Unspecified) return "unexpected_body";
                 if (MovementArbitration.Speed(context.MovementOwner) == NavigationAdmission.Reject) return "unknown_movement_owner";
                 break;
             case CommandKind.CancelOwnTask:
+                error = Action(context.CancelOwnTask); if (error != null) return error;
                 if (!Token(command.TargetTaskId) || !context.ActorOwnedTaskIds.Contains(command.TargetTaskId!)) return "foreign_task";
                 if (command.Waypoints != null || command.SpeedKnots != null || command.NavigationPolicy != NavigationPolicy.Unspecified) return "unexpected_body";
                 break;
@@ -129,14 +170,27 @@ public static class ContractValidation
             !Finite(observation.SimulationRate) || observation.SimulationRate < 0) return "invalid_clock";
         if (observation.OwnUnits == null || observation.Contacts == null || observation.OwnUnits.Length > MaximumOwnUnits || observation.Contacts.Length > MaximumContacts) return "payload_limit";
         var actors = new HashSet<string>(StringComparer.Ordinal);
+        var ownedTasks = new HashSet<string>(StringComparer.Ordinal);
         foreach (var unit in observation.OwnUnits)
         {
             if (unit == null || unit.ExtensionData != null || !Token(unit.ActorId) || !actors.Add(unit.ActorId)) return "invalid_own_unit";
             if (unit.Position != null && !Point(unit.Position)) return "invalid_own_position";
             if (unit.SpeedKnots != null && (!Finite(unit.SpeedKnots.Value) || unit.SpeedKnots < 0)) return "invalid_speed";
-            if (!Enum.IsDefined(typeof(MovementOwner), unit.MovementOwner)) return "invalid_controller";
+            if (!Enum.IsDefined(typeof(MovementOwner), unit.MovementOwner) || !Token(unit.MovementOwnerReasonCode) ||
+                !Enum.IsDefined(typeof(FormationControl), unit.FormationControl)) return "invalid_controller";
             if (!Enum.IsDefined(typeof(UnitKind), unit.Kind)) return "invalid_unit_kind";
-            if (unit.MaximumWaypoints < 0 || unit.MaximumWaypoints > MaximumWaypoints || (unit.NavigationAvailable && unit.MaximumWaypoints < 1)) return "invalid_navigation_capability";
+            if (!Capabilities(unit.Navigation, unit.MaximumWaypoints, unit.Speed, unit.MaximumSpeedKnots,
+                unit.ExclusiveNavigationHandoff, unit.CancelOwnTask)) return "invalid_action_capability";
+            if (unit.OwnedTasks == null || unit.OwnedTasks.Length > MaximumOwnedTasksPerUnit) return "payload_limit";
+            if (!unit.OwnedTasksKnown && (unit.OwnedTasks.Length != 0 || Eligible(unit.CancelOwnTask))) return "unknown_owned_tasks";
+            foreach (var task in unit.OwnedTasks)
+            {
+                if (task == null || task.ExtensionData != null || !Token(task.TaskId) || !ownedTasks.Add(task.TaskId) ||
+                    !Token(task.ReasonCode) || (task.Kind != CommandKind.Navigate && task.Kind != CommandKind.SetSpeed) ||
+                    task.State == OwnedTaskState.Unknown || !Enum.IsDefined(typeof(OwnedTaskState), task.State)) return "invalid_owned_task";
+                if (task.LastUpdateSimulationSeconds != null && (!Finite(task.LastUpdateSimulationSeconds.Value) ||
+                    task.LastUpdateSimulationSeconds < 0 || task.LastUpdateSimulationSeconds > observation.SimulationSeconds)) return "invalid_task_clock";
+            }
         }
         var tracks = new HashSet<string>(StringComparer.Ordinal);
         foreach (var track in observation.Contacts)
@@ -183,7 +237,8 @@ public static class ContractValidation
         foreach (var behavior in profile.AutomaticBehaviors)
         {
             if (behavior == null || behavior.ExtensionData != null || !Token(behavior.Code) ||
-                !Enum.IsDefined(typeof(UnitKind), behavior.Kind) || !Enum.IsDefined(typeof(Availability), behavior.Availability) ||
+                behavior.Kind == UnitKind.Unknown || !Enum.IsDefined(typeof(UnitKind), behavior.Kind) || !Capability(behavior.Availability, behavior.Reason) ||
+                behavior.Source == BehaviorSource.Unknown || !Enum.IsDefined(typeof(BehaviorSource), behavior.Source) ||
                 !behaviors.Add(behavior.Code + ":" + (int)behavior.Kind)) return "invalid_automatic_behavior";
         }
         return null;

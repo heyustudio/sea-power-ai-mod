@@ -27,9 +27,23 @@ Coordinates are WGS84 **latitude/longitude degrees**, explicit field names and r
 
 The immutable cached `ExecutionProfileDeclaration` is a trusted handshake/profile-change artifact, not repeated static data on every tick and not a model-controllable setting request. It declares game assembly fingerprint, controlled side, player-benchmark/adversary role, controlled-unit/whole-side-experiment scope, resolved native settings and platform-scoped automatic behaviors.
 
-Unknown settings have `known=false` and no invented value. Automatic `Eligible` is **not** a reliability/combat pass; `native_observed` is separate. This represents the v0 finding that classification was observed while torpedo evasion was only statically eligible. Change the profile ID whenever settings, feature gates, delegated controllers or added assistance change. Commands echo that ID; they cannot configure a debug flag by adding a JSON member.
+Unknown settings have `known=false` and no invented value. Automatic `Eligible` is **not** a reliability/combat pass; `observed` is separate, with mandatory `source` attribution (`Native=1`, `Harness=2`; unknown is invalid). This represents the v0 finding that classification was observed while torpedo evasion was only statically eligible. Historical observation does not establish current eligibility or every task's reliability. An explicitly declared harness producer is never native/model competence, nor does declaring it authorize implementation or enablement. Change the profile ID whenever settings, feature gates, delegated controllers or added assistance change. Commands echo that ID; they cannot configure a debug flag by adding a JSON member.
 
-Per-unit observations separately advertise navigation/speed availability, waypoint capacity, explicit-handoff support and **current** movement owner. Availability of a native action/automatic producer, controller ownership and observed effects are not one Boolean.
+Per-unit observations separately advertise `navigation`, `speed`, `cancel_own_task` and `exclusive_navigation_handoff` as required `ActionCapability` objects, with waypoint/speed limits and **current** movement owner/formation state. There is no blanket native-AI capability. Profile role and each automatic behavior's platform kind/task code scope that producer; per-actor availability reflects the resolved backend/settings/role/platform/task. `UnitKind.Unknown` cannot advertise an automatic producer. Cache static capability metadata; do not reconstruct it every frame.
+
+Each capability and automatic behavior carries an explicit `Availability` (`Unknown=0`, `Unavailable=1`, `Eligible=2`) and a machine-checked reason:
+
+| Availability | Allowed `CapabilityReason` values |
+|---|---|
+| Unknown | `Unverified=0`, `SettingUnknown=7` |
+| Unavailable | `BackendNotImplemented=2`, `PlatformUnsupported=3`, `RoleUnsupported=4`, `TaskUnsupported=5`, `SettingDisabled=6`, `ActorUnavailable=8` |
+| Eligible | `Supported=1` |
+
+Missing, null, invalid-enum or contradictory declarations fail closed. Native method existence alone is not a supported backend. Eligible means the action path is supported under that declaration, **not** that the actuator is currently available or that an effect occurred. The current controller, lifecycle, task ownership, formation and command body are independently checked. Unknown actions reject with `action_availability_unknown`; unavailable actions reject with `unsupported_action`. Handoff is supported only when its capability is explicitly Eligible and navigation is also Eligible; unknown never implies consent or support.
+
+Only eligible navigation advertises a positive waypoint capacity (1–8); otherwise it is zero. Eligible speed requires a known finite nonnegative `maximum_speed_knots`; unknown limits remain null, not an invented zero. A disabled action may retain a separately known physical speed limit. These limits are trusted native/backend constraints, not model-provided settings.
+
+**Breaking candidate revision:** the old `navigation_available`, `speed_available`, `exclusive_navigation_handoff_available` Booleans and `native_observed` member are replaced, not accepted as fallbacks. Older candidate messages lack required members or contain unknown members and are rejected. CandidateV1 remains an unfrozen draft, not a released compatibility promise; update both endpoints together before any future connection.
 
 ## Knowledge representation
 
@@ -37,9 +51,27 @@ Own-unit pose/speed may be absent/unknown. Contact affiliation and its basis are
 
 Position contacts expose an **estimate** and optional uncertainty radius; a missing radius means unknown accuracy, never an exact fix. Bearing-only records have no invented position/range and must identify a controlled observing actor. Unknown location carries neither a fabricated point nor bearing. Contact `age_sim_s=null` means unknown freshness; do not replace unavailable native timestamps with zero or the time the adapter first noticed an old plot entry.
 
+### Current controller and owned tasks
+
+`movement_owner_reason_code` is a bounded diagnostic token about the own actor (for example `classification_active` or `unmapped_controller`), not an arbitrary native type dump, target identity or hidden threat detail. An unknown controller remains `MovementOwner.Unknown`, regardless of its descriptive code. `formation_control` is `Unknown=0`, `Independent=1`, `Leader=2` or `Follower=3`; do not infer independence from missing membership data.
+
+Each own unit has `owned_tasks_known` plus at most **eight** `owned_tasks`, from the broker's actor/session/scene registry only. False requires an empty list and prevents advertising eligible cancellation; it means unknown, not “no tasks.” True with an empty list means no retained broker tasks. Never substitute native/user task handles, truncate a nonempty registry and call it authoritative, or discover cancellation authority from caller JSON. Bound active admission/history before this limit is exceeded.
+
+Each owned task exposes its opaque `task_id`, original `Navigate`/`SetSpeed` kind, state, bounded `reason_code` and nullable `last_update_sim_s`. States are `Admitted=1`, `NativeRunning=2`, `Interrupted=3`, `Completed=4`, `Cancelled=5`; unknown/invalid states are rejected. Unknown update time is null; known time must be finite, nonnegative and no later than the snapshot. Task IDs are unique across actors within the stamped snapshot and must not be reassigned to another actor. Terminal records may remain as bounded history; they are **not cancellable**. The admission authority populates `ActorOwnedTaskIds` only with live, safely cancellable work owned by the cited actor/session/scene. An owned NativeRunning task can coexist with native prosecution owning movement; its presence is not observed route execution.
+
 ## Commands and arbitration
 
 Minimal candidate commands are `Navigate`, `SetSpeed` and `CancelOwnTask`, with mutually exclusive bodies. The protocol ceiling is eight waypoints; the actor's advertised/trusted limit can be one. Cancellation targets a recorded broker task owned by this **actor/session/scene**, not an arbitrary native/user task. Profiles and commands contain no arbitrary native method invocation or side-control escape hatch.
+
+The initial movement semantics are **independent-actor only**. Navigation/speed reject Unknown, Leader and Follower formation states with `unsupported_formation_control`: no implicit follower detachment, leader order propagation or group orders. Cancellation still uses exact safe owned-task semantics if membership changed. A future formation feature needs distinct reviewed semantics, not an accidental side effect of a setter.
+
+The native backend must implement these fixed semantics before declaring an action Eligible:
+
+- `Navigate`: explicit actor, ordinary native route/task execution, preserving current speed intent, height/depth and posture. Do not select a UI object, clear a user's/native route, propagate orders to other actors or silently seize a conflicting controller. Replacement/termination of previous broker work must be recorded before new work acquires its actuator lease.
+- `SetSpeed`: explicit actor and nonnegative knots within the trusted limit, with the audited native equivalent of explicit speed intent and its release/ownership bookkeeping. Do not bypass guidance/wire protections or use a direct field write that omits native command semantics. Depth/altitude/posture remain unchanged.
+- `CancelOwnTask`: exact broker-owned live task only; release only that task's registered native resources/leases. Do not clear every waypoint, cancel prosecution/emergency/guidance/human work, or restore a value another owner changed. It is not a generic native stop command.
+
+These are contract requirements, not a claim that a production command backend exists. Backend/source mappings and native evidence remain #6–#8/#33 work; unverified paths must stay Unknown/Unavailable.
 
 `MovementArbitration` is a pure, allocation-free decision table, **not native gating**:
 
@@ -66,7 +98,7 @@ The ledger never evicts in-flight accepted work to admit more commands. Retire o
 
 ## Bounds and serialization
 
-Candidate hard caps: **64 own units, 384 contacts, 8 protocol waypoints** (actor caps may be smaller), **64 queued commands, 256 idempotency entries**, 128-character opaque tokens/settings, 64 settings/behavior declarations. Command/feedback payload cap **16 KiB**, observation **1 MiB**, profile declaration **64 KiB**. These are resource caps, not measured performance promises.
+Candidate hard caps: **64 own units, 384 contacts, 8 protocol waypoints** (actor caps may be smaller), **8 retained owned tasks per unit**, **64 queued commands, 256 idempotency entries**, 128-character opaque tokens/settings, 64 settings/behavior declarations. Command/feedback payload cap **16 KiB**, observation **1 MiB**, profile declaration **64 KiB**. Owned-task IDs are deduplicated across a bounded maximum of 512 records; the task-array ceiling is enforced before typed decoding as well as by semantic validation/encoding. These are resource caps, not measured performance promises.
 
 `ContractJson` uses a fixed DTO whitelist, a bounded UTF-8/JSON syntax pass and worker-side framework JSON/XML-reader APIs. It checks bytes before decoding; validates member names, duplicates, required members, exact primitive JSON kinds, finite numbers, depth, string and per-array bounds **before typed deserialization**; rejects null roots, trailing roots/commas, non-JSON number grammar, type-injection fields/annotations and unknown nested members; bounds encoding before emitting a payload. Enums are explicitly numbered integer codes, not locale-dependent names. Any alternative decoder must enforce the same rules. Decoding/encoding does not replace the message-specific semantic validators or trusted admission context.
 

@@ -25,7 +25,8 @@ public static class ContractJson
     {
         if (type != typeof(CommandEnvelope) && type != typeof(ObservationEnvelope) && type != typeof(CommandFeedback) &&
             type != typeof(ExecutionProfileDeclaration) && type != typeof(GeoPoint) && type != typeof(OwnUnitObservation) &&
-            type != typeof(ContactObservation) && type != typeof(NativeSetting) && type != typeof(AutomaticBehavior))
+            type != typeof(ContactObservation) && type != typeof(NativeSetting) && type != typeof(AutomaticBehavior) &&
+            type != typeof(ActionCapability) && type != typeof(OwnedTaskObservation))
             throw new SerializationException("unsupported_contract_type");
         lock (CacheLock)
         {
@@ -43,6 +44,7 @@ public static class ContractJson
     private static int ByteLimit(Type type) => type == typeof(ObservationEnvelope) ? ContractValidation.MaximumObservationBytes :
         type == typeof(ExecutionProfileDeclaration) ? 65536 : ContractValidation.MaximumCommandBytes;
     private static int ArrayLimit(Type type) => type == typeof(GeoPoint) ? ContractValidation.MaximumWaypoints :
+        type == typeof(OwnedTaskObservation) ? ContractValidation.MaximumOwnedTasksPerUnit :
         type == typeof(ContactObservation) ? ContractValidation.MaximumContacts : 64;
 
     public static T Decode<T>(byte[] payload) where T : StrictMessage

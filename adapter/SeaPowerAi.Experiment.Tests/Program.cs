@@ -30,3 +30,4 @@ try { broken.Acquire(); throw new Exception("Expected synthetic setter failure")
 catch (InvalidOperationException) { Require(!broken.Active, "Failed acquire cannot claim ownership"); }
 Console.WriteLine("FlagLease offline invariants passed (no game or proprietary references).");
 SeaPowerAi.Experiment.Tests.ContractChecks.Run();
+SeaPowerAi.Experiment.Tests.CapabilityChecks.Run();
