@@ -29,6 +29,9 @@ def prepare_surface_launch(args,port,key):
     if not getattr(args,'live',False):raise ValueError('explicit_live_required')
     actors=getattr(args,'maximum_command_actors',1)
     if type(actors) is not int or actors not in (1,2):raise ValueError('one_or_two_surface_command_actors_required')
+    point=getattr(args,'live_engagement',False)
+    permission=getattr(args,'engagement_target_permission','reported-hostile')
+    if point and (actors!=1 or permission not in ('reported-hostile','known-unidentified')):raise ValueError('explicit_single_actor_engagement_profile_required')
     if type(port) is not int or not 1<=port<=65535 or type(key) is not bytes or len(key)!=32:raise ValueError('invalid_private_surface_bootstrap')
     surface_preflight(args.game_dir,args.plugin_dir)
     command,game,environment,log,output=prepare_launch(args,plugin_files=PLAYER_BRIDGE_FILES,plugin_name='SeaPowerAi.PlayerBridge')
@@ -39,6 +42,8 @@ def prepare_surface_launch(args,port,key):
                        SPAI_SURFACE_STOP_FILE='Z:'+str(args.stop_file.resolve()).replace('/','\\'))
     if getattr(args,'player_objectives',False):environment['SPAI_SURFACE_OBJECTIVES']='ui-visible-v0'
     if getattr(args,'mission_briefing',False):environment['SPAI_SURFACE_MISSION_BRIEFING']='native-side-intent-v1'
+    if point:
+        environment.update(SPAI_SURFACE_ENGAGEMENTS='finite-known-point-v1' if permission=='known-unidentified' else 'finite-hostile-point-v1',SPAI_SURFACE_ENGAGEMENT_CONSENT='yes')
     return command,game,environment,log,output  # Private credential-bearing environment; never serialize/log.
 
 

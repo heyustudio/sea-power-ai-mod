@@ -1,0 +1,207 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Reflection;
+using SeaPowerAi.Contracts;
+using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
+
+namespace SeaPowerAi.Adapter.Core;
+
+public sealed class SurfaceEngagementStatus
+{
+    public string TaskId {get;internal set;}="";
+    public string ActorId {get;internal set;}="";
+    public long SceneGeneration {get;internal set;}
+    public bool PresenceKnown {get;internal set;}
+    public bool RequestPresent {get;internal set;}
+    public bool CanRelease {get;internal set;}
+    public int? RoundsRemaining {get;internal set;}
+    public bool SalvoProcessed=>RoundsRemaining==0;
+    public string ReasonCode {get;internal set;}="unverified";
+}
+
+/// <summary>
+/// Main-thread finite point-launch scheduling primitive, disabled unless the source explicitly
+/// arms its profile. No selected ammunition/keys, target Object/true pose, native AI gates or UI.
+/// The caller still owns command admission/citations. Removing this exact queue request cannot
+/// undo a launch or guarantee a weapon system has not already accepted native execution.
+/// </summary>
+public sealed class NativeSurfaceEngagement
+{
+    public const string HostileMode="finite-hostile-point-v1",KnownMode="finite-known-point-v1";
+    public const int MaximumAmmunitionEntries=64,MaximumWeaponOptions=8,MaximumEngagementQueue=64,MaximumRequests=1;
+    private readonly NativePlayerObservationSource source;
+    private readonly Type vessel,submarine,defaultState;
+    private readonly Member controllable,hasControl,formation,manual,stateMachine,currentState,course,courseValue,currentOrder,orderValue,orderType,
+        ammunition,ammunitionCount,entryKey,entryValue,parameters,ammoType,targetType,targetRequired,label,queue,shots,center;
+    private readonly object missileType,surfaceTarget;
+    private readonly ConstructorInfo makeGeo,makeTask;
+    private readonly MethodInfo amount,toLocal,add,remove;
+    private readonly Dictionary<string,Weapon> weapons=new Dictionary<string,Weapon>(StringComparer.Ordinal);
+    private long cacheScene;private int nextWeapon,issued;
+    private Owned? owned;
+    private sealed class Weapon {public string Id="",ActorId="",Code="";}
+    private sealed class Owned
+    {
+        public string Id="",ActorId="";public long Scene;public object Actor=null!,Task=null!;
+        public NativePlayerObservationSource.ActorCleanupAuthority Authority=null!;
+        public bool ReleaseAttempted;
+    }
+    public NativeSurfaceEngagement(Assembly game,NativePlayerObservationSource source)
+    {
+        this.source=source;
+        Type actor=game.GetType("SeaPower.ObjectBase",true)!,ammo=game.GetType("SeaPower.Ammunition",true)!,request=game.GetType("SeaPower.EngageTask",true)!;
+        vessel=game.GetType("SeaPower.Vessel",true)!;submarine=game.GetType("SeaPower.Submarine",true)!;defaultState=game.GetType("VesselStates.Default",true)!;
+        controllable=Bind(actor,"IsControllable");hasControl=Bind(actor,"HasControl");formation=Bind(actor,"Formation");manual=Bind(actor,"_playerCommandOverride");
+        stateMachine=Bind(actor,"StateMachine");currentState=Bind(stateMachine.ValueType,"CurrentState");course=Bind(actor,"CourseCommand");courseValue=Bind(course.ValueType,"Value");
+        currentOrder=Bind(actor,"CurrentOrder");orderValue=Bind(currentOrder.ValueType,"Value");orderType=Bind(orderValue.ValueType,"OrderType");
+        ammunition=Bind(actor,"AmmunitionNameToAmmunitionDictionary");ammunitionCount=Bind(ammunition.ValueType,"Count");
+        Type pair=typeof(KeyValuePair<,>).MakeGenericType(typeof(string),ammo);entryKey=Bind(pair,"Key");entryValue=Bind(pair,"Value");
+        parameters=Bind(ammo,"_ap");ammoType=Bind(parameters.ValueType,"_type");targetType=Bind(parameters.ValueType,"_targetType");
+        targetRequired=Bind(parameters.ValueType,"_targetRequired");label=Bind(parameters.ValueType,"_displayedName");
+        missileType=Enum.Parse(ammoType.ValueType,"Missile");surfaceTarget=Enum.Parse(targetType.ValueType,"ASuW");
+        queue=Bind(actor,"_currentEngageTasks");shots=Bind(request,"_shotsToFire");
+        amount=actor.GetMethod("getAmmunitionAmountByName",new[] {typeof(string)}) ?? throw new MissingMethodException("owned_ammunition_amount");
+        Type geo=game.GetType("SeaPower.GeoPosition",true)!;
+        center=Bind(game.GetType("SeaPower.Globals",true)!,"_currentCenterTile");
+        makeGeo=geo.GetConstructor(new[] {typeof(double),typeof(double),typeof(double)}) ?? throw new MissingMethodException("engagement_geographic_point");
+        toLocal=game.GetType("SeaPower.Utils",true)!.GetMethod("longLatToLocalV3",new[] {geo,center.ValueType}) ?? throw new MissingMethodException("known_point_conversion");
+        makeTask=request.GetConstructor(new[] {typeof(string),toLocal.ReturnType,actor,typeof(int),typeof(int),typeof(bool),typeof(bool)}) ?? throw new MissingMethodException("finite_point_engagement_constructor");
+        add=actor.GetMethod("AddEngageTask",new[] {request}) ?? throw new MissingMethodException("add_exact_engagement_request");
+        remove=actor.GetMethod("RemoveEngageTask",new[] {request}) ?? throw new MissingMethodException("remove_exact_engagement_request");
+    }
+    private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
+    public bool AllowsUnidentified=>source.SurfaceEngagementMode==KnownMode;
+    public int RequestsIssued=>issued;
+    private object? Actor(long scene,string actor,out string reason)
+    {
+        reason="engagement_backend_unarmed";
+        if (source.SurfaceEngagementMode==null || !source.IsSingleSurfaceCommandActor(scene,actor)) return null;
+        object? value=source.ResolveControlledActor(scene,actor);reason="stale_or_foreign_actor";
+        if (value==null) return null;
+        reason="independent_surface_actor_required";
+        return vessel.IsInstanceOfType(value) && !submarine.IsInstanceOfType(value) ? value : null;
+    }
+    private string? Preflight(object actor)
+    {
+        if (!(bool)controllable.Read(actor)! || !(bool)hasControl.Read(actor)!) return "actor_not_controllable";
+        if (formation.Read(actor)!=null) return "unsupported_formation_control";
+        if ((bool)manual.Read(actor)!) return "human_override";
+        object? machine=stateMachine.Read(actor);
+        if (machine==null || currentState.Read(machine)?.GetType()!=defaultState || courseValue.Read(course.Read(actor))!=null) return "competing_movement_controller";
+        object? order=orderValue.Read(currentOrder.Read(actor));
+        if (order==null || Convert.ToInt32(orderType.Read(order),CultureInfo.InvariantCulture)!=0) return "existing_native_order";
+        return null;
+    }
+    public SurfaceWeapons CaptureWeapons(long scene,string actorId)
+    {
+        var result=new SurfaceWeapons {RemainingRequestBudget=source.SurfaceEngagementMode==null ? 0 : MaximumRequests-issued};object? actor=Actor(scene,actorId,out string reason);result.ReasonCode=reason;
+        if (actor==null) return result;
+        if (cacheScene!=scene) {weapons.Clear();nextWeapon=0;cacheScene=scene;}
+        object? dictionary=ammunition.Read(actor);
+        if (dictionary==null) {result.ReasonCode="owned_ammunition_unavailable";return result;}
+        if ((int)ammunitionCount.Read(dictionary)!>MaximumAmmunitionEntries) {result.ReasonCode="owned_ammunition_limit";return result;}
+        var entries=new List<SurfaceWeapon>();
+        foreach (object entry in (IEnumerable)dictionary)
+        {
+            string? code=entryKey.Read(entry) as string;object? ammo=entryValue.Read(entry);object? data=ammo==null ? null : parameters.Read(ammo);
+            if (string.IsNullOrEmpty(code) || code!.Length>128 || data==null || !Equals(ammoType.Read(data),missileType) ||
+                !Equals(targetType.Read(data),surfaceTarget) || (bool)targetRequired.Read(data)!) continue;
+            if (entries.Count==MaximumWeaponOptions) {result.ReasonCode="supported_weapon_limit";return result;}
+            string key=actorId+":"+code;
+            if (!weapons.TryGetValue(key,out var weapon))
+            {
+                if (weapons.Count>=16) {result.ReasonCode="weapon_reference_limit";return result;}
+                weapon=new Weapon {Id="weapon-"+(++nextWeapon).ToString(CultureInfo.InvariantCulture),ActorId=actorId,Code=code};weapons.Add(key,weapon);
+            }
+            string? text=label.Read(data) as string;int count=(int)amount.Invoke(actor,new object[] {code})!;
+            entries.Add(new SurfaceWeapon {WeaponId=weapon.Id,Label=ContractValidation.DisplayText(text) ? text : null,AvailableRounds=count<0 ? (int?)null : count});
+        }
+        result.Known=true;result.ReasonCode="owned_point_launch_missiles_only";result.Entries=entries.ToArray();return result;
+    }
+    private IList Queue(object actor)
+    {
+        var list=queue.Read(actor) as IList ?? throw new InvalidOperationException("engagement_queue_unavailable");
+        if (list.Count>MaximumEngagementQueue) throw new InvalidOperationException("engagement_queue_limit");
+        return list;
+    }
+    private bool Present(Owned item)
+    {foreach (object request in Queue(item.Actor)) if (ReferenceEquals(request,item.Task)) return true;return false;}
+    public bool CanStart(long scene,string actorId,out string reason)
+    {
+        object? actor=Actor(scene,actorId,out reason);if (actor==null) return false;
+        if (issued>=MaximumRequests) {reason="engagement_request_budget_exhausted";return false;}
+        if (owned!=null) {reason="owned_engagement_request_present";return false;}
+        string? blocked=Preflight(actor);if (blocked!=null) {reason=blocked;return false;}
+        if (Queue(actor).Count!=0) {reason="existing_native_engagement_work";return false;}
+        reason="finite_point_request_eligible";return true;
+    }
+    public bool TryStart(long scene,string actorId,string trackId,string weaponId,out string taskId,out string reason)
+    {
+        taskId="";if (!CanStart(scene,actorId,out reason)) return false;
+        var inventory=CaptureWeapons(scene,actorId);SurfaceWeapon? offer=null;
+        foreach (var item in inventory.Entries) if (item.WeaponId==weaponId) offer=item;
+        if (!inventory.Known || offer?.AvailableRounds==null || offer.AvailableRounds<1) {reason="owned_weapon_unavailable";return false;}
+        Weapon? weapon=null;foreach (var value in weapons.Values) if (value.ActorId==actorId && value.Id==weaponId) {weapon=value;break;}
+        if (weapon==null) {reason="weapon_not_owned_by_actor";return false;}
+        if (!source.TryResolveReportedEstimate(scene,trackId,out var destination,out var affiliation)) {reason="reported_contact_position_unavailable";return false;}
+        if (affiliation!=ContactAffiliation.Hostile && (!AllowsUnidentified || affiliation!=ContactAffiliation.Unknown)) {reason="reported_hostile_contact_required";return false;}
+        var authority=source.RetainCleanupAuthority(scene,actorId);if (authority==null) {reason="stale_or_foreign_actor";return false;}
+        object point=makeGeo.Invoke(new object[] {destination!.LatitudeDegrees,destination.LongitudeDegrees,0d});
+        object local=toLocal.Invoke(null,new[] {point,center.Read()})!;
+        object task=makeTask.Invoke(new object[] {weapon.Code,local,authority.Actor,1,1000,false,false});
+        var resource=new Owned {Id="engagement-"+(issued+1).ToString(CultureInfo.InvariantCulture),ActorId=actorId,Scene=scene,Actor=authority.Actor,Authority=authority,Task=task};
+        owned=resource;issued++;taskId=resource.Id;
+        try {add.Invoke(resource.Actor,new[] {task});}
+        catch (Exception exception) when (!(exception is OutOfMemoryException)) {reason="native_engagement_admission_fault_cleanup_required";return false;}
+        if (!Present(resource)) {reason="native_engagement_admission_unconfirmed";return false;}
+        reason="native_point_request_admitted_not_launch";return true;
+    }
+    public SurfaceEngagementStatus Inspect()
+    {
+        var result=new SurfaceEngagementStatus();var item=owned;if (item==null) return result;
+        result.TaskId=item.Id;result.ActorId=item.ActorId;result.SceneGeneration=item.Scene;
+        if (!source.CanCleanUpOwnedActor(item.Authority)) {result.ReasonCode="actor_or_authority_changed";return result;}
+        result.RequestPresent=Present(item);result.PresenceKnown=true;result.CanRelease=!result.RequestPresent || !item.ReleaseAttempted;
+        int remaining=(int)shots.Read(item.Task)!;result.RoundsRemaining=remaining is 0 or 1 ? remaining : (int?)null;
+        result.ReasonCode=result.SalvoProcessed ? "native_salvo_processed_not_launch_proof" : result.RequestPresent ? "native_point_request_pending_not_launch" : "native_point_request_absent_not_launch_proof";
+        return result;
+    }
+    internal bool TryReadOwnedClock(out double simulation)
+    {simulation=0;return owned!=null && source.TryReadOwnedClock(owned.Authority,out simulation);}
+    public void ProjectCapabilities(ObservationEnvelope observation)
+    {
+        if (source.SurfaceEngagementMode==null) return;
+        var status=Inspect();
+        foreach (var actor in observation.OwnUnits)
+        {
+            if (!source.IsSingleSurfaceCommandActor(observation.SceneGeneration,actor.ActorId)) continue;
+            actor.SurfaceWeapons=CaptureWeapons(observation.SceneGeneration,actor.ActorId);
+            bool stocked=false;foreach (var entry in actor.SurfaceWeapons.Entries) if (entry.AvailableRounds>0) stocked=true;
+            bool eligible=stocked && actor.OwnedTasks.Length==0 && CanStart(observation.SceneGeneration,actor.ActorId,out _);
+            actor.EngageEstimate=new ActionCapability {Availability=eligible ? Availability.Eligible : Availability.Unavailable,Reason=eligible ? CapabilityReason.Supported : CapabilityReason.ActorUnavailable};
+            if (status.TaskId.Length==0 || status.ActorId!=actor.ActorId) continue;
+            actor.Navigation=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.ActorUnavailable};actor.MaximumWaypoints=0;
+            actor.CancelOwnTask=new ActionCapability {Availability=status.CanRelease ? Availability.Eligible : Availability.Unavailable,Reason=status.CanRelease ? CapabilityReason.Supported : CapabilityReason.ActorUnavailable};
+            actor.OwnedTasks=new[] {new OwnedTaskObservation {TaskId=status.TaskId,Kind=CommandKind.EngageEstimate,
+                State=status.RequestPresent ? OwnedTaskState.NativeRunning : OwnedTaskState.Interrupted,LastUpdateSimulationSeconds=observation.SimulationSeconds,ReasonCode=status.ReasonCode}};
+        }
+    }
+    public bool TryRelease(string taskId,out string reason)
+    {
+        var item=owned;if (item==null || item.Id!=taskId) {reason="foreign_or_unknown_task";return false;}
+        if (!source.CanCleanUpOwnedActor(item.Authority)) {reason="actor_or_authority_changed";return false;}
+        try
+        {
+            if (Present(item))
+            {
+                if (item.ReleaseAttempted) {reason="native_engagement_cleanup_already_attempted";return false;}
+                item.ReleaseAttempted=true;remove.Invoke(item.Actor,new[] {item.Task});
+            }
+            if (Present(item)) {reason="native_engagement_cleanup_unconfirmed";return false;}
+        }
+        catch (Exception exception) when (!(exception is OutOfMemoryException)) {reason="native_engagement_cleanup_fault_unconfirmed";return false;}
+        owned=null;reason="exact_point_request_absent_handoff_may_continue";return true;
+    }
+}

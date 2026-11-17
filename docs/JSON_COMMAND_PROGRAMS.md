@@ -1,6 +1,6 @@
 # Terra-only command programs — initial implementation
 
-Tracking: [#58](https://github.com/heyustudio/sea-power-ai-mod/issues/58) / [#60](https://github.com/heyustudio/sea-power-ai-mod/issues/60). This is an external-host implementation over the existing independent-surface command API, not a general script sandbox, new native API or Decision-1 selector.
+Tracking: [#58](https://github.com/heyustudio/sea-power-ai-mod/issues/58) / [#60](https://github.com/heyustudio/sea-power-ai-mod/issues/60). This is an external-host implementation over the independent-surface command API, not a general script sandbox or Decision-1 selector. The separately armed [finite point profile #66](FINITE_POINT_ENGAGEMENT.md) adds an optional native scheduling primitive; ordinary navigation mode remains unchanged.
 
 ## The executable format
 
@@ -9,6 +9,7 @@ Tracking: [#58](https://github.com/heyustudio/sea-power-ai-mod/issues/58) / [#60
 - `sequence`: ordered child nodes;
 - `call navigate`: an actor and literal geographic point, grounded native area center or admitted contact position-estimate reference, producing a named result;
 - `call release`: a reference to this execution's navigate result, never a caller-supplied native task ID;
+- `call engage_estimate`: only in the separately armed single-actor point profile, one finite native scheduling request using grounded track/owned weapon IDs and `rounds: 1`; release also accepts that returned resource;
 - `wait`: a typed predicate with a simulation-time timeout;
 - `branch`: typed condition and then/else nodes.
 
@@ -17,6 +18,8 @@ Predicates cover own distance to a point, reported task-result state, native obj
 An investigation can compose `navigate(contact_estimate)` → `wait(contact_identified)` → exact result-bound release. The point reference requires a current controlled-side plot with a position estimate; bearing-only/unknown-range tracks cannot invent a point. Navigation resolves the reported/extrapolated estimate at dispatch, retaining uncertainty/freshness in the snapshot; the issued waypoint does not automatically chase later reports. Distance predicates using that reference instead evaluate the current admitted estimate. The identification predicate reads only the admitted reported flag. Missing track/report or unknown identification stays unknown, and identification does not imply affiliation, species, weapon authority or radio compliance. This is model-authored composition over existing navigation/sensors, **not the stock native visual-ID order**, a fixed tactical helper or a new native command family. It has authored offline coverage, not native investigation/ID-success evidence.
 
 Programs compose real multi-step behavior; they are not a closed enum of complete tactics or just assignment JSON. Acceptance checks shape, supported operations and grounded actor/area/objective/result references. It does not prove tactic quality or statically solve every control-flow mistake. Execution uses the validated nodes, yields on observations/native feedback, limits step advancement and commands, and reserves exact-owned cleanup capacity. Rejected cleanup is not blindly retried by the host. Native Running, observed local arrival, program completion and mission success remain distinct.
+
+The point profile's `task_state: completed` reports native salvo processing/queue release only, **not launch/hit/kill**. An already released scheduling result is released idempotently; native accepted work/launched weapons may continue. This experimental operation has offline/metadata/interop evidence only; it is not retroactively included in native navigation/pair results or enabled by the ordinary live flag.
 
 Ordinary execution deadlines stop new program work, then allow a separate15-second wall-clock grace for late admission and exact-owned release feedback. A confirmed release after budget exhaustion leaves the program failed, not completed; missing feedback leaves pending/owned state explicitly unconfirmed. Focused offline regressions cover this deadline boundary. This follow-up has not been live-exercised and does not change frozen native-v3 evidence.
 

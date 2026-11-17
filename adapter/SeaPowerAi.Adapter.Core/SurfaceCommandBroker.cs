@@ -18,6 +18,9 @@ public sealed class SurfaceCommandBroker
     public const int MaximumRetainedSnapshots=16;
     private readonly object gate=new object();
     private readonly NativeSurfaceNavigation native;
+    private readonly NativeSurfaceEngagement? engagement;
+    private Entry? activeEngagement;
+    private SurfaceEngagementStatus ownedEngagement=new SurfaceEngagementStatus();
     private readonly Queue<Entry> pending=new Queue<Entry>();
     private readonly Queue<CommandFeedback> feedback=new Queue<CommandFeedback>();
     private readonly Dictionary<long,Retained> snapshots=new Dictionary<long,Retained>();
@@ -37,6 +40,7 @@ public sealed class SurfaceCommandBroker
         public long Scene,Objective,Sequence,Wall;
         public double Simulation;
         public Dictionary<string,OwnUnitObservation> Actors=new Dictionary<string,OwnUnitObservation>(StringComparer.Ordinal);
+        public HashSet<string> EngagementTracks=new HashSet<string>(StringComparer.Ordinal);
     }
     private sealed class Entry
     {
@@ -45,7 +49,7 @@ public sealed class SurfaceCommandBroker
         public long CapturedWall;
         public CommandFeedback Latest=null!;
     }
-    public SurfaceCommandBroker(NativeSurfaceNavigation native) {this.native=native;}
+    public SurfaceCommandBroker(NativeSurfaceNavigation native,NativeSurfaceEngagement? engagement=null) {this.native=native;this.engagement=engagement;}
     public bool HasPendingApplications {get {lock (gate) return pending.Count!=0 || applying;}}
     public int DiscardUnappliedAfterTransportFailure()
     {
@@ -63,6 +67,13 @@ public sealed class SurfaceCommandBroker
     private static bool Same(StampedMessage row,Retained value)=>row.SessionId==value.Session && row.SceneGeneration==value.Scene &&
         row.ObjectiveGeneration==value.Objective && row.ExecutionProfileId==value.Profile;
     private static ActionCapability Copy(ActionCapability value)=>new ActionCapability {Availability=value.Availability,Reason=value.Reason};
+    private static SurfaceWeapons? Copy(SurfaceWeapons? value)
+    {
+        if (value==null) return null;
+        var result=new SurfaceWeapons {Known=value.Known,ReasonCode=value.ReasonCode,RemainingRequestBudget=value.RemainingRequestBudget,Entries=new SurfaceWeapon[value.Entries.Length]};
+        for (int i=0;i<value.Entries.Length;i++) result.Entries[i]=new SurfaceWeapon {WeaponId=value.Entries[i].WeaponId,AvailableRounds=value.Entries[i].AvailableRounds};
+        return result;
+    }
     private static CommandFeedback Copy(CommandFeedback value)=>new CommandFeedback {SchemaVersion=value.SchemaVersion,SessionId=value.SessionId,
         SceneGeneration=value.SceneGeneration,ObjectiveGeneration=value.ObjectiveGeneration,ExecutionProfileId=value.ExecutionProfileId,
         CommandId=value.CommandId,ActorId=value.ActorId,TaskId=value.TaskId,Stage=value.Stage,ReasonCode=value.ReasonCode,
@@ -74,11 +85,16 @@ public sealed class SurfaceCommandBroker
         if (capturedWallMs<0 || ContractValidation.Observation(observation,true)!=null) throw new ArgumentException("invalid_trusted_command_snapshot");
         var retained=new Retained {Session=observation.SessionId,Profile=observation.ExecutionProfileId,Scene=observation.SceneGeneration,
             Objective=observation.ObjectiveGeneration,Sequence=observation.SnapshotSequence,Simulation=observation.SimulationSeconds,Wall=capturedWallMs};
-        // Keep only detached bounded admission state, not contacts/native objects or mutable DTO aliases.
+        // Keep only detached bounded admission state/eligible track IDs, never native objects or DTO aliases.
         foreach (var actor in observation.OwnUnits)
             retained.Actors.Add(actor.ActorId,new OwnUnitObservation {ActorId=actor.ActorId,Kind=actor.Kind,MovementOwner=actor.MovementOwner,
                 FormationControl=actor.FormationControl,Navigation=Copy(actor.Navigation),MaximumWaypoints=actor.MaximumWaypoints,
-                Speed=Copy(actor.Speed),MaximumSpeedKnots=actor.MaximumSpeedKnots,ExclusiveNavigationHandoff=Copy(actor.ExclusiveNavigationHandoff),CancelOwnTask=Copy(actor.CancelOwnTask)});
+                Speed=Copy(actor.Speed),MaximumSpeedKnots=actor.MaximumSpeedKnots,ExclusiveNavigationHandoff=Copy(actor.ExclusiveNavigationHandoff),CancelOwnTask=Copy(actor.CancelOwnTask),
+                EngageEstimate=actor.EngageEstimate==null ? null : Copy(actor.EngageEstimate),SurfaceWeapons=Copy(actor.SurfaceWeapons)});
+        if (engagement!=null)
+            foreach (var contact in observation.Contacts)
+                if (contact.LocationKind==ContactLocationKind.PositionEstimate && contact.PositionEstimate!=null &&
+                    (contact.Affiliation==ContactAffiliation.Hostile || (engagement.AllowsUnidentified && contact.Affiliation==ContactAffiliation.Unknown))) retained.EngagementTracks.Add(contact.TrackId);
         lock (gate)
         {
             if (latest!=null && observation.SessionId==latest.Session && (observation.SnapshotSequence<=latest.Sequence || observation.SceneGeneration<latest.Scene ||
@@ -111,6 +127,19 @@ public sealed class SurfaceCommandBroker
             context.ActorMaximumSpeedKnots=actor.MaximumSpeedKnots;context.CancelOwnTask=actor.CancelOwnTask;
             context.ExclusiveNavigationHandoff=actor.ExclusiveNavigationHandoff;context.MovementOwner=actor.MovementOwner;context.FormationControl=actor.FormationControl;
             if (owned.TryGetValue(command.ActorId,out var task) && task.SceneGeneration==command.SceneGeneration && task.CanCancelSafely) context.ActorOwnedTaskIds.Add(task.TaskId);
+            if (engagement!=null && actor.EngageEstimate!=null)
+            {
+                context.EngageEstimate=actor.EngageEstimate;
+                if (activeNavigations.ContainsKey(command.ActorId) || activeEngagement!=null) context.EngageEstimate=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.ActorUnavailable};
+                if (actor.SurfaceWeapons!=null && actor.SurfaceWeapons.Known && actor.SurfaceWeapons.RemainingRequestBudget>0)
+                    foreach (var weapon in actor.SurfaceWeapons.Entries) if (weapon.AvailableRounds>0) context.ActorWeaponIds.Add(weapon.WeaponId);
+                foreach (string track in current.EngagementTracks) context.EligibleEngagementTrackIds.Add(track);
+            }
+            if (ownedEngagement.ActorId==command.ActorId && ownedEngagement.TaskId.Length>0)
+            {
+                context.Navigation=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.ActorUnavailable};context.MaximumWaypoints=0;
+                if (ownedEngagement.SceneGeneration==command.SceneGeneration && ownedEngagement.CanRelease) context.ActorOwnedTaskIds.Add(ownedEngagement.TaskId);
+            }
         }
         return context;
     }
@@ -186,18 +215,34 @@ public sealed class SurfaceCommandBroker
                     reason,simulation,task.Length==0 ? null : task);
                 if (task.Length>0) lock (gate) activeNavigations[command.ActorId]=entry;
             }
+            else if (command.Kind==CommandKind.EngageEstimate && engagement!=null)
+            {
+                bool admitted=engagement.TryStart(command.SceneGeneration,command.ActorId,command.TrackId!,command.WeaponId!,out string task,out string reason);
+                result=Outcome(command,admitted ? FeedbackStage.TaskAdmitted : task.Length>0 ? FeedbackStage.Interrupted : FeedbackStage.Rejected,reason,simulation,task.Length==0 ? null : task);
+                if (task.Length>0) lock (gate) activeEngagement=entry;
+            }
             else
             {
-                bool cancelled=native.TryCancel(command.TargetTaskId!,out string reason);
+                bool point=engagement!=null && ownedEngagement.ActorId==command.ActorId && ownedEngagement.TaskId==command.TargetTaskId;
+                string reason;bool cancelled=point ? engagement!.TryRelease(command.TargetTaskId!,out reason) : native.TryCancel(command.TargetTaskId!,out reason);
                 result=Outcome(command,cancelled ? FeedbackStage.Cancelled : FeedbackStage.Rejected,reason,simulation,command.TargetTaskId);
                 if (cancelled) lock (gate)
                 {
-                    if (activeNavigations.TryGetValue(command.ActorId,out var active)) active.Latest=Outcome(active.Command,FeedbackStage.Cancelled,reason,simulation,command.TargetTaskId);
-                    activeNavigations.Remove(command.ActorId);
+                    if (point)
+                    {
+                        if (activeEngagement!=null) activeEngagement.Latest=Outcome(activeEngagement.Command,FeedbackStage.Cancelled,reason,simulation,command.TargetTaskId);
+                        activeEngagement=null;
+                    }
+                    else
+                    {
+                        if (activeNavigations.TryGetValue(command.ActorId,out var active)) active.Latest=Outcome(active.Command,FeedbackStage.Cancelled,reason,simulation,command.TargetTaskId);
+                        activeNavigations.Remove(command.ActorId);
+                    }
                 }
             }
             var inspection=native.Inspect(command.ActorId);
             lock (gate) owned[command.ActorId]=inspection;
+            if (engagement!=null) {var point=engagement.Inspect();lock (gate) ownedEngagement=point;}
         }
         catch (Exception exception) when (!(exception is OutOfMemoryException))
         {result=Outcome(entry.Command,result.TaskId==null ? FeedbackStage.Rejected : FeedbackStage.Interrupted,
@@ -227,7 +272,7 @@ public sealed class SurfaceCommandBroker
             if (stopping || applying) return false;
             entries=new Entry[activeNavigations.Count];activeNavigations.Values.CopyTo(entries,0);
         }
-        bool changed=false;
+        bool changed=PollEngagement();
         foreach (var entry in entries)
         {
             lock (gate)
@@ -240,6 +285,31 @@ public sealed class SurfaceCommandBroker
             changed=PollMember(entry) || changed;
         }
         return changed;
+    }
+    private bool PollEngagement()
+    {
+        Entry entry;
+        lock (gate)
+        {
+            if (engagement==null || activeEngagement==null || feedback.Count==ContractValidation.MaximumCommandQueue ||
+                activeEngagement.Latest.Stage==FeedbackStage.Interrupted) return false;
+            entry=activeEngagement;
+        }
+        var inspection=engagement.Inspect();double simulation=engagement.TryReadOwnedClock(out double now) ? now : entry.Latest.SimulationSeconds;
+        CommandFeedback? update=null;bool retired=false;
+        if (!inspection.PresenceKnown) update=Outcome(entry.Command,FeedbackStage.Interrupted,"engagement_cleanup_authority_unconfirmed",simulation,entry.Latest.TaskId);
+        else if (inspection.SalvoProcessed || !inspection.RequestPresent)
+        {
+            retired=engagement.TryRelease(inspection.TaskId,out _);
+            update=Outcome(entry.Command,retired && inspection.SalvoProcessed ? FeedbackStage.Completed : FeedbackStage.Interrupted,
+                retired ? inspection.SalvoProcessed ? "native_salvo_processed_request_released_not_launch_proof" : "native_point_request_absent_not_launch_proof" : "native_engagement_cleanup_unconfirmed",simulation,entry.Latest.TaskId);
+        }
+        else if (entry.Latest.Stage!=FeedbackStage.NativeTaskRunning)
+            update=Outcome(entry.Command,FeedbackStage.NativeTaskRunning,"native_point_request_pending_not_launch",simulation,entry.Latest.TaskId);
+        if (update==null) return false;
+        var after=engagement.Inspect();
+        lock (gate) {ownedEngagement=after;entry.Latest=update;feedback.Enqueue(update);if (retired) activeEngagement=null;}
+        return true;
     }
     private bool PollMember(Entry entry)
     {
@@ -281,8 +351,8 @@ public sealed class SurfaceCommandBroker
     // disconnecting a transport is not itself proof that accepted native work was cancelled.
     public bool TryStop(out string reason)
     {
-        Thread(ref mainThread);Entry[] entries;
-        lock (gate) {stopping=true;entries=new Entry[activeNavigations.Count];activeNavigations.Values.CopyTo(entries,0);}
+        Thread(ref mainThread);Entry[] entries;Entry? point;
+        lock (gate) {stopping=true;entries=new Entry[activeNavigations.Count];activeNavigations.Values.CopyTo(entries,0);point=activeEngagement;}
         bool allStopped=true;reason="no_owned_native_resource";
         foreach (var entry in entries)
         {
@@ -301,6 +371,14 @@ public sealed class SurfaceCommandBroker
                 stopOutcomes[actor]=outcome;entry.Latest=outcome;
                 if (stopped) activeNavigations.Remove(actor);
             }
+        }
+        if (point!=null && engagement!=null)
+        {
+            double simulation=engagement.TryReadOwnedClock(out double now) ? now : point.Latest.SimulationSeconds;
+            bool released=engagement.TryRelease(point.Latest.TaskId!,out string pointReason);var after=engagement.Inspect();
+            if (!released || allStopped) reason=pointReason;allStopped=released && allStopped;
+            var outcome=Outcome(point.Command,released ? FeedbackStage.Cancelled : FeedbackStage.Interrupted,pointReason,simulation,point.Latest.TaskId);
+            lock (gate) {ownedEngagement=after;point.Latest=outcome;stopOutcomes[point.Command.ActorId]=outcome;if (released) activeEngagement=null;}
         }
         return allStopped;
     }

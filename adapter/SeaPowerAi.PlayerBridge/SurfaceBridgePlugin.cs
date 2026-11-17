@@ -13,7 +13,7 @@ using SeaPowerAi.Contracts;
 namespace SeaPowerAi.PlayerBridge;
 
 /// <summary>Separately armed independent-surface bridge. No model, auto install/load/exit, AI gates or speed commands.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.5.1")]
+[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.6.0")]
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     private readonly Stopwatch lifetime=new Stopwatch();
@@ -21,6 +21,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private LatestPlayerCapture? mailbox;
     private volatile NativePlayerObservationSource? source;
     private volatile NativeSurfaceNavigation? navigation;
+    private volatile NativeSurfaceEngagement? engagement;
     private volatile SurfaceCommandBroker? broker;
     private volatile bool failed,stopRequested,workerFinished,stopping;
     private bool selected,mailboxCompleted;
@@ -30,6 +31,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private double nextTick,nextDrain,duration;
     private PlayerCapture? stopCapture;
     private string stopFile="";
+    private string? engagementMode;
 
     private void Awake()
     {
@@ -38,6 +40,13 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             Environment.GetEnvironmentVariable("SPAI_SURFACE_COMMAND_CONSENT")!="yes" || Environment.GetEnvironmentVariable("SPAI_PLAYER_OBSERVER")=="yes")
         {enabled=false;return;}
         commandActors=backend==NativeSurfaceNavigation.GroupBackendCode ? 2 : 1;
+        string pointMode=Environment.GetEnvironmentVariable("SPAI_SURFACE_ENGAGEMENTS") ?? "";
+        if (pointMode.Length>0)
+        {
+            if (commandActors!=1 || Environment.GetEnvironmentVariable("SPAI_SURFACE_ENGAGEMENT_CONSENT")!="yes" ||
+                (pointMode!=NativeSurfaceEngagement.HostileMode && pointMode!=NativeSurfaceEngagement.KnownMode)) {enabled=false;return;}
+            engagementMode=pointMode;
+        }
         stopFile=Environment.GetEnvironmentVariable("SPAI_SURFACE_STOP_FILE") ?? "";
         if (!Path.IsPathRooted(stopFile)) {enabled=false;return;}
         double requested;
@@ -80,6 +89,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 }
                 if (capture.SceneGeneration!=selectedScene) {StopMain();DrainStopping();return;}
                 executor.ProjectCapabilities(capture.Observation!);
+                engagement?.ProjectCapabilities(capture.Observation!);
                 mailbox!.Publish(capture);
             }
             else if (selected || capture.State==CaptureState.Fault) {StopMain();DrainStopping();}
@@ -142,17 +152,18 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             phase="source_metadata";
             bool objectives=Environment.GetEnvironmentVariable("SPAI_SURFACE_OBJECTIVES")==PlayerMissionObjectivesReader.CapabilityCode;
             bool briefing=Environment.GetEnvironmentVariable("SPAI_SURFACE_MISSION_BRIEFING")==NativeMissionBriefingReader.CapabilityCode;
-            var reader=new NativePlayerObservationSource(game,Guid.NewGuid().ToString("N"),allowSurfaceCommands:true,capturePlayerObjectives:objectives,captureMissionBriefing:briefing);
+            var reader=new NativePlayerObservationSource(game,Guid.NewGuid().ToString("N"),allowSurfaceCommands:true,capturePlayerObjectives:objectives,captureMissionBriefing:briefing,surfaceEngagementMode:engagementMode);
             phase="surface_metadata";
             var executor=new NativeSurfaceNavigation(game,reader,requireExplicitSelection:true);
-            var commands=new SurfaceCommandBroker(executor);
+            var pointExecutor=engagementMode==null ? null : new NativeSurfaceEngagement(game,reader);
+            var commands=new SurfaceCommandBroker(executor,pointExecutor);
             phase="authenticated_transport_start";
             byte[] key=Convert.FromBase64String(secret);
             try {publisher=new SurfaceBridgePublisher(port,key,commands,()=>lifetime.ElapsedMilliseconds);}
             finally {Array.Clear(key,0,key.Length);}
             secret="";
             if (stopping) return;
-            broker=commands;navigation=executor;source=reader;
+            broker=commands;navigation=executor;engagement=pointExecutor;source=reader;
             phase="capture_transport";
             PlayerCapture? capture;
             while ((capture=mailbox!.Take())!=null)

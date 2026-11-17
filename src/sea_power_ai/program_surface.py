@@ -4,7 +4,7 @@ import math
 
 from .command_program import OperationFeedback,ProgramError,Scope
 from .commander import distance_nmi
-from .surface_bridge import command_actors
+from .surface_bridge import command_actors,engagement_mode
 from .transport import Message,MessageKind
 
 MOTION_HISTORY_FRAMES=8
@@ -22,7 +22,7 @@ def course_change_deg(course,bearing):
 
 
 class SurfaceProgramApi:
-    def __init__(self,profile):self.actor_ids=frozenset(command_actors(profile))
+    def __init__(self,profile):self.actor_ids=frozenset(command_actors(profile));self.engagement_mode=engagement_mode(profile)
 
     def scope(self,snapshot,group_id='group-1'):
         actors=frozenset(u['actor_id'] for u in snapshot['own_units'] if u['actor_id'] in self.actor_ids and u['kind']==1)
@@ -30,13 +30,18 @@ class SurfaceProgramApi:
         return Scope(group_id,actors,frozenset(a['area_id'] for a in areas.get('entries',[]) if areas.get('known')),
             frozenset(g['objective_id'] for g in goals.get('entries',[]) if goals.get('known')),
             tracks=frozenset(c['track_id'] for c in snapshot['contacts']),
-            positioned_tracks=frozenset(c['track_id'] for c in snapshot['contacts'] if c['location_kind']==1 and c.get('position_estimate') is not None))
+            positioned_tracks=frozenset(c['track_id'] for c in snapshot['contacts'] if c['location_kind']==1 and c.get('position_estimate') is not None),
+            operations=frozenset(('navigate','release','engage_estimate') if self.engagement_mode else ('navigate','release')),
+            weapons=frozenset((u['actor_id'],w['weapon_id']) for u in snapshot['own_units'] if u['actor_id'] in actors and u.get('surface_weapons',{}).get('known') for w in u['surface_weapons']['entries']),
+            engagement_tracks=frozenset(c['track_id'] for c in snapshot['contacts'] if self.engagement_mode and c['location_kind']==1 and c.get('position_estimate') is not None and
+                (c['affiliation']==3 or (self.engagement_mode=='finite-known-point-v1' and c['affiliation']==0))))
 
     def available(self,operation,actor,snapshot):
         if actor not in self.actor_ids:return False
         unit=next((u for u in snapshot['own_units'] if u['actor_id']==actor),None)
         if unit is None:return None
-        value=unit['navigation' if operation=='navigate' else 'cancel_own_task']['availability']
+        family='navigation' if operation=='navigate' else 'engage_estimate' if operation=='engage_estimate' else 'cancel_own_task'
+        value=unit.get(family,{}).get('availability',0)
         return None if value==0 else value==2
 
     def motion_facts(self,snapshot,samples):
@@ -90,13 +95,15 @@ class SurfaceProgramApi:
         if actor not in self.actor_ids:raise ProgramError('actor_outside_surface_backend')
         row={key:snapshot[key] for key in ('schema_version','session_id','scene_generation','objective_generation','execution_profile_id')}
         row.update(command_id=command_id,actor_id=actor,source_snapshot_sequence=snapshot['snapshot_sequence'],max_snapshot_wall_age_ms=10000,
-            valid_until_sim_s=snapshot['simulation_s']+30,kind=1 if operation=='navigate' else 3)
+            valid_until_sim_s=snapshot['simulation_s']+30,kind=1 if operation=='navigate' else 4 if operation=='engage_estimate' else 3)
         if operation=='navigate':row.update(navigation_policy=1,waypoints=[operand])
+        elif operation=='engage_estimate':row.update(operand)
         else:row['target_task_id']=operand
         return Message(MessageKind.COMMAND,json.dumps(row,separators=(',',':')).encode())
 
     @staticmethod
     def feedback(row):
-        states={1:'pending',2:'pending',3:'admitted',4:'running',7:'interrupted',9:'cancelled',10:'rejected',11:'rejected'}
-        released=row['stage']==9 or row['reason_code'] in ('native_task_absent_not_arrival_proof','native_interruption_exact_task_released','exact_native_task_absence_confirmed','recorded_native_task_already_absent')
+        states={1:'pending',2:'pending',3:'admitted',4:'running',7:'interrupted',8:'completed',9:'cancelled',10:'rejected',11:'rejected'}
+        released=row['stage']==9 or row['reason_code'] in ('native_task_absent_not_arrival_proof','native_interruption_exact_task_released','exact_native_task_absence_confirmed','recorded_native_task_already_absent',
+            'native_salvo_processed_request_released_not_launch_proof','native_point_request_absent_not_launch_proof')
         return OperationFeedback(row['command_id'],states[row['stage']],row.get('task_id'),row['reason_code'],released)

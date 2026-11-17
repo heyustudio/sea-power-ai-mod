@@ -5,22 +5,26 @@ producer declarations remain separate from client commands; UI text is data, not
 """
 import copy
 
-from .readonly_bridge import ReadOnlySession,STAMP,fields,integer,number,briefing_mode,intent_mode,objective_mode,stamp,token,validate_observation,validate_profile
+from .readonly_bridge import ReadOnlySession,STAMP,fields,integer,number,display_text,briefing_mode,intent_mode,objective_mode,stamp,token,validate_observation,validate_profile
 from .transport import MessageKind,TransportError
 
 BACKEND='surface-navigation-v0'
 GROUP_BACKEND='surface-group-navigation-v1'
+ENGAGEMENT_MODES=('finite-hostile-point-v1','finite-known-point-v1')
 OWN={'actor_id','kind','position','speed_knots','movement_owner','formation_control','movement_owner_reason_code','navigation',
      'maximum_waypoints','speed','maximum_speed_knots','exclusive_navigation_handoff','cancel_own_task','owned_tasks_known','owned_tasks'}
 
 
 def command_actors(profile):
     settings=profile.get('native_settings')
-    if type(settings) is not list or len(settings)!=11+int(objective_mode(profile))+int(briefing_mode(profile)):raise TransportError('surface_profile_settings_required')
+    if type(settings) is not list or len(settings)!=11+int(objective_mode(profile))+int(briefing_mode(profile))+int(engagement_mode(profile) is not None):raise TransportError('surface_profile_settings_required')
     extra={}
     for setting in settings:
         fields(setting,{'code','known'},{'value'})
         if not token(setting['code']):raise TransportError('invalid_surface_setting_code')
+        if setting['code']=='surface_engagement':
+            fields(setting,{'code','known','value'})
+            if setting['known'] is not True or setting['value'] not in ENGAGEMENT_MODES:raise TransportError('unsupported_engagement_profile')
         if setting['code'] in ('command_backend','command_actor_id','command_actor_ids'):
             fields(setting,{'code','known','value'})
             if setting['known'] is not True or setting['code'] in extra:raise TransportError('invalid_surface_profile')
@@ -28,8 +32,17 @@ def command_actors(profile):
     if extra.get('command_backend')==BACKEND and set(extra)=={'command_backend','command_actor_id'} and token(extra['command_actor_id']):return (extra['command_actor_id'],)
     if extra.get('command_backend')==GROUP_BACKEND and set(extra)=={'command_backend','command_actor_ids'} and type(extra['command_actor_ids']) is str:
         actors=tuple(extra['command_actor_ids'].split(','))
-        if len(actors)==2 and len(set(actors))==2 and all(token(actor) for actor in actors):return actors
+        if len(actors)==2 and len(set(actors))==2 and all(token(actor) for actor in actors) and engagement_mode(profile) is None:return actors
     raise TransportError('surface_actor_profile_required')
+
+
+def engagement_mode(profile):
+    settings=profile.get('native_settings',[])
+    if type(settings) is not list:return None
+    entries=[s for s in settings if type(s) is dict and s.get('code')=='surface_engagement']
+    if not entries:return None
+    if len(entries)!=1 or entries[0].get('known') is not True or entries[0].get('value') not in ENGAGEMENT_MODES:raise TransportError('unsupported_engagement_profile')
+    return entries[0]['value']
 
 
 def command_actor(profile):
@@ -47,6 +60,7 @@ def capability(value):
 
 def validate_surface_observation(row,profile):
     selected=command_actors(profile)
+    point=engagement_mode(profile) is not None
     if type(row.get('own_units')) is not list:raise TransportError('surface_actors_required')
     # Validate selected-actor authority explicitly, then reuse the existing strict knowledge
     # validator on a detached, authority-neutral projection. Return/use the ORIGINAL validated
@@ -54,7 +68,7 @@ def validate_surface_observation(row,profile):
     shadow=copy.deepcopy(row)
     for original,neutral in zip(row['own_units'],shadow['own_units']):
         if type(original) is not dict or original.get('actor_id') not in selected:continue
-        fields(original,OWN,{'identity'})
+        fields(original,OWN|({'surface_weapons','engage_estimate'} if point else set()),{'identity'})
         if type(original['kind']) is not int or original['kind']!=1:raise TransportError('surface_ship_required')
         if type(original['movement_owner']) is not int or original['movement_owner'] not in (0,1,5) or type(original['formation_control']) is not int or original['formation_control'] not in (0,1) or not token(original['movement_owner_reason_code']):
             raise TransportError('unsupported_surface_controller')
@@ -66,10 +80,21 @@ def validate_surface_observation(row,profile):
         if cancel and not tasks:raise TransportError('surface_cancellation_without_owned_task')
         for task in tasks:
             fields(task,{'task_id','kind','state','last_update_sim_s','reason_code'})
-            if not token(task['task_id']) or type(task['kind']) is not int or task['kind']!=1 or type(task['state']) is not int or task['state'] not in (1,2,3) or not token(task['reason_code']):
+            if not token(task['task_id']) or type(task['kind']) is not int or task['kind'] not in ((1,4) if point else (1,)) or type(task['state']) is not int or task['state'] not in (1,2,3) or not token(task['reason_code']):
                 raise TransportError('invalid_surface_owned_task')
             age=task['last_update_sim_s']
             if age is not None and (not number(age) or age<0 or not number(row.get('simulation_s')) or age>row['simulation_s']):raise TransportError('invalid_surface_task_clock')
+        if point:
+            eligible=capability(original['engage_estimate']);inventory=original['surface_weapons']
+            fields(inventory,{'known','reason_code','remaining_request_budget','entries'})
+            if type(inventory['known']) is not bool or not token(inventory['reason_code']) or type(inventory['remaining_request_budget']) is not int or inventory['remaining_request_budget'] not in (0,1) or type(inventory['entries']) is not list or len(inventory['entries'])>8 or (not inventory['known'] and inventory['entries']):raise TransportError('invalid_surface_weapons')
+            ids=set();stocked=False
+            for weapon in inventory['entries']:
+                fields(weapon,{'weapon_id','label','available_rounds'})
+                if not token(weapon['weapon_id']) or weapon['weapon_id'] in ids or (weapon['label'] is not None and not display_text(weapon['label'])) or (weapon['available_rounds'] is not None and not integer(weapon['available_rounds'])):raise TransportError('invalid_surface_weapon')
+                ids.add(weapon['weapon_id']);stocked=stocked or (weapon['available_rounds'] is not None and weapon['available_rounds']>0)
+            if eligible and (not inventory['known'] or not inventory['remaining_request_budget'] or not stocked or tasks or original['movement_owner']!=1 or original['formation_control']!=1):raise TransportError('unavailable_engagement_inventory')
+            neutral.pop('surface_weapons');neutral.pop('engage_estimate')
         neutral.update(movement_owner=0,formation_control=0,movement_owner_reason_code='controller_not_mapped',maximum_waypoints=0,owned_tasks=[])
         neutral['navigation']={'availability':1,'reason':2};neutral['cancel_own_task']={'availability':1,'reason':2}
     validate_observation(shadow,profile)
@@ -79,15 +104,16 @@ class SurfaceSession(ReadOnlySession):
     """Explicit command-capable receiver; never treats task-running as observed actuation."""
     def __init__(self,expected_game_sha256):
         super().__init__(expected_game_sha256)
-        self._actors={};self._objective_profiles=set();self.feedback=0
+        self._actors={};self._objective_profiles=set();self._engagement_profiles=set();self.feedback=0
 
     def _validate_profile(self,row):
         actors=command_actors(row)
         neutral=copy.deepcopy(row)
-        neutral['native_settings']=[s for s in neutral['native_settings'] if s['code'] not in ('command_backend','command_actor_id','command_actor_ids')]
+        neutral['native_settings']=[s for s in neutral['native_settings'] if s['code'] not in ('command_backend','command_actor_id','command_actor_ids','surface_engagement')]
         validate_profile(neutral,self._hash)
         self._actors[row['profile_id']]=actors
         if intent_mode(row):self._objective_profiles.add(row['profile_id'])
+        if engagement_mode(row) is not None:self._engagement_profiles.add(row['profile_id'])
 
     def _validate_observation(self,row):
         validate_surface_observation(row,self._profile)
@@ -100,9 +126,10 @@ class SurfaceSession(ReadOnlySession):
         rejected_unknown_actor=row.get('stage')==10 and 'task_id' not in row and token(row['actor_id'])
         if self._session is None or row['session_id']!=self._session or producer_actors is None or (row['actor_id'] not in producer_actors and not rejected_unknown_actor) or not token(row['command_id']) or not token(row['reason_code']):
             raise TransportError('invalid_surface_feedback_identity')
-        if type(row['stage']) is not int or row['stage'] not in (1,2,3,4,7,9,10,11) or type(row['movement_owner']) is not int or row['movement_owner'] not in (0,1,5) or not number(row['simulation_s']) or row['simulation_s']<0:
+        point=row['execution_profile_id'] in self._engagement_profiles
+        if type(row['stage']) is not int or row['stage'] not in ((1,2,3,4,7,8,9,10,11) if point else (1,2,3,4,7,9,10,11)) or type(row['movement_owner']) is not int or row['movement_owner'] not in (0,1,5) or not number(row['simulation_s']) or row['simulation_s']<0:
             raise TransportError('unsupported_surface_feedback')
-        if ('task_id' in row and not token(row['task_id'])) or (row['stage'] in (3,4,7,9) and 'task_id' not in row):raise TransportError('surface_feedback_task_required')
-        # Stages 5/6 (actuation/effect) and 8 (completion) are deliberately not admitted by
-        # this initial policy. A Running waypoint or disappearance is not that evidence.
+        if ('task_id' in row and not token(row['task_id'])) or (row['stage'] in (3,4,7,8,9) and 'task_id' not in row):raise TransportError('surface_feedback_task_required')
+        # Stages5/6 remain unavailable. Stage8 exists only in the armed point profile and
+        # reports native salvo processing/queue release, never launch/hit/mission success.
         self.feedback+=1

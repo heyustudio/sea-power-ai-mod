@@ -3,7 +3,7 @@ using System.Runtime.Serialization;
 
 namespace SeaPowerAi.Contracts;
 
-public enum CommandKind { Unknown = 0, Navigate = 1, SetSpeed = 2, CancelOwnTask = 3 }
+public enum CommandKind { Unknown = 0, Navigate = 1, SetSpeed = 2, CancelOwnTask = 3, EngageEstimate = 4 }
 public enum NavigationPolicy { Unspecified = 0, AllowNativeTacticalDeviations = 1, ExclusiveAssignedRoute = 2 }
 public enum MovementOwner { Unknown = 0, NativeRoute = 1, NativeProsecution = 2, NativeEmergency = 3, NativeGuidance = 4, HumanOverride = 5 }
 public enum NavigationAdmission { Reject = 0, Apply = 1, Defer = 2, RequiresExplicitHandoff = 3 }
@@ -70,6 +70,9 @@ public sealed class CommandEnvelope : StampedMessage
     [DataMember(Name = "waypoints", EmitDefaultValue = false)] public GeoPoint[]? Waypoints { get; set; }
     [DataMember(Name = "speed_knots", EmitDefaultValue = false)] public double? SpeedKnots { get; set; }
     [DataMember(Name = "target_task_id", EmitDefaultValue = false)] public string? TargetTaskId { get; set; }
+    [DataMember(Name="track_id",EmitDefaultValue=false)] public string? TrackId {get;set;}
+    [DataMember(Name="weapon_id",EmitDefaultValue=false)] public string? WeaponId {get;set;}
+    [DataMember(Name="rounds",EmitDefaultValue=false)] public int? Rounds {get;set;}
 }
 
 [DataContract]
@@ -96,6 +99,8 @@ public sealed class OwnUnitObservation : StrictMessage
     [DataMember(Name = "actor_id", IsRequired = true)] public string ActorId { get; set; } = "";
     [DataMember(Name = "kind", IsRequired = true)] public UnitKind Kind { get; set; }
     [DataMember(Name = "identity", EmitDefaultValue = false)] public OwnUnitIdentity? Identity {get;set;}
+    [DataMember(Name="surface_weapons",EmitDefaultValue=false)] public SurfaceWeapons? SurfaceWeapons {get;set;}
+    [DataMember(Name="engage_estimate",EmitDefaultValue=false)] public ActionCapability? EngageEstimate {get;set;}
     [DataMember(Name = "position", EmitDefaultValue = false)] public GeoPoint? Position { get; set; }
     [DataMember(Name = "speed_knots", EmitDefaultValue = false)] public double? SpeedKnots { get; set; }
     [DataMember(Name = "movement_owner", IsRequired = true)] public MovementOwner MovementOwner { get; set; }

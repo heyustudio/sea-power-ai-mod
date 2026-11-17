@@ -24,6 +24,14 @@ def surface_group_fixture():
     return profile,row
 
 
+def point_engagement_fixture(mode='finite-hostile-point-v1'):
+    profile,row=surface_fixture();profile['native_settings'].append({'code':'surface_engagement','known':True,'value':mode})
+    row['own_units'][0].update(engage_estimate={'availability':2,'reason':1},surface_weapons={'known':True,'reason_code':'owned_point_launch_missiles_only','remaining_request_budget':1,
+        'entries':[{'weapon_id':'weapon-1','label':'Authored point missile','available_rounds':2}]})
+    row['contacts'][0].update(affiliation=3,affiliation_basis=4)
+    return profile,row
+
+
 class SurfaceBridgeTests(unittest.TestCase):
     def session(self):
         profile,row=surface_fixture();session=SurfaceSession(HASH)
@@ -80,6 +88,19 @@ class SurfaceBridgeTests(unittest.TestCase):
         for value in ('actor-1','actor-1,actor-1','actor-1,actor-2,actor-3','actor-1, foreign'):
             bad,_=surface_group_fixture();bad['native_settings'][-1]['value']=value
             with self.assertRaises(TransportError):SurfaceSession(HASH).consume(frame(MessageKind.PROFILE,bad))
+
+    def test_engagement_inventory_and_processing_feedback_need_the_separate_profile(self):
+        profile,row=point_engagement_fixture();session=SurfaceSession(HASH)
+        session.consume(frame(MessageKind.PROFILE,profile));session.consume(frame(MessageKind.OBSERVATION,row))
+        self.assertEqual(session.knowledge()['own_units'][0]['surface_weapons']['remaining_request_budget'],1)
+        value={key:row[key] for key in ('schema_version','session_id','scene_generation','objective_generation','execution_profile_id')}
+        value.update(command_id='point-1',actor_id='actor-1',task_id='engagement-1',stage=8,reason_code='native_salvo_processed_request_released_not_launch_proof',simulation_s=row['simulation_s'],movement_owner=0)
+        session.consume(frame(MessageKind.FEEDBACK,value));self.assertEqual(session.feedback,1)
+        legacy,_=surface_fixture();fresh=SurfaceSession(HASH);fresh.consume(frame(MessageKind.PROFILE,legacy))
+        with self.assertRaises(TransportError):fresh.consume(frame(MessageKind.OBSERVATION,row))
+        bad=copy.deepcopy(row);bad['own_units'][0]['surface_weapons']['entries'][0]['native_ammo_code']='private'
+        fresh=SurfaceSession(HASH);fresh.consume(frame(MessageKind.PROFILE,profile))
+        with self.assertRaises(TransportError):fresh.consume(frame(MessageKind.OBSERVATION,bad))
 
     def test_task_feedback_is_not_actuation_effect_or_completion_evidence(self):
         session,profile,row=self.session()

@@ -29,7 +29,7 @@ public static class ContractJson
             type != typeof(ActionCapability) && type != typeof(OwnedTaskObservation) && type != typeof(ContactClassification) && type != typeof(ObservationInvalidation) &&
             type != typeof(ContactDetails) && type != typeof(ContactDetection) && type != typeof(ContactUncertaintyEllipse) && type != typeof(ContactBearingSector) &&
             type != typeof(PlayerObjectives) && type != typeof(PlayerObjective) && type != typeof(MissionBriefing) &&
-            type != typeof(MissionAreas) && type != typeof(MissionArea) && type != typeof(OwnUnitIdentity))
+            type != typeof(MissionAreas) && type != typeof(MissionArea) && type != typeof(OwnUnitIdentity) && type != typeof(SurfaceWeapons) && type != typeof(SurfaceWeapon))
             throw new SerializationException("unsupported_contract_type");
         lock (CacheLock)
         {
@@ -47,6 +47,7 @@ public static class ContractJson
     private static int ByteLimit(Type type) => type == typeof(PlayerObjectives) || type == typeof(MissionBriefing) ? 65536 : type == typeof(ObservationInvalidation) ? 1024 : type == typeof(ObservationEnvelope) ? ContractValidation.MaximumObservationBytes :
         type == typeof(ExecutionProfileDeclaration) ? 65536 : ContractValidation.MaximumCommandBytes;
     private static int ArrayLimit(Type type) => type == typeof(GeoPoint) ? ContractValidation.MaximumWaypoints :
+        type == typeof(SurfaceWeapon) ? 8 :
         type == typeof(PlayerObjective) ? ContractValidation.MaximumPlayerObjectives :
         type == typeof(MissionArea) ? 16 :
         type == typeof(ContactDetection) ? 8 :

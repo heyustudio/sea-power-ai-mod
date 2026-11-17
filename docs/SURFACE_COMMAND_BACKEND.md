@@ -28,6 +28,8 @@ Fresh application rechecks the retained-context stamp/authority/age and the sour
 
 ## Explicit profile, plugin and host
 
+The optional [finite surface point-request profile](FINITE_POINT_ENGAGEMENT.md) is a separate disabled-by-default extension under #66. Its native scheduling/weapon/permission boundary and offline evidence do not upgrade the navigation results below or imply native firing acceptance.
+
 The command source requires a separate constructor opt-in and one selected actor. Selection freezes the first eligible independent own surface actor and creates a fresh immutable profile with `command_backend=surface-navigation-v0` and `command_actor_id`. Only that actor can acquire a command lease; no silent reassignment or broad native-AI flag is enabled. Current capabilities/controller and one owned task are projected only by this explicit mode. Read-only defaults remain unchanged.
 
 ### Small independent surface group — #57

@@ -68,6 +68,7 @@ public sealed class NativePlayerObservationSource
     private readonly NativeOwnUnitIdentityReader ownIdentity;
     private readonly Type vessel, submarine, aircraft, helicopter;
     private Dictionary<object, string> actorIds = new Dictionary<object, string>(IdentityComparer.Instance);
+    private Dictionary<string,object> reportedContacts=new Dictionary<string,object>(StringComparer.Ordinal);
     private object? activeSide, activePlot;
     private long generation, sequence, nextActor, profileRevision, lastTick;
     private double lastSimulation;
@@ -75,13 +76,16 @@ public sealed class NativePlayerObservationSource
     private int? catalogVersion;
     private ExecutionProfileDeclaration? profile;
     private string[] surfaceCommandActorIds=Array.Empty<string>();
+    internal string? SurfaceEngagementMode {get;}
 
     // The complete native read allowlist is resolved once. In particular there is NO binding for
     // Vehicle.Object/BaseObject/RealUnityPosition, Track.TrueTargetPosition, hidden targets or scripts.
-    public NativePlayerObservationSource(Assembly game, string sessionId,bool allowSurfaceCommands=false,bool capturePlayerObjectives=false,bool captureMissionBriefing=false)
+    public NativePlayerObservationSource(Assembly game, string sessionId,bool allowSurfaceCommands=false,bool capturePlayerObjectives=false,bool captureMissionBriefing=false,string? surfaceEngagementMode=null)
     {
         session=sessionId;
         this.allowSurfaceCommands=allowSurfaceCommands;
+        if (surfaceEngagementMode!=null && (!allowSurfaceCommands || (surfaceEngagementMode!=NativeSurfaceEngagement.HostileMode && surfaceEngagementMode!=NativeSurfaceEngagement.KnownMode))) throw new ArgumentException("unsupported_surface_engagement_mode");
+        SurfaceEngagementMode=surfaceEngagementMode;
         profileNamespace=(allowSurfaceCommands ? "surface-command-" : "read-only-")+Guid.NewGuid().ToString("N"); // cold worker construction
         Type globals=Type(game,"Globals"), taskforce=Type(game,"Taskforce"), table=Type(game,"PlottingTable"),
             vehicle=Type(game,"Vehicle"), unit=Type(game,"ObjectBase"), geo=Type(game,"GeoPosition"), clock=Type(game,"GameTime");
@@ -158,7 +162,7 @@ public sealed class NativePlayerObservationSource
     private void Clear()
     {
         if (activeSide!=null) generation=checked(generation+1);
-        activeSide=null;activePlot=null;profile=null;surfaceCommandActorIds=Array.Empty<string>();settingsMask=-1;actorIds.Clear();
+        activeSide=null;activePlot=null;profile=null;surfaceCommandActorIds=Array.Empty<string>();settingsMask=-1;actorIds.Clear();reportedContacts.Clear();
         classifications.Clear();
         objectiveReader?.Reset();briefingReader?.Reset();areaReader?.Reset();missionAreas=null;objectiveGeneration=objectiveRevision=briefingRevision=areaRevision=0;
     }
@@ -214,10 +218,27 @@ public sealed class NativePlayerObservationSource
     }
     internal bool ConfigureSurfaceCommandActors(long sceneGeneration,string[] actors)
     {
-        if (!allowSurfaceCommands || surfaceCommandActorIds.Length!=0 || actors.Length<1 || actors.Length>NativeSurfaceNavigation.MaximumCommandActors) return false;
+        if (!allowSurfaceCommands || surfaceCommandActorIds.Length!=0 || actors.Length<1 || actors.Length>NativeSurfaceNavigation.MaximumCommandActors || (SurfaceEngagementMode!=null && actors.Length!=1)) return false;
         var unique=new HashSet<string>(StringComparer.Ordinal);
         foreach (string actor in actors) if (!unique.Add(actor) || ResolveControlledActor(sceneGeneration,actor)==null) return false;
         surfaceCommandActorIds=(string[])actors.Clone();profile=null;return true;
+    }
+    internal bool IsSingleSurfaceCommandActor(long scene,string actorId)=>scene==generation && surfaceCommandActorIds.Length==1 && surfaceCommandActorIds[0]==actorId;
+    internal bool TryResolveReportedEstimate(long scene,string trackId,out GeoPoint? destination,out ContactAffiliation affiliation)
+    {
+        AssertThread();destination=null;affiliation=ContactAffiliation.Unknown;
+        if (scene!=generation || activeSide==null || !ReferenceEquals(player.Read(),activeSide) || !(bool)ready.Read()! ||
+            !reportedContacts.TryGetValue(trackId,out object vehicle) || !ReferenceEquals(trackTable.Read(vehicle),activePlot) ||
+            !ReferenceEquals(trackSide.Read(vehicle),activeSide) || !(bool)reactive.Read(vehicle)! || !(bool)visible.Invoke(vehicle,null)! || bearingFan.Read(vehicle)!=null) return false;
+        if ("track-"+((int)this.trackId.Read(vehicle)!).ToString(CultureInfo.InvariantCulture)!=trackId) return false;
+        var current=vehicles.Read(activePlot) as IList;
+        if (current==null || current.Count>MaximumPlotRecords) return false;
+        bool present=false;foreach (object? record in current) if (ReferenceEquals(record,vehicle)) {present=true;break;}
+        if (!present) return false;
+        object? position=estimate.Read(vehicle);if (position==null) return false;
+        destination=Point(tuplePoint.Read(position));int relationship=Convert.ToInt32(reportedRelationship.Invoke(vehicle,null),CultureInfo.InvariantCulture);
+        affiliation=relationship==1 ? ContactAffiliation.Hostile : relationship==2 ? ContactAffiliation.Neutral : relationship==3 ? ContactAffiliation.Friendly : ContactAffiliation.Unknown;
+        return true;
     }
     internal bool CanCleanUpOwnedActor(ActorCleanupAuthority authority)
     {
@@ -334,6 +355,11 @@ public sealed class NativePlayerObservationSource
                 settings.Add(new NativeSetting {Code=group ? "command_actor_ids" : "command_actor_id",Known=true,Value=string.Join(",",surfaceCommandActorIds)});
                 profile.NativeSettings=settings.ToArray();
             }
+            if (SurfaceEngagementMode!=null)
+            {
+                var settings=new List<NativeSetting>(profile.NativeSettings);
+                settings.Add(new NativeSetting {Code="surface_engagement",Known=true,Value=SurfaceEngagementMode});profile.NativeSettings=settings.ToArray();
+            }
             if (objectiveReader!=null)
             {
                 var settings=new List<NativeSetting>(profile.NativeSettings);
@@ -361,6 +387,7 @@ public sealed class NativePlayerObservationSource
                 Navigation=Unsupported(),Speed=Unsupported(),CancelOwnTask=Unsupported(),ExclusiveNavigationHandoff=Unsupported(),OwnedTasksKnown=true});
         }
         var contacts=new List<ContactObservation>(Math.Min(plots.Count,ContractValidation.MaximumContacts));
+        var retainedContacts=new Dictionary<string,object>(StringComparer.Ordinal);
         var diagnostics=new List<ClassificationDiagnostic>(contacts.Capacity);
         var trackIds=new HashSet<int>();
         foreach (object? vehicle in plots)
@@ -390,6 +417,7 @@ public sealed class NativePlayerObservationSource
                 sector=new ContactBearingSector {OriginEstimate=Point(fanOrigin.Read(fan)),BearingTrueDegrees=(Number(fanHeading.Read(fan))%360+360)%360,
                     HalfWidthDegrees=Number(fanWidth.Read(fan))/2,DisplayRangeNauticalMiles=null};
             string plotId="track-"+id.ToString(CultureInfo.InvariantCulture);
+            retainedContacts.Add(plotId,vehicle);
             ContactClassification? classification=classifications.Read(vehicle,out ClassificationAvailability availability);
             bool identifiedInDetails=reportedClassKnowledge.Read(vehicle)!=null;
             var contactDetails=new ContactDetails {TrackState=(bool)dormantValue.Read(dormant.Read(vehicle))! ? ContactTrackState.Dormant :
@@ -415,7 +443,7 @@ public sealed class NativePlayerObservationSource
                 PositionEstimate=position==null ? null : Point(tuplePoint.Read(position)),Classification=classification,Details=contactDetails});
             contacts[contacts.Count-1].UncertaintyEllipse=uncertainty;contacts[contacts.Count-1].BearingSector=sector;
         }
-        actorIds=retained;
+        actorIds=retained;reportedContacts=retainedContacts;
         CaptureMissionIntent(out var playerObjectives,out var missionBriefing);
         var observation=new ObservationEnvelope {SchemaVersion=ProtocolVersion.CandidateV1,SessionId=session,SceneGeneration=generation,
             ObjectiveGeneration=objectiveGeneration,ExecutionProfileId=profile.ProfileId,SnapshotSequence=(sequence=checked(sequence+1)),PlayerObjectives=playerObjectives,

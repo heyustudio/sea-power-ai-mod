@@ -300,6 +300,7 @@ namespace SeaPower
         public static Taskforce? _playerTaskforce=null;
         public static BoolValue AllowControlOfEnemyUnits {get;}=new BoolValue();
         public static bool useExperimentalAircraftAI=false,useAdvancedEvasion=true;
+        public static UnityEngine.Vector2 _currentCenterTile;
         public static object AllObjects=>throw new Exception("global registry must never be scanned");
     }
     public static class DM {public static bool _subAIAppliesToPlayer=false;}
@@ -353,6 +354,15 @@ namespace SeaPower
         public ReferenceValue<object> CourseCommand {get;}=new ReferenceValue<object>();
         public UserRootNode _userRoot;
         public GeoPosition? CommandPosition {get;set;}
+        public ReferenceValue<Order> CurrentOrder {get;}=new ReferenceValue<Order> {Value=new Order()};
+        public System.Collections.Generic.Dictionary<string,Ammunition> AmmunitionNameToAmmunitionDictionary {get;}=new System.Collections.Generic.Dictionary<string,Ammunition>();
+        public System.Collections.Generic.Dictionary<string,int> AmmunitionAmountDictionary {get;}=new System.Collections.Generic.Dictionary<string,int>();
+        public System.Collections.Generic.List<EngageTask> _currentEngageTasks=new System.Collections.Generic.List<EngageTask>();
+        public bool ThrowAfterEngagementAdd,EngagementRemoveNoop;
+        public int EngagementAddCalls,EngagementRemoveCalls;
+        public int getAmmunitionAmountByName(string name)=>AmmunitionAmountDictionary.TryGetValue(name,out int count) ? count : 0;
+        public void AddEngageTask(EngageTask task) {EngagementAddCalls++;_currentEngageTasks.Add(task);if (ThrowAfterEngagementAdd) throw new Exception("authored partial admission");}
+        public void RemoveEngageTask(EngageTask task) {EngagementRemoveCalls++;if (!EngagementRemoveNoop) _currentEngageTasks.Remove(task);}
     }
     public sealed class Vessel : ObjectBase {}
     public sealed class StringValue {public string? Value {get;set;}}

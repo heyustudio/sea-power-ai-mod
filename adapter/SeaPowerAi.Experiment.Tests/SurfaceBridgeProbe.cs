@@ -10,7 +10,7 @@ namespace SeaPowerAi.Experiment.Tests;
 
 public static class SurfaceBridgeProbe
 {
-    public static int Run(bool objectives=false,bool briefing=false,bool group=false)
+    public static int Run(bool objectives=false,bool briefing=false,bool group=false,bool point=false)
     {
         Thread? worker=null;bool failed=false;
         using var jobs=new BlockingCollection<Action<SurfaceBridgePublisher>>(1);
@@ -24,6 +24,11 @@ public static class SurfaceBridgeProbe
             {port=json.RootElement.GetProperty("port").GetInt32();key=json.RootElement.GetProperty("key").GetBytesFromBase64();}
             var clock=Stopwatch.StartNew();var world=PlayerObservationChecks.World();world._taskforceUnits.Clear();
             var ship=new SeaPower.Vessel();world._taskforceUnits.Add(ship);
+            if (point)
+            {
+                ship.AmmunitionNameToAmmunitionDictionary.Add("authored-point-missile",new SeaPower.Ammunition());ship.AmmunitionAmountDictionary.Add("authored-point-missile",2);
+                ((SeaPower.Vehicle)world.PlottingTable.Vehicles[0]!).ReportedRelation=SeaPower.RelationsState.Hostile;
+            }
             var ships=group ? new[] {ship,new SeaPower.Vessel()} : new[] {ship};
             if (group) world._taskforceUnits.Add(ships[1]);
             for (int i=0;i<ships.Length;i++) ships[i].IdentityName.Value="Authored member "+(i+1);
@@ -39,13 +44,14 @@ public static class SurfaceBridgeProbe
                 SeaPower.EventLog.Fixture.MissionBriefing.Value="Defend the assigned transit area.";
             }
             // Authored native doubles only; no game assembly/runtime is loaded by this probe.
-            var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"authored-surface-bridge",allowSurfaceCommands:true,capturePlayerObjectives:objectives,captureMissionBriefing:briefing);
+            var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"authored-surface-bridge",allowSurfaceCommands:true,capturePlayerObjectives:objectives,captureMissionBriefing:briefing,surfaceEngagementMode:point ? NativeSurfaceEngagement.HostileMode : null);
             var navigation=new NativeSurfaceNavigation(Assembly.GetExecutingAssembly(),source,requireExplicitSelection:true);
-            var broker=new SurfaceCommandBroker(navigation);
+            var pointExecutor=point ? new NativeSurfaceEngagement(Assembly.GetExecutingAssembly(),source) : null;
+            var broker=new SurfaceCommandBroker(navigation,pointExecutor);
             var first=source.Capture(clock.ElapsedMilliseconds);
             var members=new string[ships.Length];for (int i=0;i<ships.Length;i++) members[i]=first.Observation!.OwnUnits[i].ActorId;
             if (!navigation.TrySelectActors(first.SceneGeneration,members,out _)) throw new Exception("fixture_actor_selection");
-            first=source.Capture(clock.ElapsedMilliseconds);navigation.ProjectCapabilities(first.Observation!);
+            first=source.Capture(clock.ElapsedMilliseconds);navigation.ProjectCapabilities(first.Observation!);pointExecutor?.ProjectCapabilities(first.Observation!);
             worker=new Thread(()=>
             {
                 try
@@ -65,6 +71,18 @@ public static class SurfaceBridgeProbe
                 if (!done.WaitOne(8000) || failed) throw new Exception("probe_worker_operation");
             }
             Work(p=>p.Publish(first));
+            if (point)
+            {
+                if (Console.ReadLine()!="apply") throw new Exception("missing_point_apply_control");
+                Work(p=>{if (!p.WaitForCommand(5000)) throw new Exception("missing_point_command");p.Pump();});
+                if (!broker.ApplyNext(clock.ElapsedMilliseconds) || ship._currentEngageTasks.Count!=1) throw new Exception("point_not_admitted");
+                broker.PollNative();var pending=source.Capture(clock.ElapsedMilliseconds);navigation.ProjectCapabilities(pending.Observation!);pointExecutor!.ProjectCapabilities(pending.Observation!);Work(p=>p.Publish(pending));
+                if (Console.ReadLine()!="process") throw new Exception("missing_process_control");
+                ship._currentEngageTasks[0]._shotsToFire=0;broker.PollNative();
+                var processed=source.Capture(clock.ElapsedMilliseconds);navigation.ProjectCapabilities(processed.Observation!);pointExecutor.ProjectCapabilities(processed.Observation!);Work(p=>p.Publish(processed));
+            }
+            else
+            {
             foreach (var member in ships)
             {
                 if (Console.ReadLine()!="apply") throw new Exception("missing_apply_control");
@@ -81,6 +99,7 @@ public static class SurfaceBridgeProbe
                 Work(p=>{if (!p.WaitForCommand(5000)) throw new Exception("missing_cancel");p.Pump();});
                 if (!broker.ApplyNext(clock.ElapsedMilliseconds) || member._userRoot.outConnections.Count!=0) throw new Exception("cancel_not_confirmed");
                 var cancelled=source.Capture(clock.ElapsedMilliseconds);navigation.ProjectCapabilities(cancelled.Observation!);Work(p=>p.Publish(cancelled));
+            }
             }
             if (Console.ReadLine()!="stop" || !broker.TryStop(out _)) throw new Exception("missing_safe_stop");
             var marker=source.Invalidate();Work(p=>{p.Publish(marker);p.Complete();});

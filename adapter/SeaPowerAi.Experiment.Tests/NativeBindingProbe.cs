@@ -34,6 +34,7 @@ public static class NativeBindingProbe
             phase="mission_briefing_constructor";_=new NativeMissionBriefingReader(game);
             phase="mission_area_constructor";_=new NativeMissionAreasReader(game);
             phase="surface_constructor";_=new NativeSurfaceNavigation(game,source,requireExplicitSelection:true);
+            phase="point_engagement_constructor";_=new NativeSurfaceEngagement(game,source);
             Console.WriteLine("native_metadata_bindings_ok; no_capture_tasks_or_unity_methods_invoked");return 0;
         }
         catch (Exception)

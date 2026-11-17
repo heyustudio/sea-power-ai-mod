@@ -96,6 +96,7 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
       summary['planner_configuration']={'reasoning_effort':getattr(provider.settings,'reasoning_effort','medium'),
           'interval_sim_s':provider.settings.interval_sim_s,'context_window_tokens':getattr(provider.settings,'context_window_tokens',272000),
           'context_accounting':'complete_request_utf8_upper_bound_plus_framing_reserve'}
+      summary['native_engagement_profile']=None if theater.api is None else theater.api.engagement_mode
       return pid,summary
     finally:
         native.disconnect();receive.cancel();pending=[receive]
@@ -109,6 +110,7 @@ async def run(args):
     if not 1<=args.maximum_planner_requests<=4:raise ValueError('bounded_terra_pilot_requests_required')
     if not 1<=args.maximum_program_commands<=16:raise ValueError('bounded_terra_program_commands_required')
     if type(args.maximum_command_actors) is not int or args.maximum_command_actors not in (1,2):raise ValueError('one_or_two_surface_command_actors_required')
+    if getattr(args,'live_engagement',False) and args.maximum_command_actors!=1:raise ValueError('first_engagement_profile_requires_one_actor')
     if any(not isinstance(getattr(args,name,None),Path) for name in ('game_dir','plugin_dir','steam_dir','runtime','proton','output','stop_file','ui_evidence')):raise ValueError('explicit_native_paths_required')
     args.mission_briefing=True;args.player_objectives=True
     native_host.validate_run(args)
@@ -129,6 +131,8 @@ def main():
     parser.add_argument('--maximum-planner-requests',type=int,default=2)
     parser.add_argument('--maximum-program-commands',type=int,default=4)
     parser.add_argument('--maximum-command-actors',type=int,choices=(1,2),default=1,help='Freeze one actor by default; 2 explicitly arms a group of two eligible independent surface actors.')
+    parser.add_argument('--live-engagement',action='store_true',help='Separately arm one finite native point-launch missile request; requires applicable game/fire authorization.')
+    parser.add_argument('--engagement-target-permission',choices=('reported-hostile','known-unidentified'),default='reported-hostile',help='Known-unidentified additionally permits an uncertain side-plot contact, never a reported friendly/neutral.')
     parser.add_argument('--maximum-total-tokens',type=int,default=600000);parser.add_argument('--maximum-output-tokens',type=int,default=32768)
     try:print(json.dumps(asyncio.run(run(parser.parse_args())),indent=2))
     except (ValueError,OSError,ProviderError):print('{"terra_pilot":"failed_safely","mission_success_claimed":false}');raise SystemExit(1)

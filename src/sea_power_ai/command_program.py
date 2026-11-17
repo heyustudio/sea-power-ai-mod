@@ -13,8 +13,8 @@ import uuid
 from .readonly_bridge import integer,number,token
 from .commander import distance_nmi
 
-OPERATIONS=('navigate','release')
-RESULT_STATES=('pending','admitted','running','rejected','interrupted','cancelled')
+OPERATIONS=('navigate','release','engage_estimate')
+RESULT_STATES=('pending','admitted','running','rejected','interrupted','cancelled','completed')
 OBJECTIVE_STATES={'active':1,'completed':2,'failed':3,'cancelled':4}
 DEFAULT_MAX_COMMANDS=16
 DEFAULT_MAX_WALL_MS=600000
@@ -35,6 +35,8 @@ class Scope:
     operations:frozenset[str]=frozenset(OPERATIONS)
     tracks:frozenset[str]=frozenset()
     positioned_tracks:frozenset[str]=frozenset()
+    weapons:frozenset[tuple[str,str]]=frozenset()
+    engagement_tracks:frozenset[str]=frozenset()
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,8 @@ class Node:
     timeout_sim_s:float=0
     yes:Node|None=None
     no:Node|None=None
+    track_id:str=''
+    weapon_id:str=''
 
 
 @dataclass(frozen=True)
@@ -181,12 +185,19 @@ def compile_program(raw,scope:Scope)->Program:
         if kind=='call':
             operation=value.get('operation')
             if type(operation) is not str or operation not in OPERATIONS or operation not in scope.operations:raise ProgramError('unsupported_program_operation')
-            _fields(value,('type','operation','actor_id','destination','result') if operation=='navigate' else ('type','operation','task_result','result'))
+            names=('type','operation','actor_id','destination','result') if operation=='navigate' else ('type','operation','actor_id','track_id','weapon_id','rounds','result') if operation=='engage_estimate' else ('type','operation','task_result','result')
+            _fields(value,names)
             result=_name(value['result'])
             if result in results:raise ProgramError('duplicate_program_result')
             results[result]=operation;used.add(operation)
             if operation=='navigate':return Node(kind,operation=operation,actor_id=actor(value['actor_id']),destination=point(value['destination']),result=result)
-            reference=_name(value['task_result']);references.append((reference,'navigate'))
+            if operation=='engage_estimate':
+                owner=actor(value['actor_id'])
+                if type(value['rounds']) is not int or value['rounds']!=1:raise ProgramError('finite_round_limit')
+                if _name(value['track_id']) not in scope.engagement_tracks:raise ProgramError('contact_not_permitted')
+                if (owner,_name(value['weapon_id'])) not in scope.weapons:raise ProgramError('weapon_not_grounded')
+                return Node(kind,operation=operation,actor_id=owner,result=result,track_id=value['track_id'],weapon_id=value['weapon_id'])
+            reference=_name(value['task_result']);references.append((reference,'owned_resource'))
             return Node(kind,operation=operation,result=result,task_result=reference)
         if kind=='wait':
             _fields(value,('type','until','timeout_sim_s'))
@@ -199,7 +210,7 @@ def compile_program(raw,scope:Scope)->Program:
     body=node(data['body'])
     if not used<=set(requirements):raise ProgramError('undeclared_program_operation')
     for reference,operation in references:
-        if reference not in results or (operation is not None and results[reference]!=operation):raise ProgramError('incompatible_program_result_reference')
+        if reference not in results or (operation=='owned_resource' and results[reference] not in ('navigate','engage_estimate')):raise ProgramError('incompatible_program_result_reference')
     return Program(data['program_id'],data['version'],data['group_id'],tuple(actors),data['purpose'],tuple(requirements),body,encoded)
 
 
@@ -223,6 +234,7 @@ class OperationResult:
     target_result:str=''
     issued_destination:PointRef|None=None
     issued_sim_s:float|None=None
+    resource_released:bool=False
 
 
 class Execution:
@@ -245,12 +257,12 @@ class Execution:
         if result.state=='cancelled':return
         result.state=event.state;result.reason=event.reason
         if event.task_id is not None:result.task_id=event.task_id
-        if result.operation=='navigate' and event.task_id is not None and not event.resource_released:self.owned[event.task_id]=result.actor_id
+        if result.operation in ('navigate','engage_estimate') and event.task_id is not None and not event.resource_released:self.owned[event.task_id]=result.actor_id
         if event.resource_released and result.task_id is not None:
             self.owned.pop(result.task_id,None)
             for other in self.results.values():
                 if other.task_id==result.task_id:
-                    other.state='cancelled' if event.state=='cancelled' else event.state;other.reason=event.reason
+                    other.state='cancelled' if event.state=='cancelled' else event.state;other.reason=event.reason;other.resource_released=True
         if event.state!='pending' and self.pending==event.command_id:self.pending=None
         self._event('native_result',command_id=event.command_id,state=event.state,reason=event.reason)
         if event.state=='interrupted':self.stop('native_task_interrupted')
@@ -346,12 +358,14 @@ class Execution:
                 point=node.destination.resolve(snapshot)
                 if point is None:self.stop('point_reference_unavailable');return self._cleanup(snapshot,now_ms)
                 actor=node.actor_id;operand=point
+            elif node.operation=='engage_estimate':
+                actor=node.actor_id;operand={'track_id':node.track_id,'weapon_id':node.weapon_id,'rounds':1}
             else:
                 target=self.results.get(node.task_result)
                 if target is None or target.task_id is None:self.stop('task_reference_unavailable');return self._cleanup(snapshot,now_ms)
                 actor=target.actor_id;operand=target.task_id
-                if target.state=='cancelled':
-                    self.results[node.result]=OperationResult('release',actor,'',state='cancelled',task_id=operand);self.stack.pop();continue
+                if target.state=='cancelled' or target.resource_released:
+                    self.results[node.result]=OperationResult('release',actor,'',state='cancelled',task_id=operand,reason='owned_resource_already_released',resource_released=True);self.stack.pop();continue
             # Availability can change after program acceptance. Wait for fresh eligibility;
             # final native authority/admission still belongs to the existing game bridge.
             if self.api.available(node.operation,actor,snapshot) is not True:return None
@@ -373,7 +387,8 @@ class Execution:
             'remaining_execution_sim_s':max(0,self.max_sim_s-(self.last_sim-self.start_sim)),
             'limits':{'ordinary_commands':self.max_commands,'wall_ms':self.max_wall_ms,'simulation_s':self.max_sim_s,'cleanup_wall_ms':self.cleanup_wall_ms},
             'pending_command':self.pending,'owned_task_ids':list(self.owned),'cleanup_confirmed':not self.owned and self.pending is None,
-            'results':{name:{'state':r.state,'task_id':r.task_id,'reason':r.reason} for name,r in self.results.items()},'mission_success_claimed':False}
+            'results':{name:{'state':r.state,'task_id':r.task_id,'reason':r.reason,'resource_released':r.resource_released} for name,r in self.results.items()},
+            'native_effects_may_continue':any(r.operation=='engage_estimate' and r.task_id is not None for r in self.results.values()),'mission_success_claimed':False}
 
 
 def program_schema():
@@ -392,10 +407,11 @@ def program_schema():
         'node':{'anyOf':[
             obj({'type':const('sequence'),'steps':{'type':'array','items':node,'maxItems':16}}),
             obj({'type':const('call'),'operation':const('navigate'),'actor_id':name,'destination':point,'result':name}),
+            obj({'type':const('call'),'operation':const('engage_estimate'),'actor_id':name,'track_id':name,'weapon_id':name,'rounds':{'type':'integer','enum':[1]},'result':name}),
             obj({'type':const('call'),'operation':const('release'),'task_result':name,'result':name}),
             obj({'type':const('wait'),'until':predicate,'timeout_sim_s':{'type':'number','minimum':.001,'maximum':MAX_WAIT_SIM_S}}),
             obj({'type':const('branch'),'condition':predicate,'then':node,'else':node})]}}
     result=obj({'format_version':{'type':'integer','enum':[1]},'program_id':name,'version':{'type':'integer','minimum':1},'group_id':name,
         'actor_ids':{'type':'array','items':name,'minItems':1,'maxItems':8},'purpose':{'type':'string','maxLength':2048},
-        'requirements':{'type':'array','items':{'type':'string','enum':list(OPERATIONS)},'maxItems':2},'body':node})
+        'requirements':{'type':'array','items':{'type':'string','enum':list(OPERATIONS)},'maxItems':len(OPERATIONS)},'body':node})
     result['$defs']=definitions;return result

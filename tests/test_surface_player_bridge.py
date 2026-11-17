@@ -52,7 +52,14 @@ class SurfaceBundleTests(unittest.TestCase):
             self.assertFalse(any(k.startswith('SPAI_PLAYER_OBSERVER_') for k in private));self.assertNotIn('AZURE_TEST_SECRET',private)
             self.assertNotIn(private['SPAI_SURFACE_KEY'],command)
             self.assertEqual(private['SPAI_SURFACE_COMMANDS'],'surface-navigation-v0')
+            self.assertNotIn('SPAI_SURFACE_ENGAGEMENTS',private)
             args.maximum_command_actors=2
             with patch.object(tools,'surface_preflight'),patch.object(tools,'prepare_launch',return_value=([],game,{},root/'launch.log',args.output)):
                 _,_,group,_,_=tools.prepare_surface_launch(args,1234,bytes(32))
             self.assertEqual(group['SPAI_SURFACE_COMMANDS'],'surface-group-navigation-v1')
+            args.live_engagement=True
+            with self.assertRaisesRegex(ValueError,'explicit_single_actor_engagement_profile_required'):tools.prepare_surface_launch(args,1234,bytes(32))
+            args.maximum_command_actors=1
+            with patch.object(tools,'surface_preflight'),patch.object(tools,'prepare_launch',return_value=([],game,{},root/'launch.log',args.output)):
+                _,_,point,_,_=tools.prepare_surface_launch(args,1234,bytes(32))
+            self.assertEqual(point['SPAI_SURFACE_ENGAGEMENTS'],'finite-hostile-point-v1')

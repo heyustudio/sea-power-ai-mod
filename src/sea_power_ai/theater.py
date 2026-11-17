@@ -91,6 +91,8 @@ class TheaterSession:
             'own_motion_facts':motion,
             'navigation_facts':[fact for scope in groups.values() for fact in self.api.navigation_facts(snapshot,scope,motion)],
             'active_navigation_facts':[fact for execution in self.executions.values() for fact in self.api.active_navigation_facts(snapshot,execution,motion)],
+            'engagement_profile':None if self.api.engagement_mode is None else {'mode':self.api.engagement_mode,'maximum_requests_per_episode':1,'rounds_per_request':1,
+                'semantics':'Explicit owned point-capable anti-surface missile scheduling only. Point resolves from the admitted side estimate; no target-object lock or hidden truth. Completed means native salvo processing/queue release, NOT launch, hit or mission success. Release removes only the owned scheduling request; native accepted work/launched weapons may continue. Reported friendly/neutral tracks are never permitted; unknown tracks require the separately armed known-point profile.'},
             'navigation_facts_semantics':'Great-circle geometry and straight-line ETA at observed speed, excluding turning, terrain and interruptions. Course over ground estimates recent own displacement over the reported simulation-time sample, not hull heading or a turn-rate/arrival guarantee; absent or negligible motion stays unknown. Active targets are the actual issued operands, not new centers of moving area references; task Running is not goal satisfaction.',
             'active_programs':[{'program':json.loads(execution.program.encoded),'execution':execution.summary()} for execution in self.executions.values()],
             'pending_replacements':[json.loads(program.encoded) for program in self.replacements.values()],
@@ -100,13 +102,13 @@ class TheaterSession:
                 'program_limits':{'nodes':64,'depth':8,'ordinary_native_commands':self.maximum_program_commands,
                     'maximum_wait_sim_s':MAX_WAIT_SIM_S,'maximum_execution_sim_s':DEFAULT_MAX_SIM_S,'maximum_execution_wall_ms':DEFAULT_MAX_WALL_MS,
                     'cleanup_wall_ms':DEFAULT_CLEANUP_WALL_MS,'cleanup':'Separate wall-bounded grace for late admission and exact-owned release feedback; no blind retries.'},
-                'release':'Release only the task returned by this execution\'s navigate result. No arbitrary native task IDs.',
+                'release':'Release only a resource returned by this execution\'s navigate or separately armed engage_estimate call. No arbitrary native task IDs. A scheduling-request release cannot undo accepted native execution or launched weapons.',
                 'own_identity':'Optional current owned-unit display/class labels bind mission prose to actor IDs. Null/absent labels are unknown and may change or repeat. Command references remain actor IDs; class labels do not establish stores, weapon capability or contact identity.',
                 'contact_estimate':'Point reference to a current controlled-side plot track with a reported position estimate. Resolves at dispatch, not to an underlying target or invented bearing-only range. An issued waypoint does not automatically track later estimates.',
                 'contact_identified':'Typed wait/branch condition on the controlled-side reported identification flag. Missing track/report or unknown identification is unknown, not false. It does not imply affiliation, species, weapon authority, radio hailing or execution of the stock native visual-ID order.',
                 'wait':'Yield on observations/feedback. Unknown conditions do not satisfy waits; timeout is not success.',
                 'branch':'Use typed reported conditions; unknown is not a false/else decision.',
-                'limitations':'One logical group with one or explicitly armed two independent surface actors; one native waypoint task per actor. No formation/speed/weapon/launch APIs. Local arrival/program completion is not mission victory.'}}
+                'limitations':'One logical group with one or explicitly armed two independent surface actors. Finite point engagement is available ONLY in its separately armed single-actor profile. No formation/speed/aircraft launch/stock VID/radio/target-object attack APIs. Local arrival/program completion is not mission victory.'}}
         ticket=ReviewTicket(uuid.uuid4().hex,self.epoch,snapshot['simulation_s'],self.event_sequence,context)
         self.pending_review=ticket;self.next_review=snapshot['simulation_s']+self.interval
         return ticket

@@ -21,16 +21,18 @@ def command(knowledge,identity,kind=1,task=None,actor=None):
     row.update(command_id=identity,source_snapshot_sequence=knowledge['snapshot_sequence'],actor_id=actor or knowledge['own_units'][0]['actor_id'],kind=kind,
                max_snapshot_wall_age_ms=10000,valid_until_sim_s=knowledge['simulation_s']+10)
     if kind==1:row.update(navigation_policy=1,waypoints=[{'latitude_deg':30.01,'longitude_deg':40.02}])
+    elif kind==4:row.update(track_id=knowledge['contacts'][0]['track_id'],weapon_id=knowledge['own_units'][0]['surface_weapons']['entries'][0]['weapon_id'],rounds=1)
     else:row['target_task_id']=task
     return Message(MessageKind.COMMAND,json.dumps(row,separators=(',',':')).encode())
 
 
-async def probe(dotnet,assembly,*,objectives=False,briefing=False,group=False):
-    briefing=briefing or group;objectives=objectives or briefing
+async def probe(dotnet,assembly,*,objectives=False,briefing=False,group=False,point_engagement=False):
+    if group and point_engagement:raise ValueError('single_actor_point_profile_required')
+    briefing=briefing or group or point_engagement;objectives=objectives or briefing
     key=new_run_key();service=LoopbackService(key);process=None;session=SurfaceSession(SUPPORTED_SHA256)
     try:
         port=await service.start()
-        mode='--surface-group-probe' if group else '--surface-mission-intent-probe' if briefing else '--surface-objectives-probe' if objectives else '--surface-bridge-probe'
+        mode='--surface-point-engagement-probe' if point_engagement else '--surface-group-probe' if group else '--surface-mission-intent-probe' if briefing else '--surface-objectives-probe' if objectives else '--surface-bridge-probe'
         process=await asyncio.create_subprocess_exec(dotnet,str(assembly),mode,stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
         process.stdin.write(json.dumps({'port':port,'key':base64.b64encode(key).decode('ascii')}).encode()+b'\n');await process.stdin.drain()
@@ -48,7 +50,27 @@ async def probe(dotnet,assembly,*,objectives=False,briefing=False,group=False):
         if briefing and (not first['mission_briefing']['known'] or ''.join(first['mission_briefing']['text_chunks'])!='Defend the assigned transit area.'):
             raise RuntimeError('native_side_briefing_mismatch')
         known=first
-        for actor in actors:
+        if point_engagement:
+            await endpoint.send(command(known,'point-request-1',4));process.stdin.write(b'apply\n');await process.stdin.drain()
+            running=False
+            while True:
+                message=await asyncio.wait_for(endpoint.inbox.get(),5);row=session.consume(message)
+                if message.kind==MessageKind.FEEDBACK and row['stage']==4:
+                    if row['reason_code']!='native_point_request_pending_not_launch':raise RuntimeError('point_request_state_mismatch')
+                    running=True
+                known=session.knowledge()
+                if running and known is not None and known['own_units'][0]['owned_tasks']:break
+            process.stdin.write(b'process\n');await process.stdin.drain();processed=False
+            while True:
+                message=await asyncio.wait_for(endpoint.inbox.get(),5);row=session.consume(message)
+                if message.kind==MessageKind.FEEDBACK and row['stage']==8:
+                    if row['reason_code']!='native_salvo_processed_request_released_not_launch_proof':raise RuntimeError('point_completion_overclaimed')
+                    processed=True
+                known=session.knowledge()
+                if processed and known is not None and not known['own_units'][0]['owned_tasks']:
+                    if known['own_units'][0]['surface_weapons']['remaining_request_budget']!=0:raise RuntimeError('point_budget_renewed')
+                    break
+        for actor in (() if point_engagement else actors):
             await endpoint.send(command(known,'navigate-'+actor,actor=actor));process.stdin.write(b'apply\n');await process.stdin.drain()
             running=False
             while True:
@@ -58,9 +80,9 @@ async def probe(dotnet,assembly,*,objectives=False,briefing=False,group=False):
                     running=True
                 known=session.knowledge()
                 if running and known is not None and next(u for u in known['own_units'] if u['actor_id']==actor)['owned_tasks']:break
-        tasks={u['actor_id']:u['owned_tasks'][0]['task_id'] for u in known['own_units']}
-        if len(set(tasks.values()))!=len(actors):raise RuntimeError('member_task_identity_collision')
-        for actor in actors:
+        tasks={} if point_engagement else {u['actor_id']:u['owned_tasks'][0]['task_id'] for u in known['own_units']}
+        if not point_engagement and len(set(tasks.values()))!=len(actors):raise RuntimeError('member_task_identity_collision')
+        for actor in (() if point_engagement else actors):
             await endpoint.send(command(known,'cancel-'+actor,3,tasks[actor],actor));process.stdin.write(b'cancel\n');await process.stdin.drain()
             cancelled=False
             while True:
@@ -76,7 +98,8 @@ async def probe(dotnet,assembly,*,objectives=False,briefing=False,group=False):
         if process.returncode!=0 or output.strip()!=b'surface_probe_ok' or session.invalidations!=1 or session.knowledge() is not None:
             raise RuntimeError('surface_probe_shutdown_unconfirmed')
         return {'surface_interop':'passed','source_kind':'authored_native_doubles','validated_snapshots':session.snapshots,
-                'typed_feedback_received':session.feedback,'native_task_running_not_effect':True,'exact_cancellation_confirmed_in_double':True,
+                 'typed_feedback_received':session.feedback,'native_task_running_not_effect':True,'exact_cancellation_confirmed_in_double':not point_engagement,
+                 'finite_point_request_processing_checked':point_engagement,'weapon_launch_hit_or_kill_claimed':False,
                 'ui_visible_objective_boundary_checked':objectives,
                  'native_mission_briefing_checked':briefing,
                  'independent_command_actors':len(actors),
@@ -95,8 +118,9 @@ def main():
     parser.add_argument('--objectives',action='store_true',help='Also exercise explicit UI-visible objective DTO/generation filtering using authored poison doubles')
     parser.add_argument('--mission-briefing',action='store_true',help='Exercise native side briefing together with objectives, without UI types')
     parser.add_argument('--group',action='store_true',help='Exercise two explicit independent actors and per-member tasks, with mission intent')
+    parser.add_argument('--point-engagement',action='store_true',help='Exercise a separately armed finite scheduling request using authored native doubles; never a game weapon launch')
     parser.add_argument('--assembly',type=Path,default=ROOT/'adapter/SeaPowerAi.Experiment.Tests/bin/Release/net10.0/SeaPowerAi.Experiment.Tests.dll')
-    args=parser.parse_args();print(json.dumps(asyncio.run(probe(args.dotnet,args.assembly.resolve(),objectives=args.objectives,briefing=args.mission_briefing,group=args.group)),indent=2))
+    args=parser.parse_args();print(json.dumps(asyncio.run(probe(args.dotnet,args.assembly.resolve(),objectives=args.objectives,briefing=args.mission_briefing,group=args.group,point_engagement=args.point_engagement)),indent=2))
 
 
 if __name__=='__main__':main()
