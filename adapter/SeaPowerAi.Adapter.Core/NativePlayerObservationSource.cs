@@ -65,6 +65,7 @@ public sealed class NativePlayerObservationSource
     private readonly Member dormant,dormantValue,liveTrack,reportedClassKnowledge,knownSide;
     private readonly PlayerPlotClassificationReader classifications;
     private readonly PlayerPlotSignalReader signals;
+    private readonly NativeOwnUnitIdentityReader ownIdentity;
     private readonly Type vessel, submarine, aircraft, helicopter;
     private Dictionary<object, string> actorIds = new Dictionary<object, string>(IdentityComparer.Instance);
     private object? activeSide, activePlot;
@@ -110,6 +111,7 @@ public sealed class NativePlayerObservationSource
         vessel=Type(game,"Vessel");submarine=Type(game,"Submarine");aircraft=Type(game,"Aircraft");helicopter=Type(game,"Helicopter");
         classifications=new PlayerPlotClassificationReader(game);
         signals=new PlayerPlotSignalReader(game);
+        ownIdentity=new NativeOwnUnitIdentityReader(game);
         if (capturePlayerObjectives) objectiveReader=new PlayerMissionObjectivesReader(game);
         if (captureMissionBriefing) {briefingReader=new NativeMissionBriefingReader(game);areaReader=new NativeMissionAreasReader(game);}
     }
@@ -354,7 +356,7 @@ public sealed class NativePlayerObservationSource
             if (!actorIds.TryGetValue(unit,out id)) id="actor-"+(nextActor=checked(nextActor+1)).ToString(CultureInfo.InvariantCulture);
             retained.Add(unit,id);
             double knots=Number(speed.Read(unit));if (knots<0) throw new InvalidOperationException("invalid_own_speed");
-            ownRecords.Add(new OwnUnitObservation {ActorId=id,Kind=Kind(unit),Position=Point(ownPosition.Read(unit)),SpeedKnots=knots,
+            ownRecords.Add(new OwnUnitObservation {ActorId=id,Kind=Kind(unit),Identity=ownIdentity.Read(unit),Position=Point(ownPosition.Read(unit)),SpeedKnots=knots,
                 MovementOwner=MovementOwner.Unknown,MovementOwnerReasonCode="controller_not_mapped",FormationControl=FormationControl.Unknown,
                 Navigation=Unsupported(),Speed=Unsupported(),CancelOwnTask=Unsupported(),ExclusiveNavigationHandoff=Unsupported(),OwnedTasksKnown=true});
         }

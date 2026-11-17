@@ -54,7 +54,7 @@ def validate_surface_observation(row,profile):
     shadow=copy.deepcopy(row)
     for original,neutral in zip(row['own_units'],shadow['own_units']):
         if type(original) is not dict or original.get('actor_id') not in selected:continue
-        fields(original,OWN)
+        fields(original,OWN,{'identity'})
         if type(original['kind']) is not int or original['kind']!=1:raise TransportError('surface_ship_required')
         if type(original['movement_owner']) is not int or original['movement_owner'] not in (0,1,5) or type(original['formation_control']) is not int or original['formation_control'] not in (0,1) or not token(original['movement_owner_reason_code']):
             raise TransportError('unsupported_surface_controller')

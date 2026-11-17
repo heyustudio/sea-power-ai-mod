@@ -24,6 +24,12 @@ The native mission manager maintains side-published area records during mission 
 
 The current projection provides **centers for approach planning**, not area extents or an area-entry/completion test. It does not invent a radius unit or claim the center is the whole region. Native objective/result logic remains authoritative. At most64 native records/16 published references are handled; unavailable/overflow is explicit. Static reference changes revise intent. Moving centers remain fresh in observations without invalidating the mission every snapshot.
 
+## Named owned assets
+
+Owned-unit observations now optionally include `identity` with nullable `display_name` and `class_label`, so Terra can relate mission-named ships to opaque actor IDs. The source reads the admitted own actor's cached `Name.Value` and `ClassNameShort` only, after current player ownership is checked. These current owned-force labels need no selection, view model, briefing pane or catalog scan. Another side's private names/classes and a contact's underlying target objects are not read by this path.
+
+Labels are bounded display text, not stable/unique authority handles, internal asset IDs, weapon inventories or contact identification evidence. Invalid/unavailable text stays null, not a truncated alias; older captures may omit the entire optional object. Renaming a label does not reassign the actor/profile or restart its program. Commands still require the grounded actor ID and native admission. Source/DTO/receiver/planner-context checks cover Unicode, unknown labels, foreign-object poison reads and name/authority separation. This addition is offline-tested; no new native run or model competence is claimed for it.
+
 ## Mission-directed local navigation
 
 The legacy `tools/run_commander.py --mission-tasking` pilot supplied eight bounded compass-direction proposals plus continue/defer. Its results remain historical Decision-1 evidence, not the phase-1 architecture. The proposed area-option expansion was withdrawn. Current phase1 lets [Terra compose JSON command programs](JSON_COMMAND_PROGRAMS.md) directly, using native area references or generated geographic points over supported operations. `--mission-context` aliases the older data flag; neither requires a map window.

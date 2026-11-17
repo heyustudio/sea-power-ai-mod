@@ -113,7 +113,7 @@ public static class ContractValidation
         return classification.DetailLabel==null || DisplayText(classification.DetailLabel);
     }
 
-    private static bool DisplayText(string? value)
+    public static bool DisplayText(string? value)
     {
         if (string.IsNullOrWhiteSpace(value) || value!.Length>128) return false;
         for (int i=0;i<value.Length;i++)
@@ -277,6 +277,9 @@ public static class ContractValidation
         foreach (var unit in observation.OwnUnits)
         {
             if (unit == null || unit.ExtensionData != null || !Token(unit.ActorId) || !actors.Add(unit.ActorId)) return "invalid_own_unit";
+            if (unit.Identity!=null && (unit.Identity.ExtensionData!=null ||
+                (unit.Identity.DisplayName!=null && !DisplayText(unit.Identity.DisplayName)) ||
+                (unit.Identity.ClassLabel!=null && !DisplayText(unit.Identity.ClassLabel)))) return "invalid_own_identity";
             if (unit.Position != null && !Point(unit.Position)) return "invalid_own_position";
             if (unit.SpeedKnots != null && (!Finite(unit.SpeedKnots.Value) || unit.SpeedKnots < 0)) return "invalid_speed";
             if (!Enum.IsDefined(typeof(MovementOwner), unit.MovementOwner) || !Token(unit.MovementOwnerReasonCode) ||

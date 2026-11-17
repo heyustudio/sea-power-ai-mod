@@ -38,6 +38,11 @@ def display_text(value):
     except UnicodeError: return False
 
 
+def own_identity(value):
+    fields(value,{'display_name','class_label'})
+    if any(label is not None and not display_text(label) for label in value.values()):raise TransportError('invalid_own_identity')
+
+
 def point(value):
     fields(value, {"latitude_deg", "longitude_deg"})
     if not number(value["latitude_deg"]) or not -90 <= value["latitude_deg"] <= 90 or not number(value["longitude_deg"]) or not -180 <= value["longitude_deg"] <= 180:
@@ -189,7 +194,8 @@ def validate_observation(row, profile):
     if type(own) is not list or len(own) > 64 or type(contacts) is not list or len(contacts) > 384: raise TransportError("observation_limit")
     actors, tracks = set(), set()
     for unit in own:
-        fields(unit, {"actor_id", "kind", "position", "speed_knots", "movement_owner", "formation_control", "movement_owner_reason_code", "navigation", "maximum_waypoints", "speed", "maximum_speed_knots", "exclusive_navigation_handoff", "cancel_own_task", "owned_tasks_known", "owned_tasks"})
+        fields(unit, {"actor_id", "kind", "position", "speed_knots", "movement_owner", "formation_control", "movement_owner_reason_code", "navigation", "maximum_waypoints", "speed", "maximum_speed_knots", "exclusive_navigation_handoff", "cancel_own_task", "owned_tasks_known", "owned_tasks"},{'identity'})
+        if 'identity' in unit:own_identity(unit['identity'])
         if not token(unit["actor_id"]) or unit["actor_id"] in actors or type(unit["kind"]) is not int or unit["kind"] not in range(6): raise TransportError("invalid_own_actor")
         actors.add(unit["actor_id"]); point(unit["position"])
         if not number(unit["speed_knots"]) or unit["speed_knots"] < 0: raise TransportError("invalid_own_speed")

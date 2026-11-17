@@ -12,7 +12,7 @@ public enum CaptureProvenance { Native, AuthoredFixture }
 /// <summary>Worker-only private smoke export, NOT a transport or a model-input file format.</summary>
 public sealed class PlayerCaptureJsonlWriter : IDisposable
 {
-    public const string PluginVersion="0.2.0";
+    public const string PluginVersion="0.2.1";
     public const int MaximumExportBytes=16*1024*1024;
     private const int FooterReserve=256;
     private readonly StreamWriter writer;

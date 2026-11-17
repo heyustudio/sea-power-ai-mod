@@ -26,6 +26,7 @@ public static class SurfaceBridgeProbe
             var ship=new SeaPower.Vessel();world._taskforceUnits.Add(ship);
             var ships=group ? new[] {ship,new SeaPower.Vessel()} : new[] {ship};
             if (group) world._taskforceUnits.Add(ships[1]);
+            for (int i=0;i<ships.Length;i++) ships[i].IdentityName.Value="Authored member "+(i+1);
             if (objectives)
             {
                 SeaPower.Singleton<SeaPower.MissionManager>.Exists=true;SeaPower.MissionManager.Fixture=new SeaPower.MissionManager();

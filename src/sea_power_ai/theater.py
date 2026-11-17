@@ -92,6 +92,7 @@ class TheaterSession:
                     'maximum_wait_sim_s':MAX_WAIT_SIM_S,'maximum_execution_sim_s':DEFAULT_MAX_SIM_S,'maximum_execution_wall_ms':DEFAULT_MAX_WALL_MS,
                     'cleanup_wall_ms':DEFAULT_CLEANUP_WALL_MS,'cleanup':'Separate wall-bounded grace for late admission and exact-owned release feedback; no blind retries.'},
                 'release':'Release only the task returned by this execution\'s navigate result. No arbitrary native task IDs.',
+                'own_identity':'Optional current owned-unit display/class labels bind mission prose to actor IDs. Null/absent labels are unknown and may change or repeat. Command references remain actor IDs; class labels do not establish stores, weapon capability or contact identity.',
                 'wait':'Yield on observations/feedback. Unknown conditions do not satisfy waits; timeout is not success.',
                 'branch':'Use typed reported conditions; unknown is not a false/else decision.',
                 'limitations':'One logical group with one or explicitly armed two independent surface actors; one native waypoint task per actor. No formation/speed/weapon/launch APIs. Local arrival/program completion is not mission victory.'}}

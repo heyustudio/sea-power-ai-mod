@@ -24,7 +24,7 @@ namespace SeaPowerAi.Experiment.Tests
             SeaPower.GameTime.missionSessionTime=30;
             SeaPower.Globals.AllowControlOfEnemyUnits.Value=false;SeaPower.Globals.useExperimentalAircraftAI=false;
             SeaPower.Globals.useAdvancedEvasion=true;SeaPower.DM._subAIAppliesToPlayer=false;SeaPower.DM_TestTools._aircraftAIWorksForPlayer=true;
-            SeaPower.Vehicle.ForbiddenReads=0;SeaPower.ObjectBase.ForeignPositionReads=0;
+            SeaPower.Vehicle.ForbiddenReads=0;SeaPower.ObjectBase.ForeignPositionReads=0;SeaPower.ObjectBase.ForeignIdentityReads=0;
             SeaPower.Singleton<SeaPower.OptionsManager>.Exists=true;SeaPower.OptionsManager.UseNatoNames=true;SeaPower.IniHandler.CacheVersion=0;
             SeaPower.Singleton<SeaPower.UnitMetadataProvider>.Exists=true;SeaPower.UnitMetadataProvider.Fixture._dataCacheVersion=0;
             SeaPower.UnitMetadataProvider.Cache.Clear();SeaPower.UnitMetadataProvider.LookupCount=0;
@@ -44,6 +44,7 @@ namespace SeaPowerAi.Experiment.Tests
             Check(result.State==CaptureState.Snapshot && ContractValidation.Observation(observation,true)==null,"sanitized snapshot validates");
             Check(ContractValidation.Profile(result.Profile)==null,"resolved read-only profile validates");
             Check(observation.OwnUnits.Length==1 && observation.OwnUnits[0].Kind==UnitKind.Submarine,"own registry only");
+            Check(observation.OwnUnits[0].Identity!.DisplayName=="Authored own unit" && observation.OwnUnits[0].Identity!.ClassLabel=="Authored own class","cached owned labels bind mission names to opaque actors without a UI object");
             Check(observation.Contacts.Length==1 && observation.Contacts[0].TrackId=="track-7001","plot track namespace, not true enemy IDs");
             Check(observation.Contacts[0].PositionEstimate!.LatitudeDegrees==45,"cached plot estimate, not the underlying object's pose");
             Check(observation.Contacts[0].AgeSimulationSeconds==null && observation.Contacts[0].UncertaintyRadiusNauticalMiles==null,
@@ -57,6 +58,14 @@ namespace SeaPowerAi.Experiment.Tests
             Check(result.Profile!.AutomaticBehaviors.Length==0 && !SeaPower.DM._subAIAppliesToPlayer,"no native automation claim or flag enablement");
             Check(result.Profile.NativeSettings[5].Known==false,"unmapped normal option is explicitly unknown");
             Check(Source().Capture().Profile!.ProfileId!=result.Profile.ProfileId,"profile IDs cannot alias changed settings across producer runs");
+            var named=(SeaPower.ObjectBase)side._taskforceUnits[0]!;named.IdentityName.Value="艦 Alpha";named.IdentityClass=null;
+            var renamed=source.Capture();
+            Check(renamed.Observation!.OwnUnits[0].ActorId==observation.OwnUnits[0].ActorId && renamed.Profile!.ProfileId==result.Profile.ProfileId &&
+                renamed.Observation.OwnUnits[0].Identity!.DisplayName=="艦 Alpha" && renamed.Observation.OwnUnits[0].Identity!.ClassLabel==null,
+                "renamed owned label and unknown class preserve opaque actor/profile identity");
+            named.IdentityName.Value=new string('x',129);named.IdentityClass="bad\nlabel";
+            var unknownIdentity=source.Capture().Observation!.OwnUnits[0].Identity!;
+            Check(unknownIdentity.DisplayName==null && unknownIdentity.ClassLabel==null,"unusable labels become unknown, never truncated IDs or snapshot failure");
             var next=source.Capture();
             Check(next.Observation!.OwnUnits[0].ActorId==observation.OwnUnits[0].ActorId && next.Observation.SnapshotSequence>observation.SnapshotSequence,"stable actor IDs and monotonic snapshots");
             var unit=(SeaPower.ObjectBase)side._taskforceUnits[0]!;unit.Position=new SeaPower.GeoPosition(99,99);
@@ -64,9 +73,10 @@ namespace SeaPowerAi.Experiment.Tests
             var detached=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(observation));
             Check(detached.OwnUnits[0].Position!.LatitudeDegrees==30 && detached.Contacts[0].PositionEstimate!.LatitudeDegrees==45,
                 "published DTOs contain no mutable game/Unity references");
+            Check(detached.OwnUnits[0].Identity!.DisplayName=="Authored own unit","identity roundtrip is detached from subsequent native renames");
 
             side=World();source=Source();side._taskforceUnits.Add(new SeaPower.Vessel {Owned=false});
-            source.Capture();Check(SeaPower.ObjectBase.ForeignPositionReads==0,"ownership checked before reading an own pose");
+            source.Capture();Check(SeaPower.ObjectBase.ForeignPositionReads==0 && SeaPower.ObjectBase.ForeignIdentityReads==0,"ownership checked before reading own pose or identity labels");
             var track=(SeaPower.Vehicle)side.PlottingTable.Vehicles[0]!;track.BearingFan=new SeaPower.FanDisplay();track.ThrowOnEstimate=true;
             result=source.Capture();
             Check(result.State==CaptureState.Snapshot && result.Observation!.Contacts[0].LocationKind==ContactLocationKind.Unknown &&
@@ -324,9 +334,13 @@ namespace SeaPower
     public class ObjectBase
     {
         public ObjectBase() {_userRoot=new UserRootNode {TargetObject=this};}
-        public static int ForeignPositionReads=0;
+        public static int ForeignPositionReads=0,ForeignIdentityReads=0;
         public bool Owned=true;
         public bool IsPlayerObject=>Owned;
+        public StringValue IdentityName=new StringValue {Value="Authored own unit"};
+        public string? IdentityClass="Authored own class";
+        public StringValue Name {get {if (!Owned) {ForeignIdentityReads++;throw new Exception("foreign name");}return IdentityName;}}
+        public string? ClassNameShort {get {if (!Owned) {ForeignIdentityReads++;throw new Exception("foreign class");}return IdentityClass;}}
         public GeoPosition Position=new GeoPosition(30,40);
         public GeoPosition _geoPosition {get {if (!Owned) {ForeignPositionReads++;throw new Exception("foreign pose");}return Position;}}
         public float _velocityInKnots=12;
@@ -341,6 +355,7 @@ namespace SeaPower
         public GeoPosition? CommandPosition {get;set;}
     }
     public sealed class Vessel : ObjectBase {}
+    public sealed class StringValue {public string? Value {get;set;}}
     public sealed class Submarine : ObjectBase {}
     public class Aircraft : ObjectBase {}
     public sealed class Helicopter : Aircraft {}

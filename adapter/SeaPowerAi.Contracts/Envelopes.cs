@@ -95,6 +95,7 @@ public sealed class OwnUnitObservation : StrictMessage
 {
     [DataMember(Name = "actor_id", IsRequired = true)] public string ActorId { get; set; } = "";
     [DataMember(Name = "kind", IsRequired = true)] public UnitKind Kind { get; set; }
+    [DataMember(Name = "identity", EmitDefaultValue = false)] public OwnUnitIdentity? Identity {get;set;}
     [DataMember(Name = "position", EmitDefaultValue = false)] public GeoPoint? Position { get; set; }
     [DataMember(Name = "speed_knots", EmitDefaultValue = false)] public double? SpeedKnots { get; set; }
     [DataMember(Name = "movement_owner", IsRequired = true)] public MovementOwner MovementOwner { get; set; }

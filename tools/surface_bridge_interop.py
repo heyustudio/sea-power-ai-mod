@@ -39,6 +39,8 @@ async def probe(dotnet,assembly,*,objectives=False,briefing=False,group=False):
         first=session.knowledge()
         actors=command_actors(session.execution_profile())
         if len(actors)!=(2 if group else 1) or any(u['navigation']['availability']!=2 for u in first['own_units']):raise RuntimeError('surface_capability_not_projected')
+        if any(u.get('identity')!={'display_name':'Authored member '+str(i+1),'class_label':'Authored own class'} for i,u in enumerate(first['own_units'])):
+            raise RuntimeError('owned_asset_labels_not_preserved')
         if objectives:
             released=first['player_objectives']
             if first['objective_generation']<1 or released['known'] is not True or len(released['entries'])!=1 or released['entries'][0]['state']!=1 or ''.join(released['entries'][0]['text_chunks'])!='Retain the released transit objective.' or 'private_hidden_future_goal' in json.dumps(first):
@@ -78,6 +80,7 @@ async def probe(dotnet,assembly,*,objectives=False,briefing=False,group=False):
                 'ui_visible_objective_boundary_checked':objectives,
                  'native_mission_briefing_checked':briefing,
                  'independent_command_actors':len(actors),
+                 'owned_asset_labels_checked':True,
                 'invalidation_received':True,'knowledge_cleared_on_disconnect':True,'observed_effect_claimed':False,'game_calls':False,'model_calls':False}
     finally:
         session.disconnect();await service.close()
