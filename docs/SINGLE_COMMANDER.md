@@ -40,6 +40,8 @@ The first v0 captured-data call completed in 927 ms (2,126 reported input tokens
 
 ## Real-time driver
 
+The optional [mission-tasking mode](MISSION_INTENT.md) now chooses among short generic navigation proposals using native side briefing/objectives, rather than receiving a fixed operator point. It reuses the same commitment/executor and explicitly distinguishes continuing native work from an unsuitable maneuver. This is an incremental mission-grounded choice interface, not autonomous whole-mission capability.
+
 `tools/run_commander.py` integrates one asynchronous provider request with continuously validated native frames, consumes ready source messages before a concurrently finished answer, retains the original citation and records actual outbound commands separately from native feedback. Native waypoint proposals are attributed to model selection; exact goal-release commands are attributed to the declared harness lifecycle. Deferred/unsuitable, rejected, interrupted, expired and satisfied are distinct outcomes. Normal shutdown/disconnect cannot turn a semantic veto or timeout into success.
 
 Both `--live` and `--live-model`, explicit native paths/matching install/guarded recipe, an operator intent, and a tiny request budget (default one; maximum two) are required. No game/config/network access occurs in its dry run. Existing source/normal-close/preservation safeguards are reused; native/Steam/AI/speed settings are not changed and builds still never deploy. Live objective/intel extraction and general tactical planning remain outside this pilot. A useful scoped provider/native run must be recorded before claiming a live model task; broader task capability/mission success still needs separate evidence.

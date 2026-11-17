@@ -31,13 +31,17 @@ class Provider:
     def __init__(self,suitability=.9):self.requests=0;self.suitability=suitability
     async def decide(self,panel):
         self.requests+=1;choice=next(key for key,value in panel['state']['plans'].items() if value['action']=='native_cooperative_waypoint')
-        return DecisionResult({'answers':{'selection':{'type':'choice','choice':choice,'probabilities':{key:1.0 if key==choice else 0.0 for key in panel['state']['plans']}},
-                               'navigation_suitable':{'type':'noul','noul':self.suitability}}},1,{'input_tokens':100,'output_tokens':2},{})
+        values={'selection':{'type':'choice','choice':choice,'probabilities':{key:1.0 if key==choice else 0.0 for key in panel['state']['plans']}}}
+        values.update({key:{'type':'noul','noul':self.suitability} for key,question in panel['questions'].items() if question['type']=='noul'})
+        return DecisionResult({'answers':values},1,{'input_tokens':100,'output_tokens':2},{})
 
 
 class Endpoint:
-    def __init__(self):
+    def __init__(self,mission=False):
         self.inbox=Inbox();self.sent=[];profile,self.current=surface_fixture();self.current['own_units'][0]['speed_knots']=5
+        if mission:
+            profile['native_settings'].append({'code':'mission_briefing','known':True,'value':'native-side-cache-v0'})
+            self.current.update(objective_generation=1,mission_briefing={'known':True,'source':'native_side_cache','reason_code':'native_side_briefing','text_chunks':['Proceed north while preserving the assigned ship.']})
         self.inbox.queue.put_nowait(frame(MessageKind.PROFILE,profile))
         for i in range(1,5):
             row=copy.deepcopy(self.current);row.update(snapshot_sequence=i,simulation_s=self.current['simulation_s']+i-1)
@@ -97,3 +101,15 @@ class CommanderLoopTests(unittest.IsolatedAsyncioTestCase):
             result=await host.run(SimpleNamespace(live=False));self.assertFalse(result['game_launched'])
             with self.assertRaises(ValueError):await host.run(SimpleNamespace(live=True,live_model=False))
             config.assert_not_called();launch.assert_not_called()
+
+    async def test_mission_mode_executes_model_selected_point_not_a_fixed_eastward_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_model_requests=1,maximum_task_sim_s=30,
+                intent=None,goal_radius_nmi=.1,mission_tasking=True,mission_step_nmi=.5)
+            endpoint=Endpoint(mission=True)
+            _,result=await asyncio.wait_for(host.collect_commander(endpoint,SurfaceSession(HASH),args,asyncio.create_task(ui()),Provider(),
+                source_kind='authored_fixture',stop_notifier=endpoint.stop),2)
+            point=endpoint.sent[0]['waypoints'][0]
+            self.assertGreater(point['latitude_deg'],30);self.assertAlmostEqual(point['longitude_deg'],40)
+            self.assertTrue(result['mission_directed_selection']);self.assertTrue(result['exact_cancellation_confirmed'])
+            self.assertFalse(result['mission_success_claimed'])

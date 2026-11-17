@@ -13,7 +13,7 @@ import time
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'src'))
-from sea_power_ai.commander import CommanderPolicy,Phase,SingleCommander,WaypointIntent,critical_contacts,distance_nmi
+from sea_power_ai.commander import CommanderPolicy,MissionIntent,Phase,SingleCommander,WaypointIntent,critical_contacts,distance_nmi
 from sea_power_ai.decision_provider import DecisionClient,DecisionSettings,ProviderError
 from sea_power_ai.transport import MessageKind,TransportClosed
 from tools.probe_decision_model import ProbeError,read_config
@@ -34,6 +34,7 @@ def now_ms():return int(time.monotonic()*1000)
 async def collect_commander(endpoint,session,args,ui_task,provider,*,source_kind='native',stop_notifier=None):
     policy=CommanderPolicy(maximum_decisions=args.maximum_model_requests,maximum_task_sim_s=args.maximum_task_sim_s)
     commander=SingleCommander(session,policy=policy);receive=asyncio.create_task(endpoint.inbox.get());decision=None;ticket=None
+    mission_driven=getattr(args,'mission_tasking',False)
     ui_verified=False;pid=None;intent_set=False;stable=None;stable_start=None;stable_count=0;stop_requested=False
     usage={'input_tokens':0,'output_tokens':0};model_orders=harness_releases=0;provider_errors=[]
     initial_distance=best_distance=None;selected_actor=None;goal=None
@@ -44,8 +45,12 @@ async def collect_commander(endpoint,session,args,ui_task,provider,*,source_kind
         stop_requested=True;trace.write({'event':'host_stop_requested','commander':commander.summary()})
         if stop_notifier is not None:stop_notifier()
     async def send(message,producer,trace):
-        nonlocal model_orders,harness_releases
+        nonlocal model_orders,harness_releases,goal,initial_distance,best_distance
         command=json.loads(message.payload)
+        if command['kind']==1:
+            goal=command['waypoints'][0]
+            unit=next(unit for unit in session.knowledge()['own_units'] if unit['actor_id']==command['actor_id'])
+            initial_distance=best_distance=distance_nmi(unit['position'],goal)
         # Actual outbound task parameters are distinct from captured native outcomes, with
         # attribution explicit. No synthetic model rationale or credential-bearing config.
         trace.write({'event':'command_sent','producer':producer,'command':command})
@@ -81,14 +86,20 @@ async def collect_commander(endpoint,session,args,ui_task,provider,*,source_kind
                         else:
                             stable_count+=1
                             if stable_count>=2 and known['simulation_s']-stable_start>=2:
-                                target=native_host.destination(eligible[0]['position'])
-                                intent=WaypointIntent(args.intent,target['latitude_deg'],target['longitude_deg'],args.goal_radius_nmi)
-                                selected_actor=eligible[0]['actor_id'];goal=intent.point();initial_distance=best_distance=distance_nmi(eligible[0]['position'],goal)
-                                commander.set_intent(intent);intent_set=True;trace.write({'event':'explicit_operator_intent','intent':asdict(intent)})
+                                if mission_driven:
+                                    options={'step_nmi':getattr(args,'mission_step_nmi',.5),'radius_nmi':args.goal_radius_nmi}
+                                    if args.intent:options['text']=args.intent
+                                    intent=MissionIntent(**options)
+                                else:
+                                    target=native_host.destination(eligible[0]['position'])
+                                    intent=WaypointIntent(args.intent,target['latitude_deg'],target['longitude_deg'],args.goal_radius_nmi)
+                                selected_actor=eligible[0]['actor_id']
+                                commander.set_intent(intent);intent_set=True
+                                trace.write({'event':'native_mission_tasking' if mission_driven else 'explicit_operator_intent','intent':asdict(intent)})
                     if intent_set:
                         current=next((unit for unit in known['own_units'] if unit['actor_id']==selected_actor),None)
                         if current is None:raise ValueError('commander_selected_actor_unavailable')
-                        best_distance=min(best_distance,distance_nmi(current['position'],goal))
+                        if goal is not None:best_distance=min(best_distance,distance_nmi(current['position'],goal))
                     if intent_set and decision is None and commander.phase==Phase.READY:
                         ticket=commander.begin_decision(now_ms())
                         if ticket is not None:
@@ -117,6 +128,7 @@ async def collect_commander(endpoint,session,args,ui_task,provider,*,source_kind
           model_native_orders_sent=model_orders,harness_owned_releases_sent=harness_releases,model_calls=provider.requests>0,
           closed_loop_model_task_exercised=model_orders>0 and result['native_running_observed'],knowledge_cleared_on_disconnect=session.knowledge() is None,
           validated_snapshots=session.snapshots,typed_feedback=session.feedback,initial_goal_distance_nmi=initial_distance,best_goal_distance_nmi=best_distance)
+      result['mission_directed_selection']=mission_driven
       return pid,result
     finally:
         commander.disconnect();receive.cancel()
@@ -129,8 +141,15 @@ async def run(args):
     if not args.live:return {'dry_run':True,'game_launched':False,'model_calls':0,'credentials_read':False}
     if not args.live_model:raise ValueError('explicit_live_model_required')
     if type(args.maximum_model_requests) is not int or not 1<=args.maximum_model_requests<=2:raise ValueError('tiny_explicit_model_budget_required')
-    if not args.intent:raise ValueError('explicit_operator_intent_required')
-    WaypointIntent(args.intent,0,0,args.goal_radius_nmi);CommanderPolicy(maximum_decisions=args.maximum_model_requests,maximum_task_sim_s=args.maximum_task_sim_s)
+    if getattr(args,'mission_tasking',False):
+        args.mission_briefing=True;args.player_objectives=True
+        options={'step_nmi':args.mission_step_nmi,'radius_nmi':args.goal_radius_nmi}
+        if args.intent:options['text']=args.intent
+        MissionIntent(**options)
+    else:
+        if not args.intent:raise ValueError('explicit_operator_intent_required')
+        WaypointIntent(args.intent,0,0,args.goal_radius_nmi)
+    CommanderPolicy(maximum_decisions=args.maximum_model_requests,maximum_task_sim_s=args.maximum_task_sim_s)
     if any(not isinstance(getattr(args,name,None),Path) for name in ('game_dir','plugin_dir','steam_dir','runtime','proton','output','stop_file','ui_evidence','replay_recipe')):
         raise ValueError('explicit_native_paths_and_ui_recipe_required')
     native_host.validate_run(args)
@@ -151,6 +170,8 @@ def main():
     parser.add_argument('--goal-radius-nmi',type=float,default=.1)
     parser.add_argument('--player-objectives',action='store_true',help='Explicit opt-in to UI-visible objectives; does not expose hidden mission/trigger data')
     parser.add_argument('--mission-briefing',action='store_true',help='Include native current-side briefing text; no open UI required')
+    parser.add_argument('--mission-tasking',action='store_true',help='Choose a short maneuver or continue native work from actual mission intent, rather than a fixed operator point')
+    parser.add_argument('--mission-step-nmi',type=float,default=.5)
     try:print(json.dumps(asyncio.run(run(parser.parse_args())),indent=2))
     except (ValueError,OSError,ProviderError,ProbeError):print('{"commander_episode":"failed_safely","mission_success_claimed":false}');raise SystemExit(1)
 

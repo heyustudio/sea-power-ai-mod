@@ -1,7 +1,10 @@
 """Native-side mission intent through existing receiver/policy interfaces; no UI/game/model."""
 import copy
+from pathlib import Path
+import sys
 import unittest
 
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 from sea_power_ai.commander import SingleCommander,WaypointIntent
 from sea_power_ai.readonly_bridge import ReadOnlySession
 from sea_power_ai.surface_bridge import SurfaceSession

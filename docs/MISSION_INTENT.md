@@ -16,10 +16,18 @@ Text is bounded to 8,192 UTF-16 units, represented in at most64 existing-codec c
 
 Briefing and objective changes share the existing `objective_generation` intent stamp. Either can invalidate a pending answer or queued command; scene/profile/actor identities and unrelated accepted work are not reset. Application refreshes native intent at the existing command boundary rather than adding a second validation subsystem.
 
-The `waypoint-atomic-v2` panel includes native briefing text when available. It still selects the initial supported operator waypoint task; carrying mission text is not autonomous mission interpretation or a claim that the model can execute unsupported combat/formation tasks. The frozen v1 pilot remains unchanged.
+The operator `waypoint-atomic-v2` panel includes native briefing text when available. The separate `mission-navigation-v0` mode uses native mission intent to select a short supported maneuver; neither implies unsupported combat/formation execution. The frozen v1 operator pilot remains unchanged.
+
+## Mission-directed local navigation
+
+`tools/run_commander.py --mission-tasking --live --live-model ...` enables native briefing/objectives and removes the fixed eastward operator waypoint. Generic code supplies eight compass-direction waypoints at a bounded distance (default0.5nmi), plus continuing existing native work and deferring. Actual mission text, objective status and contacts inform the choice. There are no mission-name branches or scenario walkthroughs; the model cannot invent coordinates or native methods.
+
+One bounded request batches the choice with an independent suitability judgment for each maneuver. Only the chosen supported proposal can produce a command, using its original snapshot citation. A changed native mission assignment invalidates pending answers and requests release of an already accepted mission-dependent task; unrelated explicit operator tasks retain their previous semantics.
+
+This is a local navigation capability, not a complete tactical planner: route details/terrain checks and other task families remain unavailable. Continue-native-work is a meaningful no-order choice, not necessarily a failure or a request to repeat inference. The initial host still stops after one local commitment or deferral. Arrival and exact release of that local task are never reported as mission success.
 
 ## Evidence and next capability
 
 Authored native-cache checks exercise capture without UI types, Unicode/chunking, cache absence and a direct order change invalidating queued work. Receiver/policy tests cover transport declaration, generation changes and inclusion in the actual decision panel. The existing surface interop probe accepts `--mission-briefing` to exercise this source alongside objectives; no separate probe framework or extra CI job is introduced.
 
-This new source/plugin0.3.0 is offline-checked, not yet exercised in a native mission. No additional game/model run is required merely to establish a non-UI API path. Next is mission-grounded task/candidate construction using actual assets and goal/area references, not another rendered-pane audit or repetition of the waypoint pilot.
+This new source/plugin0.3.0 and mission-navigation mode are offline-checked, not yet exercised in a native mission. A scoped live run is useful to exercise actual native intent and model-selected direction together, not merely to repeat an operator waypoint. Beyond local navigation, next capabilities need actual asset/goal-area grounding and supported task families, not another rendered-pane audit.
