@@ -80,6 +80,7 @@ def validate_profile(profile, expected_hash):
     settings = profile["native_settings"]
     expected = {"sub_ai_gate", "aircraft_ai_player", "experimental_aircraft_ai", "advanced_evasion", "enemy_control", "aircraft_missile_evasion", "nato_unit_names", "unit_metadata_cache_version", "unit_catalog_revision"}
     if type(settings) is list and any(type(s) is dict and s.get('code')=='player_objectives_ui' for s in settings):expected.add('player_objectives_ui')
+    if type(settings) is list and any(type(s) is dict and s.get('code')=='mission_briefing' for s in settings):expected.add('mission_briefing')
     if type(settings) is not list or len(settings) != len(expected) or any(type(s) is not dict or not token(s.get("code")) for s in settings) or {s["code"] for s in settings} != expected:
         raise TransportError("invalid_profile_settings")
     for setting in settings:
@@ -90,6 +91,8 @@ def validate_profile(profile, expected_hash):
                 raise TransportError("invented_setting")
         elif setting['code']=='player_objectives_ui':
             if setting.get('value')!='ui-visible-v0':raise TransportError('unsupported_player_objective_projection')
+        elif setting['code']=='mission_briefing':
+            if setting.get('value')!='native-side-cache-v0':raise TransportError('unsupported_mission_briefing')
         elif setting["code"] in {"unit_metadata_cache_version", "unit_catalog_revision"}:
             if type(setting.get("value")) is not str or re.fullmatch(r"-?[0-9]{1,10}", setting["value"]) is None or not -2147483648 <= int(setting["value"]) <= 2147483647:
                 raise TransportError("invalid_metadata_revision")
@@ -107,6 +110,28 @@ def stamp(row):
 
 def objective_mode(profile):
     return type(profile) is dict and type(profile.get('native_settings')) is list and any(type(s) is dict and s.get('code')=='player_objectives_ui' and s.get('known') is True and s.get('value')=='ui-visible-v0' for s in profile['native_settings'])
+
+
+def briefing_mode(profile):
+    return type(profile) is dict and type(profile.get('native_settings')) is list and any(type(s) is dict and s.get('code')=='mission_briefing' and s.get('known') is True and s.get('value')=='native-side-cache-v0' for s in profile['native_settings'])
+
+
+def intent_mode(profile):return objective_mode(profile) or briefing_mode(profile)
+
+
+def validate_briefing(value):
+    fields(value,{'known','source','reason_code','text_chunks'})
+    chunks=value['text_chunks']
+    if type(value['known']) is not bool or value['source']!='native_side_cache' or not token(value['reason_code']) or type(chunks) is not list or len(chunks)>64 or (not value['known'] and chunks):
+        raise TransportError('invalid_mission_briefing')
+    total=0
+    for chunk in chunks:
+        if type(chunk) is not str or not chunk or any((ord(c)<32 or 127<=ord(c)<=159) and c not in '\n\r\t' for c in chunk):raise TransportError('invalid_briefing_text')
+        try:units=len(chunk.encode('utf-16-le'))//2
+        except UnicodeError:raise TransportError('invalid_briefing_text') from None
+        if units>128:raise TransportError('briefing_chunk_limit')
+        total+=units
+    if total>8192 or (value['known'] and not ''.join(chunks).strip()):raise TransportError('briefing_text_limit')
 
 
 def validate_objectives(value):
@@ -131,12 +156,13 @@ def validate_objectives(value):
 def validate_observation(row, profile):
     required=STAMP | {"snapshot_sequence", "simulation_s", "simulation_rate", "lane", "own_units", "contacts"}
     enabled=objective_mode(profile)
-    fields(row,required|({'player_objectives'} if enabled else set()))
+    fields(row,required|({'player_objectives'} if enabled else set())|({'mission_briefing'} if briefing_mode(profile) else set()))
     stamp(row)
-    if enabled:
+    if intent_mode(profile):
         if not integer(row['objective_generation'],1):raise TransportError('objective_generation_required')
-        validate_objectives(row['player_objectives'])
     elif row['objective_generation']!=0:raise TransportError('undeclared_objective_generation')
+    if enabled:validate_objectives(row['player_objectives'])
+    if briefing_mode(profile):validate_briefing(row['mission_briefing'])
     if not integer(row["snapshot_sequence"], 1) or type(row["lane"]) is not int or row["lane"] != 1:
         raise TransportError("forbidden_information_lane_or_sequence")
     if row["execution_profile_id"] != profile["profile_id"] or any(not number(row[k]) or row[k] < 0 for k in ("simulation_s", "simulation_rate")):
@@ -199,7 +225,7 @@ class ReadOnlySession:
         if type(expected_game_sha256) is not str or re.fullmatch(r"[0-9a-f]{64}", expected_game_sha256) is None: raise TransportError("invalid_expected_fingerprint")
         self._hash = expected_game_sha256; self._profile = None; self._seen = {}; self._latest = None
         self._session = None; self._sequence = 0; self._generation = 0; self._invalidated = 0; self._simulation = 0
-        self._objective_generation=0;self._objective_payload=None
+        self._objective_generation=0;self._objective_payload=(None,None)
         self.connected = True; self.profiles = self.snapshots = self.invalidations = 0
 
     def _validate_profile(self,row):
@@ -231,13 +257,13 @@ class ReadOnlySession:
                 if row["scene_generation"] == self._generation and row["simulation_s"] < self._simulation: raise TransportError("unmarked_clock_rewind")
                 if row['scene_generation']==self._generation:
                     if row['objective_generation']<self._objective_generation:raise TransportError('stale_objective_generation')
-                    if row['objective_generation']==self._objective_generation and row.get('player_objectives')!=self._objective_payload:raise TransportError('objective_generation_redefined')
+                    if row['objective_generation']==self._objective_generation and (row.get('player_objectives'),row.get('mission_briefing'))!=self._objective_payload:raise TransportError('objective_generation_redefined')
                 self._session = row["session_id"]; self._sequence = row["snapshot_sequence"]; self._generation = row["scene_generation"]; self._simulation = row["simulation_s"]
-                self._objective_generation=row['objective_generation'];self._objective_payload=row.get('player_objectives')
+                self._objective_generation=row['objective_generation'];self._objective_payload=(row.get('player_objectives'),row.get('mission_briefing'))
                 self._latest = row; self.snapshots += 1
             elif message.kind == MessageKind.INVALIDATE:
                 fields(row, STAMP | {"last_snapshot_sequence", "reason_code"}); stamp(row)
-                if (objective_mode(self._profile) and row['objective_generation']<1) or (not objective_mode(self._profile) and row['objective_generation']!=0):raise TransportError('invalid_invalidation_objective_generation')
+                if (intent_mode(self._profile) and row['objective_generation']<1) or (not intent_mode(self._profile) and row['objective_generation']!=0):raise TransportError('invalid_invalidation_objective_generation')
                 if not token(row["reason_code"]) or not integer(row["last_snapshot_sequence"], 1) or row["last_snapshot_sequence"] < self._sequence or (self._session is not None and row["session_id"] != self._session) or row["scene_generation"] <= max(self._generation, self._invalidated) or self._profile is None or row["execution_profile_id"] != self._profile["profile_id"]:
                     raise TransportError("invalid_observation_invalidation")
                 # All source snapshots can have been coalesced away before this reliable

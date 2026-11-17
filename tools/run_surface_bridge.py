@@ -198,6 +198,7 @@ def main():
     workflow.add_argument('--ui-ready-file',type=Path,help='Fresh verified Active replay receipt for an agent/operator learning session; never a model-generated acknowledgment')
     parser.add_argument('--seconds',type=int,default=3600);parser.add_argument('--live',action='store_true')
     parser.add_argument('--player-objectives',action='store_true',help='Explicit opt-in to the bounded UI-visible objective projection')
+    parser.add_argument('--mission-briefing',action='store_true',help='Read the native current-side briefing cache, without UI objects')
     print(json.dumps(asyncio.run(run(parser.parse_args())),indent=2))
 
 

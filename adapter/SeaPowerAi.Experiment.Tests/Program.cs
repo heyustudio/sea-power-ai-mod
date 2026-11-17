@@ -11,6 +11,8 @@ if (args.Length!=0)
     {Environment.ExitCode=SeaPowerAi.Experiment.Tests.SurfaceBridgeProbe.Run();return;}
     if (args.Length==1 && args[0]=="--surface-objectives-probe")
     {Environment.ExitCode=SeaPowerAi.Experiment.Tests.SurfaceBridgeProbe.Run(objectives:true);return;}
+    if (args.Length==1 && args[0]=="--surface-mission-intent-probe")
+    {Environment.ExitCode=SeaPowerAi.Experiment.Tests.SurfaceBridgeProbe.Run(objectives:true,briefing:true);return;}
     if (args.Length==2 && args[0]=="--verify-native-bindings")
     {Environment.ExitCode=SeaPowerAi.Experiment.Tests.NativeBindingProbe.Run(args[1]);return;}
     if (args.Length!=2 || args[0]!="--write-authored-observer-export") throw new ArgumentException("Unknown offline test-runner arguments");
@@ -50,6 +52,7 @@ SeaPowerAi.Experiment.Tests.CapabilityChecks.Run();
 SeaPowerAi.Experiment.Tests.PlayerObservationChecks.Run();
 SeaPowerAi.Experiment.Tests.PlayerClassificationChecks.Run();
 SeaPowerAi.Experiment.Tests.PlayerObjectiveChecks.Run();
+SeaPowerAi.Experiment.Tests.NativeMissionBriefingChecks.Run();
 SeaPowerAi.Experiment.Tests.SurfaceNavigationChecks.Run();
 SeaPowerAi.Experiment.Tests.SurfaceCommandBrokerChecks.Run();
 SeaPowerAi.Experiment.Tests.LoopbackTransportChecks.Run();

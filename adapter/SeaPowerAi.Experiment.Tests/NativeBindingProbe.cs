@@ -31,6 +31,7 @@ public static class NativeBindingProbe
             phase="source_constructor";
             var source=new NativePlayerObservationSource(game,"local-metadata-audit",allowSurfaceCommands:true);
             phase="objective_constructor";_=new PlayerMissionObjectivesReader(game);
+            phase="mission_briefing_constructor";_=new NativeMissionBriefingReader(game);
             phase="surface_constructor";_=new NativeSurfaceNavigation(game,source,requireExplicitSelection:true);
             Console.WriteLine("native_metadata_bindings_ok; no_capture_tasks_or_unity_methods_invoked");return 0;
         }

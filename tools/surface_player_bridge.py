@@ -36,6 +36,7 @@ def prepare_surface_launch(args,port,key):
                        SPAI_SURFACE_PORT=str(port),SPAI_SURFACE_KEY=base64.b64encode(key).decode('ascii'),SPAI_SURFACE_SECONDS=str(args.seconds),
                        SPAI_SURFACE_STOP_FILE='Z:'+str(args.stop_file.resolve()).replace('/','\\'))
     if getattr(args,'player_objectives',False):environment['SPAI_SURFACE_OBJECTIVES']='ui-visible-v0'
+    if getattr(args,'mission_briefing',False):environment['SPAI_SURFACE_MISSION_BRIEFING']='native-side-cache-v0'
     return command,game,environment,log,output  # Private credential-bearing environment; never serialize/log.
 
 

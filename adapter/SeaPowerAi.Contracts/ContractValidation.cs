@@ -162,6 +162,27 @@ public static class ContractValidation
         return null;
     }
 
+    public static string? Briefing(MissionBriefing? briefing)
+    {
+        if (briefing==null || briefing.ExtensionData!=null || briefing.Source!="native_side_cache" || !Token(briefing.ReasonCode) || briefing.TextChunks==null ||
+            briefing.TextChunks.Length>64 || (!briefing.Known && briefing.TextChunks.Length!=0)) return "invalid_mission_briefing";
+        int length=0;bool nonblank=false;
+        foreach (string? chunk in briefing.TextChunks)
+        {
+            if (chunk==null || chunk.Length<1 || chunk.Length>128) return "invalid_briefing_text";
+            length+=chunk.Length;
+            for (int i=0;i<chunk.Length;i++)
+            {
+                char ch=chunk[i];
+                if (char.IsControl(ch) && ch!='\r' && ch!='\n' && ch!='\t') return "invalid_briefing_text";
+                if (!char.IsWhiteSpace(ch)) nonblank=true;
+                if (char.IsHighSurrogate(ch)) {if (++i==chunk.Length || !char.IsLowSurrogate(chunk[i])) return "invalid_briefing_text";}
+                else if (char.IsLowSurrogate(ch)) return "invalid_briefing_text";
+            }
+        }
+        return length>8192 || (briefing.Known && !nonblank) ? "briefing_text_limit" : null;
+    }
+
     /// <returns>Null for a mechanically valid request; this does not mean applied or that a native actuator is owned.</returns>
     public static string? Command(CommandEnvelope? command, AdmissionContext context)
     {
@@ -238,6 +259,7 @@ public static class ContractValidation
             !Finite(observation.SimulationRate) || observation.SimulationRate < 0) return "invalid_clock";
         if (observation.OwnUnits == null || observation.Contacts == null || observation.OwnUnits.Length > MaximumOwnUnits || observation.Contacts.Length > MaximumContacts) return "payload_limit";
         if (observation.PlayerObjectives!=null && (observation.ObjectiveGeneration<1 || Objectives(observation.PlayerObjectives)!=null)) return "invalid_player_objectives";
+        if (observation.MissionBriefing!=null && (observation.ObjectiveGeneration<1 || Briefing(observation.MissionBriefing)!=null)) return "invalid_mission_briefing";
         var actors = new HashSet<string>(StringComparer.Ordinal);
         var ownedTasks = new HashSet<string>(StringComparer.Ordinal);
         foreach (var unit in observation.OwnUnits)

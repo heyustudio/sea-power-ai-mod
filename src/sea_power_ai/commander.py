@@ -17,7 +17,7 @@ from .surface_bridge import SurfaceSession,command_actor
 from .transport import Message,MessageKind
 
 STAMP=('session_id','scene_generation','objective_generation','execution_profile_id')
-TASK_PANEL_VERSION='waypoint-atomic-v1'
+TASK_PANEL_VERSION='waypoint-atomic-v2'
 
 
 class CommanderError(ValueError):
@@ -229,6 +229,7 @@ class SingleCommander:
             'operator_intent':{'text':self.intent.text,'requested_waypoint':self.intent.point(),'goal_region_nmi':self.intent.radius_nmi},
             'actor':unit,'contacts':contacts,'omitted_contacts_count':len(snapshot['contacts'])-len(contacts),
             'player_objectives':copy.deepcopy(snapshot.get('player_objectives',{'known':False,'reason_code':'not_captured','entries':[]})),
+            'mission_briefing':copy.deepcopy(snapshot.get('mission_briefing',{'known':False,'source':'native_side_cache','reason_code':'not_captured','text_chunks':[]})),
             'execution_profile':{'role':profile['role'],'scope':profile['scope'],'native_settings':[s for s in profile['native_settings'] if s['code'] not in ('unit_metadata_cache_version','unit_catalog_revision','nato_unit_names')]},
             'capability_limits':{'one_independent_surface_actor':True,'native_steering':True,'speed_commands':False,'formation_commands':False,
                 'combat_commands':False,'exclusive_handoff':False,'untested_emergency_defenses_not_assumed':True,'native_route_details_alerts_and_terrain_checks_unmapped':True,

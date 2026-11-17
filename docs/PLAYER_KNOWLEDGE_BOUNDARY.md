@@ -1,8 +1,8 @@
-# Player-UI-led knowledge boundary
+# Controlled-side knowledge boundary
 
 Tracking: [#6](https://github.com/heyustudio/sea-power-ai-mod/issues/6), [contracts #3](https://github.com/heyustudio/sea-power-ai-mod/issues/3), and [read-only bridge #9](https://github.com/heyustudio/sea-power-ai-mod/issues/9). This is an implementation boundary for the pinned game assembly, not an exhaustive audit of every UI or a new native acceptance result. Proprietary method bodies/raw inspection remain local and are not reproduced here.
 
-**Method:** start at the actual rendered map/contact-detail/own-unit field, trace its availability/knowledge branch, then follow only the reported/estimated data that branch displays. UI code may internally hold true objects or choose fallbacks; that is not permission to export every underlying field. Static tracing is primary; operator/player observations and authorized UI comparisons are cross-checks. Missing native mappings are explicit, not disguised as unavailable-to-player information.
+**Method:** use native controlled-side state, APIs/events/caches and declared scenario/profile privileges. The UI paths below were useful for interpreting native contact semantics, not an exclusive information contract or a requirement that a human render data before the AI can receive it. Prefer direct native inputs, preserve meaningful uncertainty and keep cross-side/evaluator truth separate. See [AGENTS.md](../AGENTS.md) for the adversary goal and [mission intent](MISSION_INTENT.md) for the non-UI briefing source.
 
 ## Contact inventory and current integration
 
@@ -26,7 +26,7 @@ This inventory makes gaps visible without blocking transport on a full game-wide
 ## Released intent inventory
 
 - **Visible objectives:** ordinary `RichMissionMessages.GetVisibleMissionObjectives` filters IsHidden/blank text, then uses UI Text/Status; the manager's mission load scope is the current player side. The [bounded objective projection](PLAYER_OBJECTIVES.md) is implemented behind an explicit feature declaration with local IDs, complete bounded text chunks and objective generations, offline/static/interop only. End-of-mission defaults/hidden goals/score/trigger fields never substitute for actual UI status.
-- **Briefing:** `MissionBriefViewModel` renders localized XML/generated/plain content through pane fallbacks; its construction can pause/change HUD state. Do not construct it or export the whole mission definition to get “briefing.” A safe released content mapping remains incomplete.
+- **Briefing:** the native current-side `EventLog.MissionBriefing` cache is now available through an optional [non-UI source](MISSION_INTENT.md). The separate rich `MissionBriefViewModel` has XML/generated/map presentation paths and state-changing construction; it is not a runtime dependency. Text absent from the native cache remains unmapped, not a reason to require opening a human panel.
 - **Released intel/orders/alerts and objective map geometry:** require their own rendered/event/visibility paths; current command/operator-task pilot does not pretend these are already captured. No debrief/enemy/future-scenario store is automatically admissible.
 
 ## Trust and role boundaries

@@ -26,7 +26,7 @@ public static class SurfaceCommandBrokerChecks
         var broker=new SurfaceCommandBroker(native);broker.Retain(snapshot,1000);
         return (ship,source,broker,snapshot);
     }
-    private static CommandEnvelope Command(ObservationEnvelope snapshot,string id="request-1")=>new CommandEnvelope {
+    internal static CommandEnvelope Command(ObservationEnvelope snapshot,string id="request-1")=>new CommandEnvelope {
         SchemaVersion=1,SessionId=snapshot.SessionId,SceneGeneration=snapshot.SceneGeneration,ObjectiveGeneration=snapshot.ObjectiveGeneration,
         ExecutionProfileId=snapshot.ExecutionProfileId,CommandId=id,ActorId=snapshot.OwnUnits[0].ActorId,SourceSnapshotSequence=snapshot.SnapshotSequence,
         MaxSnapshotWallAgeMs=10000,ValidUntilSimulationSeconds=snapshot.SimulationSeconds+10,Kind=CommandKind.Navigate,

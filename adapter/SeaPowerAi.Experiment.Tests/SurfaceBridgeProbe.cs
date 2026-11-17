@@ -10,7 +10,7 @@ namespace SeaPowerAi.Experiment.Tests;
 
 public static class SurfaceBridgeProbe
 {
-    public static int Run(bool objectives=false)
+    public static int Run(bool objectives=false,bool briefing=false)
     {
         Thread? worker=null;bool failed=false;
         using var jobs=new BlockingCollection<Action<SurfaceBridgePublisher>>(1);
@@ -30,8 +30,13 @@ public static class SurfaceBridgeProbe
                 SeaPower.MissionManager.Fixture.Objectives.Add(new SeaPower.MissionManager.MissionObjective {ShownText="Retain the released transit objective.",CompleteOnMissionEnd=true});
                 SeaPower.MissionManager.Fixture.Objectives.Add(new SeaPower.MissionManager.MissionObjective {ShownText="private_hidden_future_goal",Hidden=true});
             }
+            if (briefing)
+            {
+                SeaPower.Singleton<SeaPower.EventLog>.Exists=true;SeaPower.EventLog.Fixture=new SeaPower.EventLog();
+                SeaPower.EventLog.Fixture.MissionBriefing.Value="Defend the assigned transit area.";
+            }
             // Authored native doubles only; no game assembly/runtime is loaded by this probe.
-            var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"authored-surface-bridge",allowSurfaceCommands:true,capturePlayerObjectives:objectives);
+            var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"authored-surface-bridge",allowSurfaceCommands:true,capturePlayerObjectives:objectives,captureMissionBriefing:briefing);
             var navigation=new NativeSurfaceNavigation(Assembly.GetExecutingAssembly(),source,requireExplicitSelection:true);
             var broker=new SurfaceCommandBroker(navigation);
             var first=source.Capture(clock.ElapsedMilliseconds);

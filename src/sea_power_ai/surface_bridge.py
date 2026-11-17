@@ -5,7 +5,7 @@ producer declarations remain separate from client commands; UI text is data, not
 """
 import copy
 
-from .readonly_bridge import ReadOnlySession,STAMP,fields,integer,number,objective_mode,stamp,token,validate_observation,validate_profile
+from .readonly_bridge import ReadOnlySession,STAMP,fields,integer,number,briefing_mode,intent_mode,objective_mode,stamp,token,validate_observation,validate_profile
 from .transport import MessageKind,TransportError
 
 BACKEND='surface-navigation-v0'
@@ -15,7 +15,7 @@ OWN={'actor_id','kind','position','speed_knots','movement_owner','formation_cont
 
 def command_actor(profile):
     settings=profile.get('native_settings')
-    if type(settings) is not list or len(settings)!=11+int(objective_mode(profile)):raise TransportError('surface_profile_settings_required')
+    if type(settings) is not list or len(settings)!=11+int(objective_mode(profile))+int(briefing_mode(profile)):raise TransportError('surface_profile_settings_required')
     extra={}
     for setting in settings:
         fields(setting,{'code','known'},{'value'})
@@ -77,7 +77,7 @@ class SurfaceSession(ReadOnlySession):
         neutral['native_settings']=[s for s in neutral['native_settings'] if s['code'] not in ('command_backend','command_actor_id')]
         validate_profile(neutral,self._hash)
         self._actors[row['profile_id']]=actor
-        if objective_mode(row):self._objective_profiles.add(row['profile_id'])
+        if intent_mode(row):self._objective_profiles.add(row['profile_id'])
 
     def _validate_observation(self,row):
         validate_surface_observation(row,self._profile)
