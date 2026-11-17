@@ -57,6 +57,7 @@ public sealed class NativePlayerObservationSource
     private long generation, sequence, nextActor, profileRevision, lastTick;
     private double lastSimulation;
     private int ownerThread, settingsMask = -1, lastSide, metadataVersion;
+    private int? catalogVersion;
     private ExecutionProfileDeclaration? profile;
 
     // The complete native read allowlist is resolved once. In particular there is NO binding for
@@ -188,9 +189,9 @@ public sealed class NativePlayerObservationSource
         int mask=((bool)subAi.Read()! ? 1 : 0)|((bool)aircraftAi.Read()! ? 2 : 0)|
             ((bool)experimentalAir.Read()! ? 4 : 0)|((bool)advancedEvasion.Read()! ? 8 : 0)|
             (classifications.NatoNamesEnabled==null ? 0 : classifications.NatoNamesEnabled==true ? 32 : 16);
-        if (profile==null || mask!=settingsMask || metadataVersion!=classifications.MetadataVersion)
+        if (profile==null || mask!=settingsMask || metadataVersion!=classifications.MetadataVersion || catalogVersion!=classifications.CatalogVersion)
         {
-            settingsMask=mask;metadataVersion=classifications.MetadataVersion;profileRevision=checked(profileRevision+1);
+            settingsMask=mask;metadataVersion=classifications.MetadataVersion;catalogVersion=classifications.CatalogVersion;profileRevision=checked(profileRevision+1);
             profile=new ExecutionProfileDeclaration {SchemaVersion=ProtocolVersion.CandidateV1,ProfileId=profileNamespace+"-"+profileRevision.ToString(CultureInfo.InvariantCulture),
                 GameAssemblySha256=SupportedAssemblySha256,ControlledSideId="side-"+sideValue.ToString(CultureInfo.InvariantCulture),
                 Role=ControlRole.PlayerBenchmark,Scope=ExecutionScope.ControlledUnits,
@@ -199,7 +200,8 @@ public sealed class NativePlayerObservationSource
                     Setting("enemy_control",false),new NativeSetting {Code="aircraft_missile_evasion",Known=false},
                     new NativeSetting {Code="nato_unit_names",Known=classifications.NatoNamesEnabled!=null,
                         Value=classifications.NatoNamesEnabled==null ? null : classifications.NatoNamesEnabled==true ? "true" : "false"},
-                    new NativeSetting {Code="unit_metadata_cache_version",Known=true,Value=metadataVersion.ToString(CultureInfo.InvariantCulture)}}};
+                    new NativeSetting {Code="unit_metadata_cache_version",Known=true,Value=metadataVersion.ToString(CultureInfo.InvariantCulture)},
+                    new NativeSetting {Code="unit_catalog_revision",Known=catalogVersion!=null,Value=catalogVersion?.ToString(CultureInfo.InvariantCulture)}}};
         }
         var ownRecords=new List<OwnUnitObservation>(own.Count);
         var retained=new Dictionary<object,string>(IdentityComparer.Instance);

@@ -9,7 +9,7 @@ namespace SeaPowerAi.Adapter.Core;
 
 public enum ClassificationAvailability
 {
-    NotIdentified, OptionsUnavailable, NoReportedClass, InvalidReportedClass,
+    NotIdentified, OptionsUnavailable, MetadataUnavailable, NoReportedClass, InvalidReportedClass,
     DeferredByBudget, NoCatalogMatch, NoDefaultVariant, InvalidDisplayLabel, AmbiguousDisplayLabel, LabelEmitted
 }
 
@@ -19,12 +19,15 @@ internal sealed class PlayerPlotClassificationReader
     internal const int MaximumCachedClasses=128, MaximumNewClassesPerCapture=16;
     // Public metadata namespaces for this pinned build, not a unit's hidden folder/type.
     private static readonly string[] Folders={"aircraft","ammunition","biologic","land_units","vessels"};
-    private readonly Member identified, boolean, reportedClass, classValue, variants, displayName, natoNames, cacheVersion;
-    private readonly MethodInfo findCached, optionsExist;
+    private readonly Member identified, boolean, reportedClass, classValue, variants, displayName, natoNames, cacheVersion, metadataInstance, unitData, catalogRevision, tupleMetadata;
+    private readonly MethodInfo optionsExist, metadataExist;
+    private readonly ConstructorInfo catalogKey;
+    private IDictionary? catalog;
     private readonly Dictionary<string,string> labels=new Dictionary<string,string>(StringComparer.Ordinal);
     private readonly HashSet<string> attempted=new HashSet<string>(StringComparer.Ordinal);
     public bool? NatoNamesEnabled {get;private set;}
     public int MetadataVersion {get;private set;}
+    public int? CatalogVersion {get;private set;}
 
     public PlayerPlotClassificationReader(Assembly game)
     {
@@ -42,20 +45,29 @@ internal sealed class PlayerPlotClassificationReader
         Type singleton=game.GetType("SeaPower.Singleton`1",true)!.MakeGenericType(options);
         optionsExist=singleton.GetMethod("InstanceExists",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static,null,new[] {typeof(bool)},null)
             ?? throw new MissingMethodException("existing_options_guard");
-        findCached=game.GetType("SeaPower.UnitMetadataProvider",true)!.GetMethod("FindCached",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static,
-            null,new[] {typeof(string),typeof(string)},null) ?? throw new MissingMethodException("cached_class_metadata");
-        if (optionsExist.ReturnType!=typeof(bool) || findCached.ReturnType!=parameters || displayName.ValueType!=typeof(string))
+        Type provider=game.GetType("SeaPower.UnitMetadataProvider",true)!,providerSingleton=game.GetType("SeaPower.Singleton`1",true)!.MakeGenericType(provider);
+        metadataExist=providerSingleton.GetMethod("InstanceExists",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static,null,new[] {typeof(bool)},null)
+            ?? throw new MissingMethodException("existing_metadata_guard");
+        metadataInstance=NativePlayerObservationSource.Bind(providerSingleton,"Instance");unitData=NativePlayerObservationSource.Bind(provider,"UnitData");
+        catalogRevision=NativePlayerObservationSource.Bind(provider,"_dataCacheVersion");
+        Type[] parts=unitData.ValueType.GetGenericArguments();
+        catalogKey=parts[0].GetConstructor(new[] {typeof(string),typeof(string)}) ?? throw new InvalidOperationException("unsupported_catalog_key");
+        tupleMetadata=NativePlayerObservationSource.Bind(parts[1],"Item2");
+        if (optionsExist.ReturnType!=typeof(bool) || metadataExist.ReturnType!=typeof(bool) || tupleMetadata.ValueType!=parameters || displayName.ValueType!=typeof(string))
             throw new InvalidOperationException("unsupported_class_metadata_shape");
     }
     public void Clear() {labels.Clear();attempted.Clear();}
     public void BeginCapture()
     {
-        // InstanceExists(false) and FindCached are audited cache-only paths: no lazy instance
-        // creation, file reads, catalog/world enumeration or metadata EnsureStart/Start calls.
+        // Guard every singleton getter. Read the UI's loaded dictionary directly: FindCached
+        // additionally rejects a global INI-version mismatch caused by ordinary mission load.
         bool? names=(bool)optionsExist.Invoke(null,new object[] {false})! ? (bool?)natoNames.Read() : null;
         int version=(int)cacheVersion.Read()!;
-        if (names!=NatoNamesEnabled || version!=MetadataVersion) Clear();
-        NatoNamesEnabled=names;MetadataVersion=version;attempted.Clear();
+        object? provider=(bool)metadataExist.Invoke(null,new object[] {false})! ? metadataInstance.Read() : null;
+        IDictionary? current=provider==null ? null : unitData.Read(provider) as IDictionary;
+        int? revision=provider==null ? null : (int?)catalogRevision.Read(provider);
+        if (names!=NatoNamesEnabled || version!=MetadataVersion || !ReferenceEquals(current,catalog) || revision!=CatalogVersion) Clear();
+        NatoNamesEnabled=names;MetadataVersion=version;CatalogVersion=revision;catalog=current;attempted.Clear();
     }
     public ContactClassification? Read(object vehicle,out ClassificationAvailability availability)
     {
@@ -65,6 +77,8 @@ internal sealed class PlayerPlotClassificationReader
         if (NatoNamesEnabled==null) return null;
         availability=ClassificationAvailability.NotIdentified;
         if (!(bool)boolean.Read(identified.Read(vehicle))!) return null;
+        availability=ClassificationAvailability.MetadataUnavailable;
+        if (catalog==null) return null;
         object? sourced=reportedClass.Read(vehicle);
         availability=ClassificationAvailability.NoReportedClass;
         if (sourced==null) return null;
@@ -79,7 +93,10 @@ internal sealed class PlayerPlotClassificationReader
             string? found=null;
             foreach (string folder in Folders)
             {
-                object? metadata=findCached.Invoke(null,new object[] {folder,code});
+                object key=catalogKey.Invoke(new object[] {folder,code});
+                object? entry=catalog[key];
+                if (entry==null) continue;
+                object? metadata=tupleMetadata.Read(entry);
                 if (metadata==null) continue;
                 var defaults=variants.Read(metadata) as IDictionary;
                 availability=ClassificationAvailability.NoDefaultVariant;

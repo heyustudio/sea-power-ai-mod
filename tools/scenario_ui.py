@@ -141,12 +141,18 @@ class AbsoluteInput:
 
     def key(self, name):
         self.desktop.window(activate=True)
-        keys = {"escape": [1], "enter": [28], "alt+f4": [56, 62], "ctrl+a": [29, 30], "backspace": [14]}
+        keys = {"escape": [1], "enter": [28], "tab": [15], "alt+f4": [56, 62], "ctrl+a": [29, 30], "backspace": [14]}
         if name not in keys: raise UiRefused("key_not_allowlisted")
         for code in keys[name]: self.event(1, code, 1)
         self.sync(); time.sleep(0.06)
         for code in reversed(keys[name]): self.event(1, code, 0)
         self.sync()
+
+    def scroll(self, point, notches):
+        if type(notches) is not int or not 1 <= abs(notches) <= 10: raise UiRefused("bounded_scroll_required")
+        self.point(*point)
+        for _ in range(abs(notches)):
+            self.event(2, 8, 1 if notches > 0 else -1); self.sync(); time.sleep(0.06)
 
     def close(self):
         if self.fd is not None:
@@ -154,7 +160,7 @@ class AbsoluteInput:
 
 
 def matches(image, reference, anchors, threshold=0.07):
-    from PIL import ImageChops, ImageStat
+    from PIL import ImageChops, ImageStat, ImageFilter
     if not anchors or len(anchors) > 8: raise UiRefused("bounded_anchor_list_required")
     if abs(image.width / image.height - reference.width / reference.height) > 0.03: return False
     current = image.resize(reference.size)
@@ -162,8 +168,18 @@ def matches(image, reference, anchors, threshold=0.07):
         if len(rect) != 4 or any(type(v) not in (int, float) or not 0 <= v <= 1 for v in rect) or rect[2] <= rect[0] or rect[3] <= rect[1]:
             raise UiRefused("invalid_anchor")
         box = tuple(round(v * (reference.width if i % 2 == 0 else reference.height)) for i, v in enumerate(rect))
-        difference = ImageStat.Stat(ImageChops.difference(current.crop(box), reference.crop(box)))
+        left, right = current.crop(box), reference.crop(box)
+        difference = ImageStat.Stat(ImageChops.difference(left, right))
         if sum(difference.mean) / (3 * 255) > threshold: return False
+        # A mostly-flat dark panel must not let two different small text labels match
+        # merely because their backgrounds dominate mean error. Compare text/edge support,
+        # allowing one pixel of antialias/capture drift but not missing/different words.
+        a = left.convert("L").filter(ImageFilter.FIND_EDGES).point(lambda v: 255 if v >= 64 else 0)
+        b = right.convert("L").filter(ImageFilter.FIND_EDGES).point(lambda v: 255 if v >= 64 else 0)
+        features = ImageStat.Stat(b).sum[0]
+        if features >= 255 * 20:
+            missing = ImageChops.multiply(b, ImageChops.invert(a.filter(ImageFilter.MaxFilter(3))))
+            if ImageStat.Stat(missing).sum[0] / features > 0.25: return False
     return True
 
 
@@ -178,7 +194,7 @@ def replay(recipe_path, evidence, *, live=False, watchdog=3600):
     desktop = GnomeGameWindow(); pointer = None; started = time.monotonic()
     try:
         for index, step in enumerate(recipe["steps"]):
-            if step["state"] not in {"news", "menu", "scenarios", "scenario_selected", "briefing", "active", "exit_prompt"}:
+            if step["state"] not in {"news", "menu", "scenarios", "scenario_selected", "briefing", "layout", "active", "exit_prompt"}:
                 raise UiRefused("state_not_allowlisted")
             reference = Image.open(recipe_path.parent / step["reference"]).convert("RGB")
             deadline = min(started + watchdog, time.monotonic() + step.get("wait_seconds", 180))
@@ -195,6 +211,7 @@ def replay(recipe_path, evidence, *, live=False, watchdog=3600):
             if pointer is None: pointer = AbsoluteInput(desktop)
             if set(action) == {"click"}: pointer.click(*action["click"])
             elif set(action) == {"key"}: pointer.key(action["key"])
+            elif set(action) == {"scroll"}: pointer.scroll(action["scroll"]["point"], action["scroll"]["notches"])
             else: raise UiRefused("action_not_allowlisted")
         return {"replay_completed": True, "verified_steps": len(recipe["steps"]), "gameplay_orders": 0}
     finally:

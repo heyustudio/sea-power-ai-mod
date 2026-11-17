@@ -175,7 +175,7 @@ def summarize(path: Path) -> dict:
             line = source.readline(MAX_LINE_BYTES + 1)
             if not line:
                 break
-            limit = 12000 if header is not None and header["plugin_version"] == "0.1.2" else 2000
+            limit = 12000 if header is not None and header["plugin_version"] in {"0.1.2", "0.1.3"} else 2000
             if index >= limit or len(line) > MAX_LINE_BYTES or not line.endswith(b"\n"):
                 raise ValueError("truncated_or_oversized_export")
             row = json.loads(line.decode("utf-8"), object_pairs_hook=_object, parse_constant=lambda _: (_ for _ in ()).throw(ValueError("nonfinite_json")))
@@ -185,7 +185,7 @@ def summarize(path: Path) -> dict:
                 raise ValueError("records_after_stop")
             if index == 0:
                 _fields(row, {"observer_format", "read_only", "source_kind", "plugin_version", "game_assembly_sha256", "game_module_version_id"})
-                if type(row["observer_format"]) is not int or row["observer_format"] != 1 or row["read_only"] is not True or row["source_kind"] not in ("native", "authored_fixture") or row["plugin_version"] not in ("0.1.0", "0.1.1", "0.1.2") or row["game_assembly_sha256"] != SUPPORTED_SHA256 or row["game_module_version_id"] != SUPPORTED_MVID:
+                if type(row["observer_format"]) is not int or row["observer_format"] != 1 or row["read_only"] is not True or row["source_kind"] not in ("native", "authored_fixture") or row["plugin_version"] not in ("0.1.0", "0.1.1", "0.1.2", "0.1.3") or row["game_assembly_sha256"] != SUPPORTED_SHA256 or row["game_module_version_id"] != SUPPORTED_MVID:
                     raise ValueError("unsupported_observer_provenance")
                 header = row
             elif "profile_id" in row:
@@ -196,6 +196,7 @@ def summarize(path: Path) -> dict:
                 expected = {"sub_ai_gate", "aircraft_ai_player", "experimental_aircraft_ai", "advanced_evasion", "enemy_control", "aircraft_missile_evasion"}
                 if header["plugin_version"] != "0.1.0":
                     expected |= {"nato_unit_names", "unit_metadata_cache_version"}
+                if header["plugin_version"] == "0.1.3": expected.add("unit_catalog_revision")
                 if type(settings) is not list or len(settings) != len(expected) or any(type(s) is not dict or not _token(s.get("code")) for s in settings) or {s["code"] for s in settings} != expected:
                     raise ValueError("invalid_setting_declaration")
                 for setting in settings:
@@ -203,7 +204,9 @@ def summarize(path: Path) -> dict:
                     if setting["code"] == "aircraft_missile_evasion" or (setting["code"] == "nato_unit_names" and setting["known"] is False):
                         if setting["known"] is not False or "value" in setting:
                             raise ValueError("invented_native_setting")
-                    elif setting["code"] == "unit_metadata_cache_version":
+                    elif setting["code"] == "unit_catalog_revision" and setting["known"] is False:
+                        if "value" in setting: raise ValueError("invented_catalog_revision")
+                    elif setting["code"] in {"unit_metadata_cache_version", "unit_catalog_revision"}:
                         version = setting.get("value")
                         if setting["known"] is not True or type(version) is not str or re.fullmatch(r"-?[0-9]{1,10}", version) is None or not -2147483648 <= int(version) <= 2147483647:
                             raise ValueError("invalid_metadata_version")
@@ -227,7 +230,7 @@ def summarize(path: Path) -> dict:
                 classified += sum("classification" in c for c in row["contacts"])
                 latest_tracks = {c["track_id"]: "classification" in c for c in row["contacts"]}
             elif "classification_diagnostics" in row:
-                if header["plugin_version"] != "0.1.2":
+                if header["plugin_version"] not in {"0.1.2", "0.1.3"}:
                     raise ValueError("unexpected_diagnostic_version")
                 _fields(row, {"classification_diagnostics"}); diagnostic = row["classification_diagnostics"]
                 _fields(diagnostic, {"snapshot_sequence", "scene_generation", "states"})
@@ -237,7 +240,7 @@ def summarize(path: Path) -> dict:
                 if type(states) is not list or len(states) != len(latest_tracks) or len(states) > 384:
                     raise ValueError("diagnostic_limit")
                 seen = set()
-                allowed = {"notidentified", "optionsunavailable", "noreportedclass", "invalidreportedclass", "deferredbybudget", "nocatalogmatch", "nodefaultvariant", "invaliddisplaylabel", "ambiguousdisplaylabel", "labelemitted"}
+                allowed = {"notidentified", "optionsunavailable", "metadataunavailable", "noreportedclass", "invalidreportedclass", "deferredbybudget", "nocatalogmatch", "nodefaultvariant", "invaliddisplaylabel", "ambiguousdisplaylabel", "labelemitted"}
                 for state in states:
                     _fields(state, {"track_id", "state"})
                     if not _token(state["track_id"]) or state["track_id"] not in latest_tracks or state["track_id"] in seen or state["state"] not in allowed or (state["state"] == "labelemitted") != latest_tracks[state["track_id"]]:
@@ -247,7 +250,7 @@ def summarize(path: Path) -> dict:
             elif row.get("capture_state") == "stopped":
                 _fields(row, {"capture_state", "reason_code"})
                 allowed_stops = {"stopped", "outputlimit", "sourcefault", "unsupportedassembly", "bindingfailed", "workerfault"}
-                if header["plugin_version"] == "0.1.2": allowed_stops |= {"hostrequested", "watchdogexpired"}
+                if header["plugin_version"] in {"0.1.2", "0.1.3"}: allowed_stops |= {"hostrequested", "watchdogexpired"}
                 if row["reason_code"] not in allowed_stops:
                     raise ValueError("invalid_stop_marker")
                 footer = row["reason_code"]

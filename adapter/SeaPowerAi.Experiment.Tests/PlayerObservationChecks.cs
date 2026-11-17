@@ -25,6 +25,7 @@ namespace SeaPowerAi.Experiment.Tests
             SeaPower.Globals.useAdvancedEvasion=true;SeaPower.DM._subAIAppliesToPlayer=false;SeaPower.DM_TestTools._aircraftAIWorksForPlayer=true;
             SeaPower.Vehicle.ForbiddenReads=0;SeaPower.ObjectBase.ForeignPositionReads=0;
             SeaPower.Singleton<SeaPower.OptionsManager>.Exists=true;SeaPower.OptionsManager.UseNatoNames=true;SeaPower.IniHandler.CacheVersion=0;
+            SeaPower.Singleton<SeaPower.UnitMetadataProvider>.Exists=true;SeaPower.UnitMetadataProvider.Fixture._dataCacheVersion=0;
             SeaPower.UnitMetadataProvider.Cache.Clear();SeaPower.UnitMetadataProvider.LookupCount=0;
             return side;
         }
@@ -231,6 +232,7 @@ namespace SeaPower
     {
         public static bool Exists=true;
         public static bool InstanceExists(bool log) => log ? throw new Exception("must not enable native debug logging") : Exists;
+        public static T Instance => Exists && typeof(T)==typeof(UnitMetadataProvider) ? (T)(object)UnitMetadataProvider.Fixture : throw new Exception("must not create a singleton");
     }
     public sealed class OptionsManager
     {
@@ -257,6 +259,13 @@ namespace SeaPower
     }
     public sealed class UnitMetadataProvider
     {
+        public static readonly UnitMetadataProvider Fixture=new UnitMetadataProvider();
+        public int _dataCacheVersion=0;
+        private readonly System.Collections.Generic.Dictionary<(string,string),(int,SimpleObjectParameters)> data=new System.Collections.Generic.Dictionary<(string,string),(int,SimpleObjectParameters)>();
+        public System.Collections.Generic.Dictionary<(string,string),(int,SimpleObjectParameters)> UnitData
+        {
+            get {data.Clear();foreach (var entry in Cache) data[entry.Key]=(0,entry.Value);return data;}
+        }
         public static readonly System.Collections.Generic.Dictionary<(string,string),SimpleObjectParameters> Cache=new System.Collections.Generic.Dictionary<(string,string),SimpleObjectParameters>();
         public static int LookupCount=0;
         public static SimpleObjectParameters? FindCached(string folder,string code)

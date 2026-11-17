@@ -102,9 +102,9 @@ public static class PlayerClassificationChecks
             side.PlottingTable.Vehicles.Add(item);
         }
         var bounded=source.Capture();int count=0;foreach (var contact in bounded.Observation!.Contacts) if (contact.Classification!=null) count++;
-        Check(count==16 && SeaPower.UnitMetadataProvider.LookupCount==80,"at most 16 new codes and five cache-only namespaces per capture");
+        Check(count==16 && SeaPower.UnitMetadataProvider.LookupCount==0,"at most 16 new codes through loaded dictionary, never version-gated FindCached");
         bounded=source.Capture();count=0;foreach (var contact in bounded.Observation!.Contacts) if (contact.Classification!=null) count++;
-        Check(count==32 && SeaPower.UnitMetadataProvider.LookupCount==160,"unresolved optional labels progress on next capture without a backlog");
+        Check(count==32 && SeaPower.UnitMetadataProvider.LookupCount==0,"unresolved optional labels progress on next capture without a backlog");
 
         side=PlayerObservationChecks.World();source=Source();side.PlottingTable.Vehicles.Clear();
         for (int i=0;i<144;i++)
@@ -114,7 +114,12 @@ public static class PlayerClassificationChecks
         }
         for (int capture=0;capture<10;capture++) bounded=source.Capture();
         count=0;foreach (var contact in bounded.Observation!.Contacts) if (contact.Classification!=null) count++;
-        Check(count==128 && SeaPower.UnitMetadataProvider.LookupCount==640,"class-label cache is capped, overflow remains unknown without more lookups");
+        Check(count==128 && SeaPower.UnitMetadataProvider.LookupCount==0,"class-label cache is capped, overflow remains unknown without FindCached");
+        side=PlayerObservationChecks.World();source=Source();track=Track(side);Know(track,"revision-mismatch");Catalog("revision-mismatch","Whale");
+        SeaPower.IniHandler.CacheVersion=106;SeaPower.UnitMetadataProvider.Fixture._dataCacheVersion=97;
+        var mismatch=source.Capture();
+        Check(mismatch.Observation!.Contacts[0].Classification!.Label=="Whale" && mismatch.Profile!.NativeSettings[8].Value=="97",
+            "UI-loaded catalog remains usable after unrelated mission INI revision changes");
         Console.WriteLine("Player-classification invariants passed: "+assertions+" (authored poison source; no native run/model).");
     }
 }
