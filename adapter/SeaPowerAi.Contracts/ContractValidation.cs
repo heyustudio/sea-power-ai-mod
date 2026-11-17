@@ -41,6 +41,7 @@ public static class ContractValidation
     public const int MaximumObservationBytes = 1048576;
     public const int MaximumCommandQueue = 64;
     public const int MaximumIdempotencyEntries = 256;
+    public const int MaximumPlayerObjectives=32,MaximumObjectiveTextChunks=16,MaximumObjectiveTextUnits=2048,MaximumTotalObjectiveTextUnits=8192;
 
     private static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
     private static bool Token(string? value)
@@ -132,6 +133,35 @@ public static class ContractValidation
         return null;
     }
 
+    public static string? Objectives(PlayerObjectives? objectives)
+    {
+        if (objectives==null || objectives.ExtensionData!=null || !Token(objectives.ReasonCode) || objectives.Entries==null || objectives.Entries.Length>MaximumPlayerObjectives ||
+            (!objectives.Known && objectives.Entries.Length!=0)) return "invalid_player_objectives";
+        var ids=new HashSet<string>(StringComparer.Ordinal);int total=0;
+        foreach (var objective in objectives.Entries)
+        {
+            if (objective==null || objective.ExtensionData!=null || !Token(objective.ObjectiveId) || !ids.Add(objective.ObjectiveId) || objective.State==PlayerObjectiveState.Unknown ||
+                !Enum.IsDefined(typeof(PlayerObjectiveState),objective.State) || objective.TextChunks==null || objective.TextChunks.Length<1 || objective.TextChunks.Length>MaximumObjectiveTextChunks)
+                return "invalid_player_objective";
+            int length=0;bool nonblank=false;
+            foreach (string? chunk in objective.TextChunks)
+            {
+                if (chunk==null || chunk.Length<1 || chunk.Length>128) return "invalid_objective_text";
+                length+=chunk.Length;
+                for (int i=0;i<chunk.Length;i++)
+                {
+                    char value=chunk[i];if (char.IsControl(value) && value!='\n' && value!='\r' && value!='\t') return "invalid_objective_text";
+                    if (!char.IsWhiteSpace(value)) nonblank=true;
+                    if (char.IsHighSurrogate(value)) {if (++i==chunk.Length || !char.IsLowSurrogate(chunk[i])) return "invalid_objective_text";}
+                    else if (char.IsLowSurrogate(value)) return "invalid_objective_text";
+                }
+            }
+            total+=length;
+            if (!nonblank || length>MaximumObjectiveTextUnits || total>MaximumTotalObjectiveTextUnits) return "objective_text_limit";
+        }
+        return null;
+    }
+
     /// <returns>Null for a mechanically valid request; this does not mean applied or that a native actuator is owned.</returns>
     public static string? Command(CommandEnvelope? command, AdmissionContext context)
     {
@@ -207,6 +237,7 @@ public static class ContractValidation
         if (observation.SnapshotSequence < 1 || !Finite(observation.SimulationSeconds) || observation.SimulationSeconds < 0 ||
             !Finite(observation.SimulationRate) || observation.SimulationRate < 0) return "invalid_clock";
         if (observation.OwnUnits == null || observation.Contacts == null || observation.OwnUnits.Length > MaximumOwnUnits || observation.Contacts.Length > MaximumContacts) return "payload_limit";
+        if (observation.PlayerObjectives!=null && (observation.ObjectiveGeneration<1 || Objectives(observation.PlayerObjectives)!=null)) return "invalid_player_objectives";
         var actors = new HashSet<string>(StringComparer.Ordinal);
         var ownedTasks = new HashSet<string>(StringComparer.Ordinal);
         foreach (var unit in observation.OwnUnits)

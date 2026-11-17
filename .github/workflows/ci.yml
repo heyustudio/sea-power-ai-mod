@@ -65,3 +65,5 @@ jobs:
         run: python tools/readonly_bridge_interop.py
       - name: Surface command and feedback interop (authored native doubles; local loopback only)
         run: python tools/surface_bridge_interop.py
+      - name: Visible player objective boundary interop (authored hidden-text poison; local loopback only)
+        run: python tools/surface_bridge_interop.py --objectives

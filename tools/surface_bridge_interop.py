@@ -25,17 +25,21 @@ def command(knowledge,identity,kind=1,task=None):
     return Message(MessageKind.COMMAND,json.dumps(row,separators=(',',':')).encode())
 
 
-async def probe(dotnet,assembly):
+async def probe(dotnet,assembly,*,objectives=False):
     key=new_run_key();service=LoopbackService(key);process=None;session=SurfaceSession(SUPPORTED_SHA256)
     try:
         port=await service.start()
-        process=await asyncio.create_subprocess_exec(dotnet,str(assembly),'--surface-bridge-probe',stdin=asyncio.subprocess.PIPE,
+        process=await asyncio.create_subprocess_exec(dotnet,str(assembly),'--surface-objectives-probe' if objectives else '--surface-bridge-probe',stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
         process.stdin.write(json.dumps({'port':port,'key':base64.b64encode(key).decode('ascii')}).encode()+b'\n');await process.stdin.drain()
         endpoint=await asyncio.wait_for(service.wait_for_adapter(),8)
         while session.knowledge() is None:session.consume(await asyncio.wait_for(endpoint.inbox.get(),5))
         first=session.knowledge()
         if first['own_units'][0]['navigation']['availability']!=2:raise RuntimeError('surface_capability_not_projected')
+        if objectives:
+            released=first['player_objectives']
+            if first['objective_generation']<1 or released['known'] is not True or len(released['entries'])!=1 or released['entries'][0]['state']!=1 or ''.join(released['entries'][0]['text_chunks'])!='Retain the released transit objective.' or 'private_hidden_future_goal' in json.dumps(first):
+                raise RuntimeError('visible_objective_boundary_failed')
         await endpoint.send(command(first,'navigate-1'));process.stdin.write(b'apply\n');await process.stdin.drain()
         running=False
         while True:
@@ -59,6 +63,7 @@ async def probe(dotnet,assembly):
             raise RuntimeError('surface_probe_shutdown_unconfirmed')
         return {'surface_interop':'passed','source_kind':'authored_native_doubles','validated_snapshots':session.snapshots,
                 'typed_feedback_received':session.feedback,'native_task_running_not_effect':True,'exact_cancellation_confirmed_in_double':True,
+                'ui_visible_objective_boundary_checked':objectives,
                 'invalidation_received':True,'knowledge_cleared_on_disconnect':True,'observed_effect_claimed':False,'game_calls':False,'model_calls':False}
     finally:
         session.disconnect();await service.close()
@@ -70,8 +75,9 @@ async def probe(dotnet,assembly):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--dotnet',default='dotnet')
+    parser.add_argument('--objectives',action='store_true',help='Also exercise explicit UI-visible objective DTO/generation filtering using authored poison doubles')
     parser.add_argument('--assembly',type=Path,default=ROOT/'adapter/SeaPowerAi.Experiment.Tests/bin/Release/net10.0/SeaPowerAi.Experiment.Tests.dll')
-    args=parser.parse_args();print(json.dumps(asyncio.run(probe(args.dotnet,args.assembly.resolve())),indent=2))
+    args=parser.parse_args();print(json.dumps(asyncio.run(probe(args.dotnet,args.assembly.resolve(),objectives=args.objectives)),indent=2))
 
 
 if __name__=='__main__':main()

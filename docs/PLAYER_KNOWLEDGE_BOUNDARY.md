@@ -23,6 +23,12 @@ Tracking: [#6](https://github.com/heyustudio/sea-power-ai-mod/issues/6), [contra
 
 This inventory makes gaps visible without blocking transport on a full game-wide UI campaign. Source/controller/task/alert mappings are still incremental; do not describe schema-only fields as captured native evidence.
 
+## Released intent inventory
+
+- **Visible objectives:** ordinary `RichMissionMessages.GetVisibleMissionObjectives` filters IsHidden/blank text, then uses UI Text/Status; the manager's mission load scope is the current player side. The [bounded objective projection](PLAYER_OBJECTIVES.md) is implemented behind an explicit feature declaration with local IDs, complete bounded text chunks and objective generations, offline/static/interop only. End-of-mission defaults/hidden goals/score/trigger fields never substitute for actual UI status.
+- **Briefing:** `MissionBriefViewModel` renders localized XML/generated/plain content through pane fallbacks; its construction can pause/change HUD state. Do not construct it or export the whole mission definition to get “briefing.” A safe released content mapping remains incomplete.
+- **Released intel/orders/alerts and objective map geometry:** require their own rendered/event/visibility paths; current command/operator-task pilot does not pretend these are already captured. No debrief/enemy/future-scenario store is automatically admissible.
+
 ## Trust and role boundaries
 
 - The authenticated adapter produces knowledge; neither the model nor client JSON may assert native ownership, capabilities, lifecycle authority or confidence.

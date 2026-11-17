@@ -149,6 +149,7 @@ def main():
     parser.add_argument('--config',type=Path,default=ROOT/'.env');parser.add_argument('--seconds',type=int,default=3600)
     parser.add_argument('--maximum-model-requests',type=int,default=1);parser.add_argument('--maximum-task-sim-s',type=float,default=180)
     parser.add_argument('--goal-radius-nmi',type=float,default=.1)
+    parser.add_argument('--player-objectives',action='store_true',help='Explicit opt-in to UI-visible objectives; does not expose hidden mission/trigger data')
     try:print(json.dumps(asyncio.run(run(parser.parse_args())),indent=2))
     except (ValueError,OSError,ProviderError,ProbeError):print('{"commander_episode":"failed_safely","mission_success_claimed":false}');raise SystemExit(1)
 

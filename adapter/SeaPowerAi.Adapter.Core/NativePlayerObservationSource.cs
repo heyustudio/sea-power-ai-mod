@@ -48,6 +48,8 @@ public sealed class NativePlayerObservationSource
     private readonly string session;
     private readonly string profileNamespace;
     private readonly bool allowSurfaceCommands;
+    private readonly PlayerMissionObjectivesReader? objectiveReader;
+    private long objectiveGeneration;
     private readonly Member player, ready, side, units, plot, plotSide, vehicles, sim, tick, compression, enemyControl, reactiveBool;
     private readonly Member isOwn, ownPosition, speed, latitude, longitude;
     private readonly Member trackTable, trackSide, self, reactive, trackId, estimate, tuplePoint, bearingFan;
@@ -71,7 +73,7 @@ public sealed class NativePlayerObservationSource
 
     // The complete native read allowlist is resolved once. In particular there is NO binding for
     // Vehicle.Object/BaseObject/RealUnityPosition, Track.TrueTargetPosition, hidden targets or scripts.
-    public NativePlayerObservationSource(Assembly game, string sessionId,bool allowSurfaceCommands=false)
+    public NativePlayerObservationSource(Assembly game, string sessionId,bool allowSurfaceCommands=false,bool capturePlayerObjectives=false)
     {
         session=sessionId;
         this.allowSurfaceCommands=allowSurfaceCommands;
@@ -104,6 +106,7 @@ public sealed class NativePlayerObservationSource
         vessel=Type(game,"Vessel");submarine=Type(game,"Submarine");aircraft=Type(game,"Aircraft");helicopter=Type(game,"Helicopter");
         classifications=new PlayerPlotClassificationReader(game);
         signals=new PlayerPlotSignalReader(game);
+        if (capturePlayerObjectives) objectiveReader=new PlayerMissionObjectivesReader(game);
     }
 
     private static Type Type(Assembly assembly, string name) => assembly.GetType("SeaPower."+name,true)!;
@@ -150,6 +153,7 @@ public sealed class NativePlayerObservationSource
         if (activeSide!=null) generation=checked(generation+1);
         activeSide=null;activePlot=null;profile=null;surfaceCommandActorId=null;settingsMask=-1;actorIds.Clear();
         classifications.Clear();
+        objectiveReader?.Reset();objectiveGeneration=0;
     }
     public PlayerCapture Invalidate()
     {AssertThread();Clear();return new PlayerCapture(CaptureState.Waiting,"scene_invalidated",generation);}
@@ -231,7 +235,8 @@ public sealed class NativePlayerObservationSource
     {
         AssertThread();reason="stale_session_or_profile";simulation=lastSimulation;
         if (!allowSurfaceCommands || surfaceCommandActorId==null) {reason="surface_commands_unarmed";return false;}
-        if (command.SessionId!=session || command.SceneGeneration!=generation || command.ObjectiveGeneration!=0 || profile==null || command.ExecutionProfileId!=profile.ProfileId) return false;
+        if (objectiveReader!=null) objectiveGeneration=objectiveReader.Capture().Generation;
+        if (command.SessionId!=session || command.SceneGeneration!=generation || command.ObjectiveGeneration!=objectiveGeneration || profile==null || command.ExecutionProfileId!=profile.ProfileId) return false;
         if (surfaceCommandActorId!=null && command.ActorId!=surfaceCommandActorId) {reason="actor_outside_command_profile";return false;}
         int flags=((bool)subAi.Read()! ? 1 : 0)|((bool)aircraftAi.Read()! ? 2 : 0)|((bool)experimentalAir.Read()! ? 4 : 0)|((bool)advancedEvasion.Read()! ? 8 : 0);
         classifications.BeginCapture();
@@ -308,6 +313,12 @@ public sealed class NativePlayerObservationSource
                 settings.Add(new NativeSetting {Code="command_actor_id",Known=true,Value=surfaceCommandActorId});
                 profile.NativeSettings=settings.ToArray();
             }
+            if (objectiveReader!=null)
+            {
+                var settings=new List<NativeSetting>(profile.NativeSettings);
+                settings.Add(new NativeSetting {Code="player_objectives_ui",Known=true,Value=PlayerMissionObjectivesReader.CapabilityCode});
+                profile.NativeSettings=settings.ToArray();
+            }
         }
         var ownRecords=new List<OwnUnitObservation>(own.Count);
         var retained=new Dictionary<object,string>(IdentityComparer.Instance);
@@ -378,8 +389,13 @@ public sealed class NativePlayerObservationSource
             contacts[contacts.Count-1].UncertaintyEllipse=uncertainty;contacts[contacts.Count-1].BearingSector=sector;
         }
         actorIds=retained;
+        PlayerObjectives? playerObjectives=null;
+        if (objectiveReader!=null)
+        {
+            var released=objectiveReader.Capture();objectiveGeneration=released.Generation;playerObjectives=released.Objectives;
+        }
         var observation=new ObservationEnvelope {SchemaVersion=ProtocolVersion.CandidateV1,SessionId=session,SceneGeneration=generation,
-            ObjectiveGeneration=0,ExecutionProfileId=profile.ProfileId,SnapshotSequence=(sequence=checked(sequence+1)),
+            ObjectiveGeneration=objectiveGeneration,ExecutionProfileId=profile.ProfileId,SnapshotSequence=(sequence=checked(sequence+1)),PlayerObjectives=playerObjectives,
             SimulationSeconds=seconds,SimulationRate=rate,Lane=ObservationLane.ControlledSideKnowledge,
             OwnUnits=ownRecords.ToArray(),Contacts=contacts.ToArray()};
         return new PlayerCapture(CaptureState.Snapshot,"player_plot",generation,observation,profile,diagnostics.ToArray());

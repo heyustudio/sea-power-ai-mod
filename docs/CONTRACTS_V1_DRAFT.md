@@ -63,6 +63,8 @@ Optional `uncertainty_ellipse` preserves displayed semi-major/minor axes in nmi,
 
 `ObservationInvalidation` is a stamped adapter lifecycle barrier with a positive last-source snapshot sequence and bounded reason code. It clears pending model-visible knowledge, not accepted native tasks. The read-only integration uses this plus connection termination to prevent stale scene/profile observations from surviving disconnection.
 
+Explicit profile feature `player_objectives_ui=ui-visible-v0` adds required `player_objectives` to that producer's snapshots and a positive objective generation. It contains only bounded current UI-released Text/Status entries, with local IDs and complete `text_chunks`, unknown versus known-empty explicit. Native Complete/Fail defaults, hidden goals, raw IDs, trigger thresholds and scoring fields are not wire members. A revision invalidates citations/affected decisions, not accepted work/idempotency history. Older undeclared read-only/surface modes stay at objective_generation=0; unknown extra fields do not silently enable this feature. See the [projection/generation boundary](PLAYER_OBJECTIVES.md).
+
 ### Current controller and owned tasks
 
 `movement_owner_reason_code` is a bounded diagnostic token about the own actor (for example `classification_active` or `unmapped_controller`), not an arbitrary native type dump, target identity or hidden threat detail. An unknown controller remains `MovementOwner.Unknown`, regardless of its descriptive code. `formation_control` is `Unknown=0`, `Independent=1`, `Leader=2` or `Follower=3`; do not infer independence from missing membership data.

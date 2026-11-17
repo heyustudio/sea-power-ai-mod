@@ -235,7 +235,8 @@ namespace SeaPower
     {
         public static bool Exists=true;
         public static bool InstanceExists(bool log) => log ? throw new Exception("must not enable native debug logging") : Exists;
-        public static T Instance => Exists && typeof(T)==typeof(UnitMetadataProvider) ? (T)(object)UnitMetadataProvider.Fixture : throw new Exception("must not create a singleton");
+        public static T Instance => !Exists ? throw new Exception("must not create a singleton") : typeof(T)==typeof(UnitMetadataProvider) ? (T)(object)UnitMetadataProvider.Fixture :
+            typeof(T)==typeof(MissionManager) ? (T)(object)MissionManager.Fixture : throw new Exception("must not create a singleton");
     }
     public sealed class OptionsManager
     {

@@ -12,7 +12,7 @@ using SeaPowerAi.Contracts;
 namespace SeaPowerAi.PlayerBridge;
 
 /// <summary>Separately armed one-surface-ship bridge. No model, auto install/load/exit, AI gates or speed commands.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.1.1")]
+[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.2.0")]
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     private readonly Stopwatch lifetime=new Stopwatch();
@@ -133,7 +133,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             if (!int.TryParse(portText,NumberStyles.None,CultureInfo.InvariantCulture,out port) || port<1 || port>65535 || secret.Length>64)
                 throw new InvalidDataException("invalid_surface_bootstrap");
             phase="source_metadata";
-            var reader=new NativePlayerObservationSource(game,Guid.NewGuid().ToString("N"),allowSurfaceCommands:true);
+            bool objectives=Environment.GetEnvironmentVariable("SPAI_SURFACE_OBJECTIVES")==PlayerMissionObjectivesReader.CapabilityCode;
+            var reader=new NativePlayerObservationSource(game,Guid.NewGuid().ToString("N"),allowSurfaceCommands:true,capturePlayerObjectives:objectives);
             phase="surface_metadata";
             var executor=new NativeSurfaceNavigation(game,reader,requireExplicitSelection:true);
             var commands=new SurfaceCommandBroker(executor);

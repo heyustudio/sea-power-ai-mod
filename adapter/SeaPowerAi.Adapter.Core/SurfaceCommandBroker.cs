@@ -86,7 +86,12 @@ public sealed class SurfaceCommandBroker
                 throw new InvalidOperationException("nonmonotonic_trusted_snapshot");
             if (latest==null || !Same(observation,latest))
             {
-                snapshots.Clear();snapshotOrder.Clear();history=new Dictionary<string,Entry>(StringComparer.Ordinal);ledger=new CommandLedger();
+                snapshots.Clear();snapshotOrder.Clear();
+                // Intent/profile revisions invalidate citations, not idempotency history or
+                // already accepted native work. A caller cannot reuse an old ID in a new
+                // objective revision to turn a duplicate into another native insertion.
+                if (latest==null || observation.SessionId!=latest.Session || observation.SceneGeneration!=latest.Scene)
+                {history=new Dictionary<string,Entry>(StringComparer.Ordinal);ledger=new CommandLedger();}
             }
             snapshots.Add(retained.Sequence,retained);snapshotOrder.Enqueue(retained.Sequence);latest=retained;
             if (snapshotOrder.Count>MaximumRetainedSnapshots) snapshots.Remove(snapshotOrder.Dequeue());

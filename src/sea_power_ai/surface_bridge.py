@@ -5,7 +5,7 @@ producer declarations remain separate from client commands; UI text is data, not
 """
 import copy
 
-from .readonly_bridge import ReadOnlySession,STAMP,fields,integer,number,stamp,token,validate_observation,validate_profile
+from .readonly_bridge import ReadOnlySession,STAMP,fields,integer,number,objective_mode,stamp,token,validate_observation,validate_profile
 from .transport import MessageKind,TransportError
 
 BACKEND='surface-navigation-v0'
@@ -15,7 +15,7 @@ OWN={'actor_id','kind','position','speed_knots','movement_owner','formation_cont
 
 def command_actor(profile):
     settings=profile.get('native_settings')
-    if type(settings) is not list or len(settings)!=11:raise TransportError('surface_profile_settings_required')
+    if type(settings) is not list or len(settings)!=11+int(objective_mode(profile)):raise TransportError('surface_profile_settings_required')
     extra={}
     for setting in settings:
         fields(setting,{'code','known'},{'value'})
@@ -69,7 +69,7 @@ class SurfaceSession(ReadOnlySession):
     """Explicit command-capable receiver; never treats task-running as observed actuation."""
     def __init__(self,expected_game_sha256):
         super().__init__(expected_game_sha256)
-        self._actors={};self.feedback=0
+        self._actors={};self._objective_profiles=set();self.feedback=0
 
     def _validate_profile(self,row):
         actor=command_actor(row)
@@ -77,6 +77,7 @@ class SurfaceSession(ReadOnlySession):
         neutral['native_settings']=[s for s in neutral['native_settings'] if s['code'] not in ('command_backend','command_actor_id')]
         validate_profile(neutral,self._hash)
         self._actors[row['profile_id']]=actor
+        if objective_mode(row):self._objective_profiles.add(row['profile_id'])
 
     def _validate_observation(self,row):
         validate_surface_observation(row,self._profile)
@@ -85,6 +86,7 @@ class SurfaceSession(ReadOnlySession):
         if kind!=MessageKind.FEEDBACK:raise TransportError('surface_message_kind_forbidden')
         fields(row,STAMP|{'command_id','actor_id','stage','reason_code','simulation_s','movement_owner'},{'task_id'});stamp(row)
         producer_actor=self._actors.get(row['execution_profile_id'])
+        if (row['execution_profile_id'] in self._objective_profiles and row['objective_generation']<1) or (row['execution_profile_id'] not in self._objective_profiles and row['objective_generation']!=0):raise TransportError('invalid_feedback_objective_generation')
         rejected_unknown_actor=row.get('stage')==10 and 'task_id' not in row and token(row['actor_id'])
         if self._session is None or row['session_id']!=self._session or producer_actor is None or (producer_actor!=row['actor_id'] and not rejected_unknown_actor) or not token(row['command_id']) or not token(row['reason_code']):
             raise TransportError('invalid_surface_feedback_identity')
