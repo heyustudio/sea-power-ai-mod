@@ -7,7 +7,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock,patch
+from unittest.mock import AsyncMock,Mock,patch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'src'))
@@ -69,6 +69,23 @@ class SurfaceHostTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(host,'require_stopped_game'),patch.object(host.asyncio,'create_subprocess_exec',new_callable=AsyncMock) as launch:
             await host.close_normally()
         launch.assert_not_called()
+
+    async def test_close_timeout_is_not_replayed_as_another_desktop_close(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);args=arguments(root)
+            service=SimpleNamespace(start=AsyncMock(return_value=1234),wait_for_adapter=AsyncMock(return_value=object()),close=AsyncMock())
+            native=SimpleNamespace(wait=AsyncMock(),terminate=Mock(),kill=Mock())
+            ui=SimpleNamespace(returncode=0,communicate=AsyncMock(return_value=(b'{}',None)))
+            with patch.object(host,'LoopbackService',return_value=service),\
+                 patch.object(host,'prepare_surface_launch',return_value=(['authored-runtime'],root,{},root/'launch.log',args.output)),\
+                 patch.object(host.asyncio,'create_subprocess_exec',new_callable=AsyncMock,side_effect=[native,ui]),\
+                 patch.object(host,'require_stopped_game',side_effect=ValueError('still_closing')),\
+                 patch.object(host,'close_normally',new_callable=AsyncMock,side_effect=ValueError('native_exit_needs_operator')) as close:
+                with self.assertRaisesRegex(ValueError,'native_exit_needs_operator'):
+                    await host.run_bounded(args,collector=AsyncMock(return_value=(1234,{})))
+            close.assert_awaited_once_with(1234);service.close.assert_awaited_once()
+            native.terminate.assert_not_called();native.kill.assert_not_called()
+            self.assertTrue(args.stop_file.is_file())
 
     async def test_no_launch_without_explicit_bounded_live_and_fresh_paths(self):
         for change in (dict(live=False),dict(seconds=0),dict(seconds=3601)):

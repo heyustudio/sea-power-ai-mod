@@ -11,6 +11,7 @@ from pathlib import Path
 import sys
 
 ROOT=Path(__file__).resolve().parents[1]
+NORMAL_EXIT_WAIT_SECONDS=60
 sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'src'))
 from sea_power_ai.surface_bridge import SurfaceSession,command_actor
 from sea_power_ai.transport import LoopbackService,Message,MessageKind,TransportClosed,new_run_key
@@ -68,7 +69,9 @@ async def await_verified_ui(path):
 async def wait_for_game_exit():
     # Proton's launcher can exit before the actual game process finishes normal shutdown.
     try:
-        async with asyncio.timeout(15):
+        # A recorded multi-ship run finished its owned cleanup but normal shutdown took
+        # longer than15seconds. Allow bounded export/engine shutdown, never force a kill.
+        async with asyncio.timeout(NORMAL_EXIT_WAIT_SECONDS):
             while True:
                 try:require_stopped_game();return
                 except ValueError:await asyncio.sleep(.25)
@@ -169,7 +172,7 @@ async def run(args,*,collector=None,command_source='deterministic_harness'):
 
 
 async def run_bounded(args,*,collector=None,command_source='deterministic_harness'):
-    key=new_run_key();service=LoopbackService(key);session=SurfaceSession(SUPPORTED_SHA256);native=ui=None;ui_task=None;pid=None;closed=False;log=None
+    key=new_run_key();service=LoopbackService(key);session=SurfaceSession(SUPPORTED_SHA256);native=ui=None;ui_task=None;pid=None;closed=False;close_attempted=False;log=None
     args.output.parent.mkdir(parents=True,exist_ok=True);args.stop_file.parent.mkdir(parents=True,exist_ok=True)
     try:
         port=await service.start();command,game,environment,log_path,_=prepare_surface_launch(args,port,key)
@@ -183,7 +186,7 @@ async def run_bounded(args,*,collector=None,command_source='deterministic_harnes
         endpoint=await asyncio.wait_for(service.wait_for_adapter(),min(300,args.seconds))
         pid,result=await (collector or collect)(endpoint,session,args,ui_task)
         if ui is not None and ui.returncode!=0:raise ValueError('guarded_ui_replay_failed')
-        await close_normally(pid);closed=True
+        close_attempted=True;await close_normally(pid);closed=True
         code=await asyncio.wait_for(native.wait(),30)
         log.write(json.dumps({'event':'game_exit','returncode':code})+'\n');log.flush()
         if code!=0:raise ValueError('normal_native_exit_not_confirmed')
@@ -191,6 +194,7 @@ async def run_bounded(args,*,collector=None,command_source='deterministic_harnes
         result.update(normal_game_exit_returncode=code,ai_flags_changed=False,gameplay_orders_from_ui=0);result.setdefault('model_calls',False)
         return result
     finally:
+        if log is not None:log.close()
         session.disconnect();await service.close()
         if native is not None and not closed:
             if not args.stop_file.exists():
@@ -200,9 +204,12 @@ async def run_bounded(args,*,collector=None,command_source='deterministic_harnes
             # Normal PID/window-bound cleanup is authorized for this explicit run. Never
             # terminate/kill a game or claim success if normal UI close cannot be verified.
             try:require_stopped_game()
-            except ValueError:await close_normally(pid)
+            except ValueError:
+                # Do not send a second Alt+F4 into a closing/vanished window after the
+                # first normal-close attempt timed out or refused. Retain the install.
+                if close_attempted:raise ValueError('native_exit_needs_operator') from None
+                await close_normally(pid)
             await asyncio.wait_for(native.wait(),30)
-        if log is not None:log.close()
 
 
 def main():
