@@ -134,6 +134,23 @@ def validate_briefing(value):
     if total>8192 or (value['known'] and not ''.join(chunks).strip()):raise TransportError('briefing_text_limit')
 
 
+def validate_areas(value):
+    fields(value,{'known','reason_code','entries'})
+    if type(value['known']) is not bool or not token(value['reason_code']) or type(value['entries']) is not list or len(value['entries'])>16 or (not value['known'] and value['entries']):raise TransportError('invalid_mission_areas')
+    seen=set()
+    for area in value['entries']:
+        fields(area,{'area_id','center','moving','completed'},{'label'});point(area['center'])
+        if not token(area['area_id']) or area['area_id'] in seen or type(area['moving']) is not bool or type(area['completed']) is not bool or ('label' in area and not display_text(area['label'])):raise TransportError('invalid_mission_area')
+        seen.add(area['area_id'])
+
+
+def area_signature(value):
+    if value is None:return None
+    # Moving references update continuously without pretending the mission itself changed.
+    return (value['known'],value['reason_code'],tuple((a['area_id'],a.get('label'),a['moving'],a['completed'],
+        None if a['moving'] else (a['center']['latitude_deg'],a['center']['longitude_deg'])) for a in value['entries']))
+
+
 def validate_objectives(value):
     fields(value,{'known','reason_code','entries'})
     if type(value['known']) is not bool or not token(value['reason_code']) or type(value['entries']) is not list or len(value['entries'])>32 or (not value['known'] and value['entries']):raise TransportError('invalid_player_objectives')
@@ -156,13 +173,14 @@ def validate_objectives(value):
 def validate_observation(row, profile):
     required=STAMP | {"snapshot_sequence", "simulation_s", "simulation_rate", "lane", "own_units", "contacts"}
     enabled=objective_mode(profile)
-    fields(row,required|({'player_objectives'} if enabled else set())|({'mission_briefing'} if briefing_mode(profile) else set()))
+    fields(row,required|({'player_objectives'} if enabled else set())|({'mission_briefing'} if briefing_mode(profile) else set()),{'mission_areas'} if briefing_mode(profile) else set())
     stamp(row)
     if intent_mode(profile):
         if not integer(row['objective_generation'],1):raise TransportError('objective_generation_required')
     elif row['objective_generation']!=0:raise TransportError('undeclared_objective_generation')
     if enabled:validate_objectives(row['player_objectives'])
     if briefing_mode(profile):validate_briefing(row['mission_briefing'])
+    if 'mission_areas' in row:validate_areas(row['mission_areas'])
     if not integer(row["snapshot_sequence"], 1) or type(row["lane"]) is not int or row["lane"] != 1:
         raise TransportError("forbidden_information_lane_or_sequence")
     if row["execution_profile_id"] != profile["profile_id"] or any(not number(row[k]) or row[k] < 0 for k in ("simulation_s", "simulation_rate")):
@@ -225,7 +243,7 @@ class ReadOnlySession:
         if type(expected_game_sha256) is not str or re.fullmatch(r"[0-9a-f]{64}", expected_game_sha256) is None: raise TransportError("invalid_expected_fingerprint")
         self._hash = expected_game_sha256; self._profile = None; self._seen = {}; self._latest = None
         self._session = None; self._sequence = 0; self._generation = 0; self._invalidated = 0; self._simulation = 0
-        self._objective_generation=0;self._objective_payload=(None,None)
+        self._objective_generation=0;self._objective_payload=(None,None,None)
         self.connected = True; self.profiles = self.snapshots = self.invalidations = 0
 
     def _validate_profile(self,row):
@@ -257,9 +275,9 @@ class ReadOnlySession:
                 if row["scene_generation"] == self._generation and row["simulation_s"] < self._simulation: raise TransportError("unmarked_clock_rewind")
                 if row['scene_generation']==self._generation:
                     if row['objective_generation']<self._objective_generation:raise TransportError('stale_objective_generation')
-                    if row['objective_generation']==self._objective_generation and (row.get('player_objectives'),row.get('mission_briefing'))!=self._objective_payload:raise TransportError('objective_generation_redefined')
+                    if row['objective_generation']==self._objective_generation and (row.get('player_objectives'),row.get('mission_briefing'),area_signature(row.get('mission_areas')))!=self._objective_payload:raise TransportError('objective_generation_redefined')
                 self._session = row["session_id"]; self._sequence = row["snapshot_sequence"]; self._generation = row["scene_generation"]; self._simulation = row["simulation_s"]
-                self._objective_generation=row['objective_generation'];self._objective_payload=(row.get('player_objectives'),row.get('mission_briefing'))
+                self._objective_generation=row['objective_generation'];self._objective_payload=(row.get('player_objectives'),row.get('mission_briefing'),area_signature(row.get('mission_areas')))
                 self._latest = row; self.snapshots += 1
             elif message.kind == MessageKind.INVALIDATE:
                 fields(row, STAMP | {"last_snapshot_sequence", "reason_code"}); stamp(row)

@@ -55,3 +55,15 @@ class MissionBriefingTests(unittest.TestCase):
         profile,row=native_intent();row['mission_briefing']['text_chunks']=['x'*129]
         session=ReadOnlySession(HASH);session.consume(frame(MessageKind.PROFILE,profile))
         with self.assertRaises(TransportError):session.consume(frame(MessageKind.OBSERVATION,row))
+
+    def test_moving_area_centers_update_without_redefining_static_mission_intent(self):
+        for moving in (False,True):
+            profile,row=native_intent(surface=True);session=SurfaceSession(HASH)
+            row['mission_areas']={'known':True,'reason_code':'native_side_area_centers','entries':[
+                {'area_id':'area-1','center':{'latitude_deg':30.1,'longitude_deg':40.2},'moving':moving,'completed':False}]}
+            session.consume(frame(MessageKind.PROFILE,profile));session.consume(frame(MessageKind.OBSERVATION,row))
+            row['snapshot_sequence']=2;row['mission_areas']['entries'][0]['center']['latitude_deg']+=.001
+            if moving:
+                session.consume(frame(MessageKind.OBSERVATION,row));self.assertAlmostEqual(session.knowledge()['mission_areas']['entries'][0]['center']['latitude_deg'],30.101)
+            else:
+                with self.assertRaisesRegex(TransportError,'objective_generation_redefined'):session.consume(frame(MessageKind.OBSERVATION,row))

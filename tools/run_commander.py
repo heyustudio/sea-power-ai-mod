@@ -169,7 +169,7 @@ def main():
     parser.add_argument('--maximum-model-requests',type=int,default=1);parser.add_argument('--maximum-task-sim-s',type=float,default=180)
     parser.add_argument('--goal-radius-nmi',type=float,default=.1)
     parser.add_argument('--player-objectives',action='store_true',help='Explicit opt-in to UI-visible objectives; does not expose hidden mission/trigger data')
-    parser.add_argument('--mission-briefing',action='store_true',help='Include native current-side briefing text; no open UI required')
+    parser.add_argument('--mission-briefing','--mission-context',dest='mission_briefing',action='store_true',help='Include native current-side briefing/orders and area references; no open UI required')
     parser.add_argument('--mission-tasking',action='store_true',help='Choose a short maneuver or continue native work from actual mission intent, rather than a fixed operator point')
     parser.add_argument('--mission-step-nmi',type=float,default=.5)
     try:print(json.dumps(asyncio.run(run(parser.parse_args())),indent=2))

@@ -50,8 +50,32 @@ namespace SeaPowerAi.Experiment.Tests
             Check(initialOrders.Known && initialOrders.Source=="native_start_orders" && string.Concat(initialOrders.TextChunks)=="Initial orders for the controlled side.",
                 "empty legacy cache falls back to actual side initial orders in loaded mission memory, including language fallback");
             SeaPower.SceneCreator.Fixture.MissionIni.Values.Clear();SeaPower.LanguageResourceHandler.Fixture.Language="en";
+            var manager=SeaPower.MissionManager.Fixture;manager.OnMapAreas.Clear();
+            var exit=new SeapowerUI.OnMapAreaViewModel {Label="Exit area",Position=new SeaPower.GeoPosition(31,41)};
+            manager.OnMapAreas.Add(exit);manager.OnMapAreas.Add(new SeapowerUI.OnMapAreaViewModel {VisibleForCurrentSide=false,PoisonPosition=true});
+            var areasReader=new NativeMissionAreasReader(Assembly.GetExecutingAssembly());var regions=areasReader.Capture();
+            Check(regions.Known && regions.Entries.Length==1 && regions.Entries[0].Center.LatitudeDegrees==31 && ContractValidation.Areas(regions)==null,
+                "native side-area cache supplies centers without UI/trigger/anchor-object traversal");
+            exit.PositionAnchor=new object();areasReader.Capture();long areaRevision=areasReader.Revision;exit.Position=new SeaPower.GeoPosition(31.001,41);
+            Check(areasReader.Capture().Entries[0].Center.LatitudeDegrees==31.001 && areasReader.Revision==areaRevision,"moving center stays fresh without invalidating the mission every snapshot");
+            exit.IsEnabled=false;Check(areasReader.Capture().Entries.Length==0 && areasReader.Revision>areaRevision,"native activation changes revise available mission areas");
             Console.WriteLine("Native mission briefing checks passed (authored native cache; no UI/game/model).");
         }
+    }
+}
+namespace SeapowerUI
+{
+    public sealed class OnMapAreaViewModel
+    {
+        public bool VisibleForCurrentSide {get;set;}=true;
+        public bool IsEnabled {get;set;}=true;
+        public string Label {get;set;}="";
+        private SeaPower.GeoPosition position;
+        public bool PoisonPosition;
+        public SeaPower.GeoPosition Position {get=>PoisonPosition ? throw new Exception("other side area position") : position;set=>position=value;}
+        public object? PositionAnchor {get;set;}
+        public bool Completed {get;set;}
+        public object ParentTrigger=>throw new Exception("trigger rules are not area references");
     }
 }
 namespace SeaPower

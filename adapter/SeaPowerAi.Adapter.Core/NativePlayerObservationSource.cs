@@ -50,8 +50,10 @@ public sealed class NativePlayerObservationSource
     private readonly bool allowSurfaceCommands;
     private readonly PlayerMissionObjectivesReader? objectiveReader;
     private readonly NativeMissionBriefingReader? briefingReader;
+    private readonly NativeMissionAreasReader? areaReader;
     private long objectiveGeneration;
-    private long objectiveRevision,briefingRevision;
+    private long objectiveRevision,briefingRevision,areaRevision;
+    private MissionAreas? missionAreas;
     private readonly Member player, ready, side, units, plot, plotSide, vehicles, sim, tick, compression, enemyControl, reactiveBool;
     private readonly Member isOwn, ownPosition, speed, latitude, longitude;
     private readonly Member trackTable, trackSide, self, reactive, trackId, estimate, tuplePoint, bearingFan;
@@ -109,7 +111,7 @@ public sealed class NativePlayerObservationSource
         classifications=new PlayerPlotClassificationReader(game);
         signals=new PlayerPlotSignalReader(game);
         if (capturePlayerObjectives) objectiveReader=new PlayerMissionObjectivesReader(game);
-        if (captureMissionBriefing) briefingReader=new NativeMissionBriefingReader(game);
+        if (captureMissionBriefing) {briefingReader=new NativeMissionBriefingReader(game);areaReader=new NativeMissionAreasReader(game);}
     }
 
     private static Type Type(Assembly assembly, string name) => assembly.GetType("SeaPower."+name,true)!;
@@ -156,7 +158,7 @@ public sealed class NativePlayerObservationSource
         if (activeSide!=null) generation=checked(generation+1);
         activeSide=null;activePlot=null;profile=null;surfaceCommandActorId=null;settingsMask=-1;actorIds.Clear();
         classifications.Clear();
-        objectiveReader?.Reset();briefingReader?.Reset();objectiveGeneration=objectiveRevision=briefingRevision=0;
+        objectiveReader?.Reset();briefingReader?.Reset();areaReader?.Reset();missionAreas=null;objectiveGeneration=objectiveRevision=briefingRevision=areaRevision=0;
     }
     public PlayerCapture Invalidate()
     {AssertThread();Clear();return new PlayerCapture(CaptureState.Waiting,"scene_invalidated",generation);}
@@ -275,9 +277,11 @@ public sealed class NativePlayerObservationSource
         goals=null;long goalsRevision=0;
         if (objectiveReader!=null) {var capture=objectiveReader.Capture();goals=capture.Objectives;goalsRevision=capture.Generation;}
         briefing=briefingReader?.Capture();
+        missionAreas=areaReader?.Capture();
         long textRevision=briefingReader?.Revision ?? 0;
-        if (objectiveRevision!=goalsRevision || briefingRevision!=textRevision)
-        {objectiveGeneration++;objectiveRevision=goalsRevision;briefingRevision=textRevision;}
+        long regionsRevision=areaReader?.Revision ?? 0;
+        if (objectiveRevision!=goalsRevision || briefingRevision!=textRevision || areaRevision!=regionsRevision)
+        {objectiveGeneration++;objectiveRevision=goalsRevision;briefingRevision=textRevision;areaRevision=regionsRevision;}
     }
     private PlayerCapture Read()
     {
@@ -411,6 +415,7 @@ public sealed class NativePlayerObservationSource
         var observation=new ObservationEnvelope {SchemaVersion=ProtocolVersion.CandidateV1,SessionId=session,SceneGeneration=generation,
             ObjectiveGeneration=objectiveGeneration,ExecutionProfileId=profile.ProfileId,SnapshotSequence=(sequence=checked(sequence+1)),PlayerObjectives=playerObjectives,
             MissionBriefing=missionBriefing,
+            MissionAreas=missionAreas,
             SimulationSeconds=seconds,SimulationRate=rate,Lane=ObservationLane.ControlledSideKnowledge,
             OwnUnits=ownRecords.ToArray(),Contacts=contacts.ToArray()};
         return new PlayerCapture(CaptureState.Snapshot,"player_plot",generation,observation,profile,diagnostics.ToArray());

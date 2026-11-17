@@ -220,6 +220,7 @@ public sealed class ObservationEnvelope : StampedMessage
     [DataMember(Name = "contacts", IsRequired = true)] public ContactObservation[] Contacts { get; set; } = Array.Empty<ContactObservation>();
     [DataMember(Name="player_objectives",EmitDefaultValue=false)] public PlayerObjectives? PlayerObjectives {get;set;}
     [DataMember(Name="mission_briefing",EmitDefaultValue=false)] public MissionBriefing? MissionBriefing {get;set;}
+    [DataMember(Name="mission_areas",EmitDefaultValue=false)] public MissionAreas? MissionAreas {get;set;}
 }
 
 [DataContract]

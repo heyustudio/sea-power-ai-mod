@@ -183,6 +183,17 @@ public static class ContractValidation
         return length>8192 || (briefing.Known && !nonblank) ? "briefing_text_limit" : null;
     }
 
+    public static string? Areas(MissionAreas? areas)
+    {
+        if (areas==null || areas.ExtensionData!=null || !Token(areas.ReasonCode) || areas.Entries==null || areas.Entries.Length>16 ||
+            (!areas.Known && areas.Entries.Length!=0)) return "invalid_mission_areas";
+        var ids=new HashSet<string>(StringComparer.Ordinal);
+        foreach (var area in areas.Entries)
+            if (area==null || area.ExtensionData!=null || !Token(area.AreaId) || !ids.Add(area.AreaId) || !Point(area.Center) ||
+                (area.Label!=null && !DisplayText(area.Label))) return "invalid_mission_area";
+        return null;
+    }
+
     /// <returns>Null for a mechanically valid request; this does not mean applied or that a native actuator is owned.</returns>
     public static string? Command(CommandEnvelope? command, AdmissionContext context)
     {
@@ -260,6 +271,7 @@ public static class ContractValidation
         if (observation.OwnUnits == null || observation.Contacts == null || observation.OwnUnits.Length > MaximumOwnUnits || observation.Contacts.Length > MaximumContacts) return "payload_limit";
         if (observation.PlayerObjectives!=null && (observation.ObjectiveGeneration<1 || Objectives(observation.PlayerObjectives)!=null)) return "invalid_player_objectives";
         if (observation.MissionBriefing!=null && (observation.ObjectiveGeneration<1 || Briefing(observation.MissionBriefing)!=null)) return "invalid_mission_briefing";
+        if (observation.MissionAreas!=null && (observation.ObjectiveGeneration<1 || Areas(observation.MissionAreas)!=null)) return "invalid_mission_areas";
         var actors = new HashSet<string>(StringComparer.Ordinal);
         var ownedTasks = new HashSet<string>(StringComparer.Ordinal);
         foreach (var unit in observation.OwnUnits)

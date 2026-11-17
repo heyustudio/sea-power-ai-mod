@@ -108,6 +108,7 @@ namespace SeaPower
     {
         public static MissionManager Fixture=new MissionManager();
         public IList Objectives {get;set;}=new ArrayList();
+        public IList OnMapAreas {get;set;}=new ArrayList();
         public object _triggers=>throw new Exception("future trigger store must not be read");
         public sealed class MissionObjective
         {
