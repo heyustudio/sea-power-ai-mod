@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace SeaPowerAi.PlayerObserver;
 
-/// <summary>Explicitly armed read-only capture smoke. No commands, native flags, model, networking or automatic deployment.</summary>
+/// <summary>Explicitly armed read-only capture/optional worker bridge. No commands, native flags, model or automatic deployment.</summary>
 [BepInPlugin("studio.heyu.seapower.ai.player-observer","Sea Power AI player observer",PlayerCaptureJsonlWriter.PluginVersion)]
 public sealed class PlayerObserverPlugin : BaseUnityPlugin
 {
@@ -80,6 +80,10 @@ public sealed class PlayerObserverPlugin : BaseUnityPlugin
     {
         try
         {
+            string portText=Environment.GetEnvironmentVariable("SPAI_PLAYER_OBSERVER_BRIDGE_PORT") ?? "";
+            string secret=Environment.GetEnvironmentVariable("SPAI_PLAYER_OBSERVER_BRIDGE_KEY") ?? "";
+            // Clear bootstrap even on fingerprint/binding/parse failure, not just successful use.
+            Environment.SetEnvironmentVariable("SPAI_PLAYER_OBSERVER_BRIDGE_KEY",null);
             // Both file hashing and all metadata discovery happen here, never in Update/Awake.
             string hash=Fingerprint(game.Location),mvid=game.ManifestModule.ModuleVersionId.ToString("D");
             using (var stream=new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.Read))
@@ -91,19 +95,33 @@ public sealed class PlayerObserverPlugin : BaseUnityPlugin
                 try {reader=new NativePlayerObservationSource(game,Guid.NewGuid().ToString("N"));}
                 catch (Exception) {writer.Complete(ObserverStopReason.BindingFailed);failed=true;return;}
                 source=reader;
+                ReadOnlyBridgePublisher? bridge=null;
                 try
                 {
+                    if (portText.Length!=0 || secret.Length!=0)
+                    {
+                        int port;
+                        if (!int.TryParse(portText,NumberStyles.None,CultureInfo.InvariantCulture,out port) || port<1 || port>65535 || secret.Length>64)
+                            throw new InvalidDataException("invalid_private_bridge_bootstrap");
+                        byte[] runKey=Convert.FromBase64String(secret);
+                        try {bridge=new ReadOnlyBridgePublisher(port,runKey);}
+                        finally {Array.Clear(runKey,0,runKey.Length);}
+                    }
+                    secret="";
                     PlayerCapture? capture;
                     while ((capture=mailbox!.Take())!=null)
                     {
                         if (!writer.Write(capture)) {failed=true;break;}
+                        bridge?.Publish(capture);
                         // Host stop is observed only on this worker. Unity's next Update handles
                         // native invalidation/close; no file probes or I/O on the game thread.
                         if (stopFile.Length!=0 && File.Exists(stopFile)) stopRequested=true;
                     }
+                    bridge?.Complete();
                     writer.Complete(stopReason);
                 }
                 catch (Exception) {writer.Complete(ObserverStopReason.WorkerFault);failed=true;}
+                finally {bridge?.Dispose();}
             }
         }
         catch (Exception) {failed=true;} // No native messages, paths or private state in Unity logs.

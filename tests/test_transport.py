@@ -79,6 +79,13 @@ class TransportFramingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await inbox.get()).kind, MessageKind.INVALIDATE)
         await inbox.close()
 
+    async def test_terminal_service_can_drain_reliable_barrier_but_never_stale_knowledge(self):
+        inbox=Inbox();await inbox.put(Message(MessageKind.OBSERVATION,b"stale"));await inbox.put(Message(MessageKind.INVALIDATE,b"unload"))
+        await inbox.close(drain_reliable=True)
+        self.assertEqual((await inbox.get()).kind,MessageKind.INVALIDATE)
+        with self.assertRaises(TransportClosed):await inbox.get()
+        with self.assertRaises(TransportClosed):await inbox.put(Message(MessageKind.OBSERVATION,b"new"))
+
 
 class LoopbackTransportTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):

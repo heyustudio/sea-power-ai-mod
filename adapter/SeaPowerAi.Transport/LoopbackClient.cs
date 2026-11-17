@@ -43,8 +43,9 @@ public sealed class LoopbackClient : IDisposable
     private readonly Queue<WireMessage> outgoing=new Queue<WireMessage>(QueueLimit),incoming=new Queue<WireMessage>(QueueLimit);
     private readonly AutoResetEvent outgoingChanged=new AutoResetEvent(false),incomingSpace=new AutoResetEvent(false),incomingChanged=new AutoResetEvent(false);
     private readonly ManualResetEvent stopping=new ManualResetEvent(false),completed=new ManualResetEvent(false);
+    private readonly ManualResetEvent drained=new ManualResetEvent(true);
     private WireMessage? latest;
-    private bool started,closed,disposed,receiverStarted,senderExited,receiverExited;
+    private bool started,closed,disposed,receiverStarted,senderExited,receiverExited,writing;
     private volatile bool connected;
     private Thread? sender,receiver;
     private string? failure;
@@ -78,6 +79,7 @@ public sealed class LoopbackClient : IDisposable
             if (message.Kind==WireKind.Profile || message.Kind==WireKind.Invalidate) latest=null;
             if (message.Kind==WireKind.Observation) latest=message;
             else {if (outgoing.Count==QueueLimit) return false;outgoing.Enqueue(message);}
+            drained.Reset();
             outgoingChanged.Set();return true;
         }
     }
@@ -93,13 +95,15 @@ public sealed class LoopbackClient : IDisposable
     // Blocking waits are for external/test/host workers only, not a Unity callback.
     public bool WaitForCommand(int milliseconds)=>incomingChanged.WaitOne(milliseconds);
     public bool WaitForStop(int milliseconds)=>completed.WaitOne(milliseconds);
+    public bool WaitForDrain(int milliseconds)
+    {if (!drained.WaitOne(milliseconds)) return false;lock (gate) return !closed && !writing && outgoing.Count==0 && latest==null;}
     public void RequestStop()
     {
         lock (gate)
         {
             if (closed || disposed) return;
             closed=true;latest=null;outgoing.Clear();incoming.Clear();
-            stopping.Set();outgoingChanged.Set();incomingSpace.Set();incomingChanged.Set();
+            stopping.Set();outgoingChanged.Set();incomingSpace.Set();incomingChanged.Set();drained.Set();
             if (!started) {Array.Clear(key,0,key.Length);completed.Set();}
         }
     }
@@ -111,8 +115,8 @@ public sealed class LoopbackClient : IDisposable
             lock (gate)
             {
                 if (closed) return null;
-                if (outgoing.Count!=0) return outgoing.Dequeue();
-                if (latest!=null) {var value=latest;latest=null;return value;}
+                if (outgoing.Count!=0) {writing=true;return outgoing.Dequeue();}
+                if (latest!=null) {var value=latest;latest=null;writing=true;return value;}
             }
             outgoingChanged.WaitOne();
         }
@@ -177,6 +181,7 @@ public sealed class LoopbackClient : IDisposable
                 var deadline=new Deadline(5000);int length=message.Length+1;
                 byte[] header={(byte)(length>>24),(byte)(length>>16),(byte)(length>>8),(byte)length,(byte)message.Kind};
                 Write(client,stream,header,deadline);Write(client,stream,message.Data,deadline);
+                lock (gate) {writing=false;if (outgoing.Count==0 && latest==null) drained.Set();}
             }
         }
         catch (Exception exception) when (!(exception is OutOfMemoryException))
@@ -229,7 +234,7 @@ public sealed class LoopbackClient : IDisposable
         lock (gate)
         {
             if (disposed || !completed.WaitOne(0)) return;
-            disposed=true;outgoingChanged.Dispose();incomingSpace.Dispose();incomingChanged.Dispose();stopping.Dispose();completed.Dispose();
+            disposed=true;outgoingChanged.Dispose();incomingSpace.Dispose();incomingChanged.Dispose();stopping.Dispose();completed.Dispose();drained.Dispose();
         }
     }
 }

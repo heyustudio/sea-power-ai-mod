@@ -66,11 +66,11 @@ class PlayerObserverTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name:
             game, staged, bundle, manifest = self.fixture(Path(name))
             state = install_player_observer(game, staged, bundle, manifest)
-            self.assertEqual(len(state["files"]), 6)
+            self.assertEqual(len(state["files"]), 7)
             self.assertFalse((game / "BepInEx/plugins/SeaPowerAi.Experiment.dll").exists())
             self.assertFalse((game / "BepInEx/plugins/SeaPowerAi.PlayerObserver/Seapower-Scripts.dll").exists())
             (game / "BepInEx/user-generated.log").write_text("preserve")
-            self.assertEqual(rollback(manifest)["removed_files"], 6)
+            self.assertEqual(rollback(manifest)["removed_files"], 7)
             self.assertEqual((game / "user-file.txt").read_text(), "preserve")
             self.assertTrue((game / "BepInEx/user-generated.log").exists())
 

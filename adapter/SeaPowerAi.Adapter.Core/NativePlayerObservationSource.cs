@@ -50,7 +50,12 @@ public sealed class NativePlayerObservationSource
     private readonly Member trackTable, trackSide, self, reactive, trackId, estimate, tuplePoint, bearingFan;
     private readonly Member subAi, aircraftAi, experimentalAir, advancedEvasion;
     private readonly MethodInfo paused, visible;
+    private readonly MethodInfo reportedRelationship;
+    private readonly Member sessionTime,detectedEpoch,hasDetectedEpoch;
+    private readonly Member errorEllipse,ellipseMajor,ellipseMinor,ellipseHeading,fanOrigin,fanHeading,fanWidth;
+    private readonly Member dormant,dormantValue,liveTrack,reportedClassKnowledge,knownSide;
     private readonly PlayerPlotClassificationReader classifications;
+    private readonly PlayerPlotSignalReader signals;
     private readonly Type vessel, submarine, aircraft, helicopter;
     private Dictionary<object, string> actorIds = new Dictionary<object, string>(IdentityComparer.Instance);
     private object? activeSide, activePlot;
@@ -73,11 +78,19 @@ public sealed class NativePlayerObservationSource
         plotSide=Bind(table,"ReportingSide"); vehicles=Bind(table,"Vehicles");
         sim=Bind(clock,"missionElapsedTime");tick=Bind(clock,"simulationTick");compression=Bind(clock,"TimeCompression");
         paused=ReadMethod(clock,"IsPaused",true);visible=ReadMethod(vehicle,"IsVisible",false);
+        sessionTime=Bind(clock,"missionSessionTime");hasDetectedEpoch=Bind(vehicle,"_detTrackHasComponent");detectedEpoch=Bind(vehicle,"_detTrackEpochLive");
+        reportedRelationship=vehicle.GetMethod("CurrentRelationship",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,System.Type.EmptyTypes,null)
+            ?? throw new MissingMethodException("player_plot_relationship");
+        if (reportedRelationship.ReturnType!=Type(game,"RelationsState")) throw new InvalidOperationException("unsupported_relationship_shape");
         enemyControl=Bind(globals,"AllowControlOfEnemyUnits");reactiveBool=Bind(enemyControl.ValueType,"Value");
         isOwn=Bind(unit,"IsPlayerObject");ownPosition=Bind(unit,"_geoPosition");speed=Bind(unit,"_velocityInKnots");
         latitude=Bind(geo,"Latitude");longitude=Bind(geo,"Longitude");
         trackTable=Bind(vehicle,"Table");trackSide=Bind(vehicle,"ReportingSide");self=Bind(vehicle,"_isSelfCached");
+        errorEllipse=Bind(vehicle,"ErrorEllipse");ellipseMajor=Bind(errorEllipse.ValueType,"SemiMajorAxis");ellipseMinor=Bind(errorEllipse.ValueType,"SemiMinorAxis");ellipseHeading=Bind(errorEllipse.ValueType,"Heading");
         reactive=Bind(vehicle,"HasReactiveState");trackId=Bind(vehicle,"Id");estimate=Bind(vehicle,"PositionEstimate");bearingFan=Bind(vehicle,"BearingFan");
+        fanOrigin=Bind(bearingFan.ValueType,"Center");fanHeading=Bind(bearingFan.ValueType,"Heading");fanWidth=Bind(bearingFan.ValueType,"Width");
+        dormant=Bind(vehicle,"IsDormant");dormantValue=Bind(dormant.ValueType,"Value");liveTrack=Bind(vehicle,"HasLiveTrack");
+        reportedClassKnowledge=Bind(vehicle,"Class");knownSide=Bind(vehicle,"IsClassified");
         Type tuple=Nullable.GetUnderlyingType(estimate.ValueType) ?? throw new InvalidOperationException("unsupported_position_shape");
         tuplePoint=Bind(tuple,"Item1");
         if (tuplePoint.ValueType!=geo || ownPosition.ValueType!=geo) throw new InvalidOperationException("unsupported_position_shape");
@@ -85,6 +98,7 @@ public sealed class NativePlayerObservationSource
         experimentalAir=Bind(globals,"useExperimentalAircraftAI");advancedEvasion=Bind(globals,"useAdvancedEvasion");
         vessel=Type(game,"Vessel");submarine=Type(game,"Submarine");aircraft=Type(game,"Aircraft");helicopter=Type(game,"Helicopter");
         classifications=new PlayerPlotClassificationReader(game);
+        signals=new PlayerPlotSignalReader(game);
     }
 
     private static Type Type(Assembly assembly, string name) => assembly.GetType("SeaPower."+name,true)!;
@@ -181,11 +195,13 @@ public sealed class NativePlayerObservationSource
             Clear();generation=checked(generation+1);activeSide=current;activePlot=currentPlot;
         }
         lastSimulation=seconds;lastTick=currentTick;lastSide=sideValue;
+        double liveSeconds=Number(sessionTime.Read());
         var own=(IList)(units.Read(current) ?? throw new InvalidOperationException("missing_own_units"));
         var plots=(IList)(vehicles.Read(currentPlot) ?? throw new InvalidOperationException("missing_plot_records"));
         // Check collection counts BEFORE iteration; never search a global object registry.
         if (own.Count>ContractValidation.MaximumOwnUnits||plots.Count>MaximumPlotRecords) throw new InvalidOperationException("capture_limit");
         classifications.BeginCapture();
+        signals.BeginCapture();
         int mask=((bool)subAi.Read()! ? 1 : 0)|((bool)aircraftAi.Read()! ? 2 : 0)|
             ((bool)experimentalAir.Read()! ? 4 : 0)|((bool)advancedEvasion.Read()! ? 8 : 0)|
             (classifications.NatoNamesEnabled==null ? 0 : classifications.NatoNamesEnabled==true ? 32 : 16);
@@ -230,15 +246,46 @@ public sealed class NativePlayerObservationSource
             int id=(int)trackId.Read(vehicle)!;if (id<=0 || !trackIds.Add(id)) throw new InvalidOperationException("invalid_plot_id");
             // PositionEstimate reads only cached detected/extrapolated plot estimates in this
             // fingerprint. NEVER use Position.Value, Known/RealUnityPosition or Vehicle.Object.
-            // A bearing fan has no verified actor-origin mapping yet; preserve unknown location
-            // rather than invent a point/range/origin or inspect raw Track/target objects.
-            object? position=bearingFan.Read(vehicle)==null ? estimate.Read(vehicle) : null;
+            // A bearing fan exports its UI origin/angles separately, without inventing a
+            // target point/range or an observing actor, or inspecting raw Track/target objects.
+            object? fan=bearingFan.Read(vehicle);
+            object? position=fan==null ? estimate.Read(vehicle) : null;
+            ContactUncertaintyEllipse? uncertainty=null;ContactBearingSector? sector=null;
+            if (position!=null)
+            {
+                object? shownEllipse=errorEllipse.Read(vehicle);
+                if (shownEllipse!=null)
+                    uncertainty=new ContactUncertaintyEllipse {SemiMajorNauticalMiles=Number(ellipseMajor.Read(shownEllipse))*60,
+                        SemiMinorNauticalMiles=Number(ellipseMinor.Read(shownEllipse))*60,MajorAxisTrueDegrees=(Number(ellipseHeading.Read(shownEllipse))%360+360)%360,ConfidenceProbability=null};
+            }
+            else if (fan!=null)
+                sector=new ContactBearingSector {OriginEstimate=Point(fanOrigin.Read(fan)),BearingTrueDegrees=(Number(fanHeading.Read(fan))%360+360)%360,
+                    HalfWidthDegrees=Number(fanWidth.Read(fan))/2,DisplayRangeNauticalMiles=null};
             string plotId="track-"+id.ToString(CultureInfo.InvariantCulture);
             ContactClassification? classification=classifications.Read(vehicle,out ClassificationAvailability availability);
+            bool identifiedInDetails=reportedClassKnowledge.Read(vehicle)!=null;
+            var contactDetails=new ContactDetails {TrackState=(bool)dormantValue.Read(dormant.Read(vehicle))! ? ContactTrackState.Dormant :
+                    (bool)liveTrack.Read(vehicle)! ? ContactTrackState.Tracking : ContactTrackState.Unknown,
+                Identification=identifiedInDetails ? ContactIdentification.Identified : (bool)knownSide.Read(vehicle)! ? ContactIdentification.Classified : ContactIdentification.Detected,
+                DetectionsKnown=false};
+            if (!identifiedInDetails) contactDetails.SignalStrengthDecibels=signals.Read(vehicle);
+            // Same reported relationship as the player map, not GetActualRelationship.
+            // That UI projection uses known-side/forced belief; it does not disclose true faction.
+            int relationship=Convert.ToInt32(reportedRelationship.Invoke(vehicle,null),CultureInfo.InvariantCulture);
+            ContactAffiliation affiliation=relationship==1 ? ContactAffiliation.Hostile : relationship==2 ? ContactAffiliation.Neutral :
+                relationship==3 ? ContactAffiliation.Friendly : ContactAffiliation.Unknown;
+            double? age=null;
+            if ((bool)hasDetectedEpoch.Read(vehicle)!)
+            {
+                double epoch=Number(detectedEpoch.Read(vehicle));
+                if (epoch>=0 && liveSeconds>=epoch) age=liveSeconds-epoch;
+            }
             diagnostics.Add(new ClassificationDiagnostic(plotId,availability));
-            contacts.Add(new ContactObservation {TrackId=plotId,AgeSimulationSeconds=null,
+            contacts.Add(new ContactObservation {TrackId=plotId,AgeSimulationSeconds=age,Affiliation=affiliation,
+                AffiliationBasis=affiliation==ContactAffiliation.Unknown ? AffiliationBasis.Unknown : AffiliationBasis.ControlledSidePlot,
                 LocationKind=position==null ? ContactLocationKind.Unknown : ContactLocationKind.PositionEstimate,
-                PositionEstimate=position==null ? null : Point(tuplePoint.Read(position)),Classification=classification});
+                PositionEstimate=position==null ? null : Point(tuplePoint.Read(position)),Classification=classification,Details=contactDetails});
+            contacts[contacts.Count-1].UncertaintyEllipse=uncertainty;contacts[contacts.Count-1].BearingSector=sector;
         }
         actorIds=retained;
         var observation=new ObservationEnvelope {SchemaVersion=ProtocolVersion.CandidateV1,SessionId=session,SceneGeneration=generation,

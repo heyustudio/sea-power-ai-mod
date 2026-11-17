@@ -109,7 +109,27 @@ public static class ContractValidation
             }
             else if (char.IsLowSurrogate(value)) return false;
         }
+        return classification.DetailLabel==null || DisplayText(classification.DetailLabel);
+    }
+
+    private static bool DisplayText(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value!.Length>128) return false;
+        for (int i=0;i<value.Length;i++)
+        {
+            if (char.IsControl(value[i])) return false;
+            if (char.IsHighSurrogate(value[i])) {if (++i==value.Length || !char.IsLowSurrogate(value[i])) return false;}
+            else if (char.IsLowSurrogate(value[i])) return false;
+        }
         return true;
+    }
+
+    public static string? Invalidation(ObservationInvalidation? invalidation)
+    {
+        if (invalidation==null) return "missing_invalidation";
+        string? error=Stamp(invalidation);if (error!=null) return error;
+        if (invalidation.LastSnapshotSequence<1 || !Token(invalidation.ReasonCode)) return "invalid_invalidation";
+        return null;
     }
 
     /// <returns>Null for a mechanically valid request; this does not mean applied or that a native actuator is owned.</returns>
@@ -215,6 +235,36 @@ public static class ContractValidation
         {
             if (track == null || track.ExtensionData != null || !Token(track.TrackId) || !tracks.Add(track.TrackId)) return "invalid_track";
             if (track.Classification!=null && !Classification(track.Classification)) return "invalid_classification";
+            if (track.UncertaintyEllipse!=null)
+            {
+                var ellipse=track.UncertaintyEllipse;
+                if (ellipse.ExtensionData!=null || track.LocationKind!=ContactLocationKind.PositionEstimate || track.UncertaintyRadiusNauticalMiles!=null ||
+                    !Finite(ellipse.SemiMajorNauticalMiles) || !Finite(ellipse.SemiMinorNauticalMiles) || ellipse.SemiMinorNauticalMiles<0 || ellipse.SemiMajorNauticalMiles<ellipse.SemiMinorNauticalMiles ||
+                    !Finite(ellipse.MajorAxisTrueDegrees) || ellipse.MajorAxisTrueDegrees<0 || ellipse.MajorAxisTrueDegrees>=360 ||
+                    (ellipse.ConfidenceProbability!=null && (!Finite(ellipse.ConfidenceProbability.Value) || ellipse.ConfidenceProbability<=0 || ellipse.ConfidenceProbability>1))) return "invalid_uncertainty_ellipse";
+            }
+            if (track.BearingSector!=null)
+            {
+                var sector=track.BearingSector;
+                if (sector.ExtensionData!=null || track.LocationKind==ContactLocationKind.PositionEstimate || track.UncertaintyEllipse!=null || !Point(sector.OriginEstimate) ||
+                    !Finite(sector.BearingTrueDegrees) || sector.BearingTrueDegrees<0 || sector.BearingTrueDegrees>=360 ||
+                    !Finite(sector.HalfWidthDegrees) || sector.HalfWidthDegrees<=0 || sector.HalfWidthDegrees>180 ||
+                    (sector.DisplayRangeNauticalMiles!=null && (!Finite(sector.DisplayRangeNauticalMiles.Value) || sector.DisplayRangeNauticalMiles<=0))) return "invalid_bearing_sector";
+            }
+            if (track.Details!=null)
+            {
+                var details=track.Details;
+                if (details.ExtensionData!=null || !Enum.IsDefined(typeof(ContactTrackState),details.TrackState) ||
+                    !Enum.IsDefined(typeof(ContactIdentification),details.Identification) ||
+                    (details.SignalStrengthDecibels!=null && !Finite(details.SignalStrengthDecibels.Value)) ||
+                    details.Detections==null || details.Detections.Length>8 || (!details.DetectionsKnown && details.Detections.Length!=0)) return "invalid_contact_details";
+                foreach (var detection in details.Detections)
+                    if (detection==null || detection.ExtensionData!=null || !DisplayText(detection.SensorLabel) ||
+                        (detection.ObserverActorId==null && detection.ObserverLabel==null) ||
+                        (detection.ObserverActorId!=null && (!Token(detection.ObserverActorId) || !actors.Contains(detection.ObserverActorId))) ||
+                        (detection.ObserverLabel!=null && !DisplayText(detection.ObserverLabel)) ||
+                        (detection.AgeSimulationSeconds!=null && (!Finite(detection.AgeSimulationSeconds.Value) || detection.AgeSimulationSeconds<0))) return "invalid_contact_detection";
+            }
             if ((track.AgeSimulationSeconds != null && (!Finite(track.AgeSimulationSeconds.Value) || track.AgeSimulationSeconds < 0)) ||
                 !Enum.IsDefined(typeof(ContactAffiliation), track.Affiliation) || !Enum.IsDefined(typeof(AffiliationBasis), track.AffiliationBasis)) return "invalid_track_knowledge";
             if (track.LocationKind == ContactLocationKind.PositionEstimate)

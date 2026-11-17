@@ -1,6 +1,6 @@
 # Bounded local transport primitives
 
-Tracking: [#9](https://github.com/heyustudio/sea-power-ai-mod/issues/9), using future application decoding/admission from [candidate contracts](CONTRACTS_V1_DRAFT.md). These are tested **transport libraries**, not an installed game bridge, native command backend, provider or commander loop. The current observer is not connected to this transport.
+Tracking: [#9](https://github.com/heyustudio/sea-power-ai-mod/issues/9), using application decoding from [candidate contracts](CONTRACTS_V1_DRAFT.md). These are tested **transport libraries**, not an installed production bridge, native command backend, provider or commander loop. The optional [read-only observer integration](READONLY_BRIDGE.md) now wires detached snapshots to these workers and a strict Python knowledge receiver; its new native bootstrap/mappings remain offline/static-checked only.
 
 ## Choice and scope
 
@@ -12,7 +12,7 @@ HTTP would add request/session/polling machinery or another push connection; Uni
 
 ## Authentication and threat model
 
-The host generates a **fresh 32-byte cryptographic key per run** and provides it only through private process memory/bootstrap pipes. It must not be printed, included in arguments, model input, exported run data, issues or logs. The interop helper demonstrates private stdin bootstrap; it does not install or launch the game. Production service/game launch/bootstrap packaging remains an integration task.
+The host generates a **fresh 32-byte cryptographic key per run** and provides it only through private process memory/bootstrap pipes, or the explicitly launched child's private environment for the optional Proton observer. It must not be printed, included in arguments, model input, exported run data, issues or logs. The interop helpers demonstrate private stdin bootstrap; they do not install or launch the game. Production service/game launch/bootstrap packaging remains an integration task.
 
 The service sends `SPAI\x00\x01` and a fresh 32-byte server nonce. The adapter returns its fresh 32-byte nonce plus HMAC-SHA256 over `magic || "adapter" || server_nonce || adapter_nonce`. The service verifies in constant-time and returns the role-separated `"service"` proof. **The key itself is never sent.** Connect/authentication have deadlines; only one adapter can become active; at most eight connection attempts are handled per service lifetime. A disconnected run is not silently reconnected/replayed.
 
@@ -42,7 +42,7 @@ Python service/client close wakes blocked inbox producers/consumers and closes o
 
 The managed public enqueue/take/`RequestStop` methods only move detached buffers, locks and signals. Socket connect/auth/read/write/close, RNG and receiver joining happen on its workers, never the `RequestStop` caller. `WaitForCommand`/`WaitForStop` are blocking **host/test worker APIs**, forbidden in Unity callbacks. Stop/disconnect invalidates queued **unadmitted transport work**. Domain-accepted tasks, irreversible commands and required feedback must remain in the native broker's owned registry/ledger; disconnect is neither a success acknowledgment nor permission to cancel native safety/guidance/human tasks. That broker/feedback integration is still #7/#8 work.
 
-The basic library does not spawn a service or game, change Steam/Proton options, touch saves, call a model or enable debug AI. Native observation/command integration and the functional #10 smoke still need scoped code and explicit authorization. A Linux development host does not imply a Windows user must use Proton, a shell or WSL; future Windows bootstrap/packaging is separate from the portable stream implementation.
+The basic library does not spawn a service or game, change Steam/Proton options, touch saves, call a model or enable debug AI. The separate read-only host requires explicit `--live`; native command integration and the functional #10 command smoke remain open. A Linux development host does not imply a Windows user must use Proton, a shell or WSL; future Windows bootstrap/packaging is separate from the portable stream implementation.
 
 ## Verification
 

@@ -34,7 +34,7 @@ def loader_path(relative: str) -> bool:
         "BepInEx/plugins/SeaPowerAi.PlayerObserver/" + name for name in PLAYER_OBSERVER_FILES)} or relative.startswith("BepInEx/core/")
 
 
-PLAYER_OBSERVER_FILES = ("SeaPowerAi.PlayerObserver.dll", "SeaPowerAi.Adapter.Core.dll", "SeaPowerAi.Contracts.dll")
+PLAYER_OBSERVER_FILES = ("SeaPowerAi.PlayerObserver.dll", "SeaPowerAi.Adapter.Core.dll", "SeaPowerAi.Contracts.dll", "SeaPowerAi.Transport.dll")
 
 
 def require_stopped_game() -> None:

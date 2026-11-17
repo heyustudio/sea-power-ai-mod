@@ -141,6 +141,7 @@ class Inbox:
         self._latest: Message | None = None
         self._changed = asyncio.Condition()
         self._closed = False
+        self._drain_reliable = False
 
     async def put(self, message: Message) -> None:
         async with self._changed:
@@ -160,7 +161,7 @@ class Inbox:
     async def get(self) -> Message:
         async with self._changed:
             await self._changed.wait_for(lambda: self._closed or self._reliable or self._latest is not None)
-            if self._closed:
+            if self._closed and not (self._drain_reliable and self._reliable):
                 raise TransportClosed("connection_closed")
             if self._reliable:
                 value = self._reliable.popleft()
@@ -169,9 +170,11 @@ class Inbox:
             self._changed.notify_all()
             return value
 
-    async def close(self) -> None:
+    async def close(self, *, drain_reliable=False) -> None:
         async with self._changed:
-            self._closed = True; self._reliable.clear(); self._latest = None
+            self._closed = True; self._latest = None
+            self._drain_reliable = drain_reliable
+            if not drain_reliable: self._reliable.clear()
             self._changed.notify_all()
 
 
@@ -208,7 +211,7 @@ class Endpoint:
             self.failure_reason = "peer_disconnected_or_timed_out"
         finally:
             self._closed = True
-            await self.inbox.close()
+            await self.inbox.close(drain_reliable=self._receives == ADAPTER_SENDS)
             await _close_writer(self._writer)
 
     async def send(self, message: Message) -> None:

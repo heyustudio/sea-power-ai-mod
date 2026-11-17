@@ -61,3 +61,5 @@ jobs:
           python-version: '3.11'
       - name: Python service and managed client interop (local loopback only)
         run: python tools/loopback_interop.py
+      - name: Validated read-only DTO bridge interop (local loopback only)
+        run: python tools/readonly_bridge_interop.py

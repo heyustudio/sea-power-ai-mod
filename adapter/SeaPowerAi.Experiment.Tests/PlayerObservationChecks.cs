@@ -21,12 +21,15 @@ namespace SeaPowerAi.Experiment.Tests
             side.PlottingTable.Vehicles.Add(new SeaPower.Vehicle {Table=side.PlottingTable,ReportingSide=side});
             SeaPower.Globals._playerTaskforce=side;SeaPower.SaveLoadManager.IsSavingAllowed=true;
             SeaPower.GameTime.missionElapsedTime=30;SeaPower.GameTime.simulationTick=300;SeaPower.GameTime.TimeCompression=1;SeaPower.GameTime.Paused=false;
+            SeaPower.GameTime.missionSessionTime=30;
             SeaPower.Globals.AllowControlOfEnemyUnits.Value=false;SeaPower.Globals.useExperimentalAircraftAI=false;
             SeaPower.Globals.useAdvancedEvasion=true;SeaPower.DM._subAIAppliesToPlayer=false;SeaPower.DM_TestTools._aircraftAIWorksForPlayer=true;
             SeaPower.Vehicle.ForbiddenReads=0;SeaPower.ObjectBase.ForeignPositionReads=0;
             SeaPower.Singleton<SeaPower.OptionsManager>.Exists=true;SeaPower.OptionsManager.UseNatoNames=true;SeaPower.IniHandler.CacheVersion=0;
             SeaPower.Singleton<SeaPower.UnitMetadataProvider>.Exists=true;SeaPower.UnitMetadataProvider.Fixture._dataCacheVersion=0;
             SeaPower.UnitMetadataProvider.Cache.Clear();SeaPower.UnitMetadataProvider.LookupCount=0;
+            Unity.Entities.World.DefaultGameObjectInjectionWorld=new Unity.Entities.World();
+            SeaPower.SharedSensorPicture.Report=null;SeaPower.SharedSensorPicture.ThrowOnRead=false;
             return side;
         }
         private static void Fault(Action<SeaPower.Taskforce> change,string label)
@@ -64,7 +67,7 @@ namespace SeaPowerAi.Experiment.Tests
 
             side=World();source=Source();side._taskforceUnits.Add(new SeaPower.Vessel {Owned=false});
             source.Capture();Check(SeaPower.ObjectBase.ForeignPositionReads==0,"ownership checked before reading an own pose");
-            var track=(SeaPower.Vehicle)side.PlottingTable.Vehicles[0]!;track.BearingFan=new object();track.ThrowOnEstimate=true;
+            var track=(SeaPower.Vehicle)side.PlottingTable.Vehicles[0]!;track.BearingFan=new SeaPower.FanDisplay();track.ThrowOnEstimate=true;
             result=source.Capture();
             Check(result.State==CaptureState.Snapshot && result.Observation!.Contacts[0].LocationKind==ContactLocationKind.Unknown &&
                 result.Observation.Contacts[0].PositionEstimate==null,"unmapped bearing origin cannot invent position/range/actor");
@@ -242,14 +245,17 @@ namespace SeaPower
     public sealed class IniHandler {public static int CacheVersion {get;set;}}
     public readonly struct SourcedProperty<T>
     {
-        public SourcedProperty(T value) {Value=value;}
-        public T Value {get;}
+        private readonly T value;private readonly bool released;
+        public SourcedProperty(T value,bool released=true) {this.value=value;this.released=released;}
+        public T Value => released ? value : throw new Exception("unidentified class value must not be read");
+        internal T UnsafeAuthoredFixtureValue=>value;
         public object Source => throw new Exception("raw sensor/true target must not be read");
     }
     public readonly struct VariantInfo
     {
-        public VariantInfo(string nativeName,string natoName="") {NativeName=nativeName;NatoName=natoName;}
+        public VariantInfo(string nativeName,string natoName="",string detail="") {NativeName=nativeName;NatoName=natoName;DefaultName=detail;}
         public string NativeName {get;}public string NatoName {get;}
+        public string DefaultName {get;}
         public string ClassName => OptionsManager.NatoUnitNamesEnabled && NatoName.Length!=0 ? NatoName : NativeName;
     }
     public sealed class SimpleObjectParameters
@@ -287,6 +293,7 @@ namespace SeaPower
         public static long simulationTick {get;set;}
         public static float TimeCompression {get;set;}
         public static bool Paused {get;set;}
+        public static float missionSessionTime=0;
         public static bool IsPaused()=>Paused;
     }
     public sealed class Taskforce
@@ -327,15 +334,81 @@ namespace SeaPower
         public bool _isSelfCached=false,Shown=true,ThrowOnEstimate=false;
         public bool HasReactiveState {get;set;}=true;
         public int Id {get;set;}=7001;
-        public object? BearingFan {get;set;}
+        public RelationsState ReportedRelation=RelationsState.Unknown;
+        public RelationsState CurrentRelationship()=>ReportedRelation;
+        public bool _detTrackHasComponent=false;
+        public float _detTrackEpochLive=0;
+        public FanDisplay? BearingFan {get;set;}
+        public EllipseDisplay? ErrorEllipse {get;set;}
         public BoolValue Identified {get;}=new BoolValue();
         public SourcedProperty<string>? CachedClass {get;set;}
-        public SourcedProperty<string>? Class {get {if (!Identified.Value) {Forbidden();}return CachedClass;}}
-        public bool IsClassified => throw new Exception("known-side flag is not an identification gate");
+        public SourcedProperty<string>? Class => CachedClass==null ? null : new SourcedProperty<string>(CachedClass.Value.UnsafeAuthoredFixtureValue,Identified.Value);
+        public bool IsClassified => ReportedRelation!=RelationsState.Unknown;
+        public BoolValue IsDormant {get;}=new BoolValue();
+        public bool HasLiveTrack {get;set;}=true;
+        public string _lastIncomingSignalInfo="";
+        public Unity.Entities.Entity Entity=new Unity.Entities.Entity(1);
+        public Unity.Entities.Entity _bestTrack=new Unity.Entities.Entity(2);
         public (GeoPosition,int,int)? CachedPosition=(new GeoPosition(45,55),0,0);
         public (GeoPosition,int,int)? PositionEstimate=>ThrowOnEstimate ? throw new Exception("estimate must not be read") : CachedPosition;
         public bool IsVisible()=>Shown;
         public object Object=>Forbidden();public object BaseObject=>Forbidden();public object RealUnityPosition=>Forbidden();
         public object Position=>Forbidden();public object Side=>Forbidden();public object UpdateEpoch=>Forbidden();
+    }
+    public enum RelationsState {Unknown=0,Hostile=1,Neutral=2,Friendly=3}
+    public sealed class EllipseDisplay
+    {
+        public float SemiMajorAxis {get;set;}public float SemiMinorAxis {get;set;}public float Heading {get;set;}
+    }
+    public sealed class FanDisplay
+    {
+        public GeoPosition Center {get;set;}=new GeoPosition(30,40);
+        public float Heading {get;set;}=90;public float Width {get;set;}=20;
+    }
+    public struct IncomingSignalData
+    {
+        public int _sensorType;
+        public double _incomingSignalValue;
+    }
+    public struct SharedSensorSignal {public IncomingSignalData Data;}
+    public struct SharedSensorReport {public byte HasSignal;public SharedSensorSignal Signal;}
+    public static class SharedSensorPicture
+    {
+        public static SharedSensorReport? Report;
+        public static bool ThrowOnRead;
+        public static bool TryGetSignalReport(Unity.Entities.EntityManager manager,Unity.Entities.Entity vehicle,Unity.Entities.Entity best,out SharedSensorReport report)
+        {
+            if (ThrowOnRead) throw new Exception("signal must not be read behind the identified details gate");
+            report=Report.GetValueOrDefault();return Report.HasValue;
+        }
+    }
+}
+
+namespace Unity.Entities
+{
+    public readonly struct Entity
+    {
+        public Entity(int value) {Id=value;}
+        public int Id {get;}
+    }
+    public sealed class World
+    {
+        public static World? DefaultGameObjectInjectionWorld {get;set;}
+        public bool IsCreated {get;set;}=true;
+        public EntityManager EntityManager {get;}=new EntityManager();
+    }
+    public sealed class EntityManager
+    {
+        public SeaPower.IncomingSignalData? Signal;
+        public bool HasComponent<T>(Entity entity)
+        {
+            if (typeof(T)!=typeof(SeaPower.IncomingSignalData)) throw new Exception("unadmitted component read");
+            return entity.Id==2 && Signal.HasValue;
+        }
+        public T GetComponentData<T>(Entity entity)
+        {
+            if (!HasComponent<T>(entity)) throw new Exception("component must be checked before access");
+            return (T)(object)Signal!.Value;
+        }
     }
 }

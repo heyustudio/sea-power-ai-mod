@@ -2,6 +2,9 @@ using System;
 using System.Text;
 using System.Text.Json;
 using SeaPowerAi.Transport;
+using SeaPowerAi.Adapter.Core;
+using SeaPowerAi.Contracts;
+using System.Reflection;
 
 namespace SeaPowerAi.Experiment.Tests;
 
@@ -25,13 +28,16 @@ public static class LoopbackTransportChecks
         // generated in the parent process; never argv, stdout, exceptions or run artifacts.
         using (var client=new LoopbackClient(1,new byte[32]))
         {
+            Check(client.WaitForDrain(0),"empty unsent queue is drained");
             for (int i=0;i<64;i++) Check(client.TryPublish(new WireMessage(WireKind.Feedback,new byte[] {1})),"bounded reliable enqueue");
             Check(!client.TryPublish(new WireMessage(WireKind.Feedback,new byte[] {1})),"queue backpressure without eviction");
+            Check(!client.WaitForDrain(0),"pending reliable bytes are not drained before a worker sends them");
             for (int i=0;i<100;i++) Check(client.TryPublish(new WireMessage(WireKind.Observation,new byte[] {1})),"latest observation replacement");
             Check(!client.TryTakeCommand(out var absent) && absent==null,"cheap empty main-thread take");
             try {client.TryPublish(new WireMessage(WireKind.Command,new byte[] {1}));throw new Exception("Expected direction refusal");}
             catch (ArgumentException) {Check(true,"adapter cannot send caller commands as observations");}
             client.RequestStop();Check(client.WaitForStop(0),"stop before Start closes without I/O");
+            Check(!client.WaitForDrain(0),"shutdown wakes drain wait but never claims discarded bytes were sent");
             Check(!client.TryPublish(new WireMessage(WireKind.Observation,new byte[] {1})),"terminal client cannot reopen");
             try {client.Start();throw new Exception("Expected restart refusal");}
             catch (InvalidOperationException) {Check(true,"no automatic reconnect");}
@@ -68,5 +74,35 @@ public static class LoopbackTransportChecks
         }
         catch (Exception) {Console.WriteLine("probe_failed");return 1;}
         finally {client?.RequestStop();if (client!=null && client.WaitForStop(5000)) client.Dispose();}
+    }
+
+    public static int ReadOnlyProbe()
+    {
+        ReadOnlyBridgePublisher? publisher=null;
+        try
+        {
+            string input=Console.ReadLine() ?? throw new Exception("missing_private_bootstrap");
+            if (input.Length>256) throw new Exception("bootstrap_limit");
+            using (var bootstrap=JsonDocument.Parse(input))
+            {
+                byte[] key=bootstrap.RootElement.GetProperty("key").GetBytesFromBase64();
+                try {publisher=new ReadOnlyBridgePublisher(bootstrap.RootElement.GetProperty("port").GetInt32(),key);}
+                finally {Array.Clear(key,0,key.Length);}
+            }
+            var world=PlayerObservationChecks.World();var track=(SeaPower.Vehicle)world.PlottingTable.Vehicles[0]!;
+            track.Identified.Value=true;track.CachedClass=new SeaPower.SourcedProperty<string>("private_fixture_species");
+            var metadata=new SeaPower.SimpleObjectParameters();metadata._variants["Default"]=new SeaPower.VariantInfo("Whale",detail:"Humpback whale");
+            SeaPower.UnitMetadataProvider.Cache[("biologic","private_fixture_species")]=metadata;
+            track.ReportedRelation=SeaPower.RelationsState.Neutral;track._detTrackHasComponent=true;track._detTrackEpochLive=28;
+            track.ErrorEllipse=new SeaPower.EllipseDisplay {SemiMajorAxis=.2f,SemiMinorAxis=.025f,Heading=37};
+            var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"authored-bridge-session");
+            publisher.Publish(source.Capture());
+            if (Console.ReadLine()!="stop") throw new Exception("missing_host_stop");
+            publisher.Publish(source.Invalidate());publisher.Complete();
+            publisher.Complete(); // Idempotent normal completion; Dispose is also repeatable.
+            Console.WriteLine("readonly_probe_ok");return 0;
+        }
+        catch (Exception) {Console.WriteLine("readonly_probe_failed");return 1;}
+        finally {publisher?.Dispose();}
     }
 }

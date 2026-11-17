@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import math
 import os
@@ -12,6 +13,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "src"))
 from tools.native_experiment import PLAYER_OBSERVER_FILES, install_player_observer, require_stopped_game, rollback, sha256
 
 SUPPORTED_SHA256 = "5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44"
@@ -34,7 +36,8 @@ def preflight(game: Path, plugin_dir: Path) -> dict:
             "plugin_files": {path.name: sha256(path) for path in files}, "installation_performed": False}
 
 
-def launch_environment(environment: dict, steam: Path, game: Path, output: Path, seconds: int, stop_file: Path | None = None) -> dict:
+def launch_environment(environment: dict, steam: Path, game: Path, output: Path, seconds: int, stop_file: Path | None = None,
+                       *, bridge_port: int | None = None, bridge_key: bytes | None = None) -> dict:
     if type(seconds) is not int or not 10 <= seconds <= 3600:
         raise ValueError("bounded_duration_required")
     # Do not inherit an older native-AI/handoff experiment or any cloud credentials.
@@ -48,10 +51,15 @@ def launch_environment(environment: dict, steam: Path, game: Path, output: Path,
         if stop_file.exists() or stop_file.is_symlink():
             raise ValueError("fresh_stop_signal_required")
         result["SPAI_PLAYER_OBSERVER_STOP_FILE"] = "Z:" + str(stop_file.resolve()).replace("/", "\\")
+    if bridge_port is not None or bridge_key is not None:
+        if type(bridge_port) is not int or not 1<=bridge_port<=65535 or type(bridge_key) is not bytes or len(bridge_key)!=32:
+            raise ValueError("invalid_private_bridge_bootstrap")
+        result["SPAI_PLAYER_OBSERVER_BRIDGE_PORT"]=str(bridge_port)
+        result["SPAI_PLAYER_OBSERVER_BRIDGE_KEY"]=base64.b64encode(bridge_key).decode("ascii")
     return result
 
 
-def launch(args) -> dict:
+def prepare_launch(args, *, bridge_port=None, bridge_key=None):
     require_stopped_game()
     preflight(args.game_dir, args.plugin_dir)
     game, steam, output = args.game_dir.resolve(), args.steam_dir.resolve(), args.output.resolve()
@@ -68,7 +76,15 @@ def launch(args) -> dict:
     if output.exists() or output.is_symlink() or log_path.exists():
         raise ValueError("refusing_existing_output")
     output.parent.mkdir(parents=True, exist_ok=True)
-    environment = launch_environment(os.environ, steam, game, output, args.seconds, getattr(args, "stop_file", None))
+    environment = launch_environment(os.environ, steam, game, output, args.seconds, getattr(args, "stop_file", None),
+                                     bridge_port=bridge_port,bridge_key=bridge_key)
+    # This private return value contains a credential-bearing environment. Never serialize,
+    # log or include it in a result/artifact; only pass it directly to the owned child.
+    return command,game,environment,log_path,output
+
+
+def launch(args, *, bridge_port=None, bridge_key=None) -> dict:
+    command,game,environment,log_path,output=prepare_launch(args,bridge_port=bridge_port,bridge_key=bridge_key)
     # No settings/save writes, automatic mission load, UI input, automatic quit, or forced termination.
     # The observer stops itself at the wall deadline; the user closes the game normally.
     with log_path.open("x", encoding="utf-8") as log:
@@ -110,8 +126,15 @@ def _positive(value):
     return type(value) is int and 0 < value <= 9223372036854775807
 
 
-def _observation(row, profile, classification_supported=False):
+def _observation(row, profile, classification_supported=False, reported_knowledge=False):
     """Narrow read-only smoke shape, not a second general-purpose production protocol codec."""
+    if reported_knowledge:
+        from sea_power_ai.readonly_bridge import validate_observation
+        from sea_power_ai.transport import TransportError
+        if profile is None:raise ValueError("missing_profile_declaration")
+        try:validate_observation(row,profile)
+        except TransportError:raise ValueError("invalid_readonly_observation") from None
+        return
     _fields(row, {"schema_version", "session_id", "scene_generation", "objective_generation", "execution_profile_id", "snapshot_sequence",
                   "simulation_s", "simulation_rate", "lane", "own_units", "contacts"})
     if any(type(row[key]) is not int or row[key] != value for key, value in (("schema_version", 1), ("lane", 1), ("objective_generation", 0))) or not _token(row["session_id"]) or not _positive(row["scene_generation"]) or not _positive(row["snapshot_sequence"]):
@@ -175,7 +198,7 @@ def summarize(path: Path) -> dict:
             line = source.readline(MAX_LINE_BYTES + 1)
             if not line:
                 break
-            limit = 12000 if header is not None and header["plugin_version"] in {"0.1.2", "0.1.3"} else 2000
+            limit = 12000 if header is not None and header["plugin_version"] in {"0.1.2", "0.1.3", "0.2.0"} else 2000
             if index >= limit or len(line) > MAX_LINE_BYTES or not line.endswith(b"\n"):
                 raise ValueError("truncated_or_oversized_export")
             row = json.loads(line.decode("utf-8"), object_pairs_hook=_object, parse_constant=lambda _: (_ for _ in ()).throw(ValueError("nonfinite_json")))
@@ -185,7 +208,7 @@ def summarize(path: Path) -> dict:
                 raise ValueError("records_after_stop")
             if index == 0:
                 _fields(row, {"observer_format", "read_only", "source_kind", "plugin_version", "game_assembly_sha256", "game_module_version_id"})
-                if type(row["observer_format"]) is not int or row["observer_format"] != 1 or row["read_only"] is not True or row["source_kind"] not in ("native", "authored_fixture") or row["plugin_version"] not in ("0.1.0", "0.1.1", "0.1.2", "0.1.3") or row["game_assembly_sha256"] != SUPPORTED_SHA256 or row["game_module_version_id"] != SUPPORTED_MVID:
+                if type(row["observer_format"]) is not int or row["observer_format"] != 1 or row["read_only"] is not True or row["source_kind"] not in ("native", "authored_fixture") or row["plugin_version"] not in ("0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.2.0") or row["game_assembly_sha256"] != SUPPORTED_SHA256 or row["game_module_version_id"] != SUPPORTED_MVID:
                     raise ValueError("unsupported_observer_provenance")
                 header = row
             elif "profile_id" in row:
@@ -196,7 +219,7 @@ def summarize(path: Path) -> dict:
                 expected = {"sub_ai_gate", "aircraft_ai_player", "experimental_aircraft_ai", "advanced_evasion", "enemy_control", "aircraft_missile_evasion"}
                 if header["plugin_version"] != "0.1.0":
                     expected |= {"nato_unit_names", "unit_metadata_cache_version"}
-                if header["plugin_version"] == "0.1.3": expected.add("unit_catalog_revision")
+                if header["plugin_version"] in {"0.1.3", "0.2.0"}: expected.add("unit_catalog_revision")
                 if type(settings) is not list or len(settings) != len(expected) or any(type(s) is not dict or not _token(s.get("code")) for s in settings) or {s["code"] for s in settings} != expected:
                     raise ValueError("invalid_setting_declaration")
                 for setting in settings:
@@ -214,7 +237,7 @@ def summarize(path: Path) -> dict:
                         raise ValueError("invalid_native_setting")
                 profile = row; profiles += 1
             elif "snapshot_sequence" in row:
-                _observation(row, profile, header["plugin_version"] != "0.1.0")
+                _observation(row, profile, header["plugin_version"] != "0.1.0", header["plugin_version"] == "0.2.0")
                 if row["snapshot_sequence"] <= previous_sequence or (session is not None and row["session_id"] != session):
                     raise ValueError("stale_export_identity")
                 session, previous_sequence = row["session_id"], row["snapshot_sequence"]
@@ -230,7 +253,7 @@ def summarize(path: Path) -> dict:
                 classified += sum("classification" in c for c in row["contacts"])
                 latest_tracks = {c["track_id"]: "classification" in c for c in row["contacts"]}
             elif "classification_diagnostics" in row:
-                if header["plugin_version"] not in {"0.1.2", "0.1.3"}:
+                if header["plugin_version"] not in {"0.1.2", "0.1.3", "0.2.0"}:
                     raise ValueError("unexpected_diagnostic_version")
                 _fields(row, {"classification_diagnostics"}); diagnostic = row["classification_diagnostics"]
                 _fields(diagnostic, {"snapshot_sequence", "scene_generation", "states"})
@@ -250,7 +273,7 @@ def summarize(path: Path) -> dict:
             elif row.get("capture_state") == "stopped":
                 _fields(row, {"capture_state", "reason_code"})
                 allowed_stops = {"stopped", "outputlimit", "sourcefault", "unsupportedassembly", "bindingfailed", "workerfault"}
-                if header["plugin_version"] in {"0.1.2", "0.1.3"}: allowed_stops |= {"hostrequested", "watchdogexpired"}
+                if header["plugin_version"] in {"0.1.2", "0.1.3", "0.2.0"}: allowed_stops |= {"hostrequested", "watchdogexpired"}
                 if row["reason_code"] not in allowed_stops:
                     raise ValueError("invalid_stop_marker")
                 footer = row["reason_code"]

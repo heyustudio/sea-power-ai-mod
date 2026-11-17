@@ -9,9 +9,11 @@ public enum MovementOwner { Unknown = 0, NativeRoute = 1, NativeProsecution = 2,
 public enum NavigationAdmission { Reject = 0, Apply = 1, Defer = 2, RequiresExplicitHandoff = 3 }
 public enum ObservationLane { Unknown = 0, ControlledSideKnowledge = 1, Diagnostic = 2, Referee = 3 }
 public enum ContactAffiliation { Unknown = 0, Friendly = 1, Neutral = 2, Hostile = 3 }
-public enum AffiliationBasis { Unknown = 0, SensorAssessment = 1, ReleasedIntelligence = 2, OperatorDesignation = 3 }
+public enum AffiliationBasis { Unknown = 0, SensorAssessment = 1, ReleasedIntelligence = 2, OperatorDesignation = 3, ControlledSidePlot = 4 }
 public enum ContactLocationKind { Unknown = 0, PositionEstimate = 1, BearingOnly = 2 }
 public enum ClassificationBasis { Unknown = 0, ControlledSidePlot = 1, ReleasedIntelligence = 2, OperatorDesignation = 3 }
+public enum ContactTrackState {Unknown=0,Tracking=1,Dormant=2,Lost=3}
+public enum ContactIdentification {Unknown=0,Detected=1,Classified=2,Identified=3}
 public enum UnitKind { Unknown = 0, Surface = 1, Submarine = 2, Aircraft = 3, Helicopter = 4, Land = 5 }
 public enum ControlRole { Unknown = 0, PlayerBenchmark = 1, Adversary = 2 }
 public enum ExecutionScope { Unknown = 0, ControlledUnits = 1, WholeControlledSideExperiment = 2 }
@@ -147,6 +149,45 @@ public sealed class ContactClassification : StrictMessage
     // Display-level assessment, NOT a native asset/class ID, true type, species or allegiance.
     [DataMember(Name = "label", IsRequired = true)] public string Label { get; set; } = "";
     [DataMember(Name = "basis", IsRequired = true)] public ClassificationBasis Basis { get; set; }
+    [DataMember(Name = "detail_label", EmitDefaultValue = false)] public string? DetailLabel {get;set;}
+}
+
+[DataContract]
+public sealed class ContactDetection : StrictMessage
+{
+    [DataMember(Name="observer_actor_id",EmitDefaultValue=false)] public string? ObserverActorId {get;set;}
+    [DataMember(Name="observer_label",EmitDefaultValue=false)] public string? ObserverLabel {get;set;}
+    [DataMember(Name="sensor_label",IsRequired=true)] public string SensorLabel {get;set;}="";
+    [DataMember(Name="age_sim_s",IsRequired=true)] public double? AgeSimulationSeconds {get;set;}
+}
+
+[DataContract]
+public sealed class ContactDetails : StrictMessage
+{
+    [DataMember(Name="track_state",IsRequired=true)] public ContactTrackState TrackState {get;set;}
+    [DataMember(Name="identification",IsRequired=true)] public ContactIdentification Identification {get;set;}
+    [DataMember(Name="signal_strength_db",EmitDefaultValue=false)] public double? SignalStrengthDecibels {get;set;}
+    [DataMember(Name="detections",IsRequired=true)] public ContactDetection[] Detections {get;set;}=Array.Empty<ContactDetection>();
+    [DataMember(Name="detections_known",IsRequired=true)] public bool DetectionsKnown {get;set;}
+}
+
+[DataContract]
+public sealed class ContactUncertaintyEllipse : StrictMessage
+{
+    [DataMember(Name="semi_major_nmi",IsRequired=true)] public double SemiMajorNauticalMiles {get;set;}
+    [DataMember(Name="semi_minor_nmi",IsRequired=true)] public double SemiMinorNauticalMiles {get;set;}
+    [DataMember(Name="major_axis_true_deg",IsRequired=true)] public double MajorAxisTrueDegrees {get;set;}
+    [DataMember(Name="confidence_probability",IsRequired=true)] public double? ConfidenceProbability {get;set;}
+}
+
+[DataContract]
+public sealed class ContactBearingSector : StrictMessage
+{
+    [DataMember(Name="origin_estimate",IsRequired=true)] public GeoPoint OriginEstimate {get;set;}=new GeoPoint();
+    [DataMember(Name="bearing_true_deg",IsRequired=true)] public double BearingTrueDegrees {get;set;}
+    [DataMember(Name="half_width_deg",IsRequired=true)] public double HalfWidthDegrees {get;set;}
+    // Display extent is not an observed range to the target.
+    [DataMember(Name="display_range_nmi",IsRequired=true)] public double? DisplayRangeNauticalMiles {get;set;}
 }
 
 [DataContract]
@@ -163,6 +204,9 @@ public sealed class ContactObservation : StrictMessage
     [DataMember(Name = "bearing_deg", EmitDefaultValue = false)] public double? BearingDegrees { get; set; }
     [DataMember(Name = "bearing_from_actor_id", EmitDefaultValue = false)] public string? BearingFromActorId { get; set; }
     [DataMember(Name = "classification", EmitDefaultValue = false)] public ContactClassification? Classification { get; set; }
+    [DataMember(Name="details",EmitDefaultValue=false)] public ContactDetails? Details {get;set;}
+    [DataMember(Name="uncertainty_ellipse",EmitDefaultValue=false)] public ContactUncertaintyEllipse? UncertaintyEllipse {get;set;}
+    [DataMember(Name="bearing_sector",EmitDefaultValue=false)] public ContactBearingSector? BearingSector {get;set;}
 }
 
 [DataContract]
@@ -174,6 +218,13 @@ public sealed class ObservationEnvelope : StampedMessage
     [DataMember(Name = "lane", IsRequired = true)] public ObservationLane Lane { get; set; }
     [DataMember(Name = "own_units", IsRequired = true)] public OwnUnitObservation[] OwnUnits { get; set; } = Array.Empty<OwnUnitObservation>();
     [DataMember(Name = "contacts", IsRequired = true)] public ContactObservation[] Contacts { get; set; } = Array.Empty<ContactObservation>();
+}
+
+[DataContract]
+public sealed class ObservationInvalidation : StampedMessage
+{
+    [DataMember(Name = "last_snapshot_sequence", IsRequired = true)] public long LastSnapshotSequence {get;set;}
+    [DataMember(Name = "reason_code", IsRequired = true)] public string ReasonCode {get;set;} = "";
 }
 
 [DataContract]

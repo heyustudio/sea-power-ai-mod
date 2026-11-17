@@ -19,11 +19,12 @@ internal sealed class PlayerPlotClassificationReader
     internal const int MaximumCachedClasses=128, MaximumNewClassesPerCapture=16;
     // Public metadata namespaces for this pinned build, not a unit's hidden folder/type.
     private static readonly string[] Folders={"aircraft","ammunition","biologic","land_units","vessels"};
-    private readonly Member identified, boolean, reportedClass, classValue, variants, displayName, natoNames, cacheVersion, metadataInstance, unitData, catalogRevision, tupleMetadata;
+    private readonly Member identified, boolean, reportedClass, classValue, variants, displayName, detailName, natoNames, cacheVersion, metadataInstance, unitData, catalogRevision, tupleMetadata;
     private readonly MethodInfo optionsExist, metadataExist;
     private readonly ConstructorInfo catalogKey;
     private IDictionary? catalog;
     private readonly Dictionary<string,string> labels=new Dictionary<string,string>(StringComparer.Ordinal);
+    private readonly Dictionary<string,string?> details=new Dictionary<string,string?>(StringComparer.Ordinal);
     private readonly HashSet<string> attempted=new HashSet<string>(StringComparer.Ordinal);
     public bool? NatoNamesEnabled {get;private set;}
     public int MetadataVersion {get;private set;}
@@ -40,6 +41,7 @@ internal sealed class PlayerPlotClassificationReader
         if (classValue.ValueType!=typeof(string)) throw new InvalidOperationException("unsupported_class_shape");
         variants=NativePlayerObservationSource.Bind(parameters,"_variants");
         displayName=NativePlayerObservationSource.Bind(game.GetType("SeaPower.VariantInfo",true)!,"ClassName");
+        detailName=NativePlayerObservationSource.Bind(game.GetType("SeaPower.VariantInfo",true)!,"DefaultName");
         natoNames=NativePlayerObservationSource.Bind(options,"NatoUnitNamesEnabled");
         cacheVersion=NativePlayerObservationSource.Bind(game.GetType("SeaPower.IniHandler",true)!,"CacheVersion");
         Type singleton=game.GetType("SeaPower.Singleton`1",true)!.MakeGenericType(options);
@@ -56,7 +58,7 @@ internal sealed class PlayerPlotClassificationReader
         if (optionsExist.ReturnType!=typeof(bool) || metadataExist.ReturnType!=typeof(bool) || tupleMetadata.ValueType!=parameters || displayName.ValueType!=typeof(string))
             throw new InvalidOperationException("unsupported_class_metadata_shape");
     }
-    public void Clear() {labels.Clear();attempted.Clear();}
+    public void Clear() {labels.Clear();details.Clear();attempted.Clear();}
     public void BeginCapture()
     {
         // Guard every singleton getter. Read the UI's loaded dictionary directly: FindCached
@@ -90,7 +92,7 @@ internal sealed class PlayerPlotClassificationReader
         {
             availability=ClassificationAvailability.DeferredByBudget;
             if (labels.Count>=MaximumCachedClasses || attempted.Count>=MaximumNewClassesPerCapture || !attempted.Add(code)) return null;
-            string? found=null;
+            string? found=null,foundDetail=null;bool detailConflict=false;bool firstDetail=true;
             foreach (string folder in Folders)
             {
                 object key=catalogKey.Invoke(new object[] {folder,code});
@@ -107,15 +109,19 @@ internal sealed class PlayerPlotClassificationReader
                 if (!ContractValidation.Classification(assessment)) return null;
                 availability=ClassificationAvailability.AmbiguousDisplayLabel;
                 if (found!=null && !string.Equals(found,candidate,StringComparison.Ordinal)) return null;
+                string? detail=detailName.Read(defaults["Default"]) as string;
+                if (string.IsNullOrWhiteSpace(detail) || detail==candidate || !ContractValidation.Classification(new ContactClassification {Label=candidate!,Basis=ClassificationBasis.ControlledSidePlot,DetailLabel=detail})) detail=null;
+                if (!firstDetail && detail!=foundDetail) detailConflict=true;
+                foundDetail=detail;firstDetail=false;
                 found=candidate;
             }
             availability=ClassificationAvailability.NoCatalogMatch;
             if (found==null) return null;
-            label=found;labels.Add(code,label);
+            label=found;labels.Add(code,label);details.Add(code,detailConflict ? null : foundDetail);
         }
-        // Only the generic display label leaves this reader. Raw IDs may disclose species,
-        // variant, nationality or other details not shown by the player UI (e.g. "Whale").
+        // Only public Default display labels leave this reader. Raw IDs/actual variants
+        // are never substitutes for the map/details UI's released identification.
         availability=ClassificationAvailability.LabelEmitted;
-        return new ContactClassification {Label=label,Basis=ClassificationBasis.ControlledSidePlot};
+        return new ContactClassification {Label=label,Basis=ClassificationBasis.ControlledSidePlot,DetailLabel=details[code]};
     }
 }
