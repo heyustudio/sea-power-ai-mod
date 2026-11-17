@@ -2,6 +2,12 @@
 
 **Planning status:** this document preserves research and evaluation rationale. The [canonical roadmap #1](https://github.com/heyustudio/sea-power-ai-mod/issues/1) and linked issues now own actionable scope, dependencies, acceptance criteria and status. Select an issue before implementation; this research is not authorization to install/launch the game or run paid evaluations.
 
+**Current delivery order:** first establish **Terra-only direct group control**, one issued course of action per group with no option menus or Decision-1 dependency; review every **60 simulated seconds**, medium reasoning,272K compact context. Reuse #58's provider/generation work, #60's controlled runtime/API and #57's native group support. Tune prompts/harness/native integration, not weights. The hierarchy below becomes a **later** cost/responsiveness optimization (#59), not a prerequisite for the first supported-capability assessment. Preserve the Terra-only baseline and measure any benefit when Decision-1 is introduced. One review call stays in flight; at achieved10x the nominal interval is six wall seconds, not validated10x behavior or permission to queue calls.
+
+**Phase-1 program format:** strict structured-output **JSON programs**, not arbitrary source wrapped in JSON. #58/#60 start with a small trusted sequence/call/wait/condition interpreter and explicit task/result references over admitted native APIs; add bounded repetition/parallelism only for real needs. This **replaces**, rather than stacks on, the general-purpose language/worker/sandbox proposal. Deterministic interpretation still permits model-authored composition and reusable JSON helpers, not a closed complete-tactic menu. Evaluate structure, reference/capability admission, interpreter progress/unknowns/timeouts/cleanup, native effects and tactical outcomes separately. No `eval`/`exec`/source-code escape node; schema validity or old assignment-JSON probes do not establish this capability. No universal compiler/language/verifier project before the first supported program.
+
+**Architecture update — 17 November:** evaluate **one hierarchical command structure**: Terra is the theater commander/behavior author; each unit group has its own persistent logical Decision-1 commander. Terra generates natural-language courses of action backed by executable programs, not merely assignments or single-unit commands. Group commanders select/continue programs or explicitly request updated options; a controlled external runtime mediates real native operations. Skills/templates are reusable references/helpers, not a closed deterministic tactical menu. Defaults remain medium reasoning, **300 simulated seconds** between routine option reviews plus **group Decision-1 escalation**, and **272K** compact theater/group context. Five minutes is not automatic program expiry or restart. See [architecture](docs/ARCHITECTURE.md#hierarchical-planning-policy--agreed-direction-not-yet-integrated), [generation #58](https://github.com/heyustudio/sea-power-ai-mod/issues/58), [group orchestration #59](https://github.com/heyustudio/sea-power-ai-mod/issues/59), [runtime #60](https://github.com/heyustudio/sea-power-ai-mod/issues/60) and [native group support #57](https://github.com/heyustudio/sea-power-ai-mod/issues/57). Historical snapshot/API results did not generate/run such programs or establish this hierarchy.
+
 **Player-role correction:** the [16 November automation audit](research/PLAYER_SIDE_AUTOMATION_AUDIT_2026-11-16.md), tracked in [#29](https://github.com/heyustudio/sea-power-ai-mod/issues/29), shows that several opponent-native reactions and task producers are gated off for players. “Keep immediate reactions local” is a design requirement, not evidence that the game supplies every player reaction. Preserve verified automation, explicitly allocate missing manual responsibilities and freeze/attribute any added harness assistance in experiments. No broad debug-AI/ownership toggles are part of the baseline.
 
 Research date: **16 November 2026**. Target: installed Sea Power **0.9.2 / build 261113**, Steam build **26651831**. Scope remains private entertainment and automated testing of a video-game mod, not professional operational simulation.
@@ -12,21 +18,21 @@ Research date: **16 November 2026**. Target: installed Sea Power **0.9.2 / build
 
 ## 1. Recommendation
 
-**Current goal: determine whether the decision model can perform commander tasks, and improve the system by tuning prompts and harness—not model weights.** Let one commander play the authored player role against the original opponent in existing scenarios and campaign-mission instances. Preserve the authored environment, scripts, objectives and scoring.
+**Current goal: determine the supported capabilities of Terra-authored behaviors, group Decision-1 selection, controlled execution and native game systems; improve prompts/helpers/harness, not weights.** Let one theater command structure play the authored player role against the original opponent in existing scenarios and campaign-mission instances. Preserve the authored environment, scripts, objectives and scoring.
 
-The built-in content is a **benchmark and learning curriculum**, not material to convert into AI-adversary scenarios. The goal is one generic commander/task interface driven by natural-language objectives and directives, without mission-name conditionals or scenario-specific tactical solutions.
+The built-in content is a **benchmark and learning curriculum**, not material to convert into AI-adversary scenarios. Use a generic controlled game API and program lifecycle without human-coded mission-name tactical walkthroughs. Terra-generated programs tailored to the current mission are legitimate model decisions, not forbidden scenario-specific harness code; record their origin and do not attribute their logic solely to Decision-1 or native automation.
 
 Current scope:
 
 1. Player-side observation/command adapter and automated episode runner.
 2. Representative task-family coverage, including changing objectives and legitimate intelligence updates.
-3. Controlled prompt/harness experiments, automatic improvement and held-out capability evaluation.
+3. Controlled planner/tactical prompt and harness experiments, optional later automatic improvement, and held-out capability evaluation.
 4. An evidence-based capability gate: report what works, what fails, and whether the model or harness is the limiting component.
 5. **Only after that gate:** design new scenarios from scratch with the capable commander as the adversary, rather than replacing scripts in native scenarios.
 
 **Out of scope:** conversion of native scenarios, enemy-script takeover, weight updates, self-play, opposing commander instances and league infrastructure. Two-sided play is a future follow-up, not a phase or prerequisite of this plan; see [FUTURE_FOLLOWUPS.md](FUTURE_FOLLOWUPS.md).
 
-This scope supersedes the earlier takeover/self-play sequence. A tiny game-integration smoke test remains useful, but broad capability evaluation is the purpose of the current work, not an optional later feature. API probe and grounded snapshot-evaluation tooling exist, including frozen split/strategy selection and artifact verification. No player game adapter, live game episodes, weight updates or iterative prompt-search runs have yet been implemented/executed.
+This scope supersedes the earlier takeover/self-play and decision-only global-planning sequences. Narrow native surface-command, operator-task and objective-conditioned no-order pilots now exist; see [README status](README.md#status). They are not autonomous whole-mission or hierarchical two-model results. The historical API/snapshot tooling and frozen split/strategy evidence remain useful within their limits. No weight updates or iterative prompt-search run is implied; the next useful increment is mission-grounded planning/execution, not a broader audit or repeated passed smoke.
 
 ## 2. What was actually audited
 
@@ -175,7 +181,7 @@ The corpus supplies one authored player role per mission, which is exactly the r
 
 ## 6. Required reusable task families
 
-To support typical missions with the same code, implement a capability-aware task library—not a solver that only knows move/attack.
+Expose capability-aware native primitives and reusable helper skills that Terra can compose into executable multi-step behaviors. The families below guide native capability coverage, **not a closed catalog of complete tactics or a requirement to implement every family first**. Terra may generate new sequencing/conditions/coordination; it cannot invent a missing native operation or bypass authority/information limits.
 
 | Family | Typical requirements |
 |---|---|
@@ -220,10 +226,11 @@ Unchanged native scenario / scripted opponent / mission rules
                          ↕
               Player-side observation and command adapter
                          ↕
-              One commander + generic task harness
-              Natural-language goals + grid/sector summaries
-              Batched parallel atomic judgments
-              Coordinated native-task execution
+              One hierarchical commander + generic task harness
+              Terra theater: per-group described executable programs
+              Theater memory + persistent group/program commitments
+              Logical Decision-1 per group: select/continue/escalate
+              Controlled program runtime -> one native-admission owner
                          ↓
               Outcome and failure traces
                          ↓
@@ -232,9 +239,9 @@ Unchanged native scenario / scripted opponent / mission rules
               New version tested in separate runs
 ```
 
-Only one model-driven commander participates in an episode. Candidate and incumbent versions play the same player role in separate comparable runs against the original scenario opponent. Parallel decisions within the commander remain a core design principle; they do not require multiple opposing commanders.
+Only one model-driven theater command structure participates in an episode; it contains the logical group commanders. Candidate and incumbent versions play the same player role in separate comparable runs against the original scenario opponent. Compatible group judgments may share a deployment/batch without sharing mutable execution state. This is not opposing model commanders or self-play.
 
-The primary question is **whether the decision model is capable for a defined task profile with a reasonable generic harness**. Diagnose missing skills, bad observations, poor candidate coverage, model judgment errors and native task failures separately. Do not automatically attribute every defeat to the model, or every success to it.
+The primary question is **whether this hierarchy supports a defined task profile with a reasonable generic runtime/API**. Diagnose Terra strategy/program/description errors, group selection/escalation errors, missing native primitives, runtime/lifecycle/resource defects and native failures separately. Freeze both providers/prompts, reasoning effort, theater/group memory, option/program/helper versions, actual selected executions, cadence/escalation semantics, budgets and native profile. A valid JSON envelope, compilable program or Running task is not effect/satisfaction/mission success. Attribute generated code, authored helpers, Decision-1 selection, host lifecycle and native execution; use targeted comparisons, not an exhaustive campaign.
 
 Use ablations where helpful: the same observations/candidates/executor with a simple deterministic selector versus the model; prompt variants with a fixed harness; and harness variants with a fixed model/prompt. Freeze interfaces, evaluator and privileges for each comparison. An indefinitely expanding hand-coded tactical policy that renders the model irrelevant is not evidence of model capability.
 
@@ -253,11 +260,11 @@ Audited `GameTime` code establishes:
 
 Thus **20×/50×/100× is not simply identical 1× gameplay executed faster**. Even at or below 10×, different timing, load and RNG call order can affect outcomes.
 
-Recommended testing:
+Later/as-needed compression validation (not a prerequisite for the first useful1x hierarchy):
 
 1. Establish correctness at **1×** in small representative engagements.
-2. Start routine automation at **5×**.
-3. Validate **10×** across surface, air-defense, airstrike and submarine cases, including frame-time and timestep telemetry.
+2. Test **5×** only when useful for the selected supported workload.
+3. Validate **10×** for the selected supported workload before claiming its outcomes/fidelity; broaden task families only as supported. A300-simulation-second planning interval is30 wall seconds at achieved10x, not a runtime acceptance result.
 4. Treat higher compression as a separate approximate test tier until its biases are measured. Never promote a policy solely because it wins at 100×.
 
 Measure achieved **simulation-seconds per wall-second**, not only the UI's requested factor. Fix graphics/settings/time mode per comparison and record timestep adaptation, slowdowns and radio-forced changes.
@@ -304,7 +311,7 @@ Use an immutable episode manifest containing:
 - Campaign-state snapshot, deployed forces, stores, proficiency and difficulty.
 - Player briefing, authorized objective/event specification and evaluation mode.
 - Initial world/randomization settings, known RNG seeds/states where accessible.
-- Commander/prompt/harness/model versions and request/decision budgets.
+- Theater/group provider and prompt versions, reasoning effort, memory/compaction, generated option/program/helper versions and provenance, selected execution identities, runtime/API profile, context/input/output budgets, routine review/group escalation semantics and bounded shared request scheduling.
 - Compression mode, decision cadence, timeout and terminal rules.
 
 Dynamic generation can use a separate `System.Random` seeded by `BuildSeed`; campaign mission generation also resolves player slots/rosters. Seed or freeze **generation before launch**, not just the combat RNG afterward. Preserve actual resolved content for paired comparisons, and also test new generations for generalization.
@@ -367,7 +374,7 @@ Validation on held-out mission families against their original opponents
 Promote only if improvement and reliability criteria pass
 ```
 
-Use a generative reflection model or coding agent between runs; Decision-1 does not generate its own revised prompts or explanations. GEPA is a useful candidate framework because it can optimize textual components of arbitrary systems from rollout scores plus execution feedback through a custom adapter. It is not evidence that Sea Power will improve by a particular amount or with a particular number of runs.
+The online reasoning planner is **not** this optional between-run optimizer. If automatic improvement is later useful and authorized, use a generative reflection model or coding agent between runs; Decision-1 does not generate its own revised prompts or explanations. GEPA is a candidate framework for textual optimization from rollout scores plus execution feedback, not a requirement for the first commander or evidence of expected gains.
 
 Logs should distinguish perception errors, bad candidate generation, poor model judgments, allocation conflicts, native task rejection, engine/script interference and evaluator defects. Do not train prompts to compensate for a broken actuator or biased score.
 
@@ -398,6 +405,8 @@ Before tuning, define the supported task profile, acceptable error rates, evalua
 The gate for new AI-adversary scenarios is demonstrated performance on representative held-out tasks, reliable legal execution, no information leaks, acceptable live latency/cost and a clear statement of unsupported tasks. The exact numerical thresholds should be chosen from measured baselines and desired gameplay, not invented before any runs.
 
 ## 13. Revised development sequence and gates
+
+**Current implementation order:** co-design #58 direct Terra group-command generation/60-simulation-second feedback loop and #60 controlled runtime/API on supported surface primitives; extend #57 native group execution. No Decision-1/option-generation dependency in phase1. Continue #12 grounding and needed #3/#6-#10/#33 boundaries, then #13/#16 outcomes and #17/#19 a declared Terra-only assessment. Introduce #59's group selectors/options afterward and compare against that baseline. Preserve useful provider/bridge WIP without freezing an assignments-only prototype as the final programmable interface. No full ASW/air library, skill catalog, optimizer, compression certification or campaign runner prerequisite. Sections A-E below describe broader evidence progression, not extra gates.
 
 ### A. Corpus/specification and task contracts
 
