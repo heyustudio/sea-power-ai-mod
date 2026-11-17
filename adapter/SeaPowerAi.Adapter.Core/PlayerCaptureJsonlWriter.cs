@@ -6,13 +6,13 @@ using SeaPowerAi.Contracts;
 
 namespace SeaPowerAi.Adapter.Core;
 
-public enum ObserverStopReason { Stopped, OutputLimit, SourceFault, UnsupportedAssembly, BindingFailed, WorkerFault }
+public enum ObserverStopReason { Stopped, OutputLimit, SourceFault, UnsupportedAssembly, BindingFailed, WorkerFault, HostRequested, WatchdogExpired }
 public enum CaptureProvenance { Native, AuthoredFixture }
 
 /// <summary>Worker-only private smoke export, NOT a transport or a model-input file format.</summary>
 public sealed class PlayerCaptureJsonlWriter : IDisposable
 {
-    public const string PluginVersion="0.1.1";
+    public const string PluginVersion="0.1.2";
     public const int MaximumExportBytes=16*1024*1024;
     private const int FooterReserve=256;
     private readonly StreamWriter writer;
@@ -51,10 +51,11 @@ public sealed class PlayerCaptureJsonlWriter : IDisposable
             // Encode/validate the entire bounded batch before writing any of it.
             string data=Encoding.UTF8.GetString(ContractJson.Encode(observation));
             string? declaration=previousProfile==profile.ProfileId ? null : Encoding.UTF8.GetString(ContractJson.Encode(profile));
-            long length=Encoding.UTF8.GetByteCount(data)+1+(declaration==null ? 0 : Encoding.UTF8.GetByteCount(declaration)+1);
+            string diagnostics=Diagnostics(capture);
+            long length=Encoding.UTF8.GetByteCount(data)+1+Encoding.UTF8.GetByteCount(diagnostics)+1+(declaration==null ? 0 : Encoding.UTF8.GetByteCount(declaration)+1);
             if (bytes+length>maximumBytes-FooterReserve) {Complete(ObserverStopReason.OutputLimit);return false;}
             if (declaration!=null) {Line(declaration);previousProfile=profile.ProfileId;}
-            Line(data);previousMarker=null;
+            Line(data);Line(diagnostics);previousMarker=null;
         }
         else
         {
@@ -69,6 +70,22 @@ public sealed class PlayerCaptureJsonlWriter : IDisposable
             Line(line);previousMarker=marker;sawFault|=capture.State==CaptureState.Fault;
         }
         writer.Flush();return true;
+    }
+    private static string Diagnostics(PlayerCapture capture)
+    {
+        if (capture.ClassificationDiagnostics.Length>ContractValidation.MaximumContacts) throw new InvalidDataException("diagnostic_limit");
+        var value=new StringBuilder("{\"classification_diagnostics\":{\"snapshot_sequence\":");
+        value.Append(capture.Observation!.SnapshotSequence.ToString(CultureInfo.InvariantCulture));
+        value.Append(",\"scene_generation\":").Append(capture.SceneGeneration.ToString(CultureInfo.InvariantCulture)).Append(",\"states\":[");
+        for (int i=0;i<capture.ClassificationDiagnostics.Length;i++)
+        {
+            var item=capture.ClassificationDiagnostics[i];
+            if (!Enum.IsDefined(typeof(ClassificationAvailability),item.Availability) || i>=capture.Observation.Contacts.Length ||
+                item.TrackId!=capture.Observation.Contacts[i].TrackId) throw new InvalidDataException("invalid_diagnostic");
+            if (i!=0) value.Append(',');
+            value.Append("{\"track_id\":\"").Append(item.TrackId).Append("\",\"state\":\"").Append(item.Availability.ToString().ToLowerInvariant()).Append("\"}");
+        }
+        return value.Append("]}}").ToString();
     }
     public void Complete(ObserverStopReason reason=ObserverStopReason.Stopped)
     {

@@ -117,8 +117,13 @@ class PlayerObserverTests(unittest.TestCase):
         self.assertEqual(built["DISPLAY"], ":0")
         for key in ("SPAI_SIDE_WIDE_CONSENT", "SPAI_TRANSIT_HANDOFF", "AZURE_API_KEY", "ACCESS_TOKEN"):
             self.assertNotIn(key, built)
-        for duration in (0, 601, True):
+        for duration in (0, 3601, True):
             with self.assertRaises(ValueError): launch_environment({}, Path("/s"), Path("/g"), Path("/o"), duration)
+        with tempfile.TemporaryDirectory() as name:
+            marker = Path(name) / "stop"
+            self.assertIn("SPAI_PLAYER_OBSERVER_STOP_FILE", launch_environment({}, Path("/s"), Path("/g"), Path("/o"), 3600, marker))
+            marker.write_text("stop")
+            with self.assertRaises(ValueError): launch_environment({}, Path("/s"), Path("/g"), Path("/o"), 3600, marker)
 
     def test_missing_install_cannot_launch_game(self):
         with tempfile.TemporaryDirectory() as name:
@@ -175,6 +180,24 @@ class PlayerObserverTests(unittest.TestCase):
         for version in ("not-a-counter", "2147483648", None):
             values = classified_rows(); values[1]["native_settings"][-1]["value"] = version
             with self.assertRaises(ValueError): self.summarize_rows(values)
+
+    def test_diagnostics_are_separate_private_records_with_versioned_reason_codes(self):
+        values = classified_rows(); values[0]["plugin_version"] = "0.1.2"
+        values.insert(3, {"classification_diagnostics": {"snapshot_sequence": 1, "scene_generation": 1,
+                        "states": [{"track_id": "track-7001", "state": "notidentified"}]}})
+        values.insert(5, {"classification_diagnostics": {"snapshot_sequence": 2, "scene_generation": 1,
+                        "states": [{"track_id": "track-7001", "state": "labelemitted"}]}})
+        values[-1]["reason_code"] = "hostrequested"
+        summary = self.summarize_rows(values)
+        self.assertEqual(summary["classification_availability_counts"], {"notidentified": 1, "labelemitted": 1})
+        self.assertTrue(summary["evidence_stop_requested"])
+        self.assertFalse(summary["gameplay_readiness_verified"])
+        self.assertNotIn("track-7001", json.dumps(summary))
+        values[-1]["reason_code"] = "watchdogexpired"
+        self.assertTrue(self.summarize_rows(values)["watchdog_reached"])
+        self.assertFalse(self.summarize_rows(values)["evidence_stop_requested"])
+        values[3]["classification_diagnostics"]["states"][0]["raw_class_id"] = "hidden"
+        with self.assertRaises(ValueError): self.summarize_rows(values)
 
     def test_paused_or_truncated_exports_never_claim_complete_gameplay(self):
         values = rows(); values[3]["simulation_s"] = 30

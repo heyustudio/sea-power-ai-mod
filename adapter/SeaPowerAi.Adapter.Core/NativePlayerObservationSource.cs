@@ -11,6 +11,14 @@ namespace SeaPowerAi.Adapter.Core;
 
 public enum CaptureState { Waiting, Snapshot, Fault }
 
+/// <summary>Private observer diagnostics only; never part of a model-bound observation DTO.</summary>
+public sealed class ClassificationDiagnostic
+{
+    public string TrackId {get;}
+    public ClassificationAvailability Availability {get;}
+    internal ClassificationDiagnostic(string trackId,ClassificationAvailability availability) {TrackId=trackId;Availability=availability;}
+}
+
 /// <summary>Detached data only. Freeze after publication; never put native objects in this worker mailbox.</summary>
 public sealed class PlayerCapture
 {
@@ -19,8 +27,10 @@ public sealed class PlayerCapture
     public long SceneGeneration { get; }
     public ObservationEnvelope? Observation { get; }
     public ExecutionProfileDeclaration? Profile { get; }
-    internal PlayerCapture(CaptureState state, string reason, long generation, ObservationEnvelope? observation = null, ExecutionProfileDeclaration? profile = null)
-    { State=state; ReasonCode=reason; SceneGeneration=generation; Observation=observation; Profile=profile; }
+    public ClassificationDiagnostic[] ClassificationDiagnostics {get;}
+    internal PlayerCapture(CaptureState state, string reason, long generation, ObservationEnvelope? observation = null, ExecutionProfileDeclaration? profile = null,
+        ClassificationDiagnostic[]? diagnostics=null)
+    { State=state; ReasonCode=reason; SceneGeneration=generation; Observation=observation; Profile=profile; ClassificationDiagnostics=diagnostics ?? Array.Empty<ClassificationDiagnostic>(); }
 }
 
 /// <summary>
@@ -205,6 +215,7 @@ public sealed class NativePlayerObservationSource
                 Navigation=Unsupported(),Speed=Unsupported(),CancelOwnTask=Unsupported(),ExclusiveNavigationHandoff=Unsupported(),OwnedTasksKnown=true});
         }
         var contacts=new List<ContactObservation>(Math.Min(plots.Count,ContractValidation.MaximumContacts));
+        var diagnostics=new List<ClassificationDiagnostic>(contacts.Capacity);
         var trackIds=new HashSet<int>();
         foreach (object? vehicle in plots)
         {
@@ -220,15 +231,18 @@ public sealed class NativePlayerObservationSource
             // A bearing fan has no verified actor-origin mapping yet; preserve unknown location
             // rather than invent a point/range/origin or inspect raw Track/target objects.
             object? position=bearingFan.Read(vehicle)==null ? estimate.Read(vehicle) : null;
-            contacts.Add(new ContactObservation {TrackId="track-"+id.ToString(CultureInfo.InvariantCulture),AgeSimulationSeconds=null,
+            string plotId="track-"+id.ToString(CultureInfo.InvariantCulture);
+            ContactClassification? classification=classifications.Read(vehicle,out ClassificationAvailability availability);
+            diagnostics.Add(new ClassificationDiagnostic(plotId,availability));
+            contacts.Add(new ContactObservation {TrackId=plotId,AgeSimulationSeconds=null,
                 LocationKind=position==null ? ContactLocationKind.Unknown : ContactLocationKind.PositionEstimate,
-                PositionEstimate=position==null ? null : Point(tuplePoint.Read(position)),Classification=classifications.Read(vehicle)});
+                PositionEstimate=position==null ? null : Point(tuplePoint.Read(position)),Classification=classification});
         }
         actorIds=retained;
         var observation=new ObservationEnvelope {SchemaVersion=ProtocolVersion.CandidateV1,SessionId=session,SceneGeneration=generation,
             ObjectiveGeneration=0,ExecutionProfileId=profile.ProfileId,SnapshotSequence=(sequence=checked(sequence+1)),
             SimulationSeconds=seconds,SimulationRate=rate,Lane=ObservationLane.ControlledSideKnowledge,
             OwnUnits=ownRecords.ToArray(),Contacts=contacts.ToArray()};
-        return new PlayerCapture(CaptureState.Snapshot,"player_plot",generation,observation,profile);
+        return new PlayerCapture(CaptureState.Snapshot,"player_plot",generation,observation,profile,diagnostics.ToArray());
     }
 }

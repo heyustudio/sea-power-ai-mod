@@ -7,6 +7,12 @@ using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
 
 namespace SeaPowerAi.Adapter.Core;
 
+public enum ClassificationAvailability
+{
+    NotIdentified, OptionsUnavailable, NoReportedClass, InvalidReportedClass,
+    DeferredByBudget, NoCatalogMatch, NoDefaultVariant, InvalidDisplayLabel, AmbiguousDisplayLabel, LabelEmitted
+}
+
 /// <summary>Fixed read-only player-knowledge gate + public cached display-class metadata, main-thread only.</summary>
 internal sealed class PlayerPlotClassificationReader
 {
@@ -51,18 +57,24 @@ internal sealed class PlayerPlotClassificationReader
         if (names!=NatoNamesEnabled || version!=MetadataVersion) Clear();
         NatoNamesEnabled=names;MetadataVersion=version;attempted.Clear();
     }
-    public ContactClassification? Read(object vehicle)
+    public ContactClassification? Read(object vehicle,out ClassificationAvailability availability)
     {
         // IsClassified is NOT this gate in the inspected build. Never read a cached class ID
         // before the plot's Identified.Value gate, even if some internal class value exists.
-        if (NatoNamesEnabled==null || !(bool)boolean.Read(identified.Read(vehicle))!) return null;
+        availability=ClassificationAvailability.OptionsUnavailable;
+        if (NatoNamesEnabled==null) return null;
+        availability=ClassificationAvailability.NotIdentified;
+        if (!(bool)boolean.Read(identified.Read(vehicle))!) return null;
         object? sourced=reportedClass.Read(vehicle);
+        availability=ClassificationAvailability.NoReportedClass;
         if (sourced==null) return null;
         string? code=classValue.Read(sourced) as string;
+        availability=ClassificationAvailability.InvalidReportedClass;
         if (string.IsNullOrEmpty(code) || code!.Length>128) return null;
         string label;
         if (!labels.TryGetValue(code,out label))
         {
+            availability=ClassificationAvailability.DeferredByBudget;
             if (labels.Count>=MaximumCachedClasses || attempted.Count>=MaximumNewClassesPerCapture || !attempted.Add(code)) return null;
             string? found=null;
             foreach (string folder in Folders)
@@ -70,17 +82,23 @@ internal sealed class PlayerPlotClassificationReader
                 object? metadata=findCached.Invoke(null,new object[] {folder,code});
                 if (metadata==null) continue;
                 var defaults=variants.Read(metadata) as IDictionary;
+                availability=ClassificationAvailability.NoDefaultVariant;
                 if (defaults==null || !defaults.Contains("Default")) return null; // No true-object/actual-variant fallback.
                 string? candidate=displayName.Read(defaults["Default"]) as string;
                 var assessment=new ContactClassification {Label=candidate ?? "",Basis=ClassificationBasis.ControlledSidePlot};
-                if (!ContractValidation.Classification(assessment) || (found!=null && !string.Equals(found,candidate,StringComparison.Ordinal))) return null;
+                availability=ClassificationAvailability.InvalidDisplayLabel;
+                if (!ContractValidation.Classification(assessment)) return null;
+                availability=ClassificationAvailability.AmbiguousDisplayLabel;
+                if (found!=null && !string.Equals(found,candidate,StringComparison.Ordinal)) return null;
                 found=candidate;
             }
+            availability=ClassificationAvailability.NoCatalogMatch;
             if (found==null) return null;
             label=found;labels.Add(code,label);
         }
         // Only the generic display label leaves this reader. Raw IDs may disclose species,
         // variant, nationality or other details not shown by the player UI (e.g. "Whale").
+        availability=ClassificationAvailability.LabelEmitted;
         return new ContactClassification {Label=label,Basis=ClassificationBasis.ControlledSidePlot};
     }
 }

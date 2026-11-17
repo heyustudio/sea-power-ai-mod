@@ -19,17 +19,20 @@ public sealed class PlayerObserverPlugin : BaseUnityPlugin
     private readonly Stopwatch lifetime=new Stopwatch();
     private Thread? worker;
     private volatile NativePlayerObservationSource? source;
-    private volatile bool stopping, workerFinished, failed;
+    private volatile bool stopping, workerFinished, failed, stopRequested;
     private double nextCapture, duration;
-    private string output="";
+    private string output="",stopFile="";
+    private ObserverStopReason stopReason=ObserverStopReason.Stopped;
 
     private void Awake()
     {
         output=Environment.GetEnvironmentVariable("SPAI_PLAYER_OBSERVER_OUTPUT") ?? "";
         if (Environment.GetEnvironmentVariable("SPAI_PLAYER_OBSERVER")!="yes" || !Path.IsPathRooted(output)) {enabled=false;return;}
+        stopFile=Environment.GetEnvironmentVariable("SPAI_PLAYER_OBSERVER_STOP_FILE") ?? "";
+        if (stopFile.Length!=0 && !Path.IsPathRooted(stopFile)) {enabled=false;return;}
         double requested;
         duration=double.TryParse(Environment.GetEnvironmentVariable("SPAI_PLAYER_OBSERVER_SECONDS"),NumberStyles.Float,CultureInfo.InvariantCulture,out requested) &&
-            !double.IsNaN(requested) && !double.IsInfinity(requested) ? Math.Max(10,Math.Min(600,requested)) : 300;
+            !double.IsNaN(requested) && !double.IsInfinity(requested) ? Math.Max(10,Math.Min(3600,requested)) : 3600;
         Assembly? game=null;
         foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies()) if (assembly.GetName().Name=="Seapower-Scripts") game=assembly;
         if (game==null) {enabled=false;return;}
@@ -43,7 +46,8 @@ public sealed class PlayerObserverPlugin : BaseUnityPlugin
     {
         if (stopping || workerFinished || failed) return;
         double now=lifetime.Elapsed.TotalSeconds;
-        if (now>=duration) {Stop();return;}
+        if (stopRequested) {Stop(ObserverStopReason.HostRequested);return;}
+        if (now>=duration) {Stop(ObserverStopReason.WatchdogExpired);return;}
         if (now<nextCapture) return;
         nextCapture=now+1; // One capture at most per wall second, even while paused/compressed.
         NativePlayerObservationSource? reader=source;
@@ -58,10 +62,10 @@ public sealed class PlayerObserverPlugin : BaseUnityPlugin
         NativePlayerObservationSource? reader=source;
         if (!stopping && reader!=null) mailbox!.Publish(reader.Invalidate());
     }
-    private void Stop()
+    private void Stop(ObserverStopReason reason=ObserverStopReason.Stopped)
     {
         if (stopping) return;
-        stopping=true;
+        stopReason=reason;stopping=true;
         NativePlayerObservationSource? reader=source;
         if (reader!=null) mailbox!.Publish(reader.Invalidate());
         mailbox?.CloseAfterPending();
@@ -90,8 +94,14 @@ public sealed class PlayerObserverPlugin : BaseUnityPlugin
                 try
                 {
                     PlayerCapture? capture;
-                    while ((capture=mailbox!.Take())!=null) if (!writer.Write(capture)) {failed=true;break;}
-                    writer.Complete();
+                    while ((capture=mailbox!.Take())!=null)
+                    {
+                        if (!writer.Write(capture)) {failed=true;break;}
+                        // Host stop is observed only on this worker. Unity's next Update handles
+                        // native invalidation/close; no file probes or I/O on the game thread.
+                        if (stopFile.Length!=0 && File.Exists(stopFile)) stopRequested=true;
+                    }
+                    writer.Complete(stopReason);
                 }
                 catch (Exception) {writer.Complete(ObserverStopReason.WorkerFault);failed=true;}
             }

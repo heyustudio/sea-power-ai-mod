@@ -13,7 +13,9 @@ single-slot mailbox: replace obsolete snapshots; publish unload/fault invalidati
 worker: validate/encode candidate DTOs → explicitly selected private JSONL export
 ```
 
-The worker never receives native unit/plot/Unity references. The main thread does no hashing, serialization, file/network/model I/O or worker joining. The idle worker blocks on an event rather than polling. Export is bounded to **16 MiB**, with space reserved for an honest stop marker. Capture stops after **10–600 wall seconds** (default 300), including setup; it does not quit the game, load a scenario or claim that this wall interval was active gameplay. Repeated idle markers coalesce. Missing/error completion is not repaired by disposal.
+The worker never receives native unit/plot/Unity references. The main thread does no hashing, serialization, file/network/model I/O or worker joining. The idle worker blocks on an event rather than polling. Export is bounded to **16 MiB**, with space reserved for an honest stop marker. Since **0.1.2**, a **10–3600 wall-second safety watchdog** (default one hour) is separate from evidence collection. The host can create the explicitly configured fresh `--stop-file` when enough evidence exists; only the worker probes that file, and the next main-thread Update performs lifecycle invalidation. `hostrequested` and `watchdogexpired` are distinct footer reasons. Neither timeout nor clean export means the functional criterion passed. Repeated idle markers coalesce; disposal never repairs missing/error completion.
+
+0.1.2 also writes a **separate private diagnostic record** after each snapshot: opaque plot handles and fixed availability reasons only (identification gate, options, reported class, metadata/default/name validity, ambiguity, work budget or label emitted). No raw class ID/species/folder/native exception is included, and diagnostics never enter the candidate/model observation DTO. The summary aggregates reasons without printing plot handles. Legacy 0.1.0/0.1.1 captures retain their original semantics.
 
 ### Compatibility, not inherited validation
 
@@ -78,6 +80,8 @@ Do not install or launch just because the commands exist. The explicit `install`
 An authorized test can use **one unchanged small native mission at 1×**, loaded through the normal UI, with no adapter orders or AI/debug flag changes. Record the current original mission hash; do not copy it into Git. Before launch, preserve settings/save/recording originals and confirm autosave will not overwrite user saves during the bounded check. Leave display/Tacview/Steam settings unchanged; close normally without saving. No automatic repeats.
 
 The launcher passes the profile and `WINEDLLOVERRIDES` only to the child process, removes old SPAI experiment/consent flags and cloud-credential variables, and explicitly disables the old diagnostic mode. It never writes permanent Steam options, loads a mission, simulates UI input, quits/kills the game or calls a model. Its small launch log contains authored lifecycle metadata only, not unbounded game stdout.
+
+An optional **separate** `tools/scenario_ui.py` runner replays operator-authored scenario-menu interactions from locally recorded screen anchors. It uses existing GNOME window-control/portal and `/dev/uinput` permissions, verifies the exact game process/window/focus, supports one origin monitor, rejects unknown screen layouts and requires `--live` before input. It never edits missions or issues gameplay orders. Captured reference PNGs and recipes containing capture paths remain local/ignored; no proprietary UI images are committed. This desktop backend is Linux/GNOME-specific, not the portable runtime transport or a native-Windows installer. It must be validated from actual Computer Use interactions before claiming autonomous replay; a sequence of sleeps/clicks alone is not validation.
 
 After explicit install consent, the operation shapes are:
 

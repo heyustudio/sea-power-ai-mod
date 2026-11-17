@@ -34,8 +34,8 @@ def preflight(game: Path, plugin_dir: Path) -> dict:
             "plugin_files": {path.name: sha256(path) for path in files}, "installation_performed": False}
 
 
-def launch_environment(environment: dict, steam: Path, game: Path, output: Path, seconds: int) -> dict:
-    if type(seconds) is not int or not 10 <= seconds <= 600:
+def launch_environment(environment: dict, steam: Path, game: Path, output: Path, seconds: int, stop_file: Path | None = None) -> dict:
+    if type(seconds) is not int or not 10 <= seconds <= 3600:
         raise ValueError("bounded_duration_required")
     # Do not inherit an older native-AI/handoff experiment or any cloud credentials.
     result = {key: value for key, value in environment.items()
@@ -44,6 +44,10 @@ def launch_environment(environment: dict, steam: Path, game: Path, output: Path,
                   STEAM_COMPAT_INSTALL_PATH=str(game), SteamAppId="1286220", SteamGameId="1286220", STEAM_COMPAT_APP_ID="1286220",
                   WINEDLLOVERRIDES="winhttp=n,b", WINEDEBUG="-all", SPAI_NATIVE_EXPERIMENT="disabled", SPAI_PLAYER_OBSERVER="yes",
                   SPAI_PLAYER_OBSERVER_OUTPUT="Z:" + str(output.resolve()).replace("/", "\\"), SPAI_PLAYER_OBSERVER_SECONDS=str(seconds))
+    if stop_file is not None:
+        if stop_file.exists() or stop_file.is_symlink():
+            raise ValueError("fresh_stop_signal_required")
+        result["SPAI_PLAYER_OBSERVER_STOP_FILE"] = "Z:" + str(stop_file.resolve()).replace("/", "\\")
     return result
 
 
@@ -64,7 +68,7 @@ def launch(args) -> dict:
     if output.exists() or output.is_symlink() or log_path.exists():
         raise ValueError("refusing_existing_output")
     output.parent.mkdir(parents=True, exist_ok=True)
-    environment = launch_environment(os.environ, steam, game, output, args.seconds)
+    environment = launch_environment(os.environ, steam, game, output, args.seconds, getattr(args, "stop_file", None))
     # No settings/save writes, automatic mission load, UI input, automatic quit, or forced termination.
     # The observer stops itself at the wall deadline; the user closes the game normally.
     with log_path.open("x", encoding="utf-8") as log:
@@ -165,12 +169,14 @@ def summarize(path: Path) -> dict:
     header = profile = session = footer = None
     previous_sequence, invalidated_generation = 0, -1
     scenes, profiles, snapshots, faults, waiting, max_own, max_contacts, unknown, classified = {}, 0, 0, 0, 0, 0, 0, 0, 0
+    diagnostic_counts, diagnostic_sequence, latest_tracks = {}, 0, {}
     with path.open("rb") as source:
-        for index in range(2001):
+        for index in range(12001):
             line = source.readline(MAX_LINE_BYTES + 1)
             if not line:
                 break
-            if index == 2000 or len(line) > MAX_LINE_BYTES or not line.endswith(b"\n"):
+            limit = 12000 if header is not None and header["plugin_version"] == "0.1.2" else 2000
+            if index >= limit or len(line) > MAX_LINE_BYTES or not line.endswith(b"\n"):
                 raise ValueError("truncated_or_oversized_export")
             row = json.loads(line.decode("utf-8"), object_pairs_hook=_object, parse_constant=lambda _: (_ for _ in ()).throw(ValueError("nonfinite_json")))
             if type(row) is not dict:
@@ -179,7 +185,7 @@ def summarize(path: Path) -> dict:
                 raise ValueError("records_after_stop")
             if index == 0:
                 _fields(row, {"observer_format", "read_only", "source_kind", "plugin_version", "game_assembly_sha256", "game_module_version_id"})
-                if type(row["observer_format"]) is not int or row["observer_format"] != 1 or row["read_only"] is not True or row["source_kind"] not in ("native", "authored_fixture") or row["plugin_version"] not in ("0.1.0", "0.1.1") or row["game_assembly_sha256"] != SUPPORTED_SHA256 or row["game_module_version_id"] != SUPPORTED_MVID:
+                if type(row["observer_format"]) is not int or row["observer_format"] != 1 or row["read_only"] is not True or row["source_kind"] not in ("native", "authored_fixture") or row["plugin_version"] not in ("0.1.0", "0.1.1", "0.1.2") or row["game_assembly_sha256"] != SUPPORTED_SHA256 or row["game_module_version_id"] != SUPPORTED_MVID:
                     raise ValueError("unsupported_observer_provenance")
                 header = row
             elif "profile_id" in row:
@@ -188,7 +194,7 @@ def summarize(path: Path) -> dict:
                     raise ValueError("invalid_read_only_profile")
                 settings = row["native_settings"]
                 expected = {"sub_ai_gate", "aircraft_ai_player", "experimental_aircraft_ai", "advanced_evasion", "enemy_control", "aircraft_missile_evasion"}
-                if header["plugin_version"] == "0.1.1":
+                if header["plugin_version"] != "0.1.0":
                     expected |= {"nato_unit_names", "unit_metadata_cache_version"}
                 if type(settings) is not list or len(settings) != len(expected) or any(type(s) is not dict or not _token(s.get("code")) for s in settings) or {s["code"] for s in settings} != expected:
                     raise ValueError("invalid_setting_declaration")
@@ -205,7 +211,7 @@ def summarize(path: Path) -> dict:
                         raise ValueError("invalid_native_setting")
                 profile = row; profiles += 1
             elif "snapshot_sequence" in row:
-                _observation(row, profile, header["plugin_version"] == "0.1.1")
+                _observation(row, profile, header["plugin_version"] != "0.1.0")
                 if row["snapshot_sequence"] <= previous_sequence or (session is not None and row["session_id"] != session):
                     raise ValueError("stale_export_identity")
                 session, previous_sequence = row["session_id"], row["snapshot_sequence"]
@@ -219,9 +225,30 @@ def summarize(path: Path) -> dict:
                 snapshots += 1; max_own = max(max_own, len(row["own_units"])); max_contacts = max(max_contacts, len(row["contacts"]))
                 unknown += sum(c["location_kind"] == 0 for c in row["contacts"])
                 classified += sum("classification" in c for c in row["contacts"])
+                latest_tracks = {c["track_id"]: "classification" in c for c in row["contacts"]}
+            elif "classification_diagnostics" in row:
+                if header["plugin_version"] != "0.1.2":
+                    raise ValueError("unexpected_diagnostic_version")
+                _fields(row, {"classification_diagnostics"}); diagnostic = row["classification_diagnostics"]
+                _fields(diagnostic, {"snapshot_sequence", "scene_generation", "states"})
+                if diagnostic["snapshot_sequence"] != previous_sequence or diagnostic["snapshot_sequence"] <= diagnostic_sequence or not scenes or diagnostic["scene_generation"] != max(scenes):
+                    raise ValueError("stale_diagnostic")
+                states = diagnostic["states"]
+                if type(states) is not list or len(states) != len(latest_tracks) or len(states) > 384:
+                    raise ValueError("diagnostic_limit")
+                seen = set()
+                allowed = {"notidentified", "optionsunavailable", "noreportedclass", "invalidreportedclass", "deferredbybudget", "nocatalogmatch", "nodefaultvariant", "invaliddisplaylabel", "ambiguousdisplaylabel", "labelemitted"}
+                for state in states:
+                    _fields(state, {"track_id", "state"})
+                    if not _token(state["track_id"]) or state["track_id"] not in latest_tracks or state["track_id"] in seen or state["state"] not in allowed or (state["state"] == "labelemitted") != latest_tracks[state["track_id"]]:
+                        raise ValueError("invalid_diagnostic")
+                    seen.add(state["track_id"]); diagnostic_counts[state["state"]] = diagnostic_counts.get(state["state"], 0) + 1
+                diagnostic_sequence = diagnostic["snapshot_sequence"]
             elif row.get("capture_state") == "stopped":
                 _fields(row, {"capture_state", "reason_code"})
-                if row["reason_code"] not in {"stopped", "outputlimit", "sourcefault", "unsupportedassembly", "bindingfailed", "workerfault"}:
+                allowed_stops = {"stopped", "outputlimit", "sourcefault", "unsupportedassembly", "bindingfailed", "workerfault"}
+                if header["plugin_version"] == "0.1.2": allowed_stops |= {"hostrequested", "watchdogexpired"}
+                if row["reason_code"] not in allowed_stops:
                     raise ValueError("invalid_stop_marker")
                 footer = row["reason_code"]
             else:
@@ -234,8 +261,9 @@ def summarize(path: Path) -> dict:
         raise ValueError("missing_observer_provenance")
     return {"format": "read-only-player-observer-v1", "observer_plugin_version": header["plugin_version"], "source_kind": header["source_kind"], "snapshot_count": snapshots, "profile_count": profiles,
             "scene_count": len(scenes), "max_own_count": max_own, "max_contact_count": max_contacts,
-            "unknown_location_records": unknown, "classified_records": classified, "waiting_markers": waiting, "fault_markers": faults, "stop_reason": footer,
-            "export_completed_without_fault": footer == "stopped" and not faults and snapshots > 0,
+            "unknown_location_records": unknown, "classified_records": classified, "classification_availability_counts": diagnostic_counts, "waiting_markers": waiting, "fault_markers": faults, "stop_reason": footer,
+            "export_completed_without_fault": footer in {"stopped", "hostrequested", "watchdogexpired"} and not faults and snapshots > 0,
+            "evidence_stop_requested": footer == "hostrequested", "watchdog_reached": footer == "watchdogexpired",
             "observed_simulation_advancement_s": sum(last - first for first, last in scenes.values()),
             "gameplay_readiness_verified": False, "source_information_boundary_verified_by_summary": False,
             "native_command_execution": False, "model_calls": False}
@@ -251,7 +279,8 @@ def main() -> int:
         if name == "launch":
             for flag in ("steam-dir", "runtime", "proton", "output"):
                 sub.add_argument("--" + flag, type=Path, required=True)
-            sub.add_argument("--seconds", type=int, default=300)
+            sub.add_argument("--seconds", type=int, default=3600, help="Safety watchdog only, not a required measurement interval (10..3600 seconds)")
+            sub.add_argument("--stop-file", type=Path, help="Fresh private stop-signal path; checked by the observer worker only")
     sub = commands.add_parser("rollback"); sub.add_argument("--manifest", type=Path, required=True)
     sub = commands.add_parser("summarize"); sub.add_argument("--input", type=Path, required=True)
     args = parser.parse_args()

@@ -28,8 +28,10 @@ public static class PlayerClassificationChecks
         var unknown=source.Capture();
         Check(unknown.Observation!.Contacts[0].Classification==null && SeaPower.Vehicle.ForbiddenReads==0 && SeaPower.UnitMetadataProvider.LookupCount==0,
             "unidentified plot never reads a cached class or probes the catalog");
+        Check(unknown.ClassificationDiagnostics[0].Availability==ClassificationAvailability.NotIdentified,"private reason distinguishes identification gate without reading hidden class");
         Know(track,"hidden_species_blue");var known=source.Capture();var classification=known.Observation!.Contacts[0].Classification!;
         Check(classification.Label=="Whale" && classification.Basis==ClassificationBasis.ControlledSidePlot,"identified plot resolves UI-level generic label");
+        Check(known.ClassificationDiagnostics[0].Availability==ClassificationAvailability.LabelEmitted,"positive diagnostic stays separate from model DTO");
         Check(known.Observation.Contacts[0].Affiliation==ContactAffiliation.Unknown && known.Observation.Contacts[0].AffiliationBasis==AffiliationBasis.Unknown,
             "Whale classification does not invent neutral/friendly affiliation");
         track.BearingFan=new object();track.ThrowOnEstimate=true;
@@ -55,7 +57,8 @@ public static class PlayerClassificationChecks
         Check(source.Capture().Observation!.Contacts[0].Classification!.Label=="Whale","identical display labels across namespaces are safe without exporting a folder");
         Know(track,"no_default");SeaPower.UnitMetadataProvider.Cache[("biologic","no_default")]=new SeaPower.SimpleObjectParameters();
         Check(source.Capture().Observation!.Contacts[0].Classification==null,"missing Default metadata never selects the target's actual variant");
-        Know(track,"not_cached");Check(source.Capture().Observation!.Contacts[0].Classification==null,"uncached metadata never loads definitions from disk");
+        Know(track,"not_cached");var uncached=source.Capture();
+        Check(uncached.Observation!.Contacts[0].Classification==null && uncached.ClassificationDiagnostics[0].Availability==ClassificationAvailability.NoCatalogMatch,"uncached metadata is distinguishable without loading definitions from disk");
 
         Know(track,"display_options");Catalog("display_options","Native display","vessels","NATO display");
         var nato=source.Capture();Check(nato.Observation!.Contacts[0].Classification!.Label=="NATO display","use same display naming option as UI");
