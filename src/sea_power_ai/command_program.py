@@ -1,0 +1,355 @@
+"""Small JSON command programs over a trusted API. No source evaluation or model calls.
+
+Validate model JSON once into immutable nodes. Execution yields on observations/native results;
+program completion means its steps and owned cleanup finished, never mission victory.
+"""
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass,field
+import json
+import uuid
+
+from .readonly_bridge import integer,number,token
+from .commander import distance_nmi
+
+OPERATIONS=('navigate','release')
+RESULT_STATES=('pending','admitted','running','rejected','interrupted','cancelled')
+OBJECTIVE_STATES={'active':1,'completed':2,'failed':3,'cancelled':4}
+
+
+class ProgramError(ValueError):pass
+
+
+@dataclass(frozen=True)
+class Scope:
+    group_id:str
+    actors:frozenset[str]
+    areas:frozenset[str]=frozenset()
+    objectives:frozenset[str]=frozenset()
+    operations:frozenset[str]=frozenset(OPERATIONS)
+
+
+@dataclass(frozen=True)
+class PointRef:
+    kind:str
+    latitude:float=0
+    longitude:float=0
+    area_id:str=''
+
+    def resolve(self,snapshot):
+        if self.kind=='coordinates':return {'latitude_deg':self.latitude,'longitude_deg':self.longitude}
+        areas=snapshot.get('mission_areas',{})
+        if not areas.get('known'):return None
+        return next((area['center'] for area in areas['entries'] if area['area_id']==self.area_id),None)
+
+
+@dataclass(frozen=True)
+class Predicate:
+    kind:str
+    actor_id:str=''
+    point:PointRef|None=None
+    radius_nmi:float=0
+    result:str=''
+    state:str=''
+    objective_id:str=''
+    operation:str=''
+
+
+@dataclass(frozen=True)
+class Node:
+    kind:str
+    steps:tuple[Node,...]=()
+    operation:str=''
+    actor_id:str=''
+    destination:PointRef|None=None
+    result:str=''
+    task_result:str=''
+    predicate:Predicate|None=None
+    timeout_sim_s:float=0
+    yes:Node|None=None
+    no:Node|None=None
+
+
+@dataclass(frozen=True)
+class Program:
+    program_id:str
+    version:int
+    group_id:str
+    actor_ids:tuple[str,...]
+    purpose:str
+    requirements:tuple[str,...]
+    body:Node
+    encoded:str=field(repr=False)
+
+
+def _fields(value,names):
+    if type(value) is not dict or set(value)!=set(names):raise ProgramError('invalid_program_fields')
+
+
+def _name(value):
+    if not token(value):raise ProgramError('invalid_program_reference')
+    return value
+
+
+def compile_program(raw,scope:Scope)->Program:
+    """The acceptance boundary; references are grounded, not permission asserted by JSON."""
+    def pairs(items):
+        result={}
+        for key,value in items:
+            if key in result:raise ProgramError('duplicate_program_field')
+            result[key]=value
+        return result
+    def constant(_):raise ProgramError('nonfinite_program_number')
+    try:
+        if type(raw) is dict:raw=json.dumps(raw,allow_nan=False)
+        if len(raw.encode() if type(raw) is str else raw)>32768:raise ProgramError('program_byte_limit')
+        data=json.loads(raw,object_pairs_hook=pairs,parse_constant=constant)
+        encoded=json.dumps(data,sort_keys=True,separators=(',',':'),allow_nan=False)
+    except ProgramError:raise
+    except (ValueError,TypeError,UnicodeError,RecursionError):raise ProgramError('invalid_program_json') from None
+    _fields(data,('format_version','program_id','version','group_id','actor_ids','purpose','requirements','body'))
+    if type(data['format_version']) is not int or data['format_version']!=1 or not integer(data['version'],1):raise ProgramError('unsupported_program_version')
+    _name(data['program_id'])
+    if data['group_id']!=scope.group_id:raise ProgramError('program_group_not_grounded')
+    actors=data['actor_ids'];requirements=data['requirements']
+    if type(actors) is not list or not 1<=len(actors)<=8 or any(not token(a) or a not in scope.actors for a in actors) or len(set(actors))!=len(actors):raise ProgramError('program_actor_not_grounded')
+    if type(requirements) is not list or len(requirements)>len(OPERATIONS) or any(type(op) is not str or op not in OPERATIONS or op not in scope.operations for op in requirements) or len(set(requirements))!=len(requirements):raise ProgramError('unsupported_program_requirement')
+    if type(data['purpose']) is not str or not data['purpose'].strip() or len(data['purpose'])>2048:raise ProgramError('bounded_program_purpose_required')
+    results={};references=[];used=set();nodes=0
+    def actor(value):
+        if value not in actors:raise ProgramError('actor_outside_program')
+        return value
+    def point(value):
+        if type(value) is not dict:raise ProgramError('invalid_point_reference')
+        if value.get('kind')=='coordinates':
+            _fields(value,('kind','latitude_deg','longitude_deg'));lat,lon=value['latitude_deg'],value['longitude_deg']
+            if not number(lat) or not -90<=lat<=90 or not number(lon) or not -180<=lon<=180:raise ProgramError('invalid_program_coordinates')
+            return PointRef('coordinates',lat,lon)
+        _fields(value,('kind','area_id'))
+        if value['kind']!='area_center' or _name(value['area_id']) not in scope.areas:raise ProgramError('area_not_grounded')
+        return PointRef('area_center',area_id=value['area_id'])
+    def predicate(value):
+        if type(value) is not dict:raise ProgramError('invalid_program_condition')
+        kind=value.get('kind')
+        if kind=='distance_within':
+            _fields(value,('kind','actor_id','destination','radius_nmi'))
+            if not number(value['radius_nmi']) or not .001<=value['radius_nmi']<=100:raise ProgramError('invalid_condition_radius')
+            return Predicate(kind,actor(value['actor_id']),point(value['destination']),value['radius_nmi'])
+        if kind=='task_state':
+            _fields(value,('kind','result','state'));reference=_name(value['result'])
+            if value['state'] not in RESULT_STATES:raise ProgramError('unsupported_task_state')
+            references.append((reference,None));return Predicate(kind,result=reference,state=value['state'])
+        if kind=='objective_state':
+            _fields(value,('kind','objective_id','state'))
+            if _name(value['objective_id']) not in scope.objectives or type(value['state']) is not str or value['state'] not in OBJECTIVE_STATES:raise ProgramError('objective_not_grounded')
+            return Predicate(kind,state=value['state'],objective_id=value['objective_id'])
+        if kind=='action_available':
+            _fields(value,('kind','actor_id','operation'))
+            if type(value['operation']) is not str or value['operation'] not in scope.operations:raise ProgramError('unsupported_program_operation')
+            return Predicate(kind,actor(value['actor_id']),operation=value['operation'])
+        raise ProgramError('unsupported_program_condition')
+    def node(value,depth=0):
+        nonlocal nodes
+        nodes+=1
+        if nodes>64 or depth>8:raise ProgramError('program_node_or_depth_limit')
+        if type(value) is not dict:raise ProgramError('invalid_program_node')
+        kind=value.get('type')
+        if kind=='sequence':
+            _fields(value,('type','steps'))
+            if type(value['steps']) is not list or len(value['steps'])>16:raise ProgramError('program_sequence_limit')
+            return Node(kind,steps=tuple(node(step,depth+1) for step in value['steps']))
+        if kind=='call':
+            operation=value.get('operation')
+            if type(operation) is not str or operation not in OPERATIONS or operation not in scope.operations:raise ProgramError('unsupported_program_operation')
+            _fields(value,('type','operation','actor_id','destination','result') if operation=='navigate' else ('type','operation','task_result','result'))
+            result=_name(value['result'])
+            if result in results:raise ProgramError('duplicate_program_result')
+            results[result]=operation;used.add(operation)
+            if operation=='navigate':return Node(kind,operation=operation,actor_id=actor(value['actor_id']),destination=point(value['destination']),result=result)
+            reference=_name(value['task_result']);references.append((reference,'navigate'))
+            return Node(kind,operation=operation,result=result,task_result=reference)
+        if kind=='wait':
+            _fields(value,('type','until','timeout_sim_s'))
+            if not number(value['timeout_sim_s']) or not 0<value['timeout_sim_s']<=3600:raise ProgramError('invalid_wait_timeout')
+            return Node(kind,predicate=predicate(value['until']),timeout_sim_s=value['timeout_sim_s'])
+        if kind=='branch':
+            _fields(value,('type','condition','then','else'))
+            return Node(kind,predicate=predicate(value['condition']),yes=node(value['then'],depth+1),no=node(value['else'],depth+1))
+        raise ProgramError('unsupported_program_node')
+    body=node(data['body'])
+    if not used<=set(requirements):raise ProgramError('undeclared_program_operation')
+    for reference,operation in references:
+        if reference not in results or (operation is not None and results[reference]!=operation):raise ProgramError('incompatible_program_result_reference')
+    return Program(data['program_id'],data['version'],data['group_id'],tuple(actors),data['purpose'],tuple(requirements),body,encoded)
+
+
+@dataclass(frozen=True)
+class OperationFeedback:
+    command_id:str
+    state:str
+    task_id:str|None=None
+    reason:str=''
+    resource_released:bool=False
+
+
+@dataclass
+class OperationResult:
+    operation:str
+    actor_id:str
+    command_id:str
+    state:str='pending'
+    task_id:str|None=None
+    reason:str=''
+    target_result:str=''
+
+
+class Execution:
+    """Single-owner/event-driven interpreter; API prepares existing native commands only."""
+    def __init__(self,program:Program,api,snapshot,now_ms,*,max_commands=16,max_wall_ms=600000,max_sim_s=1800):
+        self.program=program;self.api=api;self.execution_id=uuid.uuid4().hex
+        self.epoch=(snapshot['session_id'],snapshot['scene_generation'])
+        self.start_sim=snapshot['simulation_s'];self.start_wall=now_ms
+        self.max_commands=max_commands;self.max_wall_ms=max_wall_ms;self.max_sim_s=max_sim_s
+        self.phase='running';self.reason='started';self.results={};self.commands={};self.owned={}
+        self.events=deque(maxlen=32);self.stack=[program.body];self.pending=None;self.wait_started=None
+        self.command_count=0;self.final_phase='completed';self.cleanup_attempted=set()
+
+    def _event(self,kind,**values):self.events.append({'event':kind,**values})
+
+    def receive(self,event:OperationFeedback):
+        result=self.commands.get(event.command_id)
+        if result is None:return
+        if result.state=='cancelled':return
+        result.state=event.state;result.reason=event.reason
+        if event.task_id is not None:result.task_id=event.task_id
+        if result.operation=='navigate' and event.task_id is not None and not event.resource_released:self.owned[event.task_id]=result.actor_id
+        if event.resource_released and result.task_id is not None:
+            self.owned.pop(result.task_id,None)
+            for other in self.results.values():
+                if other.task_id==result.task_id:other.state='cancelled' if event.state=='cancelled' else event.state
+        if event.state!='pending' and self.pending==event.command_id:self.pending=None
+        self._event('native_result',command_id=event.command_id,state=event.state,reason=event.reason)
+        if event.state=='interrupted':self.stop('native_task_interrupted')
+
+    def stop(self,reason='program_replaced'):
+        if self.phase not in ('completed','failed','interrupted'):
+            self.phase='stopping';self.final_phase='failed' if reason in ('wait_timeout','condition_unknown','program_budget_exceeded','task_reference_unavailable','point_reference_unavailable') else 'interrupted'
+            self.reason=reason
+
+    def _condition(self,predicate,snapshot):
+        if predicate.kind=='task_state':
+            result=self.results.get(predicate.result)
+            return None if result is None else result.state==predicate.state
+        if predicate.kind=='objective_state':
+            goals=snapshot.get('player_objectives',{})
+            if not goals.get('known'):return None
+            goal=next((g for g in goals['entries'] if g['objective_id']==predicate.objective_id),None)
+            return None if goal is None else goal['state']==OBJECTIVE_STATES[predicate.state]
+        unit=next((u for u in snapshot['own_units'] if u['actor_id']==predicate.actor_id),None)
+        if unit is None:return None
+        if predicate.kind=='action_available':
+            value=unit.get('navigation' if predicate.operation=='navigate' else 'cancel_own_task',{})
+            return None if value.get('availability',0)==0 else value['availability']==2
+        destination=predicate.point.resolve(snapshot)
+        if destination is None or unit.get('position') is None:return None
+        return distance_nmi(unit['position'],destination)<=predicate.radius_nmi
+
+    def _issue(self,operation,actor,operand,result_name,snapshot,target_result='',cleanup=False):
+        # Cleanup has one reserved attempt per accepted resource; it cannot be starved by
+        # the ordinary command budget. Native resources are themselves bounded by that budget.
+        if self.command_count>=self.max_commands and not cleanup:
+            self.stop('program_budget_exceeded');return None
+        command_id='program-'+self.execution_id+'-'+str(self.command_count+1)
+        message=self.api.prepare(operation,actor,operand,command_id,snapshot)
+        result=OperationResult(operation,actor,command_id,task_id=operand if operation=='release' else None,target_result=target_result)
+        if result_name is not None:self.results[result_name]=result
+        self.commands[command_id]=result;self.pending=command_id;self.command_count+=1
+        if operation=='release':self.cleanup_attempted.add(operand)
+        self._event('command_prepared',operation=operation,result=result_name,command_id=command_id)
+        return message
+
+    def _cleanup(self,snapshot):
+        if self.pending is not None:return None
+        if not self.owned:
+            self.phase=self.final_phase;return None
+        for task_id,actor in self.owned.items():
+            if task_id in self.cleanup_attempted:continue
+            if self.api.available('release',actor,snapshot) is not True:return None
+            return self._issue('release',actor,task_id,None,snapshot,cleanup=True)
+        self.phase='interrupted';self.reason='owned_cleanup_unconfirmed';return None
+
+    def advance(self,snapshot,now_ms):
+        if self.phase in ('completed','failed','interrupted'):return None
+        if (snapshot['session_id'],snapshot['scene_generation'])!=self.epoch:
+            self.phase='interrupted';self.reason='native_lifecycle_changed';return None
+        if now_ms-self.start_wall>=self.max_wall_ms or snapshot['simulation_s']-self.start_sim>=self.max_sim_s:
+            if self.phase=='stopping':self.phase='interrupted';self.reason='program_budget_cleanup_unconfirmed';return None
+            self.stop('program_budget_exceeded')
+        if self.phase=='stopping':return self._cleanup(snapshot)
+        if self.pending is not None:return None
+        for _ in range(16):
+            if not self.stack:
+                self.phase='stopping';self.reason='program_steps_finished';self.final_phase='completed'
+                return self._cleanup(snapshot)
+            node=self.stack[-1]
+            if node.kind=='sequence':
+                self.stack.pop();self.stack.extend(reversed(node.steps));continue
+            if node.kind=='branch':
+                answer=self._condition(node.predicate,snapshot)
+                if answer is None:self.stop('condition_unknown');return self._cleanup(snapshot)
+                self.stack.pop();self.stack.append(node.yes if answer else node.no);continue
+            if node.kind=='wait':
+                if self.wait_started is None:self.wait_started=snapshot['simulation_s']
+                if self._condition(node.predicate,snapshot) is True:
+                    self._event('condition_satisfied',condition=node.predicate.kind);self.wait_started=None;self.stack.pop();continue
+                if snapshot['simulation_s']-self.wait_started>=node.timeout_sim_s:
+                    self.stop('wait_timeout');return self._cleanup(snapshot)
+                return None
+            if node.operation=='navigate':
+                point=node.destination.resolve(snapshot)
+                if point is None:self.stop('point_reference_unavailable');return self._cleanup(snapshot)
+                actor=node.actor_id;operand=point
+            else:
+                target=self.results.get(node.task_result)
+                if target is None or target.task_id is None:self.stop('task_reference_unavailable');return self._cleanup(snapshot)
+                actor=target.actor_id;operand=target.task_id
+                if target.state=='cancelled':
+                    self.results[node.result]=OperationResult('release',actor,'',state='cancelled',task_id=operand);self.stack.pop();continue
+            # Availability can change after program acceptance. Wait for fresh eligibility;
+            # final native authority/admission still belongs to the existing game bridge.
+            if self.api.available(node.operation,actor,snapshot) is not True:return None
+            message=self._issue(node.operation,actor,operand,node.result,snapshot,node.task_result)
+            if message is not None:self.stack.pop()
+            return message
+        return None
+
+    def summary(self):
+        return {'program_id':self.program.program_id,'version':self.program.version,'group_id':self.program.group_id,
+            'execution_id':self.execution_id,'phase':self.phase,'reason':self.reason,'commands_prepared':self.command_count,
+            'pending_command':self.pending,'owned_task_ids':list(self.owned),'cleanup_confirmed':not self.owned and self.pending is None,
+            'results':{name:{'state':r.state,'task_id':r.task_id,'reason':r.reason} for name,r in self.results.items()},'mission_success_claimed':False}
+
+
+def program_schema():
+    """The same minimal language is offered through Responses strict structured outputs."""
+    def obj(properties):return {'type':'object','properties':properties,'required':list(properties),'additionalProperties':False}
+    def const(value):return {'type':'string','enum':[value]}
+    name={'type':'string','maxLength':128};point={'$ref':'#/$defs/point'};predicate={'$ref':'#/$defs/predicate'};node={'$ref':'#/$defs/node'}
+    definitions={
+        'point':{'anyOf':[obj({'kind':const('coordinates'),'latitude_deg':{'type':'number','minimum':-90,'maximum':90},'longitude_deg':{'type':'number','minimum':-180,'maximum':180}}),obj({'kind':const('area_center'),'area_id':name})]},
+        'predicate':{'anyOf':[
+            obj({'kind':const('distance_within'),'actor_id':name,'destination':point,'radius_nmi':{'type':'number','minimum':.001,'maximum':100}}),
+            obj({'kind':const('task_state'),'result':name,'state':{'type':'string','enum':list(RESULT_STATES)}}),
+            obj({'kind':const('objective_state'),'objective_id':name,'state':{'type':'string','enum':list(OBJECTIVE_STATES)}}),
+            obj({'kind':const('action_available'),'actor_id':name,'operation':{'type':'string','enum':list(OPERATIONS)}})]},
+        'node':{'anyOf':[
+            obj({'type':const('sequence'),'steps':{'type':'array','items':node,'maxItems':16}}),
+            obj({'type':const('call'),'operation':const('navigate'),'actor_id':name,'destination':point,'result':name}),
+            obj({'type':const('call'),'operation':const('release'),'task_result':name,'result':name}),
+            obj({'type':const('wait'),'until':predicate,'timeout_sim_s':{'type':'number','minimum':.001,'maximum':3600}}),
+            obj({'type':const('branch'),'condition':predicate,'then':node,'else':node})]}}
+    result=obj({'format_version':{'type':'integer','enum':[1]},'program_id':name,'version':{'type':'integer','minimum':1},'group_id':name,
+        'actor_ids':{'type':'array','items':name,'minItems':1,'maxItems':8},'purpose':{'type':'string','maxLength':2048},
+        'requirements':{'type':'array','items':{'type':'string','enum':list(OPERATIONS)},'maxItems':2},'body':node})
+    result['$defs']=definitions;return result

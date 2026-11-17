@@ -10,16 +10,11 @@ from dataclasses import dataclass,field
 import json
 import math
 import re
-import ssl
 import time
 from urllib.parse import urlsplit
 
 from .readonly_bridge import number
-
-
-class ProviderError(RuntimeError):
-    def __init__(self,reason,*,status=None,rate_limits=None):
-        super().__init__(reason);self.status=status;self.rate_limits=rate_limits or {}
+from .azure_http import ProviderError,post_json,rate_limits
 
 
 @dataclass(frozen=True)
@@ -43,12 +38,6 @@ class DecisionSettings:
         if not path:path='/providers/microsoft/v1/systemone'
         elif path=='/providers/microsoft':path+='/v1/systemone'
         return parts.hostname,path
-
-
-def rate_limits(headers):
-    allowed=('retry-after','retry-after-ms','x-ms-retry-after-ms','x-ratelimit-limit-requests','x-ratelimit-remaining-requests',
-             'x-ratelimit-limit-tokens','x-ratelimit-remaining-tokens','x-ratelimit-reset-requests','x-ratelimit-reset-tokens')
-    return {name:headers[name] for name in allowed if name in headers and re.fullmatch(r'[0-9]+(?:\.[0-9]+)?(?:ms|s|m|h)?',headers[name])}
 
 
 def normalized_answers(payload,questions):
@@ -136,60 +125,5 @@ class DecisionClient:
         finally:self._busy=False
 
     async def _request(self,body):
-        host,path=self._settings.origin_and_path();writer=None
-        try:
-            reader,writer=await asyncio.open_connection(host,443,ssl=ssl.create_default_context(),server_hostname=host,limit=16384)
-            headers=('POST '+path+' HTTP/1.1\r\nHost: '+host+'\r\nContent-Type: application/json\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\napi-key: '+
-                     self._settings.api_key+'\r\nContent-Length: '+str(len(body))+'\r\n\r\n').encode('ascii')
-            writer.write(headers+body);await writer.drain()
-            line=await reader.readline()
-            match=re.fullmatch(rb'HTTP/1\.[01] ([0-9]{3})[^\r\n]{0,256}\r\n',line)
-            if not match:raise ProviderError('provider_invalid_http_status')
-            status=int(match[1]);received={};size=len(line)
-            for _ in range(64):
-                line=await reader.readline();size+=len(line)
-                if size>16384 or len(line)>4096:raise ProviderError('provider_header_limit')
-                if line==b'\r\n':break
-                if not line.endswith(b'\r\n') or b':' not in line:raise ProviderError('provider_invalid_http_header')
-                name,value=line[:-2].split(b':',1);name=name.decode('ascii').lower();value=value.decode('ascii').strip()
-                if name in received:
-                    if name in ('content-length','transfer-encoding','content-encoding'):raise ProviderError('provider_duplicate_http_header')
-                    continue # Cookie/other duplicate headers are not retained, followed or exposed.
-                received[name]=value
-            else:raise ProviderError('provider_header_limit')
-            if status!=200:return b'',received,status  # No redirects or error-body echo/logging.
-            if received.get('content-encoding','identity')!='identity':raise ProviderError('provider_unsupported_encoding')
-            if 'transfer-encoding' in received:
-                if received['transfer-encoding'].lower()!='chunked' or 'content-length' in received:raise ProviderError('provider_invalid_framing')
-                output=bytearray()
-                for _ in range(1024):
-                    line=await reader.readline()
-                    if len(line)>384 or re.fullmatch(rb'[0-9a-fA-F]{1,8}(?:;[^\r\n]{0,256})?\r\n',line) is None:raise ProviderError('provider_invalid_chunk')
-                    count=int(line.split(b';',1)[0].strip(),16)
-                    if count==0:
-                        trailer_size=0
-                        for _ in range(32):
-                            trailer=await reader.readline();trailer_size+=len(trailer)
-                            if trailer_size>4096:raise ProviderError('provider_trailer_limit')
-                            if trailer==b'\r\n':return bytes(output),received,status
-                            if not trailer.endswith(b'\r\n'):raise ProviderError('provider_invalid_trailer')
-                        raise ProviderError('provider_trailer_limit')
-                    if len(output)+count>self.MAX_RESPONSE:raise ProviderError('provider_response_limit')
-                    output.extend(await reader.readexactly(count))
-                    if await reader.readexactly(2)!=b'\r\n':raise ProviderError('provider_invalid_chunk')
-                raise ProviderError('provider_chunk_limit')
-            if 'content-length' in received:
-                length=received['content-length']
-                if re.fullmatch(r'[0-9]{1,9}',length) is None or int(length)>self.MAX_RESPONSE:raise ProviderError('provider_response_limit')
-                return await reader.readexactly(int(length)),received,status
-            output=bytearray()
-            while True:
-                chunk=await reader.read(16384)
-                if not chunk:return bytes(output),received,status
-                output.extend(chunk)
-                if len(output)>self.MAX_RESPONSE:raise ProviderError('provider_response_limit')
-        finally:
-            if writer is not None:
-                writer.close()
-                try:await asyncio.wait_for(writer.wait_closed(),1)
-                except (OSError,TimeoutError):pass
+        host,path=self._settings.origin_and_path()
+        return await post_json(host,path,self._settings.api_key,body,maximum_response=self.MAX_RESPONSE)

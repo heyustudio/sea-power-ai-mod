@@ -1,0 +1,155 @@
+"""Application-owned Terra mission state and persistent program executions. No model calls."""
+from collections import deque
+from dataclasses import dataclass
+import json
+import uuid
+
+from .command_program import Execution,ProgramError,compile_program
+from .program_surface import SurfaceProgramApi
+from .transport import MessageKind
+
+
+@dataclass(frozen=True)
+class ReviewTicket:
+    identity:str
+    epoch:tuple
+    simulation_s:float
+    event_sequence:int
+    context:dict
+
+
+class TheaterSession:
+    """One host owner; a routine review never expires or restarts accepted programs."""
+    def __init__(self,native_session,*,interval_sim_s=60,directives='Follow the current native mission orders and objectives.',maximum_program_commands=16):
+        self.native=native_session;self.interval=interval_sim_s;self.directives=directives
+        self.api=None;self.epoch=None;self.executions={};self.replacements={};self.artifacts={}
+        self.maximum_program_commands=maximum_program_commands
+        self.pending_review=None;self.next_review=None;self.event_sequence=0;self.reviewed_event_sequence=0
+        self.events=deque(maxlen=64);self.memory=deque(maxlen=16)
+        self.retired=deque(maxlen=8)
+
+    def _event(self,kind,simulation_s,**values):
+        self.event_sequence+=1;self.events.append({'sequence':self.event_sequence,'simulation_s':simulation_s,'event':kind,**values})
+
+    def ingest(self,message,now_ms):
+        row=self.native.consume(message)
+        if message.kind==MessageKind.PROFILE:self.api=SurfaceProgramApi(row)
+        elif message.kind==MessageKind.OBSERVATION:
+            epoch=(row['session_id'],row['scene_generation'])
+            if self.epoch is not None and epoch!=self.epoch:
+                # Old authority is not revived on reset. Retain the cleanup limits as history;
+                # native lifecycle cleanup still belongs to the existing adapter.
+                for execution in self.executions.values():
+                    execution.advance(row,now_ms);self.retired.append(execution.summary())
+                self.executions.clear();self.replacements.clear();self.artifacts.clear();self.memory.clear();self.events.clear()
+                self.event_sequence=self.reviewed_event_sequence=0;self.next_review=None
+            self.epoch=epoch
+        elif message.kind==MessageKind.FEEDBACK:
+            event=SurfaceProgramApi.feedback(row)
+            for execution in self.executions.values():execution.receive(event)
+            self._event('native_feedback',row['simulation_s'],command_id=event.command_id,state=event.state,reason=event.reason)
+        elif message.kind==MessageKind.INVALIDATE:
+            for execution in self.executions.values():execution.stop('knowledge_invalidated')
+        return row
+
+    def groups(self):
+        snapshot=self.native.knowledge()
+        if snapshot is None or self.api is None:return {}
+        scope=self.api.scope(snapshot)
+        return {scope.group_id:scope} if scope.actors else {}
+
+    def advance(self,now_ms):
+        snapshot=self.native.knowledge()
+        if snapshot is None:return []
+        commands=[]
+        for group,execution in list(self.executions.items()):
+            message=execution.advance(snapshot,now_ms)
+            if message is not None:commands.append(message)
+            if group in self.replacements and execution.phase in ('completed','failed','interrupted') and execution.summary()['cleanup_confirmed']:
+                self.memory.append({'source':'program_outcome','simulation_s':snapshot['simulation_s'],'outcome':execution.summary()})
+                self.executions[group]=Execution(self.replacements.pop(group),self.api,snapshot,now_ms,max_commands=self.maximum_program_commands)
+        return commands
+
+    def review_due(self):
+        snapshot=self.native.knowledge()
+        return snapshot is not None and self.api is not None and self.pending_review is None and (self.next_review is None or snapshot['simulation_s']>=self.next_review)
+
+    def begin_review(self):
+        if not self.review_due():return None
+        snapshot=self.native.knowledge();groups=self.groups()
+        if not groups:return None
+        events=[event for event in self.events if event['sequence']>self.reviewed_event_sequence]
+        context={'directives':self.directives,'current_snapshot':snapshot,
+            'groups':[{'group_id':scope.group_id,'actor_ids':sorted(scope.actors),'supported_operations':sorted(scope.operations)} for scope in groups.values()],
+            'active_programs':[{'program':json.loads(execution.program.encoded),'execution':execution.summary()} for execution in self.executions.values()],
+            'pending_replacements':[json.loads(program.encoded) for program in self.replacements.values()],
+            'events_since_review':events,'omitted_event_count':max(0,self.event_sequence-self.reviewed_event_sequence-len(events)),
+            'memory':list(self.memory),'memory_semantics':'Planner notes and old outcomes are historical. The current snapshot is authoritative; old estimates are not current facts.',
+            'api_semantics':{'navigate':'Insert one cooperative native waypoint; preserve speed/posture/native queue. Result supplies this execution\'s task reference.',
+                'program_limits':{'nodes':64,'depth':8,'ordinary_native_commands':self.maximum_program_commands,'cleanup':'Reserved exact-owned release attempts; no blind retries.'},
+                'release':'Release only the task returned by this execution\'s navigate result. No arbitrary native task IDs.',
+                'wait':'Yield on observations/feedback. Unknown conditions do not satisfy waits; timeout is not success.',
+                'branch':'Use typed reported conditions; unknown is not a false/else decision.',
+                'limitations':'One independent surface actor/group initially. No formation/speed/weapon/launch APIs. Local arrival/program completion is not mission victory.'}}
+        ticket=ReviewTicket(uuid.uuid4().hex,self.epoch,snapshot['simulation_s'],self.event_sequence,context)
+        self.pending_review=ticket;self.next_review=snapshot['simulation_s']+self.interval
+        return ticket
+
+    def accept_review(self,ticket,review,now_ms):
+        if ticket is None or self.pending_review is not ticket:return {'accepted':False,'reason':'review_not_pending'}
+        self.pending_review=None;snapshot=self.native.knowledge()
+        if snapshot is None or self.epoch!=ticket.epoch:return {'accepted':False,'reason':'review_mission_changed'}
+        if type(review) is not dict or set(review)!={'review_summary','group_updates'} or type(review['review_summary']) is not str or len(review['review_summary'])>2048 or type(review['group_updates']) is not list or len(review['group_updates'])>8:
+            raise ProgramError('invalid_theater_review')
+        groups=self.groups();updates=review['group_updates'];seen=set();outcomes=[]
+        for update in updates:
+            if type(update) is not dict or set(update)!={'group_id','action','program_id','version','program'}:raise ProgramError('invalid_group_update')
+            group=update['group_id']
+            if type(group) is not str or group not in groups or group in seen:raise ProgramError('group_not_grounded_or_repeated')
+            seen.add(group)
+        for update in updates:
+            group=update['group_id'];current=self.executions.get(group);identity=(update['program_id'],update['version'])
+            try:
+                action=update['action']
+                if action in ('continue','stop'):
+                    pending=self.replacements.get(group)
+                    if action=='continue' and pending is not None and identity==(pending.program_id,pending.version) and update['program'] is None:
+                        outcomes.append({'group_id':group,'action':'continue_pending','accepted':True});continue
+                    if update['program'] is not None or current is None or identity!=(current.program.program_id,current.program.version):raise ProgramError('program_identity_mismatch')
+                    if action=='continue' and current.phase=='stopping':raise ProgramError('program_already_stopping')
+                    if action=='stop':current.stop('planner_stopped');self.replacements.pop(group,None)
+                    outcomes.append({'group_id':group,'action':action,'accepted':True});continue
+                if action!='replace':raise ProgramError('unsupported_group_update')
+                program=compile_program(update['program'],groups[group])
+                if identity!=(program.program_id,program.version):raise ProgramError('program_identity_mismatch')
+                key=(group,*identity)
+                if key in self.artifacts and self.artifacts[key]!=program.encoded:raise ProgramError('immutable_program_redefined')
+                if key not in self.artifacts and len(self.artifacts)>=32:raise ProgramError('program_history_limit')
+                self.artifacts[key]=program.encoded
+                if current is not None and identity==(current.program.program_id,current.program.version):
+                    if current.phase=='stopping':raise ProgramError('program_already_stopping')
+                    outcomes.append({'group_id':group,'action':'continue','accepted':True});continue
+                if current is None or (current.phase in ('completed','failed','interrupted') and current.summary()['cleanup_confirmed']):
+                    self.executions[group]=Execution(program,self.api,snapshot,now_ms,max_commands=self.maximum_program_commands)
+                else:
+                    current.stop('program_replaced');self.replacements[group]=program
+                outcomes.append({'group_id':group,'action':'replace','accepted':True})
+            except ProgramError as error:outcomes.append({'group_id':group,'accepted':False,'reason':str(error)})
+        self.reviewed_event_sequence=ticket.event_sequence
+        self.memory.append({'source':'terra_note_not_observed_fact','simulation_s':snapshot['simulation_s'],'text':review['review_summary']})
+        self._event('review_reconciled',snapshot['simulation_s'],updates=outcomes)
+        return {'accepted':True,'updates':outcomes}
+
+    def review_failed(self,ticket,reason):
+        if self.pending_review is ticket:
+            self.pending_review=None;snapshot=self.native.knowledge()
+            self._event('review_failed',snapshot['simulation_s'] if snapshot else ticket.simulation_s,reason=reason)
+
+    def stop(self):
+        for execution in self.executions.values():execution.stop('host_stopped')
+        self.replacements.clear()
+
+    def summary(self):
+        return {'groups':{group:execution.summary() for group,execution in self.executions.items()},
+            'pending_review':self.pending_review is not None,'next_review_sim_s':self.next_review,'pending_replacements':list(self.replacements),
+            'prior_scene_cleanup_limits':list(self.retired),'mission_success_claimed':False,'decision_1_calls':0}

@@ -1,0 +1,105 @@
+"""Authored JSON/native-feedback execution cases; no provider, game or credentials."""
+import copy
+import json
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
+from sea_power_ai.command_program import Execution,ProgramError,Scope,compile_program,program_schema
+from sea_power_ai.program_surface import SurfaceProgramApi
+from test_surface_bridge import surface_fixture
+
+
+POINT={'kind':'coordinates','latitude_deg':30.005,'longitude_deg':40.002}
+
+
+def example():
+    return {'format_version':1,'program_id':'transit-program','version':1,'group_id':'group-1','actor_ids':['actor-1'],
+        'purpose':'Transit, observe our local arrival, release only our work and check the reported result.',
+        'requirements':['navigate','release'],'body':{'type':'sequence','steps':[
+            {'type':'call','operation':'navigate','actor_id':'actor-1','destination':POINT.copy(),'result':'move'},
+            {'type':'wait','until':{'kind':'distance_within','actor_id':'actor-1','destination':POINT.copy(),'radius_nmi':.02},'timeout_sim_s':60},
+            {'type':'call','operation':'release','task_result':'move','result':'release'},
+            {'type':'branch','condition':{'kind':'task_state','result':'release','state':'cancelled'},
+             'then':{'type':'sequence','steps':[]},'else':{'type':'wait','until':{'kind':'task_state','result':'release','state':'cancelled'},'timeout_sim_s':5}}]}}
+
+
+def native_feedback(execution,command,stage,reason='native_result',task='native-task-1'):
+    row={'command_id':command['command_id'],'stage':stage,'reason_code':reason}
+    if stage in (3,4,7,9):row['task_id']=task
+    execution.receive(SurfaceProgramApi.feedback(row))
+
+
+def active(snapshot,task='native-task-1'):
+    snapshot['own_units'][0].update(navigation={'availability':1,'reason':8},maximum_waypoints=0,
+        cancel_own_task={'availability':2,'reason':1},owned_tasks=[{'task_id':task,'kind':1,'state':2,
+            'last_update_sim_s':snapshot['simulation_s'],'reason_code':'native_running_target_matches'}])
+
+
+class CommandProgramTests(unittest.TestCase):
+    def execution(self,raw=None,**limits):
+        profile,snapshot=surface_fixture();api=SurfaceProgramApi(profile)
+        program=compile_program(raw or example(),api.scope(snapshot))
+        return Execution(program,api,snapshot,100,**limits),snapshot
+
+    def test_multistep_program_uses_actual_feedback_wait_branch_and_exact_release(self):
+        execution,snapshot=self.execution();move=json.loads(execution.advance(snapshot,101).payload)
+        self.assertEqual(move['kind'],1);self.assertIsNone(execution.advance(snapshot,102))
+        native_feedback(execution,move,3);native_feedback(execution,move,4);active(snapshot)
+        self.assertIsNone(execution.advance(snapshot,103));self.assertEqual(execution.command_count,1)
+        snapshot['own_units'][0]['position']={k:v for k,v in POINT.items() if k!='kind'}
+        snapshot.update(snapshot_sequence=8,objective_generation=2,simulation_s=snapshot['simulation_s']+20)
+        release=json.loads(execution.advance(snapshot,20100).payload)
+        self.assertEqual(release['kind'],3);self.assertEqual(release['target_task_id'],'native-task-1')
+        self.assertEqual(release['source_snapshot_sequence'],8);self.assertEqual(release['objective_generation'],2)
+        native_feedback(execution,release,9,'exact_native_task_absence_confirmed');execution.advance(snapshot,20101)
+        self.assertEqual(execution.phase,'completed');self.assertTrue(execution.summary()['cleanup_confirmed'])
+        self.assertFalse(execution.summary()['mission_success_claimed'])
+
+    def test_unknown_wait_and_branch_never_become_success_or_else_execution(self):
+        raw=example();raw['body']={'type':'wait','until':{'kind':'distance_within','actor_id':'actor-1','destination':POINT.copy(),'radius_nmi':.1},'timeout_sim_s':5}
+        execution,snapshot=self.execution(raw);snapshot['own_units'][0]['position']=None
+        self.assertIsNone(execution.advance(snapshot,101));self.assertEqual(execution.phase,'running')
+        execution.advance(snapshot,102);self.assertEqual(execution.phase,'running') # Paused simulation does not consume five seconds.
+        snapshot['simulation_s']+=5;execution.advance(snapshot,5100)
+        self.assertEqual(execution.phase,'failed');self.assertEqual(execution.reason,'wait_timeout')
+        raw['body']={'type':'branch','condition':raw['body']['until'],'then':{'type':'sequence','steps':[]},'else':example()['body']}
+        execution,snapshot=self.execution(raw);snapshot['own_units'][0]['position']=None;execution.advance(snapshot,101)
+        self.assertEqual(execution.reason,'condition_unknown');self.assertEqual(execution.command_count,0)
+
+    def test_stop_handles_late_admission_and_reserves_exact_cleanup_capacity(self):
+        execution,snapshot=self.execution(max_commands=1);move=json.loads(execution.advance(snapshot,101).payload)
+        execution.stop();self.assertIsNone(execution.advance(snapshot,102))
+        native_feedback(execution,move,3);active(snapshot)
+        release=json.loads(execution.advance(snapshot,103).payload)
+        self.assertEqual(release['target_task_id'],'native-task-1');self.assertEqual(execution.command_count,2)
+        native_feedback(execution,release,9,'exact_native_task_absence_confirmed');execution.advance(snapshot,104)
+        self.assertEqual(execution.phase,'interrupted');self.assertTrue(execution.summary()['cleanup_confirmed'])
+
+    def test_acceptance_rejects_source_escape_foreign_actor_and_bad_task_reference(self):
+        profile,snapshot=surface_fixture();scope=SurfaceProgramApi(profile).scope(snapshot)
+        for mutate in (lambda p:p['body']['steps'][0].update(operation='python',source='print(1)'),
+                       lambda p:p['body']['steps'][0].update(actor_id='foreign'),
+                       lambda p:p['body']['steps'][2].update(task_result='caller-native-task-id')):
+            raw=example();mutate(raw)
+            with self.assertRaises(ProgramError):compile_program(raw,scope)
+        raw=example();program=compile_program(raw,scope);raw['body']['steps'][0]['destination']['latitude_deg']=0
+        self.assertEqual(program.body.steps[0].destination.latitude,30.005)
+
+    def test_area_references_and_bounded_acceptance_are_real_not_expression_strings(self):
+        raw=example();raw['body']['steps'][0]['destination']={'kind':'area_center','area_id':'exit'}
+        with self.assertRaises(ProgramError):compile_program(raw,Scope('group-1',frozenset({'actor-1'})))
+        program=compile_program(raw,Scope('group-1',frozenset({'actor-1'}),areas=frozenset({'exit'})))
+        self.assertIsNone(program.body.steps[0].destination.resolve({'mission_areas':{'known':False,'entries':[]}}))
+        raw['body']={'type':'sequence','steps':[{'type':'sequence','steps':[]}]*65}
+        with self.assertRaises(ProgramError):compile_program(raw,Scope('group-1',frozenset({'actor-1'})))
+        schema=program_schema();self.assertFalse(schema['additionalProperties']);self.assertIn('branch',json.dumps(schema))
+
+    def test_rejected_release_is_not_blindly_resent_by_implicit_cleanup(self):
+        execution,snapshot=self.execution();move=json.loads(execution.advance(snapshot,101).payload)
+        native_feedback(execution,move,3);active(snapshot);snapshot['own_units'][0]['position']={k:v for k,v in POINT.items() if k!='kind'}
+        release=json.loads(execution.advance(snapshot,102).payload);native_feedback(execution,release,10,'unsafe_exact_cleanup')
+        # The program itself waits for cancellation, then times out; cleanup must not retry the same rejected native deletion.
+        execution.advance(snapshot,103);snapshot['simulation_s']+=5;self.assertIsNone(execution.advance(snapshot,5103))
+        self.assertEqual(execution.command_count,2);self.assertFalse(execution.summary()['cleanup_confirmed'])

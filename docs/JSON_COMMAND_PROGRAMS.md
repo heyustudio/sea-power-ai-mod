@@ -1,0 +1,31 @@
+# Terra-only command programs — initial implementation
+
+Tracking: [#58](https://github.com/heyustudio/sea-power-ai-mod/issues/58) / [#60](https://github.com/heyustudio/sea-power-ai-mod/issues/60). This is an external-host implementation over the existing independent-surface command API, not a general script sandbox, new native API or Decision-1 selector.
+
+## The executable format
+
+`command_program.py` supplies the strict JSON Schema and compiles accepted JSON into immutable nodes. Each artifact has format version, program ID/version, group/actor scope, purpose, required operations and a body. The initial constructs are:
+
+- `sequence`: ordered child nodes;
+- `call navigate`: an actor and literal geographic point or grounded native area-center reference, producing a named result;
+- `call release`: a reference to this execution's navigate result, never a caller-supplied native task ID;
+- `wait`: a typed predicate with a simulation-time timeout;
+- `branch`: typed condition and then/else nodes.
+
+Predicates cover own distance to a point, reported task-result state, native objective state and current action availability. Unknown observations cannot satisfy a wait or silently take an else branch. No source strings, expression evaluation, imports/reflection, files/network/shell or arbitrary RPC exist in this language. Future constructs are added for actual supported behavior, not a language/compiler project.
+
+Programs compose real multi-step behavior; they are not a closed enum of complete tactics or just assignment JSON. Acceptance checks shape, supported operations and grounded actor/area/objective/result references. It does not prove tactic quality or statically solve every control-flow mistake. Execution uses the validated nodes, yields on observations/native feedback, limits step advancement and commands, and reserves exact-owned cleanup capacity. Rejected cleanup is not blindly retried by the host. Native Running, observed local arrival, program completion and mission success remain distinct.
+
+## Terra and persistent state
+
+`terra_provider.py` uses Azure v1 Responses with medium reasoning by default, strict JSON output, no provider-side conversation chaining and one request in flight. A review explicitly replaces, continues or stops an exact program ID/version for a group. The shared `azure_http.py` is protocol-neutral transport; phase1 makes no Decision-1 call.
+
+The context ceiling is272,000 tokens, with generation/reasoning allowance reserved. Initial accounting conservatively bounds the **entire encoded request** (instructions, state, memory, programs and schema) by UTF-8 bytes plus framing room. This is intentionally more restrictive than exact tokenization, not a claim of exact token counts or a server-side context mode. Oversized context defers before a request rather than dropping current facts or silently entering the higher-input tier. Provider-reported usage is retained separately.
+
+`theater.py` owns current side knowledge, group executions, compact historical planner notes/outcomes and incremental native events. Routine reviews are due every60 **simulated** seconds, not wall seconds. Only one review is pending; overdue intervals coalesce against the latest state. Valid programs continue while Terra is thinking. Continue does not restart an execution, and a replacement waits for the old program's exact-owned cleanup. Short native action deadlines are generated at actual operation dispatch, not used as strategic program TTLs.
+
+## Driver and evidence
+
+`tools/run_terra_commander.py` is dry-run safe. Actual use needs `--live --live-model`, explicit native paths/matching installed bundle and the existing episode-start recipe. It reads the saved `planner_*` configuration privately; the initial pilot defaults to two bounded reviews so it can observe feedback and a subsequent60-second continuation/revision, then drains owned cleanup and stops. It does not install or merge anything. Single-actor logical groups work first; wider group/formation/speed/air/weapon support is not invented.
+
+Focused authored cases exercise the multi-step interpreter, native result/task references, waits/unknowns/timeout, late admission/cleanup, immutable continuation/replacement, strict provider request/accounting, and an event-loop program followed by a second simulation-time review. They make no game/provider calls. A Terra-issued native program and real60-second review have **not yet been exercised**; the earlier assignment-JSON and Decision-1 pilots are separate evidence.
