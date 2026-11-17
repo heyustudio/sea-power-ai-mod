@@ -12,7 +12,7 @@ using SeaPowerAi.Contracts;
 namespace SeaPowerAi.PlayerBridge;
 
 /// <summary>Separately armed one-surface-ship bridge. No model, auto install/load/exit, AI gates or speed commands.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.1.0")]
+[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.1.1")]
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     private readonly Stopwatch lifetime=new Stopwatch();
@@ -116,11 +116,14 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private void Run(Assembly game)
     {
         SurfaceBridgePublisher? publisher=null;
+        string phase="private_bootstrap";
         try
         {
+            Logger.LogInfo("surface_bridge_worker_started"); // Bounded worker-only diagnostics; no secrets/payloads/native messages.
             string portText=Environment.GetEnvironmentVariable("SPAI_SURFACE_PORT") ?? "";
             string secret=Environment.GetEnvironmentVariable("SPAI_SURFACE_KEY") ?? "";
             Environment.SetEnvironmentVariable("SPAI_SURFACE_KEY",null);
+            phase="assembly_fingerprint";
             string hash;
             using (var stream=File.OpenRead(game.Location)) using (var sha=SHA256.Create())
                 hash=BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","").ToLowerInvariant();
@@ -129,25 +132,31 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             int port;
             if (!int.TryParse(portText,NumberStyles.None,CultureInfo.InvariantCulture,out port) || port<1 || port>65535 || secret.Length>64)
                 throw new InvalidDataException("invalid_surface_bootstrap");
+            phase="source_metadata";
             var reader=new NativePlayerObservationSource(game,Guid.NewGuid().ToString("N"),allowSurfaceCommands:true);
+            phase="surface_metadata";
             var executor=new NativeSurfaceNavigation(game,reader,requireExplicitSelection:true);
             var commands=new SurfaceCommandBroker(executor);
+            phase="authenticated_transport_start";
             byte[] key=Convert.FromBase64String(secret);
             try {publisher=new SurfaceBridgePublisher(port,key,commands,()=>lifetime.ElapsedMilliseconds);}
             finally {Array.Clear(key,0,key.Length);}
             secret="";
             if (stopping) return;
             broker=commands;navigation=executor;source=reader;
+            phase="capture_transport";
             PlayerCapture? capture;
             while ((capture=mailbox!.Take())!=null)
             {
                 publisher.Publish(capture);
                 if (File.Exists(stopFile)) stopRequested=true; // Worker-owned host stop signal.
             }
-            publisher.Complete();
+            phase="terminal_drain";publisher.Complete();
         }
         catch (Exception exception) when (!(exception is OutOfMemoryException))
         {
+            string category=exception is MissingMemberException ? "binding_member" : exception is IOException ? "transport_or_file" : "worker_fault";
+            Logger.LogWarning("surface_bridge_worker_failed_phase="+phase+";category="+category);
             failed=true;
             mainStopped.WaitOne(5000); // Unity handles exact cleanup; never execute native work here.
         }

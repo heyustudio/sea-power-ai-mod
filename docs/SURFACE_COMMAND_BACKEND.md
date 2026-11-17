@@ -45,3 +45,15 @@ The game-free managed runner tests authored hostile defaults, controller/formati
 The actual managed worker ↔ Python probe sends strict commands through mutual authentication, observes queued/admitted/Running feedback and an owned-task snapshot from authored native doubles, cancels the exact task, receives invalidation and verifies disconnect clearing. It uses no game/model/external network and explicitly claims no observed effect. Windows/Linux CI runs it alongside the two earlier probes.
 
 Still pending: current Mono/Proton native functional/UI comparison, broader interruption/emergency correctness as supported, actual observed-effect/completion semantics, a model task loop and portable Windows release bootstrap. Speed requires a separate current-build explicit-intent/release audit. No performance-budget or mission-success claim follows from offline checks.
+
+### Bootstrap correction (plugin 0.1.1)
+
+The first current-build native surface attempt loaded the 0.1.0 plugin but never authenticated; it is a bootstrap failure, not a command result. Normal exit/24-file rollback and original settings/saves/17 recordings were preserved. A subsequent offline constructor-binding audit found that native `UserRootNode.TargetObject` is **write-only**. The actor identity guard now reads its cached `_target` field; authored doubles mirror the setter-only shape rather than hiding the error behind a getter. Worker failure diagnostics report only fixed phases/categories, never raw native exception messages or authentication material. Detailed findings/outcomes belong in #7/#10.
+
+An optional local audit can resolve the fingerprinted installed assembly's metadata and run only the binding constructors, without Capture, task creation/application, native singleton getters or Unity methods:
+
+```text
+dotnet run --project adapter/SeaPowerAi.Experiment.Tests --configuration Release -- --verify-native-bindings <explicit-native-managed-directory>
+```
+
+It loads native type metadata locally and does not copy native dependencies into outputs. It is not ordinary test discovery/CI, a Mono runtime or command-execution pass; unknown hashes/modules reject before binding. Hosted checks still require no game installation.

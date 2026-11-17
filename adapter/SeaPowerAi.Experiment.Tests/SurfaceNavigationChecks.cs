@@ -181,7 +181,8 @@ namespace SeaPower
     }
     public sealed class UserRootNode : NodeCanvas.Framework.Node
     {
-        public ObjectBase TargetObject {get;set;}=null!;
+        public ObjectBase _target=null!;
+        public ObjectBase TargetObject {set {_target=value;}}
         public bool IsGraphDestroyed {get;set;}
         public bool ThrowAfterAdd,DeleteNoop;
         public int AddCalls,DeleteCalls;

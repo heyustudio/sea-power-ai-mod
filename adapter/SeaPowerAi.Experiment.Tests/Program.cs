@@ -9,6 +9,8 @@ if (args.Length!=0)
     {Environment.ExitCode=SeaPowerAi.Experiment.Tests.LoopbackTransportChecks.ReadOnlyProbe();return;}
     if (args.Length==1 && args[0]=="--surface-bridge-probe")
     {Environment.ExitCode=SeaPowerAi.Experiment.Tests.SurfaceBridgeProbe.Run();return;}
+    if (args.Length==2 && args[0]=="--verify-native-bindings")
+    {Environment.ExitCode=SeaPowerAi.Experiment.Tests.NativeBindingProbe.Run(args[1]);return;}
     if (args.Length!=2 || args[0]!="--write-authored-observer-export") throw new ArgumentException("Unknown offline test-runner arguments");
     SeaPowerAi.Experiment.Tests.PlayerObservationChecks.ExportAuthored(args[1]);return;
 }

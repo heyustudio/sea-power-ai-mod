@@ -1,0 +1,40 @@
+using System;
+using System.IO;
+using System.Reflection;
+using System.Runtime.Loader;
+using System.Security.Cryptography;
+using SeaPowerAi.Adapter.Core;
+
+namespace SeaPowerAi.Experiment.Tests;
+
+/// <summary>Explicit local metadata-constructor audit. No Capture, task creation/application or Unity method invocation.</summary>
+public static class NativeBindingProbe
+{
+    public static int Run(string managedDirectory)
+    {
+        string directory=Path.GetFullPath(managedDirectory),phase="assembly_metadata";
+        Assembly? Resolve(AssemblyLoadContext context,AssemblyName name)
+        {
+            string path=Path.Combine(directory,name.Name+".dll");
+            return File.Exists(path) ? context.LoadFromAssemblyPath(path) : null;
+        }
+        AssemblyLoadContext.Default.Resolving+=Resolve;
+        try
+        {
+            string path=Path.Combine(directory,"Seapower-Scripts.dll");
+            using (var stream=File.OpenRead(path))
+                if (Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant()!=NativePlayerObservationSource.SupportedAssemblySha256)
+                    throw new InvalidDataException("unsupported_metadata_fingerprint");
+            var game=AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
+            if (game.ManifestModule.ModuleVersionId.ToString("D")!=NativePlayerObservationSource.SupportedModuleVersionId)
+                throw new InvalidDataException("unsupported_metadata_module");
+            phase="source_constructor";
+            var source=new NativePlayerObservationSource(game,"local-metadata-audit",allowSurfaceCommands:true);
+            phase="surface_constructor";_=new NativeSurfaceNavigation(game,source,requireExplicitSelection:true);
+            Console.WriteLine("native_metadata_bindings_ok; no_capture_tasks_or_unity_methods_invoked");return 0;
+        }
+        catch (Exception)
+        {Console.WriteLine("native_metadata_bindings_failed_phase="+phase+"; not_a_native_runtime_result");return 1;}
+        finally {AssemblyLoadContext.Default.Resolving-=Resolve;}
+    }
+}

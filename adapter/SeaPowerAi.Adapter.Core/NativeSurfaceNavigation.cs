@@ -93,7 +93,10 @@ public sealed class NativeSurfaceNavigation
         controllable=Bind(actor,"IsControllable");hasControl=Bind(actor,"HasControl");formation=Bind(actor,"Formation");manual=Bind(actor,"_playerCommandOverride");
         stateMachine=Bind(actor,"StateMachine");currentState=Bind(stateMachine.ValueType,"CurrentState");
         course=Bind(actor,"CourseCommand");courseValue=Bind(course.ValueType,"Value");root=Bind(actor,"_userRoot");
-        graph=Bind(root.ValueType,"graph");connections=Bind(root.ValueType,"outConnections");graphDestroyed=Bind(root.ValueType,"IsGraphDestroyed");rootActor=Bind(root.ValueType,"TargetObject");
+        graph=Bind(root.ValueType,"graph");connections=Bind(root.ValueType,"outConnections");graphDestroyed=Bind(root.ValueType,"IsGraphDestroyed");
+        // TargetObject is a write-only native initialization property in this build. Read
+        // its cached actor identity, never invoke that setter or assume metadata implies a getter.
+        rootActor=Bind(root.ValueType,"_target");
         commandPosition=Bind(actor,"CommandPosition");
         Type geo=game.GetType("SeaPower.GeoPosition",true)!;
         latitude=Bind(geo,"Latitude");longitude=Bind(geo,"Longitude");
