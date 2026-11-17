@@ -102,6 +102,8 @@ class TheaterSession:
                     'cleanup_wall_ms':DEFAULT_CLEANUP_WALL_MS,'cleanup':'Separate wall-bounded grace for late admission and exact-owned release feedback; no blind retries.'},
                 'release':'Release only the task returned by this execution\'s navigate result. No arbitrary native task IDs.',
                 'own_identity':'Optional current owned-unit display/class labels bind mission prose to actor IDs. Null/absent labels are unknown and may change or repeat. Command references remain actor IDs; class labels do not establish stores, weapon capability or contact identity.',
+                'contact_estimate':'Point reference to a current controlled-side plot track with a reported position estimate. Resolves at dispatch, not to an underlying target or invented bearing-only range. An issued waypoint does not automatically track later estimates.',
+                'contact_identified':'Typed wait/branch condition on the controlled-side reported identification flag. Missing track/report or unknown identification is unknown, not false. It does not imply affiliation, species, weapon authority, radio hailing or execution of the stock native visual-ID order.',
                 'wait':'Yield on observations/feedback. Unknown conditions do not satisfy waits; timeout is not success.',
                 'branch':'Use typed reported conditions; unknown is not a false/else decision.',
                 'limitations':'One logical group with one or explicitly armed two independent surface actors; one native waypoint task per actor. No formation/speed/weapon/launch APIs. Local arrival/program completion is not mission victory.'}}

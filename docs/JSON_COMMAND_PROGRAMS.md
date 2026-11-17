@@ -7,12 +7,14 @@ Tracking: [#58](https://github.com/heyustudio/sea-power-ai-mod/issues/58) / [#60
 `command_program.py` supplies the strict JSON Schema and compiles accepted JSON into immutable nodes. Each artifact has format version, program ID/version, group/actor scope, purpose, required operations and a body. The initial constructs are:
 
 - `sequence`: ordered child nodes;
-- `call navigate`: an actor and literal geographic point or grounded native area-center reference, producing a named result;
+- `call navigate`: an actor and literal geographic point, grounded native area center or admitted contact position-estimate reference, producing a named result;
 - `call release`: a reference to this execution's navigate result, never a caller-supplied native task ID;
 - `wait`: a typed predicate with a simulation-time timeout;
 - `branch`: typed condition and then/else nodes.
 
-Predicates cover own distance to a point, reported task-result state, native objective state and current action availability. Unknown observations cannot satisfy a wait or silently take an else branch. No source strings, expression evaluation, imports/reflection, files/network/shell or arbitrary RPC exist in this language. Future constructs are added for actual supported behavior, not a language/compiler project.
+Predicates cover own distance to a point, reported task-result state, native objective state, reported contact identification and current action availability. Unknown observations cannot satisfy a wait or silently take an else branch. No source strings, expression evaluation, imports/reflection, files/network/shell or arbitrary RPC exist in this language. Future constructs are added for actual supported behavior, not a language/compiler project.
+
+An investigation can compose `navigate(contact_estimate)` → `wait(contact_identified)` → exact result-bound release. The point reference requires a current controlled-side plot with a position estimate; bearing-only/unknown-range tracks cannot invent a point. Navigation resolves the reported/extrapolated estimate at dispatch, retaining uncertainty/freshness in the snapshot; the issued waypoint does not automatically chase later reports. Distance predicates using that reference instead evaluate the current admitted estimate. The identification predicate reads only the admitted reported flag. Missing track/report or unknown identification stays unknown, and identification does not imply affiliation, species, weapon authority or radio compliance. This is model-authored composition over existing navigation/sensors, **not the stock native visual-ID order**, a fixed tactical helper or a new native command family. It has authored offline coverage, not native investigation/ID-success evidence.
 
 Programs compose real multi-step behavior; they are not a closed enum of complete tactics or just assignment JSON. Acceptance checks shape, supported operations and grounded actor/area/objective/result references. It does not prove tactic quality or statically solve every control-flow mistake. Execution uses the validated nodes, yields on observations/native feedback, limits step advancement and commands, and reserves exact-owned cleanup capacity. Rejected cleanup is not blindly retried by the host. Native Running, observed local arrival, program completion and mission success remain distinct.
 

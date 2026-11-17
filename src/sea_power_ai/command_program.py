@@ -33,6 +33,8 @@ class Scope:
     areas:frozenset[str]=frozenset()
     objectives:frozenset[str]=frozenset()
     operations:frozenset[str]=frozenset(OPERATIONS)
+    tracks:frozenset[str]=frozenset()
+    positioned_tracks:frozenset[str]=frozenset()
 
 
 @dataclass(frozen=True)
@@ -41,9 +43,12 @@ class PointRef:
     latitude:float=0
     longitude:float=0
     area_id:str=''
+    track_id:str=''
 
     def resolve(self,snapshot):
         if self.kind=='coordinates':return {'latitude_deg':self.latitude,'longitude_deg':self.longitude}
+        if self.kind=='contact_estimate':
+            return next((contact.get('position_estimate') for contact in snapshot['contacts'] if contact['track_id']==self.track_id and contact['location_kind']==1),None)
         areas=snapshot.get('mission_areas',{})
         if not areas.get('known'):return None
         return next((area['center'] for area in areas['entries'] if area['area_id']==self.area_id),None)
@@ -59,6 +64,7 @@ class Predicate:
     state:str=''
     objective_id:str=''
     operation:str=''
+    track_id:str=''
 
 
 @dataclass(frozen=True)
@@ -131,6 +137,10 @@ def compile_program(raw,scope:Scope)->Program:
             _fields(value,('kind','latitude_deg','longitude_deg'));lat,lon=value['latitude_deg'],value['longitude_deg']
             if not number(lat) or not -90<=lat<=90 or not number(lon) or not -180<=lon<=180:raise ProgramError('invalid_program_coordinates')
             return PointRef('coordinates',lat,lon)
+        if value.get('kind')=='contact_estimate':
+            _fields(value,('kind','track_id'))
+            if _name(value['track_id']) not in scope.positioned_tracks:raise ProgramError('contact_position_not_grounded')
+            return PointRef('contact_estimate',track_id=value['track_id'])
         _fields(value,('kind','area_id'))
         if value['kind']!='area_center' or _name(value['area_id']) not in scope.areas:raise ProgramError('area_not_grounded')
         return PointRef('area_center',area_id=value['area_id'])
@@ -149,6 +159,10 @@ def compile_program(raw,scope:Scope)->Program:
             _fields(value,('kind','objective_id','state'))
             if _name(value['objective_id']) not in scope.objectives or type(value['state']) is not str or value['state'] not in OBJECTIVE_STATES:raise ProgramError('objective_not_grounded')
             return Predicate(kind,state=value['state'],objective_id=value['objective_id'])
+        if kind=='contact_identified':
+            _fields(value,('kind','track_id'))
+            if _name(value['track_id']) not in scope.tracks:raise ProgramError('contact_not_grounded')
+            return Predicate(kind,track_id=value['track_id'])
         if kind=='action_available':
             _fields(value,('kind','actor_id','operation'))
             if type(value['operation']) is not str or value['operation'] not in scope.operations:raise ProgramError('unsupported_program_operation')
@@ -255,6 +269,10 @@ class Execution:
             if not goals.get('known'):return None
             goal=next((g for g in goals['entries'] if g['objective_id']==predicate.objective_id),None)
             return None if goal is None else goal['state']==OBJECTIVE_STATES[predicate.state]
+        if predicate.kind=='contact_identified':
+            contact=next((c for c in snapshot['contacts'] if c['track_id']==predicate.track_id),None)
+            identification=None if contact is None else contact.get('details',{}).get('identification')
+            return None if identification in (None,0) else identification==3
         unit=next((u for u in snapshot['own_units'] if u['actor_id']==predicate.actor_id),None)
         if unit is None:return None
         if predicate.kind=='action_available':
@@ -364,11 +382,12 @@ def program_schema():
     def const(value):return {'type':'string','enum':[value]}
     name={'type':'string','maxLength':128};point={'$ref':'#/$defs/point'};predicate={'$ref':'#/$defs/predicate'};node={'$ref':'#/$defs/node'}
     definitions={
-        'point':{'anyOf':[obj({'kind':const('coordinates'),'latitude_deg':{'type':'number','minimum':-90,'maximum':90},'longitude_deg':{'type':'number','minimum':-180,'maximum':180}}),obj({'kind':const('area_center'),'area_id':name})]},
+        'point':{'anyOf':[obj({'kind':const('coordinates'),'latitude_deg':{'type':'number','minimum':-90,'maximum':90},'longitude_deg':{'type':'number','minimum':-180,'maximum':180}}),obj({'kind':const('area_center'),'area_id':name}),obj({'kind':const('contact_estimate'),'track_id':name})]},
         'predicate':{'anyOf':[
             obj({'kind':const('distance_within'),'actor_id':name,'destination':point,'radius_nmi':{'type':'number','minimum':.001,'maximum':100}}),
             obj({'kind':const('task_state'),'result':name,'state':{'type':'string','enum':list(RESULT_STATES)}}),
             obj({'kind':const('objective_state'),'objective_id':name,'state':{'type':'string','enum':list(OBJECTIVE_STATES)}}),
+            obj({'kind':const('contact_identified'),'track_id':name}),
             obj({'kind':const('action_available'),'actor_id':name,'operation':{'type':'string','enum':list(OPERATIONS)}})]},
         'node':{'anyOf':[
             obj({'type':const('sequence'),'steps':{'type':'array','items':node,'maxItems':16}}),

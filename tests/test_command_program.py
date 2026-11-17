@@ -154,3 +154,50 @@ class CommandProgramTests(unittest.TestCase):
         self.assertEqual(release['actor_id'],'actor-1');self.assertEqual(release['target_task_id'],'task-1')
         native_feedback(execution,release,9,task='task-1');execution.advance(snapshot,106)
         self.assertTrue(execution.summary()['cleanup_confirmed']);self.assertEqual(execution.phase,'interrupted')
+
+    def test_investigation_uses_only_admitted_estimate_and_reported_identification(self):
+        profile,snapshot=surface_fixture();api=SurfaceProgramApi(profile);contact=snapshot['contacts'][0];track=contact['track_id']
+        contact.update(location_kind=1,position_estimate={k:v for k,v in POINT.items() if k!='kind'},
+            details={'track_state':1,'identification':1,'detections_known':False,'detections':[]})
+        contact.pop('classification',None)
+        raw=example();raw['body']={'type':'sequence','steps':[
+            {'type':'call','operation':'navigate','actor_id':'actor-1','destination':{'kind':'contact_estimate','track_id':track},'result':'approach'},
+            {'type':'wait','until':{'kind':'contact_identified','track_id':track},'timeout_sim_s':20},
+            {'type':'call','operation':'release','task_result':'approach','result':'released'}]}
+        execution=Execution(compile_program(raw,api.scope(snapshot)),api,snapshot,100)
+        move=json.loads(execution.advance(snapshot,101).payload)
+        self.assertEqual(move['waypoints'],[contact['position_estimate']]);self.assertNotIn('track_id',move)
+        native_feedback(execution,move,3);active(snapshot)
+        contact['position_estimate']={'latitude_deg':31,'longitude_deg':41}
+        self.assertIsNone(execution.advance(snapshot,102))
+        self.assertEqual(api.active_navigation_facts(snapshot,execution,[])[0]['issued_destination'],move['waypoints'][0])
+        contact['details']['identification']=3
+        release=json.loads(execution.advance(snapshot,103).payload)
+        self.assertEqual(release['target_task_id'],'native-task-1')
+        native_feedback(execution,release,9,'exact_native_task_absence_confirmed');execution.advance(snapshot,104)
+        self.assertEqual(execution.phase,'completed');self.assertFalse(execution.summary()['mission_success_claimed'])
+
+    def test_contact_refs_reject_unpositioned_or_foreign_tracks_and_unknown_id_never_takes_else(self):
+        profile,snapshot=surface_fixture();api=SurfaceProgramApi(profile);contact=snapshot['contacts'][0];track=contact['track_id']
+        raw=example();raw['body']['steps'][0]['destination']={'kind':'contact_estimate','track_id':track}
+        accepted=compile_program(raw,api.scope(snapshot));missing=copy.deepcopy(snapshot);missing['contacts']=[]
+        execution=Execution(accepted,api,missing,100)
+        self.assertIsNone(execution.advance(missing,101));self.assertEqual(execution.reason,'point_reference_unavailable')
+        contact['location_kind']=0;contact.pop('position_estimate',None)
+        contact.pop('uncertainty_ellipse',None)
+        contact['bearing_sector']={'origin_estimate':snapshot['own_units'][0]['position'],'bearing_true_deg':120,'half_width_deg':10,'display_range_nmi':None}
+        with self.assertRaisesRegex(ProgramError,'contact_position_not_grounded'):compile_program(raw,api.scope(snapshot))
+        raw['body']={'type':'wait','until':{'kind':'contact_identified','track_id':'foreign-track'},'timeout_sim_s':5}
+        with self.assertRaisesRegex(ProgramError,'contact_not_grounded'):compile_program(raw,api.scope(snapshot))
+        raw['body']['until']['track_id']=track
+        program=compile_program(raw,api.scope(snapshot));execution=Execution(program,api,snapshot,100)
+        snapshot['contacts']=[];self.assertIsNone(execution.advance(snapshot,101))
+        snapshot['simulation_s']+=5;execution.advance(snapshot,5101)
+        self.assertEqual(execution.reason,'wait_timeout');self.assertEqual(execution.command_count,0)
+        snapshot['contacts']=[contact];contact.pop('classification',None)
+        contact['details']={'track_state':1,'identification':0,'detections_known':False,'detections':[]}
+        raw['body']={'type':'branch','condition':{'kind':'contact_identified','track_id':track},
+            'then':{'type':'sequence','steps':[]},'else':example()['body']}
+        execution=Execution(compile_program(raw,api.scope(snapshot)),api,snapshot,100)
+        self.assertIsNone(execution.advance(snapshot,101));self.assertEqual(execution.reason,'condition_unknown')
+        self.assertEqual(execution.command_count,0)

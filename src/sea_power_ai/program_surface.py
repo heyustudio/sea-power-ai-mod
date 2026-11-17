@@ -28,7 +28,9 @@ class SurfaceProgramApi:
         actors=frozenset(u['actor_id'] for u in snapshot['own_units'] if u['actor_id'] in self.actor_ids and u['kind']==1)
         areas=snapshot.get('mission_areas',{});goals=snapshot.get('player_objectives',{})
         return Scope(group_id,actors,frozenset(a['area_id'] for a in areas.get('entries',[]) if areas.get('known')),
-            frozenset(g['objective_id'] for g in goals.get('entries',[]) if goals.get('known')))
+            frozenset(g['objective_id'] for g in goals.get('entries',[]) if goals.get('known')),
+            tracks=frozenset(c['track_id'] for c in snapshot['contacts']),
+            positioned_tracks=frozenset(c['track_id'] for c in snapshot['contacts'] if c['location_kind']==1 and c.get('position_estimate') is not None))
 
     def available(self,operation,actor,snapshot):
         if actor not in self.actor_ids:return False
