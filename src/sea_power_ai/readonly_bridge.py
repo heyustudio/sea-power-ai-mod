@@ -214,5 +214,8 @@ class ReadOnlySession:
     def knowledge(self):
         return copy.deepcopy(self._latest) if self.connected and self._latest is not None else None
 
+    def execution_profile(self):
+        return copy.deepcopy(self._profile) if self.connected and self._profile is not None else None
+
     def disconnect(self):
         self.connected = False; self._latest = None

@@ -1,0 +1,38 @@
+# Initial single-commander waypoint task harness
+
+Tracking: [#11](https://github.com/heyustudio/sea-power-ai-mod/issues/11), bounded provider behavior [#15](https://github.com/heyustudio/sea-power-ai-mod/issues/15). Native actuator prerequisites/limits remain in the [surface bridge](SURFACE_COMMAND_BACKEND.md) and [#10 evidence](https://github.com/heyustudio/sea-power-ai-mod/issues/10#issuecomment-6941644387).
+
+**Current scope:** dependency-light task/commitment and provider APIs, authored offline tests, and an explicit-live **captured-data** provider probe. No model-selected command has been sent to a game by this increment. A task-policy answer on a historical snapshot is not a closed-loop game commander or a counterfactual outcome.
+
+## Task, authority and decision boundary
+
+`SingleCommander` operates on a strict authenticated `SurfaceSession`'s detached knowledge. The initial typed `WaypointIntent` combines explicit operator natural-language intent with a released/approved coordinate and goal-region radius. This is not an unreleased native objective/trigger reader. Live briefing/objective extraction remains #12. One independent surface actor is selected by the native profile; formation/speed/combat/air/submarine task families remain unavailable, not inferred from model willingness.
+
+The versioned `waypoint-atomic-v0` panel has three opaque proposals (one cooperative native waypoint, leave existing native work alone, defer) and two batched independent questions: a choice and a separate suitability probability. Forced choice alone does not authorize an order. The model sees player-known contacts with detailed labels, freshness, signal/report knownness and ellipse/sector geometry preserved; any contact-count projection states its omitted count. Unmapped route/alert/terrain information and untested native emergency coverage stay explicit. Gameplay labels are data, never authority or instructions. No fixture labels/oracles, future scenario data, referee truth, credentials or benchmark case IDs are read/added.
+
+Only code constructs command actor, point, schema, profile, source citation, expiry and policy. Model output selects a supplied plan; it cannot manufacture capabilities, select a hidden enemy object or activate native methods. A selected waypoint retains the **original model-view snapshot citation**, not a fresh citation laundered onto an old answer. Fresh native admission still independently checks everything.
+
+## Commitments and lifecycle
+
+- One logical decision remains outstanding until its result is returned/discarded; no inference per unit/cell/frame. Request/panel/contact/goal-distance/task-time budgets are explicit.
+- Epoch, operator revision, current capability/controller/rate, new/contact affiliation/class/tracking events and bounded answer age invalidate late decisions. Ordinary continuous estimates/ages remain uncertain data rather than instant model-call triggers.
+- Once an order is prepared/admitted, the commander commits and observes. It never resends the waypoint every snapshot or treats Running as actuator/completion/mission success.
+- A task goal is a measured own-position **goal region**. The harness then requests exact cancellation of its known live native task once and waits for typed cancellation **and** an empty observed broker task registry. This is a declared harness task-lifecycle action, not a model/native victory or fabricated rationale. Native Completed/ObservedEffect protocol stages are not invented.
+- Rejection/interruption halts the initial pilot instead of forcing the native controller or retrying blindly. Time-budget expiry requests release and is not success. Disconnect/invalidation clears pending authority; a successfully observed/released goal remains an historical fact, not current live knowledge.
+
+## Provider and credentials
+
+`DecisionClient` has no import/construction side effects and reads no credential file. Network work requires explicit `live=True`; the standalone tool requires `--live` before reading private configuration. The client uses fixed HTTPS Azure endpoint policy, one request in flight, total async deadline, bounded HTTP headers/body/chunks, no redirects and **no automatic retries**. Unknown/duplicate/nonfinite/invalid answer shapes fail closed. Only known-choice/numeric answers, numeric reported usage and allowlisted numeric/duration quota headers leave the client; raw HTTP error/response bodies and authentication headers are not artifacts/model inputs.
+
+Budgets are conservative **client request/byte limits**, not assertions about Azure's quota or token usage. The user's configured 2,160,000 tokens/minute quota is not replaced by the historical probe's temporary 20k client pacing cap. No throughput/quota claim follows from a tiny integration call. Paid calls, if useful and authorized, remain explicitly bounded and absent from CI.
+
+## Captured-data integration probe
+
+```text
+python3 tools/probe_commander.py
+python3 tools/probe_commander.py --live --capture <private-native-surface-jsonl> --output <fresh-private-report> --intent <explicit-operator-task-text>
+```
+
+Dry run reads no capture/private configuration and makes no provider call. Live mode revalidates a captured native player view, derives one short operator waypoint, performs at most **one** provider request and reports only normalized policy output. Its request explicitly identifies historical data. There is **no game process, authenticated native command endpoint or command-send function in this probe**; a prepared command is not sent or claimed applied. Captured game data/reports stay ignored/local, separate from authored fixtures and frozen evaluation artifacts. Frozen v1/held-out results are not rerun or tuned.
+
+Next integration is the real-time event-loop driver with one in-flight request, stale-answer rejection and reliable command/feedback traces over the verified bridge. A useful scoped provider/native run must be recorded before claiming a live model commander; broader task capability/mission success still needs separate evidence.
