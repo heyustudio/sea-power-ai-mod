@@ -17,7 +17,7 @@ from .surface_bridge import SurfaceSession,command_actor
 from .transport import Message,MessageKind
 
 STAMP=('session_id','scene_generation','objective_generation','execution_profile_id')
-TASK_PANEL_VERSION='waypoint-atomic-v0'
+TASK_PANEL_VERSION='waypoint-atomic-v1'
 
 
 class CommanderError(ValueError):
@@ -119,6 +119,7 @@ class SingleCommander:
         self._namespace='commander-'+uuid.uuid4().hex;self._navigation=None;self._task=None;self._cancel=None;self._active_intent=None
         self._admitted_sim=None;self._goal_observed=False;self._cancelled=False;self._cancel_reason=None
         self._active_epoch=None
+        self._running_observed=False;self._target_match_observed=False
 
     @property
     def intent(self):return self._intent
@@ -147,7 +148,7 @@ class SingleCommander:
         if type(now_ms) is not int or now_ms<0:raise CommanderError('invalid_monotonic_clock')
         row=self.session.consume(message)
         if message.kind==MessageKind.INVALIDATE:
-            if self.phase!=Phase.SATISFIED:self.phase=Phase.INTERRUPTED;self.last_event='knowledge_invalidated'
+            if self.phase not in (Phase.SATISFIED,Phase.DEFERRED,Phase.INTERRUPTED,Phase.REJECTED,Phase.FAILED):self.phase=Phase.INTERRUPTED;self.last_event='knowledge_invalidated'
             return row
         if message.kind==MessageKind.FEEDBACK:
             if row['command_id'] not in (self._navigation,self._cancel):return row
@@ -157,6 +158,9 @@ class SingleCommander:
                 if self._task is not None and row['task_id']!=self._task:raise CommanderError('native_task_identity_changed')
                 self._task=row['task_id']
                 if self._admitted_sim is None:self._admitted_sim=row['simulation_s']
+                if row['stage']==4:
+                    self._running_observed=True
+                    if row['reason_code']=='native_running_target_matches':self._target_match_observed=True
                 self.phase=Phase.CANCELLING if self._cancel is not None else Phase.EXECUTING
                 self.last_event='native_task_admitted' if row['stage']==3 else 'native_running_not_completion'
             if row['command_id']==self._cancel and row['stage']==9:
@@ -207,13 +211,17 @@ class SingleCommander:
             'actor':unit,'contacts':contacts,'omitted_contacts_count':len(snapshot['contacts'])-len(contacts),
             'execution_profile':{'role':profile['role'],'scope':profile['scope'],'native_settings':[s for s in profile['native_settings'] if s['code'] not in ('unit_metadata_cache_version','unit_catalog_revision','nato_unit_names')]},
             'capability_limits':{'one_independent_surface_actor':True,'native_steering':True,'speed_commands':False,'formation_commands':False,
-                'combat_commands':False,'exclusive_handoff':False,'untested_emergency_defenses_not_assumed':True,'native_route_tasks_alerts_and_terrain_checks_unmapped':True},
-            'plans':{nav:{'action':'native_cooperative_waypoint','actor_id':unit['actor_id'],'waypoint':self.intent.point()},
+                'combat_commands':False,'exclusive_handoff':False,'untested_emergency_defenses_not_assumed':True,'native_route_details_alerts_and_terrain_checks_unmapped':True,
+                'simple_native_queue_identity_preservation_and_exact_owned_cancel_supported':True},
+            'plans':{nav:{'action':'native_cooperative_waypoint','task_kind':'reposition_to_region_then_resume','actor_id':unit['actor_id'],'waypoint':self.intent.point(),
+                'goal_region_nmi':self.intent.radius_nmi,'lifecycle':'Commit to one native task; observe own position entering the requested goal region; cancel only that owned task; require confirmed cancellation and empty broker registry. The retained original queue then resumes through native execution.',
+                'failure_policy':'Observe interruption or budget expiry; release only safely owned work; never force a controller or blindly resend.',
+                'preserved_intent':'No speed, depth, posture, sensor, formation or other-actor command is introduced.'},
                      hold:{'action':'continue_existing_native_work_without_reassertion'},defer:{'action':'defer_no_native_order'}}}
         questions={'selection':{'type':'choice','instructions':'Select the supplied plan that best follows the current operator intent and known capabilities/uncertainty. Do not invent actions, ground truth, target identity, terrain clearance or an effect. Choose defer if neither execution is suitable.',
-            'criteria':{nav:'Issue the one supplied cooperative native waypoint; preserve native safety/guidance and all other actors.',
+            'criteria':{nav:'Perform the supplied reposition-to-region task, then exact owned cancellation/resume of the retained native queue; no changes to other actors or native controller machinery.',
                         hold:'Insert nothing; leave current native work alone.',defer:'Defer/decline; do not issue an order.'}},
-            'navigation_suitable':{'type':'noul','instructions':'Independently assess whether plans.'+nav+' follows the supplied current intent and stated mechanical prerequisites without relying on hidden/unavailable facts. Forced choice alone does not authorize it.'}}
+            'navigation_suitable':{'type':'noul','instructions':'Evaluate state.plans["'+nav+'"] as the complete supplied task, including its goal-region/release/resume lifecycle. Is it consistent with the explicit operator intent and advertised task interface? This is semantic compatibility, not a guarantee of unmapped terrain/combat safety or successful execution. Do not invent missing facts; forced preference alone does not authorize it.'}}
         encoded=json.dumps({'state':state,'questions':questions},separators=(',',':'),ensure_ascii=True)
         if len(encoded.encode())>self.policy.maximum_panel_bytes:self.phase=Phase.DEFERRED;self.last_event='panel_budget_exceeded';return None
         ticket=DecisionTicket(identity,tuple(snapshot[k] for k in STAMP),snapshot['snapshot_sequence'],self._received_ms,snapshot['simulation_s'],unit['actor_id'],
@@ -238,6 +246,7 @@ class SingleCommander:
             self.phase=Phase.DEFERRED;self.last_event='model_selected_no_order_or_unsuitable';return None
         self._navigation=self._namespace+'-navigate-'+str(self.commands+1);self._active_intent=self.intent;self._active_epoch=ticket.epoch
         self._goal_observed=False;self._cancelled=False;self._cancel_reason=None
+        self._running_observed=False;self._target_match_observed=False
         self.phase=Phase.AWAITING_ADMISSION;self.last_event='selected_command_not_native_admission'
         self.commands+=1
         value=dict(zip(STAMP,ticket.epoch));value.update(schema_version=1,command_id=self._navigation,actor_id=ticket.actor_id,kind=1,source_snapshot_sequence=ticket.sequence,
@@ -258,8 +267,13 @@ class SingleCommander:
     def summary(self):
         return {'phase':self.phase.value,'last_event':self.last_event,'decisions_started':self.decisions,'native_commands_prepared':self.commands,
                 'own_goal_region_observed':self._goal_observed,'exact_cancellation_confirmed':self._cancelled,
+                'native_running_observed':self._running_observed,'native_target_match_observed':self._target_match_observed,
                 'native_completion_claimed':False,'mission_success_claimed':False}
+
+    def provider_failed(self,ticket:DecisionTicket):
+        if self._pending is ticket:
+            self._pending=None;self.phase=Phase.DEFERRED;self.last_event='provider_unavailable_no_native_order'
 
     def disconnect(self):
         self.session.disconnect();self._pending=None
-        if self.phase!=Phase.SATISFIED:self.phase=Phase.INTERRUPTED;self.last_event='producer_disconnected'
+        if self.phase not in (Phase.SATISFIED,Phase.DEFERRED,Phase.INTERRUPTED,Phase.REJECTED,Phase.FAILED):self.phase=Phase.INTERRUPTED;self.last_event='producer_disconnected'

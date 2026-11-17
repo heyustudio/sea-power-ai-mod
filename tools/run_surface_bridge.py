@@ -147,17 +147,17 @@ async def collect(endpoint,session,args,ui_task,*,source_kind='native'):
                 'validated_snapshots':session.snapshots,'typed_feedback':session.feedback,'knowledge_cleared_on_disconnect':True}
 
 
-async def run(args):
+async def run(args,*,collector=None,command_source='deterministic_harness'):
     validate_run(args)
-    async with asyncio.timeout(args.seconds+90):return await run_bounded(args)
+    async with asyncio.timeout(args.seconds+90):return await run_bounded(args,collector=collector,command_source=command_source)
 
 
-async def run_bounded(args):
+async def run_bounded(args,*,collector=None,command_source='deterministic_harness'):
     key=new_run_key();service=LoopbackService(key);session=SurfaceSession(SUPPORTED_SHA256);native=ui=None;ui_task=None;pid=None;closed=False;log=None
     args.output.parent.mkdir(parents=True,exist_ok=True);args.stop_file.parent.mkdir(parents=True,exist_ok=True)
     try:
         port=await service.start();command,game,environment,log_path,_=prepare_surface_launch(args,port,key)
-        log=log_path.open('x');log.write('{"event":"surface_bridge_launch","command_source":"deterministic_harness"}\n');log.flush()
+        log=log_path.open('x');log.write(json.dumps({'event':'surface_bridge_launch','command_source':command_source})+'\n');log.flush()
         native=await asyncio.create_subprocess_exec(*command,cwd=game,env=environment,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.STDOUT);del environment
         if args.replay_recipe is not None:
             ui=await asyncio.create_subprocess_exec(sys.executable,str(ROOT/'tools/scenario_ui.py'),'replay','--recipe',str(args.replay_recipe),'--evidence-dir',str(args.ui_evidence),'--live',
@@ -165,14 +165,14 @@ async def run_bounded(args):
             ui_task=asyncio.create_task(ui.communicate())
         else:ui_task=asyncio.create_task(await_verified_ui(args.ui_ready_file))
         endpoint=await asyncio.wait_for(service.wait_for_adapter(),min(300,args.seconds))
-        pid,result=await collect(endpoint,session,args,ui_task)
+        pid,result=await (collector or collect)(endpoint,session,args,ui_task)
         if ui is not None and ui.returncode!=0:raise ValueError('guarded_ui_replay_failed')
         await close_normally(pid);closed=True
         code=await asyncio.wait_for(native.wait(),30)
         log.write(json.dumps({'event':'game_exit','returncode':code})+'\n');log.flush()
         if code!=0:raise ValueError('normal_native_exit_not_confirmed')
         require_stopped_game()
-        result.update(normal_game_exit_returncode=code,model_calls=False,ai_flags_changed=False,gameplay_orders_from_ui=0)
+        result.update(normal_game_exit_returncode=code,ai_flags_changed=False,gameplay_orders_from_ui=0);result.setdefault('model_calls',False)
         return result
     finally:
         session.disconnect();await service.close()
