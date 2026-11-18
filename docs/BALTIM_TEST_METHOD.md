@@ -10,11 +10,11 @@ The user reports the initial northern contacts are neutral (some confirmed by ha
 
 At the later first launch, referee geometry gives roughly8.1nmi from Sufa to that target versus21.3nmi from Reshef. The first-eligible-actor bootstrap therefore cannot be assumed suitable. Gabriel2's authored own-weapon definition is SARH with20nmi nominal maximum range; native `DoesEngageRequiresTarget(parameters)` confirms that guidance requires a target despite the raw targetRequired flag being false. The point-only catalogue now uses that native predicate and must exclude it. Current point-request support is not native Gabriel guided-engagement support.
 
-## A. Short native actuator case — recommended next
+## A. Native actuator boundary and completed functional case
 
 Use a **new separately named manual save** around first southern contact/identification, paused **before any attack orders or launches**, with native scenario/opponents/triggers/scoring unchanged. Preserve the user's existing end save. Record native identification and affiliation separately: the guided profile requires a current **reported-hostile position-known plot**, not full identification or a presumed allegiance from class text. The originally requested fully identified checkpoint is not what the bridge ultimately reported; see the preflight below.
 
-The user supplied `Baltim contact.sav` with one southern contact detected/identified. Its original has been left unchanged and an ignored private copy preserved. The guided-contact operation and explicit owned-name bootstrap are implemented, offline-tested and exercised only for observation/capability projection in the native preflight below; actual guided actuation is still untested.
+The user supplied `Baltim contact.sav` with one southern contact detected/identified. Its original has been left unchanged and an ignored private copy preserved. The guided-contact operation and explicit owned-name bootstrap are implemented, offline-tested and now exercised in the corrected0.7.1 native actuator case below. Preserve the earlier preflight/inconclusive attempt as separate evidence, not retrospective successes.
 
 Before firing, a read-only capture must establish:
 
@@ -24,7 +24,7 @@ Before firing, a read-only capture must establish:
 
 The implemented **finite target-guided native request** needed by Gabriel resolves a legitimate current plot handle only inside trusted native execution, retaining native preparation/illumination/guidance and exporting no hidden target truth. Do not clear the target-required rule or substitute a blind point request.
 
-Then one zero-model authored JSON functional case at1x, at most one carried missile request, should distinguish admission, native processing, actual own ammunition/launch evidence, scheduling-resource cleanup and any retained guidance. A hit/sink is optional follow-through evidence, never inferred from queue completion. Allow several simulated minutes: the user's logged requests had nontrivial preparation/flight delays. Preserve saves/settings/recordings and reversible rollback. This is **actuator evidence only**, not AI identification, target selection or mission competence. No unknown-contact permission widening is needed when loaded native side knowledge genuinely reports the target hostile.
+The zero-model authored JSON functional case at1x, at most one carried missile request, distinguishes admission, native processing, actual own ammunition/launch evidence, scheduling-resource cleanup and any retained guidance. A hit/sink is optional follow-through evidence, never inferred from queue completion. Allow several simulated minutes: the user's logged requests had nontrivial preparation/flight delays. Preserve saves/settings/recordings and reversible rollback. This is **actuator evidence only**, not AI identification, target selection or mission competence. No unknown-contact permission widening is needed when loaded native side knowledge genuinely reports the target hostile.
 
 ### Completed no-command checkpoint preflight —18November
 
@@ -35,7 +35,7 @@ Private evidence: `artifacts/engagement/baltim-contact-preflight-v1/`, frozen so
 - Current side knowledge: one reported-hostile position-known plot, five reported neutrals and one unknown. Hostile affiliation was present from the first observation. The bridge reported that hostile as detected initially and classified at the last snapshot, with no class label; it did **not** report fully identified. Do not substitute the user's description or private save/recording truth for these observations. Final owned-position-to-reported-estimate range was approximately7.47nmi; no hidden target geometry was used.
 - Normal game exit returned0; the temporary installation's24 files were rolled back. All66 pre-existing protected user files (saves/settings/last-save/mission-status) and29 recordings were unchanged, as were native executable/assembly fingerprints. The pre-existing BepInEx log and two generated caches changed during normal execution and were preserved, not silently restored or deleted.
 
-This preflight resolves checkpoint affiliation, shooter selection and Gabriel inventory/capability projection only. The subsequently authorized actuator case below adds native target-guided admission evidence; exact weapon-system handoff, firing/illumination, ammunition expenditure and mission success remain unproven.
+This preflight resolved checkpoint affiliation, shooter selection and Gabriel inventory/capability projection only. The first authorized actuator attempt added native target-guided admission evidence but did not prove exact weapon-system handoff or firing. The later corrected follow-up below supplies separate handoff/expenditure/launch/hit evidence; no stage proves mission success.
 
 ### Authorized actuator attempt — startup failure preserved
 
@@ -58,7 +58,27 @@ Native bridge timeline (session-local simulation seconds, not saved mission elap
 
 Normal game exit returned0; all24 temporary installation files rolled back. All66 protected user files,31 pre-existing recordings and97 native logs were unchanged, as were executable/assembly fingerprints. The BepInEx log/two generated caches changed normally and were preserved. Private save/raw native/referee evidence remains outside Git.
 
-The offline0.7.1 correction recognizes a handoff only when the absent exact request's retained native UID is positively reported by the game's own executing-weapon-system lookup. Unrelated execution/absence alone remains interruption. New reason `native_request_handed_off_not_launch_proof` completes **scheduling only**, keeps `native_effects_may_continue`, and requires no fictitious second release. Adapter/interpreter regressions,204 Python tests, actual metadata bindings, plugin build and guided exact-handoff interop pass; the correction is **not natively re-exercised**. The private follow-up collector is also changed to keep its bounded observation window after uncertain accepted work instead of exiting immediately; that changed collector has not been live-exercised. The approved single firing request has been used; any further live firing case needs fresh applicable authorization.
+The0.7.1 correction recognizes a handoff only when the absent exact request's retained native UID is positively reported by the game's own executing-weapon-system lookup. Unrelated execution/absence alone remains interruption. New reason `native_request_handed_off_not_launch_proof` completes **scheduling only**, keeps `native_effects_may_continue`, and requires no fictitious second release. Adapter/interpreter regressions,204 Python tests, actual metadata bindings, plugin build and guided exact-handoff interop passed before the fresh-authorized follow-up below. The private collector also keeps its bounded observation window after uncertain accepted work instead of exiting immediately. Neither correction changes this earlier0.7.0 frozen outcome.
+
+### Corrected0.7.1 follow-up — one native Gabriel launch and hit
+
+The user freshly authorized one new single-round zero-model follow-up at1x. Private evidence: `artifacts/engagement/baltim-guided-actuator-v4/`, frozen source `c983cbd`, plugin0.7.1. Before installation, a focused authored collector regression confirmed that both completed exact handoff and interrupted-but-possibly-accepted work retain120 simulated seconds of observation after an ammunition drop, without issuing another request. Those fake events are not native effect evidence.
+
+The seven-step guarded named-save startup replay succeeded with a separate current-PID Active receipt. The same kind of authored JSON sequence bound only current owned INS Sufa/Gabriel2 and a fresh reported-hostile position-known plot; no native target IDs or hidden target geometry were authored into shared tactics. There was **one command/one requested carried round, four feedback records,164 validated observations and zero model calls**. No gameplay UI orders, speed changes, broad AI flags, automatic retries or attacks on neutral/unknown plots occurred.
+
+Native bridge timeline (session-local simulation seconds):
+
+- 11.333: request issued;13.366: target-guided native admission/pending confirmed.
+- 14.366: positive executing-weapon-system evidence for the exact retained request UID confirmed handoff. The scheduler was absent, its resource retired, and the JSON wait/release sequence naturally completed after3.033simseconds. The release node recognized the already released resource and sent **no second command**. This scheduling completion was not labeled a launch.
+- 37.581: owned Gabriel2 inventory first observed dropping **6→5**, about26.248simseconds after issue and23.214seconds after handoff. It stayed5 through the final observation.
+- 39.581: the coarse owned-movement projection returned from unmapped/competing to the default-route controller. It does not expose a detailed illumination/guidance timeline.
+- 158.689: final observation, about121.108simseconds after the ammunition drop. The collector ended on its bounded post-expenditure criterion, not scheduler completion or the safety watchdog. The recorded ceilings were300simseconds after issue and900 wall seconds for the game run.
+
+**Separate native event evidence** records one Gabriel2 launch from Sufa toward the requested contact at native event clock00:36 and that same Sufa missile hitting that contact at01:38. These native event clocks are distinct from bridge simulation seconds. The hit is a logged weapon impact, **not proof of a sink or mission success**. Raw native/referee logs and save contents remain private and never became program/model inputs. The runtime itself received own inventory and scheduler feedback, not a typed hit/kill outcome.
+
+This resolves the final-round handoff and short-observation blocker: native preparation/execution produced expenditure, launch and a logged hit **after** exact scheduler retirement, without resending the request or cancelling accepted native work. It validates one supported guided surface actuator path from this checkpoint, not Terra-generated tactics, contact discrimination, general SARH/platform coverage, point-mode firing, detailed guidance telemetry or whole-mission competence.
+
+Normal game exit returned0 and all24 temporary installation files rolled back. All66 protected pre-existing user files,32 prior recordings and100 native logs remained unchanged, as did executable/assembly fingerprints. The pre-existing BepInEx log/two generated caches changed during normal execution and were preserved. The game is stopped; no further native/model run was needed. Next work should advance commander use of the supported operation and its side-scoped inputs, not repeat this now-resolved smoke test. An unmarked-state discrimination test still needs the reported motion/hailing boundary described below.
 
 ## B. Commander discrimination case — later, separate evidence
 
