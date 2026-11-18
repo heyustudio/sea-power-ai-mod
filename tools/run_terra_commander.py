@@ -31,7 +31,9 @@ def terminal_objective(snapshot, text):
 
 
 async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='native',stop_notifier=None):
-    orders={'directives':(ROOT/'scenarios/northlight-terra.txt').read_text(encoding='utf-8')} if getattr(args,'northlight_adversary',False) else {}
+    adversary=getattr(args,'northlight_adversary',False)
+    human_playtest=adversary and getattr(args,'human_playtest',False)
+    orders={'directives':(ROOT/'scenarios/northlight-terra.txt').read_text(encoding='utf-8')} if adversary else {}
     theater=TheaterSession(native,interval_sim_s=provider.settings.interval_sim_s,maximum_program_commands=getattr(args,'maximum_program_commands',4),**orders)
     receive=asyncio.create_task(endpoint.inbox.get());planning=None;ticket=None
     ui_ready=False;pid=None;completed_reviews=0;stopping_at=None;stop_sent=False;commands_sent=0
@@ -101,6 +103,9 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                 completed_reviews+=1;planning=None;ticket=None
             if snapshot is not None and ui_ready and not stop_sent:
                 if stopping_at is None:
+                    # The human may pause or leave the native result screen open until it
+                    # is recorded. Do not review or dispatch until 1× resumes or they stop.
+                    if human_playtest and snapshot['simulation_rate']==0:continue
                     if snapshot['simulation_rate']!=1:raise ValueError('terra_pilot_requires_1x')
                     if failures:
                         theater.stop();stopping_at=now_ms();trace({'event':'pilot_review_budget_reached','state':theater.summary()})

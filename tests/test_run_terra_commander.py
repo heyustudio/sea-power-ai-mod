@@ -71,6 +71,47 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(endpoint.sent[0]['waypoints'],[{'latitude_deg':36.5,'longitude_deg':-68.0}])
         self.assertTrue(result['program_cleanup_confirmed']);self.assertFalse(result['mission_success_claimed'])
 
+    async def test_northlight_human_pause_defers_orders_and_preserves_operator_stop(self):
+        from test_surface_bridge import surface_fixture
+        profile,row=surface_fixture();profile.update(role=2,controlled_side_id='side-3')
+        row['simulation_rate']=0
+        pauses=asyncio.Queue()
+        class ObservedSession(SurfaceSession):
+            def consume(self,message):
+                result=super().consume(message)
+                if message.kind==MessageKind.OBSERVATION and result['simulation_rate']==0:pauses.put_nowait(result)
+                return result
+        class MatchEndpoint(Endpoint):
+            async def send(self,message):
+                await super().send(message)
+                self.current.update(simulation_rate=0,simulation_s=self.current['simulation_s']+60,
+                                    snapshot_sequence=self.current['snapshot_sequence']+1)
+                self.inbox.queue.put_nowait(frame(MessageKind.OBSERVATION,self.current))
+        endpoint=MatchEndpoint(arrive=False);endpoint.current=row
+        while not endpoint.inbox.queue.empty():endpoint.inbox.queue.get_nowait()
+        endpoint.inbox.queue.put_nowait(frame(MessageKind.PROFILE,profile))
+        endpoint.inbox.queue.put_nowait(frame(MessageKind.OBSERVATION,row))
+        provider=Provider()
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=3,
+                northlight_adversary=True,human_playtest=True)
+            async def human():
+                await pauses.get()
+                self.assertEqual(provider.requests,0)
+                self.assertEqual(endpoint.sent,[])
+                row.update(simulation_rate=1,snapshot_sequence=row['snapshot_sequence']+1)
+                endpoint.inbox.queue.put_nowait(frame(MessageKind.OBSERVATION,row))
+                await pauses.get()
+                self.assertEqual(provider.requests,1)  # A due review does not start on the paused result screen.
+                args.stop_file.write_text('human_playtest_result_recorded\n')
+                endpoint.feedback(endpoint.sent[0],9)
+                endpoint.stop()
+            _,(_,result)=await asyncio.wait_for(asyncio.gather(human(),host.collect_terra(endpoint,ObservedSession(HASH,northlight_adversary=True),
+                args,asyncio.create_task(ui()),provider,source_kind='authored_fixture')),2)
+        self.assertEqual([cmd['kind'] for cmd in endpoint.sent],[1])
+        self.assertEqual(result['provider_calls'],1);self.assertTrue(result['external_stop_requested'])
+        self.assertTrue(result['program_cleanup_confirmed']);self.assertFalse(result['mission_success_claimed'])
+
     async def test_terminal_objective_can_end_paused_run_without_another_review(self):
         from test_surface_bridge import surface_fixture
         profile,row=surface_fixture();goal='Reach the marked area.'

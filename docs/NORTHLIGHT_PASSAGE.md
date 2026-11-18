@@ -12,4 +12,31 @@ The revised opening (`ed9560e`) puts the crews farther apart without changing ga
 
 The second run stopped at 100.329s on the review bound, not an objective. Exact release of `navigation-1`, exit 0 and 24-file bridge rollback were confirmed; the temporary scenario copy was removed and pre-existing saves/settings, recordings and logs were unchanged. This establishes that Terra can observe and send a game-native waypoint to its own opposing vessel without issuing human UI orders. It does not establish a contested gate result, adversary weapon control or a completed human-versus-AI match.
 
+## Human playtest handoff
+
+The playtest revision shortens the human and Terra gate legs to 5.2 and 3.2 nmi from their starting positions to gate centers, still with a 0.25 nmi gate radius. The ships start 33.4 nmi apart. The four existing native gate/loss triggers now display distinct result messages in the human UI. The host does not read these messages or human orders into Terra's context.
+
+Start only when the human operator is at the controls. From the repository root, with the local bridge built and the game stopped:
+
+```bash
+attempt=artifacts/terra/northlight-human-v1
+python3 tools/northlight_playtest.py prepare "$attempt"
+python3 tools/northlight_playtest.py run "$attempt" --live --live-model
+```
+
+`prepare` does not install, launch, or read model credentials. `run` temporarily installs the authored scenario and bridge and records rollback. In **Scenarios → User Missions → Northlight Passage**, start the mission and confirm the human ship is **Pegasus**. Leave time at **1×**. In a separate terminal, signal the active game before giving orders:
+
+```bash
+python3 tools/northlight_playtest.py ready artifacts/terra/northlight-human-v1
+```
+
+Play Taskforce 1 normally. Record the first meaningful human order and any subsequent change, with the shown simulation time if known. This can be done after play; the notes are for evaluation only. At a native gate or ship-loss result, **leave the result screen open** and run `finish` with the matching outcome (`human-gate`, `terra-gate`, `human-ship-loss`, or `terra-ship-loss`). Use `unknown` to stop without claiming a result. For example, if Pegasus actually takes its gate first:
+
+```bash
+python3 tools/northlight_playtest.py note artifacts/terra/northlight-human-v1 --order 'Set a course to the west gate' --simulation-s 45
+python3 tools/northlight_playtest.py finish artifacts/terra/northlight-human-v1 --outcome human-gate
+```
+
+The 25-minute wall watchdog and 16 Terra reviews (60 simulated seconds apart, plus up to 120 simulated seconds of tail observation) bound the run. Pausing or leaving the result screen open prevents new review requests or command dispatch. `finish` captures the game window and asks for exact cleanup. The screenshot and operator report remain separate from `trace.jsonl`; verify the reported cause against the screenshot, not the outcome label alone. If the bound expires first, record the result as unverified. When comparing human actions and later Terra reviews, report which changes actually reached Terra through its side plot. If there was no report of the human maneuver, do not claim a reaction to it.
+
 Tracking: [#21](https://github.com/heyustudio/sea-power-ai-mod/issues/21). The standard benchmark path and original missions are unchanged.
