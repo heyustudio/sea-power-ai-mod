@@ -33,6 +33,17 @@ public static class PlatformControlChecks
             return broker.Submit(ContractJson.Encode(cmd),wall-7);
         }
         var snapshot=Capture();var unit=snapshot.OwnUnits[0];
+        var wire=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(snapshot));
+        Check(wire.OwnUnits[0].PlatformControls!.Settings.Length==3 && wire.OwnUnits[0].SurfaceWeapons!.Entries[1].WeaponType=="Torpedo" &&
+            ContractValidation.Observation(wire,true)==null,"new platform DTOs survive the actual worker codec");
+        var full=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(snapshot));
+        full.OwnUnits[0].SurfaceWeapons!.Entries=new SurfaceWeapon[64];
+        for (int i=0;i<64;i++) full.OwnUnits[0].SurfaceWeapons!.Entries[i]=new SurfaceWeapon {WeaponId="weapon-"+i,AvailableRounds=1,WeaponType="Missile",TargetRoles="AAW"};
+        full.OwnUnits[0].PlatformControls!.Settings=new PlatformSetting[66];
+        for (int i=0;i<66;i++) full.OwnUnits[0].PlatformControls!.Settings[i]=new PlatformSetting {SettingId="setting-"+i,Label="Sensor",Value="off",Choices=new[]{"on","off"}};
+        var roundtrip=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(full));
+        Check(roundtrip.OwnUnits[0].SurfaceWeapons!.Entries.Length==64 && roundtrip.OwnUnits[0].PlatformControls!.Settings.Length==66 &&
+            ContractValidation.Observation(roundtrip,true)==null,"full bounded inventory and sensor list survive the actual codec");
         Check(ContractValidation.Observation(snapshot,true)==null && unit.SurfaceWeapons!.Entries.Length==2 && unit.SurfaceWeapons.Entries[1].WeaponType=="Torpedo" &&
             unit.PlatformControls!.Settings.Length==3 && unit.Speed.Availability==Availability.Eligible,"detached inventory, controls and speed projected");
         var speed=SurfaceCommandBrokerChecks.Command(snapshot,"speed");speed.Kind=CommandKind.SetSpeed;speed.Waypoints=null;speed.NavigationPolicy=NavigationPolicy.Unspecified;speed.SpeedKnots=27;
