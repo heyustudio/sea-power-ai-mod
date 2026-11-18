@@ -353,6 +353,10 @@ namespace SeaPower
         public float _velocityInKnots=12;
         public float MaxForwardSpeedInKnots=>32;
         public SpeedState Speed {get;}=new SpeedState();
+        public int _telegraph=2,_previousTelegraphSetting=2;
+        public ObjectBaseParameters VP=>_obp;
+        public void setTelegraph(int step) {_telegraph=step;Speed.CommandSpeedInKnots=_obp._telegraphVelocities[step+1];}
+        public void RestoreSpeedAfterAlignment() {setTelegraph(_previousTelegraphSetting);}
         public void SetSpeedCommand(ref SpeedRequest request) {Speed.CommandSpeedInKnots=request.Value;}
         public BoolValue Emcon {get;}=new BoolValue();
         public enum WeaponStatus {Tight,Free,Hold}

@@ -12,21 +12,23 @@ namespace SeaPowerAi.Adapter.Core;
 public sealed class NativePlatformControls
 {
     private readonly NativePlayerObservationSource source;
-    private readonly Member parameters,sensors,speed,commandSpeed,maximumSpeed,emcon,weaponState,on,label,text,boolValue,weaponValue;
-    private readonly MethodInfo knots,setSpeed,setEmcon,enable,disable;
+    private readonly Member parameters,sensors,speed,commandSpeed,maximumSpeed,emcon,weaponState,on,label,text,boolValue,weaponValue,vesselParameters,telegraphSpeeds,previousTelegraph;
+    private readonly MethodInfo knots,setSpeed,setTelegraph,setEmcon,enable,disable;
     public NativePlatformControls(Assembly game,NativePlayerObservationSource source)
     {
         this.source=source;
         Type actor=game.GetType("SeaPower.ObjectBase",true)!,request=game.GetType("SeaPower.SpeedRequest",true)!,sensor=game.GetType("SeaPower.SensorSystem",true)!,system=game.GetType("SeaPower.BaseSystem",true)!;
         parameters=Bind(actor,"_obp");sensors=Bind(parameters.ValueType,"_sensorSystems");
+        vesselParameters=Bind(game.GetType("SeaPower.Vessel",true)!,"VP");telegraphSpeeds=Bind(vesselParameters.ValueType,"_telegraphVelocities");previousTelegraph=Bind(actor,"_previousTelegraphSetting");
         speed=Bind(actor,"Speed");commandSpeed=Bind(speed.ValueType,"CommandSpeedInKnots");maximumSpeed=Bind(actor,"MaxForwardSpeedInKnots");
         emcon=Bind(actor,"Emcon");weaponState=Bind(actor,"WeaponState");boolValue=Bind(emcon.ValueType,"Value");weaponValue=Bind(weaponState.ValueType,"Value");
         on=Bind(system,"IsOn");label=Bind(system,"DisplayName");text=Bind(label.ValueType,"Value");
         knots=request.GetMethod("Knots",new[]{typeof(float)})!;
         setSpeed=actor.GetMethod("SetSpeedCommand",new[]{request.MakeByRefType()})!;
+        setTelegraph=actor.GetMethod("setTelegraph",new[]{typeof(int)})!;
         setEmcon=actor.GetMethod("setEMCON",new[]{typeof(bool),typeof(bool)})!;
         enable=sensor.GetMethod("Enable",new[]{typeof(bool),typeof(bool)})!;disable=sensor.GetMethod("Disable",new[]{typeof(bool)})!;
-        if (knots==null || setSpeed==null || setEmcon==null || enable==null || disable==null) throw new MissingMethodException("platform_controls");
+        if (knots==null || setSpeed==null || setTelegraph==null || setEmcon==null || enable==null || disable==null) throw new MissingMethodException("platform_controls");
     }
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
     private object? Actor(long scene,string actor)=>source.SurfaceEngagementMode==NativeSurfaceEngagement.PlatformMode && source.IsSingleSurfaceCommandActor(scene,actor) ? source.ResolveControlledActor(scene,actor) : null;
@@ -61,6 +63,19 @@ public sealed class NativePlatformControls
         reason="platform_actor_unavailable";object? actor=Actor(command.SceneGeneration,command.ActorId);if (actor==null) return false;
         if (command.Kind==CommandKind.SetSpeed)
         {
+            // Surface alignment/collision exit restores the native telegraph, not a
+            // prior Knots request. Update the same speed intent as a normal ship order,
+            // then issue the exact requested knots; never fight native reactions per tick.
+            var table=telegraphSpeeds.Read(vesselParameters.Read(actor)) as float[];
+            if (table==null || table.Length<2 || table.Length>32) {reason="native_telegraph_unavailable";return false;}
+            int nearest=0;double error=double.PositiveInfinity;
+            for (int i=0;i<table.Length;i++)
+            {
+                double candidate=Math.Abs(table[i]-command.SpeedKnots!.Value);
+                if (candidate<error) {nearest=i;error=candidate;}
+            }
+            int step=nearest-1;
+            setTelegraph.Invoke(actor,new object[]{step});previousTelegraph.Write(actor,step);
             setSpeed.Invoke(actor,new[]{knots.Invoke(null,new object[]{(float)command.SpeedKnots!.Value})});
             reason="native_speed_order_returned_not_motion_proof";return true;
         }
