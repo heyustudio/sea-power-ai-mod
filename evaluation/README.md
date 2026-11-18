@@ -83,7 +83,7 @@ One authored episode exercises the real side-report receiver, Terra review conte
 
 The profile has no weapon capability. The replay emits one radio command to its own fixture, accepts two authored feedback records and runs no game, native communication, network or model call. It verifies how changing knowledge and outcomes reach the host across reviews, not whether Terra would make these decisions or succeed in a mission. It does not change the frozen snapshot evaluation above.
 
-## Bounded Terra contact pilot — prepared, not run live
+## Bounded Terra contact pilot — one model-only result
 
 ```bash
 python3 -m evaluation.contact_terra_pilot
@@ -104,3 +104,9 @@ The pilot reuses the authored side timeline with opaque contact handles and no f
 | Emitted command receives an authored reply or no-response | Fixture outcome only. Native admission, execution and effects are **not tested**; a later authorized native run would need independent evidence at each stage. |
 
 This measures adaptation to one sequence of side reports, not the action's effect on a dynamic mission, adversary competence or mission success.
+
+**Authorized model-only v1 (`bd9fc29`).** Terra generated one radio-only program for the unknown bearing-only contact at 0s. The fixture received the command and returned an authored reply at 10s; the one-step program completed at 20s without an identification wait. At 60s and 120s Terra correctly treated the reply as distinct from identification and did not declare the fast contact hostile. At 180s the supplied snapshot reported the hailed contact identified and neutral and included a new unidentified contact. Terra still said identification was not established and did not propose a new program. That is a missed update in model judgment, not a missing side report. The choice to stay on station is not itself a failure.
+
+All three `continue` responses addressed the same already-completed execution. The original host accepted these as no-ops; neither resumption nor active-program persistence was exercised in this run. The offline follow-up rejects continuation of terminal work while retaining its outcome and allowing genuinely new work or no update. Planner instructions also emphasize reconciling current contact knowledge with historical notes. Do not recast the original result using the new admission behavior; the prompt change has not been evaluated live.
+
+Four requests completed without provider error or retry, at approximately 4.90/3.48/2.60/3.02 seconds. Reported usage was 14,228 input and 754 output tokens (332 reasoning tokens included in output), versus 158,576 tokens conservatively reserved by the host. The trace contains 27 authored snapshots and one authored radio outcome. No game, actual hail, weapon action or Decision-1 call occurred. The raw trace stays private.

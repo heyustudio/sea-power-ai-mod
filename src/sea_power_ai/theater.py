@@ -145,7 +145,9 @@ class TheaterSession:
                     if action=='continue' and pending is not None and identity==(pending.program_id,pending.version) and update['program'] is None:
                         outcomes.append({'group_id':group,'action':'continue_pending','accepted':True});continue
                     if update['program'] is not None or current is None or identity!=(current.program.program_id,current.program.version):raise ProgramError('program_identity_mismatch')
-                    if action=='continue' and current.phase=='stopping':raise ProgramError('program_already_stopping')
+                    if action=='continue':
+                        if current.phase=='stopping':raise ProgramError('program_already_stopping')
+                        if current.phase!='running':raise ProgramError('program_not_running')
                     if action=='stop':current.stop('planner_stopped');self.replacements.pop(group,None)
                     outcomes.append({'group_id':group,'action':action,'accepted':True});continue
                 if action!='replace':raise ProgramError('unsupported_group_update')
@@ -157,6 +159,7 @@ class TheaterSession:
                 self.artifacts[key]=program.encoded
                 if current is not None and identity==(current.program.program_id,current.program.version):
                     if current.phase=='stopping':raise ProgramError('program_already_stopping')
+                    if current.phase!='running':raise ProgramError('program_not_running')
                     outcomes.append({'group_id':group,'action':'continue','accepted':True});continue
                 if current is None or (current.phase in ('completed','failed','interrupted') and current.summary()['cleanup_confirmed']):
                     self.executions[group]=Execution(program,self.api,snapshot,now_ms,max_commands=self.maximum_program_commands)

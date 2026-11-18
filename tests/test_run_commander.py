@@ -37,8 +37,8 @@ class Provider:
 
 
 class Endpoint:
-    def __init__(self,mission=False):
-        self.inbox=Inbox();self.sent=[];profile,self.current=surface_fixture();self.current['own_units'][0]['speed_knots']=5
+    def __init__(self,mission=False,*,arrive=True):
+        self.inbox=Inbox();self.sent=[];self.arrive=arrive;profile,self.current=surface_fixture();self.current['own_units'][0]['speed_knots']=5
         if mission:
             profile['native_settings'].append({'code':'mission_briefing','known':True,'value':'native-side-cache-v0'})
             self.current.update(objective_generation=1,mission_briefing={'known':True,'source':'native_side_cache','reason_code':'native_side_briefing','text_chunks':['Proceed north while preserving the assigned ship.']})
@@ -58,7 +58,8 @@ class Endpoint:
         unit=self.current['own_units'][0]
         if command['kind']==1:
             self.feedback(command,3);self.feedback(command,4)
-            unit.update(position=command['waypoints'][0],navigation={'availability':1,'reason':8},maximum_waypoints=0,cancel_own_task={'availability':2,'reason':1},
+            if self.arrive:unit['position']=command['waypoints'][0]
+            unit.update(navigation={'availability':1,'reason':8},maximum_waypoints=0,cancel_own_task={'availability':2,'reason':1},
                 owned_tasks=[{'task_id':'navigation-1','kind':1,'state':2,'last_update_sim_s':self.current['simulation_s'],'reason_code':'native_running_target_matches'}])
         else:
             self.feedback(command,9);unit.update(owned_tasks=[],navigation={'availability':2,'reason':1},maximum_waypoints=1,cancel_own_task={'availability':1,'reason':8})

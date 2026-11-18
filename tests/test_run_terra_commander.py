@@ -26,10 +26,12 @@ class Provider:
     requests=0
     async def review(self,context):
         self.requests+=1
-        value=review(example()) if self.requests==1 else review(action='continue')
+        program=example();program['body']['steps'][1]['timeout_sim_s']=120
+        value=review(program) if self.requests==1 else review(action='continue')
         if self.requests==2:
             assert context['current_snapshot']['simulation_s']>=91
-            assert context['active_programs'][0]['execution']['commands_prepared']==2
+            execution=context['active_programs'][0]['execution']
+            assert execution['phase']=='running' and execution['commands_prepared']==1
         return TerraResult(value,1,{'input_tokens':100,'output_tokens':200},{},5000)
 
 
@@ -37,7 +39,7 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
     async def test_program_feedback_then_sixty_second_continue_without_decision1(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=2)
-            endpoint=Endpoint();stopped=asyncio.Event();provider=Provider()
+            endpoint=Endpoint(arrive=False);stopped=asyncio.Event();provider=Provider()
             async def simulation():
                 import copy
                 while not stopped.is_set():

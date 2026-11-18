@@ -46,6 +46,23 @@ class TheaterTests(unittest.TestCase):
         self.assertEqual(execution.summary()['remaining_execution_sim_s'],1740)
         self.assertEqual(execution.summary()['remaining_execution_wall_ms'],540100)
 
+    def test_completed_program_does_not_accept_continue_or_restart_with_the_same_identity(self):
+        session,row=self.session();program=example();program['body']={'type':'sequence','steps':[]};program['requirements']=[]
+        session.accept_review(session.begin_review(),review(program),100)
+        self.assertEqual(session.advance(101),[]);old=session.executions['group-1']
+        self.assertEqual(old.phase,'completed')
+        for at,update in ((90,review(action='continue')),(150,review(program))):
+            self.observe(session,row,at)
+            outcome=session.accept_review(session.begin_review(),update,at*1000)['updates'][0]
+            self.assertFalse(outcome['accepted']);self.assertEqual(outcome['reason'],'program_not_running')
+            self.assertIs(session.executions['group-1'],old);self.assertEqual(session.advance(at*1000),[])
+        self.observe(session,row,210)
+        idle=session.accept_review(session.begin_review(),{'review_summary':'No new work.','group_updates':[]},210000)
+        self.assertEqual(idle,{'accepted':True,'updates':[]})
+        self.observe(session,row,270);replacement=copy.deepcopy(program);replacement['version']=2
+        outcome=session.accept_review(session.begin_review(),review(replacement,version=2),270000)
+        self.assertTrue(outcome['updates'][0]['accepted']);self.assertIsNot(session.executions['group-1'],old)
+
     def test_navigation_facts_use_actual_units_and_keep_unknown_eta_unknown(self):
         profile,row=surface_fixture();api=SurfaceProgramApi(profile)
         row['own_units'][0].update(position={'latitude_deg':0,'longitude_deg':0},speed_knots=30)
