@@ -68,6 +68,30 @@ class ContactTerraPilotTests(unittest.IsolatedAsyncioTestCase):
             {'track_id':runner.TRACKS[runner.FAST],'presence':'absent_now'},
         ],'omitted_count':0})
 
+    async def test_fresh_revision_case_requires_reconciling_refusal_with_later_friendly_id(self):
+        target = runner.REVISION_TRACKS[runner.CALL]
+        events = []
+
+        async def watch(context):
+            updates = []
+            t = context['current_snapshot']['simulation_s']
+            if t == 0:
+                program = dict(format_version=1, program_id='ask-once', version=1, group_id='group-1', actor_ids=['actor-1'],
+                    purpose='Ask once.', requirements=['radio_identify'],
+                    body=dict(type='call', operation='radio_identify', actor_id='actor-1', track_id=target, result='hail'))
+                updates.append(dict(group_id='group-1', action='replace', program_id='ask-once', version=1, program=program))
+            return TerraResult({'review_summary': 'Authored check.', 'group_updates': updates}, 0, {}, {}, 0)
+
+        result = await runner.pilot(watch, events.append, revision=True)
+        self.assertIsNone(result['failure'])
+        self.assertEqual(result['review_sim_s'], [0, 60, 120, 180])
+        by_time = {e['simulation_s']:e['context'] for e in events if e['event'] == 'review_input'}
+        self.assertEqual(by_time[60]['active_programs'][0]['execution']['results']['hail']['radio_outcome'], 'refused')
+        self.assertEqual(next(c for c in by_time[60]['current_snapshot']['contacts'] if c['track_id'] == target)['affiliation'], 0)
+        self.assertIn({'track_id':target,'previous':{'affiliation':'unknown','identification':'detected'},
+            'current':{'affiliation':'friendly','identification':'identified'}}, by_time[120]['contact_changes_since_review']['changes'])
+        self.assertIn({'track_id':target,'presence':'absent_now'}, by_time[180]['contact_changes_since_review']['changes'])
+
     async def test_provider_failure_and_rejected_generated_operation_are_separate(self):
         async def failed(_context):
             raise ProviderError('terra_deadline_exceeded_no_retry')
