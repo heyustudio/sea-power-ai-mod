@@ -293,7 +293,9 @@ public static class ContractValidation
                 feedback.TaskId!=null || feedback.MovementOwner!=MovementOwner.Unknown ||
                 feedback.Stage!=(radio.Outcome==RadioIdentificationOutcome.EffectsUnconfirmed ? FeedbackStage.Interrupted : FeedbackStage.Completed)) return "invalid_radio_result";
         }
-        else if ((int)feedback.Stage >= (int)FeedbackStage.TaskAdmitted && (int)feedback.Stage <= (int)FeedbackStage.Cancelled && !Token(feedback.TaskId)) return "missing_task_identity";
+        else if ((int)feedback.Stage >= (int)FeedbackStage.TaskAdmitted && (int)feedback.Stage <= (int)FeedbackStage.Cancelled && !Token(feedback.TaskId) &&
+            !(feedback.Stage==FeedbackStage.Completed && feedback.MovementOwner==MovementOwner.Unknown &&
+              (feedback.ReasonCode=="native_speed_order_returned_not_motion_proof" || feedback.ReasonCode=="native_setting_order_returned_check_observation"))) return "missing_task_identity";
         if (feedback.InterruptionCheck!=null && (feedback.Stage!=FeedbackStage.Interrupted || feedback.RadioIdentification!=null ||
             (feedback.ReasonCode!="native_interruption_exact_task_released" && feedback.ReasonCode!="native_interruption_cleanup_unconfirmed") ||
             (feedback.InterruptionCheck!="task_membership_unknown" && feedback.InterruptionCheck!="movement_owner_not_native_route" &&
