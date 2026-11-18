@@ -31,12 +31,14 @@ def decode_json(payload):
 
 
 async def post_json(host,path,api_key,body,*,maximum_response=131072):
-    writer=None
+    writer=None;phase='connect_or_tls'
     try:
         reader,writer=await asyncio.open_connection(host,443,ssl=ssl.create_default_context(),server_hostname=host,limit=16384)
+        phase='request_write'
         headers=('POST '+path+' HTTP/1.1\r\nHost: '+host+'\r\nContent-Type: application/json\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\napi-key: '+
                  api_key+'\r\nContent-Length: '+str(len(body))+'\r\n\r\n').encode('ascii')
         writer.write(headers+body);await writer.drain()
+        phase='response_read'
         line=await reader.readline();match=re.fullmatch(rb'HTTP/1\.[01] ([0-9]{3})[^\r\n]{0,256}\r\n',line)
         if not match:raise ProviderError('provider_invalid_http_status')
         status=int(match[1]);received={};size=len(line)
@@ -82,6 +84,12 @@ async def post_json(host,path,api_key,body,*,maximum_response=131072):
             if not chunk:return bytes(output),received,status
             output.extend(chunk)
             if len(output)>maximum_response:raise ProviderError('provider_response_limit')
+    except TimeoutError:
+        raise  # The callers retain their existing deadline reporting.
+    except (OSError,asyncio.IncompleteReadError,asyncio.LimitOverrunError):
+        # A reset during open_connection need not be distinguishable from a TLS failure.
+        # Report only the local phase, never the socket error, host, or request contents.
+        raise ProviderError('provider_'+phase+'_failed_no_retry') from None
     finally:
         if writer is not None:
             writer.close()

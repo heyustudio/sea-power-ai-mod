@@ -2,9 +2,11 @@
 import asyncio
 import json
 from pathlib import Path
+import ssl
 import sys
 import tempfile
 import unittest
+from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 from sea_power_ai.terra_provider import ProviderError,TerraClient,TerraSettings,read_settings
@@ -64,6 +66,24 @@ class TerraProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.output_info['output_text_chars'],0)
         self.assertNotIn('authored opaque placeholder',json.dumps(raised.exception.output_info))
         self.assertIsNotNone(raised.exception.elapsed_ms)
+
+    async def test_transport_failure_reports_phase_without_raw_errors_or_retry(self):
+        private_detail='private socket error detail'
+        for phase in ('connect_or_tls','request_write','response_read'):
+            with self.subTest(phase=phase),patch('sea_power_ai.azure_http.asyncio.open_connection',new_callable=AsyncMock) as connect:
+                reader=Mock(readline=AsyncMock());writer=Mock(drain=AsyncMock(),wait_closed=AsyncMock())
+                connect.return_value=(reader,writer)
+                if phase=='connect_or_tls':connect.side_effect=ssl.SSLEOFError(private_detail)
+                elif phase=='request_write':writer.drain.side_effect=ConnectionResetError(private_detail)
+                else:reader.readline.side_effect=ConnectionResetError(private_detail)
+                client=TerraClient(settings(),live=True)
+                with self.assertRaises(ProviderError) as raised:await client.review({})
+                self.assertEqual(str(raised.exception),'provider_'+phase+'_failed_no_retry')
+                self.assertIsNotNone(raised.exception.elapsed_ms)
+                self.assertEqual(raised.exception.usage,{})
+                self.assertEqual(client.requests,1);connect.assert_awaited_once()
+                if phase=='connect_or_tls':writer.write.assert_not_called()
+                else:writer.write.assert_called_once();writer.close.assert_called_once()
 
     def test_saved_settings_names_load_without_decision1_configuration(self):
         with tempfile.TemporaryDirectory() as directory:
