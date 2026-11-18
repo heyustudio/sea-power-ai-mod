@@ -47,7 +47,7 @@ public static class ContractValidation
     public const int MaximumCommandBytes = 16384;
     public const int MaximumObservationBytes = 1048576;
     public const int MaximumCommandQueue = 64;
-    public const int MaximumSurfaceSalvoRequests=8,MaximumSurfaceSalvoRounds=8;
+    public const int MaximumSurfaceSalvoRequests=8,MaximumSurfaceSalvoRounds=8,SurfaceGunWindowSeconds=30;
     public const int MaximumIdempotencyEntries = 256;
     public const int MaximumPlayerObjectives=32,MaximumObjectiveTextChunks=16,MaximumObjectiveTextUnits=2048,MaximumTotalObjectiveTextUnits=8192;
 
@@ -326,7 +326,8 @@ public static class ContractValidation
                 var ids=new HashSet<string>(StringComparer.Ordinal);
                 foreach (var weapon in inventory.Entries)
                     if (weapon==null || weapon.ExtensionData!=null || !Token(weapon.WeaponId) || !ids.Add(weapon.WeaponId) ||
-                        (weapon.Label!=null && !DisplayText(weapon.Label)) || weapon.AvailableRounds<0) return "invalid_surface_weapon";
+                        (weapon.Label!=null && !DisplayText(weapon.Label)) || weapon.AvailableRounds<0 ||
+                        (weapon.GunWindowSeconds!=0 && weapon.GunWindowSeconds!=SurfaceGunWindowSeconds)) return "invalid_surface_weapon";
             }
             if (unit.EngageEstimate!=null && Eligible(unit.EngageEstimate) && (unit.SurfaceWeapons==null || !unit.SurfaceWeapons.Known || unit.SurfaceWeapons.RemainingRequestBudget==0)) return "unavailable_engagement_inventory";
             if (unit.EngageContact!=null && Eligible(unit.EngageContact) && (unit.SurfaceWeapons==null || !unit.SurfaceWeapons.Known || unit.SurfaceWeapons.RemainingRequestBudget==0)) return "unavailable_engagement_inventory";

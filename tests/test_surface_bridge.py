@@ -122,6 +122,23 @@ class SurfaceBridgeTests(unittest.TestCase):
         with self.assertRaisesRegex(TransportError,'invalid_surface_weapons'):
             session.consume(frame(MessageKind.OBSERVATION,row))
 
+    def test_salvo_profile_allows_one_waypoint_and_one_gun_request(self):
+        profile,row=point_engagement_fixture(SALVO_MODE)
+        actor=row['own_units'][0]
+        actor['surface_weapons']['entries'][0].update(label='127 mm',gun_window_sim_s=30)
+        actor.update(maximum_waypoints=0,navigation={'availability':1,'reason':8},cancel_own_task={'availability':2,'reason':1})
+        route=dict(task_id='navigation-1',kind=1,state=2,last_update_sim_s=row['simulation_s'],reason_code='native_running_target_matches')
+        gun=dict(route,task_id='engagement-1',kind=5,reason_code='native_gun_mount_active_not_effect_proof')
+        actor['owned_tasks']=[route]
+        session=SurfaceSession(HASH);session.consume(frame(MessageKind.PROFILE,profile))
+        session.consume(frame(MessageKind.OBSERVATION,row))  # Engagement is eligible while a waypoint is owned.
+        actor['engage_contact']={'availability':1,'reason':8};actor['owned_tasks'].append(gun);row['snapshot_sequence']+=1
+        session.consume(frame(MessageKind.OBSERVATION,row))
+        self.assertEqual(len(session.knowledge()['own_units'][0]['owned_tasks']),2)
+        actor['owned_tasks']=[route,dict(route,task_id='navigation-2')];row['snapshot_sequence']+=1
+        with self.assertRaisesRegex(TransportError,'surface_task_limit'):
+            session.consume(frame(MessageKind.OBSERVATION,row))
+
     def test_navigation_interruption_check_is_optional_and_separate_from_cleanup(self):
         session,_,row=self.session()
         value={key:row[key] for key in ('schema_version','session_id','scene_generation','objective_generation','execution_profile_id')}

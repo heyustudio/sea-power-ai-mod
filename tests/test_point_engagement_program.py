@@ -32,6 +32,21 @@ class PointEngagementProgramTests(unittest.TestCase):
         raw['body']['steps'][0]['rounds']=9
         with self.assertRaisesRegex(ProgramError,'finite_round_limit'):compile_program(raw,api.scope(row))
 
+    def test_gun_request_uses_one_window_and_exact_completion_needs_no_cleanup(self):
+        profile,row=point_engagement_fixture(SALVO_MODE);api=SurfaceProgramApi(profile)
+        row['own_units'][0]['surface_weapons']['entries'][0]['gun_window_sim_s']=30
+        raw=program(row['contacts'][0]['track_id']);raw['requirements'][0]='engage_contact'
+        call=raw['body']['steps'][0];call.update(operation='engage_contact',rounds=2)
+        with self.assertRaisesRegex(ProgramError,'gun_request_requires_one_window'):compile_program(raw,api.scope(row))
+        call['rounds']=1
+        execution=Execution(compile_program(raw,api.scope(row)),api,row,100)
+        command=json.loads(execution.advance(row,101).payload)
+        self.assertEqual((command['kind'],command['rounds']),(5,1))
+        execution.receive(api.feedback(dict(command_id=command['command_id'],stage=8,task_id='engagement-1',reason_code='exact_native_gun_request_ended')))
+        self.assertIsNone(execution.advance(row,102))
+        self.assertTrue(execution.summary()['cleanup_confirmed'])
+        self.assertEqual(execution.results['request'].state,'completed')
+
     def test_guided_operation_is_distinct_and_requires_its_reported_hostile_profile(self):
         profile,row=point_engagement_fixture('finite-hostile-contact-v1');api=SurfaceProgramApi(profile);raw=program(row['contacts'][0]['track_id'])
         with self.assertRaises(ProgramError):compile_program(raw,api.scope(row))

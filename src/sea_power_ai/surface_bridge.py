@@ -14,6 +14,7 @@ GUIDED_MODE='finite-hostile-contact-v1'
 SALVO_MODE='finite-hostile-surface-salvo-v1'
 SALVO_REQUEST_LIMIT=8
 SALVO_ROUND_LIMIT=8
+GUN_WINDOW_SIM_S=30
 GUIDED_MODES=(GUIDED_MODE,SALVO_MODE)
 ENGAGEMENT_MODES=('finite-hostile-point-v1','finite-known-point-v1',*GUIDED_MODES)
 RADIO_MODE='finite-radio-identification-v1'
@@ -75,7 +76,7 @@ def capability(value):
 
 def validate_surface_observation(row,profile):
     selected=command_actors(profile)
-    mode=engagement_mode(profile);point=mode is not None
+    mode=engagement_mode(profile);point=mode is not None;salvo=mode==SALVO_MODE
     radio=radio_mode(profile)
     family='engage_contact' if mode in GUIDED_MODES else 'engage_estimate'
     task_kind=5 if family=='engage_contact' else 4
@@ -93,15 +94,19 @@ def validate_surface_observation(row,profile):
         navigation=capability(original['navigation']);cancel=capability(original['cancel_own_task'])
         if type(original['maximum_waypoints']) is not int or original['maximum_waypoints']!=(1 if navigation else 0):raise TransportError('surface_waypoint_limit')
         tasks=original['owned_tasks']
-        if original['owned_tasks_known'] is not True or type(tasks) is not list or len(tasks)>1:raise TransportError('surface_task_limit')
-        if navigation and (original['movement_owner']!=1 or original['formation_control']!=1 or tasks):raise TransportError('conflicting_surface_navigation')
+        if original['owned_tasks_known'] is not True or type(tasks) is not list or len(tasks)>(2 if salvo else 1):raise TransportError('surface_task_limit')
         if cancel and not tasks:raise TransportError('surface_cancellation_without_owned_task')
+        task_ids=set();task_kinds=set()
         for task in tasks:
             fields(task,{'task_id','kind','state','last_update_sim_s','reason_code'})
             if not token(task['task_id']) or type(task['kind']) is not int or task['kind'] not in ((1,task_kind) if point else (1,)) or type(task['state']) is not int or task['state'] not in (1,2,3) or not token(task['reason_code']):
                 raise TransportError('invalid_surface_owned_task')
+            if task['task_id'] in task_ids or task['kind'] in task_kinds:raise TransportError('surface_task_limit')
+            task_ids.add(task['task_id']);task_kinds.add(task['kind'])
             age=task['last_update_sim_s']
             if age is not None and (not number(age) or age<0 or not number(row.get('simulation_s')) or age>row['simulation_s']):raise TransportError('invalid_surface_task_clock')
+        if navigation and (original['movement_owner']!=1 or original['formation_control']!=1 or (1 in task_kinds if salvo else tasks)):
+            raise TransportError('conflicting_surface_navigation')
         if point:
             eligible=capability(original[family]);inventory=original['surface_weapons']
             fields(inventory,{'known','reason_code','remaining_request_budget','entries'})
@@ -109,11 +114,13 @@ def validate_surface_observation(row,profile):
             if type(inventory['known']) is not bool or not token(inventory['reason_code']) or type(inventory['remaining_request_budget']) is not int or not 0<=inventory['remaining_request_budget']<=request_limit or type(inventory['entries']) is not list or len(inventory['entries'])>8 or (not inventory['known'] and inventory['entries']):raise TransportError('invalid_surface_weapons')
             ids=set();stocked=False
             for weapon in inventory['entries']:
-                fields(weapon,{'weapon_id','label','available_rounds'},{'also_air_defense'} if mode==SALVO_MODE else set())
+                fields(weapon,{'weapon_id','label','available_rounds'},{'also_air_defense','gun_window_sim_s'} if salvo else set())
                 if 'also_air_defense' in weapon and weapon['also_air_defense'] is not True:raise TransportError('invalid_surface_weapon')
+                if 'gun_window_sim_s' in weapon and (type(weapon['gun_window_sim_s']) is not int or weapon['gun_window_sim_s']!=GUN_WINDOW_SIM_S):
+                    raise TransportError('invalid_surface_weapon')
                 if not token(weapon['weapon_id']) or weapon['weapon_id'] in ids or (weapon['label'] is not None and not display_text(weapon['label'])) or (weapon['available_rounds'] is not None and not integer(weapon['available_rounds'])):raise TransportError('invalid_surface_weapon')
                 ids.add(weapon['weapon_id']);stocked=stocked or (weapon['available_rounds'] is not None and weapon['available_rounds']>0)
-            if eligible and (not inventory['known'] or not inventory['remaining_request_budget'] or not stocked or tasks or original['movement_owner']!=1 or original['formation_control']!=1):raise TransportError('unavailable_engagement_inventory')
+            if eligible and (not inventory['known'] or not inventory['remaining_request_budget'] or not stocked or (task_kind in task_kinds if salvo else tasks) or original['movement_owner']!=1 or original['formation_control']!=1):raise TransportError('unavailable_engagement_inventory')
             neutral.pop('surface_weapons');neutral.pop(family)
         if radio:capability(original['radio_identify']);neutral.pop('radio_identify')
         neutral.update(movement_owner=0,formation_control=0,movement_owner_reason_code='controller_not_mapped',maximum_waypoints=0,owned_tasks=[])

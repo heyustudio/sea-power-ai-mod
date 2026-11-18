@@ -41,6 +41,7 @@ class Scope:
     engagement_tracks:frozenset[str]=frozenset()
     radio_tracks:frozenset[str]=frozenset()
     maximum_engagement_rounds:int=1
+    gun_weapons:frozenset[tuple[str,str]]=frozenset()
 
 
 @dataclass(frozen=True)
@@ -216,6 +217,7 @@ def compile_program(raw,scope:Scope)->Program:
                 if type(value['rounds']) is not int or not 1<=value['rounds']<=(scope.maximum_engagement_rounds if operation=='engage_contact' else 1):raise ProgramError('finite_round_limit')
                 if _name(value['track_id']) not in scope.engagement_tracks:raise ProgramError('contact_not_permitted')
                 if (owner,_name(value['weapon_id'])) not in scope.weapons:raise ProgramError('weapon_not_grounded')
+                if (owner,value['weapon_id']) in scope.gun_weapons and value['rounds']!=1:raise ProgramError('gun_request_requires_one_window')
                 return Node(kind,operation=operation,actor_id=owner,result=result,track_id=value['track_id'],weapon_id=value['weapon_id'],rounds=value['rounds'])
             reference=_name(value['task_result']);references.append((reference,'owned_resource'))
             return Node(kind,operation=operation,result=result,task_result=reference)
