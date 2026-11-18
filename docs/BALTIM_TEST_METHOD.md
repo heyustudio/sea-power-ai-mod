@@ -12,19 +12,30 @@ At the later first launch, referee geometry gives roughly8.1nmi from Sufa to tha
 
 ## A. Short native actuator case — recommended next
 
-Use a **new separately named manual save** around first southern contact/identification, paused **before any attack orders or launches**, with native scenario/opponents/triggers/scoring unchanged. Preserve the user's existing end save. The intended target should be visibly identified **and reported hostile** in the controlled-side plot; identification/class text alone is distinct from affiliation.
+Use a **new separately named manual save** around first southern contact/identification, paused **before any attack orders or launches**, with native scenario/opponents/triggers/scoring unchanged. Preserve the user's existing end save. Record native identification and affiliation separately: the guided profile requires a current **reported-hostile position-known plot**, not full identification or a presumed allegiance from class text. The originally requested fully identified checkpoint is not what the bridge ultimately reported; see the preflight below.
 
-The user supplied `Baltim contact.sav` with one southern contact detected/identified. Its original has been left unchanged and an ignored private copy preserved. The guided-contact operation and explicit owned-name bootstrap are now implemented/offline-tested; that does not verify the saved native affiliation, firing readiness or actual weapon effect. Next is a no-command native checkpoint preflight, not a paid generation probe or an unknown-target permission change.
+The user supplied `Baltim contact.sav` with one southern contact detected/identified. Its original has been left unchanged and an ignored private copy preserved. The guided-contact operation and explicit owned-name bootstrap are implemented, offline-tested and exercised only for observation/capability projection in the native preflight below; actual guided actuation is still untested.
 
 Before firing, a read-only capture must establish:
 
 - Loaded session/scene, simulation clock and legitimate saved side knowledge, without restoring stale bridge IDs or importing the whole save as model input.
-- An explicitly selected suitable owned shooter, preferably Sufa or Herev for this geometry, resolved from current owned state to an actor handle—not UI selection or a mission-name branch. The current first-eligible bootstrap needs a generic explicit actor-selection option.
+- An explicitly selected suitable owned shooter, preferably Sufa or Herev for this geometry, resolved from current owned state to an actor handle—not UI selection or a mission-name branch. The implemented generic `--command-actor-name` bootstrap selects a unique current owned label with no fallback.
 - Current target track, reported hostile affiliation, position/knownness, weapon inventory, ammunition and native controller/order/request state. No pre-existing launch/attack queue should be attributed to the adapter.
 
-Implement the **finite target-guided native request** needed by Gabriel, with legitimate current plot-handle resolution only inside trusted native execution, native preparation/illumination/guidance retained and no hidden target truth exported. Do not clear the target-required rule or substitute a blind point request.
+The implemented **finite target-guided native request** needed by Gabriel resolves a legitimate current plot handle only inside trusted native execution, retaining native preparation/illumination/guidance and exporting no hidden target truth. Do not clear the target-required rule or substitute a blind point request.
 
 Then one zero-model authored JSON functional case at1x, at most one carried missile request, should distinguish admission, native processing, actual own ammunition/launch evidence, scheduling-resource cleanup and any retained guidance. A hit/sink is optional follow-through evidence, never inferred from queue completion. Allow several simulated minutes: the user's logged requests had nontrivial preparation/flight delays. Preserve saves/settings/recordings and reversible rollback. This is **actuator evidence only**, not AI identification, target selection or mission competence. No unknown-contact permission widening is needed when loaded native side knowledge genuinely reports the target hostile.
+
+### Completed no-command checkpoint preflight —18November
+
+Private evidence: `artifacts/engagement/baltim-contact-preflight-v1/`, frozen source `2c1a4d0`. Explicitly selected the named save through the load picker, verified the loaded HUD using fresh window-relative captures, then collected three post-UI observations before stopping. The full trace contains66 validated observations, including loading/briefing states; bridge clock35.554s at the final snapshot is not the save's elapsed mission time. Native rate was1 at that snapshot; no speed/pause changes, gameplay UI orders, model calls or native commands were sent.
+
+- The requested owned label uniquely resolved to INS Sufa (Sa'ar3), not the first eligible ship. It was independently controlled under the native-default route controller at about23.97kt. Guided capability was eligible: native controllability/default movement, no manual/external-course override, ordinary no-order state and an empty native engagement queue passed the actual preflight. Existing route work was preserved.
+- Owned catalogue: six Gabriel2 rounds, one remaining request. This is inventory and admission eligibility, **not launcher readiness, alignment or launch evidence**.
+- Current side knowledge: one reported-hostile position-known plot, five reported neutrals and one unknown. Hostile affiliation was present from the first observation. The bridge reported that hostile as detected initially and classified at the last snapshot, with no class label; it did **not** report fully identified. Do not substitute the user's description or private save/recording truth for these observations. Final owned-position-to-reported-estimate range was approximately7.47nmi; no hidden target geometry was used.
+- Normal game exit returned0; the temporary installation's24 files were rolled back. All66 pre-existing protected user files (saves/settings/last-save/mission-status) and29 recordings were unchanged, as were native executable/assembly fingerprints. The pre-existing BepInEx log and two generated caches changed during normal execution and were preserved, not silently restored or deleted.
+
+This resolves native checkpoint affiliation, shooter selection and Gabriel inventory/capability projection. Target-handle resolution, actual guided preparation/firing/illumination, ammunition expenditure and subsequent effects remain unexercised. Next is the single-round zero-model actuator case **only under applicable firing authorization**, not a claim of commander judgment or mission success.
 
 ## B. Commander discrimination case — later, separate evidence
 
