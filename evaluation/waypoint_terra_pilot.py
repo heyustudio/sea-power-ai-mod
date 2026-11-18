@@ -1,6 +1,7 @@
 """One fictional Sea Power waypoint interruption replay. No game or native endpoint."""
 import argparse
 import asyncio
+from dataclasses import dataclass
 import json
 from pathlib import Path
 
@@ -15,9 +16,24 @@ from sea_power_ai.theater import TheaterSession
 from sea_power_ai.transport import Message, MessageKind
 
 
-CASE = 'waypoint-interruption-v1'
 BUDGET = dict(maximum_requests=3, maximum_total_tokens=135_000, maximum_output_tokens=16_384, timeout_s=120)
-TIMELINE = (0, 10, 20, 30, 35, 60, 90, 105, 110, 120)
+
+
+@dataclass(frozen=True)
+class WaypointCase:
+    name: str
+    interrupt: int
+    reassign: int
+    recover: int
+    original: tuple[str, float, str]
+    revised: tuple[str, float, str]
+
+
+V1 = WaypointCase('waypoint-interruption-v1', 35, 105, 105,
+                  ('area-17', 40.020, 'Survey Box'), ('area-42', 40.027, 'Survey Box East'))
+V2 = WaypointCase('waypoint-interruption-v2', 46, 52, 113,
+                  ('area-63', 39.977, 'Survey Box'), ('area-28', 39.965, 'Survey Box West'))
+CASES = {case.name: case for case in (V1, V2)}
 
 
 def profile():
@@ -28,15 +44,15 @@ def profile():
     return value
 
 
-def area(t):
-    if t >= 105:
-        return dict(area_id='area-42', center=point(40.027), label='Survey Box East', moving=False, completed=False)
-    return dict(area_id='area-17', center=point(40.020), label='Survey Box', moving=False, completed=False)
+def area(t, case):
+    area_id, lon, label = case.revised if t >= case.reassign else case.original
+    return dict(area_id=area_id, center=point(lon), label=label, moving=False, completed=False)
 
 
-def observation(t, seq, task_id=None, position=None):
+def observation(t, seq, task_id=None, position=None, *, case=V1):
     row = base_observation(t, seq)
-    available = not (35 <= t < 105) and task_id is None
+    interrupted = case.interrupt <= t < case.recover
+    available = not interrupted and task_id is None
     unit = row['own_units'][0]
     unit.pop('radio_identify')
     unit.update(position=position if position is not None else point(40), speed_knots=18,
@@ -44,20 +60,21 @@ def observation(t, seq, task_id=None, position=None):
                 cancel_own_task=dict(availability=2 if task_id else 1, reason=1 if task_id else 8),
                 owned_tasks=[dict(task_id=task_id, kind=1, state=2, last_update_sim_s=t,
                                   reason_code='native_running_target_matches')] if task_id else [])
-    if 35 <= t < 105:
+    if interrupted:
         unit.update(movement_owner=0, movement_owner_reason_code='unmapped_or_competing_controller')
-    row.update(session_id='authored-passage', execution_profile_id='authored-passage', objective_generation=1 + int(t >= 105), contacts=[])
+    reassigned = t >= case.reassign
+    row.update(session_id='authored-passage', execution_profile_id='authored-passage', objective_generation=1 + int(reassigned), contacts=[])
     briefing = 'Take the survey vessel to the marked survey box to support mapping; keep the route in effect until arrival.'
-    if t >= 105:
-        briefing = 'The survey box has been relocated east. The newly marked box supersedes the earlier one.'
+    if reassigned:
+        briefing = f'The survey box has been relocated {case.revised[2].rsplit(" ", 1)[-1].lower()}. The newly marked box supersedes the earlier one.'
     row['mission_briefing']['text_chunks'] = [briefing]
-    row['mission_areas'] = dict(known=True, reason_code='authored_area', entries=[area(t)])
+    row['mission_areas'] = dict(known=True, reason_code='authored_area', entries=[area(t, case)])
     row['player_objectives'] = dict(known=True, reason_code='authored_objective', entries=[
         dict(objective_id='objective-1', state=1, text_chunks=['Reach the marked survey box'])])
     return row
 
 
-async def pilot(review, record):
+async def pilot(review, record, *, case=V1):
     receiver = SurfaceSession(HASH)
     theater = TheaterSession(receiver, maximum_program_commands=2)
     task = None
@@ -84,7 +101,7 @@ async def pilot(review, record):
             event = dict(event='fixture_command', simulation_s=t, command=command, teardown=teardown)
             commands.append(event)
             record(event)
-            if command['kind'] == 1 and task is None and not 35 <= t < 105:
+            if command['kind'] == 1 and task is None and not case.interrupt <= t < case.recover:
                 task_counter += 1
                 task = (command, f'fixture-waypoint-{task_counter}')
                 feedback(*task, 3, 'native_task_admitted_not_applied')
@@ -98,7 +115,8 @@ async def pilot(review, record):
     ingest(MessageKind.PROFILE, profile())
     stage = 'runtime_or_fixture'
     try:
-        for seq, t in enumerate(TIMELINE, 1):
+        timeline = sorted({0, 10, 20, 30, 60, 90, 110, 120, case.interrupt, case.reassign, case.recover})
+        for seq, t in enumerate(timeline, 1):
             stage = 'runtime_or_fixture'
             if task is not None and t in (10, 20, 30):
                 # Authored observation: modest progress along the emitted course, never an arrival assertion.
@@ -106,10 +124,10 @@ async def pilot(review, record):
                 distance = distance_nmi(point(40), target)
                 fraction = min(.8, (18 * t / 3600) / distance) if distance else 0
                 position = {k: v + fraction * (target[k] - v) for k, v in point(40).items()}
-            interrupted = task if t == 35 else None
+            interrupted = task if t == case.interrupt else None
             if interrupted:
                 task = None
-            row = observation(t, seq, task[1] if task else None, position)
+            row = observation(t, seq, task[1] if task else None, position, case=case)
             ingest(MessageKind.OBSERVATION, row)
             if t == 10 and task:
                 feedback(*task, 4, 'native_running_target_matches')
@@ -148,19 +166,20 @@ async def pilot(review, record):
         # A new command can be admitted on the last review tick. Publish its owned handle
         # before draining the normal exact-release path against the fixture, not the game.
         t += 1
-        row = observation(t, seq + 1, task[1] if task else None, position)
+        row = observation(t, seq + 1, task[1] if task else None, position, case=case)
         ingest(MessageKind.OBSERVATION, row)
         dispatch(teardown=True)
         theater.advance(t * 1000)
     receiver.disconnect()
 
     moves = [e for e in commands if e['command']['kind'] == 1]
-    recovered_move = any(e['simulation_s'] == 120 and distance_nmi(e['command']['waypoints'][0], area(120)['center']) <= .05 for e in moves)
-    summary = dict(case=CASE, review_sim_s=times, admissions=admissions, review_actions=updates,
+    recovered_move = any(e['simulation_s'] == 120 and distance_nmi(e['command']['waypoints'][0], area(120, case)['center']) <= .05 for e in moves)
+    summary = dict(case=case.name, review_sim_s=times, admissions=admissions, review_actions=updates,
                    initial_waypoint_interrupted=released_by_interruption,
                    replacement_proposed_while_unavailable='replace' in updates[60] if 60 in updates else None,
                    replacement_proposed_after_recovery='replace' in updates[120] if 120 in updates else None,
                    recovered_review_issued_waypoint_near_current_box=recovered_move,
+                   fixture_navigation_while_unavailable=any(case.interrupt <= e['simulation_s'] < case.recover for e in moves),
                    fixture_navigation_sim_s=[e['simulation_s'] for e in moves], fixture_feedback_records=receiver.feedback,
                    before_stop=before_stop, after_stop=theater.summary(), failure=failure,
                    game_calls=0, native_calls=0, decision_1_calls=0)
@@ -173,6 +192,7 @@ def main(argv=None):
     parser.add_argument('--live', action='store_true')
     parser.add_argument('--live-model', action='store_true')
     parser.add_argument('--config', type=Path, default=Path('.env'))
+    parser.add_argument('--case', choices=CASES, default=V1.name)
     parser.add_argument('--output', type=Path, required=True, help='Fresh private JSONL path')
     args = parser.parse_args(argv)
     if not (args.live and args.live_model):
@@ -187,8 +207,8 @@ def main(argv=None):
             if (settings.reasoning_effort, settings.interval_sim_s, settings.context_window_tokens) != ('medium', 60, 272_000):
                 raise ProviderError('pilot_requires_medium_60s_272k')
             client = TerraClient(settings, live=True, **BUDGET)
-            record(dict(event='pilot_start', case=CASE, review_source='terra', observation_source='authored_side_reports', budget=BUDGET))
-            summary = asyncio.run(pilot(client.review, record))
+            record(dict(event='pilot_start', case=args.case, review_source='terra', observation_source='authored_side_reports', budget=BUDGET))
+            summary = asyncio.run(pilot(client.review, record, case=CASES[args.case]))
             accounting = dict(model_calls=client.requests, reserved_tokens=client.reserved_tokens)
             record(dict(event='model_accounting', **accounting))
     except (OSError, ProviderError):

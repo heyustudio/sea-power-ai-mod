@@ -34,6 +34,8 @@ class TerraProviderTests(unittest.IsolatedAsyncioTestCase):
         result=await client.review(context);body=client.body
         self.assertEqual(body['reasoning'],{'effort':'medium'});self.assertTrue(body['text']['format']['strict'])
         self.assertIn('program',body['text']['format']['schema']['$defs']);self.assertIn('Prior assumption.',body['input'][0]['content'])
+        self.assertIn('Exact waypoint release confirms cleanup only',body['instructions'])
+        self.assertIn('navigation.availability=2 (eligible)',body['instructions'])
         self.assertFalse(body['store']);self.assertNotIn('previous_response_id',body)
         self.assertNotIn(settings().api_key,json.dumps(body));self.assertNotIn(settings().api_key,repr(settings()))
         self.assertGreater(result.input_upper_bound_tokens,len(json.dumps(context)))
