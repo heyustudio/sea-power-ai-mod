@@ -281,4 +281,5 @@ public sealed class CommandFeedback : StampedMessage
     [DataMember(Name = "movement_owner", IsRequired = true)] public MovementOwner MovementOwner { get; set; }
     [DataMember(Name = "simulation_s", IsRequired = true)] public double SimulationSeconds { get; set; }
     [DataMember(Name = "reason_code", IsRequired = true)] public string ReasonCode { get; set; } = "";
+    [DataMember(Name = "interruption_check", EmitDefaultValue = false)] public string? InterruptionCheck { get; set; }
 }

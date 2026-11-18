@@ -284,6 +284,10 @@ public static class ContractValidation
                 feedback.Stage!=(radio.Outcome==RadioIdentificationOutcome.EffectsUnconfirmed ? FeedbackStage.Interrupted : FeedbackStage.Completed)) return "invalid_radio_result";
         }
         else if ((int)feedback.Stage >= (int)FeedbackStage.TaskAdmitted && (int)feedback.Stage <= (int)FeedbackStage.Cancelled && !Token(feedback.TaskId)) return "missing_task_identity";
+        if (feedback.InterruptionCheck!=null && (feedback.Stage!=FeedbackStage.Interrupted || feedback.RadioIdentification!=null ||
+            (feedback.ReasonCode!="native_interruption_exact_task_released" && feedback.ReasonCode!="native_interruption_cleanup_unconfirmed") ||
+            (feedback.InterruptionCheck!="task_membership_unknown" && feedback.InterruptionCheck!="movement_owner_not_native_route" &&
+             feedback.InterruptionCheck!="retained_route_changed" && feedback.InterruptionCheck!="running_command_position_mismatch"))) return "invalid_interruption_check";
         if ((feedback.Stage == FeedbackStage.ActuationApplied || feedback.Stage == FeedbackStage.ObservedEffect) && feedback.MovementOwner != MovementOwner.NativeRoute) return "conflicting_actuator_owner";
         return null;
     }

@@ -110,6 +110,19 @@ class SurfaceBridgeTests(unittest.TestCase):
         row['own_units'][0]['engage_estimate']=row['own_units'][0].pop('engage_contact')
         with self.assertRaises(TransportError):session.consume(frame(MessageKind.OBSERVATION,row))
 
+    def test_navigation_interruption_check_is_optional_and_separate_from_cleanup(self):
+        session,_,row=self.session()
+        value={key:row[key] for key in ('schema_version','session_id','scene_generation','objective_generation','execution_profile_id')}
+        value.update(command_id='request-1',actor_id=row['own_units'][0]['actor_id'],task_id='navigation-1',stage=7,
+            reason_code='native_interruption_exact_task_released',movement_owner=0,simulation_s=row['simulation_s'])
+        self.assertEqual(session.consume(frame(MessageKind.FEEDBACK,value)),value)
+        value['interruption_check']='movement_owner_not_native_route'
+        self.assertEqual(session.consume(frame(MessageKind.FEEDBACK,value)),value)
+        for change in ({'stage':4},{'reason_code':'native_task_absent_not_arrival_proof'},{'interruption_check':None}):
+            fresh,_,_=self.session()
+            with self.subTest(change=change),self.assertRaisesRegex(TransportError,'invalid_interruption_check'):
+                fresh.consume(frame(MessageKind.FEEDBACK,dict(value,**change)))
+
     def test_task_feedback_is_not_actuation_effect_or_completion_evidence(self):
         session,profile,row=self.session()
         feedback={key:row[key] for key in ('schema_version','session_id','scene_generation','objective_generation','execution_profile_id')}

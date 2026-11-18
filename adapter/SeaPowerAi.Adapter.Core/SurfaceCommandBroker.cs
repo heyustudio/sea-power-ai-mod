@@ -80,7 +80,7 @@ public sealed class SurfaceCommandBroker
         SceneGeneration=value.SceneGeneration,ObjectiveGeneration=value.ObjectiveGeneration,ExecutionProfileId=value.ExecutionProfileId,
         CommandId=value.CommandId,ActorId=value.ActorId,TaskId=value.TaskId,Stage=value.Stage,ReasonCode=value.ReasonCode,
         RadioIdentification=value.RadioIdentification==null ? null : new RadioIdentificationResult {TrackId=value.RadioIdentification.TrackId,Outcome=value.RadioIdentification.Outcome},
-        SimulationSeconds=value.SimulationSeconds,MovementOwner=value.MovementOwner};
+         SimulationSeconds=value.SimulationSeconds,MovementOwner=value.MovementOwner,InterruptionCheck=value.InterruptionCheck};
 
     public void Retain(ObservationEnvelope observation,long capturedWallMs)
     {
@@ -325,6 +325,15 @@ public sealed class SurfaceCommandBroker
         lock (gate) {ownedEngagement=after;entry.Latest=update;feedback.Enqueue(update);if (retired) activeEngagement=null;}
         return true;
     }
+    private static string? InterruptionCheck(SurfaceNavigationStatus inspection)
+    {
+        // Inspect can return before reading movement ownership if membership is unknown.
+        if (!inspection.NativeTaskPresenceKnown) return "task_membership_unknown";
+        if (inspection.MovementOwner!=MovementOwner.NativeRoute) return "movement_owner_not_native_route";
+        if (!inspection.RetainedRouteIntact) return "retained_route_changed";
+        if (inspection.State==OwnedTaskState.NativeRunning && !inspection.CommandPositionMatches) return "running_command_position_mismatch";
+        return null;
+    }
     private bool PollMember(Entry entry)
     {
         string actor=entry.Command.ActorId;
@@ -337,13 +346,13 @@ public sealed class SurfaceCommandBroker
             retired=native.TryRetireAbsent(actor,out string reason);
             update=Outcome(entry.Command,FeedbackStage.Interrupted,reason,simulation,entry.Latest.TaskId);
         }
-        else if (inspection.MovementOwner!=MovementOwner.NativeRoute || !inspection.NativeTaskPresenceKnown || !inspection.RetainedRouteIntact ||
-            (inspection.State==OwnedTaskState.NativeRunning && !inspection.CommandPositionMatches))
+        else if (InterruptionCheck(inspection) is string interruptionCheck)
         {
             // Default-only profile: observe interruption, then release only our still-owned
             // task. Never force the native controller back to Default or resend the waypoint.
             retired=native.TryStopOwned(actor,out _);
             update=Outcome(entry.Command,FeedbackStage.Interrupted,retired ? "native_interruption_exact_task_released" : "native_interruption_cleanup_unconfirmed",simulation,entry.Latest.TaskId);
+            update.InterruptionCheck=interruptionCheck;
         }
         else if (inspection.State==OwnedTaskState.NativeRunning &&
             (entry.Latest.Stage!=FeedbackStage.NativeTaskRunning || entry.Latest.ReasonCode!=inspection.ReasonCode))

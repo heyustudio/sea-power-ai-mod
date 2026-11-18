@@ -136,7 +136,7 @@ class SurfaceSession(ReadOnlySession):
 
     def _consume_additional(self,kind,row):
         if kind!=MessageKind.FEEDBACK:raise TransportError('surface_message_kind_forbidden')
-        fields(row,STAMP|{'command_id','actor_id','stage','reason_code','simulation_s','movement_owner'},{'task_id','radio_identification'});stamp(row)
+        fields(row,STAMP|{'command_id','actor_id','stage','reason_code','simulation_s','movement_owner'},{'task_id','radio_identification','interruption_check'});stamp(row)
         producer_actors=self._actors.get(row['execution_profile_id'])
         if (row['execution_profile_id'] in self._objective_profiles and row['objective_generation']<1) or (row['execution_profile_id'] not in self._objective_profiles and row['objective_generation']!=0):raise TransportError('invalid_feedback_objective_generation')
         rejected_unknown_actor=row.get('stage')==10 and 'task_id' not in row and token(row['actor_id'])
@@ -151,6 +151,10 @@ class SurfaceSession(ReadOnlySession):
         if type(row['stage']) is not int or row['stage'] not in ((1,2,3,4,7,8,9,10,11) if point or radio is not None else (1,2,3,4,7,9,10,11)) or type(row['movement_owner']) is not int or row['movement_owner'] not in (0,1,5) or not number(row['simulation_s']) or row['simulation_s']<0:
             raise TransportError('unsupported_surface_feedback')
         if ('task_id' in row and not token(row['task_id'])) or (radio is None and row['stage'] in (3,4,7,8,9) and 'task_id' not in row):raise TransportError('surface_feedback_task_required')
+        if 'interruption_check' in row and (row['stage']!=7 or radio is not None or
+            row['reason_code'] not in ('native_interruption_exact_task_released','native_interruption_cleanup_unconfirmed') or
+            row['interruption_check'] not in ('task_membership_unknown','movement_owner_not_native_route','retained_route_changed','running_command_position_mismatch')):
+            raise TransportError('invalid_interruption_check')
         # Stages5/6 remain unavailable. Stage8 is finite scheduling completion or a declared
         # typed communication result; it is not launch, identification or mission success.
         self.feedback+=1
