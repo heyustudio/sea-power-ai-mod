@@ -267,6 +267,7 @@ namespace SeaPower
     {
         public readonly System.Collections.Generic.List<WeaponSystemGun> _gunWeapons=new System.Collections.Generic.List<WeaponSystemGun>();
         public readonly System.Collections.Generic.List<SensorSystem> _sensorSystems=new System.Collections.Generic.List<SensorSystem>();
+        public readonly float[] _telegraphVelocities={-6,0,6.4f,12.8f,19.2f,25.6f,32};
     }
     public struct SpeedRequest {public float Value;public static SpeedRequest Knots(float v)=>new SpeedRequest {Value=v};}
     public sealed class SpeedState {public float CommandSpeedInKnots {get;set;}=12;}

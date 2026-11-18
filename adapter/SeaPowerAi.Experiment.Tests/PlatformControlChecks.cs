@@ -49,6 +49,12 @@ public static class PlatformControlChecks
             unit.PlatformControls!.Settings.Length==3 && unit.Speed.Availability==Availability.Eligible,"detached inventory, controls and speed projected");
         var speed=SurfaceCommandBrokerChecks.Command(snapshot,"speed");speed.Kind=CommandKind.SetSpeed;speed.Waypoints=null;speed.NavigationPolicy=NavigationPolicy.Unspecified;speed.SpeedKnots=27;
         Check(Apply(speed).Stage==FeedbackStage.Completed && ship.Speed.CommandSpeedInKnots==27 && ship._userRoot.AddCalls==0,"speed is native setpoint, not route replacement");
+        Check(ship._telegraph==4 && ship._previousTelegraphSetting==4,"non-step knots also updates nearest native restoration intent");
+        ship.RestoreSpeedAfterAlignment();
+        Check(Math.Abs(ship.Speed.CommandSpeedInKnots-25.6)<.001,"native restoration uses the nearest step, not the original scenario cruise speed");
+        snapshot=Capture();speed=SurfaceCommandBrokerChecks.Command(snapshot,"full-speed");speed.Kind=CommandKind.SetSpeed;speed.Waypoints=null;speed.NavigationPolicy=NavigationPolicy.Unspecified;speed.SpeedKnots=32;
+        Check(Apply(speed).Stage==FeedbackStage.Completed,"full-speed request accepted");ship.RestoreSpeedAfterAlignment();
+        Check(ship.Speed.CommandSpeedInKnots==32 && ship._userRoot.AddCalls==0,"native alignment return preserves full-speed intent without a host reissue");
         foreach (var pair in new[]{("sensor-0","on"),("sensor-0","off"),("emcon","on"),("weapons","free"),("weapons","hold"),("weapons","tight")})
         {
             snapshot=Capture();var cmd=SurfaceCommandBrokerChecks.Command(snapshot,"setting-"+wall);cmd.Kind=CommandKind.SetPlatformSetting;cmd.Waypoints=null;cmd.NavigationPolicy=NavigationPolicy.Unspecified;
