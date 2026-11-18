@@ -1,0 +1,503 @@
+using System;
+using System.Collections;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using System.Threading;
+using SeaPowerAi.Adapter.Core;
+using SeaPowerAi.Contracts;
+
+namespace SeaPowerAi.Experiment.Tests
+{
+    public static class PlayerObservationChecks
+    {
+        private static int assertions;
+        private static void Check(bool value,string name) {assertions++;if (!value) throw new Exception("Player observation invariant: "+name);}
+        private static NativePlayerObservationSource Source() => new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"authored-session");
+        internal static SeaPower.Taskforce World()
+        {
+            var side=new SeaPower.Taskforce();side.PlottingTable.ReportingSide=side;
+            side._taskforceUnits.Add(new SeaPower.Submarine());
+            side.PlottingTable.Vehicles.Add(new SeaPower.Vehicle {Table=side.PlottingTable,ReportingSide=side});
+            SeaPower.Globals._playerTaskforce=side;SeaPower.SaveLoadManager.IsSavingAllowed=true;
+            SeaPower.GameTime.missionElapsedTime=30;SeaPower.GameTime.simulationTick=300;SeaPower.GameTime.TimeCompression=1;SeaPower.GameTime.Paused=false;
+            SeaPower.GameTime.missionSessionTime=30;
+            SeaPower.Globals.AllowControlOfEnemyUnits.Value=false;SeaPower.Globals.useExperimentalAircraftAI=false;
+            SeaPower.Globals.useAdvancedEvasion=true;SeaPower.DM._subAIAppliesToPlayer=false;SeaPower.DM_TestTools._aircraftAIWorksForPlayer=true;
+            SeaPower.Vehicle.ForbiddenReads=0;SeaPower.Vehicle.ExecutionTargetReads=0;SeaPower.ObjectBase.ForeignPositionReads=0;SeaPower.ObjectBase.ForeignIdentityReads=0;
+            SeaPower.Singleton<SeaPower.OptionsManager>.Exists=true;SeaPower.OptionsManager.UseNatoNames=true;SeaPower.IniHandler.CacheVersion=0;
+            SeaPower.Singleton<SeaPower.UnitMetadataProvider>.Exists=true;SeaPower.UnitMetadataProvider.Fixture._dataCacheVersion=0;
+            SeaPower.UnitMetadataProvider.Cache.Clear();SeaPower.UnitMetadataProvider.LookupCount=0;
+            Unity.Entities.World.DefaultGameObjectInjectionWorld=new Unity.Entities.World();
+            SeaPower.Epoch.LiveOffset=0;SeaPower.VehicleAgeOut.Dilation=1;
+            SeaPower.SharedSensorPicture.Report=null;SeaPower.SharedSensorPicture.ThrowOnRead=false;
+            return side;
+        }
+        private static void Fault(Action<SeaPower.Taskforce> change,string label)
+        {
+            var side=World();var source=Source();var before=source.Capture();change(side);
+            var after=source.Capture();
+            Check(after.State==CaptureState.Fault && after.Observation==null && after.Profile==null && after.SceneGeneration>before.SceneGeneration,label);
+        }
+        public static void Run()
+        {
+            var side=World();var source=Source();var result=source.Capture();var observation=result.Observation!;
+            Check(result.State==CaptureState.Snapshot && ContractValidation.Observation(observation,true)==null,"sanitized snapshot validates");
+            Check(ContractValidation.Profile(result.Profile)==null,"resolved read-only profile validates");
+            Check(observation.OwnUnits.Length==1 && observation.OwnUnits[0].Kind==UnitKind.Submarine,"own registry only");
+            Check(observation.OwnUnits[0].Identity!.DisplayName=="Authored own unit" && observation.OwnUnits[0].Identity!.ClassLabel=="Authored own class","cached owned labels bind mission names to opaque actors without a UI object");
+            Check(observation.Contacts.Length==1 && observation.Contacts[0].TrackId=="track-7001","plot track namespace, not true enemy IDs");
+            Check(observation.Contacts[0].PositionEstimate!.LatitudeDegrees==45,"cached plot estimate, not the underlying object's pose");
+            Check(observation.Contacts[0].AgeSimulationSeconds==null && observation.Contacts[0].UncertaintyRadiusNauticalMiles==null,
+                "UI refresh time and missing covariance never become fresh/exact fixes");
+            Check(observation.Contacts[0].Affiliation==ContactAffiliation.Unknown && observation.Contacts[0].AffiliationBasis==AffiliationBasis.Unknown,
+                "unmapped affiliation remains unknown");
+            Check(observation.OwnUnits[0].Navigation.Reason==CapabilityReason.BackendNotImplemented &&
+                observation.OwnUnits[0].MovementOwner==MovementOwner.Unknown && observation.OwnUnits[0].FormationControl==FormationControl.Unknown,
+                "unimplemented actions/controllers/formation do not acquire authority");
+            Check(observation.OwnUnits[0].OwnedTasksKnown && observation.OwnUnits[0].OwnedTasks.Length==0,"read-only plugin owns no command tasks");
+            Check(result.Profile!.AutomaticBehaviors.Length==0 && !SeaPower.DM._subAIAppliesToPlayer,"no native automation claim or flag enablement");
+            Check(result.Profile.NativeSettings[5].Known==false,"unmapped normal option is explicitly unknown");
+            Check(Source().Capture().Profile!.ProfileId!=result.Profile.ProfileId,"profile IDs cannot alias changed settings across producer runs");
+            var named=(SeaPower.ObjectBase)side._taskforceUnits[0]!;named.IdentityName.Value="艦 Alpha";named.IdentityClass=null;
+            var renamed=source.Capture();
+            Check(renamed.Observation!.OwnUnits[0].ActorId==observation.OwnUnits[0].ActorId && renamed.Profile!.ProfileId==result.Profile.ProfileId &&
+                renamed.Observation.OwnUnits[0].Identity!.DisplayName=="艦 Alpha" && renamed.Observation.OwnUnits[0].Identity!.ClassLabel==null,
+                "renamed owned label and unknown class preserve opaque actor/profile identity");
+            named.IdentityName.Value=new string('x',129);named.IdentityClass="bad\nlabel";
+            var unknownIdentity=source.Capture().Observation!.OwnUnits[0].Identity!;
+            Check(unknownIdentity.DisplayName==null && unknownIdentity.ClassLabel==null,"unusable labels become unknown, never truncated IDs or snapshot failure");
+            var next=source.Capture();
+            Check(next.Observation!.OwnUnits[0].ActorId==observation.OwnUnits[0].ActorId && next.Observation.SnapshotSequence>observation.SnapshotSequence,"stable actor IDs and monotonic snapshots");
+            var unit=(SeaPower.ObjectBase)side._taskforceUnits[0]!;unit.Position=new SeaPower.GeoPosition(99,99);
+            ((SeaPower.Vehicle)side.PlottingTable.Vehicles[0]!).CachedPosition=(new SeaPower.GeoPosition(-20,-80),0,0);
+            var detached=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(observation));
+            Check(detached.OwnUnits[0].Position!.LatitudeDegrees==30 && detached.Contacts[0].PositionEstimate!.LatitudeDegrees==45,
+                "published DTOs contain no mutable game/Unity references");
+            Check(detached.OwnUnits[0].Identity!.DisplayName=="Authored own unit","identity roundtrip is detached from subsequent native renames");
+
+            side=World();source=Source();side._taskforceUnits.Add(new SeaPower.Vessel {Owned=false});
+            source.Capture();Check(SeaPower.ObjectBase.ForeignPositionReads==0 && SeaPower.ObjectBase.ForeignIdentityReads==0,"ownership checked before reading own pose or identity labels");
+            var track=(SeaPower.Vehicle)side.PlottingTable.Vehicles[0]!;track.BearingFan=new SeaPower.FanDisplay();track.ThrowOnEstimate=true;
+            result=source.Capture();
+            Check(result.State==CaptureState.Snapshot && result.Observation!.Contacts[0].LocationKind==ContactLocationKind.Unknown &&
+                result.Observation.Contacts[0].PositionEstimate==null,"unmapped bearing origin cannot invent position/range/actor");
+            track.BearingFan=null;track.Shown=false;
+            Check(source.Capture().Observation!.Contacts.Length==0,"native UI-hidden plot entries excluded before estimate access");
+            track.Shown=true;track.HasReactiveState=false;
+            Check(source.Capture().Observation!.Contacts.Length==0,"non-UI-ready plot entries excluded");
+            track.HasReactiveState=true;track._isSelfCached=true;
+            Check(source.Capture().Observation!.Contacts.Length==0,"own-side self plot is not an enemy contact");
+            Check(SeaPower.Vehicle.ForbiddenReads==0,"no direct target object, true pose/class/side, UI Position or refresh timestamp reads");
+
+            side=World();source=Source();side._taskforceUnits.Clear();side.PlottingTable.Vehicles.Clear();
+            for (int i=0;i<64;i++)
+            {
+                side._taskforceUnits.Add(new SeaPower.Submarine());
+                side.PlottingTable.Vehicles.Add(new SeaPower.Vehicle {Table=side.PlottingTable,ReportingSide=side,_isSelfCached=true,ThrowOnEstimate=true});
+            }
+            for (int i=0;i<384;i++) side.PlottingTable.Vehicles.Add(new SeaPower.Vehicle {Table=side.PlottingTable,ReportingSide=side,Id=7001+i});
+            result=source.Capture();
+            Check(result.State==CaptureState.Snapshot && result.Observation!.OwnUnits.Length==64 && result.Observation.Contacts.Length==384 &&
+                ContractValidation.Observation(ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(result.Observation)),true)==null,
+                "full bounded own registry and 448-record plot capture/codec round trip");
+
+            side=World();source=Source();result=source.Capture();var old=result.Observation!;
+            SeaPower.GameTime.missionElapsedTime=100;SeaPower.GameTime.simulationTick=1000;source.Capture();
+            SeaPower.GameTime.missionElapsedTime=70;SeaPower.GameTime.simulationTick=700;result=source.Capture();
+            Check(result.SceneGeneration>old.SceneGeneration && result.Observation!.OwnUnits[0].ActorId!=old.OwnUnits[0].ActorId,
+                "rewind compared to last snapshot, not only initial time");
+            long generation=result.SceneGeneration;SeaPower.GameTime.simulationTick=1;
+            Check(source.Capture().SceneGeneration>generation,"tick reset invalidates even without a simulation-time rewind");
+            generation=source.Capture().SceneGeneration;SeaPower.SaveLoadManager.IsSavingAllowed=false;
+            var waiting=source.Capture();
+            Check(waiting.State==CaptureState.Waiting && waiting.Observation==null && waiting.SceneGeneration>generation,"unload clears own identities and old snapshot");
+            Check(source.Capture().SceneGeneration==waiting.SceneGeneration,"waiting does not invent a generation every tick");
+            SeaPower.SaveLoadManager.IsSavingAllowed=true;
+            Check(source.Capture().SceneGeneration>waiting.SceneGeneration,"reentry creates a fresh scene generation");
+            generation=source.Capture().SceneGeneration;side.PlottingTable=new SeaPower.PlottingTable {ReportingSide=side};
+            Check(source.Capture().SceneGeneration>generation,"plot replacement invalidates same-side work");
+            generation=source.Capture().SceneGeneration;World();
+            Check(source.Capture().SceneGeneration>generation,"player-side object replacement invalidates work");
+            generation=source.Capture().SceneGeneration;SeaPower.Globals._playerTaskforce!.Side=2;
+            result=source.Capture();
+            Check(result.SceneGeneration>generation && result.Profile!.ControlledSideId=="side-2","in-place controlled-side identity changes invalidate work");
+            var marker=source.Invalidate();Check(marker.State==CaptureState.Waiting && marker.Observation==null,"explicit scene-event invalidation is publishable");
+
+            side=World();source=Source();result=source.Capture();string profile=result.Profile!.ProfileId;
+            SeaPower.DM._subAIAppliesToPlayer=true;var changed=source.Capture();
+            Check(changed.Profile!.ProfileId!=profile && result.Profile.NativeSettings[0].Value=="false" && changed.Profile.NativeSettings[0].Value=="true",
+                "observed setting change creates a new immutable profile, not a silent mutation");
+            Check(SeaPower.DM._subAIAppliesToPlayer,"reader preserves externally enabled setting");
+            SeaPower.GameTime.Paused=true;SeaPower.GameTime.TimeCompression=10;
+            Check(source.Capture().Observation!.SimulationRate==0,"native pause overrides selected compression in reported rate");
+
+            Fault(s=>SeaPower.Globals.AllowControlOfEnemyUnits.Value=true,"enemy-control debug mode refuses fair capture");
+            Fault(s=>s.PlottingTable.ReportingSide=new SeaPower.Taskforce(),"foreign plotting table fails closed");
+            Fault(s=>((SeaPower.Vehicle)s.PlottingTable.Vehicles[0]!).ReportingSide=new SeaPower.Taskforce(),"foreign plot record fails closed");
+            Fault(s=>((SeaPower.Vehicle)s.PlottingTable.Vehicles[0]!).Table=new SeaPower.PlottingTable(),"record from another plot fails closed");
+            Fault(s=>SeaPower.GameTime.missionElapsedTime=double.NaN,"nonfinite clock fails closed");
+            Fault(s=>((SeaPower.ObjectBase)s._taskforceUnits[0]!).Position=new SeaPower.GeoPosition(91,0),"invalid own position has no partial snapshot");
+            Fault(s=>((SeaPower.Vehicle)s.PlottingTable.Vehicles[0]!).CachedPosition=(new SeaPower.GeoPosition(0,181),0,0),"invalid plot geometry cannot fall back to truth");
+            Fault(s=>s._taskforceUnits=new CountOnlyList(65),"own limit checked without enumeration");
+            Fault(s=>s.PlottingTable.Vehicles=new CountOnlyList(NativePlayerObservationSource.MaximumPlotRecords+1),"plot limit checked without enumeration");
+            Fault(s=>s.PlottingTable.Vehicles.Add(new SeaPower.Vehicle {Table=s.PlottingTable,ReportingSide=s}),"duplicate plot IDs reject the whole snapshot");
+            Fault(s=>{for (int i=0;i<384;i++) s.PlottingTable.Vehicles.Add(new SeaPower.Vehicle {Table=s.PlottingTable,ReportingSide=s,Id=8000+i});},
+                "admitted contacts cannot exceed 384 even when total plot records fit");
+            side=World();source=Source();source.Capture();
+            Exception? threadError=null;
+            var wrongThread=new Thread(()=>{try {source.Capture();} catch (Exception exception) {threadError=exception;}});
+            wrongThread.Start();Check(wrongThread.Join(5000) && threadError is InvalidOperationException,"native capture cannot migrate to worker thread");
+
+            side=World();source=Source();var snapshot=source.Capture();var invalidated=source.Invalidate();
+            using (var mailbox=new LatestPlayerCapture())
+            {
+                mailbox.Publish(snapshot);mailbox.Publish(invalidated);
+                Check(ReferenceEquals(mailbox.Take(),invalidated),"invalidation replaces an obsolete pending snapshot");
+                mailbox.Publish(snapshot);mailbox.Publish(invalidated);mailbox.CloseAfterPending();
+                Check(ReferenceEquals(mailbox.Take(),invalidated) && mailbox.Take()==null,"bounded final marker drains before completion");
+                mailbox.Publish(snapshot);Check(mailbox.Take()==null,"completed mailbox never reopens");
+            }
+            using (var mailbox=new LatestPlayerCapture())
+            using (var entered=new ManualResetEvent(false))
+            {
+                PlayerCapture? received=snapshot;
+                var consumer=new Thread(()=>{entered.Set();received=mailbox.Take();});consumer.Start();entered.WaitOne(5000);
+                mailbox.Close();Check(consumer.Join(5000) && received==null,"close wakes an idle blocking worker without polling");
+                mailbox.Close();mailbox.CloseAfterPending();
+            }
+            var disposed=new LatestPlayerCapture();disposed.Dispose();disposed.Dispose();disposed.Close();disposed.Publish(snapshot);
+            Check(disposed.Take()==null,"closed/disposed mailbox operations remain terminal");
+
+            World();source=Source();
+            using (var stream=new MemoryStream())
+            {
+                using (var writer=new PlayerCaptureJsonlWriter(stream,NativePlayerObservationSource.SupportedAssemblySha256,NativePlayerObservationSource.SupportedModuleVersionId,CaptureProvenance.AuthoredFixture))
+                {
+                    Check(writer.Write(source.Capture()) && writer.Write(source.Capture()),"worker export encodes bounded snapshots");
+                    SeaPower.Globals.useAdvancedEvasion=false;writer.Write(source.Capture());
+                    var unavailable=source.Invalidate();writer.Write(unavailable);writer.Write(unavailable);
+                    writer.Complete();writer.Complete();
+                }
+                string text=Encoding.UTF8.GetString(stream.ToArray());
+                Check(text.Split(new[] {"\"profile_id\":"},StringSplitOptions.None).Length==3,"profiles emitted once per immutable revision");
+                Check(text.Split(new[] {"scene_invalidated"},StringSplitOptions.None).Length==2,"idle invalidation markers coalesced");
+                Check(text.EndsWith("{\"capture_state\":\"stopped\",\"reason_code\":\"stopped\"}\n",StringComparison.Ordinal),"explicit final marker, not fabricated by disposal");
+            }
+            using (var stream=new MemoryStream())
+            {
+                using (var writer=new PlayerCaptureJsonlWriter(stream,NativePlayerObservationSource.SupportedAssemblySha256,NativePlayerObservationSource.SupportedModuleVersionId,CaptureProvenance.AuthoredFixture,4096))
+                {
+                    int count=0;while (writer.Write(source.Capture()) && count<100) count++;
+                    Check(count>0 && count<100,"writer stops at byte ceiling without unbounded growth");
+                }
+                string text=Encoding.UTF8.GetString(stream.ToArray());
+                Check(stream.Length<=4096 && text.Contains("\"reason_code\":\"outputlimit\""),"byte limit includes a reserved honest completion marker");
+            }
+            World();source=Source();
+            using (var stream=new MemoryStream())
+            {
+                using (var writer=new PlayerCaptureJsonlWriter(stream,NativePlayerObservationSource.SupportedAssemblySha256,NativePlayerObservationSource.SupportedModuleVersionId,CaptureProvenance.AuthoredFixture))
+                {
+                    var invalid=source.Capture();invalid.Observation!.Lane=ObservationLane.Referee;
+                    try {writer.Write(invalid);throw new Exception("Expected model-lane refusal");}
+                    catch (InvalidDataException) {Check(true,"worker refuses an invalid/privileged DTO before output");}
+                }
+                Check(!Encoding.UTF8.GetString(stream.ToArray()).Contains("\"capture_state\":\"stopped\""),"disposal after validation failure never claims completion");
+            }
+            Console.WriteLine("Player-observation invariants passed: "+assertions+" (authored fake native source; no game/model).");
+        }
+        public static void ExportAuthored(string path)
+        {
+            World();var source=Source();
+            using (var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write))
+            using (var writer=new PlayerCaptureJsonlWriter(stream,NativePlayerObservationSource.SupportedAssemblySha256,
+                NativePlayerObservationSource.SupportedModuleVersionId,CaptureProvenance.AuthoredFixture))
+            {
+                writer.Write(source.Capture());SeaPower.GameTime.missionElapsedTime=31;SeaPower.GameTime.simulationTick=310;
+                var vehicle=(SeaPower.Vehicle)SeaPower.Globals._playerTaskforce!.PlottingTable.Vehicles[0]!;
+                vehicle.Identified.Value=true;vehicle.CachedClass=new SeaPower.SourcedProperty<string>("authored_private_species_code");
+                var metadata=new SeaPower.SimpleObjectParameters();metadata._variants["Default"]=new SeaPower.VariantInfo("Whale");
+                SeaPower.UnitMetadataProvider.Cache[("biologic","authored_private_species_code")]=metadata;
+                writer.Write(source.Capture());writer.Write(source.Invalidate());writer.Complete();
+            }
+            Console.WriteLine("Authored observer-format fixture exported; NOT captured game data or native evidence.");
+        }
+        private sealed class CountOnlyList : IList
+        {
+            public CountOnlyList(int count) {Count=count;}
+            public int Count {get;}
+            public bool IsFixedSize=>false;public bool IsReadOnly=>false;public bool IsSynchronized=>false;public object SyncRoot=>this;
+            public object? this[int index] {get=>throw new Exception("unbounded read");set=>throw new NotSupportedException();}
+            public IEnumerator GetEnumerator()=>throw new Exception("unbounded enumeration");
+            public int Add(object? value)=>throw new NotSupportedException();public void Clear()=>throw new NotSupportedException();
+            public bool Contains(object? value)=>throw new NotSupportedException();public int IndexOf(object? value)=>throw new NotSupportedException();
+            public void Insert(int index,object? value)=>throw new NotSupportedException();public void Remove(object? value)=>throw new NotSupportedException();
+            public void RemoveAt(int index)=>throw new NotSupportedException();public void CopyTo(Array array,int index)=>throw new NotSupportedException();
+        }
+    }
+}
+
+// Authored poison-source doubles, not extracted game implementation or captured native data.
+namespace SeaPower
+{
+    public sealed class BoolValue {public bool Value {get;set;}}
+    public class Singleton<T> where T : class
+    {
+        public static bool Exists=true;
+        public static bool InstanceExists(bool log) => log ? throw new Exception("must not enable native debug logging") : Exists;
+        public static T Instance => !Exists ? throw new Exception("must not create a singleton") : typeof(T)==typeof(UnitMetadataProvider) ? (T)(object)UnitMetadataProvider.Fixture :
+            typeof(T)==typeof(MissionManager) ? (T)(object)MissionManager.Fixture : typeof(T)==typeof(EventLog) ? (T)(object)EventLog.Fixture :
+            typeof(T)==typeof(SceneCreator) ? (T)(object)SceneCreator.Fixture : typeof(T)==typeof(LanguageResourceHandler) ? (T)(object)LanguageResourceHandler.Fixture : throw new Exception("must not create a singleton");
+    }
+    public sealed class OptionsManager
+    {
+        public static bool UseNatoNames=true;
+        public static bool NatoUnitNamesEnabled => Singleton<OptionsManager>.Exists ? UseNatoNames : throw new Exception("must not create options");
+    }
+    public sealed class IniHandler
+    {
+        public static int CacheVersion {get;set;}
+        public System.Collections.Generic.Dictionary<(string,string),string> Values=new System.Collections.Generic.Dictionary<(string,string),string>();
+        public string readValue(string section,string key,string fallback,bool performLogging)
+        {if (performLogging) throw new Exception("capture must not emit native INI logs");return Values.TryGetValue((section,key),out var value) ? value : fallback;}
+    }
+    public readonly struct SourcedProperty<T>
+    {
+        private readonly T value;private readonly bool released;
+        public SourcedProperty(T value,bool released=true) {this.value=value;this.released=released;}
+        public T Value => released ? value : throw new Exception("unidentified class value must not be read");
+        internal T UnsafeAuthoredFixtureValue=>value;
+        public object Source => throw new Exception("raw sensor/true target must not be read");
+    }
+    public readonly struct VariantInfo
+    {
+        public VariantInfo(string nativeName,string natoName="",string detail="") {NativeName=nativeName;NatoName=natoName;DefaultName=detail;}
+        public string NativeName {get;}public string NatoName {get;}
+        public string DefaultName {get;}
+        public string ClassName => OptionsManager.NatoUnitNamesEnabled && NatoName.Length!=0 ? NatoName : NativeName;
+    }
+    public sealed class SimpleObjectParameters
+    {
+        public IDictionary _variants=new System.Collections.Generic.Dictionary<string,VariantInfo>();
+        public object _objectType => throw new Exception("hidden catalog attributes must not be read");
+    }
+    public sealed class UnitMetadataProvider
+    {
+        public static readonly UnitMetadataProvider Fixture=new UnitMetadataProvider();
+        public int _dataCacheVersion=0;
+        private readonly System.Collections.Generic.Dictionary<(string,string),(int,SimpleObjectParameters)> data=new System.Collections.Generic.Dictionary<(string,string),(int,SimpleObjectParameters)>();
+        public System.Collections.Generic.Dictionary<(string,string),(int,SimpleObjectParameters)> UnitData
+        {
+            get {data.Clear();foreach (var entry in Cache) data[entry.Key]=(0,entry.Value);return data;}
+        }
+        public static readonly System.Collections.Generic.Dictionary<(string,string),SimpleObjectParameters> Cache=new System.Collections.Generic.Dictionary<(string,string),SimpleObjectParameters>();
+        public static int LookupCount=0;
+        public static SimpleObjectParameters? FindCached(string folder,string code)
+        {LookupCount++;return Cache.TryGetValue((folder,code),out var value) ? value : null;}
+    }
+    public static class Globals
+    {
+        public static Taskforce? _playerTaskforce=null;
+        public static BoolValue AllowControlOfEnemyUnits {get;}=new BoolValue();
+        public static bool useExperimentalAircraftAI=false,useAdvancedEvasion=true;
+        public static UnityEngine.Vector2 _currentCenterTile;
+        public static object AllObjects=>throw new Exception("global registry must never be scanned");
+    }
+    public static class DM {public static bool _subAIAppliesToPlayer=false;}
+    public static class DM_TestTools {public static bool _aircraftAIWorksForPlayer=true;}
+    public static class SaveLoadManager {public static bool IsSavingAllowed {get;set;}}
+    public static class GameTime
+    {
+        public static double missionElapsedTime {get;set;}
+        public static long simulationTick {get;set;}
+        public static float TimeCompression {get;set;}
+        public static bool Paused {get;set;}
+        public static float missionSessionTime=0;
+        public static bool IsPaused()=>Paused;
+    }
+    public sealed class Taskforce
+    {
+        public int Side {get;set;}=1;
+        public Unity.Entities.Entity Entity {get;}=new Unity.Entities.Entity(10);
+        public IList _taskforceUnits=new ArrayList();
+        public PlottingTable PlottingTable=new PlottingTable();
+    }
+    public sealed class PlottingTable
+    {
+        public Unity.Entities.Entity Entity {get;}=new Unity.Entities.Entity(20);
+        public Taskforce? ReportingSide {get;set;}
+        public IList Vehicles {get;set;}=new ArrayList();
+    }
+    public readonly struct GeoPosition
+    {
+        public GeoPosition(double latitude,double longitude) {Latitude=latitude;Longitude=longitude;}
+        public GeoPosition(double latitude,double longitude,double height) {Latitude=latitude;Longitude=longitude==180 ? -180 : longitude;}
+        public double Latitude {get;}public double Longitude {get;}
+    }
+    public class ObjectBase
+    {
+        public ObjectBase() {_userRoot=new UserRootNode {TargetObject=this};}
+        public static int ForeignPositionReads=0,ForeignIdentityReads=0;
+        public bool Owned=true;
+        public bool IsPlayerObject=>Owned;
+        public StringValue IdentityName=new StringValue {Value="Authored own unit"};
+        public string? IdentityClass="Authored own class";
+        public StringValue Name {get {if (!Owned) {ForeignIdentityReads++;throw new Exception("foreign name");}return IdentityName;}}
+        public string? ClassNameShort {get {if (!Owned) {ForeignIdentityReads++;throw new Exception("foreign class");}return IdentityClass;}}
+        public GeoPosition Position=new GeoPosition(30,40);
+        public GeoPosition _geoPosition {get {if (!Owned) {ForeignPositionReads++;throw new Exception("foreign pose");}return Position;}}
+        public float _velocityInKnots=12;
+        public object ThreatingTorpedo=>throw new Exception("internal threat must not be read");
+        public bool IsControllable {get;set;}=true;
+        public bool HasControl {get;set;}=true;
+        public AI? _ai=new AI();
+        public bool Submerged;
+        public bool isUnit()=>!(this is Biologic);
+        public bool isSubmerged()=>Submerged;
+        public float VisibleAltitude=>10;
+        public UnityEngine.Transform transform {get;}=new UnityEngine.Transform();
+        public object? Formation {get;set;}
+        public bool _playerCommandOverride=false;
+        public StateMachine StateMachine {get;}=new StateMachine();
+        public ReferenceValue<object> CourseCommand {get;}=new ReferenceValue<object>();
+        public UserRootNode _userRoot;
+        public GeoPosition? CommandPosition {get;set;}
+        public ReferenceValue<Order> CurrentOrder {get;}=new ReferenceValue<Order> {Value=new Order()};
+        public System.Collections.Generic.Dictionary<string,Ammunition> AmmunitionNameToAmmunitionDictionary {get;}=new System.Collections.Generic.Dictionary<string,Ammunition>();
+        public System.Collections.Generic.Dictionary<string,int> AmmunitionAmountDictionary {get;}=new System.Collections.Generic.Dictionary<string,int>();
+        public System.Collections.Generic.List<EngageTask> _currentEngageTasks=new System.Collections.Generic.List<EngageTask>();
+        public bool ThrowAfterEngagementAdd,EngagementRemoveNoop;
+        public int EngagementAddCalls,EngagementRemoveCalls;
+        public int? ExecutingEngagementUid;
+        private bool AnySystemExecutingEngageTask(int uid)=>ExecutingEngagementUid==uid;
+        public int getAmmunitionAmountByName(string name)=>AmmunitionAmountDictionary.TryGetValue(name,out int count) ? count : 0;
+        public bool DoesEngageRequiresTarget(AmmunitionParameters data)=>data._targetRequired || data.GuidanceRequiresTarget;
+        public void AddEngageTask(EngageTask task) {EngagementAddCalls++;_currentEngageTasks.Add(task);if (ThrowAfterEngagementAdd) throw new Exception("authored partial admission");}
+        public void RemoveEngageTask(EngageTask task) {EngagementRemoveCalls++;if (!EngagementRemoveNoop) _currentEngageTasks.Remove(task);}
+    }
+    public sealed class Vessel : ObjectBase {}
+    public sealed class StringValue {public string? Value {get;set;}}
+    public sealed class Submarine : ObjectBase {}
+    public class Aircraft : ObjectBase {}
+    public sealed class Helicopter : Aircraft {}
+    public sealed class Vehicle
+    {
+        public static int ForbiddenReads=0;
+        private static object Forbidden() {ForbiddenReads++;throw new Exception("hidden native state");}
+        public PlottingTable? Table=null;public Taskforce? ReportingSide=null;
+        public bool _isSelfCached=false,Shown=true,ThrowOnEstimate=false;
+        public bool HasReactiveState {get;set;}=true;
+        public int Id {get;set;}=7001;
+        public RelationsState ReportedRelation=RelationsState.Unknown;
+        public RelationsState CurrentRelationship()=>ReportedRelation;
+        public bool _detTrackHasComponent=false;
+        public float _detTrackEpochLive=0;
+        public FanDisplay? BearingFan {get;set;}
+        public EllipseDisplay? ErrorEllipse {get;set;}
+        public BoolValue Identified {get;}=new BoolValue();
+        public SourcedProperty<string>? CachedClass {get;set;}
+        public SourcedProperty<string>? Class => CachedClass==null ? null : new SourcedProperty<string>(CachedClass.Value.UnsafeAuthoredFixtureValue,Identified.Value);
+        public bool IsClassified => ReportedRelation!=RelationsState.Unknown;
+        public BoolValue IsDormant {get;}=new BoolValue();
+        public bool HasLiveTrack {get;set;}=true;
+        public string _lastIncomingSignalInfo="";
+        public Unity.Entities.Entity Entity=new Unity.Entities.Entity(1);
+        public Unity.Entities.Entity _bestTrack=new Unity.Entities.Entity(2);
+        public (GeoPosition,int,int)? CachedPosition=(new GeoPosition(45,55),0,0);
+        public (GeoPosition,int,int)? PositionEstimate=>ThrowOnEstimate ? throw new Exception("estimate must not be read") : CachedPosition;
+        public bool IsVisible()=>Shown;
+        public static int ExecutionTargetReads;
+        public bool AllowExecutionTargetRead;
+        public ObjectBase? ExecutionTarget;
+        public object? Object {get {if (!AllowExecutionTargetRead) return Forbidden();ExecutionTargetReads++;return ExecutionTarget;}}
+        public object BaseObject=>Forbidden();public object RealUnityPosition=>Forbidden();
+        public object Position=>Forbidden();public object Side=>Forbidden();public object UpdateEpoch=>Forbidden();
+        public object UnityVelocityVector=>Forbidden();public object Velocity=>Forbidden();
+    }
+    public enum RelationsState {Unknown=0,Hostile=1,Neutral=2,Friendly=3}
+    public sealed class EllipseDisplay
+    {
+        public float SemiMajorAxis {get;set;}public float SemiMinorAxis {get;set;}public float Heading {get;set;}
+    }
+    public sealed class FanDisplay
+    {
+        public GeoPosition Center {get;set;}=new GeoPosition(30,40);
+        public float Heading {get;set;}=90;public float Width {get;set;}=20;
+    }
+    public struct IncomingSignalData
+    {
+        public int _sensorType;
+        public double _incomingSignalValue;
+    }
+    public struct SharedSensorSignal {public IncomingSignalData Data;}
+    public struct SharedSensorReport
+    {
+        public byte HasSignal,IsSelfReport;public SharedSensorSignal Signal;
+        public Epoch Epoch;public float MaxAge;public GeoPosition Position;public PositionEigpairs Error;
+        public object ReportedVelocity=>throw new Exception("mixed-provenance velocity fallback forbidden");
+        public object SourceVehicle=>throw new Exception("sender state is not receiver knowledge");
+    }
+    public struct PositionEigpairs {public double MajorStdDev,MinorStdDev;}
+    public struct VehicleComponent
+    {
+        public Unity.Entities.Entity Table,ReportingSide,CurrentState;public int Id;
+        public object Object=>throw new Exception("true object ECS component forbidden");
+    }
+    public struct DetectedVelocity {public UnityEngine.Vector2 VelocityVecInUnity;public UnityEngine.Vector3 Covariance;}
+    public struct Epoch
+    {
+        public static float LiveOffset;public float Value;
+        public float AgeFrom(float liveSeconds)=>liveSeconds-(Value+LiveOffset);
+    }
+    public struct DetectedPosition {public Epoch Epoch;public float MaxAge;public Unity.Entities.Entity Track;}
+    public struct EstimatedPosition {public Epoch Epoch;public float MaxAge;public Unity.Entities.Entity Track;}
+    public struct SelfTrack {}
+    public struct SharedSensorFix {public byte HasReport;public SharedSensorReport Report;}
+    public static class VehicleAgeOut {public static float Dilation {get;set;}=1;}
+    public static class SharedSensorPicture
+    {
+        public static SharedSensorReport? Report;
+        public static bool ThrowOnRead;
+        public static bool TryGetSignalReport(Unity.Entities.EntityManager manager,Unity.Entities.Entity vehicle,Unity.Entities.Entity best,out SharedSensorReport report)
+        {
+            if (ThrowOnRead) throw new Exception("signal must not be read behind the identified details gate");
+            report=Report.GetValueOrDefault();return Report.HasValue;
+        }
+    }
+}
+
+namespace Unity.Entities
+{
+    public readonly struct Entity
+    {
+        public Entity(int value) {Id=value;}
+        public int Id {get;}
+    }
+    public sealed class World
+    {
+        public static World? DefaultGameObjectInjectionWorld {get;set;}
+        public bool IsCreated {get;set;}=true;
+        public EntityManager EntityManager {get;}=new EntityManager();
+    }
+    public sealed class EntityManager
+    {
+        public SeaPower.IncomingSignalData? Signal;
+        public readonly System.Collections.Generic.Dictionary<(Type,int),object> Components=new System.Collections.Generic.Dictionary<(Type,int),object>();
+        public int MotionReads;
+        public bool HasComponent<T>(Entity entity)
+        {
+            if (typeof(T)==typeof(SeaPower.IncomingSignalData)) return entity.Id==2 && Signal.HasValue;
+            if (typeof(T)!=typeof(SeaPower.VehicleComponent) && typeof(T)!=typeof(SeaPower.DetectedVelocity) && typeof(T)!=typeof(SeaPower.DetectedPosition) &&
+                typeof(T)!=typeof(SeaPower.EstimatedPosition) && typeof(T)!=typeof(SeaPower.SelfTrack) && typeof(T)!=typeof(SeaPower.SharedSensorFix) && typeof(T)!=typeof(SeaPower.SharedSensorReport)) throw new Exception("unadmitted component read");
+            return Components.ContainsKey((typeof(T),entity.Id));
+        }
+        public T GetComponentData<T>(Entity entity)
+        {
+            if (!HasComponent<T>(entity)) throw new Exception("component must be checked before access");
+            if (typeof(T)==typeof(SeaPower.IncomingSignalData)) return (T)(object)Signal!.Value;
+            if (typeof(T)==typeof(SeaPower.DetectedVelocity)) {if (entity.Id==2) throw new Exception("best track is not the admitted motion state");MotionReads++;}
+            return (T)Components[(typeof(T),entity.Id)];
+        }
+    }
+}

@@ -7,6 +7,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net472" Version="1.0.3" PrivateAssets="All" />
     <ProjectReference Include="../SeaPowerAi.Contracts/SeaPowerAi.Contracts.csproj" />
+    <ProjectReference Include="../SeaPowerAi.Adapter.Core/SeaPowerAi.Adapter.Core.csproj" />
+    <ProjectReference Include="../SeaPowerAi.Transport/SeaPowerAi.Transport.csproj" />
   </ItemGroup>
   <!-- Local references are optional, never committed, and never deployed by a build. -->
   <Import Project="../GameReferences.local.props" Condition="Exists('../GameReferences.local.props')" />

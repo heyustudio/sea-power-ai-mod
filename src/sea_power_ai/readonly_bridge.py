@@ -1,0 +1,322 @@
+"""Strict application boundary for the initial read-only player bridge.
+
+Not native command admission or a general future protocol implementation. No fixture labels,
+private diagnostics, raw exporter records, authentication material or model/provider calls.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import math
+import re
+
+from .transport import Message, MessageKind, TransportError
+
+
+def fields(value, required, optional=()):
+    if type(value) is not dict or not set(required) <= value.keys() or value.keys() - set(required) - set(optional):
+        raise TransportError("unexpected_contract_shape")
+
+
+def token(value):
+    return type(value) is str and re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", value) is not None
+
+
+def integer(value, minimum=0):
+    return type(value) is int and minimum <= value <= 9223372036854775807
+
+
+def number(value):
+    try: return type(value) in (float, int) and math.isfinite(value)
+    except OverflowError: return False
+
+
+def display_text(value):
+    if type(value) is not str or not value.strip() or any(ord(ch)<32 or 127<=ord(ch)<=159 for ch in value): return False
+    try: return len(value.encode('utf-16-le'))<=256
+    except UnicodeError: return False
+
+
+def own_identity(value):
+    fields(value,{'display_name','class_label'})
+    if any(label is not None and not display_text(label) for label in value.values()):raise TransportError('invalid_own_identity')
+
+
+def point(value):
+    fields(value, {"latitude_deg", "longitude_deg"})
+    if not number(value["latitude_deg"]) or not -90 <= value["latitude_deg"] <= 90 or not number(value["longitude_deg"]) or not -180 <= value["longitude_deg"] <= 180:
+        raise TransportError("invalid_geographic_estimate")
+
+
+def decode(payload):
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            if key in result: raise TransportError("duplicate_contract_field")
+            result[key] = value
+        return result
+    def invalid(_): raise TransportError("nonfinite_contract_number")
+    try: value = json.loads(payload.decode("utf-8"), object_pairs_hook=pairs, parse_constant=invalid)
+    except (ValueError, UnicodeError, RecursionError): raise TransportError("invalid_contract_json") from None
+    def walk(item, depth=0):
+        if depth > 12: raise TransportError("contract_depth_limit")
+        if type(item) is str:
+            try: length = len(item.encode("utf-16-le")) // 2
+            except UnicodeError: raise TransportError("invalid_contract_string") from None
+            if length > 128: raise TransportError("contract_string_limit")
+        elif type(item) is dict:
+            if len(item) > 32: raise TransportError("contract_member_limit")
+            for key, child in item.items(): walk(key, depth + 1); walk(child, depth + 1)
+        elif type(item) is list:
+            if len(item) > 384: raise TransportError("contract_array_limit")
+            for child in item: walk(child, depth + 1)
+    walk(value)
+    if type(value) is not dict: raise TransportError("invalid_contract_root")
+    return value
+
+
+def validate_profile(profile, expected_hash):
+    fields(profile, {"schema_version", "profile_id", "game_assembly_sha256", "controlled_side_id", "role", "scope", "native_settings", "automatic_behaviors"})
+    if any(type(profile[k]) is not int or profile[k] != 1 for k in ("schema_version", "role", "scope")) or profile["game_assembly_sha256"] != expected_hash:
+        raise TransportError("unsupported_readonly_profile")
+    if not token(profile["profile_id"]) or not token(profile["controlled_side_id"]) or profile["automatic_behaviors"] != []:
+        raise TransportError("unsupported_readonly_profile")
+    settings = profile["native_settings"]
+    expected = {"sub_ai_gate", "aircraft_ai_player", "experimental_aircraft_ai", "advanced_evasion", "enemy_control", "aircraft_missile_evasion", "nato_unit_names", "unit_metadata_cache_version", "unit_catalog_revision"}
+    if type(settings) is list and any(type(s) is dict and s.get('code')=='player_objectives_ui' for s in settings):expected.add('player_objectives_ui')
+    if type(settings) is list and any(type(s) is dict and s.get('code')=='mission_briefing' for s in settings):expected.add('mission_briefing')
+    if type(settings) is not list or len(settings) != len(expected) or any(type(s) is not dict or not token(s.get("code")) for s in settings) or {s["code"] for s in settings} != expected:
+        raise TransportError("invalid_profile_settings")
+    for setting in settings:
+        fields(setting, {"code", "known"}, {"value"})
+        if type(setting["known"]) is not bool: raise TransportError("invalid_setting_knowledge")
+        if not setting["known"]:
+            if "value" in setting or setting["code"] not in {"aircraft_missile_evasion", "nato_unit_names", "unit_catalog_revision"}:
+                raise TransportError("invented_setting")
+        elif setting['code']=='player_objectives_ui':
+            if setting.get('value')!='ui-visible-v0':raise TransportError('unsupported_player_objective_projection')
+        elif setting['code']=='mission_briefing':
+            if setting.get('value') not in ('native-side-cache-v0','native-side-intent-v1'):raise TransportError('unsupported_mission_briefing')
+        elif setting["code"] in {"unit_metadata_cache_version", "unit_catalog_revision"}:
+            if type(setting.get("value")) is not str or re.fullmatch(r"-?[0-9]{1,10}", setting["value"]) is None or not -2147483648 <= int(setting["value"]) <= 2147483647:
+                raise TransportError("invalid_metadata_revision")
+        elif setting["code"] == "aircraft_missile_evasion" or setting.get("value") not in ("true", "false") or (setting["code"] == "enemy_control" and setting["value"] != "false"):
+            raise TransportError("unsupported_setting")
+
+
+STAMP = {"schema_version", "session_id", "scene_generation", "objective_generation", "execution_profile_id"}
+
+
+def stamp(row):
+    if type(row["schema_version"]) is not int or row["schema_version"] != 1 or not token(row["session_id"]) or not token(row["execution_profile_id"]) or not integer(row["scene_generation"], 1) or not integer(row['objective_generation']):
+        raise TransportError("invalid_readonly_stamp")
+
+
+def objective_mode(profile):
+    return type(profile) is dict and type(profile.get('native_settings')) is list and any(type(s) is dict and s.get('code')=='player_objectives_ui' and s.get('known') is True and s.get('value')=='ui-visible-v0' for s in profile['native_settings'])
+
+
+def briefing_mode(profile):
+    return type(profile) is dict and type(profile.get('native_settings')) is list and any(type(s) is dict and s.get('code')=='mission_briefing' and s.get('known') is True and s.get('value') in ('native-side-cache-v0','native-side-intent-v1') for s in profile['native_settings'])
+
+
+def intent_mode(profile):return objective_mode(profile) or briefing_mode(profile)
+
+
+def validate_briefing(value):
+    fields(value,{'known','source','reason_code','text_chunks'})
+    chunks=value['text_chunks']
+    if type(value['known']) is not bool or value['source'] not in ('native_side_cache','native_start_orders') or not token(value['reason_code']) or type(chunks) is not list or len(chunks)>64 or (not value['known'] and chunks):
+        raise TransportError('invalid_mission_briefing')
+    total=0
+    for chunk in chunks:
+        if type(chunk) is not str or not chunk or any((ord(c)<32 or 127<=ord(c)<=159) and c not in '\n\r\t' for c in chunk):raise TransportError('invalid_briefing_text')
+        try:units=len(chunk.encode('utf-16-le'))//2
+        except UnicodeError:raise TransportError('invalid_briefing_text') from None
+        if units>128:raise TransportError('briefing_chunk_limit')
+        total+=units
+    if total>8192 or (value['known'] and not ''.join(chunks).strip()):raise TransportError('briefing_text_limit')
+
+
+def validate_areas(value):
+    fields(value,{'known','reason_code','entries'})
+    if type(value['known']) is not bool or not token(value['reason_code']) or type(value['entries']) is not list or len(value['entries'])>16 or (not value['known'] and value['entries']):raise TransportError('invalid_mission_areas')
+    seen=set()
+    for area in value['entries']:
+        fields(area,{'area_id','center','moving','completed'},{'label'});point(area['center'])
+        if not token(area['area_id']) or area['area_id'] in seen or type(area['moving']) is not bool or type(area['completed']) is not bool or ('label' in area and not display_text(area['label'])):raise TransportError('invalid_mission_area')
+        seen.add(area['area_id'])
+
+
+def area_signature(value):
+    if value is None:return None
+    # Moving references update continuously without pretending the mission itself changed.
+    return (value['known'],value['reason_code'],tuple((a['area_id'],a.get('label'),a['moving'],a['completed'],
+        None if a['moving'] else (a['center']['latitude_deg'],a['center']['longitude_deg'])) for a in value['entries']))
+
+
+def validate_objectives(value):
+    fields(value,{'known','reason_code','entries'})
+    if type(value['known']) is not bool or not token(value['reason_code']) or type(value['entries']) is not list or len(value['entries'])>32 or (not value['known'] and value['entries']):raise TransportError('invalid_player_objectives')
+    seen=set();total=0
+    for goal in value['entries']:
+        fields(goal,{'objective_id','text_chunks','state'})
+        if not token(goal['objective_id']) or goal['objective_id'] in seen or type(goal['state']) is not int or goal['state'] not in (1,2,3,4) or type(goal['text_chunks']) is not list or not 1<=len(goal['text_chunks'])<=16:
+            raise TransportError('invalid_player_objective')
+        seen.add(goal['objective_id']);length=0
+        for chunk in goal['text_chunks']:
+            if type(chunk) is not str or not chunk or any((ord(c)<32 or 127<=ord(c)<=159) and c not in '\n\r\t' for c in chunk):raise TransportError('invalid_objective_text')
+            try:units=len(chunk.encode('utf-16-le'))//2
+            except UnicodeError:raise TransportError('invalid_objective_text') from None
+            if units>128:raise TransportError('objective_chunk_limit')
+            length+=units
+        total+=length
+        if length>2048 or total>8192 or not ''.join(goal['text_chunks']).strip():raise TransportError('objective_text_limit')
+
+
+def validate_observation(row, profile):
+    required=STAMP | {"snapshot_sequence", "simulation_s", "simulation_rate", "lane", "own_units", "contacts"}
+    enabled=objective_mode(profile)
+    fields(row,required|({'player_objectives'} if enabled else set())|({'mission_briefing'} if briefing_mode(profile) else set()),{'mission_areas'} if briefing_mode(profile) else set())
+    stamp(row)
+    if intent_mode(profile):
+        if not integer(row['objective_generation'],1):raise TransportError('objective_generation_required')
+    elif row['objective_generation']!=0:raise TransportError('undeclared_objective_generation')
+    if enabled:validate_objectives(row['player_objectives'])
+    if briefing_mode(profile):validate_briefing(row['mission_briefing'])
+    if 'mission_areas' in row:validate_areas(row['mission_areas'])
+    if not integer(row["snapshot_sequence"], 1) or type(row["lane"]) is not int or row["lane"] != 1:
+        raise TransportError("forbidden_information_lane_or_sequence")
+    if row["execution_profile_id"] != profile["profile_id"] or any(not number(row[k]) or row[k] < 0 for k in ("simulation_s", "simulation_rate")):
+        raise TransportError("invalid_observation_profile_or_clock")
+    own, contacts = row["own_units"], row["contacts"]
+    if type(own) is not list or len(own) > 64 or type(contacts) is not list or len(contacts) > 384: raise TransportError("observation_limit")
+    actors, tracks = set(), set()
+    for unit in own:
+        fields(unit, {"actor_id", "kind", "position", "speed_knots", "movement_owner", "formation_control", "movement_owner_reason_code", "navigation", "maximum_waypoints", "speed", "maximum_speed_knots", "exclusive_navigation_handoff", "cancel_own_task", "owned_tasks_known", "owned_tasks"},{'identity'})
+        if 'identity' in unit:own_identity(unit['identity'])
+        if not token(unit["actor_id"]) or unit["actor_id"] in actors or type(unit["kind"]) is not int or unit["kind"] not in range(6): raise TransportError("invalid_own_actor")
+        actors.add(unit["actor_id"]); point(unit["position"])
+        if not number(unit["speed_knots"]) or unit["speed_knots"] < 0: raise TransportError("invalid_own_speed")
+        if any(type(unit[k]) is not int or unit[k] != 0 for k in ("movement_owner", "formation_control", "maximum_waypoints")) or unit["movement_owner_reason_code"] != "controller_not_mapped" or unit["maximum_speed_knots"] is not None or unit["owned_tasks_known"] is not True or unit["owned_tasks"] != []:
+            raise TransportError("unexpected_native_authority")
+        for action in ("navigation", "speed", "cancel_own_task", "exclusive_navigation_handoff"):
+            fields(unit[action], {"availability", "reason"})
+            if type(unit[action]["availability"]) is not int or unit[action]["availability"] != 1 or type(unit[action]["reason"]) is not int or unit[action]["reason"] != 2:
+                raise TransportError("readonly_action_authority_required")
+    for contact in contacts:
+        fields(contact, {"track_id", "age_sim_s", "affiliation", "affiliation_basis", "location_kind"}, {"position_estimate", "classification", "details", "uncertainty_ellipse", "bearing_sector", "reported_motion", "shared_position_report"})
+        if not token(contact["track_id"]) or contact["track_id"] in tracks: raise TransportError("invalid_plot_handle")
+        tracks.add(contact["track_id"])
+        if contact["age_sim_s"] is not None and (not number(contact["age_sim_s"]) or contact["age_sim_s"] < 0): raise TransportError("invalid_contact_age")
+        if type(contact["affiliation"]) is not int or contact["affiliation"] not in range(4) or type(contact["affiliation_basis"]) is not int or contact["affiliation_basis"] not in range(5):
+            raise TransportError("invalid_reported_affiliation")
+        if contact["affiliation"] != 0 and contact["affiliation_basis"] == 0: raise TransportError("missing_affiliation_basis")
+        if type(contact["location_kind"]) is not int: raise TransportError("invalid_plot_geometry")
+        if contact["location_kind"] == 1: point(contact.get("position_estimate"))
+        elif contact["location_kind"] != 0 or "position_estimate" in contact: raise TransportError("unsupported_plot_geometry")
+        if "uncertainty_ellipse" in contact:
+            ellipse=contact["uncertainty_ellipse"];fields(ellipse,{"semi_major_nmi","semi_minor_nmi","major_axis_true_deg","confidence_probability"})
+            if contact["location_kind"]!=1 or any(not number(ellipse[k]) for k in ("semi_major_nmi","semi_minor_nmi","major_axis_true_deg")) or not 0<=ellipse["semi_minor_nmi"]<=ellipse["semi_major_nmi"] or not 0<=ellipse["major_axis_true_deg"]<360 or (ellipse["confidence_probability"] is not None and (not number(ellipse["confidence_probability"]) or not 0<ellipse["confidence_probability"]<=1)):
+                raise TransportError("invalid_uncertainty_ellipse")
+        if "bearing_sector" in contact:
+            sector=contact["bearing_sector"];fields(sector,{"origin_estimate","bearing_true_deg","half_width_deg","display_range_nmi"});point(sector["origin_estimate"])
+            if contact["location_kind"]==1 or "uncertainty_ellipse" in contact or not number(sector["bearing_true_deg"]) or not 0<=sector["bearing_true_deg"]<360 or not number(sector["half_width_deg"]) or not 0<sector["half_width_deg"]<=180 or (sector["display_range_nmi"] is not None and (not number(sector["display_range_nmi"]) or sector["display_range_nmi"]<=0)):
+                raise TransportError("invalid_bearing_sector")
+        if "classification" in contact:
+            value = contact["classification"]; fields(value, {"label", "basis"}, {"detail_label"})
+            if not display_text(value["label"]) or type(value["basis"]) is not int or value["basis"] != 1:
+                raise TransportError("invalid_display_assessment")
+            if "detail_label" in value and not display_text(value["detail_label"]):
+                raise TransportError("invalid_display_detail")
+        if 'reported_motion' in contact:
+            motion=contact['reported_motion'];fields(motion,{'source','velocity_native_xz','covariance_native','speed_knots','state_epoch_source','state_age_sim_s','state_max_age_sim_s'})
+            if motion['source']!='local_detected_velocity' or motion['state_epoch_source'] not in ('detected_position','estimated_position') or not number(motion['speed_knots']) or motion['speed_knots']<0:
+                raise TransportError('invalid_reported_motion')
+            for name,size in (('velocity_native_xz',2),('covariance_native',3)):
+                if type(motion[name]) is not list or len(motion[name])!=size or any(not number(v) for v in motion[name]):raise TransportError('invalid_reported_motion')
+            if not number(motion['state_age_sim_s']) or not number(motion['state_max_age_sim_s']) or not 0<=motion['state_age_sim_s']<=motion['state_max_age_sim_s'] or motion['state_max_age_sim_s']<=0:raise TransportError('invalid_reported_motion')
+        if 'shared_position_report' in contact:
+            report=contact['shared_position_report'];fields(report,{'position_estimate','age_sim_s'},{'position_std_dev_native'});point(report['position_estimate'])
+            if contact['location_kind']!=1 or not number(report['age_sim_s']) or report['age_sim_s']<0:raise TransportError('invalid_shared_position_report')
+            if 'position_std_dev_native' in report:
+                std=report['position_std_dev_native']
+                if type(std) is not list or len(std)!=2 or any(not number(v) or v<0 for v in std):raise TransportError('invalid_shared_position_report')
+        if "details" in contact:
+            value=contact["details"];fields(value,{"track_state","identification","detections","detections_known"},{"signal_strength_db"})
+            if any(type(value[k]) is not int or value[k] not in range(4) for k in ("track_state","identification")) or ("signal_strength_db" in value and not number(value["signal_strength_db"])):
+                raise TransportError("invalid_contact_details")
+            if type(value["detections"]) is not list or len(value["detections"])>8 or type(value["detections_known"]) is not bool or (not value["detections_known"] and value["detections"]):raise TransportError("detection_limit")
+            for detection in value["detections"]:
+                fields(detection,{"sensor_label","age_sim_s"},{"observer_actor_id","observer_label"})
+                for label in ("sensor_label","observer_label"):
+                    if label in detection and not display_text(detection[label]):raise TransportError("invalid_detection_label")
+                if not ({"observer_actor_id","observer_label"}&detection.keys()) or ("observer_actor_id" in detection and (not token(detection["observer_actor_id"]) or detection["observer_actor_id"] not in actors)):raise TransportError("invalid_detection_observer")
+                if detection["age_sim_s"] is not None and (not number(detection["age_sim_s"]) or detection["age_sim_s"]<0):raise TransportError("invalid_detection_age")
+
+
+class ReadOnlySession:
+    """One authenticated producer/session. Only detached validated knowledge is returned to consumers."""
+    def __init__(self, expected_game_sha256):
+        if type(expected_game_sha256) is not str or re.fullmatch(r"[0-9a-f]{64}", expected_game_sha256) is None: raise TransportError("invalid_expected_fingerprint")
+        self._hash = expected_game_sha256; self._profile = None; self._seen = {}; self._latest = None
+        self._session = None; self._sequence = 0; self._generation = 0; self._invalidated = 0; self._simulation = 0
+        self._objective_generation=0;self._objective_payload=(None,None,None)
+        self.connected = True; self.profiles = self.snapshots = self.invalidations = 0
+
+    def _validate_profile(self,row):
+        validate_profile(row,self._hash)
+
+    def _validate_observation(self,row):
+        validate_observation(row,self._profile)
+
+    def _consume_additional(self,kind,row):
+        raise TransportError("readonly_message_kind_forbidden")
+
+    def consume(self, message: Message):
+        if not self.connected: raise TransportError("readonly_session_closed")
+        try:
+            row = decode(message.payload)
+            if message.kind == MessageKind.PROFILE:
+                self._validate_profile(row); identity = row["profile_id"]; digest = hashlib.sha256(message.payload).digest()
+                if identity in self._seen and self._seen[identity] != digest: raise TransportError("profile_redefinition")
+                if identity in self._seen and self._profile is not None and identity != self._profile["profile_id"]:
+                    raise TransportError("superseded_profile")
+                if identity not in self._seen and len(self._seen) >= 64: raise TransportError("profile_history_limit")
+                self._seen[identity] = digest; self._profile = row; self._latest = None; self.profiles += 1
+            elif message.kind == MessageKind.OBSERVATION:
+                if self._profile is None: raise TransportError("profile_required")
+                self._validate_observation(row)
+                if self._session is not None and row["session_id"] != self._session: raise TransportError("session_changed_without_reconnect")
+                if row["snapshot_sequence"] <= self._sequence or row["scene_generation"] < self._generation or row["scene_generation"] <= self._invalidated:
+                    raise TransportError("stale_observation")
+                if row["scene_generation"] == self._generation and row["simulation_s"] < self._simulation: raise TransportError("unmarked_clock_rewind")
+                if row['scene_generation']==self._generation:
+                    if row['objective_generation']<self._objective_generation:raise TransportError('stale_objective_generation')
+                    if row['objective_generation']==self._objective_generation and (row.get('player_objectives'),row.get('mission_briefing'),area_signature(row.get('mission_areas')))!=self._objective_payload:raise TransportError('objective_generation_redefined')
+                self._session = row["session_id"]; self._sequence = row["snapshot_sequence"]; self._generation = row["scene_generation"]; self._simulation = row["simulation_s"]
+                self._objective_generation=row['objective_generation'];self._objective_payload=(row.get('player_objectives'),row.get('mission_briefing'),area_signature(row.get('mission_areas')))
+                self._latest = row; self.snapshots += 1
+            elif message.kind == MessageKind.INVALIDATE:
+                fields(row, STAMP | {"last_snapshot_sequence", "reason_code"}); stamp(row)
+                if (intent_mode(self._profile) and row['objective_generation']<1) or (not intent_mode(self._profile) and row['objective_generation']!=0):raise TransportError('invalid_invalidation_objective_generation')
+                if not token(row["reason_code"]) or not integer(row["last_snapshot_sequence"], 1) or row["last_snapshot_sequence"] < self._sequence or (self._session is not None and row["session_id"] != self._session) or row["scene_generation"] <= max(self._generation, self._invalidated) or self._profile is None or row["execution_profile_id"] != self._profile["profile_id"]:
+                    raise TransportError("invalid_observation_invalidation")
+                # All source snapshots can have been coalesced away before this reliable
+                # barrier. Bind its session/sequence even when no snapshot was delivered.
+                self._session = row["session_id"]; self._sequence = row["last_snapshot_sequence"]
+                self._invalidated = row["scene_generation"]; self._latest = None; self.invalidations += 1
+            else: self._consume_additional(message.kind,row)
+            return copy.deepcopy(row)
+        except Exception:
+            self.disconnect(); raise
+
+    def knowledge(self):
+        return copy.deepcopy(self._latest) if self.connected and self._latest is not None else None
+
+    def execution_profile(self):
+        return copy.deepcopy(self._profile) if self.connected and self._profile is not None else None
+
+    def disconnect(self):
+        self.connected = False; self._latest = None

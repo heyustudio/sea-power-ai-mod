@@ -1,4 +1,6 @@
-# Performance is a release criterion
+# Performance for responsive gameplay
+
+This private hobby project needs a responsive game, not a production certification process. The budgets below are reference candidates for concrete performance work, not mandatory per-change gates. Prefer simple ownership and bounded work; add synchronization, instrumentation and measurements only where a real behavior or slowdown warrants them. See the [development discipline](../AGENTS.md).
 
 The game is CPU-demanding. The adapter and external commander must be cheap when idle, bounded during decisions and measurable independently of the game's own work. These are **initial proposed budgets**, not measured achievements or promises. Establish an in-game baseline and adjust explicitly in the performance issues.
 
@@ -22,10 +24,11 @@ Model/network latency is separate from local CPU time. Provider quota is a ceili
 - Capture only when due or dirty, use incremental observations where useful, and cache static capabilities/metadata. Do not scan Unity's whole world every frame.
 - Keep Unity access and command application on safe main-thread points; move networking, serialization/planning where safe and expensive policy work off that thread. Never pass mutable Unity objects to background workers.
 - Bound candidate generation, spatial expansion, JSON sizes, event coalescing, in-flight inference and log volume. Avoid an all-units × all-cells search on every update.
-- Use one lightweight external process initially. No Electron UI, process pool, local model, optimizer, heavyweight ML stack or dashboard during normal gameplay by default.
+- Use one lightweight commander host with #60's bounded **JSON command-program interpreter**; arbitrary source execution and its process/sandbox/compiler machinery are not phase-1 requirements. Bound JSON bytes/nodes/depth, interpreter step work, active programs/waits, commands and outputs; yield for reported observations/native results rather than busy-looping or rebuilding controllers. Later logical Decision-1 groups do not require a process/deployment per group. No Electron UI, worker farm, local model, optimizer, heavyweight ML stack or dashboard by default.
 - Optimize allocations after measuring attribution; do not make pooled mutable state race-prone merely to reduce a benchmark number.
 - Prefer quiet idle/event-driven behavior. Wall-clock caps still apply under compression. Drop obsolete observations, not accepted irreversible commands without acknowledgment.
-- Native defenses, guidance and immediate safety do not wait for cloud decisions.
+- Verified native defenses, guidance and immediate safety do not wait for cloud decisions. Some player-manual reactions have no equivalent default native automation; see the [role audit](../research/PLAYER_SIDE_AUTOMATION_AUDIT_2026-11-16.md). Any added reaction controller needs separate authorization/design, bounded local execution and explicit evaluation attribution; do not silently enable opponent/debug AI to fill the gap.
+- Prefer verified native execution under a declared profile to duplicating reaction controllers. The [authorized experiment](NATIVE_EXECUTION_EXPERIMENT.md) compares stock/observer/native/driver configurations; record the cost of enabling extra native behavior as well as adapter overhead. Instrumented frame times are not uninstrumented baseline measurements.
 
 ## Required measurements
 

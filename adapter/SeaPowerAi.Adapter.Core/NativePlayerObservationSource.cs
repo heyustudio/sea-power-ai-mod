@@ -1,0 +1,481 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using SeaPowerAi.Contracts;
+
+namespace SeaPowerAi.Adapter.Core;
+
+public enum CaptureState { Waiting, Snapshot, Fault }
+
+/// <summary>Private observer diagnostics only; never part of a model-bound observation DTO.</summary>
+public sealed class ClassificationDiagnostic
+{
+    public string TrackId {get;}
+    public ClassificationAvailability Availability {get;}
+    internal ClassificationDiagnostic(string trackId,ClassificationAvailability availability) {TrackId=trackId;Availability=availability;}
+}
+
+/// <summary>Detached data only. Freeze after publication; never put native objects in this worker mailbox.</summary>
+public sealed class PlayerCapture
+{
+    public static PlayerCapture AwaitingCommandActor(long generation)=>new PlayerCapture(CaptureState.Waiting,"command_actor_unavailable",generation);
+    public CaptureState State { get; }
+    public string ReasonCode { get; }
+    public long SceneGeneration { get; }
+    public ObservationEnvelope? Observation { get; }
+    public ExecutionProfileDeclaration? Profile { get; }
+    public ClassificationDiagnostic[] ClassificationDiagnostics {get;}
+    public long CapturedWallMilliseconds {get;}
+    internal PlayerCapture(CaptureState state, string reason, long generation, ObservationEnvelope? observation = null, ExecutionProfileDeclaration? profile = null,
+        ClassificationDiagnostic[]? diagnostics=null,long capturedWallMilliseconds=-1)
+    { State=state; ReasonCode=reason; SceneGeneration=generation; Observation=observation; Profile=profile; ClassificationDiagnostics=diagnostics ?? Array.Empty<ClassificationDiagnostic>();CapturedWallMilliseconds=capturedWallMilliseconds; }
+}
+
+/// <summary>
+/// Fingerprint-specific, read-only capture. Bind metadata on a worker; call Capture/Invalidate only
+/// on the Unity main thread, at a bounded due/dirty boundary (not every frame). No I/O or native setters.
+/// The caller must verify the game assembly fingerprint BEFORE binding this implementation.
+/// </summary>
+public sealed class NativePlayerObservationSource
+{
+    public const string SupportedAssemblySha256 = "5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44";
+    public const string SupportedModuleVersionId = "f8b0a944-adb6-4c08-bf6c-352196ebb729";
+    public const int MaximumPlotRecords = ContractValidation.MaximumOwnUnits + ContractValidation.MaximumContacts;
+    private readonly string session;
+    private readonly string profileNamespace;
+    private readonly bool allowSurfaceCommands;
+    private readonly PlayerMissionObjectivesReader? objectiveReader;
+    private readonly NativeMissionBriefingReader? briefingReader;
+    private readonly NativeMissionAreasReader? areaReader;
+    private long objectiveGeneration;
+    private long objectiveRevision,briefingRevision,areaRevision;
+    private MissionAreas? missionAreas;
+    private readonly Member player, ready, side, units, plot, plotSide, vehicles, sim, tick, compression, enemyControl, reactiveBool;
+    private readonly Member isOwn, ownPosition, speed, latitude, longitude;
+    private readonly Member trackTable, trackSide, self, reactive, trackId, estimate, tuplePoint, bearingFan;
+    private readonly Member subAi, aircraftAi, experimentalAir, advancedEvasion;
+    private readonly MethodInfo paused, visible;
+    private readonly MethodInfo reportedRelationship;
+    private readonly Member sessionTime,detectedEpoch,hasDetectedEpoch;
+    private readonly Member errorEllipse,ellipseMajor,ellipseMinor,ellipseHeading,fanOrigin,fanHeading,fanWidth;
+    private readonly Member dormant,dormantValue,liveTrack,reportedClassKnowledge,knownSide;
+    private readonly PlayerPlotClassificationReader classifications;
+    private readonly PlayerPlotSignalReader signals;
+    private readonly PlayerPlotMotionReader motion;
+    private readonly NativeOwnUnitIdentityReader ownIdentity;
+    private readonly Type vessel, submarine, aircraft, helicopter;
+    private Dictionary<object, string> actorIds = new Dictionary<object, string>(IdentityComparer.Instance);
+    private Dictionary<string,object> reportedContacts=new Dictionary<string,object>(StringComparer.Ordinal);
+    private object? activeSide, activePlot;
+    private long generation, sequence, nextActor, profileRevision, lastTick;
+    private double lastSimulation;
+    private int ownerThread, settingsMask = -1, lastSide, metadataVersion;
+    private int? catalogVersion;
+    private ExecutionProfileDeclaration? profile;
+    private string[] surfaceCommandActorIds=Array.Empty<string>();
+    internal string? SurfaceEngagementMode {get;}
+    internal bool RadioIdentificationEnabled {get;}
+
+    // The complete native read allowlist is resolved once. In particular there is NO binding for
+    // Vehicle.Object/BaseObject/RealUnityPosition, Track.TrueTargetPosition, hidden targets or scripts.
+    public NativePlayerObservationSource(Assembly game, string sessionId,bool allowSurfaceCommands=false,bool capturePlayerObjectives=false,bool captureMissionBriefing=false,string? surfaceEngagementMode=null,bool enableRadioIdentification=false)
+    {
+        session=sessionId;
+        this.allowSurfaceCommands=allowSurfaceCommands;
+        if (enableRadioIdentification && !allowSurfaceCommands) throw new ArgumentException("radio_requires_explicit_command_profile");
+        RadioIdentificationEnabled=enableRadioIdentification;
+        if (surfaceEngagementMode!=null && (!allowSurfaceCommands || (surfaceEngagementMode!=NativeSurfaceEngagement.HostileMode && surfaceEngagementMode!=NativeSurfaceEngagement.KnownMode && surfaceEngagementMode!=NativeSurfaceEngagement.GuidedMode))) throw new ArgumentException("unsupported_surface_engagement_mode");
+        SurfaceEngagementMode=surfaceEngagementMode;
+        profileNamespace=(allowSurfaceCommands ? "surface-command-" : "read-only-")+Guid.NewGuid().ToString("N"); // cold worker construction
+        Type globals=Type(game,"Globals"), taskforce=Type(game,"Taskforce"), table=Type(game,"PlottingTable"),
+            vehicle=Type(game,"Vehicle"), unit=Type(game,"ObjectBase"), geo=Type(game,"GeoPosition"), clock=Type(game,"GameTime");
+        player=Bind(globals,"_playerTaskforce"); ready=Bind(Type(game,"SaveLoadManager"),"IsSavingAllowed");
+        side=Bind(taskforce,"Side"); units=Bind(taskforce,"_taskforceUnits"); plot=Bind(taskforce,"PlottingTable");
+        plotSide=Bind(table,"ReportingSide"); vehicles=Bind(table,"Vehicles");
+        sim=Bind(clock,"missionElapsedTime");tick=Bind(clock,"simulationTick");compression=Bind(clock,"TimeCompression");
+        paused=ReadMethod(clock,"IsPaused",true);visible=ReadMethod(vehicle,"IsVisible",false);
+        sessionTime=Bind(clock,"missionSessionTime");hasDetectedEpoch=Bind(vehicle,"_detTrackHasComponent");detectedEpoch=Bind(vehicle,"_detTrackEpochLive");
+        reportedRelationship=vehicle.GetMethod("CurrentRelationship",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,System.Type.EmptyTypes,null)
+            ?? throw new MissingMethodException("player_plot_relationship");
+        if (reportedRelationship.ReturnType!=Type(game,"RelationsState")) throw new InvalidOperationException("unsupported_relationship_shape");
+        enemyControl=Bind(globals,"AllowControlOfEnemyUnits");reactiveBool=Bind(enemyControl.ValueType,"Value");
+        isOwn=Bind(unit,"IsPlayerObject");ownPosition=Bind(unit,"_geoPosition");speed=Bind(unit,"_velocityInKnots");
+        latitude=Bind(geo,"Latitude");longitude=Bind(geo,"Longitude");
+        trackTable=Bind(vehicle,"Table");trackSide=Bind(vehicle,"ReportingSide");self=Bind(vehicle,"_isSelfCached");
+        errorEllipse=Bind(vehicle,"ErrorEllipse");ellipseMajor=Bind(errorEllipse.ValueType,"SemiMajorAxis");ellipseMinor=Bind(errorEllipse.ValueType,"SemiMinorAxis");ellipseHeading=Bind(errorEllipse.ValueType,"Heading");
+        reactive=Bind(vehicle,"HasReactiveState");trackId=Bind(vehicle,"Id");estimate=Bind(vehicle,"PositionEstimate");bearingFan=Bind(vehicle,"BearingFan");
+        fanOrigin=Bind(bearingFan.ValueType,"Center");fanHeading=Bind(bearingFan.ValueType,"Heading");fanWidth=Bind(bearingFan.ValueType,"Width");
+        dormant=Bind(vehicle,"IsDormant");dormantValue=Bind(dormant.ValueType,"Value");liveTrack=Bind(vehicle,"HasLiveTrack");
+        reportedClassKnowledge=Bind(vehicle,"Class");knownSide=Bind(vehicle,"IsClassified");
+        Type tuple=Nullable.GetUnderlyingType(estimate.ValueType) ?? throw new InvalidOperationException("unsupported_position_shape");
+        tuplePoint=Bind(tuple,"Item1");
+        if (tuplePoint.ValueType!=geo || ownPosition.ValueType!=geo) throw new InvalidOperationException("unsupported_position_shape");
+        subAi=Bind(Type(game,"DM"),"_subAIAppliesToPlayer");aircraftAi=Bind(Type(game,"DM_TestTools"),"_aircraftAIWorksForPlayer");
+        experimentalAir=Bind(globals,"useExperimentalAircraftAI");advancedEvasion=Bind(globals,"useAdvancedEvasion");
+        vessel=Type(game,"Vessel");submarine=Type(game,"Submarine");aircraft=Type(game,"Aircraft");helicopter=Type(game,"Helicopter");
+        classifications=new PlayerPlotClassificationReader(game);
+        signals=new PlayerPlotSignalReader(game);
+        motion=new PlayerPlotMotionReader(game);
+        ownIdentity=new NativeOwnUnitIdentityReader(game);
+        if (capturePlayerObjectives) objectiveReader=new PlayerMissionObjectivesReader(game);
+        if (captureMissionBriefing) {briefingReader=new NativeMissionBriefingReader(game);areaReader=new NativeMissionAreasReader(game);}
+    }
+
+    private static Type Type(Assembly assembly, string name) => assembly.GetType("SeaPower."+name,true)!;
+    private sealed class IdentityComparer : IEqualityComparer<object>
+    {
+        public static readonly IdentityComparer Instance = new IdentityComparer();
+        public new bool Equals(object? left, object? right) => ReferenceEquals(left,right);
+        public int GetHashCode(object value) => RuntimeHelpers.GetHashCode(value);
+    }
+    internal sealed class Member
+    {
+        private readonly FieldInfo? field;
+        private readonly PropertyInfo? property;
+        public Type ValueType { get; }
+        public Member(FieldInfo value) {field=value;ValueType=value.FieldType;}
+        public Member(PropertyInfo value) {property=value;ValueType=value.PropertyType;}
+        public object? Read(object? instance = null) => field!=null ? field.GetValue(instance) : property!.GetValue(instance,null);
+    }
+    internal static Member Bind(Type type, string name)
+    {
+        const BindingFlags flags=BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance|BindingFlags.Static|BindingFlags.DeclaredOnly;
+        for (Type? current=type;current!=null;current=current.BaseType)
+        {
+            FieldInfo? field=current.GetField(name,flags);if (field!=null) return new Member(field);
+            PropertyInfo? property=current.GetProperty(name,flags);
+            if (property!=null && property.GetIndexParameters().Length==0 && property.GetGetMethod(true)!=null) return new Member(property);
+        }
+        throw new MissingMemberException(type.FullName,name);
+    }
+    private static MethodInfo ReadMethod(Type type, string name, bool isStatic)
+    {
+        var method=type.GetMethod(name,BindingFlags.Public|BindingFlags.NonPublic|(isStatic ? BindingFlags.Static : BindingFlags.Instance),null,System.Type.EmptyTypes,null);
+        if (method==null || method.ReturnType!=typeof(bool)) throw new MissingMethodException(type.FullName,name);
+        return method;
+    }
+    private void AssertThread()
+    {
+        int current=Thread.CurrentThread.ManagedThreadId;
+        Interlocked.CompareExchange(ref ownerThread,current,0);
+        if (ownerThread!=current) throw new InvalidOperationException("capture_thread_changed");
+    }
+    private void Clear()
+    {
+        if (activeSide!=null) generation=checked(generation+1);
+        activeSide=null;activePlot=null;profile=null;surfaceCommandActorIds=Array.Empty<string>();settingsMask=-1;actorIds.Clear();reportedContacts.Clear();
+        classifications.Clear();
+        objectiveReader?.Reset();briefingReader?.Reset();areaReader?.Reset();missionAreas=null;objectiveGeneration=objectiveRevision=briefingRevision=areaRevision=0;
+    }
+    public PlayerCapture Invalidate()
+    {AssertThread();Clear();return new PlayerCapture(CaptureState.Waiting,"scene_invalidated",generation);}
+    private static double Number(object? value)
+    {
+        if (!(value is double) && !(value is float)) throw new InvalidOperationException("invalid_native_number");
+        double result=Convert.ToDouble(value,CultureInfo.InvariantCulture);
+        if (double.IsNaN(result)||double.IsInfinity(result)) throw new InvalidOperationException("invalid_native_number");
+        return result;
+    }
+    private GeoPoint Point(object? value)
+    {
+        if (value==null) throw new InvalidOperationException("missing_native_position");
+        double lat=Number(latitude.Read(value)),lon=Number(longitude.Read(value));
+        if (lat < -90 || lat > 90 || lon < -180 || lon > 180) throw new InvalidOperationException("invalid_native_position");
+        return new GeoPoint {LatitudeDegrees=lat,LongitudeDegrees=lon};
+    }
+    private UnitKind Kind(object value) => helicopter.IsInstanceOfType(value) ? UnitKind.Helicopter :
+        submarine.IsInstanceOfType(value) ? UnitKind.Submarine : vessel.IsInstanceOfType(value) ? UnitKind.Surface :
+        aircraft.IsInstanceOfType(value) ? UnitKind.Aircraft : UnitKind.Unknown;
+    private static ActionCapability Unsupported() => new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
+    private static NativeSetting Setting(string code, bool value) => new NativeSetting {Code=code,Known=true,Value=value ? "true" : "false"};
+
+    // Internal actuator lookup, never decoded from JSON or exported to a worker/model.
+    // Recheck the live player registry/lifecycle rather than trusting a retained DTO alone.
+    internal object? ResolveControlledActor(long sceneGeneration,string actorId)
+    {
+        AssertThread();
+        object? current=player.Read();
+        if (sceneGeneration!=generation || activeSide==null || !ReferenceEquals(current,activeSide) || !(bool)ready.Read()! ||
+            !ReferenceEquals(plot.Read(current),activePlot) || !ReferenceEquals(plotSide.Read(activePlot),current) || Convert.ToInt32(side.Read(current),CultureInfo.InvariantCulture)!=lastSide ||
+            (bool)reactiveBool.Read(enemyControl.Read())! || Number(sim.Read())<lastSimulation || (long)tick.Read()!<lastTick) return null;
+        var registry=(IList)units.Read(current)!;
+        if (registry.Count>ContractValidation.MaximumOwnUnits) return null;
+        foreach (object? candidate in registry)
+            if (candidate!=null && actorIds.TryGetValue(candidate,out string id) && id==actorId && (bool)isOwn.Read(candidate)!) return candidate;
+        return null;
+    }
+
+    internal sealed class ActorCleanupAuthority
+    {
+        internal readonly object Actor,Side;
+        internal readonly int SideValue;
+        internal readonly long Scene;
+        internal ActorCleanupAuthority(object actor,object side,int sideValue,long scene) {Actor=actor;Side=side;SideValue=sideValue;Scene=scene;}
+    }
+    internal ActorCleanupAuthority? RetainCleanupAuthority(long sceneGeneration,string actorId)
+    {
+        object? actor=ResolveControlledActor(sceneGeneration,actorId);
+        return actor==null ? null : new ActorCleanupAuthority(actor,activeSide!,lastSide,sceneGeneration);
+    }
+    internal bool ConfigureSurfaceCommandActors(long sceneGeneration,string[] actors)
+    {
+        if (!allowSurfaceCommands || surfaceCommandActorIds.Length!=0 || actors.Length<1 || actors.Length>NativeSurfaceNavigation.MaximumCommandActors || ((SurfaceEngagementMode!=null || RadioIdentificationEnabled) && actors.Length!=1)) return false;
+        var unique=new HashSet<string>(StringComparer.Ordinal);
+        foreach (string actor in actors) if (!unique.Add(actor) || ResolveControlledActor(sceneGeneration,actor)==null) return false;
+        surfaceCommandActorIds=(string[])actors.Clone();profile=null;return true;
+    }
+    internal bool IsSingleSurfaceCommandActor(long scene,string actorId)=>scene==generation && surfaceCommandActorIds.Length==1 && surfaceCommandActorIds[0]==actorId;
+    internal bool TryResolveReportedEstimate(long scene,string trackId,out GeoPoint? destination,out ContactAffiliation affiliation)
+        =>TryResolveReportedContact(scene,trackId,out _,out destination,out affiliation);
+    // Native execution only: this returns an admitted side-plot handle, never its hidden
+    // target/pose/class to a worker or observation. Trusted executors own target binding.
+    internal bool TryResolveReportedContact(long scene,string trackId,out object? reportedVehicle,out GeoPoint? destination,out ContactAffiliation affiliation)
+    {
+        AssertThread();destination=null;affiliation=ContactAffiliation.Unknown;
+        if (!TryResolveCurrentReportedVehicle(scene,trackId,out reportedVehicle) || bearingFan.Read(reportedVehicle)!=null) return false;
+        object? position=estimate.Read(reportedVehicle);if (position==null) return false;
+        destination=Point(tuplePoint.Read(position));int relationship=Convert.ToInt32(reportedRelationship.Invoke(reportedVehicle,null),CultureInfo.InvariantCulture);
+        affiliation=relationship==1 ? ContactAffiliation.Hostile : relationship==2 ? ContactAffiliation.Neutral : relationship==3 ? ContactAffiliation.Friendly : ContactAffiliation.Unknown;
+        return true;
+    }
+    internal bool TryResolveCurrentReportedVehicle(long scene,string trackId,out object? reportedVehicle)
+    {
+        AssertThread();reportedVehicle=null;
+        if (scene!=generation || activeSide==null || !ReferenceEquals(player.Read(),activeSide) || !(bool)ready.Read()! ||
+            !reportedContacts.TryGetValue(trackId,out object vehicle) || !ReferenceEquals(trackTable.Read(vehicle),activePlot) ||
+            !ReferenceEquals(trackSide.Read(vehicle),activeSide) || (bool)self.Read(vehicle)! || !(bool)reactive.Read(vehicle)! || !(bool)visible.Invoke(vehicle,null)!) return false;
+        if ("track-"+((int)this.trackId.Read(vehicle)!).ToString(CultureInfo.InvariantCulture)!=trackId) return false;
+        var current=vehicles.Read(activePlot) as IList;
+        if (current==null || current.Count>MaximumPlotRecords) return false;
+        bool present=false;foreach (object? record in current) if (ReferenceEquals(record,vehicle)) {present=true;break;}
+        if (!present) return false;
+        reportedVehicle=vehicle;
+        return true;
+    }
+    internal bool CanCleanUpOwnedActor(ActorCleanupAuthority authority)
+    {
+        AssertThread();
+        object? current=player.Read();
+        // Observation faults may invalidate handles while accepted native work still exists.
+        // Only this pre-retained exact resource can be cleaned up, and only while fresh native
+        // player/side/registry authority still agrees. No stale commander admission is restored.
+        if (!ReferenceEquals(current,authority.Side) || !(bool)ready.Read()! ||
+            Convert.ToInt32(side.Read(current),CultureInfo.InvariantCulture)!=authority.SideValue || (bool)reactiveBool.Read(enemyControl.Read())!) return false;
+        var registry=(IList)units.Read(current)!;
+        if (registry.Count>ContractValidation.MaximumOwnUnits) return false;
+        foreach (object? candidate in registry)
+            if (ReferenceEquals(candidate,authority.Actor)) return (bool)isOwn.Read(candidate)!;
+        return false;
+    }
+    internal bool TryReadOwnedClock(ActorCleanupAuthority authority,out double simulation)
+    {
+        simulation=0;if (authority.Scene!=generation || !CanCleanUpOwnedActor(authority)) return false;
+        simulation=Number(sim.Read());return simulation>=0;
+    }
+
+    internal bool CheckCommandBoundary(CommandEnvelope command,out double simulation,out string reason)
+    {
+        AssertThread();reason="stale_session_or_profile";simulation=lastSimulation;
+        if (!allowSurfaceCommands || surfaceCommandActorIds.Length==0) {reason="surface_commands_unarmed";return false;}
+        CaptureMissionIntent(out _,out _);
+        if (command.SessionId!=session || command.SceneGeneration!=generation || command.ObjectiveGeneration!=objectiveGeneration || profile==null || command.ExecutionProfileId!=profile.ProfileId) return false;
+        if (Array.IndexOf(surfaceCommandActorIds,command.ActorId)<0) {reason="actor_outside_command_profile";return false;}
+        int flags=((bool)subAi.Read()! ? 1 : 0)|((bool)aircraftAi.Read()! ? 2 : 0)|((bool)experimentalAir.Read()! ? 4 : 0)|((bool)advancedEvasion.Read()! ? 8 : 0);
+        classifications.BeginCapture();
+        int names=classifications.NatoNamesEnabled==null ? 0 : classifications.NatoNamesEnabled==true ? 32 : 16;
+        if ((flags|names)!=settingsMask || metadataVersion!=classifications.MetadataVersion || catalogVersion!=classifications.CatalogVersion ||
+            (bool)reactiveBool.Read(enemyControl.Read())!) {reason="native_settings_changed";return false;}
+        double now=Number(sim.Read());
+        if (now<lastSimulation || (long)tick.Read()!<lastTick) {reason="unmarked_clock_rewind";return false;}
+        simulation=now;
+        if (command.ValidUntilSimulationSeconds<now || command.ValidUntilSimulationSeconds-now>60) {reason="invalid_expiry";return false;}
+        reason="native_boundary_checked";return true;
+    }
+
+    public PlayerCapture Capture()
+    {
+        AssertThread();
+        try {return Read();}
+        catch (Exception exception) when (!(exception is OutOfMemoryException))
+        {
+            // Never publish a partial snapshot or a previous scene after a failed native read.
+            // Exception messages can contain game internals/paths, so emit only a fixed code.
+            Clear();return new PlayerCapture(CaptureState.Fault,"native_capture_failed",generation);
+        }
+    }
+    public PlayerCapture Capture(long capturedWallMilliseconds)
+    {
+        if (capturedWallMilliseconds<0) throw new ArgumentOutOfRangeException(nameof(capturedWallMilliseconds));
+        var result=Capture();
+        return new PlayerCapture(result.State,result.ReasonCode,result.SceneGeneration,result.Observation,result.Profile,result.ClassificationDiagnostics,capturedWallMilliseconds);
+    }
+    private void CaptureMissionIntent(out PlayerObjectives? goals,out MissionBriefing? briefing)
+    {
+        goals=null;long goalsRevision=0;
+        if (objectiveReader!=null) {var capture=objectiveReader.Capture();goals=capture.Objectives;goalsRevision=capture.Generation;}
+        briefing=briefingReader?.Capture();
+        missionAreas=areaReader?.Capture();
+        long textRevision=briefingReader?.Revision ?? 0;
+        long regionsRevision=areaReader?.Revision ?? 0;
+        if (objectiveRevision!=goalsRevision || briefingRevision!=textRevision || areaRevision!=regionsRevision)
+        {objectiveGeneration++;objectiveRevision=goalsRevision;briefingRevision=textRevision;areaRevision=regionsRevision;}
+    }
+    private PlayerCapture Read()
+    {
+        object? current=player.Read();
+        if (current==null || !(bool)ready.Read()!)
+        {Clear();return new PlayerCapture(CaptureState.Waiting,"mission_unavailable",generation);}
+        if ((bool)reactiveBool.Read(enemyControl.Read())!) throw new InvalidOperationException("enemy_control_enabled");
+        object currentPlot=plot.Read(current) ?? throw new InvalidOperationException("missing_player_plot");
+        if (!ReferenceEquals(plotSide.Read(currentPlot),current)) throw new InvalidOperationException("foreign_plot");
+        double seconds=Number(sim.Read()),rate=(bool)paused.Invoke(null,null)! ? 0 : Number(compression.Read());long currentTick=(long)tick.Read()!;
+        int sideValue=Convert.ToInt32(side.Read(current),CultureInfo.InvariantCulture);
+        if (seconds<0||rate<0||currentTick<0) throw new InvalidOperationException("invalid_clock");
+        if (!ReferenceEquals(current,activeSide)||!ReferenceEquals(currentPlot,activePlot)||sideValue!=lastSide||seconds<lastSimulation||currentTick<lastTick)
+        {
+            Clear();generation=checked(generation+1);activeSide=current;activePlot=currentPlot;
+        }
+        lastSimulation=seconds;lastTick=currentTick;lastSide=sideValue;
+        double liveSeconds=Number(sessionTime.Read());
+        var own=(IList)(units.Read(current) ?? throw new InvalidOperationException("missing_own_units"));
+        var plots=(IList)(vehicles.Read(currentPlot) ?? throw new InvalidOperationException("missing_plot_records"));
+        // Check collection counts BEFORE iteration; never search a global object registry.
+        if (own.Count>ContractValidation.MaximumOwnUnits||plots.Count>MaximumPlotRecords) throw new InvalidOperationException("capture_limit");
+        classifications.BeginCapture();
+        signals.BeginCapture();
+        motion.BeginCapture(current,currentPlot);
+        int mask=((bool)subAi.Read()! ? 1 : 0)|((bool)aircraftAi.Read()! ? 2 : 0)|
+            ((bool)experimentalAir.Read()! ? 4 : 0)|((bool)advancedEvasion.Read()! ? 8 : 0)|
+            (classifications.NatoNamesEnabled==null ? 0 : classifications.NatoNamesEnabled==true ? 32 : 16);
+        if (profile==null || mask!=settingsMask || metadataVersion!=classifications.MetadataVersion || catalogVersion!=classifications.CatalogVersion)
+        {
+            settingsMask=mask;metadataVersion=classifications.MetadataVersion;catalogVersion=classifications.CatalogVersion;profileRevision=checked(profileRevision+1);
+            profile=new ExecutionProfileDeclaration {SchemaVersion=ProtocolVersion.CandidateV1,ProfileId=profileNamespace+"-"+profileRevision.ToString(CultureInfo.InvariantCulture),
+                GameAssemblySha256=SupportedAssemblySha256,ControlledSideId="side-"+sideValue.ToString(CultureInfo.InvariantCulture),
+                Role=ControlRole.PlayerBenchmark,Scope=ExecutionScope.ControlledUnits,
+                NativeSettings=new[] {Setting("sub_ai_gate",(mask&1)!=0),Setting("aircraft_ai_player",(mask&2)!=0),
+                    Setting("experimental_aircraft_ai",(mask&4)!=0),Setting("advanced_evasion",(mask&8)!=0),
+                    Setting("enemy_control",false),new NativeSetting {Code="aircraft_missile_evasion",Known=false},
+                    new NativeSetting {Code="nato_unit_names",Known=classifications.NatoNamesEnabled!=null,
+                        Value=classifications.NatoNamesEnabled==null ? null : classifications.NatoNamesEnabled==true ? "true" : "false"},
+                    new NativeSetting {Code="unit_metadata_cache_version",Known=true,Value=metadataVersion.ToString(CultureInfo.InvariantCulture)},
+                     new NativeSetting {Code="unit_catalog_revision",Known=catalogVersion!=null,Value=catalogVersion?.ToString(CultureInfo.InvariantCulture)}}};
+            if (surfaceCommandActorIds.Length>0)
+            {
+                var settings=new List<NativeSetting>(profile.NativeSettings);
+                bool group=surfaceCommandActorIds.Length>1;
+                settings.Add(new NativeSetting {Code="command_backend",Known=true,Value=group ? NativeSurfaceNavigation.GroupBackendCode : NativeSurfaceNavigation.BackendCode});
+                settings.Add(new NativeSetting {Code=group ? "command_actor_ids" : "command_actor_id",Known=true,Value=string.Join(",",surfaceCommandActorIds)});
+                profile.NativeSettings=settings.ToArray();
+            }
+            if (SurfaceEngagementMode!=null)
+            {
+                var settings=new List<NativeSetting>(profile.NativeSettings);
+                settings.Add(new NativeSetting {Code="surface_engagement",Known=true,Value=SurfaceEngagementMode});profile.NativeSettings=settings.ToArray();
+            }
+            if (RadioIdentificationEnabled)
+            {
+                var settings=new List<NativeSetting>(profile.NativeSettings);
+                settings.Add(new NativeSetting {Code="radio_identification",Known=true,Value=NativeRadioIdentification.Mode});profile.NativeSettings=settings.ToArray();
+            }
+            if (objectiveReader!=null)
+            {
+                var settings=new List<NativeSetting>(profile.NativeSettings);
+                settings.Add(new NativeSetting {Code="player_objectives_ui",Known=true,Value=PlayerMissionObjectivesReader.CapabilityCode});
+                profile.NativeSettings=settings.ToArray();
+            }
+            if (briefingReader!=null)
+            {
+                var settings=new List<NativeSetting>(profile.NativeSettings);
+                settings.Add(new NativeSetting {Code="mission_briefing",Known=true,Value=NativeMissionBriefingReader.CapabilityCode});
+                profile.NativeSettings=settings.ToArray();
+            }
+        }
+        var ownRecords=new List<OwnUnitObservation>(own.Count);
+        var retained=new Dictionary<object,string>(IdentityComparer.Instance);
+        foreach (object? unit in own)
+        {
+            if (unit==null || !(bool)isOwn.Read(unit)!) continue;
+            string id;
+            if (!actorIds.TryGetValue(unit,out id)) id="actor-"+(nextActor=checked(nextActor+1)).ToString(CultureInfo.InvariantCulture);
+            retained.Add(unit,id);
+            double knots=Number(speed.Read(unit));if (knots<0) throw new InvalidOperationException("invalid_own_speed");
+            ownRecords.Add(new OwnUnitObservation {ActorId=id,Kind=Kind(unit),Identity=ownIdentity.Read(unit),Position=Point(ownPosition.Read(unit)),SpeedKnots=knots,
+                MovementOwner=MovementOwner.Unknown,MovementOwnerReasonCode="controller_not_mapped",FormationControl=FormationControl.Unknown,
+                Navigation=Unsupported(),Speed=Unsupported(),CancelOwnTask=Unsupported(),ExclusiveNavigationHandoff=Unsupported(),OwnedTasksKnown=true});
+        }
+        var contacts=new List<ContactObservation>(Math.Min(plots.Count,ContractValidation.MaximumContacts));
+        var retainedContacts=new Dictionary<string,object>(StringComparer.Ordinal);
+        var diagnostics=new List<ClassificationDiagnostic>(contacts.Capacity);
+        var trackIds=new HashSet<int>();
+        foreach (object? vehicle in plots)
+        {
+            if (vehicle==null) throw new InvalidOperationException("null_plot_record");
+            if (!ReferenceEquals(trackTable.Read(vehicle),currentPlot)||!ReferenceEquals(trackSide.Read(vehicle),current)) throw new InvalidOperationException("foreign_plot_record");
+            // Use the same fixed native display-admission predicate as the UI. Its internal
+            // object/type checks are not exported or reused as contact knowledge.
+            if ((bool)self.Read(vehicle)! || !(bool)reactive.Read(vehicle)! || !(bool)visible.Invoke(vehicle,null)!) continue;
+            if (contacts.Count>=ContractValidation.MaximumContacts) throw new InvalidOperationException("contact_limit");
+            int id=(int)trackId.Read(vehicle)!;if (id<=0 || !trackIds.Add(id)) throw new InvalidOperationException("invalid_plot_id");
+            // PositionEstimate reads only cached detected/extrapolated plot estimates in this
+            // fingerprint. NEVER use Position.Value, Known/RealUnityPosition or Vehicle.Object.
+            // A bearing fan exports its UI origin/angles separately, without inventing a
+            // target point/range or an observing actor, or inspecting raw Track/target objects.
+            object? fan=bearingFan.Read(vehicle);
+            object? position=fan==null ? estimate.Read(vehicle) : null;
+            ContactUncertaintyEllipse? uncertainty=null;ContactBearingSector? sector=null;
+            if (position!=null)
+            {
+                object? shownEllipse=errorEllipse.Read(vehicle);
+                if (shownEllipse!=null)
+                    uncertainty=new ContactUncertaintyEllipse {SemiMajorNauticalMiles=Number(ellipseMajor.Read(shownEllipse))*60,
+                        SemiMinorNauticalMiles=Number(ellipseMinor.Read(shownEllipse))*60,MajorAxisTrueDegrees=(Number(ellipseHeading.Read(shownEllipse))%360+360)%360,ConfidenceProbability=null};
+            }
+            else if (fan!=null)
+                sector=new ContactBearingSector {OriginEstimate=Point(fanOrigin.Read(fan)),BearingTrueDegrees=(Number(fanHeading.Read(fan))%360+360)%360,
+                    HalfWidthDegrees=Number(fanWidth.Read(fan))/2,DisplayRangeNauticalMiles=null};
+            string plotId="track-"+id.ToString(CultureInfo.InvariantCulture);
+            retainedContacts.Add(plotId,vehicle);
+            ContactClassification? classification=classifications.Read(vehicle,out ClassificationAvailability availability);
+            bool identifiedInDetails=reportedClassKnowledge.Read(vehicle)!=null;
+            var contactDetails=new ContactDetails {TrackState=(bool)dormantValue.Read(dormant.Read(vehicle))! ? ContactTrackState.Dormant :
+                    (bool)liveTrack.Read(vehicle)! ? ContactTrackState.Tracking : ContactTrackState.Unknown,
+                Identification=identifiedInDetails ? ContactIdentification.Identified : (bool)knownSide.Read(vehicle)! ? ContactIdentification.Classified : ContactIdentification.Detected,
+                DetectionsKnown=false};
+            if (!identifiedInDetails) contactDetails.SignalStrengthDecibels=signals.Read(vehicle);
+            // Same reported relationship as the player map, not GetActualRelationship.
+            // That UI projection uses known-side/forced belief; it does not disclose true faction.
+            int relationship=Convert.ToInt32(reportedRelationship.Invoke(vehicle,null),CultureInfo.InvariantCulture);
+            ContactAffiliation affiliation=relationship==1 ? ContactAffiliation.Hostile : relationship==2 ? ContactAffiliation.Neutral :
+                relationship==3 ? ContactAffiliation.Friendly : ContactAffiliation.Unknown;
+            double? age=null;
+            if ((bool)hasDetectedEpoch.Read(vehicle)!)
+            {
+                double epoch=Number(detectedEpoch.Read(vehicle));
+                if (epoch>=0 && liveSeconds>=epoch) age=liveSeconds-epoch;
+            }
+            diagnostics.Add(new ClassificationDiagnostic(plotId,availability));
+            SharedPositionReport? sharedPosition=null;
+            var reportedMotion=contactDetails.TrackState==ContactTrackState.Tracking ? motion.Read(vehicle,liveSeconds,out sharedPosition) : null;
+            contacts.Add(new ContactObservation {TrackId=plotId,AgeSimulationSeconds=age,Affiliation=affiliation,
+                AffiliationBasis=affiliation==ContactAffiliation.Unknown ? AffiliationBasis.Unknown : AffiliationBasis.ControlledSidePlot,
+                LocationKind=position==null ? ContactLocationKind.Unknown : ContactLocationKind.PositionEstimate,
+                PositionEstimate=position==null ? null : Point(tuplePoint.Read(position)),Classification=classification,Details=contactDetails,
+                 ReportedMotion=reportedMotion,SharedPositionReport=position==null ? null : sharedPosition});
+            contacts[contacts.Count-1].UncertaintyEllipse=uncertainty;contacts[contacts.Count-1].BearingSector=sector;
+        }
+        actorIds=retained;reportedContacts=retainedContacts;
+        CaptureMissionIntent(out var playerObjectives,out var missionBriefing);
+        var observation=new ObservationEnvelope {SchemaVersion=ProtocolVersion.CandidateV1,SessionId=session,SceneGeneration=generation,
+            ObjectiveGeneration=objectiveGeneration,ExecutionProfileId=profile.ProfileId,SnapshotSequence=(sequence=checked(sequence+1)),PlayerObjectives=playerObjectives,
+            MissionBriefing=missionBriefing,
+            MissionAreas=missionAreas,
+            SimulationSeconds=seconds,SimulationRate=rate,Lane=ObservationLane.ControlledSideKnowledge,
+            OwnUnits=ownRecords.ToArray(),Contacts=contacts.ToArray()};
+        return new PlayerCapture(CaptureState.Snapshot,"player_plot",generation,observation,profile,diagnostics.ToArray());
+    }
+}

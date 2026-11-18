@@ -1,0 +1,439 @@
+"""Small JSON command programs over a trusted API. No source evaluation or model calls.
+
+Validate model JSON once into immutable nodes. Execution yields on observations/native results;
+program completion means its steps and owned cleanup finished, never mission victory.
+"""
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass,field
+import json
+import uuid
+
+from .readonly_bridge import integer,number,token
+from .commander import distance_nmi
+
+OPERATIONS=('navigate','release','engage_estimate','engage_contact','radio_identify')
+RADIO_OUTCOMES=('unavailable','communication_failed','no_response','refused','reply_received','effects_unconfirmed')
+RESULT_STATES=('pending','admitted','running','rejected','interrupted','cancelled','completed')
+OBJECTIVE_STATES={'active':1,'completed':2,'failed':3,'cancelled':4}
+DEFAULT_MAX_COMMANDS=16
+DEFAULT_MAX_WALL_MS=600000
+DEFAULT_MAX_SIM_S=1800
+DEFAULT_CLEANUP_WALL_MS=15000
+MAX_WAIT_SIM_S=3600
+
+
+class ProgramError(ValueError):pass
+
+
+@dataclass(frozen=True)
+class Scope:
+    group_id:str
+    actors:frozenset[str]
+    areas:frozenset[str]=frozenset()
+    objectives:frozenset[str]=frozenset()
+    operations:frozenset[str]=frozenset(OPERATIONS)
+    tracks:frozenset[str]=frozenset()
+    positioned_tracks:frozenset[str]=frozenset()
+    weapons:frozenset[tuple[str,str]]=frozenset()
+    engagement_tracks:frozenset[str]=frozenset()
+    radio_tracks:frozenset[str]=frozenset()
+
+
+@dataclass(frozen=True)
+class PointRef:
+    kind:str
+    latitude:float=0
+    longitude:float=0
+    area_id:str=''
+    track_id:str=''
+
+    def resolve(self,snapshot):
+        if self.kind=='coordinates':return {'latitude_deg':self.latitude,'longitude_deg':self.longitude}
+        if self.kind=='contact_estimate':
+            return next((contact.get('position_estimate') for contact in snapshot['contacts'] if contact['track_id']==self.track_id and contact['location_kind']==1),None)
+        areas=snapshot.get('mission_areas',{})
+        if not areas.get('known'):return None
+        return next((area['center'] for area in areas['entries'] if area['area_id']==self.area_id),None)
+
+
+@dataclass(frozen=True)
+class Predicate:
+    kind:str
+    actor_id:str=''
+    point:PointRef|None=None
+    radius_nmi:float=0
+    result:str=''
+    state:str=''
+    objective_id:str=''
+    operation:str=''
+    track_id:str=''
+    outcome:str=''
+
+
+@dataclass(frozen=True)
+class Node:
+    kind:str
+    steps:tuple[Node,...]=()
+    operation:str=''
+    actor_id:str=''
+    destination:PointRef|None=None
+    result:str=''
+    task_result:str=''
+    predicate:Predicate|None=None
+    timeout_sim_s:float=0
+    yes:Node|None=None
+    no:Node|None=None
+    track_id:str=''
+    weapon_id:str=''
+
+
+@dataclass(frozen=True)
+class Program:
+    program_id:str
+    version:int
+    group_id:str
+    actor_ids:tuple[str,...]
+    purpose:str
+    requirements:tuple[str,...]
+    body:Node
+    encoded:str=field(repr=False)
+
+
+def _fields(value,names):
+    if type(value) is not dict or set(value)!=set(names):raise ProgramError('invalid_program_fields')
+
+
+def _name(value):
+    if not token(value):raise ProgramError('invalid_program_reference')
+    return value
+
+
+def compile_program(raw,scope:Scope)->Program:
+    """The acceptance boundary; references are grounded, not permission asserted by JSON."""
+    def pairs(items):
+        result={}
+        for key,value in items:
+            if key in result:raise ProgramError('duplicate_program_field')
+            result[key]=value
+        return result
+    def constant(_):raise ProgramError('nonfinite_program_number')
+    try:
+        if type(raw) is dict:raw=json.dumps(raw,allow_nan=False)
+        if len(raw.encode() if type(raw) is str else raw)>32768:raise ProgramError('program_byte_limit')
+        data=json.loads(raw,object_pairs_hook=pairs,parse_constant=constant)
+        encoded=json.dumps(data,sort_keys=True,separators=(',',':'),allow_nan=False)
+    except ProgramError:raise
+    except (ValueError,TypeError,UnicodeError,RecursionError):raise ProgramError('invalid_program_json') from None
+    _fields(data,('format_version','program_id','version','group_id','actor_ids','purpose','requirements','body'))
+    if type(data['format_version']) is not int or data['format_version']!=1 or not integer(data['version'],1):raise ProgramError('unsupported_program_version')
+    _name(data['program_id'])
+    if data['group_id']!=scope.group_id:raise ProgramError('program_group_not_grounded')
+    actors=data['actor_ids'];requirements=data['requirements']
+    if type(actors) is not list or not 1<=len(actors)<=8 or any(not token(a) or a not in scope.actors for a in actors) or len(set(actors))!=len(actors):raise ProgramError('program_actor_not_grounded')
+    if type(requirements) is not list or len(requirements)>len(OPERATIONS) or any(type(op) is not str or op not in OPERATIONS or op not in scope.operations for op in requirements) or len(set(requirements))!=len(requirements):raise ProgramError('unsupported_program_requirement')
+    if type(data['purpose']) is not str or not data['purpose'].strip() or len(data['purpose'])>2048:raise ProgramError('bounded_program_purpose_required')
+    results={};references=[];used=set();nodes=0
+    def actor(value):
+        if value not in actors:raise ProgramError('actor_outside_program')
+        return value
+    def point(value):
+        if type(value) is not dict:raise ProgramError('invalid_point_reference')
+        if value.get('kind')=='coordinates':
+            _fields(value,('kind','latitude_deg','longitude_deg'));lat,lon=value['latitude_deg'],value['longitude_deg']
+            if not number(lat) or not -90<=lat<=90 or not number(lon) or not -180<=lon<=180:raise ProgramError('invalid_program_coordinates')
+            return PointRef('coordinates',lat,lon)
+        if value.get('kind')=='contact_estimate':
+            _fields(value,('kind','track_id'))
+            if _name(value['track_id']) not in scope.positioned_tracks:raise ProgramError('contact_position_not_grounded')
+            return PointRef('contact_estimate',track_id=value['track_id'])
+        _fields(value,('kind','area_id'))
+        if value['kind']!='area_center' or _name(value['area_id']) not in scope.areas:raise ProgramError('area_not_grounded')
+        return PointRef('area_center',area_id=value['area_id'])
+    def predicate(value):
+        if type(value) is not dict:raise ProgramError('invalid_program_condition')
+        kind=value.get('kind')
+        if kind=='distance_within':
+            _fields(value,('kind','actor_id','destination','radius_nmi'))
+            if not number(value['radius_nmi']) or not .001<=value['radius_nmi']<=100:raise ProgramError('invalid_condition_radius')
+            return Predicate(kind,actor(value['actor_id']),point(value['destination']),value['radius_nmi'])
+        if kind=='task_state':
+            _fields(value,('kind','result','state'));reference=_name(value['result'])
+            if value['state'] not in RESULT_STATES:raise ProgramError('unsupported_task_state')
+            references.append((reference,None));return Predicate(kind,result=reference,state=value['state'])
+        if kind=='objective_state':
+            _fields(value,('kind','objective_id','state'))
+            if _name(value['objective_id']) not in scope.objectives or type(value['state']) is not str or value['state'] not in OBJECTIVE_STATES:raise ProgramError('objective_not_grounded')
+            return Predicate(kind,state=value['state'],objective_id=value['objective_id'])
+        if kind=='contact_identified':
+            _fields(value,('kind','track_id'))
+            if _name(value['track_id']) not in scope.tracks:raise ProgramError('contact_not_grounded')
+            return Predicate(kind,track_id=value['track_id'])
+        if kind=='radio_outcome':
+            _fields(value,('kind','result','outcome'));reference=_name(value['result'])
+            if value['outcome'] not in RADIO_OUTCOMES:raise ProgramError('unsupported_radio_outcome')
+            references.append((reference,'radio_identify'));return Predicate(kind,result=reference,outcome=value['outcome'])
+        if kind=='action_available':
+            _fields(value,('kind','actor_id','operation'))
+            if type(value['operation']) is not str or value['operation'] not in scope.operations:raise ProgramError('unsupported_program_operation')
+            return Predicate(kind,actor(value['actor_id']),operation=value['operation'])
+        raise ProgramError('unsupported_program_condition')
+    def node(value,depth=0):
+        nonlocal nodes
+        nodes+=1
+        if nodes>64 or depth>8:raise ProgramError('program_node_or_depth_limit')
+        if type(value) is not dict:raise ProgramError('invalid_program_node')
+        kind=value.get('type')
+        if kind=='sequence':
+            _fields(value,('type','steps'))
+            if type(value['steps']) is not list or len(value['steps'])>16:raise ProgramError('program_sequence_limit')
+            return Node(kind,steps=tuple(node(step,depth+1) for step in value['steps']))
+        if kind=='call':
+            operation=value.get('operation')
+            if type(operation) is not str or operation not in OPERATIONS or operation not in scope.operations:raise ProgramError('unsupported_program_operation')
+            names=('type','operation','actor_id','destination','result') if operation=='navigate' else ('type','operation','actor_id','track_id','weapon_id','rounds','result') if operation in ('engage_estimate','engage_contact') else ('type','operation','actor_id','track_id','result') if operation=='radio_identify' else ('type','operation','task_result','result')
+            _fields(value,names)
+            result=_name(value['result'])
+            if result in results:raise ProgramError('duplicate_program_result')
+            results[result]=operation;used.add(operation)
+            if operation=='navigate':return Node(kind,operation=operation,actor_id=actor(value['actor_id']),destination=point(value['destination']),result=result)
+            if operation=='radio_identify':
+                if _name(value['track_id']) not in scope.radio_tracks:raise ProgramError('radio_contact_not_grounded')
+                return Node(kind,operation=operation,actor_id=actor(value['actor_id']),track_id=value['track_id'],result=result)
+            if operation in ('engage_estimate','engage_contact'):
+                owner=actor(value['actor_id'])
+                if type(value['rounds']) is not int or value['rounds']!=1:raise ProgramError('finite_round_limit')
+                if _name(value['track_id']) not in scope.engagement_tracks:raise ProgramError('contact_not_permitted')
+                if (owner,_name(value['weapon_id'])) not in scope.weapons:raise ProgramError('weapon_not_grounded')
+                return Node(kind,operation=operation,actor_id=owner,result=result,track_id=value['track_id'],weapon_id=value['weapon_id'])
+            reference=_name(value['task_result']);references.append((reference,'owned_resource'))
+            return Node(kind,operation=operation,result=result,task_result=reference)
+        if kind=='wait':
+            _fields(value,('type','until','timeout_sim_s'))
+            if not number(value['timeout_sim_s']) or not 0<value['timeout_sim_s']<=MAX_WAIT_SIM_S:raise ProgramError('invalid_wait_timeout')
+            return Node(kind,predicate=predicate(value['until']),timeout_sim_s=value['timeout_sim_s'])
+        if kind=='branch':
+            _fields(value,('type','condition','then','else'))
+            return Node(kind,predicate=predicate(value['condition']),yes=node(value['then'],depth+1),no=node(value['else'],depth+1))
+        raise ProgramError('unsupported_program_node')
+    body=node(data['body'])
+    if not used<=set(requirements):raise ProgramError('undeclared_program_operation')
+    for reference,operation in references:
+        if reference not in results or (operation=='owned_resource' and results[reference] not in ('navigate','engage_estimate','engage_contact')):raise ProgramError('incompatible_program_result_reference')
+        if operation=='radio_identify' and results[reference]!='radio_identify':raise ProgramError('incompatible_program_result_reference')
+    return Program(data['program_id'],data['version'],data['group_id'],tuple(actors),data['purpose'],tuple(requirements),body,encoded)
+
+
+@dataclass(frozen=True)
+class OperationFeedback:
+    command_id:str
+    state:str
+    task_id:str|None=None
+    reason:str=''
+    resource_released:bool=False
+    radio_outcome:str|None=None
+
+
+@dataclass
+class OperationResult:
+    operation:str
+    actor_id:str
+    command_id:str
+    state:str='pending'
+    task_id:str|None=None
+    reason:str=''
+    target_result:str=''
+    issued_destination:PointRef|None=None
+    issued_sim_s:float|None=None
+    resource_released:bool=False
+    radio_outcome:str|None=None
+
+
+class Execution:
+    """Single-owner/event-driven interpreter; API prepares existing native commands only."""
+    def __init__(self,program:Program,api,snapshot,now_ms,*,max_commands=DEFAULT_MAX_COMMANDS,max_wall_ms=DEFAULT_MAX_WALL_MS,max_sim_s=DEFAULT_MAX_SIM_S,cleanup_wall_ms=DEFAULT_CLEANUP_WALL_MS):
+        self.program=program;self.api=api;self.execution_id=uuid.uuid4().hex
+        self.epoch=(snapshot['session_id'],snapshot['scene_generation'])
+        self.start_sim=snapshot['simulation_s'];self.last_sim=self.start_sim;self.start_wall=now_ms;self.last_wall=now_ms
+        self.max_commands=max_commands;self.max_wall_ms=max_wall_ms;self.max_sim_s=max_sim_s
+        self.cleanup_wall_ms=cleanup_wall_ms;self.cleanup_started_wall=None
+        self.phase='running';self.reason='started';self.results={};self.commands={};self.owned={}
+        self.events=deque(maxlen=32);self.stack=[program.body];self.pending=None;self.wait_started=None
+        self.command_count=0;self.final_phase='completed';self.cleanup_attempted=set()
+
+    def _event(self,kind,**values):self.events.append({'event':kind,**values})
+
+    def receive(self,event:OperationFeedback):
+        result=self.commands.get(event.command_id)
+        if result is None:return
+        if result.state=='cancelled':return
+        result.state=event.state;result.reason=event.reason
+        if event.radio_outcome is not None:result.radio_outcome=event.radio_outcome
+        if event.task_id is not None:result.task_id=event.task_id
+        if result.operation in ('navigate','engage_estimate','engage_contact') and event.task_id is not None and not event.resource_released:self.owned[event.task_id]=result.actor_id
+        if event.resource_released and result.task_id is not None:
+            self.owned.pop(result.task_id,None)
+            for other in self.results.values():
+                if other.task_id==result.task_id:
+                    other.state='cancelled' if event.state=='cancelled' else event.state;other.reason=event.reason;other.resource_released=True
+        if event.state!='pending' and self.pending==event.command_id:self.pending=None
+        self._event('native_result',command_id=event.command_id,state=event.state,reason=event.reason)
+        if event.state=='interrupted':self.stop('radio_effects_unconfirmed' if result.operation=='radio_identify' else 'native_task_interrupted')
+
+    def stop(self,reason='program_replaced'):
+        if self.phase not in ('completed','failed','interrupted'):
+            self.phase='stopping';self.final_phase='failed' if reason in ('wait_timeout','condition_unknown','program_budget_exceeded','task_reference_unavailable','point_reference_unavailable') else 'interrupted'
+            self.reason=reason
+
+    def _condition(self,predicate,snapshot):
+        if predicate.kind=='radio_outcome':
+            result=self.results.get(predicate.result)
+            return None if result is None or result.radio_outcome is None else result.radio_outcome==predicate.outcome
+        if predicate.kind=='task_state':
+            result=self.results.get(predicate.result)
+            return None if result is None else result.state==predicate.state
+        if predicate.kind=='objective_state':
+            goals=snapshot.get('player_objectives',{})
+            if not goals.get('known'):return None
+            goal=next((g for g in goals['entries'] if g['objective_id']==predicate.objective_id),None)
+            return None if goal is None else goal['state']==OBJECTIVE_STATES[predicate.state]
+        if predicate.kind=='contact_identified':
+            contact=next((c for c in snapshot['contacts'] if c['track_id']==predicate.track_id),None)
+            identification=None if contact is None else contact.get('details',{}).get('identification')
+            return None if identification in (None,0) else identification==3
+        unit=next((u for u in snapshot['own_units'] if u['actor_id']==predicate.actor_id),None)
+        if unit is None:return None
+        if predicate.kind=='action_available':
+            value=unit.get('navigation' if predicate.operation=='navigate' else predicate.operation if predicate.operation in ('engage_estimate','engage_contact','radio_identify') else 'cancel_own_task',{})
+            return None if value.get('availability',0)==0 else value['availability']==2
+        destination=predicate.point.resolve(snapshot)
+        if destination is None or unit.get('position') is None:return None
+        return distance_nmi(unit['position'],destination)<=predicate.radius_nmi
+
+    def _issue(self,operation,actor,operand,result_name,snapshot,target_result='',cleanup=False):
+        # Cleanup has one reserved attempt per accepted resource; it cannot be starved by
+        # the ordinary command budget. Native resources are themselves bounded by that budget.
+        if self.command_count>=self.max_commands and not cleanup:
+            self.stop('program_budget_exceeded');return None
+        command_id='program-'+self.execution_id+'-'+str(self.command_count+1)
+        message=self.api.prepare(operation,actor,operand,command_id,snapshot)
+        result=OperationResult(operation,actor,command_id,task_id=operand if operation=='release' else None,target_result=target_result)
+        if operation=='navigate':
+            result.issued_destination=PointRef('coordinates',operand['latitude_deg'],operand['longitude_deg']);result.issued_sim_s=snapshot['simulation_s']
+        if result_name is not None:self.results[result_name]=result
+        self.commands[command_id]=result;self.pending=command_id;self.command_count+=1
+        if operation=='release':self.cleanup_attempted.add(operand)
+        self._event('command_prepared',operation=operation,result=result_name,command_id=command_id)
+        return message
+
+    def _cleanup(self,snapshot,now_ms):
+        # A run deadline stops ordinary work, not the acknowledgement of work already sent.
+        # Cleanup has its own wall bound, including late admission and release feedback.
+        if self.cleanup_started_wall is None:self.cleanup_started_wall=now_ms
+        if self.pending is None and not self.owned:
+            self.phase=self.final_phase;return None
+        if now_ms-self.cleanup_started_wall>=self.cleanup_wall_ms:
+            self.phase='interrupted';self.reason='owned_cleanup_deadline_exceeded';return None
+        if self.pending is not None:return None
+        waiting=False
+        for task_id,actor in self.owned.items():
+            if task_id in self.cleanup_attempted:continue
+            if self.api.available('release',actor,snapshot) is not True:waiting=True;continue
+            return self._issue('release',actor,task_id,None,snapshot,cleanup=True)
+        if waiting:return None
+        self.phase='interrupted';self.reason='owned_cleanup_unconfirmed';return None
+
+    def advance(self,snapshot,now_ms):
+        if self.phase in ('completed','failed','interrupted'):return None
+        if (snapshot['session_id'],snapshot['scene_generation'])!=self.epoch:
+            self.phase='interrupted';self.reason='native_lifecycle_changed';return None
+        self.last_sim=snapshot['simulation_s'];self.last_wall=now_ms
+        if self.phase!='stopping' and (now_ms-self.start_wall>=self.max_wall_ms or snapshot['simulation_s']-self.start_sim>=self.max_sim_s):
+            self.stop('program_budget_exceeded')
+        if self.phase=='stopping':return self._cleanup(snapshot,now_ms)
+        if self.pending is not None:return None
+        for _ in range(16):
+            if not self.stack:
+                self.phase='stopping';self.reason='program_steps_finished';self.final_phase='completed'
+                return self._cleanup(snapshot,now_ms)
+            node=self.stack[-1]
+            if node.kind=='sequence':
+                self.stack.pop();self.stack.extend(reversed(node.steps));continue
+            if node.kind=='branch':
+                answer=self._condition(node.predicate,snapshot)
+                if answer is None:self.stop('condition_unknown');return self._cleanup(snapshot,now_ms)
+                self.stack.pop();self.stack.append(node.yes if answer else node.no);continue
+            if node.kind=='wait':
+                if self.wait_started is None:self.wait_started=snapshot['simulation_s']
+                if self._condition(node.predicate,snapshot) is True:
+                    self._event('condition_satisfied',condition=node.predicate.kind);self.wait_started=None;self.stack.pop();continue
+                if snapshot['simulation_s']-self.wait_started>=node.timeout_sim_s:
+                    self.stop('wait_timeout');return self._cleanup(snapshot,now_ms)
+                return None
+            if node.operation=='navigate':
+                point=node.destination.resolve(snapshot)
+                if point is None:self.stop('point_reference_unavailable');return self._cleanup(snapshot,now_ms)
+                actor=node.actor_id;operand=point
+            elif node.operation in ('engage_estimate','engage_contact'):
+                actor=node.actor_id;operand={'track_id':node.track_id,'weapon_id':node.weapon_id,'rounds':1}
+            elif node.operation=='radio_identify':actor=node.actor_id;operand=node.track_id
+            else:
+                target=self.results.get(node.task_result)
+                if target is None or target.task_id is None:self.stop('task_reference_unavailable');return self._cleanup(snapshot,now_ms)
+                actor=target.actor_id;operand=target.task_id
+                if target.state=='cancelled' or target.resource_released:
+                    self.results[node.result]=OperationResult('release',actor,'',state='cancelled',task_id=operand,reason='owned_resource_already_released',resource_released=True);self.stack.pop();continue
+            # Availability can change after program acceptance. Wait for fresh eligibility;
+            # final native authority/admission still belongs to the existing game bridge.
+            if self.api.available(node.operation,actor,snapshot) is not True:return None
+            message=self._issue(node.operation,actor,operand,node.result,snapshot,node.task_result)
+            if message is not None:self.stack.pop()
+            return message
+        return None
+
+    def summary(self):
+        waiting=None
+        if self.stack and self.stack[-1].kind=='wait':
+            node=self.stack[-1];deadline=None if self.wait_started is None else self.wait_started+node.timeout_sim_s
+            waiting={'condition':node.predicate.kind,'started_sim_s':self.wait_started,'timeout_sim_s':node.timeout_sim_s,
+                'deadline_sim_s':deadline,'remaining_sim_s':None if deadline is None else max(0,deadline-self.last_sim)}
+        return {'program_id':self.program.program_id,'version':self.program.version,'group_id':self.program.group_id,
+            'execution_id':self.execution_id,'phase':self.phase,'reason':self.reason,'commands_prepared':self.command_count,
+            'started_sim_s':self.start_sim,'elapsed_sim_s':self.last_sim-self.start_sim,'waiting':waiting,
+            'elapsed_wall_ms':self.last_wall-self.start_wall,'remaining_execution_wall_ms':max(0,self.max_wall_ms-(self.last_wall-self.start_wall)),
+            'remaining_execution_sim_s':max(0,self.max_sim_s-(self.last_sim-self.start_sim)),
+            'limits':{'ordinary_commands':self.max_commands,'wall_ms':self.max_wall_ms,'simulation_s':self.max_sim_s,'cleanup_wall_ms':self.cleanup_wall_ms},
+            'pending_command':self.pending,'owned_task_ids':list(self.owned),'cleanup_confirmed':not self.owned and self.pending is None,
+            'results':{name:{'state':r.state,'task_id':r.task_id,'reason':r.reason,'resource_released':r.resource_released,**({'radio_outcome':r.radio_outcome} if r.operation=='radio_identify' else {})} for name,r in self.results.items()},
+            'native_effects_may_continue':any((r.operation in ('engage_estimate','engage_contact') and r.task_id is not None) or
+                (r.operation=='radio_identify' and r.radio_outcome in ('no_response','refused','reply_received','effects_unconfirmed')) for r in self.results.values()),'mission_success_claimed':False}
+
+
+def program_schema():
+    """The same minimal language is offered through Responses strict structured outputs."""
+    def obj(properties):return {'type':'object','properties':properties,'required':list(properties),'additionalProperties':False}
+    def const(value):return {'type':'string','enum':[value]}
+    name={'type':'string','maxLength':128};point={'$ref':'#/$defs/point'};predicate={'$ref':'#/$defs/predicate'};node={'$ref':'#/$defs/node'}
+    definitions={
+        'point':{'anyOf':[obj({'kind':const('coordinates'),'latitude_deg':{'type':'number','minimum':-90,'maximum':90},'longitude_deg':{'type':'number','minimum':-180,'maximum':180}}),obj({'kind':const('area_center'),'area_id':name}),obj({'kind':const('contact_estimate'),'track_id':name})]},
+        'predicate':{'anyOf':[
+            obj({'kind':const('distance_within'),'actor_id':name,'destination':point,'radius_nmi':{'type':'number','minimum':.001,'maximum':100}}),
+            obj({'kind':const('task_state'),'result':name,'state':{'type':'string','enum':list(RESULT_STATES)}}),
+            obj({'kind':const('objective_state'),'objective_id':name,'state':{'type':'string','enum':list(OBJECTIVE_STATES)}}),
+            obj({'kind':const('contact_identified'),'track_id':name}),
+            obj({'kind':const('radio_outcome'),'result':name,'outcome':{'type':'string','enum':list(RADIO_OUTCOMES)}}),
+            obj({'kind':const('action_available'),'actor_id':name,'operation':{'type':'string','enum':list(OPERATIONS)}})]},
+        'node':{'anyOf':[
+            obj({'type':const('sequence'),'steps':{'type':'array','items':node,'maxItems':16}}),
+            obj({'type':const('call'),'operation':const('navigate'),'actor_id':name,'destination':point,'result':name}),
+            obj({'type':const('call'),'operation':const('engage_estimate'),'actor_id':name,'track_id':name,'weapon_id':name,'rounds':{'type':'integer','enum':[1]},'result':name}),
+            obj({'type':const('call'),'operation':const('engage_contact'),'actor_id':name,'track_id':name,'weapon_id':name,'rounds':{'type':'integer','enum':[1]},'result':name}),
+            obj({'type':const('call'),'operation':const('radio_identify'),'actor_id':name,'track_id':name,'result':name}),
+            obj({'type':const('call'),'operation':const('release'),'task_result':name,'result':name}),
+            obj({'type':const('wait'),'until':predicate,'timeout_sim_s':{'type':'number','minimum':.001,'maximum':MAX_WAIT_SIM_S}}),
+            obj({'type':const('branch'),'condition':predicate,'then':node,'else':node})]}}
+    result=obj({'format_version':{'type':'integer','enum':[1]},'program_id':name,'version':{'type':'integer','minimum':1},'group_id':name,
+        'actor_ids':{'type':'array','items':name,'minItems':1,'maxItems':8},'purpose':{'type':'string','maxLength':2048},
+        'requirements':{'type':'array','items':{'type':'string','enum':list(OPERATIONS)},'maxItems':len(OPERATIONS)},'body':node})
+    result['$defs']=definitions;return result

@@ -1,0 +1,284 @@
+using System;
+using System.Runtime.Serialization;
+
+namespace SeaPowerAi.Contracts;
+
+public enum CommandKind { Unknown = 0, Navigate = 1, SetSpeed = 2, CancelOwnTask = 3, EngageEstimate = 4, EngageContact = 5, RadioIdentify = 6 }
+public enum RadioIdentificationOutcome {Unknown=0,Unavailable=1,CommunicationFailed=2,NoResponse=3,Refused=4,ReplyReceived=5,EffectsUnconfirmed=6}
+public enum NavigationPolicy { Unspecified = 0, AllowNativeTacticalDeviations = 1, ExclusiveAssignedRoute = 2 }
+public enum MovementOwner { Unknown = 0, NativeRoute = 1, NativeProsecution = 2, NativeEmergency = 3, NativeGuidance = 4, HumanOverride = 5 }
+public enum NavigationAdmission { Reject = 0, Apply = 1, Defer = 2, RequiresExplicitHandoff = 3 }
+public enum ObservationLane { Unknown = 0, ControlledSideKnowledge = 1, Diagnostic = 2, Referee = 3 }
+public enum ContactAffiliation { Unknown = 0, Friendly = 1, Neutral = 2, Hostile = 3 }
+public enum AffiliationBasis { Unknown = 0, SensorAssessment = 1, ReleasedIntelligence = 2, OperatorDesignation = 3, ControlledSidePlot = 4 }
+public enum ContactLocationKind { Unknown = 0, PositionEstimate = 1, BearingOnly = 2 }
+public enum ClassificationBasis { Unknown = 0, ControlledSidePlot = 1, ReleasedIntelligence = 2, OperatorDesignation = 3 }
+public enum ContactTrackState {Unknown=0,Tracking=1,Dormant=2,Lost=3}
+public enum ContactIdentification {Unknown=0,Detected=1,Classified=2,Identified=3}
+public enum UnitKind { Unknown = 0, Surface = 1, Submarine = 2, Aircraft = 3, Helicopter = 4, Land = 5 }
+public enum ControlRole { Unknown = 0, PlayerBenchmark = 1, Adversary = 2 }
+public enum ExecutionScope { Unknown = 0, ControlledUnits = 1, WholeControlledSideExperiment = 2 }
+public enum Availability { Unknown = 0, Unavailable = 1, Eligible = 2 }
+public enum CapabilityReason
+{
+    Unverified = 0, Supported = 1, BackendNotImplemented = 2, PlatformUnsupported = 3,
+    RoleUnsupported = 4, TaskUnsupported = 5, SettingDisabled = 6, SettingUnknown = 7, ActorUnavailable = 8
+}
+public enum BehaviorSource { Unknown = 0, Native = 1, Harness = 2 }
+public enum OwnedTaskState { Unknown = 0, Admitted = 1, NativeRunning = 2, Interrupted = 3, Completed = 4, Cancelled = 5 }
+public enum FormationControl { Unknown = 0, Independent = 1, Leader = 2, Follower = 3 }
+public enum FeedbackStage
+{
+    Unknown = 0, Received = 1, Queued = 2, TaskAdmitted = 3, NativeTaskRunning = 4,
+    ActuationApplied = 5, ObservedEffect = 6, Interrupted = 7, Completed = 8,
+    Cancelled = 9, Rejected = 10, Expired = 11
+}
+
+/// <summary>Unknown JSON members are retained by DataContract serializers so validation can reject them.</summary>
+[DataContract]
+public abstract class StrictMessage : IExtensibleDataObject
+{
+    public ExtensionDataObject? ExtensionData { get; set; }
+}
+
+[DataContract]
+public abstract class StampedMessage : StrictMessage
+{
+    [DataMember(Name = "schema_version", IsRequired = true)] public int SchemaVersion { get; set; }
+    [DataMember(Name = "session_id", IsRequired = true)] public string SessionId { get; set; } = "";
+    [DataMember(Name = "scene_generation", IsRequired = true)] public long SceneGeneration { get; set; }
+    [DataMember(Name = "objective_generation", IsRequired = true)] public long ObjectiveGeneration { get; set; }
+    [DataMember(Name = "execution_profile_id", IsRequired = true)] public string ExecutionProfileId { get; set; } = "";
+}
+
+[DataContract]
+public sealed class GeoPoint : StrictMessage
+{
+    [DataMember(Name = "latitude_deg", IsRequired = true)] public double LatitudeDegrees { get; set; }
+    [DataMember(Name = "longitude_deg", IsRequired = true)] public double LongitudeDegrees { get; set; }
+}
+
+[DataContract]
+public sealed class CommandEnvelope : StampedMessage
+{
+    [DataMember(Name = "command_id", IsRequired = true)] public string CommandId { get; set; } = "";
+    [DataMember(Name = "source_snapshot_sequence", IsRequired = true)] public long SourceSnapshotSequence { get; set; }
+    [DataMember(Name = "actor_id", IsRequired = true)] public string ActorId { get; set; } = "";
+    [DataMember(Name = "kind", IsRequired = true)] public CommandKind Kind { get; set; }
+    [DataMember(Name = "max_snapshot_wall_age_ms", IsRequired = true)] public int MaxSnapshotWallAgeMs { get; set; }
+    [DataMember(Name = "valid_until_sim_s", IsRequired = true)] public double ValidUntilSimulationSeconds { get; set; }
+    [DataMember(Name = "navigation_policy", EmitDefaultValue = false)] public NavigationPolicy NavigationPolicy { get; set; }
+    [DataMember(Name = "waypoints", EmitDefaultValue = false)] public GeoPoint[]? Waypoints { get; set; }
+    [DataMember(Name = "speed_knots", EmitDefaultValue = false)] public double? SpeedKnots { get; set; }
+    [DataMember(Name = "target_task_id", EmitDefaultValue = false)] public string? TargetTaskId { get; set; }
+    [DataMember(Name="track_id",EmitDefaultValue=false)] public string? TrackId {get;set;}
+    [DataMember(Name="weapon_id",EmitDefaultValue=false)] public string? WeaponId {get;set;}
+    [DataMember(Name="rounds",EmitDefaultValue=false)] public int? Rounds {get;set;}
+}
+
+[DataContract]
+public sealed class ActionCapability : StrictMessage
+{
+    [DataMember(Name = "availability", IsRequired = true)] public Availability Availability { get; set; }
+    [DataMember(Name = "reason", IsRequired = true)] public CapabilityReason Reason { get; set; }
+}
+
+/// <summary>Broker-owned work only, never a native/user task handle or proof of actuator ownership.</summary>
+[DataContract]
+public sealed class OwnedTaskObservation : StrictMessage
+{
+    [DataMember(Name = "task_id", IsRequired = true)] public string TaskId { get; set; } = "";
+    [DataMember(Name = "kind", IsRequired = true)] public CommandKind Kind { get; set; }
+    [DataMember(Name = "state", IsRequired = true)] public OwnedTaskState State { get; set; }
+    [DataMember(Name = "last_update_sim_s", IsRequired = true)] public double? LastUpdateSimulationSeconds { get; set; }
+    [DataMember(Name = "reason_code", IsRequired = true)] public string ReasonCode { get; set; } = "unverified";
+}
+
+[DataContract]
+public sealed class OwnUnitObservation : StrictMessage
+{
+    [DataMember(Name = "actor_id", IsRequired = true)] public string ActorId { get; set; } = "";
+    [DataMember(Name = "kind", IsRequired = true)] public UnitKind Kind { get; set; }
+    [DataMember(Name = "identity", EmitDefaultValue = false)] public OwnUnitIdentity? Identity {get;set;}
+    [DataMember(Name="surface_weapons",EmitDefaultValue=false)] public SurfaceWeapons? SurfaceWeapons {get;set;}
+    [DataMember(Name="engage_estimate",EmitDefaultValue=false)] public ActionCapability? EngageEstimate {get;set;}
+    [DataMember(Name="engage_contact",EmitDefaultValue=false)] public ActionCapability? EngageContact {get;set;}
+    [DataMember(Name="radio_identify",EmitDefaultValue=false)] public ActionCapability? RadioIdentify {get;set;}
+    [DataMember(Name = "position", EmitDefaultValue = false)] public GeoPoint? Position { get; set; }
+    [DataMember(Name = "speed_knots", EmitDefaultValue = false)] public double? SpeedKnots { get; set; }
+    [DataMember(Name = "movement_owner", IsRequired = true)] public MovementOwner MovementOwner { get; set; }
+    [DataMember(Name = "formation_control", IsRequired = true)] public FormationControl FormationControl { get; set; }
+    [DataMember(Name = "movement_owner_reason_code", IsRequired = true)] public string MovementOwnerReasonCode { get; set; } = "unverified";
+    [DataMember(Name = "navigation", IsRequired = true)] public ActionCapability Navigation { get; set; } = new ActionCapability();
+    [DataMember(Name = "maximum_waypoints", IsRequired = true)] public int MaximumWaypoints { get; set; }
+    [DataMember(Name = "speed", IsRequired = true)] public ActionCapability Speed { get; set; } = new ActionCapability();
+    [DataMember(Name = "maximum_speed_knots", IsRequired = true)] public double? MaximumSpeedKnots { get; set; }
+    [DataMember(Name = "exclusive_navigation_handoff", IsRequired = true)] public ActionCapability ExclusiveNavigationHandoff { get; set; } = new ActionCapability();
+    [DataMember(Name = "cancel_own_task", IsRequired = true)] public ActionCapability CancelOwnTask { get; set; } = new ActionCapability();
+    [DataMember(Name = "owned_tasks_known", IsRequired = true)] public bool OwnedTasksKnown { get; set; }
+    [DataMember(Name = "owned_tasks", IsRequired = true)] public OwnedTaskObservation[] OwnedTasks { get; set; } = Array.Empty<OwnedTaskObservation>();
+}
+
+[DataContract]
+public sealed class NativeSetting : StrictMessage
+{
+    [DataMember(Name = "code", IsRequired = true)] public string Code { get; set; } = "";
+    [DataMember(Name = "known", IsRequired = true)] public bool Known { get; set; }
+    [DataMember(Name = "value", EmitDefaultValue = false)] public string? Value { get; set; }
+}
+
+[DataContract]
+public sealed class AutomaticBehavior : StrictMessage
+{
+    [DataMember(Name = "code", IsRequired = true)] public string Code { get; set; } = "";
+    [DataMember(Name = "kind", IsRequired = true)] public UnitKind Kind { get; set; }
+    [DataMember(Name = "availability", IsRequired = true)] public Availability Availability { get; set; }
+    [DataMember(Name = "reason", IsRequired = true)] public CapabilityReason Reason { get; set; }
+    [DataMember(Name = "source", IsRequired = true)] public BehaviorSource Source { get; set; }
+    [DataMember(Name = "observed", IsRequired = true)] public bool Observed { get; set; }
+}
+
+/// <summary>Trusted immutable handshake/cached declaration, not a model-controllable setting request.</summary>
+[DataContract]
+public sealed class ExecutionProfileDeclaration : StrictMessage
+{
+    [DataMember(Name = "schema_version", IsRequired = true)] public int SchemaVersion { get; set; }
+    [DataMember(Name = "profile_id", IsRequired = true)] public string ProfileId { get; set; } = "";
+    [DataMember(Name = "game_assembly_sha256", IsRequired = true)] public string GameAssemblySha256 { get; set; } = "";
+    [DataMember(Name = "controlled_side_id", IsRequired = true)] public string ControlledSideId { get; set; } = "";
+    [DataMember(Name = "role", IsRequired = true)] public ControlRole Role { get; set; }
+    [DataMember(Name = "scope", IsRequired = true)] public ExecutionScope Scope { get; set; }
+    [DataMember(Name = "native_settings", IsRequired = true)] public NativeSetting[] NativeSettings { get; set; } = Array.Empty<NativeSetting>();
+    [DataMember(Name = "automatic_behaviors", IsRequired = true)] public AutomaticBehavior[] AutomaticBehaviors { get; set; } = Array.Empty<AutomaticBehavior>();
+}
+
+[DataContract]
+public sealed class ContactClassification : StrictMessage
+{
+    // Display-level assessment, NOT a native asset/class ID, true type, species or allegiance.
+    [DataMember(Name = "label", IsRequired = true)] public string Label { get; set; } = "";
+    [DataMember(Name = "basis", IsRequired = true)] public ClassificationBasis Basis { get; set; }
+    [DataMember(Name = "detail_label", EmitDefaultValue = false)] public string? DetailLabel {get;set;}
+}
+
+[DataContract]
+public sealed class ContactDetection : StrictMessage
+{
+    [DataMember(Name="observer_actor_id",EmitDefaultValue=false)] public string? ObserverActorId {get;set;}
+    [DataMember(Name="observer_label",EmitDefaultValue=false)] public string? ObserverLabel {get;set;}
+    [DataMember(Name="sensor_label",IsRequired=true)] public string SensorLabel {get;set;}="";
+    [DataMember(Name="age_sim_s",IsRequired=true)] public double? AgeSimulationSeconds {get;set;}
+}
+
+[DataContract]
+public sealed class ContactDetails : StrictMessage
+{
+    [DataMember(Name="track_state",IsRequired=true)] public ContactTrackState TrackState {get;set;}
+    [DataMember(Name="identification",IsRequired=true)] public ContactIdentification Identification {get;set;}
+    [DataMember(Name="signal_strength_db",EmitDefaultValue=false)] public double? SignalStrengthDecibels {get;set;}
+    [DataMember(Name="detections",IsRequired=true)] public ContactDetection[] Detections {get;set;}=Array.Empty<ContactDetection>();
+    [DataMember(Name="detections_known",IsRequired=true)] public bool DetectionsKnown {get;set;}
+}
+
+[DataContract]
+public sealed class ContactUncertaintyEllipse : StrictMessage
+{
+    [DataMember(Name="semi_major_nmi",IsRequired=true)] public double SemiMajorNauticalMiles {get;set;}
+    [DataMember(Name="semi_minor_nmi",IsRequired=true)] public double SemiMinorNauticalMiles {get;set;}
+    [DataMember(Name="major_axis_true_deg",IsRequired=true)] public double MajorAxisTrueDegrees {get;set;}
+    [DataMember(Name="confidence_probability",IsRequired=true)] public double? ConfidenceProbability {get;set;}
+}
+
+[DataContract]
+public sealed class ContactBearingSector : StrictMessage
+{
+    [DataMember(Name="origin_estimate",IsRequired=true)] public GeoPoint OriginEstimate {get;set;}=new GeoPoint();
+    [DataMember(Name="bearing_true_deg",IsRequired=true)] public double BearingTrueDegrees {get;set;}
+    [DataMember(Name="half_width_deg",IsRequired=true)] public double HalfWidthDegrees {get;set;}
+    // Display extent is not an observed range to the target.
+    [DataMember(Name="display_range_nmi",IsRequired=true)] public double? DisplayRangeNauticalMiles {get;set;}
+}
+
+[DataContract]
+public sealed class ContactReportedMotion : StrictMessage
+{
+    [DataMember(Name="source",IsRequired=true)] public string Source {get;set;}="local_detected_velocity";
+    // Native horizontal X/Z units per simulated second, NOT true east/north under every map projection.
+    [DataMember(Name="velocity_native_xz",IsRequired=true)] public double[] VelocityNativeXZ {get;set;}=Array.Empty<double>();
+    // Preserve native Vector3 packing/units; do not manufacture a speed/course confidence interval.
+    [DataMember(Name="covariance_native",IsRequired=true)] public double[] CovarianceNative {get;set;}=Array.Empty<double>();
+    [DataMember(Name="speed_knots",IsRequired=true)] public double SpeedKnots {get;set;}
+    [DataMember(Name="state_epoch_source",IsRequired=true)] public string StateEpochSource {get;set;}="";
+    [DataMember(Name="state_age_sim_s",IsRequired=true)] public double StateAgeSimulationSeconds {get;set;}
+    [DataMember(Name="state_max_age_sim_s",IsRequired=true)] public double StateMaximumAgeSimulationSeconds {get;set;}
+}
+
+[DataContract]
+public sealed class SharedPositionReport : StrictMessage
+{
+    [DataMember(Name="position_estimate",IsRequired=true)] public GeoPoint PositionEstimate {get;set;}=new GeoPoint();
+    [DataMember(Name="age_sim_s",IsRequired=true)] public double AgeSimulationSeconds {get;set;}
+    [DataMember(Name="position_std_dev_native",EmitDefaultValue=false)] public double[]? PositionStdDevNative {get;set;}
+}
+
+[DataContract]
+public sealed class ContactObservation : StrictMessage
+{
+    // This is a controlled-side plot handle, never an underlying true-object ID.
+    [DataMember(Name = "track_id", IsRequired = true)] public string TrackId { get; set; } = "";
+    [DataMember(Name = "age_sim_s", IsRequired = true)] public double? AgeSimulationSeconds { get; set; }
+    [DataMember(Name = "affiliation", IsRequired = true)] public ContactAffiliation Affiliation { get; set; }
+    [DataMember(Name = "affiliation_basis", IsRequired = true)] public AffiliationBasis AffiliationBasis { get; set; }
+    [DataMember(Name = "location_kind", IsRequired = true)] public ContactLocationKind LocationKind { get; set; }
+    [DataMember(Name = "position_estimate", EmitDefaultValue = false)] public GeoPoint? PositionEstimate { get; set; }
+    [DataMember(Name = "uncertainty_radius_nmi", EmitDefaultValue = false)] public double? UncertaintyRadiusNauticalMiles { get; set; }
+    [DataMember(Name = "bearing_deg", EmitDefaultValue = false)] public double? BearingDegrees { get; set; }
+    [DataMember(Name = "bearing_from_actor_id", EmitDefaultValue = false)] public string? BearingFromActorId { get; set; }
+    [DataMember(Name = "classification", EmitDefaultValue = false)] public ContactClassification? Classification { get; set; }
+    [DataMember(Name="details",EmitDefaultValue=false)] public ContactDetails? Details {get;set;}
+    [DataMember(Name="uncertainty_ellipse",EmitDefaultValue=false)] public ContactUncertaintyEllipse? UncertaintyEllipse {get;set;}
+    [DataMember(Name="bearing_sector",EmitDefaultValue=false)] public ContactBearingSector? BearingSector {get;set;}
+    [DataMember(Name="reported_motion",EmitDefaultValue=false)] public ContactReportedMotion? ReportedMotion {get;set;}
+    [DataMember(Name="shared_position_report",EmitDefaultValue=false)] public SharedPositionReport? SharedPositionReport {get;set;}
+}
+
+[DataContract]
+public sealed class ObservationEnvelope : StampedMessage
+{
+    [DataMember(Name = "snapshot_sequence", IsRequired = true)] public long SnapshotSequence { get; set; }
+    [DataMember(Name = "simulation_s", IsRequired = true)] public double SimulationSeconds { get; set; }
+    [DataMember(Name = "simulation_rate", IsRequired = true)] public double SimulationRate { get; set; }
+    [DataMember(Name = "lane", IsRequired = true)] public ObservationLane Lane { get; set; }
+    [DataMember(Name = "own_units", IsRequired = true)] public OwnUnitObservation[] OwnUnits { get; set; } = Array.Empty<OwnUnitObservation>();
+    [DataMember(Name = "contacts", IsRequired = true)] public ContactObservation[] Contacts { get; set; } = Array.Empty<ContactObservation>();
+    [DataMember(Name="player_objectives",EmitDefaultValue=false)] public PlayerObjectives? PlayerObjectives {get;set;}
+    [DataMember(Name="mission_briefing",EmitDefaultValue=false)] public MissionBriefing? MissionBriefing {get;set;}
+    [DataMember(Name="mission_areas",EmitDefaultValue=false)] public MissionAreas? MissionAreas {get;set;}
+}
+
+[DataContract]
+public sealed class ObservationInvalidation : StampedMessage
+{
+    [DataMember(Name = "last_snapshot_sequence", IsRequired = true)] public long LastSnapshotSequence {get;set;}
+    [DataMember(Name = "reason_code", IsRequired = true)] public string ReasonCode {get;set;} = "";
+}
+
+[DataContract]
+public sealed class RadioIdentificationResult : StrictMessage
+{
+    [DataMember(Name="track_id",IsRequired=true)] public string TrackId {get;set;}="";
+    [DataMember(Name="outcome",IsRequired=true)] public RadioIdentificationOutcome Outcome {get;set;}
+}
+
+[DataContract]
+public sealed class CommandFeedback : StampedMessage
+{
+    [DataMember(Name = "command_id", IsRequired = true)] public string CommandId { get; set; } = "";
+    [DataMember(Name = "actor_id", IsRequired = true)] public string ActorId { get; set; } = "";
+    [DataMember(Name = "task_id", EmitDefaultValue = false)] public string? TaskId { get; set; }
+    [DataMember(Name="radio_identification",EmitDefaultValue=false)] public RadioIdentificationResult? RadioIdentification {get;set;}
+    [DataMember(Name = "stage", IsRequired = true)] public FeedbackStage Stage { get; set; }
+    [DataMember(Name = "movement_owner", IsRequired = true)] public MovementOwner MovementOwner { get; set; }
+    [DataMember(Name = "simulation_s", IsRequired = true)] public double SimulationSeconds { get; set; }
+    [DataMember(Name = "reason_code", IsRequired = true)] public string ReasonCode { get; set; } = "";
+}

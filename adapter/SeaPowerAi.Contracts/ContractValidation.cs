@@ -1,0 +1,441 @@
+using System;
+using System.Collections.Generic;
+
+namespace SeaPowerAi.Contracts;
+
+/// <summary>Constructed by the trusted adapter for the cited retained snapshot, never deserialized from a caller.</summary>
+public sealed class AdmissionContext
+{
+    public string SessionId { get; set; } = "";
+    public long SceneGeneration { get; set; }
+    public long ObjectiveGeneration { get; set; }
+    public string ExecutionProfileId { get; set; } = "";
+    public string ActorId { get; set; } = "";
+    public long SourceSnapshotSequence { get; set; }
+    public bool SourceSnapshotKnown { get; set; }
+    public long SourceSnapshotWallAgeMs { get; set; }
+    public int MaximumSnapshotWallAgeMs { get; set; } = 10000;
+    public double CurrentSimulationSeconds { get; set; }
+    public double MaximumAdmissionHorizonSeconds { get; set; } = 60;
+    public ISet<string> ControlledActorIds { get; } = new HashSet<string>(StringComparer.Ordinal);
+    // Populate only with live, safely cancellable work owned by ActorId in this session/scene.
+    // Never derive this authority from a caller's task list or retained terminal observations.
+    public ISet<string> ActorOwnedTaskIds { get; } = new HashSet<string>(StringComparer.Ordinal);
+    public ISet<string> ActorWeaponIds {get;}=new HashSet<string>(StringComparer.Ordinal);
+    public ISet<string> EligibleEngagementTrackIds {get;}=new HashSet<string>(StringComparer.Ordinal);
+    public ActionCapability EngageEstimate {get;set;}=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
+    public ActionCapability EngageContact {get;set;}=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
+    public ActionCapability RadioIdentify {get;set;}=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
+    public ISet<string> RadioTrackIds {get;}=new HashSet<string>(StringComparer.Ordinal);
+    public ActionCapability Navigation { get; set; } = new ActionCapability();
+    public int MaximumWaypoints { get; set; }
+    public ActionCapability Speed { get; set; } = new ActionCapability();
+    public double? ActorMaximumSpeedKnots { get; set; }
+    public ActionCapability CancelOwnTask { get; set; } = new ActionCapability();
+    public MovementOwner MovementOwner { get; set; }
+    public FormationControl FormationControl { get; set; }
+    public ActionCapability ExclusiveNavigationHandoff { get; set; } = new ActionCapability();
+}
+
+public static class ContractValidation
+{
+    public const int MaximumOwnUnits = 64;
+    public const int MaximumContacts = 384;
+    public const int MaximumWaypoints = 8;
+    public const int MaximumOwnedTasksPerUnit = 8;
+    public const int MaximumCommandBytes = 16384;
+    public const int MaximumObservationBytes = 1048576;
+    public const int MaximumCommandQueue = 64;
+    public const int MaximumIdempotencyEntries = 256;
+    public const int MaximumPlayerObjectives=32,MaximumObjectiveTextChunks=16,MaximumObjectiveTextUnits=2048,MaximumTotalObjectiveTextUnits=8192;
+
+    private static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
+    private static bool Token(string? value)
+    {
+        if (string.IsNullOrEmpty(value) || value!.Length > 128) return false;
+        foreach (char ch in value)
+            if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.' || ch == ':')) return false;
+        return true;
+    }
+    private static string? Stamp(StampedMessage message)
+    {
+        if (message.ExtensionData != null) return "unknown_fields";
+        if (message.SchemaVersion != ProtocolVersion.CandidateV1) return "unsupported_schema";
+        if (!Token(message.SessionId) || !Token(message.ExecutionProfileId)) return "invalid_identity";
+        if (message.SceneGeneration < 1 || message.ObjectiveGeneration < 0) return "invalid_generation";
+        return null;
+    }
+    private static bool Point(GeoPoint? point) => point != null && point.ExtensionData == null &&
+        Finite(point.LatitudeDegrees) && Finite(point.LongitudeDegrees) &&
+        point.LatitudeDegrees >= -90 && point.LatitudeDegrees <= 90 && point.LongitudeDegrees >= -180 && point.LongitudeDegrees <= 180;
+
+    public static bool Capability(Availability availability, CapabilityReason reason)
+    {
+        switch (availability)
+        {
+            case Availability.Unknown:
+                return reason == CapabilityReason.Unverified || reason == CapabilityReason.SettingUnknown;
+            case Availability.Eligible:
+                return reason == CapabilityReason.Supported;
+            case Availability.Unavailable:
+                return reason == CapabilityReason.BackendNotImplemented || reason == CapabilityReason.PlatformUnsupported ||
+                    reason == CapabilityReason.RoleUnsupported || reason == CapabilityReason.TaskUnsupported ||
+                    reason == CapabilityReason.SettingDisabled || reason == CapabilityReason.ActorUnavailable;
+            default:
+                return false;
+        }
+    }
+
+    public static bool Capability(ActionCapability? capability) => capability != null && capability.ExtensionData == null &&
+        Capability(capability.Availability, capability.Reason);
+
+    private static bool Eligible(ActionCapability capability) => capability.Availability == Availability.Eligible;
+    private static bool Capabilities(ActionCapability navigation, int maximumWaypoints, ActionCapability speed, double? maximumSpeed,
+        ActionCapability handoff, ActionCapability cancel) =>
+        Capability(navigation) && Capability(speed) && Capability(handoff) && Capability(cancel) &&
+        maximumWaypoints >= 0 && maximumWaypoints <= MaximumWaypoints &&
+        (Eligible(navigation) ? maximumWaypoints > 0 : maximumWaypoints == 0) &&
+        (maximumSpeed == null || (Finite(maximumSpeed.Value) && maximumSpeed >= 0)) &&
+        (!Eligible(speed) || maximumSpeed != null) && (!Eligible(handoff) || Eligible(navigation));
+
+    private static string? Action(ActionCapability capability) => capability.Availability == Availability.Unknown ? "action_availability_unknown" :
+        Eligible(capability) ? null : "unsupported_action";
+
+    public static bool Classification(ContactClassification? classification)
+    {
+        if (classification==null || classification.ExtensionData!=null || string.IsNullOrWhiteSpace(classification.Label) ||
+            classification.Label.Length>128 || classification.Basis==ClassificationBasis.Unknown ||
+            !Enum.IsDefined(typeof(ClassificationBasis),classification.Basis)) return false;
+        for (int i=0;i<classification.Label.Length;i++)
+        {
+            char value=classification.Label[i];
+            if (char.IsControl(value)) return false;
+            if (char.IsHighSurrogate(value))
+            {
+                if (++i==classification.Label.Length || !char.IsLowSurrogate(classification.Label[i])) return false;
+            }
+            else if (char.IsLowSurrogate(value)) return false;
+        }
+        return classification.DetailLabel==null || DisplayText(classification.DetailLabel);
+    }
+
+    public static bool DisplayText(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value!.Length>128) return false;
+        for (int i=0;i<value.Length;i++)
+        {
+            if (char.IsControl(value[i])) return false;
+            if (char.IsHighSurrogate(value[i])) {if (++i==value.Length || !char.IsLowSurrogate(value[i])) return false;}
+            else if (char.IsLowSurrogate(value[i])) return false;
+        }
+        return true;
+    }
+
+    public static string? Invalidation(ObservationInvalidation? invalidation)
+    {
+        if (invalidation==null) return "missing_invalidation";
+        string? error=Stamp(invalidation);if (error!=null) return error;
+        if (invalidation.LastSnapshotSequence<1 || !Token(invalidation.ReasonCode)) return "invalid_invalidation";
+        return null;
+    }
+
+    public static string? Objectives(PlayerObjectives? objectives)
+    {
+        if (objectives==null || objectives.ExtensionData!=null || !Token(objectives.ReasonCode) || objectives.Entries==null || objectives.Entries.Length>MaximumPlayerObjectives ||
+            (!objectives.Known && objectives.Entries.Length!=0)) return "invalid_player_objectives";
+        var ids=new HashSet<string>(StringComparer.Ordinal);int total=0;
+        foreach (var objective in objectives.Entries)
+        {
+            if (objective==null || objective.ExtensionData!=null || !Token(objective.ObjectiveId) || !ids.Add(objective.ObjectiveId) || objective.State==PlayerObjectiveState.Unknown ||
+                !Enum.IsDefined(typeof(PlayerObjectiveState),objective.State) || objective.TextChunks==null || objective.TextChunks.Length<1 || objective.TextChunks.Length>MaximumObjectiveTextChunks)
+                return "invalid_player_objective";
+            int length=0;bool nonblank=false;
+            foreach (string? chunk in objective.TextChunks)
+            {
+                if (chunk==null || chunk.Length<1 || chunk.Length>128) return "invalid_objective_text";
+                length+=chunk.Length;
+                for (int i=0;i<chunk.Length;i++)
+                {
+                    char value=chunk[i];if (char.IsControl(value) && value!='\n' && value!='\r' && value!='\t') return "invalid_objective_text";
+                    if (!char.IsWhiteSpace(value)) nonblank=true;
+                    if (char.IsHighSurrogate(value)) {if (++i==chunk.Length || !char.IsLowSurrogate(chunk[i])) return "invalid_objective_text";}
+                    else if (char.IsLowSurrogate(value)) return "invalid_objective_text";
+                }
+            }
+            total+=length;
+            if (!nonblank || length>MaximumObjectiveTextUnits || total>MaximumTotalObjectiveTextUnits) return "objective_text_limit";
+        }
+        return null;
+    }
+
+    public static string? Briefing(MissionBriefing? briefing)
+    {
+        if (briefing==null || briefing.ExtensionData!=null || (briefing.Source!="native_side_cache" && briefing.Source!="native_start_orders") || !Token(briefing.ReasonCode) || briefing.TextChunks==null ||
+            briefing.TextChunks.Length>64 || (!briefing.Known && briefing.TextChunks.Length!=0)) return "invalid_mission_briefing";
+        int length=0;bool nonblank=false;
+        foreach (string? chunk in briefing.TextChunks)
+        {
+            if (chunk==null || chunk.Length<1 || chunk.Length>128) return "invalid_briefing_text";
+            length+=chunk.Length;
+            for (int i=0;i<chunk.Length;i++)
+            {
+                char ch=chunk[i];
+                if (char.IsControl(ch) && ch!='\r' && ch!='\n' && ch!='\t') return "invalid_briefing_text";
+                if (!char.IsWhiteSpace(ch)) nonblank=true;
+                if (char.IsHighSurrogate(ch)) {if (++i==chunk.Length || !char.IsLowSurrogate(chunk[i])) return "invalid_briefing_text";}
+                else if (char.IsLowSurrogate(ch)) return "invalid_briefing_text";
+            }
+        }
+        return length>8192 || (briefing.Known && !nonblank) ? "briefing_text_limit" : null;
+    }
+
+    public static string? Areas(MissionAreas? areas)
+    {
+        if (areas==null || areas.ExtensionData!=null || !Token(areas.ReasonCode) || areas.Entries==null || areas.Entries.Length>16 ||
+            (!areas.Known && areas.Entries.Length!=0)) return "invalid_mission_areas";
+        var ids=new HashSet<string>(StringComparer.Ordinal);
+        foreach (var area in areas.Entries)
+            if (area==null || area.ExtensionData!=null || !Token(area.AreaId) || !ids.Add(area.AreaId) || !Point(area.Center) ||
+                (area.Label!=null && !DisplayText(area.Label))) return "invalid_mission_area";
+        return null;
+    }
+
+    /// <returns>Null for a mechanically valid request; this does not mean applied or that a native actuator is owned.</returns>
+    public static string? Command(CommandEnvelope? command, AdmissionContext context)
+    {
+        if (command == null) return "missing_command";
+        if (context == null || !Finite(context.MaximumAdmissionHorizonSeconds) || context.MaximumAdmissionHorizonSeconds <= 0 ||
+            context.MaximumSnapshotWallAgeMs <= 0 || !Finite(context.CurrentSimulationSeconds) || context.CurrentSimulationSeconds < 0 ||
+            !Capabilities(context.Navigation, context.MaximumWaypoints, context.Speed, context.ActorMaximumSpeedKnots,
+                  context.ExclusiveNavigationHandoff, context.CancelOwnTask) || !Capability(context.EngageEstimate) || !Capability(context.EngageContact) || !Capability(context.RadioIdentify)) return "invalid_trusted_context";
+        string? error = Stamp(command);
+        if (error != null) return error;
+        if (!Token(command.CommandId) || !Token(command.ActorId)) return "invalid_identity";
+        if (command.SessionId != context.SessionId || command.SceneGeneration != context.SceneGeneration) return "stale_session";
+        if (command.ObjectiveGeneration != context.ObjectiveGeneration) return "stale_objective";
+        if (command.ExecutionProfileId != context.ExecutionProfileId) return "execution_profile_changed";
+        if (!context.SourceSnapshotKnown || command.SourceSnapshotSequence < 1 || command.SourceSnapshotSequence != context.SourceSnapshotSequence) return "unknown_snapshot";
+        if (command.MaxSnapshotWallAgeMs <= 0 || command.MaxSnapshotWallAgeMs > context.MaximumSnapshotWallAgeMs ||
+            context.SourceSnapshotWallAgeMs < 0 || context.SourceSnapshotWallAgeMs > command.MaxSnapshotWallAgeMs) return "stale_snapshot";
+        if (!Finite(command.ValidUntilSimulationSeconds) || !Finite(context.CurrentSimulationSeconds) ||
+            command.ValidUntilSimulationSeconds < context.CurrentSimulationSeconds ||
+            command.ValidUntilSimulationSeconds-context.CurrentSimulationSeconds > context.MaximumAdmissionHorizonSeconds) return "invalid_expiry";
+        if (!context.ControlledActorIds.Contains(command.ActorId)) return "foreign_actor";
+        if (command.ActorId != context.ActorId) return "actor_context_mismatch";
+        if (command.Kind!=CommandKind.EngageEstimate && command.Kind!=CommandKind.EngageContact && (command.WeaponId!=null || command.Rounds!=null)) return "unexpected_body";
+        if (command.Kind!=CommandKind.EngageEstimate && command.Kind!=CommandKind.EngageContact && command.Kind!=CommandKind.RadioIdentify && command.TrackId!=null) return "unexpected_body";
+        switch (command.Kind)
+        {
+            case CommandKind.Navigate:
+                error = Action(context.Navigation); if (error != null) return error;
+                if (context.FormationControl != FormationControl.Independent) return "unsupported_formation_control";
+                if (command.Waypoints == null || command.Waypoints.Length < 1 || command.Waypoints.Length > context.MaximumWaypoints) return "invalid_waypoints";
+                foreach (var point in command.Waypoints) if (!Point(point)) return "invalid_waypoint";
+                if (command.SpeedKnots != null || command.TargetTaskId != null) return "unexpected_body";
+                if (MovementArbitration.Decide(context.MovementOwner, command.NavigationPolicy, Eligible(context.ExclusiveNavigationHandoff)) == NavigationAdmission.Reject) return "unsupported_navigation_policy_or_owner";
+                break;
+            case CommandKind.SetSpeed:
+                error = Action(context.Speed); if (error != null) return error;
+                if (context.FormationControl != FormationControl.Independent) return "unsupported_formation_control";
+                if (command.SpeedKnots == null || !Finite(command.SpeedKnots.Value) || command.SpeedKnots < 0 ||
+                    command.SpeedKnots > context.ActorMaximumSpeedKnots) return "invalid_speed";
+                if (command.Waypoints != null || command.TargetTaskId != null || command.NavigationPolicy != NavigationPolicy.Unspecified) return "unexpected_body";
+                if (MovementArbitration.Speed(context.MovementOwner) == NavigationAdmission.Reject) return "unknown_movement_owner";
+                break;
+            case CommandKind.CancelOwnTask:
+                error = Action(context.CancelOwnTask); if (error != null) return error;
+                if (!Token(command.TargetTaskId) || !context.ActorOwnedTaskIds.Contains(command.TargetTaskId!)) return "foreign_task";
+                if (command.Waypoints != null || command.SpeedKnots != null || command.NavigationPolicy != NavigationPolicy.Unspecified) return "unexpected_body";
+                break;
+            case CommandKind.EngageEstimate:
+            case CommandKind.EngageContact:
+                error=Action(command.Kind==CommandKind.EngageContact ? context.EngageContact : context.EngageEstimate);if (error!=null) return error;
+                if (context.FormationControl!=FormationControl.Independent) return "unsupported_formation_control";
+                if (!Token(command.TrackId) || !context.EligibleEngagementTrackIds.Contains(command.TrackId!)) return "contact_not_permitted";
+                if (!Token(command.WeaponId) || !context.ActorWeaponIds.Contains(command.WeaponId!)) return "weapon_not_owned";
+                if (command.Rounds!=1) return "finite_round_limit";
+                if (command.Waypoints!=null || command.TargetTaskId!=null || command.SpeedKnots!=null || command.NavigationPolicy!=NavigationPolicy.Unspecified) return "unexpected_body";
+                break;
+            case CommandKind.RadioIdentify:
+                error=Action(context.RadioIdentify);if (error!=null) return error;
+                if (!Token(command.TrackId) || !context.RadioTrackIds.Contains(command.TrackId!)) return "contact_not_permitted";
+                if (command.Waypoints!=null || command.TargetTaskId!=null || command.SpeedKnots!=null || command.NavigationPolicy!=NavigationPolicy.Unspecified) return "unexpected_body";
+                break;
+            default:
+                return "unsupported_action";
+        }
+        return null;
+    }
+
+    public static string? Feedback(CommandFeedback? feedback)
+    {
+        if (feedback == null) return "missing_feedback";
+        string? error = Stamp(feedback);
+        if (error != null) return error;
+        if (!Token(feedback.CommandId) || !Token(feedback.ActorId) || !Token(feedback.ReasonCode)) return "invalid_identity";
+        if (feedback.TaskId != null && !Token(feedback.TaskId)) return "invalid_task_identity";
+        if (!Finite(feedback.SimulationSeconds) || feedback.SimulationSeconds < 0 || feedback.Stage == FeedbackStage.Unknown ||
+            !Enum.IsDefined(typeof(FeedbackStage), feedback.Stage) || !Enum.IsDefined(typeof(MovementOwner), feedback.MovementOwner)) return "invalid_feedback_state";
+        if (feedback.RadioIdentification!=null)
+        {
+            var radio=feedback.RadioIdentification;
+            if (radio.ExtensionData!=null || !Token(radio.TrackId) || radio.Outcome==RadioIdentificationOutcome.Unknown || !Enum.IsDefined(typeof(RadioIdentificationOutcome),radio.Outcome) ||
+                feedback.TaskId!=null || feedback.MovementOwner!=MovementOwner.Unknown ||
+                feedback.Stage!=(radio.Outcome==RadioIdentificationOutcome.EffectsUnconfirmed ? FeedbackStage.Interrupted : FeedbackStage.Completed)) return "invalid_radio_result";
+        }
+        else if ((int)feedback.Stage >= (int)FeedbackStage.TaskAdmitted && (int)feedback.Stage <= (int)FeedbackStage.Cancelled && !Token(feedback.TaskId)) return "missing_task_identity";
+        if ((feedback.Stage == FeedbackStage.ActuationApplied || feedback.Stage == FeedbackStage.ObservedEffect) && feedback.MovementOwner != MovementOwner.NativeRoute) return "conflicting_actuator_owner";
+        return null;
+    }
+
+    public static string? Observation(ObservationEnvelope? observation, bool forModelInput)
+    {
+        if (observation == null) return "missing_observation";
+        string? error = Stamp(observation);
+        if (error != null) return error;
+        if (forModelInput && observation.Lane != ObservationLane.ControlledSideKnowledge) return "forbidden_information_lane";
+        if (observation.Lane == ObservationLane.Unknown || !Enum.IsDefined(typeof(ObservationLane), observation.Lane)) return "invalid_information_lane";
+        if (observation.SnapshotSequence < 1 || !Finite(observation.SimulationSeconds) || observation.SimulationSeconds < 0 ||
+            !Finite(observation.SimulationRate) || observation.SimulationRate < 0) return "invalid_clock";
+        if (observation.OwnUnits == null || observation.Contacts == null || observation.OwnUnits.Length > MaximumOwnUnits || observation.Contacts.Length > MaximumContacts) return "payload_limit";
+        if (observation.PlayerObjectives!=null && (observation.ObjectiveGeneration<1 || Objectives(observation.PlayerObjectives)!=null)) return "invalid_player_objectives";
+        if (observation.MissionBriefing!=null && (observation.ObjectiveGeneration<1 || Briefing(observation.MissionBriefing)!=null)) return "invalid_mission_briefing";
+        if (observation.MissionAreas!=null && (observation.ObjectiveGeneration<1 || Areas(observation.MissionAreas)!=null)) return "invalid_mission_areas";
+        var actors = new HashSet<string>(StringComparer.Ordinal);
+        var ownedTasks = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var unit in observation.OwnUnits)
+        {
+            if (unit == null || unit.ExtensionData != null || !Token(unit.ActorId) || !actors.Add(unit.ActorId)) return "invalid_own_unit";
+            if (unit.Identity!=null && (unit.Identity.ExtensionData!=null ||
+                (unit.Identity.DisplayName!=null && !DisplayText(unit.Identity.DisplayName)) ||
+                (unit.Identity.ClassLabel!=null && !DisplayText(unit.Identity.ClassLabel)))) return "invalid_own_identity";
+            if (unit.EngageEstimate!=null && !Capability(unit.EngageEstimate)) return "invalid_engagement_capability";
+            if (unit.EngageContact!=null && !Capability(unit.EngageContact)) return "invalid_engagement_capability";
+            if (unit.RadioIdentify!=null && !Capability(unit.RadioIdentify)) return "invalid_radio_capability";
+            if (unit.SurfaceWeapons!=null)
+            {
+                var inventory=unit.SurfaceWeapons;
+                if (inventory.ExtensionData!=null || !Token(inventory.ReasonCode) || inventory.RemainingRequestBudget<0 || inventory.RemainingRequestBudget>1 ||
+                    inventory.Entries==null || inventory.Entries.Length>8 || (!inventory.Known && inventory.Entries.Length!=0)) return "invalid_surface_weapons";
+                var ids=new HashSet<string>(StringComparer.Ordinal);
+                foreach (var weapon in inventory.Entries)
+                    if (weapon==null || weapon.ExtensionData!=null || !Token(weapon.WeaponId) || !ids.Add(weapon.WeaponId) ||
+                        (weapon.Label!=null && !DisplayText(weapon.Label)) || weapon.AvailableRounds<0) return "invalid_surface_weapon";
+            }
+            if (unit.EngageEstimate!=null && Eligible(unit.EngageEstimate) && (unit.SurfaceWeapons==null || !unit.SurfaceWeapons.Known || unit.SurfaceWeapons.RemainingRequestBudget==0)) return "unavailable_engagement_inventory";
+            if (unit.EngageContact!=null && Eligible(unit.EngageContact) && (unit.SurfaceWeapons==null || !unit.SurfaceWeapons.Known || unit.SurfaceWeapons.RemainingRequestBudget==0)) return "unavailable_engagement_inventory";
+            if (unit.Position != null && !Point(unit.Position)) return "invalid_own_position";
+            if (unit.SpeedKnots != null && (!Finite(unit.SpeedKnots.Value) || unit.SpeedKnots < 0)) return "invalid_speed";
+            if (!Enum.IsDefined(typeof(MovementOwner), unit.MovementOwner) || !Token(unit.MovementOwnerReasonCode) ||
+                !Enum.IsDefined(typeof(FormationControl), unit.FormationControl)) return "invalid_controller";
+            if (!Enum.IsDefined(typeof(UnitKind), unit.Kind)) return "invalid_unit_kind";
+            if (!Capabilities(unit.Navigation, unit.MaximumWaypoints, unit.Speed, unit.MaximumSpeedKnots,
+                unit.ExclusiveNavigationHandoff, unit.CancelOwnTask)) return "invalid_action_capability";
+            if (unit.OwnedTasks == null || unit.OwnedTasks.Length > MaximumOwnedTasksPerUnit) return "payload_limit";
+            if (!unit.OwnedTasksKnown && (unit.OwnedTasks.Length != 0 || Eligible(unit.CancelOwnTask))) return "unknown_owned_tasks";
+            foreach (var task in unit.OwnedTasks)
+            {
+                if (task == null || task.ExtensionData != null || !Token(task.TaskId) || !ownedTasks.Add(task.TaskId) ||
+                    !Token(task.ReasonCode) || (task.Kind != CommandKind.Navigate && task.Kind != CommandKind.SetSpeed && task.Kind!=CommandKind.EngageEstimate && task.Kind!=CommandKind.EngageContact) ||
+                    task.State == OwnedTaskState.Unknown || !Enum.IsDefined(typeof(OwnedTaskState), task.State)) return "invalid_owned_task";
+                if (task.LastUpdateSimulationSeconds != null && (!Finite(task.LastUpdateSimulationSeconds.Value) ||
+                    task.LastUpdateSimulationSeconds < 0 || task.LastUpdateSimulationSeconds > observation.SimulationSeconds)) return "invalid_task_clock";
+            }
+        }
+        var tracks = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var track in observation.Contacts)
+        {
+            if (track == null || track.ExtensionData != null || !Token(track.TrackId) || !tracks.Add(track.TrackId)) return "invalid_track";
+            if (track.Classification!=null && !Classification(track.Classification)) return "invalid_classification";
+            if (track.ReportedMotion!=null)
+            {
+                var motion=track.ReportedMotion;
+                if (motion.ExtensionData!=null || motion.Source!="local_detected_velocity" ||
+                    motion.VelocityNativeXZ==null || motion.VelocityNativeXZ.Length!=2 || motion.CovarianceNative==null || motion.CovarianceNative.Length!=3 ||
+                    !Finite(motion.SpeedKnots) || motion.SpeedKnots<0 || (motion.StateEpochSource!="detected_position" && motion.StateEpochSource!="estimated_position") ||
+                    !Finite(motion.StateAgeSimulationSeconds) || motion.StateAgeSimulationSeconds<0 || !Finite(motion.StateMaximumAgeSimulationSeconds) ||
+                    motion.StateMaximumAgeSimulationSeconds<=0 || motion.StateAgeSimulationSeconds>motion.StateMaximumAgeSimulationSeconds) return "invalid_reported_motion";
+                foreach (double value in motion.VelocityNativeXZ) if (!Finite(value)) return "invalid_reported_motion";
+                foreach (double value in motion.CovarianceNative) if (!Finite(value)) return "invalid_reported_motion";
+            }
+            if (track.SharedPositionReport is SharedPositionReport report && (track.LocationKind!=ContactLocationKind.PositionEstimate || report.ExtensionData!=null || !Point(report.PositionEstimate) ||
+                !Finite(report.AgeSimulationSeconds) || report.AgeSimulationSeconds<0 || (report.PositionStdDevNative is double[] std &&
+                (std.Length!=2 || !Finite(std[0]) || !Finite(std[1]) || std[0]<0 || std[1]<0)))) return "invalid_shared_position_report";
+            if (track.UncertaintyEllipse!=null)
+            {
+                var ellipse=track.UncertaintyEllipse;
+                if (ellipse.ExtensionData!=null || track.LocationKind!=ContactLocationKind.PositionEstimate || track.UncertaintyRadiusNauticalMiles!=null ||
+                    !Finite(ellipse.SemiMajorNauticalMiles) || !Finite(ellipse.SemiMinorNauticalMiles) || ellipse.SemiMinorNauticalMiles<0 || ellipse.SemiMajorNauticalMiles<ellipse.SemiMinorNauticalMiles ||
+                    !Finite(ellipse.MajorAxisTrueDegrees) || ellipse.MajorAxisTrueDegrees<0 || ellipse.MajorAxisTrueDegrees>=360 ||
+                    (ellipse.ConfidenceProbability!=null && (!Finite(ellipse.ConfidenceProbability.Value) || ellipse.ConfidenceProbability<=0 || ellipse.ConfidenceProbability>1))) return "invalid_uncertainty_ellipse";
+            }
+            if (track.BearingSector!=null)
+            {
+                var sector=track.BearingSector;
+                if (sector.ExtensionData!=null || track.LocationKind==ContactLocationKind.PositionEstimate || track.UncertaintyEllipse!=null || !Point(sector.OriginEstimate) ||
+                    !Finite(sector.BearingTrueDegrees) || sector.BearingTrueDegrees<0 || sector.BearingTrueDegrees>=360 ||
+                    !Finite(sector.HalfWidthDegrees) || sector.HalfWidthDegrees<=0 || sector.HalfWidthDegrees>180 ||
+                    (sector.DisplayRangeNauticalMiles!=null && (!Finite(sector.DisplayRangeNauticalMiles.Value) || sector.DisplayRangeNauticalMiles<=0))) return "invalid_bearing_sector";
+            }
+            if (track.Details!=null)
+            {
+                var details=track.Details;
+                if (details.ExtensionData!=null || !Enum.IsDefined(typeof(ContactTrackState),details.TrackState) ||
+                    !Enum.IsDefined(typeof(ContactIdentification),details.Identification) ||
+                    (details.SignalStrengthDecibels!=null && !Finite(details.SignalStrengthDecibels.Value)) ||
+                    details.Detections==null || details.Detections.Length>8 || (!details.DetectionsKnown && details.Detections.Length!=0)) return "invalid_contact_details";
+                foreach (var detection in details.Detections)
+                    if (detection==null || detection.ExtensionData!=null || !DisplayText(detection.SensorLabel) ||
+                        (detection.ObserverActorId==null && detection.ObserverLabel==null) ||
+                        (detection.ObserverActorId!=null && (!Token(detection.ObserverActorId) || !actors.Contains(detection.ObserverActorId))) ||
+                        (detection.ObserverLabel!=null && !DisplayText(detection.ObserverLabel)) ||
+                        (detection.AgeSimulationSeconds!=null && (!Finite(detection.AgeSimulationSeconds.Value) || detection.AgeSimulationSeconds<0))) return "invalid_contact_detection";
+            }
+            if ((track.AgeSimulationSeconds != null && (!Finite(track.AgeSimulationSeconds.Value) || track.AgeSimulationSeconds < 0)) ||
+                !Enum.IsDefined(typeof(ContactAffiliation), track.Affiliation) || !Enum.IsDefined(typeof(AffiliationBasis), track.AffiliationBasis)) return "invalid_track_knowledge";
+            if (track.LocationKind == ContactLocationKind.PositionEstimate)
+            {
+                if (!Point(track.PositionEstimate) || (track.UncertaintyRadiusNauticalMiles != null &&
+                    (!Finite(track.UncertaintyRadiusNauticalMiles.Value) || track.UncertaintyRadiusNauticalMiles < 0)) || track.BearingDegrees != null || track.BearingFromActorId != null) return "invalid_position_estimate";
+            }
+            else if (track.LocationKind == ContactLocationKind.BearingOnly)
+            {
+                if (track.PositionEstimate != null || track.UncertaintyRadiusNauticalMiles != null || track.BearingDegrees == null ||
+                    !Finite(track.BearingDegrees.Value) || track.BearingDegrees < 0 || track.BearingDegrees >= 360 ||
+                    !Token(track.BearingFromActorId) || !actors.Contains(track.BearingFromActorId!)) return "invalid_bearing_track";
+            }
+            else if (track.LocationKind != ContactLocationKind.Unknown || track.PositionEstimate != null ||
+                     track.UncertaintyRadiusNauticalMiles != null || track.BearingDegrees != null || track.BearingFromActorId != null) return "invalid_unknown_track";
+        }
+        return null;
+    }
+
+    public static string? Profile(ExecutionProfileDeclaration? profile)
+    {
+        if (profile == null) return "missing_profile";
+        if (profile.ExtensionData != null) return "unknown_fields";
+        if (profile.SchemaVersion != ProtocolVersion.CandidateV1) return "unsupported_schema";
+        if (!Token(profile.ProfileId) || !Token(profile.ControlledSideId)) return "invalid_identity";
+        if (profile.GameAssemblySha256 == null || profile.GameAssemblySha256.Length != 64) return "invalid_game_fingerprint";
+        foreach (char ch in profile.GameAssemblySha256)
+            if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) return "invalid_game_fingerprint";
+        if (profile.Role == ControlRole.Unknown || !Enum.IsDefined(typeof(ControlRole), profile.Role) ||
+            profile.Scope == ExecutionScope.Unknown || !Enum.IsDefined(typeof(ExecutionScope), profile.Scope)) return "invalid_control_scope";
+        if (profile.NativeSettings == null || profile.AutomaticBehaviors == null || profile.NativeSettings.Length > 64 || profile.AutomaticBehaviors.Length > 64) return "payload_limit";
+        var settings = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var setting in profile.NativeSettings)
+        {
+            if (setting == null || setting.ExtensionData != null || !Token(setting.Code) || !settings.Add(setting.Code)) return "invalid_native_setting";
+            if ((setting.Known && (setting.Value == null || setting.Value.Length > 128)) || (!setting.Known && setting.Value != null)) return "invalid_native_setting_value";
+        }
+        var behaviors = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var behavior in profile.AutomaticBehaviors)
+        {
+            if (behavior == null || behavior.ExtensionData != null || !Token(behavior.Code) ||
+                behavior.Kind == UnitKind.Unknown || !Enum.IsDefined(typeof(UnitKind), behavior.Kind) || !Capability(behavior.Availability, behavior.Reason) ||
+                behavior.Source == BehaviorSource.Unknown || !Enum.IsDefined(typeof(BehaviorSource), behavior.Source) ||
+                !behaviors.Add(behavior.Code + ":" + (int)behavior.Kind)) return "invalid_automatic_behavior";
+        }
+        return null;
+    }
+}

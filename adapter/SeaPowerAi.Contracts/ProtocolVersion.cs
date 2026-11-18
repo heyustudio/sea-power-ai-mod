@@ -1,7 +1,8 @@
 namespace SeaPowerAi.Contracts;
 
-/// <summary>Scaffold marker only. No version-one wire contract is frozen yet.</summary>
+/// <summary>Draft contracts; CandidateV1 is not yet a frozen production wire API.</summary>
 public static class ProtocolVersion
 {
     public const int Draft = 0;
+    public const int CandidateV1 = 1;
 }

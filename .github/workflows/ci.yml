@@ -1,10 +1,20 @@
 name: CI
 
+# Private hobby workflow: one primary-environment check at integration checkpoints,
+# not six jobs on every update to an unmerged/stacked PR. Manual runs work on branches.
 on:
   push:
     branches: [main]
-  pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'research/**'
   workflow_dispatch:
+    inputs:
+      portability:
+        description: 'Also check Windows (only when relevant)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,43 +24,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  python:
-    name: Python (${{ matrix.os }}, ${{ matrix.python }})
+  offline:
+    name: Offline (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        python: ['3.11', '3.14']
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.portability && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          python-version: ${{ matrix.python }}
-      - name: Offline checks and unit tests
+          python-version: '3.11'
+      - name: Offline Python checks
         run: python tools/dev.py check
-      - name: Package smoke test (no runtime dependencies)
-        run: python -m pip install --no-deps .
-      - name: Installed CLI metadata
-        run: sea-power-ai --version
-
-  managed:
-    name: Managed (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '10.0.x'
-      - name: Build scaffold without game references or deployment
+      - name: Build managed code without game references or deployment
         run: dotnet build SeaPowerAi.slnx --configuration Release
+      - name: Offline managed checks
+        run: dotnet run --project adapter/SeaPowerAi.Experiment.Tests --configuration Release --no-build
+      - name: Representative command, feedback and objective interop (authored doubles)
+        run: python tools/surface_bridge_interop.py --objectives

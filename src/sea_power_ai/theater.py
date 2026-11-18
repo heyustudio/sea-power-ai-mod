@@ -1,0 +1,215 @@
+"""Application-owned Terra mission state and persistent program executions. No model calls."""
+from collections import deque
+from dataclasses import dataclass
+import json
+import uuid
+
+from .command_program import DEFAULT_CLEANUP_WALL_MS,DEFAULT_MAX_SIM_S,DEFAULT_MAX_WALL_MS,MAX_WAIT_SIM_S,Execution,ProgramError,compile_program
+from .contact_motion import ContactMotionHistory
+from .program_surface import MOTION_HISTORY_FRAMES,SurfaceProgramApi
+from .transport import MessageKind
+
+
+def contact_states(snapshot):
+    return {c['track_id']:(c['affiliation'],c.get('details',{}).get('identification',0)) for c in snapshot['contacts']}
+
+
+def contact_changes(previous,current):
+    if previous is None:return {'changes':[],'omitted_count':0}
+    baseline,old=previous
+    def named(state):
+        affiliation,identification=state
+        return {'affiliation':('unknown','friendly','neutral','hostile')[affiliation],
+                'identification':('unknown','detected','classified','identified')[identification]}
+    # Changes in what the side knows take precedence over churn in the contact list.
+    changes=[{'track_id':track,'previous':named(old[track]),'current':named(report)} for track,report in current.items()
+             if track in old and old[track]!=report]
+    changes.extend({'track_id':track,'presence':'present_now'} for track in sorted(current.keys()-old.keys()))
+    changes.extend({'track_id':track,'presence':'absent_now'} for track in sorted(old.keys()-current.keys()))
+    limit=32
+    return {'baseline_sim_s':baseline,'changes':changes[:limit],'omitted_count':max(0,len(changes)-limit)}
+
+
+@dataclass(frozen=True)
+class ReviewTicket:
+    identity:str
+    epoch:tuple
+    simulation_s:float
+    event_sequence:int
+    context:dict
+
+
+class TheaterSession:
+    """One host owner; a routine review never expires or restarts accepted programs."""
+    def __init__(self,native_session,*,interval_sim_s=60,directives='Follow the current native mission orders and objectives.',maximum_program_commands=16):
+        self.native=native_session;self.interval=interval_sim_s;self.directives=directives
+        self.api=None;self.epoch=None;self.executions={};self.replacements={};self.artifacts={}
+        self.maximum_program_commands=maximum_program_commands
+        self.pending_review=None;self.next_review=None;self.event_sequence=0;self.reviewed_event_sequence=0
+        self.events=deque(maxlen=64);self.memory=deque(maxlen=16)
+        self.retired=deque(maxlen=8)
+        self.motion_samples=deque(maxlen=MOTION_HISTORY_FRAMES)
+        self.contact_motion=ContactMotionHistory()
+        self.last_review_contacts=None
+
+    def _event(self,kind,simulation_s,**values):
+        self.event_sequence+=1;self.events.append({'sequence':self.event_sequence,'simulation_s':simulation_s,'event':kind,**values})
+
+    def ingest(self,message,now_ms):
+        row=self.native.consume(message)
+        if message.kind==MessageKind.PROFILE:
+            self.api=SurfaceProgramApi(row);self.motion_samples.clear();self.contact_motion.clear()
+            self.last_review_contacts=None
+        elif message.kind==MessageKind.OBSERVATION:
+            epoch=(row['session_id'],row['scene_generation'])
+            if self.epoch is not None and epoch!=self.epoch:
+                # Old authority is not revived on reset. Retain the cleanup limits as history;
+                # native lifecycle cleanup still belongs to the existing adapter.
+                for execution in self.executions.values():
+                    execution.advance(row,now_ms);self.retired.append(execution.summary())
+                self.executions.clear();self.replacements.clear();self.artifacts.clear();self.memory.clear();self.events.clear()
+                self.event_sequence=self.reviewed_event_sequence=0;self.next_review=None
+                self.motion_samples.clear()
+                self.contact_motion.clear()
+                self.last_review_contacts=None
+            self.epoch=epoch
+            self.contact_motion.observe(row)
+            if self.api is not None and (not self.motion_samples or row['simulation_s']>self.motion_samples[-1][0]):
+                self.motion_samples.append((row['simulation_s'],{u['actor_id']:dict(u['position']) for u in row['own_units'] if u['actor_id'] in self.api.actor_ids and u.get('position') is not None}))
+        elif message.kind==MessageKind.FEEDBACK:
+            event=SurfaceProgramApi.feedback(row)
+            for execution in self.executions.values():execution.receive(event)
+            self._event('native_feedback',row['simulation_s'],command_id=event.command_id,state=event.state,reason=event.reason)
+        elif message.kind==MessageKind.INVALIDATE:
+            self.motion_samples.clear()
+            self.contact_motion.clear()
+            self.last_review_contacts=None
+            for execution in self.executions.values():execution.stop('knowledge_invalidated')
+        return row
+
+    def groups(self):
+        snapshot=self.native.knowledge()
+        if snapshot is None or self.api is None:return {}
+        scope=self.api.scope(snapshot)
+        return {scope.group_id:scope} if scope.actors else {}
+
+    def advance(self,now_ms):
+        snapshot=self.native.knowledge()
+        if snapshot is None:return []
+        commands=[]
+        for group,execution in list(self.executions.items()):
+            message=execution.advance(snapshot,now_ms)
+            if message is not None:commands.append(message)
+            if group in self.replacements and execution.phase in ('completed','failed','interrupted') and execution.summary()['cleanup_confirmed']:
+                self.memory.append({'source':'program_outcome','simulation_s':snapshot['simulation_s'],'outcome':execution.summary()})
+                self.executions[group]=Execution(self.replacements.pop(group),self.api,snapshot,now_ms,max_commands=self.maximum_program_commands)
+        return commands
+
+    def review_due(self):
+        snapshot=self.native.knowledge()
+        return snapshot is not None and self.api is not None and self.pending_review is None and (self.next_review is None or snapshot['simulation_s']>=self.next_review)
+
+    def begin_review(self):
+        if not self.review_due():return None
+        snapshot=self.native.knowledge();groups=self.groups()
+        if not groups:return None
+        motion=self.api.motion_facts(snapshot,self.motion_samples)
+        contacts=contact_states(snapshot)
+        events=[event for event in self.events if event['sequence']>self.reviewed_event_sequence]
+        context={'directives':self.directives,'current_snapshot':snapshot,
+            'contact_changes_since_review':contact_changes(self.last_review_contacts,contacts),
+            'contact_changes_semantics':'Compares reported identification and affiliation with the last review input. Presence is relative to those two snapshots; absence does not mean destruction. This is not a complete event history. The current snapshot is authoritative.',
+            'groups':[{'group_id':scope.group_id,'actor_ids':sorted(scope.actors),'supported_operations':sorted(scope.operations)} for scope in groups.values()],
+            'own_motion_facts':motion,
+            'contact_motion_facts':self.contact_motion.facts(snapshot),
+            'reported_contact_motion_semantics':'Optional current_snapshot.contacts[].reported_motion is an explicit local detected-velocity component from a side/table-matching admitted plot state, not object velocity or the shared ReportedVelocity cache. Native X/Z velocity and covariance components retain their native units/packing; speed_knots uses the pinned native unit conversion. Native-grid direction is not necessarily true north, and covariance packing is not asserted as a speed/course confidence interval. state_age_sim_s and state_max_age_sim_s describe an associated position-state epoch/validity, NOT an independent velocity sample timestamp. Missing, stale, invalid, self/shared or otherwise unsupported estimates remain absent/unknown, never stationary/exact. This source is separate from apparent plot displacement and does not infer affiliation or weapon permission.',
+            'contact_motion_semantics':'Apparent displacement of admitted controlled-side position estimates, not measured target speed/course or hull heading. Sample times are observation-clock times, not detection epochs. Samples are at least10simseconds apart over at most60simseconds; both plot ages must be known and at most10simseconds. Plot corrections/extrapolation can create apparent motion. Reported error extents are ellipse semi-major axes, not confidence intervals; null means unknown, not zero error. Dormant/lost, stale, missing and bearing-only plots break history. Speed/course alone never establish affiliation, identification or firing permission; no scenario-specific threshold is applied.',
+            'shared_report_motion_semantics':'Optional shared_report_motion compares fresh positions from two distinct native reports already delivered to this contact, using their report epochs. It is displacement, not a received velocity measurement. Native position standard deviations are retained as reported, not converted to speed confidence. Report source changes and position corrections can affect it; no sender state is queried.',
+            'navigation_facts':[fact for scope in groups.values() for fact in self.api.navigation_facts(snapshot,scope,motion)],
+            'active_navigation_facts':[fact for execution in self.executions.values() for fact in self.api.active_navigation_facts(snapshot,execution,motion)],
+            'engagement_profile':None if self.api.engagement_mode is None else {'mode':self.api.engagement_mode,'maximum_requests_per_episode':1,'rounds_per_request':1,
+                'semantics':'One explicit owned anti-surface missile scheduling request. Point mode resolves an admitted estimate; contact mode resolves a reported-hostile plot only within trusted native execution and retains native target guidance. Native target handles/truth are never observations or model operands. Completed means native salvo processing/queue release or positive exact-request handoff, NOT launch, hit or mission success. Release removes only the owned scheduling request; native accepted work/launched weapons may continue. Reported friendly/neutral tracks are never permitted; unknown tracks require the separate known-point profile (never contact mode).'},
+            'radio_identification_profile':None if not self.api.radio_enabled else {'maximum_attempts_per_episode':1,
+                'semantics':'Explicit owned surface caller and current controlled-side contact. Native submerged/LOS/radio-horizon/compliance checks remain in trusted execution. A request may disclose the caller even on no response or refusal; this cannot be undone. Typed radio_outcome reports unavailable/communication_failed/no_response/refused/reply_received/effects_unconfirmed, never hidden identity, actual affiliation or distance. Completed is a communication result, not contact identification or weapon permission. Reply knowledge arrives through later side observations; use contact_identified if needed. No cancellable radio task or blind retry.'},
+            'navigation_facts_semantics':'Great-circle geometry and straight-line ETA at observed speed, excluding turning, terrain and interruptions. Course over ground estimates recent own displacement over the reported simulation-time sample, not hull heading or a turn-rate/arrival guarantee; absent or negligible motion stays unknown. Active targets are the actual issued operands, not new centers of moving area references; task Running is not goal satisfaction.',
+            'active_programs':[{'program':json.loads(execution.program.encoded),'execution':execution.summary()} for execution in self.executions.values()],
+            'pending_replacements':[json.loads(program.encoded) for program in self.replacements.values()],
+            'events_since_review':events,'omitted_event_count':max(0,self.event_sequence-self.reviewed_event_sequence-len(events)),
+            'memory':list(self.memory),'memory_semantics':'Planner notes and old outcomes are historical. The current snapshot is authoritative; old estimates are not current facts.',
+            'api_semantics':{'navigate':'Insert one cooperative native waypoint; preserve speed/posture/native queue. Result supplies this execution\'s task reference.',
+                'program_limits':{'nodes':64,'depth':8,'ordinary_native_commands':self.maximum_program_commands,
+                    'maximum_wait_sim_s':MAX_WAIT_SIM_S,'maximum_execution_sim_s':DEFAULT_MAX_SIM_S,'maximum_execution_wall_ms':DEFAULT_MAX_WALL_MS,
+                    'cleanup_wall_ms':DEFAULT_CLEANUP_WALL_MS,'cleanup':'Separate wall-bounded grace for late admission and exact-owned release feedback; no blind retries.'},
+                'release':'Release only a resource returned by this execution\'s navigate or separately armed engage_estimate/engage_contact call. No arbitrary native task IDs. A scheduling-request release cannot undo accepted native execution or launched weapons.',
+                'own_identity':'Optional current owned-unit display/class labels bind mission prose to actor IDs. Null/absent labels are unknown and may change or repeat. Command references remain actor IDs; class labels do not establish stores, weapon capability or contact identity.',
+                'contact_estimate':'Point reference to a current controlled-side plot track with a reported position estimate. Resolves at dispatch, not to an underlying target or invented bearing-only range. An issued waypoint does not automatically track later estimates.',
+                'contact_identified':'Typed wait/branch condition on the controlled-side reported identification flag. Missing track/report or unknown identification is unknown, not false. It does not imply affiliation, species, weapon authority, radio hailing or execution of the stock native visual-ID order.',
+                'wait':'Yield on observations/feedback. Unknown conditions do not satisfy waits; timeout is not success.',
+                'branch':'Use typed reported conditions; unknown is not a false/else decision.',
+                'limitations':'One logical group with one or explicitly armed two independent surface actors. Engagement and radio_identify are available ONLY in their declared separately armed single-actor profiles. No formation/speed/aircraft launch/stock VID or arbitrary target-object/identity-reveal APIs. Local arrival, a radio reply or program completion is not mission victory.'}}
+        ticket=ReviewTicket(uuid.uuid4().hex,self.epoch,snapshot['simulation_s'],self.event_sequence,context)
+        self.last_review_contacts=(snapshot['simulation_s'],contacts)
+        self.pending_review=ticket;self.next_review=snapshot['simulation_s']+self.interval
+        return ticket
+
+    def accept_review(self,ticket,review,now_ms):
+        if ticket is None or self.pending_review is not ticket:return {'accepted':False,'reason':'review_not_pending'}
+        self.pending_review=None;snapshot=self.native.knowledge()
+        if snapshot is None or self.epoch!=ticket.epoch:return {'accepted':False,'reason':'review_mission_changed'}
+        if type(review) is not dict or set(review)!={'review_summary','group_updates'} or type(review['review_summary']) is not str or len(review['review_summary'])>2048 or type(review['group_updates']) is not list or len(review['group_updates'])>8:
+            raise ProgramError('invalid_theater_review')
+        groups=self.groups();updates=review['group_updates'];seen=set();outcomes=[]
+        for update in updates:
+            if type(update) is not dict or set(update)!={'group_id','action','program_id','version','program'}:raise ProgramError('invalid_group_update')
+            group=update['group_id']
+            if type(group) is not str or group not in groups or group in seen:raise ProgramError('group_not_grounded_or_repeated')
+            seen.add(group)
+        for update in updates:
+            group=update['group_id'];current=self.executions.get(group);identity=(update['program_id'],update['version'])
+            try:
+                action=update['action']
+                if action in ('continue','stop'):
+                    pending=self.replacements.get(group)
+                    if action=='continue' and pending is not None and identity==(pending.program_id,pending.version) and update['program'] is None:
+                        outcomes.append({'group_id':group,'action':'continue_pending','accepted':True});continue
+                    if update['program'] is not None or current is None or identity!=(current.program.program_id,current.program.version):raise ProgramError('program_identity_mismatch')
+                    if action=='continue':
+                        if current.phase=='stopping':raise ProgramError('program_already_stopping')
+                        if current.phase!='running':raise ProgramError('program_not_running')
+                    if action=='stop':current.stop('planner_stopped');self.replacements.pop(group,None)
+                    outcomes.append({'group_id':group,'action':action,'accepted':True});continue
+                if action!='replace':raise ProgramError('unsupported_group_update')
+                program=compile_program(update['program'],groups[group])
+                if identity!=(program.program_id,program.version):raise ProgramError('program_identity_mismatch')
+                key=(group,*identity)
+                if key in self.artifacts and self.artifacts[key]!=program.encoded:raise ProgramError('immutable_program_redefined')
+                if key not in self.artifacts and len(self.artifacts)>=32:raise ProgramError('program_history_limit')
+                self.artifacts[key]=program.encoded
+                if current is not None and identity==(current.program.program_id,current.program.version):
+                    if current.phase=='stopping':raise ProgramError('program_already_stopping')
+                    if current.phase!='running':raise ProgramError('program_not_running')
+                    outcomes.append({'group_id':group,'action':'continue','accepted':True});continue
+                if current is None or (current.phase in ('completed','failed','interrupted') and current.summary()['cleanup_confirmed']):
+                    self.executions[group]=Execution(program,self.api,snapshot,now_ms,max_commands=self.maximum_program_commands)
+                else:
+                    current.stop('program_replaced');self.replacements[group]=program
+                outcomes.append({'group_id':group,'action':'replace','accepted':True})
+            except ProgramError as error:outcomes.append({'group_id':group,'accepted':False,'reason':str(error)})
+        self.reviewed_event_sequence=ticket.event_sequence
+        self.memory.append({'source':'terra_note_not_observed_fact','simulation_s':snapshot['simulation_s'],'text':review['review_summary']})
+        self._event('review_reconciled',snapshot['simulation_s'],updates=outcomes)
+        return {'accepted':True,'updates':outcomes}
+
+    def review_failed(self,ticket,reason):
+        if self.pending_review is ticket:
+            self.pending_review=None;snapshot=self.native.knowledge()
+            self._event('review_failed',snapshot['simulation_s'] if snapshot else ticket.simulation_s,reason=reason)
+
+    def stop(self):
+        for execution in self.executions.values():execution.stop('host_stopped')
+        self.replacements.clear()
+
+    def summary(self):
+        return {'groups':{group:execution.summary() for group,execution in self.executions.items()},
+            'pending_review':self.pending_review is not None,'next_review_sim_s':self.next_review,'pending_replacements':list(self.replacements),
+            'prior_scene_cleanup_limits':list(self.retired),'mission_success_claimed':False,'decision_1_calls':0}

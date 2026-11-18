@@ -1,0 +1,101 @@
+using System;
+using System.Reflection;
+using SeaPowerAi.Adapter.Core;
+using SeaPowerAi.Contracts;
+
+namespace SeaPowerAi.Experiment.Tests
+{
+    public static class NativeMissionBriefingChecks
+    {
+        private static void Check(bool value,string name) {if (!value) throw new Exception("Native briefing: "+name);}
+        public static void Run()
+        {
+            SeaPower.Singleton<SeaPower.EventLog>.Exists=true;
+            SeaPower.EventLog.Fixture=new SeaPower.EventLog();
+            string text=new string('x',127)+"\U0001f6a2\nNative side orders.";
+            SeaPower.EventLog.Fixture.MissionBriefing.Value=text;
+            var reader=new NativeMissionBriefingReader(Assembly.GetExecutingAssembly());
+            var first=reader.Capture();long revision=reader.Revision;
+            Check(first.Known && string.Concat(first.TextChunks)==text && first.TextChunks[0].Length==127,"cached side text captured without UI, preserving Unicode");
+            reader.Capture();Check(reader.Revision==revision,"unchanged cache does not invalidate decisions");
+            Check(ContractValidation.Briefing(ContractJson.Decode<MissionBriefing>(ContractJson.Encode(first)))==null,"text crosses existing bounded DTO codec");
+            SeaPower.Singleton<SeaPower.EventLog>.Exists=false;
+            Check(!reader.Capture().Known,"missing cache is unknown, never auto-created or replaced with prior text");
+            SeaPower.Singleton<SeaPower.EventLog>.Exists=true;
+            SeaPower.EventLog.Fixture.MissionBriefing.Value=new string('x',8193);
+            Check(!reader.Capture().Known,"oversized native text is not silently truncated into different orders");
+
+            var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();var ship=new SeaPower.Vessel();side._taskforceUnits.Add(ship);
+            SeaPower.EventLog.Fixture.MissionBriefing.Value="Initial mission assignment.";
+            var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"authored-headless-intent",allowSurfaceCommands:true,captureMissionBriefing:true);
+            var snapshot=source.Capture().Observation!;
+            var executor=new NativeSurfaceNavigation(Assembly.GetExecutingAssembly(),source,requireExplicitSelection:true);
+            executor.TrySelectActor(snapshot.SceneGeneration,snapshot.OwnUnits[0].ActorId,out _);
+            var capture=source.Capture();snapshot=capture.Observation!;executor.ProjectCapabilities(snapshot);
+            var broker=new SurfaceCommandBroker(executor);broker.Retain(snapshot,1000);
+            Check(snapshot.PlayerObjectives==null && snapshot.MissionBriefing!.Known && snapshot.ObjectiveGeneration==1,"briefing-only feature supplies intent without UI/objective opt-in");
+            Check(broker.Submit(ContractJson.Encode(SurfaceCommandBrokerChecks.Command(snapshot)),1001).Stage==FeedbackStage.Queued,"current intent can authorize an ordinary task");
+            SeaPower.EventLog.Fixture.MissionBriefing.Value="Assignment changed during planning.";
+            broker.ApplyNext(1002);
+            Check(broker.TryTakeFeedback(out var result) && result!.Stage==FeedbackStage.Rejected && ship._userRoot.AddCalls==0,"changed native orders invalidate queued work at the existing application boundary");
+            var updated=source.Capture().Observation!;
+            Check(updated.ObjectiveGeneration==2 && updated.SceneGeneration==snapshot.SceneGeneration && updated.ExecutionProfileId==snapshot.ExecutionProfileId,"intent revision preserves actor/scene/profile lifetime");
+            source.Invalidate();SeaPower.EventLog.Fixture.MissionBriefing.Value="";
+            Check(!source.Capture().Observation!.MissionBriefing!.Known,"new scene never restores an old briefing from adapter memory");
+            SeaPower.SceneCreator.Fixture.PlayerSideName="Taskforce2";
+            SeaPower.SceneCreator.Fixture.MissionIni.Values[("Language_en","Taskforce2StartMessage")]="Initial orders for the controlled side.";
+            SeaPower.SceneCreator.Fixture.MissionIni.Values[("Language_en","Taskforce1StartMessage")]="Another side's private orders.";
+            SeaPower.LanguageResourceHandler.Fixture.Language="fr";
+            var initialOrders=reader.Capture();
+            Check(initialOrders.Known && initialOrders.Source=="native_start_orders" && string.Concat(initialOrders.TextChunks)=="Initial orders for the controlled side.",
+                "empty legacy cache falls back to actual side initial orders in loaded mission memory, including language fallback");
+            SeaPower.SceneCreator.Fixture.MissionIni.Values.Clear();SeaPower.LanguageResourceHandler.Fixture.Language="en";
+            var manager=SeaPower.MissionManager.Fixture;manager.OnMapAreas.Clear();
+            var exit=new SeapowerUI.OnMapAreaViewModel {Label="Exit area",Position=new SeaPower.GeoPosition(31,41)};
+            manager.OnMapAreas.Add(exit);manager.OnMapAreas.Add(new SeapowerUI.OnMapAreaViewModel {VisibleForCurrentSide=false,PoisonPosition=true});
+            var areasReader=new NativeMissionAreasReader(Assembly.GetExecutingAssembly());var regions=areasReader.Capture();
+            Check(regions.Known && regions.Entries.Length==1 && regions.Entries[0].Center.LatitudeDegrees==31 && ContractValidation.Areas(regions)==null,
+                "native side-area cache supplies centers without UI/trigger/anchor-object traversal");
+            exit.PositionAnchor=new object();areasReader.Capture();long areaRevision=areasReader.Revision;exit.Position=new SeaPower.GeoPosition(31.001,41);
+            Check(areasReader.Capture().Entries[0].Center.LatitudeDegrees==31.001 && areasReader.Revision==areaRevision,"moving center stays fresh without invalidating the mission every snapshot");
+            exit.IsEnabled=false;Check(areasReader.Capture().Entries.Length==0 && areasReader.Revision>areaRevision,"native activation changes revise available mission areas");
+            Console.WriteLine("Native mission briefing checks passed (authored native cache; no UI/game/model).");
+        }
+    }
+}
+namespace SeapowerUI
+{
+    public sealed class OnMapAreaViewModel
+    {
+        public bool VisibleForCurrentSide {get;set;}=true;
+        public bool IsEnabled {get;set;}=true;
+        public string Label {get;set;}="";
+        private SeaPower.GeoPosition position;
+        public bool PoisonPosition;
+        public SeaPower.GeoPosition Position {get=>PoisonPosition ? throw new Exception("other side area position") : position;set=>position=value;}
+        public object? PositionAnchor {get;set;}
+        public bool Completed {get;set;}
+        public object ParentTrigger=>throw new Exception("trigger rules are not area references");
+    }
+}
+namespace SeaPower
+{
+    public sealed class SceneCreator
+    {
+        public static SceneCreator Fixture=new SceneCreator();
+        public IniHandler MissionIni {get;}=new IniHandler();
+        public string PlayerSideName {get;set;}="Taskforce1";
+    }
+    public sealed class LanguageResourceHandler
+    {
+        public static LanguageResourceHandler Fixture=new LanguageResourceHandler();
+        public string Language {get;set;}="en";
+    }
+    public sealed class BriefingTextValue {public string Value {get;set;}="";}
+    public sealed class EventLog
+    {
+        public static EventLog Fixture=new EventLog();
+        public BriefingTextValue MissionBriefing {get;}=new BriefingTextValue();
+        public object AllIntelligence=>throw new Exception("future intelligence is not mission briefing");
+    }
+}

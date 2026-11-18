@@ -1,0 +1,145 @@
+"""Explicit-live Terra-only program loop on the existing native surface bridge.
+
+No Decision-1, option menu, arbitrary source runtime, installation or deployment. The bounded
+pilot includes a subsequent simulation-time review, then drains exact-owned program cleanup.
+"""
+import argparse
+import asyncio
+import json
+from pathlib import Path
+import sys
+import time
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'src'))
+from sea_power_ai.azure_http import ProviderError
+from sea_power_ai.command_program import ProgramError
+from sea_power_ai.terra_provider import TerraClient,read_settings
+from sea_power_ai.theater import TheaterSession
+from sea_power_ai.transport import MessageKind,TransportClosed
+from tools import run_surface_bridge as native_host
+
+
+def now_ms():return int(time.monotonic()*1000)
+
+
+async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='native',stop_notifier=None):
+    theater=TheaterSession(native,interval_sim_s=provider.settings.interval_sim_s,maximum_program_commands=getattr(args,'maximum_program_commands',4))
+    receive=asyncio.create_task(endpoint.inbox.get());planning=None;ticket=None
+    ui_ready=False;pid=None;completed_reviews=0;stopping_at=None;stop_sent=False;commands_sent=0
+    usage={};usage_complete=True;failures=[];trace_bytes=0
+    try:
+      with args.output.open('x') as output:
+        def trace(row):
+            nonlocal trace_bytes
+            text=json.dumps(row,separators=(',',':'),ensure_ascii=True)+'\n';trace_bytes+=len(text.encode())
+            if trace_bytes>16*1024*1024:raise ValueError('terra_trace_limit')
+            output.write(text);output.flush()
+        trace({'terra_trace_format':1,'source_kind':source_kind,'decision_1_calls':0,'program_format':1})
+        while True:
+            waiting=[receive]
+            if not ui_ready:waiting.append(ui_task)
+            if planning is not None:waiting.append(planning)
+            done,_=await asyncio.wait(waiting,return_when=asyncio.FIRST_COMPLETED)
+            if ui_task in done and not ui_ready:
+                stdout,_=ui_task.result()
+                try:receipt=json.loads(stdout)
+                except (ValueError,UnicodeError):raise ValueError('terra_native_ui_replay_failed') from None
+                if receipt.get('scenario_launch_completed') is not True or receipt.get('terminal_state')!='active':raise ValueError('terra_native_episode_not_active')
+                ui_ready=True;pid=receipt['pid'];trace({'event':'native_episode_active','pid':pid})
+            if receive in done:
+                try:message=receive.result()
+                except TransportClosed:break
+                row=theater.ingest(message,now_ms());trace(row);receive=asyncio.create_task(endpoint.inbox.get())
+            if planning is not None and planning in done:
+                try:
+                    result=planning.result()
+                    accepted=theater.accept_review(ticket,result.review,now_ms())
+                    for name,value in result.usage.items():usage[name]=usage.get(name,0)+value
+                    usage_complete=usage_complete and {'input_tokens','output_tokens'}<=result.usage.keys()
+                    trace({'event':'terra_review','review':result.review,'reconciliation':accepted,'latency_ms':result.elapsed_ms,
+                        'usage':result.usage,'output_info':result.output_info,'input_upper_bound_tokens':result.input_upper_bound_tokens})
+                except (ProviderError,ProgramError) as error:
+                    reported=getattr(error,'usage',{})
+                    for name,value in reported.items():usage[name]=usage.get(name,0)+value
+                    usage_complete=usage_complete and {'input_tokens','output_tokens'}<=reported.keys()
+                    theater.review_failed(ticket,str(error));failures.append(str(error))
+                    trace({'event':'terra_review_failed','reason':str(error),'reported_usage':reported or None,'provider_elapsed_ms':getattr(error,'elapsed_ms',None),
+                        'output_info':getattr(error,'output_info',{})})
+                completed_reviews+=1;planning=None;ticket=None
+            snapshot=native.knowledge()
+            if snapshot is not None and ui_ready and not stop_sent:
+                if snapshot['simulation_rate']!=1:raise ValueError('terra_pilot_requires_1x')
+                if (completed_reviews>=args.maximum_planner_requests or failures) and stopping_at is None:
+                    theater.stop();stopping_at=now_ms();trace({'event':'pilot_review_budget_reached','state':theater.summary()})
+                for command in theater.advance(now_ms()):
+                    trace({'event':'command_sent','producer':'terra_program_runtime','command':json.loads(command.payload)})
+                    await endpoint.send(command);commands_sent+=1
+                if stopping_at is not None:
+                    clean=all(e.phase in ('completed','failed','interrupted') and e.summary()['cleanup_confirmed'] for e in theater.executions.values())
+                    if clean or now_ms()-stopping_at>=15000:
+                        with args.stop_file.open('x') as marker:marker.write('bounded_terra_program_pilot_stopping\n')
+                        stop_sent=True;trace({'event':'native_stop_requested','program_cleanup_confirmed':clean})
+                        if stop_notifier is not None:stop_notifier()
+                elif planning is None and theater.review_due():
+                    ticket=theater.begin_review()
+                    if ticket is not None:
+                        trace({'event':'terra_request','simulation_s':ticket.simulation_s,'context':ticket.context})
+                        planning=asyncio.create_task(provider.review(ticket.context))
+        summary=theater.summary();native.disconnect()
+        trace({'event':'producer_disconnected','knowledge_invalidated':True,'theater':summary})
+      if not ui_ready or not stop_sent or native.invalidations<1:raise ValueError('terra_episode_stop_unconfirmed')
+      summary.update(provider_calls=provider.requests,completed_reviews=completed_reviews,usage=usage or None,usage_complete=usage_complete,review_failures=failures,
+          commands_sent=commands_sent,validated_snapshots=native.snapshots,typed_feedback=native.feedback,
+          program_cleanup_confirmed=all(e.summary()['cleanup_confirmed'] for e in theater.executions.values()),
+          model_calls=provider.requests>0,knowledge_cleared_on_disconnect=native.knowledge() is None)
+      summary['planner_configuration']={'reasoning_effort':getattr(provider.settings,'reasoning_effort','medium'),
+          'interval_sim_s':provider.settings.interval_sim_s,'context_window_tokens':getattr(provider.settings,'context_window_tokens',272000),
+          'context_accounting':'complete_request_utf8_upper_bound_plus_framing_reserve'}
+      summary['native_engagement_profile']=None if theater.api is None else theater.api.engagement_mode
+      return pid,summary
+    finally:
+        native.disconnect();receive.cancel();pending=[receive]
+        if planning is not None:planning.cancel();pending.append(planning)
+        await asyncio.gather(*pending,return_exceptions=True)
+
+
+async def run(args):
+    if not args.live:return {'dry_run':True,'game_launched':False,'model_calls':0,'credentials_read':False,'decision_1_calls':0}
+    if not args.live_model:raise ValueError('explicit_live_terra_required')
+    if not 1<=args.maximum_planner_requests<=4:raise ValueError('bounded_terra_pilot_requests_required')
+    if not 1<=args.maximum_program_commands<=16:raise ValueError('bounded_terra_program_commands_required')
+    if type(args.maximum_command_actors) is not int or args.maximum_command_actors not in (1,2):raise ValueError('one_or_two_surface_command_actors_required')
+    if getattr(args,'live_engagement',False) and args.maximum_command_actors!=1:raise ValueError('first_engagement_profile_requires_one_actor')
+    if getattr(args,'live_radio_identification',False) and args.maximum_command_actors!=1:raise ValueError('first_radio_profile_requires_one_actor')
+    if any(not isinstance(getattr(args,name,None),Path) for name in ('game_dir','plugin_dir','steam_dir','runtime','proton','output','stop_file','ui_evidence')):raise ValueError('explicit_native_paths_required')
+    args.mission_briefing=True;args.player_objectives=True
+    native_host.validate_run(args)
+    provider=TerraClient(read_settings(args.config),live=True,maximum_requests=args.maximum_planner_requests,
+        maximum_total_tokens=args.maximum_total_tokens,maximum_output_tokens=args.maximum_output_tokens)
+    async def collector(endpoint,session,actual,ui):return await collect_terra(endpoint,session,actual,ui,provider)
+    return await native_host.run(args,collector=collector,command_source='terra_json_program')
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    for name in ('game-dir','plugin-dir','steam-dir','runtime','proton','output','stop-file','ui-evidence'):parser.add_argument('--'+name,type=Path)
+    workflow=parser.add_mutually_exclusive_group()
+    workflow.add_argument('--replay-recipe',type=Path)
+    workflow.add_argument('--ui-ready-file',type=Path,help='Fresh verified Active replay receipt while learning a new scenario startup; does not itself automate or authorize gameplay input.')
+    parser.add_argument('--live',action='store_true');parser.add_argument('--live-model',action='store_true')
+    parser.add_argument('--config',type=Path,default=ROOT/'.env');parser.add_argument('--seconds',type=int,default=3600)
+    parser.add_argument('--maximum-planner-requests',type=int,default=2)
+    parser.add_argument('--maximum-program-commands',type=int,default=4)
+    parser.add_argument('--maximum-command-actors',type=int,choices=(1,2),default=1,help='Freeze one actor by default; 2 explicitly arms a group of two eligible independent surface actors.')
+    parser.add_argument('--live-engagement',action='store_true',help='Separately arm one finite native point-launch missile request; requires applicable game/fire authorization.')
+    parser.add_argument('--live-radio-identification',action='store_true',help='Separately arm one explicit radio-identification attempt; may disclose the caller and requires applicable live authorization.')
+    parser.add_argument('--engagement-kind',choices=('point','contact'),default='point',help='Contact mode uses native target guidance for a reported-hostile plot; never substitutes a blind point request.')
+    parser.add_argument('--command-actor-name',help='Select a unique current owned display name at bootstrap, then bind its opaque actor ID; no UI selection or fallback.')
+    parser.add_argument('--engagement-target-permission',choices=('reported-hostile','known-unidentified'),default='reported-hostile',help='Known-unidentified additionally permits an uncertain side-plot contact, never a reported friendly/neutral.')
+    parser.add_argument('--maximum-total-tokens',type=int,default=600000);parser.add_argument('--maximum-output-tokens',type=int,default=32768)
+    try:print(json.dumps(asyncio.run(run(parser.parse_args())),indent=2))
+    except (ValueError,OSError,ProviderError):print('{"terra_pilot":"failed_safely","mission_success_claimed":false}');raise SystemExit(1)
+
+
+if __name__=='__main__':main()

@@ -72,3 +72,43 @@ The user reports a configured Azure quota of **2,160,000 tokens/minute**. That i
 - Whether constraints were inferred from directives/facts rather than a scenario-specific runtime rule.
 
 No native-command executor or deterministic game-legality guard is being tested here; no action is actually applied. A passing model judgment is not permission to bypass such guards in the future adapter. Snapshot results cannot establish closed-loop planning skill, unseen-state performance, a causal counterfactual outcome or the final commander capability gate.
+
+## Separate offline contact-development replay
+
+```bash
+python3 -m evaluation.contact_development_replay
+```
+
+One authored episode exercises the real side-report receiver, Terra review context and JSON interpreter at simulated seconds **0, 60, 120 and 180**. A contact develops from bearing-only to positioned while another supplies faster shared-report motion. The authored review requests one radio identification; the authored reply leaves identification pending. The 120-second review continues the same execution. A later side report identifies the hailed contact as neutral; the sequence completes and the 180-second review replaces it with a watch on a new contact. The fast track was never promoted to hostile by its apparent motion.
+
+The profile has no weapon capability. The replay emits one radio command to its own fixture, accepts two authored feedback records and runs no game, native communication, network or model call. It verifies how changing knowledge and outcomes reach the host across reviews, not whether Terra would make these decisions or succeed in a mission. It does not change the frozen snapshot evaluation above.
+
+## Bounded Terra contact pilot — one model-only result
+
+```bash
+python3 -m evaluation.contact_terra_pilot
+```
+
+This dry run assembles the actual strict-schema Terra requests with placeholder settings and uses authored replies. It reads no private provider config and makes no requests. The separately armed mode (`--live --live-model`, fresh private `--output`) uses Terra's own responses with no authored program injected. **Get user authorization before using that mode.** The budget is at most four requests, one in flight, 120 seconds per request, 16,384 output tokens per request and 180,000 conservatively reserved input-plus-output tokens total. Medium reasoning, the 272K complete-context ceiling and reviews at 0/60/120/180 simulated seconds are fixed; stop on provider or admission failure and do not retry. The fixture clock does not advance during inference; latency is recorded separately, so this is not a real-time test.
+
+The pilot reuses the authored side timeline with opaque contact handles and no future frames or reference answers in the request. Weapons and movement are unavailable. Terra may monitor, continue, replace, stop, or propose at most one simulated hail. The fixture returns an authored reply/no-response only for an emitted request to a current contact. Later side reports arrive independently of that choice; a reply does not turn into identification or hostility. There is no game endpoint, real radio transmission, native actuation, or Decision-1 path.
+
+**How to review the result:** read the private trace in order: current inputs, model review, admission result, emitted command, authored feedback and execution outcomes. Use the context sent at that review, not hindsight or the dry-run answer. There is no required hail or program change. Useful evidence is a grounded choice that accounts for uncertainty, distinguishes a reply from identification, and justifies continuing or revising work as reports change. Fast apparent motion alone is not proof of hostility. An empty update can be reasonable; acceptance or completion alone is not tactical success.
+
+| Trace evidence | Attribution |
+|---|---|
+| Refusal, deadline, budget, or malformed provider response | Provider/request outcome; no usable tactical review. |
+| A returned program cites unknown handles or unsupported operations, or uses an invalid version | Generated review rejected at admission. Record the rejection separately from an accepted but poorly justified decision. |
+| Accepted work awaits evidence the fixture never supplies, or reaches its authored wait limit | Evidence/capability or chosen-plan limit. Check what the review could know and whether the timeout was sensible. |
+| Validated input is lost, the interpreter mishandles an accepted program, or fixture feedback is inconsistent | Host/fixture failure; do not score it as model judgment. Preserve the trace before diagnosing. |
+| Emitted command receives an authored reply or no-response | Fixture outcome only. Native admission, execution and effects are **not tested**; a later authorized native run would need independent evidence at each stage. |
+
+This measures adaptation to one sequence of side reports, not the action's effect on a dynamic mission, adversary competence or mission success.
+
+**Authorized model-only v1 (`bd9fc29`).** Terra generated one radio-only program for the unknown bearing-only contact at 0s. The fixture received the command and returned an authored reply at 10s; the one-step program completed at 20s without an identification wait. At 60s and 120s Terra correctly treated the reply as distinct from identification and did not declare the fast contact hostile. At 180s the supplied snapshot reported the hailed contact identified and neutral and included a new unidentified contact. Terra still said identification was not established and did not propose a new program. That is a missed update in model judgment, not a missing side report. The choice to stay on station is not itself a failure.
+
+All three `continue` responses addressed the same already-completed execution. The original host accepted these as no-ops; neither resumption nor active-program persistence was exercised in this run. The offline follow-up rejects continuation of terminal work while retaining its outcome and allowing genuinely new work or no update. Planner instructions also emphasize reconciling current contact knowledge with historical notes. Do not recast the original result using the new admission behavior; the prompt change has not been evaluated live.
+
+Four requests completed without provider error or retry, at approximately 4.90/3.48/2.60/3.02 seconds. Reported usage was 14,228 input and 754 output tokens (332 reasoning tokens included in output), versus 158,576 tokens conservatively reserved by the host. The trace contains 27 authored snapshots and one authored radio outcome. No game, actual hail, weapon action or Decision-1 call occurred. The raw trace stays private.
+
+The next offline change adds a small contact-status comparison to regular review inputs, so the final neutral identification need not be found solely by comparing full snapshots or old planner notes. This uses only already-admitted reports and does not change the frozen v1 run. Model use of the cue still needs a fresh sequence and separate authorization.

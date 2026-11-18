@@ -1,0 +1,73 @@
+"""Offline Responses/schema/budget checks, not another connectivity probe."""
+import asyncio
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
+from sea_power_ai.terra_provider import ProviderError,TerraClient,TerraSettings,read_settings
+from test_command_program import example
+from test_theater import review
+
+
+def settings():return TerraSettings('https://authored-test.services.ai.azure.com/openai/v1','authored-placeholder')
+
+
+def response(value=None):
+    return {'status':'completed','output':[{'type':'message','content':[{'type':'output_text','text':json.dumps(value or review(example()))}]}],
+        'usage':{'input_tokens':100,'output_tokens':200}}
+
+
+class FakeClient(TerraClient):
+    def __init__(self,payload=None,**kwargs):super().__init__(settings(),**kwargs);self.payload=payload or response();self.body=None
+    async def _request(self,body):self.body=json.loads(body);return json.dumps(self.payload).encode(),{},200
+
+
+class TerraProviderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_medium_strict_program_schema_and_complete_context_accounting(self):
+        client=FakeClient(live=True,maximum_requests=1)
+        context={'directives':'Authored mission','current_snapshot':{'simulation_s':60},'memory':[{'historical':True,'text':'Prior assumption.'}]}
+        result=await client.review(context);body=client.body
+        self.assertEqual(body['reasoning'],{'effort':'medium'});self.assertTrue(body['text']['format']['strict'])
+        self.assertIn('program',body['text']['format']['schema']['$defs']);self.assertIn('Prior assumption.',body['input'][0]['content'])
+        self.assertFalse(body['store']);self.assertNotIn('previous_response_id',body)
+        self.assertNotIn(settings().api_key,json.dumps(body));self.assertNotIn(settings().api_key,repr(settings()))
+        self.assertGreater(result.input_upper_bound_tokens,len(json.dumps(context)))
+        with self.assertRaisesRegex(ProviderError,'budget_exceeded'):await client.review(context)
+
+    async def test_no_live_flag_and_oversized_assembled_input_make_no_request(self):
+        client=FakeClient()
+        with self.assertRaisesRegex(ProviderError,'explicit_live_terra_required'):await client.review({})
+        self.assertIsNone(client.body)
+        client=FakeClient(live=True)
+        with self.assertRaisesRegex(ProviderError,'terra_context_budget_exceeded'):await client.review({'cached_history':'x'*272000})
+        self.assertIsNone(client.body);self.assertEqual(client.requests,0)
+
+    async def test_refusal_truncation_and_one_inflight_have_no_fallback_model(self):
+        for payload in ({'status':'incomplete','output':[]},{'status':'completed','output':[{'type':'message','content':[{'type':'refusal','refusal':'untrusted echoed text'}]}]}):
+            with self.assertRaises(ProviderError):await FakeClient(payload,live=True).review({})
+        entered=asyncio.Event();released=asyncio.Event()
+        class Blocked(FakeClient):
+            async def _request(self,body):entered.set();await released.wait();return await super()._request(body)
+        client=Blocked(live=True);task=asyncio.create_task(client.review({}));await entered.wait()
+        with self.assertRaisesRegex(ProviderError,'already_in_flight'):await client.review({})
+        released.set();await task;self.assertEqual(client.requests,1)
+
+    async def test_incomplete_response_preserves_safe_reason_and_actual_usage(self):
+        payload={'status':'incomplete','incomplete_details':{'reason':'max_output_tokens'},'output':[{'type':'reasoning','encrypted_content':'authored opaque placeholder'}],
+            'usage':{'input_tokens':1200,'output_tokens':8192,'output_tokens_details':{'reasoning_tokens':8192}}}
+        with self.assertRaises(ProviderError) as raised:await FakeClient(payload,live=True).review({})
+        self.assertEqual(str(raised.exception),'terra_response_incomplete_max_output_tokens')
+        self.assertEqual(raised.exception.usage,{'input_tokens':1200,'output_tokens':8192,'reasoning_tokens':8192})
+        self.assertEqual(raised.exception.output_info['output_text_chars'],0)
+        self.assertNotIn('authored opaque placeholder',json.dumps(raised.exception.output_info))
+        self.assertIsNotNone(raised.exception.elapsed_ms)
+
+    def test_saved_settings_names_load_without_decision1_configuration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'authored.env';path.write_text('planner_endpoint="https://authored-test.openai.azure.com/openai/v1"\napi_key="authored-placeholder"\nplanner_reasoning_effort="medium"\nplanner_context_window_tokens=272000\nplanner_interval_sim_s=60\n')
+            configured=read_settings(path)
+        self.assertEqual(configured.deployment,'gpt-6.1-terra');self.assertEqual(configured.interval_sim_s,60)
+        with self.assertRaises(ProviderError):TerraSettings(settings().endpoint,settings().api_key,context_window_tokens=1000000)

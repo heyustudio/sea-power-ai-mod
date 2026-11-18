@@ -1,0 +1,109 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Text;
+using SeaPowerAi.Adapter.Core;
+using SeaPowerAi.Contracts;
+
+namespace SeaPowerAi.Experiment.Tests
+{
+    public static class RadioIdentificationChecks
+    {
+        private static void Check(bool value,string label) {if (!value) throw new Exception("Radio identification: "+label);}
+        private static (SeaPower.Taskforce,SeaPower.Vessel,SeaPower.Vehicle,SeaPower.Vessel,NativePlayerObservationSource,NativeSurfaceNavigation,NativeRadioIdentification) World(bool armed=true)
+        {
+            var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();var caller=new SeaPower.Vessel();side._taskforceUnits.Add(caller);
+            var contact=(SeaPower.Vehicle)side.PlottingTable.Vehicles[0]!;var target=new SeaPower.Vessel {Owned=false};target.IdentityName.Value="private target name";
+            contact.AllowExecutionTargetRead=true;contact.ExecutionTarget=target;
+            SeaPower.RadioFixture.Reset();var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"authored-radio",allowSurfaceCommands:true,enableRadioIdentification:armed);
+            var first=source.Capture();var nav=new NativeSurfaceNavigation(Assembly.GetExecutingAssembly(),source,requireExplicitSelection:true);
+            Check(nav.TrySelectActor(first.SceneGeneration,first.Observation!.OwnUnits[0].ActorId,out _),"explicit current owned caller selected");
+            return (side,caller,contact,target,source,nav,new NativeRadioIdentification(Assembly.GetExecutingAssembly(),source));
+        }
+        public static void Run()
+        {
+            foreach (int response in new[] {1,2,3})
+            {
+                var (side,caller,contact,target,source,nav,radio)=World();target._ai!.CurrentCompliance=(SeaPower.AI.Compliance)response;
+                contact.BearingFan=new SeaPower.FanDisplay();contact.ThrowOnEstimate=true; // Radio needs a current plot, not an invented fix.
+                var capture=source.Capture(1000);nav.ProjectCapabilities(capture.Observation!);radio.ProjectCapabilities(capture.Observation!);
+                Check(SeaPower.Vehicle.ExecutionTargetReads==0 && SeaPower.RadioFixture.Reads==0,"capture/projection never reads target geometry/compliance or executes a request");
+                var broker=new SurfaceCommandBroker(nav,radio:radio);broker.Retain(capture.Observation!,1000);
+                var cmd=SurfaceCommandBrokerChecks.Command(capture.Observation!,"radio-request");cmd.Kind=CommandKind.RadioIdentify;cmd.Waypoints=null;cmd.NavigationPolicy=NavigationPolicy.Unspecified;cmd.TrackId="track-7001";
+                Check(broker.Submit(ContractJson.Encode(cmd),1001).Stage==FeedbackStage.Queued && SeaPower.RadioFixture.Reveals.Count==0,"worker never invokes native communication");
+                CommandFeedback? result=null;
+                Check(broker.ApplyNext(1002) && broker.TryTakeFeedback(out result) && result!.Stage==FeedbackStage.Completed && result.TaskId==null &&
+                    result.RadioIdentification!.Outcome==(response==1 ? RadioIdentificationOutcome.NoResponse : response==2 ? RadioIdentificationOutcome.Refused : RadioIdentificationOutcome.ReplyReceived),"typed communication outcome, not a fictional owned task");
+                var pair=SeaPower.RadioFixture.Reveals[0];Check(ReferenceEquals(pair.Item1,target) && ReferenceEquals(pair.Item2,caller),"caller disclosed first, even when ignored or refused");
+                Check(SeaPower.RadioFixture.Reveals.Count==(response==3 ? 2 : 1),"target disclosure only after a compliant reply");
+                if (response==3) Check(ReferenceEquals(SeaPower.RadioFixture.Reveals[1].Item1,caller) && ReferenceEquals(SeaPower.RadioFixture.Reveals[1].Item2,target),"reply reveals the requested target back to the caller");
+                Check(contact.ReportedRelation==SeaPower.RelationsState.Unknown && !contact.Identified.Value,"adapter never assigns identification or hostile belief itself");
+                string json=Encoding.UTF8.GetString(ContractJson.Encode(result!));Check(ContractValidation.Feedback(ContractJson.Decode<CommandFeedback>(ContractJson.Encode(result!)))==null && !json.Contains("private target name") && !json.Contains("Compliance") && !json.Contains("position"),"typed result roundtrip contains no hidden identity/compliance/pose");
+                result!.RadioIdentification!.Outcome=RadioIdentificationOutcome.Unavailable;
+                var duplicate=broker.Submit(ContractJson.Encode(cmd),1003);
+                Check(duplicate.Stage==FeedbackStage.Completed && duplicate.RadioIdentification!.Outcome==(response==1 ? RadioIdentificationOutcome.NoResponse : response==2 ? RadioIdentificationOutcome.Refused : RadioIdentificationOutcome.ReplyReceived) && !broker.ApplyNext(1003),"same command ID preserves detached typed outcome and cannot repeat disclosure");
+                cmd.CommandId="second-attempt";broker.Submit(ContractJson.Encode(cmd),1004);broker.ApplyNext(1005);broker.TryTakeFeedback(out var spent);
+                Check(spent!.Stage==FeedbackStage.Rejected && spent.ReasonCode=="radio_request_budget_exhausted" && radio.RequestsIssued==1,"native budget holds against an older eligible DTO");
+                Check(broker.TryStop(out _) && caller.EngagementRemoveCalls==0 && caller._userRoot.AddCalls==0,"no navigation/weapon mutation or cleanup of irreversible communication");
+                Check(SeaPower.ObjectBase.ForeignPositionReads==0 && SeaPower.ObjectBase.ForeignIdentityReads==0,"no hidden geographic/class/name DTO fallback");
+            }
+            // Same coarse communication failure for LOS and horizon; no hidden range/obstacle oracle.
+            foreach (bool los in new[] {false,true})
+            {
+                var (_,_,_,_,source,_,radio)=World();SeaPower.RadioFixture.Los=los;SeaPower.RadioFixture.Distance=121;
+                var row=source.Capture().Observation!;
+                Check(radio.TryRequest(row.SceneGeneration,row.OwnUnits[0].ActorId,"track-7001",out var outcome,out _) && outcome==RadioIdentificationOutcome.CommunicationFailed && SeaPower.RadioFixture.Reveals.Count==0,"LOS and1.2 native radio-horizon gates precede disclosure");
+            }
+            {
+                var (_,_,_,target,source,_,radio)=World();target.Submerged=true;var row=source.Capture().Observation!;
+                Check(radio.TryRequest(row.SceneGeneration,row.OwnUnits[0].ActorId,"track-7001",out var outcome,out _) && outcome==RadioIdentificationOutcome.Unavailable && SeaPower.RadioFixture.Reads==0,"hidden submerged state yields only unavailable, never compliance/identity");
+            }
+            {
+                var (_,_,_,_,source,_,radio)=World();SeaPower.RadioFixture.ThrowAfterReveal=true;var row=source.Capture().Observation!;
+                Check(radio.TryRequest(row.SceneGeneration,row.OwnUnits[0].ActorId,"track-7001",out var outcome,out _) && outcome==RadioIdentificationOutcome.EffectsUnconfirmed && radio.RequestsIssued==1 && SeaPower.RadioFixture.Reveals.Count==1,"partial native effects remain unconfirmed and consume the attempt");
+            }
+            foreach (string change in new[] {"unarmed","foreign_caller","removed_contact","foreign_plot","reused_id","lost_authority","no_control","scene_changed"})
+            {
+                var (side,caller,contact,_,source,_,radio)=World(change!="unarmed");var row=source.Capture().Observation!;string actor=row.OwnUnits[0].ActorId;
+                if (change=="foreign_caller") actor="foreign";
+                if (change=="removed_contact") side.PlottingTable.Vehicles.Clear();
+                if (change=="foreign_plot") contact.ReportingSide=new SeaPower.Taskforce();
+                if (change=="reused_id") contact.Id++;
+                if (change=="lost_authority") caller.Owned=false;
+                if (change=="no_control") caller.HasControl=false;
+                if (change=="scene_changed") source.Invalidate();
+                Check(!radio.TryRequest(row.SceneGeneration,actor,"track-7001",out _,out _) && SeaPower.RadioFixture.Reveals.Count==0 && SeaPower.Vehicle.ExecutionTargetReads==0,"current authority/contact before native target resolution: "+change);
+            }
+            Console.WriteLine("Radio-identification checks passed (authored native doubles; no game/hail/model).");
+        }
+    }
+}
+
+namespace SeaPower
+{
+    public static class RadioFixture
+    {
+        public static bool Los=true,ThrowAfterReveal;public static float Distance=100;public static int Reads;
+        public static List<(ObjectBase,ObjectBase)> Reveals=new List<(ObjectBase,ObjectBase)>();
+        public static void Reset() {Los=true;ThrowAfterReveal=false;Distance=100;Reads=0;Reveals.Clear();}
+    }
+    public sealed class AI
+    {
+        public enum Compliance {Ignore=1,Refuse=2,Follow=3}
+        private Compliance response=Compliance.Follow;
+        public Compliance CurrentCompliance {get {RadioFixture.Reads++;return response;}set {response=value;}}
+    }
+    public sealed class Biologic : ObjectBase {}
+    public struct LineOfSightResult {public bool _los;}
+    public static class TerrainUtils {public static LineOfSightResult IsLineOfSightBetween(ObjectBase a,ObjectBase b,float height)=>new LineOfSightResult {_los=RadioFixture.Los};}
+    public static class RadarCalculator
+    {
+        public static float GetCommPosition(ObjectBase actor)=>10;
+        public static float getRadarHorizon(float a,float b,bool radar,float terrain)=>100;
+    }
+}
+
+namespace UnityEngine
+{
+    public sealed class Transform {public Vector3 position {get;}=new Vector3();}
+}
