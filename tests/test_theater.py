@@ -114,6 +114,41 @@ class TheaterTests(unittest.TestCase):
         fresh=session.api.motion_facts(session.native.knowledge(),session.motion_samples)[0]
         self.assertIsNone(fresh['course_over_ground_estimate_true_deg'])
 
+    def test_contact_changes_compare_review_inputs_not_motion_or_planner_notes(self):
+        session,row=self.session();contact=row['contacts'][0];track=contact['track_id']
+        contact.update(affiliation=0,affiliation_basis=0)
+        contact['details']['identification']=1
+        self.observe(session,row,31)
+        first=session.begin_review()
+        self.assertEqual(first.context['contact_changes_since_review']['changes'],[])
+        session.accept_review(first,{'review_summary':'Unidentified contact.','group_updates':[]},31000)
+        # A newer side report arrives independently of the earlier planner note.
+        contact.update(affiliation=2,affiliation_basis=4)
+        contact['details']['identification']=3
+        self.observe(session,row,75)
+        self.assertFalse(session.review_due())
+        self.observe(session,row,91)
+        ticket=session.begin_review();changes=ticket.context['contact_changes_since_review']
+        self.assertEqual(changes,{'baseline_sim_s':31,'changes':[{'track_id':track,
+            'previous':{'affiliation':'unknown','identification':'detected'},'current':{'affiliation':'neutral','identification':'identified'}}],
+            'omitted_count':0})
+        session.accept_review(ticket,{'review_summary':'No new orders.','group_updates':[]},91000)
+        contact['position_estimate']['longitude_deg']+=.01
+        self.observe(session,row,151)
+        self.assertEqual(session.begin_review().context['contact_changes_since_review']['changes'],[])
+        session.ingest(frame(MessageKind.INVALIDATE,invalidation(row)),151001)
+        self.assertIsNone(session.last_review_contacts)
+
+    def test_contact_change_limit_prioritizes_reported_status_over_new_tracks(self):
+        session,row=self.session();first=session.begin_review()
+        session.accept_review(first,{'review_summary':'Observe.','group_updates':[]},100)
+        contact=row['contacts'][0];contact['details']['identification']=1
+        row['contacts'].extend(dict(contact,track_id=f'new-{n}') for n in range(35))
+        self.observe(session,row,90)
+        delta=session.begin_review().context['contact_changes_since_review']
+        self.assertEqual((len(delta['changes']),delta['omitted_count']),(32,4))
+        self.assertEqual(delta['changes'][0]['track_id'],contact['track_id'])
+
     def test_overdue_reviews_coalesce_without_a_backlog_or_action_ttl(self):
         session,row=self.session();old=session.begin_review();self.observe(session,row,300)
         self.assertIsNone(session.begin_review())

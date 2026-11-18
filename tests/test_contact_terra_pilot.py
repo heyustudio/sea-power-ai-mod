@@ -59,8 +59,14 @@ class ContactTerraPilotTests(unittest.IsolatedAsyncioTestCase):
         result = await runner.pilot(alternative, reports.append)
         self.assertIsNone(result['failure'])
         self.assertEqual(result['fixture_radio_attempts'], 1)
-        last_contacts = next(e['context']['current_snapshot']['contacts'] for e in reports if e['event'] == 'review_input' and e['simulation_s'] == 180)
-        self.assertEqual(next(c for c in last_contacts if c['track_id'] == runner.TRACKS[runner.CALL])['affiliation'], 2)
+        last = next(e['context'] for e in reports if e['event'] == 'review_input' and e['simulation_s'] == 180)
+        self.assertEqual(next(c for c in last['current_snapshot']['contacts'] if c['track_id'] == runner.TRACKS[runner.CALL])['affiliation'], 2)
+        self.assertEqual(last['contact_changes_since_review'], {'baseline_sim_s':120,'changes':[
+            {'track_id':runner.TRACKS[runner.CALL],'previous':{'affiliation':'unknown','identification':'detected'},
+             'current':{'affiliation':'neutral','identification':'identified'}},
+            {'track_id':runner.TRACKS[runner.NEW],'presence':'present_now'},
+            {'track_id':runner.TRACKS[runner.FAST],'presence':'absent_now'},
+        ],'omitted_count':0})
 
     async def test_provider_failure_and_rejected_generated_operation_are_separate(self):
         async def failed(_context):

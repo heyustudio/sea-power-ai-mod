@@ -10,6 +10,26 @@ from .program_surface import MOTION_HISTORY_FRAMES,SurfaceProgramApi
 from .transport import MessageKind
 
 
+def contact_states(snapshot):
+    return {c['track_id']:(c['affiliation'],c.get('details',{}).get('identification',0)) for c in snapshot['contacts']}
+
+
+def contact_changes(previous,current):
+    if previous is None:return {'changes':[],'omitted_count':0}
+    baseline,old=previous
+    def named(state):
+        affiliation,identification=state
+        return {'affiliation':('unknown','friendly','neutral','hostile')[affiliation],
+                'identification':('unknown','detected','classified','identified')[identification]}
+    # Changes in what the side knows take precedence over churn in the contact list.
+    changes=[{'track_id':track,'previous':named(old[track]),'current':named(report)} for track,report in current.items()
+             if track in old and old[track]!=report]
+    changes.extend({'track_id':track,'presence':'present_now'} for track in sorted(current.keys()-old.keys()))
+    changes.extend({'track_id':track,'presence':'absent_now'} for track in sorted(old.keys()-current.keys()))
+    limit=32
+    return {'baseline_sim_s':baseline,'changes':changes[:limit],'omitted_count':max(0,len(changes)-limit)}
+
+
 @dataclass(frozen=True)
 class ReviewTicket:
     identity:str
@@ -30,6 +50,7 @@ class TheaterSession:
         self.retired=deque(maxlen=8)
         self.motion_samples=deque(maxlen=MOTION_HISTORY_FRAMES)
         self.contact_motion=ContactMotionHistory()
+        self.last_review_contacts=None
 
     def _event(self,kind,simulation_s,**values):
         self.event_sequence+=1;self.events.append({'sequence':self.event_sequence,'simulation_s':simulation_s,'event':kind,**values})
@@ -38,6 +59,7 @@ class TheaterSession:
         row=self.native.consume(message)
         if message.kind==MessageKind.PROFILE:
             self.api=SurfaceProgramApi(row);self.motion_samples.clear();self.contact_motion.clear()
+            self.last_review_contacts=None
         elif message.kind==MessageKind.OBSERVATION:
             epoch=(row['session_id'],row['scene_generation'])
             if self.epoch is not None and epoch!=self.epoch:
@@ -49,6 +71,7 @@ class TheaterSession:
                 self.event_sequence=self.reviewed_event_sequence=0;self.next_review=None
                 self.motion_samples.clear()
                 self.contact_motion.clear()
+                self.last_review_contacts=None
             self.epoch=epoch
             self.contact_motion.observe(row)
             if self.api is not None and (not self.motion_samples or row['simulation_s']>self.motion_samples[-1][0]):
@@ -60,6 +83,7 @@ class TheaterSession:
         elif message.kind==MessageKind.INVALIDATE:
             self.motion_samples.clear()
             self.contact_motion.clear()
+            self.last_review_contacts=None
             for execution in self.executions.values():execution.stop('knowledge_invalidated')
         return row
 
@@ -90,8 +114,11 @@ class TheaterSession:
         snapshot=self.native.knowledge();groups=self.groups()
         if not groups:return None
         motion=self.api.motion_facts(snapshot,self.motion_samples)
+        contacts=contact_states(snapshot)
         events=[event for event in self.events if event['sequence']>self.reviewed_event_sequence]
         context={'directives':self.directives,'current_snapshot':snapshot,
+            'contact_changes_since_review':contact_changes(self.last_review_contacts,contacts),
+            'contact_changes_semantics':'Compares reported identification and affiliation with the last review input. Presence is relative to those two snapshots; absence does not mean destruction. This is not a complete event history. The current snapshot is authoritative.',
             'groups':[{'group_id':scope.group_id,'actor_ids':sorted(scope.actors),'supported_operations':sorted(scope.operations)} for scope in groups.values()],
             'own_motion_facts':motion,
             'contact_motion_facts':self.contact_motion.facts(snapshot),
@@ -121,6 +148,7 @@ class TheaterSession:
                 'branch':'Use typed reported conditions; unknown is not a false/else decision.',
                 'limitations':'One logical group with one or explicitly armed two independent surface actors. Engagement and radio_identify are available ONLY in their declared separately armed single-actor profiles. No formation/speed/aircraft launch/stock VID or arbitrary target-object/identity-reveal APIs. Local arrival, a radio reply or program completion is not mission victory.'}}
         ticket=ReviewTicket(uuid.uuid4().hex,self.epoch,snapshot['simulation_s'],self.event_sequence,context)
+        self.last_review_contacts=(snapshot['simulation_s'],contacts)
         self.pending_review=ticket;self.next_review=snapshot['simulation_s']+self.interval
         return ticket
 
