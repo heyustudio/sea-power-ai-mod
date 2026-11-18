@@ -13,6 +13,7 @@ namespace SeaPowerAi.Experiment.Tests
             var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();var ship=new SeaPower.Vessel();side._taskforceUnits.Add(ship);
             ship.AmmunitionNameToAmmunitionDictionary.Add("authored-point-missile",new SeaPower.Ammunition());ship.AmmunitionAmountDictionary.Add("authored-point-missile",2);
             ship.AmmunitionNameToAmmunitionDictionary.Add("authored-target-required",new SeaPower.Ammunition { _ap=new SeaPower.AmmunitionParameters {_targetRequired=true}});
+            ship.AmmunitionNameToAmmunitionDictionary.Add("authored-sarh",new SeaPower.Ammunition { _ap=new SeaPower.AmmunitionParameters {_targetRequired=false,GuidanceRequiresTarget=true}});
             var contact=(SeaPower.Vehicle)side.PlottingTable.Vehicles[0]!;contact.ReportedRelation=SeaPower.RelationsState.Hostile;
             var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"authored-engagement",allowSurfaceCommands:true,surfaceEngagementMode:mode);
             var first=source.Capture();string actor=first.Observation!.OwnUnits[0].ActorId;
@@ -23,7 +24,7 @@ namespace SeaPowerAi.Experiment.Tests
         public static void Run()
         {
             var (ship,contact,source,native,scene,actor,_)=World();var weapons=native.CaptureWeapons(scene,actor);
-            Check(weapons.Known && weapons.Entries.Length==1 && weapons.Entries[0].AvailableRounds==2,"bounded owned point-capable missile offer, not selected UI ammunition");
+            Check(weapons.Known && weapons.Entries.Length==1 && weapons.Entries[0].AvailableRounds==2,"native target-requirement predicate excludes guided missiles even when their raw targetRequired flag is false");
             string weapon=weapons.Entries[0].WeaponId;
             Check(native.TryStart(scene,actor,"track-7001",weapon,out string task,out _) && ship._currentEngageTasks.Count==1,"finite native point request admitted");
             var created=ship._currentEngageTasks[0];
@@ -103,6 +104,7 @@ namespace SeaPower
         public Ammunition.Type _type=Ammunition.Type.Missile;
         public Ammunition.Target _targetType=Ammunition.Target.ASuW;
         public bool _targetRequired;
+        public bool GuidanceRequiresTarget;
         public string _displayedName {get;}="Authored point missile";
     }
     public static class Utils

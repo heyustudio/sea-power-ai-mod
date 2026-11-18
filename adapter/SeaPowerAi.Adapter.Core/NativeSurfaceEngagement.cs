@@ -34,10 +34,10 @@ public sealed class NativeSurfaceEngagement
     private readonly NativePlayerObservationSource source;
     private readonly Type vessel,submarine,defaultState;
     private readonly Member controllable,hasControl,formation,manual,stateMachine,currentState,course,courseValue,currentOrder,orderValue,orderType,
-        ammunition,ammunitionCount,entryKey,entryValue,parameters,ammoType,targetType,targetRequired,label,queue,shots,center;
+        ammunition,ammunitionCount,entryKey,entryValue,parameters,ammoType,targetType,label,queue,shots,center;
     private readonly object missileType,surfaceTarget;
     private readonly ConstructorInfo makeGeo,makeTask;
-    private readonly MethodInfo amount,toLocal,add,remove;
+    private readonly MethodInfo amount,requiresTarget,toLocal,add,remove;
     private readonly Dictionary<string,Weapon> weapons=new Dictionary<string,Weapon>(StringComparer.Ordinal);
     private long cacheScene;private int nextWeapon,issued;
     private Owned? owned;
@@ -59,7 +59,8 @@ public sealed class NativeSurfaceEngagement
         ammunition=Bind(actor,"AmmunitionNameToAmmunitionDictionary");ammunitionCount=Bind(ammunition.ValueType,"Count");
         Type pair=typeof(KeyValuePair<,>).MakeGenericType(typeof(string),ammo);entryKey=Bind(pair,"Key");entryValue=Bind(pair,"Value");
         parameters=Bind(ammo,"_ap");ammoType=Bind(parameters.ValueType,"_type");targetType=Bind(parameters.ValueType,"_targetType");
-        targetRequired=Bind(parameters.ValueType,"_targetRequired");label=Bind(parameters.ValueType,"_displayedName");
+        label=Bind(parameters.ValueType,"_displayedName");
+        requiresTarget=actor.GetMethod("DoesEngageRequiresTarget",new[] {parameters.ValueType}) ?? throw new MissingMethodException("explicit_weapon_target_requirement");
         missileType=Enum.Parse(ammoType.ValueType,"Missile");surfaceTarget=Enum.Parse(targetType.ValueType,"ASuW");
         queue=Bind(actor,"_currentEngageTasks");shots=Bind(request,"_shotsToFire");
         amount=actor.GetMethod("getAmmunitionAmountByName",new[] {typeof(string)}) ?? throw new MissingMethodException("owned_ammunition_amount");
@@ -107,7 +108,7 @@ public sealed class NativeSurfaceEngagement
         {
             string? code=entryKey.Read(entry) as string;object? ammo=entryValue.Read(entry);object? data=ammo==null ? null : parameters.Read(ammo);
             if (string.IsNullOrEmpty(code) || code!.Length>128 || data==null || !Equals(ammoType.Read(data),missileType) ||
-                !Equals(targetType.Read(data),surfaceTarget) || (bool)targetRequired.Read(data)!) continue;
+                !Equals(targetType.Read(data),surfaceTarget) || (bool)requiresTarget.Invoke(actor,new[] {data})!) continue;
             if (entries.Count==MaximumWeaponOptions) {result.ReasonCode="supported_weapon_limit";return result;}
             string key=actorId+":"+code;
             if (!weapons.TryGetValue(key,out var weapon))

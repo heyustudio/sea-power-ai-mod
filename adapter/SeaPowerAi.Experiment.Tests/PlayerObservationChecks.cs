@@ -361,6 +361,7 @@ namespace SeaPower
         public bool ThrowAfterEngagementAdd,EngagementRemoveNoop;
         public int EngagementAddCalls,EngagementRemoveCalls;
         public int getAmmunitionAmountByName(string name)=>AmmunitionAmountDictionary.TryGetValue(name,out int count) ? count : 0;
+        public bool DoesEngageRequiresTarget(AmmunitionParameters data)=>data._targetRequired || data.GuidanceRequiresTarget;
         public void AddEngageTask(EngageTask task) {EngagementAddCalls++;_currentEngageTasks.Add(task);if (ThrowAfterEngagementAdd) throw new Exception("authored partial admission");}
         public void RemoveEngageTask(EngageTask task) {EngagementRemoveCalls++;if (!EngagementRemoveNoop) _currentEngageTasks.Remove(task);}
     }
