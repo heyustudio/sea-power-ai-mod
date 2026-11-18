@@ -115,4 +115,4 @@ class SurfaceProgramApi:
              'native_salvo_processed_request_released_not_launch_proof','native_request_handed_off_not_launch_proof','native_point_request_absent_not_launch_proof','exact_native_gun_request_ended')
         radio=row.get('radio_identification');outcome=None if radio is None else RADIO_OUTCOMES[radio['outcome']-1]
         return OperationFeedback(row['command_id'],states[row['stage']],row.get('task_id'),row['reason_code'],released,
-            radio_outcome=outcome,interruption_check=row.get('interruption_check'))
+            radio_outcome=outcome,interruption_check=row.get('interruption_check'),simulation_s=row.get('simulation_s'))

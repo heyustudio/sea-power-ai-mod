@@ -249,6 +249,7 @@ class OperationFeedback:
     resource_released:bool=False
     radio_outcome:str|None=None
     interruption_check:str|None=None
+    simulation_s:float|None=None
 
 
 @dataclass
@@ -279,6 +280,7 @@ class Execution:
         self.command_count=0;self.final_phase='completed';self.cleanup_attempted=set()
         self.wait_timeout_fallbacks=0
         self.draining_gun=None;self.gun_drain_started_wall=None
+        self.last_terminal_feedback_sim=self.start_sim
 
     def _event(self,kind,**values):self.events.append({'event':kind,**values})
 
@@ -286,6 +288,8 @@ class Execution:
         result=self.commands.get(event.command_id)
         if result is None:return
         if result.state=='cancelled':return
+        if event.simulation_s is not None and event.state in ('completed','cancelled','rejected'):
+            self.last_terminal_feedback_sim=max(self.last_terminal_feedback_sim,event.simulation_s)
         exact_route_release=(result.operation=='navigate' and event.resource_released and
             event.task_id is not None and event.task_id==result.task_id and self.owned.get(event.task_id)==result.actor_id and
             event.reason=='native_interruption_exact_task_released' and event.interruption_check=='movement_owner_not_native_route')
@@ -394,6 +398,9 @@ class Execution:
             self.stop('program_budget_exceeded')
         if self.phase=='stopping':return self._cleanup(snapshot,now_ms)
         if self.pending is not None:return None
+        # Reliable feedback can arrive before its observation. An older view can
+        # describe a controller or capability that changed during the completed step.
+        if self.last_sim<self.last_terminal_feedback_sim:return None
         for _ in range(16):
             if not self.stack:
                 self.phase='stopping';self.reason='program_steps_finished';self.final_phase='completed'

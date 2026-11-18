@@ -162,3 +162,26 @@ class PointEngagementProgramTests(unittest.TestCase):
         self.assertEqual(summary['phase'],'completed');self.assertEqual(summary['commands_prepared'],1)
         self.assertTrue(summary['cleanup_confirmed']);self.assertTrue(summary['native_effects_may_continue'])
         self.assertFalse(summary['mission_success_claimed']);self.assertTrue(execution.results['released'].resource_released)
+
+    def test_native_handoff_waits_for_current_capability_before_next_step(self):
+        profile,row=point_engagement_fixture(SALVO_MODE);api=SurfaceProgramApi(profile)
+        raw=program(row['contacts'][0]['track_id']);raw['requirements']=['engage_contact','navigate']
+        steps=raw['body']['steps'];steps[0]['operation']='engage_contact'
+        steps[-1]=dict(type='call',operation='navigate',actor_id='actor-1',destination=POINT,result='transit')
+        execution=Execution(compile_program(raw,api.scope(row)),api,row,100)
+        salvo=json.loads(execution.advance(row,101).payload)
+        for stage,reason,t in ((3,'native_contact_request_admitted_not_launch',206.798),
+                               (8,'native_request_handed_off_not_launch_proof',207.814)):
+            row['simulation_s']=206.798
+            execution.receive(api.feedback(dict(command_id=salvo['command_id'],stage=stage,task_id='engagement-1',reason_code=reason,simulation_s=t)))
+            if stage==3:self.assertIsNone(execution.advance(row,102))
+        self.assertIsNone(execution.advance(row,103))  # The old snapshot still offers navigation.
+        row['simulation_s']=207.814;row['snapshot_sequence']+=1
+        row['own_units'][0]['navigation']={'availability':1,'reason':8}
+        self.assertIsNone(execution.advance(row,104))  # Current controller does not allow it.
+        self.assertEqual(execution.command_count,1)
+        row['simulation_s']+=1;row['snapshot_sequence']+=1
+        row['own_units'][0]['navigation']={'availability':2,'reason':1}
+        route=json.loads(execution.advance(row,105).payload)
+        self.assertEqual((route['kind'],route['source_snapshot_sequence']),(1,row['snapshot_sequence']))
+        self.assertIsNone(execution.advance(row,106));self.assertEqual(execution.command_count,2)
