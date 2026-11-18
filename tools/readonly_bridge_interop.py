@@ -30,6 +30,8 @@ async def probe(dotnet,assembly):
         motion=contact.get('reported_motion',{})
         if motion.get('source')!='local_detected_velocity' or abs(motion.get('speed_knots',0)-25)>.0001 or motion.get('covariance_native')!=[4,-1,9] or motion.get('state_age_sim_s')!=5 or motion.get('state_max_age_sim_s')!=10 or motion.get('state_epoch_source')!='detected_position':
             raise RuntimeError('reported_sensor_motion_mismatch')
+        if contact.get('shared_position_report')!={'position_estimate':{'latitude_deg':12,'longitude_deg':34},'age_sim_s':4,'position_std_dev_native':[.4,.1]}:
+            raise RuntimeError('shared_position_estimate_mismatch')
         # Never echo native IDs, payloads, private class codes or authentication material.
         if b'private_fixture_species' in json.dumps(knowledge).encode():raise RuntimeError('private_class_id_exposed')
         process.stdin.write(b'stop\n');await process.stdin.drain();process.stdin.close()
@@ -43,6 +45,7 @@ async def probe(dotnet,assembly):
                  'known_neutral_affiliation_preserved':True,'known_age_preserved':True,'generic_class_preserved':True,
                   'display_detail_and_ellipse_preserved':True,'unmapped_reports_remain_unknown':True,
                   'reported_motion_estimate_preserved':True,'state_freshness_separate_from_contact_age':True,
+                  'received_shared_position_preserved':True,
                 'private_ids_exposed':False,'knowledge_cleared_on_disconnect':True,'commands_executed':0,'game_calls':False,'model_calls':False}
     finally:
         session.disconnect();await service.close()

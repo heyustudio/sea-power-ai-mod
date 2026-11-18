@@ -6,8 +6,9 @@ using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
 namespace SeaPowerAi.Adapter.Core;
 
 /// <summary>
-/// Explicit local detected-velocity components only. No object/velocity cache, shared reported
-/// velocity or TrackComponent truth fallback. Bind once on a worker; capture-thread reads only.
+/// Local detected velocity and received shared position samples only.
+/// No sender traversal, shared payload velocity, object cache or TrackComponent truth fallback.
+/// Bind once on a worker; capture-thread reads only.
 /// Current-state position epochs accompany the estimate; they are NOT a velocity sample clock.
 /// </summary>
 internal sealed class PlayerPlotMotionReader
@@ -21,6 +22,8 @@ internal sealed class PlayerPlotMotionReader
     private readonly MethodInfo ageFrom;
     private readonly MethodInfo hasVehicle,getVehicle,hasVelocity,getVelocity,hasSelf,hasSharedFix,hasSharedReport;
     private readonly MethodInfo[] hasPosition,getPosition;
+    private readonly Member fixReport,fixHasReport,reportSelf,reportEpoch,reportMaxAge,reportPosition,latitude,longitude,reportError,major,minor;
+    private readonly MethodInfo getFix;
     private object? manager,currentSide,currentTable;
     private double ageDilation;
     public PlayerPlotMotionReader(Assembly game)
@@ -36,8 +39,13 @@ internal sealed class PlayerPlotMotionReader
         hasVehicle=ComponentMethod("HasComponent",component);getVehicle=ComponentMethod("GetComponentData",component);
         hasVelocity=ComponentMethod("HasComponent",motion);getVelocity=ComponentMethod("GetComponentData",motion);
         hasSelf=ComponentMethod("HasComponent",game.GetType("SeaPower.SelfTrack",true)!);
-        hasSharedFix=ComponentMethod("HasComponent",game.GetType("SeaPower.SharedSensorFix",true)!);
-        hasSharedReport=ComponentMethod("HasComponent",game.GetType("SeaPower.SharedSensorReport",true)!);
+        Type fix=game.GetType("SeaPower.SharedSensorFix",true)!,report=game.GetType("SeaPower.SharedSensorReport",true)!;
+        hasSharedFix=ComponentMethod("HasComponent",fix);getFix=ComponentMethod("GetComponentData",fix);
+        hasSharedReport=ComponentMethod("HasComponent",report);
+        fixReport=Bind(fix,"Report");fixHasReport=Bind(fix,"HasReport");
+        reportSelf=Bind(report,"IsSelfReport");reportEpoch=Bind(report,"Epoch");reportMaxAge=Bind(report,"MaxAge");
+        reportPosition=Bind(report,"Position");latitude=Bind(reportPosition.ValueType,"Latitude");longitude=Bind(reportPosition.ValueType,"Longitude");
+        reportError=Bind(report,"Error");major=Bind(reportError.ValueType,"MajorStdDev");minor=Bind(reportError.ValueType,"MinorStdDev");
         hasPosition=new MethodInfo[2];getPosition=new MethodInfo[2];epochs=new Member[2];maximumAges=new Member[2];tracks=new Member[2];
         for (int i=0;i<2;i++)
         {
@@ -69,14 +77,40 @@ internal sealed class PlayerPlotMotionReader
         object? current=world.Read();if (current==null || !(bool)created.Read(current)!) return;
         manager=entityManager.Read(current);currentSide=sideEntity.Read(side);currentTable=tableEntity.Read(table);ageDilation=Number(dilation.Read());
     }
-    public ContactReportedMotion? Read(object vehicle,double liveSeconds)
+    public ContactReportedMotion? Read(object vehicle,double liveSeconds,out SharedPositionReport? sharedPosition)
     {
+        sharedPosition=null;
         if (manager==null || !Finite(ageDilation) || ageDilation<=0) return null;
         object? record=entity.Read(vehicle);if (!Has(hasVehicle,record)) return null;
         object component=Data(getVehicle,record);
         if (!Equals(componentSide.Read(component),currentSide) || !Equals(componentTable.Read(component),currentTable) || !Equals(componentId.Read(component),vehicleId.Read(vehicle))) return null;
         object? estimate=state.Read(component);
-        if (Has(hasSelf,estimate) || Has(hasSharedFix,estimate) || Has(hasSharedReport,estimate) || !Has(hasVelocity,estimate)) return null;
+        if (Has(hasSelf,estimate)) return null;
+        // Receive attaches the selected report component to the plot record, not its
+        // CurrentState entity. A local estimate can coexist with a delivered report.
+        if (Has(hasSharedFix,record)) sharedPosition=ReadShared(record,liveSeconds);
+        return ReadEstimate(estimate,liveSeconds);
+    }
+    private SharedPositionReport? ReadShared(object? record,double liveSeconds)
+    {
+        // The game selects this already-delivered report on the receiving side's plot record.
+        // Read its position, never the mixed-provenance velocity or a pointer to the sender.
+        object fix=Data(getFix,record);
+        if ((byte)fixHasReport.Read(fix)! != 1) return null;
+        object report=fixReport.Read(fix)!;
+        if ((byte)reportSelf.Read(report)! != 0) return null;
+        object? epoch=reportEpoch.Read(report);double value=Number(epochValue.Read(epoch));
+        double age=Number(ageFrom.Invoke(epoch,new object[] {(float)liveSeconds})),maximum=Number(reportMaxAge.Read(report))*ageDilation;
+        if (!Finite(value) || value<0 || !Finite(age) || age<0 || !Finite(maximum) || maximum<=0 || age>maximum) return null;
+        object position=reportPosition.Read(report)!,error=reportError.Read(report)!;
+        double lat=Number(latitude.Read(position)),lon=Number(longitude.Read(position)),a=Number(major.Read(error)),b=Number(minor.Read(error));
+        if (!Finite(lat) || lat < -90 || lat > 90 || !Finite(lon) || lon < -180 || lon > 180) return null;
+        return new SharedPositionReport {PositionEstimate=new GeoPoint {LatitudeDegrees=lat,LongitudeDegrees=lon},AgeSimulationSeconds=age,
+            PositionStdDevNative=Finite(a) && Finite(b) && a>=0 && b>=0 ? new[] {a,b} : null};
+    }
+    private ContactReportedMotion? ReadEstimate(object? estimate,double liveSeconds)
+    {
+        if (Has(hasSharedFix,estimate) || Has(hasSharedReport,estimate) || !Has(hasVelocity,estimate)) return null;
         for (int i=0;i<2;i++)
         {
             if (!Has(hasPosition[i],estimate)) continue;

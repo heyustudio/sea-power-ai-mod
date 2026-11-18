@@ -431,7 +431,14 @@ namespace SeaPower
         public double _incomingSignalValue;
     }
     public struct SharedSensorSignal {public IncomingSignalData Data;}
-    public struct SharedSensorReport {public byte HasSignal;public SharedSensorSignal Signal;public object ReportedVelocity=>throw new Exception("mixed-provenance velocity fallback forbidden");}
+    public struct SharedSensorReport
+    {
+        public byte HasSignal,IsSelfReport;public SharedSensorSignal Signal;
+        public Epoch Epoch;public float MaxAge;public GeoPosition Position;public PositionEigpairs Error;
+        public object ReportedVelocity=>throw new Exception("mixed-provenance velocity fallback forbidden");
+        public object SourceVehicle=>throw new Exception("sender state is not receiver knowledge");
+    }
+    public struct PositionEigpairs {public double MajorStdDev,MinorStdDev;}
     public struct VehicleComponent
     {
         public Unity.Entities.Entity Table,ReportingSide,CurrentState;public int Id;
@@ -446,7 +453,7 @@ namespace SeaPower
     public struct DetectedPosition {public Epoch Epoch;public float MaxAge;public Unity.Entities.Entity Track;}
     public struct EstimatedPosition {public Epoch Epoch;public float MaxAge;public Unity.Entities.Entity Track;}
     public struct SelfTrack {}
-    public struct SharedSensorFix {}
+    public struct SharedSensorFix {public byte HasReport;public SharedSensorReport Report;}
     public static class VehicleAgeOut {public static float Dilation {get;set;}=1;}
     public static class SharedSensorPicture
     {

@@ -31,6 +31,23 @@ public static class PlayerReportedMotionChecks
         Check(source.Capture().Observation!.Contacts[0].ReportedMotion!.SpeedKnots==0,"an explicitly reported zero vector differs from absent motion; zero native covariance is not invented confidence");
         Check(SeaPower.Vehicle.ForbiddenReads==0 && SeaPower.Vehicle.ExecutionTargetReads==0 && SeaPower.ObjectBase.ForeignPositionReads==0,"no native target/cache/true-pose reads");
 
+        var fix=ConfigureShared(manager,contact);
+        manager.Components[(typeof(SeaPower.SharedSensorReport),2)]=fix.Report;
+        int reads=manager.MotionReads;
+        row=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(source.Capture().Observation!));
+        var shared=row.Contacts[0].SharedPositionReport!;
+        Check(ContractValidation.Observation(row,true)==null && shared.PositionEstimate.LatitudeDegrees==12 && shared.AgeSimulationSeconds==4 &&
+            shared.PositionStdDevNative![0]==.4 && shared.PositionStdDevNative[1]==.1 && row.Contacts[0].ReportedMotion==null && manager.MotionReads==reads,
+            "admitted receiver report preserves position/clock/error, without reading even a present velocity component");
+        SeaPower.GameTime.missionSessionTime=1037;
+        Check(source.Capture().Observation!.Contacts[0].SharedPositionReport==null,"shared report expires on its own clock");
+        SeaPower.GameTime.missionSessionTime=1030;fix.Report.IsSelfReport=1;manager.Components[(typeof(SeaPower.SharedSensorFix),contact.Entity.Id)]=fix;
+        Check(source.Capture().Observation!.Contacts[0].SharedPositionReport==null,"shared self-report is not a contact motion sample");
+        fix.Report.IsSelfReport=0;manager.Components[(typeof(SeaPower.SharedSensorFix),contact.Entity.Id)]=fix;
+        var foreign=(SeaPower.VehicleComponent)manager.Components[(typeof(SeaPower.VehicleComponent),1)];
+        foreign.ReportingSide=new Unity.Entities.Entity(99);manager.Components[(typeof(SeaPower.VehicleComponent),1)]=foreign;
+        Check(source.Capture().Observation!.Contacts[0].SharedPositionReport==null && manager.MotionReads==reads,"foreign receiver ECS record cannot supply a shared sample");
+
         foreach (string change in new[] {"side","table","id","self_state","shared_state","shared_track","dormant","hidden"})
         {
             side=PlayerObservationChecks.World();contact=(SeaPower.Vehicle)side.PlottingTable.Vehicles[0]!;manager=Configure(side,contact);source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"motion-scope");
@@ -78,5 +95,12 @@ public static class PlayerReportedMotionChecks
         row=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"bounded-motion").Capture().Observation!;
         Check(row.Contacts.Length==384 && ContractValidation.Observation(ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(row)),true)==null,"full bounded contact payload with motion codec/validation");
         Console.WriteLine("Reported-motion checks passed (authored sensor components; no game/model/true-velocity fallback).");
+    }
+    internal static SeaPower.SharedSensorFix ConfigureShared(Unity.Entities.EntityManager manager,SeaPower.Vehicle contact)
+    {
+        var fix=new SeaPower.SharedSensorFix {HasReport=1,Report=new SeaPower.SharedSensorReport {Epoch=new SeaPower.Epoch {Value=26},MaxAge=5,
+            Position=new SeaPower.GeoPosition(12,34),Error=new SeaPower.PositionEigpairs {MajorStdDev=.4,MinorStdDev=.1}}};
+        manager.Components[(typeof(SeaPower.SharedSensorFix),contact.Entity.Id)]=fix;
+        return fix;
     }
 }

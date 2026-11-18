@@ -206,7 +206,7 @@ def validate_observation(row, profile):
             if type(unit[action]["availability"]) is not int or unit[action]["availability"] != 1 or type(unit[action]["reason"]) is not int or unit[action]["reason"] != 2:
                 raise TransportError("readonly_action_authority_required")
     for contact in contacts:
-        fields(contact, {"track_id", "age_sim_s", "affiliation", "affiliation_basis", "location_kind"}, {"position_estimate", "classification", "details", "uncertainty_ellipse", "bearing_sector", "reported_motion"})
+        fields(contact, {"track_id", "age_sim_s", "affiliation", "affiliation_basis", "location_kind"}, {"position_estimate", "classification", "details", "uncertainty_ellipse", "bearing_sector", "reported_motion", "shared_position_report"})
         if not token(contact["track_id"]) or contact["track_id"] in tracks: raise TransportError("invalid_plot_handle")
         tracks.add(contact["track_id"])
         if contact["age_sim_s"] is not None and (not number(contact["age_sim_s"]) or contact["age_sim_s"] < 0): raise TransportError("invalid_contact_age")
@@ -237,6 +237,12 @@ def validate_observation(row, profile):
             for name,size in (('velocity_native_xz',2),('covariance_native',3)):
                 if type(motion[name]) is not list or len(motion[name])!=size or any(not number(v) for v in motion[name]):raise TransportError('invalid_reported_motion')
             if not number(motion['state_age_sim_s']) or not number(motion['state_max_age_sim_s']) or not 0<=motion['state_age_sim_s']<=motion['state_max_age_sim_s'] or motion['state_max_age_sim_s']<=0:raise TransportError('invalid_reported_motion')
+        if 'shared_position_report' in contact:
+            report=contact['shared_position_report'];fields(report,{'position_estimate','age_sim_s'},{'position_std_dev_native'});point(report['position_estimate'])
+            if contact['location_kind']!=1 or not number(report['age_sim_s']) or report['age_sim_s']<0:raise TransportError('invalid_shared_position_report')
+            if 'position_std_dev_native' in report:
+                std=report['position_std_dev_native']
+                if type(std) is not list or len(std)!=2 or any(not number(v) or v<0 for v in std):raise TransportError('invalid_shared_position_report')
         if "details" in contact:
             value=contact["details"];fields(value,{"track_state","identification","detections","detections_known"},{"signal_strength_db"})
             if any(type(value[k]) is not int or value[k] not in range(4) for k in ("track_state","identification")) or ("signal_strength_db" in value and not number(value["signal_strength_db"])):

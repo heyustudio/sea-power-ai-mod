@@ -86,4 +86,6 @@ Start from an earlier checkpoint before the player's enemy designations (or the 
 
 Terra must preserve neutral classifications, assess new contacts from actual evidence and decide whether/how to commit. Speed can be a contextual cue, not a hard-coded `speed>24 => hostile` rule; north/south, elapsed15minutes and native target IDs must not become scenario-specific tactics in shared code/prompts. Human-supplied identifications belong only to caseA. A second unmarked save would be useful later but is not required for the first actuator gate.
 
+For shared contacts, [displacement between received report positions](PLAYER_KNOWLEDGE_BOUNDARY.md#motion-from-received-shared-positions) is now available offline as a separate cue. The report's ambiguous velocity field is intentionally unused.
+
 Initial short pilots do not span this mission's contact-development window. A from-start commander run must budget simulated mission time and reviews accordingly, retain valid work while planning and avoid unvalidated time-compression shortcuts. Do not run a broad campaign merely to accumulate evidence.

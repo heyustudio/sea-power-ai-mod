@@ -459,11 +459,13 @@ public sealed class NativePlayerObservationSource
                 if (epoch>=0 && liveSeconds>=epoch) age=liveSeconds-epoch;
             }
             diagnostics.Add(new ClassificationDiagnostic(plotId,availability));
+            SharedPositionReport? sharedPosition=null;
+            var reportedMotion=contactDetails.TrackState==ContactTrackState.Tracking ? motion.Read(vehicle,liveSeconds,out sharedPosition) : null;
             contacts.Add(new ContactObservation {TrackId=plotId,AgeSimulationSeconds=age,Affiliation=affiliation,
                 AffiliationBasis=affiliation==ContactAffiliation.Unknown ? AffiliationBasis.Unknown : AffiliationBasis.ControlledSidePlot,
                 LocationKind=position==null ? ContactLocationKind.Unknown : ContactLocationKind.PositionEstimate,
                 PositionEstimate=position==null ? null : Point(tuplePoint.Read(position)),Classification=classification,Details=contactDetails,
-                ReportedMotion=contactDetails.TrackState==ContactTrackState.Tracking ? motion.Read(vehicle,liveSeconds) : null});
+                 ReportedMotion=reportedMotion,SharedPositionReport=position==null ? null : sharedPosition});
             contacts[contacts.Count-1].UncertaintyEllipse=uncertainty;contacts[contacts.Count-1].BearingSector=sector;
         }
         actorIds=retained;reportedContacts=retainedContacts;

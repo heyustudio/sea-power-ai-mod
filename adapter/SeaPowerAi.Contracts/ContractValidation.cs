@@ -358,6 +358,9 @@ public static class ContractValidation
                 foreach (double value in motion.VelocityNativeXZ) if (!Finite(value)) return "invalid_reported_motion";
                 foreach (double value in motion.CovarianceNative) if (!Finite(value)) return "invalid_reported_motion";
             }
+            if (track.SharedPositionReport is SharedPositionReport report && (track.LocationKind!=ContactLocationKind.PositionEstimate || report.ExtensionData!=null || !Point(report.PositionEstimate) ||
+                !Finite(report.AgeSimulationSeconds) || report.AgeSimulationSeconds<0 || (report.PositionStdDevNative is double[] std &&
+                (std.Length!=2 || !Finite(std[0]) || !Finite(std[1]) || std[0]<0 || std[1]<0)))) return "invalid_shared_position_report";
             if (track.UncertaintyEllipse!=null)
             {
                 var ellipse=track.UncertaintyEllipse;

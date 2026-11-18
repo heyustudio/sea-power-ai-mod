@@ -214,6 +214,14 @@ public sealed class ContactReportedMotion : StrictMessage
 }
 
 [DataContract]
+public sealed class SharedPositionReport : StrictMessage
+{
+    [DataMember(Name="position_estimate",IsRequired=true)] public GeoPoint PositionEstimate {get;set;}=new GeoPoint();
+    [DataMember(Name="age_sim_s",IsRequired=true)] public double AgeSimulationSeconds {get;set;}
+    [DataMember(Name="position_std_dev_native",EmitDefaultValue=false)] public double[]? PositionStdDevNative {get;set;}
+}
+
+[DataContract]
 public sealed class ContactObservation : StrictMessage
 {
     // This is a controlled-side plot handle, never an underlying true-object ID.
@@ -231,6 +239,7 @@ public sealed class ContactObservation : StrictMessage
     [DataMember(Name="uncertainty_ellipse",EmitDefaultValue=false)] public ContactUncertaintyEllipse? UncertaintyEllipse {get;set;}
     [DataMember(Name="bearing_sector",EmitDefaultValue=false)] public ContactBearingSector? BearingSector {get;set;}
     [DataMember(Name="reported_motion",EmitDefaultValue=false)] public ContactReportedMotion? ReportedMotion {get;set;}
+    [DataMember(Name="shared_position_report",EmitDefaultValue=false)] public SharedPositionReport? SharedPositionReport {get;set;}
 }
 
 [DataContract]
