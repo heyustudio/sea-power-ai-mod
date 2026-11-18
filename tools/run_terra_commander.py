@@ -35,6 +35,7 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
     receive=asyncio.create_task(endpoint.inbox.get());planning=None;ticket=None
     ui_ready=False;pid=None;completed_reviews=0;stopping_at=None;stop_sent=False;commands_sent=0
     usage={};usage_complete=True;failures=[];trace_bytes=0;objective_stop=None
+    observe_after_reviews=getattr(args,'observe_after_reviews_sim_s',0);observation_end=None
     try:
       with args.output.open('x') as output:
         def trace(row):
@@ -82,8 +83,14 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                         objective_stop={'objective':final_goal,'simulation_s':snapshot['simulation_s']}
                         theater.stop();stopping_at=now_ms();trace({'event':'pilot_objective_terminal',**objective_stop})
                     elif snapshot['simulation_rate']!=1:raise ValueError('terra_pilot_requires_1x')
-                    elif completed_reviews>=args.maximum_planner_requests or failures:
+                    elif failures:
                         theater.stop();stopping_at=now_ms();trace({'event':'pilot_review_budget_reached','state':theater.summary()})
+                    elif completed_reviews>=args.maximum_planner_requests:
+                        if observe_after_reviews and observation_end is None:
+                            observation_end=snapshot['simulation_s']+observe_after_reviews
+                            trace({'event':'pilot_post_review_observation','start_sim_s':snapshot['simulation_s'],'end_sim_s':observation_end})
+                        if observation_end is None or snapshot['simulation_s']>=observation_end:
+                            theater.stop();stopping_at=now_ms();trace({'event':'pilot_review_budget_reached','state':theater.summary()})
                 for command in theater.advance(now_ms()):
                     trace({'event':'command_sent','producer':'terra_program_runtime','command':json.loads(command.payload)})
                     await endpoint.send(command);commands_sent+=1
@@ -93,7 +100,7 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                         with args.stop_file.open('x') as marker:marker.write('bounded_terra_program_pilot_stopping\n')
                         stop_sent=True;trace({'event':'native_stop_requested','program_cleanup_confirmed':clean})
                         if stop_notifier is not None:stop_notifier()
-                elif planning is None and theater.review_due():
+                elif completed_reviews<args.maximum_planner_requests and planning is None and theater.review_due():
                     ticket=theater.begin_review()
                     if ticket is not None:
                         trace({'event':'terra_request','simulation_s':ticket.simulation_s,'context':ticket.context})
@@ -121,6 +128,8 @@ async def run(args):
     if not args.live:return {'dry_run':True,'game_launched':False,'model_calls':0,'credentials_read':False,'decision_1_calls':0}
     if not args.live_model:raise ValueError('explicit_live_terra_required')
     if not 1<=args.maximum_planner_requests<=4:raise ValueError('bounded_terra_pilot_requests_required')
+    tail=getattr(args,'observe_after_reviews_sim_s',0)
+    if type(tail) is not int or not 0<=tail<=180:raise ValueError('bounded_post_review_observation_required')
     if not 1<=args.maximum_program_commands<=16:raise ValueError('bounded_terra_program_commands_required')
     if type(args.maximum_command_actors) is not int or args.maximum_command_actors not in (1,2):raise ValueError('one_or_two_surface_command_actors_required')
     if getattr(args,'live_engagement',False) and args.maximum_command_actors!=1:raise ValueError('first_engagement_profile_requires_one_actor')
@@ -143,6 +152,8 @@ def main():
     parser.add_argument('--live',action='store_true');parser.add_argument('--live-model',action='store_true')
     parser.add_argument('--config',type=Path,default=ROOT/'.env');parser.add_argument('--seconds',type=int,default=3600)
     parser.add_argument('--maximum-planner-requests',type=int,default=2)
+    parser.add_argument('--observe-after-reviews-sim-s',type=int,default=0,
+                        help='After the final review, let the accepted program run for up to 180 simulated seconds without more model calls.')
     parser.add_argument('--stop-on-objective',help='Stop when this exact released objective title is terminal; does not change planning or claim mission victory.')
     parser.add_argument('--maximum-program-commands',type=int,default=4)
     parser.add_argument('--maximum-command-actors',type=int,choices=(1,2),default=1,help='Freeze one actor by default; 2 explicitly arms a group of two eligible independent surface actors.')

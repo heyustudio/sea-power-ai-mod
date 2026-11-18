@@ -1,5 +1,6 @@
 """One direct Terra program and a subsequent review over authored native frames only."""
 import asyncio
+import copy
 import json
 from pathlib import Path
 import sys
@@ -60,7 +61,6 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
             root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=2)
             endpoint=Endpoint(arrive=False);stopped=asyncio.Event();provider=Provider()
             async def simulation():
-                import copy
                 while not stopped.is_set():
                     await asyncio.sleep(.001)
                     if stopped.is_set():break
@@ -78,6 +78,33 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
             rows=[json.loads(line) for line in args.output.read_text().splitlines()]
             self.assertEqual([r['reconciliation']['updates'][0]['action'] for r in rows if r.get('event')=='terra_review'],['replace','continue'])
 
+    async def test_review_budget_can_leave_a_full_observation_window_before_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=1,
+                observe_after_reviews_sim_s=95)
+            endpoint=Endpoint(arrive=False);provider=Provider();stopped=asyncio.Event()
+            async def simulation():
+                while not stopped.is_set():
+                    await asyncio.sleep(.001)
+                    if stopped.is_set():break
+                    endpoint.current['snapshot_sequence']+=1;endpoint.current['simulation_s']+=1
+                    endpoint.inbox.queue.put_nowait(frame(MessageKind.OBSERVATION,copy.deepcopy(endpoint.current)))
+            def stop():stopped.set();endpoint.stop()
+            pumping=asyncio.create_task(simulation())
+            try:
+                _,result=await asyncio.wait_for(host.collect_terra(endpoint,SurfaceSession(HASH),args,asyncio.create_task(ui()),provider,
+                    source_kind='authored_fixture',stop_notifier=stop),3)
+            finally:stopped.set();await pumping
+            rows=[json.loads(line) for line in args.output.read_text().splitlines()]
+            tail,=[r for r in rows if r.get('event')=='pilot_post_review_observation']
+            self.assertEqual(tail['end_sim_s']-tail['start_sim_s'],95)
+            running,=[r for r in rows if r.get('stage')==4]
+            release,=[r for r in rows if r.get('stage')==9]
+            self.assertGreaterEqual(release['simulation_s'],tail['end_sim_s'])
+            self.assertGreaterEqual(release['simulation_s']-running['simulation_s'],90)
+            self.assertEqual([c['kind'] for c in endpoint.sent],[1,3]);self.assertEqual(result['provider_calls'],1)
+            self.assertTrue(result['program_cleanup_confirmed'])
+
     async def test_dry_run_and_missing_model_consent_touch_no_config_or_game(self):
         with patch.object(host,'read_settings') as settings,patch.object(host.native_host,'run') as launch:
             self.assertFalse((await host.run(SimpleNamespace(live=False)))['game_launched'])
@@ -91,7 +118,8 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
             async def review(self,context):
                 self.requests+=1;raise ProviderError('terra_response_incomplete')
         with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=2)
+            root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=2,
+                observe_after_reviews_sim_s=95)
             endpoint=Endpoint();provider=Incomplete()
             _,result=await asyncio.wait_for(host.collect_terra(endpoint,SurfaceSession(HASH),args,asyncio.create_task(ui()),provider,
                 source_kind='authored_fixture',stop_notifier=endpoint.stop),2)
