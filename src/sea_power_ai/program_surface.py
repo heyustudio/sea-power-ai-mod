@@ -105,5 +105,5 @@ class SurfaceProgramApi:
     def feedback(row):
         states={1:'pending',2:'pending',3:'admitted',4:'running',7:'interrupted',8:'completed',9:'cancelled',10:'rejected',11:'rejected'}
         released=row['stage']==9 or row['reason_code'] in ('native_task_absent_not_arrival_proof','native_interruption_exact_task_released','exact_native_task_absence_confirmed','recorded_native_task_already_absent',
-            'native_salvo_processed_request_released_not_launch_proof','native_point_request_absent_not_launch_proof')
+            'native_salvo_processed_request_released_not_launch_proof','native_request_handed_off_not_launch_proof','native_point_request_absent_not_launch_proof')
         return OperationFeedback(row['command_id'],states[row['stage']],row.get('task_id'),row['reason_code'],released)

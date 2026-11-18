@@ -360,6 +360,8 @@ namespace SeaPower
         public System.Collections.Generic.List<EngageTask> _currentEngageTasks=new System.Collections.Generic.List<EngageTask>();
         public bool ThrowAfterEngagementAdd,EngagementRemoveNoop;
         public int EngagementAddCalls,EngagementRemoveCalls;
+        public int? ExecutingEngagementUid;
+        private bool AnySystemExecutingEngageTask(int uid)=>ExecutingEngagementUid==uid;
         public int getAmmunitionAmountByName(string name)=>AmmunitionAmountDictionary.TryGetValue(name,out int count) ? count : 0;
         public bool DoesEngageRequiresTarget(AmmunitionParameters data)=>data._targetRequired || data.GuidanceRequiresTarget;
         public void AddEngageTask(EngageTask task) {EngagementAddCalls++;_currentEngageTasks.Add(task);if (ThrowAfterEngagementAdd) throw new Exception("authored partial admission");}

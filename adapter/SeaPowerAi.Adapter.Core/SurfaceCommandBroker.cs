@@ -302,8 +302,9 @@ public sealed class SurfaceCommandBroker
         else if (inspection.SalvoProcessed || !inspection.RequestPresent)
         {
             retired=engagement.TryRelease(inspection.TaskId,out _);
-            update=Outcome(entry.Command,retired && inspection.SalvoProcessed ? FeedbackStage.Completed : FeedbackStage.Interrupted,
-                retired ? inspection.SalvoProcessed ? "native_salvo_processed_request_released_not_launch_proof" : "native_point_request_absent_not_launch_proof" : "native_engagement_cleanup_unconfirmed",simulation,entry.Latest.TaskId);
+            bool processed=inspection.SalvoProcessed || inspection.NativeExecutionAccepted;
+            update=Outcome(entry.Command,retired && processed ? FeedbackStage.Completed : FeedbackStage.Interrupted,
+                retired ? inspection.NativeExecutionAccepted ? "native_request_handed_off_not_launch_proof" : inspection.SalvoProcessed ? "native_salvo_processed_request_released_not_launch_proof" : "native_point_request_absent_not_launch_proof" : "native_engagement_cleanup_unconfirmed",simulation,entry.Latest.TaskId);
         }
         else if (entry.Latest.Stage!=FeedbackStage.NativeTaskRunning)
             update=Outcome(entry.Command,FeedbackStage.NativeTaskRunning,inspection.ReasonCode,simulation,entry.Latest.TaskId);

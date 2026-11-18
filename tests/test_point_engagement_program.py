@@ -56,3 +56,15 @@ class PointEngagementProgramTests(unittest.TestCase):
         compile_program(raw,api.scope(row))
         row['contacts'][0]['affiliation']=2
         with self.assertRaisesRegex(ProgramError,'contact_not_permitted'):compile_program(raw,api.scope(row))
+
+    def test_exact_native_handoff_finishes_only_scheduling_without_a_second_release(self):
+        profile,row=point_engagement_fixture('finite-hostile-contact-v1');api=SurfaceProgramApi(profile);raw=program(row['contacts'][0]['track_id'])
+        raw['requirements'][0]='engage_contact';raw['body']['steps'][0]['operation']='engage_contact'
+        execution=Execution(compile_program(raw,api.scope(row)),api,row,100)
+        command=json.loads(execution.advance(row,101).payload)
+        execution.receive(api.feedback({'command_id':command['command_id'],'stage':3,'task_id':'engagement-1','reason_code':'native_contact_request_admitted_not_launch'}))
+        execution.receive(api.feedback({'command_id':command['command_id'],'stage':8,'task_id':'engagement-1','reason_code':'native_request_handed_off_not_launch_proof'}))
+        self.assertIsNone(execution.advance(row,102));summary=execution.summary()
+        self.assertEqual(summary['phase'],'completed');self.assertEqual(summary['commands_prepared'],1)
+        self.assertTrue(summary['cleanup_confirmed']);self.assertTrue(summary['native_effects_may_continue'])
+        self.assertFalse(summary['mission_success_claimed']);self.assertTrue(execution.results['released'].resource_released)

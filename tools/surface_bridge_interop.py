@@ -65,7 +65,8 @@ async def probe(dotnet,assembly,*,objectives=False,briefing=False,group=False,po
             while True:
                 message=await asyncio.wait_for(endpoint.inbox.get(),5);row=session.consume(message)
                 if message.kind==MessageKind.FEEDBACK and row['stage']==8:
-                    if row['reason_code']!='native_salvo_processed_request_released_not_launch_proof':raise RuntimeError('point_completion_overclaimed')
+                    expected='native_request_handed_off_not_launch_proof' if contact_engagement else 'native_salvo_processed_request_released_not_launch_proof'
+                    if row['reason_code']!=expected:raise RuntimeError('point_completion_overclaimed')
                     processed=True
                 known=session.knowledge()
                 if processed and known is not None and not known['own_units'][0]['owned_tasks']:
@@ -102,6 +103,7 @@ async def probe(dotnet,assembly,*,objectives=False,briefing=False,group=False,po
                  'typed_feedback_received':session.feedback,'native_task_running_not_effect':True,'exact_cancellation_confirmed_in_double':not point_engagement,
                  'finite_point_request_processing_checked':point_engagement,'weapon_launch_hit_or_kill_claimed':False,
                  'guided_contact_request_checked':contact_engagement,
+                 'native_exact_handoff_checked':contact_engagement,
                 'ui_visible_objective_boundary_checked':objectives,
                  'native_mission_briefing_checked':briefing,
                  'independent_command_actors':len(actors),

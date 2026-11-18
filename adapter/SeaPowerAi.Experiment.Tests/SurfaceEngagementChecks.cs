@@ -61,6 +61,7 @@ namespace SeaPowerAi.Experiment.Tests
             (ship,contact,source,native,scene,actor,_)=World(null);
             Check(!native.CaptureWeapons(scene,actor).Known && !native.TryStart(scene,actor,"track-7001","weapon-1",out _,out _) && ship.EngagementAddCalls==0,"ordinary surface/read-only modes cannot execute engagement");
             Broker();
+            Handoff();
             Guided();
             Console.WriteLine("Finite point-engagement primitive checks passed (authored native doubles; no game, launch or model claim).");
         }
@@ -103,6 +104,27 @@ namespace SeaPowerAi.Experiment.Tests
                 spent!.Stage==FeedbackStage.Rejected && spent.ReasonCode=="engagement_request_budget_exhausted" && ship.EngagementAddCalls==1,"native budget holds even against an older eligible DTO");
             Check(broker.TryStop(out _),"completed point request leaves no owned scheduling work");
         }
+        private static void Handoff()
+        {
+            // A native system accepts the final round and removes the scheduler entry,
+            // leaving its original counter at one. This is handoff, never launch evidence.
+            foreach (bool exact in new[] {true,false})
+            {
+                var (ship,_,source,native,scene,actor,nav)=World();var capture=source.Capture(1000);
+                nav.ProjectCapabilities(capture.Observation!);native.ProjectCapabilities(capture.Observation!);
+                var broker=new SurfaceCommandBroker(nav,native);broker.Retain(capture.Observation!,1000);
+                var command=SurfaceCommandBrokerChecks.Command(capture.Observation!,"handoff-request");command.Kind=CommandKind.EngageEstimate;
+                command.Waypoints=null;command.NavigationPolicy=NavigationPolicy.Unspecified;command.TrackId="track-7001";
+                command.WeaponId=capture.Observation!.OwnUnits[0].SurfaceWeapons!.Entries[0].WeaponId;command.Rounds=1;
+                broker.Submit(ContractJson.Encode(command),1001);broker.ApplyNext(1002);broker.TryTakeFeedback(out _);
+                var request=ship._currentEngageTasks[0];ship.ExecutingEngagementUid=exact ? request._uid : request._uid+1;
+                ship._currentEngageTasks.Remove(request);
+                Check(native.Inspect().NativeExecutionAccepted==exact && !native.Inspect().SalvoProcessed,"only an executing system with the retained native request UID confirms handoff");
+                Check(broker.PollNative() && broker.TryTakeFeedback(out var result) && result!.Stage==(exact ? FeedbackStage.Completed : FeedbackStage.Interrupted) &&
+                    result.ReasonCode==(exact ? "native_request_handed_off_not_launch_proof" : "native_point_request_absent_not_launch_proof"),"unrelated execution/queue absence is not completed work");
+                Check(request._shotsToFire==1 && ship.EngagementRemoveCalls==0 && ship.ExecutingEngagementUid!=null && broker.TryStop(out _),"retire an absent scheduler without cancelling native accepted execution or claiming expenditure");
+            }
+        }
     }
 }
 
@@ -135,6 +157,8 @@ namespace SeaPower
     }
     public sealed class EngageTask
     {
+        private static int nextUid;
+        public readonly int _uid=++nextUid;
         public int _shotsToFire;public readonly bool Auto,Formation;public readonly UnityEngine.Vector3 Target;
         public readonly ObjectBase? NativeTarget;
         public EngageTask(string ammunition,UnityEngine.Vector3 target,ObjectBase actor,int shots,int priority,bool auto,bool formation)

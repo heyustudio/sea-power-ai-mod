@@ -17,6 +17,7 @@ public sealed class SurfaceEngagementStatus
     public bool RequestPresent {get;internal set;}
     public bool CanRelease {get;internal set;}
     public int? RoundsRemaining {get;internal set;}
+    public bool NativeExecutionAccepted {get;internal set;}
     public bool SalvoProcessed=>RoundsRemaining==0;
     public string ReasonCode {get;internal set;}="unverified";
 }
@@ -36,12 +37,12 @@ public sealed class NativeSurfaceEngagement
     private readonly NativePlayerObservationSource source;
     private readonly Type vessel,submarine,defaultState;
     private readonly Member controllable,hasControl,formation,manual,stateMachine,currentState,course,courseValue,currentOrder,orderValue,orderType,
-        ammunition,ammunitionCount,entryKey,entryValue,parameters,ammoType,targetType,label,queue,shots,center;
+        ammunition,ammunitionCount,entryKey,entryValue,parameters,ammoType,targetType,label,queue,shots,requestUid,center;
     private readonly object missileType,surfaceTarget;
     private readonly ConstructorInfo makeGeo,makeTask;
     private readonly ConstructorInfo makeContactTask;
     private readonly Member? contactTarget;
-    private readonly MethodInfo amount,requiresTarget,toLocal,add,remove;
+    private readonly MethodInfo amount,requiresTarget,toLocal,add,remove,anyExecuting;
     private readonly Dictionary<string,Weapon> weapons=new Dictionary<string,Weapon>(StringComparer.Ordinal);
     private long cacheScene;private int nextWeapon,issued;
     private Owned? owned;
@@ -66,7 +67,9 @@ public sealed class NativeSurfaceEngagement
         label=Bind(parameters.ValueType,"_displayedName");
         requiresTarget=actor.GetMethod("DoesEngageRequiresTarget",new[] {parameters.ValueType}) ?? throw new MissingMethodException("explicit_weapon_target_requirement");
         missileType=Enum.Parse(ammoType.ValueType,"Missile");surfaceTarget=Enum.Parse(targetType.ValueType,"ASuW");
-        queue=Bind(actor,"_currentEngageTasks");shots=Bind(request,"_shotsToFire");
+        queue=Bind(actor,"_currentEngageTasks");shots=Bind(request,"_shotsToFire");requestUid=Bind(request,"_uid");
+        anyExecuting=actor.GetMethod("AnySystemExecutingEngageTask",BindingFlags.NonPublic|BindingFlags.Instance,null,new[] {typeof(int)},null)
+            ?? throw new MissingMethodException("exact_native_engagement_execution");
         amount=actor.GetMethod("getAmmunitionAmountByName",new[] {typeof(string)}) ?? throw new MissingMethodException("owned_ammunition_amount");
         Type geo=game.GetType("SeaPower.GeoPosition",true)!;
         center=Bind(game.GetType("SeaPower.Globals",true)!,"_currentCenterTile");
@@ -185,7 +188,11 @@ public sealed class NativeSurfaceEngagement
         if (!source.CanCleanUpOwnedActor(item.Authority)) {result.ReasonCode="actor_or_authority_changed";return result;}
         result.RequestPresent=Present(item);result.PresenceKnown=true;result.CanRelease=!result.RequestPresent || !item.ReleaseAttempted;
         int remaining=(int)shots.Read(item.Task)!;result.RoundsRemaining=remaining is 0 or 1 ? remaining : (int?)null;
-        result.ReasonCode=result.SalvoProcessed ? "native_salvo_processed_not_launch_proof" : result.RequestPresent ?
+        // The native final-round path removes the scheduler entry without zeroing its
+        // salvo counter. Confirm handoff using the retained request's immutable native UID
+        // and the game's own executing-system lookup; absence alone is never acceptance.
+        if (!result.RequestPresent) result.NativeExecutionAccepted=(bool)anyExecuting.Invoke(item.Actor,new[] {requestUid.Read(item.Task)})!;
+        result.ReasonCode=result.NativeExecutionAccepted ? "native_request_handed_off_not_launch_proof" : result.SalvoProcessed ? "native_salvo_processed_not_launch_proof" : result.RequestPresent ?
             IsGuided ? "native_contact_request_pending_not_launch" : "native_point_request_pending_not_launch" : "native_point_request_absent_not_launch_proof";
         return result;
     }

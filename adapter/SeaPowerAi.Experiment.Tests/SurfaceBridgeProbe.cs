@@ -84,7 +84,13 @@ public static class SurfaceBridgeProbe
                 if (!broker.ApplyNext(clock.ElapsedMilliseconds) || ship._currentEngageTasks.Count!=1) throw new Exception("point_not_admitted");
                 broker.PollNative();var pending=source.Capture(clock.ElapsedMilliseconds);navigation.ProjectCapabilities(pending.Observation!);pointExecutor!.ProjectCapabilities(pending.Observation!);Work(p=>p.Publish(pending));
                 if (Console.ReadLine()!="process") throw new Exception("missing_process_control");
-                ship._currentEngageTasks[0]._shotsToFire=0;broker.PollNative();
+                if (contact)
+                {
+                    var accepted=ship._currentEngageTasks[0];ship.ExecutingEngagementUid=accepted._uid;ship._currentEngageTasks.Remove(accepted);
+                    if (accepted._shotsToFire!=1) throw new Exception("final_round_counter_changed");
+                }
+                else ship._currentEngageTasks[0]._shotsToFire=0;
+                broker.PollNative();
                 var processed=source.Capture(clock.ElapsedMilliseconds);navigation.ProjectCapabilities(processed.Observation!);pointExecutor.ProjectCapabilities(processed.Observation!);Work(p=>p.Publish(processed));
             }
             else
