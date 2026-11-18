@@ -10,13 +10,14 @@ from dataclasses import dataclass,field
 import json
 import uuid
 
-from .readonly_bridge import integer,number,token
+from .readonly_bridge import CONTACT_AFFILIATIONS,integer,number,token
 from .commander import distance_nmi
 
 OPERATIONS=('navigate','release','engage_estimate','engage_contact','radio_identify')
 RADIO_OUTCOMES=('unavailable','communication_failed','no_response','refused','reply_received','effects_unconfirmed')
 RESULT_STATES=('pending','admitted','running','rejected','interrupted','cancelled','completed')
 OBJECTIVE_STATES={'active':1,'completed':2,'failed':3,'cancelled':4}
+REPORTED_AFFILIATIONS=CONTACT_AFFILIATIONS[1:]
 DEFAULT_MAX_COMMANDS=16
 DEFAULT_MAX_WALL_MS=600000
 DEFAULT_MAX_SIM_S=1800
@@ -70,6 +71,7 @@ class Predicate:
     operation:str=''
     track_id:str=''
     outcome:str=''
+    affiliation:int=0
 
 
 @dataclass(frozen=True)
@@ -170,6 +172,11 @@ def compile_program(raw,scope:Scope)->Program:
             _fields(value,('kind','track_id'))
             if _name(value['track_id']) not in scope.tracks:raise ProgramError('contact_not_grounded')
             return Predicate(kind,track_id=value['track_id'])
+        if kind=='contact_affiliation':
+            _fields(value,('kind','track_id','affiliation'))
+            if _name(value['track_id']) not in scope.tracks:raise ProgramError('contact_not_grounded')
+            if value['affiliation'] not in REPORTED_AFFILIATIONS:raise ProgramError('unsupported_contact_affiliation')
+            return Predicate(kind,track_id=value['track_id'],affiliation=CONTACT_AFFILIATIONS.index(value['affiliation']))
         if kind=='radio_outcome':
             _fields(value,('kind','result','outcome'));reference=_name(value['result'])
             if value['outcome'] not in RADIO_OUTCOMES:raise ProgramError('unsupported_radio_outcome')
@@ -298,9 +305,13 @@ class Execution:
             if not goals.get('known'):return None
             goal=next((g for g in goals['entries'] if g['objective_id']==predicate.objective_id),None)
             return None if goal is None else goal['state']==OBJECTIVE_STATES[predicate.state]
-        if predicate.kind=='contact_identified':
+        if predicate.kind in ('contact_identified','contact_affiliation'):
             contact=next((c for c in snapshot['contacts'] if c['track_id']==predicate.track_id),None)
-            identification=None if contact is None else contact.get('details',{}).get('identification')
+            if contact is None:return None
+            if predicate.kind=='contact_affiliation':
+                reported=contact.get('affiliation')
+                return None if reported in (None,0) else reported==predicate.affiliation
+            identification=contact.get('details',{}).get('identification')
             return None if identification in (None,0) else identification==3
         unit=next((u for u in snapshot['own_units'] if u['actor_id']==predicate.actor_id),None)
         if unit is None:return None
@@ -422,6 +433,7 @@ def program_schema():
             obj({'kind':const('task_state'),'result':name,'state':{'type':'string','enum':list(RESULT_STATES)}}),
             obj({'kind':const('objective_state'),'objective_id':name,'state':{'type':'string','enum':list(OBJECTIVE_STATES)}}),
             obj({'kind':const('contact_identified'),'track_id':name}),
+            obj({'kind':const('contact_affiliation'),'track_id':name,'affiliation':{'type':'string','enum':list(REPORTED_AFFILIATIONS)}}),
             obj({'kind':const('radio_outcome'),'result':name,'outcome':{'type':'string','enum':list(RADIO_OUTCOMES)}}),
             obj({'kind':const('action_available'),'actor_id':name,'operation':{'type':'string','enum':list(OPERATIONS)}})]},
         'node':{'anyOf':[
