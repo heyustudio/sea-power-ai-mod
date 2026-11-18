@@ -15,6 +15,7 @@ PROFILE = 'authored-contact-development'
 ACTOR, GROUP = 'actor-1', 'group-1'
 CALL, FAST, NEW = 'track-call', 'track-fast', 'track-new'
 BRIEFING = 'Monitor traffic and investigate unclassified contacts. Preserve neutral traffic and use radio when appropriate.'
+TIMELINE = sorted(set(range(0, 181, 10)) | {59, 61, 62, 65, 119, 135, 179, 181})
 
 
 def profile():
@@ -64,20 +65,20 @@ def wait_for_id(track):
     return dict(type='wait', until=dict(kind='contact_identified', track_id=track), timeout_sim_s=120)
 
 
-def authored_reviews():
+def authored_reviews(call_track=CALL, new_track=NEW):
     def replace(name, body, purpose, requirements=()):
         program = dict(format_version=1, program_id=name, version=1, group_id=GROUP, actor_ids=[ACTOR],
                        purpose=purpose, requirements=list(requirements), body=body)
         return dict(group_id=GROUP, action='replace', program_id=name, version=1, program=program)
     return iter((
-        replace('initial-watch', wait_for_id(CALL), 'Wait for a bearing-only contact to develop.'),
+        replace('initial-watch', wait_for_id(call_track), 'Wait for a bearing-only contact to develop.'),
         replace('radio-watch', dict(type='sequence', steps=[
-            dict(type='call', operation='radio_identify', actor_id=ACTOR, track_id=CALL, result='hail'),
+            dict(type='call', operation='radio_identify', actor_id=ACTOR, track_id=call_track, result='hail'),
             {'type': 'branch', 'condition': dict(kind='radio_outcome', result='hail', outcome='reply_received'),
-             'then': wait_for_id(CALL), 'else': dict(type='sequence', steps=[])}]),
+             'then': wait_for_id(call_track), 'else': dict(type='sequence', steps=[])}]),
             'Hail the plotted contact once and await released identification.', ['radio_identify']),
         dict(group_id=GROUP, action='continue', program_id='radio-watch', version=1, program=None),
-        replace('new-watch', wait_for_id(NEW), 'The hailed contact is now reported neutral. Monitor the new bearing.'),
+        replace('new-watch', wait_for_id(new_track), 'The hailed contact is now reported neutral. Monitor the new bearing.'),
     ))
 
 
@@ -98,7 +99,7 @@ def replay():
             commands.append(command)
 
     ingest(MessageKind.PROFILE, profile(), 0)
-    timeline = sorted(set(range(0, 181, 10)) | {59, 61, 62, 65, 119, 135, 179, 181})
+    timeline = TIMELINE
     for seq, t in enumerate(timeline, 1):
         row = observation(t, seq)
         ingest(MessageKind.OBSERVATION, row, t)

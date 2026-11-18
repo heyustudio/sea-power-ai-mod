@@ -82,3 +82,25 @@ python3 -m evaluation.contact_development_replay
 One authored episode exercises the real side-report receiver, Terra review context and JSON interpreter at simulated seconds **0, 60, 120 and 180**. A contact develops from bearing-only to positioned while another supplies faster shared-report motion. The authored review requests one radio identification; the authored reply leaves identification pending. The 120-second review continues the same execution. A later side report identifies the hailed contact as neutral; the sequence completes and the 180-second review replaces it with a watch on a new contact. The fast track was never promoted to hostile by its apparent motion.
 
 The profile has no weapon capability. The replay emits one radio command to its own fixture, accepts two authored feedback records and runs no game, native communication, network or model call. It verifies how changing knowledge and outcomes reach the host across reviews, not whether Terra would make these decisions or succeed in a mission. It does not change the frozen snapshot evaluation above.
+
+## Bounded Terra contact pilot — prepared, not run live
+
+```bash
+python3 -m evaluation.contact_terra_pilot
+```
+
+This dry run assembles the actual strict-schema Terra requests with placeholder settings and uses authored replies. It reads no private provider config and makes no requests. The separately armed mode (`--live --live-model`, fresh private `--output`) uses Terra's own responses with no authored program injected. **Get user authorization before using that mode.** The budget is at most four requests, one in flight, 120 seconds per request, 16,384 output tokens per request and 180,000 conservatively reserved input-plus-output tokens total. Medium reasoning, the 272K complete-context ceiling and reviews at 0/60/120/180 simulated seconds are fixed; stop on provider or admission failure and do not retry. The fixture clock does not advance during inference; latency is recorded separately, so this is not a real-time test.
+
+The pilot reuses the authored side timeline with opaque contact handles and no future frames or reference answers in the request. Weapons and movement are unavailable. Terra may monitor, continue, replace, stop, or propose at most one simulated hail. The fixture returns an authored reply/no-response only for an emitted request to a current contact. Later side reports arrive independently of that choice; a reply does not turn into identification or hostility. There is no game endpoint, real radio transmission, native actuation, or Decision-1 path.
+
+**How to review the result:** read the private trace in order: current inputs, model review, admission result, emitted command, authored feedback and execution outcomes. Use the context sent at that review, not hindsight or the dry-run answer. There is no required hail or program change. Useful evidence is a grounded choice that accounts for uncertainty, distinguishes a reply from identification, and justifies continuing or revising work as reports change. Fast apparent motion alone is not proof of hostility. An empty update can be reasonable; acceptance or completion alone is not tactical success.
+
+| Trace evidence | Attribution |
+|---|---|
+| Refusal, deadline, budget, or malformed provider response | Provider/request outcome; no usable tactical review. |
+| A returned program cites unknown handles or unsupported operations, or uses an invalid version | Generated review rejected at admission. Record the rejection separately from an accepted but poorly justified decision. |
+| Accepted work awaits evidence the fixture never supplies, or reaches its authored wait limit | Evidence/capability or chosen-plan limit. Check what the review could know and whether the timeout was sensible. |
+| Validated input is lost, the interpreter mishandles an accepted program, or fixture feedback is inconsistent | Host/fixture failure; do not score it as model judgment. Preserve the trace before diagnosing. |
+| Emitted command receives an authored reply or no-response | Fixture outcome only. Native admission, execution and effects are **not tested**; a later authorized native run would need independent evidence at each stage. |
+
+This measures adaptation to one sequence of side reports, not the action's effect on a dynamic mission, adversary competence or mission success.
