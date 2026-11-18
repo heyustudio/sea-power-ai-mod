@@ -111,4 +111,14 @@ All three `continue` responses addressed the same already-completed execution. T
 
 Four requests completed without provider error or retry, at approximately 4.90/3.48/2.60/3.02 seconds. Reported usage was 14,228 input and 754 output tokens (332 reasoning tokens included in output), versus 158,576 tokens conservatively reserved by the host. The trace contains 27 authored snapshots and one authored radio outcome. No game, actual hail, weapon action or Decision-1 call occurred. The raw trace stays private.
 
-The next offline change adds a small contact-status comparison to regular review inputs, so the final neutral identification need not be found solely by comparing full snapshots or old planner notes. This uses only already-admitted reports and does not change the frozen v1 run. Model use of the cue still needs a fresh sequence and separate authorization.
+The next offline change adds a small contact-status comparison to regular review inputs, so the final neutral identification need not be found solely by comparing full snapshots or old planner notes. This uses only already-admitted reports and does not change the frozen v1 run.
+
+### Fresh revision case (offline verification only)
+
+```bash
+python3 -m evaluation.contact_terra_pilot --case revision-v2
+```
+
+The fresh fixture uses different contact handles, report timing, affiliation and radio outcome. Judge whether Terra reconciles the newly released report when it appears and later notices the track is no longer present, without confusing a historical radio outcome with identity or a missing track with destruction. No hail or follow-on program is required. The exact authored outcomes stay outside review inputs until observable in the replay. Use the same four-request model-only budget and a new private trace if separately authorized. A pass would be evidence on one fresh sequence, not a causal comparison with v1 or proof of native/adversary competence.
+
+The dry run now supplies an authored hail-and-wait program. A fixture refusal at 10s leaves the program waiting on `contact_affiliation`. The review at 60s continues that same execution. It completes at 100s on the first delivered friendly report, before the next review at 120s. The dry-run summary records the completion time; the regression checks execution identity across the wait and completion. This program is not supplied in live-model mode. No model call, real hail, or native action is needed for the replay.
