@@ -88,7 +88,7 @@ public sealed class NativePlayerObservationSource
         this.allowSurfaceCommands=allowSurfaceCommands;
         if (enableRadioIdentification && !allowSurfaceCommands) throw new ArgumentException("radio_requires_explicit_command_profile");
         RadioIdentificationEnabled=enableRadioIdentification;
-        if (surfaceEngagementMode!=null && (!allowSurfaceCommands || (surfaceEngagementMode!=NativeSurfaceEngagement.HostileMode && surfaceEngagementMode!=NativeSurfaceEngagement.KnownMode && surfaceEngagementMode!=NativeSurfaceEngagement.GuidedMode))) throw new ArgumentException("unsupported_surface_engagement_mode");
+        if (surfaceEngagementMode!=null && (!allowSurfaceCommands || !NativeSurfaceEngagement.SupportsMode(surfaceEngagementMode))) throw new ArgumentException("unsupported_surface_engagement_mode");
         SurfaceEngagementMode=surfaceEngagementMode;
         profileNamespace=(allowSurfaceCommands ? "surface-command-" : "read-only-")+Guid.NewGuid().ToString("N"); // cold worker construction
         Type globals=Type(game,"Globals"), taskforce=Type(game,"Taskforce"), table=Type(game,"PlottingTable"),

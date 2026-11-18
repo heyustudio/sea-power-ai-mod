@@ -3,7 +3,7 @@ import copy
 import unittest
 
 from sea_power_ai.readonly_bridge import ReadOnlySession
-from sea_power_ai.surface_bridge import GROUP_BACKEND,SurfaceSession,command_actor,command_actors
+from sea_power_ai.surface_bridge import GROUP_BACKEND,GUIDED_MODES,SALVO_MODE,SurfaceSession,command_actor,command_actors
 from sea_power_ai.transport import MessageKind,TransportError
 from test_readonly_bridge import HASH,fixture,frame
 
@@ -29,7 +29,7 @@ def point_engagement_fixture(mode='finite-hostile-point-v1'):
     row['own_units'][0].update(engage_estimate={'availability':2,'reason':1},surface_weapons={'known':True,'reason_code':'owned_point_launch_missiles_only','remaining_request_budget':1,
         'entries':[{'weapon_id':'weapon-1','label':'Authored point missile','available_rounds':2}]})
     row['contacts'][0].update(affiliation=3,affiliation_basis=4)
-    if mode=='finite-hostile-contact-v1':row['own_units'][0]['engage_contact']=row['own_units'][0].pop('engage_estimate')
+    if mode in GUIDED_MODES:row['own_units'][0]['engage_contact']=row['own_units'][0].pop('engage_estimate')
     return profile,row
 
 
@@ -109,6 +109,18 @@ class SurfaceBridgeTests(unittest.TestCase):
         self.assertIn('engage_contact',session.knowledge()['own_units'][0]);row['snapshot_sequence']+=1
         row['own_units'][0]['engage_estimate']=row['own_units'][0].pop('engage_contact')
         with self.assertRaises(TransportError):session.consume(frame(MessageKind.OBSERVATION,row))
+
+    def test_salvo_inventory_extensions_require_the_salvo_profile(self):
+        profile,row=point_engagement_fixture(SALVO_MODE)
+        inventory=row['own_units'][0]['surface_weapons'];inventory['remaining_request_budget']=8
+        inventory['entries'][0]['also_air_defense']=True
+        session=SurfaceSession(HASH);session.consume(frame(MessageKind.PROFILE,profile))
+        session.consume(frame(MessageKind.OBSERVATION,row))
+        self.assertEqual(session.knowledge()['own_units'][0]['surface_weapons'],inventory)
+        legacy,_=point_engagement_fixture('finite-hostile-contact-v1');session=SurfaceSession(HASH)
+        session.consume(frame(MessageKind.PROFILE,legacy))
+        with self.assertRaisesRegex(TransportError,'invalid_surface_weapons'):
+            session.consume(frame(MessageKind.OBSERVATION,row))
 
     def test_navigation_interruption_check_is_optional_and_separate_from_cleanup(self):
         session,_,row=self.session()

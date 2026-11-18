@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 from sea_power_ai.terra_provider import ProviderError,TerraClient,TerraSettings,read_settings
+from sea_power_ai.surface_bridge import SALVO_MODE
 from test_command_program import example
 from test_theater import review
 
@@ -28,6 +29,16 @@ class FakeClient(TerraClient):
 
 
 class TerraProviderTests(unittest.IsolatedAsyncioTestCase):
+    def test_only_salvo_profile_expands_contact_rounds_in_request_schema(self):
+        client=FakeClient()
+        for profile in (None,{'mode':SALVO_MODE}):
+            body,_=client.assemble({'engagement_profile':profile})
+            rules=json.loads(body)['text']['format']['schema']['$defs']['node']['anyOf']
+            rounds={rule['properties']['operation']['enum'][0]:rule['properties']['rounds']['enum']
+                    for rule in rules if 'rounds' in rule['properties']}
+            self.assertEqual(rounds['engage_estimate'],[1])
+            self.assertEqual(rounds['engage_contact'],list(range(1,9)) if profile else [1])
+
     async def test_medium_strict_program_schema_and_complete_context_accounting(self):
         client=FakeClient(live=True,maximum_requests=1)
         context={'directives':'Authored mission','current_snapshot':{'simulation_s':60},'memory':[{'historical':True,'text':'Prior assumption.'}]}

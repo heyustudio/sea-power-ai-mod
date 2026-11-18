@@ -4,7 +4,7 @@ import math
 
 from .command_program import RADIO_OUTCOMES,OperationFeedback,ProgramError,Scope
 from .commander import distance_nmi
-from .surface_bridge import GUIDED_MODE,command_actors,engagement_mode,radio_mode
+from .surface_bridge import GUIDED_MODES,SALVO_MODE,SALVO_REQUEST_LIMIT,SALVO_ROUND_LIMIT,command_actors,engagement_mode,radio_mode
 from .transport import Message,MessageKind
 
 MOTION_HISTORY_FRAMES=8
@@ -22,7 +22,10 @@ def course_change_deg(course,bearing):
 
 
 class SurfaceProgramApi:
-    def __init__(self,profile):self.actor_ids=frozenset(command_actors(profile));self.engagement_mode=engagement_mode(profile);self.radio_enabled=radio_mode(profile)
+    def __init__(self,profile):
+        self.actor_ids=frozenset(command_actors(profile));self.engagement_mode=engagement_mode(profile);self.radio_enabled=radio_mode(profile)
+        self.maximum_engagement_rounds=SALVO_ROUND_LIMIT if self.engagement_mode==SALVO_MODE else 1
+        self.maximum_engagement_requests=SALVO_REQUEST_LIMIT if self.engagement_mode==SALVO_MODE else 1
 
     def scope(self,snapshot,group_id='group-1'):
         actors=frozenset(u['actor_id'] for u in snapshot['own_units'] if u['actor_id'] in self.actor_ids and u['kind']==1)
@@ -31,7 +34,8 @@ class SurfaceProgramApi:
             frozenset(g['objective_id'] for g in goals.get('entries',[]) if goals.get('known')),
             tracks=frozenset(c['track_id'] for c in snapshot['contacts']),
             positioned_tracks=frozenset(c['track_id'] for c in snapshot['contacts'] if c['location_kind']==1 and c.get('position_estimate') is not None),
-            operations=frozenset(('navigate','release')+(('engage_contact' if self.engagement_mode==GUIDED_MODE else 'engage_estimate',) if self.engagement_mode else ())+(('radio_identify',) if self.radio_enabled else ())),
+            operations=frozenset(('navigate','release')+(('engage_contact' if self.engagement_mode in GUIDED_MODES else 'engage_estimate',) if self.engagement_mode else ())+(('radio_identify',) if self.radio_enabled else ())),
+            maximum_engagement_rounds=self.maximum_engagement_rounds,
             radio_tracks=frozenset(c['track_id'] for c in snapshot['contacts']) if self.radio_enabled else frozenset(),
             weapons=frozenset((u['actor_id'],w['weapon_id']) for u in snapshot['own_units'] if u['actor_id'] in actors and u.get('surface_weapons',{}).get('known') for w in u['surface_weapons']['entries']),
             engagement_tracks=frozenset(c['track_id'] for c in snapshot['contacts'] if self.engagement_mode and c['location_kind']==1 and c.get('position_estimate') is not None and

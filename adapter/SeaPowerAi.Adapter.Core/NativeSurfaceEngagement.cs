@@ -32,13 +32,14 @@ public sealed class SurfaceEngagementStatus
 public sealed class NativeSurfaceEngagement
 {
     public const string HostileMode="finite-hostile-point-v1",KnownMode="finite-known-point-v1";
-    public const string GuidedMode="finite-hostile-contact-v1";
+    public const string GuidedMode="finite-hostile-contact-v1", SalvoMode="finite-hostile-surface-salvo-v1";
     public const int MaximumAmmunitionEntries=64,MaximumWeaponOptions=8,MaximumEngagementQueue=64,MaximumRequests=1;
     private readonly NativePlayerObservationSource source;
     private readonly Type vessel,submarine,defaultState;
     private readonly Member controllable,hasControl,formation,manual,stateMachine,currentState,course,courseValue,currentOrder,orderValue,orderType,
         ammunition,ammunitionCount,entryKey,entryValue,parameters,ammoType,targetType,label,queue,shots,requestUid,center;
-    private readonly object missileType,surfaceTarget;
+    private readonly object missileType,surfaceTarget,airTarget;
+    private readonly Member? hasSecondaryTarget,secondaryTarget;
     private readonly ConstructorInfo makeGeo,makeTask;
     private readonly ConstructorInfo makeContactTask;
     private readonly Member? contactTarget;
@@ -51,7 +52,7 @@ public sealed class NativeSurfaceEngagement
     {
         public string Id="",ActorId="";public long Scene;public object Actor=null!,Task=null!;
         public NativePlayerObservationSource.ActorCleanupAuthority Authority=null!;
-        public bool ReleaseAttempted;
+        public bool ReleaseAttempted;public int RequestedRounds;
     }
     public NativeSurfaceEngagement(Assembly game,NativePlayerObservationSource source)
     {
@@ -66,7 +67,12 @@ public sealed class NativeSurfaceEngagement
         parameters=Bind(ammo,"_ap");ammoType=Bind(parameters.ValueType,"_type");targetType=Bind(parameters.ValueType,"_targetType");
         label=Bind(parameters.ValueType,"_displayedName");
         requiresTarget=actor.GetMethod("DoesEngageRequiresTarget",new[] {parameters.ValueType}) ?? throw new MissingMethodException("explicit_weapon_target_requirement");
-        missileType=Enum.Parse(ammoType.ValueType,"Missile");surfaceTarget=Enum.Parse(targetType.ValueType,"ASuW");
+        missileType=Enum.Parse(ammoType.ValueType,"Missile");surfaceTarget=Enum.Parse(targetType.ValueType,"ASuW");airTarget=Enum.Parse(targetType.ValueType,"AAW");
+        if (AllowsSalvos)
+        {
+            hasSecondaryTarget=Bind(parameters.ValueType,"_hasSecondaryTargetType");
+            secondaryTarget=Bind(parameters.ValueType,"_secondaryTargetType");
+        }
         queue=Bind(actor,"_currentEngageTasks");shots=Bind(request,"_shotsToFire");requestUid=Bind(request,"_uid");
         anyExecuting=actor.GetMethod("AnySystemExecutingEngageTask",BindingFlags.NonPublic|BindingFlags.Instance,null,new[] {typeof(int)},null)
             ?? throw new MissingMethodException("exact_native_engagement_execution");
@@ -82,8 +88,12 @@ public sealed class NativeSurfaceEngagement
         remove=actor.GetMethod("RemoveEngageTask",new[] {request}) ?? throw new MissingMethodException("remove_exact_engagement_request");
     }
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
+    public static bool SupportsMode(string mode)=>mode==HostileMode || mode==KnownMode || mode==GuidedMode || mode==SalvoMode;
     public bool AllowsUnidentified=>source.SurfaceEngagementMode==KnownMode;
-    public bool IsGuided=>source.SurfaceEngagementMode==GuidedMode;
+    public bool AllowsSalvos=>source.SurfaceEngagementMode==SalvoMode;
+    public bool IsGuided=>AllowsSalvos || source.SurfaceEngagementMode==GuidedMode;
+    public int MaximumRounds=>AllowsSalvos ? ContractValidation.MaximumSurfaceSalvoRounds : 1;
+    private int RequestLimit=>AllowsSalvos ? ContractValidation.MaximumSurfaceSalvoRequests : MaximumRequests;
     public int RequestsIssued=>issued;
     private object? Actor(long scene,string actor,out string reason)
     {
@@ -107,7 +117,7 @@ public sealed class NativeSurfaceEngagement
     }
     public SurfaceWeapons CaptureWeapons(long scene,string actorId)
     {
-        var result=new SurfaceWeapons {RemainingRequestBudget=source.SurfaceEngagementMode==null ? 0 : MaximumRequests-issued};object? actor=Actor(scene,actorId,out string reason);result.ReasonCode=reason;
+        var result=new SurfaceWeapons {RemainingRequestBudget=source.SurfaceEngagementMode==null ? 0 : RequestLimit-issued};object? actor=Actor(scene,actorId,out string reason);result.ReasonCode=reason;
         if (actor==null) return result;
         if (cacheScene!=scene) {weapons.Clear();nextWeapon=0;cacheScene=scene;}
         object? dictionary=ammunition.Read(actor);
@@ -117,8 +127,9 @@ public sealed class NativeSurfaceEngagement
         foreach (object entry in (IEnumerable)dictionary)
         {
             string? code=entryKey.Read(entry) as string;object? ammo=entryValue.Read(entry);object? data=ammo==null ? null : parameters.Read(ammo);
-            if (string.IsNullOrEmpty(code) || code!.Length>128 || data==null || !Equals(ammoType.Read(data),missileType) ||
-                !Equals(targetType.Read(data),surfaceTarget) || (!IsGuided && (bool)requiresTarget.Invoke(actor,new[] {data})!)) continue;
+            if (string.IsNullOrEmpty(code) || code!.Length>128 || data==null || !Equals(ammoType.Read(data),missileType)) continue;
+            object? primary=targetType.Read(data), secondary=AllowsSalvos && (bool)hasSecondaryTarget!.Read(data)! ? secondaryTarget!.Read(data) : null;
+            if ((!Equals(primary,surfaceTarget) && !Equals(secondary,surfaceTarget)) || (!IsGuided && (bool)requiresTarget.Invoke(actor,new[] {data})!)) continue;
             if (entries.Count==MaximumWeaponOptions) {result.ReasonCode="supported_weapon_limit";return result;}
             string key=actorId+":"+code;
             if (!weapons.TryGetValue(key,out var weapon))
@@ -127,9 +138,10 @@ public sealed class NativeSurfaceEngagement
                 weapon=new Weapon {Id="weapon-"+(++nextWeapon).ToString(CultureInfo.InvariantCulture),ActorId=actorId,Code=code};weapons.Add(key,weapon);
             }
             string? text=label.Read(data) as string;int count=(int)amount.Invoke(actor,new object[] {code})!;
-            entries.Add(new SurfaceWeapon {WeaponId=weapon.Id,Label=ContractValidation.DisplayText(text) ? text : null,AvailableRounds=count<0 ? (int?)null : count});
+            entries.Add(new SurfaceWeapon {WeaponId=weapon.Id,Label=ContractValidation.DisplayText(text) ? text : null,AvailableRounds=count<0 ? (int?)null : count,
+                AlsoAirDefense=AllowsSalvos && (Equals(primary,airTarget) || Equals(secondary,airTarget))});
         }
-        result.Known=true;result.ReasonCode=IsGuided ? "owned_contact_guided_missiles_only" : "owned_point_launch_missiles_only";result.Entries=entries.ToArray();return result;
+        result.Known=true;result.ReasonCode=AllowsSalvos ? "owned_surface_capable_salvo_options" : IsGuided ? "owned_contact_guided_missiles_only" : "owned_point_launch_missiles_only";result.Entries=entries.ToArray();return result;
     }
     private IList Queue(object actor)
     {
@@ -142,18 +154,21 @@ public sealed class NativeSurfaceEngagement
     public bool CanStart(long scene,string actorId,out string reason)
     {
         object? actor=Actor(scene,actorId,out reason);if (actor==null) return false;
-        if (issued>=MaximumRequests) {reason="engagement_request_budget_exhausted";return false;}
+        if (issued>=RequestLimit) {reason="engagement_request_budget_exhausted";return false;}
         if (owned!=null) {reason="owned_engagement_request_present";return false;}
         string? blocked=Preflight(actor);if (blocked!=null) {reason=blocked;return false;}
         if (Queue(actor).Count!=0) {reason="existing_native_engagement_work";return false;}
         reason="finite_point_request_eligible";return true;
     }
     public bool TryStart(long scene,string actorId,string trackId,string weaponId,out string taskId,out string reason)
+        =>TryStart(scene,actorId,trackId,weaponId,1,out taskId,out reason);
+    public bool TryStart(long scene,string actorId,string trackId,string weaponId,int rounds,out string taskId,out string reason)
     {
-        taskId="";if (!CanStart(scene,actorId,out reason)) return false;
+        taskId="";reason="finite_round_limit";
+        if (rounds<1 || rounds>MaximumRounds || !CanStart(scene,actorId,out reason)) return false;
         var inventory=CaptureWeapons(scene,actorId);SurfaceWeapon? offer=null;
         foreach (var item in inventory.Entries) if (item.WeaponId==weaponId) offer=item;
-        if (!inventory.Known || offer?.AvailableRounds==null || offer.AvailableRounds<1) {reason="owned_weapon_unavailable";return false;}
+        if (!inventory.Known || offer?.AvailableRounds==null || offer.AvailableRounds<rounds) {reason="owned_weapon_unavailable";return false;}
         Weapon? weapon=null;foreach (var value in weapons.Values) if (value.ActorId==actorId && value.Id==weaponId) {weapon=value;break;}
         if (weapon==null) {reason="weapon_not_owned_by_actor";return false;}
         if (!source.TryResolveReportedContact(scene,trackId,out var reportedVehicle,out var destination,out var affiliation)) {reason="reported_contact_position_unavailable";return false;}
@@ -165,8 +180,9 @@ public sealed class NativeSurfaceEngagement
             // Same target-object primitive used by the game for a known plot, exclusively
             // inside trusted native execution. Do not read/export target truth or use a world lookup.
             object? target=contactTarget!.Read(reportedVehicle);
-            if (target==null) {reason="reported_contact_execution_target_unavailable";return false;}
-            task=makeContactTask.Invoke(new object[] {weapon.Code,target,authority.Actor,1,1000,false,false});
+            if (target==null || (AllowsSalvos && (!vessel.IsInstanceOfType(target) || submarine.IsInstanceOfType(target))))
+                {reason="reported_contact_execution_target_unavailable";return false;}
+            task=makeContactTask.Invoke(new object[] {weapon.Code,target,authority.Actor,rounds,1000,false,false});
         }
         else
         {
@@ -174,7 +190,7 @@ public sealed class NativeSurfaceEngagement
             object local=toLocal.Invoke(null,new[] {point,center.Read()})!;
             task=makeTask.Invoke(new object[] {weapon.Code,local,authority.Actor,1,1000,false,false});
         }
-        var resource=new Owned {Id="engagement-"+(issued+1).ToString(CultureInfo.InvariantCulture),ActorId=actorId,Scene=scene,Actor=authority.Actor,Authority=authority,Task=task};
+        var resource=new Owned {Id="engagement-"+(issued+1).ToString(CultureInfo.InvariantCulture),ActorId=actorId,Scene=scene,Actor=authority.Actor,Authority=authority,Task=task,RequestedRounds=rounds};
         owned=resource;issued++;taskId=resource.Id;
         try {add.Invoke(resource.Actor,new[] {task});}
         catch (Exception exception) when (!(exception is OutOfMemoryException)) {reason="native_engagement_admission_fault_cleanup_required";return false;}
@@ -187,7 +203,7 @@ public sealed class NativeSurfaceEngagement
         result.TaskId=item.Id;result.ActorId=item.ActorId;result.SceneGeneration=item.Scene;
         if (!source.CanCleanUpOwnedActor(item.Authority)) {result.ReasonCode="actor_or_authority_changed";return result;}
         result.RequestPresent=Present(item);result.PresenceKnown=true;result.CanRelease=!result.RequestPresent || !item.ReleaseAttempted;
-        int remaining=(int)shots.Read(item.Task)!;result.RoundsRemaining=remaining is 0 or 1 ? remaining : (int?)null;
+        int remaining=(int)shots.Read(item.Task)!;result.RoundsRemaining=remaining>=0 && remaining<=item.RequestedRounds ? remaining : (int?)null;
         // The native final-round path removes the scheduler entry without zeroing its
         // salvo counter. Confirm handoff using the retained request's immutable native UID
         // and the game's own executing-system lookup; absence alone is never acceptance.

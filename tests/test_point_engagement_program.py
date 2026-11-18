@@ -5,6 +5,7 @@ import unittest
 
 from sea_power_ai.command_program import Execution,ProgramError,compile_program
 from sea_power_ai.program_surface import SurfaceProgramApi
+from sea_power_ai.surface_bridge import SALVO_MODE
 from test_surface_bridge import point_engagement_fixture,surface_fixture
 
 
@@ -18,6 +19,19 @@ def program(track):
 
 
 class PointEngagementProgramTests(unittest.TestCase):
+    def test_salvo_count_is_preserved_and_requires_opt_in(self):
+        legacy,row=point_engagement_fixture('finite-hostile-contact-v1')
+        raw=program(row['contacts'][0]['track_id']);raw['requirements'][0]='engage_contact'
+        raw['body']['steps'][0].update(operation='engage_contact',rounds=3)
+        old=SurfaceProgramApi(legacy)
+        with self.assertRaisesRegex(ProgramError,'finite_round_limit'):compile_program(raw,old.scope(row))
+        profile,_=point_engagement_fixture(SALVO_MODE);api=SurfaceProgramApi(profile)
+        execution=Execution(compile_program(raw,api.scope(row)),api,row,100)
+        command=json.loads(execution.advance(row,101).payload)
+        self.assertEqual((command['kind'],command['rounds']),(5,3))
+        raw['body']['steps'][0]['rounds']=9
+        with self.assertRaisesRegex(ProgramError,'finite_round_limit'):compile_program(raw,api.scope(row))
+
     def test_guided_operation_is_distinct_and_requires_its_reported_hostile_profile(self):
         profile,row=point_engagement_fixture('finite-hostile-contact-v1');api=SurfaceProgramApi(profile);raw=program(row['contacts'][0]['track_id'])
         with self.assertRaises(ProgramError):compile_program(raw,api.scope(row))

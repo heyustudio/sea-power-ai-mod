@@ -23,6 +23,7 @@ public sealed class AdmissionContext
     public ISet<string> ActorOwnedTaskIds { get; } = new HashSet<string>(StringComparer.Ordinal);
     public ISet<string> ActorWeaponIds {get;}=new HashSet<string>(StringComparer.Ordinal);
     public ISet<string> EligibleEngagementTrackIds {get;}=new HashSet<string>(StringComparer.Ordinal);
+    public int MaximumEngagementRounds {get;set;}=1;
     public ActionCapability EngageEstimate {get;set;}=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
     public ActionCapability EngageContact {get;set;}=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
     public ActionCapability RadioIdentify {get;set;}=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
@@ -46,6 +47,7 @@ public static class ContractValidation
     public const int MaximumCommandBytes = 16384;
     public const int MaximumObservationBytes = 1048576;
     public const int MaximumCommandQueue = 64;
+    public const int MaximumSurfaceSalvoRequests=8,MaximumSurfaceSalvoRounds=8;
     public const int MaximumIdempotencyEntries = 256;
     public const int MaximumPlayerObjectives=32,MaximumObjectiveTextChunks=16,MaximumObjectiveTextUnits=2048,MaximumTotalObjectiveTextUnits=8192;
 
@@ -253,7 +255,7 @@ public static class ContractValidation
                 if (context.FormationControl!=FormationControl.Independent) return "unsupported_formation_control";
                 if (!Token(command.TrackId) || !context.EligibleEngagementTrackIds.Contains(command.TrackId!)) return "contact_not_permitted";
                 if (!Token(command.WeaponId) || !context.ActorWeaponIds.Contains(command.WeaponId!)) return "weapon_not_owned";
-                if (command.Rounds!=1) return "finite_round_limit";
+                if (command.Rounds==null || command.Rounds<1 || command.Rounds>Math.Min(context.MaximumEngagementRounds,MaximumSurfaceSalvoRounds)) return "finite_round_limit";
                 if (command.Waypoints!=null || command.TargetTaskId!=null || command.SpeedKnots!=null || command.NavigationPolicy!=NavigationPolicy.Unspecified) return "unexpected_body";
                 break;
             case CommandKind.RadioIdentify:
@@ -319,7 +321,7 @@ public static class ContractValidation
             if (unit.SurfaceWeapons!=null)
             {
                 var inventory=unit.SurfaceWeapons;
-                if (inventory.ExtensionData!=null || !Token(inventory.ReasonCode) || inventory.RemainingRequestBudget<0 || inventory.RemainingRequestBudget>1 ||
+                if (inventory.ExtensionData!=null || !Token(inventory.ReasonCode) || inventory.RemainingRequestBudget<0 || inventory.RemainingRequestBudget>MaximumSurfaceSalvoRequests ||
                     inventory.Entries==null || inventory.Entries.Length>8 || (!inventory.Known && inventory.Entries.Length!=0)) return "invalid_surface_weapons";
                 var ids=new HashSet<string>(StringComparer.Ordinal);
                 foreach (var weapon in inventory.Entries)

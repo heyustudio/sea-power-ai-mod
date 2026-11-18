@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from .azure_http import ProviderError,decode_json,post_json,rate_limits
 from .command_program import program_schema
+from .surface_bridge import SALVO_MODE,SALVO_ROUND_LIMIT
 
 
 @dataclass(frozen=True)
@@ -55,8 +56,8 @@ def read_settings(path:Path):
     except (ValueError,TypeError):raise ProviderError('invalid_private_planner_config') from None
 
 
-def review_schema():
-    program=program_schema();definitions=program.pop('$defs');definitions['program']=program
+def review_schema(*,maximum_engagement_rounds=1):
+    program=program_schema(maximum_engagement_rounds=maximum_engagement_rounds);definitions=program.pop('$defs');definitions['program']=program
     properties={'group_id':{'type':'string','maxLength':128},'action':{'type':'string','enum':['continue','replace','stop']},
         'program_id':{'type':['string','null'],'maxLength':128},'version':{'type':['integer','null'],'minimum':1},
         'program':{'anyOf':[{'$ref':'#/$defs/program'},{'type':'null'}]}}
@@ -91,8 +92,9 @@ class TerraClient:
         self.maximum_output_tokens=maximum_output_tokens;self.timeout_s=timeout_s;self.requests=0;self.reserved_tokens=0;self.busy=False
 
     def assemble(self,context):
+        salvo=(context.get('engagement_profile') or {}).get('mode')==SALVO_MODE
         request={'model':self.settings.deployment,'instructions':INSTRUCTIONS,'input':[{'role':'user','content':json.dumps(context,separators=(',',':'),ensure_ascii=True,allow_nan=False)}],
-            'reasoning':{'effort':self.settings.reasoning_effort},'text':{'format':{'type':'json_schema','name':'sea_power_command_review','strict':True,'schema':review_schema()}},
+            'reasoning':{'effort':self.settings.reasoning_effort},'text':{'format':{'type':'json_schema','name':'sea_power_command_review','strict':True,'schema':review_schema(maximum_engagement_rounds=SALVO_ROUND_LIMIT if salvo else 1)}},
             'max_output_tokens':self.maximum_output_tokens,'store':False}
         body=json.dumps(request,separators=(',',':'),ensure_ascii=True,allow_nan=False).encode()
         # Conservative UTF-8/JSON upper bound over the WHOLE request, plus framing room.

@@ -63,7 +63,61 @@ namespace SeaPowerAi.Experiment.Tests
             Broker();
             Handoff();
             Guided();
+            SurfaceSalvos();
             Console.WriteLine("Finite point-engagement primitive checks passed (authored native doubles; no game, launch or model claim).");
+        }
+        private static void SurfaceSalvos()
+        {
+            var (ship,contact,source,native,scene,actor,nav)=World(NativeSurfaceEngagement.SalvoMode);
+            var missile=new SeaPower.Ammunition {_ap=new SeaPower.AmmunitionParameters {NativeLabel="Authored dual-role missile",
+                _targetType=SeaPower.Ammunition.Target.AAW,_secondaryTargetType=SeaPower.Ammunition.Target.ASuW,_hasSecondaryTargetType=true}};
+            ship.AmmunitionNameToAmmunitionDictionary.Add("dual-role",missile);ship.AmmunitionAmountDictionary.Add("dual-role",4);
+            ship.AmmunitionNameToAmmunitionDictionary.Add("air-only",new SeaPower.Ammunition {_ap=new SeaPower.AmmunitionParameters {
+                _targetType=SeaPower.Ammunition.Target.AAW,_secondaryTargetType=SeaPower.Ammunition.Target.ASuW}});
+            contact.AllowExecutionTargetRead=true;contact.ExecutionTarget=new SeaPower.Vessel {Owned=false};
+            var capture=source.Capture(1000);var row=capture.Observation!;
+            nav.ProjectCapabilities(row);native.ProjectCapabilities(row);
+            var inventory=row.OwnUnits[0].SurfaceWeapons!;
+            var weapon=Array.Find(inventory.Entries,w=>w.AlsoAirDefense);
+            Check(inventory.Known && inventory.Entries.Length==4 && weapon?.AvailableRounds==4 && inventory.RemainingRequestBudget==8,
+                "new profile exposes declared dual-role inventory, not an inactive secondary role");
+            Check(SeaPower.Vehicle.ExecutionTargetReads==0,"inventory does not inspect a native target");
+            contact.ReportedRelation=SeaPower.RelationsState.Unknown;
+            Check(!native.TryStart(scene,actor,"track-7001",weapon!.WeaponId,3,out _,out var unreported) &&
+                unreported=="reported_hostile_contact_required" && SeaPower.Vehicle.ExecutionTargetReads==0,"salvos do not widen plot permission");
+            contact.ReportedRelation=SeaPower.RelationsState.Hostile;contact.ExecutionTarget=new SeaPower.Submarine {Owned=false};
+            Check(!native.TryStart(scene,actor,"track-7001",weapon.WeaponId,3,out _,out var unsupported) &&
+                unsupported=="reported_contact_execution_target_unavailable" && ship.EngagementAddCalls==0,"salvo mode does not take over submarine or air defense engagements");
+            contact.ExecutionTarget=new SeaPower.Vessel {Owned=false};
+            var broker=new SurfaceCommandBroker(nav,native);broker.Retain(row,1000);
+            var command=SurfaceCommandBrokerChecks.Command(row,"salvo-too-large");command.Kind=CommandKind.EngageContact;
+            command.Waypoints=null;command.NavigationPolicy=NavigationPolicy.Unspecified;command.TrackId="track-7001";command.WeaponId=weapon!.WeaponId;
+            command.Rounds=9;
+            Check(broker.Submit(ContractJson.Encode(command),1001).ReasonCode=="finite_round_limit","worker rejects an oversized salvo");
+            command.CommandId="salvo-stock-race";command.Rounds=3;
+            Check(broker.Submit(ContractJson.Encode(command),1001).Stage==FeedbackStage.Queued,"salvo queued against the cited inventory");
+            ship.AmmunitionAmountDictionary["dual-role"]=2;
+            Check(broker.ApplyNext(1002) && broker.TryTakeFeedback(out var low) && low!.ReasonCode=="owned_weapon_unavailable" && native.RequestsIssued==0,
+                "fresh native inventory wins over the citation before spending a request");
+            ship.AmmunitionAmountDictionary["dual-role"]=4;
+            var defense=new SeaPower.EngageTask("native-defense",new UnityEngine.Vector3(),ship,1,1,true,false);
+            ship._currentEngageTasks.Add(defense);
+            Check(!native.TryStart(scene,actor,"track-7001",weapon.WeaponId,3,out _,out var blocked) &&
+                blocked=="existing_native_engagement_work" && ReferenceEquals(ship._currentEngageTasks[0],defense),"native defense takes precedence and is not removed");
+            ship._currentEngageTasks.Clear();
+            command.CommandId="salvo-1";
+            Check(broker.Submit(ContractJson.Encode(command),1003).Stage==FeedbackStage.Queued && broker.ApplyNext(1004) &&
+                broker.TryTakeFeedback(out var admitted) && admitted!.Stage==FeedbackStage.TaskAdmitted && ship._currentEngageTasks[0]._shotsToFire==3,
+                "broker leaves the selected size intact through to the authored game API");
+            Check(native.Inspect().RoundsRemaining==3 && !native.Inspect().SalvoProcessed,"nonzero count is not scheduling completion");
+            ship._currentEngageTasks[0]._shotsToFire=0;
+            Check(broker.PollNative() && broker.TryTakeFeedback(out var processed) && processed!.Stage==FeedbackStage.Completed &&
+                processed.ReasonCode=="native_salvo_processed_request_released_not_launch_proof","processed salvo is not impact evidence");
+            for (int i=1;i<8;i++)
+            {
+                Check(native.TryStart(scene,actor,"track-7001",weapon.WeaponId,1,out string task,out _) && native.TryRelease(task,out _),"later requests are sequential and exact");
+            }
+            Check(!native.CanStart(scene,actor,out _) && native.CaptureWeapons(scene,actor).RemainingRequestBudget==0,"episode budget is finite and does not renew");
         }
         private static void Guided()
         {
@@ -147,6 +201,8 @@ namespace SeaPower
     {
         public Ammunition.Type _type=Ammunition.Type.Missile;
         public Ammunition.Target _targetType=Ammunition.Target.ASuW;
+        public Ammunition.Target _secondaryTargetType;
+        public bool _hasSecondaryTargetType;
         public bool _targetRequired;
         public bool GuidanceRequiresTarget;
         public string NativeLabel="Authored point missile";

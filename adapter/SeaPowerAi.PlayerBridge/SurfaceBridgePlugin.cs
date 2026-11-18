@@ -55,7 +55,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         if (pointMode.Length>0)
         {
             if (commandActors!=1 || Environment.GetEnvironmentVariable("SPAI_SURFACE_ENGAGEMENT_CONSENT")!="yes" ||
-                (pointMode!=NativeSurfaceEngagement.HostileMode && pointMode!=NativeSurfaceEngagement.KnownMode && pointMode!=NativeSurfaceEngagement.GuidedMode)) {enabled=false;return;}
+                !NativeSurfaceEngagement.SupportsMode(pointMode)) {enabled=false;return;}
             engagementMode=pointMode;
         }
         stopFile=Environment.GetEnvironmentVariable("SPAI_SURFACE_STOP_FILE") ?? "";

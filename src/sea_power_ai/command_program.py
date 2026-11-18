@@ -40,6 +40,7 @@ class Scope:
     weapons:frozenset[tuple[str,str]]=frozenset()
     engagement_tracks:frozenset[str]=frozenset()
     radio_tracks:frozenset[str]=frozenset()
+    maximum_engagement_rounds:int=1
 
 
 @dataclass(frozen=True)
@@ -90,6 +91,7 @@ class Node:
     no:Node|None=None
     track_id:str=''
     weapon_id:str=''
+    rounds:int=1
 
 
 @dataclass(frozen=True)
@@ -211,10 +213,10 @@ def compile_program(raw,scope:Scope)->Program:
                 return Node(kind,operation=operation,actor_id=actor(value['actor_id']),track_id=value['track_id'],result=result)
             if operation in ('engage_estimate','engage_contact'):
                 owner=actor(value['actor_id'])
-                if type(value['rounds']) is not int or value['rounds']!=1:raise ProgramError('finite_round_limit')
+                if type(value['rounds']) is not int or not 1<=value['rounds']<=(scope.maximum_engagement_rounds if operation=='engage_contact' else 1):raise ProgramError('finite_round_limit')
                 if _name(value['track_id']) not in scope.engagement_tracks:raise ProgramError('contact_not_permitted')
                 if (owner,_name(value['weapon_id'])) not in scope.weapons:raise ProgramError('weapon_not_grounded')
-                return Node(kind,operation=operation,actor_id=owner,result=result,track_id=value['track_id'],weapon_id=value['weapon_id'])
+                return Node(kind,operation=operation,actor_id=owner,result=result,track_id=value['track_id'],weapon_id=value['weapon_id'],rounds=value['rounds'])
             reference=_name(value['task_result']);references.append((reference,'owned_resource'))
             return Node(kind,operation=operation,result=result,task_result=reference)
         if kind=='wait':
@@ -396,7 +398,7 @@ class Execution:
                 if point is None:self.stop('point_reference_unavailable');return self._cleanup(snapshot,now_ms)
                 actor=node.actor_id;operand=point
             elif node.operation in ('engage_estimate','engage_contact'):
-                actor=node.actor_id;operand={'track_id':node.track_id,'weapon_id':node.weapon_id,'rounds':1}
+                actor=node.actor_id;operand={'track_id':node.track_id,'weapon_id':node.weapon_id,'rounds':node.rounds}
             elif node.operation=='radio_identify':actor=node.actor_id;operand=node.track_id
             else:
                 target=self.results.get(node.task_result)
@@ -431,7 +433,7 @@ class Execution:
                 (r.operation=='radio_identify' and r.radio_outcome in ('no_response','refused','reply_received','effects_unconfirmed')) for r in self.results.values()),'mission_success_claimed':False}
 
 
-def program_schema():
+def program_schema(*,maximum_engagement_rounds=1):
     """The same minimal language is offered through Responses strict structured outputs."""
     def obj(properties):return {'type':'object','properties':properties,'required':list(properties),'additionalProperties':False}
     def const(value):return {'type':'string','enum':[value]}
@@ -450,7 +452,7 @@ def program_schema():
             obj({'type':const('sequence'),'steps':{'type':'array','items':node,'maxItems':16}}),
             obj({'type':const('call'),'operation':const('navigate'),'actor_id':name,'destination':point,'result':name}),
             obj({'type':const('call'),'operation':const('engage_estimate'),'actor_id':name,'track_id':name,'weapon_id':name,'rounds':{'type':'integer','enum':[1]},'result':name}),
-            obj({'type':const('call'),'operation':const('engage_contact'),'actor_id':name,'track_id':name,'weapon_id':name,'rounds':{'type':'integer','enum':[1]},'result':name}),
+            obj({'type':const('call'),'operation':const('engage_contact'),'actor_id':name,'track_id':name,'weapon_id':name,'rounds':{'type':'integer','enum':list(range(1,maximum_engagement_rounds+1))},'result':name}),
             obj({'type':const('call'),'operation':const('radio_identify'),'actor_id':name,'track_id':name,'result':name}),
             obj({'type':const('call'),'operation':const('release'),'task_result':name,'result':name}),
              obj({'type':const('wait'),'until':predicate,'timeout_sim_s':{'type':'number','minimum':.001,'maximum':MAX_WAIT_SIM_S}}),

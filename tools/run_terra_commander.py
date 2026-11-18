@@ -157,9 +157,10 @@ def main():
     parser.add_argument('--stop-on-objective',help='Stop when this exact released objective title is terminal; does not change planning or claim mission victory.')
     parser.add_argument('--maximum-program-commands',type=int,default=4)
     parser.add_argument('--maximum-command-actors',type=int,choices=(1,2),default=1,help='Freeze one actor by default; 2 explicitly arms a group of two eligible independent surface actors.')
-    parser.add_argument('--live-engagement',action='store_true',help='Separately arm one finite native point-launch missile request; requires applicable game/fire authorization.')
+    parser.add_argument('--live-engagement',action='store_true',help='Separately arm the selected finite native game engagement profile.')
     parser.add_argument('--live-radio-identification',action='store_true',help='Separately arm one explicit radio-identification attempt; may disclose the caller and requires applicable live authorization.')
-    parser.add_argument('--engagement-kind',choices=('point','contact'),default='point',help='Contact mode uses native target guidance for a reported-hostile plot; never substitutes a blind point request.')
+    parser.add_argument('--engagement-kind',choices=('point','contact','surface-salvo'),default='point',
+                        help='Contact modes use a reported-hostile plot; surface-salvo explicitly enables bounded multi-round surface requests.')
     parser.add_argument('--command-actor-name',help='Select a unique current owned display name at bootstrap, then bind its opaque actor ID; no UI selection or fallback.')
     parser.add_argument('--engagement-target-permission',choices=('reported-hostile','known-unidentified'),default='reported-hostile',help='Known-unidentified additionally permits an uncertain side-plot contact, never a reported friendly/neutral.')
     parser.add_argument('--maximum-total-tokens',type=int,default=600000);parser.add_argument('--maximum-output-tokens',type=int,default=32768)
