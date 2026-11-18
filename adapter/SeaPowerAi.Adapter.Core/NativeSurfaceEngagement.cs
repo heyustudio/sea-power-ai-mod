@@ -35,6 +35,7 @@ public sealed class NativeSurfaceEngagement
 {
     public const string HostileMode="finite-hostile-point-v1",KnownMode="finite-known-point-v1";
     public const string GuidedMode="finite-hostile-contact-v1", SalvoMode="finite-hostile-surface-salvo-v1";
+    public const string PlatformMode="platform-command-v1";
     public const int MaximumAmmunitionEntries=64,MaximumWeaponOptions=8,MaximumEngagementQueue=64,MaximumRequests=1;
     private const int GunWindowSeconds=ContractValidation.SurfaceGunWindowSeconds, MaximumGunMounts=32;
     private const string MainGunAmmo="usn_cal_127mm";
@@ -101,12 +102,13 @@ public sealed class NativeSurfaceEngagement
         remove=actor.GetMethod("RemoveEngageTask",new[] {request}) ?? throw new MissingMethodException("remove_exact_engagement_request");
     }
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
-    public static bool SupportsMode(string mode)=>mode==HostileMode || mode==KnownMode || mode==GuidedMode || mode==SalvoMode;
-    public bool AllowsUnidentified=>source.SurfaceEngagementMode==KnownMode;
-    public bool AllowsSalvos=>source.SurfaceEngagementMode==SalvoMode;
+    public static bool SupportsMode(string mode)=>mode==HostileMode || mode==KnownMode || mode==GuidedMode || mode==SalvoMode || mode==PlatformMode;
+    public bool PlatformCommand=>source.SurfaceEngagementMode==PlatformMode;
+    public bool AllowsUnidentified=>PlatformCommand || source.SurfaceEngagementMode==KnownMode;
+    public bool AllowsSalvos=>PlatformCommand || source.SurfaceEngagementMode==SalvoMode;
     public bool IsGuided=>AllowsSalvos || source.SurfaceEngagementMode==GuidedMode;
-    public int MaximumRounds=>AllowsSalvos ? ContractValidation.MaximumSurfaceSalvoRounds : 1;
-    private int RequestLimit=>AllowsSalvos ? ContractValidation.MaximumSurfaceSalvoRequests : MaximumRequests;
+    public int MaximumRounds=>PlatformCommand ? ContractValidation.MaximumPlatformRounds : AllowsSalvos ? ContractValidation.MaximumSurfaceSalvoRounds : 1;
+    private int RequestLimit=>PlatformCommand ? ContractValidation.MaximumPlatformRequests : AllowsSalvos ? ContractValidation.MaximumSurfaceSalvoRequests : MaximumRequests;
     public int RequestsIssued=>issued;
     private object? Actor(long scene,string actor,out string reason)
     {
@@ -120,6 +122,7 @@ public sealed class NativeSurfaceEngagement
     private string? Preflight(object actor)
     {
         if (!(bool)controllable.Read(actor)! || !(bool)hasControl.Read(actor)!) return "actor_not_controllable";
+        if (PlatformCommand) return null; // Tactical/native movement states do not prohibit weapon requests.
         if (formation.Read(actor)!=null) return "unsupported_formation_control";
         if ((bool)manual.Read(actor)!) return "human_override";
         object? machine=stateMachine.Read(actor);
@@ -142,22 +145,24 @@ public sealed class NativeSurfaceEngagement
             string? code=entryKey.Read(entry) as string;object? ammo=entryValue.Read(entry);object? data=ammo==null ? null : parameters.Read(ammo);
             if (string.IsNullOrEmpty(code) || code!.Length>128 || data==null) continue;
             object? type=ammoType.Read(data);
-            bool gun=AllowsSalvos && code==MainGunAmmo && Equals(type,projectileType);
-            if (!gun && !Equals(type,missileType)) continue;
+            bool gun=AllowsSalvos && (PlatformCommand || code==MainGunAmmo) && Equals(type,projectileType);
+            if (!PlatformCommand && !gun && !Equals(type,missileType)) continue;
             object? primary=targetType.Read(data), secondary=AllowsSalvos && (bool)hasSecondaryTarget!.Read(data)! ? secondaryTarget!.Read(data) : null;
-            if ((!Equals(primary,surfaceTarget) && !Equals(secondary,surfaceTarget)) || (!IsGuided && (bool)requiresTarget.Invoke(actor,new[] {data})!)) continue;
-            if (entries.Count==MaximumWeaponOptions) {result.ReasonCode="supported_weapon_limit";return result;}
+            if (!PlatformCommand && ((!Equals(primary,surfaceTarget) && !Equals(secondary,surfaceTarget)) || (!IsGuided && (bool)requiresTarget.Invoke(actor,new[] {data})!))) continue;
+            if (entries.Count==(PlatformCommand ? MaximumAmmunitionEntries : MaximumWeaponOptions)) {result.ReasonCode="supported_weapon_limit";return result;}
             string key=actorId+":"+code;
             if (!weapons.TryGetValue(key,out var weapon))
             {
-                if (weapons.Count>=16) {result.ReasonCode="weapon_reference_limit";return result;}
+                if (weapons.Count>=(PlatformCommand ? MaximumAmmunitionEntries : 16)) {result.ReasonCode="weapon_reference_limit";return result;}
                 weapon=new Weapon {Id="weapon-"+(++nextWeapon).ToString(CultureInfo.InvariantCulture),ActorId=actorId,Code=code};weapons.Add(key,weapon);
             }
             string? text=label.Read(data) as string;int count=(int)amount.Invoke(actor,new object[] {code})!;
             entries.Add(new SurfaceWeapon {WeaponId=weapon.Id,Label=ContractValidation.DisplayText(text) ? text : null,AvailableRounds=count<0 ? (int?)null : count,
-                AlsoAirDefense=AllowsSalvos && (Equals(primary,airTarget) || Equals(secondary,airTarget)),GunWindowSeconds=gun ? GunWindowSeconds : 0});
+                AlsoAirDefense=AllowsSalvos && (Equals(primary,airTarget) || Equals(secondary,airTarget)),GunWindowSeconds=gun ? GunWindowSeconds : 0,
+                WeaponType=PlatformCommand ? Convert.ToString(type,CultureInfo.InvariantCulture) : null,
+                TargetRoles=PlatformCommand ? Convert.ToString(primary,CultureInfo.InvariantCulture)+(secondary==null ? "" : ","+Convert.ToString(secondary,CultureInfo.InvariantCulture)) : null});
         }
-        result.Known=true;result.ReasonCode=AllowsSalvos ? "owned_surface_capable_salvo_options" : IsGuided ? "owned_contact_guided_missiles_only" : "owned_point_launch_missiles_only";result.Entries=entries.ToArray();return result;
+        result.Known=true;result.ReasonCode=PlatformCommand ? "owned_platform_inventory" : AllowsSalvos ? "owned_surface_capable_salvo_options" : IsGuided ? "owned_contact_guided_missiles_only" : "owned_point_launch_missiles_only";result.Entries=entries.ToArray();return result;
     }
     private IList Queue(object actor)
     {
@@ -189,7 +194,7 @@ public sealed class NativeSurfaceEngagement
         if (issued>=RequestLimit) {reason="engagement_request_budget_exhausted";return false;}
         if (owned!=null) {reason="owned_engagement_request_present";return false;}
         string? blocked=Preflight(actor);if (blocked!=null) {reason=blocked;return false;}
-        if (Queue(actor).Count!=0) {reason="existing_native_engagement_work";return false;}
+        if (!PlatformCommand && Queue(actor).Count!=0) {reason="existing_native_engagement_work";return false;}
         reason="finite_point_request_eligible";return true;
     }
     public bool TryStart(long scene,string actorId,string trackId,string weaponId,out string taskId,out string reason)
@@ -200,13 +205,13 @@ public sealed class NativeSurfaceEngagement
         if (rounds<1 || rounds>MaximumRounds || !CanStart(scene,actorId,out reason)) return false;
         var inventory=CaptureWeapons(scene,actorId);SurfaceWeapon? offer=null;
         foreach (var item in inventory.Entries) if (item.WeaponId==weaponId) offer=item;
-        if (!inventory.Known || offer?.AvailableRounds==null || offer.AvailableRounds<rounds) {reason="owned_weapon_unavailable";return false;}
+        if (!inventory.Known || offer==null || (!PlatformCommand && (offer.AvailableRounds==null || offer.AvailableRounds<rounds))) {reason="owned_weapon_unavailable";return false;}
         bool gun=offer.GunWindowSeconds>0;
         if (gun && rounds!=1) {reason="gun_request_requires_one_window";return false;}
         Weapon? weapon=null;foreach (var value in weapons.Values) if (value.ActorId==actorId && value.Id==weaponId) {weapon=value;break;}
         if (weapon==null) {reason="weapon_not_owned_by_actor";return false;}
         if (!source.TryResolveReportedContact(scene,trackId,out var reportedVehicle,out var destination,out var affiliation)) {reason="reported_contact_position_unavailable";return false;}
-        if (affiliation!=ContactAffiliation.Hostile && (!AllowsUnidentified || affiliation!=ContactAffiliation.Unknown)) {reason="reported_hostile_contact_required";return false;}
+        if (!PlatformCommand && affiliation!=ContactAffiliation.Hostile && (!AllowsUnidentified || affiliation!=ContactAffiliation.Unknown)) {reason="reported_hostile_contact_required";return false;}
         var authority=source.RetainCleanupAuthority(scene,actorId);if (authority==null) {reason="stale_or_foreign_actor";return false;}
         double? gunDeadline=null;
         if (gun)
@@ -220,7 +225,7 @@ public sealed class NativeSurfaceEngagement
             // Same target-object primitive used by the game for a known plot, exclusively
             // inside trusted native execution. Do not read/export target truth or use a world lookup.
             object? target=contactTarget!.Read(reportedVehicle);
-            if (target==null || (AllowsSalvos && (!vessel.IsInstanceOfType(target) || submarine.IsInstanceOfType(target))))
+            if (target==null || (!PlatformCommand && AllowsSalvos && (!vessel.IsInstanceOfType(target) || submarine.IsInstanceOfType(target))))
                 {reason="reported_contact_execution_target_unavailable";return false;}
             task=makeContactTask.Invoke(new object[] {weapon.Code,target,authority.Actor,rounds,1000,false,false});
         }
@@ -276,7 +281,7 @@ public sealed class NativeSurfaceEngagement
             if (!source.IsSingleSurfaceCommandActor(observation.SceneGeneration,actor.ActorId)) continue;
             actor.SurfaceWeapons=CaptureWeapons(observation.SceneGeneration,actor.ActorId);
             bool stocked=false;foreach (var entry in actor.SurfaceWeapons.Entries) if (entry.AvailableRounds>0) stocked=true;
-            bool eligible=stocked && (AllowsSalvos || actor.OwnedTasks.Length==0) && CanStart(observation.SceneGeneration,actor.ActorId,out _);
+            bool eligible=(PlatformCommand || stocked) && (AllowsSalvos || actor.OwnedTasks.Length==0) && CanStart(observation.SceneGeneration,actor.ActorId,out _);
             var capability=new ActionCapability {Availability=eligible ? Availability.Eligible : Availability.Unavailable,Reason=eligible ? CapabilityReason.Supported : CapabilityReason.ActorUnavailable};
             if (IsGuided) actor.EngageContact=capability;else actor.EngageEstimate=capability;
             if (status.TaskId.Length==0 || status.ActorId!=actor.ActorId) continue;

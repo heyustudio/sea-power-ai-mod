@@ -20,6 +20,7 @@ public sealed class SurfaceCommandBroker
     private readonly NativeSurfaceNavigation native;
     private readonly NativeSurfaceEngagement? engagement;
     private readonly NativeRadioIdentification? radio;
+    private readonly NativePlatformControls? controls;
     private Entry? activeEngagement;
     private SurfaceEngagementStatus ownedEngagement=new SurfaceEngagementStatus();
     private readonly Queue<Entry> pending=new Queue<Entry>();
@@ -51,7 +52,7 @@ public sealed class SurfaceCommandBroker
         public long CapturedWall;
         public CommandFeedback Latest=null!;
     }
-    public SurfaceCommandBroker(NativeSurfaceNavigation native,NativeSurfaceEngagement? engagement=null,NativeRadioIdentification? radio=null) {this.native=native;this.engagement=engagement;this.radio=radio;}
+    public SurfaceCommandBroker(NativeSurfaceNavigation native,NativeSurfaceEngagement? engagement=null,NativeRadioIdentification? radio=null,NativePlatformControls? controls=null) {this.native=native;this.engagement=engagement;this.radio=radio;this.controls=controls;}
     public bool HasPendingApplications {get {lock (gate) return pending.Count!=0 || applying;}}
     public int DiscardUnappliedAfterTransportFailure()
     {
@@ -99,7 +100,7 @@ public sealed class SurfaceCommandBroker
         if (engagement!=null)
             foreach (var contact in observation.Contacts)
                 if (contact.LocationKind==ContactLocationKind.PositionEstimate && contact.PositionEstimate!=null &&
-                    (contact.Affiliation==ContactAffiliation.Hostile || (engagement.AllowsUnidentified && contact.Affiliation==ContactAffiliation.Unknown))) retained.EngagementTracks.Add(contact.TrackId);
+                    (engagement.PlatformCommand || contact.Affiliation==ContactAffiliation.Hostile || (engagement.AllowsUnidentified && contact.Affiliation==ContactAffiliation.Unknown))) retained.EngagementTracks.Add(contact.TrackId);
         lock (gate)
         {
             if (latest!=null && observation.SessionId==latest.Session && (observation.SnapshotSequence<=latest.Sequence || observation.SceneGeneration<latest.Scene ||
@@ -130,6 +131,7 @@ public sealed class SurfaceCommandBroker
         {
             context.Navigation=actor.Navigation;context.MaximumWaypoints=Math.Min(1,actor.MaximumWaypoints);context.Speed=actor.Speed;
             context.ActorMaximumSpeedKnots=actor.MaximumSpeedKnots;context.CancelOwnTask=actor.CancelOwnTask;
+            context.PlatformCommand=controls!=null;
             context.ExclusiveNavigationHandoff=actor.ExclusiveNavigationHandoff;context.MovementOwner=actor.MovementOwner;context.FormationControl=actor.FormationControl;
             if (radio!=null && actor.RadioIdentify!=null)
             {context.RadioIdentify=actor.RadioIdentify;foreach (string track in current.RadioTracks) context.RadioTrackIds.Add(track);}
@@ -142,7 +144,7 @@ public sealed class SurfaceCommandBroker
                 if (engagement.IsGuided) context.EngageContact=engagementCapability;else context.EngageEstimate=engagementCapability;
                 context.MaximumEngagementRounds=engagement.MaximumRounds;
                 if (actor.SurfaceWeapons!=null && actor.SurfaceWeapons.Known && actor.SurfaceWeapons.RemainingRequestBudget>0)
-                    foreach (var weapon in actor.SurfaceWeapons.Entries) if (weapon.AvailableRounds>0) context.ActorWeaponIds.Add(weapon.WeaponId);
+                    foreach (var weapon in actor.SurfaceWeapons.Entries) if (engagement.PlatformCommand || weapon.AvailableRounds>0) context.ActorWeaponIds.Add(weapon.WeaponId);
                 foreach (string track in current.EngagementTracks) context.EligibleEngagementTrackIds.Add(track);
             }
             if (ownedEngagement.ActorId==command.ActorId && ownedEngagement.TaskId.Length>0)
@@ -187,7 +189,7 @@ public sealed class SurfaceCommandBroker
             if (stopping) return Outcome(command,FeedbackStage.Rejected,"command_broker_stopping",latest.Simulation);
             long captured=snapshots.TryGetValue(command.SourceSnapshotSequence,out var cited) ? cited.Wall : -1;
             string? error=ContractValidation.Command(command,Context(command,latest,captured,nowMs));
-            if (command.Kind==CommandKind.SetSpeed) error="speed_backend_not_implemented";
+            if (command.Kind==CommandKind.SetSpeed && controls==null) error="speed_backend_not_implemented";
             if (command.Kind==CommandKind.Navigate && command.NavigationPolicy!=NavigationPolicy.AllowNativeTacticalDeviations) error="exclusive_handoff_not_supported";
             if (pending.Count+(applying ? 1 : 0)>=ContractValidation.MaximumCommandQueue) error="command_queue_full";
             // Conservatively retain all 256 IDs for this lifecycle. Never recycle an accepted
@@ -219,6 +221,11 @@ public sealed class SurfaceCommandBroker
             double simulation=current.Simulation;
             if (rejection==null && !native.CheckCommandBoundary(command,out simulation,out string boundaryReason)) rejection=boundaryReason;
             if (rejection!=null) result=Outcome(command,FeedbackStage.Rejected,rejection,simulation);
+            else if ((command.Kind==CommandKind.SetSpeed || command.Kind==CommandKind.SetPlatformSetting) && controls!=null)
+            {
+                bool applied=controls.TryApply(command,out string reason);
+                result=Outcome(command,applied ? FeedbackStage.Completed : FeedbackStage.Rejected,reason,simulation);
+            }
             else if (command.Kind==CommandKind.Navigate)
             {
                 bool admitted=native.TryStart(command.SceneGeneration,command.ActorId,command.Waypoints![0],out string task,out string reason);

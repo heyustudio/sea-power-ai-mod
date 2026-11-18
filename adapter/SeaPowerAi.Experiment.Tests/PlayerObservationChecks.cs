@@ -351,6 +351,13 @@ namespace SeaPower
         public GeoPosition Position=new GeoPosition(30,40);
         public GeoPosition _geoPosition {get {if (!Owned) {ForeignPositionReads++;throw new Exception("foreign pose");}return Position;}}
         public float _velocityInKnots=12;
+        public float MaxForwardSpeedInKnots=>32;
+        public SpeedState Speed {get;}=new SpeedState();
+        public void SetSpeedCommand(ref SpeedRequest request) {Speed.CommandSpeedInKnots=request.Value;}
+        public BoolValue Emcon {get;}=new BoolValue();
+        public enum WeaponStatus {Tight,Free,Hold}
+        public ReferenceValue<WeaponStatus> WeaponState {get;}=new ReferenceValue<WeaponStatus>();
+        public void setEMCON(bool active,bool group) {if (group) throw new Exception("foreign group");Emcon.Value=active;}
         public object ThreatingTorpedo=>throw new Exception("internal threat must not be read");
         public bool IsControllable {get;set;}=true;
         public bool HasControl {get;set;}=true;

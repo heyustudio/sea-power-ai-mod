@@ -148,6 +148,7 @@ public sealed class NativePlayerObservationSource
         public Member(FieldInfo value) {field=value;ValueType=value.FieldType;}
         public Member(PropertyInfo value) {property=value;ValueType=value.PropertyType;}
         public object? Read(object? instance = null) => field!=null ? field.GetValue(instance) : property!.GetValue(instance,null);
+        public void Write(object? instance,object value) {if (field!=null) field.SetValue(instance,value);else property!.SetValue(instance,value,null);}
     }
     internal static Member Bind(Type type, string name)
     {
