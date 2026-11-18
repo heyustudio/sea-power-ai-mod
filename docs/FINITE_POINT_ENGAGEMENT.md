@@ -1,6 +1,6 @@
 # Finite native surface point and guided-contact requests
 
-Tracking: [#66](https://github.com/heyustudio/sea-power-ai-mod/issues/66), with [Terra #58](https://github.com/heyustudio/sea-power-ai-mod/issues/58) / [JSON runtime #60](https://github.com/heyustudio/sea-power-ai-mod/issues/60). These separately armed experimental profiles are **disabled by default**. The guided-contact profile now has one authored zero-model native Gabriel2 launch/logged-hit case, in addition to offline/metadata/interop coverage. Point-mode firing, Terra engagement judgment, a sink and mission success remain unproven.
+Tracking: [#66](https://github.com/heyustudio/sea-power-ai-mod/issues/66), with [Terra #58](https://github.com/heyustudio/sea-power-ai-mod/issues/58) / [JSON runtime #60](https://github.com/heyustudio/sea-power-ai-mod/issues/60). These separately armed experimental profiles are **disabled by default**. An authored guided-contact case verified a native Gabriel2 launch and logged hit. The Red Sea Breakout surface-salvo runs below verify Terra-selected missile and gun execution. Point-mode firing, a sinking, and mission success remain unverified.
 
 ## Separate reported-hostile guided-contact profile
 
@@ -46,4 +46,15 @@ In the first integrated run (`cd72193`, stopped by the user at 508.911 simulated
 
 The profile allows up to eight accepted engagement requests per episode, including gun requests. It tracks **one owned waypoint and one owned engagement independently**, so a waypoint need not be cancelled to engage. Exact release of either task leaves the other intact. Native defense, other queued engagement work, and conflicting movement controllers still take precedence. Missile requests remain limited to eight rounds per request and fresh native inventory. Neither program replacement nor cleanup refunds a request.
 
-When carried, the 127 mm main gun is also offered in this profile. `gun_window_sim_s: 30` marks a time-limited gun request: `rounds: 1` requests one window, not one shell. The clock starts at admission, including any time spent waiting for native handoff. The adapter checks expiry on its regular tick and tracks the exact request across queue-to-mount handoff, ending only its own gun work at expiry or explicit release. Shell count, hits, and mission results require separate evidence. Verified with authored doubles and native metadata bindings; in-game gun execution has not yet been tested.
+When carried, the 127 mm main gun is also offered in this profile. `gun_window_sim_s: 30` marks a time-limited gun request: `rounds: 1` requests one window, not one shell. The clock starts at admission, including any time spent waiting for native handoff. The adapter checks expiry on its regular tick and tracks the exact request across queue-to-mount handoff, ending only its own gun work at expiry or explicit release. Shell count, hits, and mission results require separate evidence.
+
+**Integrated v2 (`2cdb342`).** The unchanged mission ran at 1× to 645.053 simulated seconds, with 10 Terra reviews, 637 snapshots, 42 feedback records, 11 commands, and exact cleanup. The game exited normally and the temporary 24-file install was rolled back. Existing saves/settings, recordings, prior native logs, and mission/game fingerprints were unchanged.
+
+| What was measured | Evidence |
+| --- | --- |
+| Terra choices and admission | Four contact engagement requests were admitted: one 127 mm request and three two-round Harpoon requests. The game logged six Harpoon launches and five impacts, with no confirmed sinking. |
+| Gun execution and release | Admitted at 25.360s; exact mount active at 26.360s; inventory fell from 1,200 to 1,199 by 27.377s. No logged gun impact. The host requested release after the waypoint interruption, and the adapter confirmed exact gun release at 28.377s. This did not test natural expiration. |
+| Waypoint and engagement | Three snapshots showed a matching running waypoint and a queued engagement; none showed both a matching running waypoint and an active gun mount. The waypoint was exactly released at 26.360s with `movement_owner_not_native_route`. The timing does not identify what took over movement. |
+| Native defense and objectives | The game separately logged 18 native SM-2 launches. Transit and survival were both still `Active` at shutdown. Neither missile impacts nor movement constitute a completed objective or a measured advantage over stock play. |
+
+**Host follow-up.** On that exact waypoint interruption, the interpreter can now stop the program without immediately releasing an already-active gun request it owns on the same actor. It sends no follow-on orders, leaves the native gun deadline unchanged, and honors execution budgets, a short wall-clock cap, and explicit stop or replacement. Queued-only work and unconfirmed releases use normal cleanup. These rules are verified offline; the v2 run predates them.
