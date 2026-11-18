@@ -348,6 +348,12 @@ namespace SeaPower
         public object ThreatingTorpedo=>throw new Exception("internal threat must not be read");
         public bool IsControllable {get;set;}=true;
         public bool HasControl {get;set;}=true;
+        public AI? _ai=new AI();
+        public bool Submerged;
+        public bool isUnit()=>!(this is Biologic);
+        public bool isSubmerged()=>Submerged;
+        public float VisibleAltitude=>10;
+        public UnityEngine.Transform transform {get;}=new UnityEngine.Transform();
         public object? Formation {get;set;}
         public bool _playerCommandOverride=false;
         public StateMachine StateMachine {get;}=new StateMachine();

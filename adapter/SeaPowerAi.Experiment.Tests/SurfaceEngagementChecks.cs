@@ -132,7 +132,8 @@ namespace SeaPowerAi.Experiment.Tests
 namespace UnityEngine
 {
     public struct Vector2 {public float x,y;}
-    public struct Vector3 {public float x,y,z;public Vector3(float x,float y,float z) {this.x=x;this.y=y;this.z=z;}}
+    public struct Vector3 {public float x,y,z;public Vector3(float x,float y,float z) {this.x=x;this.y=y;this.z=z;}
+        public static float Distance(Vector3 a,Vector3 b)=>SeaPower.RadioFixture.Distance;}
 }
 namespace SeaPower
 {
@@ -154,6 +155,12 @@ namespace SeaPower
     public static class Utils
     {
         public static UnityEngine.Vector3 longLatToLocalV3(GeoPosition point,UnityEngine.Vector2 center)=>new UnityEngine.Vector3((float)point.Latitude,0,(float)point.Longitude);
+        public static float TerrainAltForHorizon(ObjectBase a,ObjectBase b)=>0;
+        public static void RevealContactToObject(ObjectBase receiver,ObjectBase subject,string source,int detail)
+        {
+            if (source!="Comms" || detail!=3) throw new Exception("unexpected reveal operation");
+            RadioFixture.Reveals.Add((receiver,subject));if (RadioFixture.ThrowAfterReveal) throw new Exception("authored partial comms effect");
+        }
     }
     public sealed class EngageTask
     {

@@ -53,6 +53,7 @@ class SurfaceBundleTests(unittest.TestCase):
             self.assertNotIn(private['SPAI_SURFACE_KEY'],command)
             self.assertEqual(private['SPAI_SURFACE_COMMANDS'],'surface-navigation-v0')
             self.assertNotIn('SPAI_SURFACE_ENGAGEMENTS',private)
+            self.assertNotIn('SPAI_SURFACE_RADIO_IDENTIFICATION',private)
             args.maximum_command_actors=2
             with patch.object(tools,'surface_preflight'),patch.object(tools,'prepare_launch',return_value=([],game,{},root/'launch.log',args.output)):
                 _,_,group,_,_=tools.prepare_surface_launch(args,1234,bytes(32))
@@ -70,3 +71,14 @@ class SurfaceBundleTests(unittest.TestCase):
             self.assertEqual(guided['SPAI_SURFACE_ACTOR_NAME'],'Own Bravo')
             args.engagement_target_permission='known-unidentified'
             with self.assertRaisesRegex(ValueError,'guided_profile_requires_reported_hostile'):tools.prepare_surface_launch(args,1234,bytes(32))
+
+    def test_radio_is_separately_armed_without_weapon_permission_or_provider_environment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);game,_,bundle,_=self.fixture(root)
+            args=SimpleNamespace(live=True,live_radio_identification=True,maximum_command_actors=1,game_dir=game,plugin_dir=bundle,output=root/'capture',stop_file=root/'stop',seconds=60)
+            with patch.object(tools,'surface_preflight'),patch.object(tools,'prepare_launch',return_value=([],game,{},root/'launch.log',args.output)):
+                _,_,environment,_,_=tools.prepare_surface_launch(args,1234,bytes(32))
+            self.assertEqual(environment['SPAI_SURFACE_RADIO_IDENTIFICATION'],'finite-radio-identification-v1')
+            self.assertEqual(environment['SPAI_SURFACE_RADIO_CONSENT'],'yes');self.assertNotIn('SPAI_SURFACE_ENGAGEMENTS',environment)
+            args.maximum_command_actors=2
+            with self.assertRaisesRegex(ValueError,'single_actor_radio_profile_required'):tools.prepare_surface_launch(args,1234,bytes(32))

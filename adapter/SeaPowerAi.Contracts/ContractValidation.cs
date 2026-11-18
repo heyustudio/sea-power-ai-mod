@@ -25,6 +25,8 @@ public sealed class AdmissionContext
     public ISet<string> EligibleEngagementTrackIds {get;}=new HashSet<string>(StringComparer.Ordinal);
     public ActionCapability EngageEstimate {get;set;}=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
     public ActionCapability EngageContact {get;set;}=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
+    public ActionCapability RadioIdentify {get;set;}=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
+    public ISet<string> RadioTrackIds {get;}=new HashSet<string>(StringComparer.Ordinal);
     public ActionCapability Navigation { get; set; } = new ActionCapability();
     public int MaximumWaypoints { get; set; }
     public ActionCapability Speed { get; set; } = new ActionCapability();
@@ -205,7 +207,7 @@ public static class ContractValidation
         if (context == null || !Finite(context.MaximumAdmissionHorizonSeconds) || context.MaximumAdmissionHorizonSeconds <= 0 ||
             context.MaximumSnapshotWallAgeMs <= 0 || !Finite(context.CurrentSimulationSeconds) || context.CurrentSimulationSeconds < 0 ||
             !Capabilities(context.Navigation, context.MaximumWaypoints, context.Speed, context.ActorMaximumSpeedKnots,
-                 context.ExclusiveNavigationHandoff, context.CancelOwnTask) || !Capability(context.EngageEstimate) || !Capability(context.EngageContact)) return "invalid_trusted_context";
+                  context.ExclusiveNavigationHandoff, context.CancelOwnTask) || !Capability(context.EngageEstimate) || !Capability(context.EngageContact) || !Capability(context.RadioIdentify)) return "invalid_trusted_context";
         string? error = Stamp(command);
         if (error != null) return error;
         if (!Token(command.CommandId) || !Token(command.ActorId)) return "invalid_identity";
@@ -220,7 +222,8 @@ public static class ContractValidation
             command.ValidUntilSimulationSeconds-context.CurrentSimulationSeconds > context.MaximumAdmissionHorizonSeconds) return "invalid_expiry";
         if (!context.ControlledActorIds.Contains(command.ActorId)) return "foreign_actor";
         if (command.ActorId != context.ActorId) return "actor_context_mismatch";
-        if (command.Kind!=CommandKind.EngageEstimate && command.Kind!=CommandKind.EngageContact && (command.TrackId!=null || command.WeaponId!=null || command.Rounds!=null)) return "unexpected_body";
+        if (command.Kind!=CommandKind.EngageEstimate && command.Kind!=CommandKind.EngageContact && (command.WeaponId!=null || command.Rounds!=null)) return "unexpected_body";
+        if (command.Kind!=CommandKind.EngageEstimate && command.Kind!=CommandKind.EngageContact && command.Kind!=CommandKind.RadioIdentify && command.TrackId!=null) return "unexpected_body";
         switch (command.Kind)
         {
             case CommandKind.Navigate:
@@ -253,6 +256,11 @@ public static class ContractValidation
                 if (command.Rounds!=1) return "finite_round_limit";
                 if (command.Waypoints!=null || command.TargetTaskId!=null || command.SpeedKnots!=null || command.NavigationPolicy!=NavigationPolicy.Unspecified) return "unexpected_body";
                 break;
+            case CommandKind.RadioIdentify:
+                error=Action(context.RadioIdentify);if (error!=null) return error;
+                if (!Token(command.TrackId) || !context.RadioTrackIds.Contains(command.TrackId!)) return "contact_not_permitted";
+                if (command.Waypoints!=null || command.TargetTaskId!=null || command.SpeedKnots!=null || command.NavigationPolicy!=NavigationPolicy.Unspecified) return "unexpected_body";
+                break;
             default:
                 return "unsupported_action";
         }
@@ -268,7 +276,14 @@ public static class ContractValidation
         if (feedback.TaskId != null && !Token(feedback.TaskId)) return "invalid_task_identity";
         if (!Finite(feedback.SimulationSeconds) || feedback.SimulationSeconds < 0 || feedback.Stage == FeedbackStage.Unknown ||
             !Enum.IsDefined(typeof(FeedbackStage), feedback.Stage) || !Enum.IsDefined(typeof(MovementOwner), feedback.MovementOwner)) return "invalid_feedback_state";
-        if ((int)feedback.Stage >= (int)FeedbackStage.TaskAdmitted && (int)feedback.Stage <= (int)FeedbackStage.Cancelled && !Token(feedback.TaskId)) return "missing_task_identity";
+        if (feedback.RadioIdentification!=null)
+        {
+            var radio=feedback.RadioIdentification;
+            if (radio.ExtensionData!=null || !Token(radio.TrackId) || radio.Outcome==RadioIdentificationOutcome.Unknown || !Enum.IsDefined(typeof(RadioIdentificationOutcome),radio.Outcome) ||
+                feedback.TaskId!=null || feedback.MovementOwner!=MovementOwner.Unknown ||
+                feedback.Stage!=(radio.Outcome==RadioIdentificationOutcome.EffectsUnconfirmed ? FeedbackStage.Interrupted : FeedbackStage.Completed)) return "invalid_radio_result";
+        }
+        else if ((int)feedback.Stage >= (int)FeedbackStage.TaskAdmitted && (int)feedback.Stage <= (int)FeedbackStage.Cancelled && !Token(feedback.TaskId)) return "missing_task_identity";
         if ((feedback.Stage == FeedbackStage.ActuationApplied || feedback.Stage == FeedbackStage.ObservedEffect) && feedback.MovementOwner != MovementOwner.NativeRoute) return "conflicting_actuator_owner";
         return null;
     }
@@ -296,6 +311,7 @@ public static class ContractValidation
                 (unit.Identity.ClassLabel!=null && !DisplayText(unit.Identity.ClassLabel)))) return "invalid_own_identity";
             if (unit.EngageEstimate!=null && !Capability(unit.EngageEstimate)) return "invalid_engagement_capability";
             if (unit.EngageContact!=null && !Capability(unit.EngageContact)) return "invalid_engagement_capability";
+            if (unit.RadioIdentify!=null && !Capability(unit.RadioIdentify)) return "invalid_radio_capability";
             if (unit.SurfaceWeapons!=null)
             {
                 var inventory=unit.SurfaceWeapons;

@@ -13,7 +13,7 @@ using SeaPowerAi.Contracts;
 namespace SeaPowerAi.PlayerBridge;
 
 /// <summary>Separately armed independent-surface bridge. No model, auto install/load/exit, AI gates or speed commands.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.7.1")]
+[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.8.0")]
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     private readonly Stopwatch lifetime=new Stopwatch();
@@ -22,6 +22,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private volatile NativePlayerObservationSource? source;
     private volatile NativeSurfaceNavigation? navigation;
     private volatile NativeSurfaceEngagement? engagement;
+    private volatile NativeRadioIdentification? radio;
     private volatile SurfaceCommandBroker? broker;
     private volatile bool failed,stopRequested,workerFinished,stopping;
     private bool selected,mailboxCompleted;
@@ -33,6 +34,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private string stopFile="";
     private string? engagementMode;
     private string? actorName;
+    private bool radioEnabled;
 
     private void Awake()
     {
@@ -43,6 +45,12 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         commandActors=backend==NativeSurfaceNavigation.GroupBackendCode ? 2 : 1;
         actorName=Environment.GetEnvironmentVariable("SPAI_SURFACE_ACTOR_NAME");
         if (actorName!=null && (commandActors!=1 || !ContractValidation.DisplayText(actorName))) {enabled=false;return;}
+        string radioMode=Environment.GetEnvironmentVariable("SPAI_SURFACE_RADIO_IDENTIFICATION") ?? "";
+        if (radioMode.Length>0)
+        {
+            if (commandActors!=1 || radioMode!=NativeRadioIdentification.Mode || Environment.GetEnvironmentVariable("SPAI_SURFACE_RADIO_CONSENT")!="yes") {enabled=false;return;}
+            radioEnabled=true;
+        }
         string pointMode=Environment.GetEnvironmentVariable("SPAI_SURFACE_ENGAGEMENTS") ?? "";
         if (pointMode.Length>0)
         {
@@ -91,6 +99,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 if (capture.SceneGeneration!=selectedScene) {StopMain();DrainStopping();return;}
                 executor.ProjectCapabilities(capture.Observation!);
                 engagement?.ProjectCapabilities(capture.Observation!);
+                radio?.ProjectCapabilities(capture.Observation!);
                 mailbox!.Publish(capture);
             }
             else if (selected || capture.State==CaptureState.Fault) {StopMain();DrainStopping();}
@@ -153,18 +162,19 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             phase="source_metadata";
             bool objectives=Environment.GetEnvironmentVariable("SPAI_SURFACE_OBJECTIVES")==PlayerMissionObjectivesReader.CapabilityCode;
             bool briefing=Environment.GetEnvironmentVariable("SPAI_SURFACE_MISSION_BRIEFING")==NativeMissionBriefingReader.CapabilityCode;
-            var reader=new NativePlayerObservationSource(game,Guid.NewGuid().ToString("N"),allowSurfaceCommands:true,capturePlayerObjectives:objectives,captureMissionBriefing:briefing,surfaceEngagementMode:engagementMode);
+            var reader=new NativePlayerObservationSource(game,Guid.NewGuid().ToString("N"),allowSurfaceCommands:true,capturePlayerObjectives:objectives,captureMissionBriefing:briefing,surfaceEngagementMode:engagementMode,enableRadioIdentification:radioEnabled);
             phase="surface_metadata";
             var executor=new NativeSurfaceNavigation(game,reader,requireExplicitSelection:true);
             var pointExecutor=engagementMode==null ? null : new NativeSurfaceEngagement(game,reader);
-            var commands=new SurfaceCommandBroker(executor,pointExecutor);
+            var radioExecutor=radioEnabled ? new NativeRadioIdentification(game,reader) : null;
+            var commands=new SurfaceCommandBroker(executor,pointExecutor,radioExecutor);
             phase="authenticated_transport_start";
             byte[] key=Convert.FromBase64String(secret);
             try {publisher=new SurfaceBridgePublisher(port,key,commands,()=>lifetime.ElapsedMilliseconds);}
             finally {Array.Clear(key,0,key.Length);}
             secret="";
             if (stopping) return;
-            broker=commands;navigation=executor;engagement=pointExecutor;source=reader;
+            broker=commands;navigation=executor;engagement=pointExecutor;radio=radioExecutor;source=reader;
             phase="capture_transport";
             PlayerCapture? capture;
             while ((capture=mailbox!.Take())!=null)

@@ -28,7 +28,7 @@ public static class ContractJson
             type != typeof(ContactObservation) && type != typeof(NativeSetting) && type != typeof(AutomaticBehavior) &&
             type != typeof(ActionCapability) && type != typeof(OwnedTaskObservation) && type != typeof(ContactClassification) && type != typeof(ObservationInvalidation) &&
             type != typeof(ContactDetails) && type != typeof(ContactDetection) && type != typeof(ContactUncertaintyEllipse) && type != typeof(ContactBearingSector) &&
-            type != typeof(PlayerObjectives) && type != typeof(PlayerObjective) && type != typeof(MissionBriefing) &&
+            type != typeof(PlayerObjectives) && type != typeof(PlayerObjective) && type != typeof(MissionBriefing) && type != typeof(RadioIdentificationResult) &&
             type != typeof(MissionAreas) && type != typeof(MissionArea) && type != typeof(OwnUnitIdentity) && type != typeof(SurfaceWeapons) && type != typeof(SurfaceWeapon))
             throw new SerializationException("unsupported_contract_type");
         lock (CacheLock)

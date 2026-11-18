@@ -111,6 +111,7 @@ async def run(args):
     if not 1<=args.maximum_program_commands<=16:raise ValueError('bounded_terra_program_commands_required')
     if type(args.maximum_command_actors) is not int or args.maximum_command_actors not in (1,2):raise ValueError('one_or_two_surface_command_actors_required')
     if getattr(args,'live_engagement',False) and args.maximum_command_actors!=1:raise ValueError('first_engagement_profile_requires_one_actor')
+    if getattr(args,'live_radio_identification',False) and args.maximum_command_actors!=1:raise ValueError('first_radio_profile_requires_one_actor')
     if any(not isinstance(getattr(args,name,None),Path) for name in ('game_dir','plugin_dir','steam_dir','runtime','proton','output','stop_file','ui_evidence')):raise ValueError('explicit_native_paths_required')
     args.mission_briefing=True;args.player_objectives=True
     native_host.validate_run(args)
@@ -132,6 +133,7 @@ def main():
     parser.add_argument('--maximum-program-commands',type=int,default=4)
     parser.add_argument('--maximum-command-actors',type=int,choices=(1,2),default=1,help='Freeze one actor by default; 2 explicitly arms a group of two eligible independent surface actors.')
     parser.add_argument('--live-engagement',action='store_true',help='Separately arm one finite native point-launch missile request; requires applicable game/fire authorization.')
+    parser.add_argument('--live-radio-identification',action='store_true',help='Separately arm one explicit radio-identification attempt; may disclose the caller and requires applicable live authorization.')
     parser.add_argument('--engagement-kind',choices=('point','contact'),default='point',help='Contact mode uses native target guidance for a reported-hostile plot; never substitutes a blind point request.')
     parser.add_argument('--command-actor-name',help='Select a unique current owned display name at bootstrap, then bind its opaque actor ID; no UI selection or fallback.')
     parser.add_argument('--engagement-target-permission',choices=('reported-hostile','known-unidentified'),default='reported-hostile',help='Known-unidentified additionally permits an uncertain side-plot contact, never a reported friendly/neutral.')

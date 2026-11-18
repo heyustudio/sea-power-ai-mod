@@ -31,6 +31,8 @@ def prepare_surface_launch(args,port,key):
     actors=getattr(args,'maximum_command_actors',1)
     if type(actors) is not int or actors not in (1,2):raise ValueError('one_or_two_surface_command_actors_required')
     point=getattr(args,'live_engagement',False)
+    radio=getattr(args,'live_radio_identification',False)
+    if radio and actors!=1:raise ValueError('single_actor_radio_profile_required')
     permission=getattr(args,'engagement_target_permission','reported-hostile')
     if point and (actors!=1 or permission not in ('reported-hostile','known-unidentified')):raise ValueError('explicit_single_actor_engagement_profile_required')
     actor_name=getattr(args,'command_actor_name',None);kind=getattr(args,'engagement_kind','point')
@@ -47,6 +49,7 @@ def prepare_surface_launch(args,port,key):
     if getattr(args,'player_objectives',False):environment['SPAI_SURFACE_OBJECTIVES']='ui-visible-v0'
     if getattr(args,'mission_briefing',False):environment['SPAI_SURFACE_MISSION_BRIEFING']='native-side-intent-v1'
     if actor_name is not None:environment['SPAI_SURFACE_ACTOR_NAME']=actor_name
+    if radio:environment.update(SPAI_SURFACE_RADIO_IDENTIFICATION='finite-radio-identification-v1',SPAI_SURFACE_RADIO_CONSENT='yes')
     if point:
         mode='finite-hostile-contact-v1' if kind=='contact' else 'finite-known-point-v1' if permission=='known-unidentified' else 'finite-hostile-point-v1'
         environment.update(SPAI_SURFACE_ENGAGEMENTS=mode,SPAI_SURFACE_ENGAGEMENT_CONSENT='yes')

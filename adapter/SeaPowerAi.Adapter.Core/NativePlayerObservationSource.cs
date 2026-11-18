@@ -77,13 +77,16 @@ public sealed class NativePlayerObservationSource
     private ExecutionProfileDeclaration? profile;
     private string[] surfaceCommandActorIds=Array.Empty<string>();
     internal string? SurfaceEngagementMode {get;}
+    internal bool RadioIdentificationEnabled {get;}
 
     // The complete native read allowlist is resolved once. In particular there is NO binding for
     // Vehicle.Object/BaseObject/RealUnityPosition, Track.TrueTargetPosition, hidden targets or scripts.
-    public NativePlayerObservationSource(Assembly game, string sessionId,bool allowSurfaceCommands=false,bool capturePlayerObjectives=false,bool captureMissionBriefing=false,string? surfaceEngagementMode=null)
+    public NativePlayerObservationSource(Assembly game, string sessionId,bool allowSurfaceCommands=false,bool capturePlayerObjectives=false,bool captureMissionBriefing=false,string? surfaceEngagementMode=null,bool enableRadioIdentification=false)
     {
         session=sessionId;
         this.allowSurfaceCommands=allowSurfaceCommands;
+        if (enableRadioIdentification && !allowSurfaceCommands) throw new ArgumentException("radio_requires_explicit_command_profile");
+        RadioIdentificationEnabled=enableRadioIdentification;
         if (surfaceEngagementMode!=null && (!allowSurfaceCommands || (surfaceEngagementMode!=NativeSurfaceEngagement.HostileMode && surfaceEngagementMode!=NativeSurfaceEngagement.KnownMode && surfaceEngagementMode!=NativeSurfaceEngagement.GuidedMode))) throw new ArgumentException("unsupported_surface_engagement_mode");
         SurfaceEngagementMode=surfaceEngagementMode;
         profileNamespace=(allowSurfaceCommands ? "surface-command-" : "read-only-")+Guid.NewGuid().ToString("N"); // cold worker construction
@@ -218,7 +221,7 @@ public sealed class NativePlayerObservationSource
     }
     internal bool ConfigureSurfaceCommandActors(long sceneGeneration,string[] actors)
     {
-        if (!allowSurfaceCommands || surfaceCommandActorIds.Length!=0 || actors.Length<1 || actors.Length>NativeSurfaceNavigation.MaximumCommandActors || (SurfaceEngagementMode!=null && actors.Length!=1)) return false;
+        if (!allowSurfaceCommands || surfaceCommandActorIds.Length!=0 || actors.Length<1 || actors.Length>NativeSurfaceNavigation.MaximumCommandActors || ((SurfaceEngagementMode!=null || RadioIdentificationEnabled) && actors.Length!=1)) return false;
         var unique=new HashSet<string>(StringComparer.Ordinal);
         foreach (string actor in actors) if (!unique.Add(actor) || ResolveControlledActor(sceneGeneration,actor)==null) return false;
         surfaceCommandActorIds=(string[])actors.Clone();profile=null;return true;
@@ -227,21 +230,27 @@ public sealed class NativePlayerObservationSource
     internal bool TryResolveReportedEstimate(long scene,string trackId,out GeoPoint? destination,out ContactAffiliation affiliation)
         =>TryResolveReportedContact(scene,trackId,out _,out destination,out affiliation);
     // Native execution only: this returns an admitted side-plot handle, never its hidden
-    // target/pose/class to a worker or observation. The guided executor owns target binding.
+    // target/pose/class to a worker or observation. Trusted executors own target binding.
     internal bool TryResolveReportedContact(long scene,string trackId,out object? reportedVehicle,out GeoPoint? destination,out ContactAffiliation affiliation)
     {
-        AssertThread();reportedVehicle=null;destination=null;affiliation=ContactAffiliation.Unknown;
+        AssertThread();destination=null;affiliation=ContactAffiliation.Unknown;
+        if (!TryResolveCurrentReportedVehicle(scene,trackId,out reportedVehicle) || bearingFan.Read(reportedVehicle)!=null) return false;
+        object? position=estimate.Read(reportedVehicle);if (position==null) return false;
+        destination=Point(tuplePoint.Read(position));int relationship=Convert.ToInt32(reportedRelationship.Invoke(reportedVehicle,null),CultureInfo.InvariantCulture);
+        affiliation=relationship==1 ? ContactAffiliation.Hostile : relationship==2 ? ContactAffiliation.Neutral : relationship==3 ? ContactAffiliation.Friendly : ContactAffiliation.Unknown;
+        return true;
+    }
+    internal bool TryResolveCurrentReportedVehicle(long scene,string trackId,out object? reportedVehicle)
+    {
+        AssertThread();reportedVehicle=null;
         if (scene!=generation || activeSide==null || !ReferenceEquals(player.Read(),activeSide) || !(bool)ready.Read()! ||
             !reportedContacts.TryGetValue(trackId,out object vehicle) || !ReferenceEquals(trackTable.Read(vehicle),activePlot) ||
-            !ReferenceEquals(trackSide.Read(vehicle),activeSide) || !(bool)reactive.Read(vehicle)! || !(bool)visible.Invoke(vehicle,null)! || bearingFan.Read(vehicle)!=null) return false;
+            !ReferenceEquals(trackSide.Read(vehicle),activeSide) || (bool)self.Read(vehicle)! || !(bool)reactive.Read(vehicle)! || !(bool)visible.Invoke(vehicle,null)!) return false;
         if ("track-"+((int)this.trackId.Read(vehicle)!).ToString(CultureInfo.InvariantCulture)!=trackId) return false;
         var current=vehicles.Read(activePlot) as IList;
         if (current==null || current.Count>MaximumPlotRecords) return false;
         bool present=false;foreach (object? record in current) if (ReferenceEquals(record,vehicle)) {present=true;break;}
         if (!present) return false;
-        object? position=estimate.Read(vehicle);if (position==null) return false;
-        destination=Point(tuplePoint.Read(position));int relationship=Convert.ToInt32(reportedRelationship.Invoke(vehicle,null),CultureInfo.InvariantCulture);
-        affiliation=relationship==1 ? ContactAffiliation.Hostile : relationship==2 ? ContactAffiliation.Neutral : relationship==3 ? ContactAffiliation.Friendly : ContactAffiliation.Unknown;
         reportedVehicle=vehicle;
         return true;
     }
@@ -364,6 +373,11 @@ public sealed class NativePlayerObservationSource
             {
                 var settings=new List<NativeSetting>(profile.NativeSettings);
                 settings.Add(new NativeSetting {Code="surface_engagement",Known=true,Value=SurfaceEngagementMode});profile.NativeSettings=settings.ToArray();
+            }
+            if (RadioIdentificationEnabled)
+            {
+                var settings=new List<NativeSetting>(profile.NativeSettings);
+                settings.Add(new NativeSetting {Code="radio_identification",Known=true,Value=NativeRadioIdentification.Mode});profile.NativeSettings=settings.ToArray();
             }
             if (objectiveReader!=null)
             {

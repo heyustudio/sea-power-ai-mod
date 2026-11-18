@@ -12,13 +12,14 @@ BACKEND='surface-navigation-v0'
 GROUP_BACKEND='surface-group-navigation-v1'
 GUIDED_MODE='finite-hostile-contact-v1'
 ENGAGEMENT_MODES=('finite-hostile-point-v1','finite-known-point-v1',GUIDED_MODE)
+RADIO_MODE='finite-radio-identification-v1'
 OWN={'actor_id','kind','position','speed_knots','movement_owner','formation_control','movement_owner_reason_code','navigation',
      'maximum_waypoints','speed','maximum_speed_knots','exclusive_navigation_handoff','cancel_own_task','owned_tasks_known','owned_tasks'}
 
 
 def command_actors(profile):
     settings=profile.get('native_settings')
-    if type(settings) is not list or len(settings)!=11+int(objective_mode(profile))+int(briefing_mode(profile))+int(engagement_mode(profile) is not None):raise TransportError('surface_profile_settings_required')
+    if type(settings) is not list or len(settings)!=11+int(objective_mode(profile))+int(briefing_mode(profile))+int(engagement_mode(profile) is not None)+int(radio_mode(profile)):raise TransportError('surface_profile_settings_required')
     extra={}
     for setting in settings:
         fields(setting,{'code','known'},{'value'})
@@ -33,7 +34,7 @@ def command_actors(profile):
     if extra.get('command_backend')==BACKEND and set(extra)=={'command_backend','command_actor_id'} and token(extra['command_actor_id']):return (extra['command_actor_id'],)
     if extra.get('command_backend')==GROUP_BACKEND and set(extra)=={'command_backend','command_actor_ids'} and type(extra['command_actor_ids']) is str:
         actors=tuple(extra['command_actor_ids'].split(','))
-        if len(actors)==2 and len(set(actors))==2 and all(token(actor) for actor in actors) and engagement_mode(profile) is None:return actors
+        if len(actors)==2 and len(set(actors))==2 and all(token(actor) for actor in actors) and engagement_mode(profile) is None and not radio_mode(profile):return actors
     raise TransportError('surface_actor_profile_required')
 
 
@@ -44,6 +45,15 @@ def engagement_mode(profile):
     if not entries:return None
     if len(entries)!=1 or entries[0].get('known') is not True or entries[0].get('value') not in ENGAGEMENT_MODES:raise TransportError('unsupported_engagement_profile')
     return entries[0]['value']
+
+
+def radio_mode(profile):
+    settings=profile.get('native_settings',[])
+    if type(settings) is not list:return False
+    entries=[s for s in settings if type(s) is dict and s.get('code')=='radio_identification']
+    if not entries:return False
+    if len(entries)!=1 or set(entries[0])!={'code','known','value'} or entries[0].get('known') is not True or entries[0].get('value')!=RADIO_MODE:raise TransportError('unsupported_radio_profile')
+    return True
 
 
 def command_actor(profile):
@@ -62,6 +72,7 @@ def capability(value):
 def validate_surface_observation(row,profile):
     selected=command_actors(profile)
     point=engagement_mode(profile) is not None
+    radio=radio_mode(profile)
     family='engage_contact' if engagement_mode(profile)==GUIDED_MODE else 'engage_estimate'
     task_kind=5 if family=='engage_contact' else 4
     if type(row.get('own_units')) is not list:raise TransportError('surface_actors_required')
@@ -71,7 +82,7 @@ def validate_surface_observation(row,profile):
     shadow=copy.deepcopy(row)
     for original,neutral in zip(row['own_units'],shadow['own_units']):
         if type(original) is not dict or original.get('actor_id') not in selected:continue
-        fields(original,OWN|({'surface_weapons',family} if point else set()),{'identity'})
+        fields(original,OWN|({'surface_weapons',family} if point else set())|({'radio_identify'} if radio else set()),{'identity'})
         if type(original['kind']) is not int or original['kind']!=1:raise TransportError('surface_ship_required')
         if type(original['movement_owner']) is not int or original['movement_owner'] not in (0,1,5) or type(original['formation_control']) is not int or original['formation_control'] not in (0,1) or not token(original['movement_owner_reason_code']):
             raise TransportError('unsupported_surface_controller')
@@ -98,6 +109,7 @@ def validate_surface_observation(row,profile):
                 ids.add(weapon['weapon_id']);stocked=stocked or (weapon['available_rounds'] is not None and weapon['available_rounds']>0)
             if eligible and (not inventory['known'] or not inventory['remaining_request_budget'] or not stocked or tasks or original['movement_owner']!=1 or original['formation_control']!=1):raise TransportError('unavailable_engagement_inventory')
             neutral.pop('surface_weapons');neutral.pop(family)
+        if radio:capability(original['radio_identify']);neutral.pop('radio_identify')
         neutral.update(movement_owner=0,formation_control=0,movement_owner_reason_code='controller_not_mapped',maximum_waypoints=0,owned_tasks=[])
         neutral['navigation']={'availability':1,'reason':2};neutral['cancel_own_task']={'availability':1,'reason':2}
     validate_observation(shadow,profile)
@@ -107,32 +119,38 @@ class SurfaceSession(ReadOnlySession):
     """Explicit command-capable receiver; never treats task-running as observed actuation."""
     def __init__(self,expected_game_sha256):
         super().__init__(expected_game_sha256)
-        self._actors={};self._objective_profiles=set();self._engagement_profiles=set();self.feedback=0
+        self._actors={};self._objective_profiles=set();self._engagement_profiles=set();self._radio_profiles=set();self.feedback=0
 
     def _validate_profile(self,row):
         actors=command_actors(row)
         neutral=copy.deepcopy(row)
-        neutral['native_settings']=[s for s in neutral['native_settings'] if s['code'] not in ('command_backend','command_actor_id','command_actor_ids','surface_engagement')]
+        neutral['native_settings']=[s for s in neutral['native_settings'] if s['code'] not in ('command_backend','command_actor_id','command_actor_ids','surface_engagement','radio_identification')]
         validate_profile(neutral,self._hash)
         self._actors[row['profile_id']]=actors
         if intent_mode(row):self._objective_profiles.add(row['profile_id'])
         if engagement_mode(row) is not None:self._engagement_profiles.add(row['profile_id'])
+        if radio_mode(row):self._radio_profiles.add(row['profile_id'])
 
     def _validate_observation(self,row):
         validate_surface_observation(row,self._profile)
 
     def _consume_additional(self,kind,row):
         if kind!=MessageKind.FEEDBACK:raise TransportError('surface_message_kind_forbidden')
-        fields(row,STAMP|{'command_id','actor_id','stage','reason_code','simulation_s','movement_owner'},{'task_id'});stamp(row)
+        fields(row,STAMP|{'command_id','actor_id','stage','reason_code','simulation_s','movement_owner'},{'task_id','radio_identification'});stamp(row)
         producer_actors=self._actors.get(row['execution_profile_id'])
         if (row['execution_profile_id'] in self._objective_profiles and row['objective_generation']<1) or (row['execution_profile_id'] not in self._objective_profiles and row['objective_generation']!=0):raise TransportError('invalid_feedback_objective_generation')
         rejected_unknown_actor=row.get('stage')==10 and 'task_id' not in row and token(row['actor_id'])
         if self._session is None or row['session_id']!=self._session or producer_actors is None or (row['actor_id'] not in producer_actors and not rejected_unknown_actor) or not token(row['command_id']) or not token(row['reason_code']):
             raise TransportError('invalid_surface_feedback_identity')
         point=row['execution_profile_id'] in self._engagement_profiles
-        if type(row['stage']) is not int or row['stage'] not in ((1,2,3,4,7,8,9,10,11) if point else (1,2,3,4,7,9,10,11)) or type(row['movement_owner']) is not int or row['movement_owner'] not in (0,1,5) or not number(row['simulation_s']) or row['simulation_s']<0:
+        radio=row.get('radio_identification')
+        if radio is not None:
+            fields(radio,{'track_id','outcome'})
+            if row['execution_profile_id'] not in self._radio_profiles or not token(radio['track_id']) or type(radio['outcome']) is not int or not 1<=radio['outcome']<=6 or 'task_id' in row or row['movement_owner']!=0 or row['stage']!=(7 if radio['outcome']==6 else 8):raise TransportError('invalid_radio_result')
+        elif 'radio_identification' in row:raise TransportError('invalid_radio_result')
+        if type(row['stage']) is not int or row['stage'] not in ((1,2,3,4,7,8,9,10,11) if point or radio is not None else (1,2,3,4,7,9,10,11)) or type(row['movement_owner']) is not int or row['movement_owner'] not in (0,1,5) or not number(row['simulation_s']) or row['simulation_s']<0:
             raise TransportError('unsupported_surface_feedback')
-        if ('task_id' in row and not token(row['task_id'])) or (row['stage'] in (3,4,7,8,9) and 'task_id' not in row):raise TransportError('surface_feedback_task_required')
-        # Stages5/6 remain unavailable. Stage8 exists only in the armed point profile and
-        # reports native salvo processing/queue release, never launch/hit/mission success.
+        if ('task_id' in row and not token(row['task_id'])) or (radio is None and row['stage'] in (3,4,7,8,9) and 'task_id' not in row):raise TransportError('surface_feedback_task_required')
+        # Stages5/6 remain unavailable. Stage8 is finite scheduling completion or a declared
+        # typed communication result; it is not launch, identification or mission success.
         self.feedback+=1
