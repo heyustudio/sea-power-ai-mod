@@ -15,7 +15,7 @@ from tools import run_terra_commander as host
 from sea_power_ai.azure_http import ProviderError
 from sea_power_ai.surface_bridge import SurfaceSession
 from sea_power_ai.terra_provider import TerraResult
-from test_readonly_bridge import HASH,frame
+from test_readonly_bridge import HASH,frame,invalidation
 from test_run_commander import Endpoint,ui
 from test_command_program import example
 from test_theater import review
@@ -112,6 +112,41 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(ValueError,'one_or_two_surface_command_actors_required'):
                 await host.run(SimpleNamespace(live=True,live_model=True,maximum_planner_requests=2,maximum_program_commands=4,maximum_command_actors=3))
         settings.assert_not_called();launch.assert_not_called()
+
+    async def test_external_stop_drains_native_cleanup_without_sending_new_work(self):
+        for cleanup in (True,False):
+            with self.subTest(cleanup=cleanup), tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);marker=root/'stop';review_started=asyncio.Event();review_cancelled=asyncio.Event()
+                class BlockingSecondReview(Provider):
+                    async def review(self,context):
+                        if self.requests==0:return await super().review(context)
+                        self.requests+=1;review_started.set()
+                        try:await asyncio.Future()
+                        finally:review_cancelled.set()
+
+                class AdvancingEndpoint(Endpoint):
+                    async def send(self,message):
+                        await super().send(message)
+                        self.current['simulation_s']+=60;self.current['snapshot_sequence']+=1
+                        self.inbox.queue.put_nowait(frame(MessageKind.OBSERVATION,self.current))
+
+                endpoint=AdvancingEndpoint(arrive=False);provider=BlockingSecondReview()
+                args=SimpleNamespace(output=root/'trace.jsonl',stop_file=marker,maximum_planner_requests=3)
+                async def external_stop():
+                    await review_started.wait()
+                    marker.write_text('user_requested_stop\n')
+                    endpoint.inbox.queue.put_nowait(frame(MessageKind.INVALIDATE,invalidation(endpoint.current)))
+                    if cleanup:endpoint.feedback(endpoint.sent[0],9)
+                    endpoint.inbox.queue.put_nowait(None)
+                _,(_,result)=await asyncio.wait_for(asyncio.gather(external_stop(),host.collect_terra(endpoint,SurfaceSession(HASH),args,
+                    asyncio.create_task(ui()),provider,source_kind='authored_fixture')),2)
+                self.assertEqual(marker.read_text(),'user_requested_stop\n')
+                self.assertEqual([cmd['kind'] for cmd in endpoint.sent],[1])
+                self.assertTrue(review_cancelled.is_set())
+                self.assertEqual((result['provider_calls'],result['completed_reviews']),(2,1))
+                self.assertFalse(result['usage_complete'])
+                self.assertTrue(result['external_stop_requested'])
+                self.assertEqual(result['program_cleanup_confirmed'],cleanup)
 
     async def test_failed_review_keeps_unknown_usage_unknown_and_stops_without_retry(self):
         class Incomplete(Provider):

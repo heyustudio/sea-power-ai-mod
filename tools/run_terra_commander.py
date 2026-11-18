@@ -35,6 +35,7 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
     receive=asyncio.create_task(endpoint.inbox.get());planning=None;ticket=None
     ui_ready=False;pid=None;completed_reviews=0;stopping_at=None;stop_sent=False;commands_sent=0
     usage={};usage_complete=True;failures=[];trace_bytes=0;objective_stop=None
+    external_stop=False;cancelled_review=None
     observe_after_reviews=getattr(args,'observe_after_reviews_sim_s',0);observation_end=None
     try:
       with args.output.open('x') as output:
@@ -43,6 +44,14 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
             text=json.dumps(row,separators=(',',':'),ensure_ascii=True)+'\n';trace_bytes+=len(text.encode())
             if trace_bytes>16*1024*1024:raise ValueError('terra_trace_limit')
             output.write(text);output.flush()
+        def acknowledge_external_stop():
+            nonlocal external_stop,stop_sent,planning,ticket,cancelled_review,usage_complete
+            external_stop=stop_sent=True
+            if planning is not None:
+                planning.cancel();cancelled_review=planning;planning=None
+                theater.review_failed(ticket,'external_stop');ticket=None;usage_complete=False
+            theater.stop()
+            trace({'event':'native_external_stop_observed'})
         trace({'terra_trace_format':1,'source_kind':source_kind,'decision_1_calls':0,'program_format':1})
         while True:
             waiting=[receive]
@@ -55,6 +64,9 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                 except (ValueError,UnicodeError):raise ValueError('terra_native_ui_replay_failed') from None
                 if receipt.get('scenario_launch_completed') is not True or receipt.get('terminal_state')!='active':raise ValueError('terra_native_episode_not_active')
                 ui_ready=True;pid=receipt['pid'];trace({'event':'native_episode_active','pid':pid})
+            # The adapter also watches this marker and owns terminal cleanup. Do not send
+            # new work or replace the marker if another process requested the stop.
+            if not stop_sent and args.stop_file.is_file():acknowledge_external_stop()
             if receive in done:
                 try:message=receive.result()
                 except TransportClosed:break
@@ -97,9 +109,12 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                 if stopping_at is not None:
                     clean=all(e.phase in ('completed','failed','interrupted') and e.summary()['cleanup_confirmed'] for e in theater.executions.values())
                     if clean or now_ms()-stopping_at>=15000:
-                        with args.stop_file.open('x') as marker:marker.write('bounded_terra_program_pilot_stopping\n')
-                        stop_sent=True;trace({'event':'native_stop_requested','program_cleanup_confirmed':clean})
-                        if stop_notifier is not None:stop_notifier()
+                        try:
+                            with args.stop_file.open('x') as marker:marker.write('bounded_terra_program_pilot_stopping\n')
+                        except FileExistsError:acknowledge_external_stop()
+                        else:
+                            stop_sent=True;trace({'event':'native_stop_requested','program_cleanup_confirmed':clean})
+                            if stop_notifier is not None:stop_notifier()
                 elif completed_reviews<args.maximum_planner_requests and planning is None and theater.review_due():
                     ticket=theater.begin_review()
                     if ticket is not None:
@@ -117,10 +132,12 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
           'context_accounting':'complete_request_utf8_upper_bound_plus_framing_reserve'}
       summary['native_engagement_profile']=None if theater.api is None else theater.api.engagement_mode
       if objective_stop is not None:summary['terminal_objective_stop']=objective_stop
+      if external_stop:summary['external_stop_requested']=True
       return pid,summary
     finally:
         native.disconnect();receive.cancel();pending=[receive]
         if planning is not None:planning.cancel();pending.append(planning)
+        if cancelled_review is not None:pending.append(cancelled_review)
         await asyncio.gather(*pending,return_exceptions=True)
 
 
