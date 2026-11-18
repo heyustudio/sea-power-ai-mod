@@ -29,7 +29,8 @@ public static class PlatformControlChecks
         CommandFeedback Apply(CommandEnvelope cmd)
         {
             Check(broker.Submit(ContractJson.Encode(cmd),wall-9).Stage==FeedbackStage.Queued,"worker admits mechanical request");
-            Check(broker.ApplyNext(wall-8) && broker.TryTakeFeedback(out _),"native applies and returns feedback");
+            Check(broker.ApplyNext(wall-8),"native applies");
+            Check(broker.TryTakeFeedback(out var update) && ContractValidation.Feedback(update)==null,"native feedback passes the actual publisher contract");
             return broker.Submit(ContractJson.Encode(cmd),wall-7);
         }
         var snapshot=Capture();var unit=snapshot.OwnUnits[0];

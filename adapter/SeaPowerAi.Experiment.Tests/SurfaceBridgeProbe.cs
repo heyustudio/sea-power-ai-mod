@@ -10,7 +10,7 @@ namespace SeaPowerAi.Experiment.Tests;
 
 public static class SurfaceBridgeProbe
 {
-    public static int Run(bool objectives=false,bool briefing=false,bool group=false,bool point=false,bool contact=false,bool radio=false)
+    public static int Run(bool objectives=false,bool briefing=false,bool group=false,bool point=false,bool contact=false,bool radio=false,bool platform=false)
     {
         Thread? worker=null;bool failed=false;
         using var jobs=new BlockingCollection<Action<SurfaceBridgePublisher>>(1);
@@ -24,7 +24,7 @@ public static class SurfaceBridgeProbe
             {port=json.RootElement.GetProperty("port").GetInt32();key=json.RootElement.GetProperty("key").GetBytesFromBase64();}
             var clock=Stopwatch.StartNew();var world=PlayerObservationChecks.World();world._taskforceUnits.Clear();
             var ship=new SeaPower.Vessel();world._taskforceUnits.Add(ship);
-            point=point || contact;
+            point=point || contact || platform;
             if (radio)
             {
                 SeaPower.RadioFixture.Reset();var track=(SeaPower.Vehicle)world.PlottingTable.Vehicles[0]!;
@@ -39,6 +39,12 @@ public static class SurfaceBridgeProbe
                     ship.AmmunitionNameToAmmunitionDictionary["authored-point-missile"]._ap.GuidanceRequiresTarget=true;
                     var track=(SeaPower.Vehicle)world.PlottingTable.Vehicles[0]!;track.AllowExecutionTargetRead=true;track.ExecutionTarget=new SeaPower.Vessel {Owned=false};
                 }
+            }
+            if (platform)
+            {
+                ship._obp._sensorSystems.Add(new SeaPower.SensorSystem());
+                var target=(SeaPower.Vehicle)world.PlottingTable.Vehicles[0]!;target.AllowExecutionTargetRead=true;
+                target.ExecutionTarget=new SeaPower.Aircraft {Owned=false};target.ReportedRelation=SeaPower.RelationsState.Unknown;
             }
             var ships=group ? new[] {ship,new SeaPower.Vessel()} : new[] {ship};
             if (group) world._taskforceUnits.Add(ships[1]);
@@ -55,16 +61,18 @@ public static class SurfaceBridgeProbe
                 SeaPower.EventLog.Fixture.MissionBriefing.Value="Defend the assigned transit area.";
             }
             // Authored native doubles only; no game assembly/runtime is loaded by this probe.
-            var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"authored-surface-bridge",allowSurfaceCommands:true,capturePlayerObjectives:objectives,captureMissionBriefing:briefing,surfaceEngagementMode:contact ? NativeSurfaceEngagement.GuidedMode : point ? NativeSurfaceEngagement.HostileMode : null,enableRadioIdentification:radio);
+            var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"authored-surface-bridge",allowSurfaceCommands:true,capturePlayerObjectives:objectives,captureMissionBriefing:briefing,surfaceEngagementMode:platform ? NativeSurfaceEngagement.PlatformMode : contact ? NativeSurfaceEngagement.GuidedMode : point ? NativeSurfaceEngagement.HostileMode : null,enableRadioIdentification:radio);
             var navigation=new NativeSurfaceNavigation(Assembly.GetExecutingAssembly(),source,requireExplicitSelection:true);
             var pointExecutor=point ? new NativeSurfaceEngagement(Assembly.GetExecutingAssembly(),source) : null;
             var radioExecutor=radio ? new NativeRadioIdentification(Assembly.GetExecutingAssembly(),source) : null;
-            var broker=new SurfaceCommandBroker(navigation,pointExecutor,radioExecutor);
+            var platformExecutor=platform ? new NativePlatformControls(Assembly.GetExecutingAssembly(),source) : null;
+            var broker=new SurfaceCommandBroker(navigation,pointExecutor,radioExecutor,platformExecutor);
             var first=source.Capture(clock.ElapsedMilliseconds);
             var members=new string[ships.Length];for (int i=0;i<ships.Length;i++) members[i]=first.Observation!.OwnUnits[i].ActorId;
             if (!navigation.TrySelectActors(first.SceneGeneration,members,out _)) throw new Exception("fixture_actor_selection");
             first=source.Capture(clock.ElapsedMilliseconds);navigation.ProjectCapabilities(first.Observation!);pointExecutor?.ProjectCapabilities(first.Observation!);
             radioExecutor?.ProjectCapabilities(first.Observation!);
+            platformExecutor?.ProjectCapabilities(first.Observation!);
             worker=new Thread(()=>
             {
                 try
@@ -84,7 +92,23 @@ public static class SurfaceBridgeProbe
                 if (!done.WaitOne(8000) || failed) throw new Exception("probe_worker_operation");
             }
             Work(p=>p.Publish(first));
-            if (radio)
+            if (platform)
+            {
+                foreach (string step in new[]{"speed","setting","engage"})
+                {
+                    if (Console.ReadLine()!=step) throw new Exception("missing_platform_control");
+                    Work(p=>{if (!p.WaitForCommand(5000)) throw new Exception("missing_platform_command");p.Pump();});
+                    if (!broker.ApplyNext(clock.ElapsedMilliseconds)) throw new Exception("platform_not_applied");
+                    var row=source.Capture(clock.ElapsedMilliseconds);navigation.ProjectCapabilities(row.Observation!);pointExecutor!.ProjectCapabilities(row.Observation!);platformExecutor!.ProjectCapabilities(row.Observation!);
+                    Work(p=>p.Publish(row));
+                }
+                if (ship.Speed.CommandSpeedInKnots!=27 || ship.WeaponState.Value!=SeaPower.ObjectBase.WeaponStatus.Free || ship._currentEngageTasks.Count!=1)
+                    throw new Exception("platform_effects_not_received");
+                ship._currentEngageTasks[0]._shotsToFire=0;broker.PollNative();
+                var rowEnd=source.Capture(clock.ElapsedMilliseconds);navigation.ProjectCapabilities(rowEnd.Observation!);pointExecutor!.ProjectCapabilities(rowEnd.Observation!);platformExecutor!.ProjectCapabilities(rowEnd.Observation!);
+                Work(p=>p.Publish(rowEnd));
+            }
+            else if (radio)
             {
                 if (Console.ReadLine()!="radio") throw new Exception("missing_radio_control");
                 Work(p=>{if (!p.WaitForCommand(5000)) throw new Exception("missing_radio_command");p.Pump();});

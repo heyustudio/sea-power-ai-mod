@@ -21,6 +21,8 @@ if (args.Length!=0)
     {Environment.ExitCode=SeaPowerAi.Experiment.Tests.SurfaceBridgeProbe.Run(objectives:true,briefing:true,contact:true);return;}
     if (args.Length==1 && args[0]=="--surface-radio-identification-probe")
     {Environment.ExitCode=SeaPowerAi.Experiment.Tests.SurfaceBridgeProbe.Run(objectives:true,briefing:true,radio:true);return;}
+    if (args.Length==1 && args[0]=="--platform-control-probe")
+    {Environment.ExitCode=SeaPowerAi.Experiment.Tests.SurfaceBridgeProbe.Run(platform:true);return;}
     if (args.Length==2 && args[0]=="--verify-native-bindings")
     {Environment.ExitCode=SeaPowerAi.Experiment.Tests.NativeBindingProbe.Run(args[1]);return;}
     if (args.Length!=2 || args[0]!="--write-authored-observer-export") throw new ArgumentException("Unknown offline test-runner arguments");
