@@ -23,6 +23,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private volatile NativeSurfaceNavigation? navigation;
     private volatile NativeSurfaceEngagement? engagement;
     private volatile NativeRadioIdentification? radio;
+    private volatile NativePlatformControls? controls;
     private volatile SurfaceCommandBroker? broker;
     private volatile bool failed,stopRequested,workerFinished,stopping;
     private bool selected,mailboxCompleted;
@@ -100,6 +101,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 executor.ProjectCapabilities(capture.Observation!);
                 engagement?.ProjectCapabilities(capture.Observation!);
                 radio?.ProjectCapabilities(capture.Observation!);
+                controls?.ProjectCapabilities(capture.Observation!);
                 mailbox!.Publish(capture);
             }
             else if (selected || capture.State==CaptureState.Fault) {StopMain();DrainStopping();}
@@ -167,14 +169,15 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             var executor=new NativeSurfaceNavigation(game,reader,requireExplicitSelection:true);
             var pointExecutor=engagementMode==null ? null : new NativeSurfaceEngagement(game,reader);
             var radioExecutor=radioEnabled ? new NativeRadioIdentification(game,reader) : null;
-            var commands=new SurfaceCommandBroker(executor,pointExecutor,radioExecutor);
+            var platformExecutor=engagementMode==NativeSurfaceEngagement.PlatformMode ? new NativePlatformControls(game,reader) : null;
+            var commands=new SurfaceCommandBroker(executor,pointExecutor,radioExecutor,platformExecutor);
             phase="authenticated_transport_start";
             byte[] key=Convert.FromBase64String(secret);
             try {publisher=new SurfaceBridgePublisher(port,key,commands,()=>lifetime.ElapsedMilliseconds);}
             finally {Array.Clear(key,0,key.Length);}
             secret="";
             if (stopping) return;
-            broker=commands;navigation=executor;engagement=pointExecutor;radio=radioExecutor;source=reader;
+            broker=commands;navigation=executor;engagement=pointExecutor;radio=radioExecutor;controls=platformExecutor;source=reader;
             phase="capture_transport";
             PlayerCapture? capture;
             while ((capture=mailbox!.Take())!=null)

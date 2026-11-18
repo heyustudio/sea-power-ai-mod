@@ -14,6 +14,8 @@ Native-scenario conversion and enemy-script takeover are not goals. Two-sided pl
 
 ## Status
 
+- Current Red Sea development adds [platform-level Terra control](docs/PLATFORM_COMMANDS.md): speed, owned sensor on/off, EMCON, weapons posture, and native engagements from the platform inventory without mandatory native hostility or class labels. The new path has offline and native-metadata checks; actual capability is recorded separately from legacy restricted profiles. Northlight human play is deferred while this increment is exercised.
+
 - Native AI and scenario corpus research completed for installed game 0.9.2 / build 261113.
 - [Player-role automation audit](research/PLAYER_SIDE_AUTOMATION_AUDIT_2026-11-16.md): several native AI behaviors are gated off for player units; native autonomy must be verified per role/settings/task, not inferred from opponent behavior.
 - Azure Decision-1 connectivity, primitive shapes and batching probed.

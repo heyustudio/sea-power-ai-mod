@@ -66,5 +66,6 @@ SeaPowerAi.Experiment.Tests.SurfaceNavigationChecks.Run();
 SeaPowerAi.Experiment.Tests.SurfaceCommandBrokerChecks.Run();
 SeaPowerAi.Experiment.Tests.SurfaceGroupChecks.Run();
 SeaPowerAi.Experiment.Tests.SurfaceEngagementChecks.Run();
+SeaPowerAi.Experiment.Tests.PlatformControlChecks.Run();
 SeaPowerAi.Experiment.Tests.RadioIdentificationChecks.Run();
 SeaPowerAi.Experiment.Tests.LoopbackTransportChecks.Run();

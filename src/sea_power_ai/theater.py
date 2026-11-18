@@ -8,7 +8,7 @@ from .command_program import DEFAULT_CLEANUP_WALL_MS,DEFAULT_MAX_SIM_S,DEFAULT_M
 from .contact_motion import ContactMotionHistory
 from .program_surface import MOTION_HISTORY_FRAMES,SurfaceProgramApi
 from .readonly_bridge import CONTACT_AFFILIATIONS
-from .surface_bridge import SALVO_MODE
+from .surface_bridge import SALVO_MODE,PLATFORM_MODE
 from .transport import MessageKind
 
 
@@ -153,6 +153,12 @@ class TheaterSession:
                 'limitations':'One logical group with one or explicitly armed two independent surface actors. Engagement and radio_identify are available ONLY in their declared separately armed single-actor profiles. No formation/speed/aircraft launch/stock VID or arbitrary target-object/identity-reveal APIs. Local arrival, a radio reply or program completion is not mission victory.'}}
         if self.api.engagement_mode==SALVO_MODE:
             context['engagement_profile']['target_selection']='Propose engage_contact only for currently positioned, reported-hostile tracks whose controlled-side classification supports a surface vessel. A controlled-side classification.label is required; the identified flag alone, proximity or motion is not a class or domain report. If surface domain remains unclear, defer engagement. A label does not guarantee native admission.'
+        if self.api.platform:
+            context['engagement_profile']['semantics']='Platform control: you may engage any positioned detected contact you assess hostile, including unknown native affiliation and missing class labels, in air, surface, underwater or land domains. Use mission context, approach, motion and sensor reports to judge likelihood and risk; no native hostile flag is required. Native reported affiliation is not your own assessment: do not claim the game identified what you inferred. Choose weapons from the full owned inventory, using weapon_type and target_roles as native metadata, not a hard host permission list. Native code handles compatibility, readiness, guidance and effects. Projectile entries with gun_window_sim_s use rounds=1 for one time window, not one shell. Completion is scheduling only, not a hit. Unsuccessful or ignored orders do not need repeated blind retries.'
+            context['contact_motion_semantics']=context['contact_motion_semantics'].replace('Speed/course alone never establish affiliation, identification or firing permission; no scenario-specific threshold is applied.','Motion may inform your probable-hostile assessment; it does not change the native reported affiliation or prove an exact class.')
+            context['api_semantics']['set_speed']='Set speed_knots through native SpeedRequest.Knots; reverse/over-limit requests are resolved by the game. Compare command_speed_knots with actual speed over time. This is a persistent setpoint, not an owned task to release; native movement may temporarily override it.'
+            context['api_semantics']['set_setting']='Use an owned platform_controls.settings[].setting_id and one of its choices as value. emcon sets native emission control; weapons sets tight/free/hold posture; sensor-N enables/disables that owned sensor. Native activation rules and automatic reactions apply. Settings persist and are not reverted at program replacement. Native return is not proof of effect; check later observations.'
+            context['api_semantics']['limitations']='One controlled independent surface ship with its owned inventory and sensors. No UI input, broad debug flags, arbitrary script, undiscovered-target lookup or direct damage application. Native task completion is not mission victory.'
         ticket=ReviewTicket(uuid.uuid4().hex,self.epoch,snapshot['simulation_s'],self.event_sequence,context)
         self.last_review_contacts=(snapshot['simulation_s'],contacts)
         self.pending_review=ticket;self.next_review=snapshot['simulation_s']+self.interval

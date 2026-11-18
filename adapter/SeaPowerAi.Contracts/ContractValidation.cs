@@ -32,6 +32,7 @@ public sealed class AdmissionContext
     public int MaximumWaypoints { get; set; }
     public ActionCapability Speed { get; set; } = new ActionCapability();
     public double? ActorMaximumSpeedKnots { get; set; }
+    public bool PlatformCommand {get;set;}
     public ActionCapability CancelOwnTask { get; set; } = new ActionCapability();
     public MovementOwner MovementOwner { get; set; }
     public FormationControl FormationControl { get; set; }
@@ -48,6 +49,7 @@ public static class ContractValidation
     public const int MaximumObservationBytes = 1048576;
     public const int MaximumCommandQueue = 64;
     public const int MaximumSurfaceSalvoRequests=8,MaximumSurfaceSalvoRounds=8,SurfaceGunWindowSeconds=30;
+    public const int MaximumPlatformRequests=64,MaximumPlatformRounds=32;
     public const int MaximumIdempotencyEntries = 256;
     public const int MaximumPlayerObjectives=32,MaximumObjectiveTextChunks=16,MaximumObjectiveTextUnits=2048,MaximumTotalObjectiveTextUnits=8192;
 
@@ -226,6 +228,7 @@ public static class ContractValidation
         if (command.ActorId != context.ActorId) return "actor_context_mismatch";
         if (command.Kind!=CommandKind.EngageEstimate && command.Kind!=CommandKind.EngageContact && (command.WeaponId!=null || command.Rounds!=null)) return "unexpected_body";
         if (command.Kind!=CommandKind.EngageEstimate && command.Kind!=CommandKind.EngageContact && command.Kind!=CommandKind.RadioIdentify && command.TrackId!=null) return "unexpected_body";
+        if (command.Kind!=CommandKind.SetPlatformSetting && (command.SettingId!=null || command.SettingValue!=null)) return "unexpected_body";
         switch (command.Kind)
         {
             case CommandKind.Navigate:
@@ -239,10 +242,10 @@ public static class ContractValidation
             case CommandKind.SetSpeed:
                 error = Action(context.Speed); if (error != null) return error;
                 if (context.FormationControl != FormationControl.Independent) return "unsupported_formation_control";
-                if (command.SpeedKnots == null || !Finite(command.SpeedKnots.Value) || command.SpeedKnots < 0 ||
-                    command.SpeedKnots > context.ActorMaximumSpeedKnots) return "invalid_speed";
+                if (command.SpeedKnots == null || !Finite(command.SpeedKnots.Value) || Math.Abs(command.SpeedKnots.Value)>float.MaxValue ||
+                    (!context.PlatformCommand && (command.SpeedKnots < 0 || command.SpeedKnots > context.ActorMaximumSpeedKnots))) return "invalid_speed";
                 if (command.Waypoints != null || command.TargetTaskId != null || command.NavigationPolicy != NavigationPolicy.Unspecified) return "unexpected_body";
-                if (MovementArbitration.Speed(context.MovementOwner) == NavigationAdmission.Reject) return "unknown_movement_owner";
+                if (!context.PlatformCommand && MovementArbitration.Speed(context.MovementOwner) == NavigationAdmission.Reject) return "unknown_movement_owner";
                 break;
             case CommandKind.CancelOwnTask:
                 error = Action(context.CancelOwnTask); if (error != null) return error;
@@ -255,12 +258,17 @@ public static class ContractValidation
                 if (context.FormationControl!=FormationControl.Independent) return "unsupported_formation_control";
                 if (!Token(command.TrackId) || !context.EligibleEngagementTrackIds.Contains(command.TrackId!)) return "contact_not_permitted";
                 if (!Token(command.WeaponId) || !context.ActorWeaponIds.Contains(command.WeaponId!)) return "weapon_not_owned";
-                if (command.Rounds==null || command.Rounds<1 || command.Rounds>Math.Min(context.MaximumEngagementRounds,MaximumSurfaceSalvoRounds)) return "finite_round_limit";
+                if (command.Rounds==null || command.Rounds<1 || command.Rounds>Math.Min(context.MaximumEngagementRounds,MaximumPlatformRounds)) return "finite_round_limit";
                 if (command.Waypoints!=null || command.TargetTaskId!=null || command.SpeedKnots!=null || command.NavigationPolicy!=NavigationPolicy.Unspecified) return "unexpected_body";
                 break;
             case CommandKind.RadioIdentify:
                 error=Action(context.RadioIdentify);if (error!=null) return error;
                 if (!Token(command.TrackId) || !context.RadioTrackIds.Contains(command.TrackId!)) return "contact_not_permitted";
+                if (command.Waypoints!=null || command.TargetTaskId!=null || command.SpeedKnots!=null || command.NavigationPolicy!=NavigationPolicy.Unspecified) return "unexpected_body";
+                break;
+            case CommandKind.SetPlatformSetting:
+                if (!context.PlatformCommand) return "unsupported_action";
+                if (!Token(command.SettingId) || !Token(command.SettingValue)) return "invalid_platform_setting";
                 if (command.Waypoints!=null || command.TargetTaskId!=null || command.SpeedKnots!=null || command.NavigationPolicy!=NavigationPolicy.Unspecified) return "unexpected_body";
                 break;
             default:
@@ -321,13 +329,23 @@ public static class ContractValidation
             if (unit.SurfaceWeapons!=null)
             {
                 var inventory=unit.SurfaceWeapons;
-                if (inventory.ExtensionData!=null || !Token(inventory.ReasonCode) || inventory.RemainingRequestBudget<0 || inventory.RemainingRequestBudget>MaximumSurfaceSalvoRequests ||
-                    inventory.Entries==null || inventory.Entries.Length>8 || (!inventory.Known && inventory.Entries.Length!=0)) return "invalid_surface_weapons";
+                if (inventory.ExtensionData!=null || !Token(inventory.ReasonCode) || inventory.RemainingRequestBudget<0 || inventory.RemainingRequestBudget>MaximumPlatformRequests ||
+                    inventory.Entries==null || inventory.Entries.Length>64 || (!inventory.Known && inventory.Entries.Length!=0)) return "invalid_surface_weapons";
                 var ids=new HashSet<string>(StringComparer.Ordinal);
                 foreach (var weapon in inventory.Entries)
                     if (weapon==null || weapon.ExtensionData!=null || !Token(weapon.WeaponId) || !ids.Add(weapon.WeaponId) ||
                         (weapon.Label!=null && !DisplayText(weapon.Label)) || weapon.AvailableRounds<0 ||
-                        (weapon.GunWindowSeconds!=0 && weapon.GunWindowSeconds!=SurfaceGunWindowSeconds)) return "invalid_surface_weapon";
+                        (weapon.GunWindowSeconds!=0 && weapon.GunWindowSeconds!=SurfaceGunWindowSeconds) ||
+                        (weapon.WeaponType!=null && !Token(weapon.WeaponType)) || (weapon.TargetRoles!=null && !DisplayText(weapon.TargetRoles))) return "invalid_surface_weapon";
+            }
+            if (unit.PlatformControls!=null)
+            {
+                var controls=unit.PlatformControls;
+                if (controls.ExtensionData!=null || !Finite(controls.CommandSpeedKnots) || controls.Settings==null || controls.Settings.Length>66) return "invalid_platform_controls";
+                var ids=new HashSet<string>(StringComparer.Ordinal);
+                foreach (var s in controls.Settings)
+                    if (s==null || s.ExtensionData!=null || !Token(s.SettingId) || !ids.Add(s.SettingId) || !DisplayText(s.Label) || !Token(s.Value) || s.Choices==null || s.Choices.Length<1 || s.Choices.Length>8 ||
+                        Array.Exists(s.Choices,v=>!Token(v))) return "invalid_platform_setting";
             }
             if (unit.EngageEstimate!=null && Eligible(unit.EngageEstimate) && (unit.SurfaceWeapons==null || !unit.SurfaceWeapons.Known || unit.SurfaceWeapons.RemainingRequestBudget==0)) return "unavailable_engagement_inventory";
             if (unit.EngageContact!=null && Eligible(unit.EngageContact) && (unit.SurfaceWeapons==null || !unit.SurfaceWeapons.Known || unit.SurfaceWeapons.RemainingRequestBudget==0)) return "unavailable_engagement_inventory";

@@ -264,7 +264,22 @@ namespace UnityEngine
 namespace SeaPower
 {
     public sealed class ObjectBaseParameters
-    {public readonly System.Collections.Generic.List<WeaponSystemGun> _gunWeapons=new System.Collections.Generic.List<WeaponSystemGun>();}
+    {
+        public readonly System.Collections.Generic.List<WeaponSystemGun> _gunWeapons=new System.Collections.Generic.List<WeaponSystemGun>();
+        public readonly System.Collections.Generic.List<SensorSystem> _sensorSystems=new System.Collections.Generic.List<SensorSystem>();
+    }
+    public struct SpeedRequest {public float Value;public static SpeedRequest Knots(float v)=>new SpeedRequest {Value=v};}
+    public sealed class SpeedState {public float CommandSpeedInKnots {get;set;}=12;}
+    public class BaseSystem
+    {
+        public BoolValue IsOn {get;}=new BoolValue();
+        public StringValue DisplayName {get;}=new StringValue {Value="Authored sensor"};
+    }
+    public sealed class SensorSystem : BaseSystem
+    {
+        public void Enable(bool ui,bool group) {if (ui || group) throw new Exception("UI or group input");IsOn.Value=true;}
+        public void Disable(bool group) {if (group) throw new Exception("group input");IsOn.Value=false;}
+    }
     public class WeaponSystem
     {
         public bool _executingEngageTask;public int _alignmentUID,EndCalls;
@@ -274,7 +289,7 @@ namespace SeaPower
     public sealed class Order {public enum Type {None,Identify,Attack} public Type OrderType {get;set;}}
     public sealed class Ammunition
     {
-        public enum Type {Unknown,Projectile,Missile} public enum Target {UNKNOWN,AAW,ASuW,ASW}
+        public enum Type {Unknown,Projectile,Missile,Torpedo} public enum Target {UNKNOWN,AAW,ASuW,ASW,Land}
         public AmmunitionParameters _ap=new AmmunitionParameters();
     }
     public sealed class AmmunitionParameters

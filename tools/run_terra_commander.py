@@ -182,7 +182,7 @@ def main():
     parser.add_argument('--maximum-command-actors',type=int,choices=(1,2),default=1,help='Freeze one actor by default; 2 explicitly arms a group of two eligible independent surface actors.')
     parser.add_argument('--live-engagement',action='store_true',help='Separately arm the selected finite native game engagement profile.')
     parser.add_argument('--live-radio-identification',action='store_true',help='Separately arm one explicit radio-identification attempt; may disclose the caller and requires applicable live authorization.')
-    parser.add_argument('--engagement-kind',choices=('point','contact','surface-salvo'),default='point',
+    parser.add_argument('--engagement-kind',choices=('point','contact','surface-salvo','platform'),default='point',
                         help='Contact modes use a reported-hostile plot; surface-salvo explicitly enables bounded multi-round surface requests.')
     parser.add_argument('--command-actor-name',help='Select a unique current owned display name at bootstrap, then bind its opaque actor ID; no UI selection or fallback.')
     parser.add_argument('--engagement-target-permission',choices=('reported-hostile','known-unidentified'),default='reported-hostile',help='Known-unidentified additionally permits an uncertain side-plot contact, never a reported friendly/neutral.')
