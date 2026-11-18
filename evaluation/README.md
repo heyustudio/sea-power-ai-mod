@@ -72,3 +72,13 @@ The user reports a configured Azure quota of **2,160,000 tokens/minute**. That i
 - Whether constraints were inferred from directives/facts rather than a scenario-specific runtime rule.
 
 No native-command executor or deterministic game-legality guard is being tested here; no action is actually applied. A passing model judgment is not permission to bypass such guards in the future adapter. Snapshot results cannot establish closed-loop planning skill, unseen-state performance, a causal counterfactual outcome or the final commander capability gate.
+
+## Separate offline contact-development replay
+
+```bash
+python3 -m evaluation.contact_development_replay
+```
+
+One authored episode exercises the real side-report receiver, Terra review context and JSON interpreter at simulated seconds **0, 60, 120 and 180**. A contact develops from bearing-only to positioned while another supplies faster shared-report motion. The authored review requests one radio identification; the authored reply leaves identification pending. The 120-second review continues the same execution. A later side report identifies the hailed contact as neutral; the sequence completes and the 180-second review replaces it with a watch on a new contact. The fast track was never promoted to hostile by its apparent motion.
+
+The profile has no weapon capability. The replay emits one radio command to its own fixture, accepts two authored feedback records and runs no game, native communication, network or model call. It verifies how changing knowledge and outcomes reach the host across reviews, not whether Terra would make these decisions or succeed in a mission. It does not change the frozen snapshot evaluation above.
