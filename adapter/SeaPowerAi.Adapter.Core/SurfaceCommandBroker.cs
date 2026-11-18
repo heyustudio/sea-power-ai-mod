@@ -90,7 +90,7 @@ public sealed class SurfaceCommandBroker
             retained.Actors.Add(actor.ActorId,new OwnUnitObservation {ActorId=actor.ActorId,Kind=actor.Kind,MovementOwner=actor.MovementOwner,
                 FormationControl=actor.FormationControl,Navigation=Copy(actor.Navigation),MaximumWaypoints=actor.MaximumWaypoints,
                 Speed=Copy(actor.Speed),MaximumSpeedKnots=actor.MaximumSpeedKnots,ExclusiveNavigationHandoff=Copy(actor.ExclusiveNavigationHandoff),CancelOwnTask=Copy(actor.CancelOwnTask),
-                EngageEstimate=actor.EngageEstimate==null ? null : Copy(actor.EngageEstimate),SurfaceWeapons=Copy(actor.SurfaceWeapons)});
+                EngageEstimate=actor.EngageEstimate==null ? null : Copy(actor.EngageEstimate),EngageContact=actor.EngageContact==null ? null : Copy(actor.EngageContact),SurfaceWeapons=Copy(actor.SurfaceWeapons)});
         if (engagement!=null)
             foreach (var contact in observation.Contacts)
                 if (contact.LocationKind==ContactLocationKind.PositionEstimate && contact.PositionEstimate!=null &&
@@ -127,10 +127,11 @@ public sealed class SurfaceCommandBroker
             context.ActorMaximumSpeedKnots=actor.MaximumSpeedKnots;context.CancelOwnTask=actor.CancelOwnTask;
             context.ExclusiveNavigationHandoff=actor.ExclusiveNavigationHandoff;context.MovementOwner=actor.MovementOwner;context.FormationControl=actor.FormationControl;
             if (owned.TryGetValue(command.ActorId,out var task) && task.SceneGeneration==command.SceneGeneration && task.CanCancelSafely) context.ActorOwnedTaskIds.Add(task.TaskId);
-            if (engagement!=null && actor.EngageEstimate!=null)
+            var engagementCapability=engagement?.IsGuided==true ? actor.EngageContact : actor.EngageEstimate;
+            if (engagement!=null && engagementCapability!=null)
             {
-                context.EngageEstimate=actor.EngageEstimate;
-                if (activeNavigations.ContainsKey(command.ActorId) || activeEngagement!=null) context.EngageEstimate=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.ActorUnavailable};
+                if (activeNavigations.ContainsKey(command.ActorId) || activeEngagement!=null) engagementCapability=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.ActorUnavailable};
+                if (engagement.IsGuided) context.EngageContact=engagementCapability;else context.EngageEstimate=engagementCapability;
                 if (actor.SurfaceWeapons!=null && actor.SurfaceWeapons.Known && actor.SurfaceWeapons.RemainingRequestBudget>0)
                     foreach (var weapon in actor.SurfaceWeapons.Entries) if (weapon.AvailableRounds>0) context.ActorWeaponIds.Add(weapon.WeaponId);
                 foreach (string track in current.EngagementTracks) context.EligibleEngagementTrackIds.Add(track);
@@ -215,7 +216,7 @@ public sealed class SurfaceCommandBroker
                     reason,simulation,task.Length==0 ? null : task);
                 if (task.Length>0) lock (gate) activeNavigations[command.ActorId]=entry;
             }
-            else if (command.Kind==CommandKind.EngageEstimate && engagement!=null)
+            else if ((command.Kind==CommandKind.EngageEstimate || command.Kind==CommandKind.EngageContact) && engagement!=null)
             {
                 bool admitted=engagement.TryStart(command.SceneGeneration,command.ActorId,command.TrackId!,command.WeaponId!,out string task,out string reason);
                 result=Outcome(command,admitted ? FeedbackStage.TaskAdmitted : task.Length>0 ? FeedbackStage.Interrupted : FeedbackStage.Rejected,reason,simulation,task.Length==0 ? null : task);
@@ -305,7 +306,7 @@ public sealed class SurfaceCommandBroker
                 retired ? inspection.SalvoProcessed ? "native_salvo_processed_request_released_not_launch_proof" : "native_point_request_absent_not_launch_proof" : "native_engagement_cleanup_unconfirmed",simulation,entry.Latest.TaskId);
         }
         else if (entry.Latest.Stage!=FeedbackStage.NativeTaskRunning)
-            update=Outcome(entry.Command,FeedbackStage.NativeTaskRunning,"native_point_request_pending_not_launch",simulation,entry.Latest.TaskId);
+            update=Outcome(entry.Command,FeedbackStage.NativeTaskRunning,inspection.ReasonCode,simulation,entry.Latest.TaskId);
         if (update==null) return false;
         var after=engagement.Inspect();
         lock (gate) {ownedEngagement=after;entry.Latest=update;feedback.Enqueue(update);if (retired) activeEngagement=null;}

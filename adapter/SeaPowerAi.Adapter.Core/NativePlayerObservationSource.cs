@@ -84,7 +84,7 @@ public sealed class NativePlayerObservationSource
     {
         session=sessionId;
         this.allowSurfaceCommands=allowSurfaceCommands;
-        if (surfaceEngagementMode!=null && (!allowSurfaceCommands || (surfaceEngagementMode!=NativeSurfaceEngagement.HostileMode && surfaceEngagementMode!=NativeSurfaceEngagement.KnownMode))) throw new ArgumentException("unsupported_surface_engagement_mode");
+        if (surfaceEngagementMode!=null && (!allowSurfaceCommands || (surfaceEngagementMode!=NativeSurfaceEngagement.HostileMode && surfaceEngagementMode!=NativeSurfaceEngagement.KnownMode && surfaceEngagementMode!=NativeSurfaceEngagement.GuidedMode))) throw new ArgumentException("unsupported_surface_engagement_mode");
         SurfaceEngagementMode=surfaceEngagementMode;
         profileNamespace=(allowSurfaceCommands ? "surface-command-" : "read-only-")+Guid.NewGuid().ToString("N"); // cold worker construction
         Type globals=Type(game,"Globals"), taskforce=Type(game,"Taskforce"), table=Type(game,"PlottingTable"),
@@ -225,8 +225,12 @@ public sealed class NativePlayerObservationSource
     }
     internal bool IsSingleSurfaceCommandActor(long scene,string actorId)=>scene==generation && surfaceCommandActorIds.Length==1 && surfaceCommandActorIds[0]==actorId;
     internal bool TryResolveReportedEstimate(long scene,string trackId,out GeoPoint? destination,out ContactAffiliation affiliation)
+        =>TryResolveReportedContact(scene,trackId,out _,out destination,out affiliation);
+    // Native execution only: this returns an admitted side-plot handle, never its hidden
+    // target/pose/class to a worker or observation. The guided executor owns target binding.
+    internal bool TryResolveReportedContact(long scene,string trackId,out object? reportedVehicle,out GeoPoint? destination,out ContactAffiliation affiliation)
     {
-        AssertThread();destination=null;affiliation=ContactAffiliation.Unknown;
+        AssertThread();reportedVehicle=null;destination=null;affiliation=ContactAffiliation.Unknown;
         if (scene!=generation || activeSide==null || !ReferenceEquals(player.Read(),activeSide) || !(bool)ready.Read()! ||
             !reportedContacts.TryGetValue(trackId,out object vehicle) || !ReferenceEquals(trackTable.Read(vehicle),activePlot) ||
             !ReferenceEquals(trackSide.Read(vehicle),activeSide) || !(bool)reactive.Read(vehicle)! || !(bool)visible.Invoke(vehicle,null)! || bearingFan.Read(vehicle)!=null) return false;
@@ -238,6 +242,7 @@ public sealed class NativePlayerObservationSource
         object? position=estimate.Read(vehicle);if (position==null) return false;
         destination=Point(tuplePoint.Read(position));int relationship=Convert.ToInt32(reportedRelationship.Invoke(vehicle,null),CultureInfo.InvariantCulture);
         affiliation=relationship==1 ? ContactAffiliation.Hostile : relationship==2 ? ContactAffiliation.Neutral : relationship==3 ? ContactAffiliation.Friendly : ContactAffiliation.Unknown;
+        reportedVehicle=vehicle;
         return true;
     }
     internal bool CanCleanUpOwnedActor(ActorCleanupAuthority authority)

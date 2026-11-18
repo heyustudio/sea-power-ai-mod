@@ -247,6 +247,23 @@ public sealed class NativeSurfaceNavigation
         reason="independent_surface_actor_eligible";return true;
     }
     public bool TrySelectActor(long sceneGeneration,string actorId,out string reason)=>TrySelectActors(sceneGeneration,new[] {actorId},out reason);
+    public bool TrySelectFromObservation(ObservationEnvelope observation,int count,string? displayName,out string reason)
+    {
+        AssertThread();reason="command_actor_unavailable";
+        if (count<1 || count>MaximumCommandActors || (displayName!=null && (count!=1 || !ContractValidation.DisplayText(displayName)))) return false;
+        var candidates=new List<string>(count);
+        if (displayName!=null)
+        {
+            foreach (var actor in observation.OwnUnits)
+                if (string.Equals(actor.Identity?.DisplayName,displayName,StringComparison.Ordinal)) candidates.Add(actor.ActorId);
+            if (candidates.Count!=1) {reason="requested_actor_missing_or_ambiguous";return false;}
+        }
+        else
+            foreach (var actor in observation.OwnUnits)
+                if (actor.Kind==UnitKind.Surface && CanSelectActor(observation.SceneGeneration,actor.ActorId,out _))
+                {candidates.Add(actor.ActorId);if (candidates.Count==count) break;}
+        return candidates.Count==count && TrySelectActors(observation.SceneGeneration,candidates.ToArray(),out reason);
+    }
     public bool TrySelectActors(long sceneGeneration,string[] actors,out string reason)
     {
         AssertThread();reason="command_actors_already_selected_or_invalid";

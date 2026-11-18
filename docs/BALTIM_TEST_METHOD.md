@@ -14,6 +14,8 @@ At the later first launch, referee geometry gives roughly8.1nmi from Sufa to tha
 
 Use a **new separately named manual save** around first southern contact/identification, paused **before any attack orders or launches**, with native scenario/opponents/triggers/scoring unchanged. Preserve the user's existing end save. The intended target should be visibly identified **and reported hostile** in the controlled-side plot; identification/class text alone is distinct from affiliation.
 
+The user supplied `Baltim contact.sav` with one southern contact detected/identified. Its original has been left unchanged and an ignored private copy preserved. The guided-contact operation and explicit owned-name bootstrap are now implemented/offline-tested; that does not verify the saved native affiliation, firing readiness or actual weapon effect. Next is a no-command native checkpoint preflight, not a paid generation probe or an unknown-target permission change.
+
 Before firing, a read-only capture must establish:
 
 - Loaded session/scene, simulation clock and legitimate saved side knowledge, without restoring stale bridge IDs or importing the whole save as model input.

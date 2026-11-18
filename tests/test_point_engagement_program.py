@@ -18,6 +18,16 @@ def program(track):
 
 
 class PointEngagementProgramTests(unittest.TestCase):
+    def test_guided_operation_is_distinct_and_requires_its_reported_hostile_profile(self):
+        profile,row=point_engagement_fixture('finite-hostile-contact-v1');api=SurfaceProgramApi(profile);raw=program(row['contacts'][0]['track_id'])
+        with self.assertRaises(ProgramError):compile_program(raw,api.scope(row))
+        raw['requirements'][0]='engage_contact';raw['body']['steps'][0]['operation']='engage_contact'
+        execution=Execution(compile_program(raw,api.scope(row)),api,row,100)
+        command=json.loads(execution.advance(row,101).payload)
+        self.assertEqual(command['kind'],5);self.assertEqual(command['rounds'],1);self.assertNotIn('target_object',command)
+        row['contacts'][0]['affiliation']=0
+        with self.assertRaisesRegex(ProgramError,'contact_not_permitted'):compile_program(raw,api.scope(row))
+
     def test_native_processing_is_not_launch_and_a_released_request_is_not_cancelled_again(self):
         profile,row=point_engagement_fixture();api=SurfaceProgramApi(profile);raw=program(row['contacts'][0]['track_id'])
         execution=Execution(compile_program(raw,api.scope(row)),api,row,100)

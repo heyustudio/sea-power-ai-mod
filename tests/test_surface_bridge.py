@@ -29,6 +29,7 @@ def point_engagement_fixture(mode='finite-hostile-point-v1'):
     row['own_units'][0].update(engage_estimate={'availability':2,'reason':1},surface_weapons={'known':True,'reason_code':'owned_point_launch_missiles_only','remaining_request_budget':1,
         'entries':[{'weapon_id':'weapon-1','label':'Authored point missile','available_rounds':2}]})
     row['contacts'][0].update(affiliation=3,affiliation_basis=4)
+    if mode=='finite-hostile-contact-v1':row['own_units'][0]['engage_contact']=row['own_units'][0].pop('engage_estimate')
     return profile,row
 
 
@@ -101,6 +102,13 @@ class SurfaceBridgeTests(unittest.TestCase):
         bad=copy.deepcopy(row);bad['own_units'][0]['surface_weapons']['entries'][0]['native_ammo_code']='private'
         fresh=SurfaceSession(HASH);fresh.consume(frame(MessageKind.PROFILE,profile))
         with self.assertRaises(TransportError):fresh.consume(frame(MessageKind.OBSERVATION,bad))
+
+    def test_guided_profile_accepts_only_its_declared_capability_and_resource_kind(self):
+        profile,row=point_engagement_fixture('finite-hostile-contact-v1');session=SurfaceSession(HASH)
+        session.consume(frame(MessageKind.PROFILE,profile));session.consume(frame(MessageKind.OBSERVATION,row))
+        self.assertIn('engage_contact',session.knowledge()['own_units'][0]);row['snapshot_sequence']+=1
+        row['own_units'][0]['engage_estimate']=row['own_units'][0].pop('engage_contact')
+        with self.assertRaises(TransportError):session.consume(frame(MessageKind.OBSERVATION,row))
 
     def test_task_feedback_is_not_actuation_effect_or_completion_evidence(self):
         session,profile,row=self.session()

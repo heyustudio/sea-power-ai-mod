@@ -24,6 +24,7 @@ public sealed class AdmissionContext
     public ISet<string> ActorWeaponIds {get;}=new HashSet<string>(StringComparer.Ordinal);
     public ISet<string> EligibleEngagementTrackIds {get;}=new HashSet<string>(StringComparer.Ordinal);
     public ActionCapability EngageEstimate {get;set;}=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
+    public ActionCapability EngageContact {get;set;}=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
     public ActionCapability Navigation { get; set; } = new ActionCapability();
     public int MaximumWaypoints { get; set; }
     public ActionCapability Speed { get; set; } = new ActionCapability();
@@ -204,7 +205,7 @@ public static class ContractValidation
         if (context == null || !Finite(context.MaximumAdmissionHorizonSeconds) || context.MaximumAdmissionHorizonSeconds <= 0 ||
             context.MaximumSnapshotWallAgeMs <= 0 || !Finite(context.CurrentSimulationSeconds) || context.CurrentSimulationSeconds < 0 ||
             !Capabilities(context.Navigation, context.MaximumWaypoints, context.Speed, context.ActorMaximumSpeedKnots,
-                 context.ExclusiveNavigationHandoff, context.CancelOwnTask) || !Capability(context.EngageEstimate)) return "invalid_trusted_context";
+                 context.ExclusiveNavigationHandoff, context.CancelOwnTask) || !Capability(context.EngageEstimate) || !Capability(context.EngageContact)) return "invalid_trusted_context";
         string? error = Stamp(command);
         if (error != null) return error;
         if (!Token(command.CommandId) || !Token(command.ActorId)) return "invalid_identity";
@@ -219,7 +220,7 @@ public static class ContractValidation
             command.ValidUntilSimulationSeconds-context.CurrentSimulationSeconds > context.MaximumAdmissionHorizonSeconds) return "invalid_expiry";
         if (!context.ControlledActorIds.Contains(command.ActorId)) return "foreign_actor";
         if (command.ActorId != context.ActorId) return "actor_context_mismatch";
-        if (command.Kind!=CommandKind.EngageEstimate && (command.TrackId!=null || command.WeaponId!=null || command.Rounds!=null)) return "unexpected_body";
+        if (command.Kind!=CommandKind.EngageEstimate && command.Kind!=CommandKind.EngageContact && (command.TrackId!=null || command.WeaponId!=null || command.Rounds!=null)) return "unexpected_body";
         switch (command.Kind)
         {
             case CommandKind.Navigate:
@@ -244,7 +245,8 @@ public static class ContractValidation
                 if (command.Waypoints != null || command.SpeedKnots != null || command.NavigationPolicy != NavigationPolicy.Unspecified) return "unexpected_body";
                 break;
             case CommandKind.EngageEstimate:
-                error=Action(context.EngageEstimate);if (error!=null) return error;
+            case CommandKind.EngageContact:
+                error=Action(command.Kind==CommandKind.EngageContact ? context.EngageContact : context.EngageEstimate);if (error!=null) return error;
                 if (context.FormationControl!=FormationControl.Independent) return "unsupported_formation_control";
                 if (!Token(command.TrackId) || !context.EligibleEngagementTrackIds.Contains(command.TrackId!)) return "contact_not_permitted";
                 if (!Token(command.WeaponId) || !context.ActorWeaponIds.Contains(command.WeaponId!)) return "weapon_not_owned";
@@ -293,6 +295,7 @@ public static class ContractValidation
                 (unit.Identity.DisplayName!=null && !DisplayText(unit.Identity.DisplayName)) ||
                 (unit.Identity.ClassLabel!=null && !DisplayText(unit.Identity.ClassLabel)))) return "invalid_own_identity";
             if (unit.EngageEstimate!=null && !Capability(unit.EngageEstimate)) return "invalid_engagement_capability";
+            if (unit.EngageContact!=null && !Capability(unit.EngageContact)) return "invalid_engagement_capability";
             if (unit.SurfaceWeapons!=null)
             {
                 var inventory=unit.SurfaceWeapons;
@@ -304,6 +307,7 @@ public static class ContractValidation
                         (weapon.Label!=null && !DisplayText(weapon.Label)) || weapon.AvailableRounds<0) return "invalid_surface_weapon";
             }
             if (unit.EngageEstimate!=null && Eligible(unit.EngageEstimate) && (unit.SurfaceWeapons==null || !unit.SurfaceWeapons.Known || unit.SurfaceWeapons.RemainingRequestBudget==0)) return "unavailable_engagement_inventory";
+            if (unit.EngageContact!=null && Eligible(unit.EngageContact) && (unit.SurfaceWeapons==null || !unit.SurfaceWeapons.Known || unit.SurfaceWeapons.RemainingRequestBudget==0)) return "unavailable_engagement_inventory";
             if (unit.Position != null && !Point(unit.Position)) return "invalid_own_position";
             if (unit.SpeedKnots != null && (!Finite(unit.SpeedKnots.Value) || unit.SpeedKnots < 0)) return "invalid_speed";
             if (!Enum.IsDefined(typeof(MovementOwner), unit.MovementOwner) || !Token(unit.MovementOwnerReasonCode) ||
@@ -316,7 +320,7 @@ public static class ContractValidation
             foreach (var task in unit.OwnedTasks)
             {
                 if (task == null || task.ExtensionData != null || !Token(task.TaskId) || !ownedTasks.Add(task.TaskId) ||
-                    !Token(task.ReasonCode) || (task.Kind != CommandKind.Navigate && task.Kind != CommandKind.SetSpeed && task.Kind!=CommandKind.EngageEstimate) ||
+                    !Token(task.ReasonCode) || (task.Kind != CommandKind.Navigate && task.Kind != CommandKind.SetSpeed && task.Kind!=CommandKind.EngageEstimate && task.Kind!=CommandKind.EngageContact) ||
                     task.State == OwnedTaskState.Unknown || !Enum.IsDefined(typeof(OwnedTaskState), task.State)) return "invalid_owned_task";
                 if (task.LastUpdateSimulationSeconds != null && (!Finite(task.LastUpdateSimulationSeconds.Value) ||
                     task.LastUpdateSimulationSeconds < 0 || task.LastUpdateSimulationSeconds > observation.SimulationSeconds)) return "invalid_task_clock";

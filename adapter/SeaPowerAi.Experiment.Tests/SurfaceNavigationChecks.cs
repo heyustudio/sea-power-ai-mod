@@ -131,6 +131,15 @@ namespace SeaPowerAi.Experiment.Tests
                 original._setSpeed.value && original._completionOrder==SeapowerUI.ViewModels.WaypointCompletionOrder.ReturnToBase,
                 "exact cancellation preserves original route identity/status/settings; no broad RemoveWaypoints or parameter rewrite");
             Check(!SeaPower.DM._subAIAppliesToPlayer && SeaPower.Vehicle.ForbiddenReads==0,"no native gate/debug/enemy/hidden-contact reads");
+            side=PlayerObservationChecks.World();side._taskforceUnits.Clear();var firstShip=new SeaPower.Vessel();var requestedShip=new SeaPower.Vessel();
+            firstShip.IdentityName.Value="Own Alpha";requestedShip.IdentityName.Value="Own Bravo";side._taskforceUnits.Add(firstShip);side._taskforceUnits.Add(requestedShip);
+            source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"explicit-name-bootstrap",allowSurfaceCommands:true);observation=source.Capture().Observation!;
+            native=new NativeSurfaceNavigation(Assembly.GetExecutingAssembly(),source,requireExplicitSelection:true);
+            Check(!native.TrySelectFromObservation(observation,1,"Missing",out _),"requested actor cannot fall back to the first eligible ship");
+            Check(native.TrySelectFromObservation(observation,1,"Own Bravo",out _),"bootstrap selects the named current owned actor without a selected UI object");
+            observation=source.Capture().Observation!;native.ProjectCapabilities(observation);
+            Check(observation.OwnUnits[0].Navigation.Availability==Availability.Unavailable && observation.OwnUnits[1].Navigation.Availability==Availability.Eligible &&
+                firstShip._userRoot.AddCalls==0 && requestedShip._userRoot.AddCalls==0,"name selection grants only the resolved opaque handle, never issues an order");
             Console.WriteLine("Surface-navigation invariants passed: "+assertions+" (authored native doubles; no game/model/transport arming).");
         }
     }

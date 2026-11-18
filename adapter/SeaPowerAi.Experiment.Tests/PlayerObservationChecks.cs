@@ -24,7 +24,7 @@ namespace SeaPowerAi.Experiment.Tests
             SeaPower.GameTime.missionSessionTime=30;
             SeaPower.Globals.AllowControlOfEnemyUnits.Value=false;SeaPower.Globals.useExperimentalAircraftAI=false;
             SeaPower.Globals.useAdvancedEvasion=true;SeaPower.DM._subAIAppliesToPlayer=false;SeaPower.DM_TestTools._aircraftAIWorksForPlayer=true;
-            SeaPower.Vehicle.ForbiddenReads=0;SeaPower.ObjectBase.ForeignPositionReads=0;SeaPower.ObjectBase.ForeignIdentityReads=0;
+            SeaPower.Vehicle.ForbiddenReads=0;SeaPower.Vehicle.ExecutionTargetReads=0;SeaPower.ObjectBase.ForeignPositionReads=0;SeaPower.ObjectBase.ForeignIdentityReads=0;
             SeaPower.Singleton<SeaPower.OptionsManager>.Exists=true;SeaPower.OptionsManager.UseNatoNames=true;SeaPower.IniHandler.CacheVersion=0;
             SeaPower.Singleton<SeaPower.UnitMetadataProvider>.Exists=true;SeaPower.UnitMetadataProvider.Fixture._dataCacheVersion=0;
             SeaPower.UnitMetadataProvider.Cache.Clear();SeaPower.UnitMetadataProvider.LookupCount=0;
@@ -396,7 +396,11 @@ namespace SeaPower
         public (GeoPosition,int,int)? CachedPosition=(new GeoPosition(45,55),0,0);
         public (GeoPosition,int,int)? PositionEstimate=>ThrowOnEstimate ? throw new Exception("estimate must not be read") : CachedPosition;
         public bool IsVisible()=>Shown;
-        public object Object=>Forbidden();public object BaseObject=>Forbidden();public object RealUnityPosition=>Forbidden();
+        public static int ExecutionTargetReads;
+        public bool AllowExecutionTargetRead;
+        public ObjectBase? ExecutionTarget;
+        public object? Object {get {if (!AllowExecutionTargetRead) return Forbidden();ExecutionTargetReads++;return ExecutionTarget;}}
+        public object BaseObject=>Forbidden();public object RealUnityPosition=>Forbidden();
         public object Position=>Forbidden();public object Side=>Forbidden();public object UpdateEpoch=>Forbidden();
     }
     public enum RelationsState {Unknown=0,Hostile=1,Neutral=2,Friendly=3}

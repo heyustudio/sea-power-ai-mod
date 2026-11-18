@@ -10,7 +10,8 @@ from .transport import MessageKind,TransportError
 
 BACKEND='surface-navigation-v0'
 GROUP_BACKEND='surface-group-navigation-v1'
-ENGAGEMENT_MODES=('finite-hostile-point-v1','finite-known-point-v1')
+GUIDED_MODE='finite-hostile-contact-v1'
+ENGAGEMENT_MODES=('finite-hostile-point-v1','finite-known-point-v1',GUIDED_MODE)
 OWN={'actor_id','kind','position','speed_knots','movement_owner','formation_control','movement_owner_reason_code','navigation',
      'maximum_waypoints','speed','maximum_speed_knots','exclusive_navigation_handoff','cancel_own_task','owned_tasks_known','owned_tasks'}
 
@@ -61,6 +62,8 @@ def capability(value):
 def validate_surface_observation(row,profile):
     selected=command_actors(profile)
     point=engagement_mode(profile) is not None
+    family='engage_contact' if engagement_mode(profile)==GUIDED_MODE else 'engage_estimate'
+    task_kind=5 if family=='engage_contact' else 4
     if type(row.get('own_units')) is not list:raise TransportError('surface_actors_required')
     # Validate selected-actor authority explicitly, then reuse the existing strict knowledge
     # validator on a detached, authority-neutral projection. Return/use the ORIGINAL validated
@@ -68,7 +71,7 @@ def validate_surface_observation(row,profile):
     shadow=copy.deepcopy(row)
     for original,neutral in zip(row['own_units'],shadow['own_units']):
         if type(original) is not dict or original.get('actor_id') not in selected:continue
-        fields(original,OWN|({'surface_weapons','engage_estimate'} if point else set()),{'identity'})
+        fields(original,OWN|({'surface_weapons',family} if point else set()),{'identity'})
         if type(original['kind']) is not int or original['kind']!=1:raise TransportError('surface_ship_required')
         if type(original['movement_owner']) is not int or original['movement_owner'] not in (0,1,5) or type(original['formation_control']) is not int or original['formation_control'] not in (0,1) or not token(original['movement_owner_reason_code']):
             raise TransportError('unsupported_surface_controller')
@@ -80,12 +83,12 @@ def validate_surface_observation(row,profile):
         if cancel and not tasks:raise TransportError('surface_cancellation_without_owned_task')
         for task in tasks:
             fields(task,{'task_id','kind','state','last_update_sim_s','reason_code'})
-            if not token(task['task_id']) or type(task['kind']) is not int or task['kind'] not in ((1,4) if point else (1,)) or type(task['state']) is not int or task['state'] not in (1,2,3) or not token(task['reason_code']):
+            if not token(task['task_id']) or type(task['kind']) is not int or task['kind'] not in ((1,task_kind) if point else (1,)) or type(task['state']) is not int or task['state'] not in (1,2,3) or not token(task['reason_code']):
                 raise TransportError('invalid_surface_owned_task')
             age=task['last_update_sim_s']
             if age is not None and (not number(age) or age<0 or not number(row.get('simulation_s')) or age>row['simulation_s']):raise TransportError('invalid_surface_task_clock')
         if point:
-            eligible=capability(original['engage_estimate']);inventory=original['surface_weapons']
+            eligible=capability(original[family]);inventory=original['surface_weapons']
             fields(inventory,{'known','reason_code','remaining_request_budget','entries'})
             if type(inventory['known']) is not bool or not token(inventory['reason_code']) or type(inventory['remaining_request_budget']) is not int or inventory['remaining_request_budget'] not in (0,1) or type(inventory['entries']) is not list or len(inventory['entries'])>8 or (not inventory['known'] and inventory['entries']):raise TransportError('invalid_surface_weapons')
             ids=set();stocked=False
@@ -94,7 +97,7 @@ def validate_surface_observation(row,profile):
                 if not token(weapon['weapon_id']) or weapon['weapon_id'] in ids or (weapon['label'] is not None and not display_text(weapon['label'])) or (weapon['available_rounds'] is not None and not integer(weapon['available_rounds'])):raise TransportError('invalid_surface_weapon')
                 ids.add(weapon['weapon_id']);stocked=stocked or (weapon['available_rounds'] is not None and weapon['available_rounds']>0)
             if eligible and (not inventory['known'] or not inventory['remaining_request_budget'] or not stocked or tasks or original['movement_owner']!=1 or original['formation_control']!=1):raise TransportError('unavailable_engagement_inventory')
-            neutral.pop('surface_weapons');neutral.pop('engage_estimate')
+            neutral.pop('surface_weapons');neutral.pop(family)
         neutral.update(movement_owner=0,formation_control=0,movement_owner_reason_code='controller_not_mapped',maximum_waypoints=0,owned_tasks=[])
         neutral['navigation']={'availability':1,'reason':2};neutral['cancel_own_task']={'availability':1,'reason':2}
     validate_observation(shadow,profile)

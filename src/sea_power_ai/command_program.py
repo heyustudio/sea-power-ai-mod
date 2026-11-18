@@ -13,7 +13,7 @@ import uuid
 from .readonly_bridge import integer,number,token
 from .commander import distance_nmi
 
-OPERATIONS=('navigate','release','engage_estimate')
+OPERATIONS=('navigate','release','engage_estimate','engage_contact')
 RESULT_STATES=('pending','admitted','running','rejected','interrupted','cancelled','completed')
 OBJECTIVE_STATES={'active':1,'completed':2,'failed':3,'cancelled':4}
 DEFAULT_MAX_COMMANDS=16
@@ -185,13 +185,13 @@ def compile_program(raw,scope:Scope)->Program:
         if kind=='call':
             operation=value.get('operation')
             if type(operation) is not str or operation not in OPERATIONS or operation not in scope.operations:raise ProgramError('unsupported_program_operation')
-            names=('type','operation','actor_id','destination','result') if operation=='navigate' else ('type','operation','actor_id','track_id','weapon_id','rounds','result') if operation=='engage_estimate' else ('type','operation','task_result','result')
+            names=('type','operation','actor_id','destination','result') if operation=='navigate' else ('type','operation','actor_id','track_id','weapon_id','rounds','result') if operation in ('engage_estimate','engage_contact') else ('type','operation','task_result','result')
             _fields(value,names)
             result=_name(value['result'])
             if result in results:raise ProgramError('duplicate_program_result')
             results[result]=operation;used.add(operation)
             if operation=='navigate':return Node(kind,operation=operation,actor_id=actor(value['actor_id']),destination=point(value['destination']),result=result)
-            if operation=='engage_estimate':
+            if operation in ('engage_estimate','engage_contact'):
                 owner=actor(value['actor_id'])
                 if type(value['rounds']) is not int or value['rounds']!=1:raise ProgramError('finite_round_limit')
                 if _name(value['track_id']) not in scope.engagement_tracks:raise ProgramError('contact_not_permitted')
@@ -210,7 +210,7 @@ def compile_program(raw,scope:Scope)->Program:
     body=node(data['body'])
     if not used<=set(requirements):raise ProgramError('undeclared_program_operation')
     for reference,operation in references:
-        if reference not in results or (operation=='owned_resource' and results[reference] not in ('navigate','engage_estimate')):raise ProgramError('incompatible_program_result_reference')
+        if reference not in results or (operation=='owned_resource' and results[reference] not in ('navigate','engage_estimate','engage_contact')):raise ProgramError('incompatible_program_result_reference')
     return Program(data['program_id'],data['version'],data['group_id'],tuple(actors),data['purpose'],tuple(requirements),body,encoded)
 
 
@@ -257,7 +257,7 @@ class Execution:
         if result.state=='cancelled':return
         result.state=event.state;result.reason=event.reason
         if event.task_id is not None:result.task_id=event.task_id
-        if result.operation in ('navigate','engage_estimate') and event.task_id is not None and not event.resource_released:self.owned[event.task_id]=result.actor_id
+        if result.operation in ('navigate','engage_estimate','engage_contact') and event.task_id is not None and not event.resource_released:self.owned[event.task_id]=result.actor_id
         if event.resource_released and result.task_id is not None:
             self.owned.pop(result.task_id,None)
             for other in self.results.values():
@@ -358,7 +358,7 @@ class Execution:
                 point=node.destination.resolve(snapshot)
                 if point is None:self.stop('point_reference_unavailable');return self._cleanup(snapshot,now_ms)
                 actor=node.actor_id;operand=point
-            elif node.operation=='engage_estimate':
+            elif node.operation in ('engage_estimate','engage_contact'):
                 actor=node.actor_id;operand={'track_id':node.track_id,'weapon_id':node.weapon_id,'rounds':1}
             else:
                 target=self.results.get(node.task_result)
@@ -388,7 +388,7 @@ class Execution:
             'limits':{'ordinary_commands':self.max_commands,'wall_ms':self.max_wall_ms,'simulation_s':self.max_sim_s,'cleanup_wall_ms':self.cleanup_wall_ms},
             'pending_command':self.pending,'owned_task_ids':list(self.owned),'cleanup_confirmed':not self.owned and self.pending is None,
             'results':{name:{'state':r.state,'task_id':r.task_id,'reason':r.reason,'resource_released':r.resource_released} for name,r in self.results.items()},
-            'native_effects_may_continue':any(r.operation=='engage_estimate' and r.task_id is not None for r in self.results.values()),'mission_success_claimed':False}
+            'native_effects_may_continue':any(r.operation in ('engage_estimate','engage_contact') and r.task_id is not None for r in self.results.values()),'mission_success_claimed':False}
 
 
 def program_schema():
@@ -408,6 +408,7 @@ def program_schema():
             obj({'type':const('sequence'),'steps':{'type':'array','items':node,'maxItems':16}}),
             obj({'type':const('call'),'operation':const('navigate'),'actor_id':name,'destination':point,'result':name}),
             obj({'type':const('call'),'operation':const('engage_estimate'),'actor_id':name,'track_id':name,'weapon_id':name,'rounds':{'type':'integer','enum':[1]},'result':name}),
+            obj({'type':const('call'),'operation':const('engage_contact'),'actor_id':name,'track_id':name,'weapon_id':name,'rounds':{'type':'integer','enum':[1]},'result':name}),
             obj({'type':const('call'),'operation':const('release'),'task_result':name,'result':name}),
             obj({'type':const('wait'),'until':predicate,'timeout_sim_s':{'type':'number','minimum':.001,'maximum':MAX_WAIT_SIM_S}}),
             obj({'type':const('branch'),'condition':predicate,'then':node,'else':node})]}}

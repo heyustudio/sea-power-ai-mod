@@ -3,7 +3,7 @@ using System.Runtime.Serialization;
 
 namespace SeaPowerAi.Contracts;
 
-public enum CommandKind { Unknown = 0, Navigate = 1, SetSpeed = 2, CancelOwnTask = 3, EngageEstimate = 4 }
+public enum CommandKind { Unknown = 0, Navigate = 1, SetSpeed = 2, CancelOwnTask = 3, EngageEstimate = 4, EngageContact = 5 }
 public enum NavigationPolicy { Unspecified = 0, AllowNativeTacticalDeviations = 1, ExclusiveAssignedRoute = 2 }
 public enum MovementOwner { Unknown = 0, NativeRoute = 1, NativeProsecution = 2, NativeEmergency = 3, NativeGuidance = 4, HumanOverride = 5 }
 public enum NavigationAdmission { Reject = 0, Apply = 1, Defer = 2, RequiresExplicitHandoff = 3 }
@@ -101,6 +101,7 @@ public sealed class OwnUnitObservation : StrictMessage
     [DataMember(Name = "identity", EmitDefaultValue = false)] public OwnUnitIdentity? Identity {get;set;}
     [DataMember(Name="surface_weapons",EmitDefaultValue=false)] public SurfaceWeapons? SurfaceWeapons {get;set;}
     [DataMember(Name="engage_estimate",EmitDefaultValue=false)] public ActionCapability? EngageEstimate {get;set;}
+    [DataMember(Name="engage_contact",EmitDefaultValue=false)] public ActionCapability? EngageContact {get;set;}
     [DataMember(Name = "position", EmitDefaultValue = false)] public GeoPoint? Position { get; set; }
     [DataMember(Name = "speed_knots", EmitDefaultValue = false)] public double? SpeedKnots { get; set; }
     [DataMember(Name = "movement_owner", IsRequired = true)] public MovementOwner MovementOwner { get; set; }

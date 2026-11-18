@@ -10,7 +10,7 @@ namespace SeaPowerAi.Experiment.Tests;
 
 public static class SurfaceBridgeProbe
 {
-    public static int Run(bool objectives=false,bool briefing=false,bool group=false,bool point=false)
+    public static int Run(bool objectives=false,bool briefing=false,bool group=false,bool point=false,bool contact=false)
     {
         Thread? worker=null;bool failed=false;
         using var jobs=new BlockingCollection<Action<SurfaceBridgePublisher>>(1);
@@ -24,10 +24,16 @@ public static class SurfaceBridgeProbe
             {port=json.RootElement.GetProperty("port").GetInt32();key=json.RootElement.GetProperty("key").GetBytesFromBase64();}
             var clock=Stopwatch.StartNew();var world=PlayerObservationChecks.World();world._taskforceUnits.Clear();
             var ship=new SeaPower.Vessel();world._taskforceUnits.Add(ship);
+            point=point || contact;
             if (point)
             {
                 ship.AmmunitionNameToAmmunitionDictionary.Add("authored-point-missile",new SeaPower.Ammunition());ship.AmmunitionAmountDictionary.Add("authored-point-missile",2);
                 ((SeaPower.Vehicle)world.PlottingTable.Vehicles[0]!).ReportedRelation=SeaPower.RelationsState.Hostile;
+                if (contact)
+                {
+                    ship.AmmunitionNameToAmmunitionDictionary["authored-point-missile"]._ap.GuidanceRequiresTarget=true;
+                    var track=(SeaPower.Vehicle)world.PlottingTable.Vehicles[0]!;track.AllowExecutionTargetRead=true;track.ExecutionTarget=new SeaPower.Vessel {Owned=false};
+                }
             }
             var ships=group ? new[] {ship,new SeaPower.Vessel()} : new[] {ship};
             if (group) world._taskforceUnits.Add(ships[1]);
@@ -44,7 +50,7 @@ public static class SurfaceBridgeProbe
                 SeaPower.EventLog.Fixture.MissionBriefing.Value="Defend the assigned transit area.";
             }
             // Authored native doubles only; no game assembly/runtime is loaded by this probe.
-            var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"authored-surface-bridge",allowSurfaceCommands:true,capturePlayerObjectives:objectives,captureMissionBriefing:briefing,surfaceEngagementMode:point ? NativeSurfaceEngagement.HostileMode : null);
+            var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"authored-surface-bridge",allowSurfaceCommands:true,capturePlayerObjectives:objectives,captureMissionBriefing:briefing,surfaceEngagementMode:contact ? NativeSurfaceEngagement.GuidedMode : point ? NativeSurfaceEngagement.HostileMode : null);
             var navigation=new NativeSurfaceNavigation(Assembly.GetExecutingAssembly(),source,requireExplicitSelection:true);
             var pointExecutor=point ? new NativeSurfaceEngagement(Assembly.GetExecutingAssembly(),source) : null;
             var broker=new SurfaceCommandBroker(navigation,pointExecutor);

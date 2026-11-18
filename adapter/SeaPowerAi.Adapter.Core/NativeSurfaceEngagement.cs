@@ -22,14 +22,16 @@ public sealed class SurfaceEngagementStatus
 }
 
 /// <summary>
-/// Main-thread finite point-launch scheduling primitive, disabled unless the source explicitly
-/// arms its profile. No selected ammunition/keys, target Object/true pose, native AI gates or UI.
+/// Main-thread finite point/contact scheduling primitive, disabled unless explicitly armed.
+/// No selected ammunition/keys, native AI gates or UI. A guided profile resolves only the
+/// admitted plot's target handle within execution; target truth never enters observations.
 /// The caller still owns command admission/citations. Removing this exact queue request cannot
 /// undo a launch or guarantee a weapon system has not already accepted native execution.
 /// </summary>
 public sealed class NativeSurfaceEngagement
 {
     public const string HostileMode="finite-hostile-point-v1",KnownMode="finite-known-point-v1";
+    public const string GuidedMode="finite-hostile-contact-v1";
     public const int MaximumAmmunitionEntries=64,MaximumWeaponOptions=8,MaximumEngagementQueue=64,MaximumRequests=1;
     private readonly NativePlayerObservationSource source;
     private readonly Type vessel,submarine,defaultState;
@@ -37,6 +39,8 @@ public sealed class NativeSurfaceEngagement
         ammunition,ammunitionCount,entryKey,entryValue,parameters,ammoType,targetType,label,queue,shots,center;
     private readonly object missileType,surfaceTarget;
     private readonly ConstructorInfo makeGeo,makeTask;
+    private readonly ConstructorInfo makeContactTask;
+    private readonly Member? contactTarget;
     private readonly MethodInfo amount,requiresTarget,toLocal,add,remove;
     private readonly Dictionary<string,Weapon> weapons=new Dictionary<string,Weapon>(StringComparer.Ordinal);
     private long cacheScene;private int nextWeapon,issued;
@@ -69,11 +73,14 @@ public sealed class NativeSurfaceEngagement
         makeGeo=geo.GetConstructor(new[] {typeof(double),typeof(double),typeof(double)}) ?? throw new MissingMethodException("engagement_geographic_point");
         toLocal=game.GetType("SeaPower.Utils",true)!.GetMethod("longLatToLocalV3",new[] {geo,center.ValueType}) ?? throw new MissingMethodException("known_point_conversion");
         makeTask=request.GetConstructor(new[] {typeof(string),toLocal.ReturnType,actor,typeof(int),typeof(int),typeof(bool),typeof(bool)}) ?? throw new MissingMethodException("finite_point_engagement_constructor");
+        makeContactTask=request.GetConstructor(new[] {typeof(string),actor,actor,typeof(int),typeof(int),typeof(bool),typeof(bool)}) ?? throw new MissingMethodException("finite_contact_engagement_constructor");
+        if (IsGuided) contactTarget=Bind(game.GetType("SeaPower.Vehicle",true)!,"Object");
         add=actor.GetMethod("AddEngageTask",new[] {request}) ?? throw new MissingMethodException("add_exact_engagement_request");
         remove=actor.GetMethod("RemoveEngageTask",new[] {request}) ?? throw new MissingMethodException("remove_exact_engagement_request");
     }
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
     public bool AllowsUnidentified=>source.SurfaceEngagementMode==KnownMode;
+    public bool IsGuided=>source.SurfaceEngagementMode==GuidedMode;
     public int RequestsIssued=>issued;
     private object? Actor(long scene,string actor,out string reason)
     {
@@ -108,7 +115,7 @@ public sealed class NativeSurfaceEngagement
         {
             string? code=entryKey.Read(entry) as string;object? ammo=entryValue.Read(entry);object? data=ammo==null ? null : parameters.Read(ammo);
             if (string.IsNullOrEmpty(code) || code!.Length>128 || data==null || !Equals(ammoType.Read(data),missileType) ||
-                !Equals(targetType.Read(data),surfaceTarget) || (bool)requiresTarget.Invoke(actor,new[] {data})!) continue;
+                !Equals(targetType.Read(data),surfaceTarget) || (!IsGuided && (bool)requiresTarget.Invoke(actor,new[] {data})!)) continue;
             if (entries.Count==MaximumWeaponOptions) {result.ReasonCode="supported_weapon_limit";return result;}
             string key=actorId+":"+code;
             if (!weapons.TryGetValue(key,out var weapon))
@@ -119,7 +126,7 @@ public sealed class NativeSurfaceEngagement
             string? text=label.Read(data) as string;int count=(int)amount.Invoke(actor,new object[] {code})!;
             entries.Add(new SurfaceWeapon {WeaponId=weapon.Id,Label=ContractValidation.DisplayText(text) ? text : null,AvailableRounds=count<0 ? (int?)null : count});
         }
-        result.Known=true;result.ReasonCode="owned_point_launch_missiles_only";result.Entries=entries.ToArray();return result;
+        result.Known=true;result.ReasonCode=IsGuided ? "owned_contact_guided_missiles_only" : "owned_point_launch_missiles_only";result.Entries=entries.ToArray();return result;
     }
     private IList Queue(object actor)
     {
@@ -146,18 +153,30 @@ public sealed class NativeSurfaceEngagement
         if (!inventory.Known || offer?.AvailableRounds==null || offer.AvailableRounds<1) {reason="owned_weapon_unavailable";return false;}
         Weapon? weapon=null;foreach (var value in weapons.Values) if (value.ActorId==actorId && value.Id==weaponId) {weapon=value;break;}
         if (weapon==null) {reason="weapon_not_owned_by_actor";return false;}
-        if (!source.TryResolveReportedEstimate(scene,trackId,out var destination,out var affiliation)) {reason="reported_contact_position_unavailable";return false;}
+        if (!source.TryResolveReportedContact(scene,trackId,out var reportedVehicle,out var destination,out var affiliation)) {reason="reported_contact_position_unavailable";return false;}
         if (affiliation!=ContactAffiliation.Hostile && (!AllowsUnidentified || affiliation!=ContactAffiliation.Unknown)) {reason="reported_hostile_contact_required";return false;}
         var authority=source.RetainCleanupAuthority(scene,actorId);if (authority==null) {reason="stale_or_foreign_actor";return false;}
-        object point=makeGeo.Invoke(new object[] {destination!.LatitudeDegrees,destination.LongitudeDegrees,0d});
-        object local=toLocal.Invoke(null,new[] {point,center.Read()})!;
-        object task=makeTask.Invoke(new object[] {weapon.Code,local,authority.Actor,1,1000,false,false});
+        object task;
+        if (IsGuided)
+        {
+            // Same target-object primitive used by the game for a known plot, exclusively
+            // inside trusted native execution. Do not read/export target truth or use a world lookup.
+            object? target=contactTarget!.Read(reportedVehicle);
+            if (target==null) {reason="reported_contact_execution_target_unavailable";return false;}
+            task=makeContactTask.Invoke(new object[] {weapon.Code,target,authority.Actor,1,1000,false,false});
+        }
+        else
+        {
+            object point=makeGeo.Invoke(new object[] {destination!.LatitudeDegrees,destination.LongitudeDegrees,0d});
+            object local=toLocal.Invoke(null,new[] {point,center.Read()})!;
+            task=makeTask.Invoke(new object[] {weapon.Code,local,authority.Actor,1,1000,false,false});
+        }
         var resource=new Owned {Id="engagement-"+(issued+1).ToString(CultureInfo.InvariantCulture),ActorId=actorId,Scene=scene,Actor=authority.Actor,Authority=authority,Task=task};
         owned=resource;issued++;taskId=resource.Id;
         try {add.Invoke(resource.Actor,new[] {task});}
         catch (Exception exception) when (!(exception is OutOfMemoryException)) {reason="native_engagement_admission_fault_cleanup_required";return false;}
         if (!Present(resource)) {reason="native_engagement_admission_unconfirmed";return false;}
-        reason="native_point_request_admitted_not_launch";return true;
+        reason=IsGuided ? "native_contact_request_admitted_not_launch" : "native_point_request_admitted_not_launch";return true;
     }
     public SurfaceEngagementStatus Inspect()
     {
@@ -166,7 +185,8 @@ public sealed class NativeSurfaceEngagement
         if (!source.CanCleanUpOwnedActor(item.Authority)) {result.ReasonCode="actor_or_authority_changed";return result;}
         result.RequestPresent=Present(item);result.PresenceKnown=true;result.CanRelease=!result.RequestPresent || !item.ReleaseAttempted;
         int remaining=(int)shots.Read(item.Task)!;result.RoundsRemaining=remaining is 0 or 1 ? remaining : (int?)null;
-        result.ReasonCode=result.SalvoProcessed ? "native_salvo_processed_not_launch_proof" : result.RequestPresent ? "native_point_request_pending_not_launch" : "native_point_request_absent_not_launch_proof";
+        result.ReasonCode=result.SalvoProcessed ? "native_salvo_processed_not_launch_proof" : result.RequestPresent ?
+            IsGuided ? "native_contact_request_pending_not_launch" : "native_point_request_pending_not_launch" : "native_point_request_absent_not_launch_proof";
         return result;
     }
     internal bool TryReadOwnedClock(out double simulation)
@@ -181,11 +201,12 @@ public sealed class NativeSurfaceEngagement
             actor.SurfaceWeapons=CaptureWeapons(observation.SceneGeneration,actor.ActorId);
             bool stocked=false;foreach (var entry in actor.SurfaceWeapons.Entries) if (entry.AvailableRounds>0) stocked=true;
             bool eligible=stocked && actor.OwnedTasks.Length==0 && CanStart(observation.SceneGeneration,actor.ActorId,out _);
-            actor.EngageEstimate=new ActionCapability {Availability=eligible ? Availability.Eligible : Availability.Unavailable,Reason=eligible ? CapabilityReason.Supported : CapabilityReason.ActorUnavailable};
+            var capability=new ActionCapability {Availability=eligible ? Availability.Eligible : Availability.Unavailable,Reason=eligible ? CapabilityReason.Supported : CapabilityReason.ActorUnavailable};
+            if (IsGuided) actor.EngageContact=capability;else actor.EngageEstimate=capability;
             if (status.TaskId.Length==0 || status.ActorId!=actor.ActorId) continue;
             actor.Navigation=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.ActorUnavailable};actor.MaximumWaypoints=0;
             actor.CancelOwnTask=new ActionCapability {Availability=status.CanRelease ? Availability.Eligible : Availability.Unavailable,Reason=status.CanRelease ? CapabilityReason.Supported : CapabilityReason.ActorUnavailable};
-            actor.OwnedTasks=new[] {new OwnedTaskObservation {TaskId=status.TaskId,Kind=CommandKind.EngageEstimate,
+            actor.OwnedTasks=new[] {new OwnedTaskObservation {TaskId=status.TaskId,Kind=IsGuided ? CommandKind.EngageContact : CommandKind.EngageEstimate,
                 State=status.RequestPresent ? OwnedTaskState.NativeRunning : OwnedTaskState.Interrupted,LastUpdateSimulationSeconds=observation.SimulationSeconds,ReasonCode=status.ReasonCode}};
         }
     }

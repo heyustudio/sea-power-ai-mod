@@ -13,7 +13,8 @@ namespace SeaPowerAi.Experiment.Tests
             var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();var ship=new SeaPower.Vessel();side._taskforceUnits.Add(ship);
             ship.AmmunitionNameToAmmunitionDictionary.Add("authored-point-missile",new SeaPower.Ammunition());ship.AmmunitionAmountDictionary.Add("authored-point-missile",2);
             ship.AmmunitionNameToAmmunitionDictionary.Add("authored-target-required",new SeaPower.Ammunition { _ap=new SeaPower.AmmunitionParameters {_targetRequired=true}});
-            ship.AmmunitionNameToAmmunitionDictionary.Add("authored-sarh",new SeaPower.Ammunition { _ap=new SeaPower.AmmunitionParameters {_targetRequired=false,GuidanceRequiresTarget=true}});
+            ship.AmmunitionNameToAmmunitionDictionary.Add("authored-sarh",new SeaPower.Ammunition { _ap=new SeaPower.AmmunitionParameters {_targetRequired=false,GuidanceRequiresTarget=true,NativeLabel="Authored SARH"}});
+            ship.AmmunitionAmountDictionary.Add("authored-sarh",2);
             var contact=(SeaPower.Vehicle)side.PlottingTable.Vehicles[0]!;contact.ReportedRelation=SeaPower.RelationsState.Hostile;
             var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"authored-engagement",allowSurfaceCommands:true,surfaceEngagementMode:mode);
             var first=source.Capture();string actor=first.Observation!.OwnUnits[0].ActorId;
@@ -60,7 +61,27 @@ namespace SeaPowerAi.Experiment.Tests
             (ship,contact,source,native,scene,actor,_)=World(null);
             Check(!native.CaptureWeapons(scene,actor).Known && !native.TryStart(scene,actor,"track-7001","weapon-1",out _,out _) && ship.EngagementAddCalls==0,"ordinary surface/read-only modes cannot execute engagement");
             Broker();
+            Guided();
             Console.WriteLine("Finite point-engagement primitive checks passed (authored native doubles; no game, launch or model claim).");
+        }
+        private static void Guided()
+        {
+            var (ship,contact,source,native,scene,actor,nav)=World(NativeSurfaceEngagement.GuidedMode);
+            var target=new SeaPower.Vessel {Owned=false};target.IdentityName.Value="private enemy name";
+            contact.AllowExecutionTargetRead=true;contact.ExecutionTarget=target;
+            var capture=source.Capture(1000);nav.ProjectCapabilities(capture.Observation!);native.ProjectCapabilities(capture.Observation!);
+            Check(SeaPower.Vehicle.ExecutionTargetReads==0,"capture/projection never reads a hidden target handle");
+            SurfaceWeapon? sarh=null;foreach (var entry in capture.Observation!.OwnUnits[0].SurfaceWeapons!.Entries) if (entry.Label=="Authored SARH") sarh=entry;
+            Check(sarh!=null && capture.Observation.OwnUnits[0].EngageContact!.Availability==Availability.Eligible && capture.Observation.OwnUnits[0].EngageEstimate==null,"guided profile exposes SARH and only its actual operation");
+            var broker=new SurfaceCommandBroker(nav,native);broker.Retain(capture.Observation,1000);
+            var cmd=SurfaceCommandBrokerChecks.Command(capture.Observation,"guided-request");cmd.Kind=CommandKind.EngageContact;cmd.Waypoints=null;cmd.NavigationPolicy=NavigationPolicy.Unspecified;
+            cmd.TrackId="track-7001";cmd.WeaponId=sarh!.WeaponId;cmd.Rounds=1;
+            Check(broker.Submit(ContractJson.Encode(cmd),1001).Stage==FeedbackStage.Queued && broker.ApplyNext(1002) && broker.TryTakeFeedback(out var result) && result!.Stage==FeedbackStage.TaskAdmitted,"guided request goes through the same admission owner");
+            Check(SeaPower.Vehicle.ExecutionTargetReads==1 && ReferenceEquals(ship._currentEngageTasks[0].NativeTarget,target) && ship._currentEngageTasks[0]._shotsToFire==1,"native guided constructor receives only the current admitted plot's target, not a model/world ID");
+            Check(SeaPower.ObjectBase.ForeignPositionReads==0 && SeaPower.ObjectBase.ForeignIdentityReads==0,"host does not read/export target truth");
+            var encoded=System.Text.Encoding.UTF8.GetString(ContractJson.Encode(capture.Observation));
+            Check(!encoded.Contains("private enemy name",StringComparison.Ordinal),"private target labels cannot enter observation serialization");
+            Check(broker.TryStop(out _) && ship._currentEngageTasks.Count==0,"guided scheduling cleanup remains exact and does not undo guidance");
         }
         private static void Broker()
         {
@@ -105,7 +126,8 @@ namespace SeaPower
         public Ammunition.Target _targetType=Ammunition.Target.ASuW;
         public bool _targetRequired;
         public bool GuidanceRequiresTarget;
-        public string _displayedName {get;}="Authored point missile";
+        public string NativeLabel="Authored point missile";
+        public string _displayedName=>NativeLabel;
     }
     public static class Utils
     {
@@ -114,7 +136,10 @@ namespace SeaPower
     public sealed class EngageTask
     {
         public int _shotsToFire;public readonly bool Auto,Formation;public readonly UnityEngine.Vector3 Target;
+        public readonly ObjectBase? NativeTarget;
         public EngageTask(string ammunition,UnityEngine.Vector3 target,ObjectBase actor,int shots,int priority,bool auto,bool formation)
         {_shotsToFire=shots;Target=target;Auto=auto;Formation=formation;}
+        public EngageTask(string ammunition,ObjectBase target,ObjectBase actor,int shots,int priority,bool auto,bool formation)
+        {_shotsToFire=shots;NativeTarget=target;Auto=auto;Formation=formation;}
     }
 }

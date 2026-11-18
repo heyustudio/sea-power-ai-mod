@@ -63,3 +63,10 @@ class SurfaceBundleTests(unittest.TestCase):
             with patch.object(tools,'surface_preflight'),patch.object(tools,'prepare_launch',return_value=([],game,{},root/'launch.log',args.output)):
                 _,_,point,_,_=tools.prepare_surface_launch(args,1234,bytes(32))
             self.assertEqual(point['SPAI_SURFACE_ENGAGEMENTS'],'finite-hostile-point-v1')
+            args.engagement_kind='contact';args.command_actor_name='Own Bravo'
+            with patch.object(tools,'surface_preflight'),patch.object(tools,'prepare_launch',return_value=([],game,{},root/'launch.log',args.output)):
+                _,_,guided,_,_=tools.prepare_surface_launch(args,1234,bytes(32))
+            self.assertEqual(guided['SPAI_SURFACE_ENGAGEMENTS'],'finite-hostile-contact-v1')
+            self.assertEqual(guided['SPAI_SURFACE_ACTOR_NAME'],'Own Bravo')
+            args.engagement_target_permission='known-unidentified'
+            with self.assertRaisesRegex(ValueError,'guided_profile_requires_reported_hostile'):tools.prepare_surface_launch(args,1234,bytes(32))

@@ -10,6 +10,7 @@ Tracking: [#58](https://github.com/heyustudio/sea-power-ai-mod/issues/58) / [#60
 - `call navigate`: an actor and literal geographic point, grounded native area center or admitted contact position-estimate reference, producing a named result;
 - `call release`: a reference to this execution's navigate result, never a caller-supplied native task ID;
 - `call engage_estimate`: only in the separately armed single-actor point profile, one finite native scheduling request using grounded track/owned weapon IDs and `rounds: 1`; release also accepts that returned resource;
+- `call engage_contact`: only in the separate reported-hostile guided-contact profile, a finite native target-guided request needed by weapons such as SARH Gabriel. Native target handles stay inside trusted execution, never model operands. The same one-request/one-round and native-effects/cleanup limits apply;
 - `wait`: a typed predicate with a simulation-time timeout;
 - `branch`: typed condition and then/else nodes.
 
