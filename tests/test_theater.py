@@ -63,6 +63,32 @@ class TheaterTests(unittest.TestCase):
         outcome=session.accept_review(session.begin_review(),review(replacement,version=2),270000)
         self.assertTrue(outcome['updates'][0]['accepted']);self.assertIsNot(session.executions['group-1'],old)
 
+    def test_reported_affiliation_can_release_owned_work_before_next_review(self):
+        session,row=self.session();contact=row['contacts'][0]
+        contact.update(affiliation=0,affiliation_basis=0)
+        contact['details']['identification']=1
+        self.observe(session,row,31)
+        program=example();program['body']['steps'][1]={
+            'type':'wait','until':{'kind':'contact_affiliation','track_id':contact['track_id'],'affiliation':'neutral'},'timeout_sim_s':45}
+        session.accept_review(session.begin_review(),review(program),31000)
+        execution=session.executions['group-1']
+        move=json.loads(session.advance(31001)[0].payload)
+        session.ingest(feedback(row,move['command_id'],3),31002);active(row)
+        self.observe(session,row,32);self.assertEqual(session.advance(32000),[])
+        self.assertEqual(execution.summary()['waiting']['condition'],'contact_affiliation')
+
+        # A reported relation can change while identification is still unresolved.
+        contact.update(affiliation=2,affiliation_basis=4)
+        self.observe(session,row,52);self.assertFalse(session.review_due())
+        release=json.loads(session.advance(52000)[0].payload)
+        self.assertEqual((release['kind'],release['target_task_id'],release['source_snapshot_sequence']),
+                         (3,'navigation-1',row['snapshot_sequence']))
+        session.ingest(feedback(row,release['command_id'],9,'exact_native_task_absence_confirmed'),52001)
+        self.assertEqual(session.advance(52002),[])
+        self.assertIs(session.executions['group-1'],execution)
+        self.assertEqual(execution.phase,'completed');self.assertTrue(execution.summary()['cleanup_confirmed'])
+        self.assertEqual(session.next_review,91)
+
     def test_navigation_facts_use_actual_units_and_keep_unknown_eta_unknown(self):
         profile,row=surface_fixture();api=SurfaceProgramApi(profile)
         row['own_units'][0].update(position={'latitude_deg':0,'longitude_deg':0},speed_knots=30)

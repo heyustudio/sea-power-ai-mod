@@ -201,3 +201,38 @@ class CommandProgramTests(unittest.TestCase):
         execution=Execution(compile_program(raw,api.scope(snapshot)),api,snapshot,100)
         self.assertIsNone(execution.advance(snapshot,101));self.assertEqual(execution.reason,'condition_unknown')
         self.assertEqual(execution.command_count,0)
+
+    def test_contact_affiliation_has_a_grounded_typed_operand(self):
+        profile,snapshot=surface_fixture();api=SurfaceProgramApi(profile);track=snapshot['contacts'][0]['track_id']
+        scope=api.scope(snapshot);raw=example()
+        condition={'kind':'contact_affiliation','track_id':track,'affiliation':'neutral'}
+        raw['body']={'type':'wait','until':condition,'timeout_sim_s':5};raw['requirements']=[]
+        schema=next(rule for rule in program_schema()['$defs']['predicate']['anyOf']
+                    if rule['properties']['kind']['enum']==['contact_affiliation'])
+        self.assertEqual(set(schema['required']),set(condition));self.assertFalse(schema['additionalProperties'])
+        self.assertEqual(schema['properties']['affiliation']['enum'],['friendly','neutral','hostile'])
+        compile_program(raw,scope)
+        for invalid,reason in ((dict(condition,affiliation='unknown'),'unsupported_contact_affiliation'),
+                               (dict(condition,affiliation=2),'unsupported_contact_affiliation'),
+                               (dict(condition,track_id='foreign-track'),'contact_not_grounded'),
+                               (dict(condition,position='irrelevant'),'invalid_program_fields')):
+            raw['body']['until']=invalid
+            with self.assertRaisesRegex(ProgramError,reason):compile_program(raw,scope)
+
+    def test_contact_affiliation_branches_only_on_known_reports(self):
+        profile,snapshot=surface_fixture();api=SurfaceProgramApi(profile);contact=snapshot['contacts'][0]
+        move=example()['body']['steps'][0]
+        raw=example();raw['requirements']=['navigate'];raw['body']={
+            'type':'branch','condition':{'kind':'contact_affiliation','track_id':contact['track_id'],'affiliation':'neutral'},
+            'then':{'type':'sequence','steps':[]},'else':move}
+        program=compile_program(raw,api.scope(snapshot))
+        for affiliation in (None,0,1,2):
+            with self.subTest(affiliation=affiliation):
+                snapshot['contacts']=[] if affiliation is None else [dict(contact,affiliation=affiliation)]
+                execution=Execution(program,api,snapshot,100)
+                command=execution.advance(snapshot,101)
+                if affiliation==1:
+                    self.assertEqual(json.loads(command.payload)['kind'],1)
+                else:
+                    self.assertIsNone(command);self.assertEqual(execution.command_count,0)
+                    self.assertEqual(execution.reason,'program_steps_finished' if affiliation==2 else 'condition_unknown')

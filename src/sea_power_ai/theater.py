@@ -7,6 +7,7 @@ import uuid
 from .command_program import DEFAULT_CLEANUP_WALL_MS,DEFAULT_MAX_SIM_S,DEFAULT_MAX_WALL_MS,MAX_WAIT_SIM_S,Execution,ProgramError,compile_program
 from .contact_motion import ContactMotionHistory
 from .program_surface import MOTION_HISTORY_FRAMES,SurfaceProgramApi
+from .readonly_bridge import CONTACT_AFFILIATIONS
 from .transport import MessageKind
 
 
@@ -19,7 +20,7 @@ def contact_changes(previous,current):
     baseline,old=previous
     def named(state):
         affiliation,identification=state
-        return {'affiliation':('unknown','friendly','neutral','hostile')[affiliation],
+        return {'affiliation':CONTACT_AFFILIATIONS[affiliation],
                 'identification':('unknown','detected','classified','identified')[identification]}
     # Changes in what the side knows take precedence over churn in the contact list.
     changes=[{'track_id':track,'previous':named(old[track]),'current':named(report)} for track,report in current.items()
@@ -143,7 +144,8 @@ class TheaterSession:
                 'release':'Release only a resource returned by this execution\'s navigate or separately armed engage_estimate/engage_contact call. No arbitrary native task IDs. A scheduling-request release cannot undo accepted native execution or launched weapons.',
                 'own_identity':'Optional current owned-unit display/class labels bind mission prose to actor IDs. Null/absent labels are unknown and may change or repeat. Command references remain actor IDs; class labels do not establish stores, weapon capability or contact identity.',
                 'contact_estimate':'Point reference to a current controlled-side plot track with a reported position estimate. Resolves at dispatch, not to an underlying target or invented bearing-only range. An issued waypoint does not automatically track later estimates.',
-                'contact_identified':'Typed wait/branch condition on the controlled-side reported identification flag. Missing track/report or unknown identification is unknown, not false. It does not imply affiliation, species, weapon authority, radio hailing or execution of the stock native visual-ID order.',
+                 'contact_identified':'Typed wait/branch condition on the controlled-side reported identification flag. Missing track/report or unknown identification is unknown, not false. It does not imply affiliation, species, weapon authority, radio hailing or execution of the stock native visual-ID order.',
+                 'contact_affiliation':'Typed wait/branch condition for friendly, neutral or hostile on a grounded track. Reads the currently reported side affiliation, independently of identification and radio results. An unknown or missing contact does not satisfy a wait or take the else branch. Does not grant command or weapon authority.',
                 'wait':'Yield on observations/feedback. Unknown conditions do not satisfy waits; timeout is not success.',
                 'branch':'Use typed reported conditions; unknown is not a false/else decision.',
                 'limitations':'One logical group with one or explicitly armed two independent surface actors. Engagement and radio_identify are available ONLY in their declared separately armed single-actor profiles. No formation/speed/aircraft launch/stock VID or arbitrary target-object/identity-reveal APIs. Local arrival, a radio reply or program completion is not mission victory.'}}

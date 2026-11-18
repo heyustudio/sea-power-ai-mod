@@ -14,6 +14,9 @@ import re
 from .transport import Message, MessageKind, TransportError
 
 
+CONTACT_AFFILIATIONS = ('unknown', 'friendly', 'neutral', 'hostile')
+
+
 def fields(value, required, optional=()):
     if type(value) is not dict or not set(required) <= value.keys() or value.keys() - set(required) - set(optional):
         raise TransportError("unexpected_contract_shape")
@@ -210,7 +213,7 @@ def validate_observation(row, profile):
         if not token(contact["track_id"]) or contact["track_id"] in tracks: raise TransportError("invalid_plot_handle")
         tracks.add(contact["track_id"])
         if contact["age_sim_s"] is not None and (not number(contact["age_sim_s"]) or contact["age_sim_s"] < 0): raise TransportError("invalid_contact_age")
-        if type(contact["affiliation"]) is not int or contact["affiliation"] not in range(4) or type(contact["affiliation_basis"]) is not int or contact["affiliation_basis"] not in range(5):
+        if type(contact["affiliation"]) is not int or not 0 <= contact["affiliation"] < len(CONTACT_AFFILIATIONS) or type(contact["affiliation_basis"]) is not int or contact["affiliation_basis"] not in range(5):
             raise TransportError("invalid_reported_affiliation")
         if contact["affiliation"] != 0 and contact["affiliation_basis"] == 0: raise TransportError("missing_affiliation_basis")
         if type(contact["location_kind"]) is not int: raise TransportError("invalid_plot_geometry")
