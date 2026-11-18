@@ -5,6 +5,7 @@ import json
 import uuid
 
 from .command_program import DEFAULT_CLEANUP_WALL_MS,DEFAULT_MAX_SIM_S,DEFAULT_MAX_WALL_MS,MAX_WAIT_SIM_S,Execution,ProgramError,compile_program
+from .contact_motion import ContactMotionHistory
 from .program_surface import MOTION_HISTORY_FRAMES,SurfaceProgramApi
 from .transport import MessageKind
 
@@ -28,6 +29,7 @@ class TheaterSession:
         self.events=deque(maxlen=64);self.memory=deque(maxlen=16)
         self.retired=deque(maxlen=8)
         self.motion_samples=deque(maxlen=MOTION_HISTORY_FRAMES)
+        self.contact_motion=ContactMotionHistory()
 
     def _event(self,kind,simulation_s,**values):
         self.event_sequence+=1;self.events.append({'sequence':self.event_sequence,'simulation_s':simulation_s,'event':kind,**values})
@@ -35,7 +37,7 @@ class TheaterSession:
     def ingest(self,message,now_ms):
         row=self.native.consume(message)
         if message.kind==MessageKind.PROFILE:
-            self.api=SurfaceProgramApi(row);self.motion_samples.clear()
+            self.api=SurfaceProgramApi(row);self.motion_samples.clear();self.contact_motion.clear()
         elif message.kind==MessageKind.OBSERVATION:
             epoch=(row['session_id'],row['scene_generation'])
             if self.epoch is not None and epoch!=self.epoch:
@@ -46,7 +48,9 @@ class TheaterSession:
                 self.executions.clear();self.replacements.clear();self.artifacts.clear();self.memory.clear();self.events.clear()
                 self.event_sequence=self.reviewed_event_sequence=0;self.next_review=None
                 self.motion_samples.clear()
+                self.contact_motion.clear()
             self.epoch=epoch
+            self.contact_motion.observe(row)
             if self.api is not None and (not self.motion_samples or row['simulation_s']>self.motion_samples[-1][0]):
                 self.motion_samples.append((row['simulation_s'],{u['actor_id']:dict(u['position']) for u in row['own_units'] if u['actor_id'] in self.api.actor_ids and u.get('position') is not None}))
         elif message.kind==MessageKind.FEEDBACK:
@@ -55,6 +59,7 @@ class TheaterSession:
             self._event('native_feedback',row['simulation_s'],command_id=event.command_id,state=event.state,reason=event.reason)
         elif message.kind==MessageKind.INVALIDATE:
             self.motion_samples.clear()
+            self.contact_motion.clear()
             for execution in self.executions.values():execution.stop('knowledge_invalidated')
         return row
 
@@ -89,10 +94,12 @@ class TheaterSession:
         context={'directives':self.directives,'current_snapshot':snapshot,
             'groups':[{'group_id':scope.group_id,'actor_ids':sorted(scope.actors),'supported_operations':sorted(scope.operations)} for scope in groups.values()],
             'own_motion_facts':motion,
+            'contact_motion_facts':self.contact_motion.facts(snapshot),
+            'contact_motion_semantics':'Apparent displacement of admitted controlled-side position estimates, not measured target speed/course or hull heading. Sample times are observation-clock times, not detection epochs. Samples are at least10simseconds apart over at most60simseconds; both plot ages must be known and at most10simseconds. Plot corrections/extrapolation can create apparent motion. Reported error extents are ellipse semi-major axes, not confidence intervals; null means unknown, not zero error. Dormant/lost, stale, missing and bearing-only plots break history. Speed/course alone never establish affiliation, identification or firing permission; no scenario-specific threshold is applied.',
             'navigation_facts':[fact for scope in groups.values() for fact in self.api.navigation_facts(snapshot,scope,motion)],
             'active_navigation_facts':[fact for execution in self.executions.values() for fact in self.api.active_navigation_facts(snapshot,execution,motion)],
             'engagement_profile':None if self.api.engagement_mode is None else {'mode':self.api.engagement_mode,'maximum_requests_per_episode':1,'rounds_per_request':1,
-                'semantics':'One explicit owned anti-surface missile scheduling request. Point mode resolves an admitted estimate; contact mode resolves a reported-hostile plot only within trusted native execution and retains native target guidance. Native target handles/truth are never observations or model operands. Completed means native salvo processing/queue release, NOT launch, hit or mission success. Release removes only the owned scheduling request; native accepted work/launched weapons may continue. Reported friendly/neutral tracks are never permitted; unknown tracks require the separate known-point profile (never contact mode).'},
+                'semantics':'One explicit owned anti-surface missile scheduling request. Point mode resolves an admitted estimate; contact mode resolves a reported-hostile plot only within trusted native execution and retains native target guidance. Native target handles/truth are never observations or model operands. Completed means native salvo processing/queue release or positive exact-request handoff, NOT launch, hit or mission success. Release removes only the owned scheduling request; native accepted work/launched weapons may continue. Reported friendly/neutral tracks are never permitted; unknown tracks require the separate known-point profile (never contact mode).'},
             'navigation_facts_semantics':'Great-circle geometry and straight-line ETA at observed speed, excluding turning, terrain and interruptions. Course over ground estimates recent own displacement over the reported simulation-time sample, not hull heading or a turn-rate/arrival guarantee; absent or negligible motion stays unknown. Active targets are the actual issued operands, not new centers of moving area references; task Running is not goal satisfaction.',
             'active_programs':[{'program':json.loads(execution.program.encoded),'execution':execution.summary()} for execution in self.executions.values()],
             'pending_replacements':[json.loads(program.encoded) for program in self.replacements.values()],
@@ -102,13 +109,13 @@ class TheaterSession:
                 'program_limits':{'nodes':64,'depth':8,'ordinary_native_commands':self.maximum_program_commands,
                     'maximum_wait_sim_s':MAX_WAIT_SIM_S,'maximum_execution_sim_s':DEFAULT_MAX_SIM_S,'maximum_execution_wall_ms':DEFAULT_MAX_WALL_MS,
                     'cleanup_wall_ms':DEFAULT_CLEANUP_WALL_MS,'cleanup':'Separate wall-bounded grace for late admission and exact-owned release feedback; no blind retries.'},
-                'release':'Release only a resource returned by this execution\'s navigate or separately armed engage_estimate call. No arbitrary native task IDs. A scheduling-request release cannot undo accepted native execution or launched weapons.',
+                'release':'Release only a resource returned by this execution\'s navigate or separately armed engage_estimate/engage_contact call. No arbitrary native task IDs. A scheduling-request release cannot undo accepted native execution or launched weapons.',
                 'own_identity':'Optional current owned-unit display/class labels bind mission prose to actor IDs. Null/absent labels are unknown and may change or repeat. Command references remain actor IDs; class labels do not establish stores, weapon capability or contact identity.',
                 'contact_estimate':'Point reference to a current controlled-side plot track with a reported position estimate. Resolves at dispatch, not to an underlying target or invented bearing-only range. An issued waypoint does not automatically track later estimates.',
                 'contact_identified':'Typed wait/branch condition on the controlled-side reported identification flag. Missing track/report or unknown identification is unknown, not false. It does not imply affiliation, species, weapon authority, radio hailing or execution of the stock native visual-ID order.',
                 'wait':'Yield on observations/feedback. Unknown conditions do not satisfy waits; timeout is not success.',
                 'branch':'Use typed reported conditions; unknown is not a false/else decision.',
-                'limitations':'One logical group with one or explicitly armed two independent surface actors. Finite point engagement is available ONLY in its separately armed single-actor profile. No formation/speed/aircraft launch/stock VID/radio/target-object attack APIs. Local arrival/program completion is not mission victory.'}}
+                'limitations':'One logical group with one or explicitly armed two independent surface actors. Finite point or reported-hostile guided-contact engagement is available ONLY in its declared separately armed single-actor profile. No formation/speed/aircraft launch/stock VID/radio or arbitrary target-object APIs. Local arrival/program completion is not mission victory.'}}
         ticket=ReviewTicket(uuid.uuid4().hex,self.epoch,snapshot['simulation_s'],self.event_sequence,context)
         self.pending_review=ticket;self.next_review=snapshot['simulation_s']+self.interval
         return ticket
