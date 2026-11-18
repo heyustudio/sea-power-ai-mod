@@ -44,12 +44,15 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
             text=json.dumps(row,separators=(',',':'),ensure_ascii=True)+'\n';trace_bytes+=len(text.encode())
             if trace_bytes>16*1024*1024:raise ValueError('terra_trace_limit')
             output.write(text);output.flush()
-        def acknowledge_external_stop():
-            nonlocal external_stop,stop_sent,planning,ticket,cancelled_review,usage_complete
-            external_stop=stop_sent=True
+        def cancel_review(reason):
+            nonlocal planning,ticket,cancelled_review,usage_complete
             if planning is not None:
                 planning.cancel();cancelled_review=planning;planning=None
-                theater.review_failed(ticket,'external_stop');ticket=None;usage_complete=False
+                theater.review_failed(ticket,reason);ticket=None;usage_complete=False
+        def acknowledge_external_stop():
+            nonlocal external_stop,stop_sent
+            external_stop=stop_sent=True
+            cancel_review('external_stop')
             theater.stop()
             trace({'event':'native_external_stop_observed'})
         trace({'terra_trace_format':1,'source_kind':source_kind,'decision_1_calls':0,'program_format':1})
@@ -71,6 +74,14 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                 try:message=receive.result()
                 except TransportClosed:break
                 row=theater.ingest(message,now_ms());trace(row);receive=asyncio.create_task(endpoint.inbox.get())
+            snapshot=native.knowledge()
+            if snapshot is not None and ui_ready and not stop_sent and stopping_at is None:
+                final_goal=terminal_objective(snapshot,getattr(args,'stop_on_objective',None))
+                if final_goal is not None:
+                    # Check before reconciling a review completed in the same event-loop turn.
+                    objective_stop={'objective':final_goal,'simulation_s':snapshot['simulation_s']}
+                    cancel_review('terminal_objective');theater.stop();stopping_at=now_ms()
+                    trace({'event':'pilot_objective_terminal',**objective_stop})
             if planning is not None and planning in done:
                 try:
                     result=planning.result()
@@ -87,15 +98,10 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                     trace({'event':'terra_review_failed','reason':str(error),'reported_usage':reported or None,'provider_elapsed_ms':getattr(error,'elapsed_ms',None),
                         'output_info':getattr(error,'output_info',{})})
                 completed_reviews+=1;planning=None;ticket=None
-            snapshot=native.knowledge()
             if snapshot is not None and ui_ready and not stop_sent:
-                final_goal=terminal_objective(snapshot,getattr(args,'stop_on_objective',None))
                 if stopping_at is None:
-                    if final_goal is not None:
-                        objective_stop={'objective':final_goal,'simulation_s':snapshot['simulation_s']}
-                        theater.stop();stopping_at=now_ms();trace({'event':'pilot_objective_terminal',**objective_stop})
-                    elif snapshot['simulation_rate']!=1:raise ValueError('terra_pilot_requires_1x')
-                    elif failures:
+                    if snapshot['simulation_rate']!=1:raise ValueError('terra_pilot_requires_1x')
+                    if failures:
                         theater.stop();stopping_at=now_ms();trace({'event':'pilot_review_budget_reached','state':theater.summary()})
                     elif completed_reviews>=args.maximum_planner_requests:
                         if observe_after_reviews and observation_end is None:

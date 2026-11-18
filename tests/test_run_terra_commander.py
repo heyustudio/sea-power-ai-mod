@@ -56,6 +56,51 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(provider.requests,0);self.assertEqual(endpoint.sent,[])
         self.assertTrue(result['program_cleanup_confirmed']);self.assertFalse(result['mission_success_claimed'])
 
+    async def test_terminal_objective_cancels_inflight_replacement_before_draining(self):
+        from test_surface_bridge import surface_fixture
+        profile,row=surface_fixture();goal='Reach the marked area.'
+        profile['native_settings'].append({'code':'player_objectives_ui','known':True,'value':'ui-visible-v0'})
+        row.update(objective_generation=1,player_objectives={'known':True,'reason_code':'ui_visible_objectives',
+            'entries':[{'objective_id':'objective-1','state':1,'text_chunks':[goal]}]})
+        review_started=asyncio.Event();review_cancelled=asyncio.Event();release_sent=asyncio.Event();finish_review=asyncio.Event()
+        class LateReplacement(Provider):
+            async def review(self,context):
+                if self.requests==0:return await super().review(context)
+                self.requests+=1;review_started.set()
+                try:await finish_review.wait()
+                except asyncio.CancelledError:review_cancelled.set();raise
+                replacement=example();replacement['version']=2
+                return TerraResult(review(replacement),1,{'input_tokens':100,'output_tokens':200},{},5000)
+        class DelayedRelease(Endpoint):
+            async def send(self,message):
+                command=json.loads(message.payload)
+                if command['kind']==3:
+                    self.sent.append(command);release_sent.set();return
+                await super().send(message)
+                self.current['simulation_s']+=60;self.current['snapshot_sequence']+=1
+                self.inbox.queue.put_nowait(frame(MessageKind.OBSERVATION,self.current))
+        endpoint=DelayedRelease(arrive=False);endpoint.current=row
+        while not endpoint.inbox.queue.empty():endpoint.inbox.queue.get_nowait()
+        endpoint.inbox.queue.put_nowait(frame(MessageKind.PROFILE,profile))
+        endpoint.inbox.queue.put_nowait(frame(MessageKind.OBSERVATION,row))
+        async def end_objective():
+            await review_started.wait()
+            row['snapshot_sequence']+=1;row['simulation_rate']=0
+            row['player_objectives']['entries'][0]['state']=2;row['objective_generation']+=1
+            endpoint.inbox.queue.put_nowait(frame(MessageKind.OBSERVATION,row))
+            await release_sent.wait()
+            finish_review.set()  # A late response cannot authorize work during terminal cleanup.
+            endpoint.feedback(endpoint.sent[-1],9)
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=3,stop_on_objective=goal)
+            _,(_,result)=await asyncio.wait_for(asyncio.gather(end_objective(),host.collect_terra(endpoint,SurfaceSession(HASH),args,
+                asyncio.create_task(ui()),LateReplacement(),source_kind='authored_fixture',stop_notifier=endpoint.stop)),2)
+        self.assertTrue(review_cancelled.is_set())
+        self.assertEqual([cmd['kind'] for cmd in endpoint.sent],[1,3])
+        self.assertEqual((result['provider_calls'],result['completed_reviews']),(2,1))
+        self.assertEqual(result['terminal_objective_stop']['objective']['state'],2)
+        self.assertTrue(result['program_cleanup_confirmed']);self.assertFalse(result['usage_complete'])
+
     async def test_program_feedback_then_sixty_second_continue_without_decision1(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=2)
