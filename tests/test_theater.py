@@ -200,3 +200,68 @@ class TheaterTests(unittest.TestCase):
         session.ingest(feedback(row,release['command_id'],9,'exact_native_task_absence_confirmed'),151001)
         session.advance(151002);self.assertEqual(session.executions['group-1'].program.version,2)
         self.assertNotEqual(session.executions['group-1'].execution_id,old.execution_id)
+
+    def test_native_interruption_then_later_review_replaces_after_navigation_recovers(self):
+        session,row=self.session()
+        self.assertTrue(session.accept_review(session.begin_review(),review(example()),100)['updates'][0]['accepted'])
+        old=session.executions['group-1'];move=json.loads(session.advance(101)[0].payload)
+        session.ingest(feedback(row,move['command_id'],3),102)
+        session.ingest(feedback(row,move['command_id'],4,'native_running_target_matches'),103)
+        active(row,'navigation-1');self.observe(session,row,31)
+        self.assertEqual(session.advance(31000),[])
+        self.assertEqual(old.summary()['owned_task_ids'],['navigation-1'])
+        self.assertEqual(old.summary()['results']['move']['state'],'running')
+
+        unit=row['own_units'][0]
+        unit.update(movement_owner=0,movement_owner_reason_code='unmapped_or_competing_controller',
+                    cancel_own_task={'availability':1,'reason':8},owned_tasks=[])
+        self.observe(session,row,50)
+        reason='native_interruption_exact_task_released'
+        interrupted=json.loads(feedback(row,move['command_id'],7,reason).payload)
+        interrupted['interruption_check']='movement_owner_not_native_route'
+        session.ingest(frame(MessageKind.FEEDBACK,interrupted),50001)
+        self.assertEqual(session.advance(50002),[])  # No cancel for an already released task.
+        self.assertFalse(session.review_due())
+
+        self.observe(session,row,90);blocked=session.begin_review()
+        result=blocked.context['active_programs'][0]['execution']
+        self.assertEqual((result['phase'],result['reason'],result['owned_task_ids']),('interrupted','native_task_interrupted',[]))
+        self.assertTrue(result['cleanup_confirmed'])
+        self.assertEqual(result['results']['move'],{'state':'interrupted','task_id':'navigation-1','reason':reason,'resource_released':True})
+        self.assertEqual(blocked.context['current_snapshot']['own_units'][0]['navigation']['availability'],1)
+        denied=session.accept_review(blocked,review(action='continue'),90000)['updates'][0]
+        self.assertEqual((denied['accepted'],denied['reason']),(False,'program_not_running'))
+        self.assertEqual(session.advance(90001),[])
+
+        unit.update(movement_owner=1,movement_owner_reason_code='surface_default_route_controller',
+                    navigation={'availability':2,'reason':1},maximum_waypoints=1)
+        self.observe(session,row,149)
+        self.assertIsNone(session.begin_review());self.assertEqual(session.advance(149000),[])
+        self.assertIs(session.executions['group-1'],old)  # Recovery is not permission to reissue.
+
+        self.observe(session,row,150);ready=session.begin_review()
+        self.assertEqual(ready.context['current_snapshot']['own_units'][0]['navigation']['availability'],2)
+        replacement=example();replacement['version']=2
+        for point in (replacement['body']['steps'][0]['destination'],replacement['body']['steps'][1]['until']['destination']):
+            point['longitude_deg']=40.004
+        self.assertTrue(session.accept_review(ready,review(replacement,version=2),150000)['updates'][0]['accepted'])
+        new=session.executions['group-1'];self.assertNotEqual(new.execution_id,old.execution_id)
+        self.assertEqual(new.program.version,2)
+        (message,)=session.advance(150001);next_move=json.loads(message.payload)
+        self.assertNotEqual(next_move['command_id'],move['command_id'])
+        self.assertEqual(next_move['waypoints'],[{'latitude_deg':30.005,'longitude_deg':40.004}])
+        self.assertEqual((next_move['kind'],next_move['actor_id'],next_move['source_snapshot_sequence']),
+                         (1,move['actor_id'],row['snapshot_sequence']))
+        self.assertEqual(session.advance(150002),[])
+
+        self.observe(session,row,151)
+        session.ingest(feedback(row,next_move['command_id'],3,task='navigation-2'),151001)
+        active(row,'navigation-2');self.observe(session,row,152)
+        self.assertEqual(session.advance(152000),[])
+        unit['position']=next_move['waypoints'][0];self.observe(session,row,153)
+        (message,)=session.advance(153000);release=json.loads(message.payload)
+        self.assertEqual((release['kind'],release['target_task_id']),(3,'navigation-2'))
+        session.ingest(feedback(row,release['command_id'],9,'exact_native_task_absence_confirmed',task='navigation-2'),153001)
+        self.assertEqual(session.advance(153002),[])
+        self.assertEqual(new.phase,'completed');self.assertTrue(new.summary()['cleanup_confirmed'])
+        self.assertFalse(session.summary()['mission_success_claimed'])
