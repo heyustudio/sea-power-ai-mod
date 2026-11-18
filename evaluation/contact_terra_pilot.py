@@ -5,7 +5,7 @@ from dataclasses import replace
 import json
 from pathlib import Path
 
-from .contact_development_replay import HASH, CALL, FAST, NEW, TIMELINE, authored_reviews, contact, observation, profile
+from .contact_development_replay import ACTOR, GROUP, HASH, CALL, FAST, NEW, TIMELINE, authored_reviews, contact, observation, profile
 from sea_power_ai.azure_http import ProviderError
 from sea_power_ai.command_program import ProgramError
 from sea_power_ai.program_surface import SurfaceProgramApi
@@ -45,6 +45,21 @@ def revision_observation(t, seq):
         reports.append(contact(NEW, 40.25))
     row['contacts'] = reports
     return row
+
+
+def authored_revision_updates():
+    track = REVISION_TRACKS[CALL]
+    identity = dict(group_id=GROUP, program_id='hail-and-wait', version=1)
+    program = dict(format_version=1, program_id=identity['program_id'], version=1, group_id=GROUP, actor_ids=[ACTOR],
+                   purpose='Ask once and wait for an independent friendly side report.', requirements=['radio_identify'],
+                   body=dict(type='sequence', steps=[
+                       dict(type='call', operation='radio_identify', actor_id=ACTOR, track_id=track, result='hail'),
+                       dict(type='wait', until=dict(kind='contact_affiliation', track_id=track, affiliation='friendly'), timeout_sim_s=120),
+                   ]))
+    yield [dict(identity, action='replace', program=program)]
+    yield [dict(identity, action='continue', program=None)]
+    yield []  # At 120s the report has already satisfied the running program.
+    yield []
 
 
 async def pilot(review, record, *, revision=False):
@@ -144,18 +159,24 @@ async def pilot(review, record, *, revision=False):
 
 async def dry_run(*, revision=False):
     client = TerraClient(TerraSettings('https://fixture.openai.azure.com', 'placeholder'), **BUDGET)
-    authored = authored_reviews(TRACKS[CALL], TRACKS[NEW])
-    bounds = []
+    authored = authored_revision_updates() if revision else ([update] for update in authored_reviews(TRACKS[CALL], TRACKS[NEW]))
+    bounds, terminal_events = [], []
 
     async def review(context):
         _, bound = client.assemble(context)
         bounds.append(bound)
-        updates = [] if revision else [next(authored)]
-        return TerraResult({'review_summary': 'Authored dry-run response.', 'group_updates': updates}, 0, {}, {}, bound)
+        return TerraResult({'review_summary': 'Authored dry-run response.', 'group_updates': next(authored)}, 0, {}, {}, bound)
 
-    summary = await pilot(review, lambda _row: None, revision=revision)
+    def record(row):
+        if row['event'] == 'program_terminal':
+            execution = row['execution']
+            terminal_events.append(dict(simulation_s=row['simulation_s'], program_id=execution['program_id'],
+                                        phase=execution['phase'], reason=execution['reason']))
+
+    summary = await pilot(review, record, revision=revision)
     return dict(summary, review_source='authored_dry_run', model_calls=client.requests, request_input_upper_bounds=bounds,
-                reserved_tokens_upper_bound=sum(bounds) + len(bounds) * BUDGET['maximum_output_tokens'], budget=BUDGET)
+                reserved_tokens_upper_bound=sum(bounds) + len(bounds) * BUDGET['maximum_output_tokens'],
+                authored_terminal_events=terminal_events, budget=BUDGET)
 
 
 def main(argv=None):
