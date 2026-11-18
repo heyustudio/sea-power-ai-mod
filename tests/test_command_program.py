@@ -69,6 +69,37 @@ class CommandProgramTests(unittest.TestCase):
         execution,snapshot=self.execution(raw);snapshot['own_units'][0]['position']=None;execution.advance(snapshot,101)
         self.assertEqual(execution.reason,'condition_unknown');self.assertEqual(execution.command_count,0)
 
+    def test_wait_timeout_fallback_replaces_the_success_path_and_can_release_owned_work(self):
+        raw=example();steps=raw['body']['steps']
+        # If arrival is not observed by the deadline, give up this route. The
+        # original success branch must not begin its next move on timeout.
+        steps[1]['timeout_sim_s']=5;steps[1]['on_timeout']=steps[2]
+        raw['body']['steps']=steps[:2]+[dict(steps[0],result='next_move')]
+        execution,snapshot=self.execution(raw)
+        move=json.loads(execution.advance(snapshot,101).payload)
+        native_feedback(execution,move,3);active(snapshot)
+        self.assertIsNone(execution.advance(snapshot,102));self.assertIsNone(execution.advance(snapshot,4900))
+        snapshot['simulation_s']+=5
+        release=json.loads(execution.advance(snapshot,5102).payload)
+        self.assertEqual((release['kind'],release['target_task_id']),(3,'native-task-1'))
+        native_feedback(execution,release,9,'exact_native_task_absence_confirmed')
+        self.assertIsNone(execution.advance(snapshot,5103))
+        result=execution.summary()
+        self.assertEqual((result['phase'],result['wait_timeout_fallbacks'],result['commands_prepared']),('completed',1,2))
+        self.assertTrue(result['cleanup_confirmed']);self.assertFalse(result['mission_success_claimed'])
+
+    def test_wait_fallback_obeys_reference_and_execution_limits(self):
+        raw=example();move=raw['body']['steps'][0];raw['requirements']=['navigate']
+        raw['body']={'type':'wait','until':{'kind':'distance_within','actor_id':'actor-1','destination':POINT.copy(),'radius_nmi':.1},
+                     'timeout_sim_s':5,'on_timeout':dict(move,actor_id='foreign')}
+        with self.assertRaisesRegex(ProgramError,'actor_outside_program'):self.execution(raw)
+        raw['body']['on_timeout']=move
+        execution,snapshot=self.execution(raw,max_sim_s=5);snapshot['own_units'][0]['position']=None
+        self.assertIsNone(execution.advance(snapshot,101));snapshot['simulation_s']+=5
+        self.assertIsNone(execution.advance(snapshot,5100))
+        self.assertEqual(execution.reason,'program_budget_exceeded')
+        self.assertEqual(execution.summary()['wait_timeout_fallbacks'],0)
+
     def test_stop_handles_late_admission_and_reserves_exact_cleanup_capacity(self):
         execution,snapshot=self.execution(max_commands=1);move=json.loads(execution.advance(snapshot,101).payload)
         execution.stop();self.assertIsNone(execution.advance(snapshot,102))

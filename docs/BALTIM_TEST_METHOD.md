@@ -89,3 +89,11 @@ Terra must preserve neutral classifications, assess new contacts from actual evi
 For shared contacts, [displacement between received report positions](PLAYER_KNOWLEDGE_BOUNDARY.md#motion-from-received-shared-positions) is now available offline as a separate cue. The report's ambiguous velocity field is intentionally unused.
 
 Initial short pilots do not span this mission's contact-development window. A from-start commander run must budget simulated mission time and reviews accordingly, retain valid work while planning and avoid unvalidated time-compression shortcuts. Do not run a broad campaign merely to accumulate evidence.
+
+### Native Terra radio pilot at the later checkpoint
+
+One bounded run at `ac97167` used the preserved `Baltim contact.sav`, INS Sufa, 1×, up to four reviews, and one optional radio request. The adapter had no engagement authority; game rules and other units' native behavior were unchanged. Terra independently generated a hail followed by an identification wait for one unresolved contact. The native radio operation returned `no_response` at 27.914s; this is typed outcome evidence, not proof of identification or of what the recipient learned.
+
+Terra continued the same running execution at 78.405s and 138.987s. The 120-second wait expired with the original contact still unresolved. At 199.453s Terra acknowledged the timeout and supplied no replacement. Other contacts appeared and dropped out during the run, but this was a later checkpoint, not a from-start discrimination test. The pilot demonstrates one model-chosen native radio action and continued execution across reviews, not an identification success, program revision, or mission win.
+
+Four requests completed with no retries (25,748 input and 1,087 output tokens, including 634 reasoning). The host validated 208 snapshots and two feedback records; it sent exactly one radio command, no movement or weapon commands. Cleanup was confirmed, game exit returned 0, and rollback removed all 24 temporary installation files. Hash checks preserved 66 user files, 33 prior recordings, 103 prior native logs, and the game binaries; the existing BepInEx log and two generated caches were left as updated. Raw artifacts stay private. The separately tested timeout-fallback language change was not part of this run.
