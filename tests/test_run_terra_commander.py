@@ -19,7 +19,7 @@ from test_readonly_bridge import HASH,frame,invalidation
 from test_run_commander import Endpoint,ui
 from test_command_program import example
 from test_theater import review
-from sea_power_ai.transport import MessageKind
+from sea_power_ai.transport import MessageKind,TransportError
 
 
 class Provider:
@@ -37,6 +37,40 @@ class Provider:
 
 
 class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
+    async def test_northlight_profile_uses_authored_orders_and_commands_only_bound_side(self):
+        from test_surface_bridge import surface_fixture
+        profile,row=surface_fixture();profile.update(role=2,controlled_side_id='side-3')
+        row['own_units'][0]['identity']={'display_name':'Northlight cutter','class_label':'Patrol boat'}
+        with self.assertRaises(TransportError):SurfaceSession(HASH).consume(frame(MessageKind.PROFILE,profile))
+        class NorthlightEndpoint(Endpoint):
+            async def send(self,message):
+                await super().send(message)
+                if self.sent[-1]['kind']==1:
+                    self.current['simulation_s']+=60;self.current['snapshot_sequence']+=1
+                    self.inbox.queue.put_nowait(frame(MessageKind.OBSERVATION,self.current))
+        endpoint=NorthlightEndpoint(arrive=False);endpoint.current=row
+        while not endpoint.inbox.queue.empty():endpoint.inbox.queue.get_nowait()
+        endpoint.inbox.queue.put_nowait(frame(MessageKind.PROFILE,profile))
+        endpoint.inbox.queue.put_nowait(frame(MessageKind.OBSERVATION,row))
+        class NorthlightProvider(Provider):
+            async def review(self,context):
+                assert context['directives']==(ROOT/'scenarios/northlight-terra.txt').read_text(encoding='utf-8')
+                snapshot=context['current_snapshot']
+                assert snapshot['own_units'][0]['identity']['display_name']=='Northlight cutter'
+                assert 'mission_briefing' not in snapshot and 'player_objectives' not in snapshot
+                result=await super().review(context)
+                if self.requests==1:
+                    result.review['group_updates'][0]['program']['body']['steps'][0]['destination']={
+                        'kind':'coordinates','latitude_deg':36.5,'longitude_deg':-68.0}
+                return result
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=2,northlight_adversary=True)
+            _,result=await asyncio.wait_for(host.collect_terra(endpoint,SurfaceSession(HASH,northlight_adversary=True),args,asyncio.create_task(ui()),
+                NorthlightProvider(),source_kind='authored_fixture',stop_notifier=endpoint.stop),2)
+        self.assertEqual([(c['kind'],c['actor_id']) for c in endpoint.sent],[(1,'actor-1'),(3,'actor-1')])
+        self.assertEqual(endpoint.sent[0]['waypoints'],[{'latitude_deg':36.5,'longitude_deg':-68.0}])
+        self.assertTrue(result['program_cleanup_confirmed']);self.assertFalse(result['mission_success_claimed'])
+
     async def test_terminal_objective_can_end_paused_run_without_another_review(self):
         from test_surface_bridge import surface_fixture
         profile,row=surface_fixture();goal='Reach the marked area.'

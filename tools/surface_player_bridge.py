@@ -42,7 +42,11 @@ def prepare_surface_launch(args,port,key):
     surface_preflight(args.game_dir,args.plugin_dir)
     command,game,environment,log,output=prepare_launch(args,plugin_files=PLAYER_BRIDGE_FILES,plugin_name='SeaPowerAi.PlayerBridge')
     for name in list(environment):
-        if name.startswith('SPAI_PLAYER_OBSERVER'):del environment[name]
+        if name.startswith(('SPAI_PLAYER_OBSERVER','SPAI_SURFACE_')):del environment[name]
+    if getattr(args,'northlight_adversary',False):
+        if actors!=1 or point or radio or getattr(args,'player_objectives',False) or getattr(args,'mission_briefing',False):
+            raise ValueError('unsupported_adversary_scope')
+        environment['SPAI_SURFACE_ADVERSARY']='northlight-v1'
     environment.update(SPAI_PLAYER_OBSERVER='disabled',SPAI_SURFACE_COMMANDS=GROUP_BACKEND if actors==2 else BACKEND,SPAI_SURFACE_COMMAND_CONSENT='yes',
                        SPAI_SURFACE_PORT=str(port),SPAI_SURFACE_KEY=base64.b64encode(key).decode('ascii'),SPAI_SURFACE_SECONDS=str(args.seconds),
                        SPAI_SURFACE_STOP_FILE='Z:'+str(args.stop_file.resolve()).replace('/','\\'))

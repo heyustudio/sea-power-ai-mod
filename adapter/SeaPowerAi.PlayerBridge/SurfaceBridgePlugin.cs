@@ -34,7 +34,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private string stopFile="";
     private string? engagementMode;
     private string? actorName;
-    private bool radioEnabled;
+    private bool radioEnabled,northlightAdversary;
 
     private void Awake()
     {
@@ -57,6 +57,14 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             if (commandActors!=1 || Environment.GetEnvironmentVariable("SPAI_SURFACE_ENGAGEMENT_CONSENT")!="yes" ||
                 !NativeSurfaceEngagement.SupportsMode(pointMode)) {enabled=false;return;}
             engagementMode=pointMode;
+        }
+        string adversary=Environment.GetEnvironmentVariable("SPAI_SURFACE_ADVERSARY") ?? "";
+        if (adversary.Length>0)
+        {
+            if (adversary!="northlight-v1" || commandActors!=1 || engagementMode!=null || radioEnabled ||
+                Environment.GetEnvironmentVariable("SPAI_SURFACE_OBJECTIVES")!=null || Environment.GetEnvironmentVariable("SPAI_SURFACE_MISSION_BRIEFING")!=null)
+            {enabled=false;return;}
+            northlightAdversary=true;
         }
         stopFile=Environment.GetEnvironmentVariable("SPAI_SURFACE_STOP_FILE") ?? "";
         if (!Path.IsPathRooted(stopFile)) {enabled=false;return;}
@@ -162,7 +170,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             phase="source_metadata";
             bool objectives=Environment.GetEnvironmentVariable("SPAI_SURFACE_OBJECTIVES")==PlayerMissionObjectivesReader.CapabilityCode;
             bool briefing=Environment.GetEnvironmentVariable("SPAI_SURFACE_MISSION_BRIEFING")==NativeMissionBriefingReader.CapabilityCode;
-            var reader=new NativePlayerObservationSource(game,Guid.NewGuid().ToString("N"),allowSurfaceCommands:true,capturePlayerObjectives:objectives,captureMissionBriefing:briefing,surfaceEngagementMode:engagementMode,enableRadioIdentification:radioEnabled);
+            var reader=new NativePlayerObservationSource(game,Guid.NewGuid().ToString("N"),allowSurfaceCommands:true,capturePlayerObjectives:objectives,captureMissionBriefing:briefing,surfaceEngagementMode:engagementMode,enableRadioIdentification:radioEnabled,northlightAdversary:northlightAdversary);
             phase="surface_metadata";
             var executor=new NativeSurfaceNavigation(game,reader,requireExplicitSelection:true);
             var pointExecutor=engagementMode==null ? null : new NativeSurfaceEngagement(game,reader);

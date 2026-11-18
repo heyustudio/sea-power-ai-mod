@@ -1,0 +1,9 @@
+# Northlight Passage: first authored adversary fixture
+
+`scenarios/Northlight Passage.ini` is an original two-ship surface scenario. The human controls Taskforce 1 and races to the west gate. Terra controls Taskforce 2 and races to the center gate while preserving its patrol craft. The scenario's native triggers adjudicate gate entry and ship loss. The separate [Taskforce 2 orders](../scenarios/northlight-terra.txt) are Terra's declared intent; the bridge does not read or invert the human briefing or objective list.
+
+The opt-in `tools/run_terra_commander.py --northlight-adversary` profile uses the real opposing taskforce's registry and side-matching plot. It requires the authored mission filename, a distinct native player taskforce and enemy taskforce, one eligible independent surface vessel, and enemy debug control off. It reuses the bounded cooperative waypoint and exact-release operations. It does not swap the human role, suppress native AI, read selected units or use map input to issue orders. No weapon, radio or speed order is armed; human UI-visible objectives are not available to the model. Both the standard surface receiver and read-only hosts reject this role by default.
+
+Offline verification: the managed fixture projects the opposing registry and its own plot without reading foreign positions or identities; an admitted command inserts a waypoint only in that vessel's native task root, and exact cleanup leaves the human side untouched. The Python fixture supplies the authored directives and interprets an authored structured response for only the bound actor. Metadata bindings and the game plugin can be built locally without loading a mission. These checks are not proof of an in-game adversary order, native objective completion or an enjoyable human match.
+
+Tracking: [#21](https://github.com/heyustudio/sea-power-ai-mod/issues/21). The standard benchmark path and original missions are unchanged.

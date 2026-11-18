@@ -31,7 +31,8 @@ def terminal_objective(snapshot, text):
 
 
 async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='native',stop_notifier=None):
-    theater=TheaterSession(native,interval_sim_s=provider.settings.interval_sim_s,maximum_program_commands=getattr(args,'maximum_program_commands',4))
+    orders={'directives':(ROOT/'scenarios/northlight-terra.txt').read_text(encoding='utf-8')} if getattr(args,'northlight_adversary',False) else {}
+    theater=TheaterSession(native,interval_sim_s=provider.settings.interval_sim_s,maximum_program_commands=getattr(args,'maximum_program_commands',4),**orders)
     receive=asyncio.create_task(endpoint.inbox.get());planning=None;ticket=None
     ui_ready=False;pid=None;completed_reviews=0;stopping_at=None;stop_sent=False;commands_sent=0
     usage={};usage_complete=True;failures=[];trace_bytes=0;objective_stop=None
@@ -158,7 +159,10 @@ async def run(args):
     if getattr(args,'live_engagement',False) and args.maximum_command_actors!=1:raise ValueError('first_engagement_profile_requires_one_actor')
     if getattr(args,'live_radio_identification',False) and args.maximum_command_actors!=1:raise ValueError('first_radio_profile_requires_one_actor')
     if any(not isinstance(getattr(args,name,None),Path) for name in ('game_dir','plugin_dir','steam_dir','runtime','proton','output','stop_file','ui_evidence')):raise ValueError('explicit_native_paths_required')
-    args.mission_briefing=True;args.player_objectives=True
+    adversary=getattr(args,'northlight_adversary',False)
+    if adversary and (args.maximum_command_actors!=1 or getattr(args,'live_engagement',False) or getattr(args,'live_radio_identification',False) or getattr(args,'stop_on_objective',None)):
+        raise ValueError('unsupported_adversary_scope')
+    args.mission_briefing=not adversary;args.player_objectives=not adversary
     native_host.validate_run(args)
     provider=TerraClient(read_settings(args.config),live=True,maximum_requests=args.maximum_planner_requests,
         maximum_total_tokens=args.maximum_total_tokens,maximum_output_tokens=args.maximum_output_tokens)
@@ -173,6 +177,7 @@ def main():
     workflow.add_argument('--replay-recipe',type=Path)
     workflow.add_argument('--ui-ready-file',type=Path,help='Fresh verified Active replay receipt while learning a new scenario startup; does not itself automate or authorize gameplay input.')
     parser.add_argument('--live',action='store_true');parser.add_argument('--live-model',action='store_true')
+    parser.add_argument('--northlight-adversary',action='store_true',help='Use only the original Northlight Passage opposing side: one vessel, authored intent, no human objective/briefing feed or weapon commands.')
     parser.add_argument('--config',type=Path,default=ROOT/'.env');parser.add_argument('--seconds',type=int,default=3600)
     parser.add_argument('--maximum-planner-requests',type=int,default=2)
     parser.add_argument('--observe-after-reviews-sim-s',type=int,default=0,

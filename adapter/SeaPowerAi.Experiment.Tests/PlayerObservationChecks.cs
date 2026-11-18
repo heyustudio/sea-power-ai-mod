@@ -299,6 +299,8 @@ namespace SeaPower
     public static class Globals
     {
         public static Taskforce? _playerTaskforce=null;
+        public static Taskforce? _enemyTaskforce=null;
+        public static string? currentMissionFilePath;
         public static BoolValue AllowControlOfEnemyUnits {get;}=new BoolValue();
         public static bool useExperimentalAircraftAI=false,useAdvancedEvasion=true;
         public static UnityEngine.Vector2 _currentCenterTile;
@@ -341,6 +343,7 @@ namespace SeaPower
         public static int ForeignPositionReads=0,ForeignIdentityReads=0;
         public bool Owned=true;
         public bool IsPlayerObject=>Owned;
+        public Taskforce? _taskforce;
         public StringValue IdentityName=new StringValue {Value="Authored own unit"};
         public string? IdentityClass="Authored own class";
         public StringValue Name {get {if (!Owned) {ForeignIdentityReads++;throw new Exception("foreign name");}return IdentityName;}}

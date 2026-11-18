@@ -34,6 +34,7 @@ public static class NativeBindingProbe
             phase="mission_briefing_constructor";_=new NativeMissionBriefingReader(game);
             phase="mission_area_constructor";_=new NativeMissionAreasReader(game);
             phase="surface_constructor";_=new NativeSurfaceNavigation(game,source,requireExplicitSelection:true);
+            phase="adversary_constructor";_=new NativePlayerObservationSource(game,"northlight-metadata-audit",allowSurfaceCommands:true,northlightAdversary:true);
             phase="point_engagement_constructor";_=new NativeSurfaceEngagement(game,source);
             phase="contact_engagement_constructor";_=new NativeSurfaceEngagement(game,new NativePlayerObservationSource(game,"guided-metadata-audit",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.GuidedMode));
             phase="surface_salvo_constructor";_=new NativeSurfaceEngagement(game,new NativePlayerObservationSource(game,"salvo-metadata-audit",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.SalvoMode));

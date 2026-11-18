@@ -64,9 +64,41 @@ public static class SurfaceCommandBrokerChecks
             !broker.ApplyNext(1003) && !broker.PollNative() && !broker.TryTakeFeedback(out _) &&
             ship._userRoot.AddCalls==1 && ship._userRoot.DeleteCalls==1,"duplicate and later poll never reissue or delete again");
     }
+    private static void NorthlightOpposingSide()
+    {
+        var human=PlayerObservationChecks.World();var adversary=new SeaPower.Taskforce {Side=3};
+        adversary.PlottingTable.ReportingSide=adversary;
+        SeaPower.Globals._enemyTaskforce=adversary;SeaPower.Globals.currentMissionFilePath="other.ini";
+        human._taskforceUnits.Clear();var playerShip=new SeaPower.Vessel {_taskforce=human};human._taskforceUnits.Add(playerShip);
+        var cutter=new SeaPower.Vessel {_taskforce=adversary};cutter.IdentityName.Value="Northlight cutter";
+        var foreign=new SeaPower.Vessel {_taskforce=human,Owned=false};
+        adversary._taskforceUnits.Add(cutter);adversary._taskforceUnits.Add(foreign);
+        adversary.PlottingTable.Vehicles.Add(new SeaPower.Vehicle {Table=adversary.PlottingTable,ReportingSide=adversary,Id=7331});
+        var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"northlight-double",allowSurfaceCommands:true,northlightAdversary:true);
+        Check(source.Capture().Observation==null,"opposing-side observation is disabled in other missions");
+        SeaPower.Globals.currentMissionFilePath=NativePlayerObservationSource.AdversaryMissionFile;
+        var first=source.Capture();var row=first.Observation!;
+        Check(first.Profile!.Role==ControlRole.Adversary && first.Profile.ControlledSideId=="side-3" &&
+            row.OwnUnits.Length==1 && row.OwnUnits[0].Identity!.DisplayName=="Northlight cutter" && row.Contacts.Length==1 && row.Contacts[0].TrackId=="track-7331" &&
+            row.PlayerObjectives==null && row.MissionBriefing==null && SeaPower.ObjectBase.ForeignPositionReads==0 && SeaPower.ObjectBase.ForeignIdentityReads==0,
+            "adversary uses its own registry and plot, with no human objective, plot or foreign pose reads");
+        var nav=new NativeSurfaceNavigation(Assembly.GetExecutingAssembly(),source,requireExplicitSelection:true);
+        Check(nav.TrySelectActor(row.SceneGeneration,row.OwnUnits[0].ActorId,out _),"independent opposing-side actor selected without UI");
+        row=source.Capture().Observation!;nav.ProjectCapabilities(row);
+        var broker=new SurfaceCommandBroker(nav);broker.Retain(row,1000);
+        var command=Command(row);Check(Submit(broker,command).Stage==FeedbackStage.Queued && broker.ApplyNext(1002) &&
+            broker.TryTakeFeedback(out var admit) && admit!.Stage==FeedbackStage.TaskAdmitted && cutter._userRoot.AddCalls==1 && playerShip._userRoot.AddCalls==0,
+            "opposing-side command mutates only its authored native task root");
+        Check(broker.TryStop(out _) && cutter._userRoot.DeleteCalls==1 && playerShip._userRoot.DeleteCalls==0 &&
+            ReferenceEquals(SeaPower.Globals._playerTaskforce,human) && !SeaPower.Globals.AllowControlOfEnemyUnits.Value,
+            "exact release does not swap the human side or enable enemy controls");
+        SeaPower.Globals.currentMissionFilePath="other.ini";
+        Check(source.Capture().Observation==null,"mission change removes the opposing-side observation");
+    }
     public static void Run()
     {
         ControllerInterruptionReleasesOnlyOwnedWaypoint();
+        NorthlightOpposingSide();
         var (ship,source,broker,snapshot)=World();var command=Command(snapshot);
         var receipt=Submit(broker,command);
         Check(receipt.Stage==FeedbackStage.Queued && receipt.TaskId==null && ship._userRoot.AddCalls==0,"worker admission cannot execute native work or claim native admission");

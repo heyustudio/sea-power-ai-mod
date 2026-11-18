@@ -130,13 +130,20 @@ def validate_surface_observation(row,profile):
 
 class SurfaceSession(ReadOnlySession):
     """Explicit command-capable receiver; never treats task-running as observed actuation."""
-    def __init__(self,expected_game_sha256):
+    def __init__(self,expected_game_sha256,*,northlight_adversary=False):
         super().__init__(expected_game_sha256)
+        self._northlight_adversary=northlight_adversary
         self._actors={};self._objective_profiles=set();self._engagement_profiles=set();self._radio_profiles=set();self.feedback=0
 
     def _validate_profile(self,row):
         actors=command_actors(row)
         neutral=copy.deepcopy(row)
+        if self._northlight_adversary:
+            if (type(row.get('role')) is not int or row['role']!=2 or row.get('controlled_side_id')!='side-3' or len(actors)!=1 or
+                    intent_mode(row) or engagement_mode(row) is not None or radio_mode(row)):
+                raise TransportError('northlight_adversary_profile_required')
+            # Only the opt-in surface receiver validates the common data shape for this role.
+            neutral['role']=1
         neutral['native_settings']=[s for s in neutral['native_settings'] if s['code'] not in ('command_backend','command_actor_id','command_actor_ids','surface_engagement','radio_identification')]
         validate_profile(neutral,self._hash)
         self._actors[row['profile_id']]=actors

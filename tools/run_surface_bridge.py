@@ -172,7 +172,7 @@ async def run(args,*,collector=None,command_source='deterministic_harness'):
 
 
 async def run_bounded(args,*,collector=None,command_source='deterministic_harness'):
-    key=new_run_key();service=LoopbackService(key);session=SurfaceSession(SUPPORTED_SHA256);native=ui=None;ui_task=None;pid=None;closed=False;close_attempted=False;log=None
+    key=new_run_key();service=LoopbackService(key);session=SurfaceSession(SUPPORTED_SHA256,northlight_adversary=getattr(args,'northlight_adversary',False));native=ui=None;ui_task=None;pid=None;closed=False;close_attempted=False;log=None
     args.output.parent.mkdir(parents=True,exist_ok=True);args.stop_file.parent.mkdir(parents=True,exist_ok=True)
     try:
         port=await service.start();command,game,environment,log_path,_=prepare_surface_launch(args,port,key)
