@@ -8,6 +8,7 @@ from .command_program import DEFAULT_CLEANUP_WALL_MS,DEFAULT_MAX_SIM_S,DEFAULT_M
 from .contact_motion import ContactMotionHistory
 from .program_surface import MOTION_HISTORY_FRAMES,SurfaceProgramApi
 from .readonly_bridge import CONTACT_AFFILIATIONS
+from .surface_bridge import SALVO_MODE
 from .transport import MessageKind
 
 
@@ -150,6 +151,8 @@ class TheaterSession:
                  'wait':'Yield on observations/feedback. Unknown conditions do not satisfy waits. A wait expires as a failure unless it has an on_timeout node. On expiry that node replaces the rest of the execution, not just the wait. It uses the same authority and budgets; handling timeout is not goal satisfaction.',
                 'branch':'Use typed reported conditions; unknown is not a false/else decision.',
                 'limitations':'One logical group with one or explicitly armed two independent surface actors. Engagement and radio_identify are available ONLY in their declared separately armed single-actor profiles. No formation/speed/aircraft launch/stock VID or arbitrary target-object/identity-reveal APIs. Local arrival, a radio reply or program completion is not mission victory.'}}
+        if self.api.engagement_mode==SALVO_MODE:
+            context['engagement_profile']['target_selection']='Propose engage_contact only for currently positioned, reported-hostile tracks whose controlled-side classification supports a surface vessel. A controlled-side classification.label is required; the identified flag alone, proximity or motion is not a class or domain report. If surface domain remains unclear, defer engagement. A label does not guarantee native admission.'
         ticket=ReviewTicket(uuid.uuid4().hex,self.epoch,snapshot['simulation_s'],self.event_sequence,context)
         self.last_review_contacts=(snapshot['simulation_s'],contacts)
         self.pending_review=ticket;self.next_review=snapshot['simulation_s']+self.interval

@@ -40,7 +40,10 @@ class SurfaceProgramApi:
             weapons=frozenset((u['actor_id'],w['weapon_id']) for u in snapshot['own_units'] if u['actor_id'] in actors and u.get('surface_weapons',{}).get('known') for w in u['surface_weapons']['entries']),
             gun_weapons=frozenset((u['actor_id'],w['weapon_id']) for u in snapshot['own_units'] if u['actor_id'] in actors and u.get('surface_weapons',{}).get('known') for w in u['surface_weapons']['entries'] if w.get('gun_window_sim_s')),
             engagement_tracks=frozenset(c['track_id'] for c in snapshot['contacts'] if self.engagement_mode and c['location_kind']==1 and c.get('position_estimate') is not None and
-                (c['affiliation']==3 or (self.engagement_mode=='finite-known-point-v1' and c['affiliation']==0))))
+                (c['affiliation']==3 or (self.engagement_mode=='finite-known-point-v1' and c['affiliation']==0)) and
+                # The plot's identified flag alone can come without a public class label.
+                # A label is a minimum planner requirement, not proof of surface domain.
+                (self.engagement_mode!=SALVO_MODE or c.get('classification',{}).get('basis')==1)))
 
     def available(self,operation,actor,snapshot):
         if actor not in self.actor_ids:return False

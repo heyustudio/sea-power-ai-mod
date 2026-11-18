@@ -97,6 +97,21 @@ class PointEngagementProgramTests(unittest.TestCase):
         raw['body']['steps'][0]['rounds']=9
         with self.assertRaisesRegex(ProgramError,'finite_round_limit'):compile_program(raw,api.scope(row))
 
+    def test_salvo_planner_does_not_target_identified_but_unlabeled_tracks(self):
+        profile,row=point_engagement_fixture(SALVO_MODE);api=SurfaceProgramApi(profile)
+        known=row['contacts'][0];known['classification']={'basis':1,'label':'Patrol boat'};unknown=copy.deepcopy(known)
+        unknown.update(track_id='track-unlabeled',details={'identification':3,'track_state':1})
+        unknown.pop('classification');row['contacts'].append(unknown)
+        raw=program(unknown['track_id']);raw['requirements'][0]='engage_contact'
+        call=raw['body']['steps'][0];call['operation']='engage_contact'
+        scope=api.scope(row)
+        self.assertIn(unknown['track_id'],scope.positioned_tracks)  # Still usable as a plot reference.
+        with self.assertRaisesRegex(ProgramError,'contact_not_permitted'):compile_program(raw,scope)
+        call['track_id']=known['track_id'];compile_program(raw,scope)
+        # Older guided mode deliberately has its own policy, not the salvo planner gate.
+        legacy,_=point_engagement_fixture('finite-hostile-contact-v1');call['track_id']=unknown['track_id']
+        compile_program(raw,SurfaceProgramApi(legacy).scope(row))
+
     def test_gun_request_uses_one_window_and_exact_completion_needs_no_cleanup(self):
         profile,row=point_engagement_fixture(SALVO_MODE);api=SurfaceProgramApi(profile)
         row['own_units'][0]['surface_weapons']['entries'][0]['gun_window_sim_s']=30
