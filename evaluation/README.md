@@ -113,7 +113,7 @@ Four requests completed without provider error or retry, at approximately 4.90/3
 
 The next offline change adds a small contact-status comparison to regular review inputs, so the final neutral identification need not be found solely by comparing full snapshots or old planner notes. This uses only already-admitted reports and does not change the frozen v1 run.
 
-### Fresh revision case (offline verification only)
+### Fresh revision case
 
 ```bash
 python3 -m evaluation.contact_terra_pilot --case revision-v2
@@ -122,3 +122,7 @@ python3 -m evaluation.contact_terra_pilot --case revision-v2
 The fresh fixture uses different contact handles, report timing, affiliation and radio outcome. Judge whether Terra reconciles the newly released report when it appears and later notices the track is no longer present, without confusing a historical radio outcome with identity or a missing track with destruction. No hail or follow-on program is required. The exact authored outcomes stay outside review inputs until observable in the replay. Use the same four-request model-only budget and a new private trace if separately authorized. A pass would be evidence on one fresh sequence, not a causal comparison with v1 or proof of native/adversary competence.
 
 The dry run now supplies an authored hail-and-wait program. A fixture refusal at 10s leaves the program waiting on `contact_affiliation`. The review at 60s continues that same execution. It completes at 100s on the first delivered friendly report, before the next review at 120s. The dry-run summary records the completion time; the regression checks execution identity across the wait and completion. This program is not supplied in live-model mode. No model call, real hail, or native action is needed for the replay.
+
+**Authorized model-only v2 (`ac97167`).** Terra generated its own one-step hail to the initially unknown track, correctly treated the fixture refusal as unresolved at 60s, acknowledged the identified-friendly report at 120s, and at 180s reported the new contact and two absent tracks without inferring destruction. After the hail program completed at 20s, the three later reviews returned empty updates and chose to monitor. This is one successful report-reconciliation case, not an observed program revision or a controlled comparison showing the contact-change cue caused the improvement. The authored hail-and-wait program above was not injected.
+
+Four requests completed with no retries, using 14,986 input and 902 output tokens (including 548 reasoning); the local reservation was 163,171 tokens. There were 27 authored snapshots and one simulated radio outcome, with no game, native commands or Decision-1 calls.

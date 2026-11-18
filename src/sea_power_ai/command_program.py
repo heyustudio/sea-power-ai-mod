@@ -85,6 +85,7 @@ class Node:
     task_result:str=''
     predicate:Predicate|None=None
     timeout_sim_s:float=0
+    on_timeout:Node|None=None
     yes:Node|None=None
     no:Node|None=None
     track_id:str=''
@@ -217,9 +218,11 @@ def compile_program(raw,scope:Scope)->Program:
             reference=_name(value['task_result']);references.append((reference,'owned_resource'))
             return Node(kind,operation=operation,result=result,task_result=reference)
         if kind=='wait':
-            _fields(value,('type','until','timeout_sim_s'))
+            fields=('type','until','timeout_sim_s')
+            _fields(value,fields+('on_timeout',) if 'on_timeout' in value else fields)
             if not number(value['timeout_sim_s']) or not 0<value['timeout_sim_s']<=MAX_WAIT_SIM_S:raise ProgramError('invalid_wait_timeout')
-            return Node(kind,predicate=predicate(value['until']),timeout_sim_s=value['timeout_sim_s'])
+            return Node(kind,predicate=predicate(value['until']),timeout_sim_s=value['timeout_sim_s'],
+                        on_timeout=node(value['on_timeout'],depth+1) if 'on_timeout' in value else None)
         if kind=='branch':
             _fields(value,('type','condition','then','else'))
             return Node(kind,predicate=predicate(value['condition']),yes=node(value['then'],depth+1),no=node(value['else'],depth+1))
@@ -268,6 +271,7 @@ class Execution:
         self.phase='running';self.reason='started';self.results={};self.commands={};self.owned={}
         self.events=deque(maxlen=32);self.stack=[program.body];self.pending=None;self.wait_started=None
         self.command_count=0;self.final_phase='completed';self.cleanup_attempted=set()
+        self.wait_timeout_fallbacks=0
 
     def _event(self,kind,**values):self.events.append({'event':kind,**values})
 
@@ -380,6 +384,11 @@ class Execution:
                 if self._condition(node.predicate,snapshot) is True:
                     self._event('condition_satisfied',condition=node.predicate.kind);self.wait_started=None;self.stack.pop();continue
                 if snapshot['simulation_s']-self.wait_started>=node.timeout_sim_s:
+                    if node.on_timeout is not None:
+                        # The success continuation must not run when the predicate never matched.
+                        self.wait_started=None;self.stack=[node.on_timeout];self.wait_timeout_fallbacks+=1
+                        self._event('wait_timeout_fallback',condition=node.predicate.kind)
+                        continue
                     self.stop('wait_timeout');return self._cleanup(snapshot,now_ms)
                 return None
             if node.operation=='navigate':
@@ -412,6 +421,7 @@ class Execution:
         return {'program_id':self.program.program_id,'version':self.program.version,'group_id':self.program.group_id,
             'execution_id':self.execution_id,'phase':self.phase,'reason':self.reason,'commands_prepared':self.command_count,
             'started_sim_s':self.start_sim,'elapsed_sim_s':self.last_sim-self.start_sim,'waiting':waiting,
+            'wait_timeout_fallbacks':self.wait_timeout_fallbacks,
             'elapsed_wall_ms':self.last_wall-self.start_wall,'remaining_execution_wall_ms':max(0,self.max_wall_ms-(self.last_wall-self.start_wall)),
             'remaining_execution_sim_s':max(0,self.max_sim_s-(self.last_sim-self.start_sim)),
             'limits':{'ordinary_commands':self.max_commands,'wall_ms':self.max_wall_ms,'simulation_s':self.max_sim_s,'cleanup_wall_ms':self.cleanup_wall_ms},
@@ -443,7 +453,8 @@ def program_schema():
             obj({'type':const('call'),'operation':const('engage_contact'),'actor_id':name,'track_id':name,'weapon_id':name,'rounds':{'type':'integer','enum':[1]},'result':name}),
             obj({'type':const('call'),'operation':const('radio_identify'),'actor_id':name,'track_id':name,'result':name}),
             obj({'type':const('call'),'operation':const('release'),'task_result':name,'result':name}),
-            obj({'type':const('wait'),'until':predicate,'timeout_sim_s':{'type':'number','minimum':.001,'maximum':MAX_WAIT_SIM_S}}),
+             obj({'type':const('wait'),'until':predicate,'timeout_sim_s':{'type':'number','minimum':.001,'maximum':MAX_WAIT_SIM_S}}),
+            obj({'type':const('wait'),'until':predicate,'timeout_sim_s':{'type':'number','minimum':.001,'maximum':MAX_WAIT_SIM_S},'on_timeout':node}),
             obj({'type':const('branch'),'condition':predicate,'then':node,'else':node})]}}
     result=obj({'format_version':{'type':'integer','enum':[1]},'program_id':name,'version':{'type':'integer','minimum':1},'group_id':name,
         'actor_ids':{'type':'array','items':name,'minItems':1,'maxItems':8},'purpose':{'type':'string','maxLength':2048},
