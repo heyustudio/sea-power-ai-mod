@@ -347,6 +347,17 @@ public static class ContractValidation
         {
             if (track == null || track.ExtensionData != null || !Token(track.TrackId) || !tracks.Add(track.TrackId)) return "invalid_track";
             if (track.Classification!=null && !Classification(track.Classification)) return "invalid_classification";
+            if (track.ReportedMotion!=null)
+            {
+                var motion=track.ReportedMotion;
+                if (motion.ExtensionData!=null || motion.Source!="local_detected_velocity" ||
+                    motion.VelocityNativeXZ==null || motion.VelocityNativeXZ.Length!=2 || motion.CovarianceNative==null || motion.CovarianceNative.Length!=3 ||
+                    !Finite(motion.SpeedKnots) || motion.SpeedKnots<0 || (motion.StateEpochSource!="detected_position" && motion.StateEpochSource!="estimated_position") ||
+                    !Finite(motion.StateAgeSimulationSeconds) || motion.StateAgeSimulationSeconds<0 || !Finite(motion.StateMaximumAgeSimulationSeconds) ||
+                    motion.StateMaximumAgeSimulationSeconds<=0 || motion.StateAgeSimulationSeconds>motion.StateMaximumAgeSimulationSeconds) return "invalid_reported_motion";
+                foreach (double value in motion.VelocityNativeXZ) if (!Finite(value)) return "invalid_reported_motion";
+                foreach (double value in motion.CovarianceNative) if (!Finite(value)) return "invalid_reported_motion";
+            }
             if (track.UncertaintyEllipse!=null)
             {
                 var ellipse=track.UncertaintyEllipse;

@@ -95,6 +95,7 @@ public static class LoopbackTransportChecks
             SeaPower.UnitMetadataProvider.Cache[("biologic","private_fixture_species")]=metadata;
             track.ReportedRelation=SeaPower.RelationsState.Neutral;track._detTrackHasComponent=true;track._detTrackEpochLive=28;
             track.ErrorEllipse=new SeaPower.EllipseDisplay {SemiMajorAxis=.2f,SemiMinorAxis=.025f,Heading=37};
+            PlayerReportedMotionChecks.Configure(world,track);
             var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"authored-bridge-session");
             publisher.Publish(source.Capture());
             if (Console.ReadLine()!="stop") throw new Exception("missing_host_stop");

@@ -200,6 +200,20 @@ public sealed class ContactBearingSector : StrictMessage
 }
 
 [DataContract]
+public sealed class ContactReportedMotion : StrictMessage
+{
+    [DataMember(Name="source",IsRequired=true)] public string Source {get;set;}="local_detected_velocity";
+    // Native horizontal X/Z units per simulated second, NOT true east/north under every map projection.
+    [DataMember(Name="velocity_native_xz",IsRequired=true)] public double[] VelocityNativeXZ {get;set;}=Array.Empty<double>();
+    // Preserve native Vector3 packing/units; do not manufacture a speed/course confidence interval.
+    [DataMember(Name="covariance_native",IsRequired=true)] public double[] CovarianceNative {get;set;}=Array.Empty<double>();
+    [DataMember(Name="speed_knots",IsRequired=true)] public double SpeedKnots {get;set;}
+    [DataMember(Name="state_epoch_source",IsRequired=true)] public string StateEpochSource {get;set;}="";
+    [DataMember(Name="state_age_sim_s",IsRequired=true)] public double StateAgeSimulationSeconds {get;set;}
+    [DataMember(Name="state_max_age_sim_s",IsRequired=true)] public double StateMaximumAgeSimulationSeconds {get;set;}
+}
+
+[DataContract]
 public sealed class ContactObservation : StrictMessage
 {
     // This is a controlled-side plot handle, never an underlying true-object ID.
@@ -216,6 +230,7 @@ public sealed class ContactObservation : StrictMessage
     [DataMember(Name="details",EmitDefaultValue=false)] public ContactDetails? Details {get;set;}
     [DataMember(Name="uncertainty_ellipse",EmitDefaultValue=false)] public ContactUncertaintyEllipse? UncertaintyEllipse {get;set;}
     [DataMember(Name="bearing_sector",EmitDefaultValue=false)] public ContactBearingSector? BearingSector {get;set;}
+    [DataMember(Name="reported_motion",EmitDefaultValue=false)] public ContactReportedMotion? ReportedMotion {get;set;}
 }
 
 [DataContract]

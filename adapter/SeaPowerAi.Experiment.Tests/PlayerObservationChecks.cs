@@ -29,6 +29,7 @@ namespace SeaPowerAi.Experiment.Tests
             SeaPower.Singleton<SeaPower.UnitMetadataProvider>.Exists=true;SeaPower.UnitMetadataProvider.Fixture._dataCacheVersion=0;
             SeaPower.UnitMetadataProvider.Cache.Clear();SeaPower.UnitMetadataProvider.LookupCount=0;
             Unity.Entities.World.DefaultGameObjectInjectionWorld=new Unity.Entities.World();
+            SeaPower.Epoch.LiveOffset=0;SeaPower.VehicleAgeOut.Dilation=1;
             SeaPower.SharedSensorPicture.Report=null;SeaPower.SharedSensorPicture.ThrowOnRead=false;
             return side;
         }
@@ -318,11 +319,13 @@ namespace SeaPower
     public sealed class Taskforce
     {
         public int Side {get;set;}=1;
+        public Unity.Entities.Entity Entity {get;}=new Unity.Entities.Entity(10);
         public IList _taskforceUnits=new ArrayList();
         public PlottingTable PlottingTable=new PlottingTable();
     }
     public sealed class PlottingTable
     {
+        public Unity.Entities.Entity Entity {get;}=new Unity.Entities.Entity(20);
         public Taskforce? ReportingSide {get;set;}
         public IList Vehicles {get;set;}=new ArrayList();
     }
@@ -410,6 +413,7 @@ namespace SeaPower
         public object? Object {get {if (!AllowExecutionTargetRead) return Forbidden();ExecutionTargetReads++;return ExecutionTarget;}}
         public object BaseObject=>Forbidden();public object RealUnityPosition=>Forbidden();
         public object Position=>Forbidden();public object Side=>Forbidden();public object UpdateEpoch=>Forbidden();
+        public object UnityVelocityVector=>Forbidden();public object Velocity=>Forbidden();
     }
     public enum RelationsState {Unknown=0,Hostile=1,Neutral=2,Friendly=3}
     public sealed class EllipseDisplay
@@ -427,7 +431,23 @@ namespace SeaPower
         public double _incomingSignalValue;
     }
     public struct SharedSensorSignal {public IncomingSignalData Data;}
-    public struct SharedSensorReport {public byte HasSignal;public SharedSensorSignal Signal;}
+    public struct SharedSensorReport {public byte HasSignal;public SharedSensorSignal Signal;public object ReportedVelocity=>throw new Exception("mixed-provenance velocity fallback forbidden");}
+    public struct VehicleComponent
+    {
+        public Unity.Entities.Entity Table,ReportingSide,CurrentState;public int Id;
+        public object Object=>throw new Exception("true object ECS component forbidden");
+    }
+    public struct DetectedVelocity {public UnityEngine.Vector2 VelocityVecInUnity;public UnityEngine.Vector3 Covariance;}
+    public struct Epoch
+    {
+        public static float LiveOffset;public float Value;
+        public float AgeFrom(float liveSeconds)=>liveSeconds-(Value+LiveOffset);
+    }
+    public struct DetectedPosition {public Epoch Epoch;public float MaxAge;public Unity.Entities.Entity Track;}
+    public struct EstimatedPosition {public Epoch Epoch;public float MaxAge;public Unity.Entities.Entity Track;}
+    public struct SelfTrack {}
+    public struct SharedSensorFix {}
+    public static class VehicleAgeOut {public static float Dilation {get;set;}=1;}
     public static class SharedSensorPicture
     {
         public static SharedSensorReport? Report;
@@ -456,15 +476,21 @@ namespace Unity.Entities
     public sealed class EntityManager
     {
         public SeaPower.IncomingSignalData? Signal;
+        public readonly System.Collections.Generic.Dictionary<(Type,int),object> Components=new System.Collections.Generic.Dictionary<(Type,int),object>();
+        public int MotionReads;
         public bool HasComponent<T>(Entity entity)
         {
-            if (typeof(T)!=typeof(SeaPower.IncomingSignalData)) throw new Exception("unadmitted component read");
-            return entity.Id==2 && Signal.HasValue;
+            if (typeof(T)==typeof(SeaPower.IncomingSignalData)) return entity.Id==2 && Signal.HasValue;
+            if (typeof(T)!=typeof(SeaPower.VehicleComponent) && typeof(T)!=typeof(SeaPower.DetectedVelocity) && typeof(T)!=typeof(SeaPower.DetectedPosition) &&
+                typeof(T)!=typeof(SeaPower.EstimatedPosition) && typeof(T)!=typeof(SeaPower.SelfTrack) && typeof(T)!=typeof(SeaPower.SharedSensorFix) && typeof(T)!=typeof(SeaPower.SharedSensorReport)) throw new Exception("unadmitted component read");
+            return Components.ContainsKey((typeof(T),entity.Id));
         }
         public T GetComponentData<T>(Entity entity)
         {
             if (!HasComponent<T>(entity)) throw new Exception("component must be checked before access");
-            return (T)(object)Signal!.Value;
+            if (typeof(T)==typeof(SeaPower.IncomingSignalData)) return (T)(object)Signal!.Value;
+            if (typeof(T)==typeof(SeaPower.DetectedVelocity)) {if (entity.Id==2) throw new Exception("best track is not the admitted motion state");MotionReads++;}
+            return (T)Components[(typeof(T),entity.Id)];
         }
     }
 }

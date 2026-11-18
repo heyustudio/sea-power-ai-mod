@@ -65,6 +65,7 @@ public sealed class NativePlayerObservationSource
     private readonly Member dormant,dormantValue,liveTrack,reportedClassKnowledge,knownSide;
     private readonly PlayerPlotClassificationReader classifications;
     private readonly PlayerPlotSignalReader signals;
+    private readonly PlayerPlotMotionReader motion;
     private readonly NativeOwnUnitIdentityReader ownIdentity;
     private readonly Type vessel, submarine, aircraft, helicopter;
     private Dictionary<object, string> actorIds = new Dictionary<object, string>(IdentityComparer.Instance);
@@ -118,6 +119,7 @@ public sealed class NativePlayerObservationSource
         vessel=Type(game,"Vessel");submarine=Type(game,"Submarine");aircraft=Type(game,"Aircraft");helicopter=Type(game,"Helicopter");
         classifications=new PlayerPlotClassificationReader(game);
         signals=new PlayerPlotSignalReader(game);
+        motion=new PlayerPlotMotionReader(game);
         ownIdentity=new NativeOwnUnitIdentityReader(game);
         if (capturePlayerObjectives) objectiveReader=new PlayerMissionObjectivesReader(game);
         if (captureMissionBriefing) {briefingReader=new NativeMissionBriefingReader(game);areaReader=new NativeMissionAreasReader(game);}
@@ -345,6 +347,7 @@ public sealed class NativePlayerObservationSource
         if (own.Count>ContractValidation.MaximumOwnUnits||plots.Count>MaximumPlotRecords) throw new InvalidOperationException("capture_limit");
         classifications.BeginCapture();
         signals.BeginCapture();
+        motion.BeginCapture(current,currentPlot);
         int mask=((bool)subAi.Read()! ? 1 : 0)|((bool)aircraftAi.Read()! ? 2 : 0)|
             ((bool)experimentalAir.Read()! ? 4 : 0)|((bool)advancedEvasion.Read()! ? 8 : 0)|
             (classifications.NatoNamesEnabled==null ? 0 : classifications.NatoNamesEnabled==true ? 32 : 16);
@@ -459,7 +462,8 @@ public sealed class NativePlayerObservationSource
             contacts.Add(new ContactObservation {TrackId=plotId,AgeSimulationSeconds=age,Affiliation=affiliation,
                 AffiliationBasis=affiliation==ContactAffiliation.Unknown ? AffiliationBasis.Unknown : AffiliationBasis.ControlledSidePlot,
                 LocationKind=position==null ? ContactLocationKind.Unknown : ContactLocationKind.PositionEstimate,
-                PositionEstimate=position==null ? null : Point(tuplePoint.Read(position)),Classification=classification,Details=contactDetails});
+                PositionEstimate=position==null ? null : Point(tuplePoint.Read(position)),Classification=classification,Details=contactDetails,
+                ReportedMotion=contactDetails.TrackState==ContactTrackState.Tracking ? motion.Read(vehicle,liveSeconds) : null});
             contacts[contacts.Count-1].UncertaintyEllipse=uncertainty;contacts[contacts.Count-1].BearingSector=sector;
         }
         actorIds=retained;reportedContacts=retainedContacts;
