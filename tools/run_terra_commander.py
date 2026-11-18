@@ -23,11 +23,18 @@ from tools import run_surface_bridge as native_host
 def now_ms():return int(time.monotonic()*1000)
 
 
+def terminal_objective(snapshot, text):
+    goals=snapshot.get('player_objectives',{})
+    if not text or not goals.get('known'):return None
+    matches=[goal for goal in goals['entries'] if ''.join(goal['text_chunks'])==text]
+    return matches[0] if len(matches)==1 and matches[0]['state'] in (2,3,4) else None
+
+
 async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='native',stop_notifier=None):
     theater=TheaterSession(native,interval_sim_s=provider.settings.interval_sim_s,maximum_program_commands=getattr(args,'maximum_program_commands',4))
     receive=asyncio.create_task(endpoint.inbox.get());planning=None;ticket=None
     ui_ready=False;pid=None;completed_reviews=0;stopping_at=None;stop_sent=False;commands_sent=0
-    usage={};usage_complete=True;failures=[];trace_bytes=0
+    usage={};usage_complete=True;failures=[];trace_bytes=0;objective_stop=None
     try:
       with args.output.open('x') as output:
         def trace(row):
@@ -69,9 +76,14 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                 completed_reviews+=1;planning=None;ticket=None
             snapshot=native.knowledge()
             if snapshot is not None and ui_ready and not stop_sent:
-                if snapshot['simulation_rate']!=1:raise ValueError('terra_pilot_requires_1x')
-                if (completed_reviews>=args.maximum_planner_requests or failures) and stopping_at is None:
-                    theater.stop();stopping_at=now_ms();trace({'event':'pilot_review_budget_reached','state':theater.summary()})
+                final_goal=terminal_objective(snapshot,getattr(args,'stop_on_objective',None))
+                if stopping_at is None:
+                    if final_goal is not None:
+                        objective_stop={'objective':final_goal,'simulation_s':snapshot['simulation_s']}
+                        theater.stop();stopping_at=now_ms();trace({'event':'pilot_objective_terminal',**objective_stop})
+                    elif snapshot['simulation_rate']!=1:raise ValueError('terra_pilot_requires_1x')
+                    elif completed_reviews>=args.maximum_planner_requests or failures:
+                        theater.stop();stopping_at=now_ms();trace({'event':'pilot_review_budget_reached','state':theater.summary()})
                 for command in theater.advance(now_ms()):
                     trace({'event':'command_sent','producer':'terra_program_runtime','command':json.loads(command.payload)})
                     await endpoint.send(command);commands_sent+=1
@@ -97,6 +109,7 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
           'interval_sim_s':provider.settings.interval_sim_s,'context_window_tokens':getattr(provider.settings,'context_window_tokens',272000),
           'context_accounting':'complete_request_utf8_upper_bound_plus_framing_reserve'}
       summary['native_engagement_profile']=None if theater.api is None else theater.api.engagement_mode
+      if objective_stop is not None:summary['terminal_objective_stop']=objective_stop
       return pid,summary
     finally:
         native.disconnect();receive.cancel();pending=[receive]
@@ -130,6 +143,7 @@ def main():
     parser.add_argument('--live',action='store_true');parser.add_argument('--live-model',action='store_true')
     parser.add_argument('--config',type=Path,default=ROOT/'.env');parser.add_argument('--seconds',type=int,default=3600)
     parser.add_argument('--maximum-planner-requests',type=int,default=2)
+    parser.add_argument('--stop-on-objective',help='Stop when this exact released objective title is terminal; does not change planning or claim mission victory.')
     parser.add_argument('--maximum-program-commands',type=int,default=4)
     parser.add_argument('--maximum-command-actors',type=int,choices=(1,2),default=1,help='Freeze one actor by default; 2 explicitly arms a group of two eligible independent surface actors.')
     parser.add_argument('--live-engagement',action='store_true',help='Separately arm one finite native point-launch missile request; requires applicable game/fire authorization.')

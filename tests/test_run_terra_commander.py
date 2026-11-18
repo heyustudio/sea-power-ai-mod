@@ -36,6 +36,25 @@ class Provider:
 
 
 class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
+    async def test_terminal_objective_can_end_paused_run_without_another_review(self):
+        from test_surface_bridge import surface_fixture
+        profile,row=surface_fixture();goal='Reach the marked area.'
+        profile['native_settings'].append({'code':'player_objectives_ui','known':True,'value':'ui-visible-v0'})
+        row.update(simulation_rate=0,objective_generation=1,player_objectives={'known':True,'reason_code':'ui_visible_objectives',
+            'entries':[{'objective_id':'objective-1','state':2,'text_chunks':[goal]}]})
+        endpoint=Endpoint();endpoint.current=row
+        while not endpoint.inbox.queue.empty():endpoint.inbox.queue.get_nowait()
+        endpoint.inbox.queue.put_nowait(frame(MessageKind.PROFILE,profile))
+        endpoint.inbox.queue.put_nowait(frame(MessageKind.OBSERVATION,row))
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=3,stop_on_objective=goal)
+            provider=Provider()
+            _,result=await asyncio.wait_for(host.collect_terra(endpoint,SurfaceSession(HASH),args,asyncio.create_task(ui()),provider,
+                source_kind='authored_fixture',stop_notifier=endpoint.stop),2)
+        self.assertEqual(result['terminal_objective_stop']['objective']['state'],2)
+        self.assertEqual(provider.requests,0);self.assertEqual(endpoint.sent,[])
+        self.assertTrue(result['program_cleanup_confirmed']);self.assertFalse(result['mission_success_claimed'])
+
     async def test_program_feedback_then_sixty_second_continue_without_decision1(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=2)
