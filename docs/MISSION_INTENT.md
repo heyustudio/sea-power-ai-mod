@@ -12,6 +12,8 @@ The optional `mission_briefing` DTO contains `known`, `source`, `reason_code` an
 
 Text is bounded to 8,192 UTF-16 units, represented in at most64 existing-codec chunks of128 units without splitting surrogate pairs. The reader has no new locks, thread-ownership framework or integrity hashes: the existing observation source owns threading and scene/side lifetime. It copies changed text; unchanged text does not churn revisions. Existing worker/wire validation handles the DTO contract.
 
+The same reader falls back to the loaded scenario's published description when briefing and side initial orders are absent. Terra's platform session freezes the opening text in its system prompt. The battlefield report also reads the published `EventLog.Intelligence` collection (never `AllIntelligence`) and text from live mission popups. After capture, the platform host can invoke an informational popup's native primary action, which closes it and clears any pause the message imposed. It leaves result dialogs alone. Standalone rich briefing layouts, images, and map assets are not extracted.
+
 ## Decisions and execution
 
 Briefing and objective changes share the existing `objective_generation` intent stamp. Either can invalidate a pending answer or queued command; scene/profile/actor identities and unrelated accepted work are not reset. Application refreshes native intent at the existing command boundary rather than adding a second validation subsystem.

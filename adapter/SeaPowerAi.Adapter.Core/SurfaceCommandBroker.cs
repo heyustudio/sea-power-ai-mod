@@ -43,7 +43,7 @@ public sealed class SurfaceCommandBroker
         public double Simulation;
         public Dictionary<string,OwnUnitObservation> Actors=new Dictionary<string,OwnUnitObservation>(StringComparer.Ordinal);
         public HashSet<string> EngagementTracks=new HashSet<string>(StringComparer.Ordinal);
-        public HashSet<string> RadioTracks=new HashSet<string>(StringComparer.Ordinal);
+        public HashSet<string> CurrentPlotTracks=new HashSet<string>(StringComparer.Ordinal);
     }
     private sealed class Entry
     {
@@ -82,6 +82,7 @@ public sealed class SurfaceCommandBroker
         SceneGeneration=value.SceneGeneration,ObjectiveGeneration=value.ObjectiveGeneration,ExecutionProfileId=value.ExecutionProfileId,
         CommandId=value.CommandId,ActorId=value.ActorId,TaskId=value.TaskId,Stage=value.Stage,ReasonCode=value.ReasonCode,
         RadioIdentification=value.RadioIdentification==null ? null : new RadioIdentificationResult {TrackId=value.RadioIdentification.TrackId,Outcome=value.RadioIdentification.Outcome},
+        RadioIdentifications=value.RadioIdentifications==null ? null : Array.ConvertAll(value.RadioIdentifications,r=>new RadioIdentificationResult {TrackId=r.TrackId,Outcome=r.Outcome}),
          SimulationSeconds=value.SimulationSeconds,MovementOwner=value.MovementOwner,InterruptionCheck=value.InterruptionCheck};
 
     public void Retain(ObservationEnvelope observation,long capturedWallMs)
@@ -95,8 +96,9 @@ public sealed class SurfaceCommandBroker
             retained.Actors.Add(actor.ActorId,new OwnUnitObservation {ActorId=actor.ActorId,Kind=actor.Kind,MovementOwner=actor.MovementOwner,
                 FormationControl=actor.FormationControl,Navigation=Copy(actor.Navigation),MaximumWaypoints=actor.MaximumWaypoints,
                 Speed=Copy(actor.Speed),MaximumSpeedKnots=actor.MaximumSpeedKnots,ExclusiveNavigationHandoff=Copy(actor.ExclusiveNavigationHandoff),CancelOwnTask=Copy(actor.CancelOwnTask),
-                EngageEstimate=actor.EngageEstimate==null ? null : Copy(actor.EngageEstimate),EngageContact=actor.EngageContact==null ? null : Copy(actor.EngageContact),RadioIdentify=actor.RadioIdentify==null ? null : Copy(actor.RadioIdentify),SurfaceWeapons=Copy(actor.SurfaceWeapons)});
-        if (radio!=null) foreach (var contact in observation.Contacts) retained.RadioTracks.Add(contact.TrackId);
+                EngageEstimate=actor.EngageEstimate==null ? null : Copy(actor.EngageEstimate),EngageContact=actor.EngageContact==null ? null : Copy(actor.EngageContact),RadioIdentify=actor.RadioIdentify==null ? null : Copy(actor.RadioIdentify),SurfaceWeapons=Copy(actor.SurfaceWeapons),
+                TacticalState=actor.TacticalState?.NativeActions==null ? null : new UnitTacticalState {NativeActions=(string[])actor.TacticalState.NativeActions.Clone()}});
+        if (radio!=null || controls!=null) foreach (var contact in observation.Contacts) retained.CurrentPlotTracks.Add(contact.TrackId);
         if (engagement!=null)
             foreach (var contact in observation.Contacts)
                 if (contact.LocationKind==ContactLocationKind.PositionEstimate && contact.PositionEstimate!=null &&
@@ -127,14 +129,20 @@ public sealed class SurfaceCommandBroker
             SourceSnapshotKnown=captured>=0 && now>=captured,SourceSnapshotWallAgeMs=now>=captured && captured>=0 ? now-captured : long.MaxValue,
             CurrentSimulationSeconds=current.Simulation};
         foreach (string id in current.Actors.Keys) context.ControlledActorIds.Add(id);
-        if (current.Actors.TryGetValue(command.ActorId,out var actor) && actor.Kind==UnitKind.Surface)
+        foreach (string track in current.CurrentPlotTracks) context.CurrentPlotTrackIds.Add(track);
+        if (controls!=null && command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="mark-contact") context.PlatformCommand=true;
+        if (controls?.Companion!=null && command.Kind==CommandKind.SetPlatformSetting && NativeCompanionOrders.Handles(command.SettingId) &&
+            current.Actors.TryGetValue(command.ActorId,out var candidate) && candidate.TacticalState?.NativeActions!=null) context.PlatformCommand=true;
+        if (current.Actors.TryGetValue(command.ActorId,out var actor) && (actor.Kind==UnitKind.Surface ||
+            (engagement?.PlatformCommand==true && actor.Kind is UnitKind.Aircraft or UnitKind.Helicopter && actor.EngageContact!=null)))
         {
+            bool air=actor.Kind is UnitKind.Aircraft or UnitKind.Helicopter;
             context.Navigation=actor.Navigation;context.MaximumWaypoints=Math.Min(1,actor.MaximumWaypoints);context.Speed=actor.Speed;
             context.ActorMaximumSpeedKnots=actor.MaximumSpeedKnots;context.CancelOwnTask=actor.CancelOwnTask;
-            context.PlatformCommand=controls!=null;
+            context.PlatformCommand=controls!=null || (air && command.Kind==CommandKind.EngageContact);
+            context.AircraftEngagement=air;
             context.ExclusiveNavigationHandoff=actor.ExclusiveNavigationHandoff;context.MovementOwner=actor.MovementOwner;context.FormationControl=actor.FormationControl;
-            if (radio!=null && actor.RadioIdentify!=null)
-            {context.RadioIdentify=actor.RadioIdentify;foreach (string track in current.RadioTracks) context.RadioTrackIds.Add(track);}
+            if (radio!=null && actor.RadioIdentify!=null) {context.RadioIdentify=actor.RadioIdentify;context.BatchRadio=radio.BatchMode;}
             if (owned.TryGetValue(command.ActorId,out var task) && task.SceneGeneration==command.SceneGeneration && task.CanCancelSafely) context.ActorOwnedTaskIds.Add(task.TaskId);
             var engagementCapability=engagement?.IsGuided==true ? actor.EngageContact : actor.EngageEstimate;
             if (engagement!=null && engagementCapability!=null)
@@ -144,7 +152,7 @@ public sealed class SurfaceCommandBroker
                 if (engagement.IsGuided) context.EngageContact=engagementCapability;else context.EngageEstimate=engagementCapability;
                 context.MaximumEngagementRounds=engagement.MaximumRounds;
                 if (actor.SurfaceWeapons!=null && actor.SurfaceWeapons.Known && actor.SurfaceWeapons.RemainingRequestBudget>0)
-                    foreach (var weapon in actor.SurfaceWeapons.Entries) if (engagement.PlatformCommand || weapon.AvailableRounds>0) context.ActorWeaponIds.Add(weapon.WeaponId);
+                    foreach (var weapon in actor.SurfaceWeapons.Entries) if ((engagement.PlatformCommand && !air) || weapon.AvailableRounds>0) context.ActorWeaponIds.Add(weapon.WeaponId);
                 foreach (string track in current.EngagementTracks) context.EligibleEngagementTrackIds.Add(track);
             }
             if (ownedEngagement.ActorId==command.ActorId && ownedEngagement.TaskId.Length>0)
@@ -243,9 +251,19 @@ public sealed class SurfaceCommandBroker
             }
             else if (command.Kind==CommandKind.RadioIdentify && radio!=null)
             {
-                bool attempted=radio.TryRequest(command.SceneGeneration,command.ActorId,command.TrackId!,out var outcome,out string reason);
-                result=Outcome(command,attempted ? outcome==RadioIdentificationOutcome.EffectsUnconfirmed ? FeedbackStage.Interrupted : FeedbackStage.Completed : FeedbackStage.Rejected,reason,simulation);
-                if (attempted) result.RadioIdentification=new RadioIdentificationResult {TrackId=command.TrackId!,Outcome=outcome};
+                if (command.TrackIds!=null)
+                {
+                    var batch=radio.RequestBatch(command.SceneGeneration,command.ActorId,command.TrackIds);
+                    result=Outcome(command,batch==null ? FeedbackStage.Rejected : FeedbackStage.Completed,
+                        batch==null ? "radio_identification_unarmed_or_foreign_caller" : "radio_batch_processed",simulation);
+                    result.RadioIdentifications=batch;
+                }
+                else
+                {
+                    bool attempted=radio.TryRequest(command.SceneGeneration,command.ActorId,command.TrackId!,out var outcome,out string reason);
+                    result=Outcome(command,attempted ? outcome==RadioIdentificationOutcome.EffectsUnconfirmed ? FeedbackStage.Interrupted : FeedbackStage.Completed : FeedbackStage.Rejected,reason,simulation);
+                    if (attempted) result.RadioIdentification=new RadioIdentificationResult {TrackId=command.TrackId!,Outcome=outcome};
+                }
             }
             else
             {

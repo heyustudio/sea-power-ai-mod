@@ -27,12 +27,14 @@ public sealed class AdmissionContext
     public ActionCapability EngageEstimate {get;set;}=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
     public ActionCapability EngageContact {get;set;}=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
     public ActionCapability RadioIdentify {get;set;}=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
-    public ISet<string> RadioTrackIds {get;}=new HashSet<string>(StringComparer.Ordinal);
+    public ISet<string> CurrentPlotTrackIds {get;}=new HashSet<string>(StringComparer.Ordinal);
+    public bool BatchRadio {get;set;}
     public ActionCapability Navigation { get; set; } = new ActionCapability();
     public int MaximumWaypoints { get; set; }
     public ActionCapability Speed { get; set; } = new ActionCapability();
     public double? ActorMaximumSpeedKnots { get; set; }
     public bool PlatformCommand {get;set;}
+    public bool AircraftEngagement {get;set;}
     public ActionCapability CancelOwnTask { get; set; } = new ActionCapability();
     public MovementOwner MovementOwner { get; set; }
     public FormationControl FormationControl { get; set; }
@@ -174,7 +176,7 @@ public static class ContractValidation
 
     public static string? Briefing(MissionBriefing? briefing)
     {
-        if (briefing==null || briefing.ExtensionData!=null || (briefing.Source!="native_side_cache" && briefing.Source!="native_start_orders") || !Token(briefing.ReasonCode) || briefing.TextChunks==null ||
+        if (briefing==null || briefing.ExtensionData!=null || (briefing.Source!="native_side_cache" && briefing.Source!="native_start_orders" && briefing.Source!="published_scenario_description") || !Token(briefing.ReasonCode) || briefing.TextChunks==null ||
             briefing.TextChunks.Length>64 || (!briefing.Known && briefing.TextChunks.Length!=0)) return "invalid_mission_briefing";
         int length=0;bool nonblank=false;
         foreach (string? chunk in briefing.TextChunks)
@@ -229,6 +231,9 @@ public static class ContractValidation
         if (command.Kind!=CommandKind.EngageEstimate && command.Kind!=CommandKind.EngageContact && (command.WeaponId!=null || command.Rounds!=null)) return "unexpected_body";
         if (command.Kind!=CommandKind.EngageEstimate && command.Kind!=CommandKind.EngageContact && command.Kind!=CommandKind.RadioIdentify && command.Kind!=CommandKind.SetPlatformSetting && command.TrackId!=null) return "unexpected_body";
         if (command.Kind!=CommandKind.SetPlatformSetting && (command.SettingId!=null || command.SettingValue!=null)) return "unexpected_body";
+        if (command.Kind!=CommandKind.RadioIdentify && command.TrackIds!=null) return "unexpected_body";
+        bool launchAircraft=command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="launch-aircraft";
+        if (!launchAircraft && (command.AircraftId!=null || command.LoadoutId!=null || command.AircraftCount!=null)) return "unexpected_body";
         switch (command.Kind)
         {
             case CommandKind.Navigate:
@@ -255,8 +260,8 @@ public static class ContractValidation
             case CommandKind.EngageEstimate:
             case CommandKind.EngageContact:
                 error=Action(command.Kind==CommandKind.EngageContact ? context.EngageContact : context.EngageEstimate);if (error!=null) return error;
-                if (context.FormationControl!=FormationControl.Independent) return "unsupported_formation_control";
                 bool platform=context.PlatformCommand && command.Kind==CommandKind.EngageContact;
+                if (context.FormationControl!=FormationControl.Independent && !(platform && context.AircraftEngagement)) return "unsupported_formation_control";
                 if (command.TrackId!=null || !platform)
                     if (!Token(command.TrackId) || !context.EligibleEngagementTrackIds.Contains(command.TrackId!)) return "contact_not_permitted";
                 if (command.WeaponId!=null || !platform || command.TrackId==null)
@@ -268,18 +273,30 @@ public static class ContractValidation
                 break;
             case CommandKind.RadioIdentify:
                 error=Action(context.RadioIdentify);if (error!=null) return error;
-                if (!Token(command.TrackId) || !context.RadioTrackIds.Contains(command.TrackId!)) return "contact_not_permitted";
+                if (command.TrackIds!=null)
+                {
+                    if (!context.BatchRadio || command.TrackId!=null || command.TrackIds.Length<1 || command.TrackIds.Length>8) return "invalid_radio_batch";
+                    var tracks=new HashSet<string>(StringComparer.Ordinal);
+                    foreach (string track in command.TrackIds) if (!Token(track) || !tracks.Add(track)) return "invalid_radio_batch";
+                }
+                else if (!Token(command.TrackId) || !context.CurrentPlotTrackIds.Contains(command.TrackId!)) return "contact_not_permitted";
                 if (command.Waypoints!=null || command.TargetTaskId!=null || command.SpeedKnots!=null || command.NavigationPolicy!=NavigationPolicy.Unspecified) return "unexpected_body";
                 break;
             case CommandKind.SetPlatformSetting:
                 if (!context.PlatformCommand) return "unsupported_action";
                 if (!Token(command.SettingId) || !Token(command.SettingValue)) return "invalid_platform_setting";
+                if (launchAircraft && (!Token(command.AircraftId) || !Token(command.LoadoutId) || command.AircraftCount is null || command.AircraftCount<1 || command.AircraftCount>16)) return "invalid_aircraft_launch";
                 if (command.TargetTaskId!=null || command.SpeedKnots!=null || command.NavigationPolicy!=NavigationPolicy.Unspecified) return "unexpected_body";
-                if (command.SettingId=="visual-identify")
+                if (command.SettingId=="mark-contact")
+                {
+                    if (command.SettingValue!="friendly" && command.SettingValue!="neutral" && command.SettingValue!="hostile") return "invalid_contact_mark";
+                    if (!Token(command.TrackId) || !context.CurrentPlotTrackIds.Contains(command.TrackId!) || command.Waypoints!=null) return "contact_not_permitted";
+                }
+                else if (command.SettingId=="visual-identify")
                 {
                     if (!Token(command.TrackId) || !context.EligibleEngagementTrackIds.Contains(command.TrackId!) || command.Waypoints!=null) return "contact_not_permitted";
                 }
-                else if (command.SettingId=="jam-point")
+                else if (command.SettingId=="jam-point" || command.SettingId=="native-waypoint")
                 {
                     if (command.TrackId!=null || command.Waypoints==null || command.Waypoints.Length!=1 || !Point(command.Waypoints[0])) return "invalid_waypoints";
                 }
@@ -307,11 +324,21 @@ public static class ContractValidation
                 feedback.TaskId!=null || feedback.MovementOwner!=MovementOwner.Unknown ||
                 feedback.Stage!=(radio.Outcome==RadioIdentificationOutcome.EffectsUnconfirmed ? FeedbackStage.Interrupted : FeedbackStage.Completed)) return "invalid_radio_result";
         }
+        else if (feedback.RadioIdentifications!=null)
+        {
+            if (feedback.RadioIdentifications.Length<1 || feedback.RadioIdentifications.Length>8 || feedback.TaskId!=null ||
+                feedback.MovementOwner!=MovementOwner.Unknown || feedback.Stage!=FeedbackStage.Completed) return "invalid_radio_batch_result";
+            var tracks=new HashSet<string>(StringComparer.Ordinal);
+            foreach (var radio in feedback.RadioIdentifications)
+                if (radio==null || radio.ExtensionData!=null || !Token(radio.TrackId) || !tracks.Add(radio.TrackId) ||
+                    radio.Outcome==RadioIdentificationOutcome.Unknown || !Enum.IsDefined(typeof(RadioIdentificationOutcome),radio.Outcome)) return "invalid_radio_batch_result";
+        }
         else if ((int)feedback.Stage >= (int)FeedbackStage.TaskAdmitted && (int)feedback.Stage <= (int)FeedbackStage.Cancelled && !Token(feedback.TaskId) &&
             !(feedback.Stage==FeedbackStage.Completed && feedback.MovementOwner==MovementOwner.Unknown &&
               (feedback.ReasonCode=="native_speed_order_returned_not_motion_proof" || feedback.ReasonCode=="native_setting_order_returned_check_observation" ||
-               feedback.ReasonCode=="native_chaff_order_returned_check_observation"))) return "missing_task_identity";
-        if (feedback.InterruptionCheck!=null && (feedback.Stage!=FeedbackStage.Interrupted || feedback.RadioIdentification!=null ||
+               feedback.ReasonCode=="native_chaff_order_returned_check_observation" || feedback.ReasonCode=="native_aircraft_launch_queued_not_airborne"))) return "missing_task_identity";
+        if (feedback.RadioIdentification!=null && feedback.RadioIdentifications!=null) return "invalid_radio_result";
+        if (feedback.InterruptionCheck!=null && (feedback.Stage!=FeedbackStage.Interrupted || feedback.RadioIdentification!=null || feedback.RadioIdentifications!=null ||
             (feedback.ReasonCode!="native_interruption_exact_task_released" && feedback.ReasonCode!="native_interruption_cleanup_unconfirmed") ||
             (feedback.InterruptionCheck!="task_membership_unknown" && feedback.InterruptionCheck!="movement_owner_not_native_route" &&
              feedback.InterruptionCheck!="retained_route_changed" && feedback.InterruptionCheck!="running_command_position_mismatch"))) return "invalid_interruption_check";

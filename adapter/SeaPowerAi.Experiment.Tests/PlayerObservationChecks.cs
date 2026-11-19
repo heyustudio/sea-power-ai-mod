@@ -358,6 +358,8 @@ namespace SeaPower
         public BoolValue Emcon {get;}=new BoolValue();
         public enum WeaponStatus {Tight,Free,Hold}
         public ReferenceValue<WeaponStatus> WeaponState {get;}=new ReferenceValue<WeaponStatus>();
+        public WeaponStatus _weaponStatus;
+        public void SetWeaponStatus(WeaponStatus status,bool propagate) {if (propagate) throw new Exception("unexpected group posture");_weaponStatus=status;}
         public void setEMCON(bool active,bool group) {if (group) throw new Exception("foreign group");Emcon.Value=active;}
         public object ThreatingTorpedo=>throw new Exception("internal threat must not be read");
         public bool IsControllable {get;set;}=true;
@@ -375,6 +377,7 @@ namespace SeaPower
         public UserRootNode _userRoot;
         public GeoPosition? CommandPosition {get;set;}
         public GeoPosition? JamPoint;
+        public void CeaseOffensiveJamming()=>JamPoint=null;
         public ReferenceValue<Order> CurrentOrder {get;}=new ReferenceValue<Order> {Value=new Order()};
         public System.Collections.Generic.Dictionary<string,Ammunition> AmmunitionNameToAmmunitionDictionary {get;}=new System.Collections.Generic.Dictionary<string,Ammunition>();
         public System.Collections.Generic.Dictionary<string,int> AmmunitionAmountDictionary {get;}=new System.Collections.Generic.Dictionary<string,int>();
@@ -396,7 +399,7 @@ namespace SeaPower
     public sealed class Vessel : ObjectBase {}
     public sealed class StringValue {public string? Value {get;set;}}
     public sealed class Submarine : ObjectBase {}
-    public class Aircraft : ObjectBase {}
+    public class Aircraft : ObjectBase {public bool _isInFlight=true;}
     public sealed class Helicopter : Aircraft {}
     public sealed class Vehicle
     {
@@ -408,6 +411,7 @@ namespace SeaPower
         public int Id {get;set;}=7001;
         public RelationsState ReportedRelation=RelationsState.Unknown;
         public RelationsState CurrentRelationship()=>ReportedRelation;
+        public void OverrideRelationship(RelationsState value)=>ReportedRelation=value;
         public bool _detTrackHasComponent=false;
         public float _detTrackEpochLive=0;
         public FanDisplay? BearingFan {get;set;}

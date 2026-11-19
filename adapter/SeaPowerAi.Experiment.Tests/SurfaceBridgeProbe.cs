@@ -102,7 +102,7 @@ public static class SurfaceBridgeProbe
                     var row=source.Capture(clock.ElapsedMilliseconds);navigation.ProjectCapabilities(row.Observation!);pointExecutor!.ProjectCapabilities(row.Observation!);platformExecutor!.ProjectCapabilities(row.Observation!);
                     Work(p=>p.Publish(row));
                 }
-                if (ship.Speed.CommandSpeedInKnots!=27 || ship.WeaponState.Value!=SeaPower.ObjectBase.WeaponStatus.Free || ship._currentEngageTasks.Count!=1)
+                if (ship.Speed.CommandSpeedInKnots!=27 || ship._weaponStatus!=SeaPower.ObjectBase.WeaponStatus.Free || ship._currentEngageTasks.Count!=1)
                     throw new Exception("platform_effects_not_received");
                 ship._currentEngageTasks[0]._shotsToFire=0;broker.PollNative();
                 var rowEnd=source.Capture(clock.ElapsedMilliseconds);navigation.ProjectCapabilities(rowEnd.Observation!);pointExecutor!.ProjectCapabilities(rowEnd.Observation!);platformExecutor!.ProjectCapabilities(rowEnd.Observation!);

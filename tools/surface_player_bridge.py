@@ -48,6 +48,7 @@ def prepare_surface_launch(args,port,key):
                        SPAI_SURFACE_STOP_FILE='Z:'+str(args.stop_file.resolve()).replace('/','\\'))
     if getattr(args,'player_objectives',False):environment['SPAI_SURFACE_OBJECTIVES']='ui-visible-v0'
     if getattr(args,'mission_briefing',False):environment['SPAI_SURFACE_MISSION_BRIEFING']='native-side-intent-v1'
+    if getattr(args,'dismiss_mission_popups',False):environment['SPAI_SURFACE_DISMISS_MISSION_POPUPS']='yes'
     if actor_name is not None:environment['SPAI_SURFACE_ACTOR_NAME']=actor_name
     if radio:environment.update(SPAI_SURFACE_RADIO_IDENTIFICATION='finite-radio-identification-v1',SPAI_SURFACE_RADIO_CONSENT='yes')
     if point:

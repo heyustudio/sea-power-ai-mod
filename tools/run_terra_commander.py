@@ -133,6 +133,7 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                 completed_reviews+=1;planning=None;ticket=None
             if snapshot is not None and ui_ready and not stop_sent:
                 if stopping_at is None:
+                    if snapshot['simulation_rate']==0 and getattr(args,'dismiss_mission_popups',False):continue
                     if snapshot['simulation_rate']!=1:raise ValueError('terra_pilot_requires_1x')
                     if failures:
                         theater.stop();stopping_at=now_ms();trace({'event':'pilot_review_budget_reached','state':theater.summary()})
@@ -157,7 +158,7 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                 elif completed_reviews<args.maximum_planner_requests and planning is None and theater.review_due():
                     ticket=theater.begin_review()
                     if ticket is not None:
-                        if getattr(provider,'conversation',None) is not None:
+                        if isinstance(provider,TerraClient):
                             planning=asyncio.create_task(provider.review(ticket.context,mission_key=ticket.epoch,
                                 on_request=lambda context,instructions,session,t=ticket:trace_request(t,context,instructions,session)))
                         else:
@@ -200,10 +201,11 @@ async def run(args):
     if getattr(args,'live_radio_identification',False) and args.maximum_command_actors!=1:raise ValueError('first_radio_profile_requires_one_actor')
     if any(not isinstance(getattr(args,name,None),Path) for name in ('game_dir','plugin_dir','steam_dir','runtime','proton','output','stop_file','ui_evidence')):raise ValueError('explicit_native_paths_required')
     args.mission_briefing=True;args.player_objectives=True
+    if getattr(args,'dismiss_mission_popups',None) is None:args.dismiss_mission_popups=getattr(args,'engagement_kind',None)=='platform'
     native_host.validate_run(args)
     provider=TerraClient(read_settings(args.config),live=True,maximum_requests=args.maximum_planner_requests,
         maximum_total_tokens=args.maximum_total_tokens,maximum_output_tokens=args.maximum_output_tokens,timeout_s=getattr(args,'request_timeout_s',180),
-        mission_session=getattr(args,'mission_session',False))
+        mission_session=getattr(args,'mission_session',getattr(args,'engagement_kind',None)=='platform'))
     async def collector(endpoint,session,actual,ui):return await collect_terra(endpoint,session,actual,ui,provider)
     return await native_host.run(args,collector=collector,command_source='terra_json_program')
 
@@ -215,6 +217,8 @@ def main():
     workflow.add_argument('--replay-recipe',type=Path)
     workflow.add_argument('--ui-ready-file',type=Path,help='Fresh verified Active replay receipt while learning a new scenario startup; does not itself automate or authorize gameplay input.')
     parser.add_argument('--live',action='store_true');parser.add_argument('--live-model',action='store_true')
+    parser.add_argument('--dismiss-mission-popups',action=argparse.BooleanOptionalAction,default=None,
+                        help='Capture and close native informational mission popups (default for platform). Leave result and other dialogs alone.')
     parser.add_argument('--config',type=Path,default=ROOT/'.env');parser.add_argument('--seconds',type=int,default=3600)
     parser.add_argument('--maximum-planner-requests',type=int,default=2)
     parser.add_argument('--observe-after-reviews-sim-s',type=int,default=0,

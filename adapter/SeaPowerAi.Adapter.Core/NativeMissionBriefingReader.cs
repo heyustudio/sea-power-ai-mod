@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using SeaPowerAi.Contracts;
@@ -16,7 +17,7 @@ public sealed class NativeMissionBriefingReader
     public const string CapabilityCode="native-side-intent-v1";
     public const int MaximumTextUnits=8192;
     private readonly MethodInfo exists,sceneExists,languageExists,readText;
-    private readonly Member instance,briefing,value,scene,missionIni,sideName,languageInstance,language;
+    private readonly Member instance,briefing,value,scene,missionIni,sideName,languageInstance,language,intelligence,intelText,intelTime;
     private string? lastText,lastReason,lastSource;
     private MissionBriefing cached=new MissionBriefing();
     public long Revision {get;private set;}
@@ -27,6 +28,9 @@ public sealed class NativeMissionBriefingReader
         (exists,instance)=Singleton(game,log);
         briefing=NativePlayerObservationSource.Bind(log,"MissionBriefing");
         value=NativePlayerObservationSource.Bind(briefing.ValueType,"Value");
+        intelligence=NativePlayerObservationSource.Bind(log,"Intelligence");
+        Type intel=intelligence.ValueType.GetGenericArguments()[0];
+        intelText=NativePlayerObservationSource.Bind(intel,"IntelligenceText");intelTime=NativePlayerObservationSource.Bind(intel,"Time");
         Type creator=game.GetType("SeaPower.SceneCreator",true)!,languages=game.GetType("SeaPower.LanguageResourceHandler",true)!;
         (sceneExists,scene)=Singleton(game,creator);(languageExists,languageInstance)=Singleton(game,languages);
         missionIni=NativePlayerObservationSource.Bind(creator,"MissionIni");sideName=NativePlayerObservationSource.Bind(creator,"PlayerSideName");
@@ -55,31 +59,58 @@ public sealed class NativeMissionBriefingReader
             object? creator=scene.Read(),ini=missionIni.Read(creator);
             string? side=sideName.Read(creator) as string;
             string selectedLanguage=(bool)languageExists.Invoke(null,new object[] {false})! ? language.Read(languageInstance.Read()) as string ?? "en" : "en";
-            if (ini!=null && !string.IsNullOrWhiteSpace(side))
+            if (ini!=null)
             {
-                text=readText.Invoke(ini,new object[] {"Language_"+selectedLanguage,side+"StartMessage","",false}) as string;
-                if (string.IsNullOrWhiteSpace(text) && selectedLanguage!="en") text=readText.Invoke(ini,new object[] {"Language_en",side+"StartMessage","",false}) as string;
+                if (!string.IsNullOrWhiteSpace(side)) text=ReadLocalized(ini,selectedLanguage,side+"StartMessage");
                 source="native_start_orders";
+                if (string.IsNullOrWhiteSpace(text)) {text=ReadLocalized(ini,selectedLanguage,"Description");source="published_scenario_description";}
             }
         }
         bool known=!string.IsNullOrWhiteSpace(text) && text!.Length<=MaximumTextUnits;
-        string reason=string.IsNullOrWhiteSpace(text) ? "native_briefing_unavailable" : !known ? "briefing_text_limit" : source=="native_start_orders" ? "native_initial_orders" : "native_side_briefing";
+        string reason=string.IsNullOrWhiteSpace(text) ? "native_briefing_unavailable" : !known ? "briefing_text_limit" : source;
         if (!known) text=null;
         if (text==lastText && reason==lastReason && source==lastSource) return cached;
         var result=new MissionBriefing {Known=text!=null,Source=source,ReasonCode=reason};
         if (text!=null)
         {
-            var chunks=new List<string>();
-            for (int start=0;start<text.Length;)
-            {
-                int count=Math.Min(128,text.Length-start);
-                if (char.IsHighSurrogate(text[start+count-1])) count--;
-                if (count==0 || chunks.Count==64) {result.Known=false;result.ReasonCode="briefing_text_limit";chunks.Clear();break;}
-                chunks.Add(text.Substring(start,count));start+=count;
-            }
-            result.TextChunks=chunks.ToArray();
+            result.TextChunks=Chunks(text,64);
+            if (result.TextChunks.Length==0) {result.Known=false;result.ReasonCode="briefing_text_limit";}
         }
         lastText=text;lastReason=reason;lastSource=source;cached=result;Revision++;
         return result;
+    }
+
+    private string? ReadLocalized(object ini,string selected,string key)
+    {
+        string? text=readText.Invoke(ini,new object[] {"Language_"+selected,key,"",false}) as string;
+        if (string.IsNullOrWhiteSpace(text) && selected!="en") text=readText.Invoke(ini,new object[] {"Language_en",key,"",false}) as string;
+        return text?.Replace("\\n","\n");
+    }
+
+    public MissionReport[] ReleasedIntelligence()
+    {
+        // Intelligence is the published collection. AllIntelligence also holds future reports.
+        if (!(bool)exists.Invoke(null,new object[] {false})! || !(intelligence.Read(instance.Read()) is IList reports)) return Array.Empty<MissionReport>();
+        var result=new List<MissionReport>();
+        for (int i=Math.Max(0,reports.Count-8);i<reports.Count;i++)
+        {
+            object? item=reports[i];if (item==null || !(intelText.Read(item) is string text) || string.IsNullOrWhiteSpace(text)) continue;
+            var report=MissionReport.Create("intel",text,(intelTime.Read(item) as DateTime?)?.ToString("s"));
+            if (report!=null) result.Add(report);
+        }
+        return result.ToArray();
+    }
+
+    internal static string[] Chunks(string text,int limit)
+    {
+        var chunks=new List<string>();
+        for (int start=0;start<text.Length;)
+        {
+            int count=Math.Min(128,text.Length-start);
+            if (char.IsHighSurrogate(text[start+count-1])) count--;
+            if (count==0 || chunks.Count==limit) return Array.Empty<string>();
+            chunks.Add(text.Substring(start,count));start+=count;
+        }
+        return chunks.ToArray();
     }
 }

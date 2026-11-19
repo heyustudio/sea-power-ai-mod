@@ -1,0 +1,73 @@
+using System.Runtime.Serialization;
+using System;
+
+namespace SeaPowerAi.Contracts;
+
+[DataContract]
+public sealed class UnitTacticalState : StrictMessage
+{
+    [DataMember(Name="height_m",EmitDefaultValue=false)] public double? HeightMetres {get;set;}
+    [DataMember(Name="heading_deg",EmitDefaultValue=false)] public double? HeadingDegrees {get;set;}
+    [DataMember(Name="formation_leader_id",EmitDefaultValue=false)] public string? FormationLeaderId {get;set;}
+    [DataMember(Name="is_leader",EmitDefaultValue=false)] public bool? IsLeader {get;set;}
+    [DataMember(Name="on_station",EmitDefaultValue=false)] public bool? OnStation {get;set;}
+    [DataMember(Name="activity_target_track_id",EmitDefaultValue=false)] public string? ActivityTargetTrackId {get;set;}
+    [DataMember(Name="native_actions",EmitDefaultValue=false)] public string[]? NativeActions {get;set;}
+    [DataMember(Name="aircraft",EmitDefaultValue=false)] public AircraftInventory[]? Aircraft {get;set;}
+    [DataMember(Name="silent_running",EmitDefaultValue=false)] public bool? SilentRunning {get;set;}
+    [DataMember(Name="doctrine",EmitDefaultValue=false)] public string? Doctrine {get;set;}
+    [DataMember(Name="activity",EmitDefaultValue=false)] public string? Activity {get;set;}
+    [DataMember(Name="waypoints",EmitDefaultValue=false)] public GeoPoint[]? Waypoints {get;set;}
+    [DataMember(Name="vertical_presets",EmitDefaultValue=false)] public VerticalPreset[]? VerticalPresets {get;set;}
+}
+
+[DataContract]
+public sealed class VerticalPreset : StrictMessage
+{
+    [DataMember(Name="preset_id",IsRequired=true)] public string PresetId {get;set;}="";
+    [DataMember(Name="feet",EmitDefaultValue=false)] public double? Feet {get;set;}
+}
+
+[DataContract]
+public sealed class AircraftInventory : StrictMessage
+{
+    [DataMember(Name="aircraft_id",IsRequired=true)] public string AircraftId {get;set;}="";
+    [DataMember(Name="name",IsRequired=true)] public string Name {get;set;}="";
+    [DataMember(Name="count",IsRequired=true)] public int Count {get;set;}
+    [DataMember(Name="loadouts",IsRequired=true)] public AircraftLoadout[] Loadouts {get;set;}=Array.Empty<AircraftLoadout>();
+}
+
+[DataContract]
+public sealed class AircraftLoadout : StrictMessage
+{
+    [DataMember(Name="loadout_id",IsRequired=true)] public string LoadoutId {get;set;}="";
+    [DataMember(Name="name",IsRequired=true)] public string Name {get;set;}="";
+    [DataMember(Name="available",EmitDefaultValue=false)] public bool? Available {get;set;}
+}
+
+[DataContract]
+public sealed class OwnWeaponInFlight : StrictMessage
+{
+    [DataMember(Name="shot_id",IsRequired=true)] public string ShotId {get;set;}="";
+    [DataMember(Name="launcher_id",IsRequired=true)] public string LauncherId {get;set;}="";
+    [DataMember(Name="name",IsRequired=true)] public string Name {get;set;}="";
+    [DataMember(Name="weapon_type",IsRequired=true)] public string WeaponType {get;set;}="";
+    [DataMember(Name="target_track_id",EmitDefaultValue=false)] public string? TargetTrackId {get;set;}
+    [DataMember(Name="position",EmitDefaultValue=false)] public GeoPoint? Position {get;set;}
+    [DataMember(Name="speed_knots",EmitDefaultValue=false)] public double? SpeedKnots {get;set;}
+    [DataMember(Name="heading_deg",EmitDefaultValue=false)] public double? HeadingDegrees {get;set;}
+    [DataMember(Name="height_m",EmitDefaultValue=false)] public double? HeightMetres {get;set;}
+}
+
+[DataContract]
+public sealed class BattlefieldEvent : StrictMessage
+{
+    [DataMember(Name="sequence",IsRequired=true)] public long Sequence {get;set;}
+    [DataMember(Name="simulation_s",IsRequired=true)] public double SimulationSeconds {get;set;}
+    [DataMember(Name="kind",IsRequired=true)] public string Kind {get;set;}="";
+    [DataMember(Name="shot_id",EmitDefaultValue=false)] public string? ShotId {get;set;}
+    [DataMember(Name="weapon_name",EmitDefaultValue=false)] public string? WeaponName {get;set;}
+    [DataMember(Name="launcher_id",EmitDefaultValue=false)] public string? LauncherId {get;set;}
+    [DataMember(Name="actor_id",EmitDefaultValue=false)] public string? ActorId {get;set;}
+    [DataMember(Name="track_id",EmitDefaultValue=false)] public string? TrackId {get;set;}
+}

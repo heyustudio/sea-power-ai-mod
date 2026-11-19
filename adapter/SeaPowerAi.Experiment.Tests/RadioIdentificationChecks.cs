@@ -10,12 +10,12 @@ namespace SeaPowerAi.Experiment.Tests
     public static class RadioIdentificationChecks
     {
         private static void Check(bool value,string label) {if (!value) throw new Exception("Radio identification: "+label);}
-        private static (SeaPower.Taskforce,SeaPower.Vessel,SeaPower.Vehicle,SeaPower.Vessel,NativePlayerObservationSource,NativeSurfaceNavigation,NativeRadioIdentification) World(bool armed=true)
+        private static (SeaPower.Taskforce,SeaPower.Vessel,SeaPower.Vehicle,SeaPower.Vessel,NativePlayerObservationSource,NativeSurfaceNavigation,NativeRadioIdentification) World(bool armed=true, string? mode=null)
         {
             var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();var caller=new SeaPower.Vessel();side._taskforceUnits.Add(caller);
             var contact=(SeaPower.Vehicle)side.PlottingTable.Vehicles[0]!;var target=new SeaPower.Vessel {Owned=false};target.IdentityName.Value="private target name";
             contact.AllowExecutionTargetRead=true;contact.ExecutionTarget=target;
-            SeaPower.RadioFixture.Reset();var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"authored-radio",allowSurfaceCommands:true,enableRadioIdentification:armed);
+            SeaPower.RadioFixture.Reset();var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"authored-radio",allowSurfaceCommands:true,enableRadioIdentification:armed,surfaceEngagementMode:mode);
             var first=source.Capture();var nav=new NativeSurfaceNavigation(Assembly.GetExecutingAssembly(),source,requireExplicitSelection:true);
             Check(nav.TrySelectActor(first.SceneGeneration,first.Observation!.OwnUnits[0].ActorId,out _),"explicit current owned caller selected");
             return (side,caller,contact,target,source,nav,new NativeRadioIdentification(Assembly.GetExecutingAssembly(),source));
@@ -73,6 +73,28 @@ namespace SeaPowerAi.Experiment.Tests
                 if (change=="no_control") caller.HasControl=false;
                 if (change=="scene_changed") source.Invalidate();
                 Check(!radio.TryRequest(row.SceneGeneration,actor,"track-7001",out _,out _) && SeaPower.RadioFixture.Reveals.Count==0 && SeaPower.Vehicle.ExecutionTargetReads==0,"current authority/contact before native target resolution: "+change);
+            }
+            {
+                var (side,_,first,target,source,nav,radio)=World(mode:NativeSurfaceEngagement.PlatformMode);
+                target._ai!.CurrentCompliance=SeaPower.AI.Compliance.Ignore;
+                SeaPower.Vehicle NewTrack(int track,SeaPower.Vessel contact)=>new SeaPower.Vehicle {Id=track,Table=side.PlottingTable,
+                    ReportingSide=side,AllowExecutionTargetRead=true,ExecutionTarget=contact};
+                side.PlottingTable.Vehicles.Add(NewTrack(7002,new SeaPower.Vessel {Owned=false}));
+                var capture=source.Capture(1000);var row=capture.Observation!;nav.ProjectCapabilities(row);radio.ProjectCapabilities(row);
+                var broker=new SurfaceCommandBroker(nav,radio:radio);broker.Retain(row,1000);
+                var command=SurfaceCommandBrokerChecks.Command(row,"batch-hail");command.Kind=CommandKind.RadioIdentify;
+                command.TrackIds=new[]{"track-7001","track-7099","track-7002"};command.Waypoints=null;command.NavigationPolicy=NavigationPolicy.Unspecified;
+                Check(broker.Submit(ContractJson.Encode(command),1001).Stage==FeedbackStage.Queued,"one wire command queues multiple hails");
+                CommandFeedback? outcome=null;
+                Check(broker.ApplyNext(1002) && broker.TryTakeFeedback(out outcome) && outcome!.Stage==FeedbackStage.Completed &&
+                    outcome.RadioIdentifications![0].Outcome==RadioIdentificationOutcome.NoResponse &&
+                    outcome.RadioIdentifications[1].Outcome==RadioIdentificationOutcome.Unavailable &&
+                    outcome.RadioIdentifications[2].Outcome==RadioIdentificationOutcome.ReplyReceived && ContractValidation.Feedback(outcome)==null,"missing track does not discard the two live outcomes");
+                side.PlottingTable.Vehicles.Remove(first);side.PlottingTable.Vehicles.Add(NewTrack(7003,target));
+                row=source.Capture().Observation!;radio.ProjectCapabilities(row);
+                Check(Array.Find(row.Contacts,c=>c.TrackId=="track-7003")!.Details!.HailAttempted,"re-tracked target still marked as attempted");
+                var retry=radio.RequestBatch(row.SceneGeneration,row.OwnUnits[0].ActorId,new[]{"track-7003"});
+                Check(retry![0].Outcome==RadioIdentificationOutcome.AlreadyAttempted && radio.RequestsIssued==2 && SeaPower.RadioFixture.Reveals.Count==3,"no duplicate attempt after a track-number change");
             }
             Console.WriteLine("Radio-identification checks passed (authored native doubles; no game/hail/model).");
         }

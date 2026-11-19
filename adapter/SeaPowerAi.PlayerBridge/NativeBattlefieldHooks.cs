@@ -1,0 +1,85 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using HarmonyLib;
+using SeaPowerAi.Adapter.Core;
+using SeaPowerAi.Contracts;
+
+namespace SeaPowerAi.PlayerBridge;
+
+/// <summary>Capture released scenario popups and confirmed engine weapon events on the game thread.</summary>
+internal sealed class NativeBattlefieldHooks
+{
+    private const string PatchId="SeaPowerAi.PlayerBridge.Battlefield";
+    private static NativeBattlefieldHooks? active;
+    private readonly Harmony harmony=new Harmony(PatchId);
+    private readonly NativeBattlefieldTelemetry? telemetry;
+    private readonly bool dismiss;
+    private readonly NativeMissionPopup popup;
+    private readonly MethodInfo launch,hit,intercept,destruction;
+    private readonly Queue<object> popupsToDismiss=new Queue<object>();
+    private readonly Queue<MissionReport> published=new Queue<MissionReport>();
+
+    public NativeBattlefieldHooks(Assembly game,NativeBattlefieldTelemetry? telemetry,bool dismiss)
+    {
+        this.telemetry=telemetry;this.dismiss=dismiss;
+        Type reports=game.GetType("SeaPower.TaskforceWeaponReportExtensions",true)!;
+        launch=Require(reports,"RecordWeaponLaunch");hit=Require(reports,"RecordWeaponHitUnit");
+        intercept=Require(game.GetType("SeaPower.Blastzone",true)!,"OnHitWeapon");
+        destruction=Require(game.GetType("SeaPower.ObjectBase",true)!,"destroyObject");
+        popup=new NativeMissionPopup(game);
+    }
+    private static MethodInfo Require(Type type,string name)=>type.GetMethod(name,BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance|BindingFlags.Static)
+        ?? throw new MissingMethodException(type.FullName,name);
+    private void Hook(MethodInfo method,string callback,bool before=false)
+    {
+        var patch=new HarmonyMethod(typeof(NativeBattlefieldHooks).GetMethod(callback,BindingFlags.Static|BindingFlags.NonPublic));
+        if (before) harmony.Patch(method,prefix:patch);else harmony.Patch(method,postfix:patch);
+    }
+    public void Start()
+    {
+        if (ReferenceEquals(active,this)) return;
+        active=this;
+        if (telemetry!=null)
+        {
+            Hook(launch,nameof(OnLaunch));Hook(hit,nameof(OnHit));Hook(intercept,nameof(OnIntercept));Hook(destruction,nameof(OnDestruction),true);
+        }
+        Hook(popup.Factory,nameof(OnPopup));
+    }
+    public void Stop()
+    {
+        if (!ReferenceEquals(active,this)) return;
+        active=null;harmony.UnpatchSelf();popupsToDismiss.Clear();
+    }
+    public void Capture(ObservationEnvelope row)
+    {
+        telemetry?.Capture(row);
+        if (published.Count>0)
+        {
+            var reports=new List<MissionReport>(row.MissionReports ?? Array.Empty<MissionReport>());reports.AddRange(published);
+            row.MissionReports=reports.ToArray();
+        }
+        // The game has opened these popups by now. Invoke their primary action rather
+        // than changing the clock or injecting input into whichever window has focus.
+        while (popupsToDismiss.Count>0)
+            try {popup.Acknowledge(popupsToDismiss.Dequeue());}catch (TargetInvocationException) { }
+    }
+    private static void Try(Action<NativeBattlefieldHooks> record)
+    {
+        if (active==null) return;
+        try {record(active);}catch (Exception error) when (!(error is OutOfMemoryException)) { }
+    }
+    private static void OnLaunch(object __0,object __1)=>Try(h=>h.telemetry?.RecordLaunch(__0,__1));
+    private static void OnHit(object __0,object __1,object __2)=>Try(h=>h.telemetry?.RecordHit(__0,__1,__2));
+    private static void OnIntercept(object __instance,object __0)=>Try(h=>h.telemetry?.RecordIntercept(__instance,__0));
+    private static void OnDestruction(object __instance,object __2)=>Try(h=>{
+        if (__2.ToString()=="Destroyed") h.telemetry?.RecordDestruction(__instance);
+    });
+    private static void OnPopup(object __0,object __result)=>Try(h=>{
+        var report=h.popup.ReadReport(__0);
+        if (report==null) return;
+        if (h.published.Count==8) h.published.Dequeue();
+        h.published.Enqueue(report);
+        if (h.dismiss && __result!=null && h.popupsToDismiss.Count<8) h.popupsToDismiss.Enqueue(__result);
+    });
+}
