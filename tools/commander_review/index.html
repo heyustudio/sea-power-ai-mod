@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Commander Replay</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <span class="brand">Commander Replay</span>
+    <button id="open" class="primary" type="button">Open files</button>
+  </header>
+
+  <main>
+    <header class="session-heading">
+      <div>
+        <h1 id="title">Replay workspace</h1>
+        <p id="sources">Tacview recordings and Terra reviews</p>
+      </div>
+      <p id="recording-time" hidden></p>
+    </header>
+    <div id="status" role="status" hidden></div>
+    <section id="welcome" class="welcome" hidden>
+      <h2>Open a recording or trace</h2>
+      <p>Review the game track, Terra’s decisions, and native execution in one workspace. Files stay on this machine.</p>
+      <button id="open-welcome" type="button" class="primary">Choose files</button>
+    </section>
+    <div id="workspace" class="workspace" hidden>
+      <div class="replay-column">
+        <section id="replay-view" class="panel replay-view" aria-label="Recording replay">
+          <div class="panel-bar chart-bar">
+            <div class="chart-title"><h2>Replay</h2><span class="muted">Recorded view</span></div>
+            <div class="chart-tools">
+              <select id="track-filter" aria-label="Visible tracks">
+                <option value="Units">Units</option><option value="All">All tracks</option><option>Ships</option><option>Aircraft</option><option>Weapons</option>
+              </select>
+              <label class="toggle"><input id="trails" type="checkbox" checked> Trails</label>
+              <button id="fit" type="button">Fit view</button>
+            </div>
+          </div>
+          <div class="map">
+            <canvas id="chart" aria-label="Overhead chart of the Tacview recording. Tracks are also available in Objects."></canvas>
+            <div id="chart-empty" class="chart-empty" hidden><p>No ACMI recording attached.</p><button id="add-recording" type="button">Open files</button></div>
+            <div id="zoom" class="zoom" aria-label="Map zoom">
+              <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+              <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+            </div>
+            <div id="map-key" class="map-key" aria-label="Recorded affiliations">
+              <span><i class="dot allied"></i>Allies</span><span><i class="dot hostile"></i>Enemies</span><span><i class="dot neutral"></i>Neutrals</span>
+            </div>
+            <div id="scale" class="map-scale"><span id="scale-text"></span><i id="scale-line"></i></div>
+          </div>
+        </section>
+
+        <section class="panel playback" aria-label="Timeline">
+          <div class="playbar">
+            <div class="play-controls">
+              <button id="play" type="button" class="primary">Play</button>
+              <button id="back" type="button" aria-label="Back 10 seconds">−10 s</button>
+              <button id="forward" type="button" aria-label="Forward 10 seconds">+10 s</button>
+              <select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option></select>
+            </div>
+            <div class="clock"><output id="clock">00:00</output><span> / </span><span id="end">00:00</span></div>
+          </div>
+          <div class="scrub-row">
+            <input id="scrub" type="range" min="0" max="0" value="0" step="any" aria-label="Replay time">
+          </div>
+          <div id="review-lane" class="review-lane" hidden>
+            <span>Terra reviews</span>
+            <div id="markers" class="markers"></div>
+          </div>
+        </section>
+      </div>
+
+      <section class="panel inspector" aria-label="Review inspector">
+        <nav class="tabs" aria-label="Inspect">
+          <button type="button" data-pane="reviews">Reviews</button>
+          <button type="button" data-pane="execution">Execution</button>
+          <button type="button" data-pane="game">Game logs</button>
+          <button type="button" data-pane="objects">Objects</button>
+        </nav>
+        <div id="inspector" class="inspector-body"></div>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="import">
+    <form id="import-form">
+      <div class="dialog-header"><h2>Open files</h2><button id="close" type="button" aria-label="Close file picker">×</button></div>
+      <p class="muted">Choose the files for one run. Leave any you don’t have blank.</p>
+      <label>Session name <input id="import-title" type="text" placeholder="Optional"></label>
+      <label>Tacview recording <input id="import-recording" type="file" accept=".acmi,.zip,.gz,.txt"></label>
+      <label>Terra trace <input id="import-trace" type="file" accept=".jsonl"></label>
+      <label>Sea Power event log <input id="import-events" type="file" accept=".html,.htm"></label>
+      <label>Sea Power session log <input id="import-session" type="file" accept=".html,.htm"></label>
+      <label>System prompt <input id="import-prompt" type="file" accept=".txt,.md"></label>
+      <details class="alignment">
+        <summary>Clock alignment</summary>
+        <p class="muted">Seconds to add to each source to match the recording. Session log wall times are never synced.</p>
+        <div class="offsets">
+          <label>Terra offset <input id="import-terra-offset" type="number" step="any" value="0" required></label>
+          <label>Game event offset <input id="import-game-offset" type="number" step="any" value="0" required></label>
+        </div>
+      </details>
+      <p id="import-error" class="error" role="alert" hidden></p>
+      <label id="replace-files" class="toggle" hidden><input id="replace" type="checkbox"> Close files not selected above</label>
+      <div class="dialog-actions"><button id="cancel" type="button">Cancel</button><button id="load" type="submit" class="primary">Load workspace</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

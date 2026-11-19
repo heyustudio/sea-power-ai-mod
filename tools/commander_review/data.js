@@ -1,0 +1,121 @@
+const REQUESTS = new Set(['terra_request', 'review_input']);
+const RESPONSES = new Set(['terra_review', 'review_output', 'terra_review_failed']);
+// Match the recorded wire enums in adapter/SeaPowerAi.Contracts/Envelopes.cs.
+const COMMANDS = ['Unknown command', 'Navigate', 'Set speed', 'Cancel own task', 'Engage estimate', 'Engage contact', 'Radio identify', 'Set platform setting'];
+const STAGES = ['Unknown stage', 'Received', 'Queued', 'Task admitted', 'Native task running', 'Actuation applied',
+  'Observed effect', 'Interrupted', 'Completed', 'Cancelled', 'Rejected', 'Expired'];
+
+export const seconds = (...values) => values.find(Number.isFinite) ?? null;
+export const humanize = (value) => String(value ?? '').replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
+
+function promptText(row) {
+  const request = row.request ?? row;
+  if (typeof request.instructions === 'string') return request.instructions;
+  const messages = request.messages ?? request.input;
+  if (!Array.isArray(messages)) return '';
+  return messages.filter(m => ['system', 'developer'].includes(m?.role)).map(m => (
+    typeof m.content === 'string' ? m.content : (Array.isArray(m.content) ? m.content.map(p => p?.text ?? '').join('\n') : '')
+  )).filter(Boolean).join('\n\n');
+}
+
+export function readTrace(text) {
+  const reviews = [], execution = [], scenes = new Set(), snapshots = new Map(), commands = new Map();
+  let pending = null, header = null, skipped = 0, end = 0;
+  for (const [index, raw] of text.replace(/^\ufeff/, '').split(/\r?\n/).entries()) {
+    if (!raw.trim()) continue;
+    let row;
+    try { row = JSON.parse(raw); } catch { skipped++; continue; }
+    if (!row || typeof row !== 'object' || Array.isArray(row)) { skipped++; continue; }
+    const line = index + 1;
+    const event = row.event;
+    let time = seconds(row.simulation_s, row.feedback?.simulation_s, row.start_sim_s);
+    const snapshot = row.snapshot_sequence !== undefined;
+    const scene = row.scene_generation ?? row.context?.current_snapshot?.scene_generation ?? row.feedback?.scene_generation;
+    if (snapshot) snapshots.set(`${scene}:${row.snapshot_sequence}`, time);
+    if (REQUESTS.has(event)) {
+      time ??= seconds(row.context?.current_snapshot?.simulation_s);
+      pending = { number: reviews.length + 1, line, time, input: row.context ?? row.request?.input ?? row.input,
+        prompt: promptText(row), request: row, response: null, admission: null };
+      reviews.push(pending);
+    } else if (RESPONSES.has(event)) {
+      if (pending) {
+        pending.response = row;
+        pending = null;
+      } else {
+        reviews.push({ number: reviews.length + 1, line, time, input: null, prompt: '', request: null, response: row, admission: null });
+      }
+    } else if (event === 'review_admission') {
+      const review = reviews.at(-1);
+      if (review?.response && review.time === time && !review.admission) review.admission = row;
+    } else if (row.terra_trace_format || event === 'pilot_start') {
+      header = row;
+    } else {
+      const command = row.command, feedback = row.feedback ?? row;
+      let kind = 'Host', label = humanize(event ?? row.reason_code ?? 'Run metadata');
+      let citedTime = false;
+      if (snapshot) {
+        kind = 'Snapshot';
+        label = `Snapshot ${row.snapshot_sequence}`;
+      } else if (command) {
+        kind = 'Command';
+        label = COMMANDS[command.kind] ?? humanize(command.kind ?? event);
+        if (command.command_id !== undefined) commands.set(`${command.scene_generation}:${command.command_id}`, label);
+        if (time === null) {
+          time = snapshots.get(`${command.scene_generation}:${command.source_snapshot_sequence}`) ?? null;
+          citedTime = time !== null;
+        }
+      } else if (feedback.command_id !== undefined) {
+        kind = 'Feedback';
+        const stage = STAGES[feedback.stage] ?? humanize(feedback.stage ?? 'Native feedback');
+        const commandLabel = commands.get(`${scene}:${feedback.command_id}`);
+        label = commandLabel ? `${stage} · ${commandLabel}` : stage;
+      }
+      execution.push({ line, kind, label, time, citedTime, row });
+    }
+    // An untimed scene invalidation at shutdown is not a second timed run.
+    if (time !== null && scene !== undefined) scenes.add(scene);
+    end = Math.max(end, time ?? 0);
+  }
+  if (!header && !reviews.length && !execution.some(e => e.kind === 'Snapshot' || e.kind === 'Command')) {
+    throw new Error('No Terra reviews or execution records found in this JSONL file.');
+  }
+  return { reviews, execution, header, skipped, end, multipleScenes: scenes.size > 1 };
+}
+
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+const plain = (value) => value.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]*>/g, '').replace(
+  /&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (whole, entity) => {
+    if (!entity.startsWith('#')) return ENTITIES[entity.toLowerCase()];
+    const code = /^#x/i.test(entity) ? parseInt(entity.slice(2), 16) : Number(entity.slice(1));
+    return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+  },
+).trim();
+
+export function readGameLog(text) {
+  const entries = [];
+  for (const match of text.matchAll(/<div\s+class=["']fd\s+([^"']+)["'][^>]*>([\s\S]*?)<\/div>/gi)) {
+    const [, fallback, body] = match;
+    const stamp = plain(body).match(/^\[([\d\s:.\/-]+)\]\s*([\s\S]*)$/);
+    if (!stamp) continue;
+    const [, wallTime, message] = stamp;
+    const event = message.match(/^\[([^\]]+)\]\s+\[\d+\]\s+(\d+:\d\d(?::\d\d)?)\s+([\s\S]*)$/);
+    const time = event ? event[2].split(':').reduce((a, n) => a * 60 + Number(n), 0) : null;
+    entries.push({ wallTime, time, category: event?.[1] ?? fallback, message: event?.[3] ?? message });
+  }
+  if (!entries.length) throw new Error('No Sea Power log records found in this HTML file.');
+  return entries;
+}
+
+export function replayTime(time, offset, start, end) {
+  if (time === null) return null;
+  const aligned = time + offset;
+  return aligned >= start && aligned <= end ? aligned : null;
+}
+
+export function formatTime(time) {
+  if (time === null) return '—';
+  const value = Math.floor(Math.abs(time));
+  const hours = Math.floor(value / 3600), mins = Math.floor(value / 60) % 60, secs = value % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${time < 0 ? '−' : ''}${hours ? `${pad(hours)}:` : ''}${pad(mins)}:${pad(secs)}`;
+}
