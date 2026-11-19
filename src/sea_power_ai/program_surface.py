@@ -4,7 +4,7 @@ import math
 
 from .command_program import AUX_ORDERS,ENGAGEMENTS,PLATFORM_ENGAGEMENTS,PLATFORM_ORDERS,RADIO_OUTCOMES,OperationFeedback,ProgramError,Scope
 from .commander import distance_nmi
-from .surface_bridge import GUIDED_MODES,SALVO_MODE,PLATFORM_MODE,SALVO_REQUEST_LIMIT,SALVO_ROUND_LIMIT,command_actors,engagement_mode,radio_mode
+from .surface_bridge import GUIDED_MODES,SALVO_MODE,PLATFORM_MODE,SALVO_REQUEST_LIMIT,SALVO_ROUND_LIMIT,command_actors,engagement_mode,launchable_aircraft,radio_mode
 from .transport import Message,MessageKind
 
 MOTION_HISTORY_FRAMES=8
@@ -45,7 +45,7 @@ class SurfaceProgramApi:
             gun_weapons=frozenset((u['actor_id'],w['weapon_id']) for u in snapshot['own_units'] if u['actor_id'] in actors and u.get('surface_weapons',{}).get('known') for w in u['surface_weapons']['entries'] if w.get('gun_window_sim_s')),
             settings=frozenset((u['actor_id'],s['setting_id']) for u in snapshot['own_units'] if u['actor_id'] in actors for s in u.get('platform_controls',{}).get('settings',[])),
             aircraft_loadouts=frozenset((u['actor_id'],a['aircraft_id'],fit['loadout_id']) for u in snapshot['own_units'] if u['actor_id'] in actors
-                for a in u.get('tactical_state',{}).get('aircraft',[]) for fit in a['loadouts']),
+                for a in launchable_aircraft(u.get('tactical_state',{})) for fit in a['loadouts']),
             vertical_presets=frozenset((u['actor_id'],preset['preset_id']) for u in snapshot['own_units'] if u['actor_id'] in actors
                 for preset in u.get('tactical_state',{}).get('vertical_presets',[])),
             engagement_tracks=frozenset(c['track_id'] for c in snapshot['contacts'] if self.engagement_mode and c['location_kind']==1 and c.get('position_estimate') is not None and

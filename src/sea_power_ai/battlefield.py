@@ -1,6 +1,7 @@
 """Compact commander view of admitted game reports, not a second simulation."""
 from .command_program import OBJECTIVE_STATES
 from .readonly_bridge import CONTACT_AFFILIATIONS
+from .surface_bridge import launchable_aircraft
 
 OBJECTIVES = {value: name for name, value in OBJECTIVE_STATES.items()}
 IDENTIFICATION = ('unknown', 'detected', 'classified', 'identified')
@@ -37,6 +38,7 @@ def known_entries(report):
 def unit_view(unit, motion, actions):
     controls = unit.get('platform_controls', {})
     tactical = dict(unit.get('tactical_state', {}))
+    if 'aircraft' in tactical:tactical['aircraft']=list(launchable_aircraft(tactical))
     height = tactical.pop('height_m',None)
     if height is not None and unit['kind']==2:
         tactical['depth_ft']=round(max(0,-height*3.28084),1)
@@ -64,6 +66,8 @@ def contact_view(contact, motion, marks):
                 unit_class=classification.get('label'), name=classification.get('detail_label'), age_sim_s=contact['age_sim_s'])
     for key in ('position_estimate', 'uncertainty_ellipse', 'bearing_sector'):
         if key in contact:item[key] = contact[key]
+    if 'uncertainty_ellipse' in item and item['uncertainty_ellipse'].get('confidence_probability') is None:
+        item['uncertainty_ellipse'] = {key:value for key,value in item['uncertainty_ellipse'].items() if key!='confidence_probability'}
     for key in ('reported_type','radar_echo_size','reported_height_ft','hail_attempted'):
         if key in details:item[key]=details[key]
     if details.get('reported_type')=='submarine' and 'reported_height_ft' in item:
@@ -73,8 +77,10 @@ def contact_view(contact, motion, marks):
     if track in marks:item['commander_mark'] = marks[track]
     reported = contact.get('reported_motion')
     if reported:item['sensor_speed_estimate'] = dict(knots=reported['speed_knots'], associated_state_age_sim_s=reported['state_age_sim_s'])
-    if motion.get('apparent_speed_knots') is not None:
-        item['plot_motion_estimate'] = {key: value for key, value in motion.items() if key != 'track_id'}
+    if (speed := motion.get('apparent_speed_knots')) is not None:
+        course = motion.get('course_over_ground_estimate_true_deg')
+        item['plot_motion_estimate'] = dict(apparent_speed_knots=round(speed,1),
+            course_over_ground_estimate_true_deg=None if course is None else round(course)%360)
     return item
 
 

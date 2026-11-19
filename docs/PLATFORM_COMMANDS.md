@@ -64,6 +64,8 @@ Platform reviews show mission areas, own positions, and queued waypoints without
 
 Action descriptions and fixed order caps are part of the system prompt. The live report still carries each actor's available actions, carried stores, and the remaining engagement-request budget.
 
+Terra's contact report shows only rounded apparent speed and estimated course from plot motion; directly reported sensor speed stays separate. The latest plot age and ellipse geometry remain visible, but an unknown ellipse confidence probability is omitted. Flight-deck options shown to Terra omit types with zero aircraft and fits that the deck cannot currently supply for one launch. The game still checks the requested count and readiness when executing an order.
+
 Red Sea v18 stopped before the bridge connected: the popup hook tried to bind `Window.CloseWindowNow` on `Modal`, which is not a `Window`. No Terra calls or orders occurred. Sea Power was closed and all 24 temporary install files were rolled back; the preservation check found no changed saves, settings, prior logs, or mission source. The hook now uses the popup's primary `ActionCommand`. The shared binding is covered by the installed-build metadata probe and an authored modal regression; dismissal in the running game remains to be tested.
 
 ### Red Sea v19

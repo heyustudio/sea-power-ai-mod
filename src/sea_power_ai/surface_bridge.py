@@ -24,6 +24,14 @@ OWN={'actor_id','kind','position','speed_knots','movement_owner','formation_cont
      'maximum_waypoints','speed','maximum_speed_knots','exclusive_navigation_handoff','cancel_own_task','owned_tasks_known','owned_tasks'}
 
 
+def launchable_aircraft(state):
+    for aircraft in state.get('aircraft',[]):
+        if aircraft['count']<=0:continue
+        # Older platform snapshots did not include native availability per loadout.
+        fits=[{'loadout_id':fit['loadout_id'],'name':fit['name']} for fit in aircraft['loadouts'] if fit.get('available',True)]
+        if fits:yield dict(aircraft,loadouts=fits)
+
+
 def command_actors(profile):
     settings=profile.get('native_settings')
     if type(settings) is not list or len(settings)!=11+int(objective_mode(profile))+int(briefing_mode(profile))+int(engagement_mode(profile) is not None)+int(radio_mode(profile)):raise TransportError('surface_profile_settings_required')

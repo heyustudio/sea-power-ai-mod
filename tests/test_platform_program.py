@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from sea_power_ai.battlefield import contact_view,unit_view
 from sea_power_ai.command_program import Execution,OperationFeedback,ProgramError,compile_program
 from sea_power_ai.game_reference import GameReference
 from sea_power_ai.program_surface import SurfaceProgramApi
@@ -30,6 +31,40 @@ def platform_fixture():
 
 
 class PlatformProgramTests(unittest.TestCase):
+    def test_contact_motion_summary_keeps_estimates_and_omits_unknown_confidence(self):
+        _,row=platform_fixture();contact=row['contacts'][0]
+        ellipse=dict(semi_major_nmi=1.5,semi_minor_nmi=.5,major_axis_true_deg=90,confidence_probability=None)
+        contact['uncertainty_ellipse']=ellipse
+        contact['reported_motion']=dict(speed_knots=7,state_age_sim_s=2)
+        motion=dict(apparent_speed_knots=6.504290598740608,course_over_ground_estimate_true_deg=317.8350043522079,
+                    status='apparent_plot_motion',sample_duration_sim_s=59.6,displacement_nmi=.1077)
+        view=contact_view(contact,motion,{})
+        self.assertEqual(view['plot_motion_estimate'],dict(apparent_speed_knots=6.5,course_over_ground_estimate_true_deg=318))
+        self.assertEqual(view['sensor_speed_estimate']['knots'],7)
+        self.assertEqual(view['age_sim_s'],contact['age_sim_s'])
+        self.assertEqual(view['uncertainty_ellipse'],dict(semi_major_nmi=1.5,semi_minor_nmi=.5,major_axis_true_deg=90))
+        self.assertIsNone(ellipse['confidence_probability'])
+        self.assertNotIn('plot_motion_estimate',contact_view(contact,{},{}))
+        ellipse['confidence_probability']=.95
+        still=contact_view(contact,dict(apparent_speed_knots=0,course_over_ground_estimate_true_deg=None),{})
+        self.assertEqual(still['plot_motion_estimate'],dict(apparent_speed_knots=0,course_over_ground_estimate_true_deg=None))
+        self.assertEqual(still['uncertainty_ellipse']['confidence_probability'],.95)
+
+    def test_report_and_program_scope_only_offer_stocked_aircraft_and_available_fits(self):
+        profile,row=platform_fixture();unit=row['own_units'][0];actor=unit['actor_id']
+        valid=dict(loadout_id='loadout-0',name='Patrol',available=True)
+        unavailable=dict(loadout_id='loadout-1',name='Strike',available=False)
+        aircraft=[dict(aircraft_id='patrol',name='Patrol aircraft',count=2,loadouts=[valid,unavailable]),
+                  dict(aircraft_id='sold-out',name='Unavailable aircraft',count=0,loadouts=[valid]),
+                  dict(aircraft_id='unprovisioned',name='No usable fits',count=1,loadouts=[unavailable])]
+        unit['tactical_state']=dict(native_actions=['launch_aircraft'],aircraft=aircraft)
+        session=SurfaceSession(HASH);session.consume(frame(MessageKind.PROFILE,profile))
+        session.consume(frame(MessageKind.OBSERVATION,row))
+        self.assertEqual(unit_view(unit,{},['launch_aircraft'])['aircraft'],
+                         [dict(aircraft_id='patrol',name='Patrol aircraft',count=2,loadouts=[dict(loadout_id='loadout-0',name='Patrol')])])
+        self.assertEqual(SurfaceProgramApi(profile).scope(row).aircraft_loadouts,{(actor,'patrol','loadout-0')})
+        self.assertEqual(unit['tactical_state']['aircraft'],aircraft)
+
     def test_batch_hail_exposes_separate_track_outcomes_to_program(self):
         profile,row=platform_fixture();actor=row['own_units'][0]['actor_id'];first=row['contacts'][0]['track_id'];second='track-7022'
         profile['native_settings'].append({'code':'radio_identification','known':True,'value':RADIO_MODE})

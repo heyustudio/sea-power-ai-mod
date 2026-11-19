@@ -17,7 +17,7 @@ public sealed class NativeCompanionOrders
     private readonly Member controllable,hasControl,destroyed,airborne,helicopterAirborne,parameters,deck,inventory,launchesDisabled,aircraftFile,
         aircraftName,aircraftCount,loadouts,loadoutName,loadoutLabel,squadrons,squadronCount,squadronName,callsigns,vehicleIndex,squadronIndex,
         loadoutIndex,launchCount,formation,isLeader,root,cavitationForbidden,cavitationValue,weaponStatus,airParams,helicopterParams,airHeights,helicopterHeights;
-    private readonly MethodInfo launch,setDepth,airHeight,helicopterHeight,returnToStation,appendWaypoint,deleteWaypoint,setPosture,setKnots,knots,toFeet;
+    private readonly MethodInfo launch,canLaunchVehicle,setDepth,airHeight,helicopterHeight,returnToStation,appendWaypoint,deleteWaypoint,setPosture,setKnots,knots,toFeet;
     private readonly ConstructorInfo makePoint;
     private readonly object noHeightChange;
     private readonly Dictionary<string,object> issuedWaypoints=new Dictionary<string,object>();
@@ -38,6 +38,7 @@ public sealed class NativeCompanionOrders
         loadoutName=Bind(fit,"Name");loadoutLabel=Bind(fit,"DisplayName");squadronName=Bind(squadron,"_name");squadronCount=Bind(squadron,"Numbers");callsigns=Bind(squadron,"Callsigns");
         vehicleIndex=Bind(launchParameters,"_vehicleIndex");squadronIndex=Bind(launchParameters,"_squadronIndex");loadoutIndex=Bind(launchParameters,"_loadoutIndex");launchCount=Bind(launchParameters,"_launchCount");
         launch=Method(actor,"FlightDeckLaunchUnit",typeof(string),launchParameters,typeof(string),typeof(bool),typeof(string));
+        canLaunchVehicle=Method(deck.ValueType,"CanLaunchVehicle",fit,typeof(int));
         airParams=Bind(airplane,"Ap");helicopterParams=Bind(helicopter,"_hp");airHeights=Bind(airParams.ValueType,"_presetAltitudes");helicopterHeights=Bind(helicopterParams.ValueType,"_presetAltitudes");
         airHeight=Method(airplane,"setPresetHeight",typeof(int),typeof(bool));helicopterHeight=Method(helicopter,"setPresetHeight",typeof(int),typeof(bool));
         setDepth=Method(submarine,"setPresetDepth",typeof(int),typeof(bool));
@@ -71,7 +72,7 @@ public sealed class NativeCompanionOrders
             if (flightDeck!=null)
             {
                 state.Aircraft=Manifest(flightDeck);
-                if (!(bool)destroyed.Read(actor)! && !(bool)launchesDisabled.Read(flightDeck)! && Array.Exists(state.Aircraft,a=>a.Count>0 && a.Loadouts.Length>0)) operations.Add("launch_aircraft");
+                if (!(bool)destroyed.Read(actor)! && Array.Exists(state.Aircraft,a=>a.Count>0 && Array.Exists(a.Loadouts,fit=>fit.Available==true))) operations.Add("launch_aircraft");
             }
             if (Ready(actor))
             {
@@ -109,13 +110,16 @@ public sealed class NativeCompanionOrders
             if (result.Count==32) break;
             string? id=aircraftFile.Read(type) as string,label=aircraftName.Read(type) as string;
             if (id==null || !AircraftIdPattern.IsMatch(id) || !ContractValidation.DisplayText(label) || label!.Length>128 || !(loadouts.Read(type) is IList fits)) continue;
+            int count=Math.Max(0,(int)aircraftCount.Read(type)!);
             var choices=new List<AircraftLoadout>();
             for (int i=0;i<Math.Min(32,fits.Count);i++)
             {
                 string? title=loadoutLabel.Read(fits[i]) as string;
-                if (ContractValidation.DisplayText(title) && title!.Length<=128) choices.Add(new AircraftLoadout {LoadoutId="loadout-"+i,Name=title!});
+                if (ContractValidation.DisplayText(title) && title!.Length<=128)
+                    choices.Add(new AircraftLoadout {LoadoutId="loadout-"+i,Name=title!,
+                        Available=count>0 && (bool)canLaunchVehicle.Invoke(flightDeck,new[]{fits[i],(object)1})!});
             }
-            result.Add(new AircraftInventory {AircraftId=id!,Name=label!,Count=Math.Max(0,(int)aircraftCount.Read(type)!),Loadouts=choices.ToArray()});
+            result.Add(new AircraftInventory {AircraftId=id!,Name=label!,Count=count,Loadouts=choices.ToArray()});
         }
         return result.ToArray();
     }

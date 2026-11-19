@@ -226,8 +226,8 @@ def validate_observation(row, profile):
                 fields(entry,{'aircraft_id','name','count','loadouts'})
                 if not token(entry['aircraft_id']) or not display_text(entry['name']) or not integer(entry['count']) or type(entry['loadouts']) is not list or len(entry['loadouts'])>32:raise TransportError('invalid_aircraft_inventory')
                 for fit in entry['loadouts']:
-                    fields(fit,{'loadout_id','name'})
-                    if not token(fit['loadout_id']) or not display_text(fit['name']):raise TransportError('invalid_aircraft_loadout')
+                    fields(fit,{'loadout_id','name'},{'available'})
+                    if not token(fit['loadout_id']) or not display_text(fit['name']) or ('available' in fit and type(fit['available']) is not bool):raise TransportError('invalid_aircraft_loadout')
         if 'identity' in unit:own_identity(unit['identity'])
         if not token(unit["actor_id"]) or unit["actor_id"] in actors or type(unit["kind"]) is not int or unit["kind"] not in range(6): raise TransportError("invalid_own_actor")
         actors.add(unit["actor_id"]); point(unit["position"])
