@@ -32,8 +32,41 @@ public static class SurfaceCommandBrokerChecks
         MaxSnapshotWallAgeMs=10000,ValidUntilSimulationSeconds=snapshot.SimulationSeconds+10,Kind=CommandKind.Navigate,
         NavigationPolicy=NavigationPolicy.AllowNativeTacticalDeviations,Waypoints=new[] {new GeoPoint {LatitudeDegrees=30.01,LongitudeDegrees=40.02}}};
     private static CommandFeedback Submit(SurfaceCommandBroker broker,CommandEnvelope command,long now=1001)=>broker.Submit(ContractJson.Encode(command),now);
+    private static void ControllerInterruptionReleasesOnlyOwnedWaypoint()
+    {
+        var (ship,_,broker,snapshot)=World();var command=Command(snapshot);
+        var original=new SeaPower.GoToWaypointTask {_baseObject=ship,status=NodeCanvas.Framework.Status.Running};
+        original._setCourse.value=false;original._setTurn.value=false;original._toCurrentPosition.value=false;
+        original._waypointGeoPos.value=new SeaPower.GeoPosition(31,41);
+        var originalNode=new NodeCanvas.BehaviourTrees.ActionNode {task=original};
+        var originalConnection=new NodeCanvas.Framework.Connection {targetNode=originalNode};
+        ship._userRoot.outConnections.Add(originalConnection);ship.CommandPosition=original._waypointGeoPos.value;
+        Check(Submit(broker,command).Stage==FeedbackStage.Queued && broker.ApplyNext(1002),"waypoint over retained native route applies once");
+        Check(broker.TryTakeFeedback(out var admitted) && admitted!.Stage==FeedbackStage.TaskAdmitted,"waypoint admitted before controller interruption");
+        var owned=(SeaPower.GoToWaypointTask)((NodeCanvas.BehaviourTrees.ActionNode)ship._userRoot.outConnections[0].targetNode).task;
+        owned.status=NodeCanvas.Framework.Status.Running;ship.CommandPosition=owned._waypointGeoPos.value;
+        Check(broker.PollNative() && broker.TryTakeFeedback(out var running) && running!.Stage==FeedbackStage.NativeTaskRunning &&
+            running.TaskId==admitted!.TaskId,"same admitted waypoint confirmed Running before takeover");
+
+        var competingController=new object();ship.StateMachine.CurrentState=competingController;
+        // Only the controller changes. The matching command position still makes exact deletion safe.
+        Check(broker.PollNative(),"competing native controller interrupts the owned waypoint");
+        Check(broker.TryTakeFeedback(out var interrupted),"interruption reaches worker feedback");
+        var update=ContractJson.Decode<CommandFeedback>(ContractJson.Encode(interrupted!));
+        Check(ContractValidation.Feedback(update)==null && update.Stage==FeedbackStage.Interrupted && update.TaskId==admitted!.TaskId &&
+            update.ReasonCode=="native_interruption_exact_task_released" && update.InterruptionCheck=="movement_owner_not_native_route",
+            "pre-cleanup check survives worker copy and wire roundtrip, separately from exact release");
+        Check(ship._userRoot.DeleteCalls==1 && ship._userRoot.outConnections.Count==1 && ReferenceEquals(ship._userRoot.outConnections[0],originalConnection) &&
+            ReferenceEquals(originalNode.task,original) && original.status==NodeCanvas.Framework.Status.Running &&
+            ReferenceEquals(ship.StateMachine.CurrentState,competingController),"exact release preserves native route work and competing controller");
+        var replay=Submit(broker,command);
+        Check(replay.Stage==FeedbackStage.Interrupted && replay.InterruptionCheck==update.InterruptionCheck &&
+            !broker.ApplyNext(1003) && !broker.PollNative() && !broker.TryTakeFeedback(out _) &&
+            ship._userRoot.AddCalls==1 && ship._userRoot.DeleteCalls==1,"duplicate and later poll never reissue or delete again");
+    }
     public static void Run()
     {
+        ControllerInterruptionReleasesOnlyOwnedWaypoint();
         var (ship,source,broker,snapshot)=World();var command=Command(snapshot);
         var receipt=Submit(broker,command);
         Check(receipt.Stage==FeedbackStage.Queued && receipt.TaskId==null && ship._userRoot.AddCalls==0,"worker admission cannot execute native work or claim native admission");

@@ -2,12 +2,15 @@
 import asyncio
 import json
 from pathlib import Path
+import ssl
 import sys
 import tempfile
 import unittest
+from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 from sea_power_ai.terra_provider import ProviderError,TerraClient,TerraSettings,read_settings
+from sea_power_ai.surface_bridge import SALVO_MODE
 from test_command_program import example
 from test_theater import review
 
@@ -26,12 +29,26 @@ class FakeClient(TerraClient):
 
 
 class TerraProviderTests(unittest.IsolatedAsyncioTestCase):
+    def test_only_salvo_profile_expands_contact_rounds_in_request_schema(self):
+        client=FakeClient()
+        for profile in (None,{'mode':SALVO_MODE}):
+            body,_=client.assemble({'engagement_profile':profile})
+            rules=json.loads(body)['text']['format']['schema']['$defs']['node']['anyOf']
+            rounds={rule['properties']['operation']['enum'][0]:rule['properties']['rounds']['enum']
+                    for rule in rules if 'rounds' in rule['properties']}
+            self.assertEqual(rounds['engage_estimate'],[1])
+            self.assertEqual(rounds['engage_contact'],list(range(1,9)) if profile else [1])
+
     async def test_medium_strict_program_schema_and_complete_context_accounting(self):
         client=FakeClient(live=True,maximum_requests=1)
         context={'directives':'Authored mission','current_snapshot':{'simulation_s':60},'memory':[{'historical':True,'text':'Prior assumption.'}]}
         result=await client.review(context);body=client.body
         self.assertEqual(body['reasoning'],{'effort':'medium'});self.assertTrue(body['text']['format']['strict'])
         self.assertIn('program',body['text']['format']['schema']['$defs']);self.assertIn('Prior assumption.',body['input'][0]['content'])
+        self.assertIn('Exact waypoint release confirms cleanup only',body['instructions'])
+        self.assertIn('navigation.availability=2 (eligible)',body['instructions'])
+        self.assertIn('check material changes in side reports, own state and objective risk',body['instructions'])
+        self.assertIn('New contact reports do not by themselves require engagement.',body['instructions'])
         self.assertFalse(body['store']);self.assertNotIn('previous_response_id',body)
         self.assertNotIn(settings().api_key,json.dumps(body));self.assertNotIn(settings().api_key,repr(settings()))
         self.assertGreater(result.input_upper_bound_tokens,len(json.dumps(context)))
@@ -64,6 +81,24 @@ class TerraProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.output_info['output_text_chars'],0)
         self.assertNotIn('authored opaque placeholder',json.dumps(raised.exception.output_info))
         self.assertIsNotNone(raised.exception.elapsed_ms)
+
+    async def test_transport_failure_reports_phase_without_raw_errors_or_retry(self):
+        private_detail='private socket error detail'
+        for phase in ('connect_or_tls','request_write','response_read'):
+            with self.subTest(phase=phase),patch('sea_power_ai.azure_http.asyncio.open_connection',new_callable=AsyncMock) as connect:
+                reader=Mock(readline=AsyncMock());writer=Mock(drain=AsyncMock(),wait_closed=AsyncMock())
+                connect.return_value=(reader,writer)
+                if phase=='connect_or_tls':connect.side_effect=ssl.SSLEOFError(private_detail)
+                elif phase=='request_write':writer.drain.side_effect=ConnectionResetError(private_detail)
+                else:reader.readline.side_effect=ConnectionResetError(private_detail)
+                client=TerraClient(settings(),live=True)
+                with self.assertRaises(ProviderError) as raised:await client.review({})
+                self.assertEqual(str(raised.exception),'provider_'+phase+'_failed_no_retry')
+                self.assertIsNotNone(raised.exception.elapsed_ms)
+                self.assertEqual(raised.exception.usage,{})
+                self.assertEqual(client.requests,1);connect.assert_awaited_once()
+                if phase=='connect_or_tls':writer.write.assert_not_called()
+                else:writer.write.assert_called_once();writer.close.assert_called_once()
 
     def test_saved_settings_names_load_without_decision1_configuration(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -9,9 +9,11 @@ public sealed class SurfaceWeapon : StrictMessage
     [DataMember(Name="weapon_id",IsRequired=true)] public string WeaponId {get;set;}="";
     [DataMember(Name="label",IsRequired=true)] public string? Label {get;set;}
     [DataMember(Name="available_rounds",IsRequired=true)] public int? AvailableRounds {get;set;}
+    [DataMember(Name="also_air_defense",EmitDefaultValue=false)] public bool AlsoAirDefense {get;set;}
+    [DataMember(Name="gun_window_sim_s",EmitDefaultValue=false)] public int GunWindowSeconds {get;set;}
 }
 
-/// <summary>Supported owned point-launch missile entries only, not a complete loadout.</summary>
+/// <summary>Supported owned surface engagement entries only, not a complete loadout.</summary>
 [DataContract]
 public sealed class SurfaceWeapons : StrictMessage
 {

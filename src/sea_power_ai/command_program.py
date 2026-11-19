@@ -12,6 +12,7 @@ import uuid
 
 from .readonly_bridge import CONTACT_AFFILIATIONS,integer,number,token
 from .commander import distance_nmi
+from .surface_bridge import GUN_WINDOW_SIM_S
 
 OPERATIONS=('navigate','release','engage_estimate','engage_contact','radio_identify')
 RADIO_OUTCOMES=('unavailable','communication_failed','no_response','refused','reply_received','effects_unconfirmed')
@@ -40,6 +41,8 @@ class Scope:
     weapons:frozenset[tuple[str,str]]=frozenset()
     engagement_tracks:frozenset[str]=frozenset()
     radio_tracks:frozenset[str]=frozenset()
+    maximum_engagement_rounds:int=1
+    gun_weapons:frozenset[tuple[str,str]]=frozenset()
 
 
 @dataclass(frozen=True)
@@ -90,6 +93,7 @@ class Node:
     no:Node|None=None
     track_id:str=''
     weapon_id:str=''
+    rounds:int=1
 
 
 @dataclass(frozen=True)
@@ -211,10 +215,11 @@ def compile_program(raw,scope:Scope)->Program:
                 return Node(kind,operation=operation,actor_id=actor(value['actor_id']),track_id=value['track_id'],result=result)
             if operation in ('engage_estimate','engage_contact'):
                 owner=actor(value['actor_id'])
-                if type(value['rounds']) is not int or value['rounds']!=1:raise ProgramError('finite_round_limit')
+                if type(value['rounds']) is not int or not 1<=value['rounds']<=(scope.maximum_engagement_rounds if operation=='engage_contact' else 1):raise ProgramError('finite_round_limit')
                 if _name(value['track_id']) not in scope.engagement_tracks:raise ProgramError('contact_not_permitted')
                 if (owner,_name(value['weapon_id'])) not in scope.weapons:raise ProgramError('weapon_not_grounded')
-                return Node(kind,operation=operation,actor_id=owner,result=result,track_id=value['track_id'],weapon_id=value['weapon_id'])
+                if (owner,value['weapon_id']) in scope.gun_weapons and value['rounds']!=1:raise ProgramError('gun_request_requires_one_window')
+                return Node(kind,operation=operation,actor_id=owner,result=result,track_id=value['track_id'],weapon_id=value['weapon_id'],rounds=value['rounds'])
             reference=_name(value['task_result']);references.append((reference,'owned_resource'))
             return Node(kind,operation=operation,result=result,task_result=reference)
         if kind=='wait':
@@ -243,6 +248,8 @@ class OperationFeedback:
     reason:str=''
     resource_released:bool=False
     radio_outcome:str|None=None
+    interruption_check:str|None=None
+    simulation_s:float|None=None
 
 
 @dataclass
@@ -272,6 +279,8 @@ class Execution:
         self.events=deque(maxlen=32);self.stack=[program.body];self.pending=None;self.wait_started=None
         self.command_count=0;self.final_phase='completed';self.cleanup_attempted=set()
         self.wait_timeout_fallbacks=0
+        self.draining_gun=None;self.gun_drain_started_wall=None
+        self.last_terminal_feedback_sim=self.start_sim
 
     def _event(self,kind,**values):self.events.append({'event':kind,**values})
 
@@ -279,6 +288,11 @@ class Execution:
         result=self.commands.get(event.command_id)
         if result is None:return
         if result.state=='cancelled':return
+        if event.simulation_s is not None and event.state in ('completed','cancelled','rejected'):
+            self.last_terminal_feedback_sim=max(self.last_terminal_feedback_sim,event.simulation_s)
+        exact_route_release=(result.operation=='navigate' and event.resource_released and
+            event.task_id is not None and event.task_id==result.task_id and self.owned.get(event.task_id)==result.actor_id and
+            event.reason=='native_interruption_exact_task_released' and event.interruption_check=='movement_owner_not_native_route')
         result.state=event.state;result.reason=event.reason
         if event.radio_outcome is not None:result.radio_outcome=event.radio_outcome
         if event.task_id is not None:result.task_id=event.task_id
@@ -290,9 +304,19 @@ class Execution:
                     other.state='cancelled' if event.state=='cancelled' else event.state;other.reason=event.reason;other.resource_released=True
         if event.state!='pending' and self.pending==event.command_id:self.pending=None
         self._event('native_result',command_id=event.command_id,state=event.state,reason=event.reason)
-        if event.state=='interrupted':self.stop('radio_effects_unconfirmed' if result.operation=='radio_identify' else 'native_task_interrupted')
+        if event.state=='interrupted':
+            live_gun=None
+            if self.phase=='running' and self.pending is None and exact_route_release:
+                # Only preserve an exact, already active mount on the same actor. A
+                # queued request or uncertain cleanup does not qualify for the drain.
+                live_gun=next((r.task_id for r in self.results.values() if r.actor_id==result.actor_id and
+                    r.operation=='engage_contact' and r.state=='running' and r.reason=='native_gun_mount_active_not_effect_proof' and
+                    self.owned.get(r.task_id)==r.actor_id and r.task_id not in self.cleanup_attempted),None)
+            self.stop('radio_effects_unconfirmed' if result.operation=='radio_identify' else 'native_task_interrupted')
+            self.draining_gun=live_gun
 
     def stop(self,reason='program_replaced'):
+        self.draining_gun=None;self.gun_drain_started_wall=None
         if self.phase not in ('completed','failed','interrupted'):
             self.phase='stopping';self.final_phase='failed' if reason in ('wait_timeout','condition_unknown','program_budget_exceeded','task_reference_unavailable','point_reference_unavailable') else 'interrupted'
             self.reason=reason
@@ -343,6 +367,12 @@ class Execution:
         return message
 
     def _cleanup(self,snapshot,now_ms):
+        if self.draining_gun is not None:
+            if self.gun_drain_started_wall is None:self.gun_drain_started_wall=now_ms
+            if (self.draining_gun in self.owned and now_ms-self.gun_drain_started_wall<GUN_WINDOW_SIM_S*1000 and
+                    now_ms-self.start_wall<self.max_wall_ms and snapshot['simulation_s']-self.start_sim<self.max_sim_s):
+                return None  # The native deadline still applies; no new work is issued.
+            self.draining_gun=None
         # A run deadline stops ordinary work, not the acknowledgement of work already sent.
         # Cleanup has its own wall bound, including late admission and release feedback.
         if self.cleanup_started_wall is None:self.cleanup_started_wall=now_ms
@@ -368,6 +398,9 @@ class Execution:
             self.stop('program_budget_exceeded')
         if self.phase=='stopping':return self._cleanup(snapshot,now_ms)
         if self.pending is not None:return None
+        # Reliable feedback can arrive before its observation. An older view can
+        # describe a controller or capability that changed during the completed step.
+        if self.last_sim<self.last_terminal_feedback_sim:return None
         for _ in range(16):
             if not self.stack:
                 self.phase='stopping';self.reason='program_steps_finished';self.final_phase='completed'
@@ -396,7 +429,7 @@ class Execution:
                 if point is None:self.stop('point_reference_unavailable');return self._cleanup(snapshot,now_ms)
                 actor=node.actor_id;operand=point
             elif node.operation in ('engage_estimate','engage_contact'):
-                actor=node.actor_id;operand={'track_id':node.track_id,'weapon_id':node.weapon_id,'rounds':1}
+                actor=node.actor_id;operand={'track_id':node.track_id,'weapon_id':node.weapon_id,'rounds':node.rounds}
             elif node.operation=='radio_identify':actor=node.actor_id;operand=node.track_id
             else:
                 target=self.results.get(node.task_result)
@@ -426,12 +459,13 @@ class Execution:
             'remaining_execution_sim_s':max(0,self.max_sim_s-(self.last_sim-self.start_sim)),
             'limits':{'ordinary_commands':self.max_commands,'wall_ms':self.max_wall_ms,'simulation_s':self.max_sim_s,'cleanup_wall_ms':self.cleanup_wall_ms},
             'pending_command':self.pending,'owned_task_ids':list(self.owned),'cleanup_confirmed':not self.owned and self.pending is None,
+            **({'draining_gun_task_id':self.draining_gun} if self.draining_gun in self.owned else {}),
             'results':{name:{'state':r.state,'task_id':r.task_id,'reason':r.reason,'resource_released':r.resource_released,**({'radio_outcome':r.radio_outcome} if r.operation=='radio_identify' else {})} for name,r in self.results.items()},
             'native_effects_may_continue':any((r.operation in ('engage_estimate','engage_contact') and r.task_id is not None) or
                 (r.operation=='radio_identify' and r.radio_outcome in ('no_response','refused','reply_received','effects_unconfirmed')) for r in self.results.values()),'mission_success_claimed':False}
 
 
-def program_schema():
+def program_schema(*,maximum_engagement_rounds=1):
     """The same minimal language is offered through Responses strict structured outputs."""
     def obj(properties):return {'type':'object','properties':properties,'required':list(properties),'additionalProperties':False}
     def const(value):return {'type':'string','enum':[value]}
@@ -450,7 +484,7 @@ def program_schema():
             obj({'type':const('sequence'),'steps':{'type':'array','items':node,'maxItems':16}}),
             obj({'type':const('call'),'operation':const('navigate'),'actor_id':name,'destination':point,'result':name}),
             obj({'type':const('call'),'operation':const('engage_estimate'),'actor_id':name,'track_id':name,'weapon_id':name,'rounds':{'type':'integer','enum':[1]},'result':name}),
-            obj({'type':const('call'),'operation':const('engage_contact'),'actor_id':name,'track_id':name,'weapon_id':name,'rounds':{'type':'integer','enum':[1]},'result':name}),
+            obj({'type':const('call'),'operation':const('engage_contact'),'actor_id':name,'track_id':name,'weapon_id':name,'rounds':{'type':'integer','enum':list(range(1,maximum_engagement_rounds+1))},'result':name}),
             obj({'type':const('call'),'operation':const('radio_identify'),'actor_id':name,'track_id':name,'result':name}),
             obj({'type':const('call'),'operation':const('release'),'task_result':name,'result':name}),
              obj({'type':const('wait'),'until':predicate,'timeout_sim_s':{'type':'number','minimum':.001,'maximum':MAX_WAIT_SIM_S}}),

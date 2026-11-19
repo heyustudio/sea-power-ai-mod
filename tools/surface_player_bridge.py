@@ -12,7 +12,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'src'))
 from tools.native_experiment import PLAYER_BRIDGE_FILES,install_surface_bridge,require_stopped_game,rollback
 from tools.player_observer import preflight,prepare_launch
-from sea_power_ai.surface_bridge import BACKEND,GROUP_BACKEND
+from sea_power_ai.surface_bridge import BACKEND,GROUP_BACKEND,GUIDED_MODE,SALVO_MODE
 from sea_power_ai.readonly_bridge import display_text
 
 
@@ -37,7 +37,7 @@ def prepare_surface_launch(args,port,key):
     if point and (actors!=1 or permission not in ('reported-hostile','known-unidentified')):raise ValueError('explicit_single_actor_engagement_profile_required')
     actor_name=getattr(args,'command_actor_name',None);kind=getattr(args,'engagement_kind','point')
     if actor_name is not None and (actors!=1 or not display_text(actor_name)):raise ValueError('unique_owned_actor_name_required')
-    if kind not in ('point','contact') or (point and kind=='contact' and permission!='reported-hostile'):raise ValueError('guided_profile_requires_reported_hostile')
+    if kind not in ('point','contact','surface-salvo') or (point and kind!='point' and permission!='reported-hostile'):raise ValueError('guided_profile_requires_reported_hostile')
     if type(port) is not int or not 1<=port<=65535 or type(key) is not bytes or len(key)!=32:raise ValueError('invalid_private_surface_bootstrap')
     surface_preflight(args.game_dir,args.plugin_dir)
     command,game,environment,log,output=prepare_launch(args,plugin_files=PLAYER_BRIDGE_FILES,plugin_name='SeaPowerAi.PlayerBridge')
@@ -51,7 +51,7 @@ def prepare_surface_launch(args,port,key):
     if actor_name is not None:environment['SPAI_SURFACE_ACTOR_NAME']=actor_name
     if radio:environment.update(SPAI_SURFACE_RADIO_IDENTIFICATION='finite-radio-identification-v1',SPAI_SURFACE_RADIO_CONSENT='yes')
     if point:
-        mode='finite-hostile-contact-v1' if kind=='contact' else 'finite-known-point-v1' if permission=='known-unidentified' else 'finite-hostile-point-v1'
+        mode=SALVO_MODE if kind=='surface-salvo' else GUIDED_MODE if kind=='contact' else 'finite-known-point-v1' if permission=='known-unidentified' else 'finite-hostile-point-v1'
         environment.update(SPAI_SURFACE_ENGAGEMENTS=mode,SPAI_SURFACE_ENGAGEMENT_CONSENT='yes')
     return command,game,environment,log,output  # Private credential-bearing environment; never serialize/log.
 

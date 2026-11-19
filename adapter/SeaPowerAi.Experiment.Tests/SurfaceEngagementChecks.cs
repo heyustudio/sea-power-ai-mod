@@ -63,7 +63,133 @@ namespace SeaPowerAi.Experiment.Tests
             Broker();
             Handoff();
             Guided();
-            Console.WriteLine("Finite point-engagement primitive checks passed (authored native doubles; no game, launch or model claim).");
+            SurfaceSalvos();
+            MainGunAndNavigation();
+            Console.WriteLine("Surface engagement checks passed (authored native doubles; no game, firing or model claim).");
+        }
+        private static void MainGunAndNavigation()
+        {
+            foreach (string finish in new[] {"expiry","route-cancel","shutdown"})
+            {
+                var (ship,contact,source,native,scene,actor,nav)=World(NativeSurfaceEngagement.SalvoMode);
+                var shell=new SeaPower.Ammunition {_ap=new SeaPower.AmmunitionParameters {
+                    _type=SeaPower.Ammunition.Type.Projectile,NativeLabel="Authored 127 mm"}};
+                ship.AmmunitionNameToAmmunitionDictionary.Add("usn_cal_127mm",shell);
+                ship.AmmunitionNameToAmmunitionDictionary.Add("other-projectile",shell);
+                ship.AmmunitionAmountDictionary.Add("usn_cal_127mm",12);
+                contact.AllowExecutionTargetRead=true;contact.ExecutionTarget=new SeaPower.Vessel {Owned=false};
+                var broker=new SurfaceCommandBroker(nav,native);
+                ObservationEnvelope Capture(long wall)
+                {
+                    var row=source.Capture(wall).Observation!;
+                    nav.ProjectCapabilities(row);native.ProjectCapabilities(row);broker.Retain(row,wall);return row;
+                }
+                var first=Capture(1000);
+                var route=SurfaceCommandBrokerChecks.Command(first,"route");
+                Check(broker.Submit(ContractJson.Encode(route),1001).Stage==FeedbackStage.Queued && broker.ApplyNext(1002),"waypoint is admitted before the gun command");
+                Check(broker.TryTakeFeedback(out var navigation) && navigation!.Stage==FeedbackStage.TaskAdmitted,"waypoint has a separate owned task ID");
+                var rootItem=ship._userRoot.outConnections[0];
+                var waypoint=(SeaPower.GoToWaypointTask)((NodeCanvas.BehaviourTrees.ActionNode)rootItem.targetNode).task;
+                waypoint.status=NodeCanvas.Framework.Status.Running;ship.CommandPosition=waypoint._waypointGeoPos.value;
+                Check(broker.PollNative() && broker.TryTakeFeedback(out _),"waypoint is already running");
+                var second=Capture(1003);
+                var unit=second.OwnUnits[0];
+                var gun=Array.Find(unit.SurfaceWeapons!.Entries,w=>w.GunWindowSeconds>0)!;
+                Check(gun.Label=="Authored 127 mm" && gun.AvailableRounds==12 && unit.SurfaceWeapons.Entries.Length==4 &&
+                    unit.EngageContact!.Availability==Availability.Eligible,"only the supported gun is offered and the waypoint does not block it");
+                var fire=SurfaceCommandBrokerChecks.Command(second,"gun");fire.Kind=CommandKind.EngageContact;
+                fire.Waypoints=null;fire.NavigationPolicy=NavigationPolicy.Unspecified;fire.TrackId="track-7001";fire.WeaponId=gun.WeaponId;fire.Rounds=1;
+                Check(broker.Submit(ContractJson.Encode(fire),1004).Stage==FeedbackStage.Queued && broker.ApplyNext(1005),"gun request goes through the broker alongside navigation");
+                Check(broker.TryTakeFeedback(out var armed) && armed!.Stage==FeedbackStage.TaskAdmitted,"gun admission does not claim firing");
+                var request=ship._currentEngageTasks[0];
+                ship._currentEngageTasks.Remove(request); // Native hands off the queue request to a mount.
+                var main=new SeaPower.WeaponSystemGun {_executingEngageTask=true,_alignmentUID=request._uid};
+                var defense=new SeaPower.WeaponSystemGun {_executingEngageTask=true,_alignmentUID=request._uid+1};
+                ship._obp._gunWeapons.Add(main);ship._obp._gunWeapons.Add(defense);
+                Check(broker.PollNative() && broker.TryTakeFeedback(out var active) && active!.Stage==FeedbackStage.NativeTaskRunning,
+                    "mount handoff retains gun ownership even after the queue entry disappears");
+                var concurrentSnapshot=Capture(1006);var concurrent=concurrentSnapshot.OwnUnits[0];
+                Check(concurrent.OwnedTasks.Length==2 && concurrent.CancelOwnTask.Availability==Availability.Eligible &&
+                    concurrent.Navigation.Availability==Availability.Unavailable && concurrent.EngageContact!.Availability==Availability.Unavailable,
+                    "both resources are visible, cancellable, and still occupy only their own slots");
+                if (finish=="expiry")
+                {
+                    SeaPower.GameTime.missionElapsedTime+=gun.GunWindowSeconds-1;
+                    Check(!broker.PollNative() && main._executingEngageTask,"mount remains owned before the deadline");
+                    SeaPower.GameTime.missionElapsedTime++;
+                    Check(broker.PollNative() && broker.TryTakeFeedback(out var ended) && ended!.ReasonCode=="exact_native_gun_request_ended",
+                        "window expiry ends the request without claiming an effect");
+                    Check(ship._userRoot.outConnections.Count==1 && ReferenceEquals(ship._userRoot.outConnections[0],rootItem),
+                        "ending gun work preserves the exact waypoint");
+                }
+                else if (finish=="route-cancel")
+                {
+                    var cancel=SurfaceCommandBrokerChecks.Command(concurrentSnapshot,"cancel-route");
+                    cancel.Kind=CommandKind.CancelOwnTask;cancel.TargetTaskId=navigation!.TaskId;
+                    cancel.Waypoints=null;cancel.NavigationPolicy=NavigationPolicy.Unspecified;
+                    Check(broker.Submit(ContractJson.Encode(cancel),1007).Stage==FeedbackStage.Queued && broker.ApplyNext(1008) &&
+                        broker.TryTakeFeedback(out var cancelled) && cancelled!.Stage==FeedbackStage.Cancelled &&
+                        ship._userRoot.outConnections.Count==0 && main._executingEngageTask,
+                        "exact waypoint cancellation leaves the running gun request intact");
+                }
+                Check(broker.TryStop(out _),"stop releases the remaining exact tasks");
+                int outcomes=0;while (broker.TryTakeFeedback(out _)) outcomes++;
+                Check(outcomes==(finish=="shutdown" ? 2 : 1),"shutdown reports both same-actor tasks when both are owned");
+                Check(main.EndCalls==1 && defense.EndCalls==0 && defense._executingEngageTask,"cleanup stops only the exact owned gun mount task");
+            }
+        }
+        private static void SurfaceSalvos()
+        {
+            var (ship,contact,source,native,scene,actor,nav)=World(NativeSurfaceEngagement.SalvoMode);
+            var missile=new SeaPower.Ammunition {_ap=new SeaPower.AmmunitionParameters {NativeLabel="Authored dual-role missile",
+                _targetType=SeaPower.Ammunition.Target.AAW,_secondaryTargetType=SeaPower.Ammunition.Target.ASuW,_hasSecondaryTargetType=true}};
+            ship.AmmunitionNameToAmmunitionDictionary.Add("dual-role",missile);ship.AmmunitionAmountDictionary.Add("dual-role",4);
+            ship.AmmunitionNameToAmmunitionDictionary.Add("air-only",new SeaPower.Ammunition {_ap=new SeaPower.AmmunitionParameters {
+                _targetType=SeaPower.Ammunition.Target.AAW,_secondaryTargetType=SeaPower.Ammunition.Target.ASuW}});
+            contact.AllowExecutionTargetRead=true;contact.ExecutionTarget=new SeaPower.Vessel {Owned=false};
+            var capture=source.Capture(1000);var row=capture.Observation!;
+            nav.ProjectCapabilities(row);native.ProjectCapabilities(row);
+            var inventory=row.OwnUnits[0].SurfaceWeapons!;
+            var weapon=Array.Find(inventory.Entries,w=>w.AlsoAirDefense);
+            Check(inventory.Known && inventory.Entries.Length==4 && weapon?.AvailableRounds==4 && inventory.RemainingRequestBudget==8,
+                "new profile exposes declared dual-role inventory, not an inactive secondary role");
+            Check(SeaPower.Vehicle.ExecutionTargetReads==0,"inventory does not inspect a native target");
+            contact.ReportedRelation=SeaPower.RelationsState.Unknown;
+            Check(!native.TryStart(scene,actor,"track-7001",weapon!.WeaponId,3,out _,out var unreported) &&
+                unreported=="reported_hostile_contact_required" && SeaPower.Vehicle.ExecutionTargetReads==0,"salvos do not widen plot permission");
+            contact.ReportedRelation=SeaPower.RelationsState.Hostile;contact.ExecutionTarget=new SeaPower.Submarine {Owned=false};
+            Check(!native.TryStart(scene,actor,"track-7001",weapon.WeaponId,3,out _,out var unsupported) &&
+                unsupported=="reported_contact_execution_target_unavailable" && ship.EngagementAddCalls==0,"salvo mode does not take over submarine or air defense engagements");
+            contact.ExecutionTarget=new SeaPower.Vessel {Owned=false};
+            var broker=new SurfaceCommandBroker(nav,native);broker.Retain(row,1000);
+            var command=SurfaceCommandBrokerChecks.Command(row,"salvo-too-large");command.Kind=CommandKind.EngageContact;
+            command.Waypoints=null;command.NavigationPolicy=NavigationPolicy.Unspecified;command.TrackId="track-7001";command.WeaponId=weapon!.WeaponId;
+            command.Rounds=9;
+            Check(broker.Submit(ContractJson.Encode(command),1001).ReasonCode=="finite_round_limit","worker rejects an oversized salvo");
+            command.CommandId="salvo-stock-race";command.Rounds=3;
+            Check(broker.Submit(ContractJson.Encode(command),1001).Stage==FeedbackStage.Queued,"salvo queued against the cited inventory");
+            ship.AmmunitionAmountDictionary["dual-role"]=2;
+            Check(broker.ApplyNext(1002) && broker.TryTakeFeedback(out var low) && low!.ReasonCode=="owned_weapon_unavailable" && native.RequestsIssued==0,
+                "fresh native inventory wins over the citation before spending a request");
+            ship.AmmunitionAmountDictionary["dual-role"]=4;
+            var defense=new SeaPower.EngageTask("native-defense",new UnityEngine.Vector3(),ship,1,1,true,false);
+            ship._currentEngageTasks.Add(defense);
+            Check(!native.TryStart(scene,actor,"track-7001",weapon.WeaponId,3,out _,out var blocked) &&
+                blocked=="existing_native_engagement_work" && ReferenceEquals(ship._currentEngageTasks[0],defense),"native defense takes precedence and is not removed");
+            ship._currentEngageTasks.Clear();
+            command.CommandId="salvo-1";
+            Check(broker.Submit(ContractJson.Encode(command),1003).Stage==FeedbackStage.Queued && broker.ApplyNext(1004) &&
+                broker.TryTakeFeedback(out var admitted) && admitted!.Stage==FeedbackStage.TaskAdmitted && ship._currentEngageTasks[0]._shotsToFire==3,
+                "broker leaves the selected size intact through to the authored game API");
+            Check(native.Inspect().RoundsRemaining==3 && !native.Inspect().SalvoProcessed,"nonzero count is not scheduling completion");
+            ship._currentEngageTasks[0]._shotsToFire=0;
+            Check(broker.PollNative() && broker.TryTakeFeedback(out var processed) && processed!.Stage==FeedbackStage.Completed &&
+                processed.ReasonCode=="native_salvo_processed_request_released_not_launch_proof","processed salvo is not impact evidence");
+            for (int i=1;i<8;i++)
+            {
+                Check(native.TryStart(scene,actor,"track-7001",weapon.WeaponId,1,out string task,out _) && native.TryRelease(task,out _),"later requests are sequential and exact");
+            }
+            Check(!native.CanStart(scene,actor,out _) && native.CaptureWeapons(scene,actor).RemainingRequestBudget==0,"episode budget is finite and does not renew");
         }
         private static void Guided()
         {
@@ -137,6 +263,14 @@ namespace UnityEngine
 }
 namespace SeaPower
 {
+    public sealed class ObjectBaseParameters
+    {public readonly System.Collections.Generic.List<WeaponSystemGun> _gunWeapons=new System.Collections.Generic.List<WeaponSystemGun>();}
+    public class WeaponSystem
+    {
+        public bool _executingEngageTask;public int _alignmentUID,EndCalls;
+        public void EndEngageTask(bool endAlignment) {EndCalls++;_executingEngageTask=false;}
+    }
+    public sealed class WeaponSystemGun : WeaponSystem {}
     public sealed class Order {public enum Type {None,Identify,Attack} public Type OrderType {get;set;}}
     public sealed class Ammunition
     {
@@ -147,6 +281,8 @@ namespace SeaPower
     {
         public Ammunition.Type _type=Ammunition.Type.Missile;
         public Ammunition.Target _targetType=Ammunition.Target.ASuW;
+        public Ammunition.Target _secondaryTargetType;
+        public bool _hasSecondaryTargetType;
         public bool _targetRequired;
         public bool GuidanceRequiresTarget;
         public string NativeLabel="Authored point missile";

@@ -3,7 +3,7 @@ import copy
 import unittest
 
 from sea_power_ai.readonly_bridge import ReadOnlySession
-from sea_power_ai.surface_bridge import GROUP_BACKEND,SurfaceSession,command_actor,command_actors
+from sea_power_ai.surface_bridge import GROUP_BACKEND,GUIDED_MODES,SALVO_MODE,SurfaceSession,command_actor,command_actors
 from sea_power_ai.transport import MessageKind,TransportError
 from test_readonly_bridge import HASH,fixture,frame
 
@@ -29,7 +29,7 @@ def point_engagement_fixture(mode='finite-hostile-point-v1'):
     row['own_units'][0].update(engage_estimate={'availability':2,'reason':1},surface_weapons={'known':True,'reason_code':'owned_point_launch_missiles_only','remaining_request_budget':1,
         'entries':[{'weapon_id':'weapon-1','label':'Authored point missile','available_rounds':2}]})
     row['contacts'][0].update(affiliation=3,affiliation_basis=4)
-    if mode=='finite-hostile-contact-v1':row['own_units'][0]['engage_contact']=row['own_units'][0].pop('engage_estimate')
+    if mode in GUIDED_MODES:row['own_units'][0]['engage_contact']=row['own_units'][0].pop('engage_estimate')
     return profile,row
 
 
@@ -109,6 +109,48 @@ class SurfaceBridgeTests(unittest.TestCase):
         self.assertIn('engage_contact',session.knowledge()['own_units'][0]);row['snapshot_sequence']+=1
         row['own_units'][0]['engage_estimate']=row['own_units'][0].pop('engage_contact')
         with self.assertRaises(TransportError):session.consume(frame(MessageKind.OBSERVATION,row))
+
+    def test_salvo_inventory_extensions_require_the_salvo_profile(self):
+        profile,row=point_engagement_fixture(SALVO_MODE)
+        inventory=row['own_units'][0]['surface_weapons'];inventory['remaining_request_budget']=8
+        inventory['entries'][0]['also_air_defense']=True
+        session=SurfaceSession(HASH);session.consume(frame(MessageKind.PROFILE,profile))
+        session.consume(frame(MessageKind.OBSERVATION,row))
+        self.assertEqual(session.knowledge()['own_units'][0]['surface_weapons'],inventory)
+        legacy,_=point_engagement_fixture('finite-hostile-contact-v1');session=SurfaceSession(HASH)
+        session.consume(frame(MessageKind.PROFILE,legacy))
+        with self.assertRaisesRegex(TransportError,'invalid_surface_weapons'):
+            session.consume(frame(MessageKind.OBSERVATION,row))
+
+    def test_salvo_profile_allows_one_waypoint_and_one_gun_request(self):
+        profile,row=point_engagement_fixture(SALVO_MODE)
+        actor=row['own_units'][0]
+        actor['surface_weapons']['entries'][0].update(label='127 mm',gun_window_sim_s=30)
+        actor.update(maximum_waypoints=0,navigation={'availability':1,'reason':8},cancel_own_task={'availability':2,'reason':1})
+        route=dict(task_id='navigation-1',kind=1,state=2,last_update_sim_s=row['simulation_s'],reason_code='native_running_target_matches')
+        gun=dict(route,task_id='engagement-1',kind=5,reason_code='native_gun_mount_active_not_effect_proof')
+        actor['owned_tasks']=[route]
+        session=SurfaceSession(HASH);session.consume(frame(MessageKind.PROFILE,profile))
+        session.consume(frame(MessageKind.OBSERVATION,row))  # Engagement is eligible while a waypoint is owned.
+        actor['engage_contact']={'availability':1,'reason':8};actor['owned_tasks'].append(gun);row['snapshot_sequence']+=1
+        session.consume(frame(MessageKind.OBSERVATION,row))
+        self.assertEqual(len(session.knowledge()['own_units'][0]['owned_tasks']),2)
+        actor['owned_tasks']=[route,dict(route,task_id='navigation-2')];row['snapshot_sequence']+=1
+        with self.assertRaisesRegex(TransportError,'surface_task_limit'):
+            session.consume(frame(MessageKind.OBSERVATION,row))
+
+    def test_navigation_interruption_check_is_optional_and_separate_from_cleanup(self):
+        session,_,row=self.session()
+        value={key:row[key] for key in ('schema_version','session_id','scene_generation','objective_generation','execution_profile_id')}
+        value.update(command_id='request-1',actor_id=row['own_units'][0]['actor_id'],task_id='navigation-1',stage=7,
+            reason_code='native_interruption_exact_task_released',movement_owner=0,simulation_s=row['simulation_s'])
+        self.assertEqual(session.consume(frame(MessageKind.FEEDBACK,value)),value)
+        value['interruption_check']='movement_owner_not_native_route'
+        self.assertEqual(session.consume(frame(MessageKind.FEEDBACK,value)),value)
+        for change in ({'stage':4},{'reason_code':'native_task_absent_not_arrival_proof'},{'interruption_check':None}):
+            fresh,_,_=self.session()
+            with self.subTest(change=change),self.assertRaisesRegex(TransportError,'invalid_interruption_check'):
+                fresh.consume(frame(MessageKind.FEEDBACK,dict(value,**change)))
 
     def test_task_feedback_is_not_actuation_effect_or_completion_evidence(self):
         session,profile,row=self.session()
