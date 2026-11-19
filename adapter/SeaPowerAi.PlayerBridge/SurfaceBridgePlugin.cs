@@ -23,6 +23,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private volatile NativeSurfaceNavigation? navigation;
     private volatile NativeSurfaceEngagement? engagement;
     private volatile NativeRadioIdentification? radio;
+    private volatile NativePlatformControls? controls;
     private volatile SurfaceCommandBroker? broker;
     private volatile bool failed,stopRequested,workerFinished,stopping;
     private bool selected,mailboxCompleted;
@@ -55,7 +56,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         if (pointMode.Length>0)
         {
             if (commandActors!=1 || Environment.GetEnvironmentVariable("SPAI_SURFACE_ENGAGEMENT_CONSENT")!="yes" ||
-                (pointMode!=NativeSurfaceEngagement.HostileMode && pointMode!=NativeSurfaceEngagement.KnownMode && pointMode!=NativeSurfaceEngagement.GuidedMode)) {enabled=false;return;}
+                !NativeSurfaceEngagement.SupportsMode(pointMode)) {enabled=false;return;}
             engagementMode=pointMode;
         }
         stopFile=Environment.GetEnvironmentVariable("SPAI_SURFACE_STOP_FILE") ?? "";
@@ -97,6 +98,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                     return; // Publish only the subsequently rebuilt immutable command profile.
                 }
                 if (capture.SceneGeneration!=selectedScene) {StopMain();DrainStopping();return;}
+                controls?.ProjectCapabilities(capture.Observation!);
                 executor.ProjectCapabilities(capture.Observation!);
                 engagement?.ProjectCapabilities(capture.Observation!);
                 radio?.ProjectCapabilities(capture.Observation!);
@@ -167,14 +169,15 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             var executor=new NativeSurfaceNavigation(game,reader,requireExplicitSelection:true);
             var pointExecutor=engagementMode==null ? null : new NativeSurfaceEngagement(game,reader);
             var radioExecutor=radioEnabled ? new NativeRadioIdentification(game,reader) : null;
-            var commands=new SurfaceCommandBroker(executor,pointExecutor,radioExecutor);
+            var platformExecutor=engagementMode==NativeSurfaceEngagement.PlatformMode ? new NativePlatformControls(game,reader) : null;
+            var commands=new SurfaceCommandBroker(executor,pointExecutor,radioExecutor,platformExecutor);
             phase="authenticated_transport_start";
             byte[] key=Convert.FromBase64String(secret);
             try {publisher=new SurfaceBridgePublisher(port,key,commands,()=>lifetime.ElapsedMilliseconds);}
             finally {Array.Clear(key,0,key.Length);}
             secret="";
             if (stopping) return;
-            broker=commands;navigation=executor;engagement=pointExecutor;radio=radioExecutor;source=reader;
+            broker=commands;navigation=executor;engagement=pointExecutor;radio=radioExecutor;controls=platformExecutor;source=reader;
             phase="capture_transport";
             PlayerCapture? capture;
             while ((capture=mailbox!.Take())!=null)

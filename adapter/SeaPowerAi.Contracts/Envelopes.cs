@@ -3,7 +3,7 @@ using System.Runtime.Serialization;
 
 namespace SeaPowerAi.Contracts;
 
-public enum CommandKind { Unknown = 0, Navigate = 1, SetSpeed = 2, CancelOwnTask = 3, EngageEstimate = 4, EngageContact = 5, RadioIdentify = 6 }
+public enum CommandKind { Unknown = 0, Navigate = 1, SetSpeed = 2, CancelOwnTask = 3, EngageEstimate = 4, EngageContact = 5, RadioIdentify = 6, SetPlatformSetting = 7 }
 public enum RadioIdentificationOutcome {Unknown=0,Unavailable=1,CommunicationFailed=2,NoResponse=3,Refused=4,ReplyReceived=5,EffectsUnconfirmed=6}
 public enum NavigationPolicy { Unspecified = 0, AllowNativeTacticalDeviations = 1, ExclusiveAssignedRoute = 2 }
 public enum MovementOwner { Unknown = 0, NativeRoute = 1, NativeProsecution = 2, NativeEmergency = 3, NativeGuidance = 4, HumanOverride = 5 }
@@ -74,6 +74,8 @@ public sealed class CommandEnvelope : StampedMessage
     [DataMember(Name="track_id",EmitDefaultValue=false)] public string? TrackId {get;set;}
     [DataMember(Name="weapon_id",EmitDefaultValue=false)] public string? WeaponId {get;set;}
     [DataMember(Name="rounds",EmitDefaultValue=false)] public int? Rounds {get;set;}
+    [DataMember(Name="setting_id",EmitDefaultValue=false)] public string? SettingId {get;set;}
+    [DataMember(Name="setting_value",EmitDefaultValue=false)] public string? SettingValue {get;set;}
 }
 
 [DataContract]
@@ -104,6 +106,7 @@ public sealed class OwnUnitObservation : StrictMessage
     [DataMember(Name="engage_estimate",EmitDefaultValue=false)] public ActionCapability? EngageEstimate {get;set;}
     [DataMember(Name="engage_contact",EmitDefaultValue=false)] public ActionCapability? EngageContact {get;set;}
     [DataMember(Name="radio_identify",EmitDefaultValue=false)] public ActionCapability? RadioIdentify {get;set;}
+    [DataMember(Name="platform_controls",EmitDefaultValue=false)] public PlatformControls? PlatformControls {get;set;}
     [DataMember(Name = "position", EmitDefaultValue = false)] public GeoPoint? Position { get; set; }
     [DataMember(Name = "speed_knots", EmitDefaultValue = false)] public double? SpeedKnots { get; set; }
     [DataMember(Name = "movement_owner", IsRequired = true)] public MovementOwner MovementOwner { get; set; }
@@ -281,4 +284,5 @@ public sealed class CommandFeedback : StampedMessage
     [DataMember(Name = "movement_owner", IsRequired = true)] public MovementOwner MovementOwner { get; set; }
     [DataMember(Name = "simulation_s", IsRequired = true)] public double SimulationSeconds { get; set; }
     [DataMember(Name = "reason_code", IsRequired = true)] public string ReasonCode { get; set; } = "";
+    [DataMember(Name = "interruption_check", EmitDefaultValue = false)] public string? InterruptionCheck { get; set; }
 }

@@ -88,7 +88,7 @@ public sealed class NativePlayerObservationSource
         this.allowSurfaceCommands=allowSurfaceCommands;
         if (enableRadioIdentification && !allowSurfaceCommands) throw new ArgumentException("radio_requires_explicit_command_profile");
         RadioIdentificationEnabled=enableRadioIdentification;
-        if (surfaceEngagementMode!=null && (!allowSurfaceCommands || (surfaceEngagementMode!=NativeSurfaceEngagement.HostileMode && surfaceEngagementMode!=NativeSurfaceEngagement.KnownMode && surfaceEngagementMode!=NativeSurfaceEngagement.GuidedMode))) throw new ArgumentException("unsupported_surface_engagement_mode");
+        if (surfaceEngagementMode!=null && (!allowSurfaceCommands || !NativeSurfaceEngagement.SupportsMode(surfaceEngagementMode))) throw new ArgumentException("unsupported_surface_engagement_mode");
         SurfaceEngagementMode=surfaceEngagementMode;
         profileNamespace=(allowSurfaceCommands ? "surface-command-" : "read-only-")+Guid.NewGuid().ToString("N"); // cold worker construction
         Type globals=Type(game,"Globals"), taskforce=Type(game,"Taskforce"), table=Type(game,"PlottingTable"),
@@ -140,6 +140,7 @@ public sealed class NativePlayerObservationSource
         public Member(FieldInfo value) {field=value;ValueType=value.FieldType;}
         public Member(PropertyInfo value) {property=value;ValueType=value.PropertyType;}
         public object? Read(object? instance = null) => field!=null ? field.GetValue(instance) : property!.GetValue(instance,null);
+        public void Write(object? instance,object value) {if (field!=null) field.SetValue(instance,value);else property!.SetValue(instance,value,null);}
     }
     internal static Member Bind(Type type, string name)
     {

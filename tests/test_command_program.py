@@ -58,6 +58,17 @@ class CommandProgramTests(unittest.TestCase):
         self.assertEqual(execution.summary()['results']['move']['reason'],'exact_native_task_absence_confirmed')
         self.assertFalse(execution.summary()['mission_success_claimed'])
 
+    def test_exact_native_interruption_release_stops_without_another_command(self):
+        execution,snapshot=self.execution();move=json.loads(execution.advance(snapshot,101).payload)
+        native_feedback(execution,move,3);native_feedback(execution,move,4);active(snapshot)
+        self.assertIsNone(execution.advance(snapshot,102));self.assertEqual(execution.summary()['owned_task_ids'],['native-task-1'])
+        execution.receive(SurfaceProgramApi.feedback(dict(command_id=move['command_id'],task_id='native-task-1',stage=7,
+            reason_code='native_interruption_exact_task_released',interruption_check='movement_owner_not_native_route')))
+        self.assertIsNone(execution.advance(snapshot,103))
+        result=execution.summary()
+        self.assertEqual((result['phase'],result['reason'],result['commands_prepared']),('interrupted','native_task_interrupted',1))
+        self.assertTrue(result['cleanup_confirmed']);self.assertFalse(result['mission_success_claimed'])
+
     def test_unknown_wait_and_branch_never_become_success_or_else_execution(self):
         raw=example();raw['body']={'type':'wait','until':{'kind':'distance_within','actor_id':'actor-1','destination':POINT.copy(),'radius_nmi':.1},'timeout_sim_s':5}
         execution,snapshot=self.execution(raw);snapshot['own_units'][0]['position']=None

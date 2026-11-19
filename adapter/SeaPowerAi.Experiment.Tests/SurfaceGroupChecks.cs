@@ -83,7 +83,8 @@ public static class SurfaceGroupChecks
         bool interrupted=false,runningOther=false;
         while (broker.TryTakeFeedback(out var update))
         {
-            interrupted|=update!.ActorId==row.OwnUnits[0].ActorId && update.ReasonCode=="native_interruption_cleanup_unconfirmed";
+            interrupted|=update!.ActorId==row.OwnUnits[0].ActorId && update.ReasonCode=="native_interruption_cleanup_unconfirmed" &&
+                update.InterruptionCheck=="running_command_position_mismatch";
             runningOther|=update.ActorId==row.OwnUnits[1].ActorId && update.Stage==FeedbackStage.NativeTaskRunning;
         }
         Check(interrupted && runningOther && !broker.PollNative() && ships[0]._userRoot.DeleteCalls==0,"unsafe cleanup is not retried per tick and does not freeze another member");

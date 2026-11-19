@@ -8,6 +8,22 @@ const STAGES = ['Unknown stage', 'Received', 'Queued', 'Task admitted', 'Native 
 export const seconds = (...values) => values.find(Number.isFinite) ?? null;
 export const humanize = (value) => String(value ?? '').replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
 
+export function commandLabel(command) {
+  if (command.kind === 5) {
+    if (command.track_id && !command.weapon_id) return 'Attack · native weapon selection';
+    if (command.waypoints?.length) return 'Engage coordinates';
+    if (command.weapon_id && !command.track_id) return 'Launch countermeasure';
+  }
+  if (command.kind === 7) {
+    if (command.setting_id === 'visual-identify') return 'Visual identify';
+    if (command.setting_id === 'jam-point') return 'Jam coordinates';
+    if (command.setting_id === 'emcon') return 'Set EMCON';
+    if (command.setting_id === 'weapons') return 'Set weapons posture';
+    if (command.setting_id?.startsWith('sensor-')) return `Set ${command.setting_id}`;
+  }
+  return COMMANDS[command.kind] ?? humanize(command.kind ?? 'Command');
+}
+
 function promptText(row) {
   const request = row.request ?? row;
   if (typeof request.instructions === 'string') return request.instructions;
@@ -20,7 +36,7 @@ function promptText(row) {
 
 export function readTrace(text) {
   const reviews = [], execution = [], scenes = new Set(), snapshots = new Map(), commands = new Map();
-  let pending = null, header = null, skipped = 0, end = 0;
+  let pending = null, header = null, skipped = 0, end = 0, latestSnapshot = null, outcome = null;
   for (const [index, raw] of text.replace(/^\ufeff/, '').split(/\r?\n/).entries()) {
     if (!raw.trim()) continue;
     let row;
@@ -31,9 +47,19 @@ export function readTrace(text) {
     let time = seconds(row.simulation_s, row.feedback?.simulation_s, row.start_sim_s);
     const snapshot = row.snapshot_sequence !== undefined;
     const scene = row.scene_generation ?? row.context?.current_snapshot?.scene_generation ?? row.feedback?.scene_generation;
-    if (snapshot) snapshots.set(`${scene}:${row.snapshot_sequence}`, time);
+    if (snapshot) {
+      snapshots.set(`${scene}:${row.snapshot_sequence}`, time);
+      latestSnapshot = row;
+    }
+    if (event === 'pilot_objective_terminal' && row.objective && time !== null) {
+      const observed = latestSnapshot?.simulation_s === time && latestSnapshot?.player_objectives?.known;
+      const objectives = observed ? latestSnapshot.player_objectives.entries : [row.objective];
+      outcome = { time, objectives: objectives.map(goal => ({
+        objective_id: goal.objective_id, text: goal.text_chunks.join(''), state: ['unknown', 'active', 'completed', 'failed', 'cancelled'][goal.state] ?? 'unknown',
+      })) };
+    }
     if (REQUESTS.has(event)) {
-      time ??= seconds(row.context?.current_snapshot?.simulation_s);
+      time ??= seconds(row.context?.battlefield?.simulation_s, row.context?.current_snapshot?.simulation_s);
       pending = { number: reviews.length + 1, line, time, input: row.context ?? row.request?.input ?? row.input,
         prompt: promptText(row), request: row, response: null, admission: null };
       reviews.push(pending);
@@ -58,7 +84,7 @@ export function readTrace(text) {
         label = `Snapshot ${row.snapshot_sequence}`;
       } else if (command) {
         kind = 'Command';
-        label = COMMANDS[command.kind] ?? humanize(command.kind ?? event);
+        label = commandLabel(command);
         if (command.command_id !== undefined) commands.set(`${command.scene_generation}:${command.command_id}`, label);
         if (time === null) {
           time = snapshots.get(`${command.scene_generation}:${command.source_snapshot_sequence}`) ?? null;
@@ -79,7 +105,7 @@ export function readTrace(text) {
   if (!header && !reviews.length && !execution.some(e => e.kind === 'Snapshot' || e.kind === 'Command')) {
     throw new Error('No Terra reviews or execution records found in this JSONL file.');
   }
-  return { reviews, execution, header, skipped, end, multipleScenes: scenes.size > 1 };
+  return { reviews, execution, header, skipped, end, outcome, multipleScenes: scenes.size > 1 };
 }
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };

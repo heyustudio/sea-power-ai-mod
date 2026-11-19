@@ -52,7 +52,10 @@ def validate_run(args):
     resolved=[p.resolve() for p in paths]
     if len(set(resolved))!=len(paths) or any(a in b.parents or b in a.parents for i,a in enumerate(resolved) for b in resolved[i+1:]):raise ValueError('separate_run_paths_required')
     if any(p.exists() or p.is_symlink() for p in paths):raise ValueError('fresh_run_paths_required')
-    if args.replay_recipe is not None:
+    if getattr(args,'manual_start',False):
+        if args.replay_recipe is not None or getattr(args,'ui_ready_file',None) is not None or not getattr(args,'start_objectives',None) or not getattr(args,'command_actor_name',None):
+            raise ValueError('manual_start_requires_native_mission_gate')
+    elif args.replay_recipe is not None:
         recipe=json.loads(args.replay_recipe.read_text());validate_recipe(recipe)
         if any(not (args.replay_recipe.parent/step['reference']).is_file() for step in recipe['steps']):raise ValueError('guarded_ui_reference_required')
     elif getattr(args,'ui_ready_file',None) is None:raise ValueError('explicit_ui_workflow_required')
@@ -182,7 +185,7 @@ async def run_bounded(args,*,collector=None,command_source='deterministic_harnes
             ui=await asyncio.create_subprocess_exec(sys.executable,str(ROOT/'tools/scenario_ui.py'),'replay','--recipe',str(args.replay_recipe),'--evidence-dir',str(args.ui_evidence),'--live',
                 stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
             ui_task=asyncio.create_task(ui.communicate())
-        else:ui_task=asyncio.create_task(await_verified_ui(args.ui_ready_file))
+        elif not getattr(args,'manual_start',False):ui_task=asyncio.create_task(await_verified_ui(args.ui_ready_file))
         endpoint=await asyncio.wait_for(service.wait_for_adapter(),min(300,args.seconds))
         pid,result=await (collector or collect)(endpoint,session,args,ui_task)
         if ui is not None and ui.returncode!=0:raise ValueError('guarded_ui_replay_failed')

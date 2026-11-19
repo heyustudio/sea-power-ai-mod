@@ -273,6 +273,30 @@ public sealed class NativeSurfaceNavigation
         selectedActors=(string[])actors.Clone();selectedScene=sceneGeneration;reason="explicit_surface_actor_profile_selected";return true;
     }
 
+    private GeoPoint[]? ProjectWaypoints(object actor)
+    {
+        object? nativeRoot=root.Read(actor);
+        if (nativeRoot==null || (bool)graphDestroyed.Read(nativeRoot)! || !ReferenceEquals(rootActor.Read(nativeRoot),actor)) return null;
+        var route=new List<GeoPoint>();
+        if (!(connections.Read(nativeRoot) is IList links) || links.Count>MaximumRootConnections) return null;
+        foreach (object link in links)
+        {
+            object? node=connectionTarget.Read(link);
+            if (node==null || !actionNodeType.IsInstanceOfType(node)) return null;
+            object? task=nodeTask.Read(node);
+            if (task==null || task.GetType()!=waypointType || !ReferenceEquals(baseObject.GetValue(task),actor)) return null;
+            if ((bool)setCourse.Read(task)! || (bool)setTurn.Read(task)! || (bool)toCurrent.Read(task)!) return null;
+            object? destination=point.Read(task);
+            if (destination==null) return null;
+            var geo=new GeoPoint {LatitudeDegrees=Convert.ToDouble(latitude.Read(destination),CultureInfo.InvariantCulture),
+                LongitudeDegrees=Convert.ToDouble(longitude.Read(destination),CultureInfo.InvariantCulture)};
+            if (double.IsNaN(geo.LatitudeDegrees) || geo.LatitudeDegrees< -90 || geo.LatitudeDegrees>90 ||
+                double.IsNaN(geo.LongitudeDegrees) || geo.LongitudeDegrees< -180 || geo.LongitudeDegrees>180) return null;
+            route.Add(geo);
+        }
+        return route.ToArray();
+    }
+
     // Main-thread projection for the separately armed command plugin only. The read-only
     // observer never calls this or configures a command profile. No native state is mutated.
     public void ProjectCapabilities(ObservationEnvelope observation)
@@ -287,7 +311,14 @@ public sealed class NativeSurfaceNavigation
             actor.FormationControl=formation.Read(nativeActor)==null ? FormationControl.Independent : FormationControl.Unknown;
             bool human=(bool)manual.Read(nativeActor)!;
             object? machine=stateMachine.Read(nativeActor);
-            bool route=!human && machine!=null && currentState.Read(machine)?.GetType()==defaultState && courseValue.Read(course.Read(nativeActor))==null;
+            Type? state=machine==null ? null : currentState.Read(machine)?.GetType();
+            bool route=!human && state==defaultState && courseValue.Read(course.Read(nativeActor))==null;
+            if (actor.PlatformControls is PlatformControls platform)
+            {
+                platform.Waypoints=ProjectWaypoints(nativeActor);
+                platform.Activity=human ? "Manual override" : route && platform.Waypoints?.Length>0 && commandPosition.Read(nativeActor)!=null ?
+                    "Heading to waypoint" : state?.Name;
+            }
             actor.MovementOwner=human ? MovementOwner.HumanOverride : route ? MovementOwner.NativeRoute : MovementOwner.Unknown;
             actor.MovementOwnerReasonCode=human ? "human_override" : route ? "surface_default_route_controller" : "unmapped_or_competing_controller";
             string? blocked=Preflight(nativeActor,out object? nativeRoot);

@@ -14,7 +14,8 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'src'))
 from sea_power_ai.azure_http import ProviderError
 from sea_power_ai.command_program import ProgramError
-from sea_power_ai.terra_provider import TerraClient,read_settings
+from sea_power_ai.game_reference import GameReference
+from sea_power_ai.terra_provider import TerraClient,instructions_for,read_settings
 from sea_power_ai.theater import TheaterSession
 from sea_power_ai.transport import MessageKind,TransportClosed
 from tools import run_surface_bridge as native_host
@@ -23,34 +24,97 @@ from tools import run_surface_bridge as native_host
 def now_ms():return int(time.monotonic()*1000)
 
 
+def terminal_objective(snapshot, text):
+    goals=snapshot.get('player_objectives',{})
+    if not text or not goals.get('known'):return None
+    matches=[goal for goal in goals['entries'] if ''.join(goal['text_chunks'])==text]
+    return matches[0] if len(matches)==1 and matches[0]['state'] in (2,3,4) else None
+
+
+def native_start_ready(snapshot,actor_name,expected_objectives):
+    if snapshot['simulation_rate']!=1 or snapshot['simulation_s']>30:
+        return False
+    goals=snapshot.get('player_objectives',{})
+    if not goals.get('known'):return False
+    active={''.join(goal['text_chunks']) for goal in goals['entries'] if goal['state']==1}
+    return set(expected_objectives)<=active and any(unit.get('identity',{}).get('display_name')==actor_name for unit in snapshot['own_units'])
+
+
 async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='native',stop_notifier=None):
-    theater=TheaterSession(native,interval_sim_s=provider.settings.interval_sim_s,maximum_program_commands=getattr(args,'maximum_program_commands',4))
+    orders={}
+    if getattr(args,'scenario_description',None):orders['scenario_description']=args.scenario_description
+    if getattr(args,'engagement_kind',None)=='platform' and getattr(args,'game_dir',None) is not None:
+        orders['reference']=GameReference(args.game_dir/'Sea Power_Data/StreamingAssets/original')
+    theater=TheaterSession(native,interval_sim_s=provider.settings.interval_sim_s,maximum_program_commands=getattr(args,'maximum_program_commands',4),**orders)
     receive=asyncio.create_task(endpoint.inbox.get());planning=None;ticket=None
     ui_ready=False;pid=None;completed_reviews=0;stopping_at=None;stop_sent=False;commands_sent=0
-    usage={};usage_complete=True;failures=[];trace_bytes=0
+    usage={};usage_complete=True;failures=[];trace_bytes=0;objective_stop=None
+    external_stop=False;cancelled_review=None
+    observe_after_reviews=getattr(args,'observe_after_reviews_sim_s',0);observation_end=None
+    stop_sim_s=getattr(args,'stop_at_sim_s',None);last_objectives=None
+    manual_start=getattr(args,'manual_start',False);start_deadline=time.monotonic()+240
+    trace_limit=(48 if args.maximum_planner_requests>16 else 16)*1024*1024
     try:
       with args.output.open('x') as output:
         def trace(row):
             nonlocal trace_bytes
             text=json.dumps(row,separators=(',',':'),ensure_ascii=True)+'\n';trace_bytes+=len(text.encode())
-            if trace_bytes>16*1024*1024:raise ValueError('terra_trace_limit')
+            if trace_bytes>trace_limit:raise ValueError('terra_trace_limit')
             output.write(text);output.flush()
+        def trace_request(ticket,context,instructions,session=None):
+            record={'event':'terra_request','simulation_s':ticket.simulation_s,'context':context,'instructions':instructions}
+            if session is not None:record['mission_session']=session
+            trace(record)
+        def cancel_review(reason):
+            nonlocal planning,ticket,cancelled_review,usage_complete
+            if planning is not None:
+                planning.cancel();cancelled_review=planning;planning=None
+                theater.review_failed(ticket,reason);ticket=None;usage_complete=False
+        def acknowledge_external_stop():
+            nonlocal external_stop,stop_sent
+            external_stop=stop_sent=True
+            cancel_review('external_stop')
+            theater.stop()
+            trace({'event':'native_external_stop_observed'})
         trace({'terra_trace_format':1,'source_kind':source_kind,'decision_1_calls':0,'program_format':1})
         while True:
             waiting=[receive]
-            if not ui_ready:waiting.append(ui_task)
+            if not ui_ready and ui_task is not None:waiting.append(ui_task)
             if planning is not None:waiting.append(planning)
-            done,_=await asyncio.wait(waiting,return_when=asyncio.FIRST_COMPLETED)
+            timeout=max(0,start_deadline-time.monotonic()) if manual_start and not ui_ready else None
+            if timeout==0:raise ValueError('manual_start_native_mission_not_ready')
+            done,_=await asyncio.wait(waiting,timeout=timeout,return_when=asyncio.FIRST_COMPLETED)
+            if not done:raise ValueError('manual_start_native_mission_not_ready')
             if ui_task in done and not ui_ready:
                 stdout,_=ui_task.result()
                 try:receipt=json.loads(stdout)
                 except (ValueError,UnicodeError):raise ValueError('terra_native_ui_replay_failed') from None
+                if receipt.get('ui_failure'):trace({'event':'native_start_failed','reason':receipt['ui_failure']})
                 if receipt.get('scenario_launch_completed') is not True or receipt.get('terminal_state')!='active':raise ValueError('terra_native_episode_not_active')
                 ui_ready=True;pid=receipt['pid'];trace({'event':'native_episode_active','pid':pid})
+            # The adapter also watches this marker and owns terminal cleanup. Do not send
+            # new work or replace the marker if another process requested the stop.
+            if not stop_sent and args.stop_file.is_file():acknowledge_external_stop()
             if receive in done:
                 try:message=receive.result()
                 except TransportClosed:break
                 row=theater.ingest(message,now_ms());trace(row);receive=asyncio.create_task(endpoint.inbox.get())
+            snapshot=native.knowledge()
+            if manual_start and not ui_ready and snapshot is not None and not stop_sent:
+                if snapshot['simulation_s']>30:raise ValueError('manual_start_opening_window_missed')
+                if native_start_ready(snapshot,args.command_actor_name,args.start_objectives):
+                    ui_ready=True;trace({'event':'native_episode_active','verified_by':'owned_actor_and_active_objectives','simulation_s':snapshot['simulation_s']})
+            if snapshot is not None and ui_ready and not stop_sent and stopping_at is None:
+                last_objectives=snapshot.get('player_objectives')
+                final_goal=terminal_objective(snapshot,getattr(args,'stop_on_objective',None))
+                if final_goal is not None:
+                    # Check before reconciling a review completed in the same event-loop turn.
+                    objective_stop={'objective':final_goal,'simulation_s':snapshot['simulation_s']}
+                    cancel_review('terminal_objective');theater.stop();stopping_at=now_ms()
+                    trace({'event':'pilot_objective_terminal',**objective_stop})
+                elif stop_sim_s is not None and snapshot['simulation_s']>=stop_sim_s:
+                    cancel_review('simulation_budget');theater.stop();stopping_at=now_ms()
+                    trace({'event':'pilot_simulation_budget','simulation_s':snapshot['simulation_s']})
             if planning is not None and planning in done:
                 try:
                     result=planning.result()
@@ -67,25 +131,38 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                     trace({'event':'terra_review_failed','reason':str(error),'reported_usage':reported or None,'provider_elapsed_ms':getattr(error,'elapsed_ms',None),
                         'output_info':getattr(error,'output_info',{})})
                 completed_reviews+=1;planning=None;ticket=None
-            snapshot=native.knowledge()
             if snapshot is not None and ui_ready and not stop_sent:
-                if snapshot['simulation_rate']!=1:raise ValueError('terra_pilot_requires_1x')
-                if (completed_reviews>=args.maximum_planner_requests or failures) and stopping_at is None:
-                    theater.stop();stopping_at=now_ms();trace({'event':'pilot_review_budget_reached','state':theater.summary()})
+                if stopping_at is None:
+                    if snapshot['simulation_rate']!=1:raise ValueError('terra_pilot_requires_1x')
+                    if failures:
+                        theater.stop();stopping_at=now_ms();trace({'event':'pilot_review_budget_reached','state':theater.summary()})
+                    elif completed_reviews>=args.maximum_planner_requests:
+                        if observe_after_reviews and observation_end is None:
+                            observation_end=snapshot['simulation_s']+observe_after_reviews
+                            trace({'event':'pilot_post_review_observation','start_sim_s':snapshot['simulation_s'],'end_sim_s':observation_end})
+                        if observation_end is None or snapshot['simulation_s']>=observation_end:
+                            theater.stop();stopping_at=now_ms();trace({'event':'pilot_review_budget_reached','state':theater.summary()})
                 for command in theater.advance(now_ms()):
                     trace({'event':'command_sent','producer':'terra_program_runtime','command':json.loads(command.payload)})
                     await endpoint.send(command);commands_sent+=1
                 if stopping_at is not None:
                     clean=all(e.phase in ('completed','failed','interrupted') and e.summary()['cleanup_confirmed'] for e in theater.executions.values())
                     if clean or now_ms()-stopping_at>=15000:
-                        with args.stop_file.open('x') as marker:marker.write('bounded_terra_program_pilot_stopping\n')
-                        stop_sent=True;trace({'event':'native_stop_requested','program_cleanup_confirmed':clean})
-                        if stop_notifier is not None:stop_notifier()
-                elif planning is None and theater.review_due():
+                        try:
+                            with args.stop_file.open('x') as marker:marker.write('bounded_terra_program_pilot_stopping\n')
+                        except FileExistsError:acknowledge_external_stop()
+                        else:
+                            stop_sent=True;trace({'event':'native_stop_requested','program_cleanup_confirmed':clean})
+                            if stop_notifier is not None:stop_notifier()
+                elif completed_reviews<args.maximum_planner_requests and planning is None and theater.review_due():
                     ticket=theater.begin_review()
                     if ticket is not None:
-                        trace({'event':'terra_request','simulation_s':ticket.simulation_s,'context':ticket.context})
-                        planning=asyncio.create_task(provider.review(ticket.context))
+                        if getattr(provider,'conversation',None) is not None:
+                            planning=asyncio.create_task(provider.review(ticket.context,mission_key=ticket.epoch,
+                                on_request=lambda context,instructions,session,t=ticket:trace_request(t,context,instructions,session)))
+                        else:
+                            trace_request(ticket,ticket.context,instructions_for(ticket.context))
+                            planning=asyncio.create_task(provider.review(ticket.context))
         summary=theater.summary();native.disconnect()
         trace({'event':'producer_disconnected','knowledge_invalidated':True,'theater':summary})
       if not ui_ready or not stop_sent or native.invalidations<1:raise ValueError('terra_episode_stop_unconfirmed')
@@ -97,17 +174,26 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
           'interval_sim_s':provider.settings.interval_sim_s,'context_window_tokens':getattr(provider.settings,'context_window_tokens',272000),
           'context_accounting':'complete_request_utf8_upper_bound_plus_framing_reserve'}
       summary['native_engagement_profile']=None if theater.api is None else theater.api.engagement_mode
+      if getattr(provider,'conversation',None) is not None:
+          summary['mission_session_compactions']=provider.conversation.compactions
+      if objective_stop is not None:summary['terminal_objective_stop']=objective_stop
+      if last_objectives is not None:summary['last_objectives']=last_objectives
+      if external_stop:summary['external_stop_requested']=True
       return pid,summary
     finally:
         native.disconnect();receive.cancel();pending=[receive]
         if planning is not None:planning.cancel();pending.append(planning)
+        if cancelled_review is not None:pending.append(cancelled_review)
         await asyncio.gather(*pending,return_exceptions=True)
 
 
 async def run(args):
     if not args.live:return {'dry_run':True,'game_launched':False,'model_calls':0,'credentials_read':False,'decision_1_calls':0}
     if not args.live_model:raise ValueError('explicit_live_terra_required')
-    if not 1<=args.maximum_planner_requests<=4:raise ValueError('bounded_terra_pilot_requests_required')
+    if not 1<=args.maximum_planner_requests<=60:raise ValueError('bounded_terra_pilot_requests_required')
+    if getattr(args,'stop_at_sim_s',None) is not None and not 1<=args.stop_at_sim_s<=3500:raise ValueError('bounded_simulation_stop_required')
+    tail=getattr(args,'observe_after_reviews_sim_s',0)
+    if type(tail) is not int or not 0<=tail<=180:raise ValueError('bounded_post_review_observation_required')
     if not 1<=args.maximum_program_commands<=16:raise ValueError('bounded_terra_program_commands_required')
     if type(args.maximum_command_actors) is not int or args.maximum_command_actors not in (1,2):raise ValueError('one_or_two_surface_command_actors_required')
     if getattr(args,'live_engagement',False) and args.maximum_command_actors!=1:raise ValueError('first_engagement_profile_requires_one_actor')
@@ -116,7 +202,8 @@ async def run(args):
     args.mission_briefing=True;args.player_objectives=True
     native_host.validate_run(args)
     provider=TerraClient(read_settings(args.config),live=True,maximum_requests=args.maximum_planner_requests,
-        maximum_total_tokens=args.maximum_total_tokens,maximum_output_tokens=args.maximum_output_tokens)
+        maximum_total_tokens=args.maximum_total_tokens,maximum_output_tokens=args.maximum_output_tokens,timeout_s=getattr(args,'request_timeout_s',180),
+        mission_session=getattr(args,'mission_session',False))
     async def collector(endpoint,session,actual,ui):return await collect_terra(endpoint,session,actual,ui,provider)
     return await native_host.run(args,collector=collector,command_source='terra_json_program')
 
@@ -130,14 +217,20 @@ def main():
     parser.add_argument('--live',action='store_true');parser.add_argument('--live-model',action='store_true')
     parser.add_argument('--config',type=Path,default=ROOT/'.env');parser.add_argument('--seconds',type=int,default=3600)
     parser.add_argument('--maximum-planner-requests',type=int,default=2)
+    parser.add_argument('--observe-after-reviews-sim-s',type=int,default=0,
+                        help='After the final review, let the accepted program run for up to 180 simulated seconds without more model calls.')
+    parser.add_argument('--stop-on-objective',help='Stop when this exact released objective title is terminal; does not change planning or claim mission victory.')
+    parser.add_argument('--stop-at-sim-s',type=int,help='Cleanly stop at an absolute simulated-time ceiling, up to 3500 seconds.')
     parser.add_argument('--maximum-program-commands',type=int,default=4)
     parser.add_argument('--maximum-command-actors',type=int,choices=(1,2),default=1,help='Freeze one actor by default; 2 explicitly arms a group of two eligible independent surface actors.')
-    parser.add_argument('--live-engagement',action='store_true',help='Separately arm one finite native point-launch missile request; requires applicable game/fire authorization.')
+    parser.add_argument('--live-engagement',action='store_true',help='Separately arm the selected finite native game engagement profile.')
     parser.add_argument('--live-radio-identification',action='store_true',help='Separately arm one explicit radio-identification attempt; may disclose the caller and requires applicable live authorization.')
-    parser.add_argument('--engagement-kind',choices=('point','contact'),default='point',help='Contact mode uses native target guidance for a reported-hostile plot; never substitutes a blind point request.')
+    parser.add_argument('--engagement-kind',choices=('point','contact','surface-salvo','platform'),default='point',
+                        help='Contact modes use a reported-hostile plot; surface-salvo explicitly enables bounded multi-round surface requests.')
     parser.add_argument('--command-actor-name',help='Select a unique current owned display name at bootstrap, then bind its opaque actor ID; no UI selection or fallback.')
     parser.add_argument('--engagement-target-permission',choices=('reported-hostile','known-unidentified'),default='reported-hostile',help='Known-unidentified additionally permits an uncertain side-plot contact, never a reported friendly/neutral.')
     parser.add_argument('--maximum-total-tokens',type=int,default=600000);parser.add_argument('--maximum-output-tokens',type=int,default=32768)
+    parser.add_argument('--request-timeout-s',type=int,default=180)
     try:print(json.dumps(asyncio.run(run(parser.parse_args())),indent=2))
     except (ValueError,OSError,ProviderError):print('{"terra_pilot":"failed_safely","mission_success_claimed":false}');raise SystemExit(1)
 

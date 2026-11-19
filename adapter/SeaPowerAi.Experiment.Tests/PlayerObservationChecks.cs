@@ -348,6 +348,17 @@ namespace SeaPower
         public GeoPosition Position=new GeoPosition(30,40);
         public GeoPosition _geoPosition {get {if (!Owned) {ForeignPositionReads++;throw new Exception("foreign pose");}return Position;}}
         public float _velocityInKnots=12;
+        public float MaxForwardSpeedInKnots=>32;
+        public SpeedState Speed {get;}=new SpeedState();
+        public int _telegraph=2,_previousTelegraphSetting=2;
+        public ObjectBaseParameters VP=>_obp;
+        public void setTelegraph(int step) {_telegraph=step;Speed.CommandSpeedInKnots=_obp._telegraphVelocities[step+1];}
+        public void RestoreSpeedAfterAlignment() {setTelegraph(_previousTelegraphSetting);}
+        public void SetSpeedCommand(ref SpeedRequest request) {Speed.CommandSpeedInKnots=request.Value;}
+        public BoolValue Emcon {get;}=new BoolValue();
+        public enum WeaponStatus {Tight,Free,Hold}
+        public ReferenceValue<WeaponStatus> WeaponState {get;}=new ReferenceValue<WeaponStatus>();
+        public void setEMCON(bool active,bool group) {if (group) throw new Exception("foreign group");Emcon.Value=active;}
         public object ThreatingTorpedo=>throw new Exception("internal threat must not be read");
         public bool IsControllable {get;set;}=true;
         public bool HasControl {get;set;}=true;
@@ -363,6 +374,7 @@ namespace SeaPower
         public ReferenceValue<object> CourseCommand {get;}=new ReferenceValue<object>();
         public UserRootNode _userRoot;
         public GeoPosition? CommandPosition {get;set;}
+        public GeoPosition? JamPoint;
         public ReferenceValue<Order> CurrentOrder {get;}=new ReferenceValue<Order> {Value=new Order()};
         public System.Collections.Generic.Dictionary<string,Ammunition> AmmunitionNameToAmmunitionDictionary {get;}=new System.Collections.Generic.Dictionary<string,Ammunition>();
         public System.Collections.Generic.Dictionary<string,int> AmmunitionAmountDictionary {get;}=new System.Collections.Generic.Dictionary<string,int>();
@@ -370,9 +382,14 @@ namespace SeaPower
         public bool ThrowAfterEngagementAdd,EngagementRemoveNoop;
         public int EngagementAddCalls,EngagementRemoveCalls;
         public int? ExecutingEngagementUid;
-        private bool AnySystemExecutingEngageTask(int uid)=>ExecutingEngagementUid==uid;
+        public ObjectBaseParameters _obp=new ObjectBaseParameters();
+        private bool AnySystemExecutingEngageTask(int uid)=>ExecutingEngagementUid==uid ||
+            _obp._gunWeapons.Exists(mount=>mount._executingEngageTask && mount._alignmentUID==uid);
         public int getAmmunitionAmountByName(string name)=>AmmunitionAmountDictionary.TryGetValue(name,out int count) ? count : 0;
         public bool DoesEngageRequiresTarget(AmmunitionParameters data)=>data._targetRequired || data.GuidanceRequiresTarget;
+        public string? GetDefaultAmmunitionForEngage(ObjectBase target,bool secondary)=>
+            target is Aircraft && AmmunitionNameToAmmunitionDictionary.ContainsKey("authored-air") ? "authored-air" : null;
+        public GeoPosition getGeoPosition()=>_geoPosition;
         public void AddEngageTask(EngageTask task) {EngagementAddCalls++;_currentEngageTasks.Add(task);if (ThrowAfterEngagementAdd) throw new Exception("authored partial admission");}
         public void RemoveEngageTask(EngageTask task) {EngagementRemoveCalls++;if (!EngagementRemoveNoop) _currentEngageTasks.Remove(task);}
     }
