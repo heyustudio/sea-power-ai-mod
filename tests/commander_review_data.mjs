@@ -1,5 +1,5 @@
 // node --experimental-default-type=module --test tests/commander_review_data.mjs
-import { formatTime, readGameLog, readTrace, replayTime } from '../tools/commander_review/data.js';
+import { commandLabel, formatTime, readGameLog, readTrace, replayTime } from '../tools/commander_review/data.js';
 
 const check = (condition, message) => { if (!condition) throw new Error(message); };
 const jsonl = (...rows) => rows.map(row => JSON.stringify(row)).join('\n');
@@ -20,6 +20,17 @@ check(trace.reviews[0].response.reconciliation.accepted, 'Pair the review with i
 check(trace.execution[1].citedTime && trace.execution[1].time === 10.25, 'Use the cited snapshot without presenting it as dispatch');
 check(trace.execution[2].label === 'Actuation applied · Set speed', 'Decode feedback and associate it with the command');
 check(readTrace(jsonl(...rows, { scene_generation: 2, snapshot_sequence: 1, simulation_s: 0 })).multipleScenes, 'Do not align multiple timed scenes');
+
+const goals = [{ objective_id: 'a', text_chunks: ['Transit'], state: 2 }, { objective_id: 'b', text_chunks: ['Survive'], state: 2 }];
+const platform = readTrace(jsonl({ terra_trace_format: 1 },
+  { event: 'terra_request', context: { battlefield: { simulation_s: 15 } }, mission_session: { compactions: 1 } },
+  { scene_generation: 1, snapshot_sequence: 8, simulation_s: 16, player_objectives: { known: true, entries: goals } },
+  { event: 'pilot_objective_terminal', simulation_s: 16, objective: goals[0] }));
+check(platform.reviews[0].time === 15 && platform.reviews[0].request.mission_session.compactions === 1, 'Keep battlefield clock and conversation metadata');
+check(platform.outcome.objectives.length === 2 && platform.outcome.objectives.every(goal => goal.state === 'completed'), 'Show both native objectives from the matching terminal snapshot');
+check(commandLabel({ kind: 5, track_id: 'track-7' }) === 'Attack · native weapon selection' &&
+  commandLabel({ kind: 5, weapon_id: 'weapon-1', waypoints: [{}] }) === 'Engage coordinates' &&
+  commandLabel({ kind: 7, setting_id: 'jam-point' }) === 'Jam coordinates', 'Separate operations sharing wire kinds');
 
 const log = readGameLog(`<script>throw 'not executed'</script>
 <div class='fd All'><font>[18-11-2026 23:03:28.029]</font><font> [Launch] [1] 01:02:03 <b>One &amp; two</b> &#x41;</font></div>

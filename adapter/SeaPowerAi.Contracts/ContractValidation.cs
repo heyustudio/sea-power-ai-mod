@@ -227,7 +227,7 @@ public static class ContractValidation
         if (!context.ControlledActorIds.Contains(command.ActorId)) return "foreign_actor";
         if (command.ActorId != context.ActorId) return "actor_context_mismatch";
         if (command.Kind!=CommandKind.EngageEstimate && command.Kind!=CommandKind.EngageContact && (command.WeaponId!=null || command.Rounds!=null)) return "unexpected_body";
-        if (command.Kind!=CommandKind.EngageEstimate && command.Kind!=CommandKind.EngageContact && command.Kind!=CommandKind.RadioIdentify && command.TrackId!=null) return "unexpected_body";
+        if (command.Kind!=CommandKind.EngageEstimate && command.Kind!=CommandKind.EngageContact && command.Kind!=CommandKind.RadioIdentify && command.Kind!=CommandKind.SetPlatformSetting && command.TrackId!=null) return "unexpected_body";
         if (command.Kind!=CommandKind.SetPlatformSetting && (command.SettingId!=null || command.SettingValue!=null)) return "unexpected_body";
         switch (command.Kind)
         {
@@ -256,10 +256,15 @@ public static class ContractValidation
             case CommandKind.EngageContact:
                 error=Action(command.Kind==CommandKind.EngageContact ? context.EngageContact : context.EngageEstimate);if (error!=null) return error;
                 if (context.FormationControl!=FormationControl.Independent) return "unsupported_formation_control";
-                if (!Token(command.TrackId) || !context.EligibleEngagementTrackIds.Contains(command.TrackId!)) return "contact_not_permitted";
-                if (!Token(command.WeaponId) || !context.ActorWeaponIds.Contains(command.WeaponId!)) return "weapon_not_owned";
+                bool platform=context.PlatformCommand && command.Kind==CommandKind.EngageContact;
+                if (command.TrackId!=null || !platform)
+                    if (!Token(command.TrackId) || !context.EligibleEngagementTrackIds.Contains(command.TrackId!)) return "contact_not_permitted";
+                if (command.WeaponId!=null || !platform || command.TrackId==null)
+                    if (!Token(command.WeaponId) || !context.ActorWeaponIds.Contains(command.WeaponId!)) return "weapon_not_owned";
                 if (command.Rounds==null || command.Rounds<1 || command.Rounds>Math.Min(context.MaximumEngagementRounds,MaximumPlatformRounds)) return "finite_round_limit";
-                if (command.Waypoints!=null || command.TargetTaskId!=null || command.SpeedKnots!=null || command.NavigationPolicy!=NavigationPolicy.Unspecified) return "unexpected_body";
+                if (command.Waypoints!=null && (!platform || command.TrackId!=null || command.Waypoints.Length!=1 || !Point(command.Waypoints[0]))) return "unexpected_body";
+                if (platform && (command.WeaponId==null || (command.TrackId==null && command.Waypoints==null)) && command.Rounds!=1) return "finite_round_limit";
+                if (command.TargetTaskId!=null || command.SpeedKnots!=null || command.NavigationPolicy!=NavigationPolicy.Unspecified) return "unexpected_body";
                 break;
             case CommandKind.RadioIdentify:
                 error=Action(context.RadioIdentify);if (error!=null) return error;
@@ -269,7 +274,16 @@ public static class ContractValidation
             case CommandKind.SetPlatformSetting:
                 if (!context.PlatformCommand) return "unsupported_action";
                 if (!Token(command.SettingId) || !Token(command.SettingValue)) return "invalid_platform_setting";
-                if (command.Waypoints!=null || command.TargetTaskId!=null || command.SpeedKnots!=null || command.NavigationPolicy!=NavigationPolicy.Unspecified) return "unexpected_body";
+                if (command.TargetTaskId!=null || command.SpeedKnots!=null || command.NavigationPolicy!=NavigationPolicy.Unspecified) return "unexpected_body";
+                if (command.SettingId=="visual-identify")
+                {
+                    if (!Token(command.TrackId) || !context.EligibleEngagementTrackIds.Contains(command.TrackId!) || command.Waypoints!=null) return "contact_not_permitted";
+                }
+                else if (command.SettingId=="jam-point")
+                {
+                    if (command.TrackId!=null || command.Waypoints==null || command.Waypoints.Length!=1 || !Point(command.Waypoints[0])) return "invalid_waypoints";
+                }
+                else if (command.TrackId!=null || command.Waypoints!=null) return "unexpected_body";
                 break;
             default:
                 return "unsupported_action";
@@ -295,7 +309,8 @@ public static class ContractValidation
         }
         else if ((int)feedback.Stage >= (int)FeedbackStage.TaskAdmitted && (int)feedback.Stage <= (int)FeedbackStage.Cancelled && !Token(feedback.TaskId) &&
             !(feedback.Stage==FeedbackStage.Completed && feedback.MovementOwner==MovementOwner.Unknown &&
-              (feedback.ReasonCode=="native_speed_order_returned_not_motion_proof" || feedback.ReasonCode=="native_setting_order_returned_check_observation"))) return "missing_task_identity";
+              (feedback.ReasonCode=="native_speed_order_returned_not_motion_proof" || feedback.ReasonCode=="native_setting_order_returned_check_observation" ||
+               feedback.ReasonCode=="native_chaff_order_returned_check_observation"))) return "missing_task_identity";
         if (feedback.InterruptionCheck!=null && (feedback.Stage!=FeedbackStage.Interrupted || feedback.RadioIdentification!=null ||
             (feedback.ReasonCode!="native_interruption_exact_task_released" && feedback.ReasonCode!="native_interruption_cleanup_unconfirmed") ||
             (feedback.InterruptionCheck!="task_membership_unknown" && feedback.InterruptionCheck!="movement_owner_not_native_route" &&
@@ -344,6 +359,8 @@ public static class ContractValidation
             {
                 var controls=unit.PlatformControls;
                 if (controls.ExtensionData!=null || !Finite(controls.CommandSpeedKnots) || controls.Settings==null || controls.Settings.Length>66) return "invalid_platform_controls";
+                if ((controls.Activity!=null && !DisplayText(controls.Activity)) ||
+                    (controls.Waypoints!=null && (controls.Waypoints.Length>64 || Array.Exists(controls.Waypoints,p=>!Point(p))))) return "invalid_platform_route";
                 var ids=new HashSet<string>(StringComparer.Ordinal);
                 foreach (var s in controls.Settings)
                     if (s==null || s.ExtensionData!=null || !Token(s.SettingId) || !ids.Add(s.SettingId) || !DisplayText(s.Label) || !Token(s.Value) || s.Choices==null || s.Choices.Length<1 || s.Choices.Length>8 ||

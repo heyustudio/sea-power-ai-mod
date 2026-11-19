@@ -6,6 +6,7 @@ producer declarations remain separate from client commands; UI text is data, not
 import copy
 
 from .readonly_bridge import ReadOnlySession,STAMP,fields,integer,number,display_text,briefing_mode,intent_mode,objective_mode,stamp,token,validate_observation,validate_profile
+from .readonly_bridge import point as geo_point
 from .transport import MessageKind,TransportError
 
 BACKEND='surface-navigation-v0'
@@ -96,7 +97,12 @@ def validate_surface_observation(row,profile):
         if platform:
             capability(original['speed'])
             if not number(original['maximum_speed_knots']) or original['maximum_speed_knots']<0:raise TransportError('invalid_platform_speed')
-            controls=original['platform_controls'];fields(controls,{'command_speed_knots','settings'})
+            controls=original['platform_controls'];fields(controls,{'command_speed_knots','settings'},{'activity','waypoints','can_visual_identify','can_jam'})
+            if any(k in controls and controls[k] is not True for k in ('can_visual_identify','can_jam')):raise TransportError('invalid_platform_action_flag')
+            if 'activity' in controls and not display_text(controls['activity']):raise TransportError('invalid_platform_activity')
+            if 'waypoints' in controls:
+                if type(controls['waypoints']) is not list or len(controls['waypoints'])>64:raise TransportError('invalid_platform_waypoints')
+                for waypoint in controls['waypoints']:geo_point(waypoint)
             if not number(controls['command_speed_knots']) or type(controls['settings']) is not list or len(controls['settings'])>66:raise TransportError('invalid_platform_controls')
             ids=set()
             for setting in controls['settings']:
@@ -127,7 +133,8 @@ def validate_surface_observation(row,profile):
             if type(inventory['known']) is not bool or not token(inventory['reason_code']) or type(inventory['remaining_request_budget']) is not int or not 0<=inventory['remaining_request_budget']<=request_limit or type(inventory['entries']) is not list or len(inventory['entries'])>(64 if platform else 8) or (not inventory['known'] and inventory['entries']):raise TransportError('invalid_surface_weapons')
             ids=set();stocked=False
             for weapon in inventory['entries']:
-                fields(weapon,{'weapon_id','label','available_rounds'},({'also_air_defense','gun_window_sim_s'} if salvo else set())|({'weapon_type','target_roles'} if platform else set()))
+                fields(weapon,{'weapon_id','label','available_rounds'},({'also_air_defense','gun_window_sim_s'} if salvo else set())|({'weapon_type','target_roles','accepts_point'} if platform else set()))
+                if 'accepts_point' in weapon and weapon['accepts_point'] is not True:raise TransportError('invalid_weapon_point_capability')
                 if platform and (not token(weapon.get('weapon_type')) or not display_text(weapon.get('target_roles'))):raise TransportError('invalid_weapon_metadata')
                 if 'also_air_defense' in weapon and weapon['also_air_defense'] is not True:raise TransportError('invalid_surface_weapon')
                 if 'gun_window_sim_s' in weapon and (type(weapon['gun_window_sim_s']) is not int or weapon['gun_window_sim_s']!=GUN_WINDOW_SIM_S):
@@ -177,7 +184,8 @@ class SurfaceSession(ReadOnlySession):
         elif 'radio_identification' in row:raise TransportError('invalid_radio_result')
         if type(row['stage']) is not int or row['stage'] not in ((1,2,3,4,7,8,9,10,11) if point or radio is not None else (1,2,3,4,7,9,10,11)) or type(row['movement_owner']) is not int or row['movement_owner'] not in (0,1,5) or not number(row['simulation_s']) or row['simulation_s']<0:
             raise TransportError('unsupported_surface_feedback')
-        platform_result=engagement_mode(self._profile)==PLATFORM_MODE and row['stage']==8 and row['reason_code'] in ('native_speed_order_returned_not_motion_proof','native_setting_order_returned_check_observation')
+        platform_result=engagement_mode(self._profile)==PLATFORM_MODE and row['stage']==8 and row['reason_code'] in (
+            'native_speed_order_returned_not_motion_proof','native_setting_order_returned_check_observation','native_chaff_order_returned_check_observation')
         if ('task_id' in row and not token(row['task_id'])) or (not platform_result and radio is None and row['stage'] in (3,4,7,8,9) and 'task_id' not in row):raise TransportError('surface_feedback_task_required')
         if 'interruption_check' in row and (row['stage']!=7 or radio is not None or
             row['reason_code'] not in ('native_interruption_exact_task_released','native_interruption_cleanup_unconfirmed') or

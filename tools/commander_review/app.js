@@ -74,7 +74,7 @@ function parseRecording(file) {
 }
 
 async function loadAsset(role, source) {
-  const limit = role === 'recording' ? 128 : role === 'prompt' ? 2 : 32;
+  const limit = role === 'recording' ? 128 : role === 'prompt' ? 2 : role === 'trace' ? 48 : 32;
   const bytes = limit * 1024 * 1024;
   let file = source.file;
   if (!file) {
@@ -141,6 +141,16 @@ function showWorkspace() {
   const names = [sources.recording?.name, trace && `${trace.reviews.length} Terra ${trace.reviews.length === 1 ? 'review' : 'reviews'}`,
     (sources.events || sources.session) && 'Sea Power logs'].filter(Boolean);
   $('sources').textContent = names.join('  ·  ') || 'System prompt';
+  const outcome = trace?.outcome;
+  $('outcome').hidden = !outcome;
+  $('outcome').replaceChildren();
+  if (outcome) {
+    const finished = outcome.objectives.filter(goal => goal.state === 'completed').length;
+    const tail = outcome.time + state.terraOffset - end;
+    const outcomeTime = reviewTime(outcome.time) ?? (!trace.multipleScenes && tail > 0 && tail < .1 ? end : null);
+    $('outcome').append(node('span', `Native outcome: ${finished}/${outcome.objectives.length} objectives completed`, 'outcome-badge'),
+      timeLink(outcome.time, outcomeTime, 'Seek to native outcome at'));
+  }
   const stamp = replay?.meta.recordingTime && new Date(replay.meta.recordingTime);
   $('recording-time').hidden = !stamp || !Number.isFinite(stamp.getTime());
   if (!$('recording-time').hidden) $('recording-time').textContent = new Intl.DateTimeFormat(undefined, {
@@ -281,6 +291,7 @@ function renderReviews() {
     if (Number.isFinite(usage?.input_tokens) && Number.isFinite(usage?.output_tokens)) {
       meta.append(node('span', `${number.format(usage.input_tokens)} in / ${number.format(usage.output_tokens)} out tokens`));
     }
+    if (Number.isFinite(usage?.cached_tokens)) meta.append(node('span', `${number.format(usage.cached_tokens)} cached`, 'cache-read'));
     inspector.append(meta);
     const nav = node('div', null, 'segmented');
     nav.setAttribute('aria-label', 'Review content');
@@ -312,6 +323,13 @@ function renderPrompt(review) {
 function renderInput(review) {
   const context = review.input;
   if (context == null) { inspector.append(empty('No model input was captured for this review.')); return; }
+  if (context.battlefield) {
+    renderBattlefield(context.battlefield);
+    if (review.request?.mission_session) renderSessionHistory(review);
+    for (const [key, value] of Object.entries(context)) if (key !== 'battlefield') inspector.append(field(key, value));
+    inspector.append(disclosure('Raw input', () => [code(context)]));
+    return;
+  }
   const snapshot = context.current_snapshot;
   const briefing = snapshot?.mission_briefing?.text_chunks;
   if (Array.isArray(briefing) && briefing.length) {
@@ -326,6 +344,70 @@ function renderInput(review) {
     }
   }
   inspector.append(disclosure('Raw input', () => [code(context)]));
+}
+
+function itemList(items, render, fallback) {
+  if (!items?.length) return empty(fallback);
+  const list = node('ul', null, 'brief-list');
+  for (const item of items) {
+    const entry = node('li');
+    entry.append(...render(item));
+    list.append(entry);
+  }
+  return list;
+}
+
+const position = (point) => point ? `${point.latitude_deg.toFixed(5)}°, ${point.longitude_deg.toFixed(5)}°` : 'Not reported';
+const speed = (value) => Number.isFinite(value) ? `${value.toFixed(1)} kt` : 'Not reported';
+
+function renderBattlefield({mission, under_command, contacts}) {
+  const briefing = mission.updated_briefing ?? mission.briefing;
+  if (briefing) inspector.append(field(mission.updated_briefing ? 'Updated briefing' : 'Mission briefing', briefing));
+  inspector.append(section('Objectives', itemList(mission.objectives, goal => [
+    node('span', goal.text), node('span', humanize(goal.state), `state-tag ${goal.state}`),
+  ], 'No objectives reported.')));
+  if (mission.areas?.length) inspector.append(field('Mission areas', mission.areas));
+  for (const group of under_command) {
+    inspector.append(disclosure(`Under command · ${group.group_id}`, () => group.units.map(unit => {
+      const route = unit.waypoints == null ? 'Waypoint queue not reported' : `${unit.waypoints.length} queued waypoints`;
+      const summary = node('summary');
+      summary.append(node('strong', unit.name ?? unit.actor_id), node('span', ` · ${unit.activity ?? 'Activity not reported'} · ${speed(unit.speed_knots)} · ${route}`, 'muted'));
+      return disclosure(summary, () => [
+        node('p', [unit.unit_class, unit.actor_id, position(unit.position)].filter(Boolean).join(' · '), 'muted'),
+        node('p', `Actual speed: ${speed(unit.speed_knots)} · Commanded: ${speed(unit.commanded_speed_knots)}`),
+        section('Waypoints', itemList(unit.waypoints, point => [node('span', position(point))],
+          unit.waypoints == null ? 'Not reported.' : 'No queued waypoints.')),
+        disclosure(`Sensors (${unit.sensors?.length ?? 'unreported'})`, () => [itemList(unit.sensors, sensor => [
+          node('span', sensor.label), node('span', humanize(sensor.value), `state-tag ${sensor.value}`),
+        ], 'No sensor entries reported.')]),
+        disclosure(`Weapons (${unit.weapons?.length ?? 'unreported'})`, () => [itemList(unit.weapons, weapon => [
+          node('span', weapon.label ?? weapon.weapon_id), node('span', weapon.available_rounds == null ? 'Count unknown' : `${weapon.available_rounds} rounds`, 'state-tag'),
+        ], 'No weapon entries reported.')]),
+        field('Available actions', unit.available_actions), field('Raw unit report', unit),
+      ], group.units.length === 1);
+    }), true));
+  }
+  inspector.append(disclosure(`Contacts (${contacts.length})`, () => contacts.map(contact => {
+    const label = [contact.track_id, contact.name ?? contact.unit_class, humanize(contact.affiliation)].filter(Boolean).join(' · ');
+    const summary = node('summary');summary.append(node('span', label));
+    if (contact.commander_mark) summary.append(node('span', `Marked ${contact.commander_mark}`, 'state-tag mark-tag'));
+    return disclosure(summary, () => [node('p', `Game report: ${contact.affiliation}, ${contact.identification} · ${position(contact.position_estimate)}`, 'muted'), code(contact)]);
+  })));
+}
+
+function renderSessionHistory(review) {
+  const { checkpoint, retained_snapshot_sequences: retained, compactions } = review.request.mission_session;
+  inspector.append(disclosure(`Session history · ${compactions} ${compactions === 1 ? 'compaction' : 'compactions'}`, () => {
+    const content = [];
+    if (checkpoint) content.push(section(`Historical checkpoint through ${formatTime(checkpoint.through_sim_s)}`,
+      node('p', checkpoint.commander_notes, 'prose')));
+    if (retained?.length) content.push(section('Retained review turns', itemList(retained, sequence => {
+      const index = state.trace.reviews.findIndex(r => r.input?.battlefield?.snapshot_sequence === sequence);
+      return [index < 0 ? node('span', `Snapshot ${sequence}`) : button(`Review ${index + 1} · ${formatTime(state.trace.reviews[index].time)}`, () => chooseReview(index))];
+    }, 'No retained turns.')));
+    if (!content.length) content.push(empty('Opening review. No earlier turns.'));
+    return content;
+  }));
 }
 
 function field(key, value) {
@@ -373,6 +455,9 @@ function renderOutput(review) {
   }
   const decision = response.review;
   if (decision?.review_summary) inspector.append(section('Terra’s assessment', node('p', decision.review_summary, 'prose')));
+  if (decision?.session_memory) inspector.append(field('Commander memory', decision.session_memory));
+  const usage = response.usage ?? response.reported_usage;
+  if (usage) inspector.append(field('Token and cache usage', usage));
   if (Array.isArray(decision?.group_updates)) {
     const updates = decision.group_updates.map(update => {
       const program = update.program;

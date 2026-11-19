@@ -52,6 +52,8 @@ public sealed class NativeSurfaceEngagement
     private readonly ConstructorInfo makeContactTask;
     private readonly Member? contactTarget;
     private readonly MethodInfo amount,requiresTarget,toLocal,add,remove,anyExecuting;
+    private readonly MethodInfo? defaultWeapon, ownPosition, chaffReady, launchChaff;
+    private readonly Member? chaffMounts,chaffAmmo;
     private readonly Dictionary<string,Weapon> weapons=new Dictionary<string,Weapon>(StringComparer.Ordinal);
     private long cacheScene;private int nextWeapon,issued;
     private Owned? owned;
@@ -98,6 +100,15 @@ public sealed class NativeSurfaceEngagement
         makeTask=request.GetConstructor(new[] {typeof(string),toLocal.ReturnType,actor,typeof(int),typeof(int),typeof(bool),typeof(bool)}) ?? throw new MissingMethodException("finite_point_engagement_constructor");
         makeContactTask=request.GetConstructor(new[] {typeof(string),actor,actor,typeof(int),typeof(int),typeof(bool),typeof(bool)}) ?? throw new MissingMethodException("finite_contact_engagement_constructor");
         if (IsGuided) contactTarget=Bind(game.GetType("SeaPower.Vehicle",true)!,"Object");
+        if (PlatformCommand)
+        {
+            defaultWeapon=actor.GetMethod("GetDefaultAmmunitionForEngage",new[] {actor,typeof(bool)}) ?? throw new MissingMethodException("native_default_engagement_weapon");
+            ownPosition=actor.GetMethod("getGeoPosition",Type.EmptyTypes) ?? throw new MissingMethodException("native_actor_position");
+            Type chaff=game.GetType("SeaPower.WeaponSystemChaff",true)!;
+            chaffMounts=Bind(actorParameters!.ValueType,"_chaffWeapons");chaffAmmo=Bind(chaff,"_ammoInUse");
+            chaffReady=chaff.GetMethod("readyToLaunch",Type.EmptyTypes) ?? throw new MissingMethodException("native_chaff_readiness");
+            launchChaff=chaff.GetMethod("launchChaff",Type.EmptyTypes) ?? throw new MissingMethodException("native_chaff_launch");
+        }
         add=actor.GetMethod("AddEngageTask",new[] {request}) ?? throw new MissingMethodException("add_exact_engagement_request");
         remove=actor.GetMethod("RemoveEngageTask",new[] {request}) ?? throw new MissingMethodException("remove_exact_engagement_request");
     }
@@ -157,9 +168,10 @@ public sealed class NativeSurfaceEngagement
                 weapon=new Weapon {Id="weapon-"+(++nextWeapon).ToString(CultureInfo.InvariantCulture),ActorId=actorId,Code=code};weapons.Add(key,weapon);
             }
             string? text=label.Read(data) as string;int count=(int)amount.Invoke(actor,new object[] {code})!;
+            string? typeName=PlatformCommand ? Convert.ToString(type,CultureInfo.InvariantCulture) : null;
             entries.Add(new SurfaceWeapon {WeaponId=weapon.Id,Label=ContractValidation.DisplayText(text) ? text : null,AvailableRounds=count<0 ? (int?)null : count,
                 AlsoAirDefense=AllowsSalvos && (Equals(primary,airTarget) || Equals(secondary,airTarget)),GunWindowSeconds=gun ? GunWindowSeconds : 0,
-                WeaponType=PlatformCommand ? Convert.ToString(type,CultureInfo.InvariantCulture) : null,
+                WeaponType=typeName,AcceptsPoint=PlatformCommand && typeName!="Chaff" && typeName!="Noisemaker" && !(bool)requiresTarget.Invoke(actor,new[] {data})!,
                 TargetRoles=PlatformCommand ? Convert.ToString(primary,CultureInfo.InvariantCulture)+(secondary==null ? "" : ","+Convert.ToString(secondary,CultureInfo.InvariantCulture)) : null});
         }
         result.Known=true;result.ReasonCode=PlatformCommand ? "owned_platform_inventory" : AllowsSalvos ? "owned_surface_capable_salvo_options" : IsGuided ? "owned_contact_guided_missiles_only" : "owned_point_launch_missiles_only";result.Entries=entries.ToArray();return result;
@@ -199,20 +211,53 @@ public sealed class NativeSurfaceEngagement
     }
     public bool TryStart(long scene,string actorId,string trackId,string weaponId,out string taskId,out string reason)
         =>TryStart(scene,actorId,trackId,weaponId,1,out taskId,out reason);
-    public bool TryStart(long scene,string actorId,string trackId,string weaponId,int rounds,out string taskId,out string reason)
+    public bool TryStart(long scene,string actorId,string? trackId,string? weaponId,int rounds,out string taskId,out string reason,GeoPoint? explicitPoint=null)
     {
         taskId="";reason="finite_round_limit";
         if (rounds<1 || rounds>MaximumRounds || !CanStart(scene,actorId,out reason)) return false;
+        var authority=source.RetainCleanupAuthority(scene,actorId);if (authority==null) {reason="stale_or_foreign_actor";return false;}
+        object? reportedVehicle=null;
+        GeoPoint? destination=explicitPoint;
+        if (trackId!=null)
+        {
+            if (!source.TryResolveReportedContact(scene,trackId,out reportedVehicle,out destination,out var affiliation)) {reason="reported_contact_position_unavailable";return false;}
+            if (!PlatformCommand && affiliation!=ContactAffiliation.Hostile && (!AllowsUnidentified || affiliation!=ContactAffiliation.Unknown)) {reason="reported_hostile_contact_required";return false;}
+        }
+        else if (!PlatformCommand) {reason="reported_contact_position_unavailable";return false;}
+        bool guided=IsGuided && trackId!=null;
+        object? target=guided ? contactTarget!.Read(reportedVehicle) : null;
+        if (guided && (target==null || (!PlatformCommand && AllowsSalvos && (!vessel.IsInstanceOfType(target) || submarine.IsInstanceOfType(target)))))
+            {reason="reported_contact_execution_target_unavailable";return false;}
         var inventory=CaptureWeapons(scene,actorId);SurfaceWeapon? offer=null;
+        if (PlatformCommand && guided && weaponId==null)
+        {
+            string? selected=defaultWeapon!.Invoke(authority.Actor,new[] {target,(object)false}) as string;
+            if (string.IsNullOrEmpty(selected) || !weapons.TryGetValue(actorId+":"+selected,out var choice)) {reason="native_no_default_weapon";return false;}
+            weaponId=choice.Id;
+        }
         foreach (var item in inventory.Entries) if (item.WeaponId==weaponId) offer=item;
         if (!inventory.Known || offer==null || (!PlatformCommand && (offer.AvailableRounds==null || offer.AvailableRounds<rounds))) {reason="owned_weapon_unavailable";return false;}
         bool gun=offer.GunWindowSeconds>0;
         if (gun && rounds!=1) {reason="gun_request_requires_one_window";return false;}
         Weapon? weapon=null;foreach (var value in weapons.Values) if (value.ActorId==actorId && value.Id==weaponId) {weapon=value;break;}
         if (weapon==null) {reason="weapon_not_owned_by_actor";return false;}
-        if (!source.TryResolveReportedContact(scene,trackId,out var reportedVehicle,out var destination,out var affiliation)) {reason="reported_contact_position_unavailable";return false;}
-        if (!PlatformCommand && affiliation!=ContactAffiliation.Hostile && (!AllowsUnidentified || affiliation!=ContactAffiliation.Unknown)) {reason="reported_hostile_contact_required";return false;}
-        var authority=source.RetainCleanupAuthority(scene,actorId);if (authority==null) {reason="stale_or_foreign_actor";return false;}
+        bool launch=trackId==null && explicitPoint==null;
+        if (explicitPoint!=null && (!PlatformCommand || !offer.AcceptsPoint)) {reason="weapon_requires_target_or_launch_order";return false;}
+        if (launch && offer.WeaponType!="Chaff" && offer.WeaponType!="Noisemaker") {reason="weapon_has_no_untargeted_launch";return false;}
+        if (launch && offer.WeaponType=="Chaff")
+        {
+            // The broad ship chaff command fires every ready mount. Select only a ready
+            // mount currently loaded with the requested owned ammunition instead.
+            var ammunitionData=ammunition.Read(authority.Actor);
+            object? requested=null;
+            foreach (object entry in (IEnumerable)ammunitionData!)
+                if (Equals(entryKey.Read(entry),weapon.Code)) {requested=entryValue.Read(entry);break;}
+            if (requested!=null && chaffMounts!.Read(actorParameters!.Read(authority.Actor)) is IList mounts)
+                foreach (object mount in mounts)
+                    if (ReferenceEquals(chaffAmmo!.Read(mount),requested) && (bool)chaffReady!.Invoke(mount,null)!)
+                    {launchChaff!.Invoke(mount,null);issued++;reason="native_chaff_order_returned_check_observation";return true;}
+            reason="no_ready_chaff_mount";return false;
+        }
         double? gunDeadline=null;
         if (gun)
         {
@@ -220,27 +265,22 @@ public sealed class NativeSurfaceEngagement
             gunDeadline=now+GunWindowSeconds;
         }
         object task;
-        if (IsGuided)
+        if (guided)
         {
-            // Same target-object primitive used by the game for a known plot, exclusively
-            // inside trusted native execution. Do not read/export target truth or use a world lookup.
-            object? target=contactTarget!.Read(reportedVehicle);
-            if (target==null || (!PlatformCommand && AllowsSalvos && (!vessel.IsInstanceOfType(target) || submarine.IsInstanceOfType(target))))
-                {reason="reported_contact_execution_target_unavailable";return false;}
-            task=makeContactTask.Invoke(new object[] {weapon.Code,target,authority.Actor,rounds,1000,false,false});
+            task=makeContactTask.Invoke(new object[] {weapon.Code,target!,authority.Actor,rounds,1000,false,false});
         }
         else
         {
-            object point=makeGeo.Invoke(new object[] {destination!.LatitudeDegrees,destination.LongitudeDegrees,0d});
+            object point=launch ? ownPosition!.Invoke(authority.Actor,null)! : makeGeo.Invoke(new object[] {destination!.LatitudeDegrees,destination.LongitudeDegrees,0d});
             object local=toLocal.Invoke(null,new[] {point,center.Read()})!;
-            task=makeTask.Invoke(new object[] {weapon.Code,local,authority.Actor,1,1000,false,false});
+            task=makeTask.Invoke(new object[] {weapon.Code,local,authority.Actor,rounds,1000,false,false});
         }
         var resource=new Owned {Id="engagement-"+(issued+1).ToString(CultureInfo.InvariantCulture),ActorId=actorId,Scene=scene,Actor=authority.Actor,Authority=authority,Task=task,RequestedRounds=rounds,GunDeadline=gunDeadline};
         owned=resource;issued++;taskId=resource.Id;
         try {add.Invoke(resource.Actor,new[] {task});}
         catch (Exception exception) when (!(exception is OutOfMemoryException)) {reason="native_engagement_admission_fault_cleanup_required";return false;}
         if (!Present(resource)) {reason="native_engagement_admission_unconfirmed";return false;}
-        reason=IsGuided ? "native_contact_request_admitted_not_launch" : "native_point_request_admitted_not_launch";return true;
+        reason=guided ? "native_contact_request_admitted_not_launch" : "native_point_request_admitted_not_launch";return true;
     }
     public SurfaceEngagementStatus Inspect()
     {

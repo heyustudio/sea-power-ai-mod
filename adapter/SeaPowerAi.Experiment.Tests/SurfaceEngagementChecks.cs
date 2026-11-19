@@ -266,6 +266,9 @@ namespace SeaPower
     public sealed class ObjectBaseParameters
     {
         public readonly System.Collections.Generic.List<WeaponSystemGun> _gunWeapons=new System.Collections.Generic.List<WeaponSystemGun>();
+        public readonly System.Collections.Generic.List<WeaponSystemChaff> _chaffWeapons=new System.Collections.Generic.List<WeaponSystemChaff>();
+        public readonly System.Collections.Generic.List<SensorSystem> _visualSensors=new System.Collections.Generic.List<SensorSystem>();
+        public readonly System.Collections.Generic.List<SensorSystem> _ecmSystems=new System.Collections.Generic.List<SensorSystem>();
         public readonly System.Collections.Generic.List<SensorSystem> _sensorSystems=new System.Collections.Generic.List<SensorSystem>();
         public readonly float[] _telegraphVelocities={-6,0,6.4f,12.8f,19.2f,25.6f,32};
     }
@@ -287,10 +290,27 @@ namespace SeaPower
         public void EndEngageTask(bool endAlignment) {EndCalls++;_executingEngageTask=false;}
     }
     public sealed class WeaponSystemGun : WeaponSystem {}
-    public sealed class Order {public enum Type {None,Identify,Attack} public Type OrderType {get;set;}}
+    public sealed class WeaponSystemChaff : WeaponSystem
+    {
+        public Ammunition? _ammoInUse;
+        public int Launches;
+        public bool readyToLaunch()=>_ammoInUse!=null && Launches==0;
+        public void launchChaff()=>Launches++;
+    }
+    public sealed class Order
+    {
+        public enum Type {None,Identify,Attack} public Type OrderType {get;set;}
+        public ObjectBase? Target;
+        public void SetOrderValue(Type order,ObjectBase target,GeoPosition position) {OrderType=order;Target=target;}
+    }
+    public sealed class JamTask
+    {
+        public JamTask(ObjectBase actor,ObjectBase? target,GeoPosition point,bool display,bool execute)
+        {if (display || !execute || target!=null) throw new Exception("wrong point jam request");actor.JamPoint=point;}
+    }
     public sealed class Ammunition
     {
-        public enum Type {Unknown,Projectile,Missile,Torpedo} public enum Target {UNKNOWN,AAW,ASuW,ASW,Land}
+        public enum Type {Unknown,Projectile,Missile,Torpedo,Chaff,Noisemaker} public enum Target {UNKNOWN,AAW,ASuW,ASW,Land}
         public AmmunitionParameters _ap=new AmmunitionParameters();
     }
     public sealed class AmmunitionParameters

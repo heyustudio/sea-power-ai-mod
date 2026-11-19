@@ -14,7 +14,7 @@ Native-scenario conversion and enemy-script takeover are not goals. Two-sided pl
 
 ## Status
 
-- Current Red Sea development adds [platform-level Terra control](docs/PLATFORM_COMMANDS.md): speed, owned sensor on/off, EMCON, weapons posture, and native engagements from the platform inventory without mandatory native hostility or class labels. The new path has offline and native-metadata checks; actual capability is recorded separately from legacy restricted profiles. Northlight human play is deferred while this increment is exercised.
+- [Red Sea Breakout v17](docs/PLATFORM_COMMANDS.md#battlefield-view-and-expanded-surface-actions) completed both native objectives with Terra directing Yorktown under the independent-surface platform profile. The run used one compacting mission session across 21 reviews. [Commander Replay](docs/COMMANDER_REPLAY.md#red-sea-breakout-v17) shows the structured battlefield, orders, and native result. This is one stock mission result, not general mission or adversary acceptance.
 
 - Native AI and scenario corpus research completed for installed game 0.9.2 / build 261113.
 - [Player-role automation audit](research/PLAYER_SIDE_AUTOMATION_AUDIT_2026-11-16.md): several native AI behaviors are gated off for player units; native autonomy must be verified per role/settings/task, not inferred from opponent behavior.

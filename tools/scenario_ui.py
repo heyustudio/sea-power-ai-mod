@@ -106,7 +106,6 @@ class GnomeGameWindow:
             if "code" in answer:
                 self.GLib.source_remove(timeout)
 
-
 class AbsoluteInput:
     """Existing /dev/uinput permission only. No package install, daemon, unsafe GNOME Eval or XWayland coordinate fallback."""
     def __init__(self, desktop):
@@ -291,7 +290,10 @@ def main():
         if args.output.exists(): raise UiRefused("refusing_existing_capture")
         image, window = GnomeGameWindow().capture(); image.save(args.output)
         print(json.dumps({"captured_game_window": True, "size": image.size, "window_id": window["window_id"]}))
-    elif args.command == "replay": print(json.dumps(replay(args.recipe,args.evidence_dir,live=args.live,navigation_only=args.navigation_only)))
+    elif args.command == "replay":
+        try:print(json.dumps(replay(args.recipe,args.evidence_dir,live=args.live,navigation_only=args.navigation_only)))
+        except UiRefused as error:
+            print(json.dumps({'scenario_launch_completed':False,'ui_failure':str(error)}));raise SystemExit(1)
     else:
         if not args.live: raise UiRefused("explicit_live_required_for_desktop_input")
         desktop=GnomeGameWindow();desktop.pid=args.expected_pid;window=desktop.window(activate=True)

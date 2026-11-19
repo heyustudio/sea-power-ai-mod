@@ -235,8 +235,10 @@ public sealed class SurfaceCommandBroker
             }
             else if ((command.Kind==CommandKind.EngageEstimate || command.Kind==CommandKind.EngageContact) && engagement!=null)
             {
-                bool admitted=engagement.TryStart(command.SceneGeneration,command.ActorId,command.TrackId!,command.WeaponId!,command.Rounds!.Value,out string task,out string reason);
-                result=Outcome(command,admitted ? FeedbackStage.TaskAdmitted : task.Length>0 ? FeedbackStage.Interrupted : FeedbackStage.Rejected,reason,simulation,task.Length==0 ? null : task);
+                bool admitted=engagement.TryStart(command.SceneGeneration,command.ActorId,command.TrackId,command.WeaponId,command.Rounds!.Value,
+                    out string task,out string reason,command.Waypoints?[0]);
+                result=Outcome(command,admitted ? task.Length==0 ? FeedbackStage.Completed : FeedbackStage.TaskAdmitted : task.Length>0 ? FeedbackStage.Interrupted : FeedbackStage.Rejected,
+                    reason,simulation,task.Length==0 ? null : task);
                 if (task.Length>0) lock (gate) activeEngagement=entry;
             }
             else if (command.Kind==CommandKind.RadioIdentify && radio!=null)
@@ -361,7 +363,10 @@ public sealed class SurfaceCommandBroker
             retired=native.TryRetireAbsent(actor,out string reason);
             update=Outcome(entry.Command,FeedbackStage.Interrupted,reason,simulation,entry.Latest.TaskId);
         }
-        else if (InterruptionCheck(inspection) is string interruptionCheck)
+        else if (InterruptionCheck(inspection) is string interruptionCheck &&
+            !(controls!=null && inspection.NativeTaskPresent && inspection.RetainedRouteIntact &&
+              inspection.MovementOwner!=MovementOwner.HumanOverride &&
+              (inspection.State==OwnedTaskState.Admitted || inspection.State==OwnedTaskState.NativeRunning)))
         {
             // Default-only profile: observe interruption, then release only our still-owned
             // task. Never force the native controller back to Default or resend the waypoint.

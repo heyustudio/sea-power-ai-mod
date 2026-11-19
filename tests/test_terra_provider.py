@@ -29,6 +29,31 @@ class FakeClient(TerraClient):
 
 
 class TerraProviderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_mission_session_keeps_briefing_prefix_and_replaces_old_turns_with_checkpoint(self):
+        def report(sequence,briefing):
+            return {'battlefield':{'snapshot_sequence':sequence,'simulation_s':sequence*60,'mission':{'briefing':briefing},
+                    'contacts':[{'track_id':'track-'+str(sequence)}]},'limits':{'rounds_per_engagement':32}}
+        payload=response({'review_summary':'Keep planned route.','session_memory':'Ordered transit. Track identity is unconfirmed.',
+                          'group_updates':[],'track_marks':[],'reference_queries':[]})
+        payload['usage']['input_tokens_details']={'cached_tokens':42,'cache_write_tokens':120}
+        client=FakeClient(payload,live=True,maximum_requests=6,mission_session=True)
+        trace=[]
+        for i in range(1,6):
+            result=await client.review(report(i,'Initial briefing' if i<3 else 'New mission order'),mission_key=('run',1),
+                on_request=lambda context,instructions,session:trace.append((context,instructions,session)))
+            if i==1:first=client.body
+            if i==2:self.assertEqual(client.body['input'][0],first['input'][0])
+        self.assertIn('Initial briefing',first['instructions']);self.assertEqual(trace[0][1],trace[-1][1])
+        self.assertNotIn('briefing',trace[0][0]['battlefield']['mission'])
+        self.assertEqual(trace[-1][0]['battlefield']['mission']['updated_briefing'],'New mission order')
+        self.assertEqual(len(client.body['input']),2)
+        checkpoint=json.loads(client.body['input'][0]['content'])['historical_checkpoint']
+        self.assertEqual(checkpoint['through_sim_s'],240)
+        self.assertEqual(trace[-1][2]['compactions'],1)
+        self.assertEqual((result.usage['cached_tokens'],result.usage['cache_write_tokens']),(42,120))
+        await client.review(report(1,'Another mission'),mission_key=('run',2))
+        self.assertIn('Another mission',client.body['instructions']);self.assertEqual(len(client.body['input']),1)
+
     def test_only_salvo_profile_expands_contact_rounds_in_request_schema(self):
         client=FakeClient()
         for profile in (None,{'mode':SALVO_MODE}):

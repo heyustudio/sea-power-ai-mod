@@ -2,7 +2,7 @@
 import json
 import math
 
-from .command_program import RADIO_OUTCOMES,OperationFeedback,ProgramError,Scope
+from .command_program import ENGAGEMENTS,PLATFORM_ENGAGEMENTS,PLATFORM_ORDERS,RADIO_OUTCOMES,OperationFeedback,ProgramError,Scope
 from .commander import distance_nmi
 from .surface_bridge import GUIDED_MODES,SALVO_MODE,PLATFORM_MODE,SALVO_REQUEST_LIMIT,SALVO_ROUND_LIMIT,command_actors,engagement_mode,radio_mode
 from .transport import Message,MessageKind
@@ -35,7 +35,7 @@ class SurfaceProgramApi:
             frozenset(g['objective_id'] for g in goals.get('entries',[]) if goals.get('known')),
             tracks=frozenset(c['track_id'] for c in snapshot['contacts']),
             positioned_tracks=frozenset(c['track_id'] for c in snapshot['contacts'] if c['location_kind']==1 and c.get('position_estimate') is not None),
-            operations=frozenset(('navigate','release')+(('engage_contact' if self.engagement_mode in GUIDED_MODES else 'engage_estimate',) if self.engagement_mode else ())+(('radio_identify',) if self.radio_enabled else ())+(('set_speed','set_setting') if self.platform else ())),
+            operations=frozenset(('navigate','release')+(('engage_contact' if self.engagement_mode in GUIDED_MODES else 'engage_estimate',) if self.engagement_mode else ())+(('radio_identify',) if self.radio_enabled else ())+(('set_speed','set_setting',*PLATFORM_ENGAGEMENTS,*PLATFORM_ORDERS) if self.platform else ())),
             maximum_engagement_rounds=self.maximum_engagement_rounds,
             radio_tracks=frozenset(c['track_id'] for c in snapshot['contacts']) if self.radio_enabled else frozenset(),
             weapons=frozenset((u['actor_id'],w['weapon_id']) for u in snapshot['own_units'] if u['actor_id'] in actors and u.get('surface_weapons',{}).get('known') for w in u['surface_weapons']['entries']),
@@ -53,6 +53,13 @@ class SurfaceProgramApi:
         if unit is None:return None
         if operation=='set_setting':return 'platform_controls' in unit
         if operation=='set_speed':return unit.get('speed',{}).get('availability')==2
+        if operation in PLATFORM_ORDERS:
+            return unit.get('platform_controls',{}).get('can_visual_identify' if operation=='visual_identify' else 'can_jam',False)
+        if operation in PLATFORM_ENGAGEMENTS:
+            arsenal=unit.get('surface_weapons',{}).get('entries',[])
+            if operation=='launch_weapon' and not any(w.get('weapon_type') in ('Noisemaker','Chaff') and (w['available_rounds'] or 0)>0 for w in arsenal):return False
+            if operation=='engage_point' and not any(w.get('accepts_point') and (w['available_rounds'] or 0)>0 for w in arsenal):return False
+            operation='engage_contact'
         family='navigation' if operation=='navigate' else operation if operation in ('engage_estimate','engage_contact','radio_identify') else 'cancel_own_task'
         value=unit.get(family,{}).get('availability',0)
         return None if value==0 else value==2
@@ -108,12 +115,14 @@ class SurfaceProgramApi:
         if actor not in self.actor_ids:raise ProgramError('actor_outside_surface_backend')
         row={key:snapshot[key] for key in ('schema_version','session_id','scene_generation','objective_generation','execution_profile_id')}
         row.update(command_id=command_id,actor_id=actor,source_snapshot_sequence=snapshot['snapshot_sequence'],max_snapshot_wall_age_ms=10000,
-            valid_until_sim_s=snapshot['simulation_s']+30,kind=1 if operation=='navigate' else 2 if operation=='set_speed' else 7 if operation=='set_setting' else 4 if operation=='engage_estimate' else 5 if operation=='engage_contact' else 6 if operation=='radio_identify' else 3)
+             valid_until_sim_s=snapshot['simulation_s']+30,kind=1 if operation=='navigate' else 2 if operation=='set_speed' else 7 if operation in ('set_setting',*PLATFORM_ORDERS) else 4 if operation=='engage_estimate' else 5 if operation in ENGAGEMENTS else 6 if operation=='radio_identify' else 3)
         if operation=='navigate':row.update(navigation_policy=1,waypoints=[operand])
-        elif operation in ('engage_estimate','engage_contact'):row.update(operand)
+        elif operation in ENGAGEMENTS:row.update(operand)
         elif operation=='radio_identify':row['track_id']=operand
         elif operation=='set_speed':row['speed_knots']=operand
         elif operation=='set_setting':row.update(operand)
+        elif operation=='visual_identify':row.update(setting_id='visual-identify',setting_value='start',track_id=operand)
+        elif operation=='jam_point':row.update(setting_id='jam-point',setting_value='start',waypoints=[operand])
         else:row['target_task_id']=operand
         return Message(MessageKind.COMMAND,json.dumps(row,separators=(',',':')).encode())
 

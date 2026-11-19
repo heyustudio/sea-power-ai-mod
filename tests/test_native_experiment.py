@@ -2,8 +2,9 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import MagicMock, patch
 
-from tools.native_experiment import install, launch_environment, process_sample, rollback, safe_target, summarize_trial
+from tools.native_experiment import install, launch_environment, process_sample, require_stopped_game, rollback, safe_target, summarize_trial
 
 
 class NativeExperimentToolsTests(unittest.TestCase):
@@ -79,6 +80,14 @@ class NativeExperimentToolsTests(unittest.TestCase):
             (process / "stat").write_text("7 (Sea Power (test)) " + " ".join(fields))
             (process / "status").write_text("VmRSS:\t123 kB\nThreads:\t4\n")
             self.assertEqual(process_sample(7, root), {"pid":7,"start_ticks":987,"cpu_ticks":125,"rss_bytes":125952,"threads":4})
+
+    def test_game_stop_check_ignores_a_proc_entry_that_exits_mid_read(self):
+        with patch('tools.native_experiment.Path') as path:
+            proc=path.return_value;proc.is_dir.return_value=True
+            entry=MagicMock();entry.name='123';proc.iterdir.return_value=[entry]
+            entry.__truediv__.return_value.read_text.side_effect=[ProcessLookupError(3,'No such process'),'Sea Power.exe\n']
+            require_stopped_game()
+            with self.assertRaisesRegex(ValueError,'Stop Sea Power'):require_stopped_game()
 
     def test_summary_does_not_confuse_paused_data_with_simulation_progress(self):
         with tempfile.TemporaryDirectory() as name:

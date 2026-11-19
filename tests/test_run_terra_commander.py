@@ -37,6 +37,18 @@ class Provider:
 
 
 class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
+    def test_assisted_start_needs_live_opening_actor_and_active_objectives(self):
+        goals=('Transit the strait','Yorktown must survive')
+        row={'simulation_s':12,'simulation_rate':1,'mission_briefing':{'known':False},
+            'own_units':[{'identity':{'display_name':'Yorktown'}}],
+            'player_objectives':{'known':True,'entries':[{'state':1,'text_chunks':[goal]} for goal in goals]}}
+        self.assertTrue(host.native_start_ready(row,'Yorktown',goals))
+        self.assertFalse(host.native_start_ready(row,'Another ship',goals))
+        self.assertFalse(host.native_start_ready(dict(row,simulation_rate=0),'Yorktown',goals))
+        self.assertFalse(host.native_start_ready(dict(row,simulation_s=31),'Yorktown',goals))
+        row['player_objectives']['entries'][1]['state']=2
+        self.assertFalse(host.native_start_ready(row,'Yorktown',goals))
+
     async def test_terminal_objective_can_end_paused_run_without_another_review(self):
         from test_surface_bridge import surface_fixture
         profile,row=surface_fixture();goal='Reach the marked area.'

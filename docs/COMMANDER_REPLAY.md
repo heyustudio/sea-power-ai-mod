@@ -19,6 +19,10 @@ Open the printed loopback address and choose **Open files**. The app expects the
 
 Files are optional and can be added later. A marker selects a Terra review and seeks to its **request** time, not response time. **View execution window** shows records from that request to the next in trace order; not everything in that window was caused by the selected review. A command shown with `~` uses its cited snapshot time because dispatch time was not recorded. Host acceptance is not evidence that the game applied a command.
 
+Mission-session traces record the exact system prompt, the current report, and any historical checkpoint plus the snapshot sequence numbers of retained turns. Output shows Terra’s rolling memory and provider-reported cache counters when present. A missing counter means the provider didn’t report it, not zero cache hits.
+
+For new battlefield traces, **Input** separates activity, queued waypoints, sensor status, and weapon stores. Contacts distinguish a native affiliation report from Terra’s own mark. **Session history** shows the checkpoint and links to any retained reviews. The outcome shown above the chart comes from the native terminal objective report, not a planner assessment.
+
 Use **Clock alignment** (or `--terra-offset` and `--game-offset`) to add seconds to explicit simulation clocks when matching the same run. A Terra trace with timed records from multiple scenes is inspectable but not linked to the chart; the tool does not guess which scene matches. Session-log wall times are displayed as recorded and never linked to the chart. The viewer does not automatically pair files or infer clock alignment from filenames. It reviews one recording at a time; it does not stitch runs or replay commands into the game.
 
 ## Session 31 example
@@ -35,3 +39,15 @@ python3 tools/review_commander.py --title 'Red Sea Breakout' \
 ```
 
 The event log uses its own numbering. This trace records 16 reviews but does not archive the system prompt or the full raw provider response. The viewer shows the logged structured decision and available response metadata. Only files explicitly passed to the launcher are served; files chosen with the browser picker are read directly by the page.
+
+## Red Sea Breakout v17
+
+For the run with both objectives completed at 20:40, set `LOGS` to the Sea Power `Sea Power_Data/Logs` directory:
+
+```sh
+python3 tools/review_commander.py --title 'Red Sea Breakout · Terra session' \
+  --recording "$LOGS/2026-11-19_tacview_6.acmi" \
+  --trace artifacts/terra/redsea-battlefield-v17/trace.jsonl \
+  --session "$LOGS/2026-11-19_session_6.html" \
+  --events "$LOGS/2026-11-19_sessionEventLog_3.html"
+```

@@ -5,6 +5,7 @@ import json
 import uuid
 
 from .command_program import DEFAULT_CLEANUP_WALL_MS,DEFAULT_MAX_SIM_S,DEFAULT_MAX_WALL_MS,MAX_WAIT_SIM_S,Execution,ProgramError,compile_program
+from .battlefield import battlefield_review
 from .contact_motion import ContactMotionHistory
 from .program_surface import MOTION_HISTORY_FRAMES,SurfaceProgramApi
 from .readonly_bridge import CONTACT_AFFILIATIONS
@@ -43,7 +44,7 @@ class ReviewTicket:
 
 class TheaterSession:
     """One host owner; a routine review never expires or restarts accepted programs."""
-    def __init__(self,native_session,*,interval_sim_s=60,directives='Follow the current native mission orders and objectives.',maximum_program_commands=16):
+    def __init__(self,native_session,*,interval_sim_s=60,directives='Follow the current native mission orders and objectives.',maximum_program_commands=16,reference=None,scenario_description=None):
         self.native=native_session;self.interval=interval_sim_s;self.directives=directives
         self.api=None;self.epoch=None;self.executions={};self.replacements={};self.artifacts={}
         self.maximum_program_commands=maximum_program_commands
@@ -53,6 +54,8 @@ class TheaterSession:
         self.motion_samples=deque(maxlen=MOTION_HISTORY_FRAMES)
         self.contact_motion=ContactMotionHistory()
         self.last_review_contacts=None
+        self.reference=reference;self.track_marks={};self.reference_queries=[]
+        self.scenario_description=scenario_description
 
     def _event(self,kind,simulation_s,**values):
         self.event_sequence+=1;self.events.append({'sequence':self.event_sequence,'simulation_s':simulation_s,'event':kind,**values})
@@ -62,6 +65,8 @@ class TheaterSession:
         if message.kind==MessageKind.PROFILE:
             self.api=SurfaceProgramApi(row);self.motion_samples.clear();self.contact_motion.clear()
             self.last_review_contacts=None
+            self.track_marks.clear()
+            self.reference_queries=[]
         elif message.kind==MessageKind.OBSERVATION:
             epoch=(row['session_id'],row['scene_generation'])
             if self.epoch is not None and epoch!=self.epoch:
@@ -74,7 +79,11 @@ class TheaterSession:
                 self.motion_samples.clear()
                 self.contact_motion.clear()
                 self.last_review_contacts=None
+                self.track_marks.clear()
+                self.reference_queries=[]
             self.epoch=epoch
+            if self.track_marks:
+                self.track_marks={c['track_id']:self.track_marks[c['track_id']] for c in row['contacts'] if c['track_id'] in self.track_marks}
             self.contact_motion.observe(row)
             if self.api is not None and (not self.motion_samples or row['simulation_s']>self.motion_samples[-1][0]):
                 self.motion_samples.append((row['simulation_s'],{u['actor_id']:dict(u['position']) for u in row['own_units'] if u['actor_id'] in self.api.actor_ids and u.get('position') is not None}))
@@ -86,6 +95,8 @@ class TheaterSession:
             self.motion_samples.clear()
             self.contact_motion.clear()
             self.last_review_contacts=None
+            self.track_marks.clear()
+            self.reference_queries=[]
             for execution in self.executions.values():execution.stop('knowledge_invalidated')
         return row
 
@@ -104,8 +115,13 @@ class TheaterSession:
             if message is not None:commands.append(message)
             if group in self.replacements and execution.phase in ('completed','failed','interrupted') and execution.summary()['cleanup_confirmed']:
                 self.memory.append({'source':'program_outcome','simulation_s':snapshot['simulation_s'],'outcome':execution.summary()})
-                self.executions[group]=Execution(self.replacements.pop(group),self.api,snapshot,now_ms,max_commands=self.maximum_program_commands)
+                self.executions[group]=self._execution(self.replacements.pop(group),snapshot,now_ms)
         return commands
+
+    def _execution(self,program,snapshot,now_ms):
+        # A platform program may own a useful waypoint for an hour-long mission.
+        limits={'max_wall_ms':3600000,'max_sim_s':3500} if self.api.platform else {}
+        return Execution(program,self.api,snapshot,now_ms,max_commands=self.maximum_program_commands,**limits)
 
     def review_due(self):
         snapshot=self.native.knowledge()
@@ -118,7 +134,9 @@ class TheaterSession:
         motion=self.api.motion_facts(snapshot,self.motion_samples)
         contacts=contact_states(snapshot)
         events=[event for event in self.events if event['sequence']>self.reviewed_event_sequence]
-        context={'directives':self.directives,'current_snapshot':snapshot,
+        if self.api.platform:
+            context=battlefield_review(self,snapshot,groups,motion,contact_changes(self.last_review_contacts,contacts),events)
+        else:context={'directives':self.directives,'current_snapshot':snapshot,
             'contact_changes_since_review':contact_changes(self.last_review_contacts,contacts),
             'contact_changes_semantics':'Compares reported identification and affiliation with the last review input. Presence is relative to those two snapshots; absence does not mean destruction. This is not a complete event history. The current snapshot is authoritative.',
             'groups':[{'group_id':scope.group_id,'actor_ids':sorted(scope.actors),'supported_operations':sorted(scope.operations)} for scope in groups.values()],
@@ -153,12 +171,6 @@ class TheaterSession:
                 'limitations':'One logical group with one or explicitly armed two independent surface actors. Engagement and radio_identify are available ONLY in their declared separately armed single-actor profiles. No formation/speed/aircraft launch/stock VID or arbitrary target-object/identity-reveal APIs. Local arrival, a radio reply or program completion is not mission victory.'}}
         if self.api.engagement_mode==SALVO_MODE:
             context['engagement_profile']['target_selection']='Propose engage_contact only for currently positioned, reported-hostile tracks whose controlled-side classification supports a surface vessel. A controlled-side classification.label is required; the identified flag alone, proximity or motion is not a class or domain report. If surface domain remains unclear, defer engagement. A label does not guarantee native admission.'
-        if self.api.platform:
-            context['engagement_profile']['semantics']='Platform control: you may engage any positioned detected contact you assess hostile, including unknown native affiliation and missing class labels, in air, surface, underwater or land domains. Use mission context, approach, motion and sensor reports to judge likelihood and risk; no native hostile flag is required. Native reported affiliation is not your own assessment: do not claim the game identified what you inferred. Choose weapons from the full owned inventory, using weapon_type and target_roles as native metadata, not a hard host permission list. Native code handles compatibility, readiness, guidance and effects. Projectile entries with gun_window_sim_s use rounds=1 for one time window, not one shell. Completion is scheduling only, not a hit. Unsuccessful or ignored orders do not need repeated blind retries.'
-            context['contact_motion_semantics']=context['contact_motion_semantics'].replace('Speed/course alone never establish affiliation, identification or firing permission; no scenario-specific threshold is applied.','Motion may inform your probable-hostile assessment; it does not change the native reported affiliation or prove an exact class.')
-            context['api_semantics']['set_speed']='Set speed_knots through native SpeedRequest.Knots and update the nearest native surface telegraph as restoration intent. After native alignment/collision work ends, speed may return to that nearest discrete step rather than the exact requested knots. Reverse/over-limit requests are resolved by the game. Compare command_speed_knots with actual speed over time. This is persistent intent, not an owned task to release; native movement may temporarily override it.'
-            context['api_semantics']['set_setting']='Use an owned platform_controls.settings[].setting_id and one of its choices as value. emcon sets native emission control; weapons sets tight/free/hold posture; sensor-N enables/disables that owned sensor. Native activation rules and automatic reactions apply. Settings persist and are not reverted at program replacement. Native return is not proof of effect; check later observations.'
-            context['api_semantics']['limitations']='One controlled independent surface ship with its owned inventory and sensors. No UI input, broad debug flags, arbitrary script, undiscovered-target lookup or direct damage application. Native task completion is not mission victory.'
         ticket=ReviewTicket(uuid.uuid4().hex,self.epoch,snapshot['simulation_s'],self.event_sequence,context)
         self.last_review_contacts=(snapshot['simulation_s'],contacts)
         self.pending_review=ticket;self.next_review=snapshot['simulation_s']+self.interval
@@ -168,8 +180,18 @@ class TheaterSession:
         if ticket is None or self.pending_review is not ticket:return {'accepted':False,'reason':'review_not_pending'}
         self.pending_review=None;snapshot=self.native.knowledge()
         if snapshot is None or self.epoch!=ticket.epoch:return {'accepted':False,'reason':'review_mission_changed'}
-        if type(review) is not dict or set(review)!={'review_summary','group_updates'} or type(review['review_summary']) is not str or len(review['review_summary'])>2048 or type(review['group_updates']) is not list or len(review['group_updates'])>8:
+        keys={'review_summary','group_updates'}
+        if isinstance(review,dict) and self.api.platform:keys.update(review.keys()&{'track_marks','reference_queries','session_memory'})
+        if type(review) is not dict or set(review)!=keys or type(review['review_summary']) is not str or len(review['review_summary'])>2048 or type(review['group_updates']) is not list or len(review['group_updates'])>8:
             raise ProgramError('invalid_theater_review')
+        if 'session_memory' in review and (type(review['session_memory']) is not str or len(review['session_memory'])>2400):raise ProgramError('invalid_session_memory')
+        marks=review.get('track_marks',[])
+        if type(marks) is not list or len(marks)>16 or any(type(m) is not dict or set(m)!={'track_id','affiliation'} or
+                type(m['track_id']) is not str or m['affiliation'] not in CONTACT_AFFILIATIONS for m in marks):
+            raise ProgramError('invalid_track_marks')
+        queries=review.get('reference_queries',[])
+        if type(queries) is not list or len(queries)>4 or any(type(q) is not str or not 1<=len(q)<=128 for q in queries):
+            raise ProgramError('invalid_reference_queries')
         groups=self.groups();updates=review['group_updates'];seen=set();outcomes=[]
         for update in updates:
             if type(update) is not dict or set(update)!={'group_id','action','program_id','version','program'}:raise ProgramError('invalid_group_update')
@@ -195,18 +217,26 @@ class TheaterSession:
                 if identity!=(program.program_id,program.version):raise ProgramError('program_identity_mismatch')
                 key=(group,*identity)
                 if key in self.artifacts and self.artifacts[key]!=program.encoded:raise ProgramError('immutable_program_redefined')
-                if key not in self.artifacts and len(self.artifacts)>=32:raise ProgramError('program_history_limit')
+                if key not in self.artifacts and len(self.artifacts)>=64:raise ProgramError('program_history_limit')
                 self.artifacts[key]=program.encoded
                 if current is not None and identity==(current.program.program_id,current.program.version):
                     if current.phase=='stopping':raise ProgramError('program_already_stopping')
                     if current.phase!='running':raise ProgramError('program_not_running')
                     outcomes.append({'group_id':group,'action':'continue','accepted':True});continue
                 if current is None or (current.phase in ('completed','failed','interrupted') and current.summary()['cleanup_confirmed']):
-                    self.executions[group]=Execution(program,self.api,snapshot,now_ms,max_commands=self.maximum_program_commands)
+                    self.executions[group]=self._execution(program,snapshot,now_ms)
                 else:
                     current.stop('program_replaced');self.replacements[group]=program
                 outcomes.append({'group_id':group,'action':'replace','accepted':True})
             except ProgramError as error:outcomes.append({'group_id':group,'accepted':False,'reason':str(error)})
+        tracks={c['track_id'] for c in snapshot['contacts']}
+        self.track_marks={track:mark for track,mark in self.track_marks.items() if track in tracks}
+        for mark in marks:
+            track=mark['track_id']
+            if track not in tracks:continue
+            if mark['affiliation']=='unknown':self.track_marks.pop(track,None)
+            else:self.track_marks[track]=mark['affiliation']
+        self.reference_queries=queries
         self.reviewed_event_sequence=ticket.event_sequence
         self.memory.append({'source':'terra_note_not_observed_fact','simulation_s':snapshot['simulation_s'],'text':review['review_summary']})
         self._event('review_reconciled',snapshot['simulation_s'],updates=outcomes)

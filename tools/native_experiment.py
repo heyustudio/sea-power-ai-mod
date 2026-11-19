@@ -49,7 +49,7 @@ def require_stopped_game() -> None:
         try:
             if (entry / "comm").read_text().strip() == "Sea Power.exe":
                 raise ValueError("Stop Sea Power before installing or rolling back")
-        except (FileNotFoundError, PermissionError):
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
             pass
 
 

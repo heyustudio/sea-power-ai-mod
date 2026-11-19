@@ -1,11 +1,15 @@
 """Platform-level model discretion and native message semantics; no game/provider calls."""
 import copy
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from sea_power_ai.command_program import Execution,compile_program
+from sea_power_ai.game_reference import GameReference
 from sea_power_ai.program_surface import SurfaceProgramApi
 from sea_power_ai.surface_bridge import PLATFORM_MODE,SurfaceSession
+from sea_power_ai.terra_provider import TerraClient,TerraSettings
 from sea_power_ai.theater import TheaterSession
 from sea_power_ai.transport import MessageKind
 from test_readonly_bridge import HASH,frame
@@ -54,13 +58,29 @@ class PlatformProgramTests(unittest.TestCase):
             changed=copy.deepcopy(row);changed['contacts'][0]['affiliation']=affiliation
             compile_program(raw,api.scope(changed))
 
-    def test_platform_review_explains_discretion_not_native_hostile_requirement(self):
-        profile,row=platform_fixture();theater=TheaterSession(SurfaceSession(HASH))
+    def test_battlefield_separates_native_reports_commander_marks_and_reference(self):
+        directory=TemporaryDirectory();self.addCleanup(directory.cleanup)
+        root=Path(directory.name);(root/'language_en').mkdir()
+        (root/'language_en/ammunition_names.ini').write_text('[AmmunitionNames]\nfictional_missile=Test Missile,TM,SAM,Shipped description\n')
+        profile,row=platform_fixture();theater=TheaterSession(SurfaceSession(HASH),reference=GameReference(root))
+        own=row['own_units'][0];own['surface_weapons']['entries'][0]['label']='Test Missile'
+        own['platform_controls'].update(activity='Evading',waypoints=[{'latitude_deg':30.1,'longitude_deg':40.2}])
         theater.ingest(frame(MessageKind.PROFILE,profile),0);theater.ingest(frame(MessageKind.OBSERVATION,row),1)
+        ticket=theater.begin_review();c=ticket.context;field=c['battlefield'];unit=field['under_command'][0]['units'][0]
+        self.assertNotIn('current_snapshot',c)
+        self.assertEqual((unit['activity'],len(unit['waypoints']),unit['sensors'][0]['value']),('Evading',1,'off'))
+        self.assertEqual(c['limits']['rounds_per_engagement'],32)
+        self.assertIn('need not say hostile',c['actions']['engage_contact'])
+        self.assertIn('set_speed',unit['available_actions'])
+        self.assertEqual(c['reference']['available'][0]['reference_id'],'fictional_missile')
+        client=TerraClient(TerraSettings('https://test.openai.azure.com','offline'))
+        body=json.loads(client.assemble(c)[0]);self.assertIn('not its route intent',body['instructions'])
+        self.assertEqual(json.loads(body['input'][0]['content']),c)
+        track=field['contacts'][0]['track_id']
+        theater.accept_review(ticket,dict(review_summary='Assess contact',group_updates=[],track_marks=[dict(track_id=track,affiliation='hostile')],reference_queries=['TM']),2)
+        later=copy.deepcopy(row);later['simulation_s']+=60;later['snapshot_sequence']+=1
+        theater.ingest(frame(MessageKind.OBSERVATION,later),3)
         c=theater.begin_review().context
-        self.assertEqual(c['engagement_profile']['rounds_per_request'],32)
-        self.assertIn('including unknown native affiliation and missing class labels',c['engagement_profile']['semantics'])
-        self.assertNotIn('target_selection',c['engagement_profile'])
-        self.assertIn('set_speed',c['groups'][0]['supported_operations'])
-        self.assertIn('set_setting',c['groups'][0]['supported_operations'])
-        self.assertIn('not an owned task',c['api_semantics']['set_speed'])
+        contact=c['battlefield']['contacts'][0]
+        self.assertEqual((contact['affiliation'],contact['commander_mark']),('unknown','hostile'))
+        self.assertEqual(c['reference']['lookup_results'][0]['entry']['description'],'Shipped description')

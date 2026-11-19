@@ -14,7 +14,10 @@ from .readonly_bridge import CONTACT_AFFILIATIONS,integer,number,token
 from .commander import distance_nmi
 from .surface_bridge import GUN_WINDOW_SIM_S
 
-OPERATIONS=('navigate','release','engage_estimate','engage_contact','radio_identify','set_speed','set_setting')
+PLATFORM_ENGAGEMENTS=('attack','engage_point','launch_weapon')
+PLATFORM_ORDERS=('visual_identify','jam_point')
+ENGAGEMENTS=('engage_estimate','engage_contact',*PLATFORM_ENGAGEMENTS)
+OPERATIONS=('navigate','release',*ENGAGEMENTS,*PLATFORM_ORDERS,'radio_identify','set_speed','set_setting')
 RADIO_OUTCOMES=('unavailable','communication_failed','no_response','refused','reply_received','effects_unconfirmed')
 RESULT_STATES=('pending','admitted','running','rejected','interrupted','cancelled','completed')
 OBJECTIVE_STATES={'active':1,'completed':2,'failed':3,'cancelled':4}
@@ -208,12 +211,16 @@ def compile_program(raw,scope:Scope)->Program:
         if kind=='call':
             operation=value.get('operation')
             if type(operation) is not str or operation not in OPERATIONS or operation not in scope.operations:raise ProgramError('unsupported_program_operation')
-            names=('type','operation','actor_id','destination','result') if operation=='navigate' else ('type','operation','actor_id','speed_knots','result') if operation=='set_speed' else ('type','operation','actor_id','setting_id','value','result') if operation=='set_setting' else ('type','operation','actor_id','track_id','weapon_id','rounds','result') if operation in ('engage_estimate','engage_contact') else ('type','operation','actor_id','track_id','result') if operation=='radio_identify' else ('type','operation','task_result','result')
+            operands={'navigate':('destination',), 'set_speed':('speed_knots',), 'set_setting':('setting_id','value'),
+                'engage_estimate':('track_id','weapon_id','rounds'),'engage_contact':('track_id','weapon_id','rounds'),
+                'attack':('track_id',),'engage_point':('destination','weapon_id','rounds'),'launch_weapon':('weapon_id',),'radio_identify':('track_id',),
+                'visual_identify':('track_id',),'jam_point':('destination',)}
+            names=('type','operation','result')+(('task_result',) if operation=='release' else ('actor_id',*operands[operation]))
             _fields(value,names)
             result=_name(value['result'])
             if result in results:raise ProgramError('duplicate_program_result')
             results[result]=operation;used.add(operation)
-            if operation=='navigate':return Node(kind,operation=operation,actor_id=actor(value['actor_id']),destination=point(value['destination']),result=result)
+            if operation in ('navigate','jam_point'):return Node(kind,operation=operation,actor_id=actor(value['actor_id']),destination=point(value['destination']),result=result)
             if operation=='set_speed':
                 if not number(value['speed_knots']) or abs(value['speed_knots'])>3.4028234e38:raise ProgramError('invalid_speed')
                 return Node(kind,operation=operation,actor_id=actor(value['actor_id']),speed_knots=value['speed_knots'],result=result)
@@ -224,13 +231,18 @@ def compile_program(raw,scope:Scope)->Program:
             if operation=='radio_identify':
                 if _name(value['track_id']) not in scope.radio_tracks:raise ProgramError('radio_contact_not_grounded')
                 return Node(kind,operation=operation,actor_id=actor(value['actor_id']),track_id=value['track_id'],result=result)
-            if operation in ('engage_estimate','engage_contact'):
+            if operation=='visual_identify':
+                if _name(value['track_id']) not in scope.positioned_tracks:raise ProgramError('contact_position_not_grounded')
+                return Node(kind,operation=operation,actor_id=actor(value['actor_id']),track_id=value['track_id'],result=result)
+            if operation in ENGAGEMENTS:
                 owner=actor(value['actor_id'])
-                if type(value['rounds']) is not int or not 1<=value['rounds']<=(scope.maximum_engagement_rounds if operation=='engage_contact' else 1):raise ProgramError('finite_round_limit')
-                if _name(value['track_id']) not in scope.engagement_tracks:raise ProgramError('contact_not_permitted')
-                if (owner,_name(value['weapon_id'])) not in scope.weapons:raise ProgramError('weapon_not_grounded')
-                if (owner,value['weapon_id']) in scope.gun_weapons and value['rounds']!=1:raise ProgramError('gun_request_requires_one_window')
-                return Node(kind,operation=operation,actor_id=owner,result=result,track_id=value['track_id'],weapon_id=value['weapon_id'],rounds=value['rounds'])
+                rounds=value.get('rounds',1);track_id=value.get('track_id','');weapon=value.get('weapon_id','')
+                if type(rounds) is not int or not 1<=rounds<=(1 if operation=='engage_estimate' else scope.maximum_engagement_rounds):raise ProgramError('finite_round_limit')
+                if operation in ('attack','engage_estimate','engage_contact') and _name(track_id) not in scope.engagement_tracks:raise ProgramError('contact_not_permitted')
+                if operation!='attack' and (owner,_name(weapon)) not in scope.weapons:raise ProgramError('weapon_not_grounded')
+                if (owner,weapon) in scope.gun_weapons and rounds!=1:raise ProgramError('gun_request_requires_one_window')
+                return Node(kind,operation=operation,actor_id=owner,result=result,track_id=track_id,weapon_id=weapon,rounds=rounds,
+                            destination=point(value['destination']) if operation=='engage_point' else None)
             reference=_name(value['task_result']);references.append((reference,'owned_resource'))
             return Node(kind,operation=operation,result=result,task_result=reference)
         if kind=='wait':
@@ -246,7 +258,7 @@ def compile_program(raw,scope:Scope)->Program:
     body=node(data['body'])
     if not used<=set(requirements):raise ProgramError('undeclared_program_operation')
     for reference,operation in references:
-        if reference not in results or (operation=='owned_resource' and results[reference] not in ('navigate','engage_estimate','engage_contact')):raise ProgramError('incompatible_program_result_reference')
+        if reference not in results or (operation=='owned_resource' and results[reference] not in ('navigate',*ENGAGEMENTS)):raise ProgramError('incompatible_program_result_reference')
         if operation=='radio_identify' and results[reference]!='radio_identify':raise ProgramError('incompatible_program_result_reference')
     return Program(data['program_id'],data['version'],data['group_id'],tuple(actors),data['purpose'],tuple(requirements),body,encoded)
 
@@ -307,7 +319,7 @@ class Execution:
         result.state=event.state;result.reason=event.reason
         if event.radio_outcome is not None:result.radio_outcome=event.radio_outcome
         if event.task_id is not None:result.task_id=event.task_id
-        if result.operation in ('navigate','engage_estimate','engage_contact') and event.task_id is not None and not event.resource_released:self.owned[event.task_id]=result.actor_id
+        if result.operation in ('navigate',*ENGAGEMENTS) and event.task_id is not None and not event.resource_released:self.owned[event.task_id]=result.actor_id
         if event.resource_released and result.task_id is not None:
             self.owned.pop(result.task_id,None)
             for other in self.results.values():
@@ -355,10 +367,7 @@ class Execution:
         unit=next((u for u in snapshot['own_units'] if u['actor_id']==predicate.actor_id),None)
         if unit is None:return None
         if predicate.kind=='action_available':
-            if predicate.operation=='set_setting':return 'platform_controls' in unit
-            if predicate.operation=='set_speed':return unit.get('speed',{}).get('availability')==2
-            value=unit.get('navigation' if predicate.operation=='navigate' else predicate.operation if predicate.operation in ('engage_estimate','engage_contact','radio_identify') else 'cancel_own_task',{})
-            return None if value.get('availability',0)==0 else value['availability']==2
+            return self.api.available(predicate.operation,predicate.actor_id,snapshot)
         destination=predicate.point.resolve(snapshot)
         if destination is None or unit.get('position') is None:return None
         return distance_nmi(unit['position'],destination)<=predicate.radius_nmi
@@ -437,13 +446,19 @@ class Execution:
                         continue
                     self.stop('wait_timeout');return self._cleanup(snapshot,now_ms)
                 return None
-            if node.operation=='navigate':
+            if node.operation in ('navigate','jam_point'):
                 point=node.destination.resolve(snapshot)
                 if point is None:self.stop('point_reference_unavailable');return self._cleanup(snapshot,now_ms)
                 actor=node.actor_id;operand=point
-            elif node.operation in ('engage_estimate','engage_contact'):
-                actor=node.actor_id;operand={'track_id':node.track_id,'weapon_id':node.weapon_id,'rounds':node.rounds}
-            elif node.operation=='radio_identify':actor=node.actor_id;operand=node.track_id
+            elif node.operation in ENGAGEMENTS:
+                actor=node.actor_id;operand={'rounds':node.rounds}
+                if node.track_id:operand['track_id']=node.track_id
+                if node.weapon_id:operand['weapon_id']=node.weapon_id
+                if node.destination:
+                    point=node.destination.resolve(snapshot)
+                    if point is None:self.stop('point_reference_unavailable');return self._cleanup(snapshot,now_ms)
+                    operand['waypoints']=[point]
+            elif node.operation in ('radio_identify','visual_identify'):actor=node.actor_id;operand=node.track_id
             elif node.operation=='set_speed':actor=node.actor_id;operand=node.speed_knots
             elif node.operation=='set_setting':actor=node.actor_id;operand={'setting_id':node.setting_id,'setting_value':node.setting_value}
             else:
@@ -476,15 +491,17 @@ class Execution:
             'pending_command':self.pending,'owned_task_ids':list(self.owned),'cleanup_confirmed':not self.owned and self.pending is None,
             **({'draining_gun_task_id':self.draining_gun} if self.draining_gun in self.owned else {}),
             'results':{name:{'state':r.state,'task_id':r.task_id,'reason':r.reason,'resource_released':r.resource_released,**({'radio_outcome':r.radio_outcome} if r.operation=='radio_identify' else {})} for name,r in self.results.items()},
-            'native_effects_may_continue':any((r.operation in ('engage_estimate','engage_contact') and r.task_id is not None) or
+             'native_effects_may_continue':any((r.operation in ENGAGEMENTS and r.task_id is not None) or
                 (r.operation=='radio_identify' and r.radio_outcome in ('no_response','refused','reply_received','effects_unconfirmed')) for r in self.results.values()),'mission_success_claimed':False}
 
 
-def program_schema(*,maximum_engagement_rounds=1):
+def program_schema(*,maximum_engagement_rounds=1,battlefield=False):
     """The same minimal language is offered through Responses strict structured outputs."""
     def obj(properties):return {'type':'object','properties':properties,'required':list(properties),'additionalProperties':False}
     def const(value):return {'type':'string','enum':[value]}
     name={'type':'string','maxLength':128};point={'$ref':'#/$defs/point'};predicate={'$ref':'#/$defs/predicate'};node={'$ref':'#/$defs/node'}
+    rounds={'type':'integer','enum':list(range(1,maximum_engagement_rounds+1))}
+    ops=OPERATIONS if battlefield else tuple(op for op in OPERATIONS if op not in (*PLATFORM_ENGAGEMENTS,*PLATFORM_ORDERS))
     definitions={
         'point':{'anyOf':[obj({'kind':const('coordinates'),'latitude_deg':{'type':'number','minimum':-90,'maximum':90},'longitude_deg':{'type':'number','minimum':-180,'maximum':180}}),obj({'kind':const('area_center'),'area_id':name}),obj({'kind':const('contact_estimate'),'track_id':name})]},
         'predicate':{'anyOf':[
@@ -494,20 +511,25 @@ def program_schema(*,maximum_engagement_rounds=1):
             obj({'kind':const('contact_identified'),'track_id':name}),
             obj({'kind':const('contact_affiliation'),'track_id':name,'affiliation':{'type':'string','enum':list(REPORTED_AFFILIATIONS)}}),
             obj({'kind':const('radio_outcome'),'result':name,'outcome':{'type':'string','enum':list(RADIO_OUTCOMES)}}),
-            obj({'kind':const('action_available'),'actor_id':name,'operation':{'type':'string','enum':list(OPERATIONS)}})]},
+            obj({'kind':const('action_available'),'actor_id':name,'operation':{'type':'string','enum':list(ops)}})]},
         'node':{'anyOf':[
             obj({'type':const('sequence'),'steps':{'type':'array','items':node,'maxItems':16}}),
             obj({'type':const('call'),'operation':const('navigate'),'actor_id':name,'destination':point,'result':name}),
             obj({'type':const('call'),'operation':const('engage_estimate'),'actor_id':name,'track_id':name,'weapon_id':name,'rounds':{'type':'integer','enum':[1]},'result':name}),
-            obj({'type':const('call'),'operation':const('engage_contact'),'actor_id':name,'track_id':name,'weapon_id':name,'rounds':{'type':'integer','enum':list(range(1,maximum_engagement_rounds+1))},'result':name}),
+            obj({'type':const('call'),'operation':const('engage_contact'),'actor_id':name,'track_id':name,'weapon_id':name,'rounds':rounds,'result':name}),
              obj({'type':const('call'),'operation':const('radio_identify'),'actor_id':name,'track_id':name,'result':name}),
              obj({'type':const('call'),'operation':const('set_speed'),'actor_id':name,'speed_knots':{'type':'number'},'result':name}),
              obj({'type':const('call'),'operation':const('set_setting'),'actor_id':name,'setting_id':name,'value':name,'result':name}),
             obj({'type':const('call'),'operation':const('release'),'task_result':name,'result':name}),
              obj({'type':const('wait'),'until':predicate,'timeout_sim_s':{'type':'number','minimum':.001,'maximum':MAX_WAIT_SIM_S}}),
             obj({'type':const('wait'),'until':predicate,'timeout_sim_s':{'type':'number','minimum':.001,'maximum':MAX_WAIT_SIM_S},'on_timeout':node}),
-            obj({'type':const('branch'),'condition':predicate,'then':node,'else':node})]}}
+            obj({'type':const('branch'),'condition':predicate,'then':node,'else':node}), *([
+                obj({'type':const('call'),'operation':const('attack'),'actor_id':name,'track_id':name,'result':name}),
+                obj({'type':const('call'),'operation':const('engage_point'),'actor_id':name,'destination':point,'weapon_id':name,'rounds':rounds,'result':name}),
+                obj({'type':const('call'),'operation':const('launch_weapon'),'actor_id':name,'weapon_id':name,'result':name}),
+                obj({'type':const('call'),'operation':const('visual_identify'),'actor_id':name,'track_id':name,'result':name}),
+                obj({'type':const('call'),'operation':const('jam_point'),'actor_id':name,'destination':point,'result':name})] if battlefield else [])]}}
     result=obj({'format_version':{'type':'integer','enum':[1]},'program_id':name,'version':{'type':'integer','minimum':1},'group_id':name,
         'actor_ids':{'type':'array','items':name,'minItems':1,'maxItems':8},'purpose':{'type':'string','maxLength':2048},
-        'requirements':{'type':'array','items':{'type':'string','enum':list(OPERATIONS)},'maxItems':len(OPERATIONS)},'body':node})
+        'requirements':{'type':'array','items':{'type':'string','enum':list(ops)},'maxItems':len(ops)},'body':node})
     result['$defs']=definitions;return result

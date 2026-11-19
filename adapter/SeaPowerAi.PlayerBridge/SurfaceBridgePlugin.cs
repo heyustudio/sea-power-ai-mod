@@ -98,10 +98,10 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                     return; // Publish only the subsequently rebuilt immutable command profile.
                 }
                 if (capture.SceneGeneration!=selectedScene) {StopMain();DrainStopping();return;}
+                controls?.ProjectCapabilities(capture.Observation!);
                 executor.ProjectCapabilities(capture.Observation!);
                 engagement?.ProjectCapabilities(capture.Observation!);
                 radio?.ProjectCapabilities(capture.Observation!);
-                controls?.ProjectCapabilities(capture.Observation!);
                 mailbox!.Publish(capture);
             }
             else if (selected || capture.State==CaptureState.Fault) {StopMain();DrainStopping();}

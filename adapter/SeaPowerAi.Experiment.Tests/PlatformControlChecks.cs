@@ -24,7 +24,7 @@ public static class PlatformControlChecks
         var broker=new SurfaceCommandBroker(nav,engage,controls:controls);long wall=1000;
         ObservationEnvelope Capture()
         {
-            var row=source.Capture(wall).Observation!;nav.ProjectCapabilities(row);engage.ProjectCapabilities(row);controls.ProjectCapabilities(row);broker.Retain(row,wall);wall+=10;return row;
+            var row=source.Capture(wall).Observation!;controls.ProjectCapabilities(row);nav.ProjectCapabilities(row);engage.ProjectCapabilities(row);broker.Retain(row,wall);wall+=10;return row;
         }
         CommandFeedback Apply(CommandEnvelope cmd)
         {
@@ -76,6 +76,47 @@ public static class PlatformControlChecks
             Check(broker.PollNative() && ship._currentEngageTasks.Count==0,"processed scheduler released exactly");
             while (broker.TryTakeFeedback(out _)) { }
         }
+        track.ExecutionTarget=new SeaPower.Aircraft {Owned=false};
+        snapshot=Capture();var attack=SurfaceCommandBrokerChecks.Command(snapshot,"attack");attack.Kind=CommandKind.EngageContact;
+        attack.TrackId="track-7001";attack.Rounds=1;attack.NavigationPolicy=NavigationPolicy.Unspecified;attack.Waypoints=null;
+        Check(Apply(attack).Stage==FeedbackStage.TaskAdmitted && ship._currentEngageTasks[0].NativeTarget is SeaPower.Aircraft,"attack uses the native default selector");
+        ship._currentEngageTasks[0]._shotsToFire=0;broker.PollNative();while (broker.TryTakeFeedback(out _)) { }
+        snapshot=Capture();var aim=SurfaceCommandBrokerChecks.Command(snapshot,"point");aim.Kind=CommandKind.EngageContact;
+        aim.WeaponId=snapshot.OwnUnits[0].SurfaceWeapons!.Entries[1].WeaponId;aim.Rounds=2;aim.NavigationPolicy=NavigationPolicy.Unspecified;
+        Check(Apply(aim).Stage==FeedbackStage.TaskAdmitted && ship._currentEngageTasks[0].NativeTarget==null && ship._currentEngageTasks[0]._shotsToFire==2,
+            "explicit point submits a native two-round request without a contact handle");
+        ship._currentEngageTasks[0]._shotsToFire=0;broker.PollNative();while (broker.TryTakeFeedback(out _)) { }
+        var chaff=new SeaPower.Ammunition {_ap=new SeaPower.AmmunitionParameters {_type=SeaPower.Ammunition.Type.Chaff}};
+        ship.AmmunitionNameToAmmunitionDictionary.Add("authored-chaff",chaff);ship.AmmunitionAmountDictionary.Add("authored-chaff",2);
+        var mount=new SeaPower.WeaponSystemChaff {_ammoInUse=chaff};ship._obp._chaffWeapons.Add(mount);
+        snapshot=Capture();var launch=SurfaceCommandBrokerChecks.Command(snapshot,"launch");launch.Kind=CommandKind.EngageContact;
+        launch.WeaponId=snapshot.OwnUnits[0].SurfaceWeapons!.Entries[2].WeaponId;launch.Rounds=1;launch.NavigationPolicy=NavigationPolicy.Unspecified;launch.Waypoints=null;
+        var launched=Apply(launch);
+        Check(launched.Stage==FeedbackStage.Completed && launched.TaskId==null && mount.Launches==1,"one exact chaff mount, no invented owned task");
+
+        ship._obp._visualSensors.Add(sensor);ship._obp._ecmSystems.Add(sensor);
+        snapshot=Capture();var identify=SurfaceCommandBrokerChecks.Command(snapshot,"visual-identify");identify.Kind=CommandKind.SetPlatformSetting;
+        identify.SettingId="visual-identify";identify.SettingValue="start";identify.TrackId="track-7001";identify.Waypoints=null;identify.NavigationPolicy=NavigationPolicy.Unspecified;
+        Check(snapshot.OwnUnits[0].PlatformControls!.CanVisualIdentify && Apply(identify).Stage==FeedbackStage.Completed &&
+            ship.CurrentOrder.Value!.OrderType==SeaPower.Order.Type.Identify && ship.CurrentOrder.Value.Target==track.ExecutionTarget,"visual identify sets a native order on the supplied current contact");
+        snapshot=Capture();Check(!snapshot.OwnUnits[0].PlatformControls!.CanVisualIdentify,"existing order is not advertised as replaceable");
+        var jam=SurfaceCommandBrokerChecks.Command(snapshot,"jam-point");jam.Kind=CommandKind.SetPlatformSetting;
+        jam.SettingId="jam-point";jam.SettingValue="start";jam.NavigationPolicy=NavigationPolicy.Unspecified;
+        Check(snapshot.OwnUnits[0].PlatformControls!.CanJam && Apply(jam).Stage==FeedbackStage.Completed && ship.JamPoint!=null,"owned ECM runs native point jam");
+
+        snapshot=Capture();var waypoint=Apply(SurfaceCommandBrokerChecks.Command(snapshot,"route"));
+        var route=(SeaPower.GoToWaypointTask)((NodeCanvas.BehaviourTrees.ActionNode)ship._userRoot.outConnections[0].targetNode).task;
+        route.status=NodeCanvas.Framework.Status.Running;ship.CommandPosition=route._waypointGeoPos.value;
+        broker.PollNative();while (broker.TryTakeFeedback(out _)) { }
+        ship.StateMachine.CurrentState=new object();
+        var deviating=Capture().OwnUnits[0].PlatformControls!;
+        Check(deviating.Activity!="Heading to waypoint" && deviating.Waypoints!.Length==1,"activity and native queue are independent");
+        Check(broker.PollNative() && broker.TryTakeFeedback(out var temporary) && temporary!.Stage==FeedbackStage.NativeTaskRunning && temporary.TaskId==waypoint.TaskId &&
+            ship._userRoot.DeleteCalls==0,"temporary controller change keeps the same task and does not clear the queue");
+        ship.StateMachine.CurrentState=new VesselStates.Default();
+        Check(broker.PollNative() && broker.TryTakeFeedback(out var resumed) && resumed!.TaskId==waypoint.TaskId &&
+            resumed.ReasonCode=="native_running_target_matches" && ship._userRoot.AddCalls==1,"native controller resumes the same waypoint without reissue");
+        Check(broker.TryStop(out _),"stop still releases the exact owned waypoint");
         Check(SeaPower.ObjectBase.ForeignPositionReads==0 && SeaPower.ObjectBase.ForeignIdentityReads==0,"target handles never expose target pose or identity");
         Console.WriteLine("Platform controls passed (authored doubles: speed, emissions, posture, unknown air/sub/land requests; not native effects).");
     }

@@ -13,6 +13,7 @@ public sealed class SurfaceWeapon : StrictMessage
     [DataMember(Name="gun_window_sim_s",EmitDefaultValue=false)] public int GunWindowSeconds {get;set;}
     [DataMember(Name="weapon_type",EmitDefaultValue=false)] public string? WeaponType {get;set;}
     [DataMember(Name="target_roles",EmitDefaultValue=false)] public string? TargetRoles {get;set;}
+    [DataMember(Name="accepts_point",EmitDefaultValue=false)] public bool AcceptsPoint {get;set;}
 }
 
 /// <summary>Supported owned surface engagement entries only, not a complete loadout.</summary>
@@ -39,4 +40,8 @@ public sealed class PlatformControls : StrictMessage
 {
     [DataMember(Name="command_speed_knots",IsRequired=true)] public double CommandSpeedKnots {get;set;}
     [DataMember(Name="settings",IsRequired=true)] public PlatformSetting[] Settings {get;set;}=Array.Empty<PlatformSetting>();
+    [DataMember(Name="activity",EmitDefaultValue=false)] public string? Activity {get;set;}
+    [DataMember(Name="waypoints",EmitDefaultValue=false)] public GeoPoint[]? Waypoints {get;set;}
+    [DataMember(Name="can_visual_identify",EmitDefaultValue=false)] public bool CanVisualIdentify {get;set;}
+    [DataMember(Name="can_jam",EmitDefaultValue=false)] public bool CanJam {get;set;}
 }

@@ -14,6 +14,10 @@ public sealed class NativePlatformControls
     private readonly NativePlayerObservationSource source;
     private readonly Member parameters,sensors,speed,commandSpeed,maximumSpeed,emcon,weaponState,on,label,text,boolValue,weaponValue,vesselParameters,telegraphSpeeds,previousTelegraph;
     private readonly MethodInfo knots,setSpeed,setTelegraph,setEmcon,enable,disable;
+    private readonly Member visualSensors,ecmSystems,currentOrder,orderValue,orderType,contactTarget;
+    private readonly ConstructorInfo makePoint,jamAtPoint;
+    private readonly MethodInfo setOrderValue;
+    private readonly object identify;
     public NativePlatformControls(Assembly game,NativePlayerObservationSource source)
     {
         this.source=source;
@@ -29,6 +33,13 @@ public sealed class NativePlatformControls
         setEmcon=actor.GetMethod("setEMCON",new[]{typeof(bool),typeof(bool)})!;
         enable=sensor.GetMethod("Enable",new[]{typeof(bool),typeof(bool)})!;disable=sensor.GetMethod("Disable",new[]{typeof(bool)})!;
         if (knots==null || setSpeed==null || setTelegraph==null || setEmcon==null || enable==null || disable==null) throw new MissingMethodException("platform_controls");
+        visualSensors=Bind(parameters.ValueType,"_visualSensors");ecmSystems=Bind(parameters.ValueType,"_ecmSystems");
+        currentOrder=Bind(actor,"CurrentOrder");orderValue=Bind(currentOrder.ValueType,"Value");orderType=Bind(orderValue.ValueType,"OrderType");
+        contactTarget=Bind(game.GetType("SeaPower.Vehicle",true)!,"Object");identify=Enum.Parse(orderType.ValueType,"Identify");
+        Type geo=game.GetType("SeaPower.GeoPosition",true)!;
+        makePoint=geo.GetConstructor(new[]{typeof(double),typeof(double),typeof(double)}) ?? throw new MissingMethodException("platform_geo_point");
+        jamAtPoint=game.GetType("SeaPower.JamTask",true)!.GetConstructor(new[]{actor,actor,geo,typeof(bool),typeof(bool)}) ?? throw new MissingMethodException("native_jam_point");
+        setOrderValue=orderValue.ValueType.GetMethod("SetOrderValue",new[]{orderType.ValueType,actor,geo}) ?? throw new MissingMethodException("native_order_value");
     }
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
     private object? Actor(long scene,string actor)=>source.SurfaceEngagementMode==NativeSurfaceEngagement.PlatformMode && source.IsSingleSurfaceCommandActor(scene,actor) ? source.ResolveControlledActor(scene,actor) : null;
@@ -38,6 +49,11 @@ public sealed class NativePlatformControls
         if (list==null || list.Count>64) throw new InvalidOperationException("platform_sensor_list_unavailable");
         return list;
     }
+    private object? Order(object actor)=>orderValue.Read(currentOrder.Read(actor));
+    private bool CanIdentify(object actor,object? order)=>order!=null && Convert.ToInt32(orderType.Read(order),CultureInfo.InvariantCulture)==0 &&
+        visualSensors.Read(parameters.Read(actor)) is IList visual && visual.Count>0;
+    private bool CanJam(object actor)=>ecmSystems.Read(parameters.Read(actor)) is IList ecm && ecm.Count>0;
+    private object Position(GeoPoint p)=>makePoint.Invoke(new object[]{p.LatitudeDegrees,p.LongitudeDegrees,0d});
     public void ProjectCapabilities(ObservationEnvelope row)
     {
         foreach (var unit in row.OwnUnits)
@@ -53,7 +69,8 @@ public sealed class NativePlatformControls
                 settings.Add(new PlatformSetting {SettingId="sensor-"+i,Label=ContractValidation.DisplayText(name) ? name! : "Sensor",
                     Value=(bool)boolValue.Read(on.Read(system))! ? "on" : "off",Choices=new[]{"on","off"}});
             }
-            unit.PlatformControls=new PlatformControls {CommandSpeedKnots=Convert.ToDouble(commandSpeed.Read(speed.Read(actor)),CultureInfo.InvariantCulture),Settings=settings.ToArray()};
+            unit.PlatformControls=new PlatformControls {CommandSpeedKnots=Convert.ToDouble(commandSpeed.Read(speed.Read(actor)),CultureInfo.InvariantCulture),Settings=settings.ToArray(),
+                CanVisualIdentify=CanIdentify(actor,Order(actor)),CanJam=CanJam(actor)};
             unit.MaximumSpeedKnots=Convert.ToDouble(maximumSpeed.Read(actor),CultureInfo.InvariantCulture);
             unit.Speed=new ActionCapability {Availability=Availability.Eligible,Reason=CapabilityReason.Supported};
         }
@@ -80,7 +97,20 @@ public sealed class NativePlatformControls
             reason="native_speed_order_returned_not_motion_proof";return true;
         }
         string? value=command.SettingValue;
-        if (command.SettingId=="weapons")
+        if (command.SettingId=="visual-identify")
+        {
+            object? order=Order(actor);
+            if (!CanIdentify(actor,order)) {reason="native_visual_identification_unavailable";return false;}
+            if (!source.TryResolveReportedContact(command.SceneGeneration,command.TrackId!,out var plot,out var estimate,out _) || !(contactTarget.Read(plot) is object target))
+            {reason="native_visual_contact_unavailable";return false;}
+            setOrderValue.Invoke(order,new[]{identify,target,Position(estimate!)});
+        }
+        else if (command.SettingId=="jam-point")
+        {
+            if (!CanJam(actor)) {reason="native_jammer_unavailable";return false;}
+            jamAtPoint.Invoke(new[]{actor,null,Position(command.Waypoints![0]),(object)false,true});
+        }
+        else if (command.SettingId=="weapons")
         {
             if (value!="tight" && value!="free" && value!="hold") {reason="unknown_setting_value";return false;}
             weaponValue.Write(weaponState.Read(actor),Enum.Parse(weaponValue.ValueType,value,true));
