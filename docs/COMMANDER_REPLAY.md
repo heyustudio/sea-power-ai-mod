@@ -1,0 +1,37 @@
+# Commander Replay
+
+Commander Replay is a local, read-only workspace for understanding what Terra saw, what it asked the game to do, and what the game recorded. It does not launch Sea Power, read model credentials or call a model. Keep private recordings and traces out of Git.
+
+## Open a workspace
+
+```sh
+python3 tools/review_commander.py
+```
+
+Open the printed loopback address and choose **Open files**. The app expects the [ACMI Viewer checkout](https://github.com/acmi-viewer/acmi-viewer.github.io) next to this repository; use `--viewer /path/to/acmi-viewer.github.io` if it is elsewhere. It reuses that checkout's parser, decompressor, replay engine and playback clock (tested at `d72d503`); no upstream code is copied into this repository. The overview chart uses simplified [Natural Earth 1:50m land](https://www.naturalearthdata.com/about/terms-of-use/) (public domain, [source](https://github.com/nvkelso/natural-earth-vector/blob/v5.1.2/geojson/ne_50m_land.geojson)) without requesting online map tiles.
+
+| File | What you can inspect |
+| --- | --- |
+| Tacview `.acmi`, ZIP, or gzip | Overhead playback, time scrub, track filters, trails, and selectable objects. The chart is recorder knowledge, **not** what Terra saw. |
+| Terra `.jsonl` trace | Reviews, input sections and controlled-side snapshots, output assessments and program steps, and the original JSON. The execution tab separates commands, native feedback, host events, and snapshots. |
+| Sea Power event or session `.html` | Searchable text and category filters. HTML is read as data, not rendered or run. |
+| Prompt `.txt` or `.md` | A reference when the trace did not record per-request instructions. `--reference-prompt` instead shows the prompt in the current checkout, explicitly labeled as nonhistorical. |
+
+Files are optional and can be added later. A marker selects a Terra review and seeks to its **request** time, not response time. **View execution window** shows records from that request to the next in trace order; not everything in that window was caused by the selected review. A command shown with `~` uses its cited snapshot time because dispatch time was not recorded. Host acceptance is not evidence that the game applied a command.
+
+Use **Clock alignment** (or `--terra-offset` and `--game-offset`) to add seconds to explicit simulation clocks when matching the same run. A Terra trace with timed records from multiple scenes is inspectable but not linked to the chart; the tool does not guess which scene matches. Session-log wall times are displayed as recorded and never linked to the chart. The viewer does not automatically pair files or infer clock alignment from filenames. It reviews one recording at a time; it does not stitch runs or replay commands into the game.
+
+## Session 31 example
+
+For the November 18 Red Sea Breakout run, set `LOGS` to the Sea Power `Sea Power_Data/Logs` directory, then run:
+
+```sh
+python3 tools/review_commander.py --title 'Red Sea Breakout' \
+  --recording "$LOGS/2026-11-18_tacview_31.acmi" \
+  --trace artifacts/terra/redsea-platform-v10/captured/trace.jsonl \
+  --session "$LOGS/2026-11-18_session_31.html" \
+  --events "$LOGS/2026-11-18_sessionEventLog_26.html" \
+  --reference-prompt
+```
+
+The event log uses its own numbering. This trace records 16 reviews but does not archive the system prompt or the full raw provider response. The viewer shows the logged structured decision and available response metadata. Only files explicitly passed to the launcher are served; files chosen with the browser picker are read directly by the page.

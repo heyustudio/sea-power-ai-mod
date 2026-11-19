@@ -45,6 +45,7 @@ Use the [issue tracker](https://github.com/heyustudio/sea-power-ai-mod/issues) f
 - [Performance budgets and measurement](docs/PERFORMANCE.md)
 - [Repository and data safety](SECURITY.md)
 - [Evaluation design](evaluation/README.md)
+- [Commander Replay — review Tacview, Terra traces and Sea Power logs locally](docs/COMMANDER_REPLAY.md)
 - [Research index](research/README.md)
 
 ## Quick start — offline, no game or Azure key required
