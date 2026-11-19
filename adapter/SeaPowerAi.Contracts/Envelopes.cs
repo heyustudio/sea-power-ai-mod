@@ -4,7 +4,7 @@ using System.Runtime.Serialization;
 namespace SeaPowerAi.Contracts;
 
 public enum CommandKind { Unknown = 0, Navigate = 1, SetSpeed = 2, CancelOwnTask = 3, EngageEstimate = 4, EngageContact = 5, RadioIdentify = 6, SetPlatformSetting = 7 }
-public enum RadioIdentificationOutcome {Unknown=0,Unavailable=1,CommunicationFailed=2,NoResponse=3,Refused=4,ReplyReceived=5,EffectsUnconfirmed=6}
+public enum RadioIdentificationOutcome {Unknown=0,Unavailable=1,CommunicationFailed=2,NoResponse=3,Refused=4,ReplyReceived=5,EffectsUnconfirmed=6,AlreadyAttempted=7}
 public enum NavigationPolicy { Unspecified = 0, AllowNativeTacticalDeviations = 1, ExclusiveAssignedRoute = 2 }
 public enum MovementOwner { Unknown = 0, NativeRoute = 1, NativeProsecution = 2, NativeEmergency = 3, NativeGuidance = 4, HumanOverride = 5 }
 public enum NavigationAdmission { Reject = 0, Apply = 1, Defer = 2, RequiresExplicitHandoff = 3 }
@@ -72,10 +72,14 @@ public sealed class CommandEnvelope : StampedMessage
     [DataMember(Name = "speed_knots", EmitDefaultValue = false)] public double? SpeedKnots { get; set; }
     [DataMember(Name = "target_task_id", EmitDefaultValue = false)] public string? TargetTaskId { get; set; }
     [DataMember(Name="track_id",EmitDefaultValue=false)] public string? TrackId {get;set;}
+    [DataMember(Name="track_ids",EmitDefaultValue=false)] public string[]? TrackIds {get;set;}
     [DataMember(Name="weapon_id",EmitDefaultValue=false)] public string? WeaponId {get;set;}
     [DataMember(Name="rounds",EmitDefaultValue=false)] public int? Rounds {get;set;}
     [DataMember(Name="setting_id",EmitDefaultValue=false)] public string? SettingId {get;set;}
     [DataMember(Name="setting_value",EmitDefaultValue=false)] public string? SettingValue {get;set;}
+    [DataMember(Name="aircraft_id",EmitDefaultValue=false)] public string? AircraftId {get;set;}
+    [DataMember(Name="loadout_id",EmitDefaultValue=false)] public string? LoadoutId {get;set;}
+    [DataMember(Name="aircraft_count",EmitDefaultValue=false)] public int? AircraftCount {get;set;}
 }
 
 [DataContract]
@@ -107,6 +111,7 @@ public sealed class OwnUnitObservation : StrictMessage
     [DataMember(Name="engage_contact",EmitDefaultValue=false)] public ActionCapability? EngageContact {get;set;}
     [DataMember(Name="radio_identify",EmitDefaultValue=false)] public ActionCapability? RadioIdentify {get;set;}
     [DataMember(Name="platform_controls",EmitDefaultValue=false)] public PlatformControls? PlatformControls {get;set;}
+    [DataMember(Name="tactical_state",EmitDefaultValue=false)] public UnitTacticalState? TacticalState {get;set;}
     [DataMember(Name = "position", EmitDefaultValue = false)] public GeoPoint? Position { get; set; }
     [DataMember(Name = "speed_knots", EmitDefaultValue = false)] public double? SpeedKnots { get; set; }
     [DataMember(Name = "movement_owner", IsRequired = true)] public MovementOwner MovementOwner { get; set; }
@@ -181,6 +186,10 @@ public sealed class ContactDetails : StrictMessage
     [DataMember(Name="signal_strength_db",EmitDefaultValue=false)] public double? SignalStrengthDecibels {get;set;}
     [DataMember(Name="detections",IsRequired=true)] public ContactDetection[] Detections {get;set;}=Array.Empty<ContactDetection>();
     [DataMember(Name="detections_known",IsRequired=true)] public bool DetectionsKnown {get;set;}
+    [DataMember(Name="reported_type",EmitDefaultValue=false)] public string? ReportedType {get;set;}
+    [DataMember(Name="radar_echo_size",EmitDefaultValue=false)] public string? RadarEchoSize {get;set;}
+    [DataMember(Name="reported_height_ft",EmitDefaultValue=false)] public double? ReportedHeightFeet {get;set;}
+    [DataMember(Name="hail_attempted",EmitDefaultValue=false)] public bool HailAttempted {get;set;}
 }
 
 [DataContract]
@@ -257,6 +266,9 @@ public sealed class ObservationEnvelope : StampedMessage
     [DataMember(Name="player_objectives",EmitDefaultValue=false)] public PlayerObjectives? PlayerObjectives {get;set;}
     [DataMember(Name="mission_briefing",EmitDefaultValue=false)] public MissionBriefing? MissionBriefing {get;set;}
     [DataMember(Name="mission_areas",EmitDefaultValue=false)] public MissionAreas? MissionAreas {get;set;}
+    [DataMember(Name="mission_reports",EmitDefaultValue=false)] public MissionReport[]? MissionReports {get;set;}
+    [DataMember(Name="own_weapons_in_flight",EmitDefaultValue=false)] public OwnWeaponInFlight[]? OwnWeaponsInFlight {get;set;}
+    [DataMember(Name="battlefield_events",EmitDefaultValue=false)] public BattlefieldEvent[]? BattlefieldEvents {get;set;}
 }
 
 [DataContract]
@@ -280,6 +292,7 @@ public sealed class CommandFeedback : StampedMessage
     [DataMember(Name = "actor_id", IsRequired = true)] public string ActorId { get; set; } = "";
     [DataMember(Name = "task_id", EmitDefaultValue = false)] public string? TaskId { get; set; }
     [DataMember(Name="radio_identification",EmitDefaultValue=false)] public RadioIdentificationResult? RadioIdentification {get;set;}
+    [DataMember(Name="radio_identifications",EmitDefaultValue=false)] public RadioIdentificationResult[]? RadioIdentifications {get;set;}
     [DataMember(Name = "stage", IsRequired = true)] public FeedbackStage Stage { get; set; }
     [DataMember(Name = "movement_owner", IsRequired = true)] public MovementOwner MovementOwner { get; set; }
     [DataMember(Name = "simulation_s", IsRequired = true)] public double SimulationSeconds { get; set; }

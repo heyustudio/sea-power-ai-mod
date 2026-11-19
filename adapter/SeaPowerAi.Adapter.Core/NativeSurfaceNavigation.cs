@@ -247,7 +247,7 @@ public sealed class NativeSurfaceNavigation
         reason="independent_surface_actor_eligible";return true;
     }
     public bool TrySelectActor(long sceneGeneration,string actorId,out string reason)=>TrySelectActors(sceneGeneration,new[] {actorId},out reason);
-    public bool TrySelectFromObservation(ObservationEnvelope observation,int count,string? displayName,out string reason)
+    public bool TrySelectFromObservation(ObservationEnvelope observation,int count,string? displayName,out string reason,Func<long,string,bool>? alternate=null)
     {
         AssertThread();reason="command_actor_unavailable";
         if (count<1 || count>MaximumCommandActors || (displayName!=null && (count!=1 || !ContractValidation.DisplayText(displayName)))) return false;
@@ -262,13 +262,16 @@ public sealed class NativeSurfaceNavigation
             foreach (var actor in observation.OwnUnits)
                 if (actor.Kind==UnitKind.Surface && CanSelectActor(observation.SceneGeneration,actor.ActorId,out _))
                 {candidates.Add(actor.ActorId);if (candidates.Count==count) break;}
-        return candidates.Count==count && TrySelectActors(observation.SceneGeneration,candidates.ToArray(),out reason);
+        if (candidates.Count==0 && displayName==null && count==1 && alternate!=null)
+            foreach (var actor in observation.OwnUnits)
+                if (alternate(observation.SceneGeneration,actor.ActorId)) {candidates.Add(actor.ActorId);break;}
+        return candidates.Count==count && TrySelectActors(observation.SceneGeneration,candidates.ToArray(),out reason,alternate);
     }
-    public bool TrySelectActors(long sceneGeneration,string[] actors,out string reason)
+    public bool TrySelectActors(long sceneGeneration,string[] actors,out string reason,Func<long,string,bool>? alternate=null)
     {
         AssertThread();reason="command_actors_already_selected_or_invalid";
         if (!explicitSelectionRequired || selectedActors.Length!=0 || owned.Count!=0 || actors.Length<1 || actors.Length>MaximumCommandActors) return false;
-        foreach (string actor in actors) if (!CanSelectActor(sceneGeneration,actor,out reason)) return false;
+        foreach (string actor in actors) if (!CanSelectActor(sceneGeneration,actor,out reason) && !(alternate?.Invoke(sceneGeneration,actor) ?? false)) return false;
         if (!source.ConfigureSurfaceCommandActors(sceneGeneration,actors)) {reason="command_profile_not_configured";return false;}
         selectedActors=(string[])actors.Clone();selectedScene=sceneGeneration;reason="explicit_surface_actor_profile_selected";return true;
     }
@@ -309,6 +312,8 @@ public sealed class NativeSurfaceNavigation
             object? nativeActor=source.ResolveControlledActor(observation.SceneGeneration,actor.ActorId);
             if (nativeActor==null) continue;
             actor.FormationControl=formation.Read(nativeActor)==null ? FormationControl.Independent : FormationControl.Unknown;
+            if (actor.FormationControl!=FormationControl.Independent && actor.Speed.Availability==Availability.Eligible)
+                actor.Speed=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.ActorUnavailable};
             bool human=(bool)manual.Read(nativeActor)!;
             object? machine=stateMachine.Read(nativeActor);
             Type? state=machine==null ? null : currentState.Read(machine)?.GetType();

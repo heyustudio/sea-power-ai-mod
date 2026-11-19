@@ -268,7 +268,7 @@ namespace SeaPower
         public readonly System.Collections.Generic.List<WeaponSystemGun> _gunWeapons=new System.Collections.Generic.List<WeaponSystemGun>();
         public readonly System.Collections.Generic.List<WeaponSystemChaff> _chaffWeapons=new System.Collections.Generic.List<WeaponSystemChaff>();
         public readonly System.Collections.Generic.List<SensorSystem> _visualSensors=new System.Collections.Generic.List<SensorSystem>();
-        public readonly System.Collections.Generic.List<SensorSystem> _ecmSystems=new System.Collections.Generic.List<SensorSystem>();
+        public readonly System.Collections.Generic.List<SensorSystemECM> _ecmSystems=new System.Collections.Generic.List<SensorSystemECM>();
         public readonly System.Collections.Generic.List<SensorSystem> _sensorSystems=new System.Collections.Generic.List<SensorSystem>();
         public readonly float[] _telegraphVelocities={-6,0,6.4f,12.8f,19.2f,25.6f,32};
     }
@@ -277,13 +277,17 @@ namespace SeaPower
     public class BaseSystem
     {
         public BoolValue IsOn {get;}=new BoolValue();
+        public BoolValue Inoperable {get;}=new BoolValue();
         public StringValue DisplayName {get;}=new StringValue {Value="Authored sensor"};
     }
-    public sealed class SensorSystem : BaseSystem
+    public class SensorSystem : BaseSystem
     {
         public void Enable(bool ui,bool group) {if (ui || group) throw new Exception("UI or group input");IsOn.Value=true;}
         public void Disable(bool group) {if (group) throw new Exception("group input");IsOn.Value=false;}
     }
+    public sealed class SensorSystemECM : SensorSystem {public ECM _ecm=new ECM();}
+    public sealed class ECM {public ECMParameters _ep=new ECMParameters();}
+    public sealed class ECMParameters {public int _type=1;}
     public class WeaponSystem
     {
         public bool _executingEngageTask;public int _alignmentUID,EndCalls;
@@ -301,6 +305,7 @@ namespace SeaPower
     {
         public enum Type {None,Identify,Attack} public Type OrderType {get;set;}
         public ObjectBase? Target;
+        public ObjectBase? TargetUnit=>Target;
         public void SetOrderValue(Type order,ObjectBase target,GeoPosition position) {OrderType=order;Target=target;}
     }
     public sealed class JamTask
@@ -310,7 +315,7 @@ namespace SeaPower
     }
     public sealed class Ammunition
     {
-        public enum Type {Unknown,Projectile,Missile,Torpedo,Chaff,Noisemaker} public enum Target {UNKNOWN,AAW,ASuW,ASW,Land}
+        public enum Type {Unknown,Projectile,Missile,Torpedo,Chaff,Noisemaker,Sonobuoy} public enum Target {UNKNOWN,AAW,ASuW,ASW,Land}
         public AmmunitionParameters _ap=new AmmunitionParameters();
     }
     public sealed class AmmunitionParameters

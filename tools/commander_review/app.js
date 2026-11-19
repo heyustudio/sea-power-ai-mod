@@ -363,6 +363,8 @@ const speed = (value) => Number.isFinite(value) ? `${value.toFixed(1)} kt` : 'No
 function renderBattlefield({mission, under_command, contacts}) {
   const briefing = mission.updated_briefing ?? mission.briefing;
   if (briefing) inspector.append(field(mission.updated_briefing ? 'Updated briefing' : 'Mission briefing', briefing));
+  if (mission.reports?.length) inspector.append(disclosure(`Released reports (${mission.reports.length})`, () => mission.reports.map(report =>
+    section([humanize(report.kind),report.time].filter(Boolean).join(' · '),node('p',report.text,'prose')))));
   inspector.append(section('Objectives', itemList(mission.objectives, goal => [
     node('span', goal.text), node('span', humanize(goal.state), `state-tag ${goal.state}`),
   ], 'No objectives reported.')));
@@ -375,6 +377,8 @@ function renderBattlefield({mission, under_command, contacts}) {
       return disclosure(summary, () => [
         node('p', [unit.unit_class, unit.actor_id, position(unit.position)].filter(Boolean).join(' · '), 'muted'),
         node('p', `Actual speed: ${speed(unit.speed_knots)} · Commanded: ${speed(unit.commanded_speed_knots)}`),
+        ...(unit.aircraft?.length ? [disclosure('Aircraft and loadouts', () => unit.aircraft.map(entry => section(`${entry.name} · ${entry.count} aboard`,
+          itemList(entry.loadouts, fit => [node('span',fit.name),node('span',fit.loadout_id,'muted')],'No loadouts reported.'))))] : []),
         section('Waypoints', itemList(unit.waypoints, point => [node('span', position(point))],
           unit.waypoints == null ? 'Not reported.' : 'No queued waypoints.')),
         disclosure(`Sensors (${unit.sensors?.length ?? 'unreported'})`, () => [itemList(unit.sensors, sensor => [
@@ -388,7 +392,8 @@ function renderBattlefield({mission, under_command, contacts}) {
     }), true));
   }
   inspector.append(disclosure(`Contacts (${contacts.length})`, () => contacts.map(contact => {
-    const label = [contact.track_id, contact.name ?? contact.unit_class, humanize(contact.affiliation)].filter(Boolean).join(' · ');
+    const label = [contact.track_id, contact.name ?? contact.unit_class ?? humanize(contact.reported_type), humanize(contact.affiliation),
+      contact.radar_echo_size && `${contact.radar_echo_size} radar echo`].filter(Boolean).join(' · ');
     const summary = node('summary');summary.append(node('span', label));
     if (contact.commander_mark) summary.append(node('span', `Marked ${contact.commander_mark}`, 'state-tag mark-tag'));
     return disclosure(summary, () => [node('p', `Game report: ${contact.affiliation}, ${contact.identification} · ${position(contact.position_estimate)}`, 'muted'), code(contact)]);

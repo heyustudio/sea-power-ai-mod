@@ -1,0 +1,156 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Reflection;
+using SeaPowerAi.Contracts;
+using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
+
+namespace SeaPowerAi.Adapter.Core;
+
+/// <summary>Reads the controlled force and stock contact display cues; event hooks pass facts, not log strings.</summary>
+public sealed class NativeBattlefieldTelemetry
+{
+    private readonly NativePlayerObservationSource source;
+    private readonly Type weapon;
+    private readonly Member weapons,launcher,launched,destroyed,ammo,name,kind,position,speed,formation,leaderStation,stationUnit,
+        leader,following,tolerance,order,orderValue,orderTarget,alignments,alignmentTarget,blastWeapon,reportedAltitude,reportedValue,reportedEstimate,
+        machine,stateName,waypointPoint;
+    private readonly MethodInfo mapVehicle,mapType,instanceId,height,heading,stationDistance,currentTarget,route,toFeet;
+    private readonly PlayerPlotSignalReader signals;
+    private readonly Queue<BattlefieldEvent> events=new Queue<BattlefieldEvent>();
+    private long sequence;
+
+    public NativeBattlefieldTelemetry(Assembly game,NativePlayerObservationSource source)
+    {
+        this.source=source;
+        Type actor=game.GetType("SeaPower.ObjectBase",true)!,side=game.GetType("SeaPower.Taskforce",true)!,vehicle=game.GetType("SeaPower.Vehicle",true)!;
+        weapon=game.GetType("SeaPower.WeaponBase",true)!;
+        weapons=Bind(side,"_taskforceWeapons");launcher=Bind(weapon,"_launchPlatform");launched=Bind(weapon,"_isLaunched");destroyed=Bind(actor,"IsDestroyed");
+        ammo=Bind(weapon,"_ap");name=Bind(ammo.ValueType,"_displayedName");kind=Bind(ammo.ValueType,"_displayedType");
+        position=Bind(actor,"_geoPosition");speed=Bind(actor,"_velocityInKnots");
+        mapVehicle=Method(actor,"GetMapVehicle",side);mapType=Method(vehicle,"GetMapType");instanceId=Method(weapon,"GetInstanceID");currentTarget=Method(weapon,"get_CurrentIntendedTargetObject");
+        height=Method(actor,"getHeightInMeters");heading=Method(actor,"getHeading");
+        formation=Bind(actor,"Formation");leader=Bind(actor,"IsFormationLeader");following=Bind(actor,"FollowingFormation");tolerance=Bind(actor,"WaypointTolerance");
+        leaderStation=Bind(formation.ValueType,"LeaderStation");stationUnit=Bind(leaderStation.ValueType,"UnitObject");stationDistance=Method(formation.ValueType,"GetDistanceToStation",actor);
+        order=Bind(actor,"CurrentOrder");orderValue=Bind(order.ValueType,"Value");orderTarget=Bind(orderValue.ValueType,"TargetUnit");
+        alignments=Bind(actor,"_alignmentTasks");alignmentTarget=Bind(alignments.ValueType.GetGenericArguments()[0],"_targetObject");
+        blastWeapon=Bind(game.GetType("SeaPower.Blastzone",true)!,"_weapon");
+        reportedAltitude=Bind(vehicle,"Altitude");reportedValue=Bind(Nullable.GetUnderlyingType(reportedAltitude.ValueType)!,"Value");reportedEstimate=Bind(reportedValue.ValueType,"Estimate");
+        toFeet=game.GetType("SeaPower.Utils",true)!.GetMethod("unityHeightToFeet",new[]{typeof(float)}) ?? throw new MissingMethodException("native_height_conversion");
+        machine=Bind(actor,"StateMachine");stateName=Bind(machine.ValueType,"CurrentStateName");
+        route=Method(actor,"GetAllWaypointsGeoPositions",typeof(bool));waypointPoint=Bind(route.ReturnType.GetGenericArguments()[0],"Item1");
+        signals=new PlayerPlotSignalReader(game,true);
+    }
+
+    private static Member Bind(Type type,string field)=>NativePlayerObservationSource.Bind(type,field);
+    private static MethodInfo Method(Type type,string name,params Type[] args)=>type.GetMethod(name,BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,args,null)
+        ?? throw new MissingMethodException(type.FullName,name);
+    private static double? Number(object? value)=>NativePlayerObservationSource.FiniteNumber(value);
+    private static string? Display(object? text)=>text is string s && s.Length<=128 && ContractValidation.DisplayText(s) ? s : null;
+    private string? Track(object? actor,object controlledSide)=>actor==null ? null : source.AdmittedTrackId(mapVehicle.Invoke(actor,new[]{controlledSide}));
+    private string ShotId(object shot)=>"shot-"+Convert.ToString(instanceId.Invoke(shot,null),CultureInfo.InvariantCulture);
+    private double? Heading(object actor)=>Number(heading.Invoke(actor,null)) is double d ? (d%360+360)%360 : (double?)null;
+
+    public void Capture(ObservationEnvelope observation)
+    {
+        object? side=source.ControlledSide;if (side==null) return;
+        foreach (var unit in observation.OwnUnits)
+        {
+            object? actor=source.ResolveControlledActor(observation.SceneGeneration,unit.ActorId);if (actor==null) continue;
+            var state=new UnitTacticalState {HeightMetres=Number(height.Invoke(actor,null)),HeadingDegrees=Heading(actor)};
+            if (unit.PlatformControls?.Activity==null && machine.Read(actor) is object controller) state.Activity=Display(stateName.Read(controller));
+            if (unit.PlatformControls?.Waypoints==null && unit.Kind is UnitKind.Aircraft or UnitKind.Helicopter or UnitKind.Submarine &&
+                route.Invoke(actor,new object[]{false}) is IList nativeRoute)
+            {
+                var points=new List<GeoPoint>();
+                for (int i=0;i<Math.Min(64,nativeRoute.Count);i++) if (nativeRoute[i]!=null && waypointPoint.Read(nativeRoute[i]) is object p) points.Add(source.Point(p));
+                state.Waypoints=points.ToArray();
+            }
+            object? group=formation.Read(actor);
+            if (group!=null && leaderStation.Read(group) is object station)
+            {
+                state.FormationLeaderId=source.OwnActorId(stationUnit.Read(station));
+                state.IsLeader=(bool)leader.Read(actor)!;
+                if (state.IsLeader==false && (bool)following.Read(actor)! && stationDistance.Invoke(group,new[]{actor}) is float distance && distance>=0)
+                    state.OnStation=distance<=(float)tolerance.Read(actor)!;
+                else if (state.IsLeader==false) state.OnStation=false;
+            }
+            object? currentOrder=orderValue.Read(order.Read(actor));
+            if (currentOrder!=null) state.ActivityTargetTrackId=Track(orderTarget.Read(currentOrder),side);
+            if (state.ActivityTargetTrackId==null && unit.PlatformControls?.Activity=="Aligning" && alignments.Read(actor) is IList tasks && tasks.Count>0 && tasks[0]!=null)
+                state.ActivityTargetTrackId=Track(alignmentTarget.Read(tasks[0]),side);
+            unit.TacticalState=state;
+        }
+        signals.BeginCapture();
+        foreach (var contact in observation.Contacts)
+            if (contact.Details!=null && source.AdmittedVehicle(contact.TrackId) is object plot)
+            {
+                string? type=mapType.Invoke(plot,null)?.ToString();
+                contact.Details.ReportedType=type switch {
+                    "Air"=>"aircraft", "Helicopter"=>"helicopter", "Submarine"=>"submarine", "Surface"=>"surface",
+                    "Missile"=>"missile", "Torpedo"=>"torpedo", "Biologic"=>"biologic", "AirDecoy"=>"air_decoy", "SubDecoy"=>"underwater_decoy",
+                    "ActiveSonobouy" or "PassiveSonobouy"=>"sonobuoy", "Invisible" or null=>null, _=>"land"};
+                contact.Details.RadarEchoSize=signals.RadarEcho(plot);
+                if (reportedAltitude.Read(plot) is object estimatedHeight && reportedEstimate.Read(reportedValue.Read(estimatedHeight)) is float nativeHeight)
+                    contact.Details.ReportedHeightFeet=Number(toFeet.Invoke(null,new object[]{nativeHeight}));
+            }
+        var inFlight=new List<OwnWeaponInFlight>();
+        if (weapons.Read(side) is IList active)
+            foreach (object? shot in active)
+            {
+                if (inFlight.Count>=64) break;
+                if (shot==null || !weapon.IsInstanceOfType(shot) || !(bool)launched.Read(shot)! || (bool)destroyed.Read(shot)!) continue;
+                string? owner=source.OwnActorId(launcher.Read(shot));if (owner==null) continue;
+                object? data=ammo.Read(shot);if (data==null) continue;
+                object? target=currentTarget.Invoke(shot,null);
+                inFlight.Add(new OwnWeaponInFlight {ShotId=ShotId(shot),LauncherId=owner,Name=Display(name.Read(data)) ?? "Unknown weapon",
+                    WeaponType=Display(kind.Read(data)) ?? "Unknown",TargetTrackId=Track(target,side),Position=position.Read(shot) is object fix ? source.Point(fix) : null,
+                    SpeedKnots=Number(speed.Read(shot)),HeadingDegrees=Heading(shot),HeightMetres=Number(height.Invoke(shot,null))});
+            }
+        observation.OwnWeaponsInFlight=inFlight.ToArray();observation.BattlefieldEvents=events.ToArray();
+    }
+
+    private void Add(string kindName,object? shot,string? owner,string? actor,string? track)
+    {
+        if (events.Count==64) events.Dequeue();
+        string? weaponName=shot!=null && ammo.Read(shot) is object data ? Display(name.Read(data)) : null;
+        events.Enqueue(new BattlefieldEvent {Sequence=++sequence,Kind=kindName,SimulationSeconds=source.CurrentSimulationSeconds,
+            ShotId=shot!=null ? ShotId(shot) : null,WeaponName=weaponName,LauncherId=owner,ActorId=actor,TrackId=track});
+    }
+
+    public void RecordLaunch(object side,object shot)
+    {
+        if (!ReferenceEquals(source.ControlledSide,side) || !(bool)launched.Read(shot)!) return;
+        string? owner=source.OwnActorId(launcher.Read(shot));if (owner==null) return;
+        Add("weapon_launched",shot,owner,null,Track(currentTarget.Invoke(shot,null),side));
+    }
+
+    public void RecordHit(object shooterSide,object shot,object target)
+    {
+        object? side=source.ControlledSide;if (side==null) return;
+        string? victim=source.OwnActorId(target);
+        string? owner=ReferenceEquals(shooterSide,side) ? source.OwnActorId(launcher.Read(shot)) : null;
+        if (victim!=null) Add("own_unit_hit",owner!=null ? shot : null,owner,victim,null);
+        else if (owner!=null) Add("weapon_hit",shot,owner,null,Track(target,side));
+    }
+
+    public void RecordIntercept(object blast,object target)
+    {
+        object? side=source.ControlledSide;object? shot=blastWeapon.Read(blast);
+        if (side==null || shot==null || !(bool)destroyed.Read(target)!) return;
+        string? owner=source.OwnActorId(launcher.Read(shot));if (owner==null) return;
+        string? track=Track(target,side);
+        Add("weapon_hit",shot,owner,null,track);
+        if (track!=null) Add("contact_destroyed",shot,owner,null,track);
+    }
+
+    public void RecordDestruction(object target)
+    {
+        object? side=source.ControlledSide;if (side==null) return;
+        string? actor=source.OwnActorId(target);if (actor!=null) {Add("own_unit_destroyed",null,null,actor,null);return;}
+        string? track=Track(target,side);if (track==null) return;
+        foreach (var e in events)
+            if (e.TrackId==track && e.Kind=="weapon_hit") {Add("contact_destroyed",null,null,null,track);return;}
+    }
+}

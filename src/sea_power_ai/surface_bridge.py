@@ -88,17 +88,21 @@ def validate_surface_observation(row,profile):
     # row: this copy is only to avoid duplicating contact/geometry/unknown-field validation.
     shadow=copy.deepcopy(row)
     for original,neutral in zip(row['own_units'],shadow['own_units']):
-        if type(original) is not dict or original.get('actor_id') not in selected:continue
-        fields(original,OWN|({'surface_weapons',family} if point else set())|({'radio_identify'} if radio else set())|({'platform_controls'} if platform else set()),{'identity'})
-        if type(original['kind']) is not int or original['kind']!=1:raise TransportError('surface_ship_required')
+        if type(original) is not dict:continue
+        air=platform and original.get('kind') in (3,4) and ('engage_contact' in original or 'surface_weapons' in original)
+        surface=original.get('actor_id') in selected and (not platform or original.get('kind')==1)
+        if not surface and not air:continue  # For example, a dock with no launchable flights.
+        fields(original,OWN|({'surface_weapons',family} if point else set())|({'radio_identify'} if radio and surface else set())|({'platform_controls'} if platform and surface else set()),{'identity','tactical_state'})
+        if type(original['kind']) is not int or (surface and original['kind']!=1):raise TransportError('surface_ship_required')
         if type(original['movement_owner']) is not int or original['movement_owner'] not in (0,1,5) or type(original['formation_control']) is not int or original['formation_control'] not in (0,1) or not token(original['movement_owner_reason_code']):
             raise TransportError('unsupported_surface_controller')
-        navigation=capability(original['navigation']);cancel=capability(original['cancel_own_task'])
-        if platform:
+        navigation=capability(original['navigation']) if surface else False
+        cancel=capability(original['cancel_own_task'])
+        if platform and surface:
             capability(original['speed'])
             if not number(original['maximum_speed_knots']) or original['maximum_speed_knots']<0:raise TransportError('invalid_platform_speed')
-            controls=original['platform_controls'];fields(controls,{'command_speed_knots','settings'},{'activity','waypoints','can_visual_identify','can_jam'})
-            if any(k in controls and controls[k] is not True for k in ('can_visual_identify','can_jam')):raise TransportError('invalid_platform_action_flag')
+            controls=original['platform_controls'];fields(controls,{'command_speed_knots','settings'},{'activity','waypoints','can_visual_identify','can_jam','can_cancel_action'})
+            if any(k in controls and controls[k] is not True for k in ('can_visual_identify','can_jam','can_cancel_action')):raise TransportError('invalid_platform_action_flag')
             if 'activity' in controls and not display_text(controls['activity']):raise TransportError('invalid_platform_activity')
             if 'waypoints' in controls:
                 if type(controls['waypoints']) is not list or len(controls['waypoints'])>64:raise TransportError('invalid_platform_waypoints')
@@ -141,9 +145,9 @@ def validate_surface_observation(row,profile):
                     raise TransportError('invalid_surface_weapon')
                 if not token(weapon['weapon_id']) or weapon['weapon_id'] in ids or (weapon['label'] is not None and not display_text(weapon['label'])) or (weapon['available_rounds'] is not None and not integer(weapon['available_rounds'])):raise TransportError('invalid_surface_weapon')
                 ids.add(weapon['weapon_id']);stocked=stocked or (weapon['available_rounds'] is not None and weapon['available_rounds']>0)
-            if eligible and (not inventory['known'] or not inventory['remaining_request_budget'] or (not platform and (not stocked or original['movement_owner']!=1)) or (task_kind in task_kinds if salvo else tasks) or original['formation_control']!=1):raise TransportError('unavailable_engagement_inventory')
+            if eligible and (not inventory['known'] or not inventory['remaining_request_budget'] or (air and not stocked) or (not platform and (not stocked or original['movement_owner']!=1)) or (task_kind in task_kinds if salvo else tasks) or (surface and original['formation_control']!=1)):raise TransportError('unavailable_engagement_inventory')
             neutral.pop('surface_weapons');neutral.pop(family)
-        if radio:capability(original['radio_identify']);neutral.pop('radio_identify')
+        if radio and surface:capability(original['radio_identify']);neutral.pop('radio_identify')
         neutral.update(movement_owner=0,formation_control=0,movement_owner_reason_code='controller_not_mapped',maximum_waypoints=0,owned_tasks=[])
         neutral['navigation']={'availability':1,'reason':2};neutral['cancel_own_task']={'availability':1,'reason':2}
     validate_observation(shadow,profile)
@@ -153,7 +157,7 @@ class SurfaceSession(ReadOnlySession):
     """Explicit command-capable receiver; never treats task-running as observed actuation."""
     def __init__(self,expected_game_sha256):
         super().__init__(expected_game_sha256)
-        self._actors={};self._objective_profiles=set();self._engagement_profiles=set();self._radio_profiles=set();self.feedback=0
+        self._actors={};self._dynamic_actors={};self._objective_profiles=set();self._engagement_profiles=set();self._radio_profiles=set();self.feedback=0
 
     def _validate_profile(self,row):
         actors=command_actors(row)
@@ -167,27 +171,38 @@ class SurfaceSession(ReadOnlySession):
 
     def _validate_observation(self,row):
         validate_surface_observation(row,self._profile)
+        if engagement_mode(self._profile)==PLATFORM_MODE:
+            self._dynamic_actors.setdefault(row['execution_profile_id'],set()).update(u['actor_id'] for u in row['own_units']
+                if u.get('tactical_state',{}).get('native_actions') or (u['kind'] in (3,4) and 'engage_contact' in u))
 
     def _consume_additional(self,kind,row):
         if kind!=MessageKind.FEEDBACK:raise TransportError('surface_message_kind_forbidden')
-        fields(row,STAMP|{'command_id','actor_id','stage','reason_code','simulation_s','movement_owner'},{'task_id','radio_identification','interruption_check'});stamp(row)
+        fields(row,STAMP|{'command_id','actor_id','stage','reason_code','simulation_s','movement_owner'},{'task_id','radio_identification','radio_identifications','interruption_check'});stamp(row)
         producer_actors=self._actors.get(row['execution_profile_id'])
         if (row['execution_profile_id'] in self._objective_profiles and row['objective_generation']<1) or (row['execution_profile_id'] not in self._objective_profiles and row['objective_generation']!=0):raise TransportError('invalid_feedback_objective_generation')
         rejected_unknown_actor=row.get('stage')==10 and 'task_id' not in row and token(row['actor_id'])
-        if self._session is None or row['session_id']!=self._session or producer_actors is None or (row['actor_id'] not in producer_actors and not rejected_unknown_actor) or not token(row['command_id']) or not token(row['reason_code']):
+        dynamic=self._dynamic_actors.get(row['execution_profile_id'],())
+        if self._session is None or row['session_id']!=self._session or producer_actors is None or (row['actor_id'] not in producer_actors and row['actor_id'] not in dynamic and not rejected_unknown_actor) or not token(row['command_id']) or not token(row['reason_code']):
             raise TransportError('invalid_surface_feedback_identity')
         point=row['execution_profile_id'] in self._engagement_profiles
-        radio=row.get('radio_identification')
+        radio=row.get('radio_identification');batch=row.get('radio_identifications')
         if radio is not None:
             fields(radio,{'track_id','outcome'})
-            if row['execution_profile_id'] not in self._radio_profiles or not token(radio['track_id']) or type(radio['outcome']) is not int or not 1<=radio['outcome']<=6 or 'task_id' in row or row['movement_owner']!=0 or row['stage']!=(7 if radio['outcome']==6 else 8):raise TransportError('invalid_radio_result')
+            if row['execution_profile_id'] not in self._radio_profiles or not token(radio['track_id']) or type(radio['outcome']) is not int or not 1<=radio['outcome']<=7 or 'task_id' in row or row['movement_owner']!=0 or row['stage']!=(7 if radio['outcome']==6 else 8):raise TransportError('invalid_radio_result')
         elif 'radio_identification' in row:raise TransportError('invalid_radio_result')
+        if 'radio_identifications' in row:
+            if radio is not None or row['execution_profile_id'] not in self._radio_profiles or engagement_mode(self._profile)!=PLATFORM_MODE or type(batch) is not list or not 1<=len(batch)<=8 or 'task_id' in row or row['movement_owner']!=0 or row['stage']!=8:raise TransportError('invalid_radio_batch_result')
+            tracks=set()
+            for item in batch:
+                fields(item,{'track_id','outcome'})
+                if not token(item['track_id']) or item['track_id'] in tracks or type(item['outcome']) is not int or not 1<=item['outcome']<=7:raise TransportError('invalid_radio_batch_result')
+                tracks.add(item['track_id'])
         if type(row['stage']) is not int or row['stage'] not in ((1,2,3,4,7,8,9,10,11) if point or radio is not None else (1,2,3,4,7,9,10,11)) or type(row['movement_owner']) is not int or row['movement_owner'] not in (0,1,5) or not number(row['simulation_s']) or row['simulation_s']<0:
             raise TransportError('unsupported_surface_feedback')
         platform_result=engagement_mode(self._profile)==PLATFORM_MODE and row['stage']==8 and row['reason_code'] in (
-            'native_speed_order_returned_not_motion_proof','native_setting_order_returned_check_observation','native_chaff_order_returned_check_observation')
-        if ('task_id' in row and not token(row['task_id'])) or (not platform_result and radio is None and row['stage'] in (3,4,7,8,9) and 'task_id' not in row):raise TransportError('surface_feedback_task_required')
-        if 'interruption_check' in row and (row['stage']!=7 or radio is not None or
+            'native_speed_order_returned_not_motion_proof','native_setting_order_returned_check_observation','native_chaff_order_returned_check_observation','native_aircraft_launch_queued_not_airborne')
+        if ('task_id' in row and not token(row['task_id'])) or (not platform_result and radio is None and batch is None and row['stage'] in (3,4,7,8,9) and 'task_id' not in row):raise TransportError('surface_feedback_task_required')
+        if 'interruption_check' in row and (row['stage']!=7 or radio is not None or batch is not None or
             row['reason_code'] not in ('native_interruption_exact_task_released','native_interruption_cleanup_unconfirmed') or
             row['interruption_check'] not in ('task_membership_unknown','movement_owner_not_native_route','retained_route_changed','running_command_position_mismatch')):
             raise TransportError('invalid_interruption_check')

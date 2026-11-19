@@ -63,6 +63,9 @@ public static class PlatformControlChecks
             var state=Capture().OwnUnits[0].PlatformControls!;
             Check(Array.Find(state.Settings,s=>s.SettingId==pair.Item1)!.Value==pair.Item2,"later observation reports changed setting");
         }
+        snapshot=Capture();var mark=SurfaceCommandBrokerChecks.Command(snapshot,"mark");mark.Kind=CommandKind.SetPlatformSetting;
+        mark.TrackId="track-7001";mark.SettingId="mark-contact";mark.SettingValue="hostile";mark.Waypoints=null;mark.NavigationPolicy=NavigationPolicy.Unspecified;
+        Check(Apply(mark).Stage==FeedbackStage.Completed && Capture().Contacts[0].Affiliation==ContactAffiliation.Hostile,"mark changes the native plot, not just model memory");
         snapshot=Capture();var invalid=SurfaceCommandBrokerChecks.Command(snapshot,"bad-setting");invalid.Kind=CommandKind.SetPlatformSetting;invalid.Waypoints=null;invalid.NavigationPolicy=NavigationPolicy.Unspecified;
         invalid.SettingId="sensor-999";invalid.SettingValue="on";
         Check(Apply(invalid).Stage==FeedbackStage.Rejected && ship._userRoot.AddCalls==0,"invalid native control fails quietly without route changes");
@@ -94,7 +97,36 @@ public static class PlatformControlChecks
         var launched=Apply(launch);
         Check(launched.Stage==FeedbackStage.Completed && launched.TaskId==null && mount.Launches==1,"one exact chaff mount, no invented owned task");
 
-        ship._obp._visualSensors.Add(sensor);ship._obp._ecmSystems.Add(sensor);
+        var plane=new SeaPower.Aircraft {_isInFlight=false};side._taskforceUnits.Add(plane);
+        plane.AmmunitionNameToAmmunitionDictionary.Add("air-torpedo",new SeaPower.Ammunition {_ap=new SeaPower.AmmunitionParameters {_type=SeaPower.Ammunition.Type.Torpedo,_targetType=SeaPower.Ammunition.Target.ASW}});
+        plane.AmmunitionNameToAmmunitionDictionary.Add("passive-buoy",new SeaPower.Ammunition {_ap=new SeaPower.AmmunitionParameters {_type=SeaPower.Ammunition.Type.Sonobuoy,_targetRequired=true}});
+        plane.AmmunitionAmountDictionary.Add("air-torpedo",2);plane.AmmunitionAmountDictionary.Add("passive-buoy",4);
+        snapshot=Capture();Check(snapshot.OwnUnits[1].EngageContact!.Availability==Availability.Unavailable,"parked aircraft cannot order a release");
+        plane._isInFlight=true;track.ExecutionTarget=new SeaPower.Submarine {Owned=false};
+        snapshot=Capture();var flight=snapshot.OwnUnits[1];string planeId=flight.ActorId;
+        Check(flight.EngageContact!.Availability==Availability.Eligible && flight.SurfaceWeapons!.Entries[0].AvailableRounds==2 && flight.SurfaceWeapons.Entries[1].AcceptsPoint,
+            "new airborne aircraft reports its own torpedo and sonobuoys through the platform inventory");
+        CommandEnvelope AirOrder(string id)
+        {
+            var command=SurfaceCommandBrokerChecks.Command(snapshot,id);command.ActorId=planeId;command.Kind=CommandKind.EngageContact;
+            command.Waypoints=null;command.NavigationPolicy=NavigationPolicy.Unspecified;command.Rounds=1;return command;
+        }
+        var torpedo=AirOrder("air-torpedo");torpedo.TrackId="track-7001";torpedo.WeaponId=flight.SurfaceWeapons!.Entries[0].WeaponId;
+        var airEngagement=Apply(torpedo);
+        Check(airEngagement.Stage==FeedbackStage.TaskAdmitted && plane._currentEngageTasks.Count==1 && plane._currentEngageTasks[0].NativeTarget is SeaPower.Submarine && ship._currentEngageTasks.Count==0,
+            "aircraft engagement reaches the same native queue on the aircraft, not the ship");
+        snapshot=Capture();var release=SurfaceCommandBrokerChecks.Command(snapshot,"release-air");release.Kind=CommandKind.CancelOwnTask;release.TargetTaskId=airEngagement.TaskId;
+        release.Waypoints=null;release.NavigationPolicy=NavigationPolicy.Unspecified;
+        Check(broker.Submit(ContractJson.Encode(release),wall-9).Stage==FeedbackStage.Rejected,"another actor cannot cancel the aircraft task");
+        release.ActorId=planeId;release.CommandId="release-own-air";
+        Check(Apply(release).Stage==FeedbackStage.Cancelled && plane._currentEngageTasks.Count==0,"aircraft release removes its exact owned task");
+        snapshot=Capture();var buoy=AirOrder("air-buoy");buoy.WeaponId=snapshot.OwnUnits[1].SurfaceWeapons!.Entries[1].WeaponId;
+        Check(Apply(buoy).Stage==FeedbackStage.TaskAdmitted && plane._currentEngageTasks.Count==1 && plane._currentEngageTasks[0].NativeTarget==null,
+            "untargeted sonobuoy uses the native point queue");
+        plane._currentEngageTasks[0]._shotsToFire=0;broker.PollNative();while (broker.TryTakeFeedback(out _)) { }
+
+        ship._obp._visualSensors.Add(sensor);
+        var jammer=new SeaPower.SensorSystemECM();jammer.IsOn.Value=true;ship._obp._ecmSystems.Add(jammer);
         snapshot=Capture();var identify=SurfaceCommandBrokerChecks.Command(snapshot,"visual-identify");identify.Kind=CommandKind.SetPlatformSetting;
         identify.SettingId="visual-identify";identify.SettingValue="start";identify.TrackId="track-7001";identify.Waypoints=null;identify.NavigationPolicy=NavigationPolicy.Unspecified;
         Check(snapshot.OwnUnits[0].PlatformControls!.CanVisualIdentify && Apply(identify).Stage==FeedbackStage.Completed &&

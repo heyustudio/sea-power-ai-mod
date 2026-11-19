@@ -24,6 +24,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private volatile NativeSurfaceEngagement? engagement;
     private volatile NativeRadioIdentification? radio;
     private volatile NativePlatformControls? controls;
+    private volatile NativeBattlefieldHooks? hooks;
     private volatile SurfaceCommandBroker? broker;
     private volatile bool failed,stopRequested,workerFinished,stopping;
     private bool selected,mailboxCompleted;
@@ -82,6 +83,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         if (reader==null || executor==null || commands==null) return;
         try
         {
+            hooks?.Start();
             if (selected) {commands.ApplyNext(lifetime.ElapsedMilliseconds);commands.PollNative();}
             var capture=reader.Capture(lifetime.ElapsedMilliseconds);
             if (capture.State==CaptureState.Snapshot)
@@ -92,7 +94,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                     // Group mode never silently falls back to one actor or detaches a formation.
                     // A requested name only selects a unique current owned actor at bootstrap;
                     // commands still bind its opaque handle. Never fall back to another ship.
-                    if (executor.TrySelectFromObservation(capture.Observation!,commandActors,actorName,out _))
+                    var companion=controls?.Companion;
+                    if (executor.TrySelectFromObservation(capture.Observation!,commandActors,actorName,out _,companion==null ? (Func<long,string,bool>?)null : companion.CanBootstrap))
                     {selected=true;selectedScene=capture.SceneGeneration;}
                     mailbox!.Publish(PlayerCapture.AwaitingCommandActor(capture.SceneGeneration));
                     return; // Publish only the subsequently rebuilt immutable command profile.
@@ -102,6 +105,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 executor.ProjectCapabilities(capture.Observation!);
                 engagement?.ProjectCapabilities(capture.Observation!);
                 radio?.ProjectCapabilities(capture.Observation!);
+                hooks?.Capture(capture.Observation!);
+                controls?.Companion?.Project(capture.Observation!);
                 mailbox!.Publish(capture);
             }
             else if (selected || capture.State==CaptureState.Fault) {StopMain();DrainStopping();}
@@ -112,6 +117,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private void StopMain()
     {
         if (stopping) return;stopping=true;
+        hooks?.Stop();
         try {broker?.TryStop(out _);}
         catch (Exception exception) when (!(exception is OutOfMemoryException)) {failed=true;}
         try {stopCapture=source?.Invalidate();}
@@ -170,6 +176,10 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             var pointExecutor=engagementMode==null ? null : new NativeSurfaceEngagement(game,reader);
             var radioExecutor=radioEnabled ? new NativeRadioIdentification(game,reader) : null;
             var platformExecutor=engagementMode==NativeSurfaceEngagement.PlatformMode ? new NativePlatformControls(game,reader) : null;
+            if (platformExecutor!=null) platformExecutor.Companion=new NativeCompanionOrders(game,reader);
+            var battlefield=platformExecutor==null ? null : new NativeBattlefieldTelemetry(game,reader);
+            var battlefieldHooks=briefing || battlefield!=null ? new NativeBattlefieldHooks(game,battlefield,
+                Environment.GetEnvironmentVariable("SPAI_SURFACE_DISMISS_MISSION_POPUPS")=="yes") : null;
             var commands=new SurfaceCommandBroker(executor,pointExecutor,radioExecutor,platformExecutor);
             phase="authenticated_transport_start";
             byte[] key=Convert.FromBase64String(secret);
@@ -177,7 +187,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             finally {Array.Clear(key,0,key.Length);}
             secret="";
             if (stopping) return;
-            broker=commands;navigation=executor;engagement=pointExecutor;radio=radioExecutor;controls=platformExecutor;source=reader;
+            broker=commands;navigation=executor;engagement=pointExecutor;radio=radioExecutor;controls=platformExecutor;hooks=battlefieldHooks;source=reader;
             phase="capture_transport";
             PlayerCapture? capture;
             while ((capture=mailbox!.Take())!=null)

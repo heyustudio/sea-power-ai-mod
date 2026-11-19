@@ -130,7 +130,7 @@ def intent_mode(profile):return objective_mode(profile) or briefing_mode(profile
 def validate_briefing(value):
     fields(value,{'known','source','reason_code','text_chunks'})
     chunks=value['text_chunks']
-    if type(value['known']) is not bool or value['source'] not in ('native_side_cache','native_start_orders') or not token(value['reason_code']) or type(chunks) is not list or len(chunks)>64 or (not value['known'] and chunks):
+    if type(value['known']) is not bool or value['source'] not in ('native_side_cache','native_start_orders','published_scenario_description') or not token(value['reason_code']) or type(chunks) is not list or len(chunks)>64 or (not value['known'] and chunks):
         raise TransportError('invalid_mission_briefing')
     total=0
     for chunk in chunks:
@@ -181,7 +181,8 @@ def validate_objectives(value):
 def validate_observation(row, profile):
     required=STAMP | {"snapshot_sequence", "simulation_s", "simulation_rate", "lane", "own_units", "contacts"}
     enabled=objective_mode(profile)
-    fields(row,required|({'player_objectives'} if enabled else set())|({'mission_briefing'} if briefing_mode(profile) else set()),{'mission_areas'} if briefing_mode(profile) else set())
+    fields(row,required|({'player_objectives'} if enabled else set())|({'mission_briefing'} if briefing_mode(profile) else set()),
+        ({'mission_areas','mission_reports'} if briefing_mode(profile) else set())|{'own_weapons_in_flight','battlefield_events'})
     stamp(row)
     if intent_mode(profile):
         if not integer(row['objective_generation'],1):raise TransportError('objective_generation_required')
@@ -189,6 +190,13 @@ def validate_observation(row, profile):
     if enabled:validate_objectives(row['player_objectives'])
     if briefing_mode(profile):validate_briefing(row['mission_briefing'])
     if 'mission_areas' in row:validate_areas(row['mission_areas'])
+    reports=row.get('mission_reports',[])
+    if type(reports) is not list or len(reports)>16:raise TransportError('invalid_mission_reports')
+    for report in reports:
+        fields(report,{'kind','text_chunks'},{'time','truncated'})
+        if report['kind'] not in ('intel','briefing','message') or not isinstance(report['text_chunks'],list) or not 1<=len(report['text_chunks'])<=32 or any(type(chunk) is not str for chunk in report['text_chunks']):raise TransportError('invalid_mission_report')
+        if 'time' in report and not display_text(report['time']):raise TransportError('invalid_mission_report_time')
+        if 'truncated' in report and report['truncated'] is not True:raise TransportError('invalid_mission_report_truncation')
     if not integer(row["snapshot_sequence"], 1) or type(row["lane"]) is not int or row["lane"] != 1:
         raise TransportError("forbidden_information_lane_or_sequence")
     if row["execution_profile_id"] != profile["profile_id"] or any(not number(row[k]) or row[k] < 0 for k in ("simulation_s", "simulation_rate")):
@@ -197,7 +205,29 @@ def validate_observation(row, profile):
     if type(own) is not list or len(own) > 64 or type(contacts) is not list or len(contacts) > 384: raise TransportError("observation_limit")
     actors, tracks = set(), set()
     for unit in own:
-        fields(unit, {"actor_id", "kind", "position", "speed_knots", "movement_owner", "formation_control", "movement_owner_reason_code", "navigation", "maximum_waypoints", "speed", "maximum_speed_knots", "exclusive_navigation_handoff", "cancel_own_task", "owned_tasks_known", "owned_tasks"},{'identity'})
+        fields(unit, {"actor_id", "kind", "position", "speed_knots", "movement_owner", "formation_control", "movement_owner_reason_code", "navigation", "maximum_waypoints", "speed", "maximum_speed_knots", "exclusive_navigation_handoff", "cancel_own_task", "owned_tasks_known", "owned_tasks"},{'identity','tactical_state'})
+        if 'tactical_state' in unit:
+            state=unit['tactical_state'];fields(state,(),{'height_m','heading_deg','formation_leader_id','is_leader','on_station','activity_target_track_id','native_actions','aircraft','silent_running','doctrine','activity','waypoints','vertical_presets'})
+            if any(k in state and not number(state[k]) for k in ('height_m','heading_deg')) or any(k in state and type(state[k]) is not bool for k in ('is_leader','on_station','silent_running')) or any(k in state and not token(state[k]) for k in ('formation_leader_id','activity_target_track_id')):
+                raise TransportError('invalid_unit_tactical_state')
+            if 'doctrine' in state and state['doctrine'] not in ('hold','tight','free'):raise TransportError('invalid_unit_doctrine')
+            presets=state.get('vertical_presets',[])
+            if type(presets) is not list or len(presets)>64:raise TransportError('invalid_vertical_presets')
+            for preset in presets:
+                fields(preset,{'preset_id'},{'feet'})
+                if not token(preset['preset_id']) or ('feet' in preset and not number(preset['feet'])):raise TransportError('invalid_vertical_preset')
+            if 'activity' in state and not display_text(state['activity']):raise TransportError('invalid_unit_activity')
+            if 'waypoints' in state:
+                if type(state['waypoints']) is not list or len(state['waypoints'])>64:raise TransportError('invalid_unit_waypoints')
+                for waypoint in state['waypoints']:point(waypoint)
+            actions=state.get('native_actions',[]);aircraft=state.get('aircraft',[])
+            if type(actions) is not list or len(actions)>16 or any(not token(action) for action in actions) or type(aircraft) is not list or len(aircraft)>32:raise TransportError('invalid_unit_capability')
+            for entry in aircraft:
+                fields(entry,{'aircraft_id','name','count','loadouts'})
+                if not token(entry['aircraft_id']) or not display_text(entry['name']) or not integer(entry['count']) or type(entry['loadouts']) is not list or len(entry['loadouts'])>32:raise TransportError('invalid_aircraft_inventory')
+                for fit in entry['loadouts']:
+                    fields(fit,{'loadout_id','name'})
+                    if not token(fit['loadout_id']) or not display_text(fit['name']):raise TransportError('invalid_aircraft_loadout')
         if 'identity' in unit:own_identity(unit['identity'])
         if not token(unit["actor_id"]) or unit["actor_id"] in actors or type(unit["kind"]) is not int or unit["kind"] not in range(6): raise TransportError("invalid_own_actor")
         actors.add(unit["actor_id"]); point(unit["position"])
@@ -247,7 +277,11 @@ def validate_observation(row, profile):
                 std=report['position_std_dev_native']
                 if type(std) is not list or len(std)!=2 or any(not number(v) or v<0 for v in std):raise TransportError('invalid_shared_position_report')
         if "details" in contact:
-            value=contact["details"];fields(value,{"track_state","identification","detections","detections_known"},{"signal_strength_db"})
+            value=contact["details"];fields(value,{"track_state","identification","detections","detections_known"},{"signal_strength_db","reported_type","radar_echo_size","reported_height_ft","hail_attempted"})
+            if 'reported_type' in value and not token(value['reported_type']):raise TransportError('invalid_reported_contact_type')
+            if 'radar_echo_size' in value and not display_text(value['radar_echo_size']):raise TransportError('invalid_radar_echo_size')
+            if 'reported_height_ft' in value and not number(value['reported_height_ft']):raise TransportError('invalid_contact_height')
+            if 'hail_attempted' in value and value['hail_attempted'] is not True:raise TransportError('invalid_hail_attempted')
             if any(type(value[k]) is not int or value[k] not in range(4) for k in ("track_state","identification")) or ("signal_strength_db" in value and not number(value["signal_strength_db"])):
                 raise TransportError("invalid_contact_details")
             if type(value["detections"]) is not list or len(value["detections"])>8 or type(value["detections_known"]) is not bool or (not value["detections_known"] and value["detections"]):raise TransportError("detection_limit")
@@ -257,6 +291,20 @@ def validate_observation(row, profile):
                     if label in detection and not display_text(detection[label]):raise TransportError("invalid_detection_label")
                 if not ({"observer_actor_id","observer_label"}&detection.keys()) or ("observer_actor_id" in detection and (not token(detection["observer_actor_id"]) or detection["observer_actor_id"] not in actors)):raise TransportError("invalid_detection_observer")
                 if detection["age_sim_s"] is not None and (not number(detection["age_sim_s"]) or detection["age_sim_s"]<0):raise TransportError("invalid_detection_age")
+    shots=row.get('own_weapons_in_flight',[]);events=row.get('battlefield_events',[])
+    if type(shots) is not list or len(shots)>64 or type(events) is not list or len(events)>64:raise TransportError('invalid_battlefield_telemetry_limit')
+    for shot in shots:
+        fields(shot,{'shot_id','launcher_id','name','weapon_type'},{'target_track_id','position','speed_knots','heading_deg','height_m'})
+        if not token(shot['shot_id']) or shot['launcher_id'] not in actors or not display_text(shot['name']) or not display_text(shot['weapon_type']):raise TransportError('invalid_own_weapon')
+        if 'position' in shot:point(shot['position'])
+        if 'target_track_id' in shot and not token(shot['target_track_id']):raise TransportError('invalid_weapon_target')
+        if any(k in shot and not number(shot[k]) for k in ('speed_knots','heading_deg','height_m')):raise TransportError('invalid_weapon_motion')
+    previous=0
+    for event in events:
+        fields(event,{'sequence','simulation_s','kind'},{'shot_id','launcher_id','actor_id','track_id','weapon_name'})
+        if not integer(event['sequence'],previous+1) or not number(event['simulation_s']) or not 0<=event['simulation_s']<=row['simulation_s'] or event['kind'] not in ('weapon_launched','weapon_hit','contact_destroyed','own_unit_hit','own_unit_destroyed'):raise TransportError('invalid_battlefield_event')
+        if any(k in event and not token(event[k]) for k in ('shot_id','launcher_id','actor_id','track_id')) or ('weapon_name' in event and not display_text(event['weapon_name'])):raise TransportError('invalid_battlefield_event_ids')
+        previous=event['sequence']
 
 
 class ReadOnlySession:

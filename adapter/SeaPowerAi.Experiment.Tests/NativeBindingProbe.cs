@@ -32,17 +32,21 @@ public static class NativeBindingProbe
             var source=new NativePlayerObservationSource(game,"local-metadata-audit",allowSurfaceCommands:true);
             phase="objective_constructor";_=new PlayerMissionObjectivesReader(game);
             phase="mission_briefing_constructor";_=new NativeMissionBriefingReader(game);
+            phase="mission_popup_constructor";_=new NativeMissionPopup(game);
             phase="mission_area_constructor";_=new NativeMissionAreasReader(game);
             phase="surface_constructor";_=new NativeSurfaceNavigation(game,source,requireExplicitSelection:true);
             phase="point_engagement_constructor";_=new NativeSurfaceEngagement(game,source);
             phase="contact_engagement_constructor";_=new NativeSurfaceEngagement(game,new NativePlayerObservationSource(game,"guided-metadata-audit",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.GuidedMode));
             phase="surface_salvo_constructor";_=new NativeSurfaceEngagement(game,new NativePlayerObservationSource(game,"salvo-metadata-audit",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.SalvoMode));
             phase="platform_constructor";var platform=new NativePlayerObservationSource(game,"platform-metadata-audit",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode);_=new NativeSurfaceEngagement(game,platform);_=new NativePlatformControls(game,platform);
+            phase="battlefield_metadata";_=new NativeBattlefieldTelemetry(game,platform);_=new NativeCompanionOrders(game,platform);
             phase="radio_identification_constructor";_=new NativeRadioIdentification(game,source);
             Console.WriteLine("native_metadata_bindings_ok; no_capture_tasks_or_unity_methods_invoked");return 0;
         }
-        catch (Exception)
-        {Console.WriteLine("native_metadata_bindings_failed_phase="+phase+"; not_a_native_runtime_result");return 1;}
+        catch (Exception error)
+        {Console.WriteLine("native_metadata_bindings_failed_phase="+phase+"; exception="+error.GetType().Name+"; not_a_native_runtime_result");
+            if (error is MissingMemberException) Console.WriteLine(error.Message);
+            return 1;}
         finally {AssemblyLoadContext.Default.Resolving-=Resolve;}
     }
 }

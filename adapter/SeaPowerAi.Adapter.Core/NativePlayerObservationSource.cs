@@ -126,7 +126,7 @@ public sealed class NativePlayerObservationSource
     }
 
     private static Type Type(Assembly assembly, string name) => assembly.GetType("SeaPower."+name,true)!;
-    private sealed class IdentityComparer : IEqualityComparer<object>
+    internal sealed class IdentityComparer : IEqualityComparer<object>
     {
         public static readonly IdentityComparer Instance = new IdentityComparer();
         public new bool Equals(object? left, object? right) => ReferenceEquals(left,right);
@@ -181,7 +181,7 @@ public sealed class NativePlayerObservationSource
         if (double.IsNaN(result)||double.IsInfinity(result)) throw new InvalidOperationException("invalid_native_number");
         return result;
     }
-    private GeoPoint Point(object? value)
+    internal GeoPoint Point(object? value)
     {
         if (value==null) throw new InvalidOperationException("missing_native_position");
         double lat=Number(latitude.Read(value)),lon=Number(longitude.Read(value));
@@ -191,6 +191,7 @@ public sealed class NativePlayerObservationSource
     private UnitKind Kind(object value) => helicopter.IsInstanceOfType(value) ? UnitKind.Helicopter :
         submarine.IsInstanceOfType(value) ? UnitKind.Submarine : vessel.IsInstanceOfType(value) ? UnitKind.Surface :
         aircraft.IsInstanceOfType(value) ? UnitKind.Aircraft : UnitKind.Unknown;
+    internal bool IsAircraft(object value) => aircraft.IsInstanceOfType(value) || helicopter.IsInstanceOfType(value);
     private static ActionCapability Unsupported() => new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
     private static NativeSetting Setting(string code, bool value) => new NativeSetting {Code=code,Known=true,Value=value ? "true" : "false"};
 
@@ -257,6 +258,23 @@ public sealed class NativePlayerObservationSource
         reportedVehicle=vehicle;
         return true;
     }
+
+    internal object? ControlledSide => activeSide!=null && ReferenceEquals(activeSide,player.Read()) ? activeSide : null;
+    internal double CurrentSimulationSeconds => Number(sim.Read());
+    internal string? OwnActorId(object? actor)=>actor!=null && actorIds.TryGetValue(actor,out string id) ? id : null;
+    internal object? AdmittedVehicle(string track)=>reportedContacts.TryGetValue(track,out object vehicle) ? vehicle : null;
+    internal string? AdmittedTrackId(object? vehicle)
+    {
+        if (vehicle==null) return null;
+        string id="track-"+((int)trackId.Read(vehicle)!).ToString(CultureInfo.InvariantCulture);
+        return reportedContacts.TryGetValue(id,out object reported) && ReferenceEquals(vehicle,reported) ? id : null;
+    }
+    internal static double? FiniteNumber(object? value)
+    {
+        if (value==null) return null;
+        double result=Convert.ToDouble(value,CultureInfo.InvariantCulture);
+        return double.IsNaN(result) || double.IsInfinity(result) ? (double?)null : result;
+    }
     internal bool CanCleanUpOwnedActor(ActorCleanupAuthority authority)
     {
         AssertThread();
@@ -284,7 +302,13 @@ public sealed class NativePlayerObservationSource
         if (!allowSurfaceCommands || surfaceCommandActorIds.Length==0) {reason="surface_commands_unarmed";return false;}
         CaptureMissionIntent(out _,out _);
         if (command.SessionId!=session || command.SceneGeneration!=generation || command.ObjectiveGeneration!=objectiveGeneration || profile==null || command.ExecutionProfileId!=profile.ProfileId) return false;
-        if (Array.IndexOf(surfaceCommandActorIds,command.ActorId)<0) {reason="actor_outside_command_profile";return false;}
+        if (Array.IndexOf(surfaceCommandActorIds,command.ActorId)<0)
+        {
+            object? candidate=SurfaceEngagementMode==NativeSurfaceEngagement.PlatformMode ? ResolveControlledActor(generation,command.ActorId) : null;
+            bool companion=command.Kind==CommandKind.SetPlatformSetting && NativeCompanionOrders.Handles(command.SettingId);
+            if (candidate==null || (!companion && (!(command.Kind is CommandKind.EngageContact or CommandKind.CancelOwnTask) || !IsAircraft(candidate))))
+            {reason="actor_outside_command_profile";return false;}
+        }
         int flags=((bool)subAi.Read()! ? 1 : 0)|((bool)aircraftAi.Read()! ? 2 : 0)|((bool)experimentalAir.Read()! ? 4 : 0)|((bool)advancedEvasion.Read()! ? 8 : 0);
         classifications.BeginCapture();
         int names=classifications.NatoNamesEnabled==null ? 0 : classifications.NatoNamesEnabled==true ? 32 : 16;
@@ -473,7 +497,7 @@ public sealed class NativePlayerObservationSource
         CaptureMissionIntent(out var playerObjectives,out var missionBriefing);
         var observation=new ObservationEnvelope {SchemaVersion=ProtocolVersion.CandidateV1,SessionId=session,SceneGeneration=generation,
             ObjectiveGeneration=objectiveGeneration,ExecutionProfileId=profile.ProfileId,SnapshotSequence=(sequence=checked(sequence+1)),PlayerObjectives=playerObjectives,
-            MissionBriefing=missionBriefing,
+             MissionBriefing=missionBriefing,MissionReports=briefingReader?.ReleasedIntelligence(),
             MissionAreas=missionAreas,
             SimulationSeconds=seconds,SimulationRate=rate,Lane=ObservationLane.ControlledSideKnowledge,
             OwnUnits=ownRecords.ToArray(),Contacts=contacts.ToArray()};

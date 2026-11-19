@@ -53,7 +53,8 @@ public sealed class NativeSurfaceEngagement
     private readonly Member? contactTarget;
     private readonly MethodInfo amount,requiresTarget,toLocal,add,remove,anyExecuting;
     private readonly MethodInfo? defaultWeapon, ownPosition, chaffReady, launchChaff;
-    private readonly Member? chaffMounts,chaffAmmo;
+    private readonly Member? chaffMounts,chaffAmmo,airborne,helicopterAirborne;
+    private readonly Type? helicopter;
     private readonly Dictionary<string,Weapon> weapons=new Dictionary<string,Weapon>(StringComparer.Ordinal);
     private long cacheScene;private int nextWeapon,issued;
     private Owned? owned;
@@ -102,6 +103,8 @@ public sealed class NativeSurfaceEngagement
         if (IsGuided) contactTarget=Bind(game.GetType("SeaPower.Vehicle",true)!,"Object");
         if (PlatformCommand)
         {
+            airborne=Bind(game.GetType("SeaPower.Aircraft",true)!,"_isInFlight");
+            helicopter=game.GetType("SeaPower.Helicopter",true)!;helicopterAirborne=Bind(helicopter,"_isInFlight");
             defaultWeapon=actor.GetMethod("GetDefaultAmmunitionForEngage",new[] {actor,typeof(bool)}) ?? throw new MissingMethodException("native_default_engagement_weapon");
             ownPosition=actor.GetMethod("getGeoPosition",Type.EmptyTypes) ?? throw new MissingMethodException("native_actor_position");
             Type chaff=game.GetType("SeaPower.WeaponSystemChaff",true)!;
@@ -124,17 +127,20 @@ public sealed class NativeSurfaceEngagement
     private object? Actor(long scene,string actor,out string reason)
     {
         reason="engagement_backend_unarmed";
-        if (source.SurfaceEngagementMode==null || !source.IsSingleSurfaceCommandActor(scene,actor)) return null;
+        if (source.SurfaceEngagementMode==null) return null;
         object? value=source.ResolveControlledActor(scene,actor);reason="stale_or_foreign_actor";
         if (value==null) return null;
+        if (PlatformCommand && source.IsAircraft(value)) return value;
         reason="independent_surface_actor_required";
-        return vessel.IsInstanceOfType(value) && !submarine.IsInstanceOfType(value) ? value : null;
+        return source.IsSingleSurfaceCommandActor(scene,actor) && vessel.IsInstanceOfType(value) && !submarine.IsInstanceOfType(value) ? value : null;
     }
     private string? Preflight(object actor)
     {
         if (!(bool)controllable.Read(actor)! || !(bool)hasControl.Read(actor)!) return "actor_not_controllable";
-        if (PlatformCommand) return null; // Tactical/native movement states do not prohibit weapon requests.
+        if (PlatformCommand && source.IsAircraft(actor))
+            return (bool)(helicopter!.IsInstanceOfType(actor) ? helicopterAirborne : airborne)!.Read(actor)! ? null : "aircraft_not_airborne";
         if (formation.Read(actor)!=null) return "unsupported_formation_control";
+        if (PlatformCommand) return null; // Temporary tactical movement states do not prohibit weapon requests.
         if ((bool)manual.Read(actor)!) return "human_override";
         object? machine=stateMachine.Read(actor);
         if (machine==null || currentState.Read(machine)?.GetType()!=defaultState || courseValue.Read(course.Read(actor))!=null) return "competing_movement_controller";
@@ -164,14 +170,15 @@ public sealed class NativeSurfaceEngagement
             string key=actorId+":"+code;
             if (!weapons.TryGetValue(key,out var weapon))
             {
-                if (weapons.Count>=(PlatformCommand ? MaximumAmmunitionEntries : 16)) {result.ReasonCode="weapon_reference_limit";return result;}
+                if (weapons.Count>=(PlatformCommand ? MaximumAmmunitionEntries*ContractValidation.MaximumOwnUnits : 16)) {result.ReasonCode="weapon_reference_limit";return result;}
                 weapon=new Weapon {Id="weapon-"+(++nextWeapon).ToString(CultureInfo.InvariantCulture),ActorId=actorId,Code=code};weapons.Add(key,weapon);
             }
             string? text=label.Read(data) as string;int count=(int)amount.Invoke(actor,new object[] {code})!;
             string? typeName=PlatformCommand ? Convert.ToString(type,CultureInfo.InvariantCulture) : null;
+            bool aircraftSonobuoy=typeName=="Sonobuoy" && source.IsAircraft(actor);
             entries.Add(new SurfaceWeapon {WeaponId=weapon.Id,Label=ContractValidation.DisplayText(text) ? text : null,AvailableRounds=count<0 ? (int?)null : count,
                 AlsoAirDefense=AllowsSalvos && (Equals(primary,airTarget) || Equals(secondary,airTarget)),GunWindowSeconds=gun ? GunWindowSeconds : 0,
-                WeaponType=typeName,AcceptsPoint=PlatformCommand && typeName!="Chaff" && typeName!="Noisemaker" && !(bool)requiresTarget.Invoke(actor,new[] {data})!,
+                WeaponType=typeName,AcceptsPoint=PlatformCommand && typeName!="Chaff" && typeName!="Noisemaker" && (aircraftSonobuoy || !(bool)requiresTarget.Invoke(actor,new[] {data})!),
                 TargetRoles=PlatformCommand ? Convert.ToString(primary,CultureInfo.InvariantCulture)+(secondary==null ? "" : ","+Convert.ToString(secondary,CultureInfo.InvariantCulture)) : null});
         }
         result.Known=true;result.ReasonCode=PlatformCommand ? "owned_platform_inventory" : AllowsSalvos ? "owned_surface_capable_salvo_options" : IsGuided ? "owned_contact_guided_missiles_only" : "owned_point_launch_missiles_only";result.Entries=entries.ToArray();return result;
@@ -236,14 +243,16 @@ public sealed class NativeSurfaceEngagement
             weaponId=choice.Id;
         }
         foreach (var item in inventory.Entries) if (item.WeaponId==weaponId) offer=item;
-        if (!inventory.Known || offer==null || (!PlatformCommand && (offer.AvailableRounds==null || offer.AvailableRounds<rounds))) {reason="owned_weapon_unavailable";return false;}
+        bool aircraft=source.IsAircraft(authority.Actor);
+        if (!inventory.Known || offer==null || ((!PlatformCommand || aircraft) && (offer.AvailableRounds==null || offer.AvailableRounds<rounds))) {reason="owned_weapon_unavailable";return false;}
         bool gun=offer.GunWindowSeconds>0;
         if (gun && rounds!=1) {reason="gun_request_requires_one_window";return false;}
         Weapon? weapon=null;foreach (var value in weapons.Values) if (value.ActorId==actorId && value.Id==weaponId) {weapon=value;break;}
         if (weapon==null) {reason="weapon_not_owned_by_actor";return false;}
         bool launch=trackId==null && explicitPoint==null;
         if (explicitPoint!=null && (!PlatformCommand || !offer.AcceptsPoint)) {reason="weapon_requires_target_or_launch_order";return false;}
-        if (launch && offer.WeaponType!="Chaff" && offer.WeaponType!="Noisemaker") {reason="weapon_has_no_untargeted_launch";return false;}
+        bool sonobuoy=aircraft && offer.WeaponType=="Sonobuoy";
+        if (launch && offer.WeaponType!="Chaff" && offer.WeaponType!="Noisemaker" && !sonobuoy) {reason="weapon_has_no_untargeted_launch";return false;}
         if (launch && offer.WeaponType=="Chaff")
         {
             // The broad ship chaff command fires every ready mount. Select only a ready
@@ -271,7 +280,8 @@ public sealed class NativeSurfaceEngagement
         }
         else
         {
-            object point=launch ? ownPosition!.Invoke(authority.Actor,null)! : makeGeo.Invoke(new object[] {destination!.LatitudeDegrees,destination.LongitudeDegrees,0d});
+            if (launch && sonobuoy) destination=source.Point(ownPosition!.Invoke(authority.Actor,null));
+            object point=launch && !sonobuoy ? ownPosition!.Invoke(authority.Actor,null)! : makeGeo.Invoke(new object[] {destination!.LatitudeDegrees,destination.LongitudeDegrees,0d});
             object local=toLocal.Invoke(null,new[] {point,center.Read()})!;
             task=makeTask.Invoke(new object[] {weapon.Code,local,authority.Actor,rounds,1000,false,false});
         }
@@ -318,12 +328,14 @@ public sealed class NativeSurfaceEngagement
         var status=Inspect();
         foreach (var actor in observation.OwnUnits)
         {
-            if (!source.IsSingleSurfaceCommandActor(observation.SceneGeneration,actor.ActorId)) continue;
+            bool air=PlatformCommand && actor.Kind is UnitKind.Aircraft or UnitKind.Helicopter;
+            if (!air && (actor.Kind!=UnitKind.Surface || !source.IsSingleSurfaceCommandActor(observation.SceneGeneration,actor.ActorId))) continue;
             actor.SurfaceWeapons=CaptureWeapons(observation.SceneGeneration,actor.ActorId);
             bool stocked=false;foreach (var entry in actor.SurfaceWeapons.Entries) if (entry.AvailableRounds>0) stocked=true;
-            bool eligible=(PlatformCommand || stocked) && (AllowsSalvos || actor.OwnedTasks.Length==0) && CanStart(observation.SceneGeneration,actor.ActorId,out _);
+            bool eligible=((PlatformCommand && !air) || stocked) && (AllowsSalvos || actor.OwnedTasks.Length==0) && CanStart(observation.SceneGeneration,actor.ActorId,out _);
             var capability=new ActionCapability {Availability=eligible ? Availability.Eligible : Availability.Unavailable,Reason=eligible ? CapabilityReason.Supported : CapabilityReason.ActorUnavailable};
             if (IsGuided) actor.EngageContact=capability;else actor.EngageEstimate=capability;
+            if (air) actor.CancelOwnTask=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.ActorUnavailable};
             if (status.TaskId.Length==0 || status.ActorId!=actor.ActorId) continue;
             var task=new OwnedTaskObservation {TaskId=status.TaskId,Kind=IsGuided ? CommandKind.EngageContact : CommandKind.EngageEstimate,
                 State=status.RequestPresent ? OwnedTaskState.NativeRunning : OwnedTaskState.Interrupted,LastUpdateSimulationSeconds=observation.SimulationSeconds,ReasonCode=status.ReasonCode};

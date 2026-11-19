@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using SeaPowerAi.Contracts;
 using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
@@ -19,7 +20,9 @@ public sealed class NativeRadioIdentification
     private readonly Member controllable,hasControl,target,altitude,ai,compliance,transform,position,los;
     private readonly MethodInfo isUnit,submerged,lineOfSight,commPosition,horizon,terrainAltitude,distance,reveal;
     private int issued;
+    private readonly HashSet<object> attempted=new HashSet<object>(NativePlayerObservationSource.IdentityComparer.Instance);
     public int RequestsIssued=>issued;
+    public bool BatchMode=>source.SurfaceEngagementMode==NativeSurfaceEngagement.PlatformMode;
     public NativeRadioIdentification(Assembly game,NativePlayerObservationSource source)
     {
         this.source=source;
@@ -46,29 +49,46 @@ public sealed class NativeRadioIdentification
         return actor!=null && vessel.IsInstanceOfType(actor) && !submarine.IsInstanceOfType(actor) &&
             (bool)controllable.Read(actor)! && (bool)hasControl.Read(actor)! && (bool)isUnit.Invoke(actor,null)! ? actor : null;
     }
-    public bool CanRequest(long scene,string actorId)=>issued==0 && Caller(scene,actorId)!=null;
+    public bool CanRequest(long scene,string actorId)=>(BatchMode || issued==0) && Caller(scene,actorId)!=null;
     public void ProjectCapabilities(ObservationEnvelope observation)
     {
         if (!source.RadioIdentificationEnabled) return;
         foreach (var actor in observation.OwnUnits)
-            if (source.IsSingleSurfaceCommandActor(observation.SceneGeneration,actor.ActorId))
+            if (actor.Kind==UnitKind.Surface && source.IsSingleSurfaceCommandActor(observation.SceneGeneration,actor.ActorId))
             {
                 bool eligible=CanRequest(observation.SceneGeneration,actor.ActorId);
                 actor.RadioIdentify=new ActionCapability {Availability=eligible ? Availability.Eligible : Availability.Unavailable,
                     Reason=eligible ? CapabilityReason.Supported : CapabilityReason.ActorUnavailable};
             }
+        if (BatchMode && attempted.Count>0)
+            foreach (var contact in observation.Contacts)
+                if (contact.Details!=null && source.AdmittedVehicle(contact.TrackId) is object plot && target.Read(plot) is object recipient)
+                    contact.Details.HailAttempted=attempted.Contains(recipient);
+    }
+
+    public RadioIdentificationResult[]? RequestBatch(long scene,string actorId,string[] tracks)
+    {
+        if (!BatchMode || Caller(scene,actorId)==null) return null;
+        var results=new RadioIdentificationResult[tracks.Length];
+        for (int i=0;i<tracks.Length;i++)
+        {
+            bool processed=TryRequest(scene,actorId,tracks[i],out var outcome,out _);
+            results[i]=new RadioIdentificationResult {TrackId=tracks[i],Outcome=processed ? outcome : RadioIdentificationOutcome.Unavailable};
+        }
+        return results;
     }
     public bool TryRequest(long scene,string actorId,string trackId,out RadioIdentificationOutcome outcome,out string reason)
     {
         outcome=RadioIdentificationOutcome.Unknown;reason="radio_identification_unarmed_or_foreign_caller";
         object? caller=Caller(scene,actorId);if (caller==null) return false;
-        if (issued!=0) {reason="radio_request_budget_exhausted";return false;}
+        if (!BatchMode && issued!=0) {reason="radio_request_budget_exhausted";return false;}
         if (!source.TryResolveCurrentReportedVehicle(scene,trackId,out object? vehicle)) {reason="current_side_contact_required";return false;}
-        // Consume the attempt before any native side effect; faults cannot justify a blind retry.
-        issued++;
         try
         {
             object? recipient=target.Read(vehicle);
+            if (BatchMode && recipient!=null && !attempted.Add(recipient))
+            {outcome=RadioIdentificationOutcome.AlreadyAttempted;reason="radio_identification_completed";return true;}
+            if (!BatchMode || recipient!=null) issued++;
             if (recipient==null || ReferenceEquals(recipient,caller) || (bool)submerged.Invoke(caller,null)! || (bool)submerged.Invoke(recipient,null)!)
                 outcome=RadioIdentificationOutcome.Unavailable; // Do not expose a hidden recipient-state reason.
             else if (!(bool)los.Read(lineOfSight.Invoke(null,new[] {caller,recipient,altitude.Read(caller)}))!) outcome=RadioIdentificationOutcome.CommunicationFailed;

@@ -1,6 +1,6 @@
 """Application-owned Terra mission state and persistent program executions. No model calls."""
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass,replace
 import json
 import uuid
 
@@ -40,6 +40,7 @@ class ReviewTicket:
     simulation_s:float
     event_sequence:int
     context:dict
+    scopes:dict|None=None
 
 
 class TheaterSession:
@@ -56,6 +57,7 @@ class TheaterSession:
         self.last_review_contacts=None
         self.reference=reference;self.track_marks={};self.reference_queries=[]
         self.scenario_description=scenario_description
+        self.last_battlefield_event=0
 
     def _event(self,kind,simulation_s,**values):
         self.event_sequence+=1;self.events.append({'sequence':self.event_sequence,'simulation_s':simulation_s,'event':kind,**values})
@@ -79,6 +81,7 @@ class TheaterSession:
                 self.motion_samples.clear()
                 self.contact_motion.clear()
                 self.last_review_contacts=None
+                self.last_battlefield_event=0
                 self.track_marks.clear()
                 self.reference_queries=[]
             self.epoch=epoch
@@ -136,6 +139,7 @@ class TheaterSession:
         events=[event for event in self.events if event['sequence']>self.reviewed_event_sequence]
         if self.api.platform:
             context=battlefield_review(self,snapshot,groups,motion,contact_changes(self.last_review_contacts,contacts),events)
+            if snapshot.get('battlefield_events'):self.last_battlefield_event=snapshot['battlefield_events'][-1]['sequence']
         else:context={'directives':self.directives,'current_snapshot':snapshot,
             'contact_changes_since_review':contact_changes(self.last_review_contacts,contacts),
             'contact_changes_semantics':'Compares reported identification and affiliation with the last review input. Presence is relative to those two snapshots; absence does not mean destruction. This is not a complete event history. The current snapshot is authoritative.',
@@ -171,7 +175,7 @@ class TheaterSession:
                 'limitations':'One logical group with one or explicitly armed two independent surface actors. Engagement and radio_identify are available ONLY in their declared separately armed single-actor profiles. No formation/speed/aircraft launch/stock VID or arbitrary target-object/identity-reveal APIs. Local arrival, a radio reply or program completion is not mission victory.'}}
         if self.api.engagement_mode==SALVO_MODE:
             context['engagement_profile']['target_selection']='Propose engage_contact only for currently positioned, reported-hostile tracks whose controlled-side classification supports a surface vessel. A controlled-side classification.label is required; the identified flag alone, proximity or motion is not a class or domain report. If surface domain remains unclear, defer engagement. A label does not guarantee native admission.'
-        ticket=ReviewTicket(uuid.uuid4().hex,self.epoch,snapshot['simulation_s'],self.event_sequence,context)
+        ticket=ReviewTicket(uuid.uuid4().hex,self.epoch,snapshot['simulation_s'],self.event_sequence,context,groups if self.api.platform else None)
         self.last_review_contacts=(snapshot['simulation_s'],contacts)
         self.pending_review=ticket;self.next_review=snapshot['simulation_s']+self.interval
         return ticket
@@ -213,7 +217,11 @@ class TheaterSession:
                     if action=='stop':current.stop('planner_stopped');self.replacements.pop(group,None)
                     outcomes.append({'group_id':group,'action':action,'accepted':True});continue
                 if action!='replace':raise ProgramError('unsupported_group_update')
-                program=compile_program(update['program'],groups[group])
+                scope=groups[group];reviewed=ticket.scopes.get(group) if ticket.scopes else None
+                if reviewed is not None:
+                    scope=replace(scope,tracks=reviewed.tracks,positioned_tracks=reviewed.positioned_tracks,
+                                  engagement_tracks=reviewed.engagement_tracks,radio_tracks=reviewed.radio_tracks)
+                program=compile_program(update['program'],scope)
                 if identity!=(program.program_id,program.version):raise ProgramError('program_identity_mismatch')
                 key=(group,*identity)
                 if key in self.artifacts and self.artifacts[key]!=program.encoded:raise ProgramError('immutable_program_redefined')

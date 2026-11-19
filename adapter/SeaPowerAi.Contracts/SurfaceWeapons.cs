@@ -44,4 +44,5 @@ public sealed class PlatformControls : StrictMessage
     [DataMember(Name="waypoints",EmitDefaultValue=false)] public GeoPoint[]? Waypoints {get;set;}
     [DataMember(Name="can_visual_identify",EmitDefaultValue=false)] public bool CanVisualIdentify {get;set;}
     [DataMember(Name="can_jam",EmitDefaultValue=false)] public bool CanJam {get;set;}
+    [DataMember(Name="can_cancel_action",EmitDefaultValue=false)] public bool CanCancelAction {get;set;}
 }

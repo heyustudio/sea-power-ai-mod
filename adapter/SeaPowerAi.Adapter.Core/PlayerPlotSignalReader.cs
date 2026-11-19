@@ -6,19 +6,22 @@ using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
 namespace SeaPowerAi.Adapter.Core;
 
 /// <summary>
-/// Fixed UI-led signal projection. Never calls IncomingSignalInfo's actual-object size fallback,
-/// reads an old formatted cache, enumerates ECS, or returns native entities/sensor internals.
+/// Fixed UI-led signal projection. The passive-sonar-only profile does not call the
+/// display formatter. The battlefield profile may expose the stock radar size cue.
 /// Bind on a worker; BeginCapture/Read only on the capture thread.
 /// </summary>
 internal sealed class PlayerPlotSignalReader
 {
     private readonly Member world,created,entityManager,entity,bestTrack,hasSignal,signal,signalData,sensorType,signalValue;
     private readonly MethodInfo sharedReport,hasData,getData;
+    private readonly MethodInfo? displaySignal;
     private object? manager;
 
-    public PlayerPlotSignalReader(Assembly game)
+    public PlayerPlotSignalReader(Assembly game,bool displayCues=false)
     {
         Type vehicle=game.GetType("SeaPower.Vehicle",true)!;
+        if (displayCues) displaySignal=vehicle.GetMethod("IncomingSignalInfo",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,Type.EmptyTypes,null)
+            ?? throw new MissingMethodException("player_plot_radar_display");
         entity=NativePlayerObservationSource.Bind(vehicle,"Entity");bestTrack=NativePlayerObservationSource.Bind(vehicle,"_bestTrack");
         Type entities=entity.ValueType.Assembly.GetType("Unity.Entities.World",true)!;
         world=NativePlayerObservationSource.Bind(entities,"DefaultGameObjectInjectionWorld");
@@ -54,7 +57,7 @@ internal sealed class PlayerPlotSignalReader
         if (current!=null && (bool)created.Read(current)!) manager=entityManager.Read(current);
     }
 
-    public double? Read(object vehicle)
+    private object? Signal(object vehicle)
     {
         if (manager==null) return null;
         object? best=bestTrack.Read(vehicle);
@@ -74,11 +77,29 @@ internal sealed class PlayerPlotSignalReader
             if (!(bool)hasData.Invoke(manager,track)!) return null;
             data=getData.Invoke(manager,track);
         }
+        return data;
+    }
+
+    public double? Read(object vehicle)
+    {
+        object? data=Signal(vehicle);if (data==null) return null;
         // Native formatter emits dB only for PassiveSonar=8; ESM=10 is watts, other
         // sensors use non-dB descriptions. Preserve displayed one-decimal precision.
         if (Convert.ToInt32(sensorType.Read(data),CultureInfo.InvariantCulture)!=8) return null;
         double value=(double)signalValue.Read(data)!;
         if (double.IsNaN(value) || double.IsInfinity(value)) return null;
         return double.Parse(value.ToString("F1",CultureInfo.InvariantCulture),CultureInfo.InvariantCulture);
+    }
+
+    public string? RadarEcho(object vehicle)
+    {
+        object? data=Signal(vehicle);if (data==null) return null;
+        int sensor=Convert.ToInt32(sensorType.Read(data),CultureInfo.InvariantCulture);
+        // Reuse the stock display cue only for an actually admitted radar report. This
+        // grants the same coarse size as the player's contact panel, not true hull class.
+        if (sensor<4 || sensor>6 || !(displaySignal?.Invoke(vehicle,null) is string formatted)) return null;
+        foreach (string size in new[]{"very small","very large","meager","small","medium","large","huge"})
+            if (formatted.IndexOf(size,StringComparison.OrdinalIgnoreCase)>=0) return size;
+        return formatted.Length<=128 && SeaPowerAi.Contracts.ContractValidation.DisplayText(formatted) ? formatted : null;
     }
 }

@@ -48,7 +48,12 @@ namespace SeaPowerAi.Experiment.Tests
             SeaPower.LanguageResourceHandler.Fixture.Language="fr";
             var initialOrders=reader.Capture();
             Check(initialOrders.Known && initialOrders.Source=="native_start_orders" && string.Concat(initialOrders.TextChunks)=="Initial orders for the controlled side.",
-                "empty legacy cache falls back to actual side initial orders in loaded mission memory, including language fallback");
+                 "empty legacy cache falls back to actual side initial orders in loaded mission memory, including language fallback");
+            SeaPower.SceneCreator.Fixture.MissionIni.Values.Remove(("Language_en","Taskforce2StartMessage"));
+            SeaPower.SceneCreator.Fixture.MissionIni.Values[("Language_en","Description")]="Opening scenario description.";
+            Check(reader.Capture().Source=="published_scenario_description", "falls back to the published description without opening a scenario pane");
+            SeaPower.EventLog.Fixture.Intelligence.Add(new SeaPower.PublishedIntelFixture {IntelligenceText="Released intelligence."});
+            Check(reader.ReleasedIntelligence().Length==1 && reader.ReleasedIntelligence()[0].TextChunks[0]=="Released intelligence.", "reads published reports only");
             SeaPower.SceneCreator.Fixture.MissionIni.Values.Clear();SeaPower.LanguageResourceHandler.Fixture.Language="en";
             var manager=SeaPower.MissionManager.Fixture;manager.OnMapAreas.Clear();
             var exit=new SeapowerUI.OnMapAreaViewModel {Label="Exit area",Position=new SeaPower.GeoPosition(31,41)};
@@ -59,12 +64,27 @@ namespace SeaPowerAi.Experiment.Tests
             exit.PositionAnchor=new object();areasReader.Capture();long areaRevision=areasReader.Revision;exit.Position=new SeaPower.GeoPosition(31.001,41);
             Check(areasReader.Capture().Entries[0].Center.LatitudeDegrees==31.001 && areasReader.Revision==areaRevision,"moving center stays fresh without invalidating the mission every snapshot");
             exit.IsEnabled=false;Check(areasReader.Capture().Entries.Length==0 && areasReader.Revision>areaRevision,"native activation changes revise available mission areas");
+            var popup=new NativeMissionPopup(Assembly.GetExecutingAssembly());
+            var data=new SeaPower.MissionPopupData {MessageRole="Intro",Header="New orders",Body="Proceed on the published route."};
+            var report=popup.ReadReport(data);
+            Check(report?.Kind=="briefing" && string.Concat(report.TextChunks)==data.Header+"\n\n"+data.Body,"captures the popup text before acknowledging it");
+            var command=new SeapowerUI.PopupCommand();
+            popup.Acknowledge(new SeapowerUI.Modal {ActionCommand=command});
+            Check(command.Acknowledgements==1,"native primary command works on a modal with no Window close method");
+            data.PopupStyle="Outro";
+            Check(popup.ReadReport(data)==null,"outro is not an informational popup");
             Console.WriteLine("Native mission briefing checks passed (authored native cache; no UI/game/model).");
         }
     }
 }
 namespace SeapowerUI
 {
+    public sealed class Modal {public PopupCommand? ActionCommand {get;set;}}
+    public sealed class PopupCommand
+    {
+        public int Acknowledgements {get;private set;}
+        public void Execute(object? parameter) {if (parameter!=null) throw new Exception("unexpected button parameter");Acknowledgements++;}
+    }
     public sealed class OnMapAreaViewModel
     {
         public bool VisibleForCurrentSide {get;set;}=true;
@@ -80,6 +100,17 @@ namespace SeapowerUI
 }
 namespace SeaPower
 {
+    public sealed class MissionPopupData
+    {
+        public string MessageRole {get;set;}="Regular";
+        public string PopupStyle {get;set;}="Default";
+        public string Header {get;set;}="";
+        public string Body {get;set;}="";
+    }
+    public static class RichMissionMessages
+    {
+        public static SeapowerUI.Modal CreateMissionPopupModal(MissionPopupData data)=>throw new Exception("probe must not create a modal");
+    }
     public sealed class SceneCreator
     {
         public static SceneCreator Fixture=new SceneCreator();
@@ -96,6 +127,12 @@ namespace SeaPower
     {
         public static EventLog Fixture=new EventLog();
         public BriefingTextValue MissionBriefing {get;}=new BriefingTextValue();
+        public System.Collections.Generic.List<PublishedIntelFixture> Intelligence {get;}=new System.Collections.Generic.List<PublishedIntelFixture>();
         public object AllIntelligence=>throw new Exception("future intelligence is not mission briefing");
+    }
+    public sealed class PublishedIntelFixture
+    {
+        public DateTime Time {get;set;}
+        public string IntelligenceText {get;set;}="";
     }
 }
