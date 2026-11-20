@@ -2,7 +2,7 @@
 import json
 import math
 
-from .command_program import AUX_ORDERS,ENGAGEMENTS,PLATFORM_ENGAGEMENTS,PLATFORM_ORDERS,RADIO_OUTCOMES,OperationFeedback,ProgramError,Scope
+from .command_program import AUX_ORDERS,ENGAGEMENTS,PLATFORM_ENGAGEMENTS,PLATFORM_ORDERS,RADIO_OUTCOMES,ROUTE_ORDERS,SONOBUOY_ROUTE,OperationFeedback,ProgramError,Scope
 from .commander import distance_nmi
 from .surface_bridge import GUIDED_MODES,SALVO_MODE,PLATFORM_MODE,SALVO_REQUEST_LIMIT,SALVO_ROUND_LIMIT,command_actors,commander_settings,engagement_mode,standby_aircraft,ready_aircraft_groups,radio_mode
 from .transport import Message,MessageKind
@@ -35,13 +35,14 @@ class SurfaceProgramApi:
             frozenset(g['objective_id'] for g in goals.get('entries',[]) if goals.get('known')),
             tracks=frozenset(c['track_id'] for c in snapshot['contacts']),
             positioned_tracks=frozenset(c['track_id'] for c in snapshot['contacts'] if c['location_kind']==1 and c.get('position_estimate') is not None),
-            operations=frozenset(('navigate','release')+(('engage_contact' if self.engagement_mode in GUIDED_MODES else 'engage_estimate',) if self.engagement_mode else ())+(('radio_identify',) if self.radio_enabled else ())+(('set_speed','set_setting',*PLATFORM_ENGAGEMENTS,*PLATFORM_ORDERS,*AUX_ORDERS) if self.platform else ())),
+             operations=frozenset(('navigate','release')+(('engage_contact' if self.engagement_mode in GUIDED_MODES else 'engage_estimate',) if self.engagement_mode else ())+(('radio_identify',) if self.radio_enabled else ())+(('set_speed','set_setting',SONOBUOY_ROUTE,*PLATFORM_ENGAGEMENTS,*PLATFORM_ORDERS,*AUX_ORDERS) if self.platform else ())),
              maximum_engagement_rounds=self.maximum_engagement_rounds,
               formation_leaders=frozenset(u['actor_id'] for u in snapshot['own_units'] if self.platform and u['actor_id'] in actors and u.get('formation_control')==2),
              relative_anchors=frozenset(u['actor_id'] for u in snapshot['own_units']) if self.platform and not self.actor_ids else frozenset(),
             radio_tracks=frozenset(c['track_id'] for c in snapshot['contacts']) if self.radio_enabled else frozenset(),
             batch_radio=self.platform and self.radio_enabled,
-            weapons=frozenset((u['actor_id'],w['weapon_id']) for u in snapshot['own_units'] if u['actor_id'] in actors and u.get('surface_weapons',{}).get('known') for w in u['surface_weapons']['entries']),
+             weapons=frozenset((u['actor_id'],w['weapon_id']) for u in snapshot['own_units'] if u['actor_id'] in actors and u.get('surface_weapons',{}).get('known') for w in u['surface_weapons']['entries']),
+             sonobuoys=frozenset((u['actor_id'],w['weapon_id']) for u in snapshot['own_units'] if u['actor_id'] in actors for w in self._route_sonobuoys(u)),
             gun_weapons=frozenset((u['actor_id'],w['weapon_id']) for u in snapshot['own_units'] if u['actor_id'] in actors and u.get('surface_weapons',{}).get('known') for w in u['surface_weapons']['entries'] if w.get('gun_window_sim_s')),
               settings=frozenset((u['actor_id'],s['setting_id']) for u in snapshot['own_units'] if u['actor_id'] in actors for s in commander_settings(u) if s['choices']),
              setting_values=frozenset((u['actor_id'],s['setting_id'],choice) for u in snapshot['own_units'] if u['actor_id'] in actors
@@ -63,6 +64,12 @@ class SurfaceProgramApi:
     def _air_weapons(self,unit):
         return self.platform and unit.get('kind') in (3,4) and 'engage_contact' in unit
 
+    def _route_sonobuoys(self,unit):
+        inventory=unit.get('surface_weapons',{})
+        if not self.platform or unit.get('kind') not in (3,4) or unit.get('formation_control') not in (1,3) or not inventory.get('known'):
+            return ()
+        return tuple(w for w in inventory['entries'] if w.get('weapon_type')=='Sonobuoy' and (w['available_rounds'] or 0)>0)
+
     def _platform_weapons(self,unit):
         return self.platform and 'engage_contact' in unit
 
@@ -79,6 +86,8 @@ class SurfaceProgramApi:
     def available(self,operation,actor,snapshot,*,movement_scope=None):
         unit=next((u for u in snapshot['own_units'] if u['actor_id']==actor),None)
         if unit is None:return None
+        if operation==SONOBUOY_ROUTE:
+            return unit.get('navigation',{}).get('availability')==2 and bool(self._route_sonobuoys(unit))
         extra=unit.get('tactical_state',{}).get('native_actions',[]) if self.platform else []
         if movement_scope is not None and (movement_scope=='formation')!=(unit.get('formation_control')==2):return False
         if operation in extra:return True
@@ -153,16 +162,19 @@ class SurfaceProgramApi:
         # supplies current action citations; it never exposes a script/native-reflection RPC.
         unit=next((u for u in snapshot['own_units'] if u['actor_id']==actor),{})
         extra=unit.get('tactical_state',{}).get('native_actions',[]) if self.platform else []
-        if actor not in self.actor_ids and not self._platform_controls(unit) and operation not in extra and not (self._platform_movement(unit) and operation in ('navigate','set_speed','release')) and not (self._platform_weapons(unit) and operation in (*ENGAGEMENTS,'release')):
+        if actor not in self.actor_ids and not self._platform_controls(unit) and operation not in extra and not (self._platform_movement(unit) and operation in (*ROUTE_ORDERS,'set_speed','release')) and not (self._platform_weapons(unit) and operation in (*ENGAGEMENTS,'release')):
             raise ProgramError('actor_outside_command_backend')
         row={key:snapshot[key] for key in ('schema_version','session_id','scene_generation','objective_generation','execution_profile_id')}
         row.update(command_id=command_id,actor_id=actor,source_snapshot_sequence=snapshot['snapshot_sequence'],max_snapshot_wall_age_ms=10000,
-             valid_until_sim_s=snapshot['simulation_s']+30,kind=1 if operation=='navigate' else 2 if operation=='set_speed' else 7 if operation in ('set_setting',*PLATFORM_ORDERS,*AUX_ORDERS) else 4 if operation=='engage_estimate' else 5 if operation in ENGAGEMENTS else 6 if operation=='radio_identify' else 3)
+             valid_until_sim_s=snapshot['simulation_s']+30,kind=1 if operation in ROUTE_ORDERS else 2 if operation=='set_speed' else 7 if operation in ('set_setting',*PLATFORM_ORDERS,*AUX_ORDERS) else 4 if operation=='engage_estimate' else 5 if operation in ENGAGEMENTS else 6 if operation=='radio_identify' else 3)
         if movement_scope=='formation':row['movement_scope']=1
         if operation=='navigate':
             row['navigation_policy']=1
             if 'relative_waypoint' in operand:row['relative_waypoint']=operand['relative_waypoint']
             else:row['waypoints']=[operand]
+        elif operation==SONOBUOY_ROUTE:
+            row.update(navigation_policy=1,sonobuoy_weapon_id=operand['sonobuoy_weapon_id'],
+                       waypoints=[{key:operand[key] for key in ('latitude_deg','longitude_deg')}])
         elif operation in ENGAGEMENTS:row.update(operand)
         elif operation=='radio_identify':
             if self.platform:row['track_ids']=[operand] if isinstance(operand,str) else list(operand)
@@ -181,7 +193,7 @@ class SurfaceProgramApi:
     @staticmethod
     def feedback(row):
         states={1:'pending',2:'pending',3:'admitted',4:'running',7:'interrupted',8:'completed',9:'cancelled',10:'rejected',11:'rejected'}
-        released=row['stage']==9 or row['reason_code'] in ('native_task_absent_not_arrival_proof','native_interruption_exact_task_released','exact_native_task_absence_confirmed','recorded_native_task_already_absent',
+        released=row['stage']==9 or row['reason_code'] in ('native_task_absent_not_arrival_proof','native_sonobuoy_route_finished_not_deployment_proof','native_interruption_exact_task_released','exact_native_task_absence_confirmed','recorded_native_task_already_absent',
              'native_salvo_processed_request_released_not_launch_proof','native_request_handed_off_not_launch_proof','native_point_request_absent_not_launch_proof','exact_native_gun_request_ended',
              'native_station_ordered_waypoint_released','native_station_order_unconfirmed_waypoint_released')
         radio=row.get('radio_identification');outcome=None if radio is None else RADIO_OUTCOMES[radio['outcome']-1]

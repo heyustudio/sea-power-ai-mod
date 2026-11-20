@@ -343,7 +343,7 @@ def validate_observation(row, profile):
     previous=0
     for event in events:
         fields(event,{'sequence','simulation_s','kind'},{'shot_id','launcher_id','actor_id','track_id','weapon_name'})
-        owned_outcome=event['kind'] in ('own_weapon_intercepted','own_weapon_failed')
+        owned_outcome=event['kind'] in ('own_weapon_intercepted','own_weapon_failed','sonobuoy_deployed')
         if (not integer(event['sequence'],previous+1) or not number(event['simulation_s']) or not 0<=event['simulation_s']<=row['simulation_s'] or
             (not owned_outcome and event['kind'] not in ('weapon_launched','weapon_hit','contact_destroyed','own_unit_hit','own_unit_destroyed')) or
             (owned_outcome and 'shot_id' not in event)):raise TransportError('invalid_battlefield_event')

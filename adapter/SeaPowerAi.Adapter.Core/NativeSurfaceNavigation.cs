@@ -22,6 +22,7 @@ public sealed class SurfaceNavigationStatus
     public bool CanCancelSafely {get;internal set;}
     public bool RetainedRouteIntact {get;internal set;}
     public bool RelativeAnchorUnavailable {get;internal set;}
+    public bool SonobuoyRouteFinished {get;internal set;}
     public GeoPoint? ActiveRelativeTarget {get;internal set;}
     public MovementOwner MovementOwner {get;internal set;}
 }
@@ -51,6 +52,7 @@ public sealed class NativeSurfaceNavigation
     private readonly ConstructorInfo makePoint;
     private readonly MethodInfo create,add,delete;
     private readonly PlatformMovement? platformMovement;
+    private readonly NativeSonobuoyWaypoint? sonobuoyWaypoint;
     private readonly Dictionary<string,Owned> owned=new Dictionary<string,Owned>(StringComparer.Ordinal);
     private long nextTask;
     private int thread;
@@ -67,6 +69,7 @@ public sealed class NativeSurfaceNavigation
         public double Latitude,Longitude;
         public NativePlayerObservationSource.ActorCleanupAuthority? RelativeAnchor;
         public bool CleanupAttempted;
+        public bool AppendedSonobuoy;
         public object[] PriorConnections=Array.Empty<object>(),PriorTasks=Array.Empty<object>();
     }
     private sealed class Parameter
@@ -215,7 +218,11 @@ public sealed class NativeSurfaceNavigation
             if (method.Name=="Create" && method.IsGenericMethodDefinition && method.GetGenericArguments().Length==1 && method.GetParameters().Length==1 &&
                 method.GetParameters()[0].ParameterType.IsAssignableFrom(graph.ValueType)) factory=method;
         create=(factory ?? throw new MissingMethodException("native_task_factory")).MakeGenericMethod(task);
-        if (source.SurfaceEngagementMode==NativeSurfaceEngagement.PlatformMode) platformMovement=new PlatformMovement(game,actor,formation.ValueType,submarine,geo,factory);
+        if (source.SurfaceEngagementMode==NativeSurfaceEngagement.PlatformMode)
+        {
+            platformMovement=new PlatformMovement(game,actor,formation.ValueType,submarine,geo,factory);
+            sonobuoyWaypoint=new NativeSonobuoyWaypoint(game,actor,geo);
+        }
         Type action=task.BaseType!;
         while (action.FullName!="NodeCanvas.Framework.ActionTask") action=action.BaseType ?? throw new InvalidOperationException("native_action_base_missing");
         status=Bind(action,"status");
@@ -323,6 +330,17 @@ public sealed class NativeSurfaceNavigation
     private bool RetainedRouteMatches(Owned item,bool containsOwned)
     {
         var current=RootConnections(item.Root);int offset=containsOwned ? 1 : 0;
+        if (item.AppendedSonobuoy)
+        {
+            // The stock task is at the tail: earlier route nodes may naturally retire,
+            // but no new or reordered unrelated native work is accepted as ours.
+            int remaining=current.Count-offset;
+            if (remaining<0 || remaining>item.PriorConnections.Length || (containsOwned && !ReferenceEquals(TaskAt(current,remaining),item.Task))) return false;
+            int start=item.PriorConnections.Length-remaining;
+            for (int i=0;i<remaining;i++)
+                if (!ReferenceEquals(current[i],item.PriorConnections[start+i]) || !ReferenceEquals(TaskAt(current,i),item.PriorTasks[start+i])) return false;
+            return true;
+        }
         if (current.Count!=item.PriorConnections.Length+offset) return false;
         if (containsOwned)
         {
@@ -337,10 +355,17 @@ public sealed class NativeSurfaceNavigation
         }
         return true;
     }
+    private object? TaskAt(IList links,int index)
+    {
+        object? node=links[index] is object connection ? connectionTarget.Read(connection) : null;
+        return node!=null && actionNodeType.IsInstanceOfType(node) ? nodeTask.Read(node) : null;
+    }
     private bool CanRemoveWithoutOverwriting(Owned item)
     {
         object? current=commandPosition.Read(item.Actor);
         if (current==null || Matches(item)) return true;
+        if (item.AppendedSonobuoy)
+            return Convert.ToString(status.Read(item.Task),CultureInfo.InvariantCulture)!="Running";
         // Native ActionTask.EndAction only invokes waypoint OnStop while Running. Removing
         // our never-started Resting node must leave the still-running original route intact.
         return Convert.ToString(status.Read(item.Task),CultureInfo.InvariantCulture)=="Resting" && item.PriorTasks.Length>0 &&
@@ -405,7 +430,7 @@ public sealed class NativeSurfaceNavigation
             object? node=connectionTarget.Read(link);
             if (node==null || !actionNodeType.IsInstanceOfType(node)) return null;
             object? task=nodeTask.Read(node);
-            if (task==null || task.GetType()!=waypointType || !ReferenceEquals(baseObject.GetValue(task),actor)) return null;
+            if (task==null || (task.GetType()!=waypointType && sonobuoyWaypoint?.IsDrop(task)!=true) || !ReferenceEquals(baseObject.GetValue(task),actor)) return null;
             if ((bool)setCourse.Read(task)! || (bool)setTurn.Read(task)! || (bool)toCurrent.Read(task)!) return null;
             object? destination=point.Read(task);
             if (destination==null) return null;
@@ -483,7 +508,7 @@ public sealed class NativeSurfaceNavigation
         return MoveScopeAllowed(binding.Role,command.MovementScope) && CanChangeSpeed(actor,binding.Role,binding.Station);
     }
 
-    public bool TryStart(long sceneGeneration,string actorId,GeoPoint? waypoint,out string taskId,out string reason,MovementScope scope=MovementScope.Unit,RelativeWaypoint? relative=null)
+    public bool TryStart(long sceneGeneration,string actorId,GeoPoint? waypoint,out string taskId,out string reason,MovementScope scope=MovementScope.Unit,RelativeWaypoint? relative=null,string? sonobuoyAmmo=null)
     {
         AssertThread();taskId="";reason="unverified";
         bool platform=source.CommandsOwnedPlatform(sceneGeneration);
@@ -503,6 +528,8 @@ public sealed class NativeSurfaceNavigation
         var authority=source.RetainCleanupAuthority(sceneGeneration,actorId);
         if (authority==null) {reason="stale_or_foreign_actor";return false;}
         object actor=authority.Actor;
+        if (sonobuoyAmmo!=null && (!platform || !source.IsAircraft(actor) || scope!=MovementScope.Unit || relative!=null))
+        {reason="unsupported_sonobuoy_route_actor";return false;}
         object? group=formation.Read(actor);
         var binding=platform ? MovementRole(actor,group,sceneGeneration) : default;
         if (platform ? !MoveScopeAllowed(binding.Role,scope) : scope!=MovementScope.Unit) {reason="unsupported_formation_control";return false;}
@@ -511,6 +538,21 @@ public sealed class NativeSurfaceNavigation
         // Ordinary immediate native insertion preserves a simple unfinished waypoint queue;
         // never clear it or preempt engagement/other tasks or a competing movement controller.
         if (!ReadPreservableRoute(actor,nativeRoot!,out var priorLinks,out var priorTasks,platform)) {reason="unsupported_existing_native_work";return false;}
+        if (sonobuoyAmmo!=null)
+        {
+            var drop=new Owned {Actor=actor,Root=nativeRoot!,ActorId=actorId,Scene=sceneGeneration,Authority=authority,PriorConnections=priorLinks,
+                PriorTasks=priorTasks,Latitude=waypoint!.LatitudeDegrees,Longitude=waypoint.LongitudeDegrees,AppendedSonobuoy=true};
+            object destination=makePoint.Invoke(new object[]{drop.Latitude,drop.Longitude,0d});
+            if (!TryAppendSonobuoy(drop,sonobuoyAmmo,destination,out taskId,out reason)) return false;
+            if (binding.Role==FormationControl.Follower && platformMovement!.Following(binding.Station!))
+                try
+                {
+                    platformMovement.Maneuver(group!,actor);
+                    if (platformMovement.Following(binding.Station!)) {reason="native_independent_maneuver_unconfirmed";return false;}
+                }
+                catch (Exception exception) when (!(exception is OutOfMemoryException)) {reason="native_admission_fault_cleanup_required";return false;}
+            return true;
+        }
         object task;object? absoluteDestination=null;
         if (relative!=null) task=platformMovement!.CreateRelative(graph.Read(nativeRoot)!,anchor!.Actor,relative);
         else
@@ -551,6 +593,32 @@ public sealed class NativeSurfaceNavigation
         }
         catch (Exception exception) when (!(exception is OutOfMemoryException)) {reason="native_admission_fault_cleanup_required";return false;}
         reason="native_task_admitted_not_applied";return true;
+    }
+
+    private bool TryAppendSonobuoy(Owned item,string ammo,object destination,out string taskId,out string reason)
+    {
+        taskId="";reason="native_sonobuoy_route_not_admitted";
+        object? task;bool fault=false;
+        try {task=sonobuoyWaypoint!.Append(item.Actor,ammo,destination);}
+        catch (TargetInvocationException error) when (!(error.InnerException is OutOfMemoryException))
+        {
+            fault=true;task=null;
+            // If native threw after insertion, recover only a single matching newly
+            // appended task. Retain its exact identity so normal cleanup can still run.
+            var links=RootConnections(item.Root);
+            if (links.Count==item.PriorConnections.Length+1 && TaskAt(links,links.Count-1) is object candidate &&
+                sonobuoyWaypoint!.MatchesAmmo(candidate,ammo) && ReferenceEquals(baseObject.GetValue(candidate),item.Actor) && PointMatches(point.Read(candidate),destination))
+            {
+                item.Task=candidate;
+                if (RetainedRouteMatches(item,true)) task=candidate;
+            }
+        }
+        if (task==null) return false;
+        item.Task=task;item.Id="navigation-"+(nextTask=checked(nextTask+1)).ToString(CultureInfo.InvariantCulture);
+        owned.Add(item.ActorId,item);taskId=item.Id;
+        if (fault || !sonobuoyWaypoint!.MatchesAmmo(task,ammo) || !Present(item) || !RetainedRouteMatches(item,true))
+        {reason="native_sonobuoy_route_admission_unconfirmed";return false;}
+        reason="native_sonobuoy_route_admitted_not_deployed";return true;
     }
 
     internal bool TryReturnToStation(CommandEnvelope command,out string reason,out string? releasedTask)
@@ -599,6 +667,7 @@ public sealed class NativeSurfaceNavigation
             !ReferenceEquals(rootActor.Read(item.Root),item.Actor)) {result.ReasonCode="native_actor_or_root_unavailable";return result;}
         try {result.NativeTaskPresent=Present(item);result.NativeTaskPresenceKnown=true;}
         catch (Exception exception) when (!(exception is OutOfMemoryException)) {result.ReasonCode="native_task_membership_unavailable";return result;}
+        result.SonobuoyRouteFinished=item.AppendedSonobuoy && sonobuoyWaypoint!.Finished(item.Task);
         result.CommandPositionMatches=Matches(item);
         result.RetainedRouteIntact=RetainedRouteMatches(item,result.NativeTaskPresent);
         result.CanCancelSafely=result.NativeTaskPresent && result.RetainedRouteIntact && CanRemoveWithoutOverwriting(item) && !item.CleanupAttempted;
@@ -637,13 +706,15 @@ public sealed class NativeSurfaceNavigation
             !CanRemoveWithoutOverwriting(item)) {reason="unsafe_or_unconfirmed_exact_cleanup";return false;}
         if (!Present(item)) {owned.Remove(item.ActorId);reason="recorded_native_task_already_absent";return true;}
         if (!RetainedRouteMatches(item,true)) {reason="native_root_contains_external_work";return false;}
+        int preservedRouteCount=RootConnections(item.Root).Count-1;
         object? before=commandPosition.Read(item.Actor);
         bool preserveBefore=before!=null && !Matches(item);
         item.CleanupAttempted=true; // No blind per-tick retries after partial/failed native cleanup.
         try
         {
             delete.Invoke(item.Root,new[] {item.Task});
-            if (Present(item) || !RetainedRouteMatches(item,false) || (preserveBefore && !PointMatches(before,commandPosition.Read(item.Actor))))
+            if (Present(item) || RootConnections(item.Root).Count!=preservedRouteCount || !RetainedRouteMatches(item,false) ||
+                (preserveBefore && !PointMatches(before,commandPosition.Read(item.Actor))))
                 {reason="native_cleanup_not_confirmed";return false;}
         }
         catch (Exception exception) when (!(exception is OutOfMemoryException)) {reason="native_cleanup_fault_unconfirmed";return false;}

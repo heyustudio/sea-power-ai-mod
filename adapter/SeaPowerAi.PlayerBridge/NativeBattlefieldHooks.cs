@@ -16,7 +16,7 @@ internal sealed class NativeBattlefieldHooks
     private readonly NativeBattlefieldTelemetry? telemetry;
     private readonly bool dismiss;
     private readonly NativeMissionPopup popup;
-    private readonly MethodInfo launch,hit,intercept,destruction,samed,ciwsed,failure;
+    private readonly MethodInfo launch,hit,intercept,destruction,samed,ciwsed,failure,sonobuoyDeployment;
     private readonly Queue<object> popupsToDismiss=new Queue<object>();
     private readonly Queue<MissionReport> published=new Queue<MissionReport>();
 
@@ -28,6 +28,7 @@ internal sealed class NativeBattlefieldHooks
         samed=Require(reports,"RecordWeaponSamed");ciwsed=Require(reports,"RecordWeaponCiwsed");failure=Require(reports,"RecordWeaponFailure");
         intercept=Require(game.GetType("SeaPower.Blastzone",true)!,"OnHitWeapon");
         destruction=Require(game.GetType("SeaPower.ObjectBase",true)!,"destroyObject");
+        sonobuoyDeployment=Require(game.GetType("SeaPower.Bomb",true)!,"DeploySonobuoy");
         popup=new NativeMissionPopup(game);
     }
     private static MethodInfo Require(Type type,string name)=>type.GetMethod(name,BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance|BindingFlags.Static)
@@ -48,6 +49,7 @@ internal sealed class NativeBattlefieldHooks
             Hook(intercept,nameof(BeforeIntercept),true);Hook(intercept,nameof(OnIntercept));
             Hook(destruction,nameof(OnDestruction),true);
             Hook(samed,nameof(OnOwnIntercepted));Hook(ciwsed,nameof(OnOwnIntercepted));Hook(failure,nameof(OnWeaponFailure));
+            Hook(sonobuoyDeployment,nameof(BeforeSonobuoyDeployment),true);Hook(sonobuoyDeployment,nameof(OnSonobuoyDeployment));
         }
         Hook(popup.Factory,nameof(OnPopup));
     }
@@ -86,6 +88,14 @@ internal sealed class NativeBattlefieldHooks
     {if (!__state) Try(h=>h.telemetry?.RecordIntercept(__instance,__0));}
     private static void OnOwnIntercepted(object __0,object __1)=>Try(h=>h.telemetry?.RecordOwnedWeaponOutcome("own_weapon_intercepted",__0,__1));
     private static void OnWeaponFailure(object __0,object __1)=>Try(h=>h.telemetry?.RecordOwnedWeaponOutcome("own_weapon_failed",__0,__1));
+    private static void BeforeSonobuoyDeployment(object __instance,out bool __state)
+    {
+        bool alreadyDeployed=true;
+        Try(h=>alreadyDeployed=h.telemetry!.SonobuoyDeployed(__instance));
+        __state=alreadyDeployed;
+    }
+    private static void OnSonobuoyDeployment(object __instance,bool __state)
+    {if (!__state) Try(h=>h.telemetry?.RecordSonobuoyDeployment(__instance));}
     private static void OnDestruction(object __instance,object __2)=>Try(h=>{
         if (__2.ToString()=="Destroyed") h.telemetry?.RecordDestruction(__instance);
     });
