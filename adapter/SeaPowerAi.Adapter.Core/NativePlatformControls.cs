@@ -111,6 +111,78 @@ public sealed class NativePlatformControls
     }
     private bool Powered(object device)=>on.Read(device) is object power && (bool)boolValue.Read(power)!;
     private bool Operable(object device)=>inoperable.Read(device) is object condition && !(bool)boolValue.Read(condition)!;
+    private const string SensorGroupPrefix="sensor-group-", ActiveSonarGroup="sensor-group-active-sonar";
+
+    // Unknown device types retain their explicit control instead of being swept into an unrelated switch.
+    private (string Id,string Label)? PowerGroup(object device)
+    {
+        if ((bool)isTowed.Read(device)!) return null; // Physical deployment is not a power group.
+        return device.GetType().Name switch
+        {
+            "SensorSystemSonar"=>("sonar","Sonar power"),
+            "SensorSystemESM"=>("esm","ESM"),
+            "SensorSystemECM"=>("ecm","ECM power"),
+            "SensorSystemVisual"=>("optics","Optics"),
+            "SensorSystemMAD"=>("mad","Magnetic anomaly detection"),
+            "SensorSystemLaserDesignator"=>("laser","Laser designator power"),
+            "SensorSystemRadar"=>("other-radar","Other radars"),
+            _=>null
+        };
+    }
+
+    private void ProjectSensorSettings(object actor,List<PlatformSetting> settings)
+    {
+        var groups=new Dictionary<string,(string Label,int On,int Total,bool Writable)>(StringComparer.Ordinal);
+        var details=new List<PlatformSetting>();
+        object? fitted=parameters.Read(actor);
+        void Tally(string id,string label,bool active,bool writable)
+        {
+            groups.TryGetValue(id,out var prior);
+            groups[id]=(label,prior.On+(active ? 1 : 0),prior.Total+1,prior.Writable || writable);
+        }
+        foreach (var (id,device) in Sensors(actor))
+        {
+            var sensor=SensorSetting(id,device);details.Add(sensor);
+            var mode=sensorModes.SonarMode(sensor,device,Powered(device));if (mode!=null) details.Add(mode);
+            if (PowerGroup(device) is not { } group) continue;
+            sensor.CoveredBySensorGroup=true;
+            if (!radarRoles.IsRadar(device) || !radarRoles.IsSearchRadar(fitted,device))
+                Tally(SensorGroupPrefix+group.Id,group.Label,sensor.Value=="on",sensor.Choices.Length>0);
+            if (sensorModes.ActiveSonar(device) is bool active)
+            {
+                if (mode!=null) mode.CoveredBySensorGroup=true;
+                Tally(ActiveSonarGroup,"Active sonar",sensor.Value=="on" && active,mode?.Choices.Length>0);
+            }
+        }
+        foreach (var entry in groups)
+        {
+            var group=entry.Value;
+            settings.Add(new PlatformSetting {SettingId=entry.Key,Label=group.Label,Value=group.On==0 ? "off" : group.On==group.Total ? "on" : "mixed",
+                Choices=group.Writable ? new[]{"on","off"} : Array.Empty<string>()});
+        }
+        // Keep useful deployable/exception rows ahead of diagnostics if we reach the existing wire bound.
+        foreach (bool covered in new[]{false,true})
+            foreach (var detail in details)
+                if (settings.Count<66 && detail.CoveredBySensorGroup==covered) settings.Add(detail);
+    }
+
+    private bool ApplySensorGroup(object actor,string id,string? value)
+    {
+        if (value!="on" && value!="off") return false;
+        bool applied=false;
+        foreach (var (_,device) in Sensors(actor))
+        {
+            if (!Operable(device) || PowerGroup(device) is not { } group || radarRoles.IsRadar(device)) continue;
+            if (id==ActiveSonarGroup)
+                applied|=sensorModes.TrySetSonarMode(device,Powered(device),value=="on" ? "active" : "passive");
+            else if (id==SensorGroupPrefix+group.Id)
+            {
+                if (value=="on") enable.Invoke(device,new object[]{false,false});else disable.Invoke(device,new object[]{false});
+                applied=true;
+            }
+        }
+        return applied;
+    }
     private object? Order(object actor)=>currentOrder.Read(actor) is object order ? orderValue.Read(order) : null;
     private bool CanIdentify(object actor,object? order)=>order!=null && Convert.ToInt32(orderType.Read(order),CultureInfo.InvariantCulture)==0 &&
         parameters.Read(actor) is object p && visualSensors.Read(p) is IList visual && visual.Count>0;
@@ -136,12 +208,7 @@ public sealed class NativePlatformControls
                 new PlatformSetting {SettingId="weapons",Label="Weapons posture",Value=Convert.ToString(weaponStatus.Read(actor),CultureInfo.InvariantCulture)!.ToLowerInvariant(),Choices=new[]{"tight","free","hold"}}};
             settings.AddRange(radarRoles.Settings(parameters.Read(actor),Powered,Operable));
             if (sensorModes.SnorkelSetting(actor) is PlatformSetting snorkelSetting) settings.Add(snorkelSetting);
-            foreach (var device in Sensors(actor))
-            {
-                if (settings.Count==66) break;
-                var sensor=SensorSetting(device.Id,device.Device);settings.Add(sensor);
-                if (settings.Count<66 && sensorModes.SonarMode(sensor,device.Device,Powered(device.Device)) is PlatformSetting mode) settings.Add(mode);
-            }
+            ProjectSensorSettings(actor,settings);
             unit.PlatformControls=new PlatformControls {CommandSpeedKnots=speed.Read(actor) is object state ? NativePlayerObservationSource.FiniteNumber(commandSpeed.Read(state)) : null,Settings=settings.ToArray(),
                 CanVisualIdentify=CanIdentify(actor,Order(actor)),CanJam=CanJam(actor),CanCancelAction=orderedJam.Contains(unit.ActorId) || OwnVisualOrder(unit.ActorId,actor)};
             if (unit.Kind==UnitKind.Surface)
@@ -229,6 +296,10 @@ public sealed class NativePlatformControls
         else if (radarRoles.Handles(command.SettingId))
         {
             if (!radarRoles.Apply(actor,parameters.Read(actor),command.SettingId!,value)) {reason="native_radar_role_unavailable";return false;}
+        }
+        else if (command.SettingId?.StartsWith(SensorGroupPrefix,StringComparison.Ordinal)==true)
+        {
+            if (!ApplySensorGroup(actor,command.SettingId,value)) {reason="native_sensor_group_unavailable";return false;}
         }
         else
         {

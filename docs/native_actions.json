@@ -107,25 +107,25 @@
     },
     {
       "id": "set_sensor_power", "family": "sensors", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],
-      "arguments": {"actor_id": "owned_actor", "sensor_id": "owned_sensor", "state": "on|off"},
+      "arguments": {"actor_id": "owned_actor", "setting_id": "fitted_sensor_group_or_advertised_device", "state": "on|off"},
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.getSensorSystems", "SeaPower.SensorSystem.Enable", "SeaPower.SensorSystem.Disable"], "notes": "Use fitted, operable equipment. Enable is not a pure power setter for every device: for towed systems it evaluates deployment conditions and can initiate physical deployment. Do not offer misleading independent power controls for such a system unless their semantics are known."},
-      "effect": "Request the fitted sensor's native on/off behavior.", "observe": ["sensor power", "operability", "physical deployment when relevant"],
-      "lifecycle": "An acknowledged setter is not emission or detection. No implicit group propagation.",
-      "bridge": {"operations": ["set_setting"], "evidence": {"surface": "offline", "submarine": "offline", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound", "installation": "bound"}, "notes": "One fitted device per setting; deployment is separately reported where applicable."}
+      "effect": "Request native power behavior for operable members of a fitted equipment group, or for one explicitly advertised device.", "observe": ["fitted group on/off/mixed", "per-device power in raw telemetry", "physical deployment when relevant"],
+      "lifecycle": "An acknowledged setter is not emission or detection. No propagation to other units; deployable devices stay separate.",
+      "bridge": {"operations": ["set_setting"], "evidence": {"surface": "offline", "submarine": "offline", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound", "installation": "offline"}, "notes": "Shared equipment-type groups cover sonar power, ESM, ECM, optics, MAD and laser designator power; stock radar roles are separate. Unclassified devices retain explicit controls."}
     },
     {
       "id": "set_radar_role", "family": "sensors", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],
       "arguments": {"actor_id": "owned_actor", "role": "advertised_radar_role", "state": "on|off"},
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.EnableAirSearchRadars", "SeaPower.ObjectBase.DisableAirSearchRadars", "SeaPower.ObjectBase.EnableSurfaceSearchRadars", "SeaPower.ObjectBase.DisableSurfaceSearchRadars"], "notes": "Uses the stock air-search and surface-search member lists with formation propagation disabled. Does not reinterpret a multifunction radar as two independent emitters."},
-      "effect": "Request bulk power for the unit's advertised air-search or surface-search radar role. Individual radar rows are read-only.", "observe": ["role on/off/mixed state", "individual radar states"],
+      "effect": "Request bulk power for the unit's advertised air-search or surface-search radar role. Other fitted radars are summarized read-only.", "observe": ["role on/off/mixed state", "individual radar states in raw telemetry"],
       "lifecycle": "Native EMCON and operability still apply. No changes to another unit's radar state.", "bridge": {"operations": ["set_setting"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound", "installation": "bound"}}
     },
     {
       "id": "set_sonar_mode", "family": "sensors", "platforms": ["surface", "submarine", "helicopter", "installation"],
-      "arguments": {"actor_id": "owned_actor", "sensor_id": "owned_sensor", "mode": "advertised_sonar_mode"},
+      "arguments": {"actor_id": "owned_actor", "setting_id": "active_sonar_group_or_deployable_sonar_mode", "mode": "on|off for the group; active|passive for a device"},
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.EnableActiveSonars", "SeaPower.ObjectBase.DisableActiveSonars", "SeaPower.ObjectBase.TowedSonarsSetActive"], "notes": "The unit family calls are not arbitrary per-device mode setters. Audit hull, active tow and dipping fits individually under the same typed operation."},
-      "effect": "Change a fitted sonar's supported native active/passive setting, distinct from physical deployment.", "observe": ["mode", "actual emission", "deployment and contact provenance"],
-      "lifecycle": "Persistent native setting; a passive-only fit must not be offered an active choice.", "bridge": {"operations": ["set_setting"], "evidence": {"surface": "bound", "submarine": "offline", "helicopter": "bound", "installation": "bound"}, "notes": "The exact powered dual-mode device uses the same native reactive mode property as the stock helpers, with no bulk toggle."}
+      "effect": "Change the native active/passive mode of powered, operable dual-mode non-deployable sonars as a unit-local group. Deployable sonar modes remain device-specific.", "observe": ["group active state from power and native mode", "per-device mode and deployment in raw telemetry"],
+      "lifecycle": "Power, mode, physical deployment and actual emission are distinct. Passive-only fits have no active mode; active-only fits cannot switch to passive.", "bridge": {"operations": ["set_setting"], "evidence": {"surface": "bound", "submarine": "offline", "helicopter": "bound", "installation": "bound"}, "notes": "Apply the native reactive mode property used by the stock helpers to the addressed unit's eligible members only. No formation propagation."}
     },
     {
       "id": "set_towed_array", "family": "sensors", "platforms": ["surface", "submarine"],

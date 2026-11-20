@@ -36,6 +36,7 @@ public sealed class PlatformSetting : StrictMessage
     [DataMember(Name="powered",EmitDefaultValue=false)] public bool? Powered {get;set;}
     [DataMember(Name="minimum_deploy_knots",EmitDefaultValue=false)] public double? MinimumDeployKnots {get;set;}
     [DataMember(Name="maximum_deploy_knots",EmitDefaultValue=false)] public double? MaximumDeployKnots {get;set;}
+    [DataMember(Name="covered_by_sensor_group",EmitDefaultValue=false)] public bool CoveredBySensorGroup {get;set;}
 }
 
 [DataContract]

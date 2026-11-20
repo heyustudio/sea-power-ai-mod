@@ -266,6 +266,10 @@ public static class PlatformControlChecks
         side._taskforceUnits.Add(sub);side._taskforceUnits.Add(mobile);side._taskforceUnits.Add(fixedSite);
         var tow=new SeaPower.SensorSystemSonar {_parentTowedSystem=new SeaPower.TowedSystem(),IsActiveSensor=true};
         sub._obp._sensorSystems.Add(tow);sub._obp._towedSonarSystems.Add(tow);
+        var hull=new SeaPower.SensorSystemSonar {IsActiveSensor=true};hull.IsOn.Value=true;
+        sub._obp._sensorSystems.Add(hull);
+        var ecmA=new SeaPower.SensorSystemECM();var ecmB=new SeaPower.SensorSystemECM();ecmA.IsOn.Value=true;
+        fixedSite._obp._sensorSystems.AddRange(new[]{ecmA,ecmB});
         foreach (var actor in new SeaPower.ObjectBase[]{sub,fixedSite})
         {
             actor.AmmunitionNameToAmmunitionDictionary.Add("fitted",new SeaPower.Ammunition {_ap=new SeaPower.AmmunitionParameters {
@@ -289,9 +293,13 @@ public static class PlatformControlChecks
             return broker.Submit(ContractJson.Encode(cmd),wall-7);
         }
         var snapshot=Capture();var unit=snapshot.OwnUnits[0];
-        var sensor=Array.Find(unit.PlatformControls!.Settings,s=>s.SettingId.StartsWith("sensor-",StringComparison.Ordinal))!;
-        Check(unit.Kind==UnitKind.Submarine && unit.PlatformControls.Settings.Length==4 && sensor.Value=="stowed" && sensor.Powered==false &&
+        var sensor=Array.Find(unit.PlatformControls!.Settings,s=>s.Powered.HasValue)!;
+        Check(unit.Kind==UnitKind.Submarine && !sensor.CoveredBySensorGroup && sensor.Value=="stowed" && sensor.Powered==false &&
             sensor.MinimumDeployKnots==5 && sensor.MaximumDeployKnots==25,"one fitted tow, distinct native state, power and limits");
+        Check(Array.Find(unit.PlatformControls.Settings,s=>s.SettingId=="sensor-group-active-sonar")!.Value=="off" &&
+            Array.Find(unit.PlatformControls.Settings,s=>s.SettingId=="sensor-1")!.CoveredBySensorGroup &&
+            Array.Find(snapshot.OwnUnits[2].PlatformControls!.Settings,s=>s.SettingId=="sensor-group-ecm")!.Value=="mixed",
+            "fitted hull modes and fixed-site ECM group by equipment, with raw device rows retained");
         Check(snapshot.OwnUnits[1].Navigation.Availability==Availability.Eligible && snapshot.OwnUnits[2].Navigation.Availability!=Availability.Eligible,
             "native mobility, not land kind, determines movement");
         var deploy=SurfaceCommandBrokerChecks.Command(snapshot,"deploy-one");deploy.Kind=CommandKind.SetPlatformSetting;
@@ -299,6 +307,13 @@ public static class PlatformControlChecks
         Check(Apply(deploy).Stage==FeedbackStage.Completed,"fitted tow requested through the device setting");
         snapshot=Capture();sensor=Array.Find(snapshot.OwnUnits[0].PlatformControls!.Settings,s=>s.SettingId==deploy.SettingId)!;
         Check(sensor.Powered==true && sensor.Value=="deploying","power and actual deployment state stay separate after acknowledgement");
+        var groupMode=SurfaceCommandBrokerChecks.Command(snapshot,"hull-active-group");groupMode.Kind=CommandKind.SetPlatformSetting;
+        groupMode.NavigationPolicy=NavigationPolicy.Unspecified;groupMode.Waypoints=null;groupMode.SettingId="sensor-group-active-sonar";groupMode.SettingValue="on";
+        Check(Apply(groupMode).Stage==FeedbackStage.Completed && hull._sonar.IsActive.Value && !tow._sonar.IsActive.Value,
+            "active-sonar group uses the native mode on powered hull sonar, leaving the tow alone");
+        groupMode.CommandId="ecm-power-group";groupMode.ActorId=snapshot.OwnUnits[2].ActorId;groupMode.SettingId="sensor-group-ecm";
+        Check(Apply(groupMode).Stage==FeedbackStage.Completed && ecmA.IsOn.Value && ecmB.IsOn.Value,
+            "ordinary sensor groups use the same owned settings path beyond surface radar and sonar");
         var tune=SurfaceCommandBrokerChecks.Command(snapshot,"active-mode");tune.Kind=CommandKind.SetPlatformSetting;
         tune.NavigationPolicy=NavigationPolicy.Unspecified;tune.Waypoints=null;tune.SettingId="mode-"+sensor.SettingId;tune.SettingValue="active";
         Check(Apply(tune).Stage==FeedbackStage.Completed && tow._sonar.IsActive.Value && tow._parentTowedSystem!.TowedSystemState==SeaPower.TowedSystem.SystemState.Deploying,
@@ -331,7 +346,8 @@ public static class PlatformControlChecks
         var snapshot=source.Capture(1000).Observation!;controls.ProjectCapabilities(snapshot);nav.ProjectCapabilities(snapshot);
         var settings=snapshot.OwnUnits[0].PlatformControls!.Settings;
         Check(Array.Find(settings,x=>x.SettingId=="radar-air-search")!.Value=="mixed" &&
-            Array.Find(settings,x=>x.SettingId=="sensor-0")!.Choices.Length==0,"role summary and read-only individual states");
+            Array.Find(settings,x=>x.SettingId=="sensor-0") is { Choices.Length:0,CoveredBySensorGroup:true } &&
+            !Array.Exists(settings,x=>x.SettingId=="sensor-group-other-radar"),"role summary and read-only individual states without redundant group rows");
         var enable=SurfaceCommandBrokerChecks.Command(snapshot,"radar-role");enable.Kind=CommandKind.SetPlatformSetting;
         enable.Waypoints=null;enable.NavigationPolicy=NavigationPolicy.Unspecified;enable.SettingId="radar-air-search";enable.SettingValue="on";
         Check(controls.TryApply(enable,out _) && a.IsOn.Value && b.IsOn.Value && !s.IsOn.Value,"bulk role changes only the addressed stock radar list");

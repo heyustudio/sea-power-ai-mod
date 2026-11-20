@@ -4,7 +4,7 @@ import math
 
 from .command_program import AUX_ORDERS,ENGAGEMENTS,PLATFORM_ENGAGEMENTS,PLATFORM_ORDERS,RADIO_OUTCOMES,OperationFeedback,ProgramError,Scope
 from .commander import distance_nmi
-from .surface_bridge import GUIDED_MODES,SALVO_MODE,PLATFORM_MODE,SALVO_REQUEST_LIMIT,SALVO_ROUND_LIMIT,command_actors,engagement_mode,launchable_aircraft,radio_mode
+from .surface_bridge import GUIDED_MODES,SALVO_MODE,PLATFORM_MODE,SALVO_REQUEST_LIMIT,SALVO_ROUND_LIMIT,command_actors,commander_settings,engagement_mode,launchable_aircraft,radio_mode
 from .transport import Message,MessageKind
 
 MOTION_HISTORY_FRAMES=8
@@ -43,9 +43,9 @@ class SurfaceProgramApi:
             batch_radio=self.platform and self.radio_enabled,
             weapons=frozenset((u['actor_id'],w['weapon_id']) for u in snapshot['own_units'] if u['actor_id'] in actors and u.get('surface_weapons',{}).get('known') for w in u['surface_weapons']['entries']),
             gun_weapons=frozenset((u['actor_id'],w['weapon_id']) for u in snapshot['own_units'] if u['actor_id'] in actors and u.get('surface_weapons',{}).get('known') for w in u['surface_weapons']['entries'] if w.get('gun_window_sim_s')),
-             settings=frozenset((u['actor_id'],s['setting_id']) for u in snapshot['own_units'] if u['actor_id'] in actors for s in u.get('platform_controls',{}).get('settings',[]) if s['choices']),
+              settings=frozenset((u['actor_id'],s['setting_id']) for u in snapshot['own_units'] if u['actor_id'] in actors for s in commander_settings(u) if s['choices']),
              setting_values=frozenset((u['actor_id'],s['setting_id'],choice) for u in snapshot['own_units'] if u['actor_id'] in actors
-                 for s in u.get('platform_controls',{}).get('settings',[]) for choice in s['choices']),
+                  for s in commander_settings(u) for choice in s['choices']),
              aircraft_loadouts=frozenset((u['actor_id'],a['aircraft_id'],fit['loadout_id']) for u in snapshot['own_units'] if u['actor_id'] in actors
                  for a in launchable_aircraft(u.get('tactical_state',{})) for fit in a['loadouts']),
              pending_launches=frozenset((u['actor_id'],p['launch_id']) for u in snapshot['own_units'] if u['actor_id'] in actors
@@ -82,7 +82,7 @@ class SurfaceProgramApi:
         if operation in extra:return True
         if actor not in self.actor_ids and not self._platform_controls(unit) and not (self._platform_movement(unit) and operation in ('navigate','set_speed','release')) and not (self._platform_weapons(unit) and operation in (*ENGAGEMENTS,'release')):return False
         if operation in AUX_ORDERS:return operation=='cancel_action' and unit.get('platform_controls',{}).get('can_cancel_action',False)
-        if operation=='set_setting':return any(s['choices'] for s in unit.get('platform_controls',{}).get('settings',[]))
+        if operation=='set_setting':return any(s['choices'] for s in commander_settings(unit))
         if operation=='set_speed':return unit.get('speed',{}).get('availability')==2
         if operation=='mark_contact':return self.platform
         if operation in PLATFORM_ORDERS:

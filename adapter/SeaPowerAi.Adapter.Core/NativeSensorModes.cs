@@ -29,6 +29,9 @@ internal sealed class NativeSensorModes
         sonarParameters.Read(head) is object fit && !(bool)activeOnly.Read(fit)! ? active.Read(head) : null;
     private object? Snorkel(object actor)=>submarine.IsInstanceOfType(actor) && subParameters.Read(actor) is object fit ? snorkel.Read(fit) : null;
 
+    public bool? ActiveSonar(object device)=>sonarSystem.IsInstanceOfType(device) && (bool)capable.Read(device)! &&
+        sonar.Read(device) is object head && active.Read(head) is object state ? (bool)activeValue.Read(state)! : (bool?)null;
+
     public PlatformSetting? SonarMode(PlatformSetting sensor,object device,bool powered)
     {
         if (Mode(device) is not object mode) return null;

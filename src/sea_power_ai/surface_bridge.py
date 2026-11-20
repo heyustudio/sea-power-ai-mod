@@ -33,6 +33,10 @@ def launchable_aircraft(state):
         if fits:yield dict(aircraft,loadouts=fits)
 
 
+def commander_settings(unit):
+    return [s for s in unit.get('platform_controls',{}).get('settings',[]) if not s.get('covered_by_sensor_group')]
+
+
 def command_actors(profile):
     settings=profile.get('native_settings')
     if type(settings) is not list:raise TransportError('surface_profile_settings_required')
@@ -132,11 +136,12 @@ def validate_surface_observation(row,profile):
             if (state['command_speed_knots'] is not None and not number(state['command_speed_knots'])) or type(state['settings']) is not list or len(state['settings'])>66:raise TransportError('invalid_platform_controls')
             ids=set()
             for setting in state['settings']:
-                fields(setting,{'setting_id','label','value','choices'},{'powered','minimum_deploy_knots','maximum_deploy_knots'})
+                fields(setting,{'setting_id','label','value','choices'},{'powered','minimum_deploy_knots','maximum_deploy_knots','covered_by_sensor_group'})
                 if (not token(setting['setting_id']) or setting['setting_id'] in ids or not display_text(setting['label']) or not token(setting['value']) or
                         type(setting['choices']) is not list or len(setting['choices'])>8 or not all(token(v) for v in setting['choices'])):raise TransportError('invalid_platform_setting')
                 if ('powered' in setting and type(setting['powered']) is not bool) or any(k in setting and (not number(setting[k]) or setting[k]<0) for k in ('minimum_deploy_knots','maximum_deploy_knots')):
                     raise TransportError('invalid_platform_setting')
+                if 'covered_by_sensor_group' in setting and setting['covered_by_sensor_group'] is not True:raise TransportError('invalid_platform_setting')
                 if setting.get('minimum_deploy_knots',0)>setting.get('maximum_deploy_knots',float('inf')):raise TransportError('invalid_platform_setting')
                 ids.add(setting['setting_id'])
             neutral.pop('platform_controls')

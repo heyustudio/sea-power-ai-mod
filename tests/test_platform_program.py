@@ -48,6 +48,32 @@ def group_update(group,actors,steps,version=1):
 
 
 class PlatformProgramTests(unittest.TestCase):
+    def test_sensor_group_report_and_program_scope_preserve_deployment_and_raw_detail(self):
+        profile,row=owned_platform_fixture();unit=row['own_units'][0]
+        settings=unit['platform_controls']['settings']
+        settings[1].update(covered_by_sensor_group=True,choices=[])
+        settings.extend([
+            dict(setting_id='radar-air-search',label='Air search radars',value='off',choices=['on','off']),
+            dict(setting_id='sensor-group-active-sonar',label='Active sonar',value='off',choices=['on','off']),
+            dict(setting_id='sensor-group-ecm',label='ECM power',value='mixed',choices=['on','off']),
+            dict(setting_id='sensor-1',label='Individual jammer',value='on',choices=['on','off'],covered_by_sensor_group=True),
+            dict(setting_id='sensor-tow-0',label='Fitted array',value='deploying',choices=['deploy','retract'],powered=True,
+                 minimum_deploy_knots=5,maximum_deploy_knots=25),
+        ])
+        theater=TheaterSession(SurfaceSession(HASH))
+        theater.ingest(frame(MessageKind.PROFILE,profile),0);theater.ingest(frame(MessageKind.OBSERVATION,row),0)
+        ticket=theater.begin_review();view=ticket.context['battlefield']['under_command'][0]['units'][0]
+        self.assertEqual([(s['setting_id'],s['value']) for s in view['sensors']],
+                         [('radar-air-search','off'),('sensor-group-active-sonar','off'),('sensor-group-ecm','mixed'),('sensor-tow-0','deploying')])
+        self.assertEqual(view['sensors'][-1]['minimum_deploy_knots'],5)
+        self.assertTrue(theater.native.knowledge()['own_units'][0]['platform_controls']['settings'][5]['covered_by_sensor_group'])
+        update=group_update('group-1',['actor-1'],[
+            dict(type='call',operation='set_setting',actor_id='actor-1',setting_id='sensor-group-ecm',value='on',result='ecm')])
+        self.assertTrue(theater.accept_review(ticket,dict(review_summary='Set ECM power.',group_updates=[update]),0)['updates'][0]['accepted'])
+        self.assertEqual(json.loads(theater.advance(1)[0].payload)['setting_id'],'sensor-group-ecm')
+        update['program']['body']['steps'][0]['setting_id']='sensor-1'
+        with self.assertRaisesRegex(ProgramError,'setting_not_grounded'):compile_program(update['program'],theater.api.scope(row))
+
     def test_relative_hold_uses_an_owned_anchor_without_assigning_or_moving_it(self):
         profile,row=owned_platform_fixture(2);theater=TheaterSession(SurfaceSession(HASH))
         theater.ingest(frame(MessageKind.PROFILE,profile),0);theater.ingest(frame(MessageKind.OBSERVATION,row),0)

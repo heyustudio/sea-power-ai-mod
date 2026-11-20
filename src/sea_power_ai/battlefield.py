@@ -1,7 +1,7 @@
 """Compact commander view of admitted game reports, not a second simulation."""
 from .command_program import OBJECTIVE_STATES
 from .readonly_bridge import CONTACT_AFFILIATIONS
-from .surface_bridge import launchable_aircraft
+from .surface_bridge import commander_settings, launchable_aircraft
 
 OBJECTIVES = {value: name for name, value in OBJECTIVE_STATES.items()}
 IDENTIFICATION = ('unknown', 'detected', 'classified', 'identified')
@@ -12,7 +12,7 @@ ACTION_NOTES = {
     'navigate': 'Insert one native waypoint. Use the advertised movement_scope: formation addresses the leader; unit lets a follower maneuver without leaving formation. A relative_actor destination follows another owned unit. The true frame uses a fixed chart offset; heading rotates with the reference unit. hold_station keeps the native waypoint after arrival until released. It does not force the ship’s facing.',
     'release': 'Cancel only the native waypoint or engagement returned by this program. Does not recall a launched weapon.',
     'set_speed': 'Set commanded knots using the advertised movement_scope. Formation speed commands the leader’s pace, not each follower’s actual speed. Following units take their pace from native station keeping.',
-    'set_setting': 'Use an owned setting or sensor ID and one of its listed choices. Use air/surface search role settings for radars; individual radar rows are read-only. Deployment controls have deploy/retract choices; powered and deployment state can differ. Check the next report for effect.',
+    'set_setting': 'Use an advertised setting ID and choice. Sensor groups affect only that unit; mixed means some group members are on and some off. Active sonar changes the mode of powered, switchable non-deployable sonars, not their power. Deployable sensors report physical state separately from power. Check the next report for effect.',
     'mark_contact': 'Change a live track on your side’s native plot to friendly, neutral or hostile. This can affect native automatic engagements; track_marks are only your private notes.',
     'radio_identify': 'Hail up to eight listed tracks in one call. Each target gets one attempt per scenario, even after re-tracking. Outcomes are per track; a reply is not necessarily identification and the call can disclose the caller.',
     'engage_contact': 'Use a positioned track and owned weapon. You decide probable hostility; the native report need not say hostile. A gun window uses rounds=1; other weapons use salvo size. Scheduling is not a hit.',
@@ -46,7 +46,7 @@ def unit_view(unit, motion, actions):
         tactical['depth_ft']=round(max(0,-height*3.28084),1)
     elif height is not None and unit['kind'] in (3,4):
         tactical['height_ft']=round(height*3.28084,1)
-    settings = controls.get('settings')
+    settings = commander_settings(unit) if 'settings' in controls else None
     identity = unit.get('identity', {})
     return dict(actor_id=unit['actor_id'], name=identity.get('display_name'), unit_class=identity.get('class_label'),
                 type=UNIT_KIND[unit['kind']], position=unit['position'], speed_knots=unit['speed_knots'],
