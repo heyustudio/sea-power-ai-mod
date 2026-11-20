@@ -7,7 +7,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch,AsyncMock
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'src'))
@@ -37,6 +37,23 @@ class Provider:
 
 
 class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
+    async def test_long_episode_uses_selected_run_budgets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            args=SimpleNamespace(live=True,live_model=True,seconds=7200,stop_at_sim_s=6900,observe_after_reviews_sim_s=240,
+                maximum_planner_requests=115,maximum_program_commands=20,maximum_command_actors=1,maximum_total_tokens=6500000,
+                maximum_output_tokens=49152,request_timeout_s=240,config=root/'config',replay_recipe=None,
+                manual_start=True,start_objectives=['Authored goal'],start_actor_names=['Authored ship'],
+                engagement_kind='platform',live_engagement=True,maximum_simulation_rate=5)
+            for name in ('game_dir','plugin_dir','steam_dir','runtime','proton','output','stop_file','ui_evidence'):setattr(args,name,root/name)
+            with patch.object(host,'read_settings'),patch.object(host,'TerraClient') as client,\
+                 patch.object(host.native_host,'run',new_callable=AsyncMock,return_value={'authored':True}) as native:
+                self.assertEqual(await host.run(args),{'authored':True})
+                self.assertEqual(client.call_args.kwargs['maximum_requests'],115)
+                self.assertEqual(client.call_args.kwargs['maximum_total_tokens'],6500000)
+                self.assertEqual(native.await_args.args[0].seconds,7200)
+                self.assertEqual(native.await_args.args[0].maximum_simulation_rate,5)
+
     def test_assisted_start_needs_live_opening_actor_and_active_objectives(self):
         goals=('Transit the strait','Yorktown must survive')
         row={'simulation_s':12,'simulation_rate':1,'mission_briefing':{'known':False},
@@ -45,6 +62,7 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(host.native_start_ready(row,'Yorktown',goals))
         self.assertFalse(host.native_start_ready(row,'Another ship',goals))
         self.assertFalse(host.native_start_ready(dict(row,simulation_rate=0),'Yorktown',goals))
+        self.assertFalse(host.native_start_ready(dict(row,simulation_rate=2),'Yorktown',goals))
         self.assertFalse(host.native_start_ready(dict(row,simulation_s=31),'Yorktown',goals))
         row['player_objectives']['entries'][1]['state']=2
         self.assertFalse(host.native_start_ready(row,'Yorktown',goals))
@@ -114,26 +132,48 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result['program_cleanup_confirmed']);self.assertFalse(result['usage_complete'])
 
     async def test_program_feedback_then_sixty_second_continue_without_decision1(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=2)
-            endpoint=Endpoint(arrive=False);stopped=asyncio.Event();provider=Provider()
-            async def simulation():
-                while not stopped.is_set():
-                    await asyncio.sleep(.001)
-                    if stopped.is_set():break
-                    endpoint.current['snapshot_sequence']+=1;endpoint.current['simulation_s']+=1
-                    endpoint.inbox.queue.put_nowait(frame(MessageKind.OBSERVATION,copy.deepcopy(endpoint.current)))
-            def stop():stopped.set();endpoint.stop()
-            pumping=asyncio.create_task(simulation())
-            try:
-                pid,result=await asyncio.wait_for(host.collect_terra(endpoint,SurfaceSession(HASH),args,asyncio.create_task(ui()),provider,
-                    source_kind='authored_fixture',stop_notifier=stop),3)
-            finally:stopped.set();await pumping
-            self.assertEqual(pid,1234);self.assertEqual([command['kind'] for command in endpoint.sent],[1,3])
-            self.assertEqual(result['provider_calls'],2);self.assertEqual(result['decision_1_calls'],0)
-            self.assertTrue(result['program_cleanup_confirmed']);self.assertFalse(result['mission_success_claimed'])
-            rows=[json.loads(line) for line in args.output.read_text().splitlines()]
-            self.assertEqual([r['reconciliation']['updates'][0]['action'] for r in rows if r.get('event')=='terra_review'],['replace','continue'])
+        for rate in (1,2,3,5):
+            with self.subTest(rate=rate),tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=2,
+                    maximum_simulation_rate=5 if rate==3 else rate)
+                endpoint=Endpoint(arrive=False);stopped=asyncio.Event();provider=Provider()
+                async def simulation():
+                    while not stopped.is_set():
+                        await asyncio.sleep(.001)
+                        if stopped.is_set():break
+                        endpoint.current['simulation_rate']=rate
+                        endpoint.current['snapshot_sequence']+=1;endpoint.current['simulation_s']+=rate
+                        endpoint.inbox.queue.put_nowait(frame(MessageKind.OBSERVATION,copy.deepcopy(endpoint.current)))
+                def stop():stopped.set();endpoint.stop()
+                pumping=asyncio.create_task(simulation())
+                try:
+                    pid,result=await asyncio.wait_for(host.collect_terra(endpoint,SurfaceSession(HASH),args,asyncio.create_task(ui()),provider,
+                        source_kind='authored_fixture',stop_notifier=stop),3)
+                finally:stopped.set();await pumping
+                self.assertEqual(pid,1234);self.assertEqual([command['kind'] for command in endpoint.sent],[1,3])
+                self.assertEqual(result['provider_calls'],2);self.assertEqual(result['decision_1_calls'],0)
+                self.assertTrue(result['program_cleanup_confirmed']);self.assertFalse(result['mission_success_claimed'])
+                rows=[json.loads(line) for line in args.output.read_text().splitlines()]
+                self.assertEqual(rows[0]['maximum_pending_native_commands'],8 if rate==1 else 4)
+                reviews=[r['simulation_s'] for r in rows if r.get('event')=='terra_request']
+                self.assertGreaterEqual(reviews[1]-reviews[0],60)
+                self.assertLessEqual(reviews[1]-reviews[0],60+rate)
+                self.assertTrue(any(r.get('simulation_rate')==rate and r.get('simulation_s',0)>=reviews[1] for r in rows))
+                self.assertEqual([r['reconciliation']['updates'][0]['action'] for r in rows if r.get('event')=='terra_review'],['replace','continue'])
+
+    async def test_unapproved_observed_rate_sends_no_orders_or_reviews(self):
+        for observed,maximum in ((2,1),(5,2),(10,5)):
+            with self.subTest(observed=observed,maximum=maximum),tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);endpoint=Endpoint();provider=Provider()
+                profile=endpoint.inbox.queue.get_nowait()
+                while not endpoint.inbox.queue.empty():endpoint.inbox.queue.get_nowait()
+                endpoint.current['simulation_rate']=observed
+                endpoint.inbox.queue.put_nowait(profile)
+                endpoint.inbox.queue.put_nowait(frame(MessageKind.OBSERVATION,endpoint.current))
+                args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=2,maximum_simulation_rate=maximum)
+                with self.assertRaisesRegex(ValueError,'terra_pilot_simulation_rate_not_authorized'):
+                    await host.collect_terra(endpoint,SurfaceSession(HASH),args,asyncio.create_task(ui()),provider,source_kind='authored_fixture')
+                self.assertEqual(endpoint.sent,[]);self.assertEqual(provider.requests,0)
 
     async def test_review_budget_can_leave_a_full_observation_window_before_cleanup(self):
         with tempfile.TemporaryDirectory() as directory:

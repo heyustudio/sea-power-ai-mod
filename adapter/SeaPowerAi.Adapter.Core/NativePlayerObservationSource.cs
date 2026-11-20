@@ -270,6 +270,7 @@ public sealed class NativePlayerObservationSource
 
     internal object? ControlledSide => activeSide!=null && ReferenceEquals(activeSide,player.Read()) ? activeSide : null;
     internal double CurrentSimulationSeconds => Number(sim.Read());
+    public double CurrentSimulationRate => (bool)paused.Invoke(null,null)! ? 0 : Number(compression.Read());
     internal string? OwnActorId(object? actor)=>actor!=null && actorIds.TryGetValue(actor,out string id) ? id : null;
     internal object? AdmittedVehicle(string track)=>reportedContacts.TryGetValue(track,out object vehicle) ? vehicle : null;
     internal string? AdmittedTrackId(object? vehicle)
@@ -370,7 +371,7 @@ public sealed class NativePlayerObservationSource
         if ((bool)reactiveBool.Read(enemyControl.Read())!) throw new InvalidOperationException("enemy_control_enabled");
         object currentPlot=plot.Read(current) ?? throw new InvalidOperationException("missing_player_plot");
         if (!ReferenceEquals(plotSide.Read(currentPlot),current)) throw new InvalidOperationException("foreign_plot");
-        double seconds=Number(sim.Read()),rate=(bool)paused.Invoke(null,null)! ? 0 : Number(compression.Read());long currentTick=(long)tick.Read()!;
+        double seconds=Number(sim.Read()),rate=CurrentSimulationRate;long currentTick=(long)tick.Read()!;
         int sideValue=Convert.ToInt32(side.Read(current),CultureInfo.InvariantCulture);
         if (seconds<0||rate<0||currentTick<0) throw new InvalidOperationException("invalid_clock");
         if (!ReferenceEquals(current,activeSide)||!ReferenceEquals(currentPlot,activePlot)||sideValue!=lastSide||seconds<lastSimulation||currentTick<lastTick)

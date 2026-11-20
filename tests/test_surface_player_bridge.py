@@ -44,7 +44,9 @@ class SurfaceBundleTests(unittest.TestCase):
                 with self.assertRaises(ValueError):tools.prepare_surface_launch(args,1234,bytes(32))
                 launch.assert_not_called()
             args.live=True
-            environment=launch_environment({'AZURE_TEST_SECRET':'authored placeholder','SPAI_INHERITED':'disabled'},root,game,args.output,3600,args.stop_file)
+            args.seconds=7200
+            environment=launch_environment({'AZURE_TEST_SECRET':'authored placeholder','SPAI_INHERITED':'disabled'},root,game,args.output,7200,args.stop_file,
+                                           surface_commands=True)
             with patch.object(tools,'surface_preflight'),patch.object(tools,'prepare_launch',return_value=(['authored-runtime'],game,environment,root/'launch.log',args.output)):
                 command,_,private,_,_=tools.prepare_surface_launch(args,1234,bytes(32))
             self.assertEqual(private['SPAI_PLAYER_OBSERVER'],'disabled');self.assertEqual(private['SPAI_SURFACE_COMMAND_CONSENT'],'yes')
@@ -52,6 +54,7 @@ class SurfaceBundleTests(unittest.TestCase):
             self.assertFalse(any(k.startswith('SPAI_PLAYER_OBSERVER_') for k in private));self.assertNotIn('AZURE_TEST_SECRET',private)
             self.assertNotIn(private['SPAI_SURFACE_KEY'],command)
             self.assertEqual(private['SPAI_SURFACE_COMMANDS'],'surface-navigation-v0')
+            self.assertEqual(private['SPAI_SURFACE_SECONDS'],'7200')
             self.assertNotIn('SPAI_SURFACE_ENGAGEMENTS',private)
             self.assertNotIn('SPAI_SURFACE_RADIO_IDENTIFICATION',private)
             args.maximum_command_actors=2
@@ -75,6 +78,22 @@ class SurfaceBundleTests(unittest.TestCase):
             self.assertEqual(salvo['SPAI_SURFACE_ENGAGEMENTS'],'finite-hostile-surface-salvo-v1')
             args.engagement_target_permission='known-unidentified'
             with self.assertRaisesRegex(ValueError,'guided_profile_requires_reported_hostile'):tools.prepare_surface_launch(args,1234,bytes(32))
+
+    def test_compression_opt_in_requires_stock_rate_and_owned_platform(self):
+        args=SimpleNamespace(live=True,maximum_simulation_rate=5)
+        with self.assertRaisesRegex(ValueError,'accelerated_runs_require_owned_platform'):
+            tools.prepare_surface_launch(args,1234,bytes(32))
+        args.engagement_kind='platform';args.live_engagement=True;args.maximum_simulation_rate=10
+        with self.assertRaisesRegex(ValueError,'unsupported_configured_simulation_rate'):
+            tools.prepare_surface_launch(args,1234,bytes(32))
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);game,_,bundle,_=self.fixture(root)
+            args.game_dir=game;args.plugin_dir=bundle;args.output=root/'capture';args.stop_file=root/'stop';args.seconds=120
+            with patch.object(tools,'surface_preflight'),patch.object(tools,'prepare_launch',return_value=([],game,{},root/'launch.log',args.output)):
+                for rate in (2,5):
+                    args.maximum_simulation_rate=rate
+                    _,_,environment,_,_=tools.prepare_surface_launch(args,1234,bytes(32))
+                    self.assertEqual(environment['SPAI_SURFACE_MAX_SIMULATION_RATE'],str(rate))
 
     def test_radio_is_separately_armed_without_weapon_permission_or_provider_environment(self):
         with tempfile.TemporaryDirectory() as directory:

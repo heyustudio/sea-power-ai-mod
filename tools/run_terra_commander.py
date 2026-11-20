@@ -19,6 +19,7 @@ from sea_power_ai.terra_provider import TerraClient,instructions_for,read_settin
 from sea_power_ai.theater import TheaterSession
 from sea_power_ai.transport import MessageKind,TransportClosed
 from tools import run_surface_bridge as native_host
+from tools.surface_player_bridge import configured_simulation_rate
 
 
 def now_ms():return int(time.monotonic()*1000)
@@ -43,6 +44,8 @@ def native_start_ready(snapshot,actor_names,expected_objectives):
 
 async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='native',stop_notifier=None):
     orders={}
+    maximum_rate=getattr(args,'maximum_simulation_rate',1)  # Validated before live launch.
+    if maximum_rate>1:orders['maximum_pending_native_commands']=4
     if getattr(args,'game_dir',None) is not None:
         original=args.game_dir/'Sea Power_Data/StreamingAssets/original'
         orders['briefing_root']=original
@@ -50,19 +53,15 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
     theater=TheaterSession(native,interval_sim_s=provider.settings.interval_sim_s,maximum_program_commands=getattr(args,'maximum_program_commands',4),**orders)
     receive=asyncio.create_task(endpoint.inbox.get());planning=None;ticket=None
     ui_ready=False;pid=None;completed_reviews=0;stopping_at=None;stop_sent=False;commands_sent=0
-    usage={};usage_complete=True;failures=[];trace_bytes=0;objective_stop=None
+    usage={};usage_complete=True;failures=[];objective_stop=None
     external_stop=False;cancelled_review=None
     observe_after_reviews=getattr(args,'observe_after_reviews_sim_s',0);observation_end=None
     stop_sim_s=getattr(args,'stop_at_sim_s',None);last_objectives=None
     manual_start=getattr(args,'manual_start',False);start_deadline=time.monotonic()+240
-    trace_limit=(48 if args.maximum_planner_requests>16 else 16)*1024*1024
     try:
-      with args.output.open('x') as output:
+      with args.output.open('x',encoding='utf-8') as output:
         def trace(row):
-            nonlocal trace_bytes
-            text=json.dumps(row,separators=(',',':'),ensure_ascii=True)+'\n';trace_bytes+=len(text.encode())
-            if trace_bytes>trace_limit:raise ValueError('terra_trace_limit')
-            output.write(text);output.flush()
+            output.write(json.dumps(row,separators=(',',':'),ensure_ascii=True)+'\n');output.flush()
         def trace_request(ticket,context,instructions,session=None):
             record={'event':'terra_request','simulation_s':ticket.simulation_s,'context':context,'instructions':instructions}
             if session is not None:record['mission_session']=session
@@ -78,7 +77,8 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
             cancel_review('external_stop')
             theater.stop()
             trace({'event':'native_external_stop_observed'})
-        trace({'terra_trace_format':1,'source_kind':source_kind,'decision_1_calls':0,'program_format':1})
+        trace({'terra_trace_format':1,'source_kind':source_kind,'decision_1_calls':0,'program_format':1,
+               'maximum_simulation_rate':maximum_rate,'maximum_pending_native_commands':theater.maximum_pending_native_commands})
         while True:
             waiting=[receive]
             if not ui_ready and ui_task is not None:waiting.append(ui_task)
@@ -137,7 +137,8 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
             if snapshot is not None and ui_ready and not stop_sent:
                 if stopping_at is None:
                     if snapshot['simulation_rate']==0 and getattr(args,'dismiss_mission_popups',False):continue
-                    if snapshot['simulation_rate']!=1:raise ValueError('terra_pilot_requires_1x')
+                    if snapshot['simulation_rate'] not in (1,2,3,5) or snapshot['simulation_rate']>maximum_rate:
+                        raise ValueError('terra_pilot_simulation_rate_not_authorized')
                     if failures:
                         theater.stop();stopping_at=now_ms();trace({'event':'pilot_review_budget_reached','state':theater.summary()})
                     elif completed_reviews>=args.maximum_planner_requests:
@@ -175,7 +176,8 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
           program_cleanup_confirmed=all(e.summary()['cleanup_confirmed'] for e in theater.executions.values()),
           model_calls=provider.requests>0,knowledge_cleared_on_disconnect=native.knowledge() is None)
       summary['planner_configuration']={'reasoning_effort':getattr(provider.settings,'reasoning_effort','medium'),
-          'interval_sim_s':provider.settings.interval_sim_s,'context_window_tokens':getattr(provider.settings,'context_window_tokens',272000),
+           'interval_sim_s':provider.settings.interval_sim_s,'context_window_tokens':getattr(provider.settings,'context_window_tokens',272000),
+           'maximum_simulation_rate':maximum_rate,'maximum_pending_native_commands':theater.maximum_pending_native_commands,
           'context_accounting':'complete_request_utf8_upper_bound_plus_framing_reserve'}
       summary['native_engagement_profile']=None if theater.api is None else theater.api.engagement_mode
       if getattr(provider,'conversation',None) is not None:
@@ -194,13 +196,15 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
 async def run(args):
     if not args.live:return {'dry_run':True,'game_launched':False,'model_calls':0,'credentials_read':False,'decision_1_calls':0}
     if not args.live_model:raise ValueError('explicit_live_terra_required')
-    if not 1<=args.maximum_planner_requests<=60:raise ValueError('bounded_terra_pilot_requests_required')
-    if getattr(args,'stop_at_sim_s',None) is not None and not 1<=args.stop_at_sim_s<=3500:raise ValueError('bounded_simulation_stop_required')
+    if type(args.maximum_planner_requests) is not int or args.maximum_planner_requests<1:raise ValueError('bounded_terra_pilot_requests_required')
+    stop_sim=getattr(args,'stop_at_sim_s',None)
+    if stop_sim is not None and (type(stop_sim) is not int or stop_sim<1):raise ValueError('bounded_simulation_stop_required')
     tail=getattr(args,'observe_after_reviews_sim_s',0)
-    if type(tail) is not int or not 0<=tail<=180:raise ValueError('bounded_post_review_observation_required')
-    if not 1<=args.maximum_program_commands<=16:raise ValueError('bounded_terra_program_commands_required')
+    if type(tail) is not int or tail<0:raise ValueError('bounded_post_review_observation_required')
+    if type(args.maximum_program_commands) is not int or args.maximum_program_commands<1:raise ValueError('bounded_terra_program_commands_required')
     if type(args.maximum_command_actors) is not int or args.maximum_command_actors not in (1,2):raise ValueError('one_or_two_surface_command_actors_required')
     platform=getattr(args,'engagement_kind',None)=='platform' and getattr(args,'live_engagement',False)
+    configured_simulation_rate(args,platform)
     if not platform and getattr(args,'live_engagement',False) and args.maximum_command_actors!=1:raise ValueError('first_engagement_profile_requires_one_actor')
     if not platform and getattr(args,'live_radio_identification',False) and args.maximum_command_actors!=1:raise ValueError('first_radio_profile_requires_one_actor')
     if any(not isinstance(getattr(args,name,None),Path) for name in ('game_dir','plugin_dir','steam_dir','runtime','proton','output','stop_file','ui_evidence')):raise ValueError('explicit_native_paths_required')
@@ -227,11 +231,13 @@ def main():
     parser.add_argument('--dismiss-mission-popups',action=argparse.BooleanOptionalAction,default=None,
                         help='Capture and close native informational mission popups (default for platform). Leave result and other dialogs alone.')
     parser.add_argument('--config',type=Path,default=ROOT/'.env');parser.add_argument('--seconds',type=int,default=3600)
+    parser.add_argument('--maximum-simulation-rate',type=int,choices=(1,2,5),default=1,
+                        help='Opt in to stock 2x or 5x in platform mode. Start at 1x, then change compression in the game.')
     parser.add_argument('--maximum-planner-requests',type=int,default=2)
     parser.add_argument('--observe-after-reviews-sim-s',type=int,default=0,
-                        help='After the final review, let the accepted program run for up to 180 simulated seconds without more model calls.')
+                         help='After the final review, let the accepted program run for this many simulated seconds without more model calls.')
     parser.add_argument('--stop-on-objective',help='Stop when this exact released objective title is terminal; does not change planning or claim mission victory.')
-    parser.add_argument('--stop-at-sim-s',type=int,help='Cleanly stop at an absolute simulated-time ceiling, up to 3500 seconds.')
+    parser.add_argument('--stop-at-sim-s',type=int,help='Optional operator-chosen absolute simulated-time stop.')
     parser.add_argument('--maximum-program-commands',type=int,default=4,help='Ordinary commands per unit per program in platform mode; per program in legacy profiles.')
     parser.add_argument('--maximum-command-actors',type=int,choices=(1,2),default=1,help='Legacy navigation roster only. Platform mode uses current owned capabilities, not a fixed count.')
     parser.add_argument('--live-engagement',action='store_true',help='Separately arm the selected finite native game engagement profile.')

@@ -64,8 +64,26 @@ public static class SurfaceCommandBrokerChecks
             !broker.ApplyNext(1003) && !broker.PollNative() && !broker.TryTakeFeedback(out _) &&
             ship._userRoot.AddCalls==1 && ship._userRoot.DeleteCalls==1,"duplicate and later poll never reissue or delete again");
     }
+    private static void AcceleratedQueueKeepsNativeExpiry()
+    {
+        Check(SurfaceCommandBroker.ApplicationsPerTick(1,1)==1 && SurfaceCommandBroker.ApplicationsPerTick(2,2)==2 &&
+            SurfaceCommandBroker.ApplicationsPerTick(3,5)==3 &&
+            SurfaceCommandBroker.ApplicationsPerTick(5,5)==4,"approved compression raises only the bounded tick batch");
+        Check(SurfaceCommandBroker.ApplicationsPerTick(2,1)==0 && SurfaceCommandBroker.ApplicationsPerTick(3,2)==0 &&
+            SurfaceCommandBroker.ApplicationsPerTick(5,2)==0 &&
+            SurfaceCommandBroker.ApplicationsPerTick(10,5)==0,"unapproved native compression cannot apply queued work");
+        var (ship,source,broker,snapshot)=World();var command=Command(snapshot);
+        command.ValidUntilSimulationSeconds=snapshot.SimulationSeconds+30;
+        Check(Submit(broker,command).Stage==FeedbackStage.Queued,"fresh command is queued before the accelerated interval");
+        SeaPower.GameTime.TimeCompression=5;SeaPower.GameTime.missionElapsedTime=snapshot.SimulationSeconds+31;
+        Check(source.CurrentSimulationRate==5 && broker.ApplyNext(7200) && broker.TryTakeFeedback(out var update) &&
+            update!.Stage==FeedbackStage.Rejected && update.ReasonCode=="invalid_expiry" && ship._userRoot.AddCalls==0,
+            "native simulation expiration still wins after roughly six real seconds in the queue");
+    }
+
     public static void Run()
     {
+        AcceleratedQueueKeepsNativeExpiry();
         ControllerInterruptionReleasesOnlyOwnedWaypoint();
         var (ship,source,broker,snapshot)=World();var command=Command(snapshot);
         var receipt=Submit(broker,command);

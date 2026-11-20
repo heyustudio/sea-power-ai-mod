@@ -30,6 +30,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private bool selected,mailboxCompleted;
     private int mailboxDisposed;
     private int commandActors=1;
+    private int maximumSimulationRate=1;
     private long selectedScene;
     private double nextTick,nextDrain,duration;
     private PlayerCapture? stopCapture;
@@ -62,11 +63,14 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             engagementMode=pointMode;
         }
         if (ownedPlatform && engagementMode==null) {enabled=false;return;}
+        string? configuredRate=Environment.GetEnvironmentVariable("SPAI_SURFACE_MAX_SIMULATION_RATE");
+        if (configuredRate!=null && (!int.TryParse(configuredRate,NumberStyles.None,CultureInfo.InvariantCulture,out maximumSimulationRate) ||
+            (maximumSimulationRate!=1 && (!ownedPlatform || (maximumSimulationRate!=2 && maximumSimulationRate!=5))))) {enabled=false;return;}
         stopFile=Environment.GetEnvironmentVariable("SPAI_SURFACE_STOP_FILE") ?? "";
         if (!Path.IsPathRooted(stopFile)) {enabled=false;return;}
         double requested;
         duration=double.TryParse(Environment.GetEnvironmentVariable("SPAI_SURFACE_SECONDS"),NumberStyles.Float,CultureInfo.InvariantCulture,out requested) &&
-            !double.IsNaN(requested) && !double.IsInfinity(requested) ? Math.Max(10,Math.Min(3600,requested)) : 3600;
+            !double.IsNaN(requested) && !double.IsInfinity(requested) ? Math.Max(10,requested) : 3600;
         Assembly? game=null;
         foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies()) if (assembly.GetName().Name=="Seapower-Scripts") game=assembly;
         if (game==null) {enabled=false;return;}
@@ -86,7 +90,12 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         try
         {
             hooks?.Start();
-            if (selected) {commands.ApplyNext(lifetime.ElapsedMilliseconds);commands.PollNative();}
+            if (selected)
+            {
+                int budget=SurfaceCommandBroker.ApplicationsPerTick(reader.CurrentSimulationRate,maximumSimulationRate);
+                for (int i=0;i<budget && commands.ApplyNext(lifetime.ElapsedMilliseconds);i++) { }
+                commands.PollNative();
+            }
             var capture=reader.Capture(lifetime.ElapsedMilliseconds);
             if (capture.State==CaptureState.Snapshot)
             {

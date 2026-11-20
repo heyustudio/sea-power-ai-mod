@@ -16,6 +16,13 @@ from sea_power_ai.surface_bridge import BACKEND,GROUP_BACKEND,OWNED_PLATFORM_BAC
 from sea_power_ai.readonly_bridge import display_text
 
 
+def configured_simulation_rate(args,platform):
+    rate=getattr(args,'maximum_simulation_rate',1)
+    if type(rate) is not int or rate not in (1,2,5):raise ValueError('unsupported_configured_simulation_rate')
+    if rate!=1 and not platform:raise ValueError('accelerated_runs_require_owned_platform')
+    return rate
+
+
 def surface_preflight(game,plugin_dir):
     result=preflight(game,plugin_dir,files=PLAYER_BRIDGE_FILES)
     # Do not let two versions of shared own assemblies compete in BepInEx resolution.
@@ -33,6 +40,7 @@ def prepare_surface_launch(args,port,key):
     point=getattr(args,'live_engagement',False)
     actor_name=getattr(args,'command_actor_name',None);kind=getattr(args,'engagement_kind','point')
     platform=point and kind=='platform'
+    maximum_rate=configured_simulation_rate(args,platform)
     radio=getattr(args,'live_radio_identification',False)
     if radio and actors!=1 and not platform:raise ValueError('single_actor_radio_profile_required')
     permission=getattr(args,'engagement_target_permission','reported-hostile')
@@ -46,6 +54,7 @@ def prepare_surface_launch(args,port,key):
         if name.startswith('SPAI_PLAYER_OBSERVER'):del environment[name]
     environment.update(SPAI_PLAYER_OBSERVER='disabled',SPAI_SURFACE_COMMANDS=OWNED_PLATFORM_BACKEND if platform else GROUP_BACKEND if actors==2 else BACKEND,SPAI_SURFACE_COMMAND_CONSENT='yes',
                        SPAI_SURFACE_PORT=str(port),SPAI_SURFACE_KEY=base64.b64encode(key).decode('ascii'),SPAI_SURFACE_SECONDS=str(args.seconds),
+                       SPAI_SURFACE_MAX_SIMULATION_RATE=str(maximum_rate),
                        SPAI_SURFACE_STOP_FILE='Z:'+str(args.stop_file.resolve()).replace('/','\\'))
     if getattr(args,'player_objectives',False):environment['SPAI_SURFACE_OBJECTIVES']='ui-visible-v0'
     if getattr(args,'mission_briefing',False):environment['SPAI_SURFACE_MISSION_BRIEFING']='native-side-intent-v1'

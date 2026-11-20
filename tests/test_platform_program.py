@@ -49,10 +49,12 @@ def group_update(group,actors,steps,version=1):
 
 class PlatformProgramTests(unittest.TestCase):
     def test_relative_hold_uses_an_owned_anchor_without_assigning_or_moving_it(self):
-        profile,row=owned_platform_fixture(2);api=SurfaceProgramApi(profile);scope=api.scope(row)
+        profile,row=owned_platform_fixture(2);theater=TheaterSession(SurfaceSession(HASH))
+        theater.ingest(frame(MessageKind.PROFILE,profile),0);theater.ingest(frame(MessageKind.OBSERVATION,row),0)
+        api=theater.api;scope=api.scope(row)
         destination=dict(kind='relative_actor',reference_actor_id='actor-2',bearing_deg=315,distance_nmi=6,bearing_frame='true',hold_station=True)
         program=group_update('group-1',['actor-1'],[dict(type='call',operation='navigate',actor_id='actor-1',destination=destination,result='screen')])['program']
-        run=Execution(compile_program(program,scope),api,row,0)
+        run=theater._execution(compile_program(program,scope),row,0)
         command=json.loads(run.advance(row,1).payload)
         self.assertNotIn('waypoints',command)
         self.assertEqual(command['relative_waypoint'],dict(reference_actor_id='actor-2',bearing_deg=315,distance_nmi=6,rotate_with_reference=False,hold_station=True))
@@ -62,6 +64,8 @@ class PlatformProgramTests(unittest.TestCase):
         projection=dict(latitude_deg=31,longitude_deg=41)
         row['own_units'][0]['platform_controls']['active_waypoint']=projection
         self.assertEqual(api.active_navigation_facts(row,run,())[0]['current_relative_target'],projection)
+        self.assertIsNone(run.advance(dict(row,simulation_s=7200),7200000))
+        self.assertEqual(run.phase,'running');self.assertEqual(run.owned,{'nav-rel':'actor-1'})
         destination['reference_actor_id']='actor-1'
         with self.assertRaisesRegex(ProgramError,'relative_anchor_not_grounded'):compile_program(program,scope)
 

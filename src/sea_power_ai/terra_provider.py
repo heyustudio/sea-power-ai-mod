@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass,field
 import json
+import math
 from pathlib import Path
 import re
 import time
@@ -187,7 +188,9 @@ class TerraResult:
 
 class TerraClient:
     def __init__(self,settings:TerraSettings,*,live=False,maximum_requests=2,maximum_total_tokens=600000,maximum_output_tokens=32768,timeout_s=180,mission_session=False):
-        if not 1<=maximum_requests<=60 or not 256<=maximum_output_tokens<=32768 or not 1<=timeout_s<=180:raise ProviderError('invalid_terra_request_budget')
+        if (type(maximum_requests) is not int or maximum_requests<1 or type(maximum_total_tokens) is not int or maximum_total_tokens<1 or
+            type(maximum_output_tokens) is not int or maximum_output_tokens<256 or type(timeout_s) not in (int,float) or
+            not math.isfinite(timeout_s) or timeout_s<1):raise ProviderError('invalid_terra_request_budget')
         self.settings=settings;self.live=live;self.maximum_requests=maximum_requests;self.maximum_total_tokens=maximum_total_tokens
         self.maximum_output_tokens=maximum_output_tokens;self.timeout_s=timeout_s;self.requests=0;self.reserved_tokens=0;self.busy=False
         self.conversation=BattlefieldConversation() if mission_session else None

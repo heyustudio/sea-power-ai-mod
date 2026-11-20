@@ -1,7 +1,7 @@
 import { Replay } from '/acmi-viewer/src/replay.js';
 import { Player, SPEEDS } from '/acmi-viewer/src/player.js';
 import { Chart } from './chart.js';
-import { formatTime, humanize, readGameLog, readTrace, replayTime } from './data.js';
+import { formatTime, humanize, readGameLog, readTraceBlob, replayTime } from './data.js';
 
 const $ = (id) => document.getElementById(id);
 const node = (tag, text, cls) => {
@@ -74,8 +74,8 @@ function parseRecording(file) {
 }
 
 async function loadAsset(role, source) {
-  const limit = role === 'recording' ? 128 : role === 'prompt' ? 2 : role === 'trace' ? 48 : 32;
-  const bytes = limit * 1024 * 1024;
+  const limit = role === 'recording' ? 128 : role === 'prompt' ? 2 : 32;
+  const bytes = role === 'trace' ? Infinity : limit * 1024 * 1024;
   let file = source.file;
   if (!file) {
     const res = await fetch(source.url);
@@ -88,8 +88,8 @@ async function loadAsset(role, source) {
   }
   if (file.size > bytes) throw new Error(`File exceeds ${limit} MiB.`);
   if (role === 'recording') return parseRecording(file);
+  if (role === 'trace') return readTraceBlob(file);
   const text = await file.text();
-  if (role === 'trace') return readTrace(text);
   if (role === 'prompt') return text;
   return readGameLog(text);
 }
@@ -541,10 +541,17 @@ function renderExecution() {
       summary.append(node('span', e.time === null ? null : `${e.citedTime ? '~' : ''}${formatTime(e.time)}`, 'entry-time'),
         node('span', e.label), node('span', e.kind, 'muted'));
       const aligned = reviewTime(e.time);
-      return disclosure(summary, () => [
-        ...(e.citedTime ? [node('p', 'Time of the cited snapshot, not dispatch time.', 'muted')] : []),
-        ...(aligned === null ? [] : [button(`Seek to ${formatTime(aligned)}`, () => seek(aligned), 'time-link')]), code(e.row),
-      ]);
+      return disclosure(summary, () => {
+        let body = code(e.row);
+        if (e.snapshotRange) {
+          body = node('div', 'Loading original snapshot…', 'muted');
+          trace.readSnapshot(e).then(row => body.replaceChildren(code(row)), () => { body.textContent = 'Could not read the original snapshot.'; });
+        }
+        return [
+          ...(e.citedTime ? [node('p', 'Time of the cited snapshot, not dispatch time.', 'muted')] : []),
+          ...(aligned === null ? [] : [button(`Seek to ${formatTime(aligned)}`, () => seek(aligned), 'time-link')]), body,
+        ];
+      });
     });
   }
   const bar = controls('Search execution log', state.executionSearch, (value) => { state.executionSearch = value; update(); });
