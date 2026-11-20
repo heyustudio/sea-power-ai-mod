@@ -34,6 +34,8 @@ internal sealed class NativeRadarRoles
     }
 
     public bool IsRadar(object device)=>radar.IsInstanceOfType(device);
+    public bool IsSearchRadar(object? parameters,object device)=>Devices(roles[0],parameters)?.Contains(device)==true ||
+        Devices(roles[1],parameters)?.Contains(device)==true;
     public bool Handles(string? id)=>id=="radar-air-search" || id=="radar-surface-search";
     private static IList? Devices(Role role,object? parameters)=>parameters!=null && role.Devices.Read(parameters) is IList list && list.Count is >0 and <=64 ? list : null;
 
