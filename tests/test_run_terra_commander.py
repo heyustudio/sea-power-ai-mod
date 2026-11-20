@@ -44,7 +44,7 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
                 maximum_planner_requests=115,maximum_program_commands=20,maximum_command_actors=1,maximum_total_tokens=6500000,
                 maximum_output_tokens=49152,request_timeout_s=240,config=root/'config',replay_recipe=None,
                 manual_start=True,start_objectives=['Authored goal'],start_actor_names=['Authored ship'],
-                engagement_kind='platform',live_engagement=True)
+                engagement_kind='platform',live_engagement=True,maximum_simulation_rate=1)
             for name in ('game_dir','plugin_dir','steam_dir','runtime','proton','output','stop_file','ui_evidence'):setattr(args,name,root/name)
             with patch.object(host,'read_settings'),patch.object(host,'TerraClient') as client,\
                  patch.object(host.native_host,'run',new_callable=AsyncMock,return_value={'authored':True}) as native:
@@ -134,13 +134,13 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
     async def test_program_feedback_then_sixty_second_continue_without_decision1(self):
         for rate in (1,2,3,5,10):
             with self.subTest(rate=rate),tempfile.TemporaryDirectory() as directory:
-                root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=2,
-                    **({'maximum_simulation_rate':rate} if rate in (1,2) else {}))
+                root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=2)
                 endpoint=Endpoint(arrive=False);stopped=asyncio.Event();provider=Provider()
                 async def simulation():
                     while not stopped.is_set():
                         await asyncio.sleep(.001)
                         if stopped.is_set():break
+                        if not endpoint.sent:continue  # Leave the opening review and first dispatch at 1×.
                         endpoint.current['simulation_rate']=rate
                         endpoint.current['snapshot_sequence']+=1;endpoint.current['simulation_s']+=rate
                         endpoint.inbox.queue.put_nowait(frame(MessageKind.OBSERVATION,copy.deepcopy(endpoint.current)))
@@ -154,23 +154,24 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result['provider_calls'],2);self.assertEqual(result['decision_1_calls'],0)
                 self.assertTrue(result['program_cleanup_confirmed']);self.assertFalse(result['mission_success_claimed'])
                 rows=[json.loads(line) for line in args.output.read_text().splitlines()]
-                self.assertEqual(rows[0]['maximum_pending_native_commands'],8 if rate==1 else 4)
-                reviews=[r['simulation_s'] for r in rows if r.get('event')=='terra_request']
-                self.assertGreaterEqual(reviews[1]-reviews[0],60)
-                self.assertLessEqual(reviews[1]-reviews[0],60+rate)
-                self.assertTrue(any(r.get('simulation_rate')==rate and r.get('simulation_s',0)>=reviews[1] for r in rows))
+                self.assertEqual(rows[0]['maximum_pending_native_commands'],4)
+                opening,followup=[r for r in rows if r.get('event')=='terra_request']
+                self.assertEqual(opening['context']['current_snapshot']['simulation_rate'],1)
+                self.assertEqual(followup['context']['current_snapshot']['simulation_rate'],rate)
+                self.assertGreaterEqual(followup['simulation_s']-opening['simulation_s'],60)
+                self.assertLessEqual(followup['simulation_s']-opening['simulation_s'],60+rate)
                 self.assertEqual([r['reconciliation']['updates'][0]['action'] for r in rows if r.get('event')=='terra_review'],['replace','continue'])
 
     async def test_unapproved_observed_rate_sends_no_orders_or_reviews(self):
-        for observed,maximum in ((2,1),(5,2),(10,5),(20,10)):
-            with self.subTest(observed=observed,maximum=maximum),tempfile.TemporaryDirectory() as directory:
+        for observed in (4,20):
+            with self.subTest(observed=observed),tempfile.TemporaryDirectory() as directory:
                 root=Path(directory);endpoint=Endpoint();provider=Provider()
                 profile=endpoint.inbox.queue.get_nowait()
                 while not endpoint.inbox.queue.empty():endpoint.inbox.queue.get_nowait()
                 endpoint.current['simulation_rate']=observed
                 endpoint.inbox.queue.put_nowait(profile)
                 endpoint.inbox.queue.put_nowait(frame(MessageKind.OBSERVATION,endpoint.current))
-                args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=2,maximum_simulation_rate=maximum)
+                args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=2)
                 with self.assertRaisesRegex(ValueError,'terra_pilot_simulation_rate_not_authorized'):
                     await host.collect_terra(endpoint,SurfaceSession(HASH),args,asyncio.create_task(ui()),provider,source_kind='authored_fixture')
                 self.assertEqual(endpoint.sent,[]);self.assertEqual(provider.requests,0)
