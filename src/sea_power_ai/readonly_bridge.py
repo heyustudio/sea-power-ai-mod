@@ -199,7 +199,7 @@ def validate_observation(row, profile):
     required=STAMP | {"snapshot_sequence", "simulation_s", "simulation_rate", "lane", "own_units", "contacts"}
     enabled=objective_mode(profile)
     fields(row,required|({'player_objectives'} if enabled else set())|({'mission_briefing'} if briefing_mode(profile) else set()),
-        ({'mission_areas','mission_reports'} if briefing_mode(profile) else set())|{'own_weapons_in_flight','battlefield_events'})
+         ({'mission_areas','mission_reports'} if briefing_mode(profile) else set())|{'own_weapons_in_flight','battlefield_events','battlefield_events_degraded'})
     stamp(row)
     if intent_mode(profile):
         if not integer(row['objective_generation'],1):raise TransportError('objective_generation_required')
@@ -333,6 +333,8 @@ def validate_observation(row, profile):
                 if not ({"observer_actor_id","observer_label"}&detection.keys()) or ("observer_actor_id" in detection and (not token(detection["observer_actor_id"]) or detection["observer_actor_id"] not in actors)):raise TransportError("invalid_detection_observer")
                 if detection["age_sim_s"] is not None and (not number(detection["age_sim_s"]) or detection["age_sim_s"]<0):raise TransportError("invalid_detection_age")
     shots=row.get('own_weapons_in_flight',[]);events=row.get('battlefield_events',[])
+    if 'battlefield_events_degraded' in row and type(row['battlefield_events_degraded']) is not bool:
+        raise TransportError('invalid_battlefield_event_status')
     if type(shots) is not list or len(shots)>64 or type(events) is not list or len(events)>64:raise TransportError('invalid_battlefield_telemetry_limit')
     for shot in shots:
         fields(shot,{'shot_id','launcher_id','name','weapon_type'},{'target_track_id','position','speed_knots','heading_deg','height_m'})
@@ -342,12 +344,15 @@ def validate_observation(row, profile):
         if any(k in shot and not number(shot[k]) for k in ('speed_knots','heading_deg','height_m')):raise TransportError('invalid_weapon_motion')
     previous=0
     for event in events:
-        fields(event,{'sequence','simulation_s','kind'},{'shot_id','launcher_id','actor_id','track_id','weapon_name'})
+        fields(event,{'sequence','simulation_s','kind'},{'shot_id','launcher_id','actor_id','track_id','weapon_name','task_id','waypoint'})
         owned_outcome=event['kind'] in ('own_weapon_intercepted','own_weapon_failed','sonobuoy_deployed')
+        waypoint_event=event['kind'] in ('waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed')
         if (not integer(event['sequence'],previous+1) or not number(event['simulation_s']) or not 0<=event['simulation_s']<=row['simulation_s'] or
-            (not owned_outcome and event['kind'] not in ('weapon_launched','weapon_hit','contact_destroyed','own_unit_hit','own_unit_destroyed')) or
-            (owned_outcome and 'shot_id' not in event)):raise TransportError('invalid_battlefield_event')
-        if any(k in event and not token(event[k]) for k in ('shot_id','launcher_id','actor_id','track_id')) or ('weapon_name' in event and not display_text(event['weapon_name'])):raise TransportError('invalid_battlefield_event_ids')
+            (not owned_outcome and not waypoint_event and event['kind'] not in ('weapon_launched','weapon_hit','contact_destroyed','own_unit_hit','own_unit_destroyed')) or
+            (owned_outcome and 'shot_id' not in event) or (waypoint_event and not {'actor_id','waypoint'}<=event.keys()) or
+            (not waypoint_event and {'task_id','waypoint'}&event.keys())):raise TransportError('invalid_battlefield_event')
+        if any(k in event and not token(event[k]) for k in ('shot_id','launcher_id','actor_id','track_id','task_id')) or ('weapon_name' in event and not display_text(event['weapon_name'])):raise TransportError('invalid_battlefield_event_ids')
+        if waypoint_event:point(event['waypoint'])
         previous=event['sequence']
 
 

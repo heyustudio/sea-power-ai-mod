@@ -423,6 +423,12 @@ public sealed class SurfaceCommandBroker
             update=Outcome(entry.Command,retired ? FeedbackStage.Completed : FeedbackStage.Interrupted,
                 retired ? "native_sonobuoy_route_finished_not_deployment_proof" : "native_interruption_cleanup_unconfirmed",simulation,entry.Latest.TaskId);
         }
+        else if (inspection.NativeTaskPresenceKnown && inspection.WaypointArrivalObserved)
+        {
+            retired=inspection.NativeTaskPresent ? native.TryStopOwned(actor,out _) : native.TryRetireAbsent(actor,out _);
+            update=Outcome(entry.Command,retired ? FeedbackStage.Completed : FeedbackStage.Interrupted,
+                retired ? "native_waypoint_arrival_confirmed" : "native_interruption_cleanup_unconfirmed",simulation,entry.Latest.TaskId);
+        }
         else if (inspection.NativeTaskPresenceKnown && !inspection.NativeTaskPresent)
         {
             retired=native.TryRetireAbsent(actor,out string reason);

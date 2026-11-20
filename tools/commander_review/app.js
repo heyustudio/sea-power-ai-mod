@@ -326,7 +326,16 @@ function renderInput(review) {
   if (context.battlefield) {
     renderBattlefield(context.battlefield);
     if (review.request?.mission_session) renderSessionHistory(review);
-    for (const [key, value] of Object.entries(context)) if (key !== 'battlefield') inspector.append(field(key, value));
+    if (context.battlefield_events_degraded || context.omitted_battlefield_events) {
+      const omitted = context.omitted_battlefield_events || 0;
+      inspector.append(node('p', `Battlefield event stream incomplete${omitted ? ` · ${omitted} omitted` : ''}.`, 'muted'));
+    }
+    if (context.battlefield_events?.length) inspector.append(disclosure(`Battlefield events (${context.battlefield_events.length})`, () => [itemList(context.battlefield_events, event => [
+      node('span', `${formatTime(event.simulation_s)} · ${humanize(event.kind)}`),
+      node('span', [event.actor_id ?? event.launcher_id, event.task_id ?? event.shot_id, event.weapon_name,
+        event.waypoint && position(event.waypoint)].filter(Boolean).join(' · '), 'muted'),
+    ], 'No new events.')]));
+    for (const [key, value] of Object.entries(context)) if (key !== 'battlefield' && !(key === 'battlefield_events' && value?.length)) inspector.append(field(key, value));
     const update = review.request?.mission_session?.model_update;
     if (update) inspector.append(disclosure(update.battlefield_delta ? 'Exact model delta' : 'Exact model baseline', () => [code(update)]));
     inspector.append(disclosure(update ? 'Current battlefield before encoding' : 'Raw input', () => [code(context)]));
@@ -470,7 +479,9 @@ function renderOutput(review) {
   if (!response) { inspector.append(empty('No response was captured for this request.')); return; }
   if (response.event === 'terra_review_failed') {
     inspector.append(section('Review failed', node('p', humanize(response.reason), 'error')));
-    if (response.recoverable) inspector.append(node('p', 'Not retried. Existing orders can continue until the next scheduled review.', 'muted'));
+    if (response.recoverable) inspector.append(node('p', response.retry_after_wall_s > 0
+      ? `Not retried. Existing orders can continue; wait at least ${response.retry_after_wall_s}s before a fresh review.`
+      : 'Not retried. Existing orders can continue until the next scheduled review.', 'muted'));
   }
   const decision = response.review;
   if (decision?.review_summary) inspector.append(section('Terra’s assessment', node('p', decision.review_summary, 'prose')));

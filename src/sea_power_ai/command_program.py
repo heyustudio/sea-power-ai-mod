@@ -118,7 +118,7 @@ class Node:
     result:str=''
     task_result:str=''
     predicate:Predicate|None=None
-    timeout_sim_s:float=0
+    timeout_sim_s:float|None=None
     on_timeout:Node|None=None
     yes:Node|None=None
     no:Node|None=None
@@ -343,10 +343,12 @@ def compile_program(raw,scope:Scope)->Program:
             reference=_name(value['task_result']);references.append((reference,'owned_resource'))
             return Node(kind,operation=operation,result=result,task_result=reference)
         if kind=='wait':
-            fields=('type','until','timeout_sim_s')
+            fields=('type','until')+(('timeout_sim_s',) if 'timeout_sim_s' in value else ())
             _fields(value,fields+('on_timeout',) if 'on_timeout' in value else fields)
-            if not number(value['timeout_sim_s']) or not 0<value['timeout_sim_s']<=MAX_WAIT_SIM_S:raise ProgramError('invalid_wait_timeout')
-            return Node(kind,predicate=predicate(value['until']),timeout_sim_s=value['timeout_sim_s'],
+            timeout=value.get('timeout_sim_s')
+            if ('timeout_sim_s' in value or 'on_timeout' in value) and (not number(timeout) or not 0<timeout<=MAX_WAIT_SIM_S):
+                raise ProgramError('invalid_wait_timeout')
+            return Node(kind,predicate=predicate(value['until']),timeout_sim_s=timeout,
                         on_timeout=node(value['on_timeout'],depth+1) if 'on_timeout' in value else None)
         if kind=='branch':
             _fields(value,('type','condition','then','else'))
@@ -569,7 +571,7 @@ class Execution:
                 if self.wait_started is None:self.wait_started=snapshot['simulation_s']
                 if self._condition(node.predicate,snapshot) is True:
                     self._event('condition_satisfied',condition=node.predicate.kind);self.wait_started=None;self.stack.pop();continue
-                if snapshot['simulation_s']-self.wait_started>=node.timeout_sim_s:
+                if node.timeout_sim_s is not None and snapshot['simulation_s']-self.wait_started>=node.timeout_sim_s:
                     if node.on_timeout is not None:
                         # The success continuation must not run when the predicate never matched.
                         self.wait_started=None;self.stack=[node.on_timeout];self.wait_timeout_fallbacks+=1
@@ -631,7 +633,7 @@ class Execution:
     def summary(self):
         waiting=None
         if self.stack and self.stack[-1].kind=='wait':
-            node=self.stack[-1];deadline=None if self.wait_started is None else self.wait_started+node.timeout_sim_s
+            node=self.stack[-1];deadline=None if self.wait_started is None or node.timeout_sim_s is None else self.wait_started+node.timeout_sim_s
             waiting={'condition':node.predicate.kind,'started_sim_s':self.wait_started,'timeout_sim_s':node.timeout_sim_s,
                 'deadline_sim_s':deadline,'remaining_sim_s':None if deadline is None else max(0,deadline-self.last_sim)}
         return {'program_id':self.program.program_id,'version':self.program.version,'group_id':self.program.group_id,
@@ -683,7 +685,8 @@ def program_schema(*,maximum_engagement_rounds=1,battlefield=False):
               obj({'type':const('call'),'operation':const('set_speed'),'actor_id':name,'speed_knots':{'type':'number'},'result':name,**movement}),
              obj({'type':const('call'),'operation':const('set_setting'),'actor_id':name,'setting_id':name,'value':name,'result':name}),
             obj({'type':const('call'),'operation':const('release'),'task_result':name,'result':name}),
-             obj({'type':const('wait'),'until':predicate,'timeout_sim_s':{'type':'number','minimum':.001,'maximum':MAX_WAIT_SIM_S}}),
+              obj({'type':const('wait'),'until':predicate}),
+              obj({'type':const('wait'),'until':predicate,'timeout_sim_s':{'type':'number','minimum':.001,'maximum':MAX_WAIT_SIM_S}}),
             obj({'type':const('wait'),'until':predicate,'timeout_sim_s':{'type':'number','minimum':.001,'maximum':MAX_WAIT_SIM_S},'on_timeout':node}),
             obj({'type':const('branch'),'condition':predicate,'then':node,'else':node}), *([
                 obj({'type':const('call'),'operation':const('attack'),'actor_id':name,'track_id':name,'result':name}),

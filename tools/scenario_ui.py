@@ -264,7 +264,7 @@ def replay(recipe_path, evidence, *, live=False, watchdog=3600, navigation_only=
             image.save(evidence / f"{index:02d}-{step['state']}.png")
             action = step.get("action")
             if action is None: continue
-            if step["state"] == "active" and action != {"key": "alt+f4"}: raise UiRefused("no_gameplay_actions_allowed")
+            if step["state"] == "active": raise UiRefused("no_gameplay_actions_allowed")
             if pointer is None: pointer = AbsoluteInput(desktop)
             pointer.expected_window = window
             if set(action) == {"click"}: pointer.click(*action["click"])

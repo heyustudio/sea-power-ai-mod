@@ -217,12 +217,12 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
                     await host.collect_terra(endpoint,SurfaceSession(HASH),args,asyncio.create_task(ui()),provider,source_kind='authored_fixture')
                 self.assertEqual(endpoint.sent,[]);self.assertEqual(provider.requests,0)
 
-    async def test_timeout_keeps_program_running_until_fresh_scheduled_review(self):
-        class OnceTimeout(Provider):
+    async def test_transient_connect_failure_keeps_program_running_until_fresh_scheduled_review(self):
+        class OnceDisconnected(Provider):
             async def review(self,context):
                 if self.requests!=1:return await super().review(context)
                 self.requests+=1
-                raise ProviderError('terra_deadline_exceeded_no_retry')
+                raise ProviderError('provider_connect_or_tls_failed_no_retry')
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=3)
             endpoint=Endpoint(arrive=False);stopped=asyncio.Event()
@@ -233,7 +233,7 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
                     endpoint.inbox.queue.put_nowait(frame(MessageKind.OBSERVATION,endpoint.current))
             pumping=asyncio.create_task(simulation())
             try:
-                _,result=await asyncio.wait_for(host.collect_terra(endpoint,SurfaceSession(HASH),args,asyncio.create_task(ui()),OnceTimeout(),
+                _,result=await asyncio.wait_for(host.collect_terra(endpoint,SurfaceSession(HASH),args,asyncio.create_task(ui()),OnceDisconnected(),
                     source_kind='authored_fixture',stop_notifier=endpoint.stop),3)
             finally:stopped.set();await pumping
             rows=[json.loads(line) for line in args.output.read_text().splitlines()]
@@ -245,6 +245,12 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(requests[2]['context']['active_programs'][0]['execution']['phase'],'running')
             self.assertEqual([cmd['kind'] for cmd in endpoint.sent],[1,3])
             self.assertTrue(result['program_cleanup_confirmed'])
+
+    def test_transient_retry_after_does_not_apply_to_permanent_errors(self):
+        self.assertEqual(host.review_retry_delay(ProviderError('terra_http_status_429',status=429,
+            rate_limits={'retry-after':'3','retry-after-ms':'4500'})),4.5)
+        self.assertEqual(host.review_retry_delay(ProviderError('terra_deadline_exceeded_no_retry')),0)
+        self.assertIsNone(host.review_retry_delay(ProviderError('terra_http_status_401',status=401)))
 
     async def test_review_budget_can_leave_a_full_observation_window_before_cleanup(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -328,3 +334,16 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
                 source_kind='authored_fixture',stop_notifier=endpoint.stop),2)
             self.assertIsNone(result['usage']);self.assertFalse(result['usage_complete'])
             self.assertEqual(provider.requests,1);self.assertEqual(endpoint.sent,[])
+            self.assertEqual(result['termination_reason'],'provider_failure')
+
+    async def test_local_preflight_refusal_is_not_a_model_review(self):
+        from test_terra_provider import FakeClient
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=2)
+            endpoint=Endpoint();provider=FakeClient(live=True,maximum_total_tokens=1)
+            _,result=await asyncio.wait_for(host.collect_terra(endpoint,SurfaceSession(HASH),args,asyncio.create_task(ui()),provider,
+                source_kind='authored_fixture',stop_notifier=endpoint.stop),2)
+            self.assertEqual(result['provider_calls'],0)
+            self.assertIsNone(provider.body)
+            events=[json.loads(line).get('event') for line in args.output.read_text().splitlines()]
+            self.assertIn('terra_review_not_sent',events);self.assertNotIn('terra_request',events);self.assertNotIn('terra_review_failed',events)

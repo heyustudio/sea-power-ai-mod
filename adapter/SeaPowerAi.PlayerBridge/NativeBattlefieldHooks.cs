@@ -14,21 +14,23 @@ internal sealed class NativeBattlefieldHooks
     private static NativeBattlefieldHooks? active;
     private readonly Harmony harmony=new Harmony(PatchId);
     private readonly NativeBattlefieldTelemetry? telemetry;
+    private readonly NativeSurfaceNavigation navigation;
     private readonly bool dismiss;
     private readonly NativeMissionPopup popup;
-    private readonly MethodInfo launch,hit,intercept,destruction,samed,ciwsed,failure,sonobuoyDeployment;
+    private readonly MethodInfo launch,hit,intercept,destruction,samed,ciwsed,failure,sonobuoyDeployment,waypointFinish;
     private readonly Queue<object> popupsToDismiss=new Queue<object>();
     private readonly Queue<MissionReport> published=new Queue<MissionReport>();
 
-    public NativeBattlefieldHooks(Assembly game,NativeBattlefieldTelemetry? telemetry,bool dismiss)
+    public NativeBattlefieldHooks(Assembly game,NativeBattlefieldTelemetry? telemetry,NativeSurfaceNavigation navigation,bool dismiss)
     {
-        this.telemetry=telemetry;this.dismiss=dismiss;
+        this.telemetry=telemetry;this.navigation=navigation;this.dismiss=dismiss;
         Type reports=game.GetType("SeaPower.TaskforceWeaponReportExtensions",true)!;
         launch=Require(reports,"RecordWeaponLaunch");hit=Require(reports,"RecordWeaponHitUnit");
         samed=Require(reports,"RecordWeaponSamed");ciwsed=Require(reports,"RecordWeaponCiwsed");failure=Require(reports,"RecordWeaponFailure");
         intercept=Require(game.GetType("SeaPower.Blastzone",true)!,"OnHitWeapon");
         destruction=Require(game.GetType("SeaPower.ObjectBase",true)!,"destroyObject");
         sonobuoyDeployment=Require(game.GetType("SeaPower.Bomb",true)!,"DeploySonobuoy");
+        waypointFinish=Require(game.GetType("SeaPower.GoToWaypointTask",true)!,"OnFinished");
         popup=new NativeMissionPopup(game);
     }
     private static MethodInfo Require(Type type,string name)=>type.GetMethod(name,BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance|BindingFlags.Static)
@@ -50,6 +52,7 @@ internal sealed class NativeBattlefieldHooks
             Hook(destruction,nameof(OnDestruction),true);
             Hook(samed,nameof(OnOwnIntercepted));Hook(ciwsed,nameof(OnOwnIntercepted));Hook(failure,nameof(OnWeaponFailure));
             Hook(sonobuoyDeployment,nameof(BeforeSonobuoyDeployment),true);Hook(sonobuoyDeployment,nameof(OnSonobuoyDeployment));
+            Hook(waypointFinish,nameof(BeforeWaypointFinish),true);
         }
         Hook(popup.Factory,nameof(OnPopup));
     }
@@ -71,10 +74,12 @@ internal sealed class NativeBattlefieldHooks
         while (popupsToDismiss.Count>0)
             try {popup.Acknowledge(popupsToDismiss.Dequeue());}catch (TargetInvocationException) { }
     }
-    private static void Try(Action<NativeBattlefieldHooks> record)
+    private static void Try(Action<NativeBattlefieldHooks> record,bool battlefieldEvent=true)
     {
         if (active==null) return;
-        try {record(active);}catch (Exception error) when (!(error is OutOfMemoryException)) { }
+        try {record(active);}
+        catch (Exception error) when (!(error is OutOfMemoryException))
+        {if (battlefieldEvent) active?.telemetry?.NoteEventHookFault();}
     }
     private static void OnLaunch(object __0,object __1)=>Try(h=>h.telemetry?.RecordLaunch(__0,__1));
     private static void OnHit(object __0,object __1,object __2)=>Try(h=>h.telemetry?.RecordHit(__0,__1,__2));
@@ -96,6 +101,7 @@ internal sealed class NativeBattlefieldHooks
     }
     private static void OnSonobuoyDeployment(object __instance,bool __state)
     {if (!__state) Try(h=>h.telemetry?.RecordSonobuoyDeployment(__instance));}
+    private static void BeforeWaypointFinish(object __instance)=>Try(h=>h.telemetry?.RecordWaypointFinish(__instance,h.navigation));
     private static void OnDestruction(object __instance,object __2)=>Try(h=>{
         if (__2.ToString()=="Destroyed") h.telemetry?.RecordDestruction(__instance);
     });
@@ -105,5 +111,5 @@ internal sealed class NativeBattlefieldHooks
         if (h.published.Count==8) h.published.Dequeue();
         h.published.Enqueue(report);
         if (h.dismiss && __result!=null && h.popupsToDismiss.Count<8) h.popupsToDismiss.Enqueue(__result);
-    });
+    },battlefieldEvent:false);
 }

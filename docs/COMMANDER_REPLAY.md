@@ -25,6 +25,8 @@ Mission-session traces record the exact system prompt, the current report, and a
 
 For new battlefield traces, **Input** separates activity, queued waypoints, sensor status, and weapon stores. Contacts distinguish a native affiliation report from Terra’s own mark. **Session history** shows the checkpoint and links to any retained reviews. The outcome shown above the chart comes from the native terminal objective report, not a planner assessment.
 
+An owned `final_waypoint_reached` or `waypoint_arrived` includes the actor and destination, and the exact bridge task ID when known. A native finish outside tolerance is `waypoint_finished_unconfirmed`, not proof of arrival. A degraded event stream or omitted event count means missing events must not be taken as evidence that nothing happened. A local `terra_review_not_sent` receipt is an execution event, not an extra model review; older traces may combine these cases under `terra_review_failed`.
+
 Use **Clock alignment** (or `--terra-offset` and `--game-offset`) to add seconds to explicit simulation clocks when matching the same run. A Terra trace with timed records from multiple scenes is inspectable but not linked to the chart; the tool does not guess which scene matches. Session-log wall times are displayed as recorded and never linked to the chart. The viewer does not automatically pair files or infer clock alignment from filenames. It reviews one recording at a time; it does not stitch runs or replay commands into the game.
 
 ## Session 31 example

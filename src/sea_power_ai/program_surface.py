@@ -193,7 +193,7 @@ class SurfaceProgramApi:
     @staticmethod
     def feedback(row):
         states={1:'pending',2:'pending',3:'admitted',4:'running',7:'interrupted',8:'completed',9:'cancelled',10:'rejected',11:'rejected'}
-        released=row['stage']==9 or row['reason_code'] in ('native_task_absent_not_arrival_proof','native_sonobuoy_route_finished_not_deployment_proof','native_interruption_exact_task_released','exact_native_task_absence_confirmed','recorded_native_task_already_absent',
+        released=row['stage']==9 or row['reason_code'] in ('native_task_absent_not_arrival_proof','native_waypoint_arrival_confirmed','native_sonobuoy_route_finished_not_deployment_proof','native_interruption_exact_task_released','exact_native_task_absence_confirmed','recorded_native_task_already_absent',
              'native_salvo_processed_request_released_not_launch_proof','native_request_handed_off_not_launch_proof','native_point_request_absent_not_launch_proof','exact_native_gun_request_ended',
              'native_station_ordered_waypoint_released','native_station_order_unconfirmed_waypoint_released')
         radio=row.get('radio_identification');outcome=None if radio is None else RADIO_OUTCOMES[radio['outcome']-1]

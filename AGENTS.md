@@ -80,6 +80,7 @@ This is not primarily a human-input bot, UI automation project, observation expo
 - Never print, source, commit or expose `.env`, keys, tokens or local credentials in commands, logs, artifacts, issues or model inputs. Keep provider credentials outside the game process.
 - Game launch/install/patch operations, model calls, Steam/Proton changes and save modifications require applicable user authorization; live tooling must remain explicitly armed (`--live` and any model-specific consent). Credentials, old experiment approval and passing tests do not independently authorize new operations.
 - Builds never deploy automatically. Refuse collisions, record reversible installation manifests and use hash-checked rollback. Preserve saves, settings, existing recordings, unknown files and unrelated mods; no silent permanent launch-option changes or destructive cleanup.
+- Launcher errors never authorize quitting Sea Power. Leave the game playable by default after commander shutdown; only an explicit successful-close option may request a guarded close after confirmed cleanup. Defer install rollback while the game is open.
 - Keep proprietary game DLLs/assets, native scenario copies, saves and raw private traces out of Git and releases. Keep frozen evaluation artifacts intact; publish only appropriate authored summaries. See `SECURITY.md`.
 
 ## Before handing off

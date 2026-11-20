@@ -283,6 +283,7 @@ public sealed class ObservationEnvelope : StampedMessage
     [DataMember(Name="mission_reports",EmitDefaultValue=false)] public MissionReport[]? MissionReports {get;set;}
     [DataMember(Name="own_weapons_in_flight",EmitDefaultValue=false)] public OwnWeaponInFlight[]? OwnWeaponsInFlight {get;set;}
     [DataMember(Name="battlefield_events",EmitDefaultValue=false)] public BattlefieldEvent[]? BattlefieldEvents {get;set;}
+    [DataMember(Name="battlefield_events_degraded",EmitDefaultValue=false)] public bool BattlefieldEventsDegraded {get;set;}
 }
 
 [DataContract]

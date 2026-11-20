@@ -99,6 +99,23 @@ class CommandProgramTests(unittest.TestCase):
         self.assertEqual((result['phase'],result['wait_timeout_fallbacks'],result['commands_prepared']),('completed',1,2))
         self.assertTrue(result['cleanup_confirmed']);self.assertFalse(result['mission_success_claimed'])
 
+    def test_ordinary_wait_has_no_deadline_and_retains_route_until_verified_arrival(self):
+        raw=example();steps=raw['body']['steps'];steps[1]={'type':'wait','until':{'kind':'task_state','result':'move','state':'completed'}}
+        raw['body']['steps']=steps[:2];raw['requirements']=['navigate']
+        execution,snapshot=self.execution(raw,max_sim_s=None,max_wall_ms=None)
+        move=json.loads(execution.advance(snapshot,101).payload)
+        native_feedback(execution,move,3);active(snapshot)
+        self.assertIsNone(execution.advance(snapshot,102));snapshot['simulation_s']+=4500
+        self.assertIsNone(execution.advance(snapshot,4500102))
+        self.assertEqual(execution.summary()['owned_task_ids'],['native-task-1'])
+        self.assertIsNone(execution.summary()['waiting']['deadline_sim_s'])
+        execution.receive(SurfaceProgramApi.feedback(dict(command_id=move['command_id'],stage=8,task_id='native-task-1',
+            reason_code='native_waypoint_arrival_confirmed')))
+        self.assertIsNone(execution.advance(snapshot,4500103));self.assertEqual(execution.phase,'completed')
+        self.assertTrue(execution.summary()['cleanup_confirmed'])
+        steps[1]['on_timeout']={'type':'sequence','steps':[]};raw['body']['steps']=steps[:2]
+        with self.assertRaisesRegex(ProgramError,'invalid_wait_timeout'):self.execution(raw)
+
     def test_wait_fallback_obeys_reference_and_execution_limits(self):
         raw=example();move=raw['body']['steps'][0];raw['requirements']=['navigate']
         raw['body']={'type':'wait','until':{'kind':'distance_within','actor_id':'actor-1','destination':POINT.copy(),'radius_nmi':.1},
