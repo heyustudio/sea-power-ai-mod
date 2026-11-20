@@ -44,9 +44,10 @@ def make_command(snapshot,actor,identity,task=None,target=None):
     return Message(MessageKind.COMMAND,json.dumps(value,separators=(',',':')).encode())
 
 
-def validate_run(args):
+def validate_run(args,*,allow_no_watchdog=False):
     if not args.live:raise ValueError('explicit_live_required')
-    if type(args.seconds) is not int or args.seconds<10:raise ValueError('bounded_watchdog_required')
+    if not (allow_no_watchdog and args.seconds is None) and (type(args.seconds) is not int or args.seconds<10):
+        raise ValueError('bounded_watchdog_required')
     paths=[args.output,args.output.with_name(args.output.stem+'-launch.log'),args.stop_file,args.ui_evidence]
     if getattr(args,'ui_ready_file',None) is not None:paths.append(args.ui_ready_file)
     resolved=[p.resolve() for p in paths]
@@ -170,8 +171,9 @@ async def collect(endpoint,session,args,ui_task,*,source_kind='native'):
 
 
 async def run(args,*,collector=None,command_source='deterministic_harness'):
-    validate_run(args)
-    async with asyncio.timeout(args.seconds+90):return await run_bounded(args,collector=collector,command_source=command_source)
+    validate_run(args,allow_no_watchdog=collector is not None)
+    async with asyncio.timeout(None if args.seconds is None else args.seconds+90):
+        return await run_bounded(args,collector=collector,command_source=command_source)
 
 
 async def run_bounded(args,*,collector=None,command_source='deterministic_harness'):
@@ -186,7 +188,7 @@ async def run_bounded(args,*,collector=None,command_source='deterministic_harnes
                 stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
             ui_task=asyncio.create_task(ui.communicate())
         elif not getattr(args,'manual_start',False):ui_task=asyncio.create_task(await_verified_ui(args.ui_ready_file))
-        endpoint=await asyncio.wait_for(service.wait_for_adapter(),min(300,args.seconds))
+        endpoint=await asyncio.wait_for(service.wait_for_adapter(),300 if args.seconds is None else min(300,args.seconds))
         pid,result=await (collector or collect)(endpoint,session,args,ui_task)
         if ui is not None and ui.returncode!=0:raise ValueError('guarded_ui_replay_failed')
         close_attempted=True;await close_normally(pid);closed=True

@@ -95,6 +95,17 @@ class SurfaceBundleTests(unittest.TestCase):
                     _,_,environment,_,_=tools.prepare_surface_launch(args,1234,bytes(32))
                     self.assertEqual(environment['SPAI_SURFACE_MAX_SIMULATION_RATE'],str(rate))
 
+    def test_explicit_uncapped_duration_reaches_surface_bridge_not_observer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);game,_,bundle,_=self.fixture(root)
+            args=SimpleNamespace(live=True,game_dir=game,plugin_dir=bundle,output=root/'capture',stop_file=root/'stop',seconds=None)
+            with self.assertRaisesRegex(ValueError,'bounded_duration_required'):
+                launch_environment({},root,game,args.output,args.seconds,args.stop_file)
+            env=launch_environment({},root,game,args.output,args.seconds,args.stop_file,surface_commands=True)
+            with patch.object(tools,'surface_preflight'),patch.object(tools,'prepare_launch',return_value=([],game,env,root/'launch.log',args.output)):
+                _,_,private,_,_=tools.prepare_surface_launch(args,1234,bytes(32))
+            self.assertEqual(private['SPAI_SURFACE_SECONDS'],'off')
+
     def test_radio_is_separately_armed_without_weapon_permission_or_provider_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);game,_,bundle,_=self.fixture(root)

@@ -54,6 +54,7 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
     ui_ready=False;pid=None;completed_reviews=0;stopping_at=None;stop_sent=False;commands_sent=0
     usage={};usage_complete=True;failures=[];fatal_review_failure=False;objective_stop=None
     external_stop=False;cancelled_review=None
+    review_cap=args.maximum_planner_requests
     observe_after_reviews=getattr(args,'observe_after_reviews_sim_s',0);observation_end=None
     stop_sim_s=getattr(args,'stop_at_sim_s',None);last_objectives=None
     manual_start=getattr(args,'manual_start',False);start_deadline=time.monotonic()+240
@@ -136,6 +137,7 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                         'reported_usage':reported or None,'provider_elapsed_ms':getattr(error,'elapsed_ms',None),
                         'output_info':getattr(error,'output_info',{})})
                 completed_reviews+=1;planning=None;ticket=None
+            review_cap_reached=review_cap is not None and completed_reviews>=review_cap
             if snapshot is not None and ui_ready and not stop_sent:
                 if stopping_at is None:
                     if snapshot['simulation_rate']==0 and getattr(args,'dismiss_mission_popups',False):continue
@@ -143,7 +145,7 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                         raise ValueError('terra_pilot_simulation_rate_not_authorized')
                     if fatal_review_failure:
                         theater.stop();stopping_at=now_ms();trace({'event':'pilot_review_failure_stop','reason':failures[-1],'state':theater.summary()})
-                    elif completed_reviews>=args.maximum_planner_requests:
+                    elif review_cap_reached:
                         if observe_after_reviews and observation_end is None:
                             observation_end=snapshot['simulation_s']+observe_after_reviews
                             trace({'event':'pilot_post_review_observation','start_sim_s':snapshot['simulation_s'],'end_sim_s':observation_end})
@@ -161,7 +163,7 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                         else:
                             stop_sent=True;trace({'event':'native_stop_requested','program_cleanup_confirmed':clean})
                             if stop_notifier is not None:stop_notifier()
-                elif completed_reviews<args.maximum_planner_requests and planning is None and theater.review_due():
+                elif not review_cap_reached and planning is None and theater.review_due():
                     ticket=theater.begin_review()
                     if ticket is not None:
                         if isinstance(provider,TerraClient):
@@ -179,6 +181,9 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
           model_calls=provider.requests>0,knowledge_cleared_on_disconnect=native.knowledge() is None)
       summary['planner_configuration']={'reasoning_effort':getattr(provider.settings,'reasoning_effort','medium'),
            'interval_sim_s':provider.settings.interval_sim_s,'context_window_tokens':getattr(provider.settings,'context_window_tokens',272000),
+           'maximum_total_tokens':getattr(provider,'maximum_total_tokens',None),
+           'maximum_planner_requests':review_cap,'maximum_output_tokens':getattr(provider,'maximum_output_tokens',None),
+           'wall_watchdog_s':getattr(args,'seconds',None),
            'maximum_simulation_rate':TERRA_MAX_SIMULATION_RATE,'maximum_pending_native_commands':theater.maximum_pending_native_commands,
           'context_accounting':'complete_request_utf8_upper_bound_plus_framing_reserve'}
       summary['native_engagement_profile']=None if theater.api is None else theater.api.engagement_mode
@@ -201,11 +206,12 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
 async def run(args):
     if not args.live:return {'dry_run':True,'game_launched':False,'model_calls':0,'credentials_read':False,'decision_1_calls':0}
     if not args.live_model:raise ValueError('explicit_live_terra_required')
-    if type(args.maximum_planner_requests) is not int or args.maximum_planner_requests<1:raise ValueError('bounded_terra_pilot_requests_required')
+    review_cap=args.maximum_planner_requests
+    if review_cap is not None and (type(review_cap) is not int or review_cap<1):raise ValueError('invalid_terra_pilot_request_limit')
     stop_sim=getattr(args,'stop_at_sim_s',None)
     if stop_sim is not None and (type(stop_sim) is not int or stop_sim<1):raise ValueError('bounded_simulation_stop_required')
     tail=getattr(args,'observe_after_reviews_sim_s',0)
-    if type(tail) is not int or tail<0:raise ValueError('bounded_post_review_observation_required')
+    if type(tail) is not int or tail<0 or (tail and review_cap is None):raise ValueError('bounded_post_review_observation_required')
     if type(args.maximum_program_commands) is not int or args.maximum_program_commands<1:raise ValueError('bounded_terra_program_commands_required')
     if type(args.maximum_command_actors) is not int or args.maximum_command_actors not in (1,2):raise ValueError('one_or_two_surface_command_actors_required')
     platform=getattr(args,'engagement_kind',None)=='platform' and getattr(args,'live_engagement',False)
@@ -215,7 +221,7 @@ async def run(args):
     if any(not isinstance(getattr(args,name,None),Path) for name in ('game_dir','plugin_dir','steam_dir','runtime','proton','output','stop_file','ui_evidence')):raise ValueError('explicit_native_paths_required')
     args.mission_briefing=True;args.player_objectives=True
     if getattr(args,'dismiss_mission_popups',None) is None:args.dismiss_mission_popups=getattr(args,'engagement_kind',None)=='platform'
-    native_host.validate_run(args)
+    native_host.validate_run(args,allow_no_watchdog=True)
     provider=TerraClient(read_settings(args.config),live=True,maximum_requests=args.maximum_planner_requests,
         maximum_total_tokens=args.maximum_total_tokens,maximum_output_tokens=args.maximum_output_tokens,timeout_s=getattr(args,'request_timeout_s',180),
         mission_session=getattr(args,'mission_session',getattr(args,'engagement_kind',None)=='platform'),
@@ -236,9 +242,15 @@ def main():
     parser.add_argument('--live',action='store_true');parser.add_argument('--live-model',action='store_true')
     parser.add_argument('--dismiss-mission-popups',action=argparse.BooleanOptionalAction,default=None,
                         help='Capture and close native informational mission popups (default for platform). Leave result and other dialogs alone.')
-    parser.add_argument('--config',type=Path,default=ROOT/'.env');parser.add_argument('--seconds',type=int,default=3600)
+    parser.add_argument('--config',type=Path,default=ROOT/'.env')
+    watchdog=parser.add_mutually_exclusive_group()
+    watchdog.add_argument('--seconds',type=int,default=3600)
+    watchdog.add_argument('--no-wall-watchdog',dest='seconds',action='store_const',const=None,
+                          help='Disable the episode wall timer; keep startup and request deadlines.')
     parser.add_argument('--battlefield-updates',choices=('delta','full'),default='delta',help='Use versioned deltas in platform mission sessions, or keep the full-report comparison loop.')
-    parser.add_argument('--maximum-planner-requests',type=int,default=2)
+    reviews=parser.add_mutually_exclusive_group()
+    reviews.add_argument('--maximum-planner-requests',type=int,default=2)
+    reviews.add_argument('--no-review-cap',dest='maximum_planner_requests',action='store_const',const=None)
     parser.add_argument('--observe-after-reviews-sim-s',type=int,default=0,
                          help='After the final review, let the accepted program run for this many simulated seconds without more model calls.')
     parser.add_argument('--stop-on-objective',help='Stop when this exact released objective title is terminal; does not change planning or claim mission victory.')
@@ -251,7 +263,14 @@ def main():
                         help='Contact modes use a reported-hostile plot; surface-salvo explicitly enables bounded multi-round surface requests.')
     parser.add_argument('--command-actor-name',help='Legacy single-actor profile: bind a unique owned display name at bootstrap; no UI selection or fallback.')
     parser.add_argument('--engagement-target-permission',choices=('reported-hostile','known-unidentified'),default='reported-hostile',help='Known-unidentified additionally permits an uncertain side-plot contact, never a reported friendly/neutral.')
-    parser.add_argument('--maximum-total-tokens',type=int,default=600000);parser.add_argument('--maximum-output-tokens',type=int,default=32768)
+    tokens=parser.add_mutually_exclusive_group()
+    tokens.add_argument('--maximum-total-tokens',type=int,default=600000,help='Aggregate input and output token cap for the run.')
+    tokens.add_argument('--no-total-token-cap',dest='maximum_total_tokens',action='store_const',const=None,
+                        help='Disable only the aggregate token cap.')
+    output=parser.add_mutually_exclusive_group()
+    output.add_argument('--maximum-output-tokens',type=int,default=32768)
+    output.add_argument('--provider-output-limit',dest='maximum_output_tokens',action='store_const',const=None,
+                        help='Use the provider output limit, with no additional local cap. Requires --no-total-token-cap.')
     parser.add_argument('--request-timeout-s',type=int,default=180)
     try:print(json.dumps(asyncio.run(run(parser.parse_args())),indent=2))
     except (ValueError,OSError,ProviderError):print('{"terra_pilot":"failed_safely","mission_success_claimed":false}');raise SystemExit(1)

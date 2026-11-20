@@ -258,7 +258,7 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
                         self.inbox.queue.put_nowait(frame(MessageKind.OBSERVATION,self.current))
 
                 endpoint=AdvancingEndpoint(arrive=False);provider=BlockingSecondReview()
-                args=SimpleNamespace(output=root/'trace.jsonl',stop_file=marker,maximum_planner_requests=3)
+                args=SimpleNamespace(output=root/'trace.jsonl',stop_file=marker,maximum_planner_requests=None)
                 async def external_stop():
                     await review_started.wait()
                     marker.write_text('user_requested_stop\n')

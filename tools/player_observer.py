@@ -36,9 +36,9 @@ def preflight(game: Path, plugin_dir: Path, *, files=PLAYER_OBSERVER_FILES) -> d
             "plugin_files": {path.name: sha256(path) for path in files}, "installation_performed": False}
 
 
-def launch_environment(environment: dict, steam: Path, game: Path, output: Path, seconds: int, stop_file: Path | None = None,
+def launch_environment(environment: dict, steam: Path, game: Path, output: Path, seconds: int | None, stop_file: Path | None = None,
                        *, bridge_port: int | None = None, bridge_key: bytes | None = None, surface_commands: bool = False) -> dict:
-    if type(seconds) is not int or seconds < 10 or (not surface_commands and seconds > 3600):
+    if not (surface_commands and seconds is None) and (type(seconds) is not int or seconds < 10 or (not surface_commands and seconds > 3600)):
         raise ValueError("bounded_duration_required")
     # Do not inherit an older native-AI/handoff experiment or any cloud credentials.
     result = {key: value for key, value in environment.items()
@@ -46,7 +46,9 @@ def launch_environment(environment: dict, steam: Path, game: Path, output: Path,
     result.update(STEAM_COMPAT_CLIENT_INSTALL_PATH=str(steam), STEAM_COMPAT_DATA_PATH=str(steam / "steamapps/compatdata/1286220"),
                   STEAM_COMPAT_INSTALL_PATH=str(game), SteamAppId="1286220", SteamGameId="1286220", STEAM_COMPAT_APP_ID="1286220",
                   WINEDLLOVERRIDES="winhttp=n,b", WINEDEBUG="-all", SPAI_NATIVE_EXPERIMENT="disabled", SPAI_PLAYER_OBSERVER="yes",
-                  SPAI_PLAYER_OBSERVER_OUTPUT="Z:" + str(output.resolve()).replace("/", "\\"), SPAI_PLAYER_OBSERVER_SECONDS=str(seconds))
+                  SPAI_PLAYER_OBSERVER_OUTPUT="Z:" + str(output.resolve()).replace("/", "\\"))
+    if seconds is not None:
+        result["SPAI_PLAYER_OBSERVER_SECONDS"] = str(seconds)
     if stop_file is not None:
         if stop_file.exists() or stop_file.is_symlink():
             raise ValueError("fresh_stop_signal_required")

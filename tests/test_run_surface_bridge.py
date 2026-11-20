@@ -103,6 +103,14 @@ class SurfaceHostTests(unittest.IsolatedAsyncioTestCase):
             args=arguments(Path(directory));args.seconds=7200
             host.validate_run(args)
 
+    async def test_explicit_no_watchdog_is_available_to_custom_collector_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args=arguments(Path(directory));args.seconds=None;collector=AsyncMock()
+            with patch.object(host,'run_bounded',new_callable=AsyncMock,return_value={'closed':True}) as launch:
+                with self.assertRaisesRegex(ValueError,'bounded_watchdog_required'):await host.run(args)
+                self.assertEqual(await host.run(args,collector=collector),{'closed':True})
+            launch.assert_awaited_once_with(args,collector=collector,command_source='deterministic_harness')
+
     async def test_requires_ui_motion_running_and_exact_cancellation_then_invalidation(self):
         with tempfile.TemporaryDirectory() as directory:
             args=arguments(Path(directory));endpoint=Endpoint(script());session=SurfaceSession(HASH)
