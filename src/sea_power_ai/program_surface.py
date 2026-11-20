@@ -29,9 +29,7 @@ class SurfaceProgramApi:
         self.maximum_engagement_requests=64 if self.platform else SALVO_REQUEST_LIMIT if self.engagement_mode==SALVO_MODE else 1
 
     def scope(self,snapshot,group_id='group-1'):
-        actors=frozenset(u['actor_id'] for u in snapshot['own_units'] if
-            (u['actor_id'] in self.actor_ids and (u['kind']==1 or self.platform)) or
-            (self.platform and u.get('tactical_state',{}).get('native_actions')) or self._air_weapons(u))
+        actors=frozenset(u['actor_id'] for u in snapshot['own_units'] if self.commands(u))
         areas=snapshot.get('mission_areas',{});goals=snapshot.get('player_objectives',{})
         return Scope(group_id,actors,frozenset(a['area_id'] for a in areas.get('entries',[]) if areas.get('known')),
             frozenset(g['objective_id'] for g in goals.get('entries',[]) if goals.get('known')),
@@ -57,12 +55,19 @@ class SurfaceProgramApi:
     def _air_weapons(self,unit):
         return self.platform and unit.get('kind') in (3,4) and 'engage_contact' in unit
 
+    def _platform_controls(self,unit):
+        return self.platform and unit.get('kind')==1 and 'platform_controls' in unit
+
+    def commands(self,unit):
+        return ((unit['actor_id'] in self.actor_ids and (unit['kind']==1 or self.platform)) or self._platform_controls(unit) or
+                (self.platform and bool(unit.get('tactical_state',{}).get('native_actions'))) or self._air_weapons(unit))
+
     def available(self,operation,actor,snapshot):
         unit=next((u for u in snapshot['own_units'] if u['actor_id']==actor),None)
         if unit is None:return None
         extra=unit.get('tactical_state',{}).get('native_actions',[]) if self.platform else []
         if operation in extra:return True
-        if actor not in self.actor_ids and not (self._air_weapons(unit) and operation in (*ENGAGEMENTS,'release')):return False
+        if actor not in self.actor_ids and not self._platform_controls(unit) and not (self._air_weapons(unit) and operation in (*ENGAGEMENTS,'release')):return False
         if operation in AUX_ORDERS:return operation=='cancel_action' and unit.get('platform_controls',{}).get('can_cancel_action',False)
         if operation=='set_setting':return 'platform_controls' in unit
         if operation=='set_speed':return unit.get('speed',{}).get('availability')==2
@@ -84,7 +89,7 @@ class SurfaceProgramApi:
         facts=[];now=snapshot['simulation_s']
         for unit in snapshot['own_units']:
             actor=unit['actor_id']
-            if actor not in self.actor_ids:continue
+            if not self.commands(unit):continue
             previous=next(((sim,points[actor]) for sim,points in samples if 0<now-sim<=MOTION_WINDOW_SIM_S and actor in points),None)
             position=unit.get('position');start,origin=previous if previous is not None else (None,None)
             displacement=distance_nmi(origin,position) if origin is not None and position is not None else None
@@ -129,7 +134,7 @@ class SurfaceProgramApi:
         # supplies current action citations; it never exposes a script/native-reflection RPC.
         unit=next((u for u in snapshot['own_units'] if u['actor_id']==actor),{})
         extra=unit.get('tactical_state',{}).get('native_actions',[]) if self.platform else []
-        if actor not in self.actor_ids and operation not in extra and not (self._air_weapons(unit) and operation in (*ENGAGEMENTS,'release')):
+        if actor not in self.actor_ids and not self._platform_controls(unit) and operation not in extra and not (self._air_weapons(unit) and operation in (*ENGAGEMENTS,'release')):
             raise ProgramError('actor_outside_command_backend')
         row={key:snapshot[key] for key in ('schema_version','session_id','scene_generation','objective_generation','execution_profile_id')}
         row.update(command_id=command_id,actor_id=actor,source_snapshot_sequence=snapshot['snapshot_sequence'],max_snapshot_wall_age_ms=10000,

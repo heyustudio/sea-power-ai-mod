@@ -10,6 +10,7 @@ public static class PlatformControlChecks
     private static void Check(bool value,string label) {if (!value) throw new Exception("Platform controls: "+label);}
     public static void Run()
     {
+        MultiUnit();
         var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();var ship=new SeaPower.Vessel();side._taskforceUnits.Add(ship);
         var sensor=new SeaPower.SensorSystem();ship._obp._sensorSystems.Add(sensor);
         ship.AmmunitionNameToAmmunitionDictionary.Add("authored-air",new SeaPower.Ammunition { _ap=new SeaPower.AmmunitionParameters {_targetType=SeaPower.Ammunition.Target.AAW}});
@@ -151,5 +152,53 @@ public static class PlatformControlChecks
         Check(broker.TryStop(out _),"stop still releases the exact owned waypoint");
         Check(SeaPower.ObjectBase.ForeignPositionReads==0 && SeaPower.ObjectBase.ForeignIdentityReads==0,"target handles never expose target pose or identity");
         Console.WriteLine("Platform controls passed (authored doubles: speed, emissions, posture, unknown air/sub/land requests; not native effects).");
+    }
+
+    private static void MultiUnit()
+    {
+        var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();
+        var a=new SeaPower.Vessel();var b=new SeaPower.Vessel {Formation=new object()};var air=new SeaPower.Aircraft();
+        foreach (var actor in new SeaPower.ObjectBase[]{a,b,air})
+        {
+            side._taskforceUnits.Add(actor);
+            actor.AmmunitionNameToAmmunitionDictionary.Add("authored",new SeaPower.Ammunition());actor.AmmunitionAmountDictionary.Add("authored",4);
+        }
+        var game=Assembly.GetExecutingAssembly();
+        var source=new NativePlayerObservationSource(game,"multi-unit-test",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode);
+        var nav=new NativeSurfaceNavigation(game,source,requireExplicitSelection:true);
+        var engagement=new NativeSurfaceEngagement(game,source);var controls=new NativePlatformControls(game,source);
+        Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,(_,_)=>true),"arm owned-platform profile without a named or counted roster");
+        var capture=source.Capture();var row=capture.Observation!;
+        Check(Array.Exists(capture.Profile!.NativeSettings,s=>s.Value==NativeSurfaceNavigation.OwnedPlatformBackendCode) &&
+            !Array.Exists(capture.Profile.NativeSettings,s=>s.Code.StartsWith("command_actor",StringComparison.Ordinal)),"profile declares capability authority, not a frozen roster");
+        controls.ProjectCapabilities(row);nav.ProjectCapabilities(row);engagement.ProjectCapabilities(row);
+        var broker=new SurfaceCommandBroker(nav,engagement,controls:controls);broker.Retain(row,1000);
+        CommandEnvelope Fire(int index)
+        {
+            var unit=row.OwnUnits[index];var command=SurfaceCommandBrokerChecks.Command(row,"fire-"+index);
+            command.ActorId=unit.ActorId;command.Kind=CommandKind.EngageContact;command.NavigationPolicy=NavigationPolicy.Unspecified;
+            command.WeaponId=unit.SurfaceWeapons!.Entries[0].WeaponId;command.Rounds=1;return command;
+        }
+        for (int i=0;i<3;i++)
+        {
+            var cmd=Fire(i);
+            Check(broker.Submit(ContractJson.Encode(cmd),1001).Stage==FeedbackStage.Queued && broker.ApplyNext(1002) &&
+                broker.TryTakeFeedback(out var update) && update!.Stage==FeedbackStage.TaskAdmitted,"each ship and the airborne aircraft can retain a pending native request concurrently");
+        }
+        string first=row.OwnUnits[0].ActorId,second=row.OwnUnits[1].ActorId,flight=row.OwnUnits[2].ActorId;
+        Check(!engagement.TryRelease(second,engagement.Inspect(first).TaskId,out _) && b._currentEngageTasks.Count==1,"one member cannot cancel another member's task");
+        a._currentEngageTasks[0]._shotsToFire=0;
+        Check(broker.PollNative() && a._currentEngageTasks.Count==0 && b._currentEngageTasks.Count==1 && air._currentEngageTasks.Count==1,
+            "one completed engagement leaves the other live requests alone");
+        Check(broker.TryStop(out _) && b._currentEngageTasks.Count==0 && air._currentEngageTasks.Count==0,"stop cleans every active unit separately");
+        for (int i=1;i<ContractValidation.MaximumPlatformRequests;i++)
+        {
+            var cmd=Fire(0);
+            Check(engagement.TryStart(row.SceneGeneration,first,null,cmd.WeaponId,1,out string task,out _,cmd.Waypoints![0]) &&
+                engagement.TryRelease(first,task,out _),"only the issuing unit spends a request");
+        }
+        Check(engagement.CaptureWeapons(row.SceneGeneration,first).RemainingRequestBudget==0 &&
+            engagement.CaptureWeapons(row.SceneGeneration,second).RemainingRequestBudget==63 && engagement.CanStart(row.SceneGeneration,flight,out _),
+            "exhaustion on one ship does not spend the other ship's or aircraft's budget");
     }
 }

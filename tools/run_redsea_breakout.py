@@ -11,7 +11,6 @@ from tools import run_terra_commander as terra
 from tools.game_paths import find_game_dir
 from tools.native_experiment import install_surface_bridge, require_stopped_game, rollback, sha256
 from tools.surface_player_bridge import surface_preflight
-from sea_power_ai.game_reference import ini_sections
 
 MISSION = Path('Sea Power_Data/StreamingAssets/original/missions/Intro/01 Red Sea Breakout 1988.ini')
 BUNDLE = ROOT/'adapter/SeaPowerAi.PlayerBridge/bin/Release/net472'
@@ -42,8 +41,6 @@ def run(args):
         recipe=json.loads(args.replay_recipe.read_text(encoding='utf-8'))
         if recipe.get('scenario')!='Red Sea Breakout':raise ValueError('red_sea_startup_recipe_required')
     preflight=surface_preflight(game,BUNDLE)
-    description=ini_sections(game/MISSION).get('Language_en',{}).get('Description','').replace('\\n','\n')
-    if not description:raise ValueError('published_scenario_description_unavailable')
     settings=terra.read_settings(args.config)
     if (settings.reasoning_effort,settings.interval_sim_s)!=('medium',60):raise ValueError('medium_60_sim_s_required')
     run_dir=args.attempt.resolve();run_dir.mkdir(mode=0o700,parents=True,exist_ok=False)
@@ -51,21 +48,20 @@ def run(args):
         runtime=steam/'steamapps/common/SteamLinuxRuntime_4/_v2-entry-point',proton=steam/'steamapps/common/Proton - Experimental/proton',
         output=run_dir/'trace.jsonl',stop_file=run_dir/'stop.request',ui_evidence=run_dir/'ui',
         replay_recipe=args.replay_recipe.resolve() if args.replay_recipe is not None else None,ui_ready_file=None,
-        manual_start=args.manual_start,start_objectives=(GOAL,'USS Yorktown must survive'),scenario_description=description,
+        manual_start=args.manual_start,start_objectives=(GOAL,'USS Yorktown must survive'),start_actor_names=('Yorktown CG-48',),
         live=True,live_model=True,live_engagement=True,engagement_kind='platform',engagement_target_permission='reported-hostile',
-        live_radio_identification=True,command_actor_name='Yorktown CG-48',maximum_command_actors=1,maximum_program_commands=12,
+        live_radio_identification=True,maximum_command_actors=1,maximum_program_commands=12,
         maximum_planner_requests=59,maximum_output_tokens=16384,maximum_total_tokens=2_800_000,request_timeout_s=45,
         seconds=3600,stop_at_sim_s=3490,observe_after_reviews_sim_s=0,stop_on_objective=GOAL,config=args.config,mission_session=True)
     terra.native_host.validate_run(options)
     protected={p:sha256(p) for p in (game/MISSION,user/'usersettings.ini',*user.joinpath('saves').rglob('*')) if p.is_file()}
     old_logs={p.name:(p.stat().st_size,p.stat().st_mtime_ns) for p in (game/'Sea Power_Data/Logs').iterdir() if p.is_file()}
-    write(run_dir/'plan.json',dict(mission_path=str(MISSION),mission_sha256=protected[game/MISSION],actor=options.command_actor_name,
+    write(run_dir/'plan.json',dict(mission_path=str(MISSION),mission_sha256=protected[game/MISSION],expected_start_actors=options.start_actor_names,
         simulation_rate=1,stop_at_sim_s=options.stop_at_sim_s,wall_watchdog_s=options.seconds,terminal_objective=GOAL,
         maximum_reviews=options.maximum_planner_requests,maximum_reserved_tokens=options.maximum_total_tokens,
         maximum_output_tokens_per_review=options.maximum_output_tokens,plugin_files=preflight['plugin_files'],
         session='one mission; stable briefing prefix, up to four retained turns, compacted historical checkpoint; Azure default caching',
-        startup='operator selects scenario at 1x; verified by native reports' if options.manual_start else 'verified local replay',
-        fallback_briefing_source='published scenario description'))
+        startup='operator selects scenario at 1x; verified by native reports' if options.manual_start else 'verified local replay'))
     manifest=run_dir/'install.json'
     try:
         install_surface_bridge(game,LOADER,BUNDLE,manifest)

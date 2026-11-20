@@ -128,10 +128,27 @@ def intent_mode(profile):return objective_mode(profile) or briefing_mode(profile
 
 
 def validate_briefing(value):
-    fields(value,{'known','source','reason_code','text_chunks'})
+    fields(value,{'known','source','reason_code','text_chunks'},{'scenario_description_chunks','initial_orders_chunks','briefing_text_panes'})
     chunks=value['text_chunks']
-    if type(value['known']) is not bool or value['source'] not in ('native_side_cache','native_start_orders','published_scenario_description') or not token(value['reason_code']) or type(chunks) is not list or len(chunks)>64 or (not value['known'] and chunks):
+    if type(value['known']) is not bool or value['source'] not in ('native_side_cache','native_start_orders','published_scenario_description') or not token(value['reason_code']) or (not value['known'] and chunks):
         raise TransportError('invalid_mission_briefing')
+    validate_briefing_chunks(chunks,value['known'])
+    for key in ('scenario_description_chunks','initial_orders_chunks'):
+        if key in value:validate_briefing_chunks(value[key],True)
+    if 'briefing_text_panes' in value:
+        panes=value['briefing_text_panes']
+        if type(panes) is not list or not 1<=len(panes)<=2 or any(not briefing_pane_path(pane) for pane in panes):
+            raise TransportError('invalid_briefing_pane')
+
+
+def briefing_pane_path(path):
+    return (display_text(path) and '\\' not in path and ':' not in path
+            and path.lower().startswith(('missions/','campaigns/')) and path.lower().endswith(('.xml','.xaml'))
+            and not {'','.','..'}.intersection(path.split('/')))
+
+
+def validate_briefing_chunks(chunks,known):
+    if type(chunks) is not list or len(chunks)>64:raise TransportError('invalid_mission_briefing')
     total=0
     for chunk in chunks:
         if type(chunk) is not str or not chunk or any((ord(c)<32 or 127<=ord(c)<=159) and c not in '\n\r\t' for c in chunk):raise TransportError('invalid_briefing_text')
@@ -139,7 +156,7 @@ def validate_briefing(value):
         except UnicodeError:raise TransportError('invalid_briefing_text') from None
         if units>128:raise TransportError('briefing_chunk_limit')
         total+=units
-    if total>8192 or (value['known'] and not ''.join(chunks).strip()):raise TransportError('briefing_text_limit')
+    if total>8192 or (known and not ''.join(chunks).strip()):raise TransportError('briefing_text_limit')
 
 
 def validate_areas(value):

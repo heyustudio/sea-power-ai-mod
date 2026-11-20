@@ -6,6 +6,7 @@ import uuid
 
 from .command_program import DEFAULT_CLEANUP_WALL_MS,DEFAULT_MAX_SIM_S,DEFAULT_MAX_WALL_MS,MAX_WAIT_SIM_S,Execution,ProgramError,compile_program
 from .battlefield import battlefield_review
+from .mission_briefing import load_published_briefing, opening_briefing
 from .contact_motion import ContactMotionHistory
 from .program_surface import MOTION_HISTORY_FRAMES,SurfaceProgramApi
 from .readonly_bridge import CONTACT_AFFILIATIONS
@@ -45,7 +46,7 @@ class ReviewTicket:
 
 class TheaterSession:
     """One host owner; a routine review never expires or restarts accepted programs."""
-    def __init__(self,native_session,*,interval_sim_s=60,directives='Follow the current native mission orders and objectives.',maximum_program_commands=16,reference=None,scenario_description=None):
+    def __init__(self,native_session,*,interval_sim_s=60,directives='Follow the current native mission orders and objectives.',maximum_program_commands=16,reference=None,briefing_root=None):
         self.native=native_session;self.interval=interval_sim_s;self.directives=directives
         self.api=None;self.epoch=None;self.executions={};self.replacements={};self.artifacts={}
         self.maximum_program_commands=maximum_program_commands
@@ -56,8 +57,15 @@ class TheaterSession:
         self.contact_motion=ContactMotionHistory()
         self.last_review_contacts=None
         self.reference=reference;self.track_marks={};self.reference_queries=[]
-        self.scenario_description=scenario_description
+        self.briefing_root=briefing_root;self.pane_paths=();self.pane_text=None
         self.last_battlefield_event=0
+
+    def opening_briefing(self,snapshot):
+        briefing=snapshot.get('mission_briefing',{})
+        paths=tuple(briefing.get('briefing_text_panes',()))
+        if paths!=self.pane_paths:
+            self.pane_paths=paths;self.pane_text=load_published_briefing(self.briefing_root,paths)
+        return opening_briefing(briefing,self.pane_text)
 
     def _event(self,kind,simulation_s,**values):
         self.event_sequence+=1;self.events.append({'sequence':self.event_sequence,'simulation_s':simulation_s,'event':kind,**values})
@@ -84,12 +92,13 @@ class TheaterSession:
                 self.last_battlefield_event=0
                 self.track_marks.clear()
                 self.reference_queries=[]
+                self.pane_paths=();self.pane_text=None
             self.epoch=epoch
             if self.track_marks:
                 self.track_marks={c['track_id']:self.track_marks[c['track_id']] for c in row['contacts'] if c['track_id'] in self.track_marks}
             self.contact_motion.observe(row)
             if self.api is not None and (not self.motion_samples or row['simulation_s']>self.motion_samples[-1][0]):
-                self.motion_samples.append((row['simulation_s'],{u['actor_id']:dict(u['position']) for u in row['own_units'] if u['actor_id'] in self.api.actor_ids and u.get('position') is not None}))
+                self.motion_samples.append((row['simulation_s'],{u['actor_id']:dict(u['position']) for u in row['own_units'] if self.api.commands(u) and u.get('position') is not None}))
         elif message.kind==MessageKind.FEEDBACK:
             event=SurfaceProgramApi.feedback(row)
             for execution in self.executions.values():execution.receive(event)
@@ -175,6 +184,9 @@ class TheaterSession:
                 'limitations':'One logical group with one or explicitly armed two independent surface actors. Engagement and radio_identify are available ONLY in their declared separately armed single-actor profiles. No formation/speed/aircraft launch/stock VID or arbitrary target-object/identity-reveal APIs. Local arrival, a radio reply or program completion is not mission victory.'}}
         if self.api.engagement_mode==SALVO_MODE:
             context['engagement_profile']['target_selection']='Propose engage_contact only for currently positioned, reported-hostile tracks whose controlled-side classification supports a surface vessel. A controlled-side classification.label is required; the identified flag alone, proximity or motion is not a class or domain report. If surface domain remains unclear, defer engagement. A label does not guarantee native admission.'
+        if not self.api.platform:
+            context['opening_mission']=self.opening_briefing(snapshot)
+            context['current_snapshot']={key:value for key,value in snapshot.items() if key!='mission_briefing'}
         ticket=ReviewTicket(uuid.uuid4().hex,self.epoch,snapshot['simulation_s'],self.event_sequence,context,groups if self.api.platform else None)
         self.last_review_contacts=(snapshot['simulation_s'],contacts)
         self.pending_review=ticket;self.next_review=snapshot['simulation_s']+self.interval

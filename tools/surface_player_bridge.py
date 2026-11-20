@@ -12,7 +12,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'src'))
 from tools.native_experiment import PLAYER_BRIDGE_FILES,install_surface_bridge,require_stopped_game,rollback
 from tools.player_observer import preflight,prepare_launch
-from sea_power_ai.surface_bridge import BACKEND,GROUP_BACKEND,GUIDED_MODE,SALVO_MODE,PLATFORM_MODE
+from sea_power_ai.surface_bridge import BACKEND,GROUP_BACKEND,OWNED_PLATFORM_BACKEND,GUIDED_MODE,SALVO_MODE,PLATFORM_MODE
 from sea_power_ai.readonly_bridge import display_text
 
 
@@ -31,19 +31,20 @@ def prepare_surface_launch(args,port,key):
     actors=getattr(args,'maximum_command_actors',1)
     if type(actors) is not int or actors not in (1,2):raise ValueError('one_or_two_surface_command_actors_required')
     point=getattr(args,'live_engagement',False)
-    radio=getattr(args,'live_radio_identification',False)
-    if radio and actors!=1:raise ValueError('single_actor_radio_profile_required')
-    permission=getattr(args,'engagement_target_permission','reported-hostile')
-    if point and (actors!=1 or permission not in ('reported-hostile','known-unidentified')):raise ValueError('explicit_single_actor_engagement_profile_required')
     actor_name=getattr(args,'command_actor_name',None);kind=getattr(args,'engagement_kind','point')
-    if actor_name is not None and (actors!=1 or not display_text(actor_name)):raise ValueError('unique_owned_actor_name_required')
+    platform=point and kind=='platform'
+    radio=getattr(args,'live_radio_identification',False)
+    if radio and actors!=1 and not platform:raise ValueError('single_actor_radio_profile_required')
+    permission=getattr(args,'engagement_target_permission','reported-hostile')
+    if point and ((actors!=1 and not platform) or permission not in ('reported-hostile','known-unidentified')):raise ValueError('explicit_single_actor_engagement_profile_required')
+    if actor_name is not None and (platform or actors!=1 or not display_text(actor_name)):raise ValueError('unique_owned_actor_name_required')
     if kind not in ('point','contact','surface-salvo','platform') or (point and kind not in ('point','platform') and permission!='reported-hostile'):raise ValueError('guided_profile_requires_reported_hostile')
     if type(port) is not int or not 1<=port<=65535 or type(key) is not bytes or len(key)!=32:raise ValueError('invalid_private_surface_bootstrap')
     surface_preflight(args.game_dir,args.plugin_dir)
     command,game,environment,log,output=prepare_launch(args,plugin_files=PLAYER_BRIDGE_FILES,plugin_name='SeaPowerAi.PlayerBridge')
     for name in list(environment):
         if name.startswith('SPAI_PLAYER_OBSERVER'):del environment[name]
-    environment.update(SPAI_PLAYER_OBSERVER='disabled',SPAI_SURFACE_COMMANDS=GROUP_BACKEND if actors==2 else BACKEND,SPAI_SURFACE_COMMAND_CONSENT='yes',
+    environment.update(SPAI_PLAYER_OBSERVER='disabled',SPAI_SURFACE_COMMANDS=OWNED_PLATFORM_BACKEND if platform else GROUP_BACKEND if actors==2 else BACKEND,SPAI_SURFACE_COMMAND_CONSENT='yes',
                        SPAI_SURFACE_PORT=str(port),SPAI_SURFACE_KEY=base64.b64encode(key).decode('ascii'),SPAI_SURFACE_SECONDS=str(args.seconds),
                        SPAI_SURFACE_STOP_FILE='Z:'+str(args.stop_file.resolve()).replace('/','\\'))
     if getattr(args,'player_objectives',False):environment['SPAI_SURFACE_OBJECTIVES']='ui-visible-v0'

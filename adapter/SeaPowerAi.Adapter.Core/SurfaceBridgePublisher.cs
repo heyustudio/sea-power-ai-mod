@@ -52,13 +52,14 @@ public sealed class SurfaceBridgePublisher : IDisposable
         if (capture.State==CaptureState.Snapshot)
         {
             var row=capture.Observation!;var declaration=capture.Profile!;
-            bool backend=false,actor=false;
+            bool backend=false,actor=false,ownedPlatform=false;
             foreach (var setting in declaration.NativeSettings)
             {
                 if (setting.Code=="command_backend" && setting.Known && (setting.Value==NativeSurfaceNavigation.BackendCode || setting.Value==NativeSurfaceNavigation.GroupBackendCode)) backend=true;
+                if (setting.Code=="command_backend" && setting.Known && setting.Value==NativeSurfaceNavigation.OwnedPlatformBackendCode) ownedPlatform=true;
                 if ((setting.Code=="command_actor_id" || setting.Code=="command_actor_ids") && setting.Known && setting.Value!=null) actor=true;
             }
-            if (!backend || !actor || capture.CapturedWallMilliseconds<0 || ContractValidation.Profile(declaration)!=null ||
+            if (!(backend && actor || ownedPlatform) || capture.CapturedWallMilliseconds<0 || ContractValidation.Profile(declaration)!=null ||
                 ContractValidation.Observation(row,true)!=null || row.ExecutionProfileId!=declaration.ProfileId) throw new InvalidDataException("invalid_surface_capture");
             broker.Retain(row,capture.CapturedWallMilliseconds);
             if (profile!=declaration.ProfileId)

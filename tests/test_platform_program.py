@@ -9,7 +9,7 @@ from sea_power_ai.battlefield import contact_view,unit_view
 from sea_power_ai.command_program import Execution,OperationFeedback,ProgramError,compile_program
 from sea_power_ai.game_reference import GameReference
 from sea_power_ai.program_surface import SurfaceProgramApi
-from sea_power_ai.surface_bridge import PLATFORM_MODE,RADIO_MODE,SurfaceSession
+from sea_power_ai.surface_bridge import OWNED_PLATFORM_BACKEND,PLATFORM_MODE,RADIO_MODE,SurfaceSession
 from sea_power_ai.terra_provider import TerraClient,TerraSettings
 from sea_power_ai.theater import TheaterSession
 from sea_power_ai.transport import MessageKind
@@ -31,6 +31,33 @@ def platform_fixture():
 
 
 class PlatformProgramTests(unittest.TestCase):
+    def test_owned_platform_program_budget_and_engagement_wait_are_per_unit(self):
+        profile,row=platform_fixture()
+        profile['native_settings']=[s for s in profile['native_settings'] if s['code']!='command_actor_id']
+        next(s for s in profile['native_settings'] if s['code']=='command_backend')['value']=OWNED_PLATFORM_BACKEND
+        ship=row['own_units'][0];air=copy.deepcopy(ship);air.pop('platform_controls')
+        air.update(actor_id='actor-2',kind=3,formation_control=0,movement_owner=0,movement_owner_reason_code='controller_not_mapped',
+                   speed={'availability':1,'reason':2},maximum_speed_knots=None,navigation={'availability':1,'reason':2},maximum_waypoints=0)
+        air['surface_weapons']['entries'][0]['weapon_id']='weapon-air';row['own_units'].append(air)
+        session=SurfaceSession(HASH);session.consume(frame(MessageKind.PROFILE,profile));session.consume(frame(MessageKind.OBSERVATION,row))
+        api=SurfaceProgramApi(profile);scope=api.scope(row)
+        self.assertEqual(scope.actors,{'actor-1','actor-2'});self.assertEqual(api.actor_ids,set())
+        def attack(actor,weapon,result):
+            return dict(type='call',operation='engage_contact',actor_id=actor,weapon_id=weapon,rounds=1,
+                        track_id=row['contacts'][0]['track_id'],result=result)
+        program=dict(format_version=1,program_id='mixed',version=1,group_id='group-1',actor_ids=['actor-1','actor-2'],
+            purpose='Exercise matching unit command caps',requirements=['engage_contact'],body=dict(type='sequence',steps=[
+                attack('actor-1','weapon-1','first'),attack('actor-2','weapon-air','other'),attack('actor-1','weapon-1','over')]))
+        run=Execution(compile_program(program,scope),api,row,0,max_commands=1)
+        a=json.loads(run.advance(row,1).payload)
+        run.receive(OperationFeedback(a['command_id'],'admitted','engagement-1'))
+        b=json.loads(run.advance(row,2).payload)
+        self.assertEqual((a['actor_id'],b['actor_id']),('actor-1','actor-2'))
+        run.receive(OperationFeedback(b['command_id'],'admitted','engagement-2'))
+        run.receive(OperationFeedback(a['command_id'],'completed','engagement-1',resource_released=True))
+        self.assertIsNone(run.advance(row,3));self.assertEqual(run.results['over'].reason,'unit_program_command_budget_exceeded')
+        self.assertEqual(run.summary()['ordinary_commands_by_unit'],{'actor-1':1,'actor-2':1})
+
     def test_contact_motion_summary_keeps_estimates_and_omits_unknown_confidence(self):
         _,row=platform_fixture();contact=row['contacts'][0]
         ellipse=dict(semi_major_nmi=1.5,semi_minor_nmi=.5,major_axis_true_deg=90,confidence_probability=None)
@@ -216,7 +243,8 @@ class PlatformProgramTests(unittest.TestCase):
         self.assertIn('engage_contact:',body['instructions']);self.assertIn('32 rounds per engagement',body['instructions'])
         sent=json.loads(body['input'][0]['content'])
         self.assertEqual(sent['battlefield'],field);self.assertNotIn('actions',sent)
-        self.assertEqual(sent['limits'],{'engagements_remaining':64})
+        self.assertNotIn('limits',sent)
+        self.assertEqual(sent['battlefield']['under_command'][0]['units'][0]['engagement_requests_remaining'],64)
         track=field['contacts'][0]['track_id']
         theater.accept_review(ticket,dict(review_summary='Assess contact',group_updates=[],track_marks=[dict(track_id=track,affiliation='hostile')],reference_queries=['TM']),2)
         later=copy.deepcopy(row);later['simulation_s']+=60;later['snapshot_sequence']+=1

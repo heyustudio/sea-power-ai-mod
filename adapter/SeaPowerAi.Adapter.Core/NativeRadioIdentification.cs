@@ -44,7 +44,7 @@ public sealed class NativeRadioIdentification
             ?? throw new MissingMethodException("radio_"+name);
     private object? Caller(long scene,string actorId)
     {
-        if (!source.RadioIdentificationEnabled || !source.IsSingleSurfaceCommandActor(scene,actorId)) return null;
+        if (!source.RadioIdentificationEnabled || !source.CommandsSurfaceActor(scene,actorId)) return null;
         object? actor=source.ResolveControlledActor(scene,actorId);
         return actor!=null && vessel.IsInstanceOfType(actor) && !submarine.IsInstanceOfType(actor) &&
             (bool)controllable.Read(actor)! && (bool)hasControl.Read(actor)! && (bool)isUnit.Invoke(actor,null)! ? actor : null;
@@ -54,7 +54,7 @@ public sealed class NativeRadioIdentification
     {
         if (!source.RadioIdentificationEnabled) return;
         foreach (var actor in observation.OwnUnits)
-            if (actor.Kind==UnitKind.Surface && source.IsSingleSurfaceCommandActor(observation.SceneGeneration,actor.ActorId))
+            if (actor.Kind==UnitKind.Surface && source.CommandsSurfaceActor(observation.SceneGeneration,actor.ActorId))
             {
                 bool eligible=CanRequest(observation.SceneGeneration,actor.ActorId);
                 actor.RadioIdentify=new ActionCapability {Availability=eligible ? Availability.Eligible : Availability.Unavailable,

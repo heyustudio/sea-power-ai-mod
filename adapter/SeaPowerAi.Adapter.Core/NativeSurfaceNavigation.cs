@@ -34,6 +34,7 @@ public sealed class NativeSurfaceNavigation
 {
     public const string BackendCode="surface-navigation-v0";
     public const string GroupBackendCode="surface-group-navigation-v1";
+    public const string OwnedPlatformBackendCode="owned-platform-v1";
     public const int MaximumCommandActors=2;
     public const int MaximumRootConnections=64;
     private readonly NativePlayerObservationSource source;
@@ -247,6 +248,14 @@ public sealed class NativeSurfaceNavigation
         reason="independent_surface_actor_eligible";return true;
     }
     public bool TrySelectActor(long sceneGeneration,string actorId,out string reason)=>TrySelectActors(sceneGeneration,new[] {actorId},out reason);
+    public bool TrySelectOwnedPlatform(ObservationEnvelope observation,Func<long,string,bool> canBootstrap)
+    {
+        AssertThread();
+        foreach (var actor in observation.OwnUnits)
+            if (canBootstrap(observation.SceneGeneration,actor.ActorId) && source.ConfigureOwnedPlatform(observation.SceneGeneration))
+            {selectedScene=observation.SceneGeneration;return true;}
+        return false;
+    }
     public bool TrySelectFromObservation(ObservationEnvelope observation,int count,string? displayName,out string reason,Func<long,string,bool>? alternate=null)
     {
         AssertThread();reason="command_actor_unavailable";
@@ -308,7 +317,7 @@ public sealed class NativeSurfaceNavigation
         if (!explicitSelectionRequired || observation.SceneGeneration!=selectedScene) return;
         foreach (var actor in observation.OwnUnits)
         {
-            if (Array.IndexOf(selectedActors,actor.ActorId)<0 || actor.Kind!=UnitKind.Surface) continue;
+            if (actor.Kind!=UnitKind.Surface || (!source.CommandsOwnedPlatform(observation.SceneGeneration) && Array.IndexOf(selectedActors,actor.ActorId)<0)) continue;
             object? nativeActor=source.ResolveControlledActor(observation.SceneGeneration,actor.ActorId);
             if (nativeActor==null) continue;
             actor.FormationControl=formation.Read(nativeActor)==null ? FormationControl.Independent : FormationControl.Unknown;
@@ -343,9 +352,10 @@ public sealed class NativeSurfaceNavigation
     public bool TryStart(long sceneGeneration,string actorId,GeoPoint waypoint,out string taskId,out string reason)
     {
         AssertThread();taskId="";reason="unverified";
-        if (explicitSelectionRequired && (Array.IndexOf(selectedActors,actorId)<0 || selectedScene!=sceneGeneration)) {reason="actor_outside_command_profile";return false;}
+        bool platform=source.CommandsOwnedPlatform(sceneGeneration);
+        if (explicitSelectionRequired && (selectedScene!=sceneGeneration || (!platform && Array.IndexOf(selectedActors,actorId)<0))) {reason="actor_outside_command_profile";return false;}
         if (owned.ContainsKey(actorId)) {reason="owned_navigation_already_present";return false;}
-        if (owned.Count>=MaximumCommandActors) {reason="owned_navigation_actor_limit";return false;}
+        if (owned.Count>=(platform ? ContractValidation.MaximumOwnUnits : MaximumCommandActors)) {reason="owned_navigation_actor_limit";return false;}
         if (waypoint==null || waypoint.ExtensionData!=null || double.IsNaN(waypoint.LatitudeDegrees) || double.IsNaN(waypoint.LongitudeDegrees) ||
             waypoint.LatitudeDegrees< -90 || waypoint.LatitudeDegrees>90 || waypoint.LongitudeDegrees< -180 || waypoint.LongitudeDegrees>180)
         {reason="invalid_waypoint";return false;}

@@ -31,20 +31,22 @@ def terminal_objective(snapshot, text):
     return matches[0] if len(matches)==1 and matches[0]['state'] in (2,3,4) else None
 
 
-def native_start_ready(snapshot,actor_name,expected_objectives):
+def native_start_ready(snapshot,actor_names,expected_objectives):
     if snapshot['simulation_rate']!=1 or snapshot['simulation_s']>30:
         return False
     goals=snapshot.get('player_objectives',{})
     if not goals.get('known'):return False
     active={''.join(goal['text_chunks']) for goal in goals['entries'] if goal['state']==1}
-    return set(expected_objectives)<=active and any(unit.get('identity',{}).get('display_name')==actor_name for unit in snapshot['own_units'])
+    expected=(actor_names,) if isinstance(actor_names,str) else actor_names
+    return set(expected_objectives)<=active and set(expected)<={unit.get('identity',{}).get('display_name') for unit in snapshot['own_units']}
 
 
 async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='native',stop_notifier=None):
     orders={}
-    if getattr(args,'scenario_description',None):orders['scenario_description']=args.scenario_description
-    if getattr(args,'engagement_kind',None)=='platform' and getattr(args,'game_dir',None) is not None:
-        orders['reference']=GameReference(args.game_dir/'Sea Power_Data/StreamingAssets/original')
+    if getattr(args,'game_dir',None) is not None:
+        original=args.game_dir/'Sea Power_Data/StreamingAssets/original'
+        orders['briefing_root']=original
+        if getattr(args,'engagement_kind',None)=='platform':orders['reference']=GameReference(original)
     theater=TheaterSession(native,interval_sim_s=provider.settings.interval_sim_s,maximum_program_commands=getattr(args,'maximum_program_commands',4),**orders)
     receive=asyncio.create_task(endpoint.inbox.get());planning=None;ticket=None
     ui_ready=False;pid=None;completed_reviews=0;stopping_at=None;stop_sent=False;commands_sent=0
@@ -102,7 +104,8 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
             snapshot=native.knowledge()
             if manual_start and not ui_ready and snapshot is not None and not stop_sent:
                 if snapshot['simulation_s']>30:raise ValueError('manual_start_opening_window_missed')
-                if native_start_ready(snapshot,args.command_actor_name,args.start_objectives):
+                names=getattr(args,'start_actor_names',None) or (args.command_actor_name,)
+                if native_start_ready(snapshot,names,args.start_objectives):
                     ui_ready=True;trace({'event':'native_episode_active','verified_by':'owned_actor_and_active_objectives','simulation_s':snapshot['simulation_s']})
             if snapshot is not None and ui_ready and not stop_sent and stopping_at is None:
                 last_objectives=snapshot.get('player_objectives')
@@ -197,8 +200,9 @@ async def run(args):
     if type(tail) is not int or not 0<=tail<=180:raise ValueError('bounded_post_review_observation_required')
     if not 1<=args.maximum_program_commands<=16:raise ValueError('bounded_terra_program_commands_required')
     if type(args.maximum_command_actors) is not int or args.maximum_command_actors not in (1,2):raise ValueError('one_or_two_surface_command_actors_required')
-    if getattr(args,'live_engagement',False) and args.maximum_command_actors!=1:raise ValueError('first_engagement_profile_requires_one_actor')
-    if getattr(args,'live_radio_identification',False) and args.maximum_command_actors!=1:raise ValueError('first_radio_profile_requires_one_actor')
+    platform=getattr(args,'engagement_kind',None)=='platform' and getattr(args,'live_engagement',False)
+    if not platform and getattr(args,'live_engagement',False) and args.maximum_command_actors!=1:raise ValueError('first_engagement_profile_requires_one_actor')
+    if not platform and getattr(args,'live_radio_identification',False) and args.maximum_command_actors!=1:raise ValueError('first_radio_profile_requires_one_actor')
     if any(not isinstance(getattr(args,name,None),Path) for name in ('game_dir','plugin_dir','steam_dir','runtime','proton','output','stop_file','ui_evidence')):raise ValueError('explicit_native_paths_required')
     args.mission_briefing=True;args.player_objectives=True
     if getattr(args,'dismiss_mission_popups',None) is None:args.dismiss_mission_popups=getattr(args,'engagement_kind',None)=='platform'
@@ -216,6 +220,9 @@ def main():
     workflow=parser.add_mutually_exclusive_group()
     workflow.add_argument('--replay-recipe',type=Path)
     workflow.add_argument('--ui-ready-file',type=Path,help='Fresh verified Active replay receipt while learning a new scenario startup; does not itself automate or authorize gameplay input.')
+    workflow.add_argument('--manual-start',action='store_true',help='Wait for the operator or startup automation; verify expected owned names and objectives before starting Terra.')
+    parser.add_argument('--start-actor-name',action='append',dest='start_actor_names',help='Expected owned display name for native startup verification (repeatable, not an authority limit).')
+    parser.add_argument('--start-objective',action='append',dest='start_objectives',help='Expected active objective for native startup verification (repeatable).')
     parser.add_argument('--live',action='store_true');parser.add_argument('--live-model',action='store_true')
     parser.add_argument('--dismiss-mission-popups',action=argparse.BooleanOptionalAction,default=None,
                         help='Capture and close native informational mission popups (default for platform). Leave result and other dialogs alone.')
@@ -225,13 +232,13 @@ def main():
                         help='After the final review, let the accepted program run for up to 180 simulated seconds without more model calls.')
     parser.add_argument('--stop-on-objective',help='Stop when this exact released objective title is terminal; does not change planning or claim mission victory.')
     parser.add_argument('--stop-at-sim-s',type=int,help='Cleanly stop at an absolute simulated-time ceiling, up to 3500 seconds.')
-    parser.add_argument('--maximum-program-commands',type=int,default=4)
-    parser.add_argument('--maximum-command-actors',type=int,choices=(1,2),default=1,help='Freeze one actor by default; 2 explicitly arms a group of two eligible independent surface actors.')
+    parser.add_argument('--maximum-program-commands',type=int,default=4,help='Ordinary commands per unit per program in platform mode; per program in legacy profiles.')
+    parser.add_argument('--maximum-command-actors',type=int,choices=(1,2),default=1,help='Legacy navigation roster only. Platform mode uses current owned capabilities, not a fixed count.')
     parser.add_argument('--live-engagement',action='store_true',help='Separately arm the selected finite native game engagement profile.')
     parser.add_argument('--live-radio-identification',action='store_true',help='Separately arm one explicit radio-identification attempt; may disclose the caller and requires applicable live authorization.')
     parser.add_argument('--engagement-kind',choices=('point','contact','surface-salvo','platform'),default='point',
                         help='Contact modes use a reported-hostile plot; surface-salvo explicitly enables bounded multi-round surface requests.')
-    parser.add_argument('--command-actor-name',help='Select a unique current owned display name at bootstrap, then bind its opaque actor ID; no UI selection or fallback.')
+    parser.add_argument('--command-actor-name',help='Legacy single-actor profile: bind a unique owned display name at bootstrap; no UI selection or fallback.')
     parser.add_argument('--engagement-target-permission',choices=('reported-hostile','known-unidentified'),default='reported-hostile',help='Known-unidentified additionally permits an uncertain side-plot contact, never a reported friendly/neutral.')
     parser.add_argument('--maximum-total-tokens',type=int,default=600000);parser.add_argument('--maximum-output-tokens',type=int,default=32768)
     parser.add_argument('--request-timeout-s',type=int,default=180)

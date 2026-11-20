@@ -10,8 +10,12 @@ from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 from sea_power_ai.terra_provider import ProviderError,TerraClient,TerraSettings,read_settings
-from sea_power_ai.surface_bridge import SALVO_MODE
+from sea_power_ai.surface_bridge import SALVO_MODE,SurfaceSession
+from sea_power_ai.theater import TheaterSession
+from sea_power_ai.transport import MessageKind
 from test_command_program import example
+from test_platform_program import platform_fixture
+from test_readonly_bridge import HASH,frame
 from test_theater import review
 
 
@@ -29,6 +33,37 @@ class FakeClient(TerraClient):
 
 
 class TerraProviderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stock_opening_sources_reach_system_prompt_and_later_intel_stays_live(self):
+        profile,row=platform_fixture()
+        profile['native_settings'].append({'code':'mission_briefing','known':True,'value':'native-side-intent-v1'})
+        row.update(objective_generation=1,mission_briefing=dict(known=True,source='native_side_cache',reason_code='native_side_cache',
+            text_chunks=['Opening orders.'],scenario_description_chunks=['Short description.'],initial_orders_chunks=['Opening orders.'],
+            briefing_text_panes=['missions/Example/Orders.xml']))
+        payload=response({'review_summary':'Continue.','session_memory':'No changes.','group_updates':[],'track_marks':[],'reference_queries':[]})
+        client=FakeClient(payload,live=True,mission_session=True)
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);pane=root/'missions/Example/Orders.xml';pane.parent.mkdir(parents=True)
+            pane.write_text('<TextBlock Text="Published scenario briefing."/>',encoding='utf-8')
+            theater=TheaterSession(SurfaceSession(HASH),briefing_root=root)
+            theater.ingest(frame(MessageKind.PROFILE,profile),0);theater.ingest(frame(MessageKind.OBSERVATION,row),0)
+            first=theater.begin_review()
+            result=await client.review(first.context,mission_key=first.epoch)
+            prompt=client.body['instructions']
+            self.assertIn('Scenario description:\nShort description.\n\nPublished briefing:\nPublished scenario briefing.\n\nInitial orders for your side:\nOpening orders.',prompt)
+            self.assertEqual(prompt.count('Opening orders.'),1)
+            self.assertNotIn('Published scenario briefing.',client.body['input'][-1]['content'])
+            self.assertNotIn('Orders.xml',json.dumps(client.body))
+            theater.accept_review(first,result.review,0)
+            row.update(snapshot_sequence=row['snapshot_sequence']+1,simulation_s=row['simulation_s']+60,objective_generation=2,
+                mission_reports=[{'kind':'intel','text_chunks':['New released intelligence.']}])
+            row['mission_briefing']['text_chunks']=['Revised mission orders.']
+            theater.ingest(frame(MessageKind.OBSERVATION,row),60000)
+            second=theater.begin_review();await client.review(second.context,mission_key=second.epoch)
+            self.assertEqual(client.body['instructions'],prompt)
+            live=json.loads(client.body['input'][-1]['content'])['battlefield']['mission']
+            self.assertEqual(live['updated_briefing'],'Revised mission orders.')
+            self.assertEqual(live['reports'][0]['text'],'New released intelligence.')
+
     async def test_mission_session_keeps_briefing_prefix_and_replaces_old_turns_with_checkpoint(self):
         def report(sequence,briefing):
             return {'battlefield':{'snapshot_sequence':sequence,'simulation_s':sequence*60,'mission':{'briefing':briefing},

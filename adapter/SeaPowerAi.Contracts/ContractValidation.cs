@@ -177,9 +177,31 @@ public static class ContractValidation
     public static string? Briefing(MissionBriefing? briefing)
     {
         if (briefing==null || briefing.ExtensionData!=null || (briefing.Source!="native_side_cache" && briefing.Source!="native_start_orders" && briefing.Source!="published_scenario_description") || !Token(briefing.ReasonCode) || briefing.TextChunks==null ||
-            briefing.TextChunks.Length>64 || (!briefing.Known && briefing.TextChunks.Length!=0)) return "invalid_mission_briefing";
+            (!briefing.Known && briefing.TextChunks.Length!=0)) return "invalid_mission_briefing";
+        if (briefing.BriefingTextPanes is string[] panes)
+        {
+            if (panes.Length<1 || panes.Length>2) return "invalid_briefing_pane";
+            foreach (var pane in panes) if (!BriefingPanePath(pane)) return "invalid_briefing_pane";
+        }
+        return BriefingText(briefing.TextChunks,briefing.Known) ??
+            (briefing.ScenarioDescriptionChunks==null ? null : BriefingText(briefing.ScenarioDescriptionChunks,true)) ??
+            (briefing.InitialOrdersChunks==null ? null : BriefingText(briefing.InitialOrdersChunks,true));
+    }
+
+    public static bool BriefingPanePath(string? path)
+    {
+        if (path==null || !DisplayText(path) || path.IndexOf('\\')>=0 || path.IndexOf(':')>=0 ||
+            (!path.StartsWith("missions/",StringComparison.OrdinalIgnoreCase) && !path.StartsWith("campaigns/",StringComparison.OrdinalIgnoreCase)) ||
+            (!path.EndsWith(".xml",StringComparison.OrdinalIgnoreCase) && !path.EndsWith(".xaml",StringComparison.OrdinalIgnoreCase))) return false;
+        foreach (var part in path.Split('/')) if (part=="" || part=="." || part=="..") return false;
+        return true;
+    }
+
+    private static string? BriefingText(string[] chunks,bool known)
+    {
+        if (chunks.Length>64) return "invalid_mission_briefing";
         int length=0;bool nonblank=false;
-        foreach (string? chunk in briefing.TextChunks)
+        foreach (string? chunk in chunks)
         {
             if (chunk==null || chunk.Length<1 || chunk.Length>128) return "invalid_briefing_text";
             length+=chunk.Length;
@@ -192,7 +214,7 @@ public static class ContractValidation
                 else if (char.IsLowSurrogate(ch)) return "invalid_briefing_text";
             }
         }
-        return length>8192 || (briefing.Known && !nonblank) ? "briefing_text_limit" : null;
+        return length>8192 || (known && !nonblank) ? "briefing_text_limit" : null;
     }
 
     public static string? Areas(MissionAreas? areas)
@@ -261,7 +283,7 @@ public static class ContractValidation
             case CommandKind.EngageContact:
                 error=Action(command.Kind==CommandKind.EngageContact ? context.EngageContact : context.EngageEstimate);if (error!=null) return error;
                 bool platform=context.PlatformCommand && command.Kind==CommandKind.EngageContact;
-                if (context.FormationControl!=FormationControl.Independent && !(platform && context.AircraftEngagement)) return "unsupported_formation_control";
+                if (!platform && context.FormationControl!=FormationControl.Independent) return "unsupported_formation_control";
                 if (command.TrackId!=null || !platform)
                     if (!Token(command.TrackId) || !context.EligibleEngagementTrackIds.Contains(command.TrackId!)) return "contact_not_permitted";
                 if (command.WeaponId!=null || !platform || command.TrackId==null)
