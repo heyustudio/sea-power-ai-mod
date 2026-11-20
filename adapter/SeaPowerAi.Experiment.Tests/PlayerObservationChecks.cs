@@ -299,6 +299,7 @@ namespace SeaPower
     public static class Globals
     {
         public static Taskforce? _playerTaskforce=null;
+        public static string currentMissionFilePath {get;set;}="";
         public static BoolValue AllowControlOfEnemyUnits {get;}=new BoolValue();
         public static bool useExperimentalAircraftAI=false,useAdvancedEvasion=true;
         public static UnityEngine.Vector2 _currentCenterTile;

@@ -36,17 +36,18 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private string stopFile="";
     private string? engagementMode;
     private string? actorName;
-    private bool radioEnabled;
+    private bool radioEnabled,ownedPlatform;
 
     private void Awake()
     {
         string backend=Environment.GetEnvironmentVariable("SPAI_SURFACE_COMMANDS") ?? "";
-        if ((backend!=NativeSurfaceNavigation.BackendCode && backend!=NativeSurfaceNavigation.GroupBackendCode) ||
+        ownedPlatform=backend==NativeSurfaceNavigation.OwnedPlatformBackendCode;
+        if ((!ownedPlatform && backend!=NativeSurfaceNavigation.BackendCode && backend!=NativeSurfaceNavigation.GroupBackendCode) ||
             Environment.GetEnvironmentVariable("SPAI_SURFACE_COMMAND_CONSENT")!="yes" || Environment.GetEnvironmentVariable("SPAI_PLAYER_OBSERVER")=="yes")
         {enabled=false;return;}
         commandActors=backend==NativeSurfaceNavigation.GroupBackendCode ? 2 : 1;
         actorName=Environment.GetEnvironmentVariable("SPAI_SURFACE_ACTOR_NAME");
-        if (actorName!=null && (commandActors!=1 || !ContractValidation.DisplayText(actorName))) {enabled=false;return;}
+        if (actorName!=null && (ownedPlatform || commandActors!=1 || !ContractValidation.DisplayText(actorName))) {enabled=false;return;}
         string radioMode=Environment.GetEnvironmentVariable("SPAI_SURFACE_RADIO_IDENTIFICATION") ?? "";
         if (radioMode.Length>0)
         {
@@ -56,10 +57,11 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         string pointMode=Environment.GetEnvironmentVariable("SPAI_SURFACE_ENGAGEMENTS") ?? "";
         if (pointMode.Length>0)
         {
-            if (commandActors!=1 || Environment.GetEnvironmentVariable("SPAI_SURFACE_ENGAGEMENT_CONSENT")!="yes" ||
+            if ((ownedPlatform!=(pointMode==NativeSurfaceEngagement.PlatformMode)) || commandActors!=1 || Environment.GetEnvironmentVariable("SPAI_SURFACE_ENGAGEMENT_CONSENT")!="yes" ||
                 !NativeSurfaceEngagement.SupportsMode(pointMode)) {enabled=false;return;}
             engagementMode=pointMode;
         }
+        if (ownedPlatform && engagementMode==null) {enabled=false;return;}
         stopFile=Environment.GetEnvironmentVariable("SPAI_SURFACE_STOP_FILE") ?? "";
         if (!Path.IsPathRooted(stopFile)) {enabled=false;return;}
         double requested;
@@ -90,12 +92,12 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             {
                 if (!selected)
                 {
-                    // Freeze the explicitly requested count of eligible independent own actors.
-                    // Group mode never silently falls back to one actor or detaches a formation.
-                    // A requested name only selects a unique current owned actor at bootstrap;
-                    // commands still bind its opaque handle. Never fall back to another ship.
+                    // Platform mode admits current owned units by capability, not a frozen roster.
+                    // Legacy navigation still requires the exact configured independent actor(s).
                     var companion=controls?.Companion;
-                    if (executor.TrySelectFromObservation(capture.Observation!,commandActors,actorName,out _,companion==null ? (Func<long,string,bool>?)null : companion.CanBootstrap))
+                    bool armed=ownedPlatform ? executor.TrySelectOwnedPlatform(capture.Observation!,companion!.CanBootstrap) :
+                        executor.TrySelectFromObservation(capture.Observation!,commandActors,actorName,out _);
+                    if (armed)
                     {selected=true;selectedScene=capture.SceneGeneration;}
                     mailbox!.Publish(PlayerCapture.AwaitingCommandActor(capture.SceneGeneration));
                     return; // Publish only the subsequently rebuilt immutable command profile.

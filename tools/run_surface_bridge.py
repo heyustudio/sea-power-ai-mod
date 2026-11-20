@@ -53,7 +53,7 @@ def validate_run(args):
     if len(set(resolved))!=len(paths) or any(a in b.parents or b in a.parents for i,a in enumerate(resolved) for b in resolved[i+1:]):raise ValueError('separate_run_paths_required')
     if any(p.exists() or p.is_symlink() for p in paths):raise ValueError('fresh_run_paths_required')
     if getattr(args,'manual_start',False):
-        if args.replay_recipe is not None or getattr(args,'ui_ready_file',None) is not None or not getattr(args,'start_objectives',None) or not getattr(args,'command_actor_name',None):
+        if args.replay_recipe is not None or getattr(args,'ui_ready_file',None) is not None or not getattr(args,'start_objectives',None) or not (getattr(args,'start_actor_names',None) or getattr(args,'command_actor_name',None)):
             raise ValueError('manual_start_requires_native_mission_gate')
     elif args.replay_recipe is not None:
         recipe=json.loads(args.replay_recipe.read_text());validate_recipe(recipe)

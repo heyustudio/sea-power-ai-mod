@@ -2,10 +2,12 @@
 import copy
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 from sea_power_ai.commander import SingleCommander,WaypointIntent
+from sea_power_ai.mission_briefing import load_published_briefing
 from sea_power_ai.readonly_bridge import ReadOnlySession
 from sea_power_ai.surface_bridge import SurfaceSession
 from sea_power_ai.transport import MessageKind,TransportError
@@ -55,6 +57,26 @@ class MissionBriefingTests(unittest.TestCase):
         profile,row=native_intent();row['mission_briefing']['text_chunks']=['x'*129]
         session=ReadOnlySession(HASH);session.consume(frame(MessageKind.PROFILE,profile))
         with self.assertRaises(TransportError):session.consume(frame(MessageKind.OBSERVATION,row))
+
+    def test_published_text_extraction_uses_english_fallback_and_ignores_images(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);folder=root/'missions'/'Sample_briefing';folder.mkdir(parents=True)
+            (folder/'BriefingText_de.xml').write_text('<Grid><Broken>',encoding='utf-8')
+            (folder/'BriefingText_en.xml').write_text('''<Grid>
+                <TextBlock Text="Published heading"/>
+                <Image Source="never-read.png"/>
+                <TextBlock>Orders: <Run Text="follow &amp; escort"/> the convoy.<LineBreak/><LineBreak/>Hold position.</TextBlock>
+                <TextBlock Text="{Binding HiddenValue}"/>
+            </Grid>''',encoding='utf-8')
+            panes=('missions/Sample_briefing/BriefingText_de.xml','missions/Sample_briefing/BriefingText_en.xml')
+            self.assertEqual(load_published_briefing(root,panes),'Published heading\n\nOrders: follow & escort the convoy.\n\nHold position.')
+            self.assertIsNone(load_published_briefing(root,panes[:1]))
+
+    def test_bridge_rejects_non_stock_pane_paths(self):
+        profile,row=native_intent();session=ReadOnlySession(HASH)
+        row['mission_briefing']['briefing_text_panes']=['missions/../outside.xml']
+        session.consume(frame(MessageKind.PROFILE,profile))
+        with self.assertRaisesRegex(TransportError,'invalid_briefing_pane'):session.consume(frame(MessageKind.OBSERVATION,row))
 
     def test_moving_area_centers_update_without_redefining_static_mission_intent(self):
         for moving in (False,True):

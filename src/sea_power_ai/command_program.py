@@ -346,6 +346,7 @@ class Execution:
         self.phase='running';self.reason='started';self.results={};self.commands={};self.owned={}
         self.events=deque(maxlen=32);self.stack=[program.body];self.pending=None;self.wait_started=None
         self.command_count=0;self.final_phase='completed';self.cleanup_attempted=set()
+        self.ordinary_commands=0;self.commands_by_unit={}
         self.wait_timeout_fallbacks=0
         self.draining_gun=None;self.gun_drain_started_wall=None
         self.last_terminal_feedback_sim=self.start_sim
@@ -425,7 +426,7 @@ class Execution:
     def _issue(self,operation,actor,operand,result_name,snapshot,target_result='',cleanup=False):
         # Cleanup has one reserved attempt per accepted resource; it cannot be starved by
         # the ordinary command budget. Native resources are themselves bounded by that budget.
-        if self.command_count>=self.max_commands and not cleanup:
+        if not cleanup and not self.platform and self.ordinary_commands>=self.max_commands:
             self.stop('program_budget_exceeded');return None
         command_id='program-'+self.execution_id+'-'+str(self.command_count+1)
         message=self.api.prepare(operation,actor,operand,command_id,snapshot)
@@ -434,6 +435,8 @@ class Execution:
             result.issued_destination=PointRef('coordinates',operand['latitude_deg'],operand['longitude_deg']);result.issued_sim_s=snapshot['simulation_s']
         if result_name is not None:self.results[result_name]=result
         self.commands[command_id]=result;self.pending=command_id;self.command_count+=1
+        if not cleanup:
+            self.ordinary_commands+=1;self.commands_by_unit[actor]=self.commands_by_unit.get(actor,0)+1
         if operation=='release':self.cleanup_attempted.add(operand)
         self._event('command_prepared',operation=operation,result=result_name,command_id=command_id)
         return message
@@ -504,7 +507,7 @@ class Execution:
             if self.platform and node.track_id and not any(c['track_id']==node.track_id for c in snapshot['contacts']):
                 self.results[node.result]=OperationResult(node.operation,node.actor_id,'',state='rejected',reason='contact_no_longer_reported')
                 self.stack.pop();continue
-            if engaging_actors and (node.operation in ENGAGEMENTS or (node.operation=='navigate' and node.actor_id in engaging_actors)):
+            if node.actor_id in engaging_actors and node.operation in (*ENGAGEMENTS,'navigate'):
                 self.blocked={'operation':node.operation,'reason':'waiting_for_native_handoff'};return None
             if node.operation in ('navigate','jam_point'):
                 point=node.destination.resolve(snapshot)
@@ -534,6 +537,9 @@ class Execution:
                     self.results[node.result]=OperationResult('release',actor,'',state='cancelled',task_id=operand,reason='owned_resource_already_released',resource_released=True);self.stack.pop();continue
             # Availability can change after program acceptance. Wait for fresh eligibility;
             # final native authority/admission still belongs to the existing game bridge.
+            if self.platform and self.commands_by_unit.get(actor,0)>=self.max_commands:
+                self.results[node.result]=OperationResult(node.operation,actor,'',state='rejected',reason='unit_program_command_budget_exceeded')
+                self.stack.pop();continue
             if self.api.available(node.operation,actor,snapshot) is not True:
                 self.blocked={'operation':node.operation,'actor_id':actor,'reason':'native_action_unavailable'};return None
             message=self._issue(node.operation,actor,operand,node.result,snapshot,node.task_result)
@@ -553,7 +559,8 @@ class Execution:
             'wait_timeout_fallbacks':self.wait_timeout_fallbacks,
             'elapsed_wall_ms':self.last_wall-self.start_wall,'remaining_execution_wall_ms':max(0,self.max_wall_ms-(self.last_wall-self.start_wall)),
             'remaining_execution_sim_s':max(0,self.max_sim_s-(self.last_sim-self.start_sim)),
-            'limits':{'ordinary_commands':self.max_commands,'wall_ms':self.max_wall_ms,'simulation_s':self.max_sim_s,'cleanup_wall_ms':self.cleanup_wall_ms},
+             'limits':{('ordinary_commands_per_unit' if self.platform else 'ordinary_commands'):self.max_commands,'wall_ms':self.max_wall_ms,'simulation_s':self.max_sim_s,'cleanup_wall_ms':self.cleanup_wall_ms},
+             **({'ordinary_commands_by_unit':dict(self.commands_by_unit)} if self.platform else {}),
             'pending_command':self.pending,'owned_task_ids':list(self.owned),'cleanup_confirmed':not self.owned and self.pending is None,
             **({'draining_gun_task_id':self.draining_gun} if self.draining_gun in self.owned else {}),
              'results':{name:{'state':r.state,'task_id':r.task_id,'reason':r.reason,'resource_released':r.resource_released,

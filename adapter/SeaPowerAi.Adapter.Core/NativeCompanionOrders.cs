@@ -60,7 +60,7 @@ public sealed class NativeCompanionOrders
     private bool InFlight(object actor)=>airplane.IsInstanceOfType(actor) ? (bool)airborne.Read(actor)! : helicopter.IsInstanceOfType(actor) && (bool)helicopterAirborne.Read(actor)!;
     private object? Deck(object actor)=>parameters.Read(actor) is object p ? deck.Read(p) : null;
     public bool CanBootstrap(long scene,string id)=>source.ResolveControlledActor(scene,id) is object actor && !(bool)destroyed.Read(actor)! &&
-        (Deck(actor)!=null || (Ready(actor) && (InFlight(actor) || submarine.IsInstanceOfType(actor) || formation.Read(actor)!=null)));
+        (Deck(actor)!=null || (Ready(actor) && (source.IsSurfaceShip(actor) || InFlight(actor) || submarine.IsInstanceOfType(actor))));
 
     public void Project(ObservationEnvelope row)
     {

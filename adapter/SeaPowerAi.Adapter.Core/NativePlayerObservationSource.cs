@@ -77,6 +77,7 @@ public sealed class NativePlayerObservationSource
     private int? catalogVersion;
     private ExecutionProfileDeclaration? profile;
     private string[] surfaceCommandActorIds=Array.Empty<string>();
+    private bool ownedPlatform;
     internal string? SurfaceEngagementMode {get;}
     internal bool RadioIdentificationEnabled {get;}
 
@@ -168,7 +169,7 @@ public sealed class NativePlayerObservationSource
     private void Clear()
     {
         if (activeSide!=null) generation=checked(generation+1);
-        activeSide=null;activePlot=null;profile=null;surfaceCommandActorIds=Array.Empty<string>();settingsMask=-1;actorIds.Clear();reportedContacts.Clear();
+        activeSide=null;activePlot=null;profile=null;ownedPlatform=false;surfaceCommandActorIds=Array.Empty<string>();settingsMask=-1;actorIds.Clear();reportedContacts.Clear();
         classifications.Clear();
         objectiveReader?.Reset();briefingReader?.Reset();areaReader?.Reset();missionAreas=null;objectiveGeneration=objectiveRevision=briefingRevision=areaRevision=0;
     }
@@ -192,6 +193,7 @@ public sealed class NativePlayerObservationSource
         submarine.IsInstanceOfType(value) ? UnitKind.Submarine : vessel.IsInstanceOfType(value) ? UnitKind.Surface :
         aircraft.IsInstanceOfType(value) ? UnitKind.Aircraft : UnitKind.Unknown;
     internal bool IsAircraft(object value) => aircraft.IsInstanceOfType(value) || helicopter.IsInstanceOfType(value);
+    internal bool IsSurfaceShip(object value)=>Kind(value)==UnitKind.Surface;
     private static ActionCapability Unsupported() => new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
     private static NativeSetting Setting(string code, bool value) => new NativeSetting {Code=code,Known=true,Value=value ? "true" : "false"};
 
@@ -231,6 +233,13 @@ public sealed class NativePlayerObservationSource
         surfaceCommandActorIds=(string[])actors.Clone();profile=null;return true;
     }
     internal bool IsSingleSurfaceCommandActor(long scene,string actorId)=>scene==generation && surfaceCommandActorIds.Length==1 && surfaceCommandActorIds[0]==actorId;
+    internal bool ConfigureOwnedPlatform(long scene)
+    {
+        if (!allowSurfaceCommands || ownedPlatform || surfaceCommandActorIds.Length!=0 || scene!=generation || activeSide==null || SurfaceEngagementMode!=NativeSurfaceEngagement.PlatformMode) return false;
+        ownedPlatform=true;profile=null;return true;
+    }
+    internal bool CommandsOwnedPlatform(long scene)=>ownedPlatform && scene==generation;
+    internal bool CommandsSurfaceActor(long scene,string actorId)=>CommandsOwnedPlatform(scene) || IsSingleSurfaceCommandActor(scene,actorId);
     internal bool TryResolveReportedEstimate(long scene,string trackId,out GeoPoint? destination,out ContactAffiliation affiliation)
         =>TryResolveReportedContact(scene,trackId,out _,out destination,out affiliation);
     // Native execution only: this returns an admitted side-plot handle, never its hidden
@@ -299,10 +308,14 @@ public sealed class NativePlayerObservationSource
     internal bool CheckCommandBoundary(CommandEnvelope command,out double simulation,out string reason)
     {
         AssertThread();reason="stale_session_or_profile";simulation=lastSimulation;
-        if (!allowSurfaceCommands || surfaceCommandActorIds.Length==0) {reason="surface_commands_unarmed";return false;}
+        if (!allowSurfaceCommands || (!ownedPlatform && surfaceCommandActorIds.Length==0)) {reason="surface_commands_unarmed";return false;}
         CaptureMissionIntent(out _,out _);
         if (command.SessionId!=session || command.SceneGeneration!=generation || command.ObjectiveGeneration!=objectiveGeneration || profile==null || command.ExecutionProfileId!=profile.ProfileId) return false;
-        if (Array.IndexOf(surfaceCommandActorIds,command.ActorId)<0)
+        if (ownedPlatform)
+        {
+            if (ResolveControlledActor(generation,command.ActorId)==null) {reason="actor_outside_command_profile";return false;}
+        }
+        else if (Array.IndexOf(surfaceCommandActorIds,command.ActorId)<0)
         {
             object? candidate=SurfaceEngagementMode==NativeSurfaceEngagement.PlatformMode ? ResolveControlledActor(generation,command.ActorId) : null;
             bool companion=command.Kind==CommandKind.SetPlatformSetting && NativeCompanionOrders.Handles(command.SettingId);
@@ -389,12 +402,12 @@ public sealed class NativePlayerObservationSource
                         Value=classifications.NatoNamesEnabled==null ? null : classifications.NatoNamesEnabled==true ? "true" : "false"},
                     new NativeSetting {Code="unit_metadata_cache_version",Known=true,Value=metadataVersion.ToString(CultureInfo.InvariantCulture)},
                      new NativeSetting {Code="unit_catalog_revision",Known=catalogVersion!=null,Value=catalogVersion?.ToString(CultureInfo.InvariantCulture)}}};
-            if (surfaceCommandActorIds.Length>0)
+            if (ownedPlatform || surfaceCommandActorIds.Length>0)
             {
                 var settings=new List<NativeSetting>(profile.NativeSettings);
                 bool group=surfaceCommandActorIds.Length>1;
-                settings.Add(new NativeSetting {Code="command_backend",Known=true,Value=group ? NativeSurfaceNavigation.GroupBackendCode : NativeSurfaceNavigation.BackendCode});
-                settings.Add(new NativeSetting {Code=group ? "command_actor_ids" : "command_actor_id",Known=true,Value=string.Join(",",surfaceCommandActorIds)});
+                settings.Add(new NativeSetting {Code="command_backend",Known=true,Value=ownedPlatform ? NativeSurfaceNavigation.OwnedPlatformBackendCode : group ? NativeSurfaceNavigation.GroupBackendCode : NativeSurfaceNavigation.BackendCode});
+                if (!ownedPlatform) settings.Add(new NativeSetting {Code=group ? "command_actor_ids" : "command_actor_id",Known=true,Value=string.Join(",",surfaceCommandActorIds)});
                 profile.NativeSettings=settings.ToArray();
             }
             if (SurfaceEngagementMode!=null)

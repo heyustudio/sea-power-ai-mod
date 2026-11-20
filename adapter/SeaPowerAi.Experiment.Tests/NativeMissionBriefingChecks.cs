@@ -52,6 +52,19 @@ namespace SeaPowerAi.Experiment.Tests
             SeaPower.SceneCreator.Fixture.MissionIni.Values.Remove(("Language_en","Taskforce2StartMessage"));
             SeaPower.SceneCreator.Fixture.MissionIni.Values[("Language_en","Description")]="Opening scenario description.";
             Check(reader.Capture().Source=="published_scenario_description", "falls back to the published description without opening a scenario pane");
+            var ini=SeaPower.SceneCreator.Fixture.MissionIni;
+            ini.Values[("Language_en","Taskforce2StartMessage")]="Initial orders for the controlled side.";
+            ini.Values[("Language_fr","MissionBriefingLeftPane")]=@"missions\_briefing\Orders_fr.xml";
+            SeaPower.Globals.currentMissionFilePath=@"Z:\Sea Power\Sea Power_Data\StreamingAssets\original\missions\Example\Mission.ini";
+            SeaPower.EventLog.Fixture.MissionBriefing.Value="Distinct legacy briefing.";
+            var opening=ContractJson.Decode<MissionBriefing>(ContractJson.Encode(reader.Capture()));
+            Check(ContractValidation.Briefing(opening)==null && opening.Source=="native_side_cache" &&
+                string.Concat(opening.ScenarioDescriptionChunks!)=="Opening scenario description." &&
+                string.Concat(opening.InitialOrdersChunks!)=="Initial orders for the controlled side.","legacy cache does not hide the other opening sources");
+            Check(opening.BriefingTextPanes?.Length==2 && opening.BriefingTextPanes[0]=="missions/Example/Mission_briefing/Orders_fr.xml" &&
+                opening.BriefingTextPanes[1]=="missions/Example/Mission_briefing/BriefingText_en.xml","localized pane override and default English path are stock-relative");
+            SeaPower.Globals.currentMissionFilePath="";
+            SeaPower.EventLog.Fixture.MissionBriefing.Value="";
             SeaPower.EventLog.Fixture.Intelligence.Add(new SeaPower.PublishedIntelFixture {IntelligenceText="Released intelligence."});
             Check(reader.ReleasedIntelligence().Length==1 && reader.ReleasedIntelligence()[0].TextChunks[0]=="Released intelligence.", "reads published reports only");
             SeaPower.SceneCreator.Fixture.MissionIni.Values.Clear();SeaPower.LanguageResourceHandler.Fixture.Language="en";

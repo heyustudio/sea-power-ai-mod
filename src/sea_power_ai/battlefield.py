@@ -54,7 +54,8 @@ def unit_view(unit, motion, actions):
                 **{k:v for k,v in tactical.items() if k not in ('activity','waypoints','native_actions')},
                 settings=[s for s in settings if not s['setting_id'].startswith('sensor-')] if settings is not None else None,
                 sensors=[s for s in settings if s['setting_id'].startswith('sensor-')] if settings is not None else None,
-                weapons=known_entries(unit.get('surface_weapons')), available_actions=actions)
+                 weapons=known_entries(unit.get('surface_weapons')), available_actions=actions,
+                 **({'engagement_requests_remaining':unit['surface_weapons']['remaining_request_budget']} if 'surface_weapons' in unit else {}))
 
 
 def contact_view(contact, motion, marks):
@@ -93,15 +94,11 @@ def battlefield_review(theater, snapshot, groups, motion, changes, events):
     by_group = [dict(group_id=scope.group_id, supported_actions=sorted(scope.operations), units=[
         unit_view(own[actor], own_motion.get(actor, {}), sorted(op for op in scope.operations if api.available(op, actor, snapshot)))
         for actor in sorted(scope.actors)]) for scope in groups.values()]
-    briefing = snapshot.get('mission_briefing', {})
+    opening = theater.opening_briefing(snapshot)
     reports = snapshot.get('mission_reports',[])
-    if briefing.get('known'):
-        briefing_text = ''.join(briefing['text_chunks']);briefing_source = briefing['source']
-    else:
-        briefing_text = theater.scenario_description;briefing_source = 'published_scenario_description' if briefing_text else None
     intro=next((x for x in reports if x['kind']=='briefing'),None)
-    if intro is not None and briefing_source in (None,'published_scenario_description'):
-        briefing_text=''.join(intro['text_chunks']);briefing_source='native_intro_popup'
+    if intro is not None and opening.get('briefing_source') in (None,'published_scenario_description'):
+        opening.update(briefing=''.join(intro['text_chunks']),briefing_source='native_intro_popup')
     goals = known_entries(snapshot.get('player_objectives'))
     areas = known_entries(snapshot.get('mission_areas'))
     active = [dict(e.summary(), purpose=e.program.purpose) for e in theater.executions.values()]
@@ -109,7 +106,7 @@ def battlefield_review(theater, snapshot, groups, motion, changes, events):
     weapon_events=snapshot.get('battlefield_events')
     return dict(
         battlefield=dict(snapshot_sequence=snapshot['snapshot_sequence'], simulation_s=snapshot['simulation_s'],
-                         mission=dict(directives=theater.directives, briefing=briefing_text, briefing_source=briefing_source,
+                         mission=dict(directives=theater.directives, **opening,
                                       objectives=[dict(objective_id=g['objective_id'], text=''.join(g['text_chunks']), state=OBJECTIVES[g['state']]) for g in goals] if goals is not None else None,
                                       areas=areas, reports=[dict(kind=r['kind'], text=''.join(r['text_chunks']), time=r.get('time'),
                                                                 truncated=r.get('truncated',False)) for r in reports]), under_command=by_group, support_units=[
@@ -121,8 +118,7 @@ def battlefield_review(theater, snapshot, groups, motion, changes, events):
                     issued_waypoints=[f for e in theater.executions.values() for f in api.active_navigation_facts(snapshot, e, motion)]),
         changes=dict(contacts=changes, events=events[-16:]),
         actions=capabilities,
-        limits=dict(commands_per_program=theater.maximum_program_commands, rounds_per_engagement=api.maximum_engagement_rounds,
-                    engagements_remaining=min((u['surface_weapons']['remaining_request_budget'] for u in own.values() if 'surface_weapons' in u),default=0)),
+        limits=dict(commands_per_unit_per_program=theater.maximum_program_commands, rounds_per_engagement=api.maximum_engagement_rounds),
         recent_notes=[item['text'] for item in list(theater.memory)[-4:] if 'text' in item],
         reference=dict(available=theater.reference.for_battlefield(by_group, contacts), lookup_results=[
             dict(query=q, entry=theater.reference.lookup(q)) for q in theater.reference_queries]) if theater.reference else None,

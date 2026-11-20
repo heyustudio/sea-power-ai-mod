@@ -82,28 +82,55 @@ Review is not program expiry: continue a running program without restarting it w
 BATTLEFIELD_INSTRUCTIONS='''Command your side in Sea Power. Pursue the mission objectives using the current battlefield report and the listed native actions. Return a short reason and only the group order updates you intend.
 Use each unit’s available_actions, and copy IDs for tracks, presets, loadouts and settings from the current report. The shared action vocabulary is not permission to use every action on every unit.
 Mission areas are reported references, not arrival or completion tests. Use unit positions, queued waypoints and active orders to judge progress.
+Opening mission text is scenario context, not a live track report. Use the latest reports for current orders, objectives and contacts.
 Keep useful orders. Activity is what a unit is doing now, not its route intent: engaging or evading can temporarily take precedence over a queued waypoint. Do not reissue a retained waypoint based on activity alone. Consider travel time and the game clock when setting waits.
 Heights and depths in unit and contact rows are feet; depth is positive down. A stock depth preset is an order, not a report of current depth or thermal layer. Flight-deck counts are inventory, not launched aircraft. A null weapon or event report means it is unavailable; an empty report means no entries were observed.
 Use the latest side reports; unknown is not a negative result, estimated motion is not exact, and an absent track is not proof of destruction. Track marks are your remembered assessments, not game-reported facts. Reference entries describe game types, not live loadout or identity. Ask for details by exact name or reference ID in reference_queries; results arrive with the next review.
 Compose orders with the JSON operations, conditions and waits. Continue or stop an existing running program by exact ID and version; new work gets a new ID/version. An empty update keeps things as they are. Native acknowledgement or engagement scheduling is not proof of effect; check subsequent reports.'''
 
 
+OPENING_HEADINGS={'scenario_description':'Scenario description','published_briefing':'Published briefing',
+                  'initial_orders':'Initial orders for your side','briefing':'Original mission briefing'}
+OPENING_SOURCES={'published_scenario_description':'scenario_description','native_start_orders':'initial_orders'}
+
+
+def opening_sections(mission):
+    primary=OPENING_SOURCES.get(mission.get('briefing_source'),'briefing')
+    sections={}
+    for key in OPENING_HEADINGS:
+        text=mission.get(key) if key!='briefing' else None
+        text=text or (mission.get('briefing') if primary==key else None)
+        if text and (text := text.strip()) and text not in sections.values():sections[key]=text
+    return sections
+
+
 def instructions_for(context):
-    if 'battlefield' not in context:return INSTRUCTIONS
-    sections=[BATTLEFIELD_INSTRUCTIONS]
+    battlefield=context.get('battlefield')
+    sections=[BATTLEFIELD_INSTRUCTIONS if battlefield is not None else INSTRUCTIONS]
     actions=context.get('actions',{})
     if actions:sections.append('Action reference:\n'+'\n'.join(f'- {op}: {description}' for op, description in sorted(actions.items())))
     limits=context.get('limits',{})
-    fixed=[f'{limits[key]} {label}' for key,label in (('commands_per_program','native commands per program'),('rounds_per_engagement','rounds per engagement')) if key in limits]
-    if fixed:sections.append('Fixed caps: '+', '.join(fixed)+'. Unit availability, stock, and remaining engagement requests are in the live report.')
+    fixed=[f'{limits[key]} {label}' for key,label in (('commands_per_unit_per_program','native commands per unit per program'),('rounds_per_engagement','rounds per engagement')) if key in limits]
+    if fixed:sections.append('Fixed caps: '+', '.join(fixed)+'. Availability, stock, and remaining engagement requests are reported per unit.')
+    mission=battlefield['mission'] if battlefield is not None else context.get('opening_mission',{})
+    sections.extend(f'{OPENING_HEADINGS[key]}:\n{text}' for key,text in opening_sections(mission).items())
     return '\n\n'.join(sections)
 
 
-def live_battlefield_report(context):
-    if 'battlefield' not in context:return context
+def live_battlefield_report(context,opening):
+    if 'battlefield' not in context:return {k:v for k,v in context.items() if k!='opening_mission'}
     live={k:v for k,v in context.items() if k not in ('actions','limits')}
-    remaining=context.get('limits',{}).get('engagements_remaining')
-    if remaining is not None:live['limits']={'engagements_remaining':remaining}
+    report=context['battlefield'];mission=report['mission'];original=opening.values()
+    current={k:v for k,v in mission.items() if k not in (*OPENING_HEADINGS,'briefing_source')}
+    if 'reports' in current:
+        current['reports']=[r for r in current['reports'] if r['kind']!='briefing' or r['text'].strip() not in original]
+    for key,text in opening_sections(mission).items():
+        if text in original:continue
+        if key=='briefing':
+            if not any(r['kind']=='briefing' and r['text'].strip()==text for r in current.get('reports',())):
+                current.update(updated_briefing=text,briefing_source=mission.get('briefing_source'))
+        else:current[key]=text
+    live['battlefield']=dict(report,mission=current)
     return live
 
 
@@ -116,23 +143,14 @@ class BattlefieldConversation:
     def __init__(self):
         self.key=None;self.turns=[];self.checkpoint=None;self.latest_memory=None;self.compactions=0
 
-    def start(self,key,briefing,source,instructions):
+    def start(self,key,context):
         if self.key==key:return
-        self.__init__();self.key=key;self.briefing=briefing
-        self.instructions=instructions+'''\n\nMaintain session_memory as a brief rolling handoff: keep consequential decisions and why, meaningful outcomes, and unresolved assumptions. Carry forward useful old information, mark uncertainty, and discard obsolete details. Earlier turns and the compaction checkpoint are history; the final turn is the current report and native orders. Don't turn previous proposals into observed effects.'''
-        if briefing:
-            heading='Published opening scenario description' if source=='published_scenario_description' else 'Original mission briefing'
-            self.instructions+=f'\n\n{heading} (current objective state is in the reports):\n'+briefing
+        self.__init__();self.key=key;self.opening=opening_sections(context['battlefield']['mission'])
+        self.instructions=instructions_for(context)+'''\n\nMaintain session_memory as a brief rolling handoff: keep consequential decisions and why, meaningful outcomes, and unresolved assumptions. Carry forward useful old information, mark uncertainty, and discard obsolete details. Earlier turns and the compaction checkpoint are history; the final turn is the current report and native orders. Don't turn previous proposals into observed effects.'''
 
     def input(self,context,key):
-        report=context['battlefield'];mission=report['mission']
-        self.start(key,mission.get('briefing'),mission.get('briefing_source'),instructions_for(context))
-        context={k:v for k,v in live_battlefield_report(context).items() if k not in ('battlefield','recent_notes')}
-        live_mission={k:v for k,v in mission.items() if k!='briefing'}
-        if 'reports' in live_mission and self.briefing:
-            live_mission['reports']=[r for r in live_mission['reports'] if r['kind']!='briefing' or r['text']!=self.briefing]
-        if mission.get('briefing') and mission['briefing']!=self.briefing:live_mission['updated_briefing']=mission['briefing']
-        context={'battlefield':dict(report,mission=live_mission),**context}
+        self.start(key,context)
+        context=live_battlefield_report(context,self.opening);context.pop('recent_notes',None)
         current={'role':'user','content':compact_json(context)}
         return context,current
 
@@ -183,7 +201,9 @@ class TerraClient:
             if len(session.turns)>=4:session.compact()
             instructions=session.instructions;messages=session.messages(current)
         else:
-            instructions=instructions_for(context);context=live_battlefield_report(context)
+            instructions=instructions_for(context)
+            opening=opening_sections(context['battlefield']['mission']) if battlefield else {}
+            context=live_battlefield_report(context,opening)
             current={'role':'user','content':compact_json(context)};messages=[current]
         request={'model':self.settings.deployment,'instructions':instructions,'input':messages,
             'reasoning':{'effort':self.settings.reasoning_effort},'text':{'format':{'type':'json_schema','name':'sea_power_command_review','strict':True,'schema':review_schema(maximum_engagement_rounds=rounds,battlefield=battlefield,mission_session=session is not None)}},

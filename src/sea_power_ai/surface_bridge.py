@@ -11,6 +11,7 @@ from .transport import MessageKind,TransportError
 
 BACKEND='surface-navigation-v0'
 GROUP_BACKEND='surface-group-navigation-v1'
+OWNED_PLATFORM_BACKEND='owned-platform-v1'
 GUIDED_MODE='finite-hostile-contact-v1'
 SALVO_MODE='finite-hostile-surface-salvo-v1'
 PLATFORM_MODE='platform-command-v1'
@@ -34,7 +35,8 @@ def launchable_aircraft(state):
 
 def command_actors(profile):
     settings=profile.get('native_settings')
-    if type(settings) is not list or len(settings)!=11+int(objective_mode(profile))+int(briefing_mode(profile))+int(engagement_mode(profile) is not None)+int(radio_mode(profile)):raise TransportError('surface_profile_settings_required')
+    if type(settings) is not list:raise TransportError('surface_profile_settings_required')
+    mode=engagement_mode(profile);radio=radio_mode(profile)
     extra={}
     for setting in settings:
         fields(setting,{'code','known'},{'value'})
@@ -46,10 +48,13 @@ def command_actors(profile):
             fields(setting,{'code','known','value'})
             if setting['known'] is not True or setting['code'] in extra:raise TransportError('invalid_surface_profile')
             extra[setting['code']]=setting['value']
+    owned=extra.get('command_backend')==OWNED_PLATFORM_BACKEND
+    if len(settings)!=11-int(owned)+int(objective_mode(profile))+int(briefing_mode(profile))+int(mode is not None)+int(radio):raise TransportError('surface_profile_settings_required')
+    if owned and mode==PLATFORM_MODE and set(extra)=={'command_backend'}:return ()  # authority is in current owned capabilities
     if extra.get('command_backend')==BACKEND and set(extra)=={'command_backend','command_actor_id'} and token(extra['command_actor_id']):return (extra['command_actor_id'],)
     if extra.get('command_backend')==GROUP_BACKEND and set(extra)=={'command_backend','command_actor_ids'} and type(extra['command_actor_ids']) is str:
         actors=tuple(extra['command_actor_ids'].split(','))
-        if len(actors)==2 and len(set(actors))==2 and all(token(actor) for actor in actors) and engagement_mode(profile) is None and not radio_mode(profile):return actors
+        if len(actors)==2 and len(set(actors))==2 and all(token(actor) for actor in actors) and mode is None and not radio:return actors
     raise TransportError('surface_actor_profile_required')
 
 
@@ -88,6 +93,7 @@ def validate_surface_observation(row,profile):
     selected=command_actors(profile)
     mode=engagement_mode(profile);point=mode is not None;platform=mode==PLATFORM_MODE;salvo=mode in (SALVO_MODE,PLATFORM_MODE)
     radio=radio_mode(profile)
+    owned_platform=platform and not selected
     family='engage_contact' if mode in GUIDED_MODES else 'engage_estimate'
     task_kind=5 if family=='engage_contact' else 4
     if type(row.get('own_units')) is not list:raise TransportError('surface_actors_required')
@@ -98,7 +104,8 @@ def validate_surface_observation(row,profile):
     for original,neutral in zip(row['own_units'],shadow['own_units']):
         if type(original) is not dict:continue
         air=platform and original.get('kind') in (3,4) and ('engage_contact' in original or 'surface_weapons' in original)
-        surface=original.get('actor_id') in selected and (not platform or original.get('kind')==1)
+        surface=(original.get('actor_id') in selected and (not platform or original.get('kind')==1)) or (
+            owned_platform and original.get('kind')==1 and 'platform_controls' in original)
         if not surface and not air:continue  # For example, a dock with no launchable flights.
         fields(original,OWN|({'surface_weapons',family} if point else set())|({'radio_identify'} if radio and surface else set())|({'platform_controls'} if platform and surface else set()),{'identity','tactical_state'})
         if type(original['kind']) is not int or (surface and original['kind']!=1):raise TransportError('surface_ship_required')
@@ -153,7 +160,7 @@ def validate_surface_observation(row,profile):
                     raise TransportError('invalid_surface_weapon')
                 if not token(weapon['weapon_id']) or weapon['weapon_id'] in ids or (weapon['label'] is not None and not display_text(weapon['label'])) or (weapon['available_rounds'] is not None and not integer(weapon['available_rounds'])):raise TransportError('invalid_surface_weapon')
                 ids.add(weapon['weapon_id']);stocked=stocked or (weapon['available_rounds'] is not None and weapon['available_rounds']>0)
-            if eligible and (not inventory['known'] or not inventory['remaining_request_budget'] or (air and not stocked) or (not platform and (not stocked or original['movement_owner']!=1)) or (task_kind in task_kinds if salvo else tasks) or (surface and original['formation_control']!=1)):raise TransportError('unavailable_engagement_inventory')
+            if eligible and (not inventory['known'] or not inventory['remaining_request_budget'] or (air and not stocked) or (not platform and (not stocked or original['movement_owner']!=1 or original['formation_control']!=1)) or (task_kind in task_kinds if salvo else tasks)):raise TransportError('unavailable_engagement_inventory')
             neutral.pop('surface_weapons');neutral.pop(family)
         if radio and surface:capability(original['radio_identify']);neutral.pop('radio_identify')
         neutral.update(movement_owner=0,formation_control=0,movement_owner_reason_code='controller_not_mapped',maximum_waypoints=0,owned_tasks=[])
@@ -181,7 +188,7 @@ class SurfaceSession(ReadOnlySession):
         validate_surface_observation(row,self._profile)
         if engagement_mode(self._profile)==PLATFORM_MODE:
             self._dynamic_actors.setdefault(row['execution_profile_id'],set()).update(u['actor_id'] for u in row['own_units']
-                if u.get('tactical_state',{}).get('native_actions') or (u['kind'] in (3,4) and 'engage_contact' in u))
+                if 'platform_controls' in u or u.get('tactical_state',{}).get('native_actions') or (u['kind'] in (3,4) and 'engage_contact' in u))
 
     def _consume_additional(self,kind,row):
         if kind!=MessageKind.FEEDBACK:raise TransportError('surface_message_kind_forbidden')
