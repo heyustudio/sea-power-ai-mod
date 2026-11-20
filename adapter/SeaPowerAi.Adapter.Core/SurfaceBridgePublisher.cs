@@ -16,6 +16,8 @@ public sealed class SurfaceBridgePublisher : IDisposable
     private ObservationEnvelope? last;
     private string? profile;
     private bool completed,disposed;
+    public bool LinkFailed=>client.FailureReason!=null;
+    public bool TransportStopped=>disposed;
     // Blocking host/probe worker wait only; never call from Unity callbacks.
     public bool WaitForCommand(int milliseconds)=>client.WaitForCommand(milliseconds);
     public SurfaceBridgePublisher(int port,byte[] key,SurfaceCommandBroker broker,Func<long> monotonicMilliseconds)

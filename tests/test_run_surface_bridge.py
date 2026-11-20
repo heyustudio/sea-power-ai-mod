@@ -74,11 +74,12 @@ class SurfaceHostTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);args=arguments(root)
             service=SimpleNamespace(start=AsyncMock(return_value=1234),wait_for_adapter=AsyncMock(return_value=object()),close=AsyncMock())
-            native=SimpleNamespace(wait=AsyncMock(),terminate=Mock(),kill=Mock())
+            native=SimpleNamespace(wait=Mock(return_value=0),terminate=Mock(),kill=Mock())
             ui=SimpleNamespace(returncode=0,communicate=AsyncMock(return_value=(b'{}',None)))
             with patch.object(host,'LoopbackService',return_value=service),\
                  patch.object(host,'prepare_surface_launch',return_value=(['authored-runtime'],root,{},root/'launch.log',args.output)),\
-                 patch.object(host.asyncio,'create_subprocess_exec',new_callable=AsyncMock,side_effect=[native,ui]),\
+                 patch.object(host,'launch_native',return_value=native),\
+                 patch.object(host.asyncio,'create_subprocess_exec',new_callable=AsyncMock,return_value=ui),\
                  patch.object(host,'require_stopped_game',side_effect=ValueError('still_closing')),\
                  patch.object(host,'close_normally',new_callable=AsyncMock,side_effect=ValueError('native_exit_needs_operator')) as close:
                 with self.assertRaisesRegex(ValueError,'native_exit_needs_operator'):
@@ -86,6 +87,21 @@ class SurfaceHostTests(unittest.IsolatedAsyncioTestCase):
             close.assert_awaited_once_with(1234);service.close.assert_awaited_once()
             native.terminate.assert_not_called();native.kill.assert_not_called()
             self.assertTrue(args.stop_file.is_file())
+
+    async def test_unexpected_disconnect_neither_writes_stop_marker_nor_closes_game(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);args=arguments(root);args.replay_recipe=None;args.manual_start=True
+            service=SimpleNamespace(start=AsyncMock(return_value=1234),wait_for_adapter=AsyncMock(return_value=object()),close=AsyncMock())
+            native=SimpleNamespace(wait=Mock(),terminate=Mock(),kill=Mock())
+            with patch.object(host,'LoopbackService',return_value=service),\
+                 patch.object(host,'prepare_surface_launch',return_value=(['authored-runtime'],root,{},root/'launch.log',args.output)),\
+                 patch.object(host,'launch_native',return_value=native),\
+                 patch.object(host,'close_normally',new_callable=AsyncMock) as close:
+                 with self.assertRaises(host.BridgeDisconnected):
+                     await host.run_bounded(args,collector=AsyncMock(side_effect=host.BridgeDisconnected('authored_disconnect')))
+            close.assert_not_awaited();native.wait.assert_not_called();native.kill.assert_not_called();service.close.assert_awaited_once()
+            self.assertFalse(args.stop_file.exists())
+            self.assertIn('game_close_skipped',(root/'launch.log').read_text())
 
     async def test_no_launch_without_explicit_bounded_live_and_fresh_paths(self):
         for change in (dict(live=False),dict(seconds=0)):
@@ -131,7 +147,7 @@ class SurfaceHostTests(unittest.IsolatedAsyncioTestCase):
                     value['own_units'][0]['position']=json.loads(messages[1].payload)['own_units'][0]['position'];message=frame(message.kind,value)
                 authored.append(message)
             endpoint=Endpoint(authored);session=SurfaceSession(HASH)
-            with self.assertRaisesRegex(ValueError,'surface_native_evidence_incomplete'):
+            with self.assertRaisesRegex(host.BridgeDisconnected,'surface_unexpected_bridge_disconnect'):
                 await host.collect(endpoint,session,args,asyncio.create_task(verified_ui()),source_kind='authored_fixture')
             self.assertEqual([x['kind'] for x in endpoint.sent],[1]);self.assertFalse(args.stop_file.exists());self.assertIsNone(session.knowledge())
 

@@ -8,17 +8,30 @@ import asyncio
 import json
 import math
 from pathlib import Path
+import subprocess
 import sys
 
 ROOT=Path(__file__).resolve().parents[1]
 NORMAL_EXIT_WAIT_SECONDS=60
 sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'src'))
 from sea_power_ai.surface_bridge import SurfaceSession,command_actor
-from sea_power_ai.transport import LoopbackService,Message,MessageKind,TransportClosed,new_run_key
+from sea_power_ai.transport import LoopbackService,Message,MessageKind,TransportClosed,TransportError,new_run_key
 from tools.player_observer import SUPPORTED_SHA256
 from tools.scenario_ui import GnomeGameWindow,UiRefused,validate_recipe
 from tools.surface_player_bridge import prepare_surface_launch
 from tools.native_experiment import require_stopped_game
+from tools import surface_attachment
+
+
+class BridgeDisconnected(ValueError):
+    """The connection ended without a host stop; do not close the game to recover."""
+
+
+def launch_native(command,game,environment):
+    # A detached Popen has no asyncio subprocess transport whose finalizer could
+    # kill the still-open game launcher when a disconnected host exits.
+    return subprocess.Popen(command,cwd=game,env=environment,start_new_session=True,
+                            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.STDOUT)
 
 
 def distance(a,b):
@@ -53,7 +66,9 @@ def validate_run(args,*,allow_no_watchdog=False):
     resolved=[p.resolve() for p in paths]
     if len(set(resolved))!=len(paths) or any(a in b.parents or b in a.parents for i,a in enumerate(resolved) for b in resolved[i+1:]):raise ValueError('separate_run_paths_required')
     if any(p.exists() or p.is_symlink() for p in paths):raise ValueError('fresh_run_paths_required')
-    if getattr(args,'manual_start',False):
+    if getattr(args,'arm_for_attach',False):
+        if getattr(args,'link_directory',None) is None:raise ValueError('arm_requires_link_directory')
+    elif getattr(args,'manual_start',False):
         if args.replay_recipe is not None or getattr(args,'ui_ready_file',None) is not None or not getattr(args,'start_objectives',None) or not (getattr(args,'start_actor_names',None) or getattr(args,'command_actor_name',None)):
             raise ValueError('manual_start_requires_native_mission_gate')
     elif args.replay_recipe is not None:
@@ -118,7 +133,9 @@ async def collect(endpoint,session,args,ui_task,*,source_kind='native'):
                     raise ValueError('guarded_ui_replay_failed')
                 pid=replay['pid'];ui_verified=True
             try:message=await asyncio.wait_for(receive,min(300,args.seconds)) if session.snapshots==0 and ui_verified else await receive
-            except TransportClosed:break
+            except TransportClosed:
+                if not stop_requested:raise BridgeDisconnected('surface_unexpected_bridge_disconnect') from None
+                break
             receive=asyncio.create_task(endpoint.inbox.get())
             row=session.consume(message)
             encoded=json.dumps(row,separators=(',',':'))+'\n';total+=len(encoded.encode())
@@ -176,13 +193,38 @@ async def run(args,*,collector=None,command_source='deterministic_harness'):
         return await run_bounded(args,collector=collector,command_source=command_source)
 
 
+def arm_for_attach(args):
+    validate_run(args,allow_no_watchdog=True)
+    directory=surface_attachment.create_directory(args.link_directory)
+    command,game,environment,log_path,_=prepare_surface_launch(args,None,None)
+    with log_path.open('x') as log:
+        log.write('{"event":"surface_bridge_armed_for_attach"}\n');log.flush()
+        native=launch_native(command,game,environment)
+    return {'game_launched':True,'launcher_pid':native.pid,'link_directory':str(directory),'model_calls':0}
+
+
+async def attach(args,collector):
+    key=new_run_key();service=LoopbackService(key);session=SurfaceSession(SUPPORTED_SHA256)
+    try:
+        port=await service.start()
+        with surface_attachment.offer(args.attach,port,key,args.seconds) as stop:
+            args.stop_file=stop
+            endpoint=await asyncio.wait_for(service.wait_for_adapter(),15)
+        _,result=await collector(endpoint,session,args,None)
+        result.update(game_launched=False,game_close_requested=False,attached=True)
+        return result
+    finally:session.disconnect();await service.close()
+
+
 async def run_bounded(args,*,collector=None,command_source='deterministic_harness'):
     key=new_run_key();service=LoopbackService(key);session=SurfaceSession(SUPPORTED_SHA256);native=ui=None;ui_task=None;pid=None;closed=False;close_attempted=False;log=None
+    leave_open=False
     args.output.parent.mkdir(parents=True,exist_ok=True);args.stop_file.parent.mkdir(parents=True,exist_ok=True)
     try:
+        if getattr(args,'link_directory',None) is not None:surface_attachment.create_directory(args.link_directory)
         port=await service.start();command,game,environment,log_path,_=prepare_surface_launch(args,port,key)
         log=log_path.open('x');log.write(json.dumps({'event':'surface_bridge_launch','command_source':command_source})+'\n');log.flush()
-        native=await asyncio.create_subprocess_exec(*command,cwd=game,env=environment,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.STDOUT);del environment
+        native=launch_native(command,game,environment);del environment
         if args.replay_recipe is not None:
             ui=await asyncio.create_subprocess_exec(sys.executable,str(ROOT/'tools/scenario_ui.py'),'replay','--recipe',str(args.replay_recipe),'--evidence-dir',str(args.ui_evidence),'--live',
                 stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
@@ -192,20 +234,25 @@ async def run_bounded(args,*,collector=None,command_source='deterministic_harnes
         pid,result=await (collector or collect)(endpoint,session,args,ui_task)
         if ui is not None and ui.returncode!=0:raise ValueError('guarded_ui_replay_failed')
         close_attempted=True;await close_normally(pid);closed=True
-        code=await asyncio.wait_for(native.wait(),30)
+        code=await asyncio.to_thread(native.wait,timeout=30)
         log.write(json.dumps({'event':'game_exit','returncode':code})+'\n');log.flush()
         if code!=0:raise ValueError('normal_native_exit_not_confirmed')
         require_stopped_game()
         result.update(normal_game_exit_returncode=code,ai_flags_changed=False,gameplay_orders_from_ui=0);result.setdefault('model_calls',False)
         return result
+    except (BridgeDisconnected,TransportError):
+        leave_open=True
+        if log is not None:log.write('{"event":"game_close_skipped","reason":"unexpected_bridge_disconnect"}\n');log.flush()
+        raise
     finally:
         if log is not None:log.close()
         session.disconnect();await service.close()
         if native is not None and not closed:
-            if not args.stop_file.exists():
-                with args.stop_file.open('x') as marker:marker.write('surface_host_stopping_after_failure\n')
             if ui is not None and ui.returncode is None:ui.terminate();await ui.wait()  # Owned replay helper, never the game.
             if ui_task is not None and not ui_task.done():ui_task.cancel()
+        if native is not None and not closed and not leave_open:
+            if not args.stop_file.exists():
+                with args.stop_file.open('x') as marker:marker.write('surface_host_stopping_after_failure\n')
             # Normal PID/window-bound cleanup is authorized for this explicit run. Never
             # terminate/kill a game or claim success if normal UI close cannot be verified.
             try:require_stopped_game()
@@ -214,7 +261,7 @@ async def run_bounded(args,*,collector=None,command_source='deterministic_harnes
                 # first normal-close attempt timed out or refused. Retain the install.
                 if close_attempted:raise ValueError('native_exit_needs_operator') from None
                 await close_normally(pid)
-            await asyncio.wait_for(native.wait(),30)
+            await asyncio.to_thread(native.wait,timeout=30)
 
 
 def main():
