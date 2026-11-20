@@ -147,7 +147,7 @@ class CommandProgramTests(unittest.TestCase):
         self.assertEqual(execution.reason,'owned_cleanup_deadline_exceeded')
         self.assertFalse(execution.summary()['cleanup_confirmed'])
         self.assertEqual(execution.summary()['owned_task_ids'],['native-task-1'])
-        self.assertEqual(execution.pending,release['command_id']);self.assertEqual(execution.command_count,2)
+        self.assertEqual(list(execution.pending),[release['command_id']]);self.assertEqual(execution.command_count,2)
 
     def test_acceptance_rejects_source_escape_foreign_actor_and_bad_task_reference(self):
         profile,snapshot=surface_fixture();scope=SurfaceProgramApi(profile).scope(snapshot)

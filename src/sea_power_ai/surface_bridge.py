@@ -25,12 +25,16 @@ OWN={'actor_id','kind','position','speed_knots','movement_owner','formation_cont
      'maximum_waypoints','speed','maximum_speed_knots','exclusive_navigation_handoff','cancel_own_task','owned_tasks_known','owned_tasks'}
 
 
-def launchable_aircraft(state):
+def standby_aircraft(state):
     for aircraft in state.get('aircraft',[]):
         if aircraft['count']<=0:continue
         # Older platform snapshots did not include native availability per loadout.
         fits=[{'loadout_id':fit['loadout_id'],'name':fit['name']} for fit in aircraft['loadouts'] if fit.get('available',True)]
-        if fits:yield dict(aircraft,loadouts=fits)
+        yield dict(aircraft,loadouts=fits)
+
+
+def ready_aircraft_groups(state):
+    return (group for group in state.get('flight_deck',{}).get('pending_groups',[]) if group['phase']=='ready' and not group['launch_allowed'])
 
 
 def commander_settings(unit):
@@ -231,6 +235,7 @@ class SurfaceSession(ReadOnlySession):
             raise TransportError('unsupported_surface_feedback')
         platform_result=engagement_mode(self._profile)==PLATFORM_MODE and row['stage']==8 and row['reason_code'] in (
             'native_speed_order_returned_not_motion_proof','native_setting_order_returned_check_observation','native_chaff_order_returned_check_observation','native_aircraft_launch_queued_not_airborne',
+            'native_prepared_launch_authorized_not_airborne',
             'native_station_ordered_not_on_station','native_recovery_ordered_not_landed')
         if ('task_id' in row and not token(row['task_id'])) or (not platform_result and radio is None and batch is None and row['stage'] in (3,4,7,8,9) and 'task_id' not in row):raise TransportError('surface_feedback_task_required')
         if 'interruption_check' in row and (row['stage']!=7 or radio is not None or batch is not None or

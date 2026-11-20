@@ -66,13 +66,12 @@ public static class SurfaceCommandBrokerChecks
     }
     private static void AcceleratedQueueKeepsNativeExpiry()
     {
-        Check(SurfaceCommandBroker.ApplicationsPerTick(1,1)==1 && SurfaceCommandBroker.ApplicationsPerTick(2,2)==2 &&
-            SurfaceCommandBroker.ApplicationsPerTick(3,5)==3 &&
-            SurfaceCommandBroker.ApplicationsPerTick(5,5)==4 && SurfaceCommandBroker.ApplicationsPerTick(10,10)==4,
-            "approved compression raises only the bounded tick batch");
-        Check(SurfaceCommandBroker.ApplicationsPerTick(2,1)==0 && SurfaceCommandBroker.ApplicationsPerTick(3,2)==0 &&
-            SurfaceCommandBroker.ApplicationsPerTick(5,2)==0 &&
-            SurfaceCommandBroker.ApplicationsPerTick(10,5)==0 && SurfaceCommandBroker.ApplicationsPerTick(20,10)==0,
+        Check(SurfaceCommandBroker.AllowsCommandRate(1,1) && SurfaceCommandBroker.AllowsCommandRate(2,2) &&
+            SurfaceCommandBroker.AllowsCommandRate(3,5) && SurfaceCommandBroker.AllowsCommandRate(5,5) && SurfaceCommandBroker.AllowsCommandRate(10,10),
+            "approved stock speeds may drain one command per command tick");
+        Check(!SurfaceCommandBroker.AllowsCommandRate(2,1) && !SurfaceCommandBroker.AllowsCommandRate(3,2) &&
+            !SurfaceCommandBroker.AllowsCommandRate(5,2) &&
+            !SurfaceCommandBroker.AllowsCommandRate(10,5) && !SurfaceCommandBroker.AllowsCommandRate(20,10),
             "unapproved native compression cannot apply queued work");
         foreach (int rate in new[]{5,10})
         {

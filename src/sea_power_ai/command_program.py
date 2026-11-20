@@ -12,11 +12,11 @@ import uuid
 
 from .readonly_bridge import CONTACT_AFFILIATIONS,integer,number,token
 from .commander import distance_nmi
-from .surface_bridge import GUN_WINDOW_SIM_S
+from .surface_bridge import GUN_WINDOW_SIM_S,ready_aircraft_groups
 
 PLATFORM_ENGAGEMENTS=('attack','engage_point','launch_weapon')
 PLATFORM_ORDERS=('visual_identify','jam_point','mark_contact')
-AUX_ORDERS=('launch_aircraft','cancel_launch','set_height','set_depth','silent_running','return_to_station','return_to_base','cancel_action','set_doctrine')
+AUX_ORDERS=('launch_aircraft','launch_prepared_aircraft','cancel_launch','set_height','set_depth','silent_running','return_to_station','return_to_base','cancel_action','set_doctrine')
 ENGAGEMENTS=('engage_estimate','engage_contact',*PLATFORM_ENGAGEMENTS)
 OPERATIONS=('navigate','release',*ENGAGEMENTS,*PLATFORM_ORDERS,*AUX_ORDERS,'radio_identify','set_speed','set_setting')
 RADIO_OUTCOMES=('unavailable','communication_failed','no_response','refused','reply_received','effects_unconfirmed','already_attempted')
@@ -52,6 +52,7 @@ class Scope:
     setting_values:frozenset[tuple[str,str,str]]=frozenset()
     aircraft_loadouts:frozenset[tuple[str,str,str]]=frozenset()
     pending_launches:frozenset[tuple[str,str]]=frozenset()
+    prepared_launches:frozenset[tuple[str,str]]=frozenset()
     vertical_presets:frozenset[tuple[str,str]]=frozenset()
     batch_radio:bool=False
     formation_leaders:frozenset[str]=frozenset()
@@ -255,7 +256,8 @@ def compile_program(raw,scope:Scope)->Program:
                 'engage_estimate':('track_id','weapon_id','rounds'),'engage_contact':('track_id','weapon_id','rounds'),
                 'attack':('track_id',),'engage_point':('destination','weapon_id','rounds'),'launch_weapon':('weapon_id',),'radio_identify':('track_id',),
                 'visual_identify':('track_id',),'jam_point':('destination',),'mark_contact':('track_id','affiliation'),
-                'launch_aircraft':('aircraft_id','loadout_id','count'),'cancel_launch':('launch_id',),'set_height':('preset',),'set_depth':('preset',),
+                'launch_aircraft':('aircraft_id','loadout_id','count'),'launch_prepared_aircraft':('launch_id',),'cancel_launch':('launch_id',),
+                'set_height':('preset',),'set_depth':('preset',),
                 'silent_running':('value',),'return_to_station':(),'return_to_base':(),'cancel_action':('action',),'set_doctrine':('value',)}
             if operation=='radio_identify' and scope.batch_radio and 'track_ids' in value:operands['radio_identify']=('track_ids',)
             movement_scope='unit'
@@ -307,6 +309,9 @@ def compile_program(raw,scope:Scope)->Program:
                 elif operation=='cancel_launch':
                     setting=_name(value['launch_id'])
                     if (owner,setting) not in scope.pending_launches:raise ProgramError('pending_launch_not_grounded')
+                elif operation=='launch_prepared_aircraft':
+                    setting=_name(value['launch_id'])
+                    if (owner,setting) not in scope.prepared_launches:raise ProgramError('prepared_launch_not_grounded')
                 elif operation=='silent_running':
                     setting=value['value']
                     if setting not in ('on','off'):raise ProgramError('invalid_silent_running_setting')
@@ -386,7 +391,7 @@ class Execution:
         self.max_commands=max_commands;self.max_wall_ms=max_wall_ms;self.max_sim_s=max_sim_s
         self.cleanup_wall_ms=cleanup_wall_ms;self.cleanup_started_wall=None
         self.phase='running';self.reason='started';self.results={};self.commands={};self.owned={}
-        self.events=deque(maxlen=32);self.stack=[program.body];self.pending=None;self.wait_started=None
+        self.events=deque(maxlen=32);self.stack=[program.body];self.pending={};self.wait_started=None
         self.command_count=0;self.final_phase='completed';self.cleanup_attempted=set()
         self.ordinary_commands=0;self.commands_by_unit={}
         self.wait_timeout_fallbacks=0
@@ -417,11 +422,11 @@ class Execution:
                 if other.task_id==result.task_id:
                     other.state='cancelled' if event.state=='cancelled' or (result.operation=='return_to_station' and other is not result) else event.state
                     other.reason=event.reason;other.resource_released=True
-        if event.state!='pending' and self.pending==event.command_id:self.pending=None
+        if event.state!='pending':self.pending.pop(event.command_id,None)
         self._event('native_result',command_id=event.command_id,state=event.state,reason=event.reason)
         if event.state=='interrupted':
             live_gun=None
-            if self.phase=='running' and self.pending is None and exact_route_release:
+            if self.phase=='running' and not self.pending and exact_route_release:
                 # Only preserve an exact, already active mount on the same actor. A
                 # queued request or uncertain cleanup does not qualify for the drain.
                 live_gun=next((r.task_id for r in self.results.values() if r.actor_id==result.actor_id and
@@ -480,7 +485,7 @@ class Execution:
             else:result.issued_destination=PointRef('coordinates',operand['latitude_deg'],operand['longitude_deg'])
             result.issued_sim_s=snapshot['simulation_s']
         if result_name is not None:self.results[result_name]=result
-        self.commands[command_id]=result;self.pending=command_id;self.command_count+=1
+        self.commands[command_id]=self.pending[command_id]=result;self.command_count+=1
         if not cleanup:
             self.ordinary_commands+=1;self.commands_by_unit[actor]=self.commands_by_unit.get(actor,0)+1
         if operation=='release':self.cleanup_attempted.add(operand)
@@ -497,11 +502,11 @@ class Execution:
         # A run deadline stops ordinary work, not the acknowledgement of work already sent.
         # Cleanup has its own wall bound, including late admission and release feedback.
         if self.cleanup_started_wall is None:self.cleanup_started_wall=now_ms
-        if self.pending is None and not self.owned:
+        if not self.pending and not self.owned:
             self.phase=self.final_phase;return None
         if now_ms-self.cleanup_started_wall>=self.cleanup_wall_ms:
             self.phase='interrupted';self.reason='owned_cleanup_deadline_exceeded';return None
-        if self.pending is not None or (self.platform and self.last_sim<self.last_terminal_feedback_sim):return None
+        if self.pending or (self.platform and self.last_sim<self.last_terminal_feedback_sim):return None
         waiting=False
         for task_id,actor in self.owned.items():
             if task_id in self.cleanup_attempted:continue
@@ -522,12 +527,17 @@ class Execution:
         if self.phase!='stopping' and self._expired(snapshot,now_ms):
             self.stop('program_budget_exceeded')
         if self.phase=='stopping':return self._cleanup(snapshot,now_ms)
-        if self.pending is not None:return None
         # Reliable feedback can arrive before its observation. An older view can
         # describe a controller or capability that changed during the completed step.
         if self.last_sim<self.last_terminal_feedback_sim:return None
         self.blocked=None
         for _ in range(16):
+            if self.pending:
+                # Only adjacent direct settings on different owned units can overlap.
+                # Do not cross a wait/branch, same-unit ordering, or a task-producing call.
+                upcoming=self.stack[-1] if self.stack else None
+                if (not self.platform or upcoming is None or upcoming.operation!='set_setting' or
+                    any(order.operation!='set_setting' or order.actor_id==upcoming.actor_id for order in self.pending.values())):return None
             engaging_actors={r.actor_id for r in self.results.values() if r.operation in ENGAGEMENTS and r.task_id in self.owned} if self.platform else set()
             if not self.stack:
                 if engaging_actors:
@@ -559,6 +569,11 @@ class Execution:
             if self.platform and node.track_id and not any(c['track_id']==node.track_id for c in snapshot['contacts']):
                 self.results[node.result]=OperationResult(node.operation,node.actor_id,'',state='rejected',reason='contact_no_longer_reported')
                 self.stack.pop();continue
+            if node.operation=='launch_prepared_aircraft':
+                state=next((u.get('tactical_state',{}) for u in snapshot['own_units'] if u['actor_id']==node.actor_id),{})
+                if not any(group['launch_id']==node.setting_value for group in ready_aircraft_groups(state)):
+                    self.results[node.result]=OperationResult(node.operation,node.actor_id,'',state='rejected',reason='prepared_launch_no_longer_ready')
+                    self.stack.pop();continue
             if node.actor_id in engaging_actors and node.operation in (*ENGAGEMENTS,'navigate'):
                 self.blocked={'operation':node.operation,'reason':'waiting_for_native_handoff'};return None
             if node.operation in ('navigate','jam_point'):
@@ -615,7 +630,8 @@ class Execution:
              'remaining_execution_sim_s':None if self.max_sim_s is None else max(0,self.max_sim_s-(self.last_sim-self.start_sim)),
              'limits':{('ordinary_commands_per_unit' if self.platform else 'ordinary_commands'):self.max_commands,'wall_ms':self.max_wall_ms,'simulation_s':self.max_sim_s,'cleanup_wall_ms':self.cleanup_wall_ms},
              **({'ordinary_commands_by_unit':dict(self.commands_by_unit)} if self.platform else {}),
-            'pending_command':self.pending,'owned_task_ids':list(self.owned),'cleanup_confirmed':not self.owned and self.pending is None,
+             'pending_command':next(iter(self.pending),None),'pending_commands':list(self.pending),
+             'owned_task_ids':list(self.owned),'cleanup_confirmed':not self.owned and not self.pending,
             **({'draining_gun_task_id':self.draining_gun} if self.draining_gun in self.owned else {}),
              'results':{name:{'state':r.state,'task_id':r.task_id,'reason':r.reason,'resource_released':r.resource_released,
                  **({'radio_outcomes':r.radio_outcomes} if r.radio_outcomes is not None else {'radio_outcome':r.radio_outcome} if r.operation=='radio_identify' else {})} for name,r in self.results.items()},
@@ -662,7 +678,8 @@ def program_schema(*,maximum_engagement_rounds=1,battlefield=False):
                 obj({'type':const('call'),'operation':const('launch_weapon'),'actor_id':name,'weapon_id':name,'result':name}),
                 obj({'type':const('call'),'operation':const('visual_identify'),'actor_id':name,'track_id':name,'result':name}),
                 obj({'type':const('call'),'operation':const('mark_contact'),'actor_id':name,'track_id':name,'affiliation':{'type':'string','enum':list(REPORTED_AFFILIATIONS)},'result':name}),
-                 obj({'type':const('call'),'operation':const('launch_aircraft'),'actor_id':name,'aircraft_id':name,'loadout_id':name,'count':{'type':'integer','minimum':1,'maximum':16},'result':name}),
+                  obj({'type':const('call'),'operation':const('launch_aircraft'),'actor_id':name,'aircraft_id':name,'loadout_id':name,'count':{'type':'integer','minimum':1,'maximum':16},'result':name}),
+                  obj({'type':const('call'),'operation':const('launch_prepared_aircraft'),'actor_id':name,'launch_id':name,'result':name}),
                  obj({'type':const('call'),'operation':const('cancel_launch'),'actor_id':name,'launch_id':name,'result':name}),
                 *[obj({'type':const('call'),'operation':const(op),'actor_id':name,'preset':name,'result':name}) for op in ('set_height','set_depth')],
                 obj({'type':const('call'),'operation':const('silent_running'),'actor_id':name,'value':{'type':'string','enum':['on','off']},'result':name}),

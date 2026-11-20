@@ -100,7 +100,9 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
             if receive in done:
                 try:message=receive.result()
                 except TransportClosed:break
-                row=theater.ingest(message,now_ms());trace(row);receive=asyncio.create_task(endpoint.inbox.get())
+                received_at=now_ms();row=theater.ingest(message,received_at)
+                trace(dict(row,host_received_monotonic_ms=received_at) if message.kind==MessageKind.FEEDBACK else row)
+                receive=asyncio.create_task(endpoint.inbox.get())
             snapshot=native.knowledge()
             if manual_start and not ui_ready and snapshot is not None and not stop_sent:
                 if snapshot['simulation_s']>30:raise ValueError('manual_start_opening_window_missed')
@@ -152,7 +154,8 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                         if observation_end is None or snapshot['simulation_s']>=observation_end:
                             theater.stop();stopping_at=now_ms();trace({'event':'pilot_review_budget_reached','state':theater.summary()})
                 for command in theater.advance(now_ms()):
-                    trace({'event':'command_sent','producer':'terra_program_runtime','command':json.loads(command.payload)})
+                    trace({'event':'command_sent','producer':'terra_program_runtime','host_dispatch_monotonic_ms':now_ms(),
+                        'command':json.loads(command.payload)})
                     await endpoint.send(command);commands_sent+=1
                 if stopping_at is not None:
                     clean=all(e.phase in ('completed','failed','interrupted') and e.summary()['cleanup_confirmed'] for e in theater.executions.values())

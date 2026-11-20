@@ -240,10 +240,11 @@ def validate_observation(row, profile):
             actions=state.get('native_actions',[]);aircraft=state.get('aircraft',[])
             if type(actions) is not list or len(actions)>16 or any(not token(action) for action in actions) or type(aircraft) is not list or len(aircraft)>32:raise TransportError('invalid_unit_capability')
             if 'flight_deck' in state:
-                deck=state['flight_deck'];fields(deck,{'pending_count','launch_task_count','landing_in_progress','owned_pending'})
-                owned=deck['owned_pending']
+                deck=state['flight_deck'];fields(deck,{'pending_count','launch_task_count','landing_in_progress','owned_pending'},{'pending_groups'})
+                owned=deck['owned_pending'];groups=deck.get('pending_groups',[])
                 if (any(not integer(deck[k]) or deck[k]>128 for k in ('pending_count','launch_task_count')) or
-                    type(deck['landing_in_progress']) is not bool or type(owned) is not list or len(owned)>min(64,deck['pending_count'])):
+                    type(deck['landing_in_progress']) is not bool or type(owned) is not list or len(owned)>min(64,deck['pending_count']) or
+                    type(groups) is not list or len(groups)>min(64,deck['pending_count'])):
                     raise TransportError('invalid_deck_queue')
                 ids=set()
                 for task in owned:
@@ -252,9 +253,19 @@ def validate_observation(row, profile):
                         not integer(task['count'],1) or task['count']>16 or type(task['cancel_requested']) is not bool):
                         raise TransportError('invalid_pending_launch')
                     ids.add(task['launch_id'])
+                ids.clear()
+                for group in groups:
+                    fields(group,{'launch_id','aircraft_id','name','loadout_id','loadout_name','count','phase','launch_allowed'})
+                    if (any(not token(group[k]) for k in ('launch_id','aircraft_id','loadout_id')) or group['launch_id'] in ids or
+                        not all(display_text(group[k]) for k in ('name','loadout_name')) or not integer(group['count'],1) or
+                        group['phase'] not in ('awaiting_deck_space','awaiting_ground_crew','preparing','ready','spawning','unknown') or
+                        type(group['launch_allowed']) is not bool):raise TransportError('invalid_pending_aircraft_group')
+                    ids.add(group['launch_id'])
             for entry in aircraft:
-                fields(entry,{'aircraft_id','name','count','loadouts'})
+                fields(entry,{'aircraft_id','name','count','loadouts'},{'max_launch_count'})
                 if not token(entry['aircraft_id']) or not display_text(entry['name']) or not integer(entry['count']) or type(entry['loadouts']) is not list or len(entry['loadouts'])>32:raise TransportError('invalid_aircraft_inventory')
+                if 'max_launch_count' in entry and (not integer(entry['max_launch_count']) or entry['max_launch_count']>min(16,entry['count'])):
+                    raise TransportError('invalid_aircraft_launch_count')
                 for fit in entry['loadouts']:
                     fields(fit,{'loadout_id','name'},{'available'})
                     if not token(fit['loadout_id']) or not display_text(fit['name']) or ('available' in fit and type(fit['available']) is not bool):raise TransportError('invalid_aircraft_loadout')
@@ -332,7 +343,10 @@ def validate_observation(row, profile):
     previous=0
     for event in events:
         fields(event,{'sequence','simulation_s','kind'},{'shot_id','launcher_id','actor_id','track_id','weapon_name'})
-        if not integer(event['sequence'],previous+1) or not number(event['simulation_s']) or not 0<=event['simulation_s']<=row['simulation_s'] or event['kind'] not in ('weapon_launched','weapon_hit','contact_destroyed','own_unit_hit','own_unit_destroyed'):raise TransportError('invalid_battlefield_event')
+        owned_outcome=event['kind'] in ('own_weapon_intercepted','own_weapon_failed')
+        if (not integer(event['sequence'],previous+1) or not number(event['simulation_s']) or not 0<=event['simulation_s']<=row['simulation_s'] or
+            (not owned_outcome and event['kind'] not in ('weapon_launched','weapon_hit','contact_destroyed','own_unit_hit','own_unit_destroyed')) or
+            (owned_outcome and 'shot_id' not in event)):raise TransportError('invalid_battlefield_event')
         if any(k in event and not token(event[k]) for k in ('shot_id','launcher_id','actor_id','track_id')) or ('weapon_name' in event and not display_text(event['weapon_name'])):raise TransportError('invalid_battlefield_event_ids')
         previous=event['sequence']
 

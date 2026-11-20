@@ -6,7 +6,7 @@ Tracking: [#58](https://github.com/heyustudio/sea-power-ai-mod/issues/58) / [#60
 
 `command_program.py` supplies the strict JSON Schema and compiles accepted JSON into immutable nodes. Each artifact has format version, program ID/version, group/actor scope, purpose, required operations and a body. The initial constructs are:
 
-- `sequence`: ordered child nodes;
+- `sequence`: ordered child nodes. The platform host can submit adjacent direct `set_setting` calls on distinct units before receiving each result. It never overtakes a same-unit step, wait, branch, or native-task operation, and counts every outstanding command against the shared cap;
 - `call navigate`: an actor and literal geographic point, grounded native area center or admitted contact position-estimate reference, producing a named result;
 - `call release`: a reference to this execution's navigate result, never a caller-supplied native task ID;
 - `call engage_estimate`: only in the separately armed single-actor point profile, one finite native scheduling request using grounded track/owned weapon IDs and `rounds: 1`; release also accepts that returned resource;

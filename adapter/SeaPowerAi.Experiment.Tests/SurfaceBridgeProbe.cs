@@ -99,6 +99,8 @@ public static class SurfaceBridgeProbe
                     if (Console.ReadLine()!=step) throw new Exception("missing_platform_control");
                     Work(p=>{if (!p.WaitForCommand(5000)) throw new Exception("missing_platform_command");p.Pump();});
                     if (!broker.ApplyNext(clock.ElapsedMilliseconds)) throw new Exception("platform_not_applied");
+                    Work(p=>p.Pump());
+                    if (Console.ReadLine()!="capture") throw new Exception("missing_platform_capture_control");
                     var row=source.Capture(clock.ElapsedMilliseconds);navigation.ProjectCapabilities(row.Observation!);pointExecutor!.ProjectCapabilities(row.Observation!);platformExecutor!.ProjectCapabilities(row.Observation!);
                     Work(p=>p.Publish(row));
                 }

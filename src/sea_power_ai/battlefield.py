@@ -1,7 +1,7 @@
 """Compact commander view of admitted game reports, not a second simulation."""
 from .command_program import OBJECTIVE_STATES
 from .readonly_bridge import CONTACT_AFFILIATIONS
-from .surface_bridge import commander_settings, launchable_aircraft
+from .surface_bridge import commander_settings, standby_aircraft
 
 OBJECTIVES = {value: name for name, value in OBJECTIVE_STATES.items()}
 IDENTIFICATION = ('unknown', 'detected', 'classified', 'identified')
@@ -24,7 +24,8 @@ ACTION_NOTES = {
     'launch_weapon': 'Deploy one eligible untargeted store: chaff, noisemaker, or an aircraft sonobuoy at the aircraft’s position. Use engage_point for a sonobuoy at a specified point.',
     'visual_identify': 'Start native visual identification of a positioned track when no other native order is active. Check later reports; the order is not a cancellable queue task.',
     'jam_point': 'Request native ECM toward a geographic point when the platform has ECM. This is a persistent native setting, not a cancellable queue task.',
-    'launch_aircraft': 'Send an exact type, loadout ID and count to the native flight deck. Acknowledgement means queued, not airborne. Launched units get their own actor IDs and available actions.',
+    'launch_aircraft': 'Prepare and launch new aircraft from standby stock using the exact type and offered loadout. One order uses one squadron; respect max_launch_count when reported. This creates a new task, not a launch of a group already on deck.',
+    'launch_prepared_aircraft': 'Authorize one exact ready group in flight_deck.pending_groups by launch_id. Do not select another loadout or create a new task. Check later for airborne actor IDs; acknowledgement only means authorized to launch.',
     'cancel_launch': 'Cancel only an exact owned pending launch using its ID in the deck report. It may take time to disappear; this does not recall airborne aircraft.',
     'set_height': 'Select an advertised stock altitude preset for an airborne owned aircraft.',
     'set_depth': 'Select an advertised stock depth preset, such as periscope or below-layer. The game resolves local limits.',
@@ -43,7 +44,7 @@ def known_entries(report):
 def unit_view(unit, motion, actions, reference=None):
     controls = unit.get('platform_controls', {})
     tactical = dict(unit.get('tactical_state', {}))
-    if 'aircraft' in tactical:tactical['aircraft']=list(launchable_aircraft(tactical))
+    if 'aircraft' in tactical:tactical['aircraft']=list(standby_aircraft(tactical))
     height = tactical.pop('height_m',None)
     if height is not None and unit['kind']==2:
         tactical['depth_ft']=round(max(0,-height*3.28084),1)

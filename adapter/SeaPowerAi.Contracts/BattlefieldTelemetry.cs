@@ -30,6 +30,7 @@ public sealed class FlightDeckStatus : StrictMessage
     [DataMember(Name="launch_task_count",IsRequired=true)] public int LaunchTaskCount {get;set;}
     [DataMember(Name="landing_in_progress",IsRequired=true)] public bool LandingInProgress {get;set;}
     [DataMember(Name="owned_pending",IsRequired=true)] public PendingAircraftLaunch[] OwnedPending {get;set;}=Array.Empty<PendingAircraftLaunch>();
+    [DataMember(Name="pending_groups",EmitDefaultValue=false)] public PendingAircraftGroup[]? PendingGroups {get;set;}
 }
 
 [DataContract]
@@ -40,6 +41,19 @@ public sealed class PendingAircraftLaunch : StrictMessage
     [DataMember(Name="loadout_id",IsRequired=true)] public string LoadoutId {get;set;}="";
     [DataMember(Name="count",IsRequired=true)] public int Count {get;set;}
     [DataMember(Name="cancel_requested",IsRequired=true)] public bool CancelRequested {get;set;}
+}
+
+[DataContract]
+public sealed class PendingAircraftGroup : StrictMessage
+{
+    [DataMember(Name="launch_id",IsRequired=true)] public string LaunchId {get;set;}="";
+    [DataMember(Name="aircraft_id",IsRequired=true)] public string AircraftId {get;set;}="";
+    [DataMember(Name="name",IsRequired=true)] public string Name {get;set;}="";
+    [DataMember(Name="loadout_id",IsRequired=true)] public string LoadoutId {get;set;}="";
+    [DataMember(Name="loadout_name",IsRequired=true)] public string LoadoutName {get;set;}="";
+    [DataMember(Name="count",IsRequired=true)] public int Count {get;set;}
+    [DataMember(Name="phase",IsRequired=true)] public string Phase {get;set;}="";
+    [DataMember(Name="launch_allowed",IsRequired=true)] public bool LaunchAllowed {get;set;}
 }
 
 [DataContract]
@@ -56,6 +70,7 @@ public sealed class AircraftInventory : StrictMessage
     [DataMember(Name="name",IsRequired=true)] public string Name {get;set;}="";
     [DataMember(Name="count",IsRequired=true)] public int Count {get;set;}
     [DataMember(Name="loadouts",IsRequired=true)] public AircraftLoadout[] Loadouts {get;set;}=Array.Empty<AircraftLoadout>();
+    [DataMember(Name="max_launch_count",EmitDefaultValue=false)] public int? MaxLaunchCount {get;set;}
 }
 
 [DataContract]
