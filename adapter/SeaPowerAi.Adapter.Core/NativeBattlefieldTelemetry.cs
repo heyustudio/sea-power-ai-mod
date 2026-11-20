@@ -13,7 +13,7 @@ public sealed class NativeBattlefieldTelemetry
 {
     private readonly NativePlayerObservationSource source;
     private readonly Type weapon;
-    private readonly Member weapons,launcher,launched,destroyed,ammo,name,kind,position,speed,formation,leaderStation,stationUnit,
+    private readonly Member weapons,launcher,launched,destroyed,destructionNotified,ammo,name,kind,position,speed,formation,leaderStation,stationUnit,
         leader,following,tolerance,order,orderValue,orderTarget,alignments,alignmentTarget,blastWeapon,reportedAltitude,reportedValue,reportedEstimate,
         machine,stateName,waypointPoint;
     private readonly MethodInfo mapVehicle,mapType,instanceId,height,heading,stationDistance,currentTarget,route,toFeet;
@@ -27,6 +27,7 @@ public sealed class NativeBattlefieldTelemetry
         Type actor=game.GetType("SeaPower.ObjectBase",true)!,side=game.GetType("SeaPower.Taskforce",true)!,vehicle=game.GetType("SeaPower.Vehicle",true)!;
         weapon=game.GetType("SeaPower.WeaponBase",true)!;
         weapons=Bind(side,"_taskforceWeapons");launcher=Bind(weapon,"_launchPlatform");launched=Bind(weapon,"_isLaunched");destroyed=Bind(actor,"IsDestroyed");
+        destructionNotified=Bind(actor,"_externalDestructionNotified");
         ammo=Bind(weapon,"_ap");name=Bind(ammo.ValueType,"_displayedName");kind=Bind(ammo.ValueType,"_displayedType");
         position=Bind(actor,"_geoPosition");speed=Bind(actor,"_velocityInKnots");
         mapVehicle=Method(actor,"GetMapVehicle",side);mapType=Method(vehicle,"GetMapType");instanceId=Method(weapon,"GetInstanceID");currentTarget=Method(weapon,"get_CurrentIntendedTargetObject");
@@ -101,7 +102,7 @@ public sealed class NativeBattlefieldTelemetry
             foreach (object? shot in active)
             {
                 if (inFlight.Count>=64) break;
-                if (shot==null || !weapon.IsInstanceOfType(shot) || !(bool)launched.Read(shot)! || (bool)destroyed.Read(shot)!) continue;
+                if (shot==null || !weapon.IsInstanceOfType(shot) || !(bool)launched.Read(shot)! || DestructionReported(shot)) continue;
                 string? owner=source.OwnActorId(launcher.Read(shot));if (owner==null) continue;
                 object? data=ammo.Read(shot);if (data==null) continue;
                 object? target=currentTarget.Invoke(shot,null);
@@ -136,14 +137,31 @@ public sealed class NativeBattlefieldTelemetry
         else if (owner!=null) Add("weapon_hit",shot,owner,null,Track(target,side));
     }
 
+    public void RecordOwnedWeaponOutcome(string outcome,object side,object shot)
+    {
+        if (!ReferenceEquals(source.ControlledSide,side) || !weapon.IsInstanceOfType(shot)) return;
+        // The native report is attributed to the weapon's side. Do not query or expose the interceptor.
+        string id=ShotId(shot);
+        foreach (var e in events) if (e.ShotId==id && e.Kind==outcome) return;
+        Add(outcome,shot,source.OwnActorId(launcher.Read(shot)),null,null);
+    }
+
+    public bool DestructionReported(object target)=>(bool)destroyed.Read(target)! || (bool)destructionNotified.Read(target)!;
+
     public void RecordIntercept(object blast,object target)
     {
         object? side=source.ControlledSide;object? shot=blastWeapon.Read(blast);
-        if (side==null || shot==null || !(bool)destroyed.Read(target)!) return;
+        if (side==null || shot==null || !DestructionReported(target)) return;
         string? owner=source.OwnActorId(launcher.Read(shot));if (owner==null) return;
         string? track=Track(target,side);
         Add("weapon_hit",shot,owner,null,track);
-        if (track!=null) Add("contact_destroyed",shot,owner,null,track);
+        if (track!=null) RecordContactDestruction(track,shot,owner);
+    }
+
+    private void RecordContactDestruction(string track,object? shot=null,string? owner=null)
+    {
+        foreach (var e in events) if (e.TrackId==track && e.Kind=="contact_destroyed") return;
+        Add("contact_destroyed",shot,owner,null,track);
     }
 
     public void RecordDestruction(object target)
@@ -152,6 +170,6 @@ public sealed class NativeBattlefieldTelemetry
         string? actor=source.OwnActorId(target);if (actor!=null) {Add("own_unit_destroyed",null,null,actor,null);return;}
         string? track=Track(target,side);if (track==null) return;
         foreach (var e in events)
-            if (e.TrackId==track && e.Kind=="weapon_hit") {Add("contact_destroyed",null,null,null,track);return;}
+            if (e.TrackId==track && e.Kind=="weapon_hit") {RecordContactDestruction(track);return;}
     }
 }

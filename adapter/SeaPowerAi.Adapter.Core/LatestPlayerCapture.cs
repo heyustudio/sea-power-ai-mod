@@ -17,15 +17,21 @@ public sealed class LatestPlayerCapture : IDisposable
     }
     public PlayerCapture? Take()
     {
+        Take(out var capture,Timeout.Infinite);return capture;
+    }
+    /// <summary>False only when closed or drained. An open timeout returns true with no capture.</summary>
+    public bool Take(out PlayerCapture? capture,int timeoutMilliseconds)
+    {
+        capture=null;
         while (true)
         {
             lock (gate)
             {
-                if (closed) return null;
-                if (pending!=null) {var value=pending;pending=null;return value;}
-                if (completing) return null;
+                if (closed) return false;
+                if (pending!=null) {capture=pending;pending=null;return true;}
+                if (completing) return false;
             }
-            changed.WaitOne();
+            if (!changed.WaitOne(timeoutMilliseconds)) return true;
         }
     }
     // Close wakes a waiting worker and drops any now-obsolete pending scene snapshot.

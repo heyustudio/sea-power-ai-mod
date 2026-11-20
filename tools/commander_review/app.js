@@ -380,8 +380,14 @@ function renderBattlefield({mission, under_command, contacts}) {
         node('p', [unit.unit_class, unit.actor_id, position(unit.position)].filter(Boolean).join(' · '), 'muted'),
         ...(unit.reference_id ? [node('p', `Reference: ${unit.reference_id}`, 'muted')] : []),
         node('p', `Actual speed: ${speed(unit.speed_knots)} · Commanded: ${speed(unit.commanded_speed_knots)}`),
-        ...(unit.aircraft?.length ? [disclosure('Aircraft and loadouts', () => unit.aircraft.map(entry => section(`${entry.name} · ${entry.count} aboard`,
-          itemList(entry.loadouts, fit => [node('span',fit.name),node('span',fit.loadout_id,'muted')],'No loadouts reported.'))))] : []),
+        ...(unit.aircraft?.length ? [disclosure(unit.flight_deck?.pending_groups ? 'Standby aircraft and loadouts' : 'Aircraft and loadouts',
+          () => unit.aircraft.map(entry => section(`${entry.name} · ${entry.count} aboard${entry.max_launch_count == null ? '' : ` · max ${entry.max_launch_count} per launch`}`,
+            itemList(entry.loadouts, fit => [node('span',fit.name),node('span',fit.loadout_id,'muted')],'No usable loadouts reported.'))))] : []),
+        ...(unit.flight_deck?.pending_groups?.length ? [disclosure('Deck groups', () => [itemList(unit.flight_deck.pending_groups, pending => [
+          node('span', `${pending.count} × ${pending.name} · ${pending.loadout_name}`),
+          node('span', `${humanize(pending.phase)}${pending.launch_allowed ? ' · launch authorized' : ''}`, 'state-tag'),
+          node('span', pending.launch_id, 'muted'),
+        ], 'No pending groups.')])] : []),
         section('Waypoints', itemList(unit.waypoints, point => [node('span', position(point))],
           unit.waypoints == null ? 'Not reported.' : 'No queued waypoints.')),
         disclosure(`Sensors (${unit.sensors?.length ?? 'unreported'})`, () => [itemList(unit.sensors, sensor => [

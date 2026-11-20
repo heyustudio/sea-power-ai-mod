@@ -32,7 +32,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private int commandActors=1;
     private int maximumSimulationRate=1;
     private long selectedScene;
-    private double nextTick,nextDrain,duration;
+    private const int CommandTickMilliseconds=250;
+    private double nextTick,nextCommandTick,nextDrain,duration;
     private PlayerCapture? stopCapture;
     private string stopFile="";
     private string? engagementMode;
@@ -83,21 +84,25 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     {
         if (workerFinished && !stopping) failed=true;
         if (workerFinished && mailboxCompleted) return;
-        if (failed || stopRequested || lifetime.Elapsed.TotalSeconds>=duration) StopMain();
+        double now=lifetime.Elapsed.TotalSeconds;
+        if (failed || stopRequested || now>=duration) StopMain();
         if (stopping) {DrainStopping();return;}
-        if (lifetime.Elapsed.TotalSeconds<nextTick) return;
-        nextTick=lifetime.Elapsed.TotalSeconds+1; // No per-frame native scans/reflection.
+        bool captureDue=now>=nextTick,commandDue=selected && now>=nextCommandTick;
+        if (!captureDue && !commandDue) return;
         var reader=source;var executor=navigation;var commands=broker;
         if (reader==null || executor==null || commands==null) return;
         try
         {
-            hooks?.Start();
-            if (selected)
+            if (commandDue)
             {
-                int budget=SurfaceCommandBroker.ApplicationsPerTick(reader.CurrentSimulationRate,maximumSimulationRate);
-                for (int i=0;i<budget && commands.ApplyNext(lifetime.ElapsedMilliseconds);i++) { }
-                commands.PollNative();
+                double rate=reader.CurrentSimulationRate;
+                nextCommandTick=now+(rate==0 ? 1 : CommandTickMilliseconds/1000.0);
+                if (SurfaceCommandBroker.AllowsCommandRate(rate,maximumSimulationRate)) commands.ApplyNext(lifetime.ElapsedMilliseconds);
             }
+            if (!captureDue) return;
+            nextTick=now+1; // Keep native polling and full observations at 1 Hz.
+            hooks?.Start();
+            if (selected) commands.PollNative();
             var capture=reader.Capture(lifetime.ElapsedMilliseconds);
             if (capture.State==CaptureState.Snapshot)
             {
@@ -202,9 +207,9 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             if (stopping) return;
             broker=commands;navigation=executor;engagement=pointExecutor;radio=radioExecutor;controls=platformExecutor;hooks=battlefieldHooks;source=reader;
             phase="capture_transport";
-            PlayerCapture? capture;
-            while ((capture=mailbox!.Take())!=null)
+            while (mailbox!.Take(out var capture,CommandTickMilliseconds))
             {
+                if (capture==null) {publisher.Pump();continue;}
                 publisher.Publish(capture);
                 if (File.Exists(stopFile)) stopRequested=true; // Worker-owned host stop signal.
             }

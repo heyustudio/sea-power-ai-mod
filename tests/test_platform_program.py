@@ -48,6 +48,34 @@ def group_update(group,actors,steps,version=1):
 
 
 class PlatformProgramTests(unittest.TestCase):
+    def test_independent_settings_share_global_slots_without_crossing_dependencies(self):
+        profile,row=owned_platform_fixture(6)
+        theater=TheaterSession(SurfaceSession(HASH),maximum_pending_native_commands=4)
+        theater.ingest(frame(MessageKind.PROFILE,profile),0);theater.ingest(frame(MessageKind.OBSERVATION,row),0)
+        def order(actor,result,value='on'):
+            return dict(type='call',operation='set_setting',actor_id=f'actor-{actor}',setting_id='sensor-0',value=value,result=result)
+        steps=[order(i,f'on-{i}') for i in range(1,5)]
+        steps.extend([order(4,'off-4','off'),dict(type='wait',until=dict(kind='task_state',result='off-4',state='completed'),timeout_sim_s=20),
+                      order(5,'on-5')])
+        updates=[group_update('screen',[f'actor-{i}' for i in range(1,6)],steps),group_update('patrol',['actor-6'],[order(6,'on-6')])]
+        theater.accept_review(theater.begin_review(),dict(review_summary='Set sensors.',group_updates=updates),0)
+        def advance():return [json.loads(c.payload) for c in theater.advance(1)]
+        def ack(command,stage=8):
+            feedback={k:row[k] for k in ('schema_version','session_id','scene_generation','objective_generation','execution_profile_id','simulation_s')}
+            feedback.update(command_id=command['command_id'],actor_id=command['actor_id'],stage=stage,movement_owner=0,
+                            reason_code='native_setting_order_returned_check_observation' if stage==8 else 'worker_checked_not_applied')
+            theater.ingest(frame(MessageKind.FEEDBACK,feedback),1)
+
+        first=advance()
+        self.assertEqual([c['actor_id'] for c in first],['actor-1','actor-6','actor-2','actor-3'])
+        ack(first[0],stage=2);self.assertEqual(advance(),[])  # A queue receipt doesn't free a slot.
+        ack(first[2]);fourth,=advance()  # A later order can complete before the oldest one.
+        self.assertEqual(fourth['actor_id'],'actor-4')
+        ack(first[1]);self.assertEqual(advance(),[])  # Room globally, but same-unit steps stay ordered.
+        ack(fourth);repeated,=advance();self.assertEqual((repeated['actor_id'],repeated['setting_value']),('actor-4','off'))
+        ack(repeated);ack(first[0]);self.assertEqual(advance(),[])  # Do not speculate past the wait.
+        ack(first[3]);after_wait,=advance();self.assertEqual(after_wait['actor_id'],'actor-5')
+
     def test_sensor_group_report_and_program_scope_preserve_deployment_and_raw_detail(self):
         profile,row=owned_platform_fixture();unit=row['own_units'][0]
         settings=unit['platform_controls']['settings']
@@ -244,20 +272,45 @@ class PlatformProgramTests(unittest.TestCase):
         self.assertEqual(still['plot_motion_estimate'],dict(apparent_speed_knots=0,course_over_ground_estimate_true_deg=None))
         self.assertEqual(still['uncertainty_ellipse']['confidence_probability'],.95)
 
-    def test_report_and_program_scope_only_offer_stocked_aircraft_and_available_fits(self):
+    def test_report_keeps_standby_stock_without_offering_unavailable_fits(self):
         profile,row=platform_fixture();unit=row['own_units'][0];actor=unit['actor_id']
         valid=dict(loadout_id='loadout-0',name='Patrol',available=True)
         unavailable=dict(loadout_id='loadout-1',name='Strike',available=False)
-        aircraft=[dict(aircraft_id='patrol',name='Patrol aircraft',count=2,loadouts=[valid,unavailable]),
+        aircraft=[dict(aircraft_id='patrol',name='Patrol aircraft',count=2,max_launch_count=1,loadouts=[valid,unavailable]),
                   dict(aircraft_id='sold-out',name='Unavailable aircraft',count=0,loadouts=[valid]),
                   dict(aircraft_id='unprovisioned',name='No usable fits',count=1,loadouts=[unavailable])]
         unit['tactical_state']=dict(native_actions=['launch_aircraft'],aircraft=aircraft)
         session=SurfaceSession(HASH);session.consume(frame(MessageKind.PROFILE,profile))
         session.consume(frame(MessageKind.OBSERVATION,row))
         self.assertEqual(unit_view(unit,{},['launch_aircraft'])['aircraft'],
-                         [dict(aircraft_id='patrol',name='Patrol aircraft',count=2,loadouts=[dict(loadout_id='loadout-0',name='Patrol')])])
+                          [dict(aircraft_id='patrol',name='Patrol aircraft',count=2,max_launch_count=1,loadouts=[dict(loadout_id='loadout-0',name='Patrol')]),
+                           dict(aircraft_id='unprovisioned',name='No usable fits',count=1,loadouts=[])])
         self.assertEqual(SurfaceProgramApi(profile).scope(row).aircraft_loadouts,{(actor,'patrol','loadout-0')})
         self.assertEqual(unit['tactical_state']['aircraft'],aircraft)
+
+    def test_ready_group_launch_uses_exact_deck_task_without_standby_operands(self):
+        profile,row=platform_fixture();unit=row['own_units'][0];actor=unit['actor_id']
+        group=dict(launch_id='deck-launch-ready',aircraft_id='bomber',name='Bomber',loadout_id='loadout-3',loadout_name='Loaded fit',
+                   count=2,phase='ready',launch_allowed=False)
+        unit['tactical_state']=dict(native_actions=['launch_prepared_aircraft'],flight_deck=dict(pending_count=1,launch_task_count=0,
+            landing_in_progress=False,owned_pending=[],pending_groups=[group]))
+        session=SurfaceSession(HASH);session.consume(frame(MessageKind.PROFILE,profile));session.consume(frame(MessageKind.OBSERVATION,row))
+        api=SurfaceProgramApi(profile);scope=api.scope(row)
+        update=group_update('group-1',[actor],[dict(type='call',operation='launch_prepared_aircraft',actor_id=actor,
+            launch_id=group['launch_id'],result='authorize')])
+        program=compile_program(update['program'],scope)
+        run=Execution(program,api,row,0);command=json.loads(run.advance(row,1).payload)
+        self.assertEqual((command['kind'],command['setting_id'],command['setting_value']),(7,'launch-prepared-aircraft',group['launch_id']))
+        self.assertNotIn('loadout_id',command);self.assertNotIn('aircraft_count',command)
+        feedback={k:row[k] for k in ('schema_version','session_id','scene_generation','objective_generation','execution_profile_id','simulation_s')}
+        feedback.update(command_id=command['command_id'],actor_id=actor,stage=8,reason_code='native_prepared_launch_authorized_not_airborne',movement_owner=0)
+        session.consume(frame(MessageKind.FEEDBACK,feedback));run.receive(api.feedback(feedback))
+        self.assertIsNone(run.advance(row,2));self.assertEqual(run.phase,'completed')
+        group['launch_allowed']=True
+        with self.assertRaisesRegex(ProgramError,'prepared_launch_not_grounded'):compile_program(update['program'],api.scope(row))
+        stale=Execution(program,api,row,0)
+        self.assertIsNone(stale.advance(row,1))
+        self.assertEqual(stale.summary()['results']['authorize']['reason'],'prepared_launch_no_longer_ready')
 
     def test_batch_hail_exposes_separate_track_outcomes_to_program(self):
         profile,row=platform_fixture();actor=row['own_units'][0]['actor_id'];first=row['contacts'][0]['track_id'];second='track-7022'
@@ -398,7 +451,8 @@ class PlatformProgramTests(unittest.TestCase):
         row['contacts'][0].setdefault('details',{'track_state':1,'identification':1,'detections_known':False,'detections':[]}).update(
             reported_type='submarine',radar_echo_size='medium',reported_height_ft=-350)
         row['own_weapons_in_flight']=[dict(shot_id='shot-21',launcher_id=own['actor_id'],name='Test Missile',weapon_type='Missile',target_track_id=track)]
-        row['battlefield_events']=[dict(kind='weapon_launched',sequence=3,simulation_s=row['simulation_s'],launcher_id=own['actor_id'],shot_id='shot-21',track_id=track)]
+        row['battlefield_events']=[dict(kind='weapon_launched',sequence=3,simulation_s=row['simulation_s'],launcher_id=own['actor_id'],shot_id='shot-21',track_id=track),
+                                   dict(kind='own_weapon_intercepted',sequence=4,simulation_s=row['simulation_s'],launcher_id=own['actor_id'],shot_id='shot-20')]
         own['platform_controls'].update(activity='Evading',waypoints=[{'latitude_deg':30.1,'longitude_deg':40.2}])
         theater.ingest(frame(MessageKind.PROFILE,profile),0);theater.ingest(frame(MessageKind.OBSERVATION,row),1)
         ticket=theater.begin_review();c=ticket.context;field=c['battlefield'];unit=field['under_command'][0]['units'][0]
@@ -408,6 +462,7 @@ class PlatformProgramTests(unittest.TestCase):
         self.assertEqual(c['limits']['rounds_per_engagement'],32)
         self.assertEqual((field['contacts'][0]['radar_echo_size'],field['contacts'][0]['reported_depth_ft']),('medium',350))
         self.assertEqual((c['own_weapons_in_flight'][0]['shot_id'],c['battlefield_events'][0]['kind']),('shot-21','weapon_launched'))
+        self.assertEqual((c['battlefield_events'][1]['kind'],c['battlefield_events'][1]['shot_id']),('own_weapon_intercepted','shot-20'))
         self.assertIn('need not say hostile',c['actions']['engage_contact'])
         self.assertIn('set_speed',unit['available_actions'])
         self.assertEqual(c['reference'],{'lookup_results':[]})

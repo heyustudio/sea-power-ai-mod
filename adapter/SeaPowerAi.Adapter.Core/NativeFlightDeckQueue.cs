@@ -2,20 +2,23 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using SeaPowerAi.Contracts;
 using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
 
 namespace SeaPowerAi.Adapter.Core;
 
-/// <summary>Stock launch requests, retained by exact native object and GUID. No operation on foreign deck tasks.</summary>
+/// <summary>Stock deck readiness and exact launch/abort requests on an admitted owned deck.</summary>
 public sealed class NativeFlightDeckQueue
 {
     private const int MaximumQueueScan=128;
-    private readonly Member tasks,landing,uid;
-    private readonly Type pendingType,launchType;
-    private readonly MethodInfo create,abort;
+    private static readonly Regex AircraftIdPattern=new Regex(@"\A[A-Za-z0-9_.:-]{1,128}\z");
+    private readonly Member tasks,landing,uid,launchAllowed,cancelled,vehicleType,fitIndex,launchCount,
+        machine,stateName,aircraftFile,aircraftName,loadouts,loadoutName,inventory,launchesDisabled,aircraftCount,
+        squadrons,squadronCount,callsigns,vehicleIndex,squadronIndex,loadoutIndex,requestedCount;
+    private readonly Type pendingType,launchType,parametersType;
+    private readonly MethodInfo create,allow,abort,canLaunch;
     private readonly Dictionary<string,Owned> owned=new Dictionary<string,Owned>(StringComparer.Ordinal);
-    private long nextId;
 
     private sealed class Owned
     {
@@ -28,27 +31,100 @@ public sealed class NativeFlightDeckQueue
     public NativeFlightDeckQueue(Assembly game,Type deck,Type vehicle,Type fit,Type squadron,Type parameters)
     {
         tasks=Bind(deck,"FlightDeckTasks");landing=Bind(deck,"LandingInProgress");
+        inventory=Bind(deck,"_vehiclesOnBoard");launchesDisabled=Bind(deck,"LaunchesDisabled");
+        aircraftCount=Bind(vehicle,"Numbers");squadrons=Bind(vehicle,"Squadrons");
+        squadronCount=Bind(squadron,"Numbers");callsigns=Bind(squadron,"Callsigns");
+        parametersType=parameters;vehicleIndex=Bind(parameters,"_vehicleIndex");squadronIndex=Bind(parameters,"_squadronIndex");
+        loadoutIndex=Bind(parameters,"_loadoutIndex");requestedCount=Bind(parameters,"_launchCount");
         pendingType=game.GetType("SeaPower.PendingLaunchTask",true)!;launchType=game.GetType("SeaPower.LaunchTask",true)!;
-        uid=Bind(pendingType,"_uid");
+        uid=Bind(pendingType,"_uid");launchAllowed=Bind(pendingType,"launchAllowed");cancelled=Bind(pendingType,"_isCancelled");
+        vehicleType=Bind(pendingType,"VehicleType");fitIndex=Bind(pendingType,"_loadoutIndex");launchCount=Bind(pendingType,"LaunchCount");
+        machine=Bind(pendingType,"_stateMachine");stateName=Bind(machine.ValueType,"CurrentStateName");
+        aircraftFile=Bind(vehicle,"_fileName");aircraftName=Bind(vehicle,"DisplayName");loadouts=Bind(vehicle,"Loadouts");loadoutName=Bind(fit,"DisplayName");
         create=Method(deck,"createLaunchTask",vehicle,fit,squadron,typeof(string),parameters,typeof(bool),typeof(float));
+        allow=Method(pendingType,"AllowLaunchFunc",typeof(object));
         abort=Method(deck,"abortLaunchTask",typeof(Guid),typeof(bool));
+        canLaunch=Method(deck,"CanLaunchVehicle",fit,typeof(int));
     }
 
     private static Member Bind(Type type,string field)=>NativePlayerObservationSource.Bind(type,field);
     private static MethodInfo Method(Type type,string name,params Type[] args)=>type.GetMethod(name,BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,args,null)
         ?? throw new MissingMethodException(type.FullName,name);
     private IList? Queue(object deck)=>tasks.Read(deck) is IList list && list.Count<=MaximumQueueScan ? list : null;
+    public bool LaunchEnabled(object deck)=>!(bool)launchesDisabled.Read(deck)!;
+    private static bool ValidId(string? value)=>value!=null && AircraftIdPattern.IsMatch(value);
+    private string? Callsign(object group)=>callsigns.Read(group) is IList calls && calls.Count>0 ? calls[0] as string : null;
+    private string? Id(object task)=>uid.Read(task) is Guid guid && guid!=Guid.Empty ? "deck-launch-"+guid.ToString("N") : null;
+    private string Phase(object task)=>(machine.Read(task) is object state ? stateName.Read(state) as string : null) switch {
+        "HandleAwaitDeckSpaceTask"=>"awaiting_deck_space", "HandleAwaitGroundCrewTask"=>"awaiting_ground_crew",
+        "HandleReadyUpTask"=>"preparing", "HandleAwaitSpawnTask"=>"ready", "HandlePendingLaunchTask"=>"spawning", _=>"unknown"};
 
-    public bool Launch(object deck,object vehicle,object fit,object squadron,string callsign,object parameters,CommandEnvelope command)
+    private PendingAircraftGroup? Describe(object task)
     {
-        if (Queue(deck)==null) return false;
-        // Same resolved overload and default ready-up value as the stock explicit launch wrapper.
-        object? task=create.Invoke(deck,new[]{vehicle,fit,squadron,callsign,parameters,(object)true,float.NaN});
-        if (task==null || !pendingType.IsInstanceOfType(task)) return false;
-        string id="deck-launch-"+(++nextId).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        owned.Add(id,new Owned {Deck=deck,Task=task,ActorId=command.ActorId,Scene=command.SceneGeneration,Info=new PendingAircraftLaunch {LaunchId=id,
-            AircraftId=command.AircraftId!,LoadoutId=command.LoadoutId!,Count=command.AircraftCount!.Value}});
-        return true;
+        if ((bool)cancelled.Read(task)! || Id(task) is not string id || vehicleType.Read(task) is not object type ||
+            aircraftFile.Read(type) is not string file || !ValidId(file) ||
+            aircraftName.Read(type) is not string name || !ContractValidation.DisplayText(name) ||
+            loadouts.Read(type) is not IList fits || fitIndex.Read(task) is not int index || index<0 || index>=fits.Count || fits[index]==null ||
+            loadoutName.Read(fits[index]!) is not string fit || !ContractValidation.DisplayText(fit) ||
+            launchCount.Read(task) is not int count || count<1) return null;
+        return new PendingAircraftGroup {LaunchId=id,AircraftId=file,Name=name,LoadoutId="loadout-"+index,LoadoutName=fit,
+            Count=count,Phase=Phase(task),LaunchAllowed=(bool)launchAllowed.Read(task)!};
+    }
+
+    public AircraftInventory[] Standby(object deck)
+    {
+        var result=new List<AircraftInventory>();
+        if (inventory.Read(deck) is not IList aircraft) return result.ToArray();
+        foreach (object type in aircraft)
+        {
+            if (result.Count==32) break;
+            // Airfields can have dozens of supported but unstocked types before the actual air group.
+            int count=(int)aircraftCount.Read(type)!;if (count<=0) continue;
+            string? id=aircraftFile.Read(type) as string,label=aircraftName.Read(type) as string;
+            if (!ValidId(id) || !ContractValidation.DisplayText(label) || loadouts.Read(type) is not IList fits) continue;
+            int maximum=0;
+            if (squadrons.Read(type) is IList groups)
+                foreach (object group in groups)
+                    if (Callsign(group)!=null) maximum=Math.Max(maximum,(int)squadronCount.Read(group)!);
+            var choices=new List<AircraftLoadout>();
+            for (int i=0;i<Math.Min(32,fits.Count);i++)
+            {
+                string? title=loadoutName.Read(fits[i]!) as string;
+                if (ContractValidation.DisplayText(title)) choices.Add(new AircraftLoadout {LoadoutId="loadout-"+i,Name=title!,
+                    Available=maximum>0 && (bool)canLaunch.Invoke(deck,new[]{fits[i],(object)1})!});
+            }
+            result.Add(new AircraftInventory {AircraftId=id!,Name=label!,Count=count,MaxLaunchCount=Math.Min(16,Math.Min(count,maximum)),Loadouts=choices.ToArray()});
+        }
+        return result.ToArray();
+    }
+
+    public bool Launch(object deck,CommandEnvelope command)
+    {
+        if (!LaunchEnabled(deck) || Queue(deck)==null || inventory.Read(deck) is not IList types) return false;
+        string id=command.LoadoutId!;int count=command.AircraftCount!.Value;
+        if (!id.StartsWith("loadout-",StringComparison.Ordinal) || !int.TryParse(id.Substring(8),out int fitIndex) || fitIndex<0) return false;
+        for (int t=0;t<types.Count;t++)
+        {
+            object type=types[t]!;if (!Equals(aircraftFile.Read(type),command.AircraftId)) continue;
+            if (loadouts.Read(type) is not IList fits || fitIndex>=fits.Count || squadrons.Read(type) is not IList groups) return false;
+            for (int s=0;s<groups.Count;s++)
+            {
+                object group=groups[s]!;
+                if ((int)squadronCount.Read(group)!<count || Callsign(group) is not string callsign) continue;
+                object fit=fits[fitIndex]!;
+                if (!(bool)canLaunch.Invoke(deck,new[]{fit,(object)count})!) return false;
+                object args=Activator.CreateInstance(parametersType)!;
+                vehicleIndex.Write(args,t);squadronIndex.Write(args,s);loadoutIndex.Write(args,fitIndex);requestedCount.Write(args,count);
+                // Same resolved overload and default ready-up value as the stock explicit launch button.
+                object? task=create.Invoke(deck,new[]{type,fit,group,callsign,args,(object)true,float.NaN});
+                if (task==null || !pendingType.IsInstanceOfType(task) || Id(task) is not string launchId) return false;
+                owned.Add(launchId,new Owned {Deck=deck,Task=task,ActorId=command.ActorId,Scene=command.SceneGeneration,
+                    Info=new PendingAircraftLaunch {LaunchId=launchId,AircraftId=command.AircraftId!,LoadoutId=id,Count=count}});
+                return true;
+            }
+            return false;
+        }
+        return false;
     }
 
     public FlightDeckStatus? Observe(object deck,long scene,string actorId)
@@ -56,13 +132,18 @@ public sealed class NativeFlightDeckQueue
         if (Queue(deck) is not IList queue) return null;
         var result=new FlightDeckStatus {LandingInProgress=(bool)landing.Read(deck)!};
         var pending=new HashSet<object>(NativePlayerObservationSource.IdentityComparer.Instance);
+        var groups=new List<PendingAircraftGroup>();
         foreach (object? task in queue)
         {
             if (task==null) continue;
-            if (pendingType.IsInstanceOfType(task)) pending.Add(task);
+            if (pendingType.IsInstanceOfType(task))
+            {
+                pending.Add(task);
+                if (groups.Count<64 && Describe(task) is PendingAircraftGroup group) groups.Add(group);
+            }
             else if (launchType.IsInstanceOfType(task)) result.LaunchTaskCount++;
         }
-        result.PendingCount=pending.Count;
+        result.PendingCount=pending.Count;result.PendingGroups=groups.ToArray();
         var active=new List<PendingAircraftLaunch>();var retired=new List<string>();
         foreach (var record in owned.Values)
         {
@@ -74,6 +155,19 @@ public sealed class NativeFlightDeckQueue
         }
         foreach (string id in retired) owned.Remove(id);
         result.OwnedPending=active.ToArray();return result;
+    }
+
+    public bool LaunchPrepared(object deck,string launchId)
+    {
+        if (!LaunchEnabled(deck) || Queue(deck) is not IList queue) return false;
+        foreach (object? task in queue)
+            if (task!=null && pendingType.IsInstanceOfType(task) && Id(task)==launchId &&
+                !(bool)cancelled.Read(task)! && !(bool)launchAllowed.Read(task)! && Phase(task)=="ready")
+            {
+                // Stock Launch button in HandleAwaitSpawnTask, not a toggle or a new task.
+                allow.Invoke(task,new object?[]{null});return true;
+            }
+        return false;
     }
 
     public bool Cancel(object deck,CommandEnvelope command)

@@ -17,16 +17,13 @@ public sealed class SurfaceCommandBroker
 {
     public const int MaximumRetainedSnapshots=16;
 
-    // The Unity bridge still captures once per wall tick. A small batch at approved
-    // faster rates keeps queued work inside its simulation-time freshness window.
-    public static int ApplicationsPerTick(double rate,int maximumRate)=>rate switch
+    public static bool AllowsCommandRate(double rate,int maximumRate)=>rate switch
     {
-        0 or 1=>1, // Preserve the existing single-command paused/normal tick.
-        2 when maximumRate>=2=>2,
-        3 when maximumRate>=5=>3, // The stock selector steps through 3x between 2x and 5x.
-        5 when maximumRate>=5=>4,
-        10 when maximumRate>=10=>4,
-        _=>0
+        0 or 1=>true,
+        2=>maximumRate>=2,
+        3 or 5=>maximumRate>=5, // The stock selector steps through 3x between 2x and 5x.
+        10=>maximumRate>=10,
+        _=>false
     };
     private readonly object gate=new object();
     private readonly NativeSurfaceNavigation native;

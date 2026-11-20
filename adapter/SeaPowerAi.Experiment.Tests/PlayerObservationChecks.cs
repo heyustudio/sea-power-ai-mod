@@ -152,6 +152,7 @@ namespace SeaPowerAi.Experiment.Tests
             side=World();source=Source();var snapshot=source.Capture();var invalidated=source.Invalidate();
             using (var mailbox=new LatestPlayerCapture())
             {
+                Check(mailbox.Take(out var idle,0) && idle==null,"command pump timeout does not close an idle capture mailbox");
                 mailbox.Publish(snapshot);mailbox.Publish(invalidated);
                 Check(ReferenceEquals(mailbox.Take(),invalidated),"invalidation replaces an obsolete pending snapshot");
                 mailbox.Publish(snapshot);mailbox.Publish(invalidated);mailbox.CloseAfterPending();

@@ -42,10 +42,10 @@ async def probe(dotnet,assembly):
             response=await until(lambda k,r:k==MessageKind.FEEDBACK and r['command_id']==identity and r['stage'] not in (1,2))
             assert response['stage']==(3 if kind==5 else 8)
             if kind!=5:assert 'task_id' not in response
-            # Observation and feedback are independently published; either can arrive first.
-            updated=session.knowledge()
-            if updated['snapshot_sequence']<=current['snapshot_sequence']:
-                updated=await until(lambda k,r:k==MessageKind.OBSERVATION and r['snapshot_sequence']>current['snapshot_sequence'])
+            # Prove a native response can cross the wire without a new observation.
+            assert session.knowledge()['snapshot_sequence']==current['snapshot_sequence']
+            process.stdin.write(b'capture\n');await process.stdin.drain()
+            updated=await until(lambda k,r:k==MessageKind.OBSERVATION and r['snapshot_sequence']>current['snapshot_sequence'])
             if kind==2:assert updated['own_units'][0]['platform_controls']['command_speed_knots']==27
             if kind==7:assert next(s for s in updated['own_units'][0]['platform_controls']['settings'] if s['setting_id']=='weapons')['value']=='free'
         if not completed_engagement:await until(lambda k,r:k==MessageKind.FEEDBACK and r['command_id']=='engage' and r['stage']==8)
@@ -55,7 +55,7 @@ async def probe(dotnet,assembly):
         except TransportClosed:pass
         stdout,_=await asyncio.wait_for(process.communicate(),8)
         assert process.returncode==0 and b'surface_probe_ok' in stdout and session.invalidations==1
-        return {'managed_python_wire':'passed','speed_and_posture_feedback_without_task_ids':True,'unknown_air_target_admitted':True,
+        return {'managed_python_wire':'passed','native_feedback_between_observations':True,'speed_and_posture_feedback_without_task_ids':True,'unknown_air_target_admitted':True,
             'terminal_cleanup_confirmed':True,'game_or_model_calls':0}
     finally:
         session.disconnect();await service.close()

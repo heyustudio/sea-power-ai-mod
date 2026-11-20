@@ -162,12 +162,17 @@ class TheaterSession:
         items=[e for e in self.executions.values() if e.phase in ('running','stopping')]
         if not items:return commands
         self.dispatch_cursor%=len(items)
-        credit=self.maximum_pending_native_commands-sum(e.pending is not None for e in self.executions.values())
-        for execution in items[self.dispatch_cursor:]+items[:self.dispatch_cursor]:
-            if credit<=0:break
+        credit=self.maximum_pending_native_commands-sum(len(e.pending) for e in self.executions.values())
+        eligible=deque(items[self.dispatch_cursor:]+items[:self.dispatch_cursor])
+        while credit>0 and eligible:
+            execution=eligible.popleft()
             message=execution.advance(snapshot,now_ms)
             self.dispatch_cursor=(self.dispatch_cursor+1)%len(items)
-            if message is not None:commands.append(message);credit-=1
+            if message is not None:
+                commands.append(message);credit-=1
+                # Other groups get first use of credit; an issuing group can then try
+                # its next independent step if there are still slots available.
+                eligible.append(execution)
         if self.replacements:self._start_ready(snapshot,now_ms)
         return commands
 
@@ -284,6 +289,7 @@ class TheaterSession:
                 if reviewed is not None:
                     scope=replace(scope,actors=scope.actors&reviewed.actors,tracks=reviewed.tracks,positioned_tracks=reviewed.positioned_tracks,
                                   engagement_tracks=reviewed.engagement_tracks,radio_tracks=reviewed.radio_tracks,
+                                  prepared_launches=scope.prepared_launches&reviewed.prepared_launches,
                                   relative_anchors=scope.relative_anchors&reviewed.relative_anchors)
                 program=compile_program(update['program'],scope)
                 if identity!=(program.program_id,program.version):raise ProgramError('program_identity_mismatch')

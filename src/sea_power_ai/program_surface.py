@@ -4,7 +4,7 @@ import math
 
 from .command_program import AUX_ORDERS,ENGAGEMENTS,PLATFORM_ENGAGEMENTS,PLATFORM_ORDERS,RADIO_OUTCOMES,OperationFeedback,ProgramError,Scope
 from .commander import distance_nmi
-from .surface_bridge import GUIDED_MODES,SALVO_MODE,PLATFORM_MODE,SALVO_REQUEST_LIMIT,SALVO_ROUND_LIMIT,command_actors,commander_settings,engagement_mode,launchable_aircraft,radio_mode
+from .surface_bridge import GUIDED_MODES,SALVO_MODE,PLATFORM_MODE,SALVO_REQUEST_LIMIT,SALVO_ROUND_LIMIT,command_actors,commander_settings,engagement_mode,standby_aircraft,ready_aircraft_groups,radio_mode
 from .transport import Message,MessageKind
 
 MOTION_HISTORY_FRAMES=8
@@ -47,7 +47,9 @@ class SurfaceProgramApi:
              setting_values=frozenset((u['actor_id'],s['setting_id'],choice) for u in snapshot['own_units'] if u['actor_id'] in actors
                   for s in commander_settings(u) for choice in s['choices']),
              aircraft_loadouts=frozenset((u['actor_id'],a['aircraft_id'],fit['loadout_id']) for u in snapshot['own_units'] if u['actor_id'] in actors
-                 for a in launchable_aircraft(u.get('tactical_state',{})) for fit in a['loadouts']),
+                  for a in standby_aircraft(u.get('tactical_state',{})) for fit in a['loadouts']),
+              prepared_launches=frozenset((u['actor_id'],p['launch_id']) for u in snapshot['own_units'] if u['actor_id'] in actors and
+                  'launch_prepared_aircraft' in u.get('tactical_state',{}).get('native_actions',[]) for p in ready_aircraft_groups(u['tactical_state'])),
              pending_launches=frozenset((u['actor_id'],p['launch_id']) for u in snapshot['own_units'] if u['actor_id'] in actors
                  for p in u.get('tactical_state',{}).get('flight_deck',{}).get('owned_pending',[]) if not p['cancel_requested']),
             vertical_presets=frozenset((u['actor_id'],preset['preset_id']) for u in snapshot['own_units'] if u['actor_id'] in actors

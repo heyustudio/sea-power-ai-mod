@@ -378,7 +378,8 @@ public static class ContractValidation
         else if ((int)feedback.Stage >= (int)FeedbackStage.TaskAdmitted && (int)feedback.Stage <= (int)FeedbackStage.Cancelled && !Token(feedback.TaskId) &&
             !(feedback.Stage==FeedbackStage.Completed && feedback.MovementOwner==MovementOwner.Unknown &&
               (feedback.ReasonCode=="native_speed_order_returned_not_motion_proof" || feedback.ReasonCode=="native_setting_order_returned_check_observation" ||
-                feedback.ReasonCode=="native_chaff_order_returned_check_observation" || feedback.ReasonCode=="native_aircraft_launch_queued_not_airborne" ||
+                 feedback.ReasonCode=="native_chaff_order_returned_check_observation" || feedback.ReasonCode=="native_aircraft_launch_queued_not_airborne" ||
+                 feedback.ReasonCode=="native_prepared_launch_authorized_not_airborne" ||
                 feedback.ReasonCode=="native_station_ordered_not_on_station" || feedback.ReasonCode=="native_recovery_ordered_not_landed"))) return "missing_task_identity";
         if (feedback.RadioIdentification!=null && feedback.RadioIdentifications!=null) return "invalid_radio_result";
         if (feedback.InterruptionCheck!=null && (feedback.Stage!=FeedbackStage.Interrupted || feedback.RadioIdentification!=null || feedback.RadioIdentifications!=null ||
