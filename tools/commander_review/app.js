@@ -327,7 +327,9 @@ function renderInput(review) {
     renderBattlefield(context.battlefield);
     if (review.request?.mission_session) renderSessionHistory(review);
     for (const [key, value] of Object.entries(context)) if (key !== 'battlefield') inspector.append(field(key, value));
-    inspector.append(disclosure('Raw input', () => [code(context)]));
+    const update = review.request?.mission_session?.model_update;
+    if (update) inspector.append(disclosure(update.battlefield_delta ? 'Exact model delta' : 'Exact model baseline', () => [code(update)]));
+    inspector.append(disclosure(update ? 'Current battlefield before encoding' : 'Raw input', () => [code(context)]));
     return;
   }
   const snapshot = context.current_snapshot;
@@ -376,6 +378,7 @@ function renderBattlefield({mission, under_command, contacts}) {
       summary.append(node('strong', unit.name ?? unit.actor_id), node('span', ` · ${unit.activity ?? 'Activity not reported'} · ${speed(unit.speed_knots)} · ${route}`, 'muted'));
       return disclosure(summary, () => [
         node('p', [unit.unit_class, unit.actor_id, position(unit.position)].filter(Boolean).join(' · '), 'muted'),
+        ...(unit.reference_id ? [node('p', `Reference: ${unit.reference_id}`, 'muted')] : []),
         node('p', `Actual speed: ${speed(unit.speed_knots)} · Commanded: ${speed(unit.commanded_speed_knots)}`),
         ...(unit.aircraft?.length ? [disclosure('Aircraft and loadouts', () => unit.aircraft.map(entry => section(`${entry.name} · ${entry.count} aboard`,
           itemList(entry.loadouts, fit => [node('span',fit.name),node('span',fit.loadout_id,'muted')],'No loadouts reported.'))))] : []),
@@ -386,6 +389,7 @@ function renderBattlefield({mission, under_command, contacts}) {
         ], 'No sensor entries reported.')]),
         disclosure(`Weapons (${unit.weapons?.length ?? 'unreported'})`, () => [itemList(unit.weapons, weapon => [
           node('span', weapon.label ?? weapon.weapon_id), node('span', weapon.available_rounds == null ? 'Count unknown' : `${weapon.available_rounds} rounds`, 'state-tag'),
+          ...(weapon.reference_id ? [node('span', `Reference: ${weapon.reference_id}`, 'muted')] : []),
         ], 'No weapon entries reported.')]),
         field('Available actions', unit.available_actions), field('Raw unit report', unit),
       ], group.units.length === 1);
@@ -396,12 +400,13 @@ function renderBattlefield({mission, under_command, contacts}) {
       contact.radar_echo_size && `${contact.radar_echo_size} radar echo`].filter(Boolean).join(' · ');
     const summary = node('summary');summary.append(node('span', label));
     if (contact.commander_mark) summary.append(node('span', `Marked ${contact.commander_mark}`, 'state-tag mark-tag'));
-    return disclosure(summary, () => [node('p', `Game report: ${contact.affiliation}, ${contact.identification} · ${position(contact.position_estimate)}`, 'muted'), code(contact)]);
+    return disclosure(summary, () => [node('p', `Game report: ${contact.affiliation}, ${contact.identification} · ${position(contact.position_estimate)}`, 'muted'),
+      ...(contact.reference_id ? [node('p', `Reference: ${contact.reference_id}`, 'muted')] : []), code(contact)]);
   })));
 }
 
 function renderSessionHistory(review) {
-  const { checkpoint, retained_snapshot_sequences: retained, compactions } = review.request.mission_session;
+  const { checkpoint, retained_snapshot_sequences: retained, compactions, context_budget: budget, compaction } = review.request.mission_session;
   inspector.append(disclosure(`Session history · ${compactions} ${compactions === 1 ? 'compaction' : 'compactions'}`, () => {
     const content = [];
     if (checkpoint) content.push(section(`Historical checkpoint through ${formatTime(checkpoint.through_sim_s)}`,
@@ -411,6 +416,8 @@ function renderSessionHistory(review) {
       return [index < 0 ? node('span', `Snapshot ${sequence}`) : button(`Review ${index + 1} · ${formatTime(state.trace.reviews[index].time)}`, () => chooseReview(index))];
     }, 'No retained turns.')));
     if (!content.length) content.push(empty('Opening review. No earlier turns.'));
+    if (budget) content.push(field('Context budget for this request', budget));
+    if (compaction) content.push(field('Why this turn compacted', compaction));
     return content;
   }));
 }
@@ -457,6 +464,7 @@ function renderOutput(review) {
   if (!response) { inspector.append(empty('No response was captured for this request.')); return; }
   if (response.event === 'terra_review_failed') {
     inspector.append(section('Review failed', node('p', humanize(response.reason), 'error')));
+    if (response.recoverable) inspector.append(node('p', 'Not retried. Existing orders can continue until the next scheduled review.', 'muted'));
   }
   const decision = response.review;
   if (decision?.review_summary) inspector.append(section('Terra’s assessment', node('p', decision.review_summary, 'prose')));

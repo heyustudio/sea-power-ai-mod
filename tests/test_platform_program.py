@@ -385,9 +385,15 @@ class PlatformProgramTests(unittest.TestCase):
     def test_battlefield_separates_native_reports_commander_marks_and_reference(self):
         directory=TemporaryDirectory();self.addCleanup(directory.cleanup)
         root=Path(directory.name);(root/'language_en').mkdir()
-        (root/'language_en/ammunition_names.ini').write_text('[AmmunitionNames]\nfictional_missile=Test Missile,TM,SAM,Shipped description\n')
-        profile,row=platform_fixture();theater=TheaterSession(SurfaceSession(HASH),reference=GameReference(root))
+        (root/'language_en/ammunition_names.ini').write_text('[AmmunitionNames]\nfictional_missile=Test Missile,test_sub,SAM,Shipped description\n')
+        (root/'language_en/vessel_names.ini').write_text(
+            '[test_ship]\nDefault=Test Ship\n[test_sub]\nDefault=Test Sub\n'
+            '[other_sub]\nDefault=Ambiguous class\n[another_sub]\nDefault=Ambiguous class\n')
+        (root/'language_en/aircraft_names.ini').write_text('[other_aircraft]\nDefault=Test Ship\n')
+        reference=GameReference(root)
+        profile,row=platform_fixture();theater=TheaterSession(SurfaceSession(HASH),reference=reference)
         own=row['own_units'][0];own['surface_weapons']['entries'][0]['label']='Test Missile'
+        own['identity']=dict(display_name='Owned unit',class_label='Test Ship')
         track=row['contacts'][0]['track_id']
         row['contacts'][0].setdefault('details',{'track_state':1,'identification':1,'detections_known':False,'detections':[]}).update(
             reported_type='submarine',radar_echo_size='medium',reported_height_ft=-350)
@@ -404,7 +410,10 @@ class PlatformProgramTests(unittest.TestCase):
         self.assertEqual((c['own_weapons_in_flight'][0]['shot_id'],c['battlefield_events'][0]['kind']),('shot-21','weapon_launched'))
         self.assertIn('need not say hostile',c['actions']['engage_contact'])
         self.assertIn('set_speed',unit['available_actions'])
-        self.assertEqual(c['reference']['available'][0]['reference_id'],'fictional_missile')
+        self.assertEqual(c['reference'],{'lookup_results':[]})
+        self.assertEqual(unit['reference_id'],'test_ship')
+        self.assertEqual(unit['weapons'][0]['reference_id'],'fictional_missile')
+        self.assertNotIn('reference_id',theater.native.knowledge()['own_units'][0]['surface_weapons']['entries'][0])
         client=TerraClient(TerraSettings('https://test.openai.azure.com','offline'))
         body=json.loads(client.assemble(c)[0]);self.assertIn('not its route intent',body['instructions'])
         self.assertIn('engage_contact:',body['instructions']);self.assertIn('32 rounds per engagement',body['instructions'])
@@ -413,11 +422,40 @@ class PlatformProgramTests(unittest.TestCase):
         self.assertNotIn('limits',sent)
         self.assertEqual(sent['battlefield']['under_command'][0]['units'][0]['engagement_requests_remaining'],64)
         track=field['contacts'][0]['track_id']
-        theater.accept_review(ticket,dict(review_summary='Assess contact',group_updates=[],track_marks=[dict(track_id=track,affiliation='hostile')],reference_queries=['TM']),2)
+        theater.accept_review(ticket,dict(review_summary='Assess contact',group_updates=[],track_marks=[dict(track_id=track,affiliation='hostile')],reference_queries=['fictional_missile','test_sub']),2)
         later=copy.deepcopy(row);later['simulation_s']+=60;later['snapshot_sequence']+=1
+        later['contacts'][0]['classification']={'basis':1,'label':'Test Sub'}
+        later['contacts'][0]['details']['identification']=3
         theater.ingest(frame(MessageKind.OBSERVATION,later),3)
         c=theater.begin_review().context
         contact=c['battlefield']['contacts'][0]
         self.assertEqual((contact['affiliation'],contact['commander_mark']),('unknown','hostile'))
+        self.assertEqual(contact['reference_id'],'test_sub')
         self.assertEqual(c['reference']['lookup_results'][0]['entry']['description'],'Shipped description')
+        self.assertEqual(c['reference']['lookup_results'][1]['entry']['name'],'Test Sub')
         self.assertEqual(c['battlefield_events'],[])
+
+        track_row=later['contacts'][0]
+        track_row['details']['identification']=2
+        self.assertNotIn('reference_id',contact_view(track_row,{},{},reference))
+        track_row['details']['identification']=3
+        track_row['classification']['label']='Ambiguous class'
+        self.assertNotIn('reference_id',contact_view(track_row,{},{},reference))
+
+    def test_failed_review_does_not_consume_contact_changes_or_battlefield_events(self):
+        profile,row=platform_fixture();theater=TheaterSession(SurfaceSession(HASH))
+        theater.ingest(frame(MessageKind.PROFILE,profile),0);theater.ingest(frame(MessageKind.OBSERVATION,row),0)
+        theater.accept_review(theater.begin_review(),dict(review_summary='Monitoring.',group_updates=[]),0)
+        track=row['contacts'][0]
+        track['details']={'identification':2,'track_state':1,'detections_known':False,'detections':[]}
+        row['simulation_s']+=60;row['snapshot_sequence']+=1
+        row['battlefield_events']=[dict(kind='weapon_launched',sequence=1,simulation_s=row['simulation_s'],
+            launcher_id=row['own_units'][0]['actor_id'],shot_id='shot-1',track_id=track['track_id'])]
+        theater.ingest(frame(MessageKind.OBSERVATION,row),60000)
+        timed_out=theater.begin_review();theater.review_failed(timed_out,'terra_deadline_exceeded_no_retry')
+        row['simulation_s']+=60;row['snapshot_sequence']+=1
+        theater.ingest(frame(MessageKind.OBSERVATION,row),120000)
+        retry=theater.begin_review().context
+        self.assertEqual(retry['changes']['contacts'],timed_out.context['changes']['contacts'])
+        self.assertEqual(retry['changes']['contacts']['changes'][0]['current']['identification'],'classified')
+        self.assertEqual(retry['battlefield_events'],row['battlefield_events'])

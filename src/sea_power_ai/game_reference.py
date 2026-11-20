@@ -31,6 +31,7 @@ class GameReference:
         self.root = original
         self.aliases = {}
         self.entries = {}
+        self.ids = {}
         names = original / 'language_en'
         for folder, table in [('vessels','vessel_names'),('aircraft','aircraft_names'),('land_units','land_units_names')]:
             for key, entry in ini_sections(names / (table + '.ini')).items():
@@ -46,30 +47,30 @@ class GameReference:
         identity = (folder, key)
         self.entries[identity] = dict(reference_id=key, name=labels[0], type=kind,
                                       description=description.replace('\\n','\n')[:1100])
+        self.ids.setdefault(key, set()).add(identity)
         for label in [key, *labels, *variants]:
             index = alias(label)
             if index:self.aliases.setdefault(index, set()).add(identity)
 
-    def lookup(self, query, *, detail=True):
-        matches = self.aliases.get(alias(query), ())
+    def reference_id(self, *labels, folders):
+        """Resolve an observed label within its domain, without reading detail files."""
+        for label in labels:
+            if not label:continue
+            matches = [identity for identity in self.aliases.get(alias(label), ()) if identity[0] in folders]
+            if matches:
+                # Do not fall back to a weaker label after finding an ambiguous class.
+                if len(matches) != 1:return None
+                _, key = matches[0]
+                return key if len(self.ids[key]) == 1 else None
+        return None
+
+    def lookup(self, query):
+        matches = self.ids.get(query) or self.aliases.get(alias(query), ())
         if len(matches) != 1:return None  # Do not silently choose another variant or weapon.
         identity = next(iter(matches))
         entry = self.entries[identity]
-        if not detail:return {k:v for k,v in entry.items() if k != 'description'}
         folder, key = identity
         game = ini_sections(self.root / folder / (key + '.ini'))
         parameters = {k: v for section in game.values() for k,v in section.items()
                       if k in ('GuidanceType','TargetType','SecondaryTargetType','LandAttackCapability','UnitType')}
         return dict(entry, game_parameters=parameters)
-
-    def for_battlefield(self, groups, contacts):
-        labels = [c.get('unit_class') for c in contacts]
-        for group in groups:
-            for unit in group['units']:
-                labels.extend((unit['unit_class'], unit['name']))
-                labels.extend(w['label'] for w in unit['weapons'] or [])
-        entries = {}
-        for label in labels:
-            entry = self.lookup(label, detail=False) if label else None
-            if entry:entries.setdefault(entry['reference_id'],entry)
-        return list(entries.values())

@@ -1,5 +1,6 @@
 """Offline Responses/schema/budget checks, not another connectivity probe."""
 import asyncio
+from dataclasses import replace
 import json
 from pathlib import Path
 import ssl
@@ -69,9 +70,10 @@ class TerraProviderTests(unittest.IsolatedAsyncioTestCase):
             theater.ingest(frame(MessageKind.OBSERVATION,row),60000)
             second=theater.begin_review();await client.review(second.context,mission_key=second.epoch)
             self.assertEqual(client.body['instructions'],prompt)
-            live=json.loads(client.body['input'][-1]['content'])['battlefield']['mission']
-            self.assertEqual(live['updated_briefing'],'Revised mission orders.')
-            self.assertEqual(live['reports'][0]['text'],'New released intelligence.')
+            delta=json.loads(client.body['input'][-1]['content'])['battlefield_delta']
+            self.assertEqual(delta['base_snapshot_sequence'],first.context['battlefield']['snapshot_sequence'])
+            self.assertIn('Revised mission orders.',json.dumps(delta['state_changes']))
+            self.assertIn('New released intelligence.',json.dumps(delta['state_changes']))
 
     async def test_mission_session_keeps_briefing_prefix_and_replaces_old_turns_with_checkpoint(self):
         def report(sequence,briefing):
@@ -80,7 +82,7 @@ class TerraProviderTests(unittest.IsolatedAsyncioTestCase):
         payload=response({'review_summary':'Keep planned route.','session_memory':'Ordered transit. Track identity is unconfirmed.',
                           'group_updates':[],'track_marks':[],'reference_queries':[]})
         payload['usage']['input_tokens_details']={'cached_tokens':42,'cache_write_tokens':120}
-        client=FakeClient(payload,live=True,maximum_requests=6,mission_session=True)
+        client=FakeClient(payload,live=True,maximum_requests=6,mission_session=True,battlefield_updates='full')
         trace=[]
         for i in range(1,6):
             result=await client.review(report(i,'Initial briefing' if i<3 else 'New mission order'),mission_key=('run',1),
@@ -97,6 +99,71 @@ class TerraProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((result.usage['cached_tokens'],result.usage['cache_write_tokens']),(42,120))
         await client.review(report(1,'Another mission'),mission_key=('run',2))
         self.assertIn('Another mission',client.body['instructions']);self.assertEqual(len(client.body['input']),1)
+
+    async def test_delta_session_keeps_history_and_rebases_when_context_fills(self):
+        payload=response({'review_summary':'Continue.','session_memory':'Still monitoring.',
+                          'group_updates':[],'track_marks':[],'reference_queries':[]})
+        del payload['usage']  # Without a provider count, the complete byte bound still protects the context.
+        client=FakeClient(payload,live=True,maximum_requests=30,maximum_output_tokens=256,maximum_total_tokens=2000000,mission_session=True)
+        client.settings=replace(client.settings,context_window_tokens=52000)
+        trace=[]
+        for i in range(1,21):
+            context={'battlefield':dict(snapshot_sequence=i,simulation_s=i*60,mission={}),
+                     'changes':{'events':[{'turn':i,'detail':'x'*1300}]},'orders':{'programs':[{'program_id':'still-running'}]},
+                     'limits':{'rounds_per_engagement':32}}
+            await client.review(context,mission_key=('run',1),on_request=lambda report,prompt,info:trace.append(info))
+        self.assertIn('battlefield_baseline',trace[0]['model_update'])
+        self.assertEqual(trace[6]['retained_snapshot_sequences'],list(range(1,7)))
+        self.assertEqual(trace[6]['model_update']['battlefield_delta']['base_snapshot_sequence'],6)
+        rebased=next(info for info in trace if info['compactions'])
+        self.assertEqual(rebased['retained_snapshot_sequences'],[])
+        self.assertEqual(rebased['checkpoint']['commander_notes'],'Still monitoring.')
+        self.assertEqual(rebased['model_update']['battlefield_baseline']['state']['orders'],{'programs':[{'program_id':'still-running'}]})
+        await client.review(context,mission_key=('run',2))
+        self.assertIn('battlefield_baseline',json.loads(client.body['input'][-1]['content']))
+        self.assertEqual(len(client.body['input']),1)
+
+    async def test_delta_uses_measured_prefix_for_context_and_settles_spend(self):
+        payload=response({'review_summary':'Continue.','session_memory':'Keep watching.',
+                          'group_updates':[],'track_marks':[],'reference_queries':[]})
+        client=FakeClient(payload,live=True,maximum_requests=5,maximum_total_tokens=200000,maximum_output_tokens=256,mission_session=True)
+        client.settings=replace(client.settings,context_window_tokens=52000)
+        trace=[]
+        async def submit(seq):
+            context={'battlefield':dict(snapshot_sequence=seq,simulation_s=seq*60,mission={}),
+                     'changes':{'events':[{'detail':'x'*17000}]},'limits':{'rounds_per_engagement':32}}
+            return await client.review(context,mission_key=('run',1),on_request=lambda report,prompt,info:trace.append(info))
+        await submit(1)
+        self.assertEqual(client.reserved_tokens,300)
+        payload['usage']={'input_tokens':25000,'input_tokens_details':{'cached_tokens':24000},'output_tokens':200}
+        await submit(2)
+        second=trace[-1]
+        self.assertIn('battlefield_delta',second['model_update'])
+        self.assertGreater(len(json.dumps(client.body).encode()),client.settings.context_window_tokens)
+        self.assertLess(second['context_budget']['input_upper_bound_tokens'],client.settings.context_window_tokens)
+        payload['usage']={'input_tokens':5000,'output_tokens':200}
+        await submit(3)
+        rebased=trace[-1]
+        self.assertIn('battlefield_baseline',rebased['model_update'])
+        self.assertEqual(rebased['compaction']['reason'],'context_soft_limit')
+        self.assertEqual(rebased['compaction']['uncompacted_input']['previous_input_tokens'],25000)
+        self.assertEqual(rebased['context_budget']['method'],'complete_request_bytes')
+        self.assertEqual(client.reserved_tokens,30700)
+
+    async def test_unsuccessful_review_does_not_move_delta_base(self):
+        payload=response({'review_summary':'Continue.','session_memory':'Monitor.',
+                          'group_updates':[],'track_marks':[],'reference_queries':[]})
+        client=FakeClient(payload,live=True,maximum_requests=3,mission_session=True)
+        def context(seq):return {'battlefield':dict(snapshot_sequence=seq,simulation_s=seq,mission={}), 'limits':{'rounds_per_engagement':32}}
+        await client.review(context(1),mission_key=('run',1))
+        before=client.reserved_tokens;failed=[]
+        with patch.object(client,'_request',side_effect=TimeoutError) as request:
+            with self.assertRaisesRegex(ProviderError,'terra_deadline_exceeded_no_retry'):
+                await client.review(context(3),mission_key=('run',1),on_request=lambda report,prompt,info:failed.append(info))
+            request.assert_awaited_once()
+        self.assertEqual(client.reserved_tokens-before,failed[0]['context_budget']['input_upper_bound_tokens']+client.maximum_output_tokens)
+        await client.review(context(5),mission_key=('run',1))
+        self.assertEqual(json.loads(client.body['input'][-1]['content'])['battlefield_delta']['base_snapshot_sequence'],1)
 
     def test_only_salvo_profile_expands_contact_rounds_in_request_schema(self):
         client=FakeClient()

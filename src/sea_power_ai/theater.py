@@ -45,6 +45,8 @@ class ReviewTicket:
     simulation_s:float
     event_sequence:int
     context:dict
+    contact_states:dict
+    battlefield_event_sequence:int
     force_scope:Scope|None=None
 
 
@@ -186,12 +188,13 @@ class TheaterSession:
         motion=self.api.motion_facts(snapshot,self.motion_samples)
         contacts=contact_states(snapshot)
         events=[event for event in self.events if event['sequence']>self.reviewed_event_sequence]
+        battlefield_event_sequence=self.last_battlefield_event
         if self.api.platform:
             context=battlefield_review(self,snapshot,groups,motion,contact_changes(self.last_review_contacts,contacts),events)
-            if snapshot.get('battlefield_events'):self.last_battlefield_event=snapshot['battlefield_events'][-1]['sequence']
+            if snapshot.get('battlefield_events'):battlefield_event_sequence=snapshot['battlefield_events'][-1]['sequence']
         else:context={'directives':self.directives,'current_snapshot':snapshot,
             'contact_changes_since_review':contact_changes(self.last_review_contacts,contacts),
-            'contact_changes_semantics':'Compares reported identification and affiliation with the last review input. Presence is relative to those two snapshots; absence does not mean destruction. This is not a complete event history. The current snapshot is authoritative.',
+            'contact_changes_semantics':'Compares reported identification and affiliation with the last accepted review input. Presence is relative to those two snapshots; absence does not mean destruction. This is not a complete event history. The current snapshot is authoritative.',
             'groups':[{'group_id':scope.group_id,'actor_ids':sorted(scope.actors),'supported_operations':sorted(scope.operations)} for scope in groups.values()],
             'own_motion_facts':motion,
             'contact_motion_facts':self.contact_motion.facts(snapshot),
@@ -227,8 +230,8 @@ class TheaterSession:
         if not self.api.platform:
             context['opening_mission']=self.opening_briefing(snapshot)
             context['current_snapshot']={key:value for key,value in snapshot.items() if key!='mission_briefing'}
-        ticket=ReviewTicket(uuid.uuid4().hex,self.epoch,snapshot['simulation_s'],self.event_sequence,context,self.api.scope(snapshot) if self.api.platform else None)
-        self.last_review_contacts=(snapshot['simulation_s'],contacts)
+        ticket=ReviewTicket(uuid.uuid4().hex,self.epoch,snapshot['simulation_s'],self.event_sequence,context,contacts,
+                            battlefield_event_sequence,self.api.scope(snapshot) if self.api.platform else None)
         self.pending_review=ticket;self.next_review=snapshot['simulation_s']+self.interval
         return ticket
 
@@ -326,6 +329,8 @@ class TheaterSession:
             if mark['affiliation']=='unknown':self.track_marks.pop(track,None)
             else:self.track_marks[track]=mark['affiliation']
         self.reference_queries=queries
+        self.last_review_contacts=(ticket.simulation_s,ticket.contact_states)
+        self.last_battlefield_event=ticket.battlefield_event_sequence
         self.reviewed_event_sequence=ticket.event_sequence
         self.memory.append({'source':'terra_note_not_observed_fact','simulation_s':snapshot['simulation_s'],'text':review['review_summary']})
         self._event('review_reconciled',snapshot['simulation_s'],updates=outcomes)
