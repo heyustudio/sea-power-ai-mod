@@ -6,6 +6,7 @@ namespace SeaPowerAi.Contracts;
 public enum CommandKind { Unknown = 0, Navigate = 1, SetSpeed = 2, CancelOwnTask = 3, EngageEstimate = 4, EngageContact = 5, RadioIdentify = 6, SetPlatformSetting = 7 }
 public enum RadioIdentificationOutcome {Unknown=0,Unavailable=1,CommunicationFailed=2,NoResponse=3,Refused=4,ReplyReceived=5,EffectsUnconfirmed=6,AlreadyAttempted=7}
 public enum NavigationPolicy { Unspecified = 0, AllowNativeTacticalDeviations = 1, ExclusiveAssignedRoute = 2 }
+public enum MovementScope { Unit = 0, Formation = 1 }
 public enum MovementOwner { Unknown = 0, NativeRoute = 1, NativeProsecution = 2, NativeEmergency = 3, NativeGuidance = 4, HumanOverride = 5 }
 public enum NavigationAdmission { Reject = 0, Apply = 1, Defer = 2, RequiresExplicitHandoff = 3 }
 public enum ObservationLane { Unknown = 0, ControlledSideKnowledge = 1, Diagnostic = 2, Referee = 3 }
@@ -59,6 +60,16 @@ public sealed class GeoPoint : StrictMessage
 }
 
 [DataContract]
+public sealed class RelativeWaypoint : StrictMessage
+{
+    [DataMember(Name="reference_actor_id",IsRequired=true)] public string ReferenceActorId {get;set;}="";
+    [DataMember(Name="bearing_deg",IsRequired=true)] public double BearingDegrees {get;set;}
+    [DataMember(Name="distance_nmi",IsRequired=true)] public double DistanceNauticalMiles {get;set;}
+    [DataMember(Name="rotate_with_reference",IsRequired=true)] public bool RotateWithReference {get;set;}
+    [DataMember(Name="hold_station",IsRequired=true)] public bool HoldStation {get;set;}
+}
+
+[DataContract]
 public sealed class CommandEnvelope : StampedMessage
 {
     [DataMember(Name = "command_id", IsRequired = true)] public string CommandId { get; set; } = "";
@@ -68,7 +79,9 @@ public sealed class CommandEnvelope : StampedMessage
     [DataMember(Name = "max_snapshot_wall_age_ms", IsRequired = true)] public int MaxSnapshotWallAgeMs { get; set; }
     [DataMember(Name = "valid_until_sim_s", IsRequired = true)] public double ValidUntilSimulationSeconds { get; set; }
     [DataMember(Name = "navigation_policy", EmitDefaultValue = false)] public NavigationPolicy NavigationPolicy { get; set; }
+    [DataMember(Name = "movement_scope", EmitDefaultValue = false)] public MovementScope MovementScope { get; set; }
     [DataMember(Name = "waypoints", EmitDefaultValue = false)] public GeoPoint[]? Waypoints { get; set; }
+    [DataMember(Name="relative_waypoint",EmitDefaultValue=false)] public RelativeWaypoint? RelativeWaypoint {get;set;}
     [DataMember(Name = "speed_knots", EmitDefaultValue = false)] public double? SpeedKnots { get; set; }
     [DataMember(Name = "target_task_id", EmitDefaultValue = false)] public string? TargetTaskId { get; set; }
     [DataMember(Name="track_id",EmitDefaultValue=false)] public string? TrackId {get;set;}

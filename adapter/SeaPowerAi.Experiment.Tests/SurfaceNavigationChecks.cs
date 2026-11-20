@@ -49,7 +49,7 @@ namespace SeaPowerAi.Experiment.Tests
             Check(!native.TryCancel(task,out _),"terminal exact cancellation is not a new native delete");
 
             foreach (Action<SeaPower.Taskforce,SeaPower.Vessel> change in new Action<SeaPower.Taskforce,SeaPower.Vessel>[] {
-                (_,s)=>s.Owned=false,(_,s)=>s.IsControllable=false,(_,s)=>s.HasControl=false,(_,s)=>s.Formation=new object(),
+                (_,s)=>s.Owned=false,(_,s)=>s.IsControllable=false,(_,s)=>s.HasControl=false,(_,s)=>s.Formation=new SeaPower.UnitFormation(),
                 (_,s)=>s._playerCommandOverride=true,(_,s)=>s.StateMachine.CurrentState=new object(),(_,s)=>s.CourseCommand.Value=new object(),
                 (_,s)=>s._userRoot.IsGraphDestroyed=true,(_,s)=>s._userRoot.TargetObject=new SeaPower.Vessel(),(_,s)=>s.CommandPosition=new SeaPower.GeoPosition(32,42),
                 (_,s)=>s._userRoot.outConnections.Add(new NodeCanvas.Framework.Connection {targetNode=new object()}),
@@ -188,6 +188,16 @@ namespace SeaPower
             _setTurn=new NodeCanvas.Framework.BBParameter<bool> {value=true},_toCurrentPosition=new NodeCanvas.Framework.BBParameter<bool> {value=true},
             _allowFormationManeuver=new NodeCanvas.Framework.BBParameter<bool> {value=true};
     }
+    public sealed class GoToRelativePoint : VisualActionTask
+    {
+        public NodeCanvas.Framework.BBParameter<ObjectBase> target=new NodeCanvas.Framework.BBParameter<ObjectBase>();
+        public NodeCanvas.Framework.BBParameter<UnityEngine.Vector3> relativePosition=new NodeCanvas.Framework.BBParameter<UnityEngine.Vector3>();
+        public NodeCanvas.Framework.BBParameter<GeoPosition> targetPosition=new NodeCanvas.Framework.BBParameter<GeoPosition>();
+        public NodeCanvas.Framework.BBParameter<bool> rotatesWithTarget=new NodeCanvas.Framework.BBParameter<bool>(),setHeight=new NodeCanvas.Framework.BBParameter<bool>();
+        public NodeCanvas.Framework.BBParameter<string> wpName=new NodeCanvas.Framework.BBParameter<string>();
+        public NodeCanvas.Framework.BBParameter<float> _timeToFollow=new NodeCanvas.Framework.BBParameter<float>();
+    }
+    public sealed class GoToRelativeToStationPoint : VisualActionTask {}
     public sealed class UserRootNode : NodeCanvas.Framework.Node
     {
         public ObjectBase _target=null!;

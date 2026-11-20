@@ -24,7 +24,7 @@ public static class ContractJson
     private static Dictionary<string, Member> Model(Type type)
     {
         if (type != typeof(CommandEnvelope) && type != typeof(ObservationEnvelope) && type != typeof(CommandFeedback) &&
-            type != typeof(ExecutionProfileDeclaration) && type != typeof(GeoPoint) && type != typeof(OwnUnitObservation) &&
+            type != typeof(ExecutionProfileDeclaration) && type != typeof(GeoPoint) && type != typeof(RelativeWaypoint) && type != typeof(OwnUnitObservation) &&
             type != typeof(ContactObservation) && type != typeof(NativeSetting) && type != typeof(AutomaticBehavior) &&
             type != typeof(ActionCapability) && type != typeof(OwnedTaskObservation) && type != typeof(ContactClassification) && type != typeof(ObservationInvalidation) &&
             type != typeof(ContactDetails) && type != typeof(ContactDetection) && type != typeof(ContactUncertaintyEllipse) && type != typeof(ContactBearingSector) &&
@@ -32,7 +32,8 @@ public static class ContractJson
             type != typeof(MissionAreas) && type != typeof(MissionArea) && type != typeof(OwnUnitIdentity) && type != typeof(SurfaceWeapons) && type != typeof(SurfaceWeapon) &&
             type != typeof(PlatformControls) && type != typeof(PlatformSetting) && type != typeof(MissionReport) &&
             type != typeof(UnitTacticalState) && type != typeof(OwnWeaponInFlight) && type != typeof(BattlefieldEvent) &&
-            type != typeof(AircraftInventory) && type != typeof(AircraftLoadout) && type != typeof(VerticalPreset))
+            type != typeof(AircraftInventory) && type != typeof(AircraftLoadout) && type != typeof(VerticalPreset) &&
+            type != typeof(FlightDeckStatus) && type != typeof(PendingAircraftLaunch))
             throw new SerializationException("unsupported_contract_type");
         lock (CacheLock)
         {

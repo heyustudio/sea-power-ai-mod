@@ -11,8 +11,14 @@ namespace SeaPowerAi.Adapter.Core;
 /// <summary>Owned native controls, without selected objects or tactical permission rules.</summary>
 public sealed class NativePlatformControls
 {
+    // Sea Power's native towed-system deploy check converts these stored values before comparing them to knots.
+    private const float TowedDeploySpeedToKnots=130.6266f;
     private readonly NativePlayerObservationSource source;
     private readonly Member parameters,sensors,speed,commandSpeed,maximumSpeed,emcon,on,label,text,boolValue,weaponStatus,vesselParameters,telegraphSpeeds,previousTelegraph;
+    private readonly Member controllable,hasControl,destroyed,towedSonars,isTowed,parentTowed,towedState,minimumDeploySpeed,maximumDeploySpeed;
+    private readonly MethodInfo deployConditions;
+    private readonly NativeSensorModes sensorModes;
+    private readonly NativeRadarRoles radarRoles;
     private readonly MethodInfo knots,setSpeed,setTelegraph,setEmcon,enable,disable,setWeaponStatus,overrideRelation,readRelation;
     private readonly Member visualSensors,ecmSystems,currentOrder,orderValue,orderType,contactTarget;
     private readonly ConstructorInfo makePoint,jamAtPoint;
@@ -29,6 +35,14 @@ public sealed class NativePlatformControls
         this.source=source;
         Type actor=game.GetType("SeaPower.ObjectBase",true)!,request=game.GetType("SeaPower.SpeedRequest",true)!,sensor=game.GetType("SeaPower.SensorSystem",true)!,system=game.GetType("SeaPower.BaseSystem",true)!;
         parameters=Bind(actor,"_obp");sensors=Bind(parameters.ValueType,"_sensorSystems");
+        controllable=Bind(actor,"IsControllable");hasControl=Bind(actor,"HasControl");destroyed=Bind(actor,"IsDestroyed");
+        towedSonars=Bind(parameters.ValueType,"_towedSonarSystems");isTowed=Bind(sensor,"IsTowedSensor");parentTowed=Bind(sensor,"_parentTowedSystem");
+        towedState=Bind(parentTowed.ValueType,"TowedSystemState");
+        deployConditions=system.GetMethod("getTowedSystemDeployConditions",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,Type.EmptyTypes,null)
+            ?? throw new MissingMethodException("fitted_sensor_deploy_conditions");
+        minimumDeploySpeed=Bind(deployConditions.ReturnType,"_minTowedSystemDeploySpeed");maximumDeploySpeed=Bind(deployConditions.ReturnType,"_maxTowedSystemDeploySpeed");
+        sensorModes=new NativeSensorModes(game);
+        radarRoles=new NativeRadarRoles(game,actor,parameters.ValueType);
         vesselParameters=Bind(game.GetType("SeaPower.Vessel",true)!,"VP");telegraphSpeeds=Bind(vesselParameters.ValueType,"_telegraphVelocities");previousTelegraph=Bind(actor,"_previousTelegraphSetting");
         speed=Bind(actor,"Speed");commandSpeed=Bind(speed.ValueType,"CommandSpeedInKnots");maximumSpeed=Bind(actor,"MaxForwardSpeedInKnots");
         emcon=Bind(actor,"Emcon");boolValue=Bind(emcon.ValueType,"Value");weaponStatus=Bind(actor,"_weaponStatus");
@@ -56,20 +70,53 @@ public sealed class NativePlatformControls
         ceaseJamming=actor.GetMethod("CeaseOffensiveJamming",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,Type.EmptyTypes,null) ?? throw new MissingMethodException("native_cancel_jamming");
     }
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
-    private object? Actor(long scene,string actor)=>source.SurfaceEngagementMode==NativeSurfaceEngagement.PlatformMode && source.CommandsSurfaceActor(scene,actor) &&
-        source.ResolveControlledActor(scene,actor) is object value && source.IsSurfaceShip(value) ? value : null;
-    private IList Sensors(object actor)
+    private object? Actor(long scene,string actor)
     {
-        object? p=parameters.Read(actor);var list=p==null ? null : sensors.Read(p) as IList;
-        if (list==null || list.Count>64) throw new InvalidOperationException("platform_sensor_list_unavailable");
-        return list;
+        if (source.SurfaceEngagementMode!=NativeSurfaceEngagement.PlatformMode || !source.CommandsSurfaceActor(scene,actor) ||
+            source.ResolveControlledActor(scene,actor) is not object value || (bool)destroyed.Read(value)! ||
+            !(bool)controllable.Read(value)! || !(bool)hasControl.Read(value)!) return null;
+        return (source.CommandsOwnedPlatform(scene) ? source.Kind(value)!=UnitKind.Unknown : source.IsSurfaceShip(value)) ? value : null;
     }
-    private object? Order(object actor)=>orderValue.Read(currentOrder.Read(actor));
+    private IEnumerable<(string Id,object Device)> Sensors(object actor)
+    {
+        object? p=parameters.Read(actor);if (p==null) yield break;
+        var seen=new HashSet<object>(NativePlayerObservationSource.IdentityComparer.Instance);
+        foreach (var (member,prefix) in new[]{(sensors,"sensor-"),(towedSonars,"sensor-tow-")})
+        {
+            if (member.Read(p) is not IList list) continue;
+            for (int i=0;i<Math.Min(64,list.Count) && seen.Count<64;i++)
+                if (list[i] is object system && seen.Add(system)) yield return (prefix+i,system);
+        }
+    }
+    private PlatformSetting SensorSetting(string id,object device)
+    {
+        string? name=label.Read(device) is object display ? text.Read(display) as string : null;
+        bool powered=on.Read(device) is object power && (bool)boolValue.Read(power)!;
+        bool deployment=(bool)isTowed.Read(device)!;
+        bool operable=Operable(device) && !radarRoles.IsRadar(device);
+        var setting=new PlatformSetting {SettingId=id,Label=ContractValidation.DisplayText(name) ? name! : "Sensor",
+            Value=powered ? "on" : "off",Choices=operable ? deployment ? new[]{"deploy","retract"} : new[]{"on","off"} : Array.Empty<string>()};
+        if (!deployment) return setting;
+        setting.Powered=powered;
+        object? state=parentTowed.Read(device) is object tow ? towedState.Read(tow) : null;
+        setting.Value=state is Enum value && Enum.IsDefined(value.GetType(),value) ? value.ToString().ToLowerInvariant() : "unknown";
+        if (deployConditions.Invoke(device,null) is object limits &&
+            NativePlayerObservationSource.FiniteNumber(minimumDeploySpeed.Read(limits)) is double minimum && minimum>=0 &&
+            NativePlayerObservationSource.FiniteNumber(maximumDeploySpeed.Read(limits)) is double maximum && maximum>=minimum)
+        {
+            setting.MinimumDeployKnots=Math.Round((float)minimum*TowedDeploySpeedToKnots);
+            setting.MaximumDeployKnots=Math.Round((float)maximum*TowedDeploySpeedToKnots);
+        }
+        return setting;
+    }
+    private bool Powered(object device)=>on.Read(device) is object power && (bool)boolValue.Read(power)!;
+    private bool Operable(object device)=>inoperable.Read(device) is object condition && !(bool)boolValue.Read(condition)!;
+    private object? Order(object actor)=>currentOrder.Read(actor) is object order ? orderValue.Read(order) : null;
     private bool CanIdentify(object actor,object? order)=>order!=null && Convert.ToInt32(orderType.Read(order),CultureInfo.InvariantCulture)==0 &&
-        visualSensors.Read(parameters.Read(actor)) is IList visual && visual.Count>0;
+        parameters.Read(actor) is object p && visualSensors.Read(p) is IList visual && visual.Count>0;
     private bool CanJam(object actor)
     {
-        if (!(ecmSystems.Read(parameters.Read(actor)) is IList emitters)) return false;
+        if (parameters.Read(actor) is not object p || ecmSystems.Read(p) is not IList emitters) return false;
         foreach (object? emitter in emitters)
             if (emitter!=null && (bool)boolValue.Read(on.Read(emitter))! && !(bool)boolValue.Read(inoperable.Read(emitter))! &&
                 ecm.Read(emitter) is object controller && ecmParams.Read(controller) is object config &&
@@ -83,44 +130,51 @@ public sealed class NativePlatformControls
     {
         foreach (var unit in row.OwnUnits)
         {
-            if (unit.Kind!=UnitKind.Surface) continue;
             object? actor=Actor(row.SceneGeneration,unit.ActorId);if (actor==null) continue;
             var settings=new List<PlatformSetting> {
                 new PlatformSetting {SettingId="emcon",Label="Emission control",Value=(bool)boolValue.Read(emcon.Read(actor))! ? "on" : "off",Choices=new[]{"on","off"}},
                 new PlatformSetting {SettingId="weapons",Label="Weapons posture",Value=Convert.ToString(weaponStatus.Read(actor),CultureInfo.InvariantCulture)!.ToLowerInvariant(),Choices=new[]{"tight","free","hold"}}};
-            var list=Sensors(actor);
-            for (int i=0;i<list.Count;i++)
+            settings.AddRange(radarRoles.Settings(parameters.Read(actor),Powered,Operable));
+            if (sensorModes.SnorkelSetting(actor) is PlatformSetting snorkelSetting) settings.Add(snorkelSetting);
+            foreach (var device in Sensors(actor))
             {
-                object system=list[i]!;string? name=text.Read(label.Read(system)) as string;
-                settings.Add(new PlatformSetting {SettingId="sensor-"+i,Label=ContractValidation.DisplayText(name) ? name! : "Sensor",
-                    Value=(bool)boolValue.Read(on.Read(system))! ? "on" : "off",Choices=new[]{"on","off"}});
+                if (settings.Count==66) break;
+                var sensor=SensorSetting(device.Id,device.Device);settings.Add(sensor);
+                if (settings.Count<66 && sensorModes.SonarMode(sensor,device.Device,Powered(device.Device)) is PlatformSetting mode) settings.Add(mode);
             }
-            unit.PlatformControls=new PlatformControls {CommandSpeedKnots=Convert.ToDouble(commandSpeed.Read(speed.Read(actor)),CultureInfo.InvariantCulture),Settings=settings.ToArray(),
+            unit.PlatformControls=new PlatformControls {CommandSpeedKnots=speed.Read(actor) is object state ? NativePlayerObservationSource.FiniteNumber(commandSpeed.Read(state)) : null,Settings=settings.ToArray(),
                 CanVisualIdentify=CanIdentify(actor,Order(actor)),CanJam=CanJam(actor),CanCancelAction=orderedJam.Contains(unit.ActorId) || OwnVisualOrder(unit.ActorId,actor)};
-            unit.MaximumSpeedKnots=Convert.ToDouble(maximumSpeed.Read(actor),CultureInfo.InvariantCulture);
-            unit.Speed=new ActionCapability {Availability=Availability.Eligible,Reason=CapabilityReason.Supported};
+            if (unit.Kind==UnitKind.Surface)
+            {
+                unit.MaximumSpeedKnots=Convert.ToDouble(maximumSpeed.Read(actor),CultureInfo.InvariantCulture);
+                unit.Speed=new ActionCapability {Availability=Availability.Eligible,Reason=CapabilityReason.Supported};
+            }
         }
     }
     public bool TryApply(CommandEnvelope command,out string reason)
     {
-        if (Companion!=null && NativeCompanionOrders.Handles(command.SettingId) &&
-            (command.SettingId!="cancel-action" || command.SettingValue=="waypoint")) return Companion.Apply(command,out reason);
-        reason="platform_actor_unavailable";object? actor=Actor(command.SceneGeneration,command.ActorId);if (actor==null) return false;
+        if (Companion!=null && NativeCompanionOrders.Handles(command.SettingId)) return Companion.Apply(command,out reason);
+        reason="platform_actor_unavailable";
+        object? actor=command.Kind==CommandKind.SetSpeed && source.CommandsOwnedPlatform(command.SceneGeneration) ?
+            source.ResolveControlledActor(command.SceneGeneration,command.ActorId) : Actor(command.SceneGeneration,command.ActorId);
+        if (actor==null) return false;
         if (command.Kind==CommandKind.SetSpeed)
         {
-            // Surface alignment/collision exit restores the native telegraph, not a
-            // prior Knots request. Update the same speed intent as a normal ship order,
-            // then issue the exact requested knots; never fight native reactions per tick.
-            var table=telegraphSpeeds.Read(vesselParameters.Read(actor)) as float[];
-            if (table==null || table.Length<2 || table.Length>32) {reason="native_telegraph_unavailable";return false;}
-            int nearest=0;double error=double.PositiveInfinity;
-            for (int i=0;i<table.Length;i++)
+            if (source.IsSurfaceShip(actor))
             {
-                double candidate=Math.Abs(table[i]-command.SpeedKnots!.Value);
-                if (candidate<error) {nearest=i;error=candidate;}
+                // Surface alignment/collision exit restores the native telegraph, not a
+                // prior Knots request. Preserve the same intent as a normal ship order.
+                var table=telegraphSpeeds.Read(vesselParameters.Read(actor)) as float[];
+                if (table==null || table.Length<2 || table.Length>32) {reason="native_telegraph_unavailable";return false;}
+                int nearest=0;double error=double.PositiveInfinity;
+                for (int i=0;i<table.Length;i++)
+                {
+                    double candidate=Math.Abs(table[i]-command.SpeedKnots!.Value);
+                    if (candidate<error) {nearest=i;error=candidate;}
+                }
+                int step=nearest-1;
+                setTelegraph.Invoke(actor,new object[]{step});previousTelegraph.Write(actor,step);
             }
-            int step=nearest-1;
-            setTelegraph.Invoke(actor,new object[]{step});previousTelegraph.Write(actor,step);
             setSpeed.Invoke(actor,new[]{knots.Invoke(null,new object[]{(float)command.SpeedKnots!.Value})});
             reason="native_speed_order_returned_not_motion_proof";return true;
         }
@@ -163,18 +217,36 @@ public sealed class NativePlatformControls
             if (value!="tight" && value!="free" && value!="hold") {reason="unknown_setting_value";return false;}
             setWeaponStatus.Invoke(actor,new[]{Enum.Parse(weaponStatus.ValueType,value,true),(object)false});
         }
-        else
+        else if (command.SettingId=="emcon")
         {
             if (value!="on" && value!="off") {reason="unknown_setting_value";return false;}
-            bool active=value=="on";
-            if (command.SettingId=="emcon") setEmcon.Invoke(actor,new object[]{active,false});
-            else
+            setEmcon.Invoke(actor,new object[]{value=="on",false});
+        }
+        else if (command.SettingId=="snorkel")
+        {
+            if (!sensorModes.TrySetSnorkel(actor,value)) {reason="native_snorkel_setting_unavailable";return false;}
+        }
+        else if (radarRoles.Handles(command.SettingId))
+        {
+            if (!radarRoles.Apply(actor,parameters.Read(actor),command.SettingId!,value)) {reason="native_radar_role_unavailable";return false;}
+        }
+        else
+        {
+            foreach (var (id,device) in Sensors(actor)) if (id==command.SettingId || "mode-"+id==command.SettingId)
             {
-                string id=command.SettingId ?? "";int index;
-                var list=Sensors(actor);
-                if (!id.StartsWith("sensor-",StringComparison.Ordinal) || !int.TryParse(id.Substring(7),out index) || index<0 || index>=list.Count) {reason="unknown_platform_setting";return false;}
-                if (active) enable.Invoke(list[index],new object[]{false,false});else disable.Invoke(list[index],new object[]{false});
+                if ((bool)boolValue.Read(inoperable.Read(device))!) {reason="fitted_system_inoperable";return false;}
+                if (id!=command.SettingId)
+                {
+                    if (!sensorModes.TrySetSonarMode(device,Powered(device),value)) {reason="native_sonar_mode_unavailable";return false;}
+                    reason="native_setting_order_returned_check_observation";return true;
+                }
+                if (radarRoles.IsRadar(device)) {reason="use_advertised_radar_role";return false;}
+                bool deployment=(bool)isTowed.Read(device)!;
+                if (deployment ? value!="deploy" && value!="retract" : value!="on" && value!="off") {reason="unknown_setting_value";return false;}
+                if (value=="on" || value=="deploy") enable.Invoke(device,new object[]{false,false});else disable.Invoke(device,new object[]{false});
+                reason="native_setting_order_returned_check_observation";return true;
             }
+            reason="unknown_platform_setting";return false;
         }
         reason="native_setting_order_returned_check_observation";return true;
     }

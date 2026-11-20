@@ -17,7 +17,7 @@ public static class SurfaceGroupChecks
         var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"authored-group",allowSurfaceCommands:true);
         var first=source.Capture();var ids=new[] {first.Observation!.OwnUnits[0].ActorId,first.Observation.OwnUnits[1].ActorId};
         var native=new NativeSurfaceNavigation(Assembly.GetExecutingAssembly(),source,requireExplicitSelection:true);
-        ships[1].Formation=new object();
+        ships[1].Formation=new SeaPower.UnitFormation();
         Check(!native.TrySelectActors(first.SceneGeneration,ids,out _),"unsupported member prevents partial profile selection");
         ships[1].Formation=null;
         Check(native.TrySelectActors(first.SceneGeneration,ids,out _),"exactly two current independent actors frozen together");
@@ -72,7 +72,7 @@ public static class SurfaceGroupChecks
             ships[1]._userRoot.outConnections.Count==1 && ships[1].CommandPosition!=null && ships[2]._userRoot.AddCalls==0,"first cleanup preserves other member and foreign actor");
         source.Invalidate();Check(broker.TryStop(out _) && ships[1]._userRoot.outConnections.Count==0,"stop cleans remaining pre-retained member after observation invalidation");
 
-        (ships,source,native,broker,capture)=World();row=capture.Observation!;QueueBoth(broker,row);ships[0].Formation=new object();
+        (ships,source,native,broker,capture)=World();row=capture.Observation!;QueueBoth(broker,row);ships[0].Formation=new SeaPower.UnitFormation();
         Check(broker.ApplyNext(1002) && broker.TryTakeFeedback(out var rejected) && rejected!.Stage==FeedbackStage.Rejected && ships[0]._userRoot.AddCalls==0,"fresh first-member formation change defeats queued command");
         Check(broker.ApplyNext(1003) && broker.TryTakeFeedback(out var admitted) && admitted!.Stage==FeedbackStage.TaskAdmitted && ships[1]._userRoot.AddCalls==1,"one member rejection does not cancel unrelated member admission");
         Check(broker.TryStop(out _),"partial admission cleans only the accepted member");

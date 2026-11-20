@@ -1,0 +1,42 @@
+using System;
+using System.Reflection;
+using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
+
+namespace SeaPowerAi.Adapter.Core;
+
+/// <summary>Stock aircraft recovery order, without UI selection or alternate-base search.</summary>
+internal sealed class NativeAircraftRecovery
+{
+    private readonly Member currentOrder,orderValue,orderType,landing,flightDeckState,virtualRecovery,virtualAvailable;
+    private readonly MethodInfo homeBase,setOrder;
+    private readonly object returnToBase;
+
+    public NativeAircraftRecovery(Type actor)
+    {
+        currentOrder=Bind(actor,"CurrentOrder");orderValue=Bind(currentOrder.ValueType,"Value");orderType=Bind(orderValue.ValueType,"OrderType");
+        returnToBase=Enum.Parse(orderType.ValueType,"ReturnToBase");
+        landing=Bind(actor,"IsLanding");flightDeckState=Bind(actor,"_flightDeckState");
+        virtualRecovery=Bind(actor,"VirtualRecovery");virtualAvailable=Bind(virtualRecovery.ValueType,"Available");
+        homeBase=actor.GetMethod("getHomeBase",Type.EmptyTypes) ?? throw new MissingMethodException("native_home_base");
+        setOrder=actor.GetMethod("setOrder",new[]{orderType.ValueType,actor,typeof(bool)}) ?? throw new MissingMethodException("native_recovery_order");
+    }
+
+    private static Member Bind(Type type,string field)=>NativePlayerObservationSource.Bind(type,field);
+    public bool Returning(object actor)=>currentOrder.Read(actor) is object current && orderValue.Read(current) is object order &&
+        Equals(orderType.Read(order),returnToBase);
+
+    public bool TryDestination(object actor,Func<object,bool> ownedDeck,out object? destination)
+    {
+        destination=null;
+        if ((bool)landing.Read(actor)! || !string.IsNullOrEmpty(flightDeckState.Read(actor) as string) || Returning(actor)) return false;
+        if (homeBase.Invoke(actor,null) is object home && ownedDeck(home)) {destination=home;return true;}
+        return virtualRecovery.Read(actor) is object recovery && (bool)virtualAvailable.Read(recovery)!;
+    }
+
+    public bool TryRequest(object actor,object? destination)
+    {
+        // This overload dispatches the specific stock RTB branch with display/voice disabled.
+        setOrder.Invoke(actor,new[]{returnToBase,destination,(object)false});
+        return Returning(actor);
+    }
+}

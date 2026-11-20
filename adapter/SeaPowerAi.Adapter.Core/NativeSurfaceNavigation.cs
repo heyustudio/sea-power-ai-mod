@@ -21,11 +21,13 @@ public sealed class SurfaceNavigationStatus
     public bool CommandPositionMatches {get;internal set;}
     public bool CanCancelSafely {get;internal set;}
     public bool RetainedRouteIntact {get;internal set;}
+    public bool RelativeAnchorUnavailable {get;internal set;}
+    public GeoPoint? ActiveRelativeTarget {get;internal set;}
     public MovementOwner MovementOwner {get;internal set;}
 }
 
 /// <summary>
-/// Fingerprint-specific bounded independent-surface-actor native task primitives. Bind on a worker;
+/// Fingerprint-specific bounded native waypoint and formation primitives. Bind on a worker;
 /// all other methods on the source's main thread. NOT a wire command handler or admission broker.
 /// No profile/AI/state/rudder/selection setters, speed commands or automatic deployment/arming.
 /// The caller must validate command stamps, freshness, expiry, capabilities and idempotency first.
@@ -48,6 +50,7 @@ public sealed class NativeSurfaceNavigation
     private readonly object noHeightChange;
     private readonly ConstructorInfo makePoint;
     private readonly MethodInfo create,add,delete;
+    private readonly PlatformMovement? platformMovement;
     private readonly Dictionary<string,Owned> owned=new Dictionary<string,Owned>(StringComparer.Ordinal);
     private long nextTask;
     private int thread;
@@ -62,6 +65,7 @@ public sealed class NativeSurfaceNavigation
         public string Id="",ActorId="";
         public long Scene;
         public double Latitude,Longitude;
+        public NativePlayerObservationSource.ActorCleanupAuthority? RelativeAnchor;
         public bool CleanupAttempted;
         public object[] PriorConnections=Array.Empty<object>(),PriorTasks=Array.Empty<object>();
     }
@@ -85,6 +89,95 @@ public sealed class NativeSurfaceNavigation
         }
         public object? Read(object task)
         {object? parameter=field.GetValue(task);return parameter==null ? null : value.GetValue(parameter,null);}
+    }
+
+    private sealed class PlatformMovement
+    {
+        private readonly Member leaderStation,stationUnit,independent,independentValue,maximumSpeed;
+        private readonly Member aircraftInFlight,helicopterInFlight,destroyed,landing,flightDeckState,landMobility;
+        private readonly MethodInfo getStation,actIndependently,returnToStation;
+        private readonly NativeAircraftRecovery recovery;
+        private readonly Type aircraft,helicopter,submarine,landUnit;
+        public readonly Type Relative,RelativeToStation;
+        private readonly Parameter relativeTarget,relativeOffset,relativeHeading,relativeSetHeight,relativeName,relativeDuration;
+        public readonly Parameter LastRelativePosition;
+        private readonly Member chartCenter,gridX,gridZ;
+        private readonly MethodInfo createRelative,geoPosition,offsetOnBearing,toGrid,unityToNm;
+        private readonly ConstructorInfo makeVector;
+        public PlatformMovement(Assembly game,Type actor,Type group,Type submarine,Type geo,MethodInfo factory)
+        {
+            this.submarine=submarine;
+            aircraft=game.GetType("SeaPower.Aircraft",true)!;helicopter=game.GetType("SeaPower.Helicopter",true)!;
+            landUnit=game.GetType("SeaPower.LandUnit",true)!;landMobility=Bind(landUnit,"_isMobileAndCanMove");
+            aircraftInFlight=Bind(aircraft,"_isInFlight");helicopterInFlight=Bind(helicopter,"_isInFlight");
+            destroyed=Bind(actor,"IsDestroyed");landing=Bind(actor,"IsLanding");flightDeckState=Bind(actor,"_flightDeckState");maximumSpeed=Bind(actor,"MaxForwardSpeedInKnots");
+            recovery=new NativeAircraftRecovery(actor);
+            leaderStation=Bind(group,"LeaderStation");Type station=leaderStation.ValueType;
+            stationUnit=Bind(station,"UnitObject");
+            independent=Bind(station,"UnitActsIndependently");independentValue=Bind(independent.ValueType,"Value");
+            getStation=group.GetMethod("GetStationForUnit",new[]{actor}) ?? throw new MissingMethodException("formation_station");
+            actIndependently=group.GetMethod("MakeUnitActIndependently",new[]{actor}) ?? throw new MissingMethodException("formation_individual_maneuver");
+            returnToStation=group.GetMethod("ReturnToFormation",new[]{actor,typeof(bool)}) ?? throw new MissingMethodException("formation_return_to_station");
+            Relative=game.GetType("SeaPower.GoToRelativePoint",true)!;RelativeToStation=game.GetType("SeaPower.GoToRelativeToStationPoint",true)!;
+            createRelative=factory.MakeGenericMethod(Relative);
+            relativeTarget=new Parameter(Relative,"target");relativeOffset=new Parameter(Relative,"relativePosition");
+            relativeHeading=new Parameter(Relative,"rotatesWithTarget");relativeSetHeight=new Parameter(Relative,"setHeight");
+            relativeName=new Parameter(Relative,"wpName");relativeDuration=new Parameter(Relative,"_timeToFollow");
+            LastRelativePosition=new Parameter(Relative,"targetPosition");
+            Type vector=relativeOffset.ValueType;makeVector=vector.GetConstructor(new[]{typeof(float),typeof(float),typeof(float)})
+                ?? throw new MissingMethodException("relative_native_vector");
+            gridX=Bind(vector,"x");gridZ=Bind(vector,"z");
+            chartCenter=Bind(game.GetType("SeaPower.Globals",true)!,"_currentCenterTile");
+            Type utils=game.GetType("SeaPower.Utils",true)!;
+            toGrid=utils.GetMethod("longLatToLocalV3",new[]{geo,chartCenter.ValueType}) ?? throw new MissingMethodException("relative_chart_projection");
+            unityToNm=utils.GetMethod("unityHeightToNauticalMiles",new[]{typeof(float)}) ?? throw new MissingMethodException("relative_distance_conversion");
+            geoPosition=actor.GetMethod("getGeoPosition",Type.EmptyTypes) ?? throw new MissingMethodException("relative_anchor_position");
+            offsetOnBearing=geo.GetMethod("GeoOffsetByDistanceOnHeading",new[]{typeof(float),typeof(float)}) ?? throw new MissingMethodException("relative_true_bearing");
+        }
+        public bool Ready(object actor)=>!(bool)destroyed.Read(actor)! && (!(aircraft.IsInstanceOfType(actor) || helicopter.IsInstanceOfType(actor)) ||
+            ((bool)(helicopter.IsInstanceOfType(actor) ? helicopterInFlight : aircraftInFlight).Read(actor)! &&
+             !(bool)landing.Read(actor)! && string.IsNullOrEmpty(flightDeckState.Read(actor) as string) && !recovery.Returning(actor)));
+        public bool LandMobile(object actor)=>landUnit.IsInstanceOfType(actor) && (bool)landMobility.Read(actor)!;
+        public bool IsMobile(object actor)=>submarine.IsInstanceOfType(actor) || aircraft.IsInstanceOfType(actor) || helicopter.IsInstanceOfType(actor) || LandMobile(actor);
+        public (FormationControl Role,object? Station,object? Leader) Read(object actor,object? group)
+        {
+            if (group==null) return (FormationControl.Independent,null,null);
+            object? own=getStation.Invoke(group,new[]{actor}),lead=leaderStation.Read(group);
+            object? leader=lead==null ? null : stationUnit.Read(lead);
+            if (own==null || leader==null || (bool)destroyed.Read(leader)!) return (FormationControl.Unknown,null,null);
+            return (ReferenceEquals(own,lead) ? FormationControl.Leader : FormationControl.Follower,own,leader);
+        }
+        public bool Following(object station)=>!(bool)independentValue.Read(independent.Read(station))!;
+        public void Maneuver(object group,object actor)=>actIndependently.Invoke(group,new[]{actor});
+        public void Return(object group,object actor)=>returnToStation.Invoke(group,new[]{actor,(object)false});
+        public double? MaximumSpeed(object actor)=>NativePlayerObservationSource.FiniteNumber(maximumSpeed.Read(actor));
+        public bool IsRelative(object task)=>task.GetType()==Relative || task.GetType()==RelativeToStation;
+        public bool IsAlive(object actor)=>!(bool)destroyed.Read(actor)!;
+
+        public object CreateRelative(object graph,object anchor,RelativeWaypoint order)
+        {
+            float east,north;
+            if (order.RotateWithReference)
+            {
+                double radians=order.BearingDegrees*Math.PI/180;
+                double distance=order.DistanceNauticalMiles/(float)unityToNm.Invoke(null,new object[]{1f})!;
+                east=(float)(distance*Math.Sin(radians));north=(float)(distance*Math.Cos(radians));
+            }
+            else
+            {
+                // Establish the requested true bearing in the game's chart at admission.
+                // Stock GoToRelativePoint then translates this fixed chart vector as the anchor moves.
+                object origin=geoPosition.Invoke(anchor,null)!;
+                object destination=offsetOnBearing.Invoke(origin,new object[]{(float)order.DistanceNauticalMiles,(float)order.BearingDegrees})!;
+                object? center=chartCenter.Read();object a=toGrid.Invoke(null,new[]{origin,center})!, b=toGrid.Invoke(null,new[]{destination,center})!;
+                east=(float)gridX.Read(b)!-(float)gridX.Read(a)!;north=(float)gridZ.Read(b)!-(float)gridZ.Read(a)!;
+            }
+            object task=createRelative.Invoke(null,new[]{graph})!;
+            relativeTarget.Set(task,anchor);relativeOffset.Set(task,makeVector.Invoke(new object[]{east,0f,north}));
+            relativeHeading.Set(task,order.RotateWithReference);relativeSetHeight.Set(task,false);
+            relativeName.Set(task,"Commander relative waypoint");relativeDuration.Set(task,float.MaxValue);
+            return task;
+        }
     }
 
     public NativeSurfaceNavigation(Assembly game,NativePlayerObservationSource source,bool requireExplicitSelection=false)
@@ -120,8 +213,9 @@ public sealed class NativeSurfaceNavigation
         MethodInfo? factory=null;
         foreach (var method in taskBase.GetMethods(BindingFlags.Public|BindingFlags.Static))
             if (method.Name=="Create" && method.IsGenericMethodDefinition && method.GetGenericArguments().Length==1 && method.GetParameters().Length==1 &&
-                method.GetParameters()[0].ParameterType.IsAssignableFrom(graph.ValueType)) factory=method.MakeGenericMethod(task);
-        create=factory ?? throw new MissingMethodException("native_task_factory");
+                method.GetParameters()[0].ParameterType.IsAssignableFrom(graph.ValueType)) factory=method;
+        create=(factory ?? throw new MissingMethodException("native_task_factory")).MakeGenericMethod(task);
+        if (source.SurfaceEngagementMode==NativeSurfaceEngagement.PlatformMode) platformMovement=new PlatformMovement(game,actor,formation.ValueType,submarine,geo,factory);
         Type action=task.BaseType!;
         while (action.FullName!="NodeCanvas.Framework.ActionTask") action=action.BaseType ?? throw new InvalidOperationException("native_action_base_missing");
         status=Bind(action,"status");
@@ -154,16 +248,29 @@ public sealed class NativeSurfaceNavigation
         int current=Thread.CurrentThread.ManagedThreadId;Interlocked.CompareExchange(ref thread,current,0);
         if (thread!=current) throw new InvalidOperationException("surface_navigation_thread_changed");
     }
-    private string? Preflight(object actor,out object? nativeRoot)
+    private bool RouteController(object actor,bool platform)
+    {
+        Type? state=stateMachine.Read(actor) is object machine ? currentState.Read(machine)?.GetType() : null;
+        return state==defaultState || (platform && (state?.Name is "Default" or "MovingInFormation" || platformMovement!.LandMobile(actor)));
+    }
+    private (FormationControl Role,object? Station,object? Leader) MovementRole(object actor,object? group,long scene)
+    {
+        var binding=platformMovement!.Read(actor,group);
+        return binding.Leader!=null && (source.OwnActorId(binding.Leader) is not string id || source.ResolveControlledActor(scene,id)==null) ?
+            (FormationControl.Unknown,null,null) : binding;
+    }
+    private bool MoveScopeAllowed(FormationControl role,MovementScope scope)=>scope==MovementScope.Formation ? role==FormationControl.Leader :
+        role is FormationControl.Independent or FormationControl.Follower;
+    private bool Mobile(object actor)=>source.IsSurfaceShip(actor) || platformMovement!.IsMobile(actor);
+    private string? Preflight(object actor,out object? nativeRoot,bool platform=false)
     {
         nativeRoot=null;
-        if (!vessel.IsInstanceOfType(actor) || submarine.IsInstanceOfType(actor)) return "surface_actor_required";
+        if (platform ? !Mobile(actor) || !platformMovement!.Ready(actor) : !vessel.IsInstanceOfType(actor) || submarine.IsInstanceOfType(actor))
+            return platform ? "movement_actor_unavailable" : "surface_actor_required";
         if (!(bool)controllable.Read(actor)! || !(bool)hasControl.Read(actor)!) return "actor_not_controllable";
-        // Even independently acting formation members remain unsupported initially. No detach/group effects.
-        if (formation.Read(actor)!=null) return "unsupported_formation_control";
+        if (!platform && formation.Read(actor)!=null) return "unsupported_formation_control";
         if ((bool)manual.Read(actor)!) return "human_override";
-        object? machine=stateMachine.Read(actor);
-        if (machine==null || currentState.Read(machine)?.GetType()!=defaultState) return "unmapped_or_competing_controller";
+        if (!RouteController(actor,platform)) return "unmapped_or_competing_controller";
         if (courseValue.Read(course.Read(actor))!=null) return "external_course_command";
         nativeRoot=root.Read(actor);
         if (nativeRoot==null || (bool)graphDestroyed.Read(nativeRoot)! || !ReferenceEquals(rootActor.Read(nativeRoot),actor)) return "native_root_unavailable";
@@ -191,7 +298,7 @@ public sealed class NativeSurfaceNavigation
     private bool PointMatches(object? left,object? right)=>left!=null && right!=null &&
         Math.Abs(Convert.ToDouble(latitude.Read(left),CultureInfo.InvariantCulture)-Convert.ToDouble(latitude.Read(right),CultureInfo.InvariantCulture))<1e-8 &&
         Math.Abs(Convert.ToDouble(longitude.Read(left),CultureInfo.InvariantCulture)-Convert.ToDouble(longitude.Read(right),CultureInfo.InvariantCulture))<1e-8;
-    private bool ReadPreservableRoute(object actor,object nativeRoot,out object[] links,out object[] tasks)
+    private bool ReadPreservableRoute(object actor,object nativeRoot,out object[] links,out object[] tasks,bool platform=false)
     {
         var existing=RootConnections(nativeRoot);links=Array.Empty<object>();tasks=Array.Empty<object>();
         if (existing.Count>=MaximumRootConnections) return false; // Reserve one connection for our exact task.
@@ -201,14 +308,16 @@ public sealed class NativeSurfaceNavigation
             object link=existing[i]!;object? node=connectionTarget.Read(link);
             if (node==null || !actionNodeType.IsInstanceOfType(node)) return false;
             object? task=nodeTask.Read(node);
-            if (task==null || task.GetType()!=waypointType || !ReferenceEquals(baseObject.GetValue(task),actor) ||
-                (bool)setCourse.Read(task)! || (bool)setTurn.Read(task)! || (bool)toCurrent.Read(task)!) return false;
+            if (task==null) return false;
+            bool absolute=task.GetType()==waypointType;
+            if ((!absolute && (!platform || !platformMovement!.IsRelative(task))) || !ReferenceEquals(baseObject.GetValue(task),actor)) return false;
+            if (absolute && ((bool)setCourse.Read(task)! || (bool)setTurn.Read(task)! || (bool)toCurrent.Read(task)!)) return false;
             string taskState=Convert.ToString(status.Read(task),CultureInfo.InvariantCulture) ?? "";
             if (i==0 ? taskState!="Resting" && taskState!="Running" : taskState!="Resting") return false;
             savedLinks[i]=link;savedTasks[i]=task;
         }
         object? current=commandPosition.Read(actor);
-        if (current!=null && (savedTasks.Length==0 || !PointMatches(current,point.Read(savedTasks[0])))) return false;
+        if (current!=null && (savedTasks.Length==0 || (savedTasks[0].GetType()==waypointType && !PointMatches(current,point.Read(savedTasks[0]))))) return false;
         links=savedLinks;tasks=savedTasks;return true;
     }
     private bool RetainedRouteMatches(Owned item,bool containsOwned)
@@ -235,7 +344,7 @@ public sealed class NativeSurfaceNavigation
         // Native ActionTask.EndAction only invokes waypoint OnStop while Running. Removing
         // our never-started Resting node must leave the still-running original route intact.
         return Convert.ToString(status.Read(item.Task),CultureInfo.InvariantCulture)=="Resting" && item.PriorTasks.Length>0 &&
-            PointMatches(current,point.Read(item.PriorTasks[0]));
+            (platformMovement?.IsRelative(item.PriorTasks[0])==true || PointMatches(current,point.Read(item.PriorTasks[0])));
     }
     public bool CanSelectActor(long sceneGeneration,string actorId,out string reason)
     {
@@ -315,18 +424,26 @@ public sealed class NativeSurfaceNavigation
     {
         AssertThread();
         if (!explicitSelectionRequired || observation.SceneGeneration!=selectedScene) return;
+        bool ownedPlatform=source.CommandsOwnedPlatform(observation.SceneGeneration);
         foreach (var actor in observation.OwnUnits)
         {
-            if (actor.Kind!=UnitKind.Surface || (!source.CommandsOwnedPlatform(observation.SceneGeneration) && Array.IndexOf(selectedActors,actor.ActorId)<0)) continue;
+            if (ownedPlatform ? actor.Kind==UnitKind.Unknown :
+                actor.Kind!=UnitKind.Surface || Array.IndexOf(selectedActors,actor.ActorId)<0) continue;
             object? nativeActor=source.ResolveControlledActor(observation.SceneGeneration,actor.ActorId);
-            if (nativeActor==null) continue;
-            actor.FormationControl=formation.Read(nativeActor)==null ? FormationControl.Independent : FormationControl.Unknown;
-            if (actor.FormationControl!=FormationControl.Independent && actor.Speed.Availability==Availability.Eligible)
-                actor.Speed=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.ActorUnavailable};
+            if (nativeActor==null || (ownedPlatform && !Mobile(nativeActor))) continue;
+            object? group=formation.Read(nativeActor);
+            var binding=ownedPlatform ? MovementRole(nativeActor,group,observation.SceneGeneration) : default;
+            actor.FormationControl=ownedPlatform ? binding.Role : group==null ? FormationControl.Independent : FormationControl.Unknown;
+            if (ownedPlatform)
+            {
+                actor.MaximumSpeedKnots=platformMovement!.MaximumSpeed(nativeActor) is double max && max>=0 ? max : (double?)null;
+                actor.Speed=Capability(actor.MaximumSpeedKnots!=null && CanChangeSpeed(nativeActor,binding.Role,binding.Station));
+            }
+            else if (actor.FormationControl!=FormationControl.Independent && actor.Speed.Availability==Availability.Eligible) actor.Speed=Capability(false);
             bool human=(bool)manual.Read(nativeActor)!;
             object? machine=stateMachine.Read(nativeActor);
             Type? state=machine==null ? null : currentState.Read(machine)?.GetType();
-            bool route=!human && state==defaultState && courseValue.Read(course.Read(nativeActor))==null;
+            bool route=!human && RouteController(nativeActor,ownedPlatform) && courseValue.Read(course.Read(nativeActor))==null;
             if (actor.PlatformControls is PlatformControls platform)
             {
                 platform.Waypoints=ProjectWaypoints(nativeActor);
@@ -335,12 +452,14 @@ public sealed class NativeSurfaceNavigation
             }
             actor.MovementOwner=human ? MovementOwner.HumanOverride : route ? MovementOwner.NativeRoute : MovementOwner.Unknown;
             actor.MovementOwnerReasonCode=human ? "human_override" : route ? "surface_default_route_controller" : "unmapped_or_competing_controller";
-            string? blocked=Preflight(nativeActor,out object? nativeRoot);
-            bool eligible=blocked==null && !owned.ContainsKey(actor.ActorId) && ReadPreservableRoute(nativeActor,nativeRoot!,out _,out _);
-            actor.Navigation=new ActionCapability {Availability=eligible ? Availability.Eligible : Availability.Unavailable,
-                Reason=eligible ? CapabilityReason.Supported : CapabilityReason.ActorUnavailable};
+            string? blocked=Preflight(nativeActor,out object? nativeRoot,ownedPlatform);
+            bool eligible=blocked==null && actor.FormationControl!=FormationControl.Unknown && !owned.ContainsKey(actor.ActorId) &&
+                ReadPreservableRoute(nativeActor,nativeRoot!,out _,out _,ownedPlatform);
+            actor.Navigation=Capability(eligible);
             actor.MaximumWaypoints=eligible ? 1 : 0;
             var inspection=Inspect(actor.ActorId);
+            if (actor.PlatformControls is PlatformControls controls && inspection.ActiveRelativeTarget!=null)
+            {controls.ActiveWaypoint=inspection.ActiveRelativeTarget;if (route) controls.Activity="Following relative waypoint";}
             actor.CancelOwnTask=new ActionCapability {Availability=inspection.CanCancelSafely ? Availability.Eligible : Availability.Unavailable,
                 Reason=inspection.CanCancelSafely ? CapabilityReason.Supported : CapabilityReason.ActorUnavailable};
             if (inspection.TaskId.Length>0)
@@ -349,32 +468,64 @@ public sealed class NativeSurfaceNavigation
         }
     }
 
-    public bool TryStart(long sceneGeneration,string actorId,GeoPoint waypoint,out string taskId,out string reason)
+    private static ActionCapability Capability(bool eligible)=>new ActionCapability {Availability=eligible ? Availability.Eligible : Availability.Unavailable,
+        Reason=eligible ? CapabilityReason.Supported : CapabilityReason.ActorUnavailable};
+
+    private bool CanChangeSpeed(object actor,FormationControl role,object? station)=>role!=FormationControl.Unknown && platformMovement!.Ready(actor) &&
+        (bool)controllable.Read(actor)! && (bool)hasControl.Read(actor)! && !(bool)manual.Read(actor)! &&
+        (role!=FormationControl.Follower || !platformMovement.Following(station!));
+
+    internal bool CheckSpeedScope(CommandEnvelope command)
+    {
+        if (!source.CommandsOwnedPlatform(command.SceneGeneration)) return command.MovementScope==MovementScope.Unit;
+        if (source.ResolveControlledActor(command.SceneGeneration,command.ActorId) is not object actor || !Mobile(actor)) return false;
+        var binding=MovementRole(actor,formation.Read(actor),command.SceneGeneration);
+        return MoveScopeAllowed(binding.Role,command.MovementScope) && CanChangeSpeed(actor,binding.Role,binding.Station);
+    }
+
+    public bool TryStart(long sceneGeneration,string actorId,GeoPoint? waypoint,out string taskId,out string reason,MovementScope scope=MovementScope.Unit,RelativeWaypoint? relative=null)
     {
         AssertThread();taskId="";reason="unverified";
         bool platform=source.CommandsOwnedPlatform(sceneGeneration);
         if (explicitSelectionRequired && (selectedScene!=sceneGeneration || (!platform && Array.IndexOf(selectedActors,actorId)<0))) {reason="actor_outside_command_profile";return false;}
         if (owned.ContainsKey(actorId)) {reason="owned_navigation_already_present";return false;}
-        if (owned.Count>=(platform ? ContractValidation.MaximumOwnUnits : MaximumCommandActors)) {reason="owned_navigation_actor_limit";return false;}
-        if (waypoint==null || waypoint.ExtensionData!=null || double.IsNaN(waypoint.LatitudeDegrees) || double.IsNaN(waypoint.LongitudeDegrees) ||
+        if (!platform && owned.Count>=MaximumCommandActors) {reason="owned_navigation_actor_limit";return false;}
+        NativePlayerObservationSource.ActorCleanupAuthority? anchor=null;
+        if (relative!=null)
+        {
+            if (!platform || waypoint!=null || !ContractValidation.ValidRelativeWaypoint(relative,actorId)) {reason="invalid_relative_waypoint";return false;}
+            anchor=source.RetainCleanupAuthority(sceneGeneration,relative.ReferenceActorId);
+            if (anchor==null || !platformMovement!.IsAlive(anchor.Actor)) {reason="relative_anchor_unavailable";return false;}
+        }
+        else if (waypoint==null || waypoint.ExtensionData!=null || double.IsNaN(waypoint.LatitudeDegrees) || double.IsNaN(waypoint.LongitudeDegrees) ||
             waypoint.LatitudeDegrees< -90 || waypoint.LatitudeDegrees>90 || waypoint.LongitudeDegrees< -180 || waypoint.LongitudeDegrees>180)
         {reason="invalid_waypoint";return false;}
         var authority=source.RetainCleanupAuthority(sceneGeneration,actorId);
         if (authority==null) {reason="stale_or_foreign_actor";return false;}
         object actor=authority.Actor;
-        string? blocked=Preflight(actor,out object? nativeRoot);
+        object? group=formation.Read(actor);
+        var binding=platform ? MovementRole(actor,group,sceneGeneration) : default;
+        if (platform ? !MoveScopeAllowed(binding.Role,scope) : scope!=MovementScope.Unit) {reason="unsupported_formation_control";return false;}
+        string? blocked=Preflight(actor,out object? nativeRoot,platform);
         if (blocked!=null) {reason=blocked;return false;}
         // Ordinary immediate native insertion preserves a simple unfinished waypoint queue;
         // never clear it or preempt engagement/other tasks or a competing movement controller.
-        if (!ReadPreservableRoute(actor,nativeRoot!,out var priorLinks,out var priorTasks)) {reason="unsupported_existing_native_work";return false;}
-        object task=create.Invoke(null,new[] {graph.Read(nativeRoot)})!;
-        baseObject.SetValue(task,actor);reachable.SetValue(task,true);
-        object destination=makePoint.Invoke(new object[] {waypoint.LatitudeDegrees,waypoint.LongitudeDegrees,0d});
-        point.Set(task,destination);
-        name.Set(task,"Commander navigation");height.Set(task,noHeightChange);setSpeed.Set(task,false);
-        setCourse.Set(task,false);setTurn.Set(task,false);toCurrent.Set(task,false);formationManeuver.Set(task,false);
+        if (!ReadPreservableRoute(actor,nativeRoot!,out var priorLinks,out var priorTasks,platform)) {reason="unsupported_existing_native_work";return false;}
+        object task;object? absoluteDestination=null;
+        if (relative!=null) task=platformMovement!.CreateRelative(graph.Read(nativeRoot)!,anchor!.Actor,relative);
+        else
+        {
+            task=create.Invoke(null,new[] {graph.Read(nativeRoot)})!;
+            absoluteDestination=makePoint.Invoke(new object[]{waypoint!.LatitudeDegrees,waypoint.LongitudeDegrees,0d});
+            point.Set(task,absoluteDestination);
+            name.Set(task,"Commander navigation");
+            setCourse.Set(task,false);setTurn.Set(task,false);toCurrent.Set(task,false);formationManeuver.Set(task,false);
+            presetAttack.SetValue(task,null);
+        }
+        baseObject.SetValue(task,actor);reachable.SetValue(task,relative?.HoldStation!=true);
+        height.Set(task,noHeightChange);setSpeed.Set(task,false);
         setEmcon.SetValue(task,false);returnToFormation.SetValue(task,false);
-        completionOrder.SetValue(task,Enum.Parse(completionOrder.FieldType,"None"));completionTarget.SetValue(task,"");presetAttack.SetValue(task,null);
+        completionOrder.SetValue(task,Enum.Parse(completionOrder.FieldType,"None"));completionTarget.SetValue(task,"");
         foreach (var listField in listEffects)
         {
             var list=listField.GetValue(task) as IList;
@@ -383,21 +534,49 @@ public sealed class NativeSurfaceNavigation
         }
         foreach (var effect in tupleEffects) effect.SetValue(task,Activator.CreateInstance(effect.FieldType));
         var item=new Owned {Actor=actor,Root=nativeRoot!,Task=task,ActorId=actorId,Scene=sceneGeneration,Authority=authority,PriorConnections=priorLinks,PriorTasks=priorTasks,
-            Latitude=Convert.ToDouble(latitude.Read(destination),CultureInfo.InvariantCulture),Longitude=Convert.ToDouble(longitude.Read(destination),CultureInfo.InvariantCulture),
+            Latitude=absoluteDestination==null ? 0 : Convert.ToDouble(latitude.Read(absoluteDestination),CultureInfo.InvariantCulture),
+            Longitude=absoluteDestination==null ? 0 : Convert.ToDouble(longitude.Read(absoluteDestination),CultureInfo.InvariantCulture),RelativeAnchor=anchor,
             Id="navigation-"+(nextTask=checked(nextTask+1)).ToString(CultureInfo.InvariantCulture)};
         owned.Add(actorId,item);taskId=item.Id; // Record exact resource BEFORE a native call can partially admit/throw.
         try
         {
             add.Invoke(nativeRoot,new[] {task});
             if (!Present(item) || !RetainedRouteMatches(item,true)) {reason="native_task_admission_not_confirmed";return false;}
+            if (platform && binding.Role==FormationControl.Follower && platformMovement!.Following(binding.Station!))
+            {
+                // This is the stock station override, not DetachUnit or a route clear.
+                platformMovement.Maneuver(group!,actor);
+                if (platformMovement.Following(binding.Station!)) {reason="native_independent_maneuver_unconfirmed";return false;}
+            }
         }
         catch (Exception exception) when (!(exception is OutOfMemoryException)) {reason="native_admission_fault_cleanup_required";return false;}
         reason="native_task_admitted_not_applied";return true;
     }
 
+    internal bool TryReturnToStation(CommandEnvelope command,out string reason,out string? releasedTask)
+    {
+        AssertThread();releasedTask=null;reason="native_station_unavailable";
+        if (!source.CommandsOwnedPlatform(command.SceneGeneration) || source.ResolveControlledActor(command.SceneGeneration,command.ActorId) is not object actor ||
+            !Mobile(actor) || !platformMovement!.Ready(actor) || !(bool)controllable.Read(actor)! || !(bool)hasControl.Read(actor)! || (bool)manual.Read(actor)!) return false;
+        object? group=formation.Read(actor);var binding=MovementRole(actor,group,command.SceneGeneration);
+        if (binding.Role!=FormationControl.Follower) return false;
+        bool returned=true;
+        // Stock ReturnToFormation replaces ONLY this follower's waypoint route with the
+        // station approach. That is the explicit command's effect, not generic cleanup.
+        try {platformMovement.Return(group!,actor);}
+        catch (TargetInvocationException) {returned=false;}
+        if (owned.TryGetValue(command.ActorId,out var item) && !Present(item))
+        {owned.Remove(command.ActorId);releasedTask=item.Id;}
+        if (!returned || !platformMovement.Following(binding.Station!) || owned.ContainsKey(command.ActorId))
+        {reason=releasedTask==null ? "native_station_order_unconfirmed" : "native_station_order_unconfirmed_waypoint_released";return false;}
+        reason=releasedTask==null ? "native_station_ordered_not_on_station" : "native_station_ordered_waypoint_released";
+        return true;
+    }
+
     private bool Matches(Owned item)
     {
         object? position=commandPosition.Read(item.Actor);
+        if (item.RelativeAnchor!=null) return PointMatches(position,platformMovement!.LastRelativePosition.Read(item.Task));
         return position!=null && Math.Abs(Convert.ToDouble(latitude.Read(position),CultureInfo.InvariantCulture)-item.Latitude)<1e-8 &&
             Math.Abs(Convert.ToDouble(longitude.Read(position),CultureInfo.InvariantCulture)-item.Longitude)<1e-8;
     }
@@ -423,11 +602,16 @@ public sealed class NativeSurfaceNavigation
         result.CommandPositionMatches=Matches(item);
         result.RetainedRouteIntact=RetainedRouteMatches(item,result.NativeTaskPresent);
         result.CanCancelSafely=result.NativeTaskPresent && result.RetainedRouteIntact && CanRemoveWithoutOverwriting(item) && !item.CleanupAttempted;
+        if (item.RelativeAnchor is NativePlayerObservationSource.ActorCleanupAuthority anchor)
+        {
+            result.RelativeAnchorUnavailable=!source.CanCleanUpOwnedActor(anchor) || !platformMovement!.IsAlive(anchor.Actor);
+            if (result.NativeTaskPresent && !result.RelativeAnchorUnavailable && result.CommandPositionMatches && commandPosition.Read(item.Actor) is object destination)
+                result.ActiveRelativeTarget=source.Point(destination);
+        }
         if (!result.NativeTaskPresent) {result.ReasonCode="owned_task_absent_not_completion_proof";return result;}
         string nativeStatus=Convert.ToString(status.Read(item.Task),CultureInfo.InvariantCulture) ?? "";
-        object? machine=stateMachine.Read(item.Actor);
         bool human=(bool)manual.Read(item.Actor)!;
-        result.MovementOwner=human ? MovementOwner.HumanOverride : machine!=null && currentState.Read(machine)?.GetType()==defaultState && courseValue.Read(course.Read(item.Actor))==null ? MovementOwner.NativeRoute : MovementOwner.Unknown;
+        result.MovementOwner=human ? MovementOwner.HumanOverride : RouteController(item.Actor,source.CommandsOwnedPlatform(item.Scene)) && courseValue.Read(course.Read(item.Actor))==null ? MovementOwner.NativeRoute : MovementOwner.Unknown;
         if (nativeStatus=="Running") {result.State=OwnedTaskState.NativeRunning;result.ReasonCode=result.CommandPositionMatches && result.MovementOwner==MovementOwner.NativeRoute ? "native_running_target_matches" : "native_running_not_actuator_proof";}
         else if (nativeStatus=="Resting") {result.State=OwnedTaskState.Admitted;result.ReasonCode="native_task_waiting";}
         else result.ReasonCode="native_task_terminal_requires_observation";

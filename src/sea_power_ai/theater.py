@@ -1,17 +1,21 @@
 """Application-owned Terra mission state and persistent program executions. No model calls."""
 from collections import deque
 from dataclasses import dataclass,replace
+from hashlib import sha256
 import json
 import uuid
 
-from .command_program import DEFAULT_CLEANUP_WALL_MS,DEFAULT_MAX_SIM_S,DEFAULT_MAX_WALL_MS,MAX_WAIT_SIM_S,Execution,ProgramError,compile_program
+from .command_program import DEFAULT_CLEANUP_WALL_MS,DEFAULT_MAX_SIM_S,DEFAULT_MAX_WALL_MS,MAX_WAIT_SIM_S,Execution,ProgramError,Scope,compile_program
 from .battlefield import battlefield_review
 from .mission_briefing import load_published_briefing, opening_briefing
 from .contact_motion import ContactMotionHistory
 from .program_surface import MOTION_HISTORY_FRAMES,SurfaceProgramApi
-from .readonly_bridge import CONTACT_AFFILIATIONS
+from .readonly_bridge import CONTACT_AFFILIATIONS,token
 from .surface_bridge import SALVO_MODE,PLATFORM_MODE
 from .transport import MessageKind
+
+MAX_REVIEW_BYTES=1024*1024
+MAX_PENDING_NATIVE_COMMANDS=8
 
 
 def contact_states(snapshot):
@@ -41,7 +45,7 @@ class ReviewTicket:
     simulation_s:float
     event_sequence:int
     context:dict
-    scopes:dict|None=None
+    force_scope:Scope|None=None
 
 
 class TheaterSession:
@@ -59,6 +63,7 @@ class TheaterSession:
         self.reference=reference;self.track_marks={};self.reference_queries=[]
         self.briefing_root=briefing_root;self.pane_paths=();self.pane_text=None
         self.last_battlefield_event=0
+        self.dispatch_cursor=0
 
     def opening_briefing(self,snapshot):
         briefing=snapshot.get('mission_briefing',{})
@@ -116,18 +121,50 @@ class TheaterSession:
         snapshot=self.native.knowledge()
         if snapshot is None or self.api is None:return {}
         scope=self.api.scope(snapshot)
-        return {scope.group_id:scope} if scope.actors else {}
+        if not self.api.platform:return {scope.group_id:scope} if scope.actors else {}
+        assigned={group:replace(scope,group_id=group,actors=scope.actors.intersection(program.actor_ids))
+                  for group,program in self._assignments().items()}
+        free=scope.actors.difference(*(s.actors for s in assigned.values()))
+        if free:
+            group='unassigned' if assigned else scope.group_id
+            assigned[group]=replace(scope,group_id=group,actors=free)
+        return assigned
+
+    def _assignments(self):
+        return {**{group:e.program for group,e in self.executions.items() if e.phase=='running'},**self.replacements}
+
+    def _start_ready(self,snapshot,now_ms):
+        present={u['actor_id'] for u in snapshot['own_units'] if self.api.commands(u)}
+        busy={actor for e in self.executions.values() if e.phase in ('running','stopping') or e.owned or e.pending
+              for actor in e.program.actor_ids}
+        for group,program in list(self.replacements.items()):
+            if not present.issuperset(program.actor_ids):
+                self.replacements.pop(group)
+                self._event('assignment_actor_no_longer_owned',snapshot['simulation_s'],group_id=group)
+                continue
+            if busy.isdisjoint(program.actor_ids):
+                prior=self.executions.get(group)
+                if prior is not None:
+                    if prior.phase in ('running','stopping') or prior.owned or prior.pending:continue
+                    self.memory.append({'source':'program_outcome','simulation_s':snapshot['simulation_s'],'outcome':prior.summary()})
+                self.executions[group]=self._execution(self.replacements.pop(group),snapshot,now_ms)
+                busy.update(program.actor_ids)
 
     def advance(self,now_ms):
         snapshot=self.native.knowledge()
         if snapshot is None:return []
         commands=[]
-        for group,execution in list(self.executions.items()):
+        self._start_ready(snapshot,now_ms)
+        items=[e for e in self.executions.values() if e.phase in ('running','stopping')]
+        if not items:return commands
+        self.dispatch_cursor%=len(items)
+        credit=MAX_PENDING_NATIVE_COMMANDS-sum(e.pending is not None for e in self.executions.values())
+        for execution in items[self.dispatch_cursor:]+items[:self.dispatch_cursor]:
+            if credit<=0:break
             message=execution.advance(snapshot,now_ms)
-            if message is not None:commands.append(message)
-            if group in self.replacements and execution.phase in ('completed','failed','interrupted') and execution.summary()['cleanup_confirmed']:
-                self.memory.append({'source':'program_outcome','simulation_s':snapshot['simulation_s'],'outcome':execution.summary()})
-                self.executions[group]=self._execution(self.replacements.pop(group),snapshot,now_ms)
+            self.dispatch_cursor=(self.dispatch_cursor+1)%len(items)
+            if message is not None:commands.append(message);credit-=1
+        if self.replacements:self._start_ready(snapshot,now_ms)
         return commands
 
     def _execution(self,program,snapshot,now_ms):
@@ -187,7 +224,7 @@ class TheaterSession:
         if not self.api.platform:
             context['opening_mission']=self.opening_briefing(snapshot)
             context['current_snapshot']={key:value for key,value in snapshot.items() if key!='mission_briefing'}
-        ticket=ReviewTicket(uuid.uuid4().hex,self.epoch,snapshot['simulation_s'],self.event_sequence,context,groups if self.api.platform else None)
+        ticket=ReviewTicket(uuid.uuid4().hex,self.epoch,snapshot['simulation_s'],self.event_sequence,context,self.api.scope(snapshot) if self.api.platform else None)
         self.last_review_contacts=(snapshot['simulation_s'],contacts)
         self.pending_review=ticket;self.next_review=snapshot['simulation_s']+self.interval
         return ticket
@@ -198,8 +235,12 @@ class TheaterSession:
         if snapshot is None or self.epoch!=ticket.epoch:return {'accepted':False,'reason':'review_mission_changed'}
         keys={'review_summary','group_updates'}
         if isinstance(review,dict) and self.api.platform:keys.update(review.keys()&{'track_marks','reference_queries','session_memory'})
-        if type(review) is not dict or set(review)!=keys or type(review['review_summary']) is not str or len(review['review_summary'])>2048 or type(review['group_updates']) is not list or len(review['group_updates'])>8:
+        if type(review) is not dict or set(review)!=keys or type(review['review_summary']) is not str or len(review['review_summary'])>2048 or type(review['group_updates']) is not list:
             raise ProgramError('invalid_theater_review')
+        try:
+            if len(json.dumps(review,allow_nan=False).encode())>MAX_REVIEW_BYTES:raise ProgramError('theater_review_byte_limit')
+        except ProgramError:raise
+        except (ValueError,TypeError,RecursionError):raise ProgramError('invalid_theater_review') from None
         if 'session_memory' in review and (type(review['session_memory']) is not str or len(review['session_memory'])>2400):raise ProgramError('invalid_session_memory')
         marks=review.get('track_marks',[])
         if type(marks) is not list or len(marks)>16 or any(type(m) is not dict or set(m)!={'track_id','affiliation'} or
@@ -208,47 +249,72 @@ class TheaterSession:
         queries=review.get('reference_queries',[])
         if type(queries) is not list or len(queries)>4 or any(type(q) is not str or not 1<=len(q)<=128 for q in queries):
             raise ProgramError('invalid_reference_queries')
-        groups=self.groups();updates=review['group_updates'];seen=set();outcomes=[]
+        groups=self.groups();force=self.api.scope(snapshot);reviewed=ticket.force_scope
+        updates=review['group_updates'];seen=set();outcomes=[];changes=[]
         for update in updates:
             if type(update) is not dict or set(update)!={'group_id','action','program_id','version','program'}:raise ProgramError('invalid_group_update')
             group=update['group_id']
-            if type(group) is not str or group not in groups or group in seen:raise ProgramError('group_not_grounded_or_repeated')
+            if not token(group) or group=='unassigned' or (not self.api.platform and group not in groups) or group in seen:
+                raise ProgramError('group_not_grounded_or_repeated')
             seen.add(group)
         for update in updates:
             group=update['group_id'];current=self.executions.get(group);identity=(update['program_id'],update['version'])
             try:
                 action=update['action']
+                if not token(identity[0]) or type(identity[1]) is not int or identity[1]<1:raise ProgramError('program_identity_mismatch')
                 if action in ('continue','stop'):
                     pending=self.replacements.get(group)
-                    if action=='continue' and pending is not None and identity==(pending.program_id,pending.version) and update['program'] is None:
-                        outcomes.append({'group_id':group,'action':'continue_pending','accepted':True});continue
+                    if pending is not None and identity==(pending.program_id,pending.version) and update['program'] is None:
+                        if action=='stop':changes.append((group,None,None,None))
+                        outcomes.append({'group_id':group,'action':action+'_pending','accepted':True});continue
                     if update['program'] is not None or current is None or identity!=(current.program.program_id,current.program.version):raise ProgramError('program_identity_mismatch')
                     if action=='continue':
                         if current.phase=='stopping':raise ProgramError('program_already_stopping')
                         if current.phase!='running':raise ProgramError('program_not_running')
-                    if action=='stop':current.stop('planner_stopped');self.replacements.pop(group,None)
+                    if action=='stop':changes.append((group,None,None,None))
                     outcomes.append({'group_id':group,'action':action,'accepted':True});continue
                 if action!='replace':raise ProgramError('unsupported_group_update')
-                scope=groups[group];reviewed=ticket.scopes.get(group) if ticket.scopes else None
+                scope=replace(force,group_id=group) if self.api.platform else groups[group]
                 if reviewed is not None:
-                    scope=replace(scope,tracks=reviewed.tracks,positioned_tracks=reviewed.positioned_tracks,
-                                  engagement_tracks=reviewed.engagement_tracks,radio_tracks=reviewed.radio_tracks)
+                    scope=replace(scope,actors=scope.actors&reviewed.actors,tracks=reviewed.tracks,positioned_tracks=reviewed.positioned_tracks,
+                                  engagement_tracks=reviewed.engagement_tracks,radio_tracks=reviewed.radio_tracks,
+                                  relative_anchors=scope.relative_anchors&reviewed.relative_anchors)
                 program=compile_program(update['program'],scope)
                 if identity!=(program.program_id,program.version):raise ProgramError('program_identity_mismatch')
                 key=(group,*identity)
-                if key in self.artifacts and self.artifacts[key]!=program.encoded:raise ProgramError('immutable_program_redefined')
-                if key not in self.artifacts and len(self.artifacts)>=64:raise ProgramError('program_history_limit')
-                self.artifacts[key]=program.encoded
+                digest=sha256(program.encoded.encode()).digest()
+                if key in self.artifacts and self.artifacts[key]!=digest:raise ProgramError('immutable_program_redefined')
                 if current is not None and identity==(current.program.program_id,current.program.version):
                     if current.phase=='stopping':raise ProgramError('program_already_stopping')
                     if current.phase!='running':raise ProgramError('program_not_running')
                     outcomes.append({'group_id':group,'action':'continue','accepted':True});continue
-                if current is None or (current.phase in ('completed','failed','interrupted') and current.summary()['cleanup_confirmed']):
-                    self.executions[group]=self._execution(program,snapshot,now_ms)
-                else:
-                    current.stop('program_replaced');self.replacements[group]=program
+                pending=self.replacements.get(group)
+                if pending is not None and identity==(pending.program_id,pending.version):
+                    outcomes.append({'group_id':group,'action':'continue_pending','accepted':True});continue
+                if key in self.artifacts:raise ProgramError('program_not_running')
+                changes.append((group,program,key,digest))
                 outcomes.append({'group_id':group,'action':'replace','accepted':True})
             except ProgramError as error:outcomes.append({'group_id':group,'accepted':False,'reason':str(error)})
+        desired=self._assignments()
+        for group,program,_,_ in changes:
+            if program is None:desired.pop(group,None)
+            else:desired[group]=program
+        assigned=set();conflict=False
+        for program in desired.values():
+            if not assigned.isdisjoint(program.actor_ids):conflict=True;break
+            assigned.update(program.actor_ids)
+        if conflict:
+            changed={group for group,_,_,_ in changes}
+            outcomes=[{'group_id':o['group_id'],'accepted':False,'reason':'conflicting_group_actor_assignments'}
+                      if o['group_id'] in changed else o for o in outcomes]
+        else:
+            for group,program,key,digest in changes:
+                current=self.executions.get(group)
+                if current is not None:current.stop('planner_stopped' if program is None else 'program_replaced')
+                if program is None:self.replacements.pop(group,None)
+                else:
+                    self.artifacts[key]=digest;self.replacements[group]=program
+            if self.replacements:self._start_ready(snapshot,now_ms)
         tracks={c['track_id'] for c in snapshot['contacts']}
         self.track_marks={track:mark for track,mark in self.track_marks.items() if track in tracks}
         for mark in marks:

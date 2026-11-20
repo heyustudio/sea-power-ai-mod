@@ -270,20 +270,43 @@ namespace SeaPower
         public readonly System.Collections.Generic.List<SensorSystem> _visualSensors=new System.Collections.Generic.List<SensorSystem>();
         public readonly System.Collections.Generic.List<SensorSystemECM> _ecmSystems=new System.Collections.Generic.List<SensorSystemECM>();
         public readonly System.Collections.Generic.List<SensorSystem> _sensorSystems=new System.Collections.Generic.List<SensorSystem>();
+        public readonly System.Collections.Generic.List<SensorSystemRadar> _airSearchRadars=new System.Collections.Generic.List<SensorSystemRadar>();
+        public readonly System.Collections.Generic.List<SensorSystemRadar> _surfaceSearchRadars=new System.Collections.Generic.List<SensorSystemRadar>();
+        public readonly System.Collections.Generic.List<SensorSystem> _towedSonarSystems=new System.Collections.Generic.List<SensorSystem>();
         public readonly float[] _telegraphVelocities={-6,0,6.4f,12.8f,19.2f,25.6f,32};
     }
     public struct SpeedRequest {public float Value;public static SpeedRequest Knots(float v)=>new SpeedRequest {Value=v};}
     public sealed class SpeedState {public float CommandSpeedInKnots {get;set;}=12;}
     public class BaseSystem
     {
+        public sealed class TowedDeployConditions {public float _minTowedSystemDeploySpeed=.038277045f,_maxTowedSystemDeploySpeed=.191385225f;}
+        public TowedDeployConditions getTowedSystemDeployConditions()=>new TowedDeployConditions();
         public BoolValue IsOn {get;}=new BoolValue();
         public BoolValue Inoperable {get;}=new BoolValue();
         public StringValue DisplayName {get;}=new StringValue {Value="Authored sensor"};
     }
     public class SensorSystem : BaseSystem
     {
-        public void Enable(bool ui,bool group) {if (ui || group) throw new Exception("UI or group input");IsOn.Value=true;}
-        public void Disable(bool group) {if (group) throw new Exception("group input");IsOn.Value=false;}
+        public TowedSystem? _parentTowedSystem;
+        public bool IsTowedSensor=>_parentTowedSystem!=null;
+        public bool IsActiveSensor {get;set;}
+        public void Enable(bool ui,bool group)
+        {if (ui || group) throw new Exception("UI or group input");IsOn.Value=true;if (_parentTowedSystem!=null) _parentTowedSystem.TowedSystemState=TowedSystem.SystemState.Deploying;}
+        public void Disable(bool group)
+        {if (group) throw new Exception("group input");IsOn.Value=false;if (_parentTowedSystem!=null) _parentTowedSystem.TowedSystemState=TowedSystem.SystemState.Retracting;}
+    }
+    public sealed class SensorSystemSonar : SensorSystem {public Sonar _sonar=new Sonar();}
+    public sealed class SensorSystemRadar : SensorSystem {}
+    public sealed class Sonar
+    {
+        public SonarParameters _sp=new SonarParameters();
+        public BoolValue IsActive {get;}=new BoolValue();
+    }
+    public sealed class SonarParameters {public bool _isActiveOnly;}
+    public sealed class TowedSystem
+    {
+        public enum SystemState {Stowed,Deploying,Deployed,Retracting}
+        public SystemState TowedSystemState {get;set;}
     }
     public sealed class SensorSystemECM : SensorSystem {public ECM _ecm=new ECM();}
     public sealed class ECM {public ECMParameters _ep=new ECMParameters();}
@@ -303,7 +326,7 @@ namespace SeaPower
     }
     public sealed class Order
     {
-        public enum Type {None,Identify,Attack} public Type OrderType {get;set;}
+        public enum Type {None,Identify,Attack,ReturnToBase} public Type OrderType {get;set;}
         public ObjectBase? Target;
         public ObjectBase? TargetUnit=>Target;
         public void SetOrderValue(Type order,ObjectBase target,GeoPosition position) {OrderType=order;Target=target;}
@@ -331,6 +354,7 @@ namespace SeaPower
     }
     public static class Utils
     {
+        public static float unityHeightToNauticalMiles(float value)=>value/27.559496f;
         public static UnityEngine.Vector3 longLatToLocalV3(GeoPosition point,UnityEngine.Vector2 center)=>new UnityEngine.Vector3((float)point.Latitude,0,(float)point.Longitude);
         public static float TerrainAltForHorizon(ObjectBase a,ObjectBase b)=>0;
         public static void RevealContactToObject(ObjectBase receiver,ObjectBase subject,string source,int detail)

@@ -250,6 +250,9 @@ public static class ContractValidation
             command.ValidUntilSimulationSeconds-context.CurrentSimulationSeconds > context.MaximumAdmissionHorizonSeconds) return "invalid_expiry";
         if (!context.ControlledActorIds.Contains(command.ActorId)) return "foreign_actor";
         if (command.ActorId != context.ActorId) return "actor_context_mismatch";
+        if (command.RelativeWaypoint!=null && command.Kind!=CommandKind.Navigate) return "unexpected_body";
+        if (command.MovementScope!=MovementScope.Unit && (command.MovementScope!=MovementScope.Formation ||
+            (command.Kind!=CommandKind.Navigate && command.Kind!=CommandKind.SetSpeed))) return "invalid_movement_scope";
         if (command.Kind!=CommandKind.EngageEstimate && command.Kind!=CommandKind.EngageContact && (command.WeaponId!=null || command.Rounds!=null)) return "unexpected_body";
         if (command.Kind!=CommandKind.EngageEstimate && command.Kind!=CommandKind.EngageContact && command.Kind!=CommandKind.RadioIdentify && command.Kind!=CommandKind.SetPlatformSetting && command.TrackId!=null) return "unexpected_body";
         if (command.Kind!=CommandKind.SetPlatformSetting && (command.SettingId!=null || command.SettingValue!=null)) return "unexpected_body";
@@ -260,15 +263,23 @@ public static class ContractValidation
         {
             case CommandKind.Navigate:
                 error = Action(context.Navigation); if (error != null) return error;
-                if (context.FormationControl != FormationControl.Independent) return "unsupported_formation_control";
-                if (command.Waypoints == null || command.Waypoints.Length < 1 || command.Waypoints.Length > context.MaximumWaypoints) return "invalid_waypoints";
-                foreach (var point in command.Waypoints) if (!Point(point)) return "invalid_waypoint";
+                if (!MovementAllowed(command,context)) return "unsupported_formation_control";
+                if (command.RelativeWaypoint is RelativeWaypoint relative)
+                {
+                    if (!context.PlatformCommand || context.MaximumWaypoints<1 || command.Waypoints!=null || !ValidRelativeWaypoint(relative,command.ActorId) ||
+                        !context.ControlledActorIds.Contains(relative.ReferenceActorId)) return "invalid_relative_waypoint";
+                }
+                else
+                {
+                    if (command.Waypoints == null || command.Waypoints.Length < 1 || command.Waypoints.Length > context.MaximumWaypoints) return "invalid_waypoints";
+                    foreach (var point in command.Waypoints) if (!Point(point)) return "invalid_waypoint";
+                }
                 if (command.SpeedKnots != null || command.TargetTaskId != null) return "unexpected_body";
                 if (MovementArbitration.Decide(context.MovementOwner, command.NavigationPolicy, Eligible(context.ExclusiveNavigationHandoff)) == NavigationAdmission.Reject) return "unsupported_navigation_policy_or_owner";
                 break;
             case CommandKind.SetSpeed:
                 error = Action(context.Speed); if (error != null) return error;
-                if (context.FormationControl != FormationControl.Independent) return "unsupported_formation_control";
+                if (!MovementAllowed(command,context)) return "unsupported_formation_control";
                 if (command.SpeedKnots == null || !Finite(command.SpeedKnots.Value) || Math.Abs(command.SpeedKnots.Value)>float.MaxValue ||
                     (!context.PlatformCommand && (command.SpeedKnots < 0 || command.SpeedKnots > context.ActorMaximumSpeedKnots))) return "invalid_speed";
                 if (command.Waypoints != null || command.TargetTaskId != null || command.NavigationPolicy != NavigationPolicy.Unspecified) return "unexpected_body";
@@ -307,6 +318,7 @@ public static class ContractValidation
             case CommandKind.SetPlatformSetting:
                 if (!context.PlatformCommand) return "unsupported_action";
                 if (!Token(command.SettingId) || !Token(command.SettingValue)) return "invalid_platform_setting";
+                if (command.SettingId is "return-to-station" or "return-to-base" && command.SettingValue!="start") return "invalid_platform_setting";
                 if (launchAircraft && (!Token(command.AircraftId) || !Token(command.LoadoutId) || command.AircraftCount is null || command.AircraftCount<1 || command.AircraftCount>16)) return "invalid_aircraft_launch";
                 if (command.TargetTaskId!=null || command.SpeedKnots!=null || command.NavigationPolicy!=NavigationPolicy.Unspecified) return "unexpected_body";
                 if (command.SettingId=="mark-contact")
@@ -318,7 +330,7 @@ public static class ContractValidation
                 {
                     if (!Token(command.TrackId) || !context.EligibleEngagementTrackIds.Contains(command.TrackId!) || command.Waypoints!=null) return "contact_not_permitted";
                 }
-                else if (command.SettingId=="jam-point" || command.SettingId=="native-waypoint")
+                else if (command.SettingId=="jam-point")
                 {
                     if (command.TrackId!=null || command.Waypoints==null || command.Waypoints.Length!=1 || !Point(command.Waypoints[0])) return "invalid_waypoints";
                 }
@@ -329,6 +341,14 @@ public static class ContractValidation
         }
         return null;
     }
+
+    private static bool MovementAllowed(CommandEnvelope command,AdmissionContext context)=>command.MovementScope==MovementScope.Formation ?
+        context.PlatformCommand && context.FormationControl==FormationControl.Leader :
+        context.FormationControl==FormationControl.Independent || (context.PlatformCommand && context.FormationControl==FormationControl.Follower);
+
+    public static bool ValidRelativeWaypoint(RelativeWaypoint relative,string actorId)=>relative.ExtensionData==null && Token(relative.ReferenceActorId) &&
+        relative.ReferenceActorId!=actorId && Finite(relative.BearingDegrees) && relative.BearingDegrees>=0 && relative.BearingDegrees<360 &&
+        Finite(relative.DistanceNauticalMiles) && relative.DistanceNauticalMiles>0 && relative.DistanceNauticalMiles<=100;
 
     public static string? Feedback(CommandFeedback? feedback)
     {
@@ -358,12 +378,14 @@ public static class ContractValidation
         else if ((int)feedback.Stage >= (int)FeedbackStage.TaskAdmitted && (int)feedback.Stage <= (int)FeedbackStage.Cancelled && !Token(feedback.TaskId) &&
             !(feedback.Stage==FeedbackStage.Completed && feedback.MovementOwner==MovementOwner.Unknown &&
               (feedback.ReasonCode=="native_speed_order_returned_not_motion_proof" || feedback.ReasonCode=="native_setting_order_returned_check_observation" ||
-               feedback.ReasonCode=="native_chaff_order_returned_check_observation" || feedback.ReasonCode=="native_aircraft_launch_queued_not_airborne"))) return "missing_task_identity";
+                feedback.ReasonCode=="native_chaff_order_returned_check_observation" || feedback.ReasonCode=="native_aircraft_launch_queued_not_airborne" ||
+                feedback.ReasonCode=="native_station_ordered_not_on_station" || feedback.ReasonCode=="native_recovery_ordered_not_landed"))) return "missing_task_identity";
         if (feedback.RadioIdentification!=null && feedback.RadioIdentifications!=null) return "invalid_radio_result";
         if (feedback.InterruptionCheck!=null && (feedback.Stage!=FeedbackStage.Interrupted || feedback.RadioIdentification!=null || feedback.RadioIdentifications!=null ||
             (feedback.ReasonCode!="native_interruption_exact_task_released" && feedback.ReasonCode!="native_interruption_cleanup_unconfirmed") ||
             (feedback.InterruptionCheck!="task_membership_unknown" && feedback.InterruptionCheck!="movement_owner_not_native_route" &&
-             feedback.InterruptionCheck!="retained_route_changed" && feedback.InterruptionCheck!="running_command_position_mismatch"))) return "invalid_interruption_check";
+              feedback.InterruptionCheck!="retained_route_changed" && feedback.InterruptionCheck!="running_command_position_mismatch" &&
+              feedback.InterruptionCheck!="relative_anchor_unavailable"))) return "invalid_interruption_check";
         if ((feedback.Stage == FeedbackStage.ActuationApplied || feedback.Stage == FeedbackStage.ObservedEffect) && feedback.MovementOwner != MovementOwner.NativeRoute) return "conflicting_actuator_owner";
         return null;
     }
@@ -407,13 +429,15 @@ public static class ContractValidation
             if (unit.PlatformControls!=null)
             {
                 var controls=unit.PlatformControls;
-                if (controls.ExtensionData!=null || !Finite(controls.CommandSpeedKnots) || controls.Settings==null || controls.Settings.Length>66) return "invalid_platform_controls";
-                if ((controls.Activity!=null && !DisplayText(controls.Activity)) ||
+                if (controls.ExtensionData!=null || (controls.CommandSpeedKnots is double setpoint && !Finite(setpoint)) || controls.Settings==null || controls.Settings.Length>66) return "invalid_platform_controls";
+                if ((controls.Activity!=null && !DisplayText(controls.Activity)) || (controls.ActiveWaypoint!=null && !Point(controls.ActiveWaypoint)) ||
                     (controls.Waypoints!=null && (controls.Waypoints.Length>64 || Array.Exists(controls.Waypoints,p=>!Point(p))))) return "invalid_platform_route";
                 var ids=new HashSet<string>(StringComparer.Ordinal);
                 foreach (var s in controls.Settings)
-                    if (s==null || s.ExtensionData!=null || !Token(s.SettingId) || !ids.Add(s.SettingId) || !DisplayText(s.Label) || !Token(s.Value) || s.Choices==null || s.Choices.Length<1 || s.Choices.Length>8 ||
-                        Array.Exists(s.Choices,v=>!Token(v))) return "invalid_platform_setting";
+                    if (s==null || s.ExtensionData!=null || !Token(s.SettingId) || !ids.Add(s.SettingId) || !DisplayText(s.Label) || !Token(s.Value) || s.Choices==null || s.Choices.Length>8 ||
+                        Array.Exists(s.Choices,v=>!Token(v)) || (s.MinimumDeployKnots is double min && (!Finite(min) || min<0)) ||
+                        (s.MaximumDeployKnots is double max && (!Finite(max) || max<0)) ||
+                        (s.MinimumDeployKnots is double low && s.MaximumDeployKnots is double high && low>high)) return "invalid_platform_setting";
             }
             if (unit.EngageEstimate!=null && Eligible(unit.EngageEstimate) && (unit.SurfaceWeapons==null || !unit.SurfaceWeapons.Known || unit.SurfaceWeapons.RemainingRequestBudget==0)) return "unavailable_engagement_inventory";
             if (unit.EngageContact!=null && Eligible(unit.EngageContact) && (unit.SurfaceWeapons==null || !unit.SurfaceWeapons.Known || unit.SurfaceWeapons.RemainingRequestBudget==0)) return "unavailable_engagement_inventory";

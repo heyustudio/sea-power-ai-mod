@@ -224,8 +224,8 @@ def validate_observation(row, profile):
     for unit in own:
         fields(unit, {"actor_id", "kind", "position", "speed_knots", "movement_owner", "formation_control", "movement_owner_reason_code", "navigation", "maximum_waypoints", "speed", "maximum_speed_knots", "exclusive_navigation_handoff", "cancel_own_task", "owned_tasks_known", "owned_tasks"},{'identity','tactical_state'})
         if 'tactical_state' in unit:
-            state=unit['tactical_state'];fields(state,(),{'height_m','heading_deg','formation_leader_id','is_leader','on_station','activity_target_track_id','native_actions','aircraft','silent_running','doctrine','activity','waypoints','vertical_presets'})
-            if any(k in state and not number(state[k]) for k in ('height_m','heading_deg')) or any(k in state and type(state[k]) is not bool for k in ('is_leader','on_station','silent_running')) or any(k in state and not token(state[k]) for k in ('formation_leader_id','activity_target_track_id')):
+            state=unit['tactical_state'];fields(state,(),{'height_m','heading_deg','formation_leader_id','is_leader','on_station','following_formation','activity_target_track_id','native_actions','aircraft','silent_running','doctrine','activity','waypoints','vertical_presets','flight_deck'})
+            if any(k in state and not number(state[k]) for k in ('height_m','heading_deg')) or any(k in state and type(state[k]) is not bool for k in ('is_leader','on_station','following_formation','silent_running')) or any(k in state and not token(state[k]) for k in ('formation_leader_id','activity_target_track_id')):
                 raise TransportError('invalid_unit_tactical_state')
             if 'doctrine' in state and state['doctrine'] not in ('hold','tight','free'):raise TransportError('invalid_unit_doctrine')
             presets=state.get('vertical_presets',[])
@@ -239,6 +239,19 @@ def validate_observation(row, profile):
                 for waypoint in state['waypoints']:point(waypoint)
             actions=state.get('native_actions',[]);aircraft=state.get('aircraft',[])
             if type(actions) is not list or len(actions)>16 or any(not token(action) for action in actions) or type(aircraft) is not list or len(aircraft)>32:raise TransportError('invalid_unit_capability')
+            if 'flight_deck' in state:
+                deck=state['flight_deck'];fields(deck,{'pending_count','launch_task_count','landing_in_progress','owned_pending'})
+                owned=deck['owned_pending']
+                if (any(not integer(deck[k]) or deck[k]>128 for k in ('pending_count','launch_task_count')) or
+                    type(deck['landing_in_progress']) is not bool or type(owned) is not list or len(owned)>min(64,deck['pending_count'])):
+                    raise TransportError('invalid_deck_queue')
+                ids=set()
+                for task in owned:
+                    fields(task,{'launch_id','aircraft_id','loadout_id','count','cancel_requested'})
+                    if (any(not token(task[k]) for k in ('launch_id','aircraft_id','loadout_id')) or task['launch_id'] in ids or
+                        not integer(task['count'],1) or task['count']>16 or type(task['cancel_requested']) is not bool):
+                        raise TransportError('invalid_pending_launch')
+                    ids.add(task['launch_id'])
             for entry in aircraft:
                 fields(entry,{'aircraft_id','name','count','loadouts'})
                 if not token(entry['aircraft_id']) or not display_text(entry['name']) or not integer(entry['count']) or type(entry['loadouts']) is not list or len(entry['loadouts'])>32:raise TransportError('invalid_aircraft_inventory')
