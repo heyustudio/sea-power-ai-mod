@@ -52,6 +52,7 @@ def run(args):
         live=True,live_model=True,live_engagement=True,engagement_kind='platform',engagement_target_permission='reported-hostile',
         live_radio_identification=True,maximum_command_actors=1,maximum_program_commands=12,
         maximum_simulation_rate=getattr(args,'maximum_simulation_rate',10),
+        battlefield_updates=getattr(args,'battlefield_updates','delta'),
         maximum_planner_requests=59,maximum_output_tokens=16384,maximum_total_tokens=2_800_000,request_timeout_s=45,
         seconds=3600,stop_at_sim_s=3490,observe_after_reviews_sim_s=0,stop_on_objective=GOAL,config=args.config,mission_session=True)
     terra.native_host.validate_run(options)
@@ -62,7 +63,8 @@ def run(args):
          wall_watchdog_s=options.seconds,terminal_objective=GOAL,
         maximum_reviews=options.maximum_planner_requests,maximum_reserved_tokens=options.maximum_total_tokens,
         maximum_output_tokens_per_review=options.maximum_output_tokens,plugin_files=preflight['plugin_files'],
-        session='one mission; stable briefing prefix, up to four retained turns, compacted historical checkpoint; Azure default caching',
+        battlefield_updates=options.battlefield_updates,
+        session='one host-owned mission session; stable briefing prefix and checkpoint; Azure default caching',
         startup='operator selects scenario at 1x; verified by native reports' if options.manual_start else 'verified local replay'))
     manifest=run_dir/'install.json'
     try:
@@ -85,6 +87,7 @@ if __name__=='__main__':
     workflow.add_argument('--replay-recipe',type=Path,help='Existing Red Sea Breakout startup recipe')
     workflow.add_argument('--manual-start',action='store_true',help='Open the stock scenario at 1x; native actor and objectives gate Terra without screenshots.')
     parser.add_argument('--config',type=Path,default=ROOT/'.env')
+    parser.add_argument('--battlefield-updates',choices=('delta','full'),default='delta',help='Use versioned deltas or the full-report comparison loop.')
     parser.add_argument('--maximum-simulation-rate',type=int,choices=(1,2,5,10),default=10,help='Allow stock rates through 10x after the verified 1x opening.')
     parser.add_argument('--live',action='store_true');parser.add_argument('--live-model',action='store_true')
     options=parser.parse_args()

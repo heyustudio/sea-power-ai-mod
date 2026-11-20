@@ -7,6 +7,9 @@ OBJECTIVES = {value: name for name, value in OBJECTIVE_STATES.items()}
 IDENTIFICATION = ('unknown', 'detected', 'classified', 'identified')
 TRACK_STATE = ('unknown', 'tracking', 'dormant', 'lost')
 UNIT_KIND = ('unknown', 'surface', 'submarine', 'aircraft', 'helicopter', 'land')
+PLATFORM_REFERENCE_FOLDERS = ('vessels', 'aircraft', 'land_units')
+UNIT_REFERENCE_FOLDERS = {'surface': ('vessels',), 'submarine': ('vessels',),
+                          'aircraft': ('aircraft',), 'helicopter': ('aircraft',), 'land': ('land_units',)}
 
 ACTION_NOTES = {
     'navigate': 'Insert one native waypoint. Use the advertised movement_scope: formation addresses the leader; unit lets a follower maneuver without leaving formation. A relative_actor destination follows another owned unit. The true frame uses a fixed chart offset; heading rotates with the reference unit. hold_station keeps the native waypoint after arrival until released. It does not force the ship’s facing.',
@@ -37,7 +40,7 @@ def known_entries(report):
     return report['entries'] if report and report['known'] else None
 
 
-def unit_view(unit, motion, actions):
+def unit_view(unit, motion, actions, reference=None):
     controls = unit.get('platform_controls', {})
     tactical = dict(unit.get('tactical_state', {}))
     if 'aircraft' in tactical:tactical['aircraft']=list(launchable_aircraft(tactical))
@@ -48,21 +51,29 @@ def unit_view(unit, motion, actions):
         tactical['height_ft']=round(height*3.28084,1)
     settings = commander_settings(unit) if 'settings' in controls else None
     identity = unit.get('identity', {})
-    return dict(actor_id=unit['actor_id'], name=identity.get('display_name'), unit_class=identity.get('class_label'),
+    item = dict(actor_id=unit['actor_id'], name=identity.get('display_name'), unit_class=identity.get('class_label'),
                 type=UNIT_KIND[unit['kind']], position=unit['position'], speed_knots=unit['speed_knots'],
                 course_estimate_true_deg=motion.get('course_over_ground_estimate_true_deg'),
                 commanded_speed_knots=controls.get('command_speed_knots'), maximum_speed_knots=unit['maximum_speed_knots'],
                 activity=controls.get('activity',tactical.get('activity')), waypoints=controls.get('waypoints',tactical.get('waypoints')),
                 **{k:v for k,v in tactical.items() if k not in ('activity','waypoints','native_actions')},
-                 settings=[s for s in settings if not s['setting_id'].startswith(('sensor-','mode-sensor-','radar-'))] if settings is not None else None,
-                 sensors=[s for s in settings if s['setting_id'].startswith(('sensor-','mode-sensor-','radar-'))] if settings is not None else None,
-                 weapons=known_entries(unit.get('surface_weapons')), available_actions=actions,
-                 **({'active_waypoint':controls['active_waypoint']} if 'active_waypoint' in controls else {}),
-                 **({'movement_scope':'formation' if unit.get('formation_control')==2 else 'unit'} if set(actions).intersection(('navigate','set_speed')) else {}),
-                 **({'engagement_requests_remaining':unit['surface_weapons']['remaining_request_budget']} if 'surface_weapons' in unit else {}))
+                settings=[s for s in settings if not s['setting_id'].startswith(('sensor-','mode-sensor-','radar-'))] if settings is not None else None,
+                sensors=[s for s in settings if s['setting_id'].startswith(('sensor-','mode-sensor-','radar-'))] if settings is not None else None,
+                weapons=known_entries(unit.get('surface_weapons')), available_actions=actions,
+                **({'active_waypoint':controls['active_waypoint']} if 'active_waypoint' in controls else {}),
+                **({'movement_scope':'formation' if unit.get('formation_control')==2 else 'unit'} if set(actions).intersection(('navigate','set_speed')) else {}),
+                **({'engagement_requests_remaining':unit['surface_weapons']['remaining_request_budget']} if 'surface_weapons' in unit else {}))
+    if reference is not None:
+        folders = UNIT_REFERENCE_FOLDERS.get(item['type'], PLATFORM_REFERENCE_FOLDERS)
+        if (key := reference.reference_id(item['unit_class'], item['name'], folders=folders)) is not None:
+            item['reference_id'] = key
+        if item['weapons'] is not None:
+            item['weapons'] = [dict(weapon, reference_id=key) if (key := reference.reference_id(weapon['label'], folders=('ammunition',))) is not None
+                               else weapon for weapon in item['weapons']]
+    return item
 
 
-def contact_view(contact, motion, marks):
+def contact_view(contact, motion, marks, reference=None):
     track = contact['track_id']
     details = contact.get('details', {})
     classification = contact.get('classification', {})
@@ -86,18 +97,23 @@ def contact_view(contact, motion, marks):
         course = motion.get('course_over_ground_estimate_true_deg')
         item['plot_motion_estimate'] = dict(apparent_speed_knots=round(speed,1),
             course_over_ground_estimate_true_deg=None if course is None else round(course)%360)
+    if reference is not None and item['identification'] == 'identified':
+        folders = UNIT_REFERENCE_FOLDERS.get(item.get('reported_type'), PLATFORM_REFERENCE_FOLDERS)
+        if (key := reference.reference_id(item['unit_class'], folders=folders)) is not None:
+            item['reference_id'] = key
     return item
 
 
 def battlefield_review(theater, snapshot, groups, motion, changes, events):
     api = theater.api
+    reference = theater.reference
     own_motion = {fact['actor_id']: fact for fact in motion}
     plot_motion = {fact['track_id']: fact for fact in theater.contact_motion.facts(snapshot)}
-    contacts = [contact_view(c, plot_motion.get(c['track_id'], {}), theater.track_marks) for c in snapshot['contacts']]
+    contacts = [contact_view(c, plot_motion.get(c['track_id'], {}), theater.track_marks, reference) for c in snapshot['contacts']]
     own = {u['actor_id']: u for u in snapshot['own_units']}
     assigned=theater._assignments()
     by_group = [dict(group_id=scope.group_id, assigned=scope.group_id in assigned, supported_actions=sorted(scope.operations), units=[
-        unit_view(own[actor], own_motion.get(actor, {}), sorted(op for op in scope.operations if api.available(op, actor, snapshot)))
+        unit_view(own[actor], own_motion.get(actor, {}), sorted(op for op in scope.operations if api.available(op, actor, snapshot)), reference)
         for actor in sorted(scope.actors)]) for scope in groups.values()]
     opening = theater.opening_briefing(snapshot)
     reports = snapshot.get('mission_reports',[])
@@ -115,7 +131,7 @@ def battlefield_review(theater, snapshot, groups, motion, changes, events):
                                       objectives=[dict(objective_id=g['objective_id'], text=''.join(g['text_chunks']), state=OBJECTIVES[g['state']]) for g in goals] if goals is not None else None,
                                       areas=areas, reports=[dict(kind=r['kind'], text=''.join(r['text_chunks']), time=r.get('time'),
                                                                 truncated=r.get('truncated',False)) for r in reports]), under_command=by_group, support_units=[
-                             unit_view(unit, {}, []) for actor,unit in own.items() if not any(actor in group.actors for group in groups.values())], contacts=contacts),
+                              unit_view(unit, {}, [], reference) for actor,unit in own.items() if not any(actor in group.actors for group in groups.values())], contacts=contacts),
         own_weapons_in_flight=snapshot.get('own_weapons_in_flight'),
         battlefield_events=None if weapon_events is None else [e for e in weapon_events if e['sequence']>theater.last_battlefield_event],
         omitted_battlefield_events=max(0,weapon_events[0]['sequence']-theater.last_battlefield_event-1) if weapon_events else 0,
@@ -126,6 +142,5 @@ def battlefield_review(theater, snapshot, groups, motion, changes, events):
         actions=capabilities,
         limits=dict(commands_per_unit_per_program=theater.maximum_program_commands, rounds_per_engagement=api.maximum_engagement_rounds),
         recent_notes=[item['text'] for item in list(theater.memory)[-4:] if 'text' in item],
-        reference=dict(available=theater.reference.for_battlefield(by_group, contacts), lookup_results=[
-            dict(query=q, entry=theater.reference.lookup(q)) for q in theater.reference_queries]) if theater.reference else None,
+        reference=dict(lookup_results=[dict(query=q, entry=reference.lookup(q)) for q in theater.reference_queries]) if reference is not None else None,
     )

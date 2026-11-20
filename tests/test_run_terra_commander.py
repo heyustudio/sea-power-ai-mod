@@ -175,6 +175,35 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
                     await host.collect_terra(endpoint,SurfaceSession(HASH),args,asyncio.create_task(ui()),provider,source_kind='authored_fixture')
                 self.assertEqual(endpoint.sent,[]);self.assertEqual(provider.requests,0)
 
+    async def test_timeout_keeps_program_running_until_fresh_scheduled_review(self):
+        class OnceTimeout(Provider):
+            async def review(self,context):
+                if self.requests!=1:return await super().review(context)
+                self.requests+=1
+                raise ProviderError('terra_deadline_exceeded_no_retry')
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=3)
+            endpoint=Endpoint(arrive=False);stopped=asyncio.Event()
+            async def simulation():
+                while not stopped.is_set():
+                    await asyncio.sleep(.001)
+                    endpoint.current['snapshot_sequence']+=1;endpoint.current['simulation_s']+=1
+                    endpoint.inbox.queue.put_nowait(frame(MessageKind.OBSERVATION,endpoint.current))
+            pumping=asyncio.create_task(simulation())
+            try:
+                _,result=await asyncio.wait_for(host.collect_terra(endpoint,SurfaceSession(HASH),args,asyncio.create_task(ui()),OnceTimeout(),
+                    source_kind='authored_fixture',stop_notifier=endpoint.stop),3)
+            finally:stopped.set();await pumping
+            rows=[json.loads(line) for line in args.output.read_text().splitlines()]
+            requests=[r for r in rows if r.get('event')=='terra_request']
+            failed,=[r for r in rows if r.get('event')=='terra_review_failed']
+            self.assertTrue(failed['recoverable']);self.assertFalse(result['usage_complete'])
+            self.assertEqual(result['provider_calls'],3)
+            self.assertGreaterEqual(requests[2]['simulation_s']-requests[1]['simulation_s'],60)
+            self.assertEqual(requests[2]['context']['active_programs'][0]['execution']['phase'],'running')
+            self.assertEqual([cmd['kind'] for cmd in endpoint.sent],[1,3])
+            self.assertTrue(result['program_cleanup_confirmed'])
+
     async def test_review_budget_can_leave_a_full_observation_window_before_cleanup(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=1,

@@ -15,7 +15,7 @@ sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'src'))
 from sea_power_ai.azure_http import ProviderError
 from sea_power_ai.command_program import ProgramError
 from sea_power_ai.game_reference import GameReference
-from sea_power_ai.terra_provider import TerraClient,instructions_for,read_settings
+from sea_power_ai.terra_provider import TERRA_REVIEW_TIMEOUT,TerraClient,instructions_for,read_settings
 from sea_power_ai.theater import TheaterSession
 from sea_power_ai.transport import MessageKind,TransportClosed
 from tools import run_surface_bridge as native_host
@@ -53,7 +53,7 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
     theater=TheaterSession(native,interval_sim_s=provider.settings.interval_sim_s,maximum_program_commands=getattr(args,'maximum_program_commands',4),**orders)
     receive=asyncio.create_task(endpoint.inbox.get());planning=None;ticket=None
     ui_ready=False;pid=None;completed_reviews=0;stopping_at=None;stop_sent=False;commands_sent=0
-    usage={};usage_complete=True;failures=[];objective_stop=None
+    usage={};usage_complete=True;failures=[];fatal_review_failure=False;objective_stop=None
     external_stop=False;cancelled_review=None
     observe_after_reviews=getattr(args,'observe_after_reviews_sim_s',0);observation_end=None
     stop_sim_s=getattr(args,'stop_at_sim_s',None);last_objectives=None
@@ -130,8 +130,11 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                     reported=getattr(error,'usage',{})
                     for name,value in reported.items():usage[name]=usage.get(name,0)+value
                     usage_complete=usage_complete and {'input_tokens','output_tokens'}<=reported.keys()
-                    theater.review_failed(ticket,str(error));failures.append(str(error))
-                    trace({'event':'terra_review_failed','reason':str(error),'reported_usage':reported or None,'provider_elapsed_ms':getattr(error,'elapsed_ms',None),
+                    reason=str(error);recoverable=isinstance(error,ProviderError) and reason==TERRA_REVIEW_TIMEOUT
+                    fatal_review_failure=not recoverable
+                    theater.review_failed(ticket,reason);failures.append(reason)
+                    trace({'event':'terra_review_failed','reason':reason,'recoverable':recoverable,
+                        'reported_usage':reported or None,'provider_elapsed_ms':getattr(error,'elapsed_ms',None),
                         'output_info':getattr(error,'output_info',{})})
                 completed_reviews+=1;planning=None;ticket=None
             if snapshot is not None and ui_ready and not stop_sent:
@@ -139,8 +142,8 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                     if snapshot['simulation_rate']==0 and getattr(args,'dismiss_mission_popups',False):continue
                     if snapshot['simulation_rate'] not in (1,2,3,5,10) or snapshot['simulation_rate']>maximum_rate:
                         raise ValueError('terra_pilot_simulation_rate_not_authorized')
-                    if failures:
-                        theater.stop();stopping_at=now_ms();trace({'event':'pilot_review_budget_reached','state':theater.summary()})
+                    if fatal_review_failure:
+                        theater.stop();stopping_at=now_ms();trace({'event':'pilot_review_failure_stop','reason':failures[-1],'state':theater.summary()})
                     elif completed_reviews>=args.maximum_planner_requests:
                         if observe_after_reviews and observation_end is None:
                             observation_end=snapshot['simulation_s']+observe_after_reviews
@@ -182,6 +185,9 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
       summary['native_engagement_profile']=None if theater.api is None else theater.api.engagement_mode
       if getattr(provider,'conversation',None) is not None:
           summary['mission_session_compactions']=provider.conversation.compactions
+          summary['planner_configuration']['battlefield_updates']=provider.conversation.updates
+          if provider.conversation.updates=='delta':
+              summary['planner_configuration']['context_accounting']='provider_input_plus_appended_bytes_or_complete_request_bytes'
       if objective_stop is not None:summary['terminal_objective_stop']=objective_stop
       if last_objectives is not None:summary['last_objectives']=last_objectives
       if external_stop:summary['external_stop_requested']=True
@@ -213,7 +219,8 @@ async def run(args):
     native_host.validate_run(args)
     provider=TerraClient(read_settings(args.config),live=True,maximum_requests=args.maximum_planner_requests,
         maximum_total_tokens=args.maximum_total_tokens,maximum_output_tokens=args.maximum_output_tokens,timeout_s=getattr(args,'request_timeout_s',180),
-        mission_session=getattr(args,'mission_session',getattr(args,'engagement_kind',None)=='platform'))
+        mission_session=getattr(args,'mission_session',getattr(args,'engagement_kind',None)=='platform'),
+        battlefield_updates=getattr(args,'battlefield_updates','delta'))
     async def collector(endpoint,session,actual,ui):return await collect_terra(endpoint,session,actual,ui,provider)
     return await native_host.run(args,collector=collector,command_source='terra_json_program')
 
@@ -231,6 +238,7 @@ def main():
     parser.add_argument('--dismiss-mission-popups',action=argparse.BooleanOptionalAction,default=None,
                         help='Capture and close native informational mission popups (default for platform). Leave result and other dialogs alone.')
     parser.add_argument('--config',type=Path,default=ROOT/'.env');parser.add_argument('--seconds',type=int,default=3600)
+    parser.add_argument('--battlefield-updates',choices=('delta','full'),default='delta',help='Use versioned deltas in platform mission sessions, or keep the full-report comparison loop.')
     parser.add_argument('--maximum-simulation-rate',type=int,choices=(1,2,5,10),default=10,
                         help='Allow stock rates through 10x by default; choose 1, 2, or 5 for a lower ceiling. Start at 1x.')
     parser.add_argument('--maximum-planner-requests',type=int,default=2)

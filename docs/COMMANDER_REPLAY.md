@@ -21,7 +21,7 @@ Files are optional and can be added later. A marker selects a Terra review and s
 
 Terra JSONL traces are scanned incrementally without a total file-size cutoff. Snapshot search uses the indexed time, actor names and track IDs; expand a snapshot to load its unchanged original JSON on demand. The separate recording, log and prompt inputs retain their size bounds.
 
-Mission-session traces record the exact system prompt, the current report, and any historical checkpoint plus the snapshot sequence numbers of retained turns. Output shows Terra’s rolling memory and provider-reported cache counters when present. A missing counter means the provider didn’t report it, not zero cache hits.
+Mission-session traces record the exact system prompt, the current report, and any historical checkpoint plus the snapshot sequence numbers of retained turns. In delta mode, **Exact model baseline/delta** shows the actual new message sent on that turn; the separate current battlefield view is what the host encoded, not an additional full report sent to the model. New traces show the request's context accounting and, on compacted turns, which limit triggered compaction. Output shows Terra’s rolling memory and provider-reported cache counters when present. A missing counter means the provider didn’t report it, not zero cache hits.
 
 For new battlefield traces, **Input** separates activity, queued waypoints, sensor status, and weapon stores. Contacts distinguish a native affiliation report from Terra’s own mark. **Session history** shows the checkpoint and links to any retained reviews. The outcome shown above the chart comes from the native terminal objective report, not a planner assessment.
 

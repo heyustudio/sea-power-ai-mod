@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 from dataclasses import dataclass,field
 import json
 import math
@@ -11,8 +12,12 @@ import time
 from urllib.parse import urlsplit
 
 from .azure_http import ProviderError,decode_json,post_json,rate_limits
+from .battlefield_delta import DELTA_INSTRUCTIONS,packet,split_report
 from .command_program import program_schema
 from .surface_bridge import SALVO_MODE,PLATFORM_MODE,SALVO_ROUND_LIMIT
+
+
+TERRA_REVIEW_TIMEOUT='terra_deadline_exceeded_no_retry'
 
 
 @dataclass(frozen=True)
@@ -87,7 +92,7 @@ Mission areas are reported references, not arrival or completion tests. Use unit
 Opening mission text is scenario context, not a live track report. Use the latest reports for current orders, objectives and contacts.
 Keep useful orders. Activity is what a unit is doing now, not its route intent: engaging or evading can temporarily take precedence over a queued waypoint. Do not reissue a retained waypoint based on activity alone. Consider travel time and the game clock when setting waits.
 Heights and depths in unit and contact rows are feet; depth is positive down. A stock depth preset is an order, not a report of current depth or thermal layer. Flight-deck counts are inventory, not launched aircraft. A null weapon or event report means it is unavailable; an empty report means no entries were observed.
-Use the latest side reports; unknown is not a negative result, estimated motion is not exact, and an absent track is not proof of destruction. Track marks are your remembered assessments, not game-reported facts. Reference entries describe game types, not live loadout or identity. Ask for details by exact name or reference ID in reference_queries; results arrive with the next review.
+Use the latest side reports; unknown is not a negative result, estimated motion is not exact, and an absent track is not proof of destruction. Track marks are your remembered assessments, not game-reported facts. A reference_id on an owned unit, weapon store or identified contact names a stock game type, not live loadout, readiness or independent identification. Copy it into reference_queries for details on the next review; exact catalog names also work.
 Compose orders with the JSON operations, conditions and waits. Continue or stop an existing running program by exact ID and version; new work gets a new ID/version. An empty update keeps things as they are. Native acknowledgement or engagement scheduling is not proof of effect; check subsequent reports.'''
 
 
@@ -140,21 +145,40 @@ def compact_json(value):
     return json.dumps(value,separators=(',',':'),ensure_ascii=True,allow_nan=False)
 
 
+def input_accounting(request_bytes,request_format,measurement=None):
+    # A successful review's request is the unchanged prefix of the next one.
+    # Bound new content by its serialized bytes, with room for message framing.
+    if measurement is not None:
+        prior_format,prior_bytes,prior_tokens=measurement
+        if prior_format==request_format and request_bytes>=prior_bytes:
+            growth=request_bytes-prior_bytes
+            return dict(method='reported_prefix_plus_appended_bytes',previous_input_tokens=prior_tokens,
+                        appended_request_bytes=growth,input_upper_bound_tokens=prior_tokens+growth+256)
+    return dict(method='complete_request_bytes',input_upper_bound_tokens=request_bytes+4096)
+
+
 class BattlefieldConversation:
-    """One short append-only working window; compact from a normal review, not a second call."""
-    def __init__(self):
+    """One host-owned mission session; compaction uses a prior review, not another call."""
+    def __init__(self,updates):
+        self.updates=updates;self.previous=None;self.measurement=None
         self.key=None;self.turns=[];self.checkpoint=None;self.latest_memory=None;self.compactions=0
 
     def start(self,key,context):
         if self.key==key:return
-        self.__init__();self.key=key;self.opening=opening_sections(context['battlefield']['mission'])
-        self.instructions=instructions_for(context)+'''\n\nMaintain session_memory as a brief rolling handoff: keep consequential decisions and why, meaningful outcomes, and unresolved assumptions. Carry forward useful old information, mark uncertainty, and discard obsolete details. Earlier turns and the compaction checkpoint are history; the final turn is the current report and native orders. Don't turn previous proposals into observed effects.'''
+        self.__init__(self.updates);self.key=key;self.opening=opening_sections(context['battlefield']['mission'])
+        self.instructions=instructions_for(context)+'''\n\nMaintain session_memory as a brief rolling handoff: keep consequential decisions and why, meaningful outcomes, and unresolved assumptions. Carry forward useful old information, mark uncertainty, and discard obsolete details. Don't turn previous proposals into observed effects.'''
+        self.instructions+='\n\n'+(DELTA_INSTRUCTIONS if self.updates=='delta' else 'Earlier turns and the compaction checkpoint are history; the final turn is the current report and native orders.')
 
     def input(self,context,key):
         self.start(key,context)
         context=live_battlefield_report(context,self.opening);context.pop('recent_notes',None)
-        current={'role':'user','content':compact_json(context)}
-        return context,current
+        return context
+
+    def current(self,context):
+        if self.updates=='full':return {'role':'user','content':compact_json(context)},None
+        clock,state,turn=split_report(context)
+        update=packet(clock,state,turn,self.previous)
+        return {'role':'user','content':compact_json(update)},(clock['snapshot_sequence'],state)
 
     def messages(self,current):
         messages=[]
@@ -162,18 +186,23 @@ class BattlefieldConversation:
         for _,previous,response in self.turns:messages.extend((previous,response))
         return [*messages,current]
 
-    def remember(self,context,current,text,summary):
+    def remember(self,context,current,next_baseline,text,summary):
         field=context['battlefield']
         self.turns.append((field['snapshot_sequence'],current,{'role':'assistant','content':text}))
         self.latest_memory={'through_sim_s':field['simulation_s'],'commander_notes':summary}
+        self.previous=deepcopy(next_baseline)
 
     def compact(self):
         if not self.turns:return False
-        self.checkpoint=self.latest_memory;self.turns.clear();self.compactions+=1
+        self.checkpoint=self.latest_memory;self.turns.clear();self.previous=None;self.measurement=None;self.compactions+=1
         return True
 
-    def info(self):
-        return {'checkpoint':self.checkpoint,'retained_snapshot_sequences':[seq for seq,_,_ in self.turns],'compactions':self.compactions}
+    def info(self,current,budget,compaction):
+        info={'checkpoint':self.checkpoint,'retained_snapshot_sequences':[seq for seq,_,_ in self.turns],'compactions':self.compactions,
+              'battlefield_updates':self.updates,'context_budget':budget}
+        if compaction is not None:info['compaction']=compaction
+        if self.updates=='delta':info['model_update']=json.loads(current['content'])
+        return info
 
 
 @dataclass(frozen=True)
@@ -187,22 +216,29 @@ class TerraResult:
 
 
 class TerraClient:
-    def __init__(self,settings:TerraSettings,*,live=False,maximum_requests=2,maximum_total_tokens=600000,maximum_output_tokens=32768,timeout_s=180,mission_session=False):
+    def __init__(self,settings:TerraSettings,*,live=False,maximum_requests=2,maximum_total_tokens=600000,maximum_output_tokens=32768,timeout_s=180,
+                 mission_session=False,battlefield_updates='delta'):
         if (type(maximum_requests) is not int or maximum_requests<1 or type(maximum_total_tokens) is not int or maximum_total_tokens<1 or
             type(maximum_output_tokens) is not int or maximum_output_tokens<256 or type(timeout_s) not in (int,float) or
             not math.isfinite(timeout_s) or timeout_s<1):raise ProviderError('invalid_terra_request_budget')
         self.settings=settings;self.live=live;self.maximum_requests=maximum_requests;self.maximum_total_tokens=maximum_total_tokens
         self.maximum_output_tokens=maximum_output_tokens;self.timeout_s=timeout_s;self.requests=0;self.reserved_tokens=0;self.busy=False
-        self.conversation=BattlefieldConversation() if mission_session else None
+        if battlefield_updates not in ('full','delta'):raise ProviderError('invalid_battlefield_update_mode')
+        self.conversation=BattlefieldConversation(battlefield_updates) if mission_session else None
 
     def _assemble(self,context,mission_key):
         battlefield='battlefield' in context
         session=self.conversation if battlefield and mission_key is not None else None
         mode=(context.get('engagement_profile') or {}).get('mode');salvo=mode in (SALVO_MODE,PLATFORM_MODE)
         rounds=context['limits']['rounds_per_engagement'] if battlefield else 32 if mode==PLATFORM_MODE else SALVO_ROUND_LIMIT if salvo else 1
+        next_baseline=None;compaction=None
+        request_format=(self.settings.deployment,self.settings.reasoning_effort,self.maximum_output_tokens,rounds)
         if session is not None:
-            context,current=session.input(context,mission_key)
-            if len(session.turns)>=4:session.compact()
+            context=session.input(context,mission_key)
+            if session.updates=='full' and len(session.turns)>=4 and session.compact():compaction={'reason':'full_report_turn_limit'}
+            if (session.previous is not None and context['battlefield']['snapshot_sequence']<=session.previous[0]
+                    and session.compact()):compaction={'reason':'snapshot_sequence_reset'}
+            current,next_baseline=session.current(context)
             instructions=session.instructions;messages=session.messages(current)
         else:
             instructions=instructions_for(context)
@@ -213,29 +249,40 @@ class TerraClient:
             'reasoning':{'effort':self.settings.reasoning_effort},'text':{'format':{'type':'json_schema','name':'sea_power_command_review','strict':True,'schema':review_schema(maximum_engagement_rounds=rounds,battlefield=battlefield,mission_session=session is not None)}},
             'max_output_tokens':self.maximum_output_tokens,'store':False}
         body=compact_json(request).encode()
-        upper_bound=len(body)+4096
+        budget=input_accounting(len(body),request_format,session.measurement if session else None)
         if session is not None:
-            # Preserve enough budget for later mission reviews, even if all input misses cache.
-            fair_share=(self.maximum_total_tokens-self.reserved_tokens)//max(1,self.maximum_requests-self.requests)
-            if upper_bound+self.maximum_output_tokens>min(self.settings.context_window_tokens,fair_share) and session.compact():
-                request['input']=session.messages(current);body=compact_json(request).encode();upper_bound=len(body)+4096
-        # Conservative UTF-8 bound includes history, briefing, schema, and all cached input.
-        if upper_bound+self.maximum_output_tokens>self.settings.context_window_tokens:raise ProviderError('terra_context_budget_exceeded')
-        return body,upper_bound,context,current,instructions,session
+            remaining=self.maximum_total_tokens-self.reserved_tokens
+            if session.updates=='full':
+                threshold=min(self.settings.context_window_tokens,remaining//max(1,self.maximum_requests-self.requests))
+                reason='full_report_budget'
+            else:
+                soft=self.settings.context_window_tokens*4//5
+                threshold=min(soft,remaining)
+                reason='remaining_run_budget' if remaining<soft else 'context_soft_limit'
+            if budget['input_upper_bound_tokens']+self.maximum_output_tokens>threshold and session.compact():
+                compaction=dict(reason=reason,threshold_tokens=threshold,uncompacted_input=budget)
+                current,next_baseline=session.current(context)
+                request['input']=session.messages(current);body=compact_json(request).encode()
+                budget=input_accounting(len(body),request_format)
+        budget.update(reserved_output_tokens=self.maximum_output_tokens,context_window_tokens=self.settings.context_window_tokens)
+        if budget['input_upper_bound_tokens']+self.maximum_output_tokens>self.settings.context_window_tokens:raise ProviderError('terra_context_budget_exceeded')
+        return body,budget,context,current,instructions,session,next_baseline,request_format,compaction
 
     def assemble(self,context):
-        return self._assemble(context,None)[:2]
+        body,budget,*_=self._assemble(context,None)
+        return body,budget['input_upper_bound_tokens']
 
     async def review(self,context,*,mission_key=None,on_request=None):
         if not self.live:raise ProviderError('explicit_live_terra_required')
         if self.busy:raise ProviderError('terra_request_already_in_flight')
-        body,upper_bound,context,current,instructions,session=self._assemble(context,mission_key)
+        body,budget,context,current,instructions,session,next_baseline,request_format,compaction=self._assemble(context,mission_key)
+        upper_bound=budget['input_upper_bound_tokens'];delta=session is not None and session.updates=='delta'
         reservation=upper_bound+self.maximum_output_tokens
         if self.requests>=self.maximum_requests or self.reserved_tokens+reservation>self.maximum_total_tokens:raise ProviderError('terra_spend_or_request_budget_exceeded')
         self.busy=True;self.requests+=1;self.reserved_tokens+=reservation;start=time.monotonic()
         usage={};output_info={}
         try:
-            if on_request:on_request(context,instructions,session.info() if session else None)
+            if on_request:on_request(context,instructions,session.info(current,budget,compaction) if session else None)
             async with asyncio.timeout(self.timeout_s):raw,headers,status=await self._request(body)
             quotas=rate_limits(headers)
             if status!=200:raise ProviderError('terra_http_status_'+str(status),status=status,rate_limits=quotas)
@@ -268,21 +315,27 @@ class TerraClient:
                     if content.get('type')=='output_text':output.append(content['text'])
             if not output:raise ProviderError('terra_structured_output_missing')
             text=''.join(output);review=decode_json(text)
-            if usage.get('input_tokens',0)>272000:raise ProviderError('terra_reported_input_exceeds_budget')
+            if usage.get('input_tokens',0)+self.maximum_output_tokens>self.settings.context_window_tokens:
+                raise ProviderError('terra_reported_input_exceeds_budget')
             if session is not None:
                 summary=review.get('session_memory')
                 if type(summary) is not str or len(summary)>2400:raise ProviderError('terra_session_memory_invalid')
-                session.remember(context,current,text,summary)
+                session.remember(context,current,next_baseline,text,summary)
+                if delta:
+                    session.measurement=(request_format,len(body),usage['input_tokens']) if 'input_tokens' in usage else None
             return TerraResult(review,(time.monotonic()-start)*1000,usage,quotas,upper_bound,output_info)
         except ProviderError as error:
             if not error.usage:error.usage=usage
             if error.elapsed_ms is None:error.elapsed_ms=(time.monotonic()-start)*1000
             if not error.output_info:error.output_info=output_info
             raise
-        except TimeoutError:raise ProviderError('terra_deadline_exceeded_no_retry',usage=usage,elapsed_ms=(time.monotonic()-start)*1000) from None
+        except TimeoutError:raise ProviderError(TERRA_REVIEW_TIMEOUT,usage=usage,elapsed_ms=(time.monotonic()-start)*1000) from None
         except (OSError,ValueError,TypeError,KeyError,AttributeError,asyncio.IncompleteReadError,asyncio.LimitOverrunError):
             raise ProviderError('terra_transport_or_response_failed_no_retry',usage=usage,elapsed_ms=(time.monotonic()-start)*1000) from None
-        finally:self.busy=False
+        finally:
+            if delta and 'input_tokens' in usage and 'output_tokens' in usage:
+                self.reserved_tokens+=usage['input_tokens']+usage['output_tokens']-reservation
+            self.busy=False
 
     async def _request(self,body):
         host,path=self.settings.origin_and_path()
