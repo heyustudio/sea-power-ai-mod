@@ -335,6 +335,8 @@ namespace SeaPower
         public GeoPosition(double latitude,double longitude) {Latitude=latitude;Longitude=longitude;}
         public GeoPosition(double latitude,double longitude,double height) {Latitude=latitude;Longitude=longitude==180 ? -180 : longitude;}
         public double Latitude {get;}public double Longitude {get;}
+        public GeoPosition GeoOffsetByDistanceOnHeading(float distance,float bearing)=>new GeoPosition(
+            Latitude+distance*Math.Cos(bearing*Math.PI/180)/60,Longitude+distance*Math.Sin(bearing*Math.PI/180)/60);
     }
     public class ObjectBase
     {
@@ -362,6 +364,10 @@ namespace SeaPower
         public WeaponStatus _weaponStatus;
         public void SetWeaponStatus(WeaponStatus status,bool propagate) {if (propagate) throw new Exception("unexpected group posture");_weaponStatus=status;}
         public void setEMCON(bool active,bool group) {if (group) throw new Exception("foreign group");Emcon.Value=active;}
+        public void EnableAirSearchRadars(bool ui,bool group) {foreach (var radar in _obp._airSearchRadars) radar.Enable(ui,group);}
+        public void DisableAirSearchRadars(bool group) {foreach (var radar in _obp._airSearchRadars) radar.Disable(group);}
+        public void EnableSurfaceSearchRadars(bool ui,bool group) {foreach (var radar in _obp._surfaceSearchRadars) radar.Enable(ui,group);}
+        public void DisableSurfaceSearchRadars(bool group) {foreach (var radar in _obp._surfaceSearchRadars) radar.Disable(group);}
         public object ThreatingTorpedo=>throw new Exception("internal threat must not be read");
         public bool IsControllable {get;set;}=true;
         public bool HasControl {get;set;}=true;
@@ -371,7 +377,19 @@ namespace SeaPower
         public bool isSubmerged()=>Submerged;
         public float VisibleAltitude=>10;
         public UnityEngine.Transform transform {get;}=new UnityEngine.Transform();
-        public object? Formation {get;set;}
+        public UnitFormation? Formation {get;set;}
+        public bool IsFormationLeader=>ReferenceEquals(Formation?.LeaderStation?.UnitObject,this);
+        public bool IsDestroyed {get;set;}
+        public bool IsLanding {get;set;}
+        public string _flightDeckState="";
+        public ObjectBase? HomeBase;
+        public VirtualAircraftRecovery VirtualRecovery {get;}=new VirtualAircraftRecovery();
+        public ObjectBase? getHomeBase()=>HomeBase;
+        public void setOrder(Order.Type type,ObjectBase? destination,bool display)
+        {
+            if (display || type!=Order.Type.ReturnToBase) throw new Exception("wrong recovery order");
+            CurrentOrder.Value!.OrderType=type;CurrentOrder.Value.Target=destination;
+        }
         public bool _playerCommandOverride=false;
         public StateMachine StateMachine {get;}=new StateMachine();
         public ReferenceValue<object> CourseCommand {get;}=new ReferenceValue<object>();
@@ -398,10 +416,41 @@ namespace SeaPower
         public void RemoveEngageTask(EngageTask task) {EngagementRemoveCalls++;if (!EngagementRemoveNoop) _currentEngageTasks.Remove(task);}
     }
     public sealed class Vessel : ObjectBase {}
+    public sealed class LandUnit : ObjectBase {public bool _isMobileAndCanMove;}
     public sealed class StringValue {public string? Value {get;set;}}
-    public sealed class Submarine : ObjectBase {}
+    public sealed class Submarine : ObjectBase
+    {
+        public SubmarineParameters SP {get;}=new SubmarineParameters();
+        public bool isSnorkelMastOut()=>SP._snorkelMast?.Raised==true;
+    }
+    public sealed class SubmarineParameters {public SnorkelMastSystem? _snorkelMast;}
+    public sealed class SnorkelMastSystem
+    {
+        public bool Raised;
+        public void Enable(bool feedback)=>Raised=true;
+        public void disable(bool feedback)=>Raised=false;
+    }
     public class Aircraft : ObjectBase {public bool _isInFlight=true;}
     public sealed class Helicopter : Aircraft {}
+    public sealed class VirtualAircraftRecovery {public bool Available {get;set;}}
+    public sealed class Station
+    {
+        public ObjectBase? UnitObject;
+        public BoolValue UnitActsIndependently {get;}=new BoolValue();
+    }
+    public sealed class UnitFormation
+    {
+        public Station? LeaderStation;
+        public System.Collections.Generic.List<Station> Stations {get;}=new System.Collections.Generic.List<Station>();
+        public Station? GetStationForUnit(ObjectBase actor)=>Stations.Find(s=>ReferenceEquals(s.UnitObject,actor));
+        public void MakeUnitActIndependently(ObjectBase actor)=>GetStationForUnit(actor)!.UnitActsIndependently.Value=true;
+        public void ReturnToFormation(ObjectBase actor,bool display)
+        {
+            if (display) throw new Exception("must not display native order");
+            GetStationForUnit(actor)!.UnitActsIndependently.Value=false;
+            actor._userRoot.outConnections.Clear();actor.CommandPosition=null;actor._userRoot.AddTaskNow(new GoToRelativePoint {_baseObject=actor});
+        }
+    }
     public sealed class Vehicle
     {
         public static int ForbiddenReads=0;

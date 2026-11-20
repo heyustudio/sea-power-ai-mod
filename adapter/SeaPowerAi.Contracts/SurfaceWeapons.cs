@@ -33,15 +33,19 @@ public sealed class PlatformSetting : StrictMessage
     [DataMember(Name="label",IsRequired=true)] public string Label {get;set;}="";
     [DataMember(Name="value",IsRequired=true)] public string Value {get;set;}="";
     [DataMember(Name="choices",IsRequired=true)] public string[] Choices {get;set;}=Array.Empty<string>();
+    [DataMember(Name="powered",EmitDefaultValue=false)] public bool? Powered {get;set;}
+    [DataMember(Name="minimum_deploy_knots",EmitDefaultValue=false)] public double? MinimumDeployKnots {get;set;}
+    [DataMember(Name="maximum_deploy_knots",EmitDefaultValue=false)] public double? MaximumDeployKnots {get;set;}
 }
 
 [DataContract]
 public sealed class PlatformControls : StrictMessage
 {
-    [DataMember(Name="command_speed_knots",IsRequired=true)] public double CommandSpeedKnots {get;set;}
+    [DataMember(Name="command_speed_knots",IsRequired=true)] public double? CommandSpeedKnots {get;set;}
     [DataMember(Name="settings",IsRequired=true)] public PlatformSetting[] Settings {get;set;}=Array.Empty<PlatformSetting>();
     [DataMember(Name="activity",EmitDefaultValue=false)] public string? Activity {get;set;}
     [DataMember(Name="waypoints",EmitDefaultValue=false)] public GeoPoint[]? Waypoints {get;set;}
+    [DataMember(Name="active_waypoint",EmitDefaultValue=false)] public GeoPoint? ActiveWaypoint {get;set;}
     [DataMember(Name="can_visual_identify",EmitDefaultValue=false)] public bool CanVisualIdentify {get;set;}
     [DataMember(Name="can_jam",EmitDefaultValue=false)] public bool CanJam {get;set;}
     [DataMember(Name="can_cancel_action",EmitDefaultValue=false)] public bool CanCancelAction {get;set;}

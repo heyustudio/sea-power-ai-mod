@@ -11,6 +11,7 @@ public sealed class UnitTacticalState : StrictMessage
     [DataMember(Name="formation_leader_id",EmitDefaultValue=false)] public string? FormationLeaderId {get;set;}
     [DataMember(Name="is_leader",EmitDefaultValue=false)] public bool? IsLeader {get;set;}
     [DataMember(Name="on_station",EmitDefaultValue=false)] public bool? OnStation {get;set;}
+    [DataMember(Name="following_formation",EmitDefaultValue=false)] public bool? FollowingFormation {get;set;}
     [DataMember(Name="activity_target_track_id",EmitDefaultValue=false)] public string? ActivityTargetTrackId {get;set;}
     [DataMember(Name="native_actions",EmitDefaultValue=false)] public string[]? NativeActions {get;set;}
     [DataMember(Name="aircraft",EmitDefaultValue=false)] public AircraftInventory[]? Aircraft {get;set;}
@@ -19,6 +20,26 @@ public sealed class UnitTacticalState : StrictMessage
     [DataMember(Name="activity",EmitDefaultValue=false)] public string? Activity {get;set;}
     [DataMember(Name="waypoints",EmitDefaultValue=false)] public GeoPoint[]? Waypoints {get;set;}
     [DataMember(Name="vertical_presets",EmitDefaultValue=false)] public VerticalPreset[]? VerticalPresets {get;set;}
+    [DataMember(Name="flight_deck",EmitDefaultValue=false)] public FlightDeckStatus? FlightDeck {get;set;}
+}
+
+[DataContract]
+public sealed class FlightDeckStatus : StrictMessage
+{
+    [DataMember(Name="pending_count",IsRequired=true)] public int PendingCount {get;set;}
+    [DataMember(Name="launch_task_count",IsRequired=true)] public int LaunchTaskCount {get;set;}
+    [DataMember(Name="landing_in_progress",IsRequired=true)] public bool LandingInProgress {get;set;}
+    [DataMember(Name="owned_pending",IsRequired=true)] public PendingAircraftLaunch[] OwnedPending {get;set;}=Array.Empty<PendingAircraftLaunch>();
+}
+
+[DataContract]
+public sealed class PendingAircraftLaunch : StrictMessage
+{
+    [DataMember(Name="launch_id",IsRequired=true)] public string LaunchId {get;set;}="";
+    [DataMember(Name="aircraft_id",IsRequired=true)] public string AircraftId {get;set;}="";
+    [DataMember(Name="loadout_id",IsRequired=true)] public string LoadoutId {get;set;}="";
+    [DataMember(Name="count",IsRequired=true)] public int Count {get;set;}
+    [DataMember(Name="cancel_requested",IsRequired=true)] public bool CancelRequested {get;set;}
 }
 
 [DataContract]

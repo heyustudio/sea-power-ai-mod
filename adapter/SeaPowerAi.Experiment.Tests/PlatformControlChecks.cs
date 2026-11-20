@@ -11,6 +11,10 @@ public static class PlatformControlChecks
     public static void Run()
     {
         MultiUnit();
+        FormationMovement();
+        FittedControlsAcrossDomains();
+        RadarRolesAndRelativeWaypoint();
+        NativeFlightDeckQueueChecks.Run();
         var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();var ship=new SeaPower.Vessel();side._taskforceUnits.Add(ship);
         var sensor=new SeaPower.SensorSystem();ship._obp._sensorSystems.Add(sensor);
         ship.AmmunitionNameToAmmunitionDictionary.Add("authored-air",new SeaPower.Ammunition { _ap=new SeaPower.AmmunitionParameters {_targetType=SeaPower.Ammunition.Target.AAW}});
@@ -157,7 +161,7 @@ public static class PlatformControlChecks
     private static void MultiUnit()
     {
         var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();
-        var a=new SeaPower.Vessel();var b=new SeaPower.Vessel {Formation=new object()};var air=new SeaPower.Aircraft();
+        var a=new SeaPower.Vessel();var b=new SeaPower.Vessel {Formation=new SeaPower.UnitFormation()};var air=new SeaPower.Aircraft();
         foreach (var actor in new SeaPower.ObjectBase[]{a,b,air})
         {
             side._taskforceUnits.Add(actor);
@@ -200,5 +204,164 @@ public static class PlatformControlChecks
         Check(engagement.CaptureWeapons(row.SceneGeneration,first).RemainingRequestBudget==0 &&
             engagement.CaptureWeapons(row.SceneGeneration,second).RemainingRequestBudget==63 && engagement.CanStart(row.SceneGeneration,flight,out _),
             "exhaustion on one ship does not spend the other ship's or aircraft's budget");
+    }
+
+    private static void FormationMovement()
+    {
+        var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();
+        var group=new SeaPower.UnitFormation();
+        var leader=new SeaPower.Vessel {Formation=group};var follower=new SeaPower.Vessel {Formation=group};
+        side._taskforceUnits.Add(leader);side._taskforceUnits.Add(follower);
+        var lead=new SeaPower.Station {UnitObject=leader};var wing=new SeaPower.Station {UnitObject=follower};
+        group.LeaderStation=lead;group.Stations.Add(lead);group.Stations.Add(wing);
+        follower._userRoot.AddTaskNow(new SeaPower.GoToRelativePoint {_baseObject=follower});
+        var prior=follower._userRoot.outConnections[0];
+        var game=Assembly.GetExecutingAssembly();
+        var source=new NativePlayerObservationSource(game,"formation-movement",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode);
+        var nav=new NativeSurfaceNavigation(game,source,requireExplicitSelection:true);
+        var controls=new NativePlatformControls(game,source);var broker=new SurfaceCommandBroker(nav,controls:controls);
+        Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,(_,_)=>true),"formation does not require independent bootstrap");
+        long wall=1000;
+        ObservationEnvelope Capture()
+        {
+            var snapshot=source.Capture(wall).Observation!;controls.ProjectCapabilities(snapshot);nav.ProjectCapabilities(snapshot);
+            broker.Retain(snapshot,wall);wall+=10;return snapshot;
+        }
+        CommandFeedback Apply(CommandEnvelope command)
+        {
+            Check(broker.Submit(ContractJson.Encode(command),wall-9).Stage==FeedbackStage.Queued && broker.ApplyNext(wall-8) &&
+                broker.TryTakeFeedback(out _),"scoped formation command traverses the broker");
+            return broker.Submit(ContractJson.Encode(command),wall-7);
+        }
+        var row=Capture();string wingId=row.OwnUnits[1].ActorId;
+        Check(row.OwnUnits[0].FormationControl==FormationControl.Leader && row.OwnUnits[1].FormationControl==FormationControl.Follower &&
+            row.OwnUnits[1].Navigation.Availability==Availability.Eligible && row.OwnUnits[1].Speed.Availability==Availability.Unavailable,
+            "follower can take a waypoint, but station keeping owns speed while following");
+        var leadMove=SurfaceCommandBrokerChecks.Command(row,"leader-route");
+        Check(broker.Submit(ContractJson.Encode(leadMove),wall-9).Stage==FeedbackStage.Rejected,"an implicit unit move cannot change the whole formation");
+        leadMove.CommandId="formation-route";leadMove.MovementScope=MovementScope.Formation;
+        Check(Apply(leadMove).Stage==FeedbackStage.TaskAdmitted && follower._userRoot.outConnections.Count==1,
+            "formation move reaches only the leader route");
+        row=Capture();var wingMove=SurfaceCommandBrokerChecks.Command(row,"follower-maneuver");wingMove.ActorId=wingId;
+        var maneuver=Apply(wingMove);
+        Check(maneuver.Stage==FeedbackStage.TaskAdmitted && ReferenceEquals(follower.Formation,group) && wing.UnitActsIndependently.Value &&
+            follower._userRoot.outConnections.Count==2 && ReferenceEquals(follower._userRoot.outConnections[1],prior),
+            "individual waypoint overrides station keeping without detaching or discarding prior route");
+        row=Capture();var pace=SurfaceCommandBrokerChecks.Command(row,"formation-pace");pace.Kind=CommandKind.SetSpeed;
+        pace.Waypoints=null;pace.NavigationPolicy=NavigationPolicy.Unspecified;pace.MovementScope=MovementScope.Formation;pace.SpeedKnots=18;
+        Check(Apply(pace).Stage==FeedbackStage.Completed && leader.Speed.CommandSpeedInKnots==18 && follower.Speed.CommandSpeedInKnots!=18,
+            "formation pace only commands the leader directly");
+        var restore=SurfaceCommandBrokerChecks.Command(row,"follower-return");restore.ActorId=wingId;restore.Kind=CommandKind.SetPlatformSetting;
+        restore.Waypoints=null;restore.NavigationPolicy=NavigationPolicy.Unspecified;restore.SettingId="return-to-station";restore.SettingValue="start";
+        var returned=Apply(restore);
+        Check(returned.Stage==FeedbackStage.Completed && returned.TaskId==maneuver.TaskId && !wing.UnitActsIndependently.Value &&
+            !follower._userRoot.outConnections.Contains(prior) && follower._userRoot.outConnections.Count==1 && leader._userRoot.outConnections.Count==1,
+            "explicit stock return clears that follower's route, retires the owned waypoint and does not touch the leader");
+    }
+
+    private static void FittedControlsAcrossDomains()
+    {
+        var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();
+        var sub=new SeaPower.Submarine();var mobile=new SeaPower.LandUnit {_isMobileAndCanMove=true};var fixedSite=new SeaPower.LandUnit();
+        side._taskforceUnits.Add(sub);side._taskforceUnits.Add(mobile);side._taskforceUnits.Add(fixedSite);
+        var tow=new SeaPower.SensorSystemSonar {_parentTowedSystem=new SeaPower.TowedSystem(),IsActiveSensor=true};
+        sub._obp._sensorSystems.Add(tow);sub._obp._towedSonarSystems.Add(tow);
+        foreach (var actor in new SeaPower.ObjectBase[]{sub,fixedSite})
+        {
+            actor.AmmunitionNameToAmmunitionDictionary.Add("fitted",new SeaPower.Ammunition {_ap=new SeaPower.AmmunitionParameters {
+                _type=actor==sub ? SeaPower.Ammunition.Type.Torpedo : SeaPower.Ammunition.Type.Missile}});
+            actor.AmmunitionAmountDictionary.Add("fitted",2);
+        }
+        var game=Assembly.GetExecutingAssembly();
+        var source=new NativePlayerObservationSource(game,"fitted-domains",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode);
+        var nav=new NativeSurfaceNavigation(game,source,true);var controls=new NativePlatformControls(game,source);var engagement=new NativeSurfaceEngagement(game,source);
+        Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,(_,_)=>true),"owned platform profile works without any surface ships");
+        var broker=new SurfaceCommandBroker(nav,engagement,controls:controls);long wall=1000;
+        ObservationEnvelope Capture()
+        {
+            var row=source.Capture(wall).Observation!;controls.ProjectCapabilities(row);nav.ProjectCapabilities(row);engagement.ProjectCapabilities(row);
+            broker.Retain(row,wall);wall+=10;return row;
+        }
+        CommandFeedback Apply(CommandEnvelope cmd)
+        {
+            Check(broker.Submit(ContractJson.Encode(cmd),wall-9).Stage==FeedbackStage.Queued && broker.ApplyNext(wall-8) &&
+                broker.TryTakeFeedback(out _),"generic command reaches the native platform path");
+            return broker.Submit(ContractJson.Encode(cmd),wall-7);
+        }
+        var snapshot=Capture();var unit=snapshot.OwnUnits[0];
+        var sensor=Array.Find(unit.PlatformControls!.Settings,s=>s.SettingId.StartsWith("sensor-",StringComparison.Ordinal))!;
+        Check(unit.Kind==UnitKind.Submarine && unit.PlatformControls.Settings.Length==4 && sensor.Value=="stowed" && sensor.Powered==false &&
+            sensor.MinimumDeployKnots==5 && sensor.MaximumDeployKnots==25,"one fitted tow, distinct native state, power and limits");
+        Check(snapshot.OwnUnits[1].Navigation.Availability==Availability.Eligible && snapshot.OwnUnits[2].Navigation.Availability!=Availability.Eligible,
+            "native mobility, not land kind, determines movement");
+        var deploy=SurfaceCommandBrokerChecks.Command(snapshot,"deploy-one");deploy.Kind=CommandKind.SetPlatformSetting;
+        deploy.NavigationPolicy=NavigationPolicy.Unspecified;deploy.Waypoints=null;deploy.SettingId=sensor.SettingId;deploy.SettingValue="deploy";
+        Check(Apply(deploy).Stage==FeedbackStage.Completed,"fitted tow requested through the device setting");
+        snapshot=Capture();sensor=Array.Find(snapshot.OwnUnits[0].PlatformControls!.Settings,s=>s.SettingId==deploy.SettingId)!;
+        Check(sensor.Powered==true && sensor.Value=="deploying","power and actual deployment state stay separate after acknowledgement");
+        var tune=SurfaceCommandBrokerChecks.Command(snapshot,"active-mode");tune.Kind=CommandKind.SetPlatformSetting;
+        tune.NavigationPolicy=NavigationPolicy.Unspecified;tune.Waypoints=null;tune.SettingId="mode-"+sensor.SettingId;tune.SettingValue="active";
+        Check(Apply(tune).Stage==FeedbackStage.Completed && tow._sonar.IsActive.Value && tow._parentTowedSystem!.TowedSystemState==SeaPower.TowedSystem.SystemState.Deploying,
+            "mode changes the selected sonar without changing deployment state");
+        for (int i=0;i<snapshot.OwnUnits.Length;i+=2)
+        {
+            var actor=snapshot.OwnUnits[i];var fire=SurfaceCommandBrokerChecks.Command(snapshot,"fitted-shot-"+i);
+            fire.ActorId=actor.ActorId;fire.Kind=CommandKind.EngageContact;fire.NavigationPolicy=NavigationPolicy.Unspecified;
+            fire.WeaponId=actor.SurfaceWeapons!.Entries[0].WeaponId;fire.Rounds=1;
+            Check(Apply(fire).Stage==FeedbackStage.TaskAdmitted,"compatible inventory on a submarine or fixed site reaches the shared native queue");
+        }
+        Check(sub._currentEngageTasks.Count==1 && fixedSite._currentEngageTasks.Count==1 && broker.TryStop(out _),
+            "separate native request ownership across domains");
+    }
+
+    private static void RadarRolesAndRelativeWaypoint()
+    {
+        var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();
+        var screen=new SeaPower.Vessel();var anchor=new SeaPower.Vessel();side._taskforceUnits.Add(screen);side._taskforceUnits.Add(anchor);
+        var a=new SeaPower.SensorSystemRadar();var b=new SeaPower.SensorSystemRadar();var s=new SeaPower.SensorSystemRadar();
+        a.IsOn.Value=true;
+        screen._obp._airSearchRadars.Add(a);screen._obp._airSearchRadars.Add(b);screen._obp._surfaceSearchRadars.Add(s);
+        screen._obp._sensorSystems.AddRange(new[]{a,b,s});
+        var prior=new SeaPower.GoToRelativePoint {_baseObject=screen};screen._userRoot.AddTaskNow(prior);
+        var priorLink=screen._userRoot.outConnections[0];
+        var game=Assembly.GetExecutingAssembly();
+        var source=new NativePlayerObservationSource(game,"screen-orders",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode);
+        var nav=new NativeSurfaceNavigation(game,source,true);var controls=new NativePlatformControls(game,source);
+        Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,(_,_)=>true),"owned screen profile selected");
+        var snapshot=source.Capture(1000).Observation!;controls.ProjectCapabilities(snapshot);nav.ProjectCapabilities(snapshot);
+        var settings=snapshot.OwnUnits[0].PlatformControls!.Settings;
+        Check(Array.Find(settings,x=>x.SettingId=="radar-air-search")!.Value=="mixed" &&
+            Array.Find(settings,x=>x.SettingId=="sensor-0")!.Choices.Length==0,"role summary and read-only individual states");
+        var enable=SurfaceCommandBrokerChecks.Command(snapshot,"radar-role");enable.Kind=CommandKind.SetPlatformSetting;
+        enable.Waypoints=null;enable.NavigationPolicy=NavigationPolicy.Unspecified;enable.SettingId="radar-air-search";enable.SettingValue="on";
+        Check(controls.TryApply(enable,out _) && a.IsOn.Value && b.IsOn.Value && !s.IsOn.Value,"bulk role changes only the addressed stock radar list");
+        enable.SettingId="sensor-2";Check(!controls.TryApply(enable,out _) && !s.IsOn.Value,"individual radar authoring is refused by the executor too");
+
+        var broker=new SurfaceCommandBroker(nav,controls:controls);broker.Retain(snapshot,1000);
+        var move=SurfaceCommandBrokerChecks.Command(snapshot,"relative");move.Waypoints=null;
+        move.RelativeWaypoint=new RelativeWaypoint {ReferenceActorId=snapshot.OwnUnits[1].ActorId,BearingDegrees=90,DistanceNauticalMiles=2,
+            RotateWithReference=true,HoldStation=true};
+        Check(broker.Submit(ContractJson.Encode(move),1001).Stage==FeedbackStage.Queued && broker.ApplyNext(1002) &&
+            broker.TryTakeFeedback(out var staged) && staged!.Stage==FeedbackStage.TaskAdmitted,"relative reference crosses the real native broker boundary");
+        var task=(SeaPower.GoToRelativePoint)((NodeCanvas.BehaviourTrees.ActionNode)screen._userRoot.outConnections[0].targetNode).task;
+        Check(ReferenceEquals(task.target.value,anchor) && Math.Abs(task.relativePosition.value.x-55.118992f)<.001f &&
+            Math.Abs(task.relativePosition.value.z)<.001f && task.rotatesWithTarget.value && !task._isReachable && !task.setHeight.value &&
+            task._timeToFollow.value==float.MaxValue && ReferenceEquals(screen._userRoot.outConnections[1],priorLink),"native rotation/hold, units and exact route preservation");
+        task.status=NodeCanvas.Framework.Status.Running;task.targetPosition.value=new SeaPower.GeoPosition(31,42);screen.CommandPosition=task.targetPosition.value;
+        Check(broker.PollNative() && broker.TryTakeFeedback(out var running) && running!.Stage==FeedbackStage.NativeTaskRunning &&
+            nav.Inspect(move.ActorId).ActiveRelativeTarget!.LongitudeDegrees==42,"report native last commanded target, not a host calculation");
+        anchor.Owned=false;
+        Check(broker.PollNative() && broker.TryTakeFeedback(out var lost) && lost!.InterruptionCheck=="relative_anchor_unavailable" &&
+            lost.ReasonCode=="native_interruption_exact_task_released" && screen._userRoot.outConnections.Count==1 &&
+            ReferenceEquals(screen._userRoot.outConnections[0],priorLink),"loss of anchor releases only the exact relative task");
+        anchor.Owned=true;
+        move.RelativeWaypoint.BearingDegrees=0;move.RelativeWaypoint.DistanceNauticalMiles=6;
+        move.RelativeWaypoint.RotateWithReference=false;move.RelativeWaypoint.HoldStation=false;
+        Check(nav.TryStart(snapshot.SceneGeneration,move.ActorId,null,out _,out _,relative:move.RelativeWaypoint),"stock-chart true bearing waypoint admitted");
+        var fixedOffset=(SeaPower.GoToRelativePoint)((NodeCanvas.BehaviourTrees.ActionNode)screen._userRoot.outConnections[0].targetNode).task;
+        // The authored chart's x axis is latitude. A six-mile northward instrument point is +0.1 in that chart.
+        Check(!fixedOffset.rotatesWithTarget.value && fixedOffset._isReachable && Math.Abs(fixedOffset.relativePosition.value.x-.1f)<.00001f &&
+            fixedOffset.relativePosition.value.z==0,"true frame is projected once through native chart conversion, not the heading-frame vector");
+        Check(nav.TryStopOwned(move.ActorId,out _),"fixed relative waypoint is exactly cancellable");
     }
 }

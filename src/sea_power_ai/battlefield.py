@@ -9,10 +9,10 @@ TRACK_STATE = ('unknown', 'tracking', 'dormant', 'lost')
 UNIT_KIND = ('unknown', 'surface', 'submarine', 'aircraft', 'helicopter', 'land')
 
 ACTION_NOTES = {
-    'navigate': 'Insert one native waypoint without clearing the route. Destination can be coordinates, an area center or a positioned track.',
+    'navigate': 'Insert one native waypoint. Use the advertised movement_scope: formation addresses the leader; unit lets a follower maneuver without leaving formation. A relative_actor destination follows another owned unit. The true frame uses a fixed chart offset; heading rotates with the reference unit. hold_station keeps the native waypoint after arrival until released. It does not force the ship’s facing.',
     'release': 'Cancel only the native waypoint or engagement returned by this program. Does not recall a launched weapon.',
-    'set_speed': 'Set commanded knots. Native reactions may temporarily change actual speed.',
-    'set_setting': 'Use an owned setting or sensor ID and one of its listed choices. Check the next report for effect.',
+    'set_speed': 'Set commanded knots using the advertised movement_scope. Formation speed commands the leader’s pace, not each follower’s actual speed. Following units take their pace from native station keeping.',
+    'set_setting': 'Use an owned setting or sensor ID and one of its listed choices. Use air/surface search role settings for radars; individual radar rows are read-only. Deployment controls have deploy/retract choices; powered and deployment state can differ. Check the next report for effect.',
     'mark_contact': 'Change a live track on your side’s native plot to friendly, neutral or hostile. This can affect native automatic engagements; track_marks are only your private notes.',
     'radio_identify': 'Hail up to eight listed tracks in one call. Each target gets one attempt per scenario, even after re-tracking. Outcomes are per track; a reply is not necessarily identification and the call can disclose the caller.',
     'engage_contact': 'Use a positioned track and owned weapon. You decide probable hostility; the native report need not say hostile. A gun window uses rounds=1; other weapons use salvo size. Scheduling is not a hit.',
@@ -22,12 +22,14 @@ ACTION_NOTES = {
     'visual_identify': 'Start native visual identification of a positioned track when no other native order is active. Check later reports; the order is not a cancellable queue task.',
     'jam_point': 'Request native ECM toward a geographic point when the platform has ECM. This is a persistent native setting, not a cancellable queue task.',
     'launch_aircraft': 'Send an exact type, loadout ID and count to the native flight deck. Acknowledgement means queued, not airborne. Launched units get their own actor IDs and available actions.',
+    'cancel_launch': 'Cancel only an exact owned pending launch using its ID in the deck report. It may take time to disappear; this does not recall airborne aircraft.',
     'set_height': 'Select an advertised stock altitude preset for an airborne owned aircraft.',
     'set_depth': 'Select an advertised stock depth preset, such as periscope or below-layer. The game resolves local limits.',
     'silent_running': 'Toggle the submarine’s native Cavitation Forbidden setting. Does not change EMCON.',
     'set_doctrine': 'Set native weapons posture for this owned unit: hold, tight or free.',
-    'return_to_station': 'Return an owned formation follower to its native station.',
-    'cancel_action': 'End only the last owned aircraft waypoint, visual identification order, or manual jam. Use release for exact owned surface queue tasks.',
+    'return_to_station': 'Replace only this follower’s waypoint queue with the stock return to its assigned station. Acknowledgement does not mean it is on station.',
+    'return_to_base': 'Request stock recovery for an airborne aircraft at its assigned owned deck or native recovery point. Acknowledgement does not mean it landed.',
+    'cancel_action': 'End an owned visual identification order or manual jam. Use release for exact owned waypoint or engagement tasks.',
 }
 
 
@@ -52,9 +54,11 @@ def unit_view(unit, motion, actions):
                 commanded_speed_knots=controls.get('command_speed_knots'), maximum_speed_knots=unit['maximum_speed_knots'],
                 activity=controls.get('activity',tactical.get('activity')), waypoints=controls.get('waypoints',tactical.get('waypoints')),
                 **{k:v for k,v in tactical.items() if k not in ('activity','waypoints','native_actions')},
-                settings=[s for s in settings if not s['setting_id'].startswith('sensor-')] if settings is not None else None,
-                sensors=[s for s in settings if s['setting_id'].startswith('sensor-')] if settings is not None else None,
+                 settings=[s for s in settings if not s['setting_id'].startswith(('sensor-','mode-sensor-','radar-'))] if settings is not None else None,
+                 sensors=[s for s in settings if s['setting_id'].startswith(('sensor-','mode-sensor-','radar-'))] if settings is not None else None,
                  weapons=known_entries(unit.get('surface_weapons')), available_actions=actions,
+                 **({'active_waypoint':controls['active_waypoint']} if 'active_waypoint' in controls else {}),
+                 **({'movement_scope':'formation' if unit.get('formation_control')==2 else 'unit'} if set(actions).intersection(('navigate','set_speed')) else {}),
                  **({'engagement_requests_remaining':unit['surface_weapons']['remaining_request_budget']} if 'surface_weapons' in unit else {}))
 
 
@@ -91,7 +95,8 @@ def battlefield_review(theater, snapshot, groups, motion, changes, events):
     plot_motion = {fact['track_id']: fact for fact in theater.contact_motion.facts(snapshot)}
     contacts = [contact_view(c, plot_motion.get(c['track_id'], {}), theater.track_marks) for c in snapshot['contacts']]
     own = {u['actor_id']: u for u in snapshot['own_units']}
-    by_group = [dict(group_id=scope.group_id, supported_actions=sorted(scope.operations), units=[
+    assigned=theater._assignments()
+    by_group = [dict(group_id=scope.group_id, assigned=scope.group_id in assigned, supported_actions=sorted(scope.operations), units=[
         unit_view(own[actor], own_motion.get(actor, {}), sorted(op for op in scope.operations if api.available(op, actor, snapshot)))
         for actor in sorted(scope.actors)]) for scope in groups.values()]
     opening = theater.opening_briefing(snapshot)
@@ -114,7 +119,8 @@ def battlefield_review(theater, snapshot, groups, motion, changes, events):
         own_weapons_in_flight=snapshot.get('own_weapons_in_flight'),
         battlefield_events=None if weapon_events is None else [e for e in weapon_events if e['sequence']>theater.last_battlefield_event],
         omitted_battlefield_events=max(0,weapon_events[0]['sequence']-theater.last_battlefield_event-1) if weapon_events else 0,
-        orders=dict(programs=active, pending_replacements=[dict(group_id=p.group_id, program_id=p.program_id, version=p.version, purpose=p.purpose) for p in theater.replacements.values()],
+        orders=dict(programs=active, pending_replacements=[dict(group_id=p.group_id, program_id=p.program_id, version=p.version, purpose=p.purpose,
+                     actor_ids=list(p.actor_ids)) for p in theater.replacements.values()],
                     issued_waypoints=[f for e in theater.executions.values() for f in api.active_navigation_facts(snapshot, e, motion)]),
         changes=dict(contacts=changes, events=events[-16:]),
         actions=capabilities,

@@ -67,7 +67,7 @@ public sealed class NativePlayerObservationSource
     private readonly PlayerPlotSignalReader signals;
     private readonly PlayerPlotMotionReader motion;
     private readonly NativeOwnUnitIdentityReader ownIdentity;
-    private readonly Type vessel, submarine, aircraft, helicopter;
+    private readonly Type vessel, submarine, aircraft, helicopter, landUnit;
     private Dictionary<object, string> actorIds = new Dictionary<object, string>(IdentityComparer.Instance);
     private Dictionary<string,object> reportedContacts=new Dictionary<string,object>(StringComparer.Ordinal);
     private object? activeSide, activePlot;
@@ -117,7 +117,7 @@ public sealed class NativePlayerObservationSource
         if (tuplePoint.ValueType!=geo || ownPosition.ValueType!=geo) throw new InvalidOperationException("unsupported_position_shape");
         subAi=Bind(Type(game,"DM"),"_subAIAppliesToPlayer");aircraftAi=Bind(Type(game,"DM_TestTools"),"_aircraftAIWorksForPlayer");
         experimentalAir=Bind(globals,"useExperimentalAircraftAI");advancedEvasion=Bind(globals,"useAdvancedEvasion");
-        vessel=Type(game,"Vessel");submarine=Type(game,"Submarine");aircraft=Type(game,"Aircraft");helicopter=Type(game,"Helicopter");
+        vessel=Type(game,"Vessel");submarine=Type(game,"Submarine");aircraft=Type(game,"Aircraft");helicopter=Type(game,"Helicopter");landUnit=Type(game,"LandUnit");
         classifications=new PlayerPlotClassificationReader(game);
         signals=new PlayerPlotSignalReader(game);
         motion=new PlayerPlotMotionReader(game);
@@ -189,9 +189,9 @@ public sealed class NativePlayerObservationSource
         if (lat < -90 || lat > 90 || lon < -180 || lon > 180) throw new InvalidOperationException("invalid_native_position");
         return new GeoPoint {LatitudeDegrees=lat,LongitudeDegrees=lon};
     }
-    private UnitKind Kind(object value) => helicopter.IsInstanceOfType(value) ? UnitKind.Helicopter :
+    internal UnitKind Kind(object value) => helicopter.IsInstanceOfType(value) ? UnitKind.Helicopter :
         submarine.IsInstanceOfType(value) ? UnitKind.Submarine : vessel.IsInstanceOfType(value) ? UnitKind.Surface :
-        aircraft.IsInstanceOfType(value) ? UnitKind.Aircraft : UnitKind.Unknown;
+        aircraft.IsInstanceOfType(value) ? UnitKind.Aircraft : landUnit.IsInstanceOfType(value) ? UnitKind.Land : UnitKind.Unknown;
     internal bool IsAircraft(object value) => aircraft.IsInstanceOfType(value) || helicopter.IsInstanceOfType(value);
     internal bool IsSurfaceShip(object value)=>Kind(value)==UnitKind.Surface;
     private static ActionCapability Unsupported() => new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};

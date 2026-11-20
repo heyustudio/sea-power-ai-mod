@@ -16,7 +16,7 @@ from .surface_bridge import GUN_WINDOW_SIM_S
 
 PLATFORM_ENGAGEMENTS=('attack','engage_point','launch_weapon')
 PLATFORM_ORDERS=('visual_identify','jam_point','mark_contact')
-AUX_ORDERS=('launch_aircraft','set_height','set_depth','silent_running','return_to_station','cancel_action','set_doctrine')
+AUX_ORDERS=('launch_aircraft','cancel_launch','set_height','set_depth','silent_running','return_to_station','return_to_base','cancel_action','set_doctrine')
 ENGAGEMENTS=('engage_estimate','engage_contact',*PLATFORM_ENGAGEMENTS)
 OPERATIONS=('navigate','release',*ENGAGEMENTS,*PLATFORM_ORDERS,*AUX_ORDERS,'radio_identify','set_speed','set_setting')
 RADIO_OUTCOMES=('unavailable','communication_failed','no_response','refused','reply_received','effects_unconfirmed','already_attempted')
@@ -49,9 +49,13 @@ class Scope:
     maximum_engagement_rounds:int=1
     gun_weapons:frozenset[tuple[str,str]]=frozenset()
     settings:frozenset[tuple[str,str]]=frozenset()
+    setting_values:frozenset[tuple[str,str,str]]=frozenset()
     aircraft_loadouts:frozenset[tuple[str,str,str]]=frozenset()
+    pending_launches:frozenset[tuple[str,str]]=frozenset()
     vertical_presets:frozenset[tuple[str,str]]=frozenset()
     batch_radio:bool=False
+    formation_leaders:frozenset[str]=frozenset()
+    relative_anchors:frozenset[str]=frozenset()
 
 
 @dataclass(frozen=True)
@@ -69,6 +73,20 @@ class PointRef:
         areas=snapshot.get('mission_areas',{})
         if not areas.get('known'):return None
         return next((area['center'] for area in areas['entries'] if area['area_id']==self.area_id),None)
+
+
+@dataclass(frozen=True)
+class RelativeRef:
+    reference_actor_id:str
+    bearing_deg:float
+    distance_nmi:float
+    rotate_with_reference:bool
+    hold_station:bool
+
+    def resolve(self,snapshot):
+        if not any(u['actor_id']==self.reference_actor_id for u in snapshot['own_units']):return None
+        return {'relative_waypoint':dict(reference_actor_id=self.reference_actor_id,bearing_deg=self.bearing_deg,distance_nmi=self.distance_nmi,
+                                         rotate_with_reference=self.rotate_with_reference,hold_station=self.hold_station)}
 
 
 @dataclass(frozen=True)
@@ -92,7 +110,7 @@ class Node:
     steps:tuple[Node,...]=()
     operation:str=''
     actor_id:str=''
-    destination:PointRef|None=None
+    destination:PointRef|RelativeRef|None=None
     result:str=''
     task_result:str=''
     predicate:Predicate|None=None
@@ -109,6 +127,7 @@ class Node:
     setting_value:str=''
     aircraft_id:str=''
     loadout_id:str=''
+    movement_scope:str='unit'
 
 
 @dataclass(frozen=True)
@@ -153,7 +172,7 @@ def compile_program(raw,scope:Scope)->Program:
     _name(data['program_id'])
     if data['group_id']!=scope.group_id:raise ProgramError('program_group_not_grounded')
     actors=data['actor_ids'];requirements=data['requirements']
-    if type(actors) is not list or not 1<=len(actors)<=8 or any(not token(a) or a not in scope.actors for a in actors) or len(set(actors))!=len(actors):raise ProgramError('program_actor_not_grounded')
+    if type(actors) is not list or not actors or any(not token(a) or a not in scope.actors for a in actors) or len(set(actors))!=len(actors):raise ProgramError('program_actor_not_grounded')
     if type(requirements) is not list or len(requirements)>len(OPERATIONS) or any(type(op) is not str or op not in OPERATIONS or op not in scope.operations for op in requirements) or len(set(requirements))!=len(requirements):raise ProgramError('unsupported_program_requirement')
     if type(data['purpose']) is not str or not data['purpose'].strip() or len(data['purpose'])>2048:raise ProgramError('bounded_program_purpose_required')
     results={};references=[];used=set();nodes=0
@@ -173,6 +192,15 @@ def compile_program(raw,scope:Scope)->Program:
         _fields(value,('kind','area_id'))
         if value['kind']!='area_center' or _name(value['area_id']) not in scope.areas:raise ProgramError('area_not_grounded')
         return PointRef('area_center',area_id=value['area_id'])
+    def destination(value,owner,operation):
+        if operation!='navigate' or type(value) is not dict or value.get('kind')!='relative_actor':return point(value)
+        _fields(value,('kind','reference_actor_id','bearing_deg','distance_nmi','bearing_frame','hold_station'))
+        reference=_name(value['reference_actor_id']);bearing=value['bearing_deg'];distance=value['distance_nmi']
+        if reference==owner or reference not in scope.relative_anchors:raise ProgramError('relative_anchor_not_grounded')
+        if not number(bearing) or not 0<=bearing<360 or not number(distance) or not 0<distance<=100 or \
+                value['bearing_frame'] not in ('true','heading') or type(value['hold_station']) is not bool:
+            raise ProgramError('invalid_relative_waypoint')
+        return RelativeRef(reference,bearing,distance,value['bearing_frame']=='heading',value['hold_station'])
     def predicate(value):
         if type(value) is not dict:raise ProgramError('invalid_program_condition')
         kind=value.get('kind')
@@ -218,7 +246,7 @@ def compile_program(raw,scope:Scope)->Program:
         kind=value.get('type')
         if kind=='sequence':
             _fields(value,('type','steps'))
-            if type(value['steps']) is not list or len(value['steps'])>16:raise ProgramError('program_sequence_limit')
+            if type(value['steps']) is not list:raise ProgramError('program_sequence_limit')
             return Node(kind,steps=tuple(node(step,depth+1) for step in value['steps']))
         if kind=='call':
             operation=value.get('operation')
@@ -227,21 +255,31 @@ def compile_program(raw,scope:Scope)->Program:
                 'engage_estimate':('track_id','weapon_id','rounds'),'engage_contact':('track_id','weapon_id','rounds'),
                 'attack':('track_id',),'engage_point':('destination','weapon_id','rounds'),'launch_weapon':('weapon_id',),'radio_identify':('track_id',),
                 'visual_identify':('track_id',),'jam_point':('destination',),'mark_contact':('track_id','affiliation'),
-                'launch_aircraft':('aircraft_id','loadout_id','count'),'set_height':('preset',),'set_depth':('preset',),
-                'silent_running':('value',),'return_to_station':(),'cancel_action':('action',),'set_doctrine':('value',)}
+                'launch_aircraft':('aircraft_id','loadout_id','count'),'cancel_launch':('launch_id',),'set_height':('preset',),'set_depth':('preset',),
+                'silent_running':('value',),'return_to_station':(),'return_to_base':(),'cancel_action':('action',),'set_doctrine':('value',)}
             if operation=='radio_identify' and scope.batch_radio and 'track_ids' in value:operands['radio_identify']=('track_ids',)
+            movement_scope='unit'
+            if operation in ('navigate','set_speed') and 'movement_scope' in value:
+                movement_scope=value['movement_scope']
+                if movement_scope not in ('unit','formation'):raise ProgramError('invalid_movement_scope')
+                operands[operation]+= ('movement_scope',)
             names=('type','operation','result')+(('task_result',) if operation=='release' else ('actor_id',*operands[operation]))
             _fields(value,names)
             result=_name(value['result'])
             if result in results:raise ProgramError('duplicate_program_result')
             results[result]=operation;used.add(operation)
-            if operation in ('navigate','jam_point'):return Node(kind,operation=operation,actor_id=actor(value['actor_id']),destination=point(value['destination']),result=result)
+            if operation in ('navigate','set_speed') and (movement_scope=='formation')!=(actor(value['actor_id']) in scope.formation_leaders):
+                raise ProgramError('movement_scope_not_grounded')
+            if operation in ('navigate','jam_point'):
+                owner=actor(value['actor_id'])
+                return Node(kind,operation=operation,actor_id=owner,destination=destination(value['destination'],owner,operation),result=result,movement_scope=movement_scope)
             if operation=='set_speed':
                 if not number(value['speed_knots']) or abs(value['speed_knots'])>3.4028234e38:raise ProgramError('invalid_speed')
-                return Node(kind,operation=operation,actor_id=actor(value['actor_id']),speed_knots=value['speed_knots'],result=result)
+                return Node(kind,operation=operation,actor_id=actor(value['actor_id']),speed_knots=value['speed_knots'],result=result,movement_scope=movement_scope)
             if operation=='set_setting':
                 owner=actor(value['actor_id'])
                 if (owner,_name(value['setting_id'])) not in scope.settings:raise ProgramError('setting_not_grounded')
+                if scope.setting_values and (owner,value['setting_id'],_name(value['value'])) not in scope.setting_values:raise ProgramError('setting_value_not_grounded')
                 return Node(kind,operation=operation,actor_id=owner,setting_id=value['setting_id'],setting_value=_name(value['value']),result=result)
             if operation=='radio_identify':
                 if 'track_ids' in value:
@@ -266,6 +304,9 @@ def compile_program(raw,scope:Scope)->Program:
                     setting=_name(value['preset'])
                     if (owner,setting) not in scope.vertical_presets or (operation=='set_height')!=setting.startswith('height-'):
                         raise ProgramError('vertical_preset_not_grounded')
+                elif operation=='cancel_launch':
+                    setting=_name(value['launch_id'])
+                    if (owner,setting) not in scope.pending_launches:raise ProgramError('pending_launch_not_grounded')
                 elif operation=='silent_running':
                     setting=value['value']
                     if setting not in ('on','off'):raise ProgramError('invalid_silent_running_setting')
@@ -274,7 +315,7 @@ def compile_program(raw,scope:Scope)->Program:
                     if setting not in ('hold','tight','free'):raise ProgramError('invalid_weapon_posture')
                 elif operation=='cancel_action':
                     setting=value['action']
-                    if setting not in ('waypoint','visual_identify','jam'):raise ProgramError('invalid_cancel_action')
+                    if setting not in ('visual_identify','jam'):raise ProgramError('invalid_cancel_action')
                 else:setting='start'
                 return Node(kind,operation=operation,actor_id=owner,result=result,setting_value=setting)
             if operation in ENGAGEMENTS:
@@ -329,6 +370,7 @@ class OperationResult:
     reason:str=''
     target_result:str=''
     issued_destination:PointRef|None=None
+    issued_relative:dict|None=None
     issued_sim_s:float|None=None
     resource_released:bool=False
     radio_outcome:str|None=None
@@ -373,7 +415,8 @@ class Execution:
             self.owned.pop(result.task_id,None)
             for other in self.results.values():
                 if other.task_id==result.task_id:
-                    other.state='cancelled' if event.state=='cancelled' else event.state;other.reason=event.reason;other.resource_released=True
+                    other.state='cancelled' if event.state=='cancelled' or (result.operation=='return_to_station' and other is not result) else event.state
+                    other.reason=event.reason;other.resource_released=True
         if event.state!='pending' and self.pending==event.command_id:self.pending=None
         self._event('native_result',command_id=event.command_id,state=event.state,reason=event.reason)
         if event.state=='interrupted':
@@ -423,16 +466,19 @@ class Execution:
         if destination is None or unit.get('position') is None:return None
         return distance_nmi(unit['position'],destination)<=predicate.radius_nmi
 
-    def _issue(self,operation,actor,operand,result_name,snapshot,target_result='',cleanup=False):
+    def _issue(self,operation,actor,operand,result_name,snapshot,target_result='',cleanup=False,movement_scope=None):
         # Cleanup has one reserved attempt per accepted resource; it cannot be starved by
         # the ordinary command budget. Native resources are themselves bounded by that budget.
         if not cleanup and not self.platform and self.ordinary_commands>=self.max_commands:
             self.stop('program_budget_exceeded');return None
         command_id='program-'+self.execution_id+'-'+str(self.command_count+1)
-        message=self.api.prepare(operation,actor,operand,command_id,snapshot)
+        scope_args={} if movement_scope is None else {'movement_scope':movement_scope}
+        message=self.api.prepare(operation,actor,operand,command_id,snapshot,**scope_args)
         result=OperationResult(operation,actor,command_id,task_id=operand if operation=='release' else None,target_result=target_result)
         if operation=='navigate':
-            result.issued_destination=PointRef('coordinates',operand['latitude_deg'],operand['longitude_deg']);result.issued_sim_s=snapshot['simulation_s']
+            if 'relative_waypoint' in operand:result.issued_relative=dict(operand['relative_waypoint'])
+            else:result.issued_destination=PointRef('coordinates',operand['latitude_deg'],operand['longitude_deg'])
+            result.issued_sim_s=snapshot['simulation_s']
         if result_name is not None:self.results[result_name]=result
         self.commands[command_id]=result;self.pending=command_id;self.command_count+=1
         if not cleanup:
@@ -482,6 +528,8 @@ class Execution:
             if not self.stack:
                 if engaging_actors:
                     self.blocked={'operation':'engagement','reason':'waiting_for_native_handoff'};return None
+                if any(r.issued_relative and r.issued_relative['hold_station'] and r.task_id in self.owned for r in self.results.values()):
+                    self.blocked={'operation':'navigate','reason':'holding_relative_station'};return None
                 failed=self.platform and any(r.state=='rejected' for r in self.results.values())
                 self.phase='stopping';self.reason='steps_finished_with_rejections' if failed else 'program_steps_finished';self.final_phase='failed' if failed else 'completed'
                 return self._cleanup(snapshot,now_ms)
@@ -540,9 +588,10 @@ class Execution:
             if self.platform and self.commands_by_unit.get(actor,0)>=self.max_commands:
                 self.results[node.result]=OperationResult(node.operation,actor,'',state='rejected',reason='unit_program_command_budget_exceeded')
                 self.stack.pop();continue
-            if self.api.available(node.operation,actor,snapshot) is not True:
+            scope_args={'movement_scope':node.movement_scope} if self.platform and node.operation in ('navigate','set_speed') else {}
+            if self.api.available(node.operation,actor,snapshot,**scope_args) is not True:
                 self.blocked={'operation':node.operation,'actor_id':actor,'reason':'native_action_unavailable'};return None
-            message=self._issue(node.operation,actor,operand,node.result,snapshot,node.task_result)
+            message=self._issue(node.operation,actor,operand,node.result,snapshot,node.task_result,**scope_args)
             if message is not None:self.stack.pop()
             return message
         return None
@@ -575,6 +624,10 @@ def program_schema(*,maximum_engagement_rounds=1,battlefield=False):
     def const(value):return {'type':'string','enum':[value]}
     name={'type':'string','maxLength':128};point={'$ref':'#/$defs/point'};predicate={'$ref':'#/$defs/predicate'};node={'$ref':'#/$defs/node'}
     rounds={'type':'integer','enum':list(range(1,maximum_engagement_rounds+1))}
+    movement={'movement_scope':{'type':'string','enum':['unit','formation']}} if battlefield else {}
+    navigation_destination={'anyOf':[point,obj({'kind':const('relative_actor'),'reference_actor_id':name,
+        'bearing_deg':{'type':'number','minimum':0,'maximum':359.999999},'distance_nmi':{'type':'number','minimum':.001,'maximum':100},
+        'bearing_frame':{'type':'string','enum':['true','heading']},'hold_station':{'type':'boolean'}})]} if battlefield else point
     ops=OPERATIONS if battlefield else tuple(op for op in OPERATIONS if op not in (*PLATFORM_ENGAGEMENTS,*PLATFORM_ORDERS,*AUX_ORDERS))
     definitions={
         'point':{'anyOf':[obj({'kind':const('coordinates'),'latitude_deg':{'type':'number','minimum':-90,'maximum':90},'longitude_deg':{'type':'number','minimum':-180,'maximum':180}}),obj({'kind':const('area_center'),'area_id':name}),obj({'kind':const('contact_estimate'),'track_id':name})]},
@@ -587,13 +640,13 @@ def program_schema(*,maximum_engagement_rounds=1,battlefield=False):
             obj({'kind':const('radio_outcome'),'result':name,'outcome':{'type':'string','enum':list(RADIO_OUTCOMES)},**({'track_id':name} if battlefield else {})}),
             obj({'kind':const('action_available'),'actor_id':name,'operation':{'type':'string','enum':list(ops)}})]},
         'node':{'anyOf':[
-            obj({'type':const('sequence'),'steps':{'type':'array','items':node,'maxItems':16}}),
-            obj({'type':const('call'),'operation':const('navigate'),'actor_id':name,'destination':point,'result':name}),
+             obj({'type':const('sequence'),'steps':{'type':'array','items':node}}),
+             obj({'type':const('call'),'operation':const('navigate'),'actor_id':name,'destination':navigation_destination,'result':name,**movement}),
             obj({'type':const('call'),'operation':const('engage_estimate'),'actor_id':name,'track_id':name,'weapon_id':name,'rounds':{'type':'integer','enum':[1]},'result':name}),
             obj({'type':const('call'),'operation':const('engage_contact'),'actor_id':name,'track_id':name,'weapon_id':name,'rounds':rounds,'result':name}),
              obj({'type':const('call'),'operation':const('radio_identify'),'actor_id':name,'result':name,
                   **({'track_ids':{'type':'array','items':name,'minItems':1,'maxItems':8}} if battlefield else {'track_id':name})}),
-             obj({'type':const('call'),'operation':const('set_speed'),'actor_id':name,'speed_knots':{'type':'number'},'result':name}),
+              obj({'type':const('call'),'operation':const('set_speed'),'actor_id':name,'speed_knots':{'type':'number'},'result':name,**movement}),
              obj({'type':const('call'),'operation':const('set_setting'),'actor_id':name,'setting_id':name,'value':name,'result':name}),
             obj({'type':const('call'),'operation':const('release'),'task_result':name,'result':name}),
              obj({'type':const('wait'),'until':predicate,'timeout_sim_s':{'type':'number','minimum':.001,'maximum':MAX_WAIT_SIM_S}}),
@@ -604,14 +657,15 @@ def program_schema(*,maximum_engagement_rounds=1,battlefield=False):
                 obj({'type':const('call'),'operation':const('launch_weapon'),'actor_id':name,'weapon_id':name,'result':name}),
                 obj({'type':const('call'),'operation':const('visual_identify'),'actor_id':name,'track_id':name,'result':name}),
                 obj({'type':const('call'),'operation':const('mark_contact'),'actor_id':name,'track_id':name,'affiliation':{'type':'string','enum':list(REPORTED_AFFILIATIONS)},'result':name}),
-                obj({'type':const('call'),'operation':const('launch_aircraft'),'actor_id':name,'aircraft_id':name,'loadout_id':name,'count':{'type':'integer','minimum':1,'maximum':16},'result':name}),
+                 obj({'type':const('call'),'operation':const('launch_aircraft'),'actor_id':name,'aircraft_id':name,'loadout_id':name,'count':{'type':'integer','minimum':1,'maximum':16},'result':name}),
+                 obj({'type':const('call'),'operation':const('cancel_launch'),'actor_id':name,'launch_id':name,'result':name}),
                 *[obj({'type':const('call'),'operation':const(op),'actor_id':name,'preset':name,'result':name}) for op in ('set_height','set_depth')],
                 obj({'type':const('call'),'operation':const('silent_running'),'actor_id':name,'value':{'type':'string','enum':['on','off']},'result':name}),
                 obj({'type':const('call'),'operation':const('set_doctrine'),'actor_id':name,'value':{'type':'string','enum':['hold','tight','free']},'result':name}),
-                obj({'type':const('call'),'operation':const('return_to_station'),'actor_id':name,'result':name}),
-                obj({'type':const('call'),'operation':const('cancel_action'),'actor_id':name,'action':{'type':'string','enum':['waypoint','visual_identify','jam']},'result':name}),
+                 *[obj({'type':const('call'),'operation':const(op),'actor_id':name,'result':name}) for op in ('return_to_station','return_to_base')],
+                 obj({'type':const('call'),'operation':const('cancel_action'),'actor_id':name,'action':{'type':'string','enum':['visual_identify','jam']},'result':name}),
                 obj({'type':const('call'),'operation':const('jam_point'),'actor_id':name,'destination':point,'result':name})] if battlefield else [])]}}
     result=obj({'format_version':{'type':'integer','enum':[1]},'program_id':name,'version':{'type':'integer','minimum':1},'group_id':name,
-        'actor_ids':{'type':'array','items':name,'minItems':1,'maxItems':8},'purpose':{'type':'string','maxLength':2048},
+         'actor_ids':{'type':'array','items':name,'minItems':1},'purpose':{'type':'string','maxLength':2048},
         'requirements':{'type':'array','items':{'type':'string','enum':list(ops)},'maxItems':len(ops)},'body':node})
     result['$defs']=definitions;return result

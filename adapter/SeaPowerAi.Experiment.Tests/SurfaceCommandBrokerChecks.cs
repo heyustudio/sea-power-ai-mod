@@ -98,7 +98,7 @@ public static class SurfaceCommandBrokerChecks
         }
         foreach (Action<SeaPower.Vessel,NativePlayerObservationSource> change in new Action<SeaPower.Vessel,NativePlayerObservationSource>[] {
             (_,s)=>s.Invalidate(),(s,_)=>s.Owned=false,(s,_)=>s.StateMachine.CurrentState=new object(),(s,_)=>s._playerCommandOverride=true,
-            (s,_)=>s.Formation=new object(),(_,s)=>SeaPower.GameTime.missionElapsedTime=41,(_,s)=>SeaPower.Globals.useAdvancedEvasion=false,
+            (s,_)=>s.Formation=new SeaPower.UnitFormation(),(_,s)=>SeaPower.GameTime.missionElapsedTime=41,(_,s)=>SeaPower.Globals.useAdvancedEvasion=false,
             (_,s)=>SeaPower.OptionsManager.UseNatoNames=false,(_,s)=>SeaPower.IniHandler.CacheVersion++})
         {
             (ship,source,broker,snapshot)=World();command=Command(snapshot);Submit(broker,command);change(ship,source);

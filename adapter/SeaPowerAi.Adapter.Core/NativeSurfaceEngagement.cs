@@ -41,7 +41,7 @@ public sealed class NativeSurfaceEngagement
     private const string MainGunAmmo="usn_cal_127mm";
     private readonly NativePlayerObservationSource source;
     private readonly Type vessel,submarine,defaultState;
-    private readonly Member controllable,hasControl,formation,manual,stateMachine,currentState,course,courseValue,currentOrder,orderValue,orderType,
+    private readonly Member controllable,hasControl,destroyed,formation,manual,stateMachine,currentState,course,courseValue,currentOrder,orderValue,orderType,
         ammunition,ammunitionCount,entryKey,entryValue,parameters,ammoType,targetType,label,queue,shots,requestUid,center;
     private readonly object missileType,surfaceTarget,airTarget;
     private readonly Member? hasSecondaryTarget,secondaryTarget;
@@ -72,7 +72,7 @@ public sealed class NativeSurfaceEngagement
         this.source=source;
         Type actor=game.GetType("SeaPower.ObjectBase",true)!,ammo=game.GetType("SeaPower.Ammunition",true)!,request=game.GetType("SeaPower.EngageTask",true)!;
         vessel=game.GetType("SeaPower.Vessel",true)!;submarine=game.GetType("SeaPower.Submarine",true)!;defaultState=game.GetType("VesselStates.Default",true)!;
-        controllable=Bind(actor,"IsControllable");hasControl=Bind(actor,"HasControl");formation=Bind(actor,"Formation");manual=Bind(actor,"_playerCommandOverride");
+        controllable=Bind(actor,"IsControllable");hasControl=Bind(actor,"HasControl");destroyed=Bind(actor,"IsDestroyed");formation=Bind(actor,"Formation");manual=Bind(actor,"_playerCommandOverride");
         stateMachine=Bind(actor,"StateMachine");currentState=Bind(stateMachine.ValueType,"CurrentState");course=Bind(actor,"CourseCommand");courseValue=Bind(course.ValueType,"Value");
         currentOrder=Bind(actor,"CurrentOrder");orderValue=Bind(currentOrder.ValueType,"Value");orderType=Bind(orderValue.ValueType,"OrderType");
         ammunition=Bind(actor,"AmmunitionNameToAmmunitionDictionary");ammunitionCount=Bind(ammunition.ValueType,"Count");
@@ -137,13 +137,14 @@ public sealed class NativeSurfaceEngagement
         if (source.SurfaceEngagementMode==null) return null;
         object? value=source.ResolveControlledActor(scene,actor);reason="stale_or_foreign_actor";
         if (value==null) return null;
+        if (PlatformCommand && source.CommandsOwnedPlatform(scene)) return source.Kind(value)!=UnitKind.Unknown ? value : null;
         if (PlatformCommand && source.IsAircraft(value)) return value;
         reason="independent_surface_actor_required";
         return source.CommandsSurfaceActor(scene,actor) && vessel.IsInstanceOfType(value) && !submarine.IsInstanceOfType(value) ? value : null;
     }
     private string? Preflight(object actor)
     {
-        if (!(bool)controllable.Read(actor)! || !(bool)hasControl.Read(actor)!) return "actor_not_controllable";
+        if ((bool)destroyed.Read(actor)! || !(bool)controllable.Read(actor)! || !(bool)hasControl.Read(actor)!) return "actor_not_controllable";
         if (PlatformCommand && source.IsAircraft(actor))
             return (bool)(helicopter!.IsInstanceOfType(actor) ? helicopterAirborne : airborne)!.Read(actor)! ? null : "aircraft_not_airborne";
         if (PlatformCommand) return null; // Temporary tactical movement states do not prohibit weapon requests.
@@ -341,14 +342,17 @@ public sealed class NativeSurfaceEngagement
         if (source.SurfaceEngagementMode==null) return;
         foreach (var actor in observation.OwnUnits)
         {
+            bool ownedPlatform=PlatformCommand && source.CommandsOwnedPlatform(observation.SceneGeneration);
             bool air=PlatformCommand && actor.Kind is UnitKind.Aircraft or UnitKind.Helicopter;
-            if (!air && (actor.Kind!=UnitKind.Surface || !source.CommandsSurfaceActor(observation.SceneGeneration,actor.ActorId))) continue;
-            actor.SurfaceWeapons=CaptureWeapons(observation.SceneGeneration,actor.ActorId);
+            if (ownedPlatform ? actor.Kind==UnitKind.Unknown : !air && (actor.Kind!=UnitKind.Surface || !source.CommandsSurfaceActor(observation.SceneGeneration,actor.ActorId))) continue;
+            var inventory=CaptureWeapons(observation.SceneGeneration,actor.ActorId);
+            if (ownedPlatform && inventory.Known && inventory.Entries.Length==0 && !owned.ContainsKey(actor.ActorId)) continue;
+            actor.SurfaceWeapons=inventory;
             bool stocked=false;foreach (var entry in actor.SurfaceWeapons.Entries) if (entry.AvailableRounds>0) stocked=true;
             bool eligible=actor.SurfaceWeapons.Known && ((PlatformCommand && !air) || stocked) && (AllowsSalvos || actor.OwnedTasks.Length==0) && CanStart(observation.SceneGeneration,actor.ActorId,out _);
             var capability=new ActionCapability {Availability=eligible ? Availability.Eligible : Availability.Unavailable,Reason=eligible ? CapabilityReason.Supported : CapabilityReason.ActorUnavailable};
             if (IsGuided) actor.EngageContact=capability;else actor.EngageEstimate=capability;
-            if (air) actor.CancelOwnTask=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.ActorUnavailable};
+            if (PlatformCommand && actor.OwnedTasks.Length==0) actor.CancelOwnTask=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.ActorUnavailable};
             var status=Inspect(actor.ActorId);
             if (status.TaskId.Length==0) continue;
             var task=new OwnedTaskObservation {TaskId=status.TaskId,Kind=IsGuided ? CommandKind.EngageContact : CommandKind.EngageEstimate,

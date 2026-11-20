@@ -30,7 +30,144 @@ def platform_fixture():
     return profile,row
 
 
+def owned_platform_fixture(count=1):
+    profile,row=platform_fixture()
+    profile['native_settings']=[s for s in profile['native_settings'] if s['code']!='command_actor_id']
+    next(s for s in profile['native_settings'] if s['code']=='command_backend')['value']=OWNED_PLATFORM_BACKEND
+    lead=row['own_units'][0]
+    for i in range(2,count+1):
+        unit=copy.deepcopy(lead);unit['actor_id']=f'actor-{i}';row['own_units'].append(unit)
+    return profile,row
+
+
+def group_update(group,actors,steps,version=1):
+    program=dict(format_version=1,program_id='assignment',version=version,group_id=group,actor_ids=actors,
+                 purpose='Carry out the group assignment',requirements=sorted({n['operation'] for n in steps if n['type']=='call'}),
+                 body=dict(type='sequence',steps=steps))
+    return dict(group_id=group,action='replace',program_id='assignment',version=version,program=program)
+
+
 class PlatformProgramTests(unittest.TestCase):
+    def test_relative_hold_uses_an_owned_anchor_without_assigning_or_moving_it(self):
+        profile,row=owned_platform_fixture(2);api=SurfaceProgramApi(profile);scope=api.scope(row)
+        destination=dict(kind='relative_actor',reference_actor_id='actor-2',bearing_deg=315,distance_nmi=6,bearing_frame='true',hold_station=True)
+        program=group_update('group-1',['actor-1'],[dict(type='call',operation='navigate',actor_id='actor-1',destination=destination,result='screen')])['program']
+        run=Execution(compile_program(program,scope),api,row,0)
+        command=json.loads(run.advance(row,1).payload)
+        self.assertNotIn('waypoints',command)
+        self.assertEqual(command['relative_waypoint'],dict(reference_actor_id='actor-2',bearing_deg=315,distance_nmi=6,rotate_with_reference=False,hold_station=True))
+        run.receive(OperationFeedback(command['command_id'],'admitted',task_id='nav-rel'))
+        self.assertIsNone(run.advance(row,2));self.assertEqual(run.summary()['waiting']['reason'],'holding_relative_station')
+        self.assertEqual(run.owned,{'nav-rel':'actor-1'})
+        projection=dict(latitude_deg=31,longitude_deg=41)
+        row['own_units'][0]['platform_controls']['active_waypoint']=projection
+        self.assertEqual(api.active_navigation_facts(row,run,())[0]['current_relative_target'],projection)
+        destination['reference_actor_id']='actor-1'
+        with self.assertRaisesRegex(ProgramError,'relative_anchor_not_grounded'):compile_program(program,scope)
+
+    def test_large_roster_and_many_disjoint_groups_have_no_count_cap(self):
+        profile,row=owned_platform_fixture(19);session=TheaterSession(SurfaceSession(HASH))
+        session.ingest(frame(MessageKind.PROFILE,profile),0);session.ingest(frame(MessageKind.OBSERVATION,row),0)
+        def speed(actor,index):return dict(type='call',operation='set_speed',actor_id=actor,speed_knots=10,result=f'speed-{index}')
+        # Ten programs, one with ten actors and twenty steps in a single sequence.
+        fleet=[f'actor-{i}' for i in range(1,11)]
+        updates=[group_update('main-force',fleet,[speed(a,i) for i,a in enumerate(fleet*2)])]
+        updates += [group_update(f'other-{i}',[f'actor-{i}'],[speed(f'actor-{i}',i)]) for i in range(11,20)]
+        outcome=session.accept_review(session.begin_review(),dict(review_summary='Split by assignment.',group_updates=updates),0)
+        self.assertTrue(all(o['accepted'] for o in outcome['updates']));self.assertEqual(len(session.groups()),10)
+        first=[json.loads(m.payload) for m in session.advance(1)]
+        self.assertEqual(len(first),8);self.assertEqual(session.advance(2),[])
+        for command in first:
+            feedback={k:row[k] for k in ('schema_version','session_id','scene_generation','objective_generation','execution_profile_id','simulation_s')}
+            feedback.update(command_id=command['command_id'],actor_id=command['actor_id'],stage=8,movement_owner=0,reason_code='native_speed_order_returned_not_motion_proof')
+            session.ingest(frame(MessageKind.FEEDBACK,feedback),3)
+        next_actors=[json.loads(m.payload)['actor_id'] for m in session.advance(4)]
+        self.assertEqual(next_actors[:2],['actor-18','actor-19'])  # fair dispatch, not a group cap
+
+    def test_group_transfer_waits_for_exact_prior_waypoint_cleanup(self):
+        profile,row=owned_platform_fixture(2);session=TheaterSession(SurfaceSession(HASH))
+        row['simulation_s']=0
+        session.ingest(frame(MessageKind.PROFILE,profile),0);session.ingest(frame(MessageKind.OBSERVATION,row),0)
+        def review(updates,now):return session.accept_review(session.begin_review(),dict(review_summary='Update assignments.',group_updates=updates),now)
+        def advance_clock(sim):
+            row['snapshot_sequence']+=1;row['simulation_s']=sim;session.ingest(frame(MessageKind.OBSERVATION,row),sim*1000)
+        def receipt(command,stage,reason):
+            value={k:row[k] for k in ('schema_version','session_id','scene_generation','objective_generation','execution_profile_id','simulation_s')}
+            value.update(command_id=command['command_id'],actor_id=command['actor_id'],stage=stage,movement_owner=1,reason_code=reason,task_id='navigation-1')
+            session.ingest(frame(MessageKind.FEEDBACK,value),1)
+        point={'kind':'coordinates','latitude_deg':30,'longitude_deg':40}
+        old=group_update('old',['actor-1'],[dict(type='call',operation='navigate',actor_id='actor-1',destination=point,result='route'),
+            dict(type='wait',until=dict(kind='distance_within',actor_id='actor-1',destination=dict(point,latitude_deg=32),radius_nmi=.01),timeout_sim_s=300)])
+        self.assertTrue(review([old],0)['updates'][0]['accepted'])
+        issued=json.loads(session.advance(1)[0].payload)
+        receipt(issued,3,'native_task_admitted_not_applied')
+        lead=row['own_units'][0];lead['navigation']={'availability':1,'reason':8};lead['maximum_waypoints']=0
+        lead['cancel_own_task']={'availability':2,'reason':1};lead['owned_tasks']=[dict(task_id='navigation-1',kind=1,state=1,last_update_sim_s=None,reason_code='native_task_waiting')]
+        new=group_update('new',['actor-1'],[dict(type='call',operation='set_speed',actor_id='actor-1',speed_knots=8,result='pace')])
+        advance_clock(61)
+        self.assertEqual(review([new],61000)['updates'][0]['reason'],'conflicting_group_actor_assignments')
+        advance_clock(122)
+        stop=dict(group_id='old',action='stop',program_id='assignment',version=1,program=None)
+        self.assertTrue(all(o['accepted'] for o in review([new,stop],122000)['updates']))
+        cleanup=json.loads(session.advance(122001)[0].payload)
+        self.assertEqual(cleanup['kind'],3);self.assertNotIn('new',session.executions)
+        receipt(cleanup,9,'exact_native_task_absence_confirmed');session.advance(122002)
+        self.assertEqual(json.loads(session.advance(122003)[0].payload)['kind'],2)
+
+    def test_pending_launch_setting_is_grounded_to_its_deck(self):
+        profile,row=owned_platform_fixture(2);deck=row['own_units'][0]
+        deck['tactical_state']=dict(native_actions=['cancel_launch'],flight_deck=dict(pending_count=2,launch_task_count=1,landing_in_progress=True,
+            owned_pending=[dict(launch_id='deck-launch-1',aircraft_id='aircraft-1',loadout_id='loadout-0',count=1,cancel_requested=False)]))
+        session=SurfaceSession(HASH);session.consume(frame(MessageKind.PROFILE,profile));session.consume(frame(MessageKind.OBSERVATION,row))
+        api=SurfaceProgramApi(profile);scope=api.scope(row)
+        cancel=dict(type='call',operation='cancel_launch',actor_id='actor-1',launch_id='deck-launch-1',result='cancelled')
+        program=group_update('group-1',['actor-1','actor-2'],[cancel])['program']
+        command=json.loads(Execution(compile_program(program,scope),api,row,0).advance(row,1).payload)
+        self.assertEqual((command['setting_id'],command['setting_value']),('cancel-launch','deck-launch-1'))
+        cancel['actor_id']='actor-2'
+        with self.assertRaisesRegex(ProgramError,'pending_launch_not_grounded'):compile_program(program,scope)
+
+    def test_scoped_air_formation_moves_and_native_recovery_use_distinct_orders(self):
+        profile,row=platform_fixture()
+        profile['native_settings']=[s for s in profile['native_settings'] if s['code']!='command_actor_id']
+        next(s for s in profile['native_settings'] if s['code']=='command_backend')['value']=OWNED_PLATFORM_BACKEND
+        lead=row['own_units'][0]
+        lead.update(formation_control=2,tactical_state={'is_leader':True,'formation_leader_id':'actor-1'})
+        air=copy.deepcopy(lead);air.pop('platform_controls');air.update(actor_id='actor-2',kind=3,formation_control=3,
+            speed={'availability':1,'reason':8},tactical_state={'is_leader':False,'following_formation':True,
+            'formation_leader_id':'actor-1','native_actions':['return_to_station','return_to_base']})
+        row['own_units'].append(air)
+        session=SurfaceSession(HASH);session.consume(frame(MessageKind.PROFILE,profile));session.consume(frame(MessageKind.OBSERVATION,row))
+        api=SurfaceProgramApi(profile);scope=api.scope(row)
+        self.assertFalse(api.available('navigate','actor-1',row,movement_scope='unit'))
+        self.assertTrue(api.available('navigate','actor-2',row,movement_scope='unit'))
+        self.assertFalse(api.available('set_speed','actor-2',row,movement_scope='unit'))
+        point={'kind':'coordinates','latitude_deg':30,'longitude_deg':40}
+        program=dict(format_version=1,program_id='formation',version=1,group_id='group-1',actor_ids=['actor-1','actor-2'],
+            purpose='Verify scoped orders',requirements=['navigate','return_to_station','return_to_base'],body=dict(type='sequence',steps=[
+                dict(type='call',operation='navigate',actor_id='actor-1',movement_scope='formation',destination=point,result='formation_move'),
+                dict(type='call',operation='navigate',actor_id='actor-2',movement_scope='unit',destination=point,result='own_move'),
+                dict(type='call',operation='return_to_station',actor_id='actor-2',result='station'),
+                dict(type='call',operation='return_to_base',actor_id='actor-2',result='recovery')]))
+        run=Execution(compile_program(program,scope),api,row,0)
+        first=json.loads(run.advance(row,1).payload)
+        self.assertEqual((first['kind'],first['actor_id'],first['movement_scope']),(1,'actor-1',1))
+        run.receive(OperationFeedback(first['command_id'],'admitted','navigation-1'))
+        second=json.loads(run.advance(row,2).payload)
+        self.assertEqual((second['kind'],second['actor_id']),(1,'actor-2'));self.assertNotIn('movement_scope',second)
+        run.receive(OperationFeedback(second['command_id'],'admitted','navigation-2'))
+        station=json.loads(run.advance(row,3).payload)
+        self.assertEqual(station['setting_id'],'return-to-station')
+        run.receive(api.feedback(dict(stage=8,command_id=station['command_id'],task_id='navigation-2',reason_code='native_station_ordered_waypoint_released')))
+        self.assertEqual(run.owned,{'navigation-1':'actor-1'});self.assertEqual(run.results['own_move'].state,'cancelled')
+        recovery=json.loads(run.advance(row,4).payload)
+        self.assertEqual((recovery['actor_id'],recovery['setting_id'],recovery['setting_value']),('actor-2','return-to-base','start'))
+        feedback={key:row[key] for key in ('schema_version','session_id','scene_generation','objective_generation','execution_profile_id','simulation_s')}
+        feedback.update(command_id=recovery['command_id'],actor_id='actor-2',stage=8,movement_owner=0,reason_code='native_recovery_ordered_not_landed')
+        session.consume(frame(MessageKind.FEEDBACK,feedback))
+        program['body']['steps'][1]['movement_scope']='formation'
+        with self.assertRaisesRegex(ProgramError,'movement_scope_not_grounded'):compile_program(program,scope)
+
     def test_owned_platform_program_budget_and_engagement_wait_are_per_unit(self):
         profile,row=platform_fixture()
         profile['native_settings']=[s for s in profile['native_settings'] if s['code']!='command_actor_id']
