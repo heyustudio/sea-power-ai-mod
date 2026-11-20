@@ -46,16 +46,20 @@ def prepare_surface_launch(args,port,key):
     if point and ((actors!=1 and not platform) or permission not in ('reported-hostile','known-unidentified')):raise ValueError('explicit_single_actor_engagement_profile_required')
     if actor_name is not None and (platform or actors!=1 or not display_text(actor_name)):raise ValueError('unique_owned_actor_name_required')
     if kind not in ('point','contact','surface-salvo','platform') or (point and kind not in ('point','platform') and permission!='reported-hostile'):raise ValueError('guided_profile_requires_reported_hostile')
-    if type(port) is not int or not 1<=port<=65535 or type(key) is not bytes or len(key)!=32:raise ValueError('invalid_private_surface_bootstrap')
+    link=getattr(args,'link_directory',None)
+    if port is None and key is None:
+        if link is None:raise ValueError('missing_private_surface_bootstrap')
+    elif type(port) is not int or not 1<=port<=65535 or type(key) is not bytes or len(key)!=32:raise ValueError('invalid_private_surface_bootstrap')
     surface_preflight(args.game_dir,args.plugin_dir)
     command,game,environment,log,output=prepare_launch(args,plugin_files=PLAYER_BRIDGE_FILES,plugin_name='SeaPowerAi.PlayerBridge')
     for name in list(environment):
         if name.startswith('SPAI_PLAYER_OBSERVER'):del environment[name]
     environment.update(SPAI_PLAYER_OBSERVER='disabled',SPAI_SURFACE_COMMANDS=OWNED_PLATFORM_BACKEND if platform else GROUP_BACKEND if actors==2 else BACKEND,SPAI_SURFACE_COMMAND_CONSENT='yes',
-                        SPAI_SURFACE_PORT=str(port),SPAI_SURFACE_KEY=base64.b64encode(key).decode('ascii'),
                         SPAI_SURFACE_SECONDS='off' if args.seconds is None else str(args.seconds),
                        SPAI_SURFACE_MAX_SIMULATION_RATE=str(maximum_rate),
-                       SPAI_SURFACE_STOP_FILE='Z:'+str(args.stop_file.resolve()).replace('/','\\'))
+                        SPAI_SURFACE_STOP_FILE='Z:'+str(args.stop_file.resolve()).replace('/','\\'))
+    if port is not None:environment.update(SPAI_SURFACE_PORT=str(port),SPAI_SURFACE_KEY=base64.b64encode(key).decode('ascii'))
+    if link is not None:environment['SPAI_SURFACE_LINK_DIRECTORY']='Z:'+str(link.resolve()).replace('/','\\')
     if getattr(args,'player_objectives',False):environment['SPAI_SURFACE_OBJECTIVES']='ui-visible-v0'
     if getattr(args,'mission_briefing',False):environment['SPAI_SURFACE_MISSION_BRIEFING']='native-side-intent-v1'
     if getattr(args,'dismiss_mission_popups',False):environment['SPAI_SURFACE_DISMISS_MISSION_POPUPS']='yes'

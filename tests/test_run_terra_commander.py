@@ -37,6 +37,16 @@ class Provider:
 
 
 class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
+    async def test_arm_for_attach_does_not_read_model_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);args=SimpleNamespace(live=True,live_model=False,arm_for_attach=True,link_directory=root/'private-link',
+                engagement_kind='platform',live_engagement=True,maximum_planner_requests=2,maximum_program_commands=4,maximum_command_actors=1)
+            for name in ('game_dir','plugin_dir','steam_dir','runtime','proton','output'):setattr(args,name,root/name)
+            with patch.object(host,'read_settings') as settings,patch.object(host.native_host,'arm_for_attach',return_value={'model_calls':0}) as arm:
+                self.assertEqual(await host.run(args),{'model_calls':0})
+            settings.assert_not_called();arm.assert_called_once_with(args)
+            self.assertFalse(args.dismiss_mission_popups)
+
     async def test_long_episode_uses_selected_run_budgets(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
@@ -66,6 +76,37 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(host.native_start_ready(dict(row,simulation_s=31),'Yorktown',goals))
         row['player_objectives']['entries'][1]['state']=2
         self.assertFalse(host.native_start_ready(row,'Yorktown',goals))
+
+    async def test_mid_mission_attach_checks_native_identity_and_does_not_require_opening_speed(self):
+        from test_platform_program import owned_platform_fixture
+        for expected in ('Authored ship','Wrong ship'):
+            with self.subTest(expected=expected),tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);profile,row=owned_platform_fixture();goal='Authored goal'
+                profile['native_settings'].append({'code':'player_objectives_ui','known':True,'value':'ui-visible-v0'})
+                row.update(simulation_s=370,simulation_rate=3,objective_generation=1,player_objectives={'known':True,
+                    'reason_code':'ui_visible_objectives','entries':[{'objective_id':'objective-1','state':1,'text_chunks':[goal]}]})
+                row['own_units'][0]['identity']={'display_name':'Authored ship','class_label':'Authored class'}
+                endpoint=Endpoint();endpoint.current=row
+                while not endpoint.inbox.queue.empty():endpoint.inbox.queue.get_nowait()
+                endpoint.inbox.queue.put_nowait(frame(MessageKind.PROFILE,profile))
+                endpoint.inbox.queue.put_nowait(frame(MessageKind.OBSERVATION,row))
+                args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=1,
+                    attach=root,start_actor_names=[expected],start_objectives=[goal])
+                class AttachProvider:
+                    settings=SimpleNamespace(interval_sim_s=60)
+                    requests=0
+                    async def review(self,context):
+                        self.requests+=1
+                        assert context['battlefield']['simulation_s']==370
+                        return TerraResult(dict(review_summary='Reassess the live mission.',group_updates=[]),1,{'input_tokens':2,'output_tokens':2},{},200)
+                provider=AttachProvider()
+                work=host.collect_terra(endpoint,SurfaceSession(HASH),args,None,provider,source_kind='authored_fixture',stop_notifier=endpoint.stop)
+                if expected=='Wrong ship':
+                    with self.assertRaisesRegex(ValueError,'attach_native_mission_or_side_mismatch'):await asyncio.wait_for(work,2)
+                    self.assertEqual(provider.requests,0)
+                else:
+                    _,result=await asyncio.wait_for(work,2)
+                    self.assertEqual(result['provider_calls'],1);self.assertEqual(endpoint.sent,[])
 
     async def test_terminal_objective_can_end_paused_run_without_another_review(self):
         from test_surface_bridge import surface_fixture

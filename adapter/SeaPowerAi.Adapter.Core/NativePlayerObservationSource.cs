@@ -173,8 +173,8 @@ public sealed class NativePlayerObservationSource
         classifications.Clear();
         objectiveReader?.Reset();briefingReader?.Reset();areaReader?.Reset();missionAreas=null;objectiveGeneration=objectiveRevision=briefingRevision=areaRevision=0;
     }
-    public PlayerCapture Invalidate()
-    {AssertThread();Clear();return new PlayerCapture(CaptureState.Waiting,"scene_invalidated",generation);}
+    public PlayerCapture Invalidate(string reason="scene_invalidated")
+    {AssertThread();Clear();return new PlayerCapture(CaptureState.Waiting,reason,generation);}
     private static double Number(object? value)
     {
         if (!(value is double) && !(value is float)) throw new InvalidOperationException("invalid_native_number");

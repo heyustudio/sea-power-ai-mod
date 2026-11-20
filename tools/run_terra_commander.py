@@ -17,7 +17,7 @@ from sea_power_ai.command_program import ProgramError
 from sea_power_ai.game_reference import GameReference
 from sea_power_ai.terra_provider import TERRA_REVIEW_TIMEOUT,TerraClient,instructions_for,read_settings
 from sea_power_ai.theater import TheaterSession
-from sea_power_ai.transport import MessageKind,TransportClosed
+from sea_power_ai.transport import MessageKind,TransportClosed,TransportError
 from tools import run_surface_bridge as native_host
 
 TERRA_MAX_SIMULATION_RATE=10
@@ -34,13 +34,15 @@ def terminal_objective(snapshot, text):
 
 
 def native_start_ready(snapshot,actor_names,expected_objectives):
-    if snapshot['simulation_rate']!=1 or snapshot['simulation_s']>30:
-        return False
+    return snapshot['simulation_rate']==1 and snapshot['simulation_s']<=30 and native_mission_matches(snapshot,actor_names,expected_objectives,opening=True)
+
+
+def native_mission_matches(snapshot,actor_names,expected_objectives,*,opening=False):
     goals=snapshot.get('player_objectives',{})
     if not goals.get('known'):return False
-    active={''.join(goal['text_chunks']) for goal in goals['entries'] if goal['state']==1}
+    titles={''.join(goal['text_chunks']) for goal in goals['entries'] if not opening or goal['state']==1}
     expected=(actor_names,) if isinstance(actor_names,str) else actor_names
-    return set(expected_objectives)<=active and set(expected)<={unit.get('identity',{}).get('display_name') for unit in snapshot['own_units']}
+    return set(expected_objectives)<=titles and set(expected)<={unit.get('identity',{}).get('display_name') for unit in snapshot['own_units']}
 
 
 async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='native',stop_notifier=None):
@@ -57,7 +59,9 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
     review_cap=args.maximum_planner_requests
     observe_after_reviews=getattr(args,'observe_after_reviews_sim_s',0);observation_end=None
     stop_sim_s=getattr(args,'stop_at_sim_s',None);last_objectives=None
-    manual_start=getattr(args,'manual_start',False);start_deadline=time.monotonic()+240
+    manual_start=getattr(args,'manual_start',False);attaching=getattr(args,'attach',None) is not None
+    start_deadline=time.monotonic()+(30 if attaching else 240)
+    disconnect_reason=None;native_stop_reason=None
     try:
       with args.output.open('x',encoding='utf-8') as output:
         def trace(row):
@@ -78,15 +82,17 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
             theater.stop()
             trace({'event':'native_external_stop_observed'})
         trace({'terra_trace_format':1,'source_kind':source_kind,'decision_1_calls':0,'program_format':1,
-                'maximum_simulation_rate':TERRA_MAX_SIMULATION_RATE,'maximum_pending_native_commands':theater.maximum_pending_native_commands})
+               'maximum_simulation_rate':TERRA_MAX_SIMULATION_RATE,'maximum_pending_native_commands':theater.maximum_pending_native_commands})
+        if attaching:trace({'event':'native_attach_requested','stop_file':str(args.stop_file)})
         while True:
             waiting=[receive]
             if not ui_ready and ui_task is not None:waiting.append(ui_task)
             if planning is not None:waiting.append(planning)
-            timeout=max(0,start_deadline-time.monotonic()) if manual_start and not ui_ready else None
-            if timeout==0:raise ValueError('manual_start_native_mission_not_ready')
+            timeout=max(0,start_deadline-time.monotonic()) if (manual_start or attaching) and not ui_ready else None
+            start_error='attach_native_mission_not_ready' if attaching else 'manual_start_native_mission_not_ready'
+            if timeout==0:raise ValueError(start_error)
             done,_=await asyncio.wait(waiting,timeout=timeout,return_when=asyncio.FIRST_COMPLETED)
-            if not done:raise ValueError('manual_start_native_mission_not_ready')
+            if not done:raise ValueError(start_error)
             if ui_task in done and not ui_ready:
                 stdout,_=ui_task.result()
                 try:receipt=json.loads(stdout)
@@ -99,11 +105,18 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
             if not stop_sent and args.stop_file.is_file():acknowledge_external_stop()
             if receive in done:
                 try:message=receive.result()
-                except TransportClosed:break
+                except TransportClosed as error:
+                    disconnect_reason=str(error);break
                 received_at=now_ms();row=theater.ingest(message,received_at)
+                if message.kind==MessageKind.INVALIDATE:native_stop_reason=row.get('reason_code')
                 trace(dict(row,host_received_monotonic_ms=received_at) if message.kind==MessageKind.FEEDBACK else row)
                 receive=asyncio.create_task(endpoint.inbox.get())
             snapshot=native.knowledge()
+            if attaching and not ui_ready and snapshot is not None and not stop_sent:
+                if not theater.api.platform or not native_mission_matches(snapshot,args.start_actor_names,args.start_objectives):
+                    raise ValueError('attach_native_mission_or_side_mismatch')
+                ui_ready=True;trace({'event':'native_episode_active','verified_by':'mid_mission_owned_actor_and_objectives',
+                                     'simulation_s':snapshot['simulation_s']})
             if manual_start and not ui_ready and snapshot is not None and not stop_sent:
                 if snapshot['simulation_s']>30:raise ValueError('manual_start_opening_window_missed')
                 names=getattr(args,'start_actor_names',None) or (args.command_actor_name,)
@@ -142,7 +155,7 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
             review_cap_reached=review_cap is not None and completed_reviews>=review_cap
             if snapshot is not None and ui_ready and not stop_sent:
                 if stopping_at is None:
-                    if snapshot['simulation_rate']==0 and getattr(args,'dismiss_mission_popups',False):continue
+                    if snapshot['simulation_rate']==0 and (attaching or getattr(args,'dismiss_mission_popups',False)):continue
                     if snapshot['simulation_rate'] not in (1,2,3,5,TERRA_MAX_SIMULATION_RATE):
                         raise ValueError('terra_pilot_simulation_rate_not_authorized')
                     if fatal_review_failure:
@@ -176,7 +189,9 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                             trace_request(ticket,ticket.context,instructions_for(ticket.context))
                             planning=asyncio.create_task(provider.review(ticket.context))
         summary=theater.summary();native.disconnect()
-        trace({'event':'producer_disconnected','knowledge_invalidated':True,'theater':summary})
+        trace({'event':'producer_disconnected','reason':disconnect_reason,'native_stop_reason':native_stop_reason,
+               'expected':stop_sent,'knowledge_invalidated':True,'theater':summary})
+      if not stop_sent:raise native_host.BridgeDisconnected('terra_unexpected_bridge_disconnect')
       if not ui_ready or not stop_sent or native.invalidations<1:raise ValueError('terra_episode_stop_unconfirmed')
       summary.update(provider_calls=provider.requests,completed_reviews=completed_reviews,usage=usage or None,usage_complete=usage_complete,review_failures=failures,
           commands_sent=commands_sent,validated_snapshots=native.snapshots,typed_feedback=native.feedback,
@@ -208,7 +223,10 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
 
 async def run(args):
     if not args.live:return {'dry_run':True,'game_launched':False,'model_calls':0,'credentials_read':False,'decision_1_calls':0}
-    if not args.live_model:raise ValueError('explicit_live_terra_required')
+    attaching=getattr(args,'attach',None) is not None;arm_only=getattr(args,'arm_for_attach',False)
+    link=getattr(args,'link_directory',None)
+    if not arm_only and not args.live_model:raise ValueError('explicit_live_terra_required')
+    if (attaching and link is not None) or (arm_only and link is None):raise ValueError('invalid_bridge_link_workflow')
     review_cap=args.maximum_planner_requests
     if review_cap is not None and (type(review_cap) is not int or review_cap<1):raise ValueError('invalid_terra_pilot_request_limit')
     stop_sim=getattr(args,'stop_at_sim_s',None)
@@ -218,18 +236,29 @@ async def run(args):
     if type(args.maximum_program_commands) is not int or args.maximum_program_commands<1:raise ValueError('bounded_terra_program_commands_required')
     if type(args.maximum_command_actors) is not int or args.maximum_command_actors not in (1,2):raise ValueError('one_or_two_surface_command_actors_required')
     platform=getattr(args,'engagement_kind',None)=='platform' and getattr(args,'live_engagement',False)
+    if (attaching or link is not None) and not platform:raise ValueError('attach_requires_armed_platform_profile')
     args.maximum_simulation_rate=TERRA_MAX_SIMULATION_RATE
     if not platform and getattr(args,'live_engagement',False) and args.maximum_command_actors!=1:raise ValueError('first_engagement_profile_requires_one_actor')
     if not platform and getattr(args,'live_radio_identification',False) and args.maximum_command_actors!=1:raise ValueError('first_radio_profile_requires_one_actor')
-    if any(not isinstance(getattr(args,name,None),Path) for name in ('game_dir','plugin_dir','steam_dir','runtime','proton','output','stop_file','ui_evidence')):raise ValueError('explicit_native_paths_required')
+    if arm_only and isinstance(getattr(args,'output',None),Path):
+        if getattr(args,'stop_file',None) is None:args.stop_file=link/'initial-stop'
+        if getattr(args,'ui_evidence',None) is None:args.ui_evidence=args.output.with_suffix('.ui')
+    paths=('game_dir','output') if attaching else ('game_dir','plugin_dir','steam_dir','runtime','proton','output','stop_file','ui_evidence')
+    if any(not isinstance(getattr(args,name,None),Path) for name in paths):raise ValueError('explicit_native_paths_required')
     args.mission_briefing=True;args.player_objectives=True
-    if getattr(args,'dismiss_mission_popups',None) is None:args.dismiss_mission_popups=getattr(args,'engagement_kind',None)=='platform'
-    native_host.validate_run(args,allow_no_watchdog=True)
+    if getattr(args,'dismiss_mission_popups',None) is None:args.dismiss_mission_popups=platform and not arm_only
+    if arm_only:return native_host.arm_for_attach(args)
+    if attaching:
+        if not getattr(args,'start_actor_names',None) or not getattr(args,'start_objectives',None):raise ValueError('attach_requires_expected_actors_and_objectives')
+        if args.output.exists() or args.output.is_symlink():raise ValueError('fresh_run_paths_required')
+        if args.seconds is not None and (type(args.seconds) is not int or args.seconds<10):raise ValueError('invalid_attach_watchdog')
+    else:native_host.validate_run(args,allow_no_watchdog=True)
     provider=TerraClient(read_settings(args.config),live=True,maximum_requests=args.maximum_planner_requests,
         maximum_total_tokens=args.maximum_total_tokens,maximum_output_tokens=args.maximum_output_tokens,timeout_s=getattr(args,'request_timeout_s',180),
         mission_session=getattr(args,'mission_session',getattr(args,'engagement_kind',None)=='platform'),
         battlefield_updates=getattr(args,'battlefield_updates','delta'))
     async def collector(endpoint,session,actual,ui):return await collect_terra(endpoint,session,actual,ui,provider)
+    if attaching:return await native_host.attach(args,collector)
     return await native_host.run(args,collector=collector,command_source='terra_json_program')
 
 
@@ -240,6 +269,9 @@ def main():
     workflow.add_argument('--replay-recipe',type=Path)
     workflow.add_argument('--ui-ready-file',type=Path,help='Fresh verified Active replay receipt while learning a new scenario startup; does not itself automate or authorize gameplay input.')
     workflow.add_argument('--manual-start',action='store_true',help='Wait for the operator or startup automation; verify expected owned names and objectives before starting Terra.')
+    workflow.add_argument('--arm-for-attach',action='store_true',help='Launch an already-installed platform bridge without a model host; start the mission normally in the game.')
+    workflow.add_argument('--attach',type=Path,help='Attach to a previously armed running game using its private link directory. Never launches or closes the game.')
+    parser.add_argument('--link-directory',type=Path,help='Fresh private rendezvous directory for later explicit attach. Only for platform launch.')
     parser.add_argument('--start-actor-name',action='append',dest='start_actor_names',help='Expected owned display name for native startup verification (repeatable, not an authority limit).')
     parser.add_argument('--start-objective',action='append',dest='start_objectives',help='Expected active objective for native startup verification (repeatable).')
     parser.add_argument('--live',action='store_true');parser.add_argument('--live-model',action='store_true')
@@ -276,6 +308,8 @@ def main():
                         help='Use the provider output limit, with no additional local cap. Requires --no-total-token-cap.')
     parser.add_argument('--request-timeout-s',type=int,default=180)
     try:print(json.dumps(asyncio.run(run(parser.parse_args())),indent=2))
+    except (native_host.BridgeDisconnected,TransportError):
+        print('{"terra_pilot":"unexpected_bridge_disconnect","game_close_requested":false,"mission_success_claimed":false}');raise SystemExit(1)
     except (ValueError,OSError,ProviderError):print('{"terra_pilot":"failed_safely","mission_success_claimed":false}');raise SystemExit(1)
 
 
