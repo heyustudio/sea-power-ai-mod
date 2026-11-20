@@ -339,7 +339,7 @@ namespace SeaPower
         public GeoPosition GeoOffsetByDistanceOnHeading(float distance,float bearing)=>new GeoPosition(
             Latitude+distance*Math.Cos(bearing*Math.PI/180)/60,Longitude+distance*Math.Sin(bearing*Math.PI/180)/60);
     }
-    public class ObjectBase
+    public partial class ObjectBase
     {
         public ObjectBase() {_userRoot=new UserRootNode {TargetObject=this};}
         public static int ForeignPositionReads=0,ForeignIdentityReads=0;

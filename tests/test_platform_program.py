@@ -354,6 +354,32 @@ class PlatformProgramTests(unittest.TestCase):
         program.update(requirements=['set_depth'],body=dict(type='call',operation='set_depth',actor_id='actor-2',preset='height-0',result='wrong_domain'))
         with self.assertRaisesRegex(ProgramError,'vertical_preset_not_grounded'):compile_program(program,scope)
 
+    def test_waypoint_linked_sonobuoy_stays_owned_until_native_route_finishes(self):
+        profile,row=owned_platform_fixture(1);plane=row['own_units'][0];actor=plane['actor_id']
+        plane.update(kind=3,formation_control=1,navigation={'availability':2,'reason':1},maximum_waypoints=1)
+        plane['surface_weapons']['entries']=[dict(weapon_id='fitted-buoy',label='Test sonar buoy',available_rounds=2,weapon_type='Sonobuoy',accepts_point=True)]
+        api=SurfaceProgramApi(profile);scope=api.scope(row)
+        operation='drop_sonobuoy_at_waypoint'
+        self.assertTrue(api.available(operation,actor,row))
+        step=dict(type='call',operation=operation,actor_id=actor,weapon_id='fitted-buoy',
+                  destination=dict(kind='coordinates',latitude_deg=30.25,longitude_deg=41.25),result='drop-route')
+        raw=group_update('group-1',[actor],[step])['program']
+        run=Execution(compile_program(raw,scope),api,row,0)
+        command=json.loads(run.advance(row,1).payload)
+        self.assertEqual((command['kind'],command['sonobuoy_weapon_id'],command['waypoints']),
+                         (1,'fitted-buoy',[{'latitude_deg':30.25,'longitude_deg':41.25}]))
+        self.assertNotIn('rounds',command);self.assertNotIn('track_id',command)
+        run.receive(OperationFeedback(command['command_id'],'admitted',task_id='navigation-1'))
+        self.assertIsNone(run.advance(row,2))
+        self.assertEqual(run.summary()['waiting']['reason'],'waiting_for_sonobuoy_route')
+        run.receive(api.feedback(dict(command_id=command['command_id'],stage=8,task_id='navigation-1',
+                                     reason_code='native_sonobuoy_route_finished_not_deployment_proof')))
+        self.assertIsNone(run.advance(row,3));self.assertEqual(run.phase,'completed')
+        self.assertEqual(run.summary()['owned_task_ids'],[])
+
+        step['weapon_id']='unknown'
+        with self.assertRaisesRegex(ProgramError,'sonobuoy_not_grounded'):compile_program(raw,scope)
+
     def test_aircraft_uses_grounded_owned_weapons_and_the_existing_deployment_wire(self):
         profile,row=platform_fixture();lead=row['own_units'][0];air='actor-2'
         plane=copy.deepcopy(lead);plane.pop('platform_controls');off={'availability':1,'reason':2}
@@ -452,7 +478,8 @@ class PlatformProgramTests(unittest.TestCase):
             reported_type='submarine',radar_echo_size='medium',reported_height_ft=-350)
         row['own_weapons_in_flight']=[dict(shot_id='shot-21',launcher_id=own['actor_id'],name='Test Missile',weapon_type='Missile',target_track_id=track)]
         row['battlefield_events']=[dict(kind='weapon_launched',sequence=3,simulation_s=row['simulation_s'],launcher_id=own['actor_id'],shot_id='shot-21',track_id=track),
-                                   dict(kind='own_weapon_intercepted',sequence=4,simulation_s=row['simulation_s'],launcher_id=own['actor_id'],shot_id='shot-20')]
+                                   dict(kind='own_weapon_intercepted',sequence=4,simulation_s=row['simulation_s'],launcher_id=own['actor_id'],shot_id='shot-20'),
+                                   dict(kind='sonobuoy_deployed',sequence=5,simulation_s=row['simulation_s'],launcher_id=own['actor_id'],shot_id='shot-22')]
         own['platform_controls'].update(activity='Evading',waypoints=[{'latitude_deg':30.1,'longitude_deg':40.2}])
         theater.ingest(frame(MessageKind.PROFILE,profile),0);theater.ingest(frame(MessageKind.OBSERVATION,row),1)
         ticket=theater.begin_review();c=ticket.context;field=c['battlefield'];unit=field['under_command'][0]['units'][0]
@@ -463,6 +490,7 @@ class PlatformProgramTests(unittest.TestCase):
         self.assertEqual((field['contacts'][0]['radar_echo_size'],field['contacts'][0]['reported_depth_ft']),('medium',350))
         self.assertEqual((c['own_weapons_in_flight'][0]['shot_id'],c['battlefield_events'][0]['kind']),('shot-21','weapon_launched'))
         self.assertEqual((c['battlefield_events'][1]['kind'],c['battlefield_events'][1]['shot_id']),('own_weapon_intercepted','shot-20'))
+        self.assertEqual((c['battlefield_events'][2]['kind'],c['battlefield_events'][2]['shot_id']),('sonobuoy_deployed','shot-22'))
         self.assertIn('need not say hostile',c['actions']['engage_contact'])
         self.assertIn('set_speed',unit['available_actions'])
         self.assertEqual(c['reference'],{'lookup_results':[]})

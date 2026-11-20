@@ -82,6 +82,7 @@ public sealed class CommandEnvelope : StampedMessage
     [DataMember(Name = "movement_scope", EmitDefaultValue = false)] public MovementScope MovementScope { get; set; }
     [DataMember(Name = "waypoints", EmitDefaultValue = false)] public GeoPoint[]? Waypoints { get; set; }
     [DataMember(Name="relative_waypoint",EmitDefaultValue=false)] public RelativeWaypoint? RelativeWaypoint {get;set;}
+    [DataMember(Name="sonobuoy_weapon_id",EmitDefaultValue=false)] public string? SonobuoyWeaponId {get;set;}
     [DataMember(Name = "speed_knots", EmitDefaultValue = false)] public double? SpeedKnots { get; set; }
     [DataMember(Name = "target_task_id", EmitDefaultValue = false)] public string? TargetTaskId { get; set; }
     [DataMember(Name="track_id",EmitDefaultValue=false)] public string? TrackId {get;set;}

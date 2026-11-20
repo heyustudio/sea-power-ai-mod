@@ -14,6 +14,7 @@ public static class PlatformControlChecks
         FormationMovement();
         FittedControlsAcrossDomains();
         RadarRolesAndRelativeWaypoint();
+        WaypointSonobuoy();
         NativeFlightDeckQueueChecks.Run();
         var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();var ship=new SeaPower.Vessel();side._taskforceUnits.Add(ship);
         var sensor=new SeaPower.SensorSystem();ship._obp._sensorSystems.Add(sensor);
@@ -156,6 +157,69 @@ public static class PlatformControlChecks
         Check(broker.TryStop(out _),"stop still releases the exact owned waypoint");
         Check(SeaPower.ObjectBase.ForeignPositionReads==0 && SeaPower.ObjectBase.ForeignIdentityReads==0,"target handles never expose target pose or identity");
         Console.WriteLine("Platform controls passed (authored doubles: speed, emissions, posture, unknown air/sub/land requests; not native effects).");
+    }
+
+    private static void WaypointSonobuoy()
+    {
+        var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();var plane=new SeaPower.Aircraft();side._taskforceUnits.Add(plane);
+        plane.AmmunitionNameToAmmunitionDictionary.Add("fitted-buoy",new SeaPower.Ammunition {_ap=new SeaPower.AmmunitionParameters {
+            _type=SeaPower.Ammunition.Type.Bomb,_subType=SeaPower.Ammunition.Type.Sonobuoy}});
+        plane.AmmunitionAmountDictionary.Add("fitted-buoy",2);
+        var prior=new SeaPower.GoToWaypointTask {_baseObject=plane,status=NodeCanvas.Framework.Status.Running};
+        prior._waypointGeoPos.value=new SeaPower.GeoPosition(31,41);
+        prior._setCourse.value=prior._setTurn.value=prior._toCurrentPosition.value=false;
+        plane._userRoot.AddTaskNow(prior);plane.CommandPosition=prior._waypointGeoPos.value;
+        var priorLink=plane._userRoot.outConnections[0];
+        var game=Assembly.GetExecutingAssembly();
+        var source=new NativePlayerObservationSource(game,"sonobuoy-route-test",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode);
+        var nav=new NativeSurfaceNavigation(game,source,requireExplicitSelection:true);
+        var engagement=new NativeSurfaceEngagement(game,source);var controls=new NativePlatformControls(game,source);
+        Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,(_,_)=>true),"enable owned-aircraft navigation");
+        var broker=new SurfaceCommandBroker(nav,engagement,controls:controls);long wall=1000;
+        ObservationEnvelope Capture()
+        {
+            var row=source.Capture(wall).Observation!;nav.ProjectCapabilities(row);engagement.ProjectCapabilities(row);broker.Retain(row,wall);wall+=10;return row;
+        }
+        CommandFeedback Apply(CommandEnvelope command)
+        {
+            Check(broker.Submit(ContractJson.Encode(command),wall-9).Stage==FeedbackStage.Queued,"sonobuoy operation queued");
+            Check(broker.ApplyNext(wall-8) && broker.TryTakeFeedback(out _),"sonobuoy operation returned feedback");
+            return broker.Submit(ContractJson.Encode(command),wall-7);
+        }
+        CommandEnvelope Drop(ObservationEnvelope row,string id,string weapon)
+        {
+            var drop=SurfaceCommandBrokerChecks.Command(row,id);drop.SonobuoyWeaponId=weapon;return drop;
+        }
+
+        var snapshot=Capture();var ammo=snapshot.OwnUnits[0].SurfaceWeapons!.Entries[0];
+        Check(ammo.WeaponType=="Sonobuoy","native subtype distinguishes a sonobuoy from a conventional bomb");
+        Check(broker.Submit(ContractJson.Encode(Drop(snapshot,"foreign-buoy","unknown")),wall-9).ReasonCode=="invalid_sonobuoy_route","unoffered inventory not admitted");
+        var admitted=Apply(Drop(snapshot,"append-buoy",ammo.WeaponId));
+        Check(admitted.Stage==FeedbackStage.TaskAdmitted && admitted.ReasonCode=="native_sonobuoy_route_admitted_not_deployed" &&
+            plane._userRoot.outConnections.Count==2 && ReferenceEquals(plane._userRoot.outConnections[0],priorLink) && plane._currentEngageTasks.Count==0,
+            "one exact route task appended, no immediate engagement and no overwrite");
+        snapshot=Capture();var cancel=SurfaceCommandBrokerChecks.Command(snapshot,"cancel-drop");cancel.Kind=CommandKind.CancelOwnTask;
+        cancel.TargetTaskId=admitted.TaskId;cancel.Waypoints=null;cancel.NavigationPolicy=NavigationPolicy.Unspecified;
+        Check(Apply(cancel).Stage==FeedbackStage.Cancelled && plane._userRoot.outConnections.Count==1 && plane.CommandPosition?.Latitude==31,
+            "cancelled exact appended task preserves the live original route and command position");
+
+        snapshot=Capture();plane._userRoot.ThrowAfterAdd=true;var partial=Apply(Drop(snapshot,"partial-drop",ammo.WeaponId));
+        plane._userRoot.ThrowAfterAdd=false;
+        Check(partial.Stage==FeedbackStage.Interrupted && partial.TaskId!=null,"native failure after append retains the exact task handle");
+        snapshot=Capture();cancel=SurfaceCommandBrokerChecks.Command(snapshot,"cancel-partial-drop");cancel.Kind=CommandKind.CancelOwnTask;
+        cancel.TargetTaskId=partial.TaskId;cancel.Waypoints=null;cancel.NavigationPolicy=NavigationPolicy.Unspecified;
+        Check(Apply(cancel).Stage==FeedbackStage.Cancelled && ReferenceEquals(plane._userRoot.outConnections[0],priorLink),"partial admission has exact cleanup");
+
+        snapshot=Capture();admitted=Apply(Drop(snapshot,"run-buoy",ammo.WeaponId));
+        var task=(SeaPower.AttackAtWaypoint)((NodeCanvas.BehaviourTrees.ActionNode)plane._userRoot.outConnections[1].targetNode).task;
+        plane._userRoot.outConnections.RemoveAt(0); // Native controller finished the earlier waypoint.
+        task.status=NodeCanvas.Framework.Status.Running;plane.CommandPosition=task._waypointGeoPos.value;
+        Check(broker.PollNative() && broker.TryTakeFeedback(out var running) && running!.Stage==FeedbackStage.NativeTaskRunning,
+            "natural prefix retirement does not interrupt the exact drop route");
+        task._isCompleted=true;plane._userRoot.outConnections.Clear();plane.CommandPosition=null;
+        Check(broker.PollNative() && broker.TryTakeFeedback(out var done) && done!.TaskId==admitted.TaskId && done.Stage==FeedbackStage.Completed &&
+            done.ReasonCode=="native_sonobuoy_route_finished_not_deployment_proof" && ContractValidation.Feedback(done)==null,
+            "the exact task retires without claiming a deployed buoy");
     }
 
     private static void MultiUnit()

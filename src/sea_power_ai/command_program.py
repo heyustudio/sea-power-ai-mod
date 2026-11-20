@@ -17,8 +17,10 @@ from .surface_bridge import GUN_WINDOW_SIM_S,ready_aircraft_groups
 PLATFORM_ENGAGEMENTS=('attack','engage_point','launch_weapon')
 PLATFORM_ORDERS=('visual_identify','jam_point','mark_contact')
 AUX_ORDERS=('launch_aircraft','launch_prepared_aircraft','cancel_launch','set_height','set_depth','silent_running','return_to_station','return_to_base','cancel_action','set_doctrine')
+SONOBUOY_ROUTE='drop_sonobuoy_at_waypoint'
+ROUTE_ORDERS=('navigate',SONOBUOY_ROUTE)
 ENGAGEMENTS=('engage_estimate','engage_contact',*PLATFORM_ENGAGEMENTS)
-OPERATIONS=('navigate','release',*ENGAGEMENTS,*PLATFORM_ORDERS,*AUX_ORDERS,'radio_identify','set_speed','set_setting')
+OPERATIONS=(*ROUTE_ORDERS,'release',*ENGAGEMENTS,*PLATFORM_ORDERS,*AUX_ORDERS,'radio_identify','set_speed','set_setting')
 RADIO_OUTCOMES=('unavailable','communication_failed','no_response','refused','reply_received','effects_unconfirmed','already_attempted')
 RADIO_DISCLOSURE_POSSIBLE=('no_response','refused','reply_received','effects_unconfirmed')
 RESULT_STATES=('pending','admitted','running','rejected','interrupted','cancelled','completed')
@@ -44,6 +46,7 @@ class Scope:
     tracks:frozenset[str]=frozenset()
     positioned_tracks:frozenset[str]=frozenset()
     weapons:frozenset[tuple[str,str]]=frozenset()
+    sonobuoys:frozenset[tuple[str,str]]=frozenset()
     engagement_tracks:frozenset[str]=frozenset()
     radio_tracks:frozenset[str]=frozenset()
     maximum_engagement_rounds:int=1
@@ -253,6 +256,7 @@ def compile_program(raw,scope:Scope)->Program:
             operation=value.get('operation')
             if type(operation) is not str or operation not in OPERATIONS or operation not in scope.operations:raise ProgramError('unsupported_program_operation')
             operands={'navigate':('destination',), 'set_speed':('speed_knots',), 'set_setting':('setting_id','value'),
+                SONOBUOY_ROUTE:('destination','weapon_id'),
                 'engage_estimate':('track_id','weapon_id','rounds'),'engage_contact':('track_id','weapon_id','rounds'),
                 'attack':('track_id',),'engage_point':('destination','weapon_id','rounds'),'launch_weapon':('weapon_id',),'radio_identify':('track_id',),
                 'visual_identify':('track_id',),'jam_point':('destination',),'mark_contact':('track_id','affiliation'),
@@ -275,6 +279,10 @@ def compile_program(raw,scope:Scope)->Program:
             if operation in ('navigate','jam_point'):
                 owner=actor(value['actor_id'])
                 return Node(kind,operation=operation,actor_id=owner,destination=destination(value['destination'],owner,operation),result=result,movement_scope=movement_scope)
+            if operation==SONOBUOY_ROUTE:
+                owner,weapon_id=actor(value['actor_id']),_name(value['weapon_id'])
+                if (owner,weapon_id) not in scope.sonobuoys:raise ProgramError('sonobuoy_not_grounded')
+                return Node(kind,operation=operation,actor_id=owner,weapon_id=weapon_id,destination=point(value['destination']),result=result)
             if operation=='set_speed':
                 if not number(value['speed_knots']) or abs(value['speed_knots'])>3.4028234e38:raise ProgramError('invalid_speed')
                 return Node(kind,operation=operation,actor_id=actor(value['actor_id']),speed_knots=value['speed_knots'],result=result,movement_scope=movement_scope)
@@ -347,7 +355,7 @@ def compile_program(raw,scope:Scope)->Program:
     body=node(data['body'])
     if not used<=set(requirements):raise ProgramError('undeclared_program_operation')
     for reference,operation in references:
-        if reference not in results or (operation=='owned_resource' and results[reference] not in ('navigate',*ENGAGEMENTS)):raise ProgramError('incompatible_program_result_reference')
+        if reference not in results or (operation=='owned_resource' and results[reference] not in (*ROUTE_ORDERS,*ENGAGEMENTS)):raise ProgramError('incompatible_program_result_reference')
         if operation=='radio_identify' and results[reference]!='radio_identify':raise ProgramError('incompatible_program_result_reference')
     return Program(data['program_id'],data['version'],data['group_id'],tuple(actors),data['purpose'],tuple(requirements),body,encoded)
 
@@ -415,7 +423,7 @@ class Execution:
         if event.radio_outcome is not None:result.radio_outcome=event.radio_outcome
         if event.radio_outcomes is not None:result.radio_outcomes=event.radio_outcomes
         if event.task_id is not None:result.task_id=event.task_id
-        if result.operation in ('navigate',*ENGAGEMENTS) and event.task_id is not None and not event.resource_released:self.owned[event.task_id]=result.actor_id
+        if result.operation in (*ROUTE_ORDERS,*ENGAGEMENTS) and event.task_id is not None and not event.resource_released:self.owned[event.task_id]=result.actor_id
         if event.resource_released and result.task_id is not None:
             self.owned.pop(result.task_id,None)
             for other in self.results.values():
@@ -480,7 +488,7 @@ class Execution:
         scope_args={} if movement_scope is None else {'movement_scope':movement_scope}
         message=self.api.prepare(operation,actor,operand,command_id,snapshot,**scope_args)
         result=OperationResult(operation,actor,command_id,task_id=operand if operation=='release' else None,target_result=target_result)
-        if operation=='navigate':
+        if operation in ROUTE_ORDERS:
             if 'relative_waypoint' in operand:result.issued_relative=dict(operand['relative_waypoint'])
             else:result.issued_destination=PointRef('coordinates',operand['latitude_deg'],operand['longitude_deg'])
             result.issued_sim_s=snapshot['simulation_s']
@@ -539,9 +547,12 @@ class Execution:
                 if (not self.platform or upcoming is None or upcoming.operation!='set_setting' or
                     any(order.operation!='set_setting' or order.actor_id==upcoming.actor_id for order in self.pending.values())):return None
             engaging_actors={r.actor_id for r in self.results.values() if r.operation in ENGAGEMENTS and r.task_id in self.owned} if self.platform else set()
+            drop_actors={r.actor_id for r in self.results.values() if r.operation==SONOBUOY_ROUTE and r.task_id in self.owned}
             if not self.stack:
                 if engaging_actors:
                     self.blocked={'operation':'engagement','reason':'waiting_for_native_handoff'};return None
+                if drop_actors:
+                    self.blocked={'operation':SONOBUOY_ROUTE,'reason':'waiting_for_sonobuoy_route'};return None
                 if any(r.issued_relative and r.issued_relative['hold_station'] and r.task_id in self.owned for r in self.results.values()):
                     self.blocked={'operation':'navigate','reason':'holding_relative_station'};return None
                 failed=self.platform and any(r.state=='rejected' for r in self.results.values())
@@ -574,12 +585,14 @@ class Execution:
                 if not any(group['launch_id']==node.setting_value for group in ready_aircraft_groups(state)):
                     self.results[node.result]=OperationResult(node.operation,node.actor_id,'',state='rejected',reason='prepared_launch_no_longer_ready')
                     self.stack.pop();continue
-            if node.actor_id in engaging_actors and node.operation in (*ENGAGEMENTS,'navigate'):
+            if node.actor_id in engaging_actors and node.operation in (*ENGAGEMENTS,*ROUTE_ORDERS):
                 self.blocked={'operation':node.operation,'reason':'waiting_for_native_handoff'};return None
-            if node.operation in ('navigate','jam_point'):
+            if node.actor_id in drop_actors and node.operation in (*ENGAGEMENTS,*ROUTE_ORDERS):
+                self.blocked={'operation':node.operation,'reason':'waiting_for_sonobuoy_route'};return None
+            if node.operation in (*ROUTE_ORDERS,'jam_point'):
                 point=node.destination.resolve(snapshot)
                 if point is None:self.stop('point_reference_unavailable');return self._cleanup(snapshot,now_ms)
-                actor=node.actor_id;operand=point
+                actor=node.actor_id;operand=dict(point,sonobuoy_weapon_id=node.weapon_id) if node.operation==SONOBUOY_ROUTE else point
             elif node.operation in ENGAGEMENTS:
                 actor=node.actor_id;operand={'rounds':node.rounds}
                 if node.track_id:operand['track_id']=node.track_id
@@ -635,7 +648,7 @@ class Execution:
             **({'draining_gun_task_id':self.draining_gun} if self.draining_gun in self.owned else {}),
              'results':{name:{'state':r.state,'task_id':r.task_id,'reason':r.reason,'resource_released':r.resource_released,
                  **({'radio_outcomes':r.radio_outcomes} if r.radio_outcomes is not None else {'radio_outcome':r.radio_outcome} if r.operation=='radio_identify' else {})} for name,r in self.results.items()},
-             'native_effects_may_continue':any((r.operation in ENGAGEMENTS and r.task_id is not None) or
+              'native_effects_may_continue':any((r.operation in (*ENGAGEMENTS,SONOBUOY_ROUTE) and r.task_id is not None) or
                  (r.operation=='radio_identify' and (r.radio_outcome in RADIO_DISCLOSURE_POSSIBLE or any(v in RADIO_DISCLOSURE_POSSIBLE for v in (r.radio_outcomes or {}).values()))) for r in self.results.values()),'mission_success_claimed':False}
 
 
@@ -675,6 +688,7 @@ def program_schema(*,maximum_engagement_rounds=1,battlefield=False):
             obj({'type':const('branch'),'condition':predicate,'then':node,'else':node}), *([
                 obj({'type':const('call'),'operation':const('attack'),'actor_id':name,'track_id':name,'result':name}),
                 obj({'type':const('call'),'operation':const('engage_point'),'actor_id':name,'destination':point,'weapon_id':name,'rounds':rounds,'result':name}),
+                obj({'type':const('call'),'operation':const(SONOBUOY_ROUTE),'actor_id':name,'destination':point,'weapon_id':name,'result':name}),
                 obj({'type':const('call'),'operation':const('launch_weapon'),'actor_id':name,'weapon_id':name,'result':name}),
                 obj({'type':const('call'),'operation':const('visual_identify'),'actor_id':name,'track_id':name,'result':name}),
                 obj({'type':const('call'),'operation':const('mark_contact'),'actor_id':name,'track_id':name,'affiliation':{'type':'string','enum':list(REPORTED_AFFILIATIONS)},'result':name}),

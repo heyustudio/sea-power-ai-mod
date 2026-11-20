@@ -84,7 +84,7 @@ public sealed class SurfaceCommandBroker
         if (value==null) return null;
         var result=new SurfaceWeapons {Known=value.Known,ReasonCode=value.ReasonCode,RemainingRequestBudget=value.RemainingRequestBudget,Entries=new SurfaceWeapon[value.Entries.Length]};
         for (int i=0;i<value.Entries.Length;i++) result.Entries[i]=new SurfaceWeapon {WeaponId=value.Entries[i].WeaponId,AvailableRounds=value.Entries[i].AvailableRounds,
-            AlsoAirDefense=value.Entries[i].AlsoAirDefense,GunWindowSeconds=value.Entries[i].GunWindowSeconds};
+             AlsoAirDefense=value.Entries[i].AlsoAirDefense,GunWindowSeconds=value.Entries[i].GunWindowSeconds,WeaponType=value.Entries[i].WeaponType};
         return result;
     }
     private static CommandFeedback Copy(CommandFeedback value)=>new CommandFeedback {SchemaVersion=value.SchemaVersion,SessionId=value.SessionId,
@@ -160,10 +160,13 @@ public sealed class SurfaceCommandBroker
                     engagementCapability=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.ActorUnavailable};
                 if (engagement.IsGuided) context.EngageContact=engagementCapability;else context.EngageEstimate=engagementCapability;
                 context.MaximumEngagementRounds=engagement.MaximumRounds;
-                if (actor.SurfaceWeapons!=null && actor.SurfaceWeapons.Known && actor.SurfaceWeapons.RemainingRequestBudget>0)
-                    foreach (var weapon in actor.SurfaceWeapons.Entries) if ((engagement.PlatformCommand && !air) || weapon.AvailableRounds>0) context.ActorWeaponIds.Add(weapon.WeaponId);
+                 if (actor.SurfaceWeapons!=null && actor.SurfaceWeapons.Known && actor.SurfaceWeapons.RemainingRequestBudget>0)
+                     foreach (var weapon in actor.SurfaceWeapons.Entries) if ((engagement.PlatformCommand && !air) || weapon.AvailableRounds>0) context.ActorWeaponIds.Add(weapon.WeaponId);
                 foreach (string track in current.EngagementTracks) context.EligibleEngagementTrackIds.Add(track);
             }
+            if (command.SonobuoyWeaponId!=null && air && actor.SurfaceWeapons is SurfaceWeapons stores && stores.Known && stores.RemainingRequestBudget>0)
+                foreach (var weapon in stores.Entries)
+                    if (weapon.WeaponType=="Sonobuoy" && weapon.AvailableRounds>0) context.ActorSonobuoyIds.Add(weapon.WeaponId);
             if (ownedEngagements.TryGetValue(command.ActorId,out var ownedEngagement))
             {
                 if (engagement?.AllowsSalvos!=true)
@@ -262,7 +265,12 @@ public sealed class SurfaceCommandBroker
             }
             else if (command.Kind==CommandKind.Navigate)
             {
-                bool admitted=native.TryStart(command.SceneGeneration,command.ActorId,command.Waypoints?[0],out string task,out string reason,command.MovementScope,command.RelativeWaypoint);
+                string task="",reason="sonobuoy_route_backend_unavailable";string? ammo=null;
+                bool resolved=command.SonobuoyWeaponId==null || (engagement!=null && engagement.TryResolveRouteSonobuoy(
+                    command.SceneGeneration,command.ActorId,command.SonobuoyWeaponId,out ammo,out reason));
+                bool admitted=resolved && native.TryStart(command.SceneGeneration,command.ActorId,command.Waypoints?[0],out task,out reason,
+                    command.MovementScope,command.RelativeWaypoint,ammo);
+                if (ammo!=null && task.Length>0) engagement!.RecordRouteSonobuoyRequest(command.ActorId);
                 result=Outcome(command,admitted ? FeedbackStage.TaskAdmitted : task.Length>0 ? FeedbackStage.Interrupted : FeedbackStage.Rejected,
                     reason,simulation,task.Length==0 ? null : task);
                 if (task.Length>0) lock (gate) activeNavigations[command.ActorId]=entry;
@@ -409,7 +417,13 @@ public sealed class SurfaceCommandBroker
         double simulation=native.TryReadOwnedClock(actor,out double now) ? now : entry.Latest.SimulationSeconds;
         CommandFeedback? update=null;
         bool retired=false;
-        if (inspection.NativeTaskPresenceKnown && !inspection.NativeTaskPresent)
+        if (inspection.NativeTaskPresenceKnown && inspection.SonobuoyRouteFinished)
+        {
+            retired=inspection.NativeTaskPresent ? native.TryStopOwned(actor,out _) : native.TryRetireAbsent(actor,out _);
+            update=Outcome(entry.Command,retired ? FeedbackStage.Completed : FeedbackStage.Interrupted,
+                retired ? "native_sonobuoy_route_finished_not_deployment_proof" : "native_interruption_cleanup_unconfirmed",simulation,entry.Latest.TaskId);
+        }
+        else if (inspection.NativeTaskPresenceKnown && !inspection.NativeTaskPresent)
         {
             retired=native.TryRetireAbsent(actor,out string reason);
             update=Outcome(entry.Command,FeedbackStage.Interrupted,reason,simulation,entry.Latest.TaskId);

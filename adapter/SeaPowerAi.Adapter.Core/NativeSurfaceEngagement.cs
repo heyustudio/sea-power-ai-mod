@@ -44,7 +44,7 @@ public sealed class NativeSurfaceEngagement
     private readonly Member controllable,hasControl,destroyed,formation,manual,stateMachine,currentState,course,courseValue,currentOrder,orderValue,orderType,
         ammunition,ammunitionCount,entryKey,entryValue,parameters,ammoType,targetType,label,queue,shots,requestUid,center;
     private readonly object missileType,surfaceTarget,airTarget;
-    private readonly Member? hasSecondaryTarget,secondaryTarget;
+    private readonly Member? hasSecondaryTarget,secondaryTarget,ammoSubtype;
     private readonly object? projectileType;
     private readonly Member? actorParameters,gunMounts,mountExecuting,mountUid;
     private readonly MethodInfo? endMountTask;
@@ -104,6 +104,7 @@ public sealed class NativeSurfaceEngagement
         if (IsGuided) contactTarget=Bind(game.GetType("SeaPower.Vehicle",true)!,"Object");
         if (PlatformCommand)
         {
+            ammoSubtype=Bind(parameters.ValueType,"_subType");
             airborne=Bind(game.GetType("SeaPower.Aircraft",true)!,"_isInFlight");
             helicopter=game.GetType("SeaPower.Helicopter",true)!;helicopterAirborne=Bind(helicopter,"_isInFlight");
             defaultWeapon=actor.GetMethod("GetDefaultAmmunitionForEngage",new[] {actor,typeof(bool)}) ?? throw new MissingMethodException("native_default_engagement_weapon");
@@ -117,6 +118,7 @@ public sealed class NativeSurfaceEngagement
         remove=actor.GetMethod("RemoveEngageTask",new[] {request}) ?? throw new MissingMethodException("remove_exact_engagement_request");
     }
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
+    private bool IsSonobuoySubtype(object data)=>ammoSubtype!=null && Convert.ToString(ammoSubtype.Read(data),CultureInfo.InvariantCulture)=="Sonobuoy";
     public static bool SupportsMode(string mode)=>mode==HostileMode || mode==KnownMode || mode==GuidedMode || mode==SalvoMode || mode==PlatformMode;
     public bool PlatformCommand=>source.SurfaceEngagementMode==PlatformMode;
     public bool AllowsUnidentified=>PlatformCommand || source.SurfaceEngagementMode==KnownMode;
@@ -183,6 +185,8 @@ public sealed class NativeSurfaceEngagement
             }
             string? text=label.Read(data) as string;int count=(int)amount.Invoke(actor,new object[] {code})!;
             string? typeName=PlatformCommand ? Convert.ToString(type,CultureInfo.InvariantCulture) : null;
+            // Stock sonobuoys have primary type Bomb and subtype Sonobuoy.
+            if (IsSonobuoySubtype(data)) typeName="Sonobuoy";
             bool aircraftSonobuoy=typeName=="Sonobuoy" && source.IsAircraft(actor);
             entries.Add(new SurfaceWeapon {WeaponId=weapon.Id,Label=ContractValidation.DisplayText(text) ? text : null,AvailableRounds=count<0 ? (int?)null : count,
                 AlsoAirDefense=AllowsSalvos && (Equals(primary,airTarget) || Equals(secondary,airTarget)),GunWindowSeconds=gun ? GunWindowSeconds : 0,
@@ -224,6 +228,25 @@ public sealed class NativeSurfaceEngagement
         if (!PlatformCommand && Queue(actor).Count!=0) {reason="existing_native_engagement_work";return false;}
         reason="finite_point_request_eligible";return true;
     }
+    internal bool TryResolveRouteSonobuoy(long scene,string actorId,string weaponId,out string? code,out string reason)
+    {
+        code=null;reason="unsupported_sonobuoy_route_actor";
+        if (!PlatformCommand || !CanStart(scene,actorId,out reason)) return false;
+        object? actor=source.ResolveControlledActor(scene,actorId);
+        if (actor==null || !source.IsAircraft(actor)) {reason="unsupported_sonobuoy_route_actor";return false;}
+        var inventory=CaptureWeapons(scene,actorId);
+        foreach (var offer in inventory.Entries)
+            if (offer.WeaponId==weaponId && offer.WeaponType=="Sonobuoy" && offer.AvailableRounds>0)
+                foreach (var choice in weapons.Values)
+                    if (choice.ActorId==actorId && choice.Id==weaponId)
+                        foreach (object entry in (IEnumerable)ammunition.Read(actor)!)
+                            if (Equals(entryKey.Read(entry),choice.Code) && entryValue.Read(entry) is object item && parameters.Read(item) is object data &&
+                                IsSonobuoySubtype(data) && !(bool)requiresTarget.Invoke(actor,new[]{data})!)
+                            {code=choice.Code;return true;}
+        reason="owned_sonobuoy_unavailable";return false;
+    }
+    internal void RecordRouteSonobuoyRequest(string actorId)=>CountRequest(actorId);
+
     public bool TryStart(long scene,string actorId,string trackId,string weaponId,out string taskId,out string reason)
         =>TryStart(scene,actorId,trackId,weaponId,1,out taskId,out reason);
     public bool TryStart(long scene,string actorId,string? trackId,string? weaponId,int rounds,out string taskId,out string reason,GeoPoint? explicitPoint=null)

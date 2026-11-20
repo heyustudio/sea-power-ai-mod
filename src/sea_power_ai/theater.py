@@ -289,6 +289,7 @@ class TheaterSession:
                 if reviewed is not None:
                     scope=replace(scope,actors=scope.actors&reviewed.actors,tracks=reviewed.tracks,positioned_tracks=reviewed.positioned_tracks,
                                   engagement_tracks=reviewed.engagement_tracks,radio_tracks=reviewed.radio_tracks,
+                                  sonobuoys=scope.sonobuoys&reviewed.sonobuoys,
                                   prepared_launches=scope.prepared_launches&reviewed.prepared_launches,
                                   relative_anchors=scope.relative_anchors&reviewed.relative_anchors)
                 program=compile_program(update['program'],scope)

@@ -179,7 +179,7 @@ namespace SeaPower
         public string _completionTargetKey="authored poison";
         public List<object> _objectsToVIDList=new List<object> {new object()},_waypointsData=new List<object> {new object()};
     }
-    public sealed class GoToWaypointTask : VisualActionTask
+    public class GoToWaypointTask : VisualActionTask
     {
         public object? _presetAttackData=new object();
         public NodeCanvas.Framework.BBParameter<GeoPosition> _waypointGeoPos=new NodeCanvas.Framework.BBParameter<GeoPosition>();
@@ -187,6 +187,27 @@ namespace SeaPower
         public NodeCanvas.Framework.BBParameter<bool> _setCourse=new NodeCanvas.Framework.BBParameter<bool> {value=true},
             _setTurn=new NodeCanvas.Framework.BBParameter<bool> {value=true},_toCurrentPosition=new NodeCanvas.Framework.BBParameter<bool> {value=true},
             _allowFormationManeuver=new NodeCanvas.Framework.BBParameter<bool> {value=true};
+    }
+    public sealed class AttackAtWaypoint : GoToWaypointTask
+    {
+        public bool _isCompleted,_isSonobouyDrop;
+        public string _ammunitionName="";
+    }
+    public partial class ObjectBase
+    {
+        public AttackAtWaypoint SetAttackAtWaypointTask(string ammo,ObjectBase? target,GeoPosition drop,GeoPosition waypoint,
+            int count,VisualActionTask? after,EngageTask.SalvoType salvo,float radius,bool formation,bool detectedOnly,string? roles,string? filters)
+        {
+            if (target!=null || count!=1 || after!=null || salvo!=EngageTask.SalvoType.PerLauncher || radius!=0 || formation || !detectedOnly ||
+                roles!=null || filters!=null || drop.Latitude!=waypoint.Latitude || drop.Longitude!=waypoint.Longitude ||
+                AmmunitionNameToAmmunitionDictionary[ammo]._ap._subType!=Ammunition.Type.Sonobuoy)
+                throw new InvalidOperationException("unexpected drop task operands");
+            var task=new AttackAtWaypoint {_baseObject=this,_ammunitionName=ammo,_isSonobouyDrop=true};
+            task._waypointGeoPos.value=waypoint;task._setCourse.value=task._setTurn.value=task._toCurrentPosition.value=false;
+            _userRoot.outConnections.Add(new NodeCanvas.Framework.Connection {targetNode=new NodeCanvas.BehaviourTrees.ActionNode {task=task}});
+            if (_userRoot.ThrowAfterAdd) throw new InvalidOperationException("authored native partial admission");
+            return task;
+        }
     }
     public sealed class GoToRelativePoint : VisualActionTask
     {

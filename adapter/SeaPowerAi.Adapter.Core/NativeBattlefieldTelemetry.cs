@@ -15,7 +15,7 @@ public sealed class NativeBattlefieldTelemetry
     private readonly Type weapon;
     private readonly Member weapons,launcher,launched,destroyed,destructionNotified,ammo,name,kind,position,speed,formation,leaderStation,stationUnit,
         leader,following,tolerance,order,orderValue,orderTarget,alignments,alignmentTarget,blastWeapon,reportedAltitude,reportedValue,reportedEstimate,
-        machine,stateName,waypointPoint;
+        machine,stateName,waypointPoint,deployed,deployedValue;
     private readonly MethodInfo mapVehicle,mapType,instanceId,height,heading,stationDistance,currentTarget,route,toFeet;
     private readonly PlayerPlotSignalReader signals;
     private readonly Queue<BattlefieldEvent> events=new Queue<BattlefieldEvent>();
@@ -37,6 +37,7 @@ public sealed class NativeBattlefieldTelemetry
         order=Bind(actor,"CurrentOrder");orderValue=Bind(order.ValueType,"Value");orderTarget=Bind(orderValue.ValueType,"TargetUnit");
         alignments=Bind(actor,"_alignmentTasks");alignmentTarget=Bind(alignments.ValueType.GetGenericArguments()[0],"_targetObject");
         blastWeapon=Bind(game.GetType("SeaPower.Blastzone",true)!,"_weapon");
+        deployed=Bind(game.GetType("SeaPower.Bomb",true)!,"Deployed");deployedValue=Bind(deployed.ValueType,"Value");
         reportedAltitude=Bind(vehicle,"Altitude");reportedValue=Bind(Nullable.GetUnderlyingType(reportedAltitude.ValueType)!,"Value");reportedEstimate=Bind(reportedValue.ValueType,"Estimate");
         toFeet=game.GetType("SeaPower.Utils",true)!.GetMethod("unityHeightToFeet",new[]{typeof(float)}) ?? throw new MissingMethodException("native_height_conversion");
         machine=Bind(actor,"StateMachine");stateName=Bind(machine.ValueType,"CurrentStateName");
@@ -144,6 +145,14 @@ public sealed class NativeBattlefieldTelemetry
         string id=ShotId(shot);
         foreach (var e in events) if (e.ShotId==id && e.Kind==outcome) return;
         Add(outcome,shot,source.OwnActorId(launcher.Read(shot)),null,null);
+    }
+
+    public bool SonobuoyDeployed(object shot)=>(bool)deployedValue.Read(deployed.Read(shot))!;
+
+    public void RecordSonobuoyDeployment(object shot)
+    {
+        if (source.ControlledSide!=null && source.OwnActorId(launcher.Read(shot)) is string owner && SonobuoyDeployed(shot))
+            Add("sonobuoy_deployed",shot,owner,null,null);
     }
 
     public bool DestructionReported(object target)=>(bool)destroyed.Read(target)! || (bool)destructionNotified.Read(target)!;

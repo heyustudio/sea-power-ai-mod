@@ -338,12 +338,13 @@ namespace SeaPower
     }
     public sealed class Ammunition
     {
-        public enum Type {Unknown,Projectile,Missile,Torpedo,Chaff,Noisemaker,Sonobuoy} public enum Target {UNKNOWN,AAW,ASuW,ASW,Land}
+        public enum Type {Unknown,Projectile,Missile,Torpedo,Chaff,Noisemaker,Sonobuoy,Bomb} public enum Target {UNKNOWN,AAW,ASuW,ASW,Land}
         public AmmunitionParameters _ap=new AmmunitionParameters();
     }
     public sealed class AmmunitionParameters
     {
         public Ammunition.Type _type=Ammunition.Type.Missile;
+        public Ammunition.Type _subType;
         public Ammunition.Target _targetType=Ammunition.Target.ASuW;
         public Ammunition.Target _secondaryTargetType;
         public bool _hasSecondaryTargetType;
@@ -365,6 +366,7 @@ namespace SeaPower
     }
     public sealed class EngageTask
     {
+        public enum SalvoType {PerLauncher,PerTarget,InTotal}
         private static int nextUid;
         public readonly int _uid=++nextUid;
         public int _shotsToFire;public readonly bool Auto,Formation;public readonly UnityEngine.Vector3 Target;

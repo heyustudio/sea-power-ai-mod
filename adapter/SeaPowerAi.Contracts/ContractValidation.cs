@@ -22,6 +22,7 @@ public sealed class AdmissionContext
     // Never derive this authority from a caller's task list or retained terminal observations.
     public ISet<string> ActorOwnedTaskIds { get; } = new HashSet<string>(StringComparer.Ordinal);
     public ISet<string> ActorWeaponIds {get;}=new HashSet<string>(StringComparer.Ordinal);
+    public ISet<string> ActorSonobuoyIds {get;}=new HashSet<string>(StringComparer.Ordinal);
     public ISet<string> EligibleEngagementTrackIds {get;}=new HashSet<string>(StringComparer.Ordinal);
     public int MaximumEngagementRounds {get;set;}=1;
     public ActionCapability EngageEstimate {get;set;}=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
@@ -251,6 +252,7 @@ public static class ContractValidation
         if (!context.ControlledActorIds.Contains(command.ActorId)) return "foreign_actor";
         if (command.ActorId != context.ActorId) return "actor_context_mismatch";
         if (command.RelativeWaypoint!=null && command.Kind!=CommandKind.Navigate) return "unexpected_body";
+        if (command.SonobuoyWeaponId!=null && command.Kind!=CommandKind.Navigate) return "unexpected_body";
         if (command.MovementScope!=MovementScope.Unit && (command.MovementScope!=MovementScope.Formation ||
             (command.Kind!=CommandKind.Navigate && command.Kind!=CommandKind.SetSpeed))) return "invalid_movement_scope";
         if (command.Kind!=CommandKind.EngageEstimate && command.Kind!=CommandKind.EngageContact && (command.WeaponId!=null || command.Rounds!=null)) return "unexpected_body";
@@ -264,6 +266,9 @@ public static class ContractValidation
             case CommandKind.Navigate:
                 error = Action(context.Navigation); if (error != null) return error;
                 if (!MovementAllowed(command,context)) return "unsupported_formation_control";
+                if (command.SonobuoyWeaponId!=null && (!context.PlatformCommand || !context.AircraftEngagement || command.MovementScope!=MovementScope.Unit ||
+                    command.RelativeWaypoint!=null || command.Waypoints?.Length!=1 || !Token(command.SonobuoyWeaponId) ||
+                    !context.ActorSonobuoyIds.Contains(command.SonobuoyWeaponId))) return "invalid_sonobuoy_route";
                 if (command.RelativeWaypoint is RelativeWaypoint relative)
                 {
                     if (!context.PlatformCommand || context.MaximumWaypoints<1 || command.Waypoints!=null || !ValidRelativeWaypoint(relative,command.ActorId) ||
