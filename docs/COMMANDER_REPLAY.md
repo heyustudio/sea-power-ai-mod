@@ -19,6 +19,8 @@ Open the printed loopback address and choose **Open files**. The app expects the
 
 Files are optional and can be added later. A marker selects a Terra review and seeks to its **request** time, not response time. **View execution window** shows records from that request to the next in trace order; not everything in that window was caused by the selected review. A command shown with `~` uses its cited snapshot time because dispatch time was not recorded. Host acceptance is not evidence that the game applied a command.
 
+Terra JSONL traces are scanned incrementally without a total file-size cutoff. Snapshot search uses the indexed time, actor names and track IDs; expand a snapshot to load its unchanged original JSON on demand. The separate recording, log and prompt inputs retain their size bounds.
+
 Mission-session traces record the exact system prompt, the current report, and any historical checkpoint plus the snapshot sequence numbers of retained turns. Output shows Terra’s rolling memory and provider-reported cache counters when present. A missing counter means the provider didn’t report it, not zero cache hits.
 
 For new battlefield traces, **Input** separates activity, queued waypoints, sensor status, and weapon stores. Contacts distinguish a native affiliation report from Terra’s own mark. **Session history** shows the checkpoint and links to any retained reviews. The outcome shown above the chart comes from the native terminal objective report, not a planner assessment.

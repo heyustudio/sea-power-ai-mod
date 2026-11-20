@@ -16,6 +16,18 @@ namespace SeaPowerAi.Adapter.Core;
 public sealed class SurfaceCommandBroker
 {
     public const int MaximumRetainedSnapshots=16;
+
+    // The Unity bridge still captures once per wall tick. A small batch at approved
+    // faster rates keeps queued work inside its simulation-time freshness window.
+    public static int ApplicationsPerTick(double rate,int maximumRate)=>rate switch
+    {
+        0 or 1=>1, // Preserve the existing single-command paused/normal tick.
+        2 when maximumRate>=2=>2,
+        3 when maximumRate>=5=>3, // The stock selector steps through 3x between 2x and 5x.
+        5 when maximumRate>=5=>4,
+        10 when maximumRate>=10=>4,
+        _=>0
+    };
     private readonly object gate=new object();
     private readonly NativeSurfaceNavigation native;
     private readonly NativeSurfaceEngagement? engagement;

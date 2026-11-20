@@ -33,6 +33,15 @@ class FakeClient(TerraClient):
 
 
 class TerraProviderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_configured_long_run_budgets_are_honored_without_old_upper_ceilings(self):
+        client=FakeClient(live=True,maximum_requests=90,maximum_total_tokens=200000,maximum_output_tokens=49152,timeout_s=240)
+        client.requests=60
+        await client.review({'directives':'Authored later review'})
+        self.assertEqual(client.requests,61);self.assertEqual(client.body['max_output_tokens'],49152)
+        client.reserved_tokens=200000
+        with self.assertRaisesRegex(ProviderError,'terra_spend_or_request_budget_exceeded'):
+            await client.review({'directives':'No more budget'})
+
     async def test_stock_opening_sources_reach_system_prompt_and_later_intel_stays_live(self):
         profile,row=platform_fixture()
         profile['native_settings'].append({'code':'mission_briefing','known':True,'value':'native-side-intent-v1'})

@@ -51,13 +51,15 @@ def run(args):
         manual_start=args.manual_start,start_objectives=(GOAL,'USS Yorktown must survive'),start_actor_names=('Yorktown CG-48',),
         live=True,live_model=True,live_engagement=True,engagement_kind='platform',engagement_target_permission='reported-hostile',
         live_radio_identification=True,maximum_command_actors=1,maximum_program_commands=12,
+        maximum_simulation_rate=getattr(args,'maximum_simulation_rate',10),
         maximum_planner_requests=59,maximum_output_tokens=16384,maximum_total_tokens=2_800_000,request_timeout_s=45,
         seconds=3600,stop_at_sim_s=3490,observe_after_reviews_sim_s=0,stop_on_objective=GOAL,config=args.config,mission_session=True)
     terra.native_host.validate_run(options)
     protected={p:sha256(p) for p in (game/MISSION,user/'usersettings.ini',*user.joinpath('saves').rglob('*')) if p.is_file()}
     old_logs={p.name:(p.stat().st_size,p.stat().st_mtime_ns) for p in (game/'Sea Power_Data/Logs').iterdir() if p.is_file()}
     write(run_dir/'plan.json',dict(mission_path=str(MISSION),mission_sha256=protected[game/MISSION],expected_start_actors=options.start_actor_names,
-        simulation_rate=1,stop_at_sim_s=options.stop_at_sim_s,wall_watchdog_s=options.seconds,terminal_objective=GOAL,
+         simulation_rate=1,maximum_simulation_rate=options.maximum_simulation_rate,stop_at_sim_s=options.stop_at_sim_s,
+         wall_watchdog_s=options.seconds,terminal_objective=GOAL,
         maximum_reviews=options.maximum_planner_requests,maximum_reserved_tokens=options.maximum_total_tokens,
         maximum_output_tokens_per_review=options.maximum_output_tokens,plugin_files=preflight['plugin_files'],
         session='one mission; stable briefing prefix, up to four retained turns, compacted historical checkpoint; Azure default caching',
@@ -83,6 +85,7 @@ if __name__=='__main__':
     workflow.add_argument('--replay-recipe',type=Path,help='Existing Red Sea Breakout startup recipe')
     workflow.add_argument('--manual-start',action='store_true',help='Open the stock scenario at 1x; native actor and objectives gate Terra without screenshots.')
     parser.add_argument('--config',type=Path,default=ROOT/'.env')
+    parser.add_argument('--maximum-simulation-rate',type=int,choices=(1,2,5,10),default=10,help='Allow stock rates through 10x after the verified 1x opening.')
     parser.add_argument('--live',action='store_true');parser.add_argument('--live-model',action='store_true')
     options=parser.parse_args()
     print(json.dumps(run(options),indent=2),flush=True)

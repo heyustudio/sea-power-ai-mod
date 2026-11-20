@@ -491,7 +491,7 @@ class Execution:
         if self.draining_gun is not None:
             if self.gun_drain_started_wall is None:self.gun_drain_started_wall=now_ms
             if (self.draining_gun in self.owned and now_ms-self.gun_drain_started_wall<GUN_WINDOW_SIM_S*1000 and
-                    now_ms-self.start_wall<self.max_wall_ms and snapshot['simulation_s']-self.start_sim<self.max_sim_s):
+                    not self._expired(snapshot,now_ms)):
                 return None  # The native deadline still applies; no new work is issued.
             self.draining_gun=None
         # A run deadline stops ordinary work, not the acknowledgement of work already sent.
@@ -510,12 +510,16 @@ class Execution:
         if waiting:return None
         self.phase='interrupted';self.reason='owned_cleanup_unconfirmed';return None
 
+    def _expired(self,snapshot,now_ms):
+        return ((self.max_wall_ms is not None and now_ms-self.start_wall>=self.max_wall_ms) or
+                (self.max_sim_s is not None and snapshot['simulation_s']-self.start_sim>=self.max_sim_s))
+
     def advance(self,snapshot,now_ms):
         if self.phase in ('completed','failed','interrupted'):return None
         if (snapshot['session_id'],snapshot['scene_generation'])!=self.epoch:
             self.phase='interrupted';self.reason='native_lifecycle_changed';return None
         self.last_sim=snapshot['simulation_s'];self.last_wall=now_ms
-        if self.phase!='stopping' and (now_ms-self.start_wall>=self.max_wall_ms or snapshot['simulation_s']-self.start_sim>=self.max_sim_s):
+        if self.phase!='stopping' and self._expired(snapshot,now_ms):
             self.stop('program_budget_exceeded')
         if self.phase=='stopping':return self._cleanup(snapshot,now_ms)
         if self.pending is not None:return None
@@ -606,8 +610,9 @@ class Execution:
             'execution_id':self.execution_id,'phase':self.phase,'reason':self.reason,'commands_prepared':self.command_count,
              'started_sim_s':self.start_sim,'elapsed_sim_s':self.last_sim-self.start_sim,'waiting':waiting or self.blocked,
             'wait_timeout_fallbacks':self.wait_timeout_fallbacks,
-            'elapsed_wall_ms':self.last_wall-self.start_wall,'remaining_execution_wall_ms':max(0,self.max_wall_ms-(self.last_wall-self.start_wall)),
-            'remaining_execution_sim_s':max(0,self.max_sim_s-(self.last_sim-self.start_sim)),
+             'elapsed_wall_ms':self.last_wall-self.start_wall,
+             'remaining_execution_wall_ms':None if self.max_wall_ms is None else max(0,self.max_wall_ms-(self.last_wall-self.start_wall)),
+             'remaining_execution_sim_s':None if self.max_sim_s is None else max(0,self.max_sim_s-(self.last_sim-self.start_sim)),
              'limits':{('ordinary_commands_per_unit' if self.platform else 'ordinary_commands'):self.max_commands,'wall_ms':self.max_wall_ms,'simulation_s':self.max_sim_s,'cleanup_wall_ms':self.cleanup_wall_ms},
              **({'ordinary_commands_by_unit':dict(self.commands_by_unit)} if self.platform else {}),
             'pending_command':self.pending,'owned_task_ids':list(self.owned),'cleanup_confirmed':not self.owned and self.pending is None,

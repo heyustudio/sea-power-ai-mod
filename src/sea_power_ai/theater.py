@@ -50,10 +50,12 @@ class ReviewTicket:
 
 class TheaterSession:
     """One host owner; a routine review never expires or restarts accepted programs."""
-    def __init__(self,native_session,*,interval_sim_s=60,directives='Follow the current native mission orders and objectives.',maximum_program_commands=16,reference=None,briefing_root=None):
+    def __init__(self,native_session,*,interval_sim_s=60,directives='Follow the current native mission orders and objectives.',maximum_program_commands=16,
+                 maximum_pending_native_commands=MAX_PENDING_NATIVE_COMMANDS,reference=None,briefing_root=None):
         self.native=native_session;self.interval=interval_sim_s;self.directives=directives
         self.api=None;self.epoch=None;self.executions={};self.replacements={};self.artifacts={}
         self.maximum_program_commands=maximum_program_commands
+        self.maximum_pending_native_commands=maximum_pending_native_commands
         self.pending_review=None;self.next_review=None;self.event_sequence=0;self.reviewed_event_sequence=0
         self.events=deque(maxlen=64);self.memory=deque(maxlen=16)
         self.retired=deque(maxlen=8)
@@ -158,7 +160,7 @@ class TheaterSession:
         items=[e for e in self.executions.values() if e.phase in ('running','stopping')]
         if not items:return commands
         self.dispatch_cursor%=len(items)
-        credit=MAX_PENDING_NATIVE_COMMANDS-sum(e.pending is not None for e in self.executions.values())
+        credit=self.maximum_pending_native_commands-sum(e.pending is not None for e in self.executions.values())
         for execution in items[self.dispatch_cursor:]+items[:self.dispatch_cursor]:
             if credit<=0:break
             message=execution.advance(snapshot,now_ms)
@@ -168,8 +170,9 @@ class TheaterSession:
         return commands
 
     def _execution(self,program,snapshot,now_ms):
-        # A platform program may own a useful waypoint for an hour-long mission.
-        limits={'max_wall_ms':3600000,'max_sim_s':3500} if self.api.platform else {}
+        # A platform program can stay useful for the whole operator-bounded episode.
+        # The host still stops and drains it at the episode watchdog or an explicit stop.
+        limits={'max_wall_ms':None,'max_sim_s':None} if self.api.platform else {}
         return Execution(program,self.api,snapshot,now_ms,max_commands=self.maximum_program_commands,**limits)
 
     def review_due(self):

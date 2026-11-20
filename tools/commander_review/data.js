@@ -34,15 +34,14 @@ function promptText(row) {
   )).filter(Boolean).join('\n\n');
 }
 
-export function readTrace(text) {
+function traceReader() {
   const reviews = [], execution = [], scenes = new Set(), snapshots = new Map(), commands = new Map();
   let pending = null, header = null, skipped = 0, end = 0, latestSnapshot = null, outcome = null;
-  for (const [index, raw] of text.replace(/^\ufeff/, '').split(/\r?\n/).entries()) {
-    if (!raw.trim()) continue;
+  function accept(raw, line, byteRange) {
+    if (!raw.trim()) return;
     let row;
-    try { row = JSON.parse(raw); } catch { skipped++; continue; }
-    if (!row || typeof row !== 'object' || Array.isArray(row)) { skipped++; continue; }
-    const line = index + 1;
+    try { row = JSON.parse(raw); } catch { skipped++; return; }
+    if (!row || typeof row !== 'object' || Array.isArray(row)) { skipped++; return; }
     const event = row.event;
     let time = seconds(row.simulation_s, row.feedback?.simulation_s, row.start_sim_s);
     const snapshot = row.snapshot_sequence !== undefined;
@@ -96,16 +95,54 @@ export function readTrace(text) {
         const commandLabel = commands.get(`${scene}:${feedback.command_id}`);
         label = commandLabel ? `${stage} · ${commandLabel}` : stage;
       }
-      execution.push({ line, kind, label, time, citedTime, row });
+      if (snapshot && byteRange) {
+        // The large per-second records stay in the file; the list keeps only searchable summary data.
+        execution.push({ line, kind, label, time, citedTime, snapshotRange: byteRange, row: {
+          snapshot_sequence: row.snapshot_sequence, scene_generation: scene, simulation_s: time,
+          unit_names: Array.isArray(row.own_units) ? row.own_units.map(unit => unit?.identity?.display_name ?? unit?.actor_id) : [],
+          track_ids: Array.isArray(row.contacts) ? row.contacts.map(contact => contact?.track_id) : [],
+        } });
+      } else execution.push({ line, kind, label, time, citedTime, row });
     }
     // An untimed scene invalidation at shutdown is not a second timed run.
     if (time !== null && scene !== undefined) scenes.add(scene);
     end = Math.max(end, time ?? 0);
   }
-  if (!header && !reviews.length && !execution.some(e => e.kind === 'Snapshot' || e.kind === 'Command')) {
-    throw new Error('No Terra reviews or execution records found in this JSONL file.');
+  function finish() {
+    if (!header && !reviews.length && !execution.some(e => e.kind === 'Snapshot' || e.kind === 'Command')) {
+      throw new Error('No Terra reviews or execution records found in this JSONL file.');
+    }
+    return { reviews, execution, header, skipped, end, outcome, multipleScenes: scenes.size > 1 };
   }
-  return { reviews, execution, header, skipped, end, outcome, multipleScenes: scenes.size > 1 };
+  return { accept, finish };
+}
+
+export function readTrace(text) {
+  const reader = traceReader();
+  for (const [index, raw] of text.replace(/^\ufeff/, '').split(/\r?\n/).entries()) reader.accept(raw, index + 1);
+  return reader.finish();
+}
+
+export async function readTraceBlob(blob) {
+  const reader = traceReader();
+  const decode = new TextDecoder();
+  let carry = new Uint8Array(), offset = 0, line = 0;
+  for await (const chunk of blob.stream()) {
+    let bytes = chunk;
+    if (carry.length) {
+      bytes = new Uint8Array(carry.length + chunk.length);
+      bytes.set(carry); bytes.set(chunk, carry.length);
+    }
+    let start = 0, end;
+    while ((end = bytes.indexOf(10, start)) !== -1) {
+      reader.accept(decode.decode(bytes.subarray(start, end)), ++line, [offset + start, offset + end]);
+      start = end + 1;
+    }
+    offset += start;
+    carry = bytes.slice(start);
+  }
+  if (carry.length) reader.accept(decode.decode(carry), ++line, [offset, offset + carry.length]);
+  return { ...reader.finish(), readSnapshot: async (entry) => JSON.parse(await blob.slice(...entry.snapshotRange).text()) };
 }
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };

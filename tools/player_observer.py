@@ -37,8 +37,8 @@ def preflight(game: Path, plugin_dir: Path, *, files=PLAYER_OBSERVER_FILES) -> d
 
 
 def launch_environment(environment: dict, steam: Path, game: Path, output: Path, seconds: int, stop_file: Path | None = None,
-                       *, bridge_port: int | None = None, bridge_key: bytes | None = None) -> dict:
-    if type(seconds) is not int or not 10 <= seconds <= 3600:
+                       *, bridge_port: int | None = None, bridge_key: bytes | None = None, surface_commands: bool = False) -> dict:
+    if type(seconds) is not int or seconds < 10 or (not surface_commands and seconds > 3600):
         raise ValueError("bounded_duration_required")
     # Do not inherit an older native-AI/handoff experiment or any cloud credentials.
     result = {key: value for key, value in environment.items()
@@ -77,7 +77,7 @@ def prepare_launch(args, *, bridge_port=None, bridge_key=None, plugin_files=PLAY
         raise ValueError("refusing_existing_output")
     output.parent.mkdir(parents=True, exist_ok=True)
     environment = launch_environment(os.environ, steam, game, output, args.seconds, getattr(args, "stop_file", None),
-                                     bridge_port=bridge_port,bridge_key=bridge_key)
+                                      bridge_port=bridge_port,bridge_key=bridge_key,surface_commands=plugin_name=="SeaPowerAi.PlayerBridge")
     # This private return value contains a credential-bearing environment. Never serialize,
     # log or include it in a result/artifact; only pass it directly to the owned child.
     return command,game,environment,log_path,output

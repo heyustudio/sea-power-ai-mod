@@ -88,7 +88,7 @@ class SurfaceHostTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(args.stop_file.is_file())
 
     async def test_no_launch_without_explicit_bounded_live_and_fresh_paths(self):
-        for change in (dict(live=False),dict(seconds=0),dict(seconds=3601)):
+        for change in (dict(live=False),dict(seconds=0)):
             with tempfile.TemporaryDirectory() as directory:
                 args=arguments(Path(directory));args.__dict__.update(change)
                 with patch.object(host,'run_bounded') as launch:
@@ -97,6 +97,11 @@ class SurfaceHostTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             args=arguments(Path(directory));args.stop_file=args.output
             with self.assertRaises(ValueError):host.validate_run(args)
+
+    def test_operator_can_choose_watchdog_beyond_one_hour(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args=arguments(Path(directory));args.seconds=7200
+            host.validate_run(args)
 
     async def test_requires_ui_motion_running_and_exact_cancellation_then_invalidation(self):
         with tempfile.TemporaryDirectory() as directory:

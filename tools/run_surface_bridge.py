@@ -46,7 +46,7 @@ def make_command(snapshot,actor,identity,task=None,target=None):
 
 def validate_run(args):
     if not args.live:raise ValueError('explicit_live_required')
-    if type(args.seconds) is not int or not 10<=args.seconds<=3600:raise ValueError('bounded_watchdog_required')
+    if type(args.seconds) is not int or args.seconds<10:raise ValueError('bounded_watchdog_required')
     paths=[args.output,args.output.with_name(args.output.stem+'-launch.log'),args.stop_file,args.ui_evidence]
     if getattr(args,'ui_ready_file',None) is not None:paths.append(args.ui_ready_file)
     resolved=[p.resolve() for p in paths]
