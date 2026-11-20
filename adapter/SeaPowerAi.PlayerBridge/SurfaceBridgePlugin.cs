@@ -68,8 +68,10 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             (maximumSimulationRate!=1 && maximumSimulationRate!=2 && maximumSimulationRate!=5 && maximumSimulationRate!=10))) {enabled=false;return;}
         stopFile=Environment.GetEnvironmentVariable("SPAI_SURFACE_STOP_FILE") ?? "";
         if (!Path.IsPathRooted(stopFile)) {enabled=false;return;}
+        string? watchdog=Environment.GetEnvironmentVariable("SPAI_SURFACE_SECONDS");
         double requested;
-        duration=double.TryParse(Environment.GetEnvironmentVariable("SPAI_SURFACE_SECONDS"),NumberStyles.Float,CultureInfo.InvariantCulture,out requested) &&
+        duration=watchdog=="off" ? double.PositiveInfinity :
+            double.TryParse(watchdog,NumberStyles.Float,CultureInfo.InvariantCulture,out requested) &&
             !double.IsNaN(requested) && !double.IsInfinity(requested) ? Math.Max(10,requested) : 3600;
         Assembly? game=null;
         foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies()) if (assembly.GetName().Name=="Seapower-Scripts") game=assembly;

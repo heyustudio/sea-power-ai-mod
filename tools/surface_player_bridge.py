@@ -52,7 +52,8 @@ def prepare_surface_launch(args,port,key):
     for name in list(environment):
         if name.startswith('SPAI_PLAYER_OBSERVER'):del environment[name]
     environment.update(SPAI_PLAYER_OBSERVER='disabled',SPAI_SURFACE_COMMANDS=OWNED_PLATFORM_BACKEND if platform else GROUP_BACKEND if actors==2 else BACKEND,SPAI_SURFACE_COMMAND_CONSENT='yes',
-                       SPAI_SURFACE_PORT=str(port),SPAI_SURFACE_KEY=base64.b64encode(key).decode('ascii'),SPAI_SURFACE_SECONDS=str(args.seconds),
+                        SPAI_SURFACE_PORT=str(port),SPAI_SURFACE_KEY=base64.b64encode(key).decode('ascii'),
+                        SPAI_SURFACE_SECONDS='off' if args.seconds is None else str(args.seconds),
                        SPAI_SURFACE_MAX_SIMULATION_RATE=str(maximum_rate),
                        SPAI_SURFACE_STOP_FILE='Z:'+str(args.stop_file.resolve()).replace('/','\\'))
     if getattr(args,'player_objectives',False):environment['SPAI_SURFACE_OBJECTIVES']='ui-visible-v0'

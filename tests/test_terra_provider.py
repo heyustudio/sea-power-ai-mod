@@ -43,6 +43,26 @@ class TerraProviderTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ProviderError,'terra_spend_or_request_budget_exceeded'):
             await client.review({'directives':'No more budget'})
 
+    async def test_no_total_cap_keeps_request_count_and_context_bounded(self):
+        client=FakeClient(live=True,maximum_requests=1,maximum_total_tokens=None)
+        client.reserved_tokens=2_800_000
+        with self.assertRaisesRegex(ProviderError,'terra_context_budget_exceeded'):
+            await client.review({'cached_history':'x'*272000})
+        await client.review({'directives':'Continue the bounded run.'})
+        self.assertEqual(client.requests,1)
+        self.assertGreater(client.reserved_tokens,2_800_000)
+        with self.assertRaisesRegex(ProviderError,'terra_spend_or_request_budget_exceeded'):
+            await client.review({'directives':'Request count reached.'})
+
+    async def test_provider_output_limit_with_no_episode_caps(self):
+        client=FakeClient(live=True,maximum_requests=None,maximum_total_tokens=None,maximum_output_tokens=None)
+        client.requests=59;client.reserved_tokens=2_800_000
+        await client.review({'directives':'Keep reviewing until the episode ends.'})
+        self.assertEqual(client.requests,60)
+        self.assertNotIn('max_output_tokens',client.body)
+        with self.assertRaisesRegex(ProviderError,'terra_context_budget_exceeded'):
+            await client.review({'cached_history':'x'*272000})
+
     async def test_stock_opening_sources_reach_system_prompt_and_later_intel_stays_live(self):
         profile,row=platform_fixture()
         profile['native_settings'].append({'code':'mission_briefing','known':True,'value':'native-side-intent-v1'})
@@ -104,7 +124,7 @@ class TerraProviderTests(unittest.IsolatedAsyncioTestCase):
         payload=response({'review_summary':'Continue.','session_memory':'Still monitoring.',
                           'group_updates':[],'track_marks':[],'reference_queries':[]})
         del payload['usage']  # Without a provider count, the complete byte bound still protects the context.
-        client=FakeClient(payload,live=True,maximum_requests=30,maximum_output_tokens=256,maximum_total_tokens=2000000,mission_session=True)
+        client=FakeClient(payload,live=True,maximum_requests=30,maximum_output_tokens=256,maximum_total_tokens=None,mission_session=True)
         client.settings=replace(client.settings,context_window_tokens=52000)
         trace=[]
         for i in range(1,21):
@@ -117,6 +137,7 @@ class TerraProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(trace[6]['model_update']['battlefield_delta']['base_snapshot_sequence'],6)
         rebased=next(info for info in trace if info['compactions'])
         self.assertEqual(rebased['retained_snapshot_sequences'],[])
+        self.assertEqual(rebased['compaction']['reason'],'context_soft_limit')
         self.assertEqual(rebased['checkpoint']['commander_notes'],'Still monitoring.')
         self.assertEqual(rebased['model_update']['battlefield_baseline']['state']['orders'],{'programs':[{'program_id':'still-running'}]})
         await client.review(context,mission_key=('run',2))

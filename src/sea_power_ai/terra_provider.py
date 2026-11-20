@@ -218,8 +218,10 @@ class TerraResult:
 class TerraClient:
     def __init__(self,settings:TerraSettings,*,live=False,maximum_requests=2,maximum_total_tokens=600000,maximum_output_tokens=32768,timeout_s=180,
                  mission_session=False,battlefield_updates='delta'):
-        if (type(maximum_requests) is not int or maximum_requests<1 or type(maximum_total_tokens) is not int or maximum_total_tokens<1 or
-            type(maximum_output_tokens) is not int or maximum_output_tokens<256 or type(timeout_s) not in (int,float) or
+        if ((maximum_requests is not None and (type(maximum_requests) is not int or maximum_requests<1)) or
+             (maximum_total_tokens is not None and (type(maximum_total_tokens) is not int or maximum_total_tokens<1)) or
+             (maximum_output_tokens is not None and (type(maximum_output_tokens) is not int or maximum_output_tokens<256)) or
+             (maximum_output_tokens is None and maximum_total_tokens is not None) or type(timeout_s) not in (int,float) or
             not math.isfinite(timeout_s) or timeout_s<1):raise ProviderError('invalid_terra_request_budget')
         self.settings=settings;self.live=live;self.maximum_requests=maximum_requests;self.maximum_total_tokens=maximum_total_tokens
         self.maximum_output_tokens=maximum_output_tokens;self.timeout_s=timeout_s;self.requests=0;self.reserved_tokens=0;self.busy=False
@@ -247,25 +249,31 @@ class TerraClient:
             current={'role':'user','content':compact_json(context)};messages=[current]
         request={'model':self.settings.deployment,'instructions':instructions,'input':messages,
             'reasoning':{'effort':self.settings.reasoning_effort},'text':{'format':{'type':'json_schema','name':'sea_power_command_review','strict':True,'schema':review_schema(maximum_engagement_rounds=rounds,battlefield=battlefield,mission_session=session is not None)}},
-            'max_output_tokens':self.maximum_output_tokens,'store':False}
+             'store':False}
+        if self.maximum_output_tokens is not None:request['max_output_tokens']=self.maximum_output_tokens
+        output_reserve=self.maximum_output_tokens or 0
         body=compact_json(request).encode()
         budget=input_accounting(len(body),request_format,session.measurement if session else None)
         if session is not None:
-            remaining=self.maximum_total_tokens-self.reserved_tokens
+            remaining=None if self.maximum_total_tokens is None else self.maximum_total_tokens-self.reserved_tokens
             if session.updates=='full':
-                threshold=min(self.settings.context_window_tokens,remaining//max(1,self.maximum_requests-self.requests))
+                threshold=self.settings.context_window_tokens
+                if remaining is not None:
+                    reviews_left=1 if self.maximum_requests is None else max(1,self.maximum_requests-self.requests)
+                    threshold=min(threshold,remaining//reviews_left)
                 reason='full_report_budget'
             else:
-                soft=self.settings.context_window_tokens*4//5
-                threshold=min(soft,remaining)
-                reason='remaining_run_budget' if remaining<soft else 'context_soft_limit'
-            if budget['input_upper_bound_tokens']+self.maximum_output_tokens>threshold and session.compact():
+                threshold=self.settings.context_window_tokens*4//5
+                reason='context_soft_limit'
+                if remaining is not None and remaining<threshold:
+                    threshold=remaining;reason='remaining_run_budget'
+            if budget['input_upper_bound_tokens']+output_reserve>threshold and session.compact():
                 compaction=dict(reason=reason,threshold_tokens=threshold,uncompacted_input=budget)
                 current,next_baseline=session.current(context)
                 request['input']=session.messages(current);body=compact_json(request).encode()
                 budget=input_accounting(len(body),request_format)
-        budget.update(reserved_output_tokens=self.maximum_output_tokens,context_window_tokens=self.settings.context_window_tokens)
-        if budget['input_upper_bound_tokens']+self.maximum_output_tokens>self.settings.context_window_tokens:raise ProviderError('terra_context_budget_exceeded')
+        budget.update(reserved_output_tokens=output_reserve,context_window_tokens=self.settings.context_window_tokens)
+        if budget['input_upper_bound_tokens']+output_reserve>self.settings.context_window_tokens:raise ProviderError('terra_context_budget_exceeded')
         return body,budget,context,current,instructions,session,next_baseline,request_format,compaction
 
     def assemble(self,context):
@@ -277,8 +285,9 @@ class TerraClient:
         if self.busy:raise ProviderError('terra_request_already_in_flight')
         body,budget,context,current,instructions,session,next_baseline,request_format,compaction=self._assemble(context,mission_key)
         upper_bound=budget['input_upper_bound_tokens'];delta=session is not None and session.updates=='delta'
-        reservation=upper_bound+self.maximum_output_tokens
-        if self.requests>=self.maximum_requests or self.reserved_tokens+reservation>self.maximum_total_tokens:raise ProviderError('terra_spend_or_request_budget_exceeded')
+        reservation=upper_bound+budget['reserved_output_tokens']
+        if (self.maximum_requests is not None and self.requests>=self.maximum_requests) or (self.maximum_total_tokens is not None and
+                self.reserved_tokens+reservation>self.maximum_total_tokens):raise ProviderError('terra_spend_or_request_budget_exceeded')
         self.busy=True;self.requests+=1;self.reserved_tokens+=reservation;start=time.monotonic()
         usage={};output_info={}
         try:
@@ -315,7 +324,7 @@ class TerraClient:
                     if content.get('type')=='output_text':output.append(content['text'])
             if not output:raise ProviderError('terra_structured_output_missing')
             text=''.join(output);review=decode_json(text)
-            if usage.get('input_tokens',0)+self.maximum_output_tokens>self.settings.context_window_tokens:
+            if usage.get('input_tokens',0)+budget['reserved_output_tokens']>self.settings.context_window_tokens:
                 raise ProviderError('terra_reported_input_exceeds_budget')
             if session is not None:
                 summary=review.get('session_memory')
