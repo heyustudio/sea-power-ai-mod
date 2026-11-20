@@ -44,7 +44,7 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
                 maximum_planner_requests=115,maximum_program_commands=20,maximum_command_actors=1,maximum_total_tokens=6500000,
                 maximum_output_tokens=49152,request_timeout_s=240,config=root/'config',replay_recipe=None,
                 manual_start=True,start_objectives=['Authored goal'],start_actor_names=['Authored ship'],
-                engagement_kind='platform',live_engagement=True,maximum_simulation_rate=5)
+                engagement_kind='platform',live_engagement=True)
             for name in ('game_dir','plugin_dir','steam_dir','runtime','proton','output','stop_file','ui_evidence'):setattr(args,name,root/name)
             with patch.object(host,'read_settings'),patch.object(host,'TerraClient') as client,\
                  patch.object(host.native_host,'run',new_callable=AsyncMock,return_value={'authored':True}) as native:
@@ -52,7 +52,7 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(client.call_args.kwargs['maximum_requests'],115)
                 self.assertEqual(client.call_args.kwargs['maximum_total_tokens'],6500000)
                 self.assertEqual(native.await_args.args[0].seconds,7200)
-                self.assertEqual(native.await_args.args[0].maximum_simulation_rate,5)
+                self.assertEqual(native.await_args.args[0].maximum_simulation_rate,10)
 
     def test_assisted_start_needs_live_opening_actor_and_active_objectives(self):
         goals=('Transit the strait','Yorktown must survive')
@@ -132,10 +132,10 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result['program_cleanup_confirmed']);self.assertFalse(result['usage_complete'])
 
     async def test_program_feedback_then_sixty_second_continue_without_decision1(self):
-        for rate in (1,2,3,5):
+        for rate in (1,2,3,5,10):
             with self.subTest(rate=rate),tempfile.TemporaryDirectory() as directory:
                 root=Path(directory);args=SimpleNamespace(output=root/'trace.jsonl',stop_file=root/'stop',maximum_planner_requests=2,
-                    maximum_simulation_rate=5 if rate==3 else rate)
+                    **({'maximum_simulation_rate':rate} if rate in (1,2) else {}))
                 endpoint=Endpoint(arrive=False);stopped=asyncio.Event();provider=Provider()
                 async def simulation():
                     while not stopped.is_set():
@@ -162,7 +162,7 @@ class TerraLoopTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([r['reconciliation']['updates'][0]['action'] for r in rows if r.get('event')=='terra_review'],['replace','continue'])
 
     async def test_unapproved_observed_rate_sends_no_orders_or_reviews(self):
-        for observed,maximum in ((2,1),(5,2),(10,5)):
+        for observed,maximum in ((2,1),(5,2),(10,5),(20,10)):
             with self.subTest(observed=observed,maximum=maximum),tempfile.TemporaryDirectory() as directory:
                 root=Path(directory);endpoint=Endpoint();provider=Provider()
                 profile=endpoint.inbox.queue.get_nowait()

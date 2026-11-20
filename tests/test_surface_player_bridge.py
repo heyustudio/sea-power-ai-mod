@@ -79,18 +79,18 @@ class SurfaceBundleTests(unittest.TestCase):
             args.engagement_target_permission='known-unidentified'
             with self.assertRaisesRegex(ValueError,'guided_profile_requires_reported_hostile'):tools.prepare_surface_launch(args,1234,bytes(32))
 
-    def test_compression_opt_in_requires_stock_rate_and_owned_platform(self):
-        args=SimpleNamespace(live=True,maximum_simulation_rate=5)
-        with self.assertRaisesRegex(ValueError,'accelerated_runs_require_owned_platform'):
-            tools.prepare_surface_launch(args,1234,bytes(32))
-        args.engagement_kind='platform';args.live_engagement=True;args.maximum_simulation_rate=10
+    def test_compression_defaults_to_10x_for_platform_and_can_be_restricted(self):
+        args=SimpleNamespace(live=True,engagement_kind='platform',live_engagement=True,maximum_simulation_rate=20)
         with self.assertRaisesRegex(ValueError,'unsupported_configured_simulation_rate'):
             tools.prepare_surface_launch(args,1234,bytes(32))
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);game,_,bundle,_=self.fixture(root)
             args.game_dir=game;args.plugin_dir=bundle;args.output=root/'capture';args.stop_file=root/'stop';args.seconds=120
             with patch.object(tools,'surface_preflight'),patch.object(tools,'prepare_launch',return_value=([],game,{},root/'launch.log',args.output)):
-                for rate in (2,5):
+                del args.maximum_simulation_rate
+                _,_,environment,_,_=tools.prepare_surface_launch(args,1234,bytes(32))
+                self.assertEqual(environment['SPAI_SURFACE_MAX_SIMULATION_RATE'],'10')
+                for rate in (1,2,5):
                     args.maximum_simulation_rate=rate
                     _,_,environment,_,_=tools.prepare_surface_launch(args,1234,bytes(32))
                     self.assertEqual(environment['SPAI_SURFACE_MAX_SIMULATION_RATE'],str(rate))

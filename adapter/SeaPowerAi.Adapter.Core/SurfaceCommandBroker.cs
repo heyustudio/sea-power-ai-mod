@@ -25,6 +25,7 @@ public sealed class SurfaceCommandBroker
         2 when maximumRate>=2=>2,
         3 when maximumRate>=5=>3, // The stock selector steps through 3x between 2x and 5x.
         5 when maximumRate>=5=>4,
+        10 when maximumRate>=10=>4,
         _=>0
     };
     private readonly object gate=new object();

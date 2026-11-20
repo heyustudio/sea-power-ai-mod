@@ -44,7 +44,7 @@ def native_start_ready(snapshot,actor_names,expected_objectives):
 
 async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='native',stop_notifier=None):
     orders={}
-    maximum_rate=getattr(args,'maximum_simulation_rate',1)  # Validated before live launch.
+    maximum_rate=getattr(args,'maximum_simulation_rate',10)  # Validated before live launch.
     if maximum_rate>1:orders['maximum_pending_native_commands']=4
     if getattr(args,'game_dir',None) is not None:
         original=args.game_dir/'Sea Power_Data/StreamingAssets/original'
@@ -137,7 +137,7 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
             if snapshot is not None and ui_ready and not stop_sent:
                 if stopping_at is None:
                     if snapshot['simulation_rate']==0 and getattr(args,'dismiss_mission_popups',False):continue
-                    if snapshot['simulation_rate'] not in (1,2,3,5) or snapshot['simulation_rate']>maximum_rate:
+                    if snapshot['simulation_rate'] not in (1,2,3,5,10) or snapshot['simulation_rate']>maximum_rate:
                         raise ValueError('terra_pilot_simulation_rate_not_authorized')
                     if failures:
                         theater.stop();stopping_at=now_ms();trace({'event':'pilot_review_budget_reached','state':theater.summary()})
@@ -204,7 +204,7 @@ async def run(args):
     if type(args.maximum_program_commands) is not int or args.maximum_program_commands<1:raise ValueError('bounded_terra_program_commands_required')
     if type(args.maximum_command_actors) is not int or args.maximum_command_actors not in (1,2):raise ValueError('one_or_two_surface_command_actors_required')
     platform=getattr(args,'engagement_kind',None)=='platform' and getattr(args,'live_engagement',False)
-    configured_simulation_rate(args,platform)
+    args.maximum_simulation_rate=configured_simulation_rate(args,default=10)
     if not platform and getattr(args,'live_engagement',False) and args.maximum_command_actors!=1:raise ValueError('first_engagement_profile_requires_one_actor')
     if not platform and getattr(args,'live_radio_identification',False) and args.maximum_command_actors!=1:raise ValueError('first_radio_profile_requires_one_actor')
     if any(not isinstance(getattr(args,name,None),Path) for name in ('game_dir','plugin_dir','steam_dir','runtime','proton','output','stop_file','ui_evidence')):raise ValueError('explicit_native_paths_required')
@@ -231,8 +231,8 @@ def main():
     parser.add_argument('--dismiss-mission-popups',action=argparse.BooleanOptionalAction,default=None,
                         help='Capture and close native informational mission popups (default for platform). Leave result and other dialogs alone.')
     parser.add_argument('--config',type=Path,default=ROOT/'.env');parser.add_argument('--seconds',type=int,default=3600)
-    parser.add_argument('--maximum-simulation-rate',type=int,choices=(1,2,5),default=1,
-                        help='Opt in to stock 2x or 5x in platform mode. Start at 1x, then change compression in the game.')
+    parser.add_argument('--maximum-simulation-rate',type=int,choices=(1,2,5,10),default=10,
+                        help='Allow stock rates through 10x by default; choose 1, 2, or 5 for a lower ceiling. Start at 1x.')
     parser.add_argument('--maximum-planner-requests',type=int,default=2)
     parser.add_argument('--observe-after-reviews-sim-s',type=int,default=0,
                          help='After the final review, let the accepted program run for this many simulated seconds without more model calls.')

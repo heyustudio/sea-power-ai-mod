@@ -34,6 +34,6 @@ Model/network latency is separate from local CPU time. Provider quota is a ceili
 
 Compare baseline game versus adapter-only versus adapter + idle service versus active commander, on the same recorded settings/workload. Measure frame-time distribution, adapter-attributed CPU and allocations, GC, service CPU/RSS, queue depth, payload size, command admission/apply delay and end-to-end model latency. Report absolute cost and regression, not average FPS alone.
 
-Record game/adapter/service versions, hardware, platform/Proton version, graphics settings, counts, time compression and actual simulation advancement. Validate platform command behavior at 1×, then at explicitly authorized 2× and 5×. 10× is outside the current live command profile. Above the inspected game's 10× physics cap is a separate approximate tier; lower frame rate can also change the game's timestep.
+Record game/adapter/service versions, hardware, platform/Proton version, graphics settings, counts, time compression and actual simulation advancement. Validate platform command behavior at 1×, then at 2×, 5× and 10× in authorized live runs. Above the inspected game's 10× physics cap is a separate approximate tier and outside the current command profile; lower frame rate can also change the game's timestep.
 
 Hosted CI runs cheap offline tests. It cannot certify in-game performance; synthetic throughput is diagnostic only. No automatic perf test may launch the user's game, touch saves or make model calls.

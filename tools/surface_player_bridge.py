@@ -16,10 +16,9 @@ from sea_power_ai.surface_bridge import BACKEND,GROUP_BACKEND,OWNED_PLATFORM_BAC
 from sea_power_ai.readonly_bridge import display_text
 
 
-def configured_simulation_rate(args,platform):
-    rate=getattr(args,'maximum_simulation_rate',1)
-    if type(rate) is not int or rate not in (1,2,5):raise ValueError('unsupported_configured_simulation_rate')
-    if rate!=1 and not platform:raise ValueError('accelerated_runs_require_owned_platform')
+def configured_simulation_rate(args,*,default=1):
+    rate=getattr(args,'maximum_simulation_rate',default)
+    if type(rate) is not int or rate not in (1,2,5,10):raise ValueError('unsupported_configured_simulation_rate')
     return rate
 
 
@@ -40,7 +39,7 @@ def prepare_surface_launch(args,port,key):
     point=getattr(args,'live_engagement',False)
     actor_name=getattr(args,'command_actor_name',None);kind=getattr(args,'engagement_kind','point')
     platform=point and kind=='platform'
-    maximum_rate=configured_simulation_rate(args,platform)
+    maximum_rate=configured_simulation_rate(args,default=10 if platform else 1)
     radio=getattr(args,'live_radio_identification',False)
     if radio and actors!=1 and not platform:raise ValueError('single_actor_radio_profile_required')
     permission=getattr(args,'engagement_target_permission','reported-hostile')

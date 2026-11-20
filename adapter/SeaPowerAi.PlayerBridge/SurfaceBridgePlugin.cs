@@ -65,7 +65,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         if (ownedPlatform && engagementMode==null) {enabled=false;return;}
         string? configuredRate=Environment.GetEnvironmentVariable("SPAI_SURFACE_MAX_SIMULATION_RATE");
         if (configuredRate!=null && (!int.TryParse(configuredRate,NumberStyles.None,CultureInfo.InvariantCulture,out maximumSimulationRate) ||
-            (maximumSimulationRate!=1 && (!ownedPlatform || (maximumSimulationRate!=2 && maximumSimulationRate!=5))))) {enabled=false;return;}
+            (maximumSimulationRate!=1 && maximumSimulationRate!=2 && maximumSimulationRate!=5 && maximumSimulationRate!=10))) {enabled=false;return;}
         stopFile=Environment.GetEnvironmentVariable("SPAI_SURFACE_STOP_FILE") ?? "";
         if (!Path.IsPathRooted(stopFile)) {enabled=false;return;}
         double requested;
