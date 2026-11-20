@@ -217,8 +217,7 @@ async def attach(args,collector):
 
 
 async def run_bounded(args,*,collector=None,command_source='deterministic_harness'):
-    key=new_run_key();service=LoopbackService(key);session=SurfaceSession(SUPPORTED_SHA256);native=ui=None;ui_task=None;pid=None;closed=False;close_attempted=False;log=None
-    leave_open=False
+    key=new_run_key();service=LoopbackService(key);session=SurfaceSession(SUPPORTED_SHA256);native=ui=None;ui_task=None;log=None
     args.output.parent.mkdir(parents=True,exist_ok=True);args.stop_file.parent.mkdir(parents=True,exist_ok=True)
     try:
         if getattr(args,'link_directory',None) is not None:surface_attachment.create_directory(args.link_directory)
@@ -233,35 +232,32 @@ async def run_bounded(args,*,collector=None,command_source='deterministic_harnes
         endpoint=await asyncio.wait_for(service.wait_for_adapter(),300 if args.seconds is None else min(300,args.seconds))
         pid,result=await (collector or collect)(endpoint,session,args,ui_task)
         if ui is not None and ui.returncode!=0:raise ValueError('guarded_ui_replay_failed')
-        close_attempted=True;await close_normally(pid);closed=True
-        code=await asyncio.to_thread(native.wait,timeout=30)
-        log.write(json.dumps({'event':'game_exit','returncode':code})+'\n');log.flush()
-        if code!=0:raise ValueError('normal_native_exit_not_confirmed')
-        require_stopped_game()
-        result.update(normal_game_exit_returncode=code,ai_flags_changed=False,gameplay_orders_from_ui=0);result.setdefault('model_calls',False)
+        eligible_stop=result.get('termination_reason') in (None,'terminal_objective','simulation_budget','review_budget')
+        close_requested=bool(getattr(args,'close_game_on_success',False) and eligible_stop and not result.get('review_failures') and
+                             result.get('program_cleanup_confirmed',True))
+        if close_requested:
+            await close_normally(pid)
+            code=await asyncio.to_thread(native.wait,timeout=30)
+            log.write(json.dumps({'event':'game_exit','returncode':code})+'\n');log.flush()
+            if code!=0:raise ValueError('normal_native_exit_not_confirmed')
+            require_stopped_game();result['normal_game_exit_returncode']=code
+        else:
+            log.write(json.dumps({'event':'game_close_skipped','reason':result.get('termination_reason','operator_control_retained')})+'\n');log.flush()
+        result.update(game_close_requested=close_requested,ai_flags_changed=False,gameplay_orders_from_ui=0);result.setdefault('model_calls',False)
         return result
     except (BridgeDisconnected,TransportError):
-        leave_open=True
         if log is not None:log.write('{"event":"game_close_skipped","reason":"unexpected_bridge_disconnect"}\n');log.flush()
+        raise
+    except (Exception,asyncio.CancelledError):
+        if log is not None:log.write('{"event":"no_automatic_game_close_on_failure"}\n');log.flush()
         raise
     finally:
         if log is not None:log.close()
         session.disconnect();await service.close()
-        if native is not None and not closed:
-            if ui is not None and ui.returncode is None:ui.terminate();await ui.wait()  # Owned replay helper, never the game.
-            if ui_task is not None and not ui_task.done():ui_task.cancel()
-        if native is not None and not closed and not leave_open:
-            if not args.stop_file.exists():
-                with args.stop_file.open('x') as marker:marker.write('surface_host_stopping_after_failure\n')
-            # Normal PID/window-bound cleanup is authorized for this explicit run. Never
-            # terminate/kill a game or claim success if normal UI close cannot be verified.
-            try:require_stopped_game()
-            except ValueError:
-                # Do not send a second Alt+F4 into a closing/vanished window after the
-                # first normal-close attempt timed out or refused. Retain the install.
-                if close_attempted:raise ValueError('native_exit_needs_operator') from None
-                await close_normally(pid)
-            await asyncio.to_thread(native.wait,timeout=30)
+        # Connection loss disarms the native bridge. Never close the game as a
+        # fallback for a transport, planning, startup, validation, or cleanup error.
+        if ui is not None and ui.returncode is None:ui.terminate();await ui.wait()
+        if ui_task is not None and not ui_task.done():ui_task.cancel()
 
 
 def main():
@@ -272,6 +268,7 @@ def main():
     workflow.add_argument('--replay-recipe',type=Path)
     workflow.add_argument('--ui-ready-file',type=Path,help='Fresh verified Active replay receipt for an agent/operator learning session; never a model-generated acknowledgment')
     parser.add_argument('--seconds',type=int,default=3600);parser.add_argument('--live',action='store_true')
+    parser.add_argument('--close-game-on-success',action='store_true',help='Opt into a guarded game close after a confirmed successful drain, not after an error.')
     parser.add_argument('--player-objectives',action='store_true',help='Explicit opt-in to the bounded UI-visible objective projection')
     parser.add_argument('--mission-briefing','--mission-context',dest='mission_briefing',action='store_true',help='Read native current-side briefing/orders and area references, without UI objects')
     print(json.dumps(asyncio.run(run(parser.parse_args())),indent=2))

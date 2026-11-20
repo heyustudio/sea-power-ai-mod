@@ -23,6 +23,7 @@ public sealed class SurfaceNavigationStatus
     public bool RetainedRouteIntact {get;internal set;}
     public bool RelativeAnchorUnavailable {get;internal set;}
     public bool SonobuoyRouteFinished {get;internal set;}
+    public bool WaypointArrivalObserved {get;internal set;}
     public GeoPoint? ActiveRelativeTarget {get;internal set;}
     public MovementOwner MovementOwner {get;internal set;}
 }
@@ -70,6 +71,7 @@ public sealed class NativeSurfaceNavigation
         public NativePlayerObservationSource.ActorCleanupAuthority? RelativeAnchor;
         public bool CleanupAttempted;
         public bool AppendedSonobuoy;
+        public bool ArrivalObserved;
         public object[] PriorConnections=Array.Empty<object>(),PriorTasks=Array.Empty<object>();
     }
     private sealed class Parameter
@@ -364,7 +366,7 @@ public sealed class NativeSurfaceNavigation
     {
         object? current=commandPosition.Read(item.Actor);
         if (current==null || Matches(item)) return true;
-        if (item.AppendedSonobuoy)
+        if (item.AppendedSonobuoy || item.ArrivalObserved)
             return Convert.ToString(status.Read(item.Task),CultureInfo.InvariantCulture)!="Running";
         // Native ActionTask.EndAction only invokes waypoint OnStop while Running. Removing
         // our never-started Resting node must leave the still-running original route intact.
@@ -656,6 +658,15 @@ public sealed class NativeSurfaceNavigation
         return "";
     }
     public SurfaceNavigationStatus Inspect()=>Inspect(SingleOwnedActor());
+
+    public string? ObserveWaypointFinish(string actorId,object nativeTask,bool arrivalVerified)
+    {
+        AssertThread();
+        if (!owned.TryGetValue(actorId,out var item) || item.AppendedSonobuoy || !ReferenceEquals(item.Task,nativeTask)) return null;
+        if (arrivalVerified) item.ArrivalObserved=true;
+        return item.Id;
+    }
+
     public SurfaceNavigationStatus Inspect(string actorId)
     {
         AssertThread();var result=new SurfaceNavigationStatus();
@@ -668,6 +679,7 @@ public sealed class NativeSurfaceNavigation
         try {result.NativeTaskPresent=Present(item);result.NativeTaskPresenceKnown=true;}
         catch (Exception exception) when (!(exception is OutOfMemoryException)) {result.ReasonCode="native_task_membership_unavailable";return result;}
         result.SonobuoyRouteFinished=item.AppendedSonobuoy && sonobuoyWaypoint!.Finished(item.Task);
+        result.WaypointArrivalObserved=item.ArrivalObserved;
         result.CommandPositionMatches=Matches(item);
         result.RetainedRouteIntact=RetainedRouteMatches(item,result.NativeTaskPresent);
         result.CanCancelSafely=result.NativeTaskPresent && result.RetainedRouteIntact && CanRemoveWithoutOverwriting(item) && !item.CleanupAttempted;

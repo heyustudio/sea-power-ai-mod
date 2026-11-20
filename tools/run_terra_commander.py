@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import json
 from pathlib import Path
+import re
 import sys
 import time
 
@@ -24,6 +25,21 @@ TERRA_MAX_SIMULATION_RATE=10
 
 
 def now_ms():return int(time.monotonic()*1000)
+
+
+def review_retry_delay(error):
+    """Only a fresh review after an explicit transient connection/provider failure."""
+    transient={TERRA_REVIEW_TIMEOUT,'provider_connect_or_tls_failed_no_retry',
+               'provider_request_write_failed_no_retry','provider_response_read_failed_no_retry'}
+    if not isinstance(error,ProviderError) or (str(error) not in transient and error.status not in (408,429,500,502,503,504,529)):
+        return None
+    seconds=0
+    for key in ('retry-after','retry-after-ms','x-ms-retry-after-ms'):
+        value=error.rate_limits.get(key,'')
+        if match:=re.fullmatch(r'(\d{1,9})(ms|s|m|h)?',value):
+            unit=match[2] or ('ms' if key.endswith('-ms') else 's')
+            seconds=max(seconds,int(match[1])*{'ms':.001,'s':1,'m':60,'h':3600}[unit])
+    return seconds
 
 
 def terminal_objective(snapshot, text):
@@ -56,6 +72,7 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
     ui_ready=False;pid=None;completed_reviews=0;stopping_at=None;stop_sent=False;commands_sent=0
     usage={};usage_complete=True;failures=[];fatal_review_failure=False;objective_stop=None
     external_stop=False;cancelled_review=None
+    termination_reason=None;review_attempted=False;next_provider_wall=0
     review_cap=args.maximum_planner_requests
     observe_after_reviews=getattr(args,'observe_after_reviews_sim_s',0);observation_end=None
     stop_sim_s=getattr(args,'stop_at_sim_s',None);last_objectives=None
@@ -67,6 +84,8 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
         def trace(row):
             output.write(json.dumps(row,separators=(',',':'),ensure_ascii=True)+'\n');output.flush()
         def trace_request(ticket,context,instructions,session=None):
+            nonlocal review_attempted
+            review_attempted=True
             record={'event':'terra_request','simulation_s':ticket.simulation_s,'context':context,'instructions':instructions}
             if session is not None:record['mission_session']=session
             trace(record)
@@ -76,8 +95,9 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                 planning.cancel();cancelled_review=planning;planning=None
                 theater.review_failed(ticket,reason);ticket=None;usage_complete=False
         def acknowledge_external_stop():
-            nonlocal external_stop,stop_sent
+            nonlocal external_stop,stop_sent,termination_reason
             external_stop=stop_sent=True
+            termination_reason='external_stop'
             cancel_review('external_stop')
             theater.stop()
             trace({'event':'native_external_stop_observed'})
@@ -128,9 +148,11 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                 if final_goal is not None:
                     # Check before reconciling a review completed in the same event-loop turn.
                     objective_stop={'objective':final_goal,'simulation_s':snapshot['simulation_s']}
+                    termination_reason='terminal_objective'
                     cancel_review('terminal_objective');theater.stop();stopping_at=now_ms()
                     trace({'event':'pilot_objective_terminal',**objective_stop})
                 elif stop_sim_s is not None and snapshot['simulation_s']>=stop_sim_s:
+                    termination_reason='simulation_budget'
                     cancel_review('simulation_budget');theater.stop();stopping_at=now_ms()
                     trace({'event':'pilot_simulation_budget','simulation_s':snapshot['simulation_s']})
             if planning is not None and planning in done:
@@ -145,10 +167,12 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                     reported=getattr(error,'usage',{})
                     for name,value in reported.items():usage[name]=usage.get(name,0)+value
                     usage_complete=usage_complete and {'input_tokens','output_tokens'}<=reported.keys()
-                    reason=str(error);recoverable=isinstance(error,ProviderError) and reason==TERRA_REVIEW_TIMEOUT
+                    reason=str(error);delay=review_retry_delay(error);recoverable=delay is not None
+                    if delay is not None:next_provider_wall=time.monotonic()+delay
                     fatal_review_failure=not recoverable
                     theater.review_failed(ticket,reason);failures.append(reason)
-                    trace({'event':'terra_review_failed','reason':reason,'recoverable':recoverable,
+                    trace({'event':'terra_review_failed' if review_attempted else 'terra_review_not_sent','reason':reason,'recoverable':recoverable,
+                        'simulation_s':ticket.simulation_s,'retry_after_wall_s':delay,
                         'reported_usage':reported or None,'provider_elapsed_ms':getattr(error,'elapsed_ms',None),
                         'output_info':getattr(error,'output_info',{})})
                 completed_reviews+=1;planning=None;ticket=None
@@ -159,12 +183,14 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                     if snapshot['simulation_rate'] not in (1,2,3,5,TERRA_MAX_SIMULATION_RATE):
                         raise ValueError('terra_pilot_simulation_rate_not_authorized')
                     if fatal_review_failure:
+                        termination_reason='provider_failure'
                         theater.stop();stopping_at=now_ms();trace({'event':'pilot_review_failure_stop','reason':failures[-1],'state':theater.summary()})
                     elif review_cap_reached:
                         if observe_after_reviews and observation_end is None:
                             observation_end=snapshot['simulation_s']+observe_after_reviews
                             trace({'event':'pilot_post_review_observation','start_sim_s':snapshot['simulation_s'],'end_sim_s':observation_end})
                         if observation_end is None or snapshot['simulation_s']>=observation_end:
+                            termination_reason='review_budget'
                             theater.stop();stopping_at=now_ms();trace({'event':'pilot_review_budget_reached','state':theater.summary()})
                 for command in theater.advance(now_ms()):
                     trace({'event':'command_sent','producer':'terra_program_runtime','host_dispatch_monotonic_ms':now_ms(),
@@ -179,9 +205,10 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
                         else:
                             stop_sent=True;trace({'event':'native_stop_requested','program_cleanup_confirmed':clean})
                             if stop_notifier is not None:stop_notifier()
-                elif not review_cap_reached and planning is None and theater.review_due():
+                elif not review_cap_reached and planning is None and time.monotonic()>=next_provider_wall and theater.review_due():
                     ticket=theater.begin_review()
                     if ticket is not None:
+                        review_attempted=False
                         if isinstance(provider,TerraClient):
                             planning=asyncio.create_task(provider.review(ticket.context,mission_key=ticket.epoch,
                                 on_request=lambda context,instructions,session,t=ticket:trace_request(t,context,instructions,session)))
@@ -194,6 +221,7 @@ async def collect_terra(endpoint,native,args,ui_task,provider,*,source_kind='nat
       if not stop_sent:raise native_host.BridgeDisconnected('terra_unexpected_bridge_disconnect')
       if not ui_ready or not stop_sent or native.invalidations<1:raise ValueError('terra_episode_stop_unconfirmed')
       summary.update(provider_calls=provider.requests,completed_reviews=completed_reviews,usage=usage or None,usage_complete=usage_complete,review_failures=failures,
+           termination_reason=termination_reason,
           commands_sent=commands_sent,validated_snapshots=native.snapshots,typed_feedback=native.feedback,
           program_cleanup_confirmed=all(e.summary()['cleanup_confirmed'] for e in theater.executions.values()),
           model_calls=provider.requests>0,knowledge_cleared_on_disconnect=native.knowledge() is None)
@@ -275,6 +303,7 @@ def main():
     parser.add_argument('--start-actor-name',action='append',dest='start_actor_names',help='Expected owned display name for native startup verification (repeatable, not an authority limit).')
     parser.add_argument('--start-objective',action='append',dest='start_objectives',help='Expected active objective for native startup verification (repeatable).')
     parser.add_argument('--live',action='store_true');parser.add_argument('--live-model',action='store_true')
+    parser.add_argument('--close-game-on-success',action='store_true',help='Opt into a guarded game close after a confirmed successful drain. Errors always leave it open.')
     parser.add_argument('--dismiss-mission-popups',action=argparse.BooleanOptionalAction,default=None,
                         help='Capture and close native informational mission popups (default for platform). Leave result and other dialogs alone.')
     parser.add_argument('--config',type=Path,default=ROOT/'.env')

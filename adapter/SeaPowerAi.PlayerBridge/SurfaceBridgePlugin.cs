@@ -281,7 +281,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             link.Controls=ownedPlatform ? new NativePlatformControls(game,link.Source) : null;
             if (link.Controls!=null) link.Controls.Companion=new NativeCompanionOrders(game,link.Source);
             var battlefield=link.Controls==null ? null : new NativeBattlefieldTelemetry(game,link.Source);
-            if (briefing || battlefield!=null) link.Hooks=new NativeBattlefieldHooks(game,battlefield,
+            if (briefing || battlefield!=null) link.Hooks=new NativeBattlefieldHooks(game,battlefield,link.Navigation,
                 Environment.GetEnvironmentVariable("SPAI_SURFACE_DISMISS_MISSION_POPUPS")=="yes");
             link.Broker=new SurfaceCommandBroker(link.Navigation,link.Engagement,link.Radio,link.Controls);
             phase="authenticated_transport_start";

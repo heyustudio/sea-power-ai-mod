@@ -12,14 +12,15 @@ namespace SeaPowerAi.Adapter.Core;
 public sealed class NativeBattlefieldTelemetry
 {
     private readonly NativePlayerObservationSource source;
-    private readonly Type weapon;
+    private readonly Type weapon,absoluteWaypoint;
     private readonly Member weapons,launcher,launched,destroyed,destructionNotified,ammo,name,kind,position,speed,formation,leaderStation,stationUnit,
         leader,following,tolerance,order,orderValue,orderTarget,alignments,alignmentTarget,blastWeapon,reportedAltitude,reportedValue,reportedEstimate,
-        machine,stateName,waypointPoint,deployed,deployedValue;
-    private readonly MethodInfo mapVehicle,mapType,instanceId,height,heading,stationDistance,currentTarget,route,toFeet;
+        machine,stateName,waypointPoint,deployed,deployedValue,waypointActor,waypointPosition,waypointTolerance,subWaypoints,actorPosition,actorPositionValue;
+    private readonly MethodInfo mapVehicle,mapType,instanceId,height,heading,stationDistance,currentTarget,route,toFeet,isLastWaypoint,waypointDistance;
     private readonly PlayerPlotSignalReader signals;
     private readonly Queue<BattlefieldEvent> events=new Queue<BattlefieldEvent>();
     private long sequence;
+    private bool eventHookFault;
 
     public NativeBattlefieldTelemetry(Assembly game,NativePlayerObservationSource source)
     {
@@ -30,6 +31,12 @@ public sealed class NativeBattlefieldTelemetry
         destructionNotified=Bind(actor,"_externalDestructionNotified");
         ammo=Bind(weapon,"_ap");name=Bind(ammo.ValueType,"_displayedName");kind=Bind(ammo.ValueType,"_displayedType");
         position=Bind(actor,"_geoPosition");speed=Bind(actor,"_velocityInKnots");
+        absoluteWaypoint=game.GetType("SeaPower.GoToWaypointTask",true)!;
+        waypointActor=Bind(absoluteWaypoint,"_baseObject");waypointPosition=Bind(absoluteWaypoint,"WaypointPosition");
+        waypointTolerance=Bind(absoluteWaypoint,"Tolerance");subWaypoints=Bind(absoluteWaypoint,"_waypointsData");
+        actorPosition=Bind(actor,"Position");actorPositionValue=Bind(actorPosition.ValueType,"Value");
+        waypointDistance=Method(waypointPosition.ValueType,"GetDistance",waypointPosition.ValueType,typeof(bool));
+        isLastWaypoint=Method(actor,"isLastWaypoint");
         mapVehicle=Method(actor,"GetMapVehicle",side);mapType=Method(vehicle,"GetMapType");instanceId=Method(weapon,"GetInstanceID");currentTarget=Method(weapon,"get_CurrentIntendedTargetObject");
         height=Method(actor,"getHeightInMeters");heading=Method(actor,"getHeading");
         formation=Bind(actor,"Formation");leader=Bind(actor,"IsFormationLeader");following=Bind(actor,"FollowingFormation");tolerance=Bind(actor,"WaypointTolerance");
@@ -112,14 +119,33 @@ public sealed class NativeBattlefieldTelemetry
                     SpeedKnots=Number(speed.Read(shot)),HeadingDegrees=Heading(shot),HeightMetres=Number(height.Invoke(shot,null))});
             }
         observation.OwnWeaponsInFlight=inFlight.ToArray();observation.BattlefieldEvents=events.ToArray();
+        observation.BattlefieldEventsDegraded=eventHookFault;
     }
 
-    private void Add(string kindName,object? shot,string? owner,string? actor,string? track)
+    public void NoteEventHookFault()=>eventHookFault=true;
+
+    public void RecordWaypointFinish(object task,NativeSurfaceNavigation navigation)
+    {
+        // AttackAtWaypoint also calls OnFinished, including paths that do not arrive.
+        if (task.GetType()!=absoluteWaypoint || source.ControlledSide==null || waypointActor.Read(task) is not object actor ||
+            source.OwnActorId(actor) is not string actorId || waypointPosition.Read(task) is not object destination) return;
+        object? actual=actorPositionValue.Read(actorPosition.Read(actor));
+        // Ordinary OnFinished also covers native failsafe and time-to-follow expiry.
+        // Only report arrival if the actual position meets the same distance test.
+        bool arrived=actual!=null && Number(waypointDistance.Invoke(actual,new[]{destination,(object)true})) is double distance &&
+            distance>=0 && Number(waypointTolerance.Read(task)) is double tolerance && distance<tolerance;
+        bool final=arrived && subWaypoints.Read(task) is IList children && children.Count==0 && (bool)isLastWaypoint.Invoke(actor,null)!;
+        string? ownedTask=navigation.ObserveWaypointFinish(actorId,task,arrived);
+        Add(final ? "final_waypoint_reached" : arrived ? "waypoint_arrived" : "waypoint_finished_unconfirmed",
+            null,null,actorId,null,ownedTask,source.Point(destination));
+    }
+
+    private void Add(string kindName,object? shot,string? owner,string? actor,string? track,string? taskId=null,GeoPoint? waypoint=null)
     {
         if (events.Count==64) events.Dequeue();
         string? weaponName=shot!=null && ammo.Read(shot) is object data ? Display(name.Read(data)) : null;
         events.Enqueue(new BattlefieldEvent {Sequence=++sequence,Kind=kindName,SimulationSeconds=source.CurrentSimulationSeconds,
-            ShotId=shot!=null ? ShotId(shot) : null,WeaponName=weaponName,LauncherId=owner,ActorId=actor,TrackId=track});
+            ShotId=shot!=null ? ShotId(shot) : null,WeaponName=weaponName,LauncherId=owner,ActorId=actor,TrackId=track,TaskId=taskId,Waypoint=waypoint});
     }
 
     public void RecordLaunch(object side,object shot)

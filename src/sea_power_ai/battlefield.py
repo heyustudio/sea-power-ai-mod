@@ -137,6 +137,7 @@ def battlefield_review(theater, snapshot, groups, motion, changes, events):
         own_weapons_in_flight=snapshot.get('own_weapons_in_flight'),
         battlefield_events=None if weapon_events is None else [e for e in weapon_events if e['sequence']>theater.last_battlefield_event],
         omitted_battlefield_events=max(0,weapon_events[0]['sequence']-theater.last_battlefield_event-1) if weapon_events else 0,
+        battlefield_events_degraded=snapshot.get('battlefield_events_degraded',False),
         orders=dict(programs=active, pending_replacements=[dict(group_id=p.group_id, program_id=p.program_id, version=p.version, purpose=p.purpose,
                      actor_ids=list(p.actor_ids)) for p in theater.replacements.values()],
                     issued_waypoints=[f for e in theater.executions.values() for f in api.active_navigation_facts(snapshot, e, motion)]),

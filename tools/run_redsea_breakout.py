@@ -52,6 +52,7 @@ def run(args):
         live=True,live_model=True,live_engagement=True,engagement_kind='platform',engagement_target_permission='reported-hostile',
         live_radio_identification=True,maximum_command_actors=1,maximum_program_commands=12,
         battlefield_updates=getattr(args,'battlefield_updates','delta'),
+        close_game_on_success=getattr(args,'close_game_on_success',False),
         maximum_planner_requests=59,maximum_output_tokens=16384,maximum_total_tokens=2_800_000,request_timeout_s=45,
         seconds=3600,stop_at_sim_s=3490,observe_after_reviews_sim_s=0,stop_on_objective=GOAL,config=args.config,mission_session=True)
     terra.native_host.validate_run(options)
@@ -72,11 +73,14 @@ def run(args):
         return result
     finally:
         if manifest.is_file():
-            require_stopped_game();write(run_dir/'rollback.json',rollback(manifest))
-            logs=game/'Sea Power_Data/Logs'
-            write(run_dir/'preservation.json',dict(changed_files=[p.name for p,digest in protected.items() if not p.is_file() or sha256(p)!=digest],
-                changed_prior_logs=[name for name,old in old_logs.items() if not (p:=logs/name).is_file() or (p.stat().st_size,p.stat().st_mtime_ns)!=old],
-                new_logs=sorted(p.name for p in logs.iterdir() if p.is_file() and p.name not in old_logs)))
+            try:require_stopped_game()
+            except ValueError:write(run_dir/'rollback_deferred.json',{'reason':'game_still_open','manifest':'install.json'})
+            else:
+                write(run_dir/'rollback.json',rollback(manifest))
+                logs=game/'Sea Power_Data/Logs'
+                write(run_dir/'preservation.json',dict(changed_files=[p.name for p,digest in protected.items() if not p.is_file() or sha256(p)!=digest],
+                    changed_prior_logs=[name for name,old in old_logs.items() if not (p:=logs/name).is_file() or (p.stat().st_size,p.stat().st_mtime_ns)!=old],
+                    new_logs=sorted(p.name for p in logs.iterdir() if p.is_file() and p.name not in old_logs)))
 
 
 if __name__=='__main__':
@@ -88,5 +92,6 @@ if __name__=='__main__':
     parser.add_argument('--config',type=Path,default=ROOT/'.env')
     parser.add_argument('--battlefield-updates',choices=('delta','full'),default='delta',help='Use versioned deltas or the full-report comparison loop.')
     parser.add_argument('--live',action='store_true');parser.add_argument('--live-model',action='store_true')
+    parser.add_argument('--close-game-on-success',action='store_true')
     options=parser.parse_args()
     print(json.dumps(run(options),indent=2),flush=True)

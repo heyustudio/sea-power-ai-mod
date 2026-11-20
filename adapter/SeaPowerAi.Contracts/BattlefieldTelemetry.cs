@@ -106,4 +106,6 @@ public sealed class BattlefieldEvent : StrictMessage
     [DataMember(Name="launcher_id",EmitDefaultValue=false)] public string? LauncherId {get;set;}
     [DataMember(Name="actor_id",EmitDefaultValue=false)] public string? ActorId {get;set;}
     [DataMember(Name="track_id",EmitDefaultValue=false)] public string? TrackId {get;set;}
+    [DataMember(Name="task_id",EmitDefaultValue=false)] public string? TaskId {get;set;}
+    [DataMember(Name="waypoint",EmitDefaultValue=false)] public GeoPoint? Waypoint {get;set;}
 }

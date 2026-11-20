@@ -479,7 +479,10 @@ class PlatformProgramTests(unittest.TestCase):
         row['own_weapons_in_flight']=[dict(shot_id='shot-21',launcher_id=own['actor_id'],name='Test Missile',weapon_type='Missile',target_track_id=track)]
         row['battlefield_events']=[dict(kind='weapon_launched',sequence=3,simulation_s=row['simulation_s'],launcher_id=own['actor_id'],shot_id='shot-21',track_id=track),
                                    dict(kind='own_weapon_intercepted',sequence=4,simulation_s=row['simulation_s'],launcher_id=own['actor_id'],shot_id='shot-20'),
-                                   dict(kind='sonobuoy_deployed',sequence=5,simulation_s=row['simulation_s'],launcher_id=own['actor_id'],shot_id='shot-22')]
+                                   dict(kind='sonobuoy_deployed',sequence=5,simulation_s=row['simulation_s'],launcher_id=own['actor_id'],shot_id='shot-22'),
+                                   dict(kind='final_waypoint_reached',sequence=6,simulation_s=row['simulation_s'],actor_id=own['actor_id'],
+                                        waypoint={'latitude_deg':30.1,'longitude_deg':40.2},task_id='navigation-18')]
+        row['battlefield_events_degraded']=True
         own['platform_controls'].update(activity='Evading',waypoints=[{'latitude_deg':30.1,'longitude_deg':40.2}])
         theater.ingest(frame(MessageKind.PROFILE,profile),0);theater.ingest(frame(MessageKind.OBSERVATION,row),1)
         ticket=theater.begin_review();c=ticket.context;field=c['battlefield'];unit=field['under_command'][0]['units'][0]
@@ -491,6 +494,8 @@ class PlatformProgramTests(unittest.TestCase):
         self.assertEqual((c['own_weapons_in_flight'][0]['shot_id'],c['battlefield_events'][0]['kind']),('shot-21','weapon_launched'))
         self.assertEqual((c['battlefield_events'][1]['kind'],c['battlefield_events'][1]['shot_id']),('own_weapon_intercepted','shot-20'))
         self.assertEqual((c['battlefield_events'][2]['kind'],c['battlefield_events'][2]['shot_id']),('sonobuoy_deployed','shot-22'))
+        self.assertEqual((c['battlefield_events'][3]['kind'],c['battlefield_events'][3]['task_id']),('final_waypoint_reached','navigation-18'))
+        self.assertTrue(c['battlefield_events_degraded'])
         self.assertIn('need not say hostile',c['actions']['engage_contact'])
         self.assertIn('set_speed',unit['available_actions'])
         self.assertEqual(c['reference'],{'lookup_results':[]})

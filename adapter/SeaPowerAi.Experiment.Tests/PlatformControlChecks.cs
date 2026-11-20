@@ -220,6 +220,18 @@ public static class PlatformControlChecks
         Check(broker.PollNative() && broker.TryTakeFeedback(out var done) && done!.TaskId==admitted.TaskId && done.Stage==FeedbackStage.Completed &&
             done.ReasonCode=="native_sonobuoy_route_finished_not_deployment_proof" && ContractValidation.Feedback(done)==null,
             "the exact task retires without claiming a deployed buoy");
+
+        snapshot=Capture();var ordinary=Apply(SurfaceCommandBrokerChecks.Command(snapshot,"arriving-waypoint"));
+        string actor=snapshot.OwnUnits[0].ActorId;
+        var exact=((NodeCanvas.BehaviourTrees.ActionNode)plane._userRoot.outConnections[0].targetNode).task;
+        Check(nav.ObserveWaypointFinish(actor,new SeaPower.GoToWaypointTask(),true)==null &&
+            nav.ObserveWaypointFinish(actor,exact,false)==ordinary.TaskId && !nav.Inspect(actor).WaypointArrivalObserved,
+            "same-actor different task and native finish without proximity are not arrival proof");
+        Check(nav.ObserveWaypointFinish(actor,exact,true)==ordinary.TaskId,"verified proximity is stored on the exact owned route");
+        plane._userRoot.outConnections.Clear();
+        Check(broker.PollNative() && broker.TryTakeFeedback(out var reached) && reached!.TaskId==ordinary.TaskId &&
+            reached.Stage==FeedbackStage.Completed && reached.ReasonCode=="native_waypoint_arrival_confirmed",
+            "native cleanup retires a verified arrival instead of interrupting the program");
     }
 
     private static void MultiUnit()
