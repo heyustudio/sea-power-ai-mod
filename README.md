@@ -42,6 +42,8 @@ The host runs the sequence while the agent is free to do other work. `radius_nmi
 
 A `navigate` destination such as `{"kind":"area_center","area_id":"area-7"}` uses an ID from `mission_areas.by_id`. When that leg runs, the host sends the latest published center as a fixed waypoint. If the area is unavailable then, the program stops before sending the leg. Later center movements do not move that waypoint or satisfy `wait_arrival`.
 
+For `{"kind":"contact_estimate","track_id":"track-9"}`, choose a player-side track with a reported `position_estimate`. The leg uses the latest estimate when it runs and keeps that waypoint fixed afterward. If the track has disappeared or has only a bearing, the program stops before sending the leg.
+
 **Following another owned unit.** A `navigate` step can instead use a relative destination:
 
 ```json

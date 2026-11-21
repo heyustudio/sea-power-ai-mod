@@ -98,6 +98,40 @@ test('queued area legs resolve on dispatch and wait for evidence at the dispatch
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });
 
+for(const outcome of ['updated','missing','bearing-only'] as const){
+  test(`queued contact_estimate waypoint: ${outcome} plot at dispatch`,{timeout:10000},async t=>{
+    const dir=await mkdtemp(join(tmpdir(),'sp-contact-waypoint-')),live=new LiveSession(dir,dir);
+    const bridge=await fixtureBridge(live,dir);let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
+    try{
+      const track='track-9',point=(lon:number)=>({latitude_deg:50,longitude_deg:lon});
+      const fix=(track_id:string,lon:number)=>({track_id,location_kind:1,position_estimate:point(lon)});
+      const frame=(n:number,contacts:Row[],tasks:string[])=>({...sight(n,point(1),tasks.map(task)),contacts});
+      await bridge.observation(frame(1,[fix(track,2)],[]));live.playEnabled=true;
+      const program:WaypointPlan={...plan,program_id:'plot-route',steps:[...plan.steps,
+        {op:'navigate',result:'plot',destination:{kind:'contact_estimate',track_id:track}},
+        {op:'wait_arrival',ref:'plot'},{op:'release',ref:'plot'}]};
+      const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+      fake.setResponses([fauxAssistantMessage(fauxToolCall('submit_waypoint_program',program),{stopReason:'toolUse'}),fauxAssistantMessage('Route submitted.')]);
+      theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Submit the route.','plot-route-fixture');
+      const status=()=>live.chat.filter(l=>l.text==='waypoint_program').at(-1)?.data;
+      const first=await bridge.command();assert.deepEqual(first.waypoints,[destination]);await bridge.receipt(feedback(first,3,'first-task',1,'native_waypoint_task_admitted'));
+      const contacts:Row[]=[fix('another-track',8)];
+      if(outcome==='updated')contacts.push(fix(track,3));
+      if(outcome==='bearing-only')contacts.push({track_id:track,location_kind:0,bearing_sector:{origin_estimate:point(4),bearing_true_deg:40,half_width_deg:6,display_range_nmi:null}});
+      await bridge.observation(frame(2,contacts,['first-task']));await bridge.receipt(feedback(first,8,'first-task',2,'native_waypoint_arrival_confirmed'));
+      if(outcome==='updated'){
+        const nav=await bridge.command();assert.equal(nav.source_snapshot_sequence,2);assert.equal(nav.kind,1);assert.equal(nav.actor_id,actor);assert.deepEqual(nav.waypoints,[point(3)]);
+        await bridge.receipt(feedback(nav,3,'plot-task',2,'native_waypoint_task_admitted'));await bridge.observation(frame(3,[fix(track,4)],['plot-task']));
+        assert.equal(status()?.phase,'waiting');await bridge.receipt(feedback(nav,8,'plot-task',3,'native_waypoint_arrival_confirmed'));assert.equal(status()?.phase,'complete');
+      }else{
+        assert.equal(status()?.phase,'interrupted');assert.equal(status()?.step,3);assert.equal(status()?.reason,'contact_estimate_unavailable_before_dispatch');
+      }
+      live.close();await bridge.assertNoMoreCommandsAfterClose();
+      t.diagnostic(outcome==='updated'?'Submitted with 2°E; the contact leg sent one fixed waypoint at 3°E from snapshot 2, with no reissue at 4°E.':`${outcome} at snapshot 2: zero commands for the queued contact leg.`);
+    }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+  });
+}
+
 test('relative arrival tracks the native active point; only the station owner can release its handle',async()=>{
   const live=new LiveSession('unused','unused');live.playEnabled=true;live.state={phase:'live',title:'Fixture',briefing:'',description:'',session:'fixture'};
   live.snapshot=sight(1,destination,[]);const routes=new WaypointPrograms(live,'fixture',':memory:');

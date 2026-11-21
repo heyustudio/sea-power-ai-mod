@@ -6,8 +6,9 @@ import type {Row} from '../shared/replay.ts';
 
 const point=obj({latitude_deg:num(),longitude_deg:num()});
 const areaCenter=obj({kind:lit('area_center'),area_id:str()});
+const contactEstimate=obj({kind:lit('contact_estimate'),track_id:str()});
 const relative=obj({kind:lit('relative_actor'),reference_actor_id:str(),bearing_deg:num(),distance_nmi:num(),bearing_frame:oneOf(['true','heading']),hold_station:bool()});
-const destination=union([point,relative,areaCenter]);
+const destination=union([point,relative,areaCenter,contactEstimate]);
 const step=union([
   obj({op:lit('navigate'),result:str(),destination}),
   obj({op:lit('wait_arrival'),ref:str(),radius_nmi:opt(num())}),
@@ -25,11 +26,13 @@ type Summary=ReturnType<typeof summary>;
 function summary(r:Run){return {program_id:r.plan.program_id,actor_id:r.plan.actor_id,thread:r.thread,step:r.pc,phase:r.phase,reason:r.reason};}
 const terminal=(p:Phase)=>p==='complete'||p==='unknown'||p==='interrupted';
 const isRelative=(d:Destination):d is Static<typeof relative>=>'kind' in d&&d.kind==='relative_actor';
-const isArea=(d:Destination):d is Static<typeof areaCenter>=>'kind' in d&&d.kind==='area_center';
+type PlotReference=Static<typeof areaCenter>|Static<typeof contactEstimate>;
+const isPlotReference=(d:Destination):d is PlotReference=>'kind' in d&&(d.kind==='area_center'||d.kind==='contact_estimate');
 function validPoint(p:Point){return Number.isFinite(p?.latitude_deg)&&Math.abs(p.latitude_deg)<=90&&Number.isFinite(p?.longitude_deg)&&Math.abs(p.longitude_deg)<=180;}
-function publishedCenter(s:Row,id:string):Point|undefined{
-  const areas=s.mission_areas;if(areas?.known!==true)return;
-  const p=areas.entries.find((a:Row)=>a.area_id===id)?.center;
+function publishedPoint(s:Row,ref:PlotReference):Point|undefined{
+  const p=ref.kind==='contact_estimate'
+    ? s.contacts.find((c:Row)=>c.track_id===ref.track_id&&c.location_kind===1)?.position_estimate
+    : s.mission_areas?.known===true?s.mission_areas.entries.find((a:Row)=>a.area_id===ref.area_id)?.center:undefined;
   if(validPoint(p))return {latitude_deg:p.latitude_deg,longitude_deg:p.longitude_deg};
 }
 function within(p:Point,d:Point,r:number){if(!validPoint(p))return false;
@@ -45,7 +48,7 @@ function validate(plan:WaypointPlan){
       if(isRelative(d)){
         if(d.reference_actor_id===plan.actor_id||!d.reference_actor_id.trim()||!Number.isFinite(d.bearing_deg)||d.bearing_deg<0||d.bearing_deg>=360||
           !Number.isFinite(d.distance_nmi)||d.distance_nmi<=0||d.distance_nmi>100||!['true','heading'].includes(d.bearing_frame)||typeof d.hold_station!=='boolean')throw Error('Invalid relative waypoint');
-      }else if(isArea(d)){if(!d.area_id.trim())throw Error('Provide a published area ID');}
+      }else if(isPlotReference(d)){if(!(d.kind==='area_center'?d.area_id:d.track_id).trim())throw Error('Provide a published reference ID');}
       else if(!validPoint(d))throw Error('Invalid absolute waypoint');
       resource=s.result;names.add(resource);
     }
@@ -87,7 +90,7 @@ export class WaypointPrograms {
     for(const s of plan.steps)if(s.op==='navigate'){
       const d=s.destination;
       if(isRelative(d)&&!snap.own_units.some((u:Row)=>u.actor_id===d.reference_actor_id))throw Error('Relative reference must be another currently owned unit');
-      if(isArea(d)&&!publishedCenter(snap,d.area_id))throw Error(`Area center unavailable: ${d.area_id}`);
+      if(isPlotReference(d)&&!publishedPoint(snap,d))throw Error(d.kind==='area_center'?`Area center unavailable: ${d.area_id}`:`Contact position estimate unavailable: ${d.track_id}`);
     }
     if(this.busy(plan.actor_id))throw Error('Unit already has an active navigation program');
     const r:Run={owner,thread,plan:structuredClone(plan),scene:snap.scene_generation,pc:0,phase:'ready',reason:'submitted',afterSequence:-1,afterTime:-1};
@@ -152,8 +155,12 @@ export class WaypointPrograms {
       if(step.op==='navigate'){
         if(!this.live.movementCredit())return;
         // Keep the ID in the plan, but retain the exact dispatched point for arrival checks.
-        const dest=step.destination,d=isArea(dest)?publishedCenter(s,dest.area_id):dest;
-        if(!d){this.save(r,'interrupted','area_center_unavailable_before_dispatch');return;}
+        const dest=step.destination;
+        let d:Point|Static<typeof relative>;
+        if(isPlotReference(dest)){
+          const fixed=publishedPoint(s,dest);if(!fixed){this.save(r,'interrupted',`${dest.kind}_unavailable_before_dispatch`);return;}
+          d=fixed;
+        }else d=dest;
         if(isRelative(d)&&!s.own_units.some((unit:Row)=>unit.actor_id===d.reference_actor_id)){this.save(r,'interrupted','relative_anchor_unavailable_before_dispatch');return;}
         const id=randomUUID();r.resource={ref:step.result,command:id,point:d,arrived:false,retired:false};r.pending=id;r.afterSequence=s.snapshot_sequence;
         this.save(r,'admitting','navigate_dispatched');this.issue(r,isRelative(d)?{kind:1,navigation_policy:1,relative_waypoint:{reference_actor_id:d.reference_actor_id,
