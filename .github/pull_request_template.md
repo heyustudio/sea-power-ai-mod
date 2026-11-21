@@ -9,8 +9,8 @@ Closes #
 
 ## Verification
 
-- [ ] `python tools/dev.py check`
-- [ ] Managed build, or explain unavailable tooling
+- [ ] Companion checks (`npm test`, `npm run build`) when relevant
+- [ ] Game-free managed build and affected offline checks for adapter/contract changes, or explain unavailable tooling
 - [ ] Linux/Proton and Windows impact considered; actual platforms tested stated
 - [ ] Runtime CPU/main-thread/allocation/queue impact measured or linked to an explicit perf issue
 - [ ] No secrets, game binaries/assets, native mission copies, saves or private raw traces

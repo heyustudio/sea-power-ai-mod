@@ -1,33 +1,33 @@
 # Architecture and platform boundaries
 
-Goal: a capable AI adversary for a human player, with one commander above native execution. Unchanged player-role missions are the current proving ground, not a requirement to automate the human UI. Actionable scope and acceptance criteria live in [GitHub issues](https://github.com/heyustudio/sea-power-ai-mod/issues); durable direction is in [AGENTS.md](../AGENTS.md). Narrow integration/task pilots exist, not an autonomous whole-mission product.
+Goal: a capable AI adversary for a human player, with one commander above native execution. Unchanged player-role missions are the current proving ground, not a requirement to automate the human UI. [Epic #98](https://github.com/heyustudio/sea-power-ai-mod/issues/98) tracks the active companion; [AGENTS.md](../AGENTS.md) records durable direction.
+
+## Active companion (v2)
 
 ```text
 Windows Sea Power process (native Windows OR Proton)
   existing simulation, opponent, missions and native local autonomy
        ↕ bounded capture/apply at safe main-thread boundaries
-  C# adapter — narrow player-side bridge
+  C# / Unity Mono — player-side bridge
        ↕ versioned, bounded, authenticated local transport
-  external commander host — Python initially; one command-admission owner
-    Phase1: Terra theater session -> directly issued per-group behavior program
-    Later: Terra program options -> logical group Decision-1 select/continue/escalate
-    persistent group/program/task state and bounded shared provider scheduling
-       ↕ bounded JSON program interpreter; controlled game API only
-    selected programs compose native work while Terra plans in the background
-
-  Separate cold path: experiment runner / prompt and harness optimization
+  Node / TypeScript host — shared player picture, one command path
+    Pi Durable + Copilot: Theater ↔ durable task commander conversations
+    SQLite match state; native tools and bounded waypoint programs
+       ↕ loopback HTTP and event stream
+  Solid web app — live chart, commander feeds, replay
 ```
 
 ## Responsibilities
 
 - **Adapter:** controlled-side observations and mission intent, lifecycle IDs, explicit native task parameters, command admission and execution feedback. Prefer direct native data/events/caches; no dependency on selected units or rendered UI panels. UI is an audit/cross-check, not the information contract. No cloud credentials, model inference, expensive planning or unbounded serialization on the main thread.
-- **Contracts:** portable versioned envelopes, explicit units and timestamps, no proprietary references. Current draft marker is not a frozen API.
-- The [candidate-v1 contract/arbitration specification](CONTRACTS_V1_DRAFT.md) and game-free validators/codecs distinguish controlled-side knowledge, profile settings, mechanical validity, native task-running and actuator ownership. They do not themselves implement native handoff or a network service.
-- [Portable local transport primitives](LOCAL_TRANSPORT.md) provide authenticated bounded worker-side framing and Python/managed interop checks. The optional [read-only observer bridge](READONLY_BRIDGE.md) applies strict DTO/knowledge validation. The separately armed [surface task backend](SURFACE_COMMAND_BACKEND.md) and [bounded commander task loop](SINGLE_COMMANDER.md) have narrow native pilot evidence; broader mission/adversary capability remains unproven.
-- **Terra theater commander / behavior author:** interprets the mission, organizes forces and generates/revises per-group options as executable multi-step programs paired with natural-language descriptions. A course of action can coordinate actors, wait for reported events, branch, use bounded loops and manage recovery/resources through supported APIs. Use Azure Responses separately from Decision-1's protocol. Mission-tailored generated tactics are model output, not human mission-name branches in shared runtime code.
-- **Group commanders:** one persistent logical Decision-1 context per unit group (including a single submarine/aircraft, surface group or flight). Select, continue or switch among Terra's versioned programs, wait or request a planning update; do not independently rewrite theater priorities or select every low-level command. Shared deployments and bounded batching/concurrency are allowed; one logical commander does not imply one process or deployment per group.
-- **Commander host / JSON interpreter:** own side knowledge, theater/group memory, exact program/execution identity, resource/task commitments and one mechanical native-admission path. Interpret JSON data with trusted code over supported game operations; do not execute arbitrary model-authored language source. A generic script worker/sandbox is not required for this restricted program format. Start with supported primitives/one group, then native multi-actor/multi-group workloads; grouping cannot create formation, launch or combat APIs.
-- **Evaluation/optimizer:** immutable run manifests, original scenario opponent/rules, leakage-safe splits, failure diagnosis and bounded prompt/harness experiments. No weight updates. Do not run optimization concurrently with ordinary gameplay by default.
+- **Theater and task commanders:** Theater owns mission priorities and allocates units and authority. Each task commander has an independent conversation and executes Theater's assignment with its own roster. Commanders see the same player-side picture, but only a unit's current commander may order it. Transfers preserve native queues and companion programs. Profiles are configurable per role and retained for the match.
+- **Host:** schedules reviews in simulation time and sends each conversation its own baseline or delta. Scheduled reviews default to 300 simulated seconds for Theater and 30 for tasks; Theater's first automatic review waits until 30 seconds. Event-only Theater wakes carry triggering facts without advancing its report cursor. Task event wakes include a report update. Stable role instructions live in system prompts; automatic turns supply the new facts and distinguish scheduled reviews from event-only notices.
+- **Execution:** the host checks current ownership, capabilities and references before dispatch. Direct tools expose supported native operations; typed JSON waypoint programs can continue while a commander is idle. No arbitrary model-authored code is executed. A native receipt is not an observed effect, and an uncertain receipt is not a reason to replay an order.
+- **UI and recordings:** the browser displays and steers the host but does not schedule decisions. Replay distinguishes what the commander could see in snapshots from the recorder's Tacview perspective. Offline replay requires neither the game nor a model account.
+
+## Archived v1 design and evidence
+
+The [Python MVP archive](../archive/mvp-python/README.md) remains runnable as a historical comparison. The following Terra/Azure phases, context limits and proposed Decision-1 hierarchy describe v1, not the current companion. Related evidence includes the [candidate contracts](CONTRACTS_V1_DRAFT.md), [Python/managed transport probes](LOCAL_TRANSPORT.md) and [surface task backend](SURFACE_COMMAND_BACKEND.md).
 
 ## Hierarchical planning policy — agreed direction, not yet integrated
 
@@ -75,10 +75,9 @@ The goal is an AI-side commander with reusable native execution, not vanilla hum
 
 - Managed integration target follows the game runtime (`net472` for now), not the external service's SDK.
 - No Linux absolute paths, POSIX-only sockets/signals, shell quoting or WSL assumptions in runtime interfaces. Use process-environment configuration and `Path`/`Path.Combine` as appropriate.
-- Transport is selected through an issue/measurement decision. Loopback TCP/HTTP is a portable starting candidate; Unix sockets are not the only transport.
-- Start with source-based Python development; decide a Windows end-user distribution strategy before release. Do not assume users have Python or a .NET SDK.
+- The companion uses local loopback networking and runs outside the game process. Decide Windows end-user packaging separately; development SDKs are not end-user requirements.
 - Keep Steam library discovery, Proton DLL proxy setup, service launch and install/uninstall platform-specific. Never copy or replace loader/proxy files silently.
-- Linux and Windows hosted CI check portable code; manual in-game compatibility/performance tests remain mandatory on each supported platform.
+- Hosted CI defaults to Linux with an optional Windows job. It verifies offline companion and managed code, not in-game compatibility or performance.
 
 ## Data and authority
 

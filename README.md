@@ -6,7 +6,7 @@ With Node 22.19+ and npm installed, run `npm ci` once, then `npm start`. Open th
 
 For live provider checks, run `npm run copilot:login` in your own terminal and complete GitHub’s device authorization. `npm run copilot:login -- --status` checks configuration without sending an inference request. `npm run copilot:probe -- --live` exercises three Pi sessions with a harmless tool and synthetic data. Replay requires no account. The provider probe does not attach to Sea Power.
 
-The original Python implementation and CLI are in the [MVP archive](archive/mvp-python/README.md). Historical Python commands below refer to that directory. The active adapter and canonical native action catalog remain at the repository root.
+The original Python implementation, CLI, tests, and reproduction tools are in the [MVP archive](archive/mvp-python/README.md). They are not required to run or test the companion. The active adapter and canonical native action catalog remain at the repository root.
 
 **Side-by-side play.** Choose **Hide map** to give the commander feed the full window. Narrow windows start without the map unless you've chosen a layout; the browser remembers your choice. **Show map** restores the chart without changing your feed or draft.
 
@@ -147,18 +147,24 @@ This is a private hobby project, not a production or broad-distribution effort. 
 
 Native-scenario conversion and enemy-script takeover are not goals. Two-sided play/self-play is deferred, not a prerequisite. The game, native opponents, objectives and scoring remain unchanged during benchmark runs.
 
-**Phase 1:** Terra directly issues **JSON command programs** to unit groups through strict structured outputs; a small trusted interpreter composes supported native operations, waits and conditions. No arbitrary Python/Lua execution or general script sandbox is required. Medium reasoning,272K compact context and **60-simulated-second reviews**; no Decision-1 or option menus initially. **Later:** logical Decision-1 commanders select/continue these same versioned programs. Skills/templates are reusable compositions, not a closed tactical menu. See the [architecture and phases](docs/ARCHITECTURE.md#hierarchical-planning-policy--agreed-direction-not-yet-integrated).
+**Active architecture:** The TypeScript host uses Pi Durable and GitHub Copilot for separate Theater and task commander conversations. The managed bridge executes supported native orders; the companion also runs bounded JSON waypoint programs without executing arbitrary model-authored code. See [architecture](docs/ARCHITECTURE.md#active-companion-v2).
 
 ## Status
+
+- [Companion v2 live evidence](https://github.com/heyustudio/sea-power-ai-mod/pull/99): two stock Red Sea Breakout runs completed both native objectives with operator prompts. The later run exercised Theater delegation and native orders from a task commander. This is not unattended acceptance. [Epic #98](https://github.com/heyustudio/sea-power-ai-mod/issues/98) tracks the remaining multi-commander live check: independent work, coordination and handoff through a native outcome.
+- [Native command action catalog](docs/NATIVE_ACTIONS.md): build-pinned inventory with native mechanisms, bridge evidence and unresolved behavior tracked separately.
+- [Player-role automation audit](research/PLAYER_SIDE_AUTOMATION_AUDIT_2026-11-16.md): several native AI behaviors are gated off for player units; native autonomy must be verified per role/settings/task, not inferred from opponent behavior.
+
+### Historical v1 evidence
+
+These are preserved milestones for the archived Python MVP, not statements about which features v2 supports.
 
 - [Red Sea Breakout v17](docs/PLATFORM_COMMANDS.md#battlefield-view-and-expanded-surface-actions) completed both native objectives with Terra directing Yorktown under the independent-surface platform profile. The run used one compacting mission session across 21 reviews. [Commander Replay](docs/COMMANDER_REPLAY.md#red-sea-breakout-v17) shows the structured battlefield, orders, and native result. This is one stock mission result, not general mission or adversary acceptance.
 
 - Native AI and scenario corpus research completed for installed game 0.9.2 / build 261113.
-- [Player-role automation audit](research/PLAYER_SIDE_AUTOMATION_AUDIT_2026-11-16.md): several native AI behaviors are gated off for player units; native autonomy must be verified per role/settings/task, not inferred from opponent behavior.
-- [Native command action catalog](docs/NATIVE_ACTIONS.md): build-pinned cross-platform inventory, with native mechanisms, bridge evidence and unresolved behavior tracked separately.
 - Azure Decision-1 connectivity, primitive shapes and batching probed.
 - Mission-brief-grounded snapshot evaluation v1: **23/24 held-out presentations**, from 12 authored cases—not game victories or evidence of closed-loop competence.
-- **No production/autonomous whole-mission commander or episode runner yet.** Separately built, explicitly armed plugins and reversible tooling support bounded native integration; [candidate-v1 contracts](docs/CONTRACTS_V1_DRAFT.md) remain unfrozen. Building never deploys into the game. The Python package CLI only provides metadata/help; explicit development hosts are separate tools.
+- The [candidate-v1 contracts](docs/CONTRACTS_V1_DRAFT.md) remain unfrozen. The archived Python package CLI only provides metadata/help; the explicit development hosts are separate tools in the archive.
 - Initial [read-only player observation capture](docs/PLAYER_OBSERVATION_CAPTURE.md) has game-free poison-source/worker tests and a separately built opt-in plugin. One 0.1.0 native read/serialization/UI comparison completed with normal exit/rollback; the subsequent 0.1.1 capture remains inconclusive for classification. All commands stay unavailable; this is not production transport or a commander loop.
 - A later 0.1.2 diagnostic reproduced the display lookup failure; **0.1.3 confirmed the UI-level Whale label** without raw species IDs or inferred affiliation. A guarded ten-step GNOME UI replay started the scenario without MCP/user navigation, and collection stopped on evidence rather than the one-hour watchdog. This narrow result does not upgrade the earlier captures or establish general source/command/model competence.
 - [Bounded local transport primitives](docs/LOCAL_TRANSPORT.md) now have an opt-in [read-only observer bridge](docs/READONLY_BRIDGE.md), strict Python knowledge validation and a managed-producer → Python-receiver offline probe. The new 0.2.0 bootstrap/contact mappings have **not** been run natively. The [UI-led knowledge inventory](docs/PLAYER_KNOWLEDGE_BOUNDARY.md) distinguishes implemented projections from remaining mappings.
@@ -177,8 +183,8 @@ Native-scenario conversion and enemy-script takeover are not goals. Two-sided pl
 
 Use the [issue tracker](https://github.com/heyustudio/sea-power-ai-mod/issues) for the roadmap, acceptance criteria, dependencies and work status. [Milestones](https://github.com/heyustudio/sea-power-ai-mod/milestones) group deliverables. Research documents preserve evidence; they do not override issue scope or authorize implementation.
 
-- **[Canonical roadmap — #1](https://github.com/heyustudio/sea-power-ai-mod/issues/1)**
-- Next capability: improve sustained program lifecycle/time budgeting under [Terra generation #58](https://github.com/heyustudio/sea-power-ai-mod/issues/58) and [bounded interpreter #60](https://github.com/heyustudio/sea-power-ai-mod/issues/60), then extend [native group execution #57](https://github.com/heyustudio/sea-power-ai-mod/issues/57), under [commander #11](https://github.com/heyustudio/sea-power-ai-mod/issues/11). Continue [native grounding #12](https://github.com/heyustudio/sea-power-ai-mod/issues/12). Preserve the narrow native-v3 gate and earlier pilots; no arbitrary-language sandbox, option generation, Decision-1 integration, closed tactical menu, full skill catalog or compression campaign first. Add [group selectors #59](https://github.com/heyustudio/sea-power-ai-mod/issues/59) later and measure their actual quality/cost/response trade-off.
+- [Active companion epic — #98](https://github.com/heyustudio/sea-power-ai-mod/issues/98)
+- [Original MVP roadmap — #1](https://github.com/heyustudio/sea-power-ai-mod/issues/1) (historical)
 
 - [Development workflow](docs/DEVELOPMENT.md)
 - [Architecture and platform boundaries](docs/ARCHITECTURE.md)
@@ -188,36 +194,36 @@ Use the [issue tracker](https://github.com/heyustudio/sea-power-ai-mod/issues) f
 - [Commander Replay — review Tacview, Terra traces and Sea Power logs locally](docs/COMMANDER_REPLAY.md)
 - [Research index](research/README.md)
 
-## Quick start — offline, no game or Azure key required
+## Offline development checks
 
-Python **3.11+**; the current tests and tooling use the standard library.
+From the repository root after `npm ci`:
 
-```text
-python tools/dev.py doctor
-python tools/dev.py check
-python tools/dev.py version
+```sh
+npm test
+npm run build
 ```
 
-On Linux, use `python3` if `python` is unavailable. The same Python entry points work in PowerShell; shell-specific Make/bash scripts are not required. Checks must not launch Sea Power or call a model. Transport tests use local loopback sockets only, with no external network. Game-source checks skip when the installation is absent; the remaining contract/fixture/unit checks still run.
+These checks do not launch Sea Power or call a model. Python tests and interop tools remain available on demand in the [MVP archive](archive/mvp-python/README.md), but are not part of active CI.
 
-Managed scaffold, using a **.NET 10 SDK**:
+For game-free managed checks, use a **.NET 10 SDK**:
 
-```text
+```sh
 dotnet build SeaPowerAi.slnx --configuration Release
+dotnet run --project adapter/SeaPowerAi.Experiment.Tests --configuration Release --no-build
 ```
 
-The solution targets `net472` for the eventual Unity Mono adapter and `netstandard2.0` for shared contracts. Public .NET Framework reference assemblies permit Linux builds. No proprietary game DLLs are needed for the scaffold or hosted CI. Building does **not** copy files into a game installation.
+The adapter targets `net472` for Unity Mono and shared contracts target `netstandard2.0`. Public .NET Framework reference assemblies permit Linux builds. No proprietary game DLLs are needed for these checks. Building does **not** copy files into a game installation.
 
 ## Platforms and performance
 
-Development and first game tests: **Linux + Proton**, loading the Windows game's managed plugin. Future release target: **native Windows x64**. Keep host paths, game discovery and packaging platform-specific; keep protocol, policy and task logic portable. Linux-hosted Python is acceptable for local development; Windows users must not require Proton, WSL or a Linux launcher.
+Development and first game tests: **Linux + Proton**, loading the Windows game's managed plugin. Future release target: **native Windows x64**. Keep host paths, game discovery and packaging platform-specific; keep protocol, policy and task logic portable. Windows users must not require Proton, WSL or a Linux launcher.
 
 The game is CPU-demanding. Runtime design must be idle-efficient and bounded: no network or disk I/O on Unity's main thread, no busy polling, no per-frame world scans/reflection, bounded queues and candidate sets, and a separate cold-path optimizer. Initial performance budgets are proposed in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) and must be measured, not assumed.
 
 ## Credentials, game files and API calls
 
 - `.env` is local and ignored. `.env.example` contains placeholders only.
-- Live model tooling requires an explicit `--live` invocation and permission for billable work. CI has no Azure credentials and makes no model calls.
+- The companion requires **Play with AI** for live game orders. The provider probe requires `--live` and permission for billable work. CI has no provider credentials and makes no model calls.
 - Never commit game binaries/assets, native mission copies, saves, raw private traces or generated release archives. Public research summaries and authored evaluation fixtures are separate from proprietary files.
 - Set `SEA_POWER_GAME_DIR` in the process environment for local read-only game discovery; paths with spaces are supported. Do not embed a developer's home directory in runtime code.
 - Optional local managed references are described in [adapter/README.md](adapter/README.md); they are not redistributed.
