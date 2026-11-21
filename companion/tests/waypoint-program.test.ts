@@ -94,6 +94,39 @@ test('native retirement is an idempotent release; disappearance alone is not arr
   }
 });
 
+test('one survey program waits for the selected track, native arrival, objective and distance observations',{timeout:10000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-survey-')),live=new LiveSession(dir,dir),bridge=await fixtureBridge(live,dir);
+  let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
+  try{
+    const track='track-9',goal='objective-1',handle='native-leg',end={latitude_deg:50,longitude_deg:7};
+    const frame=(n:number)=>({...sight(n,n===9?end:destination,n===6?[task(handle)]:[]),
+      contacts:[{track_id:'track-8',details:{identification:3}},...(n===2?[]:[{track_id:track,details:{identification:n===1?1:n===3?2:3}}])],
+      player_objectives:{known:true,entries:[{objective_id:goal,state:n>=8?2:1,text_chunks:['Survey complete']}]}});
+    await bridge.observation(frame(1));live.playEnabled=true;
+    const program:WaypointPlan={...plan,program_id:'survey-on-identification',steps:[{op:'wait',until:{kind:'contact_identified',track_id:track}},
+      plan.steps[0],{op:'wait_arrival',ref:'stop1'},plan.steps[2],{op:'wait',until:{kind:'objective_state',objective_id:goal,state:'completed'}},
+      {op:'wait',until:{kind:'distance_within',actor_id:actor,destination:end,radius_nmi:.1}}]};
+    const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+    fake.setResponses([fauxAssistantMessage(fauxToolCall('submit_waypoint_program',program),{stopReason:'toolUse'}),fauxAssistantMessage('Survey queued.')]);
+    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);
+    const submitted=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
+    await theater.send('Submit the survey.','survey-conditions');await submitted;
+    const transitions=()=>live.chat.filter(l=>l.text==='waypoint_program'&&l.data?.program_id===program.program_id);
+    const status=()=>transitions().at(-1)?.data;const waiting=status();assert.equal(waiting?.reason,'awaiting_contact_identified');
+    for(const n of [2,3]){await bridge.observation(frame(n));assert.equal(status(),waiting);}
+    await bridge.observation(frame(4));const nav=await bridge.command();assert.deepEqual([nav.kind,nav.actor_id,nav.source_snapshot_sequence],[1,actor,4]);
+    await bridge.observation(frame(5));await bridge.receipt(feedback(nav,3,handle,5,'native_waypoint_task_admitted'));
+    await bridge.observation(frame(6));await bridge.receipt(feedback(nav,8,handle,6,'native_waypoint_arrival_confirmed'));
+    await bridge.observation(frame(7));assert.equal(status()?.reason,'awaiting_objective_state');
+    await bridge.observation(frame(8));assert.deepEqual(status()?.until,{kind:'distance_within',actor_id:actor,destination:end,radius_nmi:.1});
+    await bridge.observation(frame(9));assert.equal(status()?.phase,'complete');
+    assert.deepEqual(transitions().filter(l=>l.data?.reason.endsWith('_matched')).map(l=>[l.simulation_s,l.data!.reason]),
+      [[4,'contact_identified_matched'],[8,'objective_state_matched'],[9,'distance_within_matched']]);
+    live.close();await bridge.assertNoMoreCommandsAfterClose();
+    t.diagnostic('Missing or classified track: no advance. Selected track identified at 4: one waypoint, zero reissues. Objective and distance satisfied at 8 and 9.');
+  }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+});
+
 const station={kind:'relative_actor',reference_actor_id:otherActor,bearing_deg:90,distance_nmi:2,bearing_frame:'heading',hold_station:true} as const;
 const holdPlan:WaypointPlan={program_id:'moving-station',actor_id:actor,link_id:link,steps:[{op:'navigate',result:'station',destination:station}]};
 

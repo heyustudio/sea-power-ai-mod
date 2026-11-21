@@ -6,6 +6,7 @@ import {PendingOrders,matchIdForProfile,reconnectTrace} from './match-files.ts';
 import {presetsFor,verticalSetting,type VerticalAction} from './vertical.ts';
 import {canReturnToStation} from './formation.ts';
 import {canReturnToBase} from './recovery.ts';
+import {storeCommand,type NativeOrder,type StoreBody} from './native-orders.ts';
 import {canRadioIdentify,radioBatchLimit} from './radio.ts';
 import {canCancelAction,canMarkContact,canVisualIdentify,reportedContactPoint,type MarkAffiliation} from './contacts.ts';
 import {canSetSilentRunning} from './silent-running.ts';
@@ -45,6 +46,10 @@ export class LiveSession extends EventEmitter{
   // These records track issued commands, never ownership of a deck task.
   private deckRequests=new Map<string,{actor:string;launchId:string;list:'pending_groups'|'owned_pending'}>();
   movementCredit(){return this.outstanding.size<4;}
+  issueNativeOrder(session:string,actor:string,order:NativeOrder,thread:string,linkId:string){
+    if(!this.snapshot)throw Error('No current game observation');
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),storeCommand(this.snapshot,actor,order));
+  }
   radioIdentify(session:string,actor:string,tracks:string[],thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:6,track_ids:tracks});
   }
@@ -111,7 +116,7 @@ export class LiveSession extends EventEmitter{
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'cancel-launch',setting_value:launchId});
   }
   async issueMovement(session:string,actor:string,thread:string,linkId:string,id:string,
-    body:{kind:6;track_ids:string[]}|{kind:2;speed_knots:number}|{kind:1;navigation_policy:1;waypoints:[{latitude_deg:number;longitude_deg:number}]}|
+    body:StoreBody|{kind:6;track_ids:string[]}|{kind:2;speed_knots:number}|{kind:1;navigation_policy:1;waypoints:[{latitude_deg:number;longitude_deg:number}]}|
     {kind:1;navigation_policy:1;relative_waypoint:{reference_actor_id:string;bearing_deg:number;distance_nmi:number;rotate_with_reference:boolean;hold_station:boolean}}|{kind:3;target_task_id:string}|
     {kind:7;setting_id:'launch-aircraft';setting_value:'start';aircraft_id:string;loadout_id:string;aircraft_count:number}|
     {kind:7;setting_id:'silent-running';setting_value:'on'|'off'}|
@@ -180,7 +185,7 @@ export class LiveSession extends EventEmitter{
     if(body.kind===2&&(unit.speed?.availability!==2||!Number.isFinite(body.speed_knots)))throw Error('Speed control unavailable for this unit');
     if(body.kind===1&&(unit.navigation?.availability!==2||!(unit.maximum_waypoints>=1)))throw Error('Waypoint unavailable for this unit');
     if('relative_waypoint' in body&&(body.relative_waypoint.reference_actor_id===actor||!row.own_units.some((u:Row)=>u.actor_id===body.relative_waypoint.reference_actor_id)))throw Error('Relative reference no longer available');
-    if(body.kind===3&&(unit.cancel_own_task?.availability!==2||!unit.owned_tasks_known||!unit.owned_tasks?.some((t:Row)=>t.kind===1&&t.task_id===body.target_task_id)))throw Error('Exact waypoint is not currently releasable');
+    if(body.kind===3&&(unit.cancel_own_task?.availability!==2||!unit.owned_tasks_known||!unit.owned_tasks?.some((t:Row)=>[1,4,5].includes(t.kind)&&t.task_id===body.target_task_id)))throw Error('Exact owned task is not currently releasable');
     if(this.outstanding.size>=4)throw Error('Native command queue busy');
     const command:Row={...body,command_id:id,actor_id:actor,max_snapshot_wall_age_ms:10000,source_snapshot_sequence:row.snapshot_sequence,valid_until_sim_s:row.simulation_s+30};
     for(const k of ['schema_version','session_id','scene_generation','objective_generation','execution_profile_id'])command[k]=row[k];

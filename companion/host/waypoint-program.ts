@@ -3,15 +3,23 @@ import {DatabaseSync} from 'node:sqlite';
 import {arr,bool,lit,num,obj,oneOf,opt,str,union,type Static} from '@earendil-works/pi-schema';
 import type {LiveSession} from './live.ts';
 import type {Row} from '../shared/replay.ts';
-import {knownAffiliations,reportedAffiliation} from './contacts.ts';
-import {point,areaCenter,contactEstimate,validPoint,resolvePoint,type Point} from './point-ref.ts';
+import {knownAffiliations,reportedAffiliation,reportedIdentification} from './contacts.ts';
+import {point,pointRef,areaCenter,contactEstimate,validPoint,resolvePoint,type Point} from './point-ref.ts';
 
 const relative=obj({kind:lit('relative_actor'),reference_actor_id:str(),bearing_deg:num(),distance_nmi:num(),bearing_frame:oneOf(['true','heading']),hold_station:bool()});
 const destination=union([point,relative,areaCenter,contactEstimate]);
-const contactAffiliation=obj({kind:lit('contact_affiliation'),track_id:str(),affiliation:oneOf(knownAffiliations)});
+const objectiveStates=['active','completed','failed','cancelled'] as const;
+export const reportedObjectiveState=(code:number)=>objectiveStates[code-1]??'unknown';
+const condition=union([
+  obj({kind:lit('contact_affiliation'),track_id:str(),affiliation:oneOf(knownAffiliations)}),
+  obj({kind:lit('contact_identified'),track_id:str()}),
+  obj({kind:lit('objective_state'),objective_id:str(),state:oneOf(objectiveStates)}),
+  obj({kind:lit('distance_within'),actor_id:str(),destination:pointRef,radius_nmi:num({minimum:.001,maximum:100})}),
+]);
+type Condition=Static<typeof condition>;
 const step=union([
   obj({op:lit('navigate'),result:str(),destination}),
-  obj({op:lit('wait'),until:contactAffiliation}),
+  obj({op:lit('wait'),until:condition}),
   obj({op:lit('wait_arrival'),ref:str(),radius_nmi:opt(num())}),
   obj({op:lit('release'),ref:str()}),
 ]);
@@ -23,7 +31,8 @@ type Run={plan:WaypointPlan;owner:number;thread:string;scene:number;pc:number;ph
   resource?:{ref:string;command:string;point:Point|Static<typeof relative>;task?:string;arrived:boolean;retired:boolean};
   releaseHold?:boolean;pending?:string;afterSequence:number;afterTime:number};
 type Summary=ReturnType<typeof summary>;
-function summary(r:Run){return {program_id:r.plan.program_id,actor_id:r.plan.actor_id,thread:r.thread,step:r.pc,phase:r.phase,reason:r.reason};}
+function summary(r:Run){const step=r.plan.steps[r.pc];return {program_id:r.plan.program_id,actor_id:r.plan.actor_id,thread:r.thread,step:r.pc,phase:r.phase,reason:r.reason,
+  ...(r.phase==='waiting'&&step?.op==='wait'?{until:step.until}:{})};}
 const terminal=(p:Phase)=>p==='complete'||p==='unknown'||p==='interrupted';
 const isRelative=(d:Destination):d is Static<typeof relative>=>'kind' in d&&d.kind==='relative_actor';
 type PlotReference=Static<typeof areaCenter>|Static<typeof contactEstimate>;
@@ -31,13 +40,19 @@ const isPlotReference=(d:Destination):d is PlotReference=>'kind' in d&&(d.kind==
 function within(p:Point,d:Point,r:number){if(!validPoint(p))return false;
   const rad=Math.PI/180,a=Math.sin((d.latitude_deg-p.latitude_deg)*rad/2)**2+Math.cos(p.latitude_deg*rad)*Math.cos(d.latitude_deg*rad)*Math.sin((d.longitude_deg-p.longitude_deg)*rad/2)**2;
   return 2*3440.065*Math.asin(Math.sqrt(Math.max(0,Math.min(1,a))))<=r;}
+function objective(s:Row,id:string){return s.player_objectives?.known===true?s.player_objectives.entries.find((g:Row)=>g.objective_id===id):undefined;}
+function matches(c:Condition,s:Row,unit:Row){
+  if(c.kind==='objective_state')return reportedObjectiveState(objective(s,c.objective_id)?.state)===c.state;
+  if(c.kind==='distance_within'){const dest=resolvePoint(s,c.destination);return !!dest&&within(unit.position,dest,c.radius_nmi);}
+  const track=s.contacts.find((t:Row)=>t.track_id===c.track_id);
+  return !!track&&(c.kind==='contact_identified'?reportedIdentification(track)==='identified':reportedAffiliation(track)===c.affiliation);
+}
 function validate(plan:WaypointPlan){
   if(!plan.program_id.trim()||!plan.steps.length)throw Error('Provide an immutable program ID and steps');
   const names=new Set<string>();let resource:string|undefined,hold=false,relativeTarget=false;
   for(const s of plan.steps){
-    if(s.op==='wait'){
-      if(s.until.kind!=='contact_affiliation'||!s.until.track_id.trim()||!knownAffiliations.includes(s.until.affiliation))throw Error('Invalid contact affiliation condition');
-    }else if(s.op==='navigate'){
+    if(s.op==='wait')continue; // Observation waits neither acquire nor release a waypoint handle.
+    if(s.op==='navigate'){
       if(resource||!s.result.trim()||names.has(s.result))throw Error('Duplicate result or previous waypoint not released');
       const d=s.destination;relativeTarget=isRelative(d);hold=isRelative(d)&&d.hold_station;
       if(isRelative(d)){
@@ -69,6 +84,7 @@ export class WaypointPrograms {
   }
   close(){if(this.closed)return;this.closed=true;this.live.off('snapshot',this.observe);this.live.off('receipt',this.feedback);this.db.close();}
   busy(actor:string){return this.active.has(actor);}
+  ownsTask(actor:string,task:string){return this.active.get(actor)?.resource?.task===task;}
   status(owner:number,id:string):Summary|undefined{
     const row=this.db.prepare('SELECT state FROM routes WHERE owner=? AND id=?').get(owner,id);return row?summary(JSON.parse(String(row.state))):undefined;
   }
@@ -83,7 +99,10 @@ export class WaypointPrograms {
     const row=this.db.prepare('SELECT state FROM routes WHERE owner=? AND id=?').get(owner,plan.program_id);
     if(row){const prior=JSON.parse(String(row.state)) as Run;if(JSON.stringify(prior.plan)!==JSON.stringify(plan))throw Error('Program ID already belongs to a different plan');return summary(prior);}
     for(const s of plan.steps)if(s.op==='wait'){
-      if(!snap.contacts.some((c:Row)=>c.track_id===s.until.track_id))throw Error(`Contact not on the current player-side plot: ${s.until.track_id}`);
+      const c=s.until;
+      if(c.kind==='objective_state'){if(!objective(snap,c.objective_id))throw Error(`Objective not currently published: ${c.objective_id}`);}
+      else if(c.kind==='distance_within'){if(c.actor_id!==plan.actor_id||!resolvePoint(snap,c.destination))throw Error('Distance wait requires this program’s actor and a current point');}
+      else if(!snap.contacts.some((t:Row)=>t.track_id===c.track_id))throw Error(`Contact not on the current player-side plot: ${c.track_id}`);
     }else if(s.op==='navigate'){
       const d=s.destination;
       if(isRelative(d)&&!snap.own_units.some((u:Row)=>u.actor_id===d.reference_actor_id))throw Error('Relative reference must be another currently owned unit');
@@ -150,12 +169,10 @@ export class WaypointPrograms {
         step={op:'release',ref:r.resource.ref};
       }
       if(step.op==='wait'){
-        const {track_id,affiliation}=step.until;
-        const contact=s.contacts.find((c:Row)=>c.track_id===track_id);
-        if(!contact||reportedAffiliation(contact)!==affiliation){
-          if(r.phase!=='waiting'||r.reason!=='awaiting_contact_affiliation')this.save(r,'waiting','awaiting_contact_affiliation');return;
+        if(!matches(step.until,s,u)){
+          const reason=`awaiting_${step.until.kind}`;if(r.phase!=='waiting'||r.reason!==reason)this.save(r,'waiting',reason);return;
         }
-        r.pc++;this.save(r,'ready','contact_affiliation_matched');continue;
+        r.pc++;this.save(r,'ready',`${step.until.kind}_matched`);continue;
       }
       if(step.op==='navigate'){
         if(!this.live.movementCredit())return;

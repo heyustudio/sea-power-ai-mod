@@ -42,6 +42,20 @@ On the live chart and in snapshot replay, a bearing sector appears as a dashed f
 
 **Unit doctrine.** When an assigned unit reports `can_set_doctrine`, call `set_doctrine` with its `actor_id`, the current `link_id`, and `value` set to `hold`, `tight`, or `free`. The tool returns the native receipt. `read_player_report` and `read_player_changes` expose the unit’s `observed_doctrine` from game telemetry (`null` when unreported).
 
+**Stock inventory and task orders.** `issue_native_order` takes `actor_id`, `link_id`, and an `order` object. Use the current unit’s `weapons`, capability and `active_tasks` from the player report. The following variants use the existing bridge:
+
+| `order.op` | Other fields |
+|---|---|
+| `attack` | `track_id` (stock game selection) |
+| `engage_contact` | `track_id`, `weapon_id`, `rounds` |
+| `engage_point` | `destination`, `weapon_id`, `rounds` |
+| `launch_weapon` | `weapon_id` (one fitted untargeted expendable) |
+| `drop_sonobuoy_at_waypoint` | `destination`, `weapon_id` (eligible aircraft) |
+| `release_owned_task` | `task_id` from that actor’s current owned tasks; use a running waypoint program’s own release step for its handle |
+| `engage_estimate` | `track_id`, `weapon_id`, `rounds: 1`; only when the legacy point profile advertises this capability |
+
+Point references resolve against the current snapshot. The receipt contains the game’s task handle when one was admitted. Later `active_tasks`, `own_weapons_in_flight`, `recent_store_events` and objective reports supply separate evidence about what happened.
+
 **Unit emission control.** `set_emcon` takes `actor_id`, the current `link_id`, and a `state` (`on` or `off`) from that unit’s `emcon_choices`. A receipt acknowledges the order. The unit’s EMCON posture is reported as `observed_emcon` (`null` when unavailable); individual sensor states require their own observations.
 
 **Sensor power.** `set_sensor_power` takes `actor_id`, `link_id`, a `setting_id` from that unit’s `sensor_power` report, and `state` (`on` or `off`) from that row’s `choices`. A group is addressed by its group ID; an independently controlled device has its own ID. An empty choice list is read-only. Check `observed_power` after the receipt: a group can still report `mixed`.
@@ -74,7 +88,14 @@ On the live chart and in snapshot replay, a bearing sector appears as a dashed f
 
 The host runs the sequence while the agent is free to do other work. `radius_nmi` uses the unit’s observed distance to its waypoint; omit it to wait for confirmed native arrival. Release uses the task handle from the named navigation result and skips cancellation if native feedback confirms the task was already retired. The owner can inspect `waypoint_program_status` without restarting the route. An unfinished program reopened on a new attachment is reported as unknown and is not resent.
 
-A conditional step such as `{"op":"wait","until":{"kind":"contact_affiliation","track_id":"track-9","affiliation":"neutral"}}` waits for the exact player-side track to report `friendly`, `neutral`, or `hostile`, as requested. Select a current track ID at submission. If the track later disappears or reports a different or unknown affiliation, the program stays on that step. The first matching observation advances the sequence once.
+`wait.until` tests the current player-side snapshot. `waypoint_program_status` shows the pending condition. Select published IDs when submitting; if evidence disappears, the program keeps waiting. The first match advances that step once, without another model call.
+
+| `until.kind` | Condition |
+|---|---|
+| `contact_identified` | The selected `track_id` reports **identified**, not merely detected or classified. |
+| `contact_affiliation` | The selected `track_id` reports the requested `affiliation`: `friendly`, `neutral` or `hostile`. |
+| `objective_state` | The published `objective_id` reports the requested `state`: `active`, `completed`, `failed` or `cancelled`. |
+| `distance_within` | The program’s `actor_id` is within `radius_nmi` of `destination` (coordinates, current area center or contact estimate). This is a geometric condition, not mission completion. |
 
 A `navigate` destination such as `{"kind":"area_center","area_id":"area-7"}` uses an ID from `mission_areas.by_id`. When that leg runs, the host sends the latest published center as a fixed waypoint. If the area is unavailable then, the program stops before sending the leg. Later center movements do not move that waypoint or satisfy `wait_arrival`.
 

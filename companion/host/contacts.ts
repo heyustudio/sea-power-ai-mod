@@ -4,6 +4,8 @@ export const knownAffiliations=['friendly','neutral','hostile'] as const;
 export type MarkAffiliation=typeof knownAffiliations[number];
 const affiliation=['unknown',...knownAffiliations] as const;
 export const reportedAffiliation=(contact:Row)=>affiliation[contact.affiliation]??'unknown';
+const identification=['unknown','detected','classified','identified'] as const;
+export const reportedIdentification=(contact:Row)=>identification[contact.details?.identification]??'unknown';
 // NativePlatformControls projects this block only for an actor it can route platform orders through.
 export const canMarkContact=(unit:Row)=>unit.platform_controls!=null;
 export const canVisualIdentify=(unit:Row)=>unit.platform_controls?.can_visual_identify===true;
@@ -40,7 +42,7 @@ export function contactsByTrack(contacts:Row[]){
     const d=c.details,k=c.classification,m=c.reported_motion;
     return [c.track_id,{...geometry(c),affiliation:reportedAffiliation(c),affiliation_basis:affiliationBasis[c.affiliation_basis]??'unknown',
       age_sim_s:c.age_sim_s??null,track_state:['unknown','tracking','dormant','lost'][d?.track_state]??'unknown',
-      identification:['unknown','detected','classified','identified'][d?.identification]??'unknown',reported_type:d?.reported_type,hail_attempted:d?.hail_attempted,
+      identification:reportedIdentification(c),reported_type:d?.reported_type,hail_attempted:d?.hail_attempted,
       classification:k&&{label:k.label,detail_label:k.detail_label,basis:classificationBasis[k.basis]??'unknown'},
       reported_height_ft:d?.reported_height_ft,reported_motion:m&&{speed_knots:m.speed_knots,state_age_sim_s:m.state_age_sim_s}}];
   }));
