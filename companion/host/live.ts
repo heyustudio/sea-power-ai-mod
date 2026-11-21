@@ -1,6 +1,7 @@
 import {EventEmitter} from 'node:events';import {createWriteStream,type WriteStream} from 'node:fs';
 import {readdir,readFile,link,rm,writeFile,stat,mkdir,realpath} from 'node:fs/promises';import {join,resolve,sep} from 'node:path';import {homedir} from 'node:os';import {randomUUID} from 'node:crypto';
 import {receiveBridge} from './wire.ts';import type {Row} from '../shared/replay.ts';
+import type {ChatLine} from './theater.ts';
 
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(homedir(),'.local/share/Steam/steamapps/common/Sea Power'));
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number};
@@ -21,11 +22,28 @@ export class LiveSession extends EventEmitter{
   state:LiveState={phase:'waiting',title:'',description:'',briefing:''};snapshot:Row|undefined;profile:Row|undefined;
   private game:string;private root:string;private data:string;private timer?:NodeJS.Timeout;private working=false;private ended=false;private directory='';private preview='';private nonce='';private offerAt=0;
   private wire?:Awaited<ReturnType<typeof receiveBridge>>;private trace?:WriteStream;private traceGap=0;
+  chat:ChatLine[]=[];
+  playEnabled=false;
+  private outstanding=new Map<string,(r:Row)=>void>();
+  async setUnitSpeed(session:string,actor:string,knots:number,thread:string):Promise<Row>{
+    const row=this.snapshot,unit=row?.own_units.find((u:Row)=>u.actor_id===actor);
+    if(!this.playEnabled||!this.wire||!row||this.state.session!==session||row.simulation_rate===0||Date.now()-(this.state.capturedAt??0)>10000)throw Error('Live command session is not ready');
+    if(unit?.speed?.availability!==2||!Number.isFinite(knots))throw Error('Speed control unavailable for this unit');
+    if(this.outstanding.size>=4)throw Error('Native command queue busy');
+    const id=randomUUID();const command:Row={command_id:id,actor_id:actor,kind:2,speed_knots:knots,max_snapshot_wall_age_ms:10000,source_snapshot_sequence:row.snapshot_sequence,valid_until_sim_s:row.simulation_s+30};
+    for(const k of ['schema_version','session_id','scene_generation','objective_generation','execution_profile_id'])command[k]=row[k];
+    const reply=new Promise<Row>(yes=>this.outstanding.set(id,yes));
+    this.record({event:'command_sent',thread,simulation_s:row.simulation_s,command});
+    try {this.wire.sendCommand(command);}catch(e){this.outstanding.delete(id);throw e;}
+    const timer=setTimeout(()=>{this.outstanding.get(id)?.({command_id:id,outcome:'unknown',reason:'No application receipt; do not resend automatically'});this.outstanding.delete(id);},15000);
+    try{return await reply;}finally{clearTimeout(timer);}
+  }
+  reportChat(line:ChatLine){if(line.session!==this.state.session)return;this.chat.push(line);if(this.chat.length>100)this.chat.shift();this.record(line);this.emit('chat',line);}
   constructor(game:string,data:string){super();this.game=game;this.root=join(game,'BepInEx/config/SeaPowerCompanion');this.data=data;}
   start(){void this.scan();this.timer=setInterval(()=>void this.scan(),900);this.timer.unref();}
   close(){this.ended=true;clearInterval(this.timer);this.drop();}
   private setState(change:Partial<LiveState>){this.state={...this.state,...change};this.emit('state',this.state);}
-  private drop(){this.wire?.close();this.wire=undefined;this.snapshot=undefined;this.profile=undefined;this.trace?.end();this.trace=undefined;this.traceGap=0;}
+  private drop(){this.wire?.close();this.wire=undefined;this.snapshot=undefined;this.profile=undefined;this.trace?.end();this.trace=undefined;this.traceGap=0;for(const [id,resolve] of this.outstanding)resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();}
   private record(row:Row){const out=this.trace;if(!out)return;if(out.writableNeedDrain){this.traceGap++;return;}
     if(this.traceGap){out.write(JSON.stringify({event:'recording_gap',omitted:this.traceGap,simulation_s:row.simulation_s})+'\n');this.traceGap=0;}out.write(JSON.stringify(row)+'\n');}
   async scan(){if(this.working||this.ended)return;this.working=true;
@@ -50,11 +68,11 @@ export class LiveSession extends EventEmitter{
     if(kind===1){if(row.game_assembly_sha256!==stockHash||row.role!==1||!row.controlled_side_id)throw Error('unexpected game profile');this.profile=row;return;}
     if(kind===2){if(!this.profile||row.execution_profile_id!==this.profile.profile_id||!Number.isFinite(row.simulation_s)||!Array.isArray(row.own_units)||!Array.isArray(row.contacts))throw Error('observation without current player profile');
       if(!missionStarted(row,this.snapshot)){if(this.state.phase!=='briefing')this.setState({phase:'briefing'});return;}
-      if(!this.trace&&!this.snapshot){const session=randomUUID();const out=createWriteStream(join(this.data,'matches',session+'.jsonl'),{flags:'wx',mode:0o600});this.trace=out;
+      if(!this.trace&&!this.snapshot){this.chat=[];const session=randomUUID();const out=createWriteStream(join(this.data,'matches',session+'.jsonl'),{flags:'wx',mode:0o600});this.trace=out;
         out.on('error',()=>{if(this.trace===out){this.trace=undefined;this.setState({error:'Recording unavailable; live view continues'});}});
         this.record({terra_trace_format:1,event:'companion_session',title:this.state.title,side:this.profile.controlled_side_id});this.setState({session});}
       this.snapshot=row;this.record(row);this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};this.emit('snapshot',row);return;}
-    if(kind===4){this.record(row);this.emit('receipt',row);}
+    if(kind===4){this.record(row);this.emit('receipt',row);if(row.stage>2){this.outstanding.get(row.command_id)?.(row);this.outstanding.delete(row.command_id);}}
     if(kind===5){this.record(row);this.snapshot=undefined;this.profile=undefined;this.trace?.end();this.trace=undefined;this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined});}
   }
 }

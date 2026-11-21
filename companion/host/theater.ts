@@ -1,0 +1,64 @@
+import {join} from 'node:path';
+import {BACKGROUND_CONTEXT as ctx} from '@earendil-works/chord/context';
+import type {Models} from '@earendil-works/pi-ai/models';
+import {Harness,createRegistry,defineTool,defineExtension,AssistantEntry,configure,defineDoc,type ConversationId,type Conversation,type AgentChange} from '@earendil-works/pi-durable';
+import {openNodeSqliteStorage} from '@earendil-works/pi-durable/storage/sqlite/node';
+import {obj,str,num,arr} from '@earendil-works/pi-schema';
+import {readFile} from 'node:fs/promises';
+import type {Settings} from '../shared/settings.ts';
+import type {Row} from '../shared/replay.ts';
+import type {LiveSession} from './live.ts';
+
+export type ChatLine={event:'agent_prompt'|'agent_tool'|'agent_reply'|'agent_failure';thread:string;session:string;simulation_s:number;text:string;data?:Row};
+type Assignment={name:string;id:ConversationId;actors:string[];order:string};
+const assignments=defineDoc<{items:Assignment[]}>({kind:'commander.assignments',version:1,scope:'conversation',history:'latest',fork:'initial',initial:()=>({items:[]}),checkpointWhen:()=>false});
+export function roleAgent(settings:Settings,role:keyof Settings,provider:string,window:number,instructions:string):AgentChange{
+  const p=settings[role],target=Math.min(window,p.context==='standard'?272000:window);
+  return {model:{provider,modelId:p.model},thinkingLevel:p.effort==='default'?undefined:p.effort as AgentChange['thinkingLevel'],instructions,
+    compaction:{reserveTokens:window-target+Math.min(16384,Math.floor(target/4)),keepRecentTokens:Math.min(32000,Math.floor(target/4))}};
+}
+export function playerReport(snapshot:Row){return {simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
+  objectives:snapshot.player_objectives?.entries?.map((e:Row)=>({name:e.text_chunks?.join(''),state:e.state})),
+  own_units:snapshot.own_units.map((u:Row)=>({id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,speed_knots:u.speed_knots,command_speed_knots:u.platform_controls?.command_speed_knots,position:u.position,active_tasks:u.owned_tasks})),
+  reported_contacts:snapshot.contacts.length};}
+
+export async function openTheater(live:LiveSession,data:string,models:Models,provider:string,settings:Settings,session:string){
+  const fresh=()=>{if(live.state.session!==session||!live.snapshot)throw Error('Match is no longer attached');return live.snapshot;};
+  const record=(event:ChatLine['event'],text:string,data?:Row,thread='Theater')=>{if(live.state.session!==session)return;live.reportChat({event,text,data,session,thread,simulation_s:live.snapshot?.simulation_s??0});};
+  const result=(data:unknown)=>({output:[{type:'text' as const,text:JSON.stringify(data)}]});
+  let harness:Harness,root:Conversation;
+  const role=(key:keyof Settings,instructions:string)=>{const m=models.getModel(provider,settings[key].model);if(!m)throw Error('Selected model unavailable');return roleAgent(settings,key,provider,m.contextWindow,instructions);};
+  const current=async()=>((await harness.snapshot(assignments,root.id,ctx))?.items??[]);
+  async function scope(id:ConversationId){const all=await current();const assignment=all.find(g=>g.id===id);if(!assignment&&id!==root.id)throw Error('Assignment ended');return {all,assignment,name:assignment?.name??'Theater'};}
+  async function deliver(c:Conversation,thread:string,text:string,id:string,sender:string){fresh();const submitted=await c.submit({type:'input',requestId:id,content:text,whenBusy:'followUp'},ctx);
+    const config=settings[c.id===root.id?'theater':'subagents'];record('agent_prompt',text,{sender,submission:submitted.id,model:config.model,effort:config.effort},thread);
+    void submitted.wait(ctx).then(async final=>{if(final.status!=='done'||final.type!=='input'){record('agent_failure',`Turn ended: ${final.status}`,undefined,thread);return;}
+      const answer=await c.commit(tx=>tx.entry(AssistantEntry,final.answer),ctx);
+      const output=(answer?.model??[]).flatMap(m=>m.role==='assistant'?m.content.filter(b=>b.type==='text').map(b=>b.text):[]).join('\n');
+      record('agent_reply',output||'(No text output)',{submission:submitted.id,model:config.model},thread);}).catch(()=>record('agent_failure','Turn interrupted',undefined,thread));return submitted.id;}
+  const inspect=defineTool({name:'read_player_report',description:'Read the current stock player-side mission clock, objectives, roster, motion and contact count.',parameters:obj({}),replay:'safe',
+    execute:async(_,api)=>{const {all,assignment,name}=await scope(api.conversationId);const r=playerReport(fresh());if(assignment)r.own_units=r.own_units.filter((u:Row)=>assignment.actors.includes(u.id));const packet={...r,assignments:all.map(({name,actors,order})=>({name,actors,order})),play_enabled:live.playEnabled};record('agent_tool','read_player_report',{result:packet},name);return result(packet);}});
+  const speed=defineTool({name:'set_unit_speed',description:'Request a native game speed in knots for one owned unit, only with Play with AI enabled. Check later observed speed separately.',parameters:obj({actor_id:str(),speed_knots:num()}),replay:'unsafe',
+    execute:async(args,api)=>{const {all,assignment,name}=await scope(api.conversationId);const owner=all.find(a=>a.actors.includes(args.actor_id));if(owner?.id!==assignment?.id)throw Error('Unit belongs to a different commander');
+      const receipt=await live.setUnitSpeed(session,args.actor_id,args.speed_knots,name);record('agent_tool','set_unit_speed',{args,receipt},name);return result(receipt);}});
+  const catalog=JSON.parse(await readFile(new URL('../../docs/native_actions.json',import.meta.url),'utf8'));
+  const lookup=defineTool({name:'action_catalog',description:'Inspect game catalog by family or action ID; empty query lists families. Bridge evidence and callable v2 tools are distinct.',parameters:obj({query:str()}),replay:'safe',execute:async({query},api)=>{const {name}=await scope(api.conversationId);const items=catalog.actions.filter((a:Row)=>a.family===query||a.id===query);const r=query?items.map((a:Row)=>({id:a.id,family:a.family,bridge:a.bridge,callable_tool:a.id==='set_speed'?'set_unit_speed':null})):catalog.families;record('agent_tool','action_catalog',{query,result:r},name);return result(r);}});
+  const message=defineTool({name:'send_message',description:'Send a nonblocking, addressed follow-up to an active group or Theater. Never transfers units.',parameters:obj({to:str(),text:str()}),replay:'unsafe',execute:async({to,text},api)=>{
+    const {name,all}=await scope(api.conversationId);const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;if(!target||target===api.conversationId)throw Error('Unknown or self recipient');const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');const ticket=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name);record('agent_tool','send_message',{to,submission:ticket},name);return result({delivered_to:to,submission:ticket});}});
+  const registry=createRegistry();const groupTools=defineExtension({name:'player-group',tools:[inspect,lookup,speed,message]});registry.install(groupTools);
+  const assign=defineTool({name:'assign_group',description:'Create or update a task commander with the specified roster and order. Returns immediately; children can work at the same time. Empty roster releases its assignment.',parameters:obj({name:str(),actors:arr(str()),order:str()}),replay:'unsafe',execute:async(args,api)=>{
+    if(api.conversationId!==root.id||args.name==='Theater'||!args.name.trim())throw Error('Invalid assignment');const snapshot=fresh(),actors=[...new Set(args.actors)];if(actors.some(id=>!snapshot.own_units.some((u:Row)=>u.actor_id===id)))throw Error('Only currently owned units can be assigned');
+    const id=await root.commit(async tx=>{const state=await tx.doc(assignments,root.id);const other=state.items.find(i=>i.name!==args.name&&i.actors.some(id=>actors.includes(id)));if(other)throw Error(`Unit still assigned to ${other.name}`);
+      const prev=state.items.find(a=>a.name===args.name);if(!actors.length){state.items=state.items.filter(i=>i.name!==args.name);return undefined;}
+      const id=prev?.id??(await tx.createConversation({ownership:{kind:'ownerless'}})).id;
+      if(!prev)await configure(tx,id,{...role('subagents',`You are ${args.name}, a temporary task commander in Sea Power. Consult read_player_report for current assignment and facts, use only your units, and message Theater for decisions outside your assignment.`),extensions:[groupTools]});
+      state.items=state.items.filter(i=>i.name!==args.name);state.items.push({id,name:args.name,actors,order:args.order});return id;},ctx);
+    const r={name:args.name,actors,order:args.order,active:id!==undefined};record('agent_tool','assign_group',r);if(id!==undefined){const c=(await harness.conversation(id,ctx))!;const view=playerReport(fresh());view.own_units=view.own_units.filter((u:Row)=>actors.includes(u.id));await deliver(c,args.name,JSON.stringify({from:'Theater',assignment:r,baseline:view}),`assign-${api.taskId}`,'Theater');}return result(r);}});
+  const theaterTools=defineExtension({name:'theater-control',tools:[assign]});registry.install(theaterTools);
+  const snapshot=fresh();const instructions=`You are the theater commander for a Sea Power video game session. Answer the operator concisely. Use read_player_report for current facts; report unknowns as unknown. You can give separate focused assignments to independent task commanders and continue immediately. Commands require Play with AI. Distinguish your proposal, a native receipt and a later observed effect.\nOpening scenario: ${live.state.title}\n${live.state.description}\n${live.state.briefing}\nInitial orders: ${snapshot.mission_briefing?.initial_orders_chunks?.join('')??snapshot.mission_briefing?.text_chunks?.join('')??''}`;
+  harness=await Harness.open(await openNodeSqliteStorage(join(data,'matches',session+'.sqlite')),{models,registry},ctx);
+  try{
+    root=await harness.root(ctx,{agent:{...role('theater',instructions),extensions:[groupTools,theaterTools]}});
+    return {close:()=>harness.close(ctx),send:(text:string,id:string)=>deliver(root,'Theater',text,id,'Operator')};
+  }catch(e){await harness.close(ctx);throw e;}
+}

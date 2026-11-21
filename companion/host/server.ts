@@ -6,6 +6,7 @@ import { resolve, extname, sep } from 'node:path';
 import { copilotModels,provider } from './copilot.ts';
 import { defaults, validSettings, type Settings } from '../shared/settings.ts';
 import {LiveSession,gamePath} from './live.ts';
+import {openTheater,type ChatLine} from './theater.ts';
 
 const root=fileURLToPath(new URL('../../dist/companion/',import.meta.url));
 const data=resolve(process.env.COMPANION_DATA_DIR || '.companion');
@@ -14,10 +15,14 @@ const models=copilotModels();
 const choices=models.getModels('github-copilot').map(m=>({id:m.id,name:m.name,contextWindow:m.contextWindow,
   efforts:m.thinkingLevelMap ? Object.entries(m.thinkingLevelMap).filter(([,v])=>v!==null).map(([k])=>k) : ['default']}));
 const profilePath=resolve(data,'profiles.json');let profiles:Settings=structuredClone(defaults);
+const playPath=resolve(data,'play-mode.json');
+try{live.playEnabled=JSON.parse(await readFile(playPath,'utf8')).enabled===true;}catch{/* First launch is observe-only. */}
 try {const saved=JSON.parse(await readFile(profilePath,'utf8'));if(validSettings(saved,choices))profiles=saved;}
 catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')console.warn('Could not read saved profiles; using defaults.');}
 const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.geojson':'application/geo+json','.json':'application/json','.svg':'image/svg+xml','.woff2':'font/woff2'};
-const settingsWrites=()=>({profiles,choices,provider:'github-copilot',providerContextMode:'model-managed'});
+const settingsWrites=()=>({profiles,choices,provider:'github-copilot',providerContextMode:'model-managed',playEnabled:live.playEnabled});
+let matchProfiles:Settings=profiles,matchId:string|undefined,agent:ReturnType<typeof openTheater>|undefined;
+live.on('state',()=>{if(matchId===live.state.session)return;matchId=live.state.session;matchProfiles=structuredClone(profiles);const old=agent;agent=undefined;void old?.then(x=>x.close()).catch(()=>{});});
 const listener=createServer(async(req,res)=>{
   try{
     const addr=listener.address();const host=`127.0.0.1:${typeof addr==='object'&&addr?addr.port:34731}`;
@@ -29,7 +34,24 @@ const listener=createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','Connection':'keep-alive'});
       const send=(kind:string,value:unknown)=>{if(res.writableEnded)return;if(res.writableLength>1024*1024){res.end();return;}res.write(`event: ${kind}\ndata: ${JSON.stringify(value)}\n\n`);};
       const state=()=>send('state',live.state);const frame=()=>send('snapshot',{state:live.state,snapshot:live.snapshot});
-      live.on('state',state);live.on('snapshot',frame);res.on('close',()=>{live.off('state',state);live.off('snapshot',frame);});state();if(live.snapshot)frame();return;
+      const chat=(line:ChatLine)=>send('chat',line);live.on('chat',chat);live.on('state',state);live.on('snapshot',frame);res.on('close',()=>{live.off('chat',chat);live.off('state',state);live.off('snapshot',frame);});state();if(live.snapshot){frame();send('chat_history',live.chat);}return;
+    }
+    if(url.pathname==='/api/theater/prompt'&&req.method==='POST'){
+      if((req.headers.origin&&req.headers.origin!==`http://${host}`)||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403).end();return;}
+      let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>32768){res.writeHead(413).end();return;}}
+      let prompt;try{prompt=JSON.parse(raw);}catch{res.writeHead(400).end();return;}
+      if(typeof prompt?.text!=='string'||!prompt.text.trim()){res.writeHead(400).end('Empty prompt');return;}
+      if(!matchId||prompt.session!==matchId||!live.snapshot){res.writeHead(409).end('Match changed or not live');return;}
+      const session=matchId;if(!await models.checkAuth(provider)){res.writeHead(401).end('Sign in with npm run copilot:login');return;}
+      if(session!==matchId){res.writeHead(409).end('Match changed');return;}
+      const opening=agent??=openTheater(live,data,models,provider,matchProfiles,session);
+      try{const id=await (await opening).send(prompt.text,crypto.randomUUID());res.statusCode=202;json({submission:id});}catch{if(opening===agent)agent=undefined;res.writeHead(503).end('Theater unavailable');}return;
+    }
+    if(url.pathname==='/api/play'&&req.method==='PUT'){
+      if((req.headers.origin&&req.headers.origin!==`http://${host}`)||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403).end();return;}
+      let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>128){res.writeHead(413).end();return;}}
+      let value;try{value=JSON.parse(raw);}catch{res.writeHead(400).end();return;}if(typeof value?.enabled!=='boolean'){res.writeHead(400).end();return;}
+      await mkdir(data,{recursive:true,mode:0o700});const tmp=playPath+'.'+crypto.randomUUID();await writeFile(tmp,JSON.stringify({enabled:value.enabled}),{mode:0o600});await rename(tmp,playPath);live.playEnabled=value.enabled;json({enabled:live.playEnabled});return;
     }
     if(req.method==='GET'&&url.pathname==='/api/matches'){let files:string[]=[];try{files=await readdir(resolve(data,'matches'));}catch{}json(await Promise.all(files.filter(x=>/^[\da-f-]{36}\.jsonl$/.test(x)).map(async file=>({id:file.slice(0,-6),created:(await stat(resolve(data,'matches',file))).birthtimeMs}))));return;}
     if(req.method==='GET'&&/^\/api\/matches\/[\da-f-]{36}$/.test(url.pathname)){const file=resolve(data,'matches',url.pathname.slice(13)+'.jsonl');let size;try{size=(await stat(file)).size;}catch{res.writeHead(404).end();return;}res.writeHead(200,{'Content-Type':'application/x-ndjson','Content-Length':size});if(!size){res.end();return;}const stream=createReadStream(file,{end:size-1});res.on('close',()=>stream.destroy());stream.on('error',()=>res.destroy());stream.pipe(res);return;}
