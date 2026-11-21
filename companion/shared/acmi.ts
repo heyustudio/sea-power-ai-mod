@@ -1,5 +1,6 @@
 import { Gunzip, Unzip, UnzipInflate } from 'fflate';
 import { at, colors, type Plot } from './replay.ts';
+import {recorderDomain} from './ntds.ts';
 
 type State = {time:number; name?:string; color?:string; type?:string; lon?:number; lat?:number; deleted?:boolean};
 export type Recording = {tracks: Map<string,State[]>; start:number; end:number};
@@ -39,6 +40,7 @@ export async function readAcmi(blob: Blob): Promise<Recording> {
 export function acmiPlot(recording:Recording,time:number):Plot[]{
   const out:Plot[]=[];if(time<recording.start||time>recording.end)return out;
   for(const [id,rows] of recording.tracks){const s=at(rows,time);if(!s||s.deleted||s.lon===undefined||s.lat===undefined)continue;
-    out.push({id:`acmi:${id}`,label:s.name||id,position:[s.lon,s.lat],kind:s.type||'Recorded object',color:s.color==='Blue'?colors.friendly:s.color==='Red'?colors.hostile:colors.neutral});}
+    const affiliation=({blue:'friendly',red:'hostile',green:'neutral'} as const)[s.color?.toLowerCase() as 'blue'|'red'|'green']??'unknown';
+    out.push({id:`acmi:${id}`,label:s.name||id,position:[s.lon,s.lat],kind:s.type||'Recorded object',domain:recorderDomain(s.type),affiliation,color:colors[affiliation]});}
   return out;
 }

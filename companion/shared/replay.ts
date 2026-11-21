@@ -1,7 +1,8 @@
 // Recorded data is never a source of live agent knowledge. Keep archive formats at this boundary.
+import {reportedDomain,type Domain,type Affiliation} from './ntds.ts';
 export type Row = Record<string, any>;
 export type Coord = [number, number];
-export type Plot = { id: string; label: string; position?: Coord; color: string; kind: string; heading?: number;
+export type Plot = { id: string; label: string; position?: Coord; color: string; kind: string; domain:Domain; affiliation:Affiliation; heading?: number;
   route?: Coord[]; bearing?: { origin: Coord; degrees: number }; ellipse?: { major: number; minor: number; angle: number } };
 export type Mark = { time: number; scene: number; label: string; kind: string; offset: number; length: number; thread: string };
 export type Snapshot = Pick<Mark, 'time'|'scene'|'offset'|'length'>;
@@ -65,11 +66,12 @@ function coord(v?: Row): Coord|undefined { return v && Number.isFinite(v.longitu
 export const colors = {owned:'#7cd9ed', unknown:'#e9cd71', hostile:'#ff928d', neutral:'#89dbac', friendly:'#87c7f5'};
 export function snapshotPlot(row: Row): Plot[] {
   const units: Plot[] = (row.own_units ?? []).map((u:Row) => ({id:u.actor_id, label:u.identity?.display_name || u.actor_id,
-    color:colors.owned, kind:'Owned', position:coord(u.position), heading:u.tactical_state?.heading_deg,
+    color:colors.owned, kind:'Owned', affiliation:'friendly',domain:(['unknown','surface','submarine','aircraft','helicopter','land'] as const)[u.kind]??'unknown',position:coord(u.position), heading:u.tactical_state?.heading_deg,
     route:(u.platform_controls?.waypoints ?? []).map(coord).filter(Boolean)}));
   const owned = new Map(units.map(u => [u.id,u.position]));
   for (const c of row.contacts ?? []) {
-    const p: Plot = {id:c.track_id,label:c.details?.class_label || c.track_id,kind:'Contact',color:[colors.unknown,colors.friendly,colors.neutral,colors.hostile][c.affiliation] ?? colors.unknown};
+    const affiliation=(['unknown','friendly','neutral','hostile'] as const)[c.affiliation]??'unknown';
+    const p: Plot = {id:c.track_id,label:c.details?.class_label || c.track_id,kind:'Contact',affiliation,domain:reportedDomain(c.details?.reported_type),color:colors[affiliation]};
     if (c.location_kind===1) {
       p.position=coord(c.position_estimate);
       const e=c.uncertainty_ellipse;

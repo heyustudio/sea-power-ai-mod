@@ -2,6 +2,7 @@ import maplibregl,{type GeoJSONSource} from 'maplibre-gl';
 import type * as GeoJSON from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type {Plot,Coord} from '../shared/replay.ts';
+import {ntdsGlyph} from '../shared/ntds.ts';
 
 const empty=():GeoJSON.FeatureCollection=>({type:'FeatureCollection',features:[]});
 const rad=Math.PI/180;
@@ -26,8 +27,8 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
       seen.add(p.id);bounds.extend(pos);let marker=markers.get(p.id);
       if(!marker){const el=document.createElement('button');el.className='track';const icon=document.createElement('b'),label=document.createElement('span');el.append(icon,label);el.onclick=()=>select(p.id);
         marker=new maplibregl.Marker({element:el,anchor:'center'}).setLngLat(pos).addTo(map);markers.set(p.id,marker);}
-      marker.setLngLat(pos);const el=marker.getElement();el.style.color=p.color;el.title=p.label;el.setAttribute('aria-label',p.label);
-      el.firstElementChild!.textContent=p.kind==='Owned'?'◒':p.kind==='Contact'?'◇':'▵';el.lastElementChild!.textContent=p.label;
+      marker.setLngLat(pos);const el=marker.getElement();el.style.color=p.color;el.title=`${p.label} · ${p.affiliation} · ${p.domain}`;el.setAttribute('aria-label',el.title);
+      el.firstElementChild!.textContent=ntdsGlyph(p.domain,p.affiliation,Number.isFinite(p.heading)?p.heading!-map.getBearing():undefined);el.lastElementChild!.textContent=p.label;
       if(p.route?.length)line([pos,...p.route],p.color);
       if(p.ellipse){const e=p.ellipse;const a=e.angle*rad;line(Array.from({length:41},(_,i)=>{const u=e.major*Math.cos(i*Math.PI/20),v=e.minor*Math.sin(i*Math.PI/20);return offset(pos,u*Math.sin(a)+v*Math.cos(a),u*Math.cos(a)-v*Math.sin(a));}),p.color);}
     }
@@ -35,6 +36,6 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     (map.getSource('lines') as GeoJSONSource).setData({type:'FeatureCollection',features});
     if((focus||needsFit)&&!bounds.isEmpty()){map.fitBounds(bounds,{padding:62,maxZoom:8,duration:0});needsFit=false;}
   }
-  map.on('load',()=>draw(last));
+  map.on('load',()=>draw(last));map.on('rotateend',()=>draw(last));
   return {draw,reset:()=>{needsFit=true;},fit:()=>draw(last,true),destroy:()=>{observer.disconnect();map.remove();}};
 }
