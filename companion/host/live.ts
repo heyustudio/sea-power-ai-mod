@@ -6,6 +6,7 @@ import {PendingOrders,matchIdForProfile,reconnectTrace} from './match-files.ts';
 import {presetsFor,verticalSetting,type VerticalAction} from './vertical.ts';
 import {canReturnToStation} from './formation.ts';
 import {canReturnToBase} from './recovery.ts';
+import {canRadioIdentify,radioBatchLimit} from './radio.ts';
 import {canSetSilentRunning} from './silent-running.ts';
 import {canSetDoctrine,type Doctrine} from './doctrine.ts';
 import {emconReport,snorkelReport,type EmconState,type SnorkelAction} from './platform-switches.ts';
@@ -42,6 +43,9 @@ export class LiveSession extends EventEmitter{
   // These records track issued commands, never ownership of a deck task.
   private deckRequests=new Map<string,{actor:string;launchId:string;list:'pending_groups'|'owned_pending'}>();
   movementCredit(){return this.outstanding.size<4;}
+  radioIdentify(session:string,actor:string,tracks:string[],thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:6,track_ids:tracks});
+  }
   setUnitSpeed(session:string,actor:string,knots:number,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:2,speed_knots:knots});
   }
@@ -91,7 +95,7 @@ export class LiveSession extends EventEmitter{
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'cancel-launch',setting_value:launchId});
   }
   async issueMovement(session:string,actor:string,thread:string,linkId:string,id:string,
-    body:{kind:2;speed_knots:number}|{kind:1;navigation_policy:1;waypoints:[{latitude_deg:number;longitude_deg:number}]}|
+    body:{kind:6;track_ids:string[]}|{kind:2;speed_knots:number}|{kind:1;navigation_policy:1;waypoints:[{latitude_deg:number;longitude_deg:number}]}|
     {kind:1;navigation_policy:1;relative_waypoint:{reference_actor_id:string;bearing_deg:number;distance_nmi:number;rotate_with_reference:boolean;hold_station:boolean}}|{kind:3;target_task_id:string}|
     {kind:7;setting_id:'launch-aircraft';setting_value:'start';aircraft_id:string;loadout_id:string;aircraft_count:number}|
     {kind:7;setting_id:'silent-running';setting_value:'on'|'off'}|
@@ -105,6 +109,12 @@ export class LiveSession extends EventEmitter{
     const row=this.snapshot,unit=row?.own_units.find((u:Row)=>u.actor_id===actor);
     if(!this.playEnabled||!this.wire||!row||this.state.session!==session||linkId!==row.session_id||row.simulation_rate===0||Date.now()-(this.state.capturedAt??0)>10000)throw Error('Live command session is not ready; read a fresh report');
     if(!unit)throw Error('Unit not currently owned');
+    if(body.kind===6){
+      if(!canRadioIdentify(unit))throw Error('Radio identification unavailable for this caller');
+      const tracks=body.track_ids;
+      if(!tracks.length||tracks.length>radioBatchLimit||new Set(tracks).size!==tracks.length)throw Error('Provide one to eight distinct track IDs');
+      if(!tracks.every(id=>row.contacts.some((c:Row)=>c.track_id===id)))throw Error('Radio request requires current player-side tracks');
+    }
     let deckKey:string|undefined,deckRequest:{actor:string;launchId:string;list:'pending_groups'|'owned_pending'}|undefined;
     if(body.kind===7){
       if(body.setting_id==='silent-running'){

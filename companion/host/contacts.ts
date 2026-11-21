@@ -26,7 +26,7 @@ export function contactsByTrack(contacts:Row[]){
     const d=c.details,k=c.classification,m=c.reported_motion;
     return [c.track_id,{...geometry(c),affiliation:affiliation[c.affiliation]??'unknown',affiliation_basis:affiliationBasis[c.affiliation_basis]??'unknown',
       age_sim_s:c.age_sim_s??null,track_state:['unknown','tracking','dormant','lost'][d?.track_state]??'unknown',
-      identification:['unknown','detected','classified','identified'][d?.identification]??'unknown',reported_type:d?.reported_type,
+      identification:['unknown','detected','classified','identified'][d?.identification]??'unknown',reported_type:d?.reported_type,hail_attempted:d?.hail_attempted,
       classification:k&&{label:k.label,detail_label:k.detail_label,basis:classificationBasis[k.basis]??'unknown'},
       reported_height_ft:d?.reported_height_ft,reported_motion:m&&{speed_knots:m.speed_knots,state_age_sim_s:m.state_age_sim_s}}];
   }));
