@@ -6,7 +6,7 @@ import {PendingOrders,matchIdForProfile,reconnectTrace} from './match-files.ts';
 import {presetsFor,verticalSetting,type VerticalAction} from './vertical.ts';
 import {canReturnToStation} from './formation.ts';
 import {canReturnToBase} from './recovery.ts';
-import {cancellableOnDeck,readyOnDeck} from './deck.ts';
+import {cancellableOnDeck,checkStandbySelection,readyOnDeck} from './deck.ts';
 
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(homedir(),'.local/share/Steam/steamapps/common/Sea Power'));
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number};
@@ -48,6 +48,9 @@ export class LiveSession extends EventEmitter{
   returnToBase(session:string,actor:string,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'return-to-base',setting_value:'start'});
   }
+  launchAircraft(session:string,actor:string,aircraftId:string,loadoutId:string,count:number,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'launch-aircraft',setting_value:'start',aircraft_id:aircraftId,loadout_id:loadoutId,aircraft_count:count});
+  }
   launchPreparedAircraft(session:string,actor:string,launchId:string,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'launch-prepared-aircraft',setting_value:launchId});
   }
@@ -57,6 +60,7 @@ export class LiveSession extends EventEmitter{
   async issueMovement(session:string,actor:string,thread:string,linkId:string,id:string,
     body:{kind:2;speed_knots:number}|{kind:1;navigation_policy:1;waypoints:[{latitude_deg:number;longitude_deg:number}]}|
     {kind:1;navigation_policy:1;relative_waypoint:{reference_actor_id:string;bearing_deg:number;distance_nmi:number;rotate_with_reference:boolean;hold_station:boolean}}|{kind:3;target_task_id:string}|
+    {kind:7;setting_id:'launch-aircraft';setting_value:'start';aircraft_id:string;loadout_id:string;aircraft_count:number}|
     {kind:7;setting_id:'height-preset'|'depth-preset'|'launch-prepared-aircraft'|'cancel-launch';setting_value:string}|{kind:7;setting_id:'return-to-station'|'return-to-base';setting_value:'start'}):Promise<Row>{
     const row=this.snapshot,unit=row?.own_units.find((u:Row)=>u.actor_id===actor);
     if(!this.playEnabled||!this.wire||!row||this.state.session!==session||linkId!==row.session_id||row.simulation_rate===0||Date.now()-(this.state.capturedAt??0)>10000)throw Error('Live command session is not ready; read a fresh report');
@@ -67,6 +71,8 @@ export class LiveSession extends EventEmitter{
         if(!canReturnToStation(unit))throw Error('Return to station requires a current follower advertising return_to_station');
       }else if(body.setting_id==='return-to-base'){
         if(!canReturnToBase(unit))throw Error('Stock recovery destination unavailable for this aircraft');
+      }else if(body.setting_id==='launch-aircraft'){
+        checkStandbySelection(unit,body.aircraft_id,body.loadout_id,body.aircraft_count);
       }else if(body.setting_id==='launch-prepared-aircraft'||body.setting_id==='cancel-launch'){
         const cancel=body.setting_id==='cancel-launch';
         if(cancel&&!cancellableOnDeck(unit,body.setting_value))throw Error('No cancellable owned pending request with this ID on this deck');
