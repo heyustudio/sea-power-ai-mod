@@ -1,9 +1,14 @@
 import {createMemo,createSignal,For,Show} from 'solid-js';
 import type {ChatLine} from '../shared/chat.ts';
 
+function ChatRow(props:{line:ChatLine}){
+  return <article class="chat-line"><small>{props.line.event==='agent_prompt'?`${props.line.data?.sender??'Unknown sender'} → ${props.line.thread}`:props.line.event==='agent_tool'?`${props.line.thread} · tool`:props.line.thread}{props.line.event==='agent_prompt'&&props.line.data?.placement?` · ${props.line.data.placement}`:''}{props.line.event==='agent_partial'?' · replying…':''} · {Math.floor(props.line.simulation_s)} s</small>
+    <Show when={props.line.event==='agent_tool'} fallback={<p>{props.line.text}</p>}><details><summary>{props.line.text}</summary><pre>{JSON.stringify(props.line.data,null,2)}</pre></details></Show></article>;
+}
 function ChatRows(props:{lines:ChatLine[]}){
-  return <For each={props.lines}>{line=><article class="chat-line"><small>{line.event==='agent_prompt'?`${line.data?.sender??'Unknown sender'} → ${line.thread}`:line.event==='agent_tool'?`${line.thread} · tool`:line.thread}{line.event==='agent_partial'?' · replying…':''} · {Math.floor(line.simulation_s)} s</small>
-    <Show when={line.event==='agent_tool'} fallback={<p>{line.text}</p>}><details><summary>{line.text}</summary><pre>{JSON.stringify(line.data,null,2)}</pre></details></Show></article>}</For>;
+  // Keep the prompt's DOM row when a placement update replaces its data object.
+  const rows=createMemo(()=>new Map(props.lines.map(l=>[l.event==='agent_prompt'&&l.data?.submission!=null?`prompt:${l.data.submission}`:l,l] as const)));
+  return <For each={[...rows().keys()]}>{key=><ChatRow line={rows().get(key)!}/>}</For>;
 }
 
 function TaskThread(props:{name:string;lines:ChatLine[]}){

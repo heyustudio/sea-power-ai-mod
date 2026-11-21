@@ -25,7 +25,7 @@ import type {Settings} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
 import type {LiveSession} from './live.ts';
 
-import type {ChatLine} from '../shared/chat.ts';
+import type {ChatLine,PromptPlacement} from '../shared/chat.ts';
 export type {ChatLine} from '../shared/chat.ts';
 type Assignment={name:string;id:ConversationId;actors:string[];order:string};
 const assignments=defineDoc<{items:Assignment[]}>({kind:'commander.assignments',version:1,scope:'conversation',history:'latest',fork:'initial',initial:()=>({items:[]}),checkpointWhen:()=>false});
@@ -64,11 +64,16 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const current=async()=>((await harness.snapshot(assignments,root.id,ctx))?.items??[]);
   async function scope(id:ConversationId){const all=await current();const assignment=all.find(g=>g.id===id);if(!assignment&&id!==root.id)throw Error('Assignment ended');return {all,assignment,name:assignment?.name??'Theater'};}
   const lastAnswer=new Map<ConversationId,EntryId>();
-  async function relayReply(c:Conversation,thread:string,submitted:Submission,model:string){
+  async function relayReply(c:Conversation,thread:string,submitted:Submission,model:string,placement:PromptPlacement){
     let primary=submitted.id,previous='';
     const meta=()=>({submission:primary,model});
+    function finishPlacement(next:'placed'|'not placed'){
+      if(placement!=='queued')return;placement=next;
+      record('agent_prompt_status','',{submission:submitted.id,placement},thread);
+    }
     function preview(state:Readonly<PiLiveState>){
       if(stopped||!state.run?.inputs.includes(submitted.id))return;
+      finishPlacement('placed'); // Every input in Pi's run is placed, including coalesced follow-ups.
       // Pi can place several inputs in one run. Only its leading input publishes the draft.
       primary=state.run.inputs[0];if(primary!==submitted.id)return;
       const text=(state.generation?.message?.content??[]).filter(b=>b.type==='text').map(b=>b.text).join('\n');
@@ -82,6 +87,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
         final=await submitted.wait(ctx);
       }finally{await watch?.stop();}
       if(stopped)return;
+      // A fast settlement can outrun the live-doc watch. A terminal input with an entry was placed.
+      if(final.type==='input')finishPlacement(final.entry!=null?'placed':'not placed');
       if(final.status!=='done'||final.type!=='input'){record('agent_failure',`Turn ended: ${final.status}`,meta(),thread);return;}
       const answer=await c.commit(tx=>tx.entry(AssistantEntry,final.answer),ctx);
       if(stopped||lastAnswer.get(c.id)===final.answer)return;
@@ -93,8 +100,10 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   async function deliver(c:Conversation,thread:string,text:string,id:string,sender:string,routine=false){const snapshot=fresh();if(stopped)throw Error('Theater stopped');
     const submitted=await c.submit({type:'input',requestId:id,content:text,whenBusy:routine?'reject':'followUp'},ctx);
     clock.schedule(c.id,snapshot.simulation_s,c.id===root.id?300:60);
-    const config=settings[c.id===root.id?'theater':'subagents'];record('agent_prompt',text,{sender,submission:submitted.id,model:config.model,effort:config.effort},thread);
-    void relayReply(c,thread,submitted,config.model);return submitted.id;}
+    const admission=await submitted.status(ctx);
+    const placement:PromptPlacement=admission.status==='queued'?'queued':admission.type==='input'&&admission.entry!=null?'placed':'not placed';
+    const config=settings[c.id===root.id?'theater':'subagents'];record('agent_prompt',text,{sender,submission:submitted.id,placement,model:config.model,effort:config.effort},thread);
+    void relayReply(c,thread,submitted,config.model,placement);return submitted.id;}
   const inspect=defineTool({name:'read_player_report',description:'Read the player-side clock, objectives, published messages, mission areas, roster, observed activity, waypoint queues, motion and contact reports. Match named areas by label in mission_areas.by_id. A center is an approach reference, not evidence of unit arrival. A bearing sector describes a direction from its origin; only position_estimate locates a contact.',parameters:obj({}),replay:'safe',
     execute:async(_,api)=>{const {all,assignment,name}=await scope(api.conversationId);const s=fresh(),r=playerReport(s);if(assignment)r.own_units=r.own_units.filter((u:Row)=>assignment.actors.includes(u.id));const packet={...r,recent_observed_takeoffs:takeoffReports(s,assignment?.actors),recent_observed_landings:landingReports(s,assignment?.actors),assignments:all.map(({name,actors,order})=>({name,actors,order})),play_enabled:live.playEnabled,unconfirmed_orders:live.pendingRecovery.filter(x=>!assignment||assignment.actors.includes(x.actor_id))};record('agent_tool','read_player_report',{result:packet},name);return result(packet);}});
   const cursors=new Map<ConversationId,ReportCursor>();
@@ -168,7 +177,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const cancelLaunch=defineTool({name:'cancel_pending_launch',description:'Request cancellation of one exact bridge-owned pending launch on your assigned deck. Copy a launch_id with cancel_requested=false from flight_deck.owned_pending. Check later deck reports for removal; authorizing a prepared group does not make it owned.',parameters:obj({actor_id:str(),link_id:str(),launch_id:str()}),replay:'unsafe',
     execute:(a,api)=>assignedOrder(api.conversationId,'cancel_pending_launch',a,name=>live.cancelPendingLaunch(session,a.actor_id,a.launch_id,name,a.link_id))});
   const message=defineTool({name:'send_message',description:'Send a nonblocking, addressed follow-up to an active group or Theater. Never transfers units.',parameters:obj({to:str(),text:str()}),replay:'unsafe',execute:async({to,text},api)=>{
-    const {name,all}=await scope(api.conversationId);const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;if(!target||target===api.conversationId)throw Error('Unknown or self recipient');const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');const ticket=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name);record('agent_tool','send_message',{to,submission:ticket},name);return result({delivered_to:to,submission:ticket});}});
+    const {name,all}=await scope(api.conversationId);const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;if(!target||target===api.conversationId)throw Error('Unknown or self recipient');const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');const ticket=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name);record('agent_tool','send_message',{to,submission:ticket},name);return result({submitted_to:to,submission:ticket});}});
   const route=defineTool({name:'submit_waypoint_program',description:'Submit navigate, wait_arrival and release steps for your assigned unit. Use coordinates, area_center with an area_id from mission_areas.by_id, or contact_estimate with a track_id from contacts that has a position_estimate. Both references resolve to a fixed point at dispatch. For relative_actor use a different ID from relative_reference_ids. A true bearing fixes the chart offset; heading rotates with the reference. Native navigation follows the relative reference without resubmission. Use radius_nmi for a relative arrival wait. A final hold_station waypoint stays active until released. Reuse the program ID to inspect the same execution.',parameters:waypointParameters,replay:'unsafe',execute:(args,api)=>withLease(async()=>{
     const {all,assignment,name}=await scope(api.conversationId);if(stopped||args.link_id!==fresh().session_id||all.find(g=>g.actors.includes(args.actor_id))?.id!==assignment?.id)throw Error('Waypoint outside current assignment or connection');
     const outcome=routes.submit(api.conversationId,name,args);record('agent_tool','submit_waypoint_program',{args,result:outcome},name);return result(outcome);})});

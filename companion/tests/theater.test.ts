@@ -65,3 +65,29 @@ test('a two-part group reply streams to its own panel row and settles once',{tim
     t.diagnostic('Survey panel before settlement: “Survey standing.” After settlement: one “Survey standing. Orders checked.” row; no remaining draft.');
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
+
+test('a follow-up to busy Theater moves from queued to placed on its existing prompt row',{timeout:10000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-placement-')),session='placement-fixture';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'',description:'',session};
+  live.snapshot={session_id:'fixture-link',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],own_units:[]};
+  const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+  let releaseFirst!:()=>void,releaseSecond!:()=>void,started!:()=>void;
+  const first=new Promise<void>(ok=>releaseFirst=ok),second=new Promise<void>(ok=>releaseSecond=ok),running=new Promise<void>(ok=>started=ok);
+  fake.setResponses([async()=>{started();await first;return fauxAssistantMessage('First reply.');},async()=>{await second;return fauxAssistantMessage('Second reply.');}]);
+  let panel:ChatLine[]=[];live.on('chat',(l:ChatLine)=>{panel=updateChat(panel,l);});
+  function next(check:(l:ChatLine)=>boolean){return new Promise<void>(ok=>{function see(l:ChatLine){if(check(l)){live.off('chat',see);ok();}}live.on('chat',see);});}
+  const theater=await openTheater(live,dir,models,'faux',defaults,session);
+  try{
+    await theater.send('First prompt','one');await running;
+    assert.equal(panel[0].data?.placement,'placed');
+    const id=await theater.send('Second prompt','two');
+    const prompts=()=>panel.filter(l=>l.event==='agent_prompt'&&l.data?.submission===id);
+    const [queued]=prompts();assert.equal(queued.data?.placement,'queued');const index=panel.indexOf(queued);
+    const placed=next(l=>l.event==='agent_prompt_status'&&l.data?.submission===id&&l.data.placement==='placed');
+    live.snapshot!.simulation_s=13;releaseFirst();await placed;
+    assert.deepEqual(prompts(),[{...queued,data:{...queued.data,placement:'placed'}}]);assert.equal(panel[index],prompts()[0]);assert.deepEqual(live.chat,panel);
+    assert.ok(!panel.some(l=>l.event==='agent_reply'&&l.data?.submission===id));
+    const answered=next(l=>l.event==='agent_reply'&&l.data?.submission===id);releaseSecond();await answered;
+    assert.equal(prompts().length,1);t.diagnostic('Second prompt queued during first reply; placed before its own reply; same submission, timestamp and row index.');
+  }finally{releaseFirst();releaseSecond();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
