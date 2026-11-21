@@ -3,6 +3,7 @@ import {readdir,readFile,link,rm,writeFile,stat,mkdir,realpath} from 'node:fs/pr
 import {receiveBridge} from './wire.ts';import type {Row} from '../shared/replay.ts';
 import type {ChatLine} from './theater.ts';
 import {PendingOrders,matchIdForProfile,reconnectTrace} from './match-files.ts';
+import {presetsFor,verticalSetting,type VerticalAction} from './vertical.ts';
 
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(homedir(),'.local/share/Steam/steamapps/common/Sea Power'));
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number};
@@ -32,12 +33,17 @@ export class LiveSession extends EventEmitter{
   setUnitSpeed(session:string,actor:string,knots:number,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:2,speed_knots:knots});
   }
+  setVerticalPreset(session:string,actor:string,action:VerticalAction,preset:string,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:verticalSetting[action],setting_value:preset});
+  }
   async issueMovement(session:string,actor:string,thread:string,linkId:string,id:string,
     body:{kind:2;speed_knots:number}|{kind:1;navigation_policy:1;waypoints:[{latitude_deg:number;longitude_deg:number}]}|
-    {kind:1;navigation_policy:1;relative_waypoint:{reference_actor_id:string;bearing_deg:number;distance_nmi:number;rotate_with_reference:boolean;hold_station:boolean}}|{kind:3;target_task_id:string}):Promise<Row>{
+    {kind:1;navigation_policy:1;relative_waypoint:{reference_actor_id:string;bearing_deg:number;distance_nmi:number;rotate_with_reference:boolean;hold_station:boolean}}|{kind:3;target_task_id:string}|
+    {kind:7;setting_id:'height-preset'|'depth-preset';setting_value:string}):Promise<Row>{
     const row=this.snapshot,unit=row?.own_units.find((u:Row)=>u.actor_id===actor);
     if(!this.playEnabled||!this.wire||!row||this.state.session!==session||linkId!==row.session_id||row.simulation_rate===0||Date.now()-(this.state.capturedAt??0)>10000)throw Error('Live command session is not ready; read a fresh report');
     if(!unit)throw Error('Unit not currently owned');
+    if(body.kind===7&&!presetsFor(unit,body.setting_id==='height-preset'?'set_height':'set_depth').some(p=>p.preset_id===body.setting_value))throw Error('Preset is not currently advertised for this action on this unit');
     if(body.kind===2&&(unit.speed?.availability!==2||!Number.isFinite(body.speed_knots)))throw Error('Speed control unavailable for this unit');
     if(body.kind===1&&(unit.navigation?.availability!==2||!(unit.maximum_waypoints>=1)))throw Error('Waypoint unavailable for this unit');
     if('relative_waypoint' in body&&(body.relative_waypoint.reference_actor_id===actor||!row.own_units.some((u:Row)=>u.actor_id===body.relative_waypoint.reference_actor_id)))throw Error('Relative reference no longer available');

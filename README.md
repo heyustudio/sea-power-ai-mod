@@ -8,6 +8,8 @@ For live provider checks, run `npm run copilot:login` in your own terminal and c
 
 The original Python implementation and CLI are in the [MVP archive](archive/mvp-python/README.md). Historical Python commands below refer to that directory. The active adapter and canonical native action catalog remain at the repository root.
 
+**Altitude and depth presets.** `read_player_report` and `read_player_changes` expose each unit’s currently available `vertical_presets`. Use `set_vertical_preset` with the unit, current link, action (`set_height` or `set_depth`) and exact `preset_id`. Aircraft presets can include a nominal value in feet; submarine presets can be named without a fixed depth. The tool returns the native receipt. Actual altitude (`observed_altitude_ft`) or positive-down depth (`observed_depth_ft`) comes from timestamped observations, and is unknown if the game supplies no measurement.
+
 **Waypoint programs.** The theater or the unit’s assigned group can call `submit_waypoint_program` with the current `link_id`, an `actor_id`, an immutable `program_id`, and ordered steps. For example:
 
 ```json
