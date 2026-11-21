@@ -110,7 +110,9 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
   const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
   let theaterTurns=0,taskTurns=0,release!:()=>void,startTask!:()=>void;
   const busy=new Promise<void>(ok=>release=ok),started=new Promise<void>(ok=>startTask=ok);
-  fake.setResponses(Array.from({length:12},()=>async(_request,_,__,model)=>{
+  const roleInputs=new Map<string,string>();
+  fake.setResponses(Array.from({length:12},()=>async(context,_,__,model)=>{
+    roleInputs.set(model.id,JSON.stringify(context.messages.filter(m=>m.role==='system')));
     if(model.id===defaults.theater.model&&theaterTurns++===0)return fauxAssistantMessage(fauxToolCall('assign_group',{name:'Survey',actors:['A'],order:'Survey.'}),{stopReason:'toolUse'});
     if(model.id===defaults.subagents.model&&taskTurns++===0){startTask();await busy;}
     return fauxAssistantMessage('Reviewed.');
@@ -127,19 +129,26 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
     const strategic=next('Theater','agent_prompt'),theaterReply=next('Theater','agent_reply');advance(36,[hit],2);
     const rootWake=await strategic;await theaterReply;
     assert.equal(rootWake.data?.sender,'Game events');assert.deepEqual(rootWake.data?.triggering_events.map((e:Row)=>e.kind),['objective_changed']);
-    const notice=JSON.parse(rootWake.text.split('\n')[1]);assert.equal(notice.triggering_events[0].state,'completed');
+    const [theaterHeading,theaterPacket]=rootWake.text.split('\n');assert.equal(theaterHeading,'Event notice');
+    const notice=JSON.parse(theaterPacket);assert.equal(notice.triggering_events[0].state,'completed');
     assert.equal(notice.scheduled_review_due,false);assert.equal(notice.battlefield_baseline,undefined);assert.equal(notice.battlefield_delta,undefined);
     const assignmentReply=next('Survey','agent_reply');release();await assignmentReply;
     const taskWake=next('Survey','agent_prompt'),taskReply=next('Survey','agent_reply');advance(37,[hit],2);
     const local=await taskWake;await taskReply;
     assert.equal(local.data?.sender,'Game events');assert.deepEqual(local.data?.triggering_events.map((e:Row)=>e.kind),['own_unit_hit','objective_changed']);
-    const update=JSON.parse(local.text.split('\n')[1]);assert.equal(update.battlefield_delta.base_snapshot_sequence,30);
+    const [taskHeading,taskPacket]=local.text.split('\n');assert.equal(taskHeading,'Event notice');
+    const update=JSON.parse(taskPacket);assert.equal(update.scheduled_review_due,false);assert.equal(update.battlefield_delta.base_snapshot_sequence,30);
     assert.deepEqual(update.battlefield_delta.state_changes.set.recent_unit_events,[hit]);
+    assert.match(roleInputs.get(defaults.theater.model)??'',/On an event-only turn, intervene only if Theater needs to make a decision/);
+    assert.match(roleInputs.get(defaults.subagents.model)??'',/On an event-only turn, keep your current plan unless the new facts warrant a change/);
     const routine=next('Survey','agent_prompt'),routineReply=next('Survey','agent_reply');advance(60,[hit],2);
     const taskTick=await routine;assert.equal(taskTick.data?.sender,'Mission clock');await routineReply;
-    assert.equal(JSON.parse(taskTick.text.split('\n')[1]).battlefield_delta.base_snapshot_sequence,37);
+    const [routineHeading,routinePacket]=taskTick.text.split('\n');assert.equal(routineHeading,'Scheduled review');
+    assert.equal(JSON.parse(routinePacket).battlefield_delta.base_snapshot_sequence,37);
     const combined=next('Theater','agent_prompt'),settled=Promise.all([next('Theater','agent_reply'),next('Survey','agent_reply')]);advance(330,[hit],3);
-    const combinedWake=await combined,tick=JSON.parse(combinedWake.text.split('\n')[1]);await settled;
+    const combinedWake=await combined;await settled;
+    const [combinedHeading,combinedPacket]=combinedWake.text.split('\n');assert.equal(combinedHeading,'Scheduled review');
+    const tick=JSON.parse(combinedPacket);
     assert.equal(combinedWake.data?.review_interval_sim_s,defaults.theater.reviewIntervalSeconds);
     assert.equal(tick.scheduled_review_due,true);assert.equal(tick.battlefield_delta.base_snapshot_sequence,30);
     assert.equal(tick.battlefield_delta.state_changes.set.objectives[0].reported_state,'failed');
