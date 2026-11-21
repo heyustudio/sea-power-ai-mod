@@ -64,17 +64,21 @@ function missionAreas(areas?:Row){
   return {known:areas.known,reason_code:areas.reason_code,by_id:areas.known?Object.fromEntries(areas.entries.map((a:Row)=>[a.area_id,{
     label:a.label??null,center:{latitude_deg:a.center.latitude_deg,longitude_deg:a.center.longitude_deg},moving:a.moving,completed:a.completed}])):null};
 }
-export function playerReport(snapshot:Row){return {link_id:snapshot.session_id,simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
+export function playerReport(snapshot:Row,history?:(contact:Row)=>Row|undefined){return {link_id:snapshot.session_id,simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
   objectives:snapshot.player_objectives?.entries?.map((e:Row)=>({objective_id:e.objective_id,name:e.text_chunks?.join(''),state:e.state,reported_state:reportedObjectiveState(e.state)})),
   mission_reports:snapshot.mission_reports?.map((r:Row)=>({kind:r.kind,text:r.text_chunks.join(''),time:r.time??null,truncated:r.truncated??false}))??null,
   mission_areas:missionAreas(snapshot.mission_areas),
   relative_reference_ids:snapshot.own_units.map((u:Row)=>u.actor_id),
   own_units:snapshot.own_units.map((u:Row)=>{const r={id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...verticalReport(u),...deckReport(u),...silentRunningReport(u),...doctrineReport(u),...emconReport(u),...snorkelReport(u),...sensorPowerReport(u),...radarRoleReport(u),...sonarModeReport(u),...towedArrayReport(u),can_radio_identify:canRadioIdentify(u),can_mark_contact:canMarkContact(u),can_visual_identify:canVisualIdentify(u),can_cancel_action:canCancelAction(u),formation:formationReport(u),...(u.kind===3||u.kind===4?{can_return_to_base:canReturnToBase(u)}:{}),speed_knots:u.speed_knots,command_speed_knots:u.platform_controls?.command_speed_knots,position:u.position,
-     ...storeReport(u),air_defense_busy:u.air_defense_busy??null,can_jam:canJam(u),maximum_speed_knots:u.maximum_speed_knots,observed_heading_deg:u.tactical_state?.heading_deg,
-     observed_activity:u.platform_controls?.activity??u.tactical_state?.activity??null,activity_target_track_id:u.tactical_state?.activity_target_track_id,
+      ...storeReport(u),air_defense_busy:u.air_defense_busy??null,resolved_auto_engagement:u.resolved_auto_engagement??null,
+      native_engagements:u.native_engagements??null,native_engagements_truncated:u.native_engagements_truncated??false,
+      can_jam:canJam(u),maximum_speed_knots:u.maximum_speed_knots,observed_heading_deg:u.tactical_state?.heading_deg,
+      observed_activity:u.platform_controls?.activity??u.tactical_state?.activity??null,activity_target_track_id:u.tactical_state?.activity_target_track_id,
+      observed_activity_reason:u.tactical_state?.activity_reason??null,
      active_tasks:u.owned_tasks,active_tasks_known:u.owned_tasks_known,active_waypoint:u.platform_controls?.active_waypoint??null,
      queued_waypoints:u.platform_controls?.waypoints??u.tactical_state?.waypoints,navigation:u.navigation,cancel_own_task:u.cancel_own_task};return {...r,available_actions:availableActions(u,r)};}),
-  reported_contacts:snapshot.contacts.length,contacts:contactsByTrack(snapshot.contacts)};}
+   reported_contacts:snapshot.contacts.length,contacts:contactsByTrack(snapshot.contacts,history),
+   recent_contact_events:snapshot.battlefield_events?.filter((e:Row)=>e.kind==='contact_destroyed'&&e.track_id)??null};}
 
 export async function openTheater(live:LiveSession,data:string,models:Models,provider:string,settings:Settings,session:string){
   const link=live.snapshot?.session_id;
@@ -143,7 +147,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     }catch(e){settleTurn(c.id);throw e;}
   }
   function sharedReport(s:Row,all:Assignment[]){
-    const report=playerReport(s),owners=new Map(all.flatMap(g=>g.actors.map(actor=>[actor,g.name] as const)));
+    const report=playerReport(s,c=>live.contactHistory.read(s,c)),owners=new Map(all.flatMap(g=>g.actors.map(actor=>[actor,g.name] as const)));
     return {...report,own_units:report.own_units.map((u:Row)=>{
       const program=routes.activeReport(u.id);
       return {...u,commander:owners.get(u.id)??'Theater',waypoint_program:program,
@@ -160,7 +164,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   function reportChanges(id:ConversationId,s:Row,all:Assignment[],since?:number,report=sharedReport(s,all)){
     const {own_units,snapshot_sequence,simulation_s,...shared}=report;
     let c=cursors.get(id);if(!c)cursors.set(id,c=new ReportCursor());
-    return c.next(JSON.stringify([s.session_id,s.scene_generation]),snapshot_sequence,simulation_s,{...shared,units:Object.fromEntries(own_units.map((u:Row)=>[u.id,u]))},since);
+    return c.next(JSON.stringify([s.session_id,s.scene_generation,s.execution_profile_id]),snapshot_sequence,simulation_s,{...shared,units:Object.fromEntries(own_units.map((u:Row)=>[u.id,u]))},since);
   }
   const changes=defineTool({name:'read_player_changes',description:'Refresh from your last report: pass its snapshot_sequence as since. Omit since (or supply a missing base) for a baseline. Baselines and deltas key units by id. Event-only notices do not count as reports.',parameters:obj({since:opt(num())}),replay:'safe',
     execute:({since},api)=>withLease(async()=>{const {all,name,worker}=await readScope(api.conversationId);const packet=reportChanges(api.conversationId,fresh(),all,since);
@@ -202,7 +206,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       return live.issueNativeOrder(session,a.actor_id,a.order,name,a.link_id);
     });
   }
-  const engage=defineTool({name:'engage_target',description:'Request a stock engagement. Track orders need a current position_estimate. attack uses stock selection; explicit orders use weapons entries. engage_estimate requires the legacy capability. No new air request from a unit with air_defense_busy.',parameters:obj({...unitArgs,order:targetOrder}),replay:'unsafe',execute:(a,api)=>storeOrder(api.conversationId,'engage_target',a)});
+  const engage=defineTool({name:'engage_target',description:'Request a stock engagement. Track orders need a current position_estimate. attack uses stock selection; explicit orders use weapons entries. engage_estimate requires the legacy capability. Check native_engagements before adding work; the game owns scheduling and execution.',parameters:obj({...unitArgs,order:targetOrder}),replay:'unsafe',execute:(a,api)=>storeOrder(api.conversationId,'engage_target',a)});
   const deploy=defineTool({name:'deploy_store',description:'Use a fitted expendable for launch_weapon, or an aircraft sonobuoy and a destination for drop_sonobuoy_at_waypoint.',parameters:obj({...unitArgs,order:storeDeployment}),replay:'unsafe',execute:(a,api)=>storeOrder(api.conversationId,'deploy_store',a)});
   const releaseTask=defineTool({name:'release_owned_task',description:'Release an exact task_id from active_tasks. If waypoint_program owns the handle, stop or revise that program instead.',parameters:obj({...unitArgs,task_id:str()}),replay:'unsafe',execute:({task_id,...a},api)=>storeOrder(api.conversationId,'release_owned_task',{...a,order:{op:'release_owned_task',task_id}})});
   const mark=defineTool({name:'mark_contact',description:'Set affiliation for a current track on the shared plot using a unit with can_mark_contact. This is a designation only.',parameters:obj({actor_id:str(),link_id:str(),track_id:str(),affiliation:oneOf(knownAffiliations)}),replay:'unsafe',

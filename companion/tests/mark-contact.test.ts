@@ -43,8 +43,12 @@ test('assigned contact mark rejects a vanished track and keeps the receipt separ
     assert.equal(refused.length,3);assert.match(refused[0],/different commander/);assert.match(refused[1],/current player-side track/);assert.match(refused[2],/unavailable/);
     const [opening,result,atReceipt,unchanged,updated]=received;assert.ok(opening.contacts[gone]);assert.equal(opening.own_units[0].can_mark_contact,true);
     assert.deepEqual(result,{requested:{actor_id:actor,link_id:link,track_id:current,affiliation:'neutral'},native_receipt:receipt});
-    assert.equal(atReceipt.battlefield_baseline.state.contacts[current].affiliation,'unknown');assert.deepEqual(unchanged.battlefield_delta.state_changes,{});
-    assert.deepEqual(updated.battlefield_delta.state_changes,{patch:{contacts:{patch:{[current]:{set:{affiliation:'neutral',affiliation_basis:'controlled_side_plot'}}}}}});
+    const before=atReceipt.battlefield_baseline.state.contacts[current];assert.equal(before.affiliation,'unknown');assert.deepEqual(before.history.recent_contact_receipts,[]);
+    const acknowledged=unchanged.battlefield_delta.state_changes.patch.contacts.patch[current];assert.equal(acknowledged.set,undefined);
+    assert.deepEqual(acknowledged.patch.history.set.recent_contact_receipts,[{kind:'designation_receipt',requested_affiliation:'neutral',simulation_s:4,actor_id:actor,source_snapshot_sequence:4}]);
+    const observed=updated.battlefield_delta.state_changes.patch.contacts.patch[current];
+    assert.deepEqual(observed.set,{affiliation:'neutral',affiliation_basis:'controlled_side_plot'});
+    assert.deepEqual(observed.patch.history.set.recent_changes[0].changes.affiliation,{previous:'unknown',current:'neutral'});
     live.close();await bridge.assertNoMoreCommandsAfterClose();
     t.diagnostic('Vanished track: 0 commands. Current bearing-only track: 1 neutral mark, acknowledged at 4. Plot still unknown at 5; observed neutral at 6.');
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}

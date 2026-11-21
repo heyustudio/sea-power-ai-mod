@@ -366,6 +366,13 @@ namespace SeaPower
         public bool Owned=true;
         public bool IsPlayerObject=>Owned;
         public StringValue IdentityName=new StringValue {Value="Authored own unit"};
+        public Unity.Entities.Entity Entity;
+        public TacticalDoctrine TacticalDoctrine {get;}=new TacticalDoctrine();
+        public Vehicle? PublishedVehicle;
+        public Vehicle? GetMapVehicle(Taskforce side)=>PublishedVehicle?.ReportingSide==side?PublishedVehicle:null;
+        public readonly System.Collections.Generic.List<AlignUnitToTarget> _alignmentTasks=new System.Collections.Generic.List<AlignUnitToTarget>();
+        public bool ThrowOnDisplayNameShort;
+        public string? DisplayNameShort=>ThrowOnDisplayNameShort?throw new Exception("unreleased observer identity"):IdentityName.Value;
         public string? IdentityClass="Authored own class";
         public StringValue Name {get {if (!Owned) {ForeignIdentityReads++;throw new Exception("foreign name");}return IdentityName;}}
         public string? ClassNameShort {get {if (!Owned) {ForeignIdentityReads++;throw new Exception("foreign class");}return IdentityClass;}}
@@ -507,6 +514,14 @@ namespace SeaPower
         public object UnityVelocityVector=>Forbidden();public object Velocity=>Forbidden();
     }
     public enum RelationsState {Unknown=0,Hostile=1,Neutral=2,Friendly=3}
+    public sealed class TacticalDoctrineToggleViewModel {public bool ResolvedValue {get;set;}}
+    public sealed class TacticalDoctrine
+    {
+        public TacticalDoctrineToggleViewModel ShipsOnWeaponsTightEngageHostileAircraft {get;}=new TacticalDoctrineToggleViewModel();
+        public TacticalDoctrineToggleViewModel AutoAttackSurface {get;}=new TacticalDoctrineToggleViewModel();
+        public TacticalDoctrineToggleViewModel ShipsAutoUseSAMsAgainstSurfaceTargets {get;}=new TacticalDoctrineToggleViewModel {ResolvedValue=true};
+        public TacticalDoctrineToggleViewModel ShipsAutoUseAntiShipMissilesAgainstSurfaceTargets {get;}=new TacticalDoctrineToggleViewModel {ResolvedValue=true};
+    }
     public sealed class EllipseDisplay
     {
         public float SemiMajorAxis {get;set;}public float SemiMinorAxis {get;set;}public float Heading {get;set;}
@@ -526,13 +541,15 @@ namespace SeaPower
     {
         public byte HasSignal,IsSelfReport;public SharedSensorSignal Signal;
         public Epoch Epoch;public float MaxAge;public GeoPosition Position;public PositionEigpairs Error;
+        public Unity.Entities.Entity SourceObserver;
+        public Unity.Entities.DynamicBuffer<SharedSensorObservation> Observations;
         public object ReportedVelocity=>throw new Exception("mixed-provenance velocity fallback forbidden");
         public object SourceVehicle=>throw new Exception("sender state is not receiver knowledge");
     }
     public struct PositionEigpairs {public double MajorStdDev,MinorStdDev;}
     public struct VehicleComponent
     {
-        public Unity.Entities.Entity Table,ReportingSide,CurrentState;public int Id;
+        public Unity.Entities.Entity Table,ReportingSide,CurrentState;public int Id,TrackBack;
         public object Object=>throw new Exception("true object ECS component forbidden");
     }
     public struct DetectedVelocity {public UnityEngine.Vector2 VelocityVecInUnity;public UnityEngine.Vector3 Covariance;}
@@ -544,6 +561,11 @@ namespace SeaPower
     public struct DetectedPosition {public Epoch Epoch;public float MaxAge;public Unity.Entities.Entity Track;}
     public struct EstimatedPosition {public Epoch Epoch;public float MaxAge;public Unity.Entities.Entity Track;}
     public struct SelfTrack {}
+    public struct DeleteVehicle {}
+    public struct TrackBufferElement {public Unity.Entities.Entity Track;}
+    public struct TrackComponent {public Unity.Entities.Entity Source;public string SensorType;public Epoch Epoch;public float MaxAge;}
+    public struct SharedSensorObservation {public string SensorType;public Epoch Epoch;public float MaxAge;}
+    public sealed class SPObject {public ObjectBase? Object;}
     public struct SharedSensorFix {public byte HasReport;public SharedSensorReport Report;}
     public static class VehicleAgeOut {public static float Dilation {get;set;}=1;}
     public static class SharedSensorPicture
@@ -575,12 +597,14 @@ namespace Unity.Entities
     {
         public SeaPower.IncomingSignalData? Signal;
         public readonly System.Collections.Generic.Dictionary<(Type,int),object> Components=new System.Collections.Generic.Dictionary<(Type,int),object>();
+        public readonly System.Collections.Generic.Dictionary<(Type,int),object> Buffers=new System.Collections.Generic.Dictionary<(Type,int),object>();
         public int MotionReads;
         public bool HasComponent<T>(Entity entity)
         {
             if (typeof(T)==typeof(SeaPower.IncomingSignalData)) return entity.Id==2 && Signal.HasValue;
             if (typeof(T)!=typeof(SeaPower.VehicleComponent) && typeof(T)!=typeof(SeaPower.DetectedVelocity) && typeof(T)!=typeof(SeaPower.DetectedPosition) &&
-                typeof(T)!=typeof(SeaPower.EstimatedPosition) && typeof(T)!=typeof(SeaPower.SelfTrack) && typeof(T)!=typeof(SeaPower.SharedSensorFix) && typeof(T)!=typeof(SeaPower.SharedSensorReport)) throw new Exception("unadmitted component read");
+                 typeof(T)!=typeof(SeaPower.EstimatedPosition) && typeof(T)!=typeof(SeaPower.SelfTrack) && typeof(T)!=typeof(SeaPower.SharedSensorFix) && typeof(T)!=typeof(SeaPower.SharedSensorReport) &&
+                 typeof(T)!=typeof(SeaPower.DeleteVehicle) && typeof(T)!=typeof(SeaPower.TrackComponent) && typeof(T)!=typeof(SeaPower.SPObject)) throw new Exception("unadmitted component read");
             return Components.ContainsKey((typeof(T),entity.Id));
         }
         public T GetComponentData<T>(Entity entity)
@@ -590,5 +614,18 @@ namespace Unity.Entities
             if (typeof(T)==typeof(SeaPower.DetectedVelocity)) {if (entity.Id==2) throw new Exception("best track is not the admitted motion state");MotionReads++;}
             return (T)Components[(typeof(T),entity.Id)];
         }
+        public bool HasBuffer<T>(Entity entity)=>Buffers.ContainsKey((typeof(T),entity.Id));
+        public DynamicBuffer<T> GetBuffer<T>(Entity entity,bool readOnly)=>readOnly?(DynamicBuffer<T>)Buffers[(typeof(T),entity.Id)]:throw new Exception("write buffer forbidden");
+    }
+    public readonly struct DynamicBuffer<T>
+    {
+        private readonly T[]? rows;
+        public DynamicBuffer(params T[] rows) {this.rows=rows;}
+        public int Length=>rows?.Length??0;
+        public T this[int index]=>rows![index];
+    }
+    public static class EntityManagerManagedComponentExtensions
+    {
+        public static T GetComponentData<T>(EntityManager manager,Entity entity)=>manager.GetComponentData<T>(entity);
     }
 }

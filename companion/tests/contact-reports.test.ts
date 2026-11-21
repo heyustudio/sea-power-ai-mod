@@ -10,13 +10,16 @@ test('commander receives same-count track updates and never retains a position f
   try{
     const observer='unit-a',origin={latitude_deg:50,longitude_deg:2},estimate={latitude_deg:50.1,longitude_deg:2.1};
     const common={affiliation:0,affiliation_basis:0,age_sim_s:null};
-    const plot={...common,track_id:'track-1',location_kind:1,position_estimate:estimate,uncertainty_radius_nmi:3};
+    const plot={...common,track_id:'track-1',location_kind:1,position_estimate:estimate,age_sim_s:1,
+      uncertainty_radius_nmi:.01,details:{track_state:1,radar_echo_size:'small',esm_signal_watts:2,
+        detections_known:true,detections_truncated:true,detections:[{observer_actor_id:observer,source:'local',sensor_label:'ESM',age_sim_s:1}]}};
     const bearing={...common,track_id:'track-2',location_kind:2,bearing_from_actor_id:observer,bearing_deg:0};
     const fan={origin_estimate:origin,bearing_true_deg:40,half_width_deg:6,display_range_nmi:12};
     const updated={...common,track_id:'track-1',affiliation:2,affiliation_basis:4,location_kind:0,bearing_sector:fan};
     const frame=(seq:number,contacts:Row[])=>({session_id:'plot-link',scene_generation:1,execution_profile_id:'fixture-profile',
       simulation_s:seq,snapshot_sequence:seq,simulation_rate:1,contacts,own_units:[{actor_id:observer,position:origin}]});
     await bridge.observation(frame(1,[plot,bearing]));
+    await bridge.observation(frame(11,[{...plot,position_estimate:{...estimate,longitude_deg:2.102}},bearing]));
 
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
@@ -31,9 +34,9 @@ test('commander receives same-count track updates and never retains a position f
       if(text)received.push(JSON.parse(text.text));
       switch(child++){
         case 0:return call('read_player_changes');
-        case 1:await bridge.observation(frame(2,[bearing,updated]));return call('read_player_changes',{since:1});
+        case 1:await bridge.observation(frame(12,[bearing,updated]));return call('read_player_changes',{since:11});
         case 2:return call('read_player_report');
-        case 3:await bridge.observation(frame(3,[updated,{...bearing,track_id:'track-3'}]));return call('read_player_changes',{since:2});
+        case 3:await bridge.observation(frame(13,[updated,{...bearing,track_id:'track-3'}]));return call('read_player_changes',{since:12});
         default:return fauxAssistantMessage('Read the updated plots.');
       }
     }));
@@ -42,15 +45,22 @@ test('commander receives same-count track updates and never retains a position f
 
     const [baseline,update,full,replacement]=received;
     assert.equal(rootView.reported_contacts,2);assert.deepEqual(rootView.contacts,baseline.battlefield_baseline.state.contacts);
-    assert.deepEqual(rootView.contacts['track-1'].position_estimate,estimate);
+    assert.deepEqual(rootView.contacts['track-1'].position_estimate,{...estimate,longitude_deg:2.102});
+    assert.equal(rootView.contacts['track-1'].radar_echo_size,'small');
+    assert.equal(rootView.contacts['track-1'].esm_signal_watts,2);assert.equal(rootView.contacts['track-1'].detections_truncated,true);
+    assert.deepEqual(rootView.contacts['track-1'].detections,plot.details.detections);
+    assert.ok(rootView.contacts['track-1'].apparent_motion.speed_knots>20);
     const line=rootView.contacts['track-2'];assert.equal(line.location_kind,'bearing_only');assert.equal(line.bearing_deg,0);assert.equal(line.bearing_from_actor_id,observer);assert.ok(!('position_estimate' in line));
     const diff=update.battlefield_delta.state_changes.patch.contacts;
     assert.deepEqual(Object.keys(diff.patch),['track-1']);const change=diff.patch['track-1'];
     assert.equal(change.set.affiliation,'neutral');assert.equal(change.set.location_kind,'bearing_only');assert.deepEqual(change.set.bearing_sector,fan);
-    assert.deepEqual(change.remove.sort(),['position_estimate','uncertainty_radius_nmi']);
+    assert.deepEqual(change.remove.sort(),['apparent_motion','detections','detections_truncated','esm_signal_watts','position_estimate','radar_echo_size','uncertainty_radius_nmi']);
+    assert.equal(change.set.detections_known,false);
+    assert.equal(change.patch.history.set.last_positioned_observation.simulation_s,11);
     assert.equal(full.reported_contacts,2);assert.deepEqual(full.contacts['track-1'].bearing_sector,fan);assert.ok(!('position_estimate' in full.contacts['track-1']));
     const swapped=replacement.battlefield_delta.state_changes.patch.contacts;
-    assert.deepEqual(swapped.remove,['track-2']);assert.deepEqual(Object.keys(swapped.set),['track-3']);assert.deepEqual(swapped.set['track-3'],line);
+    assert.deepEqual(swapped.remove,['track-2']);assert.deepEqual(Object.keys(swapped.set),['track-3']);
+    assert.deepEqual(swapped.set['track-3'],{...line,history:{...line.history,first_observed:{snapshot_sequence:13,simulation_s:13}}});
     t.diagnostic('2 plots throughout: track-1 updated in place and lost its prior fix; the bearing fan had an origin but no contact position. Next delta removed track-2 and added track-3.');
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });

@@ -1,0 +1,24 @@
+# Native contact information catalog
+
+The [structured catalog](native_contact_info.json) is a build-pinned implementation map for Sea Power **0.9.3 / 261116**, also browsable under **Catalog → Contact information**. It inventories the field families we can identify for a contact, from side-plot data through evaluator/cheat data. This is a breadth-first catalog, not proof that every native sensor subfield or every platform has been audited. `inspected` means a source or code path was established; `partial` or `unresolved` identifies gaps. `offline` means fixture or offline implementation evidence; `live` refers to recorded native evidence for the source, not a claim that every projection was exercised live.
+
+| Lane | What belongs there |
+|---|---|
+| **Player plot** | Observations admitted to the current side. Separate raw bridge capture from fields actually sent to commanders. |
+| **Derived** | Calculations from those observations only. Retain the source and sampling window and do not promote estimates into native facts. |
+| **Nominal** | Encyclopedia data for a released name or reference, never proof of current fit or identity. |
+| **Referee / cheat** | Hidden truth, underlying object state, or an external recording of unreleased events. Cataloging it does not bind or expose it. Any future scenario-granted truth would need an explicit, separate information profile. |
+
+The audit used the existing bridge/contracts, [controlled-side inventory](PLAYER_KNOWLEDGE_BOUNDARY.md), resolved [platform reference audit](../research/COMMANDER_PLATFORM_INFORMATION_AUDIT.md), and four saved Red Sea Breakout recordings. The installed assembly matched the catalog fingerprint. No game, replay exporter, provider, or debug mode was started. The catalog is for operators and developers, not part of the commander prompt or a native reflection/read API.
+
+Offline on the most recent 1,551-snapshot recording, the host estimator produced a 28.4-knot apparent speed for `track-7009` at 49.4 simulated seconds, and 31.8 knots just before the plot's hostile mark at 494.2 seconds. That reuses player-plot positions only; it is not a native speed measurement or proof that a commander would react sooner. No new motion-triggered review is introduced.
+
+The companion now uses the same contact projection in full reports and deltas. It keeps current native fields, bounded observation history, and companion receipts distinct. Derived local and shared motion keep separate history and clocks. Explicit removal clears a track and its history; a scene change, reconnect, or a gap over 20 simulated seconds also resets continuity. Historical position is not current geometry or a command operand.
+
+The longer Red Sea Breakout run (`400d4ef1`) exercised local detections and ESM watts. It did not supply shared detections/fixes, native velocity, passive-sonar dB, or explicit Lost markers. Eight raw `Self` entries exposed the contact's own display label; two were found in recorded commander inputs. The bridge now rejects `Self` before resolving any observer name, in both local and received observation rows. The regression is verified offline; the historical run is unchanged and is not clean player-side acceptance evidence.
+
+**Detection truncation:** all 15,329 contact rows in that run were flagged; 781 had no returned detections. The old bridge read the first 32 slots of the game's padded, 50-slot circular buffer. It could miss new reports past slot 31 and mark empty padding as truncation. The bridge now starts just before `TrackBack` (the next write index), wraps through the bounded ring, and ignores empty slots. `detections_truncated` indicates that more than eight eligible distinct rows were found; the freshest are kept. `detections_scan_limited` separately indicates that the reader did not inspect all inputs. The old trace lacks slot data, so it cannot be corrected retroactively. Verified offline, not in a second live run.
+
+**Unit activity:** the operator observed `Target too far` on Yorktown's first Krivak request, but the trace recorded only `Aligning` and the target track. The bridge now projects the cached reason used by the stock vessel and helicopter alignment displays (`target_too_far` or `target_too_close`). It ties the reason to the last alignment task only if its ID matches the controller's cached ID and its target is an admitted track. It does not copy the full UI string, infer range, or label a task complete. Native binding and the mapping were checked offline; the historical trace is unchanged.
+
+Other gaps include exact native designation provenance outside the companion's own receipts, reporting-side labels for received reports, bearing-fan observer attribution, missing native contact ages, and detailed ESM emitter identity or frequencies. Referee truth stays excluded.

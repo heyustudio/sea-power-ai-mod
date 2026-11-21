@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Reflection;
+using SeaPowerAi.Contracts;
 using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
 
 namespace SeaPowerAi.Adapter.Core;
@@ -80,15 +81,16 @@ internal sealed class PlayerPlotSignalReader
         return data;
     }
 
-    public double? Read(object vehicle)
+    public void Read(object vehicle,ContactDetails details)
     {
-        object? data=Signal(vehicle);if (data==null) return null;
+        object? data=Signal(vehicle);if (data==null) return;
         // Native formatter emits dB only for PassiveSonar=8; ESM=10 is watts, other
         // sensors use non-dB descriptions. Preserve displayed one-decimal precision.
-        if (Convert.ToInt32(sensorType.Read(data),CultureInfo.InvariantCulture)!=8) return null;
+        int type=Convert.ToInt32(sensorType.Read(data),CultureInfo.InvariantCulture);
         double value=(double)signalValue.Read(data)!;
-        if (double.IsNaN(value) || double.IsInfinity(value)) return null;
-        return double.Parse(value.ToString("F1",CultureInfo.InvariantCulture),CultureInfo.InvariantCulture);
+        if (double.IsNaN(value) || double.IsInfinity(value)) return;
+        if (type==8) details.SignalStrengthDecibels=double.Parse(value.ToString("F1",CultureInfo.InvariantCulture),CultureInfo.InvariantCulture);
+        else if (type==10 && value>=0) details.EsmSignalWatts=value;
     }
 
     public string? RadarEcho(object vehicle)

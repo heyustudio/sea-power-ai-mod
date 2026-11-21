@@ -9,6 +9,7 @@ import {canReturnToBase} from './recovery.ts';
 import {storeCommand,type NativeOrder,type StoreBody} from './native-orders.ts';
 import {canRadioIdentify,radioBatchLimit} from './radio.ts';
 import {canCancelAction,canMarkContact,canVisualIdentify,reportedContactPoint,type MarkAffiliation} from './contacts.ts';
+import {ContactHistory} from './contact-history.ts';
 import {canSetSilentRunning} from './silent-running.ts';
 import {canSetDoctrine,type Doctrine} from './doctrine.ts';
 import {canJam,emconReport,snorkelReport,type EmconState,type SnorkelAction} from './platform-switches.ts';
@@ -36,6 +37,7 @@ async function pane(game:string,raw:string){
 
 export class LiveSession extends EventEmitter{
   state:LiveState={phase:'waiting',title:'',description:'',briefing:''};snapshot:Row|undefined;profile:Row|undefined;
+  readonly contactHistory=new ContactHistory();
   private game:string;private root:string;private data:string;private timer?:NodeJS.Timeout;private working=false;private ended=false;private directory='';private preview='';private nonce='';private offerAt=0;
   private wire?:Awaited<ReturnType<typeof receiveBridge>>;private trace?:WriteStream;private traceGap=0;
   private referencePending?:{id:string;finish:(card?:Row)=>void};
@@ -195,7 +197,7 @@ export class LiveSession extends EventEmitter{
     const command:Row={...body,command_id:id,actor_id:actor,max_snapshot_wall_age_ms:10000,source_snapshot_sequence:row.snapshot_sequence,valid_until_sim_s:row.simulation_s+30};
     for(const k of ['schema_version','session_id','scene_generation','objective_generation','execution_profile_id'])command[k]=row[k];
     if(!this.journal)throw Error('No current match journal');const order={...body,actor_id:actor,thread,session_id:linkId,simulation_s:row.simulation_s};this.journal.issue(id,order);
-    const reply=new Promise<Row>(resolve=>this.outstanding.set(id,{resolve,order:{...order,command_id:id,outcome:'awaiting_native_receipt'}}));
+    const reply=new Promise<Row>(resolve=>this.outstanding.set(id,{resolve,order:{...order,source_snapshot_sequence:row.snapshot_sequence,command_id:id,outcome:'awaiting_native_receipt'}}));
     this.record({event:'command_sent',thread,simulation_s:row.simulation_s,command});
     try {this.wire.sendCommand(command);}catch(e){this.outstanding.delete(id);throw e;}
     if(deckKey&&deckRequest)this.deckRequests.set(deckKey,deckRequest);
@@ -209,7 +211,7 @@ export class LiveSession extends EventEmitter{
   start(){void this.scan();this.timer=setInterval(()=>void this.scan(),900);this.timer.unref();}
   close(){this.ended=true;clearInterval(this.timer);this.drop();}
   private setState(change:Partial<LiveState>){this.state={...this.state,...change};this.emit('state',this.state);}
-  private drop(){this.wire?.close();this.wire=undefined;this.snapshot=undefined;this.profile=undefined;this.trace?.end();this.trace=undefined;this.traceGap=0;this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();}
+  private drop(){this.wire?.close();this.wire=undefined;this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.trace?.end();this.trace=undefined;this.traceGap=0;this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();}
   referenceLookup(session:string,q:ReferenceQuery):Promise<Row|undefined>{
     const wire=this.wire;if(!wire||!this.profile?.native_settings?.some((s:Row)=>s.code==='reference_lookup'&&s.known===true&&s.value==='resolved-v1'))return Promise.resolve(undefined);
     if(this.referenceQueued>=8)return Promise.resolve({status:'reference_busy'});
@@ -254,10 +256,11 @@ export class LiveSession extends EventEmitter{
         this.record({terra_trace_format:1,event:resumed?'companion_reattach':'companion_session',title:this.state.title,side:this.profile.controlled_side_id,wire_session:row.session_id,uncertain_orders:this.pendingRecovery,simulation_s:row.simulation_s});this.setState({session,error:undefined});}
       for(const [key,req] of this.deckRequests){const unit=row.own_units.find((u:Row)=>u.actor_id===req.actor),entries=unit?.tactical_state?.flight_deck?.[req.list];
         if(!unit||(Array.isArray(entries)&&!entries.some((p:Row)=>p.launch_id===req.launchId)))this.deckRequests.delete(key);}
-      this.snapshot=row;this.record(row);this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};this.emit('snapshot',row);return;}
-    if(kind===4){this.record(row);if(row.stage>2){this.journal?.settle(row.command_id);this.outstanding.get(row.command_id)?.resolve(row);this.outstanding.delete(row.command_id);
+      this.contactHistory.observe(row);this.snapshot=row;this.record(row);this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};this.emit('snapshot',row);return;}
+    if(kind===4){this.record(row);if(row.stage>2){this.journal?.settle(row.command_id);const pending=this.outstanding.get(row.command_id);
+       if(pending){this.contactHistory.recordReceipt(pending.order,row);pending.resolve(row);}this.outstanding.delete(row.command_id);
       if(this.pendingRecovery.length)this.pendingRecovery=this.pendingRecovery.filter(p=>p.command_id!==row.command_id);}
       this.emit('receipt',row);}
-    if(kind===5){this.record(row);this.snapshot=undefined;this.profile=undefined;this.trace?.end();this.trace=undefined;this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined});}
+    if(kind===5){this.record(row);this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.trace?.end();this.trace=undefined;this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined});}
   }
 }

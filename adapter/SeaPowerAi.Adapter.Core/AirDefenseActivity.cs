@@ -2,19 +2,26 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using SeaPowerAi.Contracts;
 using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
 
 namespace SeaPowerAi.Adapter.Core;
 
-/// <summary>Owned platform's current air-defense work, including native handoff from queue to mount to flight.</summary>
+/// <summary>Observes the owned platform's native engagement queue, mounts, flight and resolved ship doctrine.</summary>
 internal sealed class AirDefenseActivity
 {
     private readonly NativePlayerObservationSource source;
     private readonly Type weapon;
     private readonly Member queue,shots,destroyed,ammoType,taskTarget,actorParameters,mounts,takenTask,executing,automatic,mountTarget,
-        sideWeapons,launcher,launched,shotAmmo,shotTarget;
+        sideWeapons,launcher,launched,shotAmmo,shotTarget,doctrine,tightAircraft,autoSurface,samSurface,asmSurface,resolved;
     private readonly object missileType;
-    private readonly MethodInfo isAirTarget;
+    private readonly MethodInfo isAirTarget,mapVehicle;
+
+    internal sealed class Work
+    {
+        internal object Target=null!;
+        internal string Phase="";
+    }
 
     internal AirDefenseActivity(Assembly game,NativePlayerObservationSource source,Type actor,Type task,Member queue,Member shots,Member destroyed,Member ammoType,object missileType)
     {
@@ -24,34 +31,76 @@ internal sealed class AirDefenseActivity
         taskTarget=Bind(task,"_targetObject");actorParameters=Bind(actor,"_obp");mounts=Bind(actorParameters.ValueType,"_weaponSystems");
         Type system=game.GetType("SeaPower.WeaponSystem",true)!;
         takenTask=Bind(system,"_takenEngageTask");executing=Bind(system,"_executingEngageTask");automatic=Bind(system,"_isAutoEngaging");mountTarget=Bind(system,"_targetObject");
-        sideWeapons=Bind(game.GetType("SeaPower.Taskforce",true)!,"_taskforceWeapons");weapon=game.GetType("SeaPower.WeaponBase",true)!;
+        var side=game.GetType("SeaPower.Taskforce",true)!;
+        mapVehicle=actor.GetMethod("GetMapVehicle",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,new[]{side},null)
+            ?? throw new MissingMethodException(actor.FullName,"GetMapVehicle");
+        sideWeapons=Bind(side,"_taskforceWeapons");weapon=game.GetType("SeaPower.WeaponBase",true)!;
         launcher=Bind(weapon,"_launchPlatform");launched=Bind(weapon,"_isLaunched");shotAmmo=Bind(weapon,"_ap");shotTarget=Bind(weapon,"_currentIntendedTargetObject");
+        doctrine=Bind(actor,"TacticalDoctrine");var settings=doctrine.ValueType;
+        tightAircraft=Bind(settings,"ShipsOnWeaponsTightEngageHostileAircraft");autoSurface=Bind(settings,"AutoAttackSurface");
+        samSurface=Bind(settings,"ShipsAutoUseSAMsAgainstSurfaceTargets");asmSurface=Bind(settings,"ShipsAutoUseAntiShipMissilesAgainstSurfaceTargets");
+        resolved=Bind(tightAircraft.ValueType,"ResolvedValue");
     }
     private static Member Bind(Type type,string field)=>NativePlayerObservationSource.Bind(type,field);
-    internal bool IsAirTarget(object? target)=>target!=null && (bool)isAirTarget.Invoke(target,null)!;
-    private bool LiveAirTarget(object? target)=>IsAirTarget(target) && !(bool)destroyed.Read(target!)!;
+    private bool IsAirTarget(object target)=>(bool)isAirTarget.Invoke(target,null)!;
+    private bool LiveTarget(object? target)=>target!=null && !(bool)destroyed.Read(target)!;
 
-    internal bool HasLocalWork(object actor)
+    internal NativeAutoEngagementDoctrine? ShipDoctrine(object actor)
+    {
+        if(source.Kind(actor)!=UnitKind.Surface||doctrine.Read(actor) is not object d)return null;
+        bool? Value(Member setting)=>setting.Read(d) is object item ? resolved.Read(item) as bool? : null;
+        return new NativeAutoEngagementDoctrine {WeaponsTightHostileAircraft=Value(tightAircraft),AutoAttackSurface=Value(autoSurface),
+            AutoUseSamsAgainstSurface=Value(samSurface),AutoUseAntiShipMissilesAgainstSurface=Value(asmSurface)};
+    }
+
+    private IEnumerable<Work> LocalWork(object actor)
     {
         if (queue.Read(actor) is IList tasks)
             foreach (object? task in tasks)
-                if (task!=null && (int)shots.Read(task)!>0 && LiveAirTarget(taskTarget.Read(task))) return true;
-        // The stock engagement board recognizes tasks taken by a mount and live mount activity independently of the queue.
+                if (task!=null && (int)shots.Read(task)!>0 && taskTarget.Read(task) is object queuedTarget && LiveTarget(queuedTarget))
+                    yield return new Work {Target=queuedTarget,Phase="queued"};
         if (actorParameters.Read(actor) is object data && mounts.Read(data) is IList systems)
             foreach (object? mount in systems)
-                if (mount!=null && ((takenTask.Read(mount) is object task && LiveAirTarget(taskTarget.Read(task))) ||
-                    (((bool)executing.Read(mount)! || (bool)automatic.Read(mount)!) && LiveAirTarget(mountTarget.Read(mount))))) return true;
-        return false;
+            {
+                if(mount==null) continue;
+                object? target=takenTask.Read(mount) is object task ? taskTarget.Read(task) : null;
+                if(!LiveTarget(target) && ((bool)executing.Read(mount)! || (bool)automatic.Read(mount)!))target=mountTarget.Read(mount);
+                if(LiveTarget(target))yield return new Work {Target=target!,Phase="mount"};
+            }
     }
 
-    internal HashSet<object> InFlightLaunchers()
+    internal Dictionary<object,List<Work>> InFlightWork()
     {
-        var actors=new HashSet<object>(NativePlayerObservationSource.IdentityComparer.Instance);
+        var actors=new Dictionary<object,List<Work>>(NativePlayerObservationSource.IdentityComparer.Instance);
         if (source.ControlledSide is object side && sideWeapons.Read(side) is IList launchedWeapons)
             foreach (object? shot in launchedWeapons)
                 if (shot!=null && weapon.IsInstanceOfType(shot) && (bool)launched.Read(shot)! && !(bool)destroyed.Read(shot)! &&
-                    launcher.Read(shot) is object actor && !actors.Contains(actor) && shotAmmo.Read(shot) is object ammo &&
-                    Equals(ammoType.Read(ammo),missileType) && LiveAirTarget(shotTarget.Read(shot))) actors.Add(actor);
+                    launcher.Read(shot) is object actor && source.OwnActorId(actor)!=null &&
+                    shotAmmo.Read(shot) is object ammo && Equals(ammoType.Read(ammo),missileType) && shotTarget.Read(shot) is object target && LiveTarget(target))
+                {
+                    if(!actors.TryGetValue(actor,out var work))actors[actor]=work=new List<Work>();
+                    work.Add(new Work {Target=target,Phase="in_flight"});
+                }
         return actors;
+    }
+
+    internal void Project(object actor,IReadOnlyList<Work>? shotsInFlight,OwnUnitObservation unit)
+    {
+        unit.ResolvedAutoEngagement=ShipDoctrine(actor);
+        bool busy=false,truncated=false;
+        var rows=new List<NativeEngagementObservation>();
+        var seen=new HashSet<(string Track,string Phase)>();
+        void Add(Work work)
+        {
+            busy|=IsAirTarget(work.Target);
+            if(source.ControlledSide is not object side||source.AdmittedTrackId(mapVehicle.Invoke(work.Target,new[]{side})) is not string track||
+                !seen.Add((track,work.Phase)))return;
+            if(rows.Count>=NativeEngagementObservation.MaximumPerUnit){truncated=true;return;}
+            rows.Add(new NativeEngagementObservation {TrackId=track,Phase=work.Phase});
+        }
+        foreach(var work in LocalWork(actor))Add(work);
+        if(shotsInFlight!=null)foreach(var work in shotsInFlight)Add(work);
+        rows.Sort((a,b)=>{int byTrack=string.CompareOrdinal(a.TrackId,b.TrackId);return byTrack==0?string.CompareOrdinal(a.Phase,b.Phase):byTrack;});
+        unit.AirDefenseBusy=busy;unit.NativeEngagements=rows.ToArray();unit.NativeEngagementsTruncated=truncated;
     }
 }

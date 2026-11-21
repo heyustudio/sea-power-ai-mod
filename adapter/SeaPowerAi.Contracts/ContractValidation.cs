@@ -420,6 +420,12 @@ public static class ContractValidation
             if (unit.EngageEstimate!=null && !Capability(unit.EngageEstimate)) return "invalid_engagement_capability";
             if (unit.EngageContact!=null && !Capability(unit.EngageContact)) return "invalid_engagement_capability";
             if (unit.RadioIdentify!=null && !Capability(unit.RadioIdentify)) return "invalid_radio_capability";
+            if (unit.ResolvedAutoEngagement?.ExtensionData!=null || (unit.NativeEngagementsTruncated && unit.NativeEngagements==null) ||
+                (unit.NativeEngagements!=null && (unit.NativeEngagements.Length>NativeEngagementObservation.MaximumPerUnit ||
+                Array.Exists(unit.NativeEngagements,e=>e==null || e.ExtensionData!=null || !Token(e.TrackId) ||
+                    (e.Phase!="queued" && e.Phase!="mount" && e.Phase!="in_flight"))))) return "invalid_native_engagements";
+            if (unit.TacticalState?.ActivityReason is string activityReason &&
+                (!Token(unit.TacticalState.ActivityTargetTrackId) || (activityReason!="target_too_far" && activityReason!="target_too_close"))) return "invalid_activity_reason";
             if (unit.SurfaceWeapons!=null)
             {
                 var inventory=unit.SurfaceWeapons;
@@ -506,10 +512,12 @@ public static class ContractValidation
                 if (details.ExtensionData!=null || !Enum.IsDefined(typeof(ContactTrackState),details.TrackState) ||
                     !Enum.IsDefined(typeof(ContactIdentification),details.Identification) ||
                     (details.SignalStrengthDecibels!=null && !Finite(details.SignalStrengthDecibels.Value)) ||
-                    details.Detections==null || details.Detections.Length>8 || (!details.DetectionsKnown && details.Detections.Length!=0)) return "invalid_contact_details";
+                    (details.EsmSignalWatts!=null && (!Finite(details.EsmSignalWatts.Value) || details.EsmSignalWatts<0)) ||
+                    details.Detections==null || details.Detections.Length>8 || (!details.DetectionsKnown && (details.Detections.Length!=0 || details.DetectionsTruncated || details.DetectionsScanLimited))) return "invalid_contact_details";
                 foreach (var detection in details.Detections)
                     if (detection==null || detection.ExtensionData!=null || !DisplayText(detection.SensorLabel) ||
-                        (detection.ObserverActorId==null && detection.ObserverLabel==null) ||
+                        (detection.Source!=null && detection.Source!="local" && detection.Source!="shared") ||
+                        (detection.ObserverActorId==null && detection.ObserverLabel==null && detection.Source==null) ||
                         (detection.ObserverActorId!=null && (!Token(detection.ObserverActorId) || !actors.Contains(detection.ObserverActorId))) ||
                         (detection.ObserverLabel!=null && !DisplayText(detection.ObserverLabel)) ||
                         (detection.AgeSimulationSeconds!=null && (!Finite(detection.AgeSimulationSeconds.Value) || detection.AgeSimulationSeconds<0))) return "invalid_contact_detection";

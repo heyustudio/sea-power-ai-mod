@@ -4,6 +4,23 @@ using System;
 namespace SeaPowerAi.Contracts;
 
 [DataContract]
+public sealed class NativeEngagementObservation : StrictMessage
+{
+    public const int MaximumPerUnit=32;
+    [DataMember(Name="track_id",IsRequired=true)] public string TrackId {get;set;}="";
+    [DataMember(Name="phase",IsRequired=true)] public string Phase {get;set;}="";
+}
+
+[DataContract]
+public sealed class NativeAutoEngagementDoctrine : StrictMessage
+{
+    [DataMember(Name="weapons_tight_hostile_aircraft",EmitDefaultValue=false)] public bool? WeaponsTightHostileAircraft {get;set;}
+    [DataMember(Name="auto_attack_surface",EmitDefaultValue=false)] public bool? AutoAttackSurface {get;set;}
+    [DataMember(Name="auto_use_sams_against_surface",EmitDefaultValue=false)] public bool? AutoUseSamsAgainstSurface {get;set;}
+    [DataMember(Name="auto_use_anti_ship_missiles_against_surface",EmitDefaultValue=false)] public bool? AutoUseAntiShipMissilesAgainstSurface {get;set;}
+}
+
+[DataContract]
 public sealed class UnitTacticalState : StrictMessage
 {
     [DataMember(Name="height_m",EmitDefaultValue=false)] public double? HeightMetres {get;set;}
@@ -13,6 +30,7 @@ public sealed class UnitTacticalState : StrictMessage
     [DataMember(Name="on_station",EmitDefaultValue=false)] public bool? OnStation {get;set;}
     [DataMember(Name="following_formation",EmitDefaultValue=false)] public bool? FollowingFormation {get;set;}
     [DataMember(Name="activity_target_track_id",EmitDefaultValue=false)] public string? ActivityTargetTrackId {get;set;}
+    [DataMember(Name="activity_reason",EmitDefaultValue=false)] public string? ActivityReason {get;set;}
     [DataMember(Name="native_actions",EmitDefaultValue=false)] public string[]? NativeActions {get;set;}
     [DataMember(Name="aircraft",EmitDefaultValue=false)] public AircraftInventory[]? Aircraft {get;set;}
     [DataMember(Name="silent_running",EmitDefaultValue=false)] public bool? SilentRunning {get;set;}

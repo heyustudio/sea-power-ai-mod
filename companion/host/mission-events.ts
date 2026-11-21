@@ -59,7 +59,8 @@ export class MissionEvents {
     for(const event of s.battlefield_events??[]){
       if(event.sequence<=last||!Number.isSafeInteger(event.sequence))continue;
       this.nativeSequence=Math.max(this.nativeSequence,event.sequence);
-      if(localEvents.has(event.kind))add(event,[event.actor_id,event.deck_actor_id].filter(Boolean),strategicEvents.has(event.kind));
+      if(event.kind==='contact_destroyed'&&event.track_id)add(event);
+      else if(localEvents.has(event.kind))add(event,[event.actor_id,event.deck_actor_id].filter(Boolean),strategicEvents.has(event.kind));
     }
     if(this.alerts.length>bufferSize)this.alerts.splice(0,this.alerts.length-bufferSize);
   }

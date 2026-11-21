@@ -21,7 +21,7 @@ export function reportedContactPoint(c:Row|undefined){
   if(p&&Number.isFinite(p.latitude_deg)&&Math.abs(p.latitude_deg)<=90&&Number.isFinite(p.longitude_deg)&&Math.abs(p.longitude_deg)<=180)return point(p);
 }
 
-function geometry(c:Row){
+export function contactGeometry(c:Row){
   const estimate=reportedContactPoint(c);
   if(estimate){
     const e=c.uncertainty_ellipse;
@@ -37,14 +37,31 @@ function geometry(c:Row){
   return {location_kind:'unknown'};
 }
 
-/** Use the controlled side's published plot handles and estimates, without resolving game objects. */
-export function contactsByTrack(contacts:Row[]){
+/** Slow-changing facts only; timestamps and drifting geometry don't create transitions. */
+export function contactFacts(c:Row){
+  const d=c.details,k=c.classification;
+  return {affiliation:reportedAffiliation(c),affiliation_basis:reportedAffiliationBasis(c),
+    track_state:['unknown','tracking','dormant','lost'][d?.track_state]??'unknown',identification:reportedIdentification(c),
+    reported_type:d?.reported_type,classification:k&&{label:k.label,detail_label:k.detail_label,basis:classificationBasis[k.basis]??'unknown'},
+    hail_attempted:d?.hail_attempted};
+}
+
+/** Allowlist the entire detached player contact DTO; no generic raw-object spill. */
+export function contactsByTrack(contacts:Row[],history?:(contact:Row)=>Row|undefined){
   return Object.fromEntries(contacts.map(c=>{
-    const d=c.details,k=c.classification,m=c.reported_motion;
-    return [c.track_id,{...geometry(c),affiliation:reportedAffiliation(c),affiliation_basis:reportedAffiliationBasis(c),
-      age_sim_s:c.age_sim_s??null,track_state:['unknown','tracking','dormant','lost'][d?.track_state]??'unknown',
-      identification:reportedIdentification(c),reported_type:d?.reported_type,hail_attempted:d?.hail_attempted,
-      classification:k&&{label:k.label,detail_label:k.detail_label,basis:classificationBasis[k.basis]??'unknown'},
-      reported_height_ft:d?.reported_height_ft,reported_motion:m&&{speed_knots:m.speed_knots,state_age_sim_s:m.state_age_sim_s}}];
+    const d=c.details,m=c.reported_motion,shared=c.shared_position_report;
+    const recent=history?.(c);
+    return [c.track_id,{...contactGeometry(c),...contactFacts(c),age_sim_s:c.age_sim_s??null,
+      reported_height_ft:d?.reported_height_ft,radar_echo_size:d?.radar_echo_size,passive_sonar_signal_db:d?.signal_strength_db,
+      esm_signal_watts:d?.esm_signal_watts,
+      detections_known:d?.detections_known??false,detections_truncated:d?.detections_truncated,detections_scan_limited:d?.detections_scan_limited,
+      detections:d?.detections_known===true?d.detections.map((e:Row)=>({observer_actor_id:e.observer_actor_id,
+        observer_label:e.observer_label,sensor_label:e.sensor_label,age_sim_s:e.age_sim_s,source:e.source})):undefined,
+      reported_motion:m&&{source:m.source,speed_knots:m.speed_knots,state_epoch_source:m.state_epoch_source,
+        state_age_sim_s:m.state_age_sim_s,state_max_age_sim_s:m.state_max_age_sim_s,
+        velocity_native_xz:m.velocity_native_xz?.slice(),covariance_native:m.covariance_native?.slice()},
+      shared_position_report:shared&&{position_estimate:point(shared.position_estimate),age_sim_s:shared.age_sim_s,
+        position_std_dev_native:shared.position_std_dev_native?.slice()},
+      apparent_motion:recent?.apparent_motion,shared_report_motion:recent?.shared_report_motion,history:recent?.history}];
   }));
 }

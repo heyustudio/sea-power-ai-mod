@@ -60,7 +60,11 @@ test('assigned visual identification rechecks the plot fix, observes identificat
     const [opening,result,atReceipt,next,changed,stopResult,,activityChange,latest]=received;assert.equal(opening.own_units[0].can_visual_identify,true);assert.ok(opening.contacts[gone].position_estimate);
     assert.deepEqual(result,{requested:{actor_id:actor,link_id:link,track_id:current},native_receipt:receipt});
     assert.equal(atReceipt.battlefield_baseline.state.contacts[current].identification,'detected');assert.equal(next.contacts[current].identification,'detected');
-    assert.equal(next.own_units[0].can_visual_identify,false);assert.deepEqual(changed.battlefield_delta.state_changes.patch.contacts,{patch:{[current]:{set:{identification:'identified'}}}});
+    assert.equal(next.own_units[0].can_visual_identify,false);
+    const contactChange=changed.battlefield_delta.state_changes.patch.contacts.patch[current];
+    assert.deepEqual(contactChange.set,{identification:'identified'});
+    assert.deepEqual(contactChange.patch.history.set.recent_changes.at(-1),{snapshot_sequence:6,simulation_s:6,
+      changes:{identification:{previous:'detected',current:'identified'}}});
     assert.equal(next.own_units[0].can_cancel_action,true);assert.deepEqual(stopResult,{requested:{actor_id:actor,link_id:link,action:'visual_identify'},native_receipt:stopped});
     for(const [report,activity] of [[opening,null],[next,'Aligning'],[latest,'Heading to waypoint']] as const){
       assert.equal(report.own_units[0].observed_activity,activity);assert.deepEqual(report.own_units[0].queued_waypoints,queue);

@@ -65,40 +65,58 @@ namespace SeaPowerAi.Experiment.Tests
             Guided();
             SurfaceSalvos();
             MainGunAndNavigation();
-            AirDefensePrecedence();
+            NativeEngagementTelemetry();
             Console.WriteLine("Surface engagement checks passed (authored native doubles; no game, firing or model claim).");
         }
-        private static void AirDefensePrecedence()
+        private static void NativeEngagementTelemetry()
         {
             var (ship,contact,source,_,scene,actor,_)=World(NativeSurfaceEngagement.PlatformMode);
-            var native=new NativeSurfaceEngagement(Assembly.GetExecutingAssembly(),source,deferToAirDefense:true);
+            var native=new NativeSurfaceEngagement(Assembly.GetExecutingAssembly(),source,observeNativeEngagements:true);
             var side=SeaPower.Globals._playerTaskforce!;
             var incoming=new SeaPower.Missile {Owned=false};
             contact.AllowExecutionTargetRead=true;
-            contact.ExecutionTarget=new SeaPower.Aircraft {Owned=false};
+            var plane=new SeaPower.Aircraft {Owned=false,PublishedVehicle=contact};
+            contact.ReportedRelation=SeaPower.RelationsState.Hostile;
+            contact.ExecutionTarget=plane;
             var ammo=new SeaPower.Ammunition {_ap=new SeaPower.AmmunitionParameters {_targetType=SeaPower.Ammunition.Target.AAW}};
             ship.AmmunitionNameToAmmunitionDictionary.Add("authored-air",ammo);ship.AmmunitionAmountDictionary.Add("authored-air",8);
             string weapon=Array.Find(native.CaptureWeapons(scene,actor).Entries,w=>w.AlsoAirDefense)!.WeaponId;
             var queued=new SeaPower.EngageTask("authored-air",incoming,ship,2,1,true,false);
             ship._currentEngageTasks.Add(queued);
-            void Busy(string phase)
+            OwnUnitObservation Report()
             {
                 var row=source.Capture().Observation!;native.ProjectCapabilities(row);
-                Check(ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(row)).OwnUnits[0].AirDefenseBusy==true,"reported air defense is busy: "+phase);
-                Check(!native.TryStart(scene,actor,"track-7001",weapon,2,out string task,out string reason) &&
-                    reason=="native_air_defense_busy" && task=="" && native.RequestsIssued==0 && ship.EngagementAddCalls==0,
-                    "new air order against a different target is skipped without mutating native work: "+phase);
+                return ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(row)).OwnUnits[0];
             }
-            Busy("queued");Check(ReferenceEquals(ship._currentEngageTasks[0],queued),"native request is preserved");
+            void CanRequest(string context)
+            {
+                Check(native.TryStart(scene,actor,"track-7001",weapon,2,out var requested,out _) && native.TryRelease(requested,out _),context);
+            }
+            ship._weaponStatus=SeaPower.ObjectBase.WeaponStatus.Tight;
+            Check(Report().AirDefenseBusy==true && Report().ResolvedAutoEngagement?.WeaponsTightHostileAircraft==false,"busy and resolved doctrine are independent");
+            CanRequest("queued native missile work does not veto an aircraft request");
+            Check(ReferenceEquals(ship._currentEngageTasks[0],queued),"appending and releasing an explicit request preserves the existing native request");
+            ship.TacticalDoctrine.ShipsOnWeaponsTightEngageHostileAircraft.ResolvedValue=true;
+            Check(Report().ResolvedAutoEngagement?.WeaponsTightHostileAircraft==true,"use the resolved Tight-aircraft toggle");
+            CanRequest("the Tight-aircraft toggle remains advisory");
+            ship.TacticalDoctrine.ShipsOnWeaponsTightEngageHostileAircraft.ResolvedValue=false;ship._weaponStatus=SeaPower.ObjectBase.WeaponStatus.Free;
+            CanRequest("Weapons Free does not veto an explicit aircraft request");
+            ship._weaponStatus=SeaPower.ObjectBase.WeaponStatus.Tight;
             ship._currentEngageTasks.Clear();
             var mount=new SeaPower.WeaponSystem {_takenEngageTask=queued};ship._obp._weaponSystems.Add(mount);
-            Busy("mount handoff");Check(ReferenceEquals(mount._takenEngageTask,queued),"native mount work is preserved");
+            CanRequest("active mount work is advisory at admission");
+            Check(ReferenceEquals(mount._takenEngageTask,queued),"the bridge does not replace native mount work at admission");
             ship._obp._weaponSystems.Clear();
             var shot=new SeaPower.Missile {_isLaunched=true,_launchPlatform=ship,_currentIntendedTargetObject=incoming,_ap=ammo._ap};
-            side._taskforceWeapons.Add(shot);Busy("interceptor in flight");
+            side._taskforceWeapons.Add(shot);
+            Check(native.TryStart(scene,actor,"track-7001",weapon,2,out var duringFlight,out _) && native.TryRelease(duringFlight,out _),"a different interceptor in flight is not a blanket hold");
+            shot._currentIntendedTargetObject=plane;
+            var observed=Report();Check(observed.AirDefenseBusy==true && observed.NativeEngagements?.Length==1 &&
+                observed.NativeEngagements[0].TrackId=="track-7001" && observed.NativeEngagements[0].Phase=="in_flight","in-flight work is attributed only to its admitted target");
+            CanRequest("in-flight work on the same admitted track is advisory, not a duplicate guard");
             contact.ExecutionTarget=new SeaPower.Vessel {Owned=false};
             Check(native.TryStart(scene,actor,"track-7001",weapon,1,out var surface,out _) && native.TryRelease(surface,out _),"air defense does not block a surface request using the same store");
-            contact.ExecutionTarget=new SeaPower.Aircraft {Owned=false};
+            contact.ExecutionTarget=plane;
             shot._launchPlatform=new SeaPower.Vessel();
             Check(native.TryStart(scene,actor,"track-7001",weapon,2,out var air,out _) && native.TryRelease(air,out _),"another platform's interceptor does not block this platform");
         }
