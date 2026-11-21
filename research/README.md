@@ -2,7 +2,8 @@
 
 Actionable work is tracked in [GitHub issues](https://github.com/heyustudio/sea-power-ai-mod/issues). These files preserve evidence, assumptions and experiment provenance; historical recommendations do not override current issue scope.
 
-- [Current capability/evaluation scope](../COMMANDER_EVALUATION_PLAN.md): one player-side commander, unchanged native benchmarks, prompt/harness tuning without weight updates, then newly authored AI-adversary scenarios after the capability gate.
+- [Companion v2 live evidence](https://github.com/heyustudio/sea-power-ai-mod/pull/99): operator-assisted stock Red Sea Breakout runs; [epic #98](https://github.com/heyustudio/sea-power-ai-mod/issues/98) tracks remaining live acceptance.
+- [Original capability and evaluation plan](../COMMANDER_EVALUATION_PLAN.md): unchanged native benchmarks, prompt/harness tuning without weight updates, then newly authored AI-adversary scenarios after the capability gate.
 - [Native AI audit](../NATIVE_AI_CAPABILITIES.md): implemented unit/formation behavior and incomplete/asymmetric interfaces, based on installed 0.9.2.
 - [Player-side automation audit](PLAYER_SIDE_AUTOMATION_AUDIT_2026-11-16.md): role/settings/state-gate investigation across player actions and native automation; corrects the assumption that opponent local behavior automatically runs for players. Static evidence, not live validation; tracked in [#29](https://github.com/heyustudio/sea-power-ai-mod/issues/29).
 - [Initial native integration probe](NATIVE_EXECUTION_PROBE_2026-11-17.md): loader/flag activation and 110 seconds of submarine simulation; Tacview confirms that waypoint admission did not establish movement control while native classification remained active. Negative/limited runtime evidence, not a model score or performance pass; [#32](https://github.com/heyustudio/sea-power-ai-mod/issues/32), follow-up [#33](https://github.com/heyustudio/sea-power-ai-mod/issues/33).
