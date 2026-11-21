@@ -11,6 +11,7 @@ import {canSetDoctrine,type Doctrine} from './doctrine.ts';
 import {emconReport,type EmconState} from './emcon.ts';
 import {isRadarRole,isSensorPowerId,radarRoleReport,sensorPowerReport,type PowerState,type RadarRole} from './sensor-power.ts';
 import {isSonarModeId,sonarModeReport,type SonarMode,type SonarModeId} from './sonar-mode.ts';
+import {isDeviceId,towedArrayReport,type ArrayAction,type DeviceId} from './towed-array.ts';
 import {cancellableOnDeck,checkStandbySelection,readyOnDeck} from './deck.ts';
 
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(homedir(),'.local/share/Steam/steamapps/common/Sea Power'));
@@ -67,6 +68,10 @@ export class LiveSession extends EventEmitter{
     if(!isSonarModeId(id))throw Error('Not a sonar mode setting ID');
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:id,setting_value:mode});
   }
+  setTowedArray(session:string,actor:string,id:string,state:ArrayAction,thread:string,linkId:string){
+    if(!isDeviceId(id))throw Error('Not an individual sensor device ID');
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:id,setting_value:state});
+  }
   returnToStation(session:string,actor:string,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'return-to-station',setting_value:'start'});
   }
@@ -91,6 +96,7 @@ export class LiveSession extends EventEmitter{
     {kind:7;setting_id:'emcon';setting_value:EmconState}|
     {kind:7;setting_id:`sensor-${string}`|RadarRole;setting_value:PowerState}|
     {kind:7;setting_id:SonarModeId;setting_value:SonarMode}|
+    {kind:7;setting_id:DeviceId;setting_value:ArrayAction}|
     {kind:7;setting_id:'height-preset'|'depth-preset'|'launch-prepared-aircraft'|'cancel-launch';setting_value:string}|{kind:7;setting_id:'return-to-station'|'return-to-base';setting_value:'start'}):Promise<Row>{
     const row=this.snapshot,unit=row?.own_units.find((u:Row)=>u.actor_id===actor);
     if(!this.playEnabled||!this.wire||!row||this.state.session!==session||linkId!==row.session_id||row.simulation_rate===0||Date.now()-(this.state.capturedAt??0)>10000)throw Error('Live command session is not ready; read a fresh report');
@@ -106,7 +112,9 @@ export class LiveSession extends EventEmitter{
       }else if(isSonarModeId(body.setting_id)){
         if(!sonarModeReport(unit).sonar_modes?.[body.setting_id]?.choices.some(v=>v===body.setting_value))throw Error('Sonar mode choice unavailable for this unit');
       }else if(body.setting_id.startsWith('sensor-')){
-        if(!sensorPowerReport(unit).sensor_power?.[body.setting_id]?.choices.includes(body.setting_value as PowerState))throw Error('Sensor power choice unavailable for this unit');
+        if(body.setting_value==='deploy'||body.setting_value==='retract'){
+          if(!towedArrayReport(unit).towed_arrays?.[body.setting_id]?.choices.includes(body.setting_value))throw Error('Towed array choice unavailable for this unit');
+        }else if(!sensorPowerReport(unit).sensor_power?.[body.setting_id]?.choices.includes(body.setting_value as PowerState))throw Error('Sensor power choice unavailable for this unit');
       }else if(isRadarRole(body.setting_id)){
         if(!radarRoleReport(unit).radar_roles?.[body.setting_id]?.choices.some(v=>v===body.setting_value))throw Error('Radar role choice unavailable for this unit');
       }else if(body.setting_id==='return-to-station'){

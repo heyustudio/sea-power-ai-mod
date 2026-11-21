@@ -1,5 +1,6 @@
 import type {Row} from '../shared/replay.ts';
 import {activeSonarGroup} from './sonar-mode.ts';
+import {isTowedArray} from './towed-array.ts';
 
 export const powerStates=['on','off'] as const;
 export type PowerState=typeof powerStates[number];
@@ -19,7 +20,7 @@ function powerSettings(unit:Row,accepts:(s:Row)=>boolean):Record<string,{label:s
 }
 export function sensorPowerReport(unit:Row){
   // Deployable devices publish their power separately from their physical state/choices.
-  return {sensor_power:powerSettings(unit,s=>isSensorPowerId(s.setting_id)&&s.powered==null&&!s.choices.some((v:string)=>v==='deploy'||v==='retract'))};
+  return {sensor_power:powerSettings(unit,s=>isSensorPowerId(s.setting_id)&&!isTowedArray(s))};
 }
 export function radarRoleReport(unit:Row){
   return {radar_roles:powerSettings(unit,s=>isRadarRole(s.setting_id))};
