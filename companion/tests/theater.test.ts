@@ -144,6 +144,10 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
     assert.deepEqual(update.battlefield_delta.state_changes.set.recent_contact_events,[destroyed]);
     assert.match(roleInputs.get(defaults.theater.model)??'',/On an event-only turn, intervene only if Theater needs to make a decision/);
     assert.match(roleInputs.get(defaults.subagents.model)??'',/On an event-only turn, keep your current plan unless the new facts warrant a change/);
+    for(const input of roleInputs.values()){
+      assert.match(input,/prefer Weapons Free on the appropriate assigned ship or combat aircraft/);
+      assert.match(input,/return units you switched to Tight when the aircraft threat passes/);
+    }
     const routine=next('Survey','agent_prompt'),routineReply=next('Survey','agent_reply');advance(60,[hit],2);
     const taskTick=await routine;assert.equal(taskTick.data?.sender,'Mission clock');await routineReply;
     const [routineHeading,routinePacket]=taskTick.text.split('\n');assert.equal(routineHeading,'Scheduled review');

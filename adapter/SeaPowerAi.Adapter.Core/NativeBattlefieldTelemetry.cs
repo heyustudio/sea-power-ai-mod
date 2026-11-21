@@ -163,12 +163,20 @@ public sealed class NativeBattlefieldTelemetry
         Add("weapon_launched",shot,owner,null,Track(currentTarget.Invoke(shot,null),side));
     }
 
-    public void RecordHit(object shooterSide,object shot,object target)
+    public void RecordOwnBlastHit(object blast,object target)
+    {
+        if(source.CurrentOwnActorId(target) is not string victim)return;
+        object? shot=blastWeapon.Read(blast);
+        string? owner=shot!=null && launcher.Read(shot) is object launchActor ? source.CurrentOwnActorId(launchActor) : null;
+        Add("own_unit_hit",owner!=null ? shot : null,owner,victim,null);
+    }
+
+    public void RecordHit(object shooterSide,object shot,object target,bool includeOwnVictim)
     {
         object? side=source.ControlledSide;if (side==null) return;
         string? victim=source.OwnActorId(target);
         string? owner=ReferenceEquals(shooterSide,side) ? source.OwnActorId(launcher.Read(shot)) : null;
-        if (victim!=null) Add("own_unit_hit",owner!=null ? shot : null,owner,victim,null);
+        if (victim!=null) {if(includeOwnVictim) Add("own_unit_hit",owner!=null ? shot : null,owner,victim,null);}
         else if (owner!=null) Add("weapon_hit",shot,owner,null,Track(target,side));
     }
 
