@@ -7,7 +7,7 @@ import {trackOverlays} from './track-overlays.ts';
 
 const empty=():GeoJSON.FeatureCollection=>({type:'FeatureCollection',features:[]});
 export function chart(container:HTMLElement,select:(id:string)=>void) {
-  const map=new maplibregl.Map({container,center:[135,15],zoom:3,attributionControl:false,style:{version:8,sources:{
+  const map=new maplibregl.Map({container,center:[135,15],zoom:3,trackResize:false,attributionControl:false,style:{version:8,sources:{
     world:{type:'geojson',data:'/charts/world.geojson'},lines:{type:'geojson',data:empty()}},layers:[
     {id:'water',type:'background',paint:{'background-color':'#304c5d'}},
     ...([['slope','#29475b'],['deep','#1e384b'],['land','#666b58']] as const).map(([band,color])=>({id:band,type:'fill' as const,source:'world',filter:['==',['get','band'],band] as maplibregl.FilterSpecification,paint:{'fill-color':color}})),
@@ -16,7 +16,7 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
   ]}});
   map.addControl(new maplibregl.NavigationControl({showCompass:false}),'bottom-left');map.addControl(new maplibregl.ScaleControl({unit:'nautical'}),'bottom-right');
   let last:Plot[]=[];let needsFit=true;
-  const observer=new ResizeObserver(()=>map.resize());observer.observe(container);
+  const observer=new ResizeObserver(([entry])=>{if(entry.contentRect.width&&entry.contentRect.height)map.resize();});observer.observe(container);
   const overlays=trackOverlays<maplibregl.Marker>((p,pos,marker)=>{
     if(!marker){const el=document.createElement('button');el.className='track';const icon=document.createElement('b'),label=document.createElement('span');el.append(icon,label);el.onclick=()=>select(p.id);
       marker=new maplibregl.Marker({element:el,anchor:'center'}).setLngLat(pos).addTo(map);}

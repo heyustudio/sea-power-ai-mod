@@ -1,0 +1,41 @@
+import type {ChatLine} from '../shared/chat.ts';
+import type {Row} from '../shared/replay.ts';
+
+export function simClock(t:number){
+  const s=Math.floor(Math.abs(t)),h=Math.floor(s/3600),m=Math.floor(s/60)%60;
+  return `${t<0?'−':''}${h?`${h}:${String(m).padStart(2,'0')}`:m}:${String(s%60).padStart(2,'0')}`;
+}
+
+function fact(...values:unknown[]){return values.find(v=>typeof v==='string'&&v.trim()) as string|undefined;}
+function words(key:string){return key.replaceAll('_',' ');}
+
+export function activity(line:ChatLine){
+  if(line.event==='agent_tool'){
+    const receipt=fact(line.data?.native_receipt?.reason_code);
+    return {title:`Tool · ${line.text||'name not recorded'}`,context:receipt&&words(receipt)};
+  }
+  if(line.event!=='agent_prompt')return;
+  const events=Array.isArray(line.data?.triggering_events)?line.data.triggering_events as Row[]:[];
+  const scheduled=line.data?.review_interval_sim_s!=null||line.data?.sender==='Mission clock';
+  if(!events.length&&!scheduled&&line.data?.sender!=='Game events')return;
+  return {title:scheduled?'Scheduled review':'Game events',context:events.length?`${events.length} ${events.length===1?'event':'events'}`:undefined,events};
+}
+
+export function reviewText(text:string){
+  // Review messages are a heading plus a JSON packet. Only parse known automatic inputs,
+  // and keep the exact text available even if a future packet uses a different format.
+  const split=text.indexOf('\n');
+  if(split>=0){try{const packet=JSON.parse(text.slice(split+1));if(packet&&typeof packet==='object'&&!Array.isArray(packet))return {heading:text.slice(0,split),packet:packet as Row};}catch{/* Display original as text. */}}
+  return {heading:text};
+}
+
+export function eventFact(event:Row){
+  const title=words(fact(event.kind)??'event');
+  return {
+    title:title[0].toUpperCase()+title.slice(1),
+    subject:fact(event.name,event.label,event.track_id,event.actor_id,event.objective_id,event.report_kind),
+    change:fact(event.state,event.affiliation),
+    at:typeof event.simulation_s==='number'?simClock(event.simulation_s):undefined,
+    body:fact(event.text,event.headline),
+  };
+}
