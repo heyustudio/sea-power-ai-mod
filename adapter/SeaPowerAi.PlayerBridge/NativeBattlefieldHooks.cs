@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
 using SeaPowerAi.Adapter.Core;
 using SeaPowerAi.Contracts;
@@ -19,7 +20,8 @@ internal sealed class NativeBattlefieldHooks
     private readonly NativeTakeoffObservation? takeoffs;
     private readonly bool dismiss;
     private readonly NativeMissionPopup popup;
-    private readonly MethodInfo launch,hit,intercept,destruction,samed,ciwsed,failure,sonobuoyDeployment,waypointFinish;
+    private readonly MethodInfo launch,hit,blastHit,intercept,destruction,samed,ciwsed,failure,sonobuoyDeployment,waypointFinish;
+    private bool ownHitsFromBlast;
     private readonly Queue<object> popupsToDismiss=new Queue<object>();
     private readonly Queue<MissionReport> published=new Queue<MissionReport>();
 
@@ -29,7 +31,8 @@ internal sealed class NativeBattlefieldHooks
         Type reports=game.GetType("SeaPower.TaskforceWeaponReportExtensions",true)!;
         launch=Require(reports,"RecordWeaponLaunch");hit=Require(reports,"RecordWeaponHitUnit");
         samed=Require(reports,"RecordWeaponSamed");ciwsed=Require(reports,"RecordWeaponCiwsed");failure=Require(reports,"RecordWeaponFailure");
-        intercept=Require(game.GetType("SeaPower.Blastzone",true)!,"OnHitWeapon");
+        var blast=game.GetType("SeaPower.Blastzone",true)!;
+        blastHit=Require(blast,"OnHitUnit");intercept=Require(blast,"OnHitWeapon");
         destruction=Require(game.GetType("SeaPower.ObjectBase",true)!,"destroyObject");
         sonobuoyDeployment=Require(game.GetType("SeaPower.Bomb",true)!,"DeploySonobuoy");
         waypointFinish=Require(game.GetType("SeaPower.GoToWaypointTask",true)!,"OnFinished");
@@ -48,6 +51,10 @@ internal sealed class NativeBattlefieldHooks
         active=this;
         if (telemetry!=null)
         {
+            ownHitsFromBlast=false;
+            try {harmony.Patch(blastHit,transpiler:new HarmonyMethod(typeof(NativeBattlefieldHooks).GetMethod(nameof(ObserveFirstBlastHit),BindingFlags.Static|BindingFlags.NonPublic)));}
+            catch(Exception error) when (!(error is OutOfMemoryException)) {ownHitsFromBlast=false;}
+            if(!ownHitsFromBlast)telemetry.NoteEventHookFault();
             Hook(launch,nameof(OnLaunch));Hook(hit,nameof(OnHit));
             // Harmony shares __state only between prefix/postfix on the same declaring type.
             Hook(intercept,nameof(BeforeIntercept),true);Hook(intercept,nameof(OnIntercept));
@@ -86,7 +93,31 @@ internal sealed class NativeBattlefieldHooks
         {if (battlefieldEvent) active?.telemetry?.NoteEventHookFault();}
     }
     private static void OnLaunch(object __0,object __1)=>Try(h=>h.telemetry?.RecordLaunch(__0,__1));
-    private static void OnHit(object __0,object __1,object __2)=>Try(h=>h.telemetry?.RecordHit(__0,__1,__2));
+    private static void OnHit(object __0,object __1,object __2)=>Try(h=>h.telemetry?.RecordHit(__0,__1,__2,includeOwnVictim:!h.ownHitsFromBlast));
+    private static void OnFirstBlastHit(object blast,object victim)=>Try(h=>{if(h.ownHitsFromBlast)h.telemetry?.RecordOwnBlastHit(blast,victim);});
+
+    private static IEnumerable<CodeInstruction> ObserveFirstBlastHit(IEnumerable<CodeInstruction> instructions,MethodBase __originalMethod)
+    {
+        var code=new List<CodeInstruction>(instructions);
+        var distinct=__originalMethod.DeclaringType?.GetField("_checkedObjects",BindingFlags.Instance|BindingFlags.NonPublic);
+        var contains=distinct?.FieldType.GetMethod("Contains",new[]{__originalMethod.GetParameters()[0].ParameterType});
+        int insertion=-1;
+        // This fallthrough is the stock first-hit branch, after its early ignores and before
+        // it separates weapon objects from projectiles. A hit is not a damage estimate.
+        if(contains!=null)for(int i=1;i+3<code.Count;i++)
+        {
+            if(code[i-1].opcode!=OpCodes.Ldarg_0||code[i].opcode!=OpCodes.Ldfld||!Equals(code[i].operand,distinct)||
+                code[i+1].opcode!=OpCodes.Ldarg_1||code[i+2].opcode!=OpCodes.Callvirt||!Equals(code[i+2].operand,contains)||
+                (code[i+3].opcode!=OpCodes.Brtrue&&code[i+3].opcode!=OpCodes.Brtrue_S))continue;
+            if(insertion>=0)return code; // Leave the weapon-report fallback intact for an unexpected shape.
+            insertion=i+4;
+        }
+        if(insertion<0||insertion>=code.Count)return code;
+        code.InsertRange(insertion,new[]{new CodeInstruction(OpCodes.Ldarg_0),new CodeInstruction(OpCodes.Ldarg_1),
+            new CodeInstruction(OpCodes.Call,typeof(NativeBattlefieldHooks).GetMethod(nameof(OnFirstBlastHit),BindingFlags.Static|BindingFlags.NonPublic))});
+        if(active!=null)active.ownHitsFromBlast=true;
+        return code;
+    }
     private static void BeforeIntercept(object __0,out bool __state)
     {
         bool alreadyReported=true;
