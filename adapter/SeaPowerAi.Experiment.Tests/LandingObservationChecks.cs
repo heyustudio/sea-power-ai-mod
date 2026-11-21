@@ -34,7 +34,8 @@ namespace SeaPowerAi.Experiment.Tests
 namespace SeaPower
 {
     public partial class ObjectBase { public bool IsDespawned {get;set;} }
-    public sealed class FlightDeckTask { public ObjectBase? Vehicle {get;set;} }
+    public sealed class FlightDeckTask { public ObjectBase? Vehicle {get;set;} public TakeoffDeckFixture _flightDeck=new TakeoffDeckFixture(); }
+    public sealed class TakeoffDeckFixture { public ObjectBase? _baseObject; }
     public class Taxi { public FlightDeckTask _flightDeckTask=new FlightDeckTask(); }
     public sealed class Rollout : Taxi { public bool IsFinished {get;set;} public void onExit(){} }
     public sealed class HelicopterLanding { public FlightDeckTask _flightDeckTask=new FlightDeckTask(); public bool _isFinished; public void onExit(){} }

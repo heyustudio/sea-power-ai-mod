@@ -6,6 +6,7 @@ import {PendingOrders,matchIdForProfile,reconnectTrace} from './match-files.ts';
 import {presetsFor,verticalSetting,type VerticalAction} from './vertical.ts';
 import {canReturnToStation} from './formation.ts';
 import {canReturnToBase} from './recovery.ts';
+import {readyOnDeck} from './deck.ts';
 
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(homedir(),'.local/share/Steam/steamapps/common/Sea Power'));
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number};
@@ -31,6 +32,7 @@ export class LiveSession extends EventEmitter{
   private journal?:PendingOrders;
   pendingRecovery:Row[]=[];
   private outstanding=new Map<string,(r:Row)=>void>();
+  private launchAuthorizations=new Map<string,string>(); // one-way pending-group ID -> deck ID until the group leaves its queue
   movementCredit(){return this.outstanding.size<4;}
   setUnitSpeed(session:string,actor:string,knots:number,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:2,speed_knots:knots});
@@ -44,10 +46,13 @@ export class LiveSession extends EventEmitter{
   returnToBase(session:string,actor:string,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'return-to-base',setting_value:'start'});
   }
+  launchPreparedAircraft(session:string,actor:string,launchId:string,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'launch-prepared-aircraft',setting_value:launchId});
+  }
   async issueMovement(session:string,actor:string,thread:string,linkId:string,id:string,
     body:{kind:2;speed_knots:number}|{kind:1;navigation_policy:1;waypoints:[{latitude_deg:number;longitude_deg:number}]}|
     {kind:1;navigation_policy:1;relative_waypoint:{reference_actor_id:string;bearing_deg:number;distance_nmi:number;rotate_with_reference:boolean;hold_station:boolean}}|{kind:3;target_task_id:string}|
-    {kind:7;setting_id:'height-preset'|'depth-preset';setting_value:string}|{kind:7;setting_id:'return-to-station'|'return-to-base';setting_value:'start'}):Promise<Row>{
+    {kind:7;setting_id:'height-preset'|'depth-preset'|'launch-prepared-aircraft';setting_value:string}|{kind:7;setting_id:'return-to-station'|'return-to-base';setting_value:'start'}):Promise<Row>{
     const row=this.snapshot,unit=row?.own_units.find((u:Row)=>u.actor_id===actor);
     if(!this.playEnabled||!this.wire||!row||this.state.session!==session||linkId!==row.session_id||row.simulation_rate===0||Date.now()-(this.state.capturedAt??0)>10000)throw Error('Live command session is not ready; read a fresh report');
     if(!unit)throw Error('Unit not currently owned');
@@ -56,6 +61,9 @@ export class LiveSession extends EventEmitter{
         if(!canReturnToStation(unit))throw Error('Return to station requires a current follower advertising return_to_station');
       }else if(body.setting_id==='return-to-base'){
         if(!canReturnToBase(unit))throw Error('Stock recovery destination unavailable for this aircraft');
+      }else if(body.setting_id==='launch-prepared-aircraft'){
+        if(!readyOnDeck(unit,body.setting_value))throw Error('Group is not ready and awaiting authorization on this deck');
+        if(this.launchAuthorizations.has(body.setting_value)||this.pendingRecovery.some(o=>o.actor_id===actor&&o.setting_id===body.setting_id&&o.setting_value===body.setting_value))throw Error('Authorization already sent; inspect deck observations');
       }else if(!presetsFor(unit,body.setting_id==='height-preset'?'set_height':'set_depth').some(p=>p.preset_id===body.setting_value))throw Error('Preset is not currently advertised for this action on this unit');
     }
     if(body.kind===2&&(unit.speed?.availability!==2||!Number.isFinite(body.speed_knots)))throw Error('Speed control unavailable for this unit');
@@ -69,8 +77,10 @@ export class LiveSession extends EventEmitter{
     const reply=new Promise<Row>(yes=>this.outstanding.set(id,yes));
     this.record({event:'command_sent',thread,simulation_s:row.simulation_s,command});
     try {this.wire.sendCommand(command);}catch(e){this.outstanding.delete(id);throw e;}
+    const launchId=body.kind===7&&body.setting_id==='launch-prepared-aircraft'?body.setting_value:null;
+    if(launchId)this.launchAuthorizations.set(launchId,actor);
     const timer=setTimeout(()=>{this.outstanding.get(id)?.({command_id:id,outcome:'unknown',reason:'No application receipt; do not resend automatically'});this.outstanding.delete(id);},15000);
-    try{return await reply;}finally{clearTimeout(timer);}
+    try{const receipt=await reply;if(launchId&&(receipt.stage===10||receipt.stage===11))this.launchAuthorizations.delete(launchId);return receipt;}finally{clearTimeout(timer);}
   }
   reportChat(line:ChatLine){if(line.session!==this.state.session)return;this.chat.push(line);if(this.chat.length>100)this.chat.shift();this.record(line);this.emit('chat',line);}
   constructor(game:string,data:string){super();this.game=game;this.root=join(game,'BepInEx/config/SeaPowerCompanion');this.data=data;}
@@ -106,6 +116,8 @@ export class LiveSession extends EventEmitter{
         this.journal=new PendingOrders(dir,session);this.pendingRecovery=this.journal.uncertain();
         out.on('error',()=>{if(this.trace===out){this.trace=undefined;this.setState({error:'Recording unavailable; live view continues'});}});
         this.record({terra_trace_format:1,event:resumed?'companion_reattach':'companion_session',title:this.state.title,side:this.profile.controlled_side_id,wire_session:row.session_id,uncertain_orders:this.pendingRecovery,simulation_s:row.simulation_s});this.setState({session,error:undefined});}
+      for(const [launchId,deck] of this.launchAuthorizations){const groups=row.own_units.find((u:Row)=>u.actor_id===deck)?.tactical_state?.flight_deck?.pending_groups;
+        if(Array.isArray(groups)&&!groups.some((g:Row)=>g.launch_id===launchId))this.launchAuthorizations.delete(launchId);}
       this.snapshot=row;this.record(row);this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};this.emit('snapshot',row);return;}
     if(kind===4){this.record(row);this.emit('receipt',row);if(row.stage>2){this.journal?.settle(row.command_id);this.outstanding.get(row.command_id)?.(row);this.outstanding.delete(row.command_id);}}
     if(kind===5){this.record(row);this.snapshot=undefined;this.profile=undefined;this.trace?.end();this.trace=undefined;this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined});}

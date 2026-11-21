@@ -14,6 +14,8 @@ The original Python implementation and CLI are in the [MVP archive](archive/mvp-
 
 **Aircraft recovery.** `return_to_base(actor_id, link_id)` requests stock recovery for an assigned aircraft whose current report shows `can_return_to_base`. Sea Power chooses its assigned owned deck or configured virtual recovery point. A `native_recovery_ordered_not_landed` receipt acknowledges the order. The companion bridge’s `recent_observed_landings` lists timestamped physical landing completions by actor ID, including an assigned aircraft that has since left the roster. A deck in use, an absent aircraft, and virtual recovery alone do not establish a physical landing.
 
+**Prepared aircraft.** Use `launch_prepared_aircraft(actor_id, launch_id, link_id)` for an existing group on an assigned deck. Copy its `launch_id` from that deck’s `flight_deck.pending_groups`: `phase` must be `ready` and `launch_allowed` must be `false`. The order authorizes that group once, with its existing aircraft and loadout. `recent_observed_takeoffs` reports a separate native transition to flight, with the observed aircraft ID, deck ID and simulation time. It does not map a takeoff to a pending group by name or timing.
+
 **Waypoint programs.** The theater or the unit’s assigned group can call `submit_waypoint_program` with the current `link_id`, an `actor_id`, an immutable `program_id`, and ordered steps. For example:
 
 ```json

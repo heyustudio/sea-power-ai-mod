@@ -98,6 +98,7 @@ public sealed class OwnWeaponInFlight : StrictMessage
 [DataContract]
 public sealed class BattlefieldEvent : StrictMessage
 {
+    [DataMember(Name="deck_actor_id",EmitDefaultValue=false)] public string? DeckActorId {get;set;}
     [DataMember(Name="sequence",IsRequired=true)] public long Sequence {get;set;}
     [DataMember(Name="simulation_s",IsRequired=true)] public double SimulationSeconds {get;set;}
     [DataMember(Name="kind",IsRequired=true)] public string Kind {get;set;}="";

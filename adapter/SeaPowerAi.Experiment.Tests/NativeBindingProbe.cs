@@ -42,6 +42,7 @@ public static class NativeBindingProbe
             phase="platform_movement_constructor";_=new NativeSurfaceNavigation(game,platform,requireExplicitSelection:true);
             phase="battlefield_metadata";_=new NativeBattlefieldTelemetry(game,platform);_=new NativeCompanionOrders(game,platform);
             phase="aircraft_landing_metadata";_=new NativeLandingObservation(game,platform);
+            phase="aircraft_takeoff_metadata";_=new NativeTakeoffObservation(game,platform);
             phase="radio_identification_constructor";_=new NativeRadioIdentification(game,source);
             Console.WriteLine("native_metadata_bindings_ok; no_capture_tasks_or_unity_methods_invoked");return 0;
         }
