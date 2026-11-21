@@ -7,6 +7,7 @@ import {presetsFor,verticalSetting,type VerticalAction} from './vertical.ts';
 import {canReturnToStation} from './formation.ts';
 import {canReturnToBase} from './recovery.ts';
 import {canRadioIdentify,radioBatchLimit} from './radio.ts';
+import {canMarkContact,type MarkAffiliation} from './contacts.ts';
 import {canSetSilentRunning} from './silent-running.ts';
 import {canSetDoctrine,type Doctrine} from './doctrine.ts';
 import {emconReport,snorkelReport,type EmconState,type SnorkelAction} from './platform-switches.ts';
@@ -45,6 +46,9 @@ export class LiveSession extends EventEmitter{
   movementCredit(){return this.outstanding.size<4;}
   radioIdentify(session:string,actor:string,tracks:string[],thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:6,track_ids:tracks});
+  }
+  markContact(session:string,actor:string,track:string,affiliation:MarkAffiliation,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'mark-contact',track_id:track,setting_value:affiliation});
   }
   setUnitSpeed(session:string,actor:string,knots:number,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:2,speed_knots:knots});
@@ -100,6 +104,7 @@ export class LiveSession extends EventEmitter{
     {kind:7;setting_id:'launch-aircraft';setting_value:'start';aircraft_id:string;loadout_id:string;aircraft_count:number}|
     {kind:7;setting_id:'silent-running';setting_value:'on'|'off'}|
     {kind:7;setting_id:'set-doctrine';setting_value:Doctrine}|
+    {kind:7;setting_id:'mark-contact';track_id:string;setting_value:MarkAffiliation}|
     {kind:7;setting_id:'emcon';setting_value:EmconState}|
     {kind:7;setting_id:'snorkel';setting_value:SnorkelAction}|
     {kind:7;setting_id:`sensor-${string}`|RadarRole;setting_value:PowerState}|
@@ -119,6 +124,9 @@ export class LiveSession extends EventEmitter{
     if(body.kind===7){
       if(body.setting_id==='silent-running'){
         if(!canSetSilentRunning(unit))throw Error('Silent running unavailable for this unit');
+      }else if(body.setting_id==='mark-contact'){
+        if(!canMarkContact(unit))throw Error('Contact marking unavailable for this unit');
+        if(!row.contacts.some((c:Row)=>c.track_id===body.track_id))throw Error('Contact mark requires a current player-side track');
       }else if(body.setting_id==='set-doctrine'){
         if(!canSetDoctrine(unit))throw Error('Doctrine setting unavailable for this unit');
       }else if(body.setting_id==='emcon'){

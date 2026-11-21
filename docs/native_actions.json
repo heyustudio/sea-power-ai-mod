@@ -237,7 +237,7 @@
     {
       "id": "mark_contact", "family": "plot", "platforms": [],
       "arguments": {"track_id": "current_side_track", "affiliation": "friendly|neutral|hostile"},
-      "native": {"evidence": "inspected", "members": ["SeaPower.Vehicle.OverrideRelationship"], "notes": "Side-plot operation. Current adapter requires a surface actor as a routing/authority reference, not as the owner of the plotted affiliation."},
+      "native": {"evidence": "inspected", "members": ["SeaPower.Vehicle.OverrideRelationship"], "notes": "Side-plot operation. In the companion profile an owned actor with platform controls supplies routing authority; the affiliation belongs to the side's plot."},
       "effect": "Change the native side's affiliation label; can influence native targeting. Does not change the object's actual side or turn commander notes into observations.",
       "observe": ["reported native affiliation", "plot lifecycle"], "lifecycle": "A deliberate local judgment, not a policy gate requiring any particular label before an engagement.",
       "bridge": {"operations": ["mark_contact"], "evidence": {"surface": "offline"}}

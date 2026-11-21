@@ -1,6 +1,10 @@
 import type {Row} from '../shared/replay.ts';
 
-const affiliation=['unknown','friendly','neutral','hostile'];
+export const markAffiliations=['friendly','neutral','hostile'] as const;
+export type MarkAffiliation=typeof markAffiliations[number];
+const affiliation=['unknown',...markAffiliations];
+// NativePlatformControls projects this block only for an actor it can route platform orders through.
+export const canMarkContact=(unit:Row)=>unit.platform_controls!=null;
 const classificationBasis=['unknown','controlled_side_plot','released_intelligence','operator_designation'];
 const affiliationBasis=['unknown','sensor_assessment','released_intelligence','operator_designation','controlled_side_plot'];
 const point=(p?:Row)=>p&&{latitude_deg:p.latitude_deg,longitude_deg:p.longitude_deg};
