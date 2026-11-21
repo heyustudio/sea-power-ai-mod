@@ -57,9 +57,11 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
     } else {
       const feedback = row.feedback ?? row;
       const kind = row.command ? 'command' : feedback.stage != null ? 'receipt' : row.event ?? 'metadata';
+      const thread=typeof row.thread==='string'&&row.thread.trim()?row.thread:kind==='agent_prompt'?'Unknown recipient':'Theater';
       const label = kind === 'receipt' ? `${stages[feedback.stage] ?? 'Feedback'} · ${feedback.command_id ?? ''}` :
-        kind === 'command' ? `Order · ${row.command.command_id}` : String(kind).replaceAll('_',' ');
-      const mark:Mark={time,scene,offset,length,kind,label,thread:row.thread??'Theater'};
+        kind === 'command' ? `Order · ${row.command.command_id}` :
+        kind === 'agent_prompt' ? `${typeof row.data?.sender==='string'&&row.data.sender.trim()?row.data.sender:'Unknown sender'} → ${thread}` : String(kind).replaceAll('_',' ');
+      const mark:Mark={time,scene,offset,length,kind,label,thread};
       if(kind==='agent_prompt'||kind==='agent_prompt_status'){
         const key=promptKey(row),status=row.data?.placement;
         const prompt=kind==='agent_prompt'?mark:key===undefined?undefined:prompts.get(key);

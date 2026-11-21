@@ -13,17 +13,21 @@ test('lazy byte ranges preserve UTF-8, report gaps and do not invent bearing-onl
   assert.deepEqual(snapshotPlot(first)[1].bearing,{origin:[7,65],degrees:82});assert.equal(snapshotPlot(first)[1].position,undefined);
 });
 test('replay seeks prompt placement by session, thread and submission without changing the original row',async t=>{
-  const prompt={event:'agent_prompt',session:'match-a',thread:'Theater',text:'Inspect the harbor.',simulation_s:12,data:{submission:7,placement:'queued'}};
+  const prompt={event:'agent_prompt',session:'match-a',thread:'Theater',text:'Inspect the harbor.',simulation_s:12,data:{submission:7,sender:'Operator',placement:'queued'}};
   const update={...prompt,event:'agent_prompt_status',text:'',data:{submission:7,placement:'placed'}};
-  const rows=[prompt,{...prompt,thread:'Survey'},{...prompt,session:'match-b'},{...prompt,data:{...prompt.data,submission:8}},
+  const rows=[prompt,{...prompt,thread:'Survey'},{...prompt,session:'match-b'},{...prompt,text:'Survey report.',data:{...prompt.data,submission:8,sender:'Survey'}},
     {...update,thread:'Survey',simulation_s:13},{...update,session:'match-b',simulation_s:14},{...update,data:{...update.data,submission:8},simulation_s:15},
     {...update,simulation_s:18}];
   const blob=new Blob(rows.map(r=>JSON.stringify(r)+'\n')),trace=await indexTrace(blob),[mark]=trace.marks;
   assert.deepEqual(trace.marks.map(m=>m.kind),Array(4).fill('agent_prompt'));assert.equal(trace.end,18);
   assert.deepEqual([11,12,17,18,17].map(time=>promptPlacementAt(mark,time)),['not yet submitted','queued','queued','placed','queued']);
   assert.deepEqual(trace.marks.map(m=>promptPlacementAt(m,15)),['queued','placed','placed','placed']);
+  const theaterPrompts=[mark,trace.marks[3]],labels=['Operator → Theater','Survey → Theater'];
+  for(const [time,states] of [[12,['queued','queued']],[15,['queued','placed']],[18,['placed','placed']],[15,['queued','placed']],[12,['queued','queued']]] as const){
+    assert.deepEqual(theaterPrompts.map(m=>[m.label,promptPlacementAt(m,time)]),labels.map((label,i)=>[label,states[i]]));
+  }
   assert.deepEqual(await original(blob,mark),prompt);
-  const legacy=await indexTrace(new Blob([JSON.stringify({...prompt,data:{submission:7}})]));assert.equal(promptPlacementAt(legacy.marks[0],99),'placement not recorded');
+  const legacy=await indexTrace(new Blob([JSON.stringify({...prompt,thread:undefined,data:{submission:7}})]));assert.equal(promptPlacementAt(legacy.marks[0],99),'placement not recorded');assert.equal(legacy.marks[0].label,'Unknown sender → Unknown recipient');
   t.diagnostic('One Theater row for submission 7: at 17 s queued, at 18 s placed, back at 17 s queued. Other submissions, sessions and threads stayed independent.');
 });
 test('sparse ACMI transforms and deletion seek identically in text, gzip and ZIP',async()=>{

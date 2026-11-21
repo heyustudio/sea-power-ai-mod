@@ -10,7 +10,7 @@ The original Python implementation and CLI are in the [MVP archive](archive/mvp-
 
 **Commander threads.** The live panel opens with Theater’s conversation and its message composer. Expand any task commander by name to read that thread; each opens and closes independently. A row labeled `replying…` shows public reply text as it arrives. The completed reply replaces that row and is saved once in the match recording.
 
-A prompt labeled `queued` is waiting in Pi’s inbox. The same row changes to `placed` once Pi adds that input to the commander’s conversation. In replay, the prompt row and its inspector show the recorded placement at the playhead, including when seeking backward. Older recordings without placement evidence show `placement not recorded`.
+A prompt labeled `queued` is waiting in Pi’s inbox. The same row changes to `placed` once Pi adds that input to the commander’s conversation. Replay labels each prompt with its recorded sender and recipient (for example, `Operator → Theater` or `Survey → Theater`). The row and its inspector show that submission’s placement at the playhead, including when seeking backward. Older recordings without placement evidence show `placement not recorded`.
 
 **Mission updates.** `read_player_report` includes the bridge’s current `mission_reports` list: published messages, briefing popups and released intelligence, with their text, native time when supplied, and truncation flag. `null` means the list was unavailable; `[]` means it was reported empty. `read_player_changes` sends the list when it changes. Later orders arrive through these reports; the theater retains its opening briefing and initial orders.
 
