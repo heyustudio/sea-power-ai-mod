@@ -20,6 +20,14 @@ The original Python implementation and CLI are in the [MVP archive](archive/mvp-
 
 The host runs the sequence while the agent is free to do other work. `radius_nmi` uses the unit’s observed distance to its waypoint; omit it to wait for confirmed native arrival. Release uses the task handle from the named navigation result and skips cancellation if native feedback confirms the task was already retired. The owner can inspect `waypoint_program_status` without restarting the route. An unfinished program reopened on a new attachment is reported as unknown and is not resent.
 
+**Following another owned unit.** A `navigate` step can instead use a relative destination:
+
+```json
+{"op":"navigate","result":"station","destination":{"kind":"relative_actor","reference_actor_id":"actor-2","bearing_deg":90,"distance_nmi":2,"bearing_frame":"heading","hold_station":true}}
+```
+
+Choose a different unit from `relative_reference_ids`. It may belong to another group: only the follower receives an order. `true` fixes the bearing on the chart; `heading` rotates the offset with the reference. Sea Power updates the target of the same relative task as the reference moves. A relative `wait_arrival` requires a radius and compares against the follower’s current native `active_waypoint`; a missing target leaves the wait pending. End the program with a station hold to follow until `release_held_station(program_id, link_id)` or loss of the reference. On reference loss the host waits for the broker’s exact-task cleanup receipt.
+
 ### Live chart on Linux / Proton
 
 With the game stopped, build `adapter/SeaPowerAi.PlayerBridge/SeaPowerAi.PlayerBridge.csproj` in Release against the installed game (`GameDir`) and BepInEx core (`BepInExDir`). Point `COMPANION_BEPINEX` at the staged BepInEx distribution (the folder containing `winhttp.dll`); set `SEA_POWER_GAME_DIR` if the installation is not in the default Steam library. Run `npm run bridge -- install --live` once, then `npm start` and `npm run bridge -- launch --live`. The latter sets Proton’s loader override for that launch only. Previously configured Steam launches that already load BepInEx work with the same opt-in marker.

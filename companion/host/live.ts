@@ -33,12 +33,14 @@ export class LiveSession extends EventEmitter{
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:2,speed_knots:knots});
   }
   async issueMovement(session:string,actor:string,thread:string,linkId:string,id:string,
-    body:{kind:2;speed_knots:number}|{kind:1;navigation_policy:1;waypoints:[{latitude_deg:number;longitude_deg:number}]}|{kind:3;target_task_id:string}):Promise<Row>{
+    body:{kind:2;speed_knots:number}|{kind:1;navigation_policy:1;waypoints:[{latitude_deg:number;longitude_deg:number}]}|
+    {kind:1;navigation_policy:1;relative_waypoint:{reference_actor_id:string;bearing_deg:number;distance_nmi:number;rotate_with_reference:boolean;hold_station:boolean}}|{kind:3;target_task_id:string}):Promise<Row>{
     const row=this.snapshot,unit=row?.own_units.find((u:Row)=>u.actor_id===actor);
     if(!this.playEnabled||!this.wire||!row||this.state.session!==session||linkId!==row.session_id||row.simulation_rate===0||Date.now()-(this.state.capturedAt??0)>10000)throw Error('Live command session is not ready; read a fresh report');
     if(!unit)throw Error('Unit not currently owned');
     if(body.kind===2&&(unit.speed?.availability!==2||!Number.isFinite(body.speed_knots)))throw Error('Speed control unavailable for this unit');
     if(body.kind===1&&(unit.navigation?.availability!==2||!(unit.maximum_waypoints>=1)))throw Error('Waypoint unavailable for this unit');
+    if('relative_waypoint' in body&&(body.relative_waypoint.reference_actor_id===actor||!row.own_units.some((u:Row)=>u.actor_id===body.relative_waypoint.reference_actor_id)))throw Error('Relative reference no longer available');
     if(body.kind===3&&(unit.cancel_own_task?.availability!==2||!unit.owned_tasks_known||!unit.owned_tasks?.some((t:Row)=>t.kind===1&&t.task_id===body.target_task_id)))throw Error('Exact waypoint is not currently releasable');
     if(this.outstanding.size>=4)throw Error('Native command queue busy');
     const command:Row={...body,command_id:id,actor_id:actor,max_snapshot_wall_age_ms:10000,source_snapshot_sequence:row.snapshot_sequence,valid_until_sim_s:row.simulation_s+30};

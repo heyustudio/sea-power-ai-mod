@@ -6,7 +6,7 @@ import {mkdtemp,mkdir,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';import {join} from 'node:path';import {once} from 'node:events';
 import {createModels} from '@earendil-works/pi-ai/models';
 import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
-import {LiveSession,stockHash} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';
+import {LiveSession,stockHash} from '../host/live.ts';import {openTheater,playerReport,type ChatLine} from '../host/theater.ts';
 import {defaults} from '../shared/settings.ts';import type {Row} from '../shared/replay.ts';
 import {WaypointPrograms,type WaypointPlan} from '../host/waypoint-program.ts';
 
@@ -79,4 +79,80 @@ test('native retirement is an idempotent release; disappearance alone is not arr
       live.snapshot=sight(11,destination,[]);live.emit('snapshot',live.snapshot);assert.equal(routes.status(1,plan.program_id)?.phase,arrived?'complete':'interrupted');assert.equal(sent.length,1);
     }finally{routes.close();live.close();}
   }
+});
+
+const station={kind:'relative_actor',reference_actor_id:otherActor,bearing_deg:90,distance_nmi:2,bearing_frame:'heading',hold_station:true} as const;
+const holdPlan:WaypointPlan={program_id:'moving-station',actor_id:actor,link_id:link,steps:[{op:'navigate',result:'station',destination:station}]};
+
+test('relative arrival tracks the native active point; only the station owner can release its handle',async()=>{
+  const live=new LiveSession('unused','unused');live.playEnabled=true;live.state={phase:'live',title:'Fixture',briefing:'',description:'',session:'fixture'};
+  live.snapshot=sight(1,destination,[]);const routes=new WaypointPrograms(live,'fixture',':memory:');
+  const moves:Parameters<LiveSession['issueMovement']>[5][]=[];
+  live.issueMovement=async(_s,_a,_thread,_link,id,body)=>{moves.push(body);return feedback({command_id:id},body.kind===1?3:9,'mine',live.snapshot!.simulation_s,body.kind===1?'admitted':'exact_native_task_absence_confirmed');};
+  try{
+    const waypoint={...station,bearing_frame:'true' as const};
+    const makePlan=(ref:string):WaypointPlan=>({...holdPlan,steps:[{op:'navigate',result:'station',destination:{...waypoint,reference_actor_id:ref}},{op:'wait_arrival',ref:'station',radius_nmi:.1}]});
+    assert.throws(()=>routes.submit(1,'Survey',makePlan(actor)),/Invalid relative waypoint/);
+    assert.throws(()=>routes.submit(1,'Survey',makePlan('not-owned')),/currently owned/);assert.equal(moves.length,0);
+    routes.submit(1,'Survey',makePlan(otherActor));await Promise.resolve();
+    assert.deepEqual(moves[0],{kind:1,navigation_policy:1,relative_waypoint:{reference_actor_id:otherActor,bearing_deg:90,distance_nmi:2,rotate_with_reference:false,hold_station:true}});
+    const advance=(seq:number,pos:typeof destination,projected?:typeof destination)=>{const s=sight(seq,pos,[task('external'),task('mine')]);Object.assign(s.own_units[0],{platform_controls:{active_waypoint:projected}});live.snapshot=s;live.emit('snapshot',s);};
+    const west={latitude_deg:50,longitude_deg:4},east={latitude_deg:50,longitude_deg:6};
+    advance(2,west,destination);advance(3,destination,east);advance(4,east);assert.equal(routes.status(1,holdPlan.program_id)?.phase,'waiting');
+    advance(5,east,east);assert.equal(routes.status(1,holdPlan.program_id)?.phase,'holding');assert.equal(moves.length,1);
+    assert.throws(()=>routes.releaseStation(2,holdPlan.program_id,link),/No current held station/);
+    routes.releaseStation(1,holdPlan.program_id,link);await Promise.resolve();advance(6,east,east);
+    assert.equal(routes.status(1,holdPlan.program_id)?.phase,'complete');assert.deepEqual(moves.slice(1),[{kind:3,target_task_id:'mine'}]);
+  }finally{routes.close();live.close();}
+});
+
+test('a delegated follower holds one native relative task as the reference moves, then loses only that task on reference loss',{timeout:10000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-relative-wire-')),live=new LiveSession(dir,dir);let socket:Socket|undefined,theater:Awaited<ReturnType<typeof openTheater>>|undefined;
+  try{
+    const bridge=await fixtureBridge(live,dir);socket=bridge.socket;
+    const external=['operator-leg-1','operator-leg-2'],queue=[...external],anchorQueue=['anchor-own-route'];const relativeTask='owned-relative';
+    function frame(n:number,anchor:typeof destination|undefined,projection?:typeof destination,where=destination){
+      const snap=sight(n,where,queue.filter(id=>id===relativeTask).map(task));
+      const follower:Row=snap.own_units[0];follower.platform_controls={active_waypoint:projection};
+      if(anchor){snap.own_units[1].position=anchor;snap.own_units[1].owned_tasks=anchorQueue.map(task);}else snap.own_units.pop();return snap;
+    }
+    await bridge.observation(frame(1,destination));live.playEnabled=true;
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});let parents=0,children=0;
+    fake.setResponses(Array.from({length:10},()=> (_request,_options,_state,model)=>{
+      if(model.id===defaults.theater.model)return parents++===0?call('assign_group',{name:'Survey',actors:[actor],order:'Follow the other owned survey unit.'}):fauxAssistantMessage('Delegated');
+      switch(children++){case 0:return call('read_player_report',{});case 1:case 2:return call('submit_waypoint_program',holdPlan);default:return fauxAssistantMessage('Station ordered');}
+    }));
+    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);
+    const groupReply=new Promise<void>(ok=>{function see(line:ChatLine){if(line.thread==='Survey'&&line.event==='agent_reply'){live.off('chat',see);ok();}}live.on('chat',see);});
+    await theater.send('Delegate the survey follower, not the reference.','relative-assignment');
+    const nav=await bridge.command();assert.equal(nav.actor_id,actor);assert.equal(nav.kind,1);assert.equal(nav.waypoints,undefined);
+    assert.deepEqual(nav.relative_waypoint,{reference_actor_id:otherActor,bearing_deg:90,distance_nmi:2,rotate_with_reference:true,hold_station:true});
+    queue.splice(1,0,relativeTask);await bridge.receipt(feedback(nav,3,relativeTask,1,'native_waypoint_task_admitted'));await groupReply;
+    const report=live.chat.find(x=>x.thread==='Survey'&&x.text==='read_player_report')!.data!.result;
+    assert.deepEqual(report.own_units.map((u:Row)=>u.id),[actor]);assert.deepEqual(report.relative_reference_ids,[actor,otherActor]);
+    const status=()=>live.chat.filter(x=>x.thread==='Survey'&&x.text==='waypoint_program').at(-1)?.data;
+    // The fixture supplies the game's changing projection and follower observations. The host
+    // must use that reported projection, even while the reference turns; it never calculates steering.
+    let last=destination;const targets=new Set<string>();
+    for(let n=2;n<=7;n++){
+      const anchor={latitude_deg:50,longitude_deg:5+n*.002};
+      const target=n<5?{latitude_deg:50,longitude_deg:anchor.longitude_deg+.052}:{latitude_deg:49.967,longitude_deg:anchor.longitude_deg};
+      const snap=frame(n,anchor,target,last);await bridge.observation(snap);
+      const unit=playerReport(live.snapshot!).own_units.find((u:Row)=>u.id===actor);assert.deepEqual(unit.active_waypoint,target);assert.deepEqual(unit.position,last);
+      assert.equal(status()?.phase,'holding');assert.deepEqual(queue,[external[0],relativeTask,external[1]]);targets.add(JSON.stringify(target));last=target;
+    }
+    assert.equal(targets.size,6);
+    await bridge.observation(frame(8,undefined,undefined,last));assert.equal(status()?.reason,'awaiting_native_anchor_outcome');
+    const lost={...feedback(nav,7,relativeTask,8,'native_interruption_exact_task_released'),interruption_check:'relative_anchor_unavailable'};
+    await bridge.receipt({...lost,task_id:external[0]});assert.equal(status()?.phase,'waiting');
+    // Authored peer models the broker's exact-owned cleanup. The managed broker has a separate
+    // test exercising this same receipt using its real task registry and authored game objects.
+    queue.splice(queue.indexOf(relativeTask),1);await bridge.receipt(lost);await bridge.observation(frame(9,undefined,undefined,last));
+    assert.equal(status()?.phase,'interrupted');assert.match(status()?.reason,/relative_anchor_unavailable.*exact_task_released/);
+    assert.deepEqual(queue,external);assert.deepEqual(anchorQueue,['anchor-own-route']);
+    const path=join(dir,'matches',live.state.session!+'.jsonl'),flushed=once((live as unknown as {trace:NodeJS.WritableStream}).trace,'finish');live.close();await flushed;
+    const commands=(await readFile(path,'utf8')).trim().split('\n').map(l=>JSON.parse(l)).filter(r=>r.event==='command_sent');assert.deepEqual(commands.map(r=>[r.thread,r.command.kind,r.command.actor_id]),[['Survey',1,actor]]);
+    t.diagnostic('Survey: 1 relative order, 6 distinct native targets, 0 reissues, 0 orders to reference; anchor loss retired only owned-relative, both operator legs and anchor route preserved.');
+  }finally{await theater?.close();live.close();socket?.destroy();await rm(dir,{recursive:true,force:true});}
 });

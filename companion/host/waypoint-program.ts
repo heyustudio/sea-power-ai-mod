@@ -1,38 +1,51 @@
 import {randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
-import {arr,lit,num,obj,opt,str,union,type Static} from '@earendil-works/pi-schema';
+import {arr,bool,lit,num,obj,oneOf,opt,str,union,type Static} from '@earendil-works/pi-schema';
 import type {LiveSession} from './live.ts';
 import type {Row} from '../shared/replay.ts';
 
 const point=obj({latitude_deg:num(),longitude_deg:num()});
+const relative=obj({kind:lit('relative_actor'),reference_actor_id:str(),bearing_deg:num(),distance_nmi:num(),bearing_frame:oneOf(['true','heading']),hold_station:bool()});
+const destination=union([point,relative]);
 const step=union([
-  obj({op:lit('navigate'),result:str(),destination:point}),
+  obj({op:lit('navigate'),result:str(),destination}),
   obj({op:lit('wait_arrival'),ref:str(),radius_nmi:opt(num())}),
   obj({op:lit('release'),ref:str()}),
 ]);
 export const waypointParameters=obj({program_id:str(),actor_id:str(),link_id:str(),steps:arr(step)});
 export type WaypointPlan=Static<typeof waypointParameters>;
 type Point=Static<typeof point>;
-type Phase='ready'|'admitting'|'waiting'|'releasing'|'complete'|'interrupted'|'unknown';
+type Destination=Static<typeof destination>;
+type Phase='ready'|'admitting'|'waiting'|'holding'|'releasing'|'complete'|'interrupted'|'unknown';
 type Run={plan:WaypointPlan;owner:number;thread:string;scene:number;pc:number;phase:Phase;reason:string;
-  resource?:{ref:string;command:string;point:Point;task?:string;arrived:boolean;retired:boolean};
-  pending?:string;afterSequence:number;afterTime:number};
+  resource?:{ref:string;command:string;point:Destination;task?:string;arrived:boolean;retired:boolean};
+  releaseHold?:boolean;pending?:string;afterSequence:number;afterTime:number};
 type Summary=ReturnType<typeof summary>;
 function summary(r:Run){return {program_id:r.plan.program_id,actor_id:r.plan.actor_id,thread:r.thread,step:r.pc,phase:r.phase,reason:r.reason};}
 const terminal=(p:Phase)=>p==='complete'||p==='unknown'||p==='interrupted';
+const isRelative=(d:Destination):d is Static<typeof relative>=>'kind' in d&&d.kind==='relative_actor';
 function validPoint(p:Point){return Number.isFinite(p?.latitude_deg)&&Math.abs(p.latitude_deg)<=90&&Number.isFinite(p?.longitude_deg)&&Math.abs(p.longitude_deg)<=180;}
 function within(p:Point,d:Point,r:number){if(!validPoint(p))return false;
   const rad=Math.PI/180,a=Math.sin((d.latitude_deg-p.latitude_deg)*rad/2)**2+Math.cos(p.latitude_deg*rad)*Math.cos(d.latitude_deg*rad)*Math.sin((d.longitude_deg-p.longitude_deg)*rad/2)**2;
   return 2*3440.065*Math.asin(Math.sqrt(Math.max(0,Math.min(1,a))))<=r;}
 function validate(plan:WaypointPlan){
   if(!plan.program_id.trim()||!plan.steps.length)throw Error('Provide an immutable program ID and steps');
-  const names=new Set<string>();let resource:string|undefined;
+  const names=new Set<string>();let resource:string|undefined,hold=false,relativeTarget=false;
   for(const s of plan.steps){
-    if(s.op==='navigate'){if(resource||!s.result.trim()||names.has(s.result)||!validPoint(s.destination))throw Error('Invalid waypoint, duplicate result, or previous waypoint not released');resource=s.result;names.add(resource);}
+    if(s.op==='navigate'){
+      if(resource||!s.result.trim()||names.has(s.result))throw Error('Duplicate result or previous waypoint not released');
+      const d=s.destination;relativeTarget=isRelative(d);hold=isRelative(d)&&d.hold_station;
+      if(isRelative(d)){
+        if(d.reference_actor_id===plan.actor_id||!d.reference_actor_id.trim()||!Number.isFinite(d.bearing_deg)||d.bearing_deg<0||d.bearing_deg>=360||
+          !Number.isFinite(d.distance_nmi)||d.distance_nmi<=0||d.distance_nmi>100||!['true','heading'].includes(d.bearing_frame)||typeof d.hold_station!=='boolean')throw Error('Invalid relative waypoint');
+      }else if(!validPoint(d))throw Error('Invalid absolute waypoint');
+      resource=s.result;names.add(resource);
+    }
     else {if(!resource||resource!==s.ref)throw Error('Use an earlier, unreleased navigate result from this program');
-      if(s.op==='release')resource=undefined;else if(s.radius_nmi!==undefined&&(!Number.isFinite(s.radius_nmi)||s.radius_nmi<.001||s.radius_nmi>100))throw Error('Arrival radius must be 0.001–100 nautical miles');}
+      if(s.op==='release')resource=undefined;else if(relativeTarget&&s.radius_nmi===undefined)throw Error('Relative arrival requires a radius against the native moving target');
+      else if(s.radius_nmi!==undefined&&(!Number.isFinite(s.radius_nmi)||s.radius_nmi<.001||s.radius_nmi>100))throw Error('Arrival radius must be 0.001–100 nautical miles');}
   }
-  if(resource)throw Error('End the route with release of its named result');
+  if(resource&&!hold)throw Error('End the route with release of its named result, or hold a relative station');
 }
 
 /** Host executor. The Pi tool returns after submission. Only transitions touch disk;
@@ -53,11 +66,18 @@ export class WaypointPrograms {
   status(owner:number,id:string):Summary|undefined{
     const row=this.db.prepare('SELECT state FROM routes WHERE owner=? AND id=?').get(owner,id);return row?summary(JSON.parse(String(row.state))):undefined;
   }
+  releaseStation(owner:number,id:string,linkId:string){
+    const r=[...this.active.values()].find(x=>x.owner===owner&&x.plan.program_id===id);
+    if(!r||r.phase!=='holding'||linkId!==r.plan.link_id||linkId!==this.live.snapshot?.session_id||!this.live.playEnabled)throw Error('No current held station for this program');
+    r.releaseHold=true;this.save(r,'ready','station_release_requested');this.advance(r);return summary(r);
+  }
   submit(owner:number,thread:string,plan:WaypointPlan){
     validate(plan);const snap=this.live.snapshot;
     if(this.closed||!this.live.playEnabled||this.live.state.session!==this.session||!snap||plan.link_id!==snap.session_id||!snap.own_units.some((u:Row)=>u.actor_id===plan.actor_id))throw Error('A current owned actor, link and Play with AI are required');
     const row=this.db.prepare('SELECT state FROM routes WHERE owner=? AND id=?').get(owner,plan.program_id);
     if(row){const prior=JSON.parse(String(row.state)) as Run;if(JSON.stringify(prior.plan)!==JSON.stringify(plan))throw Error('Program ID already belongs to a different plan');return summary(prior);}
+    for(const s of plan.steps)if(s.op==='navigate'&&isRelative(s.destination)){
+      const anchor=s.destination.reference_actor_id;if(!snap.own_units.some((u:Row)=>u.actor_id===anchor))throw Error('Relative reference must be another currently owned unit');}
     if(this.busy(plan.actor_id))throw Error('Unit already has an active navigation program');
     const r:Run={owner,thread,plan:structuredClone(plan),scene:snap.scene_generation,pc:0,phase:'ready',reason:'submitted',afterSequence:-1,afterTime:-1};
     this.active.set(plan.actor_id,r);this.save(r,'ready','submitted');this.advance(r);return summary(r);
@@ -77,7 +97,10 @@ export class WaypointPrograms {
       else if(f.stage===3&&r.phase==='admitting'){this.save(r,'unknown','admission_without_task_handle');}
       else if(f.task_id===h.task&&h.task&&f.stage===8&&f.reason_code==='native_waypoint_arrival_confirmed'){
         h.arrived=h.retired=true;this.save(r,r.phase,'native_waypoint_arrival_confirmed');}
-      else if(f.stage>=7){this.save(r,f.stage===10||f.stage===11||f.stage===7?'interrupted':'unknown',f.reason_code??'unconfirmed_waypoint');}
+      else if(f.stage>=7){
+        if(h.task&&f.task_id!==h.task)return;
+        const reason=f.reason_code??'unconfirmed_waypoint';this.save(r,reason==='native_interruption_cleanup_unconfirmed'?'unknown':f.stage===10||f.stage===11||f.stage===7?'interrupted':'unknown',
+          f.interruption_check==='relative_anchor_unavailable'?`relative_anchor_unavailable: ${reason}`:reason);}
     }else if(r.phase==='releasing'&&f.command_id===r.pending){
       if(f.stage===9&&f.task_id===h.task){delete r.pending;delete r.resource;r.pc++;r.afterTime=f.simulation_s;this.save(r,'ready','exact_release_confirmed');}
       else this.save(r,'unknown',f.reason_code??'exact_release_unconfirmed');
@@ -96,23 +119,38 @@ export class WaypointPrograms {
     const s=this.live.snapshot;if(!s||this.live.state.session!==this.session||s.session_id!==r.plan.link_id||s.scene_generation!==r.scene){this.save(r,'unknown','link_changed');return;}
     if(!this.live.playEnabled||s.simulation_rate<=0||s.simulation_s<r.afterTime||s.snapshot_sequence<=r.afterSequence)return;
     const u=s.own_units.find((unit:Row)=>unit.actor_id===r.plan.actor_id);if(!u){this.save(r,'interrupted','unit_no_longer_owned');return;}
-    while(r.pc<r.plan.steps.length){const step=r.plan.steps[r.pc];
+    while(true){
+      // The broker monitors its retained reference and retires only its exact task on loss.
+      // A temporarily missing reference or target is not an arrival or a request to cancel a route.
+      const anchor=r.resource&&isRelative(r.resource.point)?r.resource.point.reference_actor_id:undefined;
+      if(anchor&&!s.own_units.some((unit:Row)=>unit.actor_id===anchor)){
+        if(r.reason!=='awaiting_native_anchor_outcome')this.save(r,'waiting','awaiting_native_anchor_outcome');return;
+      }
+      let step=r.plan.steps[r.pc];
+      if(!step){
+        if(!r.resource){this.save(r,'complete','sequence_complete');return;}
+        if(!r.releaseHold){if(r.phase!=='holding')this.save(r,'holding','holding_relative_station');return;}
+        step={op:'release',ref:r.resource.ref};
+      }
       if(step.op==='navigate'){
         if(!this.live.movementCredit())return;
-        const id=randomUUID();r.resource={ref:step.result,command:id,point:step.destination,arrived:false,retired:false};r.pending=id;r.afterSequence=s.snapshot_sequence;
-        this.save(r,'admitting','navigate_dispatched');this.issue(r,{kind:1,navigation_policy:1,waypoints:[step.destination]});return;
+        const d=step.destination;
+        if(isRelative(d)&&!s.own_units.some((unit:Row)=>unit.actor_id===d.reference_actor_id)){this.save(r,'interrupted','relative_anchor_unavailable_before_dispatch');return;}
+        const id=randomUUID();r.resource={ref:step.result,command:id,point:d,arrived:false,retired:false};r.pending=id;r.afterSequence=s.snapshot_sequence;
+        this.save(r,'admitting','navigate_dispatched');this.issue(r,isRelative(d)?{kind:1,navigation_policy:1,relative_waypoint:{reference_actor_id:d.reference_actor_id,
+          bearing_deg:d.bearing_deg,distance_nmi:d.distance_nmi,rotate_with_reference:d.bearing_frame==='heading',hold_station:d.hold_station}}:{kind:1,navigation_policy:1,waypoints:[d]});return;
       }
       const h=r.resource;if(!h?.task||h.ref!==step.ref){this.save(r,'unknown','missing_exact_handle');return;}
       const present=u.owned_tasks_known===true&&u.owned_tasks?.some((t:Row)=>t.task_id===h.task&&t.kind===1);
       if(step.op==='wait_arrival'){
-        const event=s.battlefield_events?.some((e:Row)=>e.task_id===h.task&&e.actor_id===r.plan.actor_id&&e.simulation_s>=r.afterTime&&['waypoint_arrived','final_waypoint_reached'].includes(e.kind));
-        if(!h.arrived&&!event&&!(present&&step.radius_nmi!==undefined&&within(u.position,h.point,step.radius_nmi))){if(r.phase!=='waiting')this.save(r,'waiting','awaiting_arrival');return;}
+        const event=!isRelative(h.point)&&s.battlefield_events?.some((e:Row)=>e.task_id===h.task&&e.actor_id===r.plan.actor_id&&e.simulation_s>=r.afterTime&&['waypoint_arrived','final_waypoint_reached'].includes(e.kind));
+        const target=isRelative(h.point)?u.platform_controls?.active_waypoint:h.point;
+        if(!h.arrived&&!event&&!(present&&validPoint(target)&&step.radius_nmi!==undefined&&within(u.position,target,step.radius_nmi))){if(r.phase!=='waiting')this.save(r,'waiting','awaiting_arrival');return;}
         r.pc++;this.save(r,'ready',h.arrived||event?'native_arrival':'within_arrival_radius');continue;
       }
       if(h.retired){delete r.resource;r.pc++;this.save(r,'ready','waypoint_already_retired');continue;}
       if(!present||u.cancel_own_task?.availability!==2||!this.live.movementCredit())return;
       r.pending=randomUUID();r.afterSequence=s.snapshot_sequence;this.save(r,'releasing','release_dispatched');this.issue(r,{kind:3,target_task_id:h.task});return;
     }
-    this.save(r,'complete','sequence_complete');
   }
 }
