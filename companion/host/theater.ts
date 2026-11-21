@@ -8,6 +8,7 @@ import {verticalReport} from './vertical.ts';
 import {formationReport} from './formation.ts';
 import {canReturnToBase,landingReports} from './recovery.ts';
 import {deckReport,takeoffReports,wireLaunchLimit} from './deck.ts';
+import {contactsByTrack} from './contacts.ts';
 import {ReportCursor} from '../shared/report-delta.ts';
 import {ReviewClock} from './review-clock.ts';
 import {catalogLookup} from './catalog.ts';
@@ -28,7 +29,7 @@ export function playerReport(snapshot:Row){return {link_id:snapshot.session_id,s
   objectives:snapshot.player_objectives?.entries?.map((e:Row)=>({name:e.text_chunks?.join(''),state:e.state})),
   relative_reference_ids:snapshot.own_units.map((u:Row)=>u.actor_id),
   own_units:snapshot.own_units.map((u:Row)=>({id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...verticalReport(u),...deckReport(u),formation:formationReport(u),...(u.kind===3||u.kind===4?{can_return_to_base:canReturnToBase(u)}:{}),speed_knots:u.speed_knots,command_speed_knots:u.platform_controls?.command_speed_knots,position:u.position,active_tasks:u.owned_tasks,active_waypoint:u.platform_controls?.active_waypoint??null,queued_waypoints:u.platform_controls?.waypoints??u.tactical_state?.waypoints,navigation:u.navigation,cancel_own_task:u.cancel_own_task})),
-  reported_contacts:snapshot.contacts.length};}
+  reported_contacts:snapshot.contacts.length,contacts:contactsByTrack(snapshot.contacts)};}
 
 export async function openTheater(live:LiveSession,data:string,models:Models,provider:string,settings:Settings,session:string){
   const link=live.snapshot?.session_id;
@@ -52,13 +53,13 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       const answer=await c.commit(tx=>tx.entry(AssistantEntry,final.answer),ctx);
       const output=(answer?.model??[]).flatMap(m=>m.role==='assistant'?m.content.filter(b=>b.type==='text').map(b=>b.text):[]).join('\n');
       record('agent_reply',output||'(No text output)',{submission:submitted.id,model:config.model},thread);}).catch(()=>record('agent_failure','Turn interrupted',undefined,thread));return submitted.id;}
-  const inspect=defineTool({name:'read_player_report',description:'Read the current stock player-side mission clock, objectives, roster, motion and contact count.',parameters:obj({}),replay:'safe',
+  const inspect=defineTool({name:'read_player_report',description:'Read the player-side mission clock, objectives, roster, motion and contact reports keyed by track ID. A bearing sector describes a direction from its origin; only position_estimate locates a contact.',parameters:obj({}),replay:'safe',
     execute:async(_,api)=>{const {all,assignment,name}=await scope(api.conversationId);const s=fresh(),r=playerReport(s);if(assignment)r.own_units=r.own_units.filter((u:Row)=>assignment.actors.includes(u.id));const packet={...r,recent_observed_takeoffs:takeoffReports(s,assignment?.actors),recent_observed_landings:landingReports(s,assignment?.actors),assignments:all.map(({name,actors,order})=>({name,actors,order})),play_enabled:live.playEnabled,unconfirmed_orders:live.pendingRecovery.filter(x=>!assignment||assignment.actors.includes(x.actor_id))};record('agent_tool','read_player_report',{result:packet},name);return result(packet);}});
   const cursors=new Map<ConversationId,ReportCursor>();
   const changes=defineTool({name:'read_player_changes',description:'On first read omit since. Later pass the last snapshot sequence you have. A baseline replaces prior state. A delta patches that baseline: set replaces fields; patch updates nested fields; remove deletes keys. Missing fields are unchanged. Each group has its own cursor.',parameters:obj({since:opt(num())}),replay:'safe',
     execute:async({since},api)=>{const {all,assignment,name}=await scope(api.conversationId);const s=fresh(),report=playerReport(s);
       const units=report.own_units.filter((u:Row)=>!assignment||assignment.actors.includes(u.id));const owners=all.map(g=>[g.name,{actors:g.actors,order:g.order}]);
-      const state={link_id:s.session_id,relative_reference_ids:report.relative_reference_ids,units:Object.fromEntries(units.map((u:Row)=>[u.id,u])),recent_observed_takeoffs:takeoffReports(s,assignment?.actors),recent_observed_landings:landingReports(s,assignment?.actors),objectives:report.objectives,reported_contacts:report.reported_contacts,assignments:Object.fromEntries(owners),simulation_rate:s.simulation_rate,unconfirmed_orders:live.pendingRecovery.filter(x=>!assignment||assignment.actors.includes(x.actor_id))};
+      const state={link_id:s.session_id,relative_reference_ids:report.relative_reference_ids,units:Object.fromEntries(units.map((u:Row)=>[u.id,u])),recent_observed_takeoffs:takeoffReports(s,assignment?.actors),recent_observed_landings:landingReports(s,assignment?.actors),objectives:report.objectives,reported_contacts:report.reported_contacts,contacts:report.contacts,assignments:Object.fromEntries(owners),simulation_rate:s.simulation_rate,unconfirmed_orders:live.pendingRecovery.filter(x=>!assignment||assignment.actors.includes(x.actor_id))};
       let c=cursors.get(api.conversationId);if(!c)cursors.set(api.conversationId,c=new ReportCursor());const key=JSON.stringify([s.session_id,s.scene_generation,assignment?.actors,assignment?.order]);const packet=c.next(key,s.snapshot_sequence,s.simulation_s,state,since);
       record('agent_tool','read_player_changes',{result:packet},name);return result(packet);}});
   const speed=defineTool({name:'set_unit_speed',description:'Request a game speed for one owned unit, citing link_id from your current report. Read again after reconnect; do not repeat unconfirmed orders. Check observed speed separately.',parameters:obj({actor_id:str(),speed_knots:num(),link_id:str()}),replay:'unsafe',
