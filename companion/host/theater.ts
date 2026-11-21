@@ -3,6 +3,8 @@ import {BACKGROUND_CONTEXT as ctx} from '@earendil-works/chord/context';
 import type {Models} from '@earendil-works/pi-ai/models';
 import {Harness,createRegistry,defineTool,defineExtension,AgentDoc,AssistantEntry,LiveDoc,configure,defineDoc,type ConversationId,type Conversation,type AgentChange,type Submission,type EntryId,type LiveState as PiLiveState} from '@earendil-works/pi-durable';
 import {openNodeSqliteStorage} from '@earendil-works/pi-durable/storage/sqlite/node';
+import {createCodemodeExtension} from '@earendil-works/pi-durable/codemode';
+import {CodemodeSandbox} from '@earendil-works/pi-codemode';
 import {obj,str,num,int,arr,opt,oneOf} from '@earendil-works/pi-schema';
 import {verticalReport} from './vertical.ts';
 import {formationReport} from './formation.ts';
@@ -20,7 +22,8 @@ import {canRadioIdentify,radioBatchLimit,radioResult} from './radio.ts';
 import {targetOrder,storeDeployment,storeReport,storeObservations,type NativeOrder} from './native-orders.ts';
 import {ReportCursor} from '../shared/report-delta.ts';
 import {referenceQuery} from './reference.ts';
-import {openingMarker,reviewPrompt,taskPolicy,theaterPolicy} from './commander-prompts.ts';
+import {analysisPolicy,openingMarker,reviewPrompt,taskPolicy,theaterPolicy} from './commander-prompts.ts';
+import {analysisJobs,workerOwner} from './analysis-worker.ts';
 import {ReviewClock} from './review-clock.ts';
 import {MissionEvents,type MissionEvent} from './mission-events.ts';
 import {WaypointPrograms,waypointSubmission,reportedObjectiveState} from './waypoint-program.ts';
@@ -88,6 +91,10 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const current=async()=>((await harness.snapshot(assignments,root.id,ctx))?.items??[]);
   const copyRoster=(items:Assignment[])=>items.map(({id,name,order,actors})=>({id,name,order,actors:[...actors]}));
   async function scope(id:ConversationId){const all=await current();const assignment=all.find(g=>g.id===id);if(!assignment&&id!==root.id)throw Error('Assignment ended');return {all,assignment,name:assignment?.name??'Theater'};}
+  async function readScope(id:ConversationId){
+    const requester=(await harness.snapshot(workerOwner,id,ctx))?.requester;
+    return {...await scope(requester??id),worker:requester!==undefined};
+  }
   const lastAnswer=new Map<ConversationId,EntryId>();
   function settleTurn(id:ConversationId){const n=inFlight.get(id)??0;if(n<=1)inFlight.delete(id);else inFlight.set(id,n-1);}
   async function relayReply(c:Conversation,thread:string,submitted:Submission,model:string,placement:PromptPlacement){
@@ -147,8 +154,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       assignments:Object.fromEntries(all.map(({name,actors,order})=>[name,{actors,order}])),play_enabled:live.playEnabled,unconfirmed_orders:live.unconfirmedOrders()};
   }
   const inspect=defineTool({name:'read_player_report',description:'Full current picture, with own_units as rows. Resets your report cursor at snapshot_sequence. Use only to recover context or inspect the whole side.',parameters:obj({}),replay:'safe',
-    execute:(_,api)=>withLease(async()=>{const {all,name}=await scope(api.conversationId),s=fresh(),packet=sharedReport(s,all);
-      reportChanges(api.conversationId,s,all,undefined,packet);record('agent_tool','read_player_report',{result:packet},name);return result(packet);})});
+    execute:(_,api)=>withLease(async()=>{const {all,name,worker}=await readScope(api.conversationId),s=fresh(),packet=sharedReport(s,all);
+      reportChanges(api.conversationId,s,all,undefined,packet);if(!worker)record('agent_tool','read_player_report',{result:packet},name);return result(packet);})});
   const cursors=new Map<ConversationId,ReportCursor>();
   function reportChanges(id:ConversationId,s:Row,all:Assignment[],since?:number,report=sharedReport(s,all)){
     const {own_units,snapshot_sequence,simulation_s,...shared}=report;
@@ -156,11 +163,11 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     return c.next(JSON.stringify([s.session_id,s.scene_generation]),snapshot_sequence,simulation_s,{...shared,units:Object.fromEntries(own_units.map((u:Row)=>[u.id,u]))},since);
   }
   const changes=defineTool({name:'read_player_changes',description:'Refresh from your last report: pass its snapshot_sequence as since. Omit since (or supply a missing base) for a baseline. Baselines and deltas key units by id. Event-only notices do not count as reports.',parameters:obj({since:opt(num())}),replay:'safe',
-    execute:({since},api)=>withLease(async()=>{const {all,name}=await scope(api.conversationId);const packet=reportChanges(api.conversationId,fresh(),all,since);
-      record('agent_tool','read_player_changes',{result:packet},name);return result(packet);})});
+    execute:({since},api)=>withLease(async()=>{const {all,name,worker}=await readScope(api.conversationId);const packet=reportChanges(api.conversationId,fresh(),all,since);
+      if(!worker)record('agent_tool','read_player_changes',{result:packet},name);return result(packet);})});
   const lookupReference=defineTool({name:'lookup_reference',description:'Read one definition from Sea Power’s resolved in-game encyclopedia. Pass reference_id or an exact game name (optionally kind). Omit section for all available sections. For ambiguous names, choose a returned reference_id. Never live fit or contact data; unavailable if the resolved catalog cannot be read. Does not advance your report cursor.',parameters:referenceQuery,replay:'safe',
-    execute:async(args,api)=>{const {name}=await scope(api.conversationId);fresh();const card=await live.referenceLookup(session,args)??{status:'reference_unavailable'};fresh();
-      record('agent_tool','lookup_reference',{args,result:card},name);return result(card);}});
+    execute:async(args,api)=>{const {name,worker}=await readScope(api.conversationId);fresh();const card=await live.referenceLookup(session,args)??{status:'reference_unavailable'};fresh();
+      if(!worker)record('agent_tool','lookup_reference',{args,result:card},name);return result(card);}});
   const speed=defineTool({name:'set_unit_speed',description:'Set commanded speed in knots. Compare command_speed_knots with later measured speed_knots.',parameters:obj({actor_id:str(),speed_knots:num(),link_id:str()}),replay:'unsafe',
     execute:(a,api)=>assignedOrder(api.conversationId,'set_unit_speed',a,name=>live.setUnitSpeed(session,a.actor_id,a.speed_knots,name,a.link_id))});
   const station=defineTool({name:'return_to_station',description:'Replace an eligible follower’s waypoint queue with its stock return to formation station. formation.on_station records arrival.',parameters:obj({actor_id:str(),link_id:str()}),replay:'unsafe',
@@ -233,7 +240,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const route=defineTool({name:'submit_waypoint_program',description:'Start a background step sequence; use a new program_id and the exact replace_program_id to revise one. Reference a navigate result in wait_arrival and release. Relative arrival needs radius_nmi; a final relative hold may stay active. An observation wait sends no order.',parameters:waypointSubmission,replay:'unsafe',execute:({replace_program_id,...args},api)=>withLease(async()=>{
     const {all,assignment,name}=await scope(api.conversationId);if(stopped||args.link_id!==fresh().session_id||all.find(g=>g.actors.includes(args.actor_id))?.id!==assignment?.id)throw Error('Waypoint outside current assignment or connection');
     const outcome=routes.submit(api.conversationId,name,args,replace_program_id);record('agent_tool','submit_waypoint_program',{args:{...args,replace_program_id},result:outcome},name);return result(outcome);})});
-  const routeStatus=defineTool({name:'waypoint_program_status',description:'Inspect a saved program by actor and ID, including terminal outcomes. The current active program is already in the unit row.',parameters:obj({actor_id:str(),program_id:str()}),replay:'safe',execute:({actor_id,program_id},api)=>withLease(async()=>{const {name}=await scope(api.conversationId);if(!fresh().own_units.some((u:Row)=>u.actor_id===actor_id))throw Error('Unit not currently owned');const r=routes.inspect(actor_id,program_id)??{reason:'unknown_program'};record('agent_tool','waypoint_program_status',{result:r},name);return result(r);})});
+  const routeStatus=defineTool({name:'waypoint_program_status',description:'Inspect a saved program by actor and ID, including terminal outcomes. The current active program is already in the unit row.',parameters:obj({actor_id:str(),program_id:str()}),replay:'safe',execute:({actor_id,program_id},api)=>withLease(async()=>{const {name,worker}=await readScope(api.conversationId);if(!fresh().own_units.some((u:Row)=>u.actor_id===actor_id))throw Error('Unit not currently owned');const r=routes.inspect(actor_id,program_id)??{reason:'unknown_program'};if(!worker)record('agent_tool','waypoint_program_status',{result:r},name);return result(r);})});
   const routeControl={...unitArgs,program_id:str()};
   const stopRoute=defineTool({name:'stop_waypoint_program',description:'Stop future steps of the exact program. A pure wait stops immediately; any retained native waypoint needs exact cleanup.',parameters:obj(routeControl),replay:'unsafe',execute:(a,api)=>withLease(async()=>{const {all,assignment,name}=await scope(api.conversationId);if(stopped||a.link_id!==fresh().session_id||all.find(g=>g.actors.includes(a.actor_id))?.id!==assignment?.id)throw Error('Waypoint outside current assignment or connection');const r=routes.stop(api.conversationId,a.actor_id,a.program_id,a.link_id);record('agent_tool','stop_waypoint_program',{args:a,result:r},name);return result(r);})});
   const endStation=defineTool({name:'release_held_station',description:'End this unit’s final relative hold using the program’s exact retained waypoint.',parameters:obj(routeControl),replay:'unsafe',execute:(a,api)=>withLease(async()=>{const {name}=await scope(api.conversationId);fresh();const r=routes.releaseStation(api.conversationId,a.actor_id,a.program_id,a.link_id);record('agent_tool','release_held_station',{args:a,result:r},name);return result(r);})});
@@ -260,8 +267,30 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     catch{if(!stopped)record('agent_failure','Units were returned, but the handoff prompt could not be delivered',undefined,name);}
     return result(r);
   }});
-  const registry=createRegistry();const groupTools=defineExtension({name:'player-group',tools:[inspect,changes,lookupReference,radio,mark,visual,jam,cancelAction,speed,vertical,silent,doctrine,emcon,mast,sensorPower,radar,sonar,tow,station,recover,standby,prepared,cancelLaunch,engage,deploy,releaseTask,message,route,routeStatus,stopRoute,endStation]});registry.install(groupTools);
+  const registry=createRegistry();
+  const readTools=defineExtension({name:'player-read',tools:[inspect,changes,lookupReference,routeStatus]});registry.install(readTools);
+  const groupTools=defineExtension({name:'player-group',tools:[radio,mark,visual,jam,cancelAction,speed,vertical,silent,doctrine,emcon,mast,sensorPower,radar,sonar,tow,station,recover,standby,prepared,cancelLaunch,engage,deploy,releaseTask,message,route,stopRoute,endStation]});registry.install(groupTools);
+  const sandbox=new CodemodeSandbox({timeoutMs:5000,memoryLimitBytes:32*1024*1024});
+  const code=createCodemodeExtension({sandbox,models:false});registry.install(code);
+  const requester=async(id:ConversationId)=>{
+    if(stopped||live.state.session!==session||!live.snapshot||live.snapshot.session_id!==link)return;
+    return id===root.id?'Theater':(await current()).find(g=>g.id===id)?.name;
+  };
+  const delegation=analysisJobs({
+    agent:()=>{
+      const profile=role('subagents',analysisPolicy+missionOpening);
+      return {...profile,thinkingLevel:profile.thinkingLevel??null,extensions:[readTools,code],tools:null,modelTools:null};
+    },
+    active:async id=>(await requester(id))!==undefined,
+    finished:id=>cursors.delete(id),
+    launched:async(id,jobId,question)=>{const name=await requester(id);if(name)record('agent_tool','delegate_analysis',{job_id:jobId,question},name);},
+    report:(id,jobId,text)=>withLease(async()=>{
+      const name=await requester(id);if(!name)return;
+      const c=await harness.conversation(id,ctx);if(c)await deliver(c,name,text,`analysis-report:${jobId}`,'Analysis worker');
+    })
+  });registry.install(delegation);
   const taskTools=defineExtension({name:'task-control',tools:[giveBack]});registry.install(taskTools);
+  const taskExtensions=[readTools,groupTools,taskTools,delegation];
   const assign=defineTool({name:'assign_group',description:'Set a task commander’s FULL roster and intent. Added units transfer from any owner; omitted units return to Theater. Empty ends it. Orders continue. The recipient gets the assignment automatically.',parameters:obj({name:str(),actors:arr(str()),order:str()}),replay:'unsafe',execute:async(args,api)=>{
     if(api.conversationId!==root.id||args.name==='Theater'||!args.name.trim())throw Error('Invalid assignment');const actors=[...new Set(args.actors)];
     const {before,after,target,opening,unchanged}=await withLease(async()=>{
@@ -271,7 +300,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
           return {before,after:before,target:prev,first:false,unchanged:true};
         const id=actors.length?(prev?.id??(await tx.createConversation({ownership:{kind:'ownerless'}})).id):undefined;
         const target=id===undefined?undefined:{id,name:args.name,actors,order:args.order};
-        if(target&&!prev)await configure(tx,target.id,{...role('subagents',taskPolicy(target.name)+missionOpening),extensions:[groupTools,taskTools]});
+        if(target&&!prev)await configure(tx,target.id,{...role('subagents',taskPolicy(target.name)+missionOpening),extensions:taskExtensions});
         const after=before.filter(g=>g!==prev).map(g=>({...g,actors:g.actors.filter(a=>!actors.includes(a))})).filter(g=>g.actors.length);
         if(target)after.push(target);state.items=after;
         return {before,after,target,first:!prev,unchanged:false};},ctx);
@@ -286,19 +315,20 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     return result(r);
   }});
   const theaterTools=defineExtension({name:'theater-control',tools:[assign]});registry.install(theaterTools);
+  const theaterExtensions=[readTools,groupTools,theaterTools,delegation];
   const snapshot=fresh();
   let missionOpening=`${openingMarker}${live.state.title}\n${live.state.description}\n${live.state.briefing}\nInitial orders: ${snapshot.mission_briefing?.initial_orders_chunks?.join('')??snapshot.mission_briefing?.text_chunks?.join('')??''}`;
   harness=await Harness.open(await openNodeSqliteStorage(join(data,'matches',session+'.sqlite')),{models,registry},ctx);
   try{
-    root=await harness.root(ctx,{agent:{...role('theater',theaterPolicy+missionOpening),extensions:[groupTools,theaterTools]}});
+    root=await harness.root(ctx,{agent:{...role('theater',theaterPolicy+missionOpening),extensions:theaterExtensions}});
     routes=new WaypointPrograms(live,session,join(data,'matches',session+'.routes.sqlite'));
     // Pi keeps prior agent settings on root resume. Update the role policy without replacing the saved opening briefing.
     await root.commit(async tx=>{
       const old=(await tx.doc(AgentDoc,root.id)).instructions,index=old?.indexOf(openingMarker)??-1;
       if(old&&index>=0)missionOpening=old.slice(index);
-      if(old!==theaterPolicy+missionOpening)await configure(tx,root.id,{instructions:theaterPolicy+missionOpening,extensions:[groupTools,theaterTools]});
+      if(old!==theaterPolicy+missionOpening)await configure(tx,root.id,{instructions:theaterPolicy+missionOpening,extensions:theaterExtensions});
       for(const a of (await tx.doc(assignments,root.id)).items){const text=taskPolicy(a.name)+missionOpening;
-        if((await tx.doc(AgentDoc,a.id)).instructions!==text)await configure(tx,a.id,{instructions:text,extensions:[groupTools,taskTools]});}
+        if((await tx.doc(AgentDoc,a.id)).instructions!==text)await configure(tx,a.id,{instructions:text,extensions:taskExtensions});}
     },ctx);
     missionEvents.observe(fresh(),live.playEnabled);
     async function tick(){
@@ -330,6 +360,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       }finally{dispatching=false;}
     }
     const onSnapshot=(s:Row)=>{if(stopped||live.state.session!==session)return;missionEvents.observe(s,live.playEnabled);void tick().catch(()=>{if(!stopped)record('agent_failure','Mission review unavailable');});};live.on('snapshot',onSnapshot);
-    return {close:async()=>{stopped=true;live.off('snapshot',onSnapshot);routes.close();await harness.close(ctx);},send:(text:string,id:string)=>deliver(root,'Theater',text,id,'Operator')};
-  }catch(e){routes!?.close();await harness.close(ctx);throw e;}
+    harness.resume();
+    return {close:async()=>{stopped=true;live.off('snapshot',onSnapshot);routes.close();try{await harness.close(ctx);}finally{await sandbox.close();}},send:(text:string,id:string)=>deliver(root,'Theater',text,id,'Operator')};
+  }catch(e){routes!?.close();await harness.close(ctx);await sandbox.close();throw e;}
 }

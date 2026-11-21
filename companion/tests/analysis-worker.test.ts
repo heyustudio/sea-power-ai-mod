@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {createModels} from '@earendil-works/pi-ai/models';
+import {fauxAssistantMessage,fauxProvider,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
+import {LiveSession} from '../host/live.ts';
+import {openTheater,type ChatLine} from '../host/theater.ts';
+import {defaults} from '../shared/settings.ts';
+import type {Row} from '../shared/replay.ts';
+import {fixtureBridge} from './fixture-bridge.ts';
+
+test('both commanders can launch read-only analysis and keep taking turns before results arrive',{timeout:15000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-analysis-')),live=new LiveSession(dir,dir);
+  const bridge=await fixtureBridge(live,dir,{native_settings:[{code:'reference_lookup',known:true,value:'resolved-v1'}]});
+  let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
+  let release!:()=>void;const hold=new Promise<void>(resolve=>{release=resolve;});
+  let busy!:()=>void,finishBusy!:()=>void;
+  const busyStarted=new Promise<void>(resolve=>{busy=resolve;}),busyTurn=new Promise<void>(resolve=>{finishBusy=resolve;});
+  const lines:ChatLine[]=[];live.on('chat',line=>lines.push(line));
+  function waitFor(match:(line:ChatLine)=>boolean){
+    const seen=lines.find(match);if(seen)return Promise.resolve(seen);
+    return new Promise<ChatLine>(resolve=>{const check=(line:ChatLine)=>{if(match(line)){live.off('chat',check);resolve(line);}};live.on('chat',check);});
+  }
+  try{
+    const frame=(seq:number)=>({schema_version:1,session_id:'analysis-link',scene_generation:1,objective_generation:1,execution_profile_id:'fixture-profile',
+      simulation_s:seq,snapshot_sequence:seq,simulation_rate:1,own_units:[{actor_id:'survey-unit',kind:1,speed_knots:seq}],contacts:[]});
+    await bridge.observation(frame(1));live.playEnabled=true;
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
+    const delegate=(question:string)=>fauxToolCall('delegate_analysis',{question});
+    const workerEvidence:Record<string,string[]>={};
+    const problems:unknown[]=[];
+    fake.setResponses(Array.from({length:45},()=>async(context,_,__,model)=>{
+      try{
+        const user=context.messages.findLast(m=>m.role==='user');
+        const text=typeof user?.content==='string'?user.content:user?.content.flatMap(b=>b.type==='text'?[b.text]:[]).join('')??'';
+        const tools=context.messages.flatMap(m=>m.role==='system'?(m.toolsAdded??[]).map(t=>t.name):[]).sort();
+        const last=context.messages.findLast(m=>m.role!=='system');
+        const tool=last?.role==='toolResult'?last:undefined;
+        const output=tool?.content.flatMap(b=>b.type==='text'?[b.text]:[]).join('')??'';
+        if(text.startsWith('Worker question ')){
+          assert.equal(model.id,defaults.subagents.model);
+          assert.deepEqual(tools,['codemode','lookup_reference','read_player_changes','read_player_report','waypoint_program_status']);
+          await hold;
+          if(!tool)return call('codemode',{code:"const r = JSON.parse(await tools.read_player_report({})); return r.snapshot_sequence * 7;"});
+          assert.equal(tool.isError,false,output);
+          (workerEvidence[text]??=[]).push(output);
+          if(text.endsWith('C')&&tool.toolName==='codemode')return call('lookup_reference',{name:'Survey craft'});
+          return fauxAssistantMessage(`${text} finished using snapshot 2.`);
+        }
+        if(text.includes('job_id')&&text.includes('result'))return fauxAssistantMessage('Analysis received.');
+        if(text==='Begin analysis fixture'){
+          if(!tool)return call('read_player_report');
+          if(tool.toolName==='read_player_report')return call('assign_group',{name:'Survey',actors:['survey-unit'],order:'Check the survey data.'});
+          if(tool.toolName==='assign_group')return fauxAssistantMessage([delegate('Worker question A'),delegate('Worker question B')],{stopReason:'toolUse'});
+          return fauxAssistantMessage('Theater kept working.');
+        }
+        if(text==='New operator turn'){busy();await busyTurn;return fauxAssistantMessage('Operator turn complete.');}
+        if(text==='Check cursor'){
+          if(!tool)return call('read_player_changes',{since:1});
+          assert.equal(JSON.parse(output).battlefield_delta.base_snapshot_sequence,1);
+          return fauxAssistantMessage('Theater cursor intact.');
+        }
+        if(text.includes('Check the survey data.'))return tool?fauxAssistantMessage('Survey kept working.'):fauxAssistantMessage(delegate('Worker question C'),{stopReason:'toolUse'});
+        return fauxAssistantMessage('No action.');
+      }catch(e){problems.push(e);return fauxAssistantMessage('Fixture assertion failed.');}
+    }));
+    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);
+    await theater.send('Begin analysis fixture','analysis-test');
+    await Promise.all(['Theater','Survey'].map(thread=>waitFor(l=>l.thread===thread&&l.event==='agent_reply'&&l.text===`${thread} kept working.`)));
+    const starts=lines.filter(l=>l.event==='agent_tool'&&l.text==='delegate_analysis');
+    assert.equal(new Set(starts.map(l=>l.data?.job_id)).size,3);
+    assert.equal(lines.some(l=>l.data?.sender==='Analysis worker'),false);
+    await theater.send('New operator turn','analysis-busy');await busyStarted;
+    await bridge.observation(frame(2));release();
+    const req=await bridge.referenceRequest();assert.equal(req.name,'Survey craft');
+    bridge.referenceAnswer({request_id:req.request_id,status:'found',reference_id:'survey'});
+    const reports=await Promise.all(['A','B','C'].map(letter=>waitFor(l=>l.data?.sender==='Analysis worker'&&l.text.includes(`Worker question ${letter} finished`))));
+    assert.deepEqual(reports.map(l=>l.thread),['Theater','Theater','Survey']);
+    assert.deepEqual(reports.slice(0,2).map(l=>l.data?.placement),['queued','queued']);
+    assert.equal(new Set(reports.map(l=>JSON.parse(l.text).job_id)).size,3);
+    for(const evidence of Object.values(workerEvidence))assert.match(evidence[0],/14/);
+    assert.equal(JSON.parse(workerEvidence['Worker question C'][1]).reference_id,'survey');
+    finishBusy();
+    await theater.send('Check cursor','analysis-cursor');
+    await waitFor(l=>l.event==='agent_reply'&&l.text==='Theater cursor intact.');
+    assert.deepEqual(problems,[]);
+    await theater.close();theater=undefined;
+    live.close();await bridge.assertNoMoreCommandsAfterClose();
+  }finally{release();finishBusy();await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+});
