@@ -9,9 +9,12 @@ test('assigned visual identification rechecks the plot fix, observes identificat
   const bridge=await fixtureBridge(live,dir);let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
   try{
     const actor='survey-unit',peer='peer',link='visual-link',gone='track-1',current='track-2',point={latitude_deg:50,longitude_deg:3};
-    const unit=(actor_id:string,eligible:boolean,cancellable:boolean)=>({actor_id,kind:1,platform_controls:{settings:[],...(eligible?{can_visual_identify:true}:{}),...(cancellable?{can_cancel_action:true}:{})}});
+    const queue=[point,{latitude_deg:51,longitude_deg:4}];
+    const controls=(eligible:boolean,cancellable:boolean)=>({settings:[],...(eligible?{can_visual_identify:true}:{}),...(cancellable?{can_cancel_action:true}:{})});
     const frame=(seq:number)=>({schema_version:1,session_id:link,scene_generation:1,objective_generation:1,execution_profile_id:'fixture-profile',
-      simulation_s:seq,snapshot_sequence:seq,simulation_rate:1,own_units:[unit(actor,seq!==3&&(seq<5||seq>=7),seq===5||seq===6),unit(peer,true,true)],
+      simulation_s:seq,snapshot_sequence:seq,simulation_rate:1,own_units:[{actor_id:actor,kind:1,
+        platform_controls:{...controls(seq!==3&&(seq<5||seq>=7),seq===5||seq===6),waypoints:queue,...(seq===8?{activity:'Heading to waypoint'}:{})},
+        tactical_state:seq>=4?{activity:'Aligning'}:{}},{actor_id:peer,kind:1,platform_controls:controls(true,true)}],
       contacts:[{track_id:current,affiliation:0,details:{identification:seq>=6?3:1},...(seq===2?
         {location_kind:0,bearing_sector:{origin_estimate:point,bearing_true_deg:40,half_width_deg:6,display_range_nmi:12}}:
         {location_kind:1,position_estimate:point})},{track_id:seq===1?gone:'track-3',affiliation:0,location_kind:1,position_estimate:point}]});
@@ -38,6 +41,9 @@ test('assigned visual identification rechecks the plot fix, observes identificat
         case 9:return cancel(peer); // Cancellable but not assigned to this conversation.
         case 10:return cancel();
         case 11:await bridge.observation(frame(7));return cancel(); // No current cancellable action.
+        case 12:return call('read_player_changes',{since:6});
+        case 13:await bridge.observation(frame(8));return call('read_player_changes',{since:7});
+        case 14:return call('read_player_report');
         default:return fauxAssistantMessage('Observations checked.');
       }
     }));
@@ -51,13 +57,18 @@ test('assigned visual identification rechecks the plot fix, observes identificat
     const stopped={...receipt,command_id:stop.command_id,simulation_s:6};await bridge.receipt(stopped);await done;
     assert.equal(refused.length,6);assert.match(refused[0],/different commander/);for(const r of refused.slice(1,3))assert.match(r,/current position estimate/);assert.match(refused[3],/unavailable/);
     assert.match(refused[4],/different commander/);assert.match(refused[5],/No cancellable platform action/);
-    const [opening,result,atReceipt,next,changed,stopResult]=received;assert.equal(opening.own_units[0].can_visual_identify,true);assert.ok(opening.contacts[gone].position_estimate);
+    const [opening,result,atReceipt,next,changed,stopResult,,activityChange,latest]=received;assert.equal(opening.own_units[0].can_visual_identify,true);assert.ok(opening.contacts[gone].position_estimate);
     assert.deepEqual(result,{requested:{actor_id:actor,link_id:link,track_id:current},native_receipt:receipt});
     assert.equal(atReceipt.battlefield_baseline.state.contacts[current].identification,'detected');assert.equal(next.contacts[current].identification,'detected');
     assert.equal(next.own_units[0].can_visual_identify,false);assert.deepEqual(changed.battlefield_delta.state_changes.patch.contacts,{patch:{[current]:{set:{identification:'identified'}}}});
     assert.equal(next.own_units[0].can_cancel_action,true);assert.deepEqual(stopResult,{requested:{actor_id:actor,link_id:link,action:'visual_identify'},native_receipt:stopped});
+    for(const [report,activity] of [[opening,null],[next,'Aligning'],[latest,'Heading to waypoint']] as const){
+      assert.equal(report.own_units[0].observed_activity,activity);assert.deepEqual(report.own_units[0].queued_waypoints,queue);
+    }
+    assert.deepEqual(activityChange.battlefield_delta,{base_snapshot_sequence:7,snapshot_sequence:8,simulation_s:8,state_changes:{patch:{units:{patch:{[actor]:{set:{observed_activity:'Heading to waypoint'}}}}}}});
     live.close();await bridge.assertNoMoreCommandsAfterClose();
     t.diagnostic('Vanished and bearing-only tracks: 0 commands. Positioned track: 1 visual order acknowledged at snapshot 4; still detected at 5, first observed identified at 6.');
     t.diagnostic('Survey: 1 cancel-action=visual_identify for its own unit; 0 cancels for its peer or after the cancellation flag cleared.');
+    t.diagnostic('Survey report: Aligning → Heading to waypoint. Snapshot 8 delta contained only observed_activity; both queued waypoints were preserved.');
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });

@@ -24,6 +24,8 @@ On the live chart and in snapshot replay, a bearing sector appears as a dashed f
 
 **Cancel visual identification.** Call `cancel_action` with the assigned unit’s `actor_id`, current `link_id`, and `action: "visual_identify"`. `can_cancel_action` means the bridge reports a cancellable platform action. At application the bridge checks that its visual order object, type and target still match. If an operator has replaced that order, the request returns `no_matching_owned_action` and leaves the replacement in place.
 
+**Unit activity.** `read_player_report` and `read_player_changes` expose each unit’s `observed_activity` from the current snapshot (`null` when unreported). For example, a unit can report `Aligning` while its `queued_waypoints` still contains the same route.
+
 **Altitude and depth presets.** `read_player_report` and `read_player_changes` expose each unit’s currently available `vertical_presets`. Use `set_vertical_preset` with the unit, current link, action (`set_height` or `set_depth`) and exact `preset_id`. Aircraft presets can include a nominal value in feet; submarine presets can be named without a fixed depth. The tool returns the native receipt. Actual altitude (`observed_altitude_ft`) or positive-down depth (`observed_depth_ft`) comes from timestamped observations, and is unknown if the game supplies no measurement.
 
 **Submarine silent running.** When a submarine reports `can_set_silent_running`, its commander can call `silent_running` with `actor_id`, the current `link_id`, and `state: "on"` or `"off"`. The tool returns the native receipt. Read `observed_silent_running` in a later snapshot for the game’s Cavitation Forbidden switch value (`true`, `false`, or `null` if unknown).
