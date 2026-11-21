@@ -2,7 +2,7 @@ import {createServer,type Socket} from 'node:net';
 import {randomBytes,createHmac,timingSafeEqual} from 'node:crypto';
 import type {Row} from '../shared/replay.ts';
 
-const magic=Buffer.from('SPAI\0\x01','binary'),limits:Record<number,number>={1:65536,2:1048576,4:16384,5:1024};
+const magic=Buffer.from('SPAI\0\x01','binary'),limits:Record<number,number>={1:65536,2:1048576,4:16384,5:1024,7:131072};
 // Partner of SeaPowerAi.Transport.LoopbackClient. The ticket is used once and never logged.
 export async function receiveBridge(onFrame:(kind:number,row:Row)=>void,onClose:(reason:string)=>void){
   const key=randomBytes(32);let socket:Socket|undefined,closed=false,authenticated=false;
@@ -22,9 +22,10 @@ export async function receiveBridge(onFrame:(kind:number,row:Row)=>void,onClose:
   function close(){if(closed)return;closed=true;socket?.destroy();server.close();key.fill(0);}
   await new Promise<void>((yes,no)=>{server.once('error',no);server.listen(0,'127.0.0.1',()=>{server.off('error',no);yes();});});
   const addr=server.address();if(!addr||typeof addr==='string')throw Error('bridge listener unavailable');
-  return {port:addr.port,key,close,sendCommand(row:Row){
+  function send(kind:3|6,row:Row,limit:number){
     if(closed||!authenticated||!socket?.writable)throw Error('Bridge is not connected');
-    const body=Buffer.from(JSON.stringify(row));if(body.length>16384)throw Error('Bridge command exceeds wire format');
-    const frame=Buffer.allocUnsafe(5+body.length);frame.writeUInt32BE(1+body.length);frame[4]=3;body.copy(frame,5);socket.write(frame);
-  }};
+    const body=Buffer.from(JSON.stringify(row));if(body.length>limit)throw Error('Bridge request exceeds wire format');
+    const frame=Buffer.allocUnsafe(5+body.length);frame.writeUInt32BE(1+body.length);frame[4]=kind;body.copy(frame,5);socket.write(frame);
+  }
+  return {port:addr.port,key,close,sendCommand:(row:Row)=>send(3,row,16384),sendReference:(row:Row)=>send(6,row,1024)};
 }

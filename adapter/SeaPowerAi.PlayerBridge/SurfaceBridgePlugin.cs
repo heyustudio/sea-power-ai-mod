@@ -5,8 +5,10 @@ using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using BepInEx;
+using Newtonsoft.Json;
 using SeaPowerAi.Adapter.Core;
 using SeaPowerAi.Contracts;
 
@@ -43,6 +45,9 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public NativeRadioIdentification? Radio;
         public NativePlatformControls? Controls;
         public NativeBattlefieldHooks? Hooks;
+        public NativeReferenceBook? Reference;
+        public ReferenceRequest? ReferencePending;
+        public Dictionary<string,object?>? ReferenceAnswer;
         public SurfaceCommandBroker Broker=null!;
         public string StopFile="";
         public double Deadline,NextTick,NextCommandTick,NextDrain;
@@ -114,6 +119,14 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         else if (link.StopRequested) StopMain(link,"operator_stop");
         else if (now>=link.Deadline) StopMain(link,"watchdog_expired");
         if (link.StopReason!=null) {DrainStopping(link);return;}
+        if(link.Reference!=null && link.Selected && Interlocked.Exchange(ref link.ReferencePending,null) is ReferenceRequest request)
+        {
+            Dictionary<string,object?> answer;
+            try {answer=link.Reference.Lookup(request);}
+            catch(Exception e) when (!(e is OutOfMemoryException))
+            {answer=new Dictionary<string,object?> {{"request_id",request.RequestId},{"status","reference_unavailable"}};}
+            Interlocked.Exchange(ref link.ReferenceAnswer,answer);
+        }
         bool captureDue=now>=link.NextTick,commandDue=link.Selected && now>=link.NextCommandTick;
         if (!captureDue && !commandDue) return;
         var reader=link.Source;var executor=link.Navigation;var commands=link.Broker;
@@ -305,14 +318,25 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 Environment.GetEnvironmentVariable("SPAI_SURFACE_DISMISS_MISSION_POPUPS")=="yes",companionRoot!=null?new NativeLandingObservation(game,link.Source):null,
                 companionRoot!=null?new NativeTakeoffObservation(game,link.Source):null);
             link.Broker=new SurfaceCommandBroker(link.Navigation,link.Engagement,link.Radio,link.Controls);
+            if(companionRoot!=null)
+                try {link.Reference=new NativeReferenceBook(game);}
+                catch(MissingMemberException) {Logger.LogWarning("resolved_reference_bindings_unavailable");}
             phase="authenticated_transport_start";
-            try {publisher=new SurfaceBridgePublisher(port,key,link.Broker,()=>lifetime.ElapsedMilliseconds);}
+            try {publisher=new SurfaceBridgePublisher(port,key,link.Broker,()=>lifetime.ElapsedMilliseconds,
+                link.Reference==null?null:new Action<ReferenceRequest>(request=>Interlocked.CompareExchange(ref link.ReferencePending,request,null)));}
             finally {Array.Clear(key,0,key.Length);}
             if (gameClosing.WaitOne(0)) return false;
             active=link;published=true;phase="capture_transport";
             while (link.Mailbox.Take(out var capture,CommandTickMilliseconds))
             {
                 preview?.Publish(lifetime.ElapsedMilliseconds);
+                if(Interlocked.Exchange(ref link.ReferenceAnswer,null) is Dictionary<string,object?> answer)
+                {
+                    var payload=Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(answer));
+                    if(payload.Length>131072)
+                        payload=Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new {request_id=answer["request_id"],status="reference_too_large",next="Request one section."}));
+                    publisher.PublishReference(payload);
+                }
                 if (capture==null)
                 {
                     if (gameClosing.WaitOne(0)) break;

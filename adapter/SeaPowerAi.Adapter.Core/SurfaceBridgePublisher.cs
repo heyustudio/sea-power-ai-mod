@@ -12,6 +12,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
     private readonly LoopbackClient client;
     private readonly SurfaceCommandBroker broker;
     private readonly Func<long> milliseconds;
+    private readonly Action<ReferenceRequest>? onReference;
     private WireMessage? blocked;
     private ObservationEnvelope? last;
     private string? profile;
@@ -20,9 +21,9 @@ public sealed class SurfaceBridgePublisher : IDisposable
     public bool TransportStopped=>disposed;
     // Blocking host/probe worker wait only; never call from Unity callbacks.
     public bool WaitForCommand(int milliseconds)=>client.WaitForCommand(milliseconds);
-    public SurfaceBridgePublisher(int port,byte[] key,SurfaceCommandBroker broker,Func<long> monotonicMilliseconds)
+    public SurfaceBridgePublisher(int port,byte[] key,SurfaceCommandBroker broker,Func<long> monotonicMilliseconds,Action<ReferenceRequest>? onReference=null)
     {
-        this.broker=broker;milliseconds=monotonicMilliseconds;
+        this.broker=broker;milliseconds=monotonicMilliseconds;this.onReference=onReference;
         client=new LoopbackClient(port,key);client.Start();
     }
     private void Check()
@@ -45,8 +46,26 @@ public sealed class SurfaceBridgePublisher : IDisposable
         // this one bounded blocked slot if transport backpressures; it is never dropped.
         while (broker.TryTakeFeedback(out var feedback)) if (!Send(feedback!)) return false;
         for (int i=0;i<maximumCommands && client.TryTakeCommand(out var command);i++)
-            if (!Send(broker.Submit(command!.CopyPayload(),milliseconds()))) return false;
+        {
+            if (command!.Kind==WireKind.ReferenceRequest)
+            {
+                if(onReference!=null)
+                {
+                    ReferenceRequest request;
+                    try {request=ContractJson.Decode<ReferenceRequest>(command.CopyPayload());}
+                    catch (System.Runtime.Serialization.SerializationException) {continue;}
+                    onReference(request);
+                }
+            }
+            else if (!Send(broker.Submit(command.CopyPayload(),milliseconds()))) return false;
+        }
         return true;
+    }
+    public void PublishReference(byte[] payload)
+    {
+        Check();
+        // A dropped best-effort lookup times out at the host; it never blocks command feedback.
+        client.TryPublish(new WireMessage(WireKind.ReferenceResult,payload));
     }
     public void Publish(PlayerCapture capture)
     {
@@ -66,6 +85,14 @@ public sealed class SurfaceBridgePublisher : IDisposable
             broker.Retain(row,capture.CapturedWallMilliseconds);
             if (profile!=declaration.ProfileId)
             {
+                if(onReference!=null)
+                {
+                    // Advertise only to peers of the companion publisher; legacy profiles stay unchanged.
+                    var settings=new System.Collections.Generic.List<NativeSetting>(declaration.NativeSettings) {new NativeSetting {Code="reference_lookup",Known=true,Value="resolved-v1"}};
+                    declaration=new ExecutionProfileDeclaration {SchemaVersion=declaration.SchemaVersion,ProfileId=declaration.ProfileId,
+                        ControlledSideId=declaration.ControlledSideId,GameAssemblySha256=declaration.GameAssemblySha256,Role=declaration.Role,Scope=declaration.Scope,
+                        NativeSettings=settings.ToArray(),AutomaticBehaviors=declaration.AutomaticBehaviors};
+                }
                 if (!client.TryPublish(new WireMessage(WireKind.Profile,ContractJson.Encode(declaration)))) throw new InvalidDataException("surface_profile_backpressure");
                 profile=declaration.ProfileId;
             }

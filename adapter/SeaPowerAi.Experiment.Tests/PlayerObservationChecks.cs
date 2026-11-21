@@ -264,7 +264,8 @@ namespace SeaPower
         public static bool InstanceExists(bool log) => log ? throw new Exception("must not enable native debug logging") : Exists;
         public static T Instance => !Exists ? throw new Exception("must not create a singleton") : typeof(T)==typeof(UnitMetadataProvider) ? (T)(object)UnitMetadataProvider.Fixture :
             typeof(T)==typeof(MissionManager) ? (T)(object)MissionManager.Fixture : typeof(T)==typeof(EventLog) ? (T)(object)EventLog.Fixture :
-            typeof(T)==typeof(SceneCreator) ? (T)(object)SceneCreator.Fixture : typeof(T)==typeof(LanguageResourceHandler) ? (T)(object)LanguageResourceHandler.Fixture : throw new Exception("must not create a singleton");
+            typeof(T)==typeof(SceneCreator) ? (T)(object)SceneCreator.Fixture : typeof(T)==typeof(LanguageResourceHandler) ? (T)(object)LanguageResourceHandler.Fixture :
+            typeof(T)==typeof(EncyclopedicDataManager) ? (T)(object)EncyclopedicDataManager.Fixture : throw new Exception("must not create a singleton");
     }
     public sealed class OptionsManager
     {
@@ -297,6 +298,9 @@ namespace SeaPower
     {
         public IDictionary _variants=new System.Collections.Generic.Dictionary<string,VariantInfo>();
         public object _objectType => throw new Exception("hidden catalog attributes must not be read");
+        public IDictionary? _loadouts;
+        public object? _sensorData;
+        public int _taskForceCost;
     }
     public sealed class UnitMetadataProvider
     {

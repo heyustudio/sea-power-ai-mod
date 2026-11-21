@@ -33,7 +33,7 @@ public static class ContractJson
             type != typeof(PlatformControls) && type != typeof(PlatformSetting) && type != typeof(MissionReport) &&
             type != typeof(UnitTacticalState) && type != typeof(OwnWeaponInFlight) && type != typeof(BattlefieldEvent) &&
             type != typeof(AircraftInventory) && type != typeof(AircraftLoadout) && type != typeof(VerticalPreset) &&
-            type != typeof(FlightDeckStatus) && type != typeof(PendingAircraftLaunch) && type != typeof(PendingAircraftGroup))
+            type != typeof(FlightDeckStatus) && type != typeof(PendingAircraftLaunch) && type != typeof(PendingAircraftGroup) && type != typeof(ReferenceRequest))
             throw new SerializationException("unsupported_contract_type");
         lock (CacheLock)
         {

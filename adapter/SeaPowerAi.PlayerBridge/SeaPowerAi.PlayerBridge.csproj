@@ -11,6 +11,7 @@
     <Reference Include="0Harmony"><HintPath>$(BepInExDir)/0Harmony.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine"><HintPath>$(GameDir)/Sea Power_Data/Managed/UnityEngine.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(GameDir)/Sea Power_Data/Managed/UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Newtonsoft.Json"><HintPath>$(GameDir)/Sea Power_Data/Managed/Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
   <Target Name="RequireLocalReferences" BeforeTargets="ResolveReferences">
     <Error Condition="!Exists('$(GameDir)/Sea Power_Data/Managed/UnityEngine.CoreModule.dll')" Text="Explicit local game references are required. The optional command plugin is not part of game-free CI and is never deployed by a build." />
