@@ -66,6 +66,7 @@ SeaPowerAi.Experiment.Tests.LandingObservationChecks.Run();
 SeaPowerAi.Experiment.Tests.TakeoffObservationChecks.Run();
 SeaPowerAi.Experiment.Tests.PlayerReportedMotionChecks.Run();
 SeaPowerAi.Experiment.Tests.PlayerClassificationChecks.Run();
+SeaPowerAi.Experiment.Tests.NativeAlignmentActivityChecks.Run();
 SeaPowerAi.Experiment.Tests.PlayerObjectiveChecks.Run();
 SeaPowerAi.Experiment.Tests.NativeMissionBriefingChecks.Run();
 SeaPowerAi.Experiment.Tests.SurfaceNavigationChecks.Run();

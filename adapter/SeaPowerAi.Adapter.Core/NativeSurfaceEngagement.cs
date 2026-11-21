@@ -68,7 +68,7 @@ public sealed class NativeSurfaceEngagement
         public bool ReleaseAttempted;public int RequestedRounds;
         public double? GunDeadline;public bool GunExecutionObserved;
     }
-    public NativeSurfaceEngagement(Assembly game,NativePlayerObservationSource source,bool deferToAirDefense=false)
+    public NativeSurfaceEngagement(Assembly game,NativePlayerObservationSource source,bool observeNativeEngagements=false)
     {
         this.source=source;
         Type actor=game.GetType("SeaPower.ObjectBase",true)!,ammo=game.GetType("SeaPower.Ammunition",true)!,request=game.GetType("SeaPower.EngageTask",true)!;
@@ -117,7 +117,7 @@ public sealed class NativeSurfaceEngagement
         }
         add=actor.GetMethod("AddEngageTask",new[] {request}) ?? throw new MissingMethodException("add_exact_engagement_request");
         remove=actor.GetMethod("RemoveEngageTask",new[] {request}) ?? throw new MissingMethodException("remove_exact_engagement_request");
-        if (PlatformCommand && deferToAirDefense) airDefense=new AirDefenseActivity(game,source,actor,request,queue,shots,destroyed,ammoType,missileType);
+        if (PlatformCommand && observeNativeEngagements) airDefense=new AirDefenseActivity(game,source,actor,request,queue,shots,destroyed,ammoType,missileType);
     }
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
     private bool IsSonobuoySubtype(object data)=>ammoSubtype!=null && Convert.ToString(ammoSubtype.Read(data),CultureInfo.InvariantCulture)=="Sonobuoy";
@@ -268,10 +268,6 @@ public sealed class NativeSurfaceEngagement
         object? target=guided ? contactTarget!.Read(reportedVehicle) : null;
         if (guided && (target==null || (!PlatformCommand && AllowsSalvos && (!vessel.IsInstanceOfType(target) || submarine.IsInstanceOfType(target)))))
             {reason="reported_contact_execution_target_unavailable";return false;}
-        // Check before handing anything to the stock scheduler and never retask an existing engagement.
-        if (airDefense!=null && target!=null && airDefense.IsAirTarget(target) &&
-            (airDefense.HasLocalWork(authority.Actor) || airDefense.InFlightLaunchers().Contains(authority.Actor)))
-            {reason="native_air_defense_busy";return false;}
         var inventory=CaptureWeapons(scene,actorId);SurfaceWeapon? offer=null;
         if (PlatformCommand && guided && weaponId==null)
         {
@@ -369,7 +365,7 @@ public sealed class NativeSurfaceEngagement
     public void ProjectCapabilities(ObservationEnvelope observation)
     {
         if (source.SurfaceEngagementMode==null) return;
-        var defending=airDefense?.InFlightLaunchers();
+        var defending=airDefense?.InFlightWork();
         foreach (var actor in observation.OwnUnits)
         {
             bool ownedPlatform=PlatformCommand && source.CommandsOwnedPlatform(observation.SceneGeneration);
@@ -377,7 +373,7 @@ public sealed class NativeSurfaceEngagement
             if (ownedPlatform ? actor.Kind==UnitKind.Unknown : !air && (actor.Kind!=UnitKind.Surface || !source.CommandsSurfaceActor(observation.SceneGeneration,actor.ActorId))) continue;
             var inventory=CaptureWeapons(observation.SceneGeneration,actor.ActorId);
             if (airDefense!=null && source.ResolveControlledActor(observation.SceneGeneration,actor.ActorId) is object nativeActor)
-                actor.AirDefenseBusy=defending!.Contains(nativeActor) || airDefense.HasLocalWork(nativeActor);
+                airDefense.Project(nativeActor,defending!.TryGetValue(nativeActor,out var inFlight)?inFlight:null,actor);
             if (ownedPlatform && inventory.Known && inventory.Entries.Length==0 && !owned.ContainsKey(actor.ActorId)) continue;
             actor.SurfaceWeapons=inventory;
             bool stocked=false;foreach (var entry in actor.SurfaceWeapons.Entries) if (entry.AvailableRounds>0) stocked=true;

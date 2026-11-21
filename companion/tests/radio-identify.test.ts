@@ -45,6 +45,8 @@ test('assigned radio caller refuses a vanished track and returns the bridge outc
     assert.deepEqual(result.native_receipt.radio_identifications,batch);assert.deepEqual(result.radio_results,[{track_id:current,outcome:'reply_received'}]);
     assert.equal(atReceipt.contacts[current].identification,'detected');assert.equal(atReceipt.contacts[current].location_kind,'bearing_only');
     assert.equal(atReceipt.contacts[current].hail_attempted,undefined);assert.equal(later.contacts[current].hail_attempted,true);
+    assert.deepEqual(later.contacts[current].history.recent_contact_receipts,[{kind:'hail_receipt',outcome:'reply_received',simulation_s:4,actor_id:actor,source_snapshot_sequence:4}]);
+    assert.equal(later.contacts[current].identification,'detected');
     live.close();await bridge.assertNoMoreCommandsAfterClose();
     t.diagnostic('Vanished track: 0 commands. Current bearing-only track: 1 hail; bridge outcome 5 returned as reply_received. Player plot still reported detected.');
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}

@@ -124,6 +124,9 @@ public sealed class OwnUnitObservation : StrictMessage
     [DataMember(Name="engage_estimate",EmitDefaultValue=false)] public ActionCapability? EngageEstimate {get;set;}
     [DataMember(Name="engage_contact",EmitDefaultValue=false)] public ActionCapability? EngageContact {get;set;}
     [DataMember(Name="air_defense_busy",EmitDefaultValue=false)] public bool? AirDefenseBusy {get;set;}
+    [DataMember(Name="resolved_auto_engagement",EmitDefaultValue=false)] public NativeAutoEngagementDoctrine? ResolvedAutoEngagement {get;set;}
+    [DataMember(Name="native_engagements",EmitDefaultValue=false)] public NativeEngagementObservation[]? NativeEngagements {get;set;}
+    [DataMember(Name="native_engagements_truncated",EmitDefaultValue=false)] public bool NativeEngagementsTruncated {get;set;}
     [DataMember(Name="radio_identify",EmitDefaultValue=false)] public ActionCapability? RadioIdentify {get;set;}
     [DataMember(Name="platform_controls",EmitDefaultValue=false)] public PlatformControls? PlatformControls {get;set;}
     [DataMember(Name="tactical_state",EmitDefaultValue=false)] public UnitTacticalState? TacticalState {get;set;}
@@ -191,6 +194,7 @@ public sealed class ContactDetection : StrictMessage
     [DataMember(Name="observer_label",EmitDefaultValue=false)] public string? ObserverLabel {get;set;}
     [DataMember(Name="sensor_label",IsRequired=true)] public string SensorLabel {get;set;}="";
     [DataMember(Name="age_sim_s",IsRequired=true)] public double? AgeSimulationSeconds {get;set;}
+    [DataMember(Name="source",EmitDefaultValue=false)] public string? Source {get;set;}
 }
 
 [DataContract]
@@ -199,8 +203,11 @@ public sealed class ContactDetails : StrictMessage
     [DataMember(Name="track_state",IsRequired=true)] public ContactTrackState TrackState {get;set;}
     [DataMember(Name="identification",IsRequired=true)] public ContactIdentification Identification {get;set;}
     [DataMember(Name="signal_strength_db",EmitDefaultValue=false)] public double? SignalStrengthDecibels {get;set;}
+    [DataMember(Name="esm_signal_watts",EmitDefaultValue=false)] public double? EsmSignalWatts {get;set;}
     [DataMember(Name="detections",IsRequired=true)] public ContactDetection[] Detections {get;set;}=Array.Empty<ContactDetection>();
     [DataMember(Name="detections_known",IsRequired=true)] public bool DetectionsKnown {get;set;}
+    [DataMember(Name="detections_truncated",EmitDefaultValue=false)] public bool DetectionsTruncated {get;set;}
+    [DataMember(Name="detections_scan_limited",EmitDefaultValue=false)] public bool DetectionsScanLimited {get;set;}
     [DataMember(Name="reported_type",EmitDefaultValue=false)] public string? ReportedType {get;set;}
     [DataMember(Name="radar_echo_size",EmitDefaultValue=false)] public string? RadarEchoSize {get;set;}
     [DataMember(Name="reported_height_ft",EmitDefaultValue=false)] public double? ReportedHeightFeet {get;set;}

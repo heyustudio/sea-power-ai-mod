@@ -456,6 +456,7 @@ public sealed class NativePlayerObservationSource
                 MovementOwner=MovementOwner.Unknown,MovementOwnerReasonCode="controller_not_mapped",FormationControl=FormationControl.Unknown,
                 Navigation=Unsupported(),Speed=Unsupported(),CancelOwnTask=Unsupported(),ExclusiveNavigationHandoff=Unsupported(),OwnedTasksKnown=true});
         }
+        var observers=motion.OwnObservers(retained);
         var contacts=new List<ContactObservation>(Math.Min(plots.Count,ContractValidation.MaximumContacts));
         var retainedContacts=new Dictionary<string,object>(StringComparer.Ordinal);
         var diagnostics=new List<ClassificationDiagnostic>(contacts.Capacity);
@@ -494,7 +495,6 @@ public sealed class NativePlayerObservationSource
                     (bool)liveTrack.Read(vehicle)! ? ContactTrackState.Tracking : ContactTrackState.Unknown,
                 Identification=identifiedInDetails ? ContactIdentification.Identified : (bool)knownSide.Read(vehicle)! ? ContactIdentification.Classified : ContactIdentification.Detected,
                 DetectionsKnown=false};
-            if (!identifiedInDetails) contactDetails.SignalStrengthDecibels=signals.Read(vehicle);
             // Same reported relationship as the player map, not GetActualRelationship.
             // That UI projection uses known-side/forced belief; it does not disclose true faction.
             int relationship=Convert.ToInt32(reportedRelationship.Invoke(vehicle,null),CultureInfo.InvariantCulture);
@@ -508,7 +508,8 @@ public sealed class NativePlayerObservationSource
             }
             diagnostics.Add(new ClassificationDiagnostic(plotId,availability));
             SharedPositionReport? sharedPosition=null;
-            var reportedMotion=contactDetails.TrackState==ContactTrackState.Tracking ? motion.Read(vehicle,liveSeconds,out sharedPosition) : null;
+            var reportedMotion=motion.Read(vehicle,liveSeconds,contactDetails,observers,out sharedPosition);
+            if (!identifiedInDetails && contactDetails.TrackState!=ContactTrackState.Lost) signals.Read(vehicle,contactDetails);
             contacts.Add(new ContactObservation {TrackId=plotId,AgeSimulationSeconds=age,Affiliation=affiliation,
                 AffiliationBasis=affiliation==ContactAffiliation.Unknown ? AffiliationBasis.Unknown : AffiliationBasis.ControlledSidePlot,
                 LocationKind=position==null ? ContactLocationKind.Unknown : ContactLocationKind.PositionEstimate,

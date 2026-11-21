@@ -18,6 +18,7 @@ public sealed class NativeBattlefieldTelemetry
         machine,stateName,waypointPoint,deployed,deployedValue,waypointActor,waypointPosition,waypointTolerance,subWaypoints,actorPosition,actorPositionValue;
     private readonly MethodInfo mapVehicle,mapType,instanceId,height,heading,stationDistance,currentTarget,route,toFeet,isLastWaypoint,waypointDistance;
     private readonly PlayerPlotSignalReader signals;
+    private readonly NativeAlignmentActivity alignmentActivity;
     private readonly Queue<BattlefieldEvent> events=new Queue<BattlefieldEvent>();
     private long sequence;
     private bool eventHookFault;
@@ -50,6 +51,7 @@ public sealed class NativeBattlefieldTelemetry
         machine=Bind(actor,"StateMachine");stateName=Bind(machine.ValueType,"CurrentStateName");
         route=Method(actor,"GetAllWaypointsGeoPositions",typeof(bool));waypointPoint=Bind(route.ReturnType.GetGenericArguments()[0],"Item1");
         signals=new PlayerPlotSignalReader(game,true);
+        alignmentActivity=new NativeAlignmentActivity(game);
     }
 
     private static Member Bind(Type type,string field)=>NativePlayerObservationSource.Bind(type,field);
@@ -86,10 +88,13 @@ public sealed class NativeBattlefieldTelemetry
                     state.OnStation=distance<=(float)tolerance.Read(actor)!;
                 else if (state.IsLeader==false) state.OnStation=false;
             }
-            object? currentOrder=orderValue.Read(order.Read(actor));
-            if (currentOrder!=null) state.ActivityTargetTrackId=Track(orderTarget.Read(currentOrder),side);
-            if (state.ActivityTargetTrackId==null && unit.PlatformControls?.Activity=="Aligning" && alignments.Read(actor) is IList tasks && tasks.Count>0 && tasks[0]!=null)
-                state.ActivityTargetTrackId=Track(alignmentTarget.Read(tasks[0]),side);
+            if (!alignmentActivity.TryRead(actor,target=>Track(target,side),state))
+            {
+                object? currentOrder=orderValue.Read(order.Read(actor));
+                if (currentOrder!=null) state.ActivityTargetTrackId=Track(orderTarget.Read(currentOrder),side);
+                if (state.ActivityTargetTrackId==null && unit.PlatformControls?.Activity=="Aligning" && alignments.Read(actor) is IList tasks && tasks.Count>0 && tasks[0]!=null)
+                    state.ActivityTargetTrackId=Track(alignmentTarget.Read(tasks[0]),side);
+            }
             unit.TacticalState=state;
         }
         signals.BeginCapture();

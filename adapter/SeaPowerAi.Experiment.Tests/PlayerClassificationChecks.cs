@@ -161,7 +161,8 @@ public static class PlayerClassificationChecks
             "admitted current passive-sonar signal preserves UI decimal precision and native tracking state");
         Check(!details.DetectionsKnown && details.Detections.Length==0,"unmapped observer reports are unknown, not known empty");
         manager.Signal=new SeaPower.IncomingSignalData {_sensorType=10,_incomingSignalValue=6.5};
-        Check(source.Capture().Observation!.Contacts[0].Details!.SignalStrengthDecibels==null,"ESM watts are not mislabeled as sonar dB");
+        details=source.Capture().Observation!.Contacts[0].Details!;
+        Check(details.SignalStrengthDecibels==null && details.EsmSignalWatts==6.5,"ESM watts are not mislabeled as sonar dB");
         track.IsDormant.Value=true;track.ReportedRelation=SeaPower.RelationsState.Neutral;
         details=source.Capture().Observation!.Contacts[0].Details!;
         Check(details.TrackState==ContactTrackState.Dormant && details.Identification==ContactIdentification.Classified,
@@ -181,6 +182,65 @@ public static class PlayerClassificationChecks
         Check(source.Capture().Observation!.Contacts[0].Details!.SignalStrengthDecibels==null,"shared report without signal cannot fall back to a local/old signal");
         SeaPower.SharedSensorPicture.Report=null;manager.Signal=null;
         Check(source.Capture().Observation!.Contacts[0].Details!.SignalStrengthDecibels==null,"missing current component never reuses formatted signal cache");
+        manager=PlayerReportedMotionChecks.Configure(side,track);
+        var observer=(SeaPower.ObjectBase)side._taskforceUnits[0]!;observer.Entity=new Unity.Entities.Entity(20);
+        manager.Buffers[(typeof(SeaPower.TrackBufferElement),track.Entity.Id)]=new Unity.Entities.DynamicBuffer<SeaPower.TrackBufferElement>(
+            new SeaPower.TrackBufferElement {Track=new Unity.Entities.Entity(21)},new SeaPower.TrackBufferElement {Track=new Unity.Entities.Entity(22)});
+        manager.Components[(typeof(SeaPower.TrackComponent),21)]=new SeaPower.TrackComponent {Source=observer.Entity,SensorType="SurfaceRadar",Epoch=new SeaPower.Epoch {Value=27},MaxAge=10};
+        manager.Components[(typeof(SeaPower.TrackComponent),22)]=new SeaPower.TrackComponent {Source=observer.Entity,SensorType="Stale Radar",Epoch=new SeaPower.Epoch {Value=1},MaxAge=10};
+        var sharedObserver=new Unity.Entities.Entity(23);
+        manager.Components[(typeof(SeaPower.SPObject),23)]=new SeaPower.SPObject {Object=new SeaPower.ObjectBase {Owned=false,IdentityName=new SeaPower.StringValue {Value="Published relay"}}};
+        var report=new SeaPower.SharedSensorReport {SourceObserver=sharedObserver,
+            Observations=new Unity.Entities.DynamicBuffer<SeaPower.SharedSensorObservation>(new SeaPower.SharedSensorObservation {SensorType="PassiveSonar",Epoch=new SeaPower.Epoch {Value=28},MaxAge=10})};
+        manager.Components[(typeof(SeaPower.SharedSensorFix),track.Entity.Id)]=new SeaPower.SharedSensorFix {HasReport=1,Report=report};
+        var projected=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(source.Capture().Observation!));
+        details=projected.Contacts[0].Details!;
+        Check(ContractValidation.Observation(projected,true)==null && details.DetectionsKnown && details.Detections.Length==2 && !details.DetectionsTruncated &&
+            details.Detections[0].ObserverActorId==projected.OwnUnits[0].ActorId && details.Detections[0].Source=="local" && details.Detections[0].AgeSimulationSeconds==3 &&
+            details.Detections[1].ObserverActorId==null && details.Detections[1].ObserverLabel=="Published relay" && details.Detections[1].Source=="shared" && details.Detections[1].AgeSimulationSeconds==2,
+            "admitted local and received reports preserve observer and their own epochs; stale rows are excluded");
+        var privateSource=new Unity.Entities.Entity(24);
+        manager.Components[(typeof(SeaPower.SPObject),24)]=new SeaPower.SPObject {Object=new SeaPower.ObjectBase {Owned=false,ThrowOnDisplayNameShort=true}};
+        manager.Components[(typeof(SeaPower.TrackComponent),25)]=new SeaPower.TrackComponent {Source=privateSource,SensorType="Self",Epoch=new SeaPower.Epoch {Value=29},MaxAge=10};
+        manager.Buffers[(typeof(SeaPower.TrackBufferElement),track.Entity.Id)]=new Unity.Entities.DynamicBuffer<SeaPower.TrackBufferElement>(
+            new SeaPower.TrackBufferElement {Track=new Unity.Entities.Entity(25)},new SeaPower.TrackBufferElement {Track=new Unity.Entities.Entity(21)});
+        report.SourceObserver=privateSource;
+        report.Observations=new Unity.Entities.DynamicBuffer<SeaPower.SharedSensorObservation>(new SeaPower.SharedSensorObservation {SensorType="Self",Epoch=new SeaPower.Epoch {Value=29},MaxAge=10});
+        manager.Components[(typeof(SeaPower.SharedSensorFix),track.Entity.Id)]=new SeaPower.SharedSensorFix {HasReport=1,Report=report};
+        var withoutSelf=source.Capture();
+        Check(withoutSelf.Observation?.Contacts[0].Details is ContactDetails filtered && filtered.DetectionsKnown && filtered.Detections.Length==1 &&
+            filtered.Detections[0].SensorLabel=="SurfaceRadar", "local and shared Self entries are rejected before private observer name access");
+        manager.Components[(typeof(SeaPower.DeleteVehicle),track.Entity.Id)]=new SeaPower.DeleteVehicle();
+        var lost=source.Capture().Observation!.Contacts[0];
+        Check(lost.Details!.TrackState==ContactTrackState.Lost && lost.Details.Detections.Length==0 && lost.ReportedMotion==null,
+            "explicit native delete state is lost, not a lingering detection, motion estimate or destruction event");
+        manager.Components.Remove((typeof(SeaPower.DeleteVehicle),track.Entity.Id));
+        manager.Components.Remove((typeof(SeaPower.SharedSensorFix),track.Entity.Id));
+        var bufferKey=(typeof(SeaPower.TrackBufferElement),track.Entity.Id);
+        var componentKey=(typeof(SeaPower.VehicleComponent),track.Entity.Id);
+        var component=(SeaPower.VehicleComponent)manager.Components[componentKey];
+        var slots=new SeaPower.TrackBufferElement[50];
+        manager.Buffers[bufferKey]=new Unity.Entities.DynamicBuffer<SeaPower.TrackBufferElement>(slots);
+        details=source.Capture().Observation!.Contacts[0].Details!;
+        Check(details.DetectionsKnown && details.Detections.Length==0 && !details.DetectionsTruncated && !details.DetectionsScanLimited,
+            "native ring padding alone doesn't mean observations were omitted");
+        slots[49].Track=new Unity.Entities.Entity(21);slots[0].Track=new Unity.Entities.Entity(26);
+        manager.Components[(typeof(SeaPower.TrackComponent),26)]=new SeaPower.TrackComponent {Source=observer.Entity,SensorType="Visual",Epoch=new SeaPower.Epoch {Value=29},MaxAge=10};
+        component.TrackBack=1;manager.Components[componentKey]=component;
+        details=source.Capture().Observation!.Contacts[0].Details!;
+        Check(details.Detections.Length==2 && details.Detections[0].SensorLabel=="Visual" && details.Detections[1].SensorLabel=="SurfaceRadar" &&
+            !details.DetectionsTruncated && !details.DetectionsScanLimited,"newest-first traversal wraps across the physical end and includes slots beyond 31");
+        for(int i=1;i<=8;i++)
+        {
+            slots[i].Track=new Unity.Entities.Entity(30+i);
+            manager.Components[(typeof(SeaPower.TrackComponent),30+i)]=new SeaPower.TrackComponent {Source=observer.Entity,SensorType="Sensor "+i,Epoch=new SeaPower.Epoch {Value=29},MaxAge=10};
+        }
+        component.TrackBack=9;manager.Components[componentKey]=component;
+        details=source.Capture().Observation!.Contacts[0].Details!;
+        Check(details.Detections.Length==8 && details.DetectionsTruncated && !details.DetectionsScanLimited,"only omitted eligible rows trigger the report cap flag");
+        manager.Buffers[bufferKey]=new Unity.Entities.DynamicBuffer<SeaPower.TrackBufferElement>(new SeaPower.TrackBufferElement[51]);
+        details=source.Capture().Observation!.Contacts[0].Details!;
+        Check(details.Detections.Length==0 && !details.DetectionsTruncated && details.DetectionsScanLimited,"a scan budget and the output row cap are independent");
         Unity.Entities.World.DefaultGameObjectInjectionWorld=null;
         Check(source.Capture().Observation!.Contacts[0].Details!.SignalStrengthDecibels==null,"missing ECS world remains unknown without creation or target fallback");
 
