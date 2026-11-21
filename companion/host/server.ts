@@ -23,6 +23,13 @@ const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'tex
 const settingsWrites=()=>({profiles,choices,provider:'github-copilot',providerContextMode:'model-managed',playEnabled:live.playEnabled});
 let matchProfiles:Settings=profiles,matchId:string|undefined,agent:ReturnType<typeof openTheater>|undefined;
 live.on('state',()=>{if(matchId===live.state.session)return;matchId=live.state.session;matchProfiles=structuredClone(profiles);const old=agent;agent=undefined;void old?.then(x=>x.close()).catch(()=>{});});
+let retryOpenAfter=0;
+// First advancing observation starts the opted-in session, even with no web client.
+live.on('snapshot',()=>{if(!live.playEnabled||!matchId||agent||!live.snapshot?.simulation_rate||Date.now()<retryOpenAfter)return;
+  const session=matchId,selected=matchProfiles;
+  const opening=(async()=>{if(!await models.checkAuth(provider))throw Error('Copilot sign-in required');if(live.state.session!==session||!live.playEnabled)throw Error('Match changed');return openTheater(live,data,models,provider,selected,session);})();agent=opening;
+  void opening.catch(()=>{if(agent===opening){agent=undefined;retryOpenAfter=Date.now()+15000;live.reportChat({event:'agent_failure',text:'Commander could not start; check sign-in and selected model.',session,thread:'Theater',simulation_s:live.snapshot?.simulation_s??0});}});
+});
 const listener=createServer(async(req,res)=>{
   try{
     const addr=listener.address();const host=`127.0.0.1:${typeof addr==='object'&&addr?addr.port:34731}`;

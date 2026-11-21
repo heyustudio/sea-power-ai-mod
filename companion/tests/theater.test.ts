@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';import {once} from 'node:events';
+import {mkdtemp,mkdir,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {openTheater,type ChatLine} from '../host/theater.ts';import {LiveSession} from '../host/live.ts';import {defaults} from '../shared/settings.ts';
 
@@ -19,4 +19,20 @@ test('a delegated Pi group sees only its units and cannot change another groupâ€
     await theater.send('Delegate inspection.','fixture-start');await report;
     assert.deepEqual(writes,['A']);const inspected=live.chat.find(x=>x.thread==='Survey'&&x.text==='read_player_report');assert.deepEqual(inspected?.data?.result.own_units.map((u:{id:string})=>u.id),['A']);
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('advancing snapshots wake an opted-in theater without a browser or a backlog of missed reviews',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-clock-')),session='clock-fixture';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Clock fixture',description:'',briefing:'',session};
+  const advance=(t:number,rate=1)=>{live.snapshot={simulation_s:t,simulation_rate:rate,snapshot_sequence:t,contacts:[],own_units:[]};live.emit('snapshot',live.snapshot);};advance(1);
+  const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+  let release!:()=>void,started!:()=>void;const hold=new Promise<void>(ok=>release=ok),first=new Promise<void>(ok=>started=ok);
+  fake.setResponses([async()=>{started();await hold;return fauxAssistantMessage('First review complete');},fauxAssistantMessage('Second review complete')]);
+  const nextReply=()=>new Promise<void>((ok,fail)=>{const timeout=setTimeout(()=>{live.off('chat',listener);fail(Error('No scheduled reply'));},4000);function listener(l:ChatLine){if(l.event==='agent_reply'){clearTimeout(timeout);live.off('chat',listener);ok();}}live.on('chat',listener);});
+  const theater=await openTheater(live,dir,models,'faux',defaults,session);try{
+    advance(10);live.playEnabled=true;advance(11,0);assert.equal(fake.state.callCount,0);
+    const r1=nextReply();advance(12);await first;advance(1813);release();await r1;
+    const r2=nextReply();advance(2200);await r2;
+    const prompts=live.chat.filter(l=>l.event==='agent_prompt');assert.deepEqual(prompts.map(p=>p.simulation_s),[12,2200]);assert.equal(fake.state.callCount,2);
+  }finally{release();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });

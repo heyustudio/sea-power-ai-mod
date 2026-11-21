@@ -5,6 +5,7 @@ import {Harness,createRegistry,defineTool,defineExtension,AssistantEntry,configu
 import {openNodeSqliteStorage} from '@earendil-works/pi-durable/storage/sqlite/node';
 import {obj,str,num,arr,opt} from '@earendil-works/pi-schema';
 import {ReportCursor} from '../shared/report-delta.ts';
+import {ReviewClock} from './review-clock.ts';
 import {readFile} from 'node:fs/promises';
 import type {Settings} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
@@ -28,10 +29,13 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const record=(event:ChatLine['event'],text:string,data?:Row,thread='Theater')=>{if(live.state.session!==session)return;live.reportChat({event,text,data,session,thread,simulation_s:live.snapshot?.simulation_s??0});};
   const result=(data:unknown)=>({output:[{type:'text' as const,text:JSON.stringify(data)}]});
   let harness:Harness,root:Conversation;
+  const clock=new ReviewClock();let stopped=false,dispatching=false;
   const role=(key:keyof Settings,instructions:string)=>{const m=models.getModel(provider,settings[key].model);if(!m)throw Error('Selected model unavailable');return roleAgent(settings,key,provider,m.contextWindow,instructions);};
   const current=async()=>((await harness.snapshot(assignments,root.id,ctx))?.items??[]);
   async function scope(id:ConversationId){const all=await current();const assignment=all.find(g=>g.id===id);if(!assignment&&id!==root.id)throw Error('Assignment ended');return {all,assignment,name:assignment?.name??'Theater'};}
-  async function deliver(c:Conversation,thread:string,text:string,id:string,sender:string){fresh();const submitted=await c.submit({type:'input',requestId:id,content:text,whenBusy:'followUp'},ctx);
+  async function deliver(c:Conversation,thread:string,text:string,id:string,sender:string,routine=false){const snapshot=fresh();if(stopped)throw Error('Theater stopped');
+    const submitted=await c.submit({type:'input',requestId:id,content:text,whenBusy:routine?'reject':'followUp'},ctx);
+    clock.schedule(c.id,snapshot.simulation_s,c.id===root.id?300:60);
     const config=settings[c.id===root.id?'theater':'subagents'];record('agent_prompt',text,{sender,submission:submitted.id,model:config.model,effort:config.effort},thread);
     void submitted.wait(ctx).then(async final=>{if(final.status!=='done'||final.type!=='input'){record('agent_failure',`Turn ended: ${final.status}`,undefined,thread);return;}
       const answer=await c.commit(tx=>tx.entry(AssistantEntry,final.answer),ctx);
@@ -67,6 +71,18 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   harness=await Harness.open(await openNodeSqliteStorage(join(data,'matches',session+'.sqlite')),{models,registry},ctx);
   try{
     root=await harness.root(ctx,{agent:{...role('theater',instructions),extensions:[groupTools,theaterTools]}});
-    return {close:()=>harness.close(ctx),send:(text:string,id:string)=>deliver(root,'Theater',text,id,'Operator')};
+    async function tick(){
+      if(stopped||dispatching||!live.playEnabled||live.state.session!==session)return;
+      const snap=live.snapshot;if(!snap||snap.simulation_rate<=0)return;dispatching=true;
+      try{const roster=await current();const targets=[{id:root.id,name:'Theater',interval:300},...roster.map(g=>({id:g.id,name:g.name,interval:60}))];
+        for(const target of targets){if(!clock.due(target.id,snap.simulation_s,target.interval))continue;
+          const c=target.id===root.id?root:await harness.conversation(target.id,ctx);if(!c||stopped||!live.playEnabled)continue;
+          try{await deliver(c,target.name,'Scheduled mission review. Read the current player-side changes. Keep valid assignments and orders running; issue changes only when needed.','review-'+c.id+'-'+snap.snapshot_sequence,'Mission clock',true);}
+          catch(e){if((e as Error).name!=='ConversationBusy'&&!stopped)record('agent_failure','Scheduled review deferred',undefined,target.name);}
+        }
+      }finally{dispatching=false;}
+    }
+    const onSnapshot=()=>{void tick().catch(()=>{if(!stopped)record('agent_failure','Scheduled review unavailable');});};live.on('snapshot',onSnapshot);
+    return {close:async()=>{stopped=true;live.off('snapshot',onSnapshot);await harness.close(ctx);},send:(text:string,id:string)=>deliver(root,'Theater',text,id,'Operator')};
   }catch(e){await harness.close(ctx);throw e;}
 }
