@@ -12,6 +12,8 @@ The original Python implementation and CLI are in the [MVP archive](archive/mvp-
 
 **Return to station.** When a unit’s report shows `formation.can_return_to_station`, its commander can call `return_to_station` with `actor_id` and the current `link_id`. Sea Power replaces that follower’s waypoint queue with the approach to its assigned station. The tool returns the native receipt; later snapshots show `formation.following_formation` and `formation.on_station` separately. A follower can be following but still off station.
 
+**Aircraft recovery.** `return_to_base(actor_id, link_id)` requests stock recovery for an assigned aircraft whose current report shows `can_return_to_base`. Sea Power chooses its assigned owned deck or configured virtual recovery point. A `native_recovery_ordered_not_landed` receipt acknowledges the order. The companion bridge’s `recent_observed_landings` lists timestamped physical landing completions by actor ID, including an assigned aircraft that has since left the roster. A deck in use, an absent aircraft, and virtual recovery alone do not establish a physical landing.
+
 **Waypoint programs.** The theater or the unit’s assigned group can call `submit_waypoint_program` with the current `link_id`, an `actor_id`, an immutable `program_id`, and ordered steps. For example:
 
 ```json

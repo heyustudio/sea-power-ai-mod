@@ -124,6 +124,8 @@ public sealed class NativeBattlefieldTelemetry
 
     public void NoteEventHookFault()=>eventHookFault=true;
 
+    public void RecordAircraftLanded(string actorId)=>Add("own_aircraft_landed",null,null,actorId,null);
+
     public void RecordWaypointFinish(object task,NativeSurfaceNavigation navigation)
     {
         // AttackAtWaypoint also calls OnFinished, including paths that do not arrive.
