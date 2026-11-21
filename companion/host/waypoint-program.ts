@@ -5,8 +5,9 @@ import type {LiveSession} from './live.ts';
 import type {Row} from '../shared/replay.ts';
 
 const point=obj({latitude_deg:num(),longitude_deg:num()});
+const areaCenter=obj({kind:lit('area_center'),area_id:str()});
 const relative=obj({kind:lit('relative_actor'),reference_actor_id:str(),bearing_deg:num(),distance_nmi:num(),bearing_frame:oneOf(['true','heading']),hold_station:bool()});
-const destination=union([point,relative]);
+const destination=union([point,relative,areaCenter]);
 const step=union([
   obj({op:lit('navigate'),result:str(),destination}),
   obj({op:lit('wait_arrival'),ref:str(),radius_nmi:opt(num())}),
@@ -18,13 +19,19 @@ type Point=Static<typeof point>;
 type Destination=Static<typeof destination>;
 type Phase='ready'|'admitting'|'waiting'|'holding'|'releasing'|'complete'|'interrupted'|'unknown';
 type Run={plan:WaypointPlan;owner:number;thread:string;scene:number;pc:number;phase:Phase;reason:string;
-  resource?:{ref:string;command:string;point:Destination;task?:string;arrived:boolean;retired:boolean};
+  resource?:{ref:string;command:string;point:Point|Static<typeof relative>;task?:string;arrived:boolean;retired:boolean};
   releaseHold?:boolean;pending?:string;afterSequence:number;afterTime:number};
 type Summary=ReturnType<typeof summary>;
 function summary(r:Run){return {program_id:r.plan.program_id,actor_id:r.plan.actor_id,thread:r.thread,step:r.pc,phase:r.phase,reason:r.reason};}
 const terminal=(p:Phase)=>p==='complete'||p==='unknown'||p==='interrupted';
 const isRelative=(d:Destination):d is Static<typeof relative>=>'kind' in d&&d.kind==='relative_actor';
+const isArea=(d:Destination):d is Static<typeof areaCenter>=>'kind' in d&&d.kind==='area_center';
 function validPoint(p:Point){return Number.isFinite(p?.latitude_deg)&&Math.abs(p.latitude_deg)<=90&&Number.isFinite(p?.longitude_deg)&&Math.abs(p.longitude_deg)<=180;}
+function publishedCenter(s:Row,id:string):Point|undefined{
+  const areas=s.mission_areas;if(areas?.known!==true)return;
+  const p=areas.entries.find((a:Row)=>a.area_id===id)?.center;
+  if(validPoint(p))return {latitude_deg:p.latitude_deg,longitude_deg:p.longitude_deg};
+}
 function within(p:Point,d:Point,r:number){if(!validPoint(p))return false;
   const rad=Math.PI/180,a=Math.sin((d.latitude_deg-p.latitude_deg)*rad/2)**2+Math.cos(p.latitude_deg*rad)*Math.cos(d.latitude_deg*rad)*Math.sin((d.longitude_deg-p.longitude_deg)*rad/2)**2;
   return 2*3440.065*Math.asin(Math.sqrt(Math.max(0,Math.min(1,a))))<=r;}
@@ -38,7 +45,8 @@ function validate(plan:WaypointPlan){
       if(isRelative(d)){
         if(d.reference_actor_id===plan.actor_id||!d.reference_actor_id.trim()||!Number.isFinite(d.bearing_deg)||d.bearing_deg<0||d.bearing_deg>=360||
           !Number.isFinite(d.distance_nmi)||d.distance_nmi<=0||d.distance_nmi>100||!['true','heading'].includes(d.bearing_frame)||typeof d.hold_station!=='boolean')throw Error('Invalid relative waypoint');
-      }else if(!validPoint(d))throw Error('Invalid absolute waypoint');
+      }else if(isArea(d)){if(!d.area_id.trim())throw Error('Provide a published area ID');}
+      else if(!validPoint(d))throw Error('Invalid absolute waypoint');
       resource=s.result;names.add(resource);
     }
     else {if(!resource||resource!==s.ref)throw Error('Use an earlier, unreleased navigate result from this program');
@@ -76,8 +84,11 @@ export class WaypointPrograms {
     if(this.closed||!this.live.playEnabled||this.live.state.session!==this.session||!snap||plan.link_id!==snap.session_id||!snap.own_units.some((u:Row)=>u.actor_id===plan.actor_id))throw Error('A current owned actor, link and Play with AI are required');
     const row=this.db.prepare('SELECT state FROM routes WHERE owner=? AND id=?').get(owner,plan.program_id);
     if(row){const prior=JSON.parse(String(row.state)) as Run;if(JSON.stringify(prior.plan)!==JSON.stringify(plan))throw Error('Program ID already belongs to a different plan');return summary(prior);}
-    for(const s of plan.steps)if(s.op==='navigate'&&isRelative(s.destination)){
-      const anchor=s.destination.reference_actor_id;if(!snap.own_units.some((u:Row)=>u.actor_id===anchor))throw Error('Relative reference must be another currently owned unit');}
+    for(const s of plan.steps)if(s.op==='navigate'){
+      const d=s.destination;
+      if(isRelative(d)&&!snap.own_units.some((u:Row)=>u.actor_id===d.reference_actor_id))throw Error('Relative reference must be another currently owned unit');
+      if(isArea(d)&&!publishedCenter(snap,d.area_id))throw Error(`Area center unavailable: ${d.area_id}`);
+    }
     if(this.busy(plan.actor_id))throw Error('Unit already has an active navigation program');
     const r:Run={owner,thread,plan:structuredClone(plan),scene:snap.scene_generation,pc:0,phase:'ready',reason:'submitted',afterSequence:-1,afterTime:-1};
     this.active.set(plan.actor_id,r);this.save(r,'ready','submitted');this.advance(r);return summary(r);
@@ -140,7 +151,9 @@ export class WaypointPrograms {
       }
       if(step.op==='navigate'){
         if(!this.live.movementCredit())return;
-        const d=step.destination;
+        // Keep the ID in the plan, but retain the exact dispatched point for arrival checks.
+        const dest=step.destination,d=isArea(dest)?publishedCenter(s,dest.area_id):dest;
+        if(!d){this.save(r,'interrupted','area_center_unavailable_before_dispatch');return;}
         if(isRelative(d)&&!s.own_units.some((unit:Row)=>unit.actor_id===d.reference_actor_id)){this.save(r,'interrupted','relative_anchor_unavailable_before_dispatch');return;}
         const id=randomUUID();r.resource={ref:step.result,command:id,point:d,arrived:false,retired:false};r.pending=id;r.afterSequence=s.snapshot_sequence;
         this.save(r,'admitting','navigate_dispatched');this.issue(r,isRelative(d)?{kind:1,navigation_policy:1,relative_waypoint:{reference_actor_id:d.reference_actor_id,

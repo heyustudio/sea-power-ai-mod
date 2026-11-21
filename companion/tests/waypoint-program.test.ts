@@ -67,6 +67,37 @@ test('native retirement is an idempotent release; disappearance alone is not arr
 const station={kind:'relative_actor',reference_actor_id:otherActor,bearing_deg:90,distance_nmi:2,bearing_frame:'heading',hold_station:true} as const;
 const holdPlan:WaypointPlan={program_id:'moving-station',actor_id:actor,link_id:link,steps:[{op:'navigate',result:'station',destination:station}]};
 
+test('queued area legs resolve on dispatch and wait for evidence at the dispatched waypoint',{timeout:10000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-area-waypoint-')),live=new LiveSession(dir,dir);
+  const bridge=await fixtureBridge(live,dir);let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
+  try{
+    const area='area-7',point=(lon:number)=>({latitude_deg:50,longitude_deg:lon}),boat=point(4);
+    const frame=(n:number,id:string,center:typeof boat,tasks:string[])=>({...sight(n,boat,tasks.map(task)),mission_areas:{known:true,reason_code:'native_side_area_centers',
+      entries:[{area_id:id,label:'Survey',moving:true,completed:n>=3,center}]}});
+    await bridge.observation(frame(1,area,point(2),[]));live.playEnabled=true;
+    const ref={kind:'area_center',area_id:area} as const;
+    const leg=(result:string,d:typeof destination|typeof ref):WaypointPlan['steps']=>[
+      {op:'navigate',result,destination:d},{op:'wait_arrival',ref:result,radius_nmi:.1},{op:'release',ref:result}];
+    const program:WaypointPlan={...plan,program_id:'area-route',steps:[...leg('first',destination),...leg('survey',ref),...leg('revisit',ref)]};
+    const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+    fake.setResponses([fauxAssistantMessage(fauxToolCall('submit_waypoint_program',program),{stopReason:'toolUse'}),fauxAssistantMessage('Route submitted.')]);
+    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Submit the survey route.','area-waypoint-fixture');
+    const status=()=>live.chat.filter(l=>l.text==='waypoint_program').at(-1)?.data;
+    const first=await bridge.command();assert.deepEqual(first.waypoints,[destination]);await bridge.receipt(feedback(first,3,'first-task',1,'native_waypoint_task_admitted'));
+    await bridge.observation(frame(2,area,point(3),['first-task']));await bridge.receipt(feedback(first,8,'first-task',2,'native_waypoint_arrival_confirmed'));
+    const survey=await bridge.command();assert.equal(survey.source_snapshot_sequence,2);assert.equal(survey.actor_id,actor);assert.deepEqual(survey.waypoints,[point(3)]);
+    await bridge.receipt(feedback(survey,3,'survey-task',2,'native_waypoint_task_admitted'));
+    // The published center moves onto the boat after dispatch. Neither coincidence, area completion nor task admission releases the wait.
+    await bridge.observation(frame(3,area,boat,['survey-task']));assert.equal(status()?.phase,'waiting');assert.equal(status()?.step,4);
+    await bridge.observation(frame(4,'replacement-id',boat,['survey-task']));assert.equal(status()?.phase,'waiting');
+    await bridge.receipt(feedback(survey,8,'survey-task',4,'native_waypoint_arrival_confirmed'));
+    assert.ok(live.chat.some(l=>l.text==='waypoint_program'&&l.data?.step===5&&l.data.reason==='native_arrival'));
+    assert.equal(status()?.step,6);assert.equal(status()?.phase,'interrupted');assert.equal(status()?.reason,'area_center_unavailable_before_dispatch');
+    live.close();await bridge.assertNoMoreCommandsAfterClose();
+    t.diagnostic('Queued at 2°E; sent 3°E from snapshot 2. Center moved to boat at 4°E; wait ended only on survey-task arrival. Same label, missing area ID: 0 revisit commands.');
+  }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+});
+
 test('relative arrival tracks the native active point; only the station owner can release its handle',async()=>{
   const live=new LiveSession('unused','unused');live.playEnabled=true;live.state={phase:'live',title:'Fixture',briefing:'',description:'',session:'fixture'};
   live.snapshot=sight(1,destination,[]);const routes=new WaypointPrograms(live,'fixture',':memory:');

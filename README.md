@@ -40,6 +40,8 @@ On the live chart and in snapshot replay, a bearing sector appears as a dashed f
 
 The host runs the sequence while the agent is free to do other work. `radius_nmi` uses the unit’s observed distance to its waypoint; omit it to wait for confirmed native arrival. Release uses the task handle from the named navigation result and skips cancellation if native feedback confirms the task was already retired. The owner can inspect `waypoint_program_status` without restarting the route. An unfinished program reopened on a new attachment is reported as unknown and is not resent.
 
+A `navigate` destination such as `{"kind":"area_center","area_id":"area-7"}` uses an ID from `mission_areas.by_id`. When that leg runs, the host sends the latest published center as a fixed waypoint. If the area is unavailable then, the program stops before sending the leg. Later center movements do not move that waypoint or satisfy `wait_arrival`.
+
 **Following another owned unit.** A `navigate` step can instead use a relative destination:
 
 ```json
