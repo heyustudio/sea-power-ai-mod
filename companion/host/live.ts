@@ -7,6 +7,7 @@ import {presetsFor,verticalSetting,type VerticalAction} from './vertical.ts';
 import {canReturnToStation} from './formation.ts';
 import {canReturnToBase} from './recovery.ts';
 import {canSetSilentRunning} from './silent-running.ts';
+import {canSetDoctrine,type Doctrine} from './doctrine.ts';
 import {cancellableOnDeck,checkStandbySelection,readyOnDeck} from './deck.ts';
 
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(homedir(),'.local/share/Steam/steamapps/common/Sea Power'));
@@ -46,6 +47,9 @@ export class LiveSession extends EventEmitter{
   setSilentRunning(session:string,actor:string,state:'on'|'off',thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'silent-running',setting_value:state});
   }
+  setDoctrine(session:string,actor:string,value:Doctrine,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'set-doctrine',setting_value:value});
+  }
   returnToStation(session:string,actor:string,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'return-to-station',setting_value:'start'});
   }
@@ -66,6 +70,7 @@ export class LiveSession extends EventEmitter{
     {kind:1;navigation_policy:1;relative_waypoint:{reference_actor_id:string;bearing_deg:number;distance_nmi:number;rotate_with_reference:boolean;hold_station:boolean}}|{kind:3;target_task_id:string}|
     {kind:7;setting_id:'launch-aircraft';setting_value:'start';aircraft_id:string;loadout_id:string;aircraft_count:number}|
     {kind:7;setting_id:'silent-running';setting_value:'on'|'off'}|
+    {kind:7;setting_id:'set-doctrine';setting_value:Doctrine}|
     {kind:7;setting_id:'height-preset'|'depth-preset'|'launch-prepared-aircraft'|'cancel-launch';setting_value:string}|{kind:7;setting_id:'return-to-station'|'return-to-base';setting_value:'start'}):Promise<Row>{
     const row=this.snapshot,unit=row?.own_units.find((u:Row)=>u.actor_id===actor);
     if(!this.playEnabled||!this.wire||!row||this.state.session!==session||linkId!==row.session_id||row.simulation_rate===0||Date.now()-(this.state.capturedAt??0)>10000)throw Error('Live command session is not ready; read a fresh report');
@@ -74,6 +79,8 @@ export class LiveSession extends EventEmitter{
     if(body.kind===7){
       if(body.setting_id==='silent-running'){
         if(!canSetSilentRunning(unit))throw Error('Silent running unavailable for this unit');
+      }else if(body.setting_id==='set-doctrine'){
+        if(!canSetDoctrine(unit))throw Error('Doctrine setting unavailable for this unit');
       }else if(body.setting_id==='return-to-station'){
         if(!canReturnToStation(unit))throw Error('Return to station requires a current follower advertising return_to_station');
       }else if(body.setting_id==='return-to-base'){
