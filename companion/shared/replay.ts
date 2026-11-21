@@ -3,7 +3,7 @@ import {reportedDomain,type Domain,type Affiliation} from './ntds.ts';
 export type Row = Record<string, any>;
 export type Coord = [number, number];
 export type Plot = { id: string; label: string; position?: Coord; color: string; kind: string; domain:Domain; affiliation:Affiliation; heading?: number;
-  route?: Coord[]; bearing?: { origin: Coord; degrees: number }; ellipse?: { major: number; minor: number; angle: number } };
+  route?: Coord[]; bearing?: { origin: Coord; degrees: number; halfWidthDeg?:number; displayRangeNmi?:number }; ellipse?: { major: number; minor: number; angle: number } };
 export type Mark = { time: number; scene: number; label: string; kind: string; offset: number; length: number; thread: string };
 export type Snapshot = Pick<Mark, 'time'|'scene'|'offset'|'length'>;
 export type Trace = { snapshots: Snapshot[]; marks: Mark[]; skipped: number; end: number; scenes: number[] };
@@ -76,8 +76,15 @@ export function snapshotPlot(row: Row): Plot[] {
       p.position=coord(c.position_estimate);
       const e=c.uncertainty_ellipse;
       if (e) p.ellipse={major:e.semi_major_nmi,minor:e.semi_minor_nmi,angle:e.major_axis_true_deg};
-    } else if (c.location_kind===2) {
-      const origin=owned.get(c.bearing_from_actor_id); if (origin && Number.isFinite(c.bearing_deg)) p.bearing={origin,degrees:c.bearing_deg};
+    } else {
+      // The stock bridge publishes its map fan with Unknown location and its own reported vertex.
+      const s=c.bearing_sector,vertex=coord(s?.origin_estimate);
+      if(vertex&&Number.isFinite(s.bearing_true_deg)&&s.half_width_deg>0&&s.half_width_deg<=180){
+        p.bearing={origin:vertex,degrees:s.bearing_true_deg,halfWidthDeg:s.half_width_deg,
+          ...(Number.isFinite(s.display_range_nmi)&&s.display_range_nmi>0?{displayRangeNmi:s.display_range_nmi}:{})};
+      }else if(c.location_kind===2){
+        const origin=owned.get(c.bearing_from_actor_id); if (origin && Number.isFinite(c.bearing_deg)) p.bearing={origin,degrees:c.bearing_deg};
+      }
     }
     units.push(p);
   }
