@@ -1,0 +1,60 @@
+import {EventEmitter} from 'node:events';import {createWriteStream,type WriteStream} from 'node:fs';
+import {readdir,readFile,link,rm,writeFile,stat,mkdir,realpath} from 'node:fs/promises';import {join,resolve,sep} from 'node:path';import {homedir} from 'node:os';import {randomUUID} from 'node:crypto';
+import {receiveBridge} from './wire.ts';import type {Row} from '../shared/replay.ts';
+
+export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(homedir(),'.local/share/Steam/steamapps/common/Sea Power'));
+export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number};
+export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
+// Sea Power publishes valid player units at t=0 while the pre-play briefing is still on screen.
+// Once the native clock has advanced, a subsequent pause is an ordinary live pause.
+export function missionStarted(row:Row,previous:Row|undefined){return row.simulation_s>0 ||
+  (!!previous && previous.session_id===row.session_id && previous.scene_generation===row.scene_generation);}
+async function pane(game:string,raw:string){
+  const original=join(game,'Sea Power_Data/StreamingAssets/original');const rel=raw.replaceAll('\\','/').replace(/^.*\/StreamingAssets\/original\//i,'');
+  if(!/^(?:missions|campaigns)\/.+\.ini$/i.test(rel))return '';
+  try{const base=await realpath(original);const path=await realpath(resolve(base,rel.slice(0,-4)+'_briefing','BriefingText_en.xml'));if(!path.startsWith(base+sep)||(await stat(path)).size>131072)return '';
+    const xml=await readFile(path,'utf8');const blocks=[...xml.matchAll(/<TextBlock\b([^>]*?)(?:\/>|>([\s\S]*?)<\/TextBlock>)/g)].map(m=>{const attr=m[1].match(/\bText="([^"]*)"/);return (attr?.[1]??m[2]??'').replace(/<Run\b[^>]*?\bText="([^"]*)"[^>]*\/>/g,'$1').replace(/<LineBreak\s*\/>/g,'\n').replace(/<[^>]*>/g,'').trim();});return blocks.filter(Boolean).join('\n\n').replace(/&(?:amp|lt|gt|quot|apos|#10|#xA);/g,x=>({'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&apos;':"'",'&#10;':'\n','&#xA;':'\n'})[x]!).slice(0,8192);
+  }catch{return '';}
+}
+
+export class LiveSession extends EventEmitter{
+  state:LiveState={phase:'waiting',title:'',description:'',briefing:''};snapshot:Row|undefined;profile:Row|undefined;
+  private game:string;private root:string;private data:string;private timer?:NodeJS.Timeout;private working=false;private ended=false;private directory='';private preview='';private nonce='';private offerAt=0;
+  private wire?:Awaited<ReturnType<typeof receiveBridge>>;private trace?:WriteStream;private traceGap=0;
+  constructor(game:string,data:string){super();this.game=game;this.root=join(game,'BepInEx/config/SeaPowerCompanion');this.data=data;}
+  start(){void this.scan();this.timer=setInterval(()=>void this.scan(),900);this.timer.unref();}
+  close(){this.ended=true;clearInterval(this.timer);this.drop();}
+  private setState(change:Partial<LiveState>){this.state={...this.state,...change};this.emit('state',this.state);}
+  private drop(){this.wire?.close();this.wire=undefined;this.snapshot=undefined;this.profile=undefined;this.trace?.end();this.trace=undefined;this.traceGap=0;}
+  private record(row:Row){const out=this.trace;if(!out)return;if(out.writableNeedDrain){this.traceGap++;return;}
+    if(this.traceGap){out.write(JSON.stringify({event:'recording_gap',omitted:this.traceGap,simulation_s:row.simulation_s})+'\n');this.traceGap=0;}out.write(JSON.stringify(row)+'\n');}
+  async scan(){if(this.working||this.ended)return;this.working=true;
+    try{
+      let dirs;try{dirs=await readdir(this.root,{withFileTypes:true});}catch{dirs=[] as import('node:fs').Dirent<string>[];}
+      let best='',newest=Date.now()-12000;
+      for(const d of dirs){if(!d.isDirectory()||!/^\w{32}$/.test(d.name))continue;const dir=join(this.root,d.name);try{const m=(await stat(join(dir,'preview'))).mtimeMs;if(m>newest){best=dir;newest=m;}}catch{}}
+      if(!best){if(this.directory){this.drop();this.directory='';this.preview='';this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined});}return;}
+      if(best!==this.directory){this.drop();this.nonce='';this.preview='';this.directory=best;this.setState({phase:'menu',title:'',description:'',briefing:'',side:undefined,session:undefined,error:undefined,capturedAt:undefined});}
+      const text=await readFile(join(best,'preview'),'utf8');if(text!==this.preview){const [phase,title='',description='',file='']=text.split('\n').map(s=>decodeURIComponent(s));const briefing=await pane(this.game,file);
+        this.preview=text;this.setState({phase:this.snapshot?this.state.phase:phase==='selected'||phase==='briefing'?phase:'menu',title,description,briefing});}
+      let ready='';try{ready=(await readFile(join(best,'ready'),'utf8')).trim();}catch{}if(this.ended)return;
+      if(this.wire&&!this.profile&&ready===this.nonce&&Date.now()-this.offerAt>15000){this.drop();this.nonce='';}
+      if(this.wire||!(/^[a-f0-9]{32}$/.test(ready))||ready===this.nonce)return;
+      await mkdir(join(this.data,'matches'),{recursive:true,mode:0o700});
+      this.wire=await receiveBridge((kind,row)=>this.frame(kind,row),reason=>{this.drop();this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined,error:reason});});
+      this.nonce=ready;this.offerAt=Date.now();const dest=join(best,'request-'+ready),tmp=join(best,'.offer-'+randomUUID());
+      try{await writeFile(tmp,`${this.wire.port}\n${this.wire.key.toString('base64')}\noff\n`,{mode:0o600,flag:'wx'});await link(tmp,dest);}catch{this.drop();}finally{await rm(tmp,{force:true});}
+    }catch(e){if(!this.state.error)this.setState({error:'Companion discovery unavailable'});}finally{this.working=false;}
+  }
+  private frame(kind:number,row:Row){
+    if(kind===1){if(row.game_assembly_sha256!==stockHash||row.role!==1||!row.controlled_side_id)throw Error('unexpected game profile');this.profile=row;return;}
+    if(kind===2){if(!this.profile||row.execution_profile_id!==this.profile.profile_id||!Number.isFinite(row.simulation_s)||!Array.isArray(row.own_units)||!Array.isArray(row.contacts))throw Error('observation without current player profile');
+      if(!missionStarted(row,this.snapshot)){if(this.state.phase!=='briefing')this.setState({phase:'briefing'});return;}
+      if(!this.trace&&!this.snapshot){const session=randomUUID();const out=createWriteStream(join(this.data,'matches',session+'.jsonl'),{flags:'wx',mode:0o600});this.trace=out;
+        out.on('error',()=>{if(this.trace===out){this.trace=undefined;this.setState({error:'Recording unavailable; live view continues'});}});
+        this.record({terra_trace_format:1,event:'companion_session',title:this.state.title,side:this.profile.controlled_side_id});this.setState({session});}
+      this.snapshot=row;this.record(row);this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};this.emit('snapshot',row);return;}
+    if(kind===4){this.record(row);this.emit('receipt',row);}
+    if(kind===5){this.record(row);this.snapshot=undefined;this.profile=undefined;this.trace?.end();this.trace=undefined;this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined});}
+  }
+}

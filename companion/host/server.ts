@@ -1,13 +1,15 @@
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve, extname, sep } from 'node:path';
 import { copilotModels,provider } from './copilot.ts';
 import { defaults, validSettings, type Settings } from '../shared/settings.ts';
+import {LiveSession,gamePath} from './live.ts';
 
 const root=fileURLToPath(new URL('../../dist/companion/',import.meta.url));
 const data=resolve(process.env.COMPANION_DATA_DIR || '.companion');
+const live=new LiveSession(gamePath(),data);
 const models=copilotModels();
 const choices=models.getModels('github-copilot').map(m=>({id:m.id,name:m.name,contextWindow:m.contextWindow,
   efforts:m.thinkingLevelMap ? Object.entries(m.thinkingLevelMap).filter(([,v])=>v!==null).map(([k])=>k) : ['default']}));
@@ -22,7 +24,15 @@ const listener=createServer(async(req,res)=>{
     if(req.headers.host!==host){res.writeHead(403).end();return;}
     const url=new URL(req.url??'/',`http://${host}`);res.setHeader('X-Content-Type-Options','nosniff');
     const json=(v:unknown)=>{res.setHeader('Content-Type','application/json');res.setHeader('Cache-Control','no-store');res.end(JSON.stringify(v));};
-    if(req.method==='GET' && url.pathname==='/api/status'){json({phase:'offline',mode:'replay',liveBridge:false,copilotConfigured:!!await models.checkAuth(provider)});return;}
+    if(req.method==='GET' && url.pathname==='/api/status'){json({...live.state,liveBridge:!!live.profile,copilotConfigured:!!await models.checkAuth(provider),snapshotSequence:live.snapshot?.snapshot_sequence});return;}
+    if(req.method==='GET' && url.pathname==='/api/events'){
+      res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','Connection':'keep-alive'});
+      const send=(kind:string,value:unknown)=>{if(res.writableEnded)return;if(res.writableLength>1024*1024){res.end();return;}res.write(`event: ${kind}\ndata: ${JSON.stringify(value)}\n\n`);};
+      const state=()=>send('state',live.state);const frame=()=>send('snapshot',{state:live.state,snapshot:live.snapshot});
+      live.on('state',state);live.on('snapshot',frame);res.on('close',()=>{live.off('state',state);live.off('snapshot',frame);});state();if(live.snapshot)frame();return;
+    }
+    if(req.method==='GET'&&url.pathname==='/api/matches'){let files:string[]=[];try{files=await readdir(resolve(data,'matches'));}catch{}json(await Promise.all(files.filter(x=>/^[\da-f-]{36}\.jsonl$/.test(x)).map(async file=>({id:file.slice(0,-6),created:(await stat(resolve(data,'matches',file))).birthtimeMs}))));return;}
+    if(req.method==='GET'&&/^\/api\/matches\/[\da-f-]{36}$/.test(url.pathname)){const file=resolve(data,'matches',url.pathname.slice(13)+'.jsonl');let size;try{size=(await stat(file)).size;}catch{res.writeHead(404).end();return;}res.writeHead(200,{'Content-Type':'application/x-ndjson','Content-Length':size});if(!size){res.end();return;}const stream=createReadStream(file,{end:size-1});res.on('close',()=>stream.destroy());stream.on('error',()=>res.destroy());stream.pipe(res);return;}
     if(url.pathname==='/api/settings'){
       if(req.method==='GET'){json(settingsWrites());return;}
       if(req.method==='PUT' && (!req.headers.origin||req.headers.origin===`http://${host}`) && req.headers['content-type']?.startsWith('application/json')){
@@ -40,4 +50,5 @@ const listener=createServer(async(req,res)=>{
   }catch{if(!res.headersSent)res.writeHead(500);res.end('Companion request failed');}
 });
 listener.on('error',e=>{console.error('Companion could not listen:',e.message);process.exitCode=1;});
-listener.listen(Number(process.env.COMPANION_PORT??34731),'127.0.0.1',()=>{const addr=listener.address();console.log(`Sea Power Commander: http://127.0.0.1:${typeof addr==='object'&&addr?.port}/`);});
+listener.listen(Number(process.env.COMPANION_PORT??34731),'127.0.0.1',()=>{live.start();const addr=listener.address();console.log(`Sea Power Commander: http://127.0.0.1:${typeof addr==='object'&&addr?.port}/`);});
+process.once('SIGTERM',()=>{live.close();listener.close();listener.closeAllConnections();});

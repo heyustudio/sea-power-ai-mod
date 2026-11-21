@@ -8,6 +8,12 @@ For live provider checks, run `npm run copilot:login` in your own terminal and c
 
 The original Python implementation and CLI are in the [MVP archive](archive/mvp-python/README.md). Historical Python commands below refer to that directory. The active adapter and canonical native action catalog remain at the repository root.
 
+### Live chart on Linux / Proton
+
+With the game stopped, build `adapter/SeaPowerAi.PlayerBridge/SeaPowerAi.PlayerBridge.csproj` in Release against the installed game (`GameDir`) and BepInEx core (`BepInExDir`). Point `COMPANION_BEPINEX` at the staged BepInEx distribution (the folder containing `winhttp.dll`); set `SEA_POWER_GAME_DIR` if the installation is not in the default Steam library. Run `npm run bridge -- install --live` once, then `npm start` and `npm run bridge -- launch --live`. The latter sets Proton’s loader override for that launch only. Previously configured Steam launches that already load BepInEx work with the same opt-in marker.
+
+Select **Live** in the companion. Scenario selection publishes the title, description and available English briefing text. The game can load its units while the opening briefing is on screen; the live chart waits for simulation advancement. Snapshots are recorded under `.companion/matches/` with the browser open or closed and can be reopened in **Sessions**. To remove the installation, exit Sea Power normally and run `npm run bridge -- remove --live` from the same directory. It only removes exact manifest files. Imported replays do not require a plugin.
+
 Private development of a model-assisted commander for **Sea Power: Naval Combat in the Missile Age**, for personal gameplay.
 
 This is a private hobby project, not a production or broad-distribution effort. Prefer simple implementation, targeted checks and occasional compact CI over defensive scaffolding and exhaustive validation campaigns.
