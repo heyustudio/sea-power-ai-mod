@@ -1,0 +1,30 @@
+import {closeSync,existsSync,mkdirSync,openSync,readFileSync,readSync,readdirSync,renameSync,rmSync,statSync,writeFileSync,writeSync} from 'node:fs';
+import {join} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {withReviewDefaults,type Settings} from '../shared/settings.ts';
+import type {Row} from '../shared/replay.ts';
+
+const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+/** Old bridges cannot attest to continuity. Keep those captures separate. */
+export function matchIdForProfile(profile:Row){
+  const key=profile.native_settings?.find((s:Row)=>s.code==='companion_match_id'&&s.known===true)?.value;
+  return typeof key==='string'&&uuid.test(key)?key:randomUUID();
+}
+export function freezeProfiles(dir:string,id:string,defaults:Settings):Settings{
+  const path=join(dir,id+'.profiles.json');if(existsSync(path))return withReviewDefaults(JSON.parse(readFileSync(path,'utf8')));
+  const tmp=path+'.tmp';writeFileSync(tmp,JSON.stringify(defaults),{mode:0o600});renameSync(tmp,path);return structuredClone(defaults);
+}
+export function reconnectTrace(path:string){
+  // A killed process may leave one partial JSONL record. Preserve it for inspection
+  // and start new records on their own lines; no scan of a long match is required.
+  if(!existsSync(path)||!statSync(path).size)return false;
+  const fd=openSync(path,'a+');try{const byte=Buffer.alloc(1);readSync(fd,byte,0,1,statSync(path).size-1);if(byte[0]!==10)writeSync(fd,'\n');}finally{closeSync(fd);}return true;
+}
+/** Small write-ahead record for unacknowledged calls, independent of Pi or replay backpressure. */
+export class PendingOrders {
+  private readonly dir:string;
+  constructor(dir:string,session:string){this.dir=join(dir,session+'.pending');mkdirSync(this.dir,{recursive:true,mode:0o700});}
+  issue(id:string,data:Row){if(!uuid.test(id))throw Error('Invalid local order ID');const tmp=join(this.dir,id+'.tmp');writeFileSync(tmp,JSON.stringify(data),{mode:0o600});renameSync(tmp,join(this.dir,id));}
+  settle(id:string){if(uuid.test(id))rmSync(join(this.dir,id),{force:true});}
+  uncertain(){return readdirSync(this.dir).filter(id=>uuid.test(id)).map(id=>({command_id:id,...JSON.parse(readFileSync(join(this.dir,id),'utf8')),outcome:'unknown_after_disconnect'}));}
+}

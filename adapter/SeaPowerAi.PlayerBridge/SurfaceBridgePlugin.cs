@@ -27,6 +27,9 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private string? engagementMode;
     private string? actorName;
     private bool radioEnabled,ownedPlatform;
+    private string? companionRoot;
+    private volatile CompanionPreview? preview;
+    private readonly CompanionMatchIdentity companionIdentity=new CompanionMatchIdentity();
 
     // Exactly one link. Unity owns all mutable native state; the worker requests
     // stop, then waits for main-thread cleanup before accepting another ticket.
@@ -56,6 +59,14 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private void Awake()
     {
         string backend=Environment.GetEnvironmentVariable("SPAI_SURFACE_COMMANDS") ?? "";
+        // A normally launched game can opt in once via the private setup directory.
+        // The worker verifies its marker before loading any bindings or offering a link.
+        if(backend.Length==0 && Environment.GetEnvironmentVariable("SPAI_PLAYER_OBSERVER")!="yes")
+        {
+            companionRoot=Path.Combine(Paths.ConfigPath,"SeaPowerCompanion");
+            ownedPlatform=true;maximumSimulationRate=10;engagementMode=NativeSurfaceEngagement.PlatformMode;radioEnabled=true;
+            StartWorker();return;
+        }
         ownedPlatform=backend==NativeSurfaceNavigation.OwnedPlatformBackendCode;
         if ((!ownedPlatform && backend!=NativeSurfaceNavigation.BackendCode && backend!=NativeSurfaceNavigation.GroupBackendCode) ||
             Environment.GetEnvironmentVariable("SPAI_SURFACE_COMMAND_CONSENT")!="yes" || Environment.GetEnvironmentVariable("SPAI_PLAYER_OBSERVER")=="yes")
@@ -84,6 +95,10 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         if (!Path.IsPathRooted(stopFile)) {enabled=false;return;}
         linkDirectory=Environment.GetEnvironmentVariable("SPAI_SURFACE_LINK_DIRECTORY");
         if (linkDirectory!=null && (!ownedPlatform || !Path.IsPathRooted(linkDirectory))) {enabled=false;return;}
+        StartWorker();
+    }
+    private void StartWorker()
+    {
         Assembly? game=null;
         foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies()) if (assembly.GetName().Name=="Seapower-Scripts") game=assembly;
         if (game==null) {enabled=false;return;}
@@ -92,6 +107,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     }
     private void Update()
     {
+        preview?.Start();
         var link=active;if (link==null || link.Drained) return;
         double now=lifetime.Elapsed.TotalSeconds;
         if (link.WorkerStopReason is string workerReason) StopMain(link,workerReason);
@@ -182,6 +198,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     {link.Drained=true;link.Mailbox.CloseAfterPending();link.MainDrained.Set();}
     private void OnDestroy()
     {
+        preview?.Stop();
         gameClosing.Set();var link=active;
         if (link!=null && !link.Drained) {StopMain(link,"game_destroyed");DrainStopping(link,force:true);}
     }
@@ -194,6 +211,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         string phase="private_bootstrap";
         try
         {
+            if(companionRoot!=null && !File.Exists(Path.Combine(companionRoot,"enabled")))return;
             Logger.LogInfo("surface_bridge_worker_started"); // Bounded worker-only diagnostics; no secrets/payloads/native messages.
             string portText=Environment.GetEnvironmentVariable("SPAI_SURFACE_PORT") ?? "";
             string secret=Environment.GetEnvironmentVariable("SPAI_SURFACE_KEY") ?? "";
@@ -204,6 +222,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 hash=BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","").ToLowerInvariant();
             if (hash!=NativePlayerObservationSource.SupportedAssemblySha256 || game.ManifestModule.ModuleVersionId.ToString("D")!=NativePlayerObservationSource.SupportedModuleVersionId)
                 throw new InvalidDataException("unsupported_surface_assembly");
+            if(companionRoot!=null){linkDirectory=Path.Combine(companionRoot,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(linkDirectory);preview=new CompanionPreview(game,linkDirectory);}
             phase="initial_ticket";
             if (portText.Length!=0 || secret.Length!=0)
             {
@@ -244,6 +263,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         {
             while (!gameClosing.WaitOne(CommandTickMilliseconds))
             {
+                preview?.Publish(lifetime.ElapsedMilliseconds);
                 if (!File.Exists(request)) continue;
                 string[] lines;
                 try {lines=new FileInfo(request).Length<=128 ? File.ReadAllLines(request) : Array.Empty<string>();}
@@ -271,18 +291,19 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         bool published=false;
         try
         {
-            bool objectives=Environment.GetEnvironmentVariable("SPAI_SURFACE_OBJECTIVES")==PlayerMissionObjectivesReader.CapabilityCode;
-            bool briefing=Environment.GetEnvironmentVariable("SPAI_SURFACE_MISSION_BRIEFING")==NativeMissionBriefingReader.CapabilityCode;
+            bool objectives=companionRoot!=null || Environment.GetEnvironmentVariable("SPAI_SURFACE_OBJECTIVES")==PlayerMissionObjectivesReader.CapabilityCode;
+            bool briefing=companionRoot!=null || Environment.GetEnvironmentVariable("SPAI_SURFACE_MISSION_BRIEFING")==NativeMissionBriefingReader.CapabilityCode;
             link.Source=new NativePlayerObservationSource(game,Guid.NewGuid().ToString("N"),allowSurfaceCommands:true,capturePlayerObjectives:objectives,
-                captureMissionBriefing:briefing,surfaceEngagementMode:engagementMode,enableRadioIdentification:radioEnabled);
+                captureMissionBriefing:briefing,surfaceEngagementMode:engagementMode,enableRadioIdentification:radioEnabled,companionIdentity:companionRoot!=null?companionIdentity:null);
             link.Navigation=new NativeSurfaceNavigation(game,link.Source,requireExplicitSelection:true);
-            link.Engagement=engagementMode==null ? null : new NativeSurfaceEngagement(game,link.Source);
+            link.Engagement=engagementMode==null ? null : new NativeSurfaceEngagement(game,link.Source,deferToAirDefense:companionRoot!=null);
             link.Radio=radioEnabled ? new NativeRadioIdentification(game,link.Source) : null;
             link.Controls=ownedPlatform ? new NativePlatformControls(game,link.Source) : null;
             if (link.Controls!=null) link.Controls.Companion=new NativeCompanionOrders(game,link.Source);
             var battlefield=link.Controls==null ? null : new NativeBattlefieldTelemetry(game,link.Source);
             if (briefing || battlefield!=null) link.Hooks=new NativeBattlefieldHooks(game,battlefield,link.Navigation,
-                Environment.GetEnvironmentVariable("SPAI_SURFACE_DISMISS_MISSION_POPUPS")=="yes");
+                Environment.GetEnvironmentVariable("SPAI_SURFACE_DISMISS_MISSION_POPUPS")=="yes",companionRoot!=null?new NativeLandingObservation(game,link.Source):null,
+                companionRoot!=null?new NativeTakeoffObservation(game,link.Source):null);
             link.Broker=new SurfaceCommandBroker(link.Navigation,link.Engagement,link.Radio,link.Controls);
             phase="authenticated_transport_start";
             try {publisher=new SurfaceBridgePublisher(port,key,link.Broker,()=>lifetime.ElapsedMilliseconds);}
@@ -291,6 +312,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             active=link;published=true;phase="capture_transport";
             while (link.Mailbox.Take(out var capture,CommandTickMilliseconds))
             {
+                preview?.Publish(lifetime.ElapsedMilliseconds);
                 if (capture==null)
                 {
                     if (gameClosing.WaitOne(0)) break;

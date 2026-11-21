@@ -124,6 +124,9 @@ public sealed class NativeBattlefieldTelemetry
 
     public void NoteEventHookFault()=>eventHookFault=true;
 
+    public void RecordAircraftLanded(string actorId)=>Add("own_aircraft_landed",null,null,actorId,null);
+    public void RecordAircraftTakeoff(string actorId,string deckId)=>Add("own_aircraft_took_off",null,null,actorId,null,deckActorId:deckId);
+
     public void RecordWaypointFinish(object task,NativeSurfaceNavigation navigation)
     {
         // AttackAtWaypoint also calls OnFinished, including paths that do not arrive.
@@ -140,12 +143,12 @@ public sealed class NativeBattlefieldTelemetry
             null,null,actorId,null,ownedTask,source.Point(destination));
     }
 
-    private void Add(string kindName,object? shot,string? owner,string? actor,string? track,string? taskId=null,GeoPoint? waypoint=null)
+    private void Add(string kindName,object? shot,string? owner,string? actor,string? track,string? taskId=null,GeoPoint? waypoint=null,string? deckActorId=null)
     {
         if (events.Count==64) events.Dequeue();
         string? weaponName=shot!=null && ammo.Read(shot) is object data ? Display(name.Read(data)) : null;
         events.Enqueue(new BattlefieldEvent {Sequence=++sequence,Kind=kindName,SimulationSeconds=source.CurrentSimulationSeconds,
-            ShotId=shot!=null ? ShotId(shot) : null,WeaponName=weaponName,LauncherId=owner,ActorId=actor,TrackId=track,TaskId=taskId,Waypoint=waypoint});
+            ShotId=shot!=null ? ShotId(shot) : null,WeaponName=weaponName,LauncherId=owner,ActorId=actor,TrackId=track,TaskId=taskId,Waypoint=waypoint,DeckActorId=deckActorId});
     }
 
     public void RecordLaunch(object side,object shot)

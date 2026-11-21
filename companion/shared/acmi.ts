@@ -1,0 +1,46 @@
+import { Gunzip, Unzip, UnzipInflate } from 'fflate';
+import { at, colors, type Plot } from './replay.ts';
+import {recorderDomain} from './ntds.ts';
+
+type State = {time:number; name?:string; color?:string; type?:string; lon?:number; lat?:number; deleted?:boolean};
+export type Recording = {tracks: Map<string,State[]>; start:number; end:number};
+
+// Read the subset emitted by the game: sparse T updates, reference coordinates,
+// escaped property values and removals. Store per-object histories, not world copies.
+export async function readAcmi(blob: Blob): Promise<Recording> {
+  const tracks = new Map<string,State[]>(); let time=0, start=Infinity,end=0, lon0=0,lat0=0,header=false;
+  let pending='', continuation=''; const decoder=new TextDecoder();
+  function line(s:string) {
+    s=continuation+s.replace(/\r$/,''); continuation='';
+    if (s.endsWith('\\')) { continuation=s.slice(0,-1)+'\n'; return; }
+    if (!header && s.trim()) { if (!/^FileType=text\/acmi\/tacview$/i.test(s.trim())) throw Error('Not a Tacview text recording.'); header=true;return; }
+    if (s.startsWith('#')) { const n=Number(s.slice(1)); if (Number.isFinite(n)) {time=n;start=Math.min(start,time);end=Math.max(end,time);} return; }
+    if (s.startsWith('-')) {const history=tracks.get(s.slice(1)); if(history) history.push({time,deleted:true});return;}
+    const comma=s.indexOf(','); if(comma<1)return;
+    const id=s.slice(0,comma);let history=tracks.get(id);const prev=history?.at(-1);
+    const state:State=prev && !prev.deleted?{...prev,time}:{time};let changed=false;
+    for (const pair of s.slice(comma+1).match(/(?:\\.|[^,\\])+/gs) ?? []) {
+      const at=pair.indexOf('=');if(at<1)continue;
+      const k=pair.slice(0,at),v=pair.slice(at+1).replace(/\\([\\,])/g,'$1');
+      if(id==='0') {if(k==='ReferenceLongitude')lon0=Number(v)||0;if(k==='ReferenceLatitude')lat0=Number(v)||0;continue;}
+      if(k==='T') {const [x,y]=v.split('|');if(x && Number.isFinite(+x))state.lon=+x+lon0;if(y && Number.isFinite(+y))state.lat=+y+lat0;changed=true;}
+      if(k==='Name'||k==='CallSign') {if(v)state.name=v;changed=true;}
+      if(k==='Type'){state.type=v;changed=true;}
+      if(k==='Color'){state.color=v;changed=true;}
+    }
+    if(changed) {if(!history) tracks.set(id,history=[]);if(history.at(-1)?.time===time)history[history.length-1]=state;else history.push(state);}
+  }
+  function chunk(b:Uint8Array,final=false){pending+=decoder.decode(b,{stream:!final});let i;while((i=pending.indexOf('\n'))!==-1){line(pending.slice(0,i));pending=pending.slice(i+1);}if(final && pending)line(pending);}
+  const prefix=new Uint8Array(await blob.slice(0,4).arrayBuffer());let feed=(b:Uint8Array,final:boolean)=>chunk(b,final);
+  if(prefix[0]===31 && prefix[1]===139){const z=new Gunzip(chunk);feed=(b,f)=>z.push(b,f);}
+  else if(prefix[0]===80&&prefix[1]===75){let found=false;const z=new Unzip(file=>{if(!found&&/\.acmi$/i.test(file.name)){found=true;file.ondata=(err,b,f)=>{if(err)throw err;chunk(b,f);};file.start();}});z.register(UnzipInflate);feed=(b,f)=>z.push(b,f);}
+  const reader=blob.stream().getReader();try {for(;;){const {value,done}=await reader.read();if(done)break;feed(value,false);}feed(new Uint8Array(),true);}finally{reader.releaseLock();}
+  if(!header||!tracks.size)throw Error('No supported ACMI tracks.');return {tracks,start:Number.isFinite(start)?start:0,end};
+}
+export function acmiPlot(recording:Recording,time:number):Plot[]{
+  const out:Plot[]=[];if(time<recording.start||time>recording.end)return out;
+  for(const [id,rows] of recording.tracks){const s=at(rows,time);if(!s||s.deleted||s.lon===undefined||s.lat===undefined)continue;
+    const affiliation=({blue:'friendly',red:'hostile',green:'neutral'} as const)[s.color?.toLowerCase() as 'blue'|'red'|'green']??'unknown';
+    out.push({id:`acmi:${id}`,label:s.name||id,position:[s.lon,s.lat],kind:s.type||'Recorded object',domain:recorderDomain(s.type),affiliation,color:colors[affiliation]});}
+  return out;
+}

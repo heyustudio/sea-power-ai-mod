@@ -39,8 +39,23 @@ namespace SeaPowerAi.Experiment.Tests
             var after=source.Capture();
             Check(after.State==CaptureState.Fault && after.Observation==null && after.Profile==null && after.SceneGeneration>before.SceneGeneration,label);
         }
+        private static void CompanionReconnect()
+        {
+            var side=World();var second=new SeaPower.Vessel();side._taskforceUnits.Add(second);
+            var identity=new CompanionMatchIdentity();
+            NativePlayerObservationSource Connect(string wire)=>new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),wire,companionIdentity:identity);
+            string Match(PlayerCapture capture)=>Array.Find(capture.Profile!.NativeSettings,s=>s.Code=="companion_match_id")!.Value!;
+            var first=Connect("link-a").Capture();var before=first.Observation!;
+            side._taskforceUnits.RemoveAt(0);side._taskforceUnits.Add(new SeaPower.Submarine());
+            var nextSource=Connect("link-b");var next=nextSource.Capture();var after=next.Observation!;
+            Check(Match(first)==Match(next) && after.SnapshotSequence>before.SnapshotSequence && after.SessionId!=before.SessionId && after.ExecutionProfileId!=before.ExecutionProfileId,"same running mission survives a fresh wire link without restoring old command authority");
+            Check(after.OwnUnits[0].ActorId==before.OwnUnits[1].ActorId && after.OwnUnits[1].ActorId!=before.OwnUnits[0].ActorId,"reordered and replaced unit references do not inherit another assignment");
+            SeaPower.GameTime.missionElapsedTime=1;Check(Match(nextSource.Capture())!=Match(first),"rewind starts a new companion match");
+            var newSide=World();Check(!ReferenceEquals(side,newSide) && Match(Connect("link-c").Capture())!=Match(first),"reloading the same scenario does not resume its old match");
+        }
         public static void Run()
         {
+            CompanionReconnect();
             var side=World();var source=Source();var result=source.Capture();var observation=result.Observation!;
             Check(result.State==CaptureState.Snapshot && ContractValidation.Observation(observation,true)==null,"sanitized snapshot validates");
             Check(ContractValidation.Profile(result.Profile)==null,"resolved read-only profile validates");
@@ -323,6 +338,7 @@ namespace SeaPower
         public int Side {get;set;}=1;
         public Unity.Entities.Entity Entity {get;}=new Unity.Entities.Entity(10);
         public IList _taskforceUnits=new ArrayList();
+        public IList _taskforceWeapons=new ArrayList();
         public PlottingTable PlottingTable=new PlottingTable();
     }
     public sealed class PlottingTable
@@ -381,6 +397,7 @@ namespace SeaPower
         public UnitFormation? Formation {get;set;}
         public bool IsFormationLeader=>ReferenceEquals(Formation?.LeaderStation?.UnitObject,this);
         public bool IsDestroyed {get;set;}
+        public bool isAirTarget()=>this is Aircraft or Helicopter or Missile;
         public bool IsLanding {get;set;}
         public string _flightDeckState="";
         public ObjectBase? HomeBase;
@@ -396,8 +413,6 @@ namespace SeaPower
         public ReferenceValue<object> CourseCommand {get;}=new ReferenceValue<object>();
         public UserRootNode _userRoot;
         public GeoPosition? CommandPosition {get;set;}
-        public GeoPosition? JamPoint;
-        public void CeaseOffensiveJamming()=>JamPoint=null;
         public ReferenceValue<Order> CurrentOrder {get;}=new ReferenceValue<Order> {Value=new Order()};
         public System.Collections.Generic.Dictionary<string,Ammunition> AmmunitionNameToAmmunitionDictionary {get;}=new System.Collections.Generic.Dictionary<string,Ammunition>();
         public System.Collections.Generic.Dictionary<string,int> AmmunitionAmountDictionary {get;}=new System.Collections.Generic.Dictionary<string,int>();

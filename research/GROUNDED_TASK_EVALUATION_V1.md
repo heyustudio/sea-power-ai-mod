@@ -95,7 +95,7 @@ The practical next step is a minimal player-side observation/command adapter and
 
 ## Artifacts and reproduction
 
-- Fixtures: `evaluation/grounded_tasks.py`; experiment design and commands: [evaluation/README.md](../evaluation/README.md).
+- Fixtures: `evaluation/grounded_tasks.py`; experiment design and commands: [evaluation/README.md](../archive/mvp-python/evaluation/README.md).
 - Runner: `tools/evaluate_grounded_tasks.py`; quota-paced resume/orchestration: `tools/run_grounded_evaluation.py`.
 - Artifact verifier/report generator: `tools/summarize_grounded_evaluation.py` (no network or credential access).
 - Local ignored artifacts: `artifacts/grounded-v1/registration.json`, `development.json` (partial original), `development_complete.json`, `validation.json`, `selection.json`, `heldout.json`, and transport summary.

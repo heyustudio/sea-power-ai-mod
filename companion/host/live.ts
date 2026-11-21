@@ -1,0 +1,245 @@
+import {EventEmitter} from 'node:events';import {createWriteStream,type WriteStream} from 'node:fs';
+import {readdir,readFile,link,rm,writeFile,stat,mkdir,realpath} from 'node:fs/promises';import {join,resolve,sep} from 'node:path';import {homedir} from 'node:os';import {randomUUID} from 'node:crypto';
+import {receiveBridge} from './wire.ts';import type {Row} from '../shared/replay.ts';
+import {updateChat,type ChatLine} from '../shared/chat.ts';
+import {PendingOrders,matchIdForProfile,reconnectTrace} from './match-files.ts';
+import {presetsFor,verticalSetting,type VerticalAction} from './vertical.ts';
+import {canReturnToStation} from './formation.ts';
+import {canReturnToBase} from './recovery.ts';
+import {storeCommand,type NativeOrder,type StoreBody} from './native-orders.ts';
+import {canRadioIdentify,radioBatchLimit} from './radio.ts';
+import {canCancelAction,canMarkContact,canVisualIdentify,reportedContactPoint,type MarkAffiliation} from './contacts.ts';
+import {canSetSilentRunning} from './silent-running.ts';
+import {canSetDoctrine,type Doctrine} from './doctrine.ts';
+import {canJam,emconReport,snorkelReport,type EmconState,type SnorkelAction} from './platform-switches.ts';
+import {resolvePoint,type Point,type PointRef} from './point-ref.ts';
+import {isRadarRole,isSensorPowerId,radarRoleReport,sensorPowerReport,type PowerState,type RadarRole} from './sensor-power.ts';
+import {isSonarModeId,sonarModeReport,type SonarMode,type SonarModeId} from './sonar-mode.ts';
+import {isDeviceId,towedArrayReport,type ArrayAction,type DeviceId} from './towed-array.ts';
+import {cancellableOnDeck,checkStandbySelection,readyOnDeck} from './deck.ts';
+
+export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(homedir(),'.local/share/Steam/steamapps/common/Sea Power'));
+export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number};
+export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
+// Sea Power publishes valid player units at t=0 while the pre-play briefing is still on screen.
+// Once the native clock has advanced, a subsequent pause is an ordinary live pause.
+export function missionStarted(row:Row,previous:Row|undefined){return row.simulation_s>0 ||
+  (!!previous && previous.session_id===row.session_id && previous.scene_generation===row.scene_generation);}
+async function pane(game:string,raw:string){
+  const original=join(game,'Sea Power_Data/StreamingAssets/original');const rel=raw.replaceAll('\\','/').replace(/^.*\/StreamingAssets\/original\//i,'');
+  if(!/^(?:missions|campaigns)\/.+\.ini$/i.test(rel))return '';
+  try{const base=await realpath(original);const path=await realpath(resolve(base,rel.slice(0,-4)+'_briefing','BriefingText_en.xml'));if(!path.startsWith(base+sep)||(await stat(path)).size>131072)return '';
+    const xml=await readFile(path,'utf8');const blocks=[...xml.matchAll(/<TextBlock\b([^>]*?)(?:\/>|>([\s\S]*?)<\/TextBlock>)/g)].map(m=>{const attr=m[1].match(/\bText="([^"]*)"/);return (attr?.[1]??m[2]??'').replace(/<Run\b[^>]*?\bText="([^"]*)"[^>]*\/>/g,'$1').replace(/<LineBreak\s*\/>/g,'\n').replace(/<[^>]*>/g,'').trim();});return blocks.filter(Boolean).join('\n\n').replace(/&(?:amp|lt|gt|quot|apos|#10|#xA);/g,x=>({'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&apos;':"'",'&#10;':'\n','&#xA;':'\n'})[x]!).slice(0,8192);
+  }catch{return '';}
+}
+
+export class LiveSession extends EventEmitter{
+  state:LiveState={phase:'waiting',title:'',description:'',briefing:''};snapshot:Row|undefined;profile:Row|undefined;
+  private game:string;private root:string;private data:string;private timer?:NodeJS.Timeout;private working=false;private ended=false;private directory='';private preview='';private nonce='';private offerAt=0;
+  private wire?:Awaited<ReturnType<typeof receiveBridge>>;private trace?:WriteStream;private traceGap=0;
+  chat:ChatLine[]=[];
+  playEnabled=false;
+  private journal?:PendingOrders;
+  pendingRecovery:Row[]=[];
+  private outstanding=new Map<string,{resolve:(r:Row)=>void;order:Row}>();
+  // Suppress a second send while observations still show the old queue state.
+  // These records track issued commands, never ownership of a deck task.
+  private deckRequests=new Map<string,{actor:string;launchId:string;list:'pending_groups'|'owned_pending'}>();
+  movementCredit(){return this.outstanding.size<4;}
+  unconfirmedOrders(){return [...this.pendingRecovery,...Array.from(this.outstanding.values(),entry=>entry.order)];}
+  issueNativeOrder(session:string,actor:string,order:NativeOrder,thread:string,linkId:string){
+    if(!this.snapshot)throw Error('No current game observation');
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),storeCommand(this.snapshot,actor,order));
+  }
+  radioIdentify(session:string,actor:string,tracks:string[],thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:6,track_ids:tracks});
+  }
+  markContact(session:string,actor:string,track:string,affiliation:MarkAffiliation,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'mark-contact',track_id:track,setting_value:affiliation});
+  }
+  visualIdentify(session:string,actor:string,track:string,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'visual-identify',track_id:track,setting_value:'start'});
+  }
+  jamPoint(session:string,actor:string,destination:PointRef,thread:string,linkId:string){
+    const fixed=this.snapshot&&resolvePoint(this.snapshot,destination);
+    if(!fixed)throw Error('Jam point requires valid coordinates or a current published point');
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'jam-point',setting_value:'start',waypoints:[fixed]});
+  }
+  cancelAction(session:string,actor:string,action:'visual_identify'|'jam',thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'cancel-action',setting_value:action});
+  }
+  setUnitSpeed(session:string,actor:string,knots:number,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:2,speed_knots:knots});
+  }
+  setVerticalPreset(session:string,actor:string,action:VerticalAction,preset:string,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:verticalSetting[action],setting_value:preset});
+  }
+  setSilentRunning(session:string,actor:string,state:'on'|'off',thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'silent-running',setting_value:state});
+  }
+  setDoctrine(session:string,actor:string,value:Doctrine,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'set-doctrine',setting_value:value});
+  }
+  setEmcon(session:string,actor:string,state:EmconState,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'emcon',setting_value:state});
+  }
+  setSnorkel(session:string,actor:string,state:SnorkelAction,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'snorkel',setting_value:state});
+  }
+  setSensorPower(session:string,actor:string,settingId:string,state:PowerState,thread:string,linkId:string){
+    if(!isSensorPowerId(settingId))throw Error('Not a sensor power setting ID');
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:settingId,setting_value:state});
+  }
+  setRadarRole(session:string,actor:string,role:RadarRole,state:PowerState,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:role,setting_value:state});
+  }
+  setSonarMode(session:string,actor:string,id:string,mode:SonarMode,thread:string,linkId:string){
+    if(!isSonarModeId(id))throw Error('Not a sonar mode setting ID');
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:id,setting_value:mode});
+  }
+  setTowedArray(session:string,actor:string,id:string,state:ArrayAction,thread:string,linkId:string){
+    if(!isDeviceId(id))throw Error('Not an individual sensor device ID');
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:id,setting_value:state});
+  }
+  returnToStation(session:string,actor:string,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'return-to-station',setting_value:'start'});
+  }
+  returnToBase(session:string,actor:string,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'return-to-base',setting_value:'start'});
+  }
+  launchAircraft(session:string,actor:string,aircraftId:string,loadoutId:string,count:number,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'launch-aircraft',setting_value:'start',aircraft_id:aircraftId,loadout_id:loadoutId,aircraft_count:count});
+  }
+  launchPreparedAircraft(session:string,actor:string,launchId:string,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'launch-prepared-aircraft',setting_value:launchId});
+  }
+  cancelPendingLaunch(session:string,actor:string,launchId:string,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'cancel-launch',setting_value:launchId});
+  }
+  async issueMovement(session:string,actor:string,thread:string,linkId:string,id:string,
+    body:StoreBody|{kind:6;track_ids:string[]}|{kind:2;speed_knots:number}|{kind:1;navigation_policy:1;waypoints:[{latitude_deg:number;longitude_deg:number}]}|
+    {kind:1;navigation_policy:1;relative_waypoint:{reference_actor_id:string;bearing_deg:number;distance_nmi:number;rotate_with_reference:boolean;hold_station:boolean}}|{kind:3;target_task_id:string}|
+    {kind:7;setting_id:'launch-aircraft';setting_value:'start';aircraft_id:string;loadout_id:string;aircraft_count:number}|
+    {kind:7;setting_id:'silent-running';setting_value:'on'|'off'}|
+    {kind:7;setting_id:'set-doctrine';setting_value:Doctrine}|
+    {kind:7;setting_id:'mark-contact';track_id:string;setting_value:MarkAffiliation}|
+    {kind:7;setting_id:'visual-identify';track_id:string;setting_value:'start'}|
+    {kind:7;setting_id:'jam-point';setting_value:'start';waypoints:[Point]}|
+    {kind:7;setting_id:'cancel-action';setting_value:'visual_identify'|'jam'}|
+    {kind:7;setting_id:'emcon';setting_value:EmconState}|
+    {kind:7;setting_id:'snorkel';setting_value:SnorkelAction}|
+    {kind:7;setting_id:`sensor-${string}`|RadarRole;setting_value:PowerState}|
+    {kind:7;setting_id:SonarModeId;setting_value:SonarMode}|
+    {kind:7;setting_id:DeviceId;setting_value:ArrayAction}|
+    {kind:7;setting_id:'height-preset'|'depth-preset'|'launch-prepared-aircraft'|'cancel-launch';setting_value:string}|{kind:7;setting_id:'return-to-station'|'return-to-base';setting_value:'start'}):Promise<Row>{
+    const row=this.snapshot,unit=row?.own_units.find((u:Row)=>u.actor_id===actor);
+    if(!this.playEnabled||!this.wire||!row||this.state.session!==session||linkId!==row.session_id||row.simulation_rate===0||Date.now()-(this.state.capturedAt??0)>10000)throw Error('Live command session is not ready; read a fresh report');
+    if(!unit)throw Error('Unit not currently owned');
+    if(body.kind===6){
+      if(!canRadioIdentify(unit))throw Error('Radio identification unavailable for this caller');
+      const tracks=body.track_ids;
+      if(!tracks.length||tracks.length>radioBatchLimit||new Set(tracks).size!==tracks.length)throw Error('Provide one to eight distinct track IDs');
+      if(!tracks.every(id=>row.contacts.some((c:Row)=>c.track_id===id)))throw Error('Radio request requires current player-side tracks');
+    }
+    let deckKey:string|undefined,deckRequest:{actor:string;launchId:string;list:'pending_groups'|'owned_pending'}|undefined;
+    if(body.kind===7){
+      if(body.setting_id==='silent-running'){
+        if(!canSetSilentRunning(unit))throw Error('Silent running unavailable for this unit');
+      }else if(body.setting_id==='mark-contact'){
+        if(!canMarkContact(unit))throw Error('Contact marking unavailable for this unit');
+        if(!row.contacts.some((c:Row)=>c.track_id===body.track_id))throw Error('Contact mark requires a current player-side track');
+      }else if(body.setting_id==='visual-identify'){
+        if(!canVisualIdentify(unit))throw Error('Visual identification unavailable for this unit');
+        if(!reportedContactPoint(row.contacts.find((c:Row)=>c.track_id===body.track_id)))throw Error('Visual identification requires a current position estimate for this track');
+      }else if(body.setting_id==='jam-point'){
+        if(!canJam(unit))throw Error('Point jamming unavailable for this unit');
+      }else if(body.setting_id==='cancel-action'){
+        if(!canCancelAction(unit))throw Error('No cancellable platform action advertised for this unit');
+      }else if(body.setting_id==='set-doctrine'){
+        if(!canSetDoctrine(unit))throw Error('Doctrine setting unavailable for this unit');
+      }else if(body.setting_id==='emcon'){
+        if(!emconReport(unit).emcon_choices.includes(body.setting_value))throw Error('EMCON choice unavailable for this unit');
+      }else if(body.setting_id==='snorkel'){
+        if(!snorkelReport(unit).snorkel_choices.includes(body.setting_value))throw Error('Snorkel choice unavailable for this unit');
+      }else if(isSonarModeId(body.setting_id)){
+        if(!sonarModeReport(unit).sonar_modes?.[body.setting_id]?.choices.some(v=>v===body.setting_value))throw Error('Sonar mode choice unavailable for this unit');
+      }else if(body.setting_id.startsWith('sensor-')){
+        if(body.setting_value==='deploy'||body.setting_value==='retract'){
+          if(!towedArrayReport(unit).towed_arrays?.[body.setting_id]?.choices.includes(body.setting_value))throw Error('Towed array choice unavailable for this unit');
+        }else if(!sensorPowerReport(unit).sensor_power?.[body.setting_id]?.choices.includes(body.setting_value as PowerState))throw Error('Sensor power choice unavailable for this unit');
+      }else if(isRadarRole(body.setting_id)){
+        if(!radarRoleReport(unit).radar_roles?.[body.setting_id]?.choices.some(v=>v===body.setting_value))throw Error('Radar role choice unavailable for this unit');
+      }else if(body.setting_id==='return-to-station'){
+        if(!canReturnToStation(unit))throw Error('Return to station requires a current follower advertising return_to_station');
+      }else if(body.setting_id==='return-to-base'){
+        if(!canReturnToBase(unit))throw Error('Stock recovery destination unavailable for this aircraft');
+      }else if(body.setting_id==='launch-aircraft'){
+        checkStandbySelection(unit,body.aircraft_id,body.loadout_id,body.aircraft_count);
+      }else if(body.setting_id==='launch-prepared-aircraft'||body.setting_id==='cancel-launch'){
+        const cancel=body.setting_id==='cancel-launch';
+        if(cancel&&!cancellableOnDeck(unit,body.setting_value))throw Error('No cancellable owned pending request with this ID on this deck');
+        if(!cancel&&!readyOnDeck(unit,body.setting_value))throw Error('Group is not ready and awaiting authorization on this deck');
+        deckKey=JSON.stringify([actor,body.setting_id,body.setting_value]);deckRequest={actor,launchId:body.setting_value,list:cancel?'owned_pending':'pending_groups'};
+        if(this.deckRequests.has(deckKey)||this.pendingRecovery.some(o=>o.actor_id===actor&&o.setting_id===body.setting_id&&o.setting_value===body.setting_value))throw Error(`${cancel?'Cancellation':'Authorization'} already sent; inspect deck observations`);
+      }else if(!presetsFor(unit,body.setting_id==='height-preset'?'set_height':'set_depth').some(p=>p.preset_id===body.setting_value))throw Error('Preset is not currently advertised for this action on this unit');
+    }
+    if(body.kind===2&&(unit.speed?.availability!==2||!Number.isFinite(body.speed_knots)))throw Error('Speed control unavailable for this unit');
+    if(body.kind===1&&(unit.navigation?.availability!==2||!(unit.maximum_waypoints>=1)))throw Error('Waypoint unavailable for this unit');
+    if('relative_waypoint' in body&&(body.relative_waypoint.reference_actor_id===actor||!row.own_units.some((u:Row)=>u.actor_id===body.relative_waypoint.reference_actor_id)))throw Error('Relative reference no longer available');
+    if(body.kind===3&&(unit.cancel_own_task?.availability!==2||!unit.owned_tasks_known||!unit.owned_tasks?.some((t:Row)=>[1,4,5].includes(t.kind)&&t.task_id===body.target_task_id)))throw Error('Exact owned task is not currently releasable');
+    if(this.outstanding.size>=4)throw Error('Native command queue busy');
+    const command:Row={...body,command_id:id,actor_id:actor,max_snapshot_wall_age_ms:10000,source_snapshot_sequence:row.snapshot_sequence,valid_until_sim_s:row.simulation_s+30};
+    for(const k of ['schema_version','session_id','scene_generation','objective_generation','execution_profile_id'])command[k]=row[k];
+    if(!this.journal)throw Error('No current match journal');const order={...body,actor_id:actor,thread,session_id:linkId,simulation_s:row.simulation_s};this.journal.issue(id,order);
+    const reply=new Promise<Row>(resolve=>this.outstanding.set(id,{resolve,order:{...order,command_id:id,outcome:'awaiting_native_receipt'}}));
+    this.record({event:'command_sent',thread,simulation_s:row.simulation_s,command});
+    try {this.wire.sendCommand(command);}catch(e){this.outstanding.delete(id);throw e;}
+    if(deckKey&&deckRequest)this.deckRequests.set(deckKey,deckRequest);
+    const timer=setTimeout(()=>{const pending=this.outstanding.get(id);if(!pending)return;
+      const receipt={command_id:id,outcome:'unknown',reason:'No application receipt; do not resend automatically'};this.pendingRecovery.push({...pending.order,...receipt});
+      this.outstanding.delete(id);pending.resolve(receipt);},15000);
+    try{const receipt=await reply;if(deckKey&&this.deckRequests.get(deckKey)===deckRequest&&(receipt.stage===10||receipt.stage===11))this.deckRequests.delete(deckKey);return receipt;}finally{clearTimeout(timer);}
+  }
+  reportChat(line:ChatLine){if(line.session!==this.state.session)return;this.chat=updateChat(this.chat,line);if(line.event!=='agent_partial')this.record(line);this.emit('chat',line);}
+  constructor(game:string,data:string){super();this.game=game;this.root=join(game,'BepInEx/config/SeaPowerCompanion');this.data=data;}
+  start(){void this.scan();this.timer=setInterval(()=>void this.scan(),900);this.timer.unref();}
+  close(){this.ended=true;clearInterval(this.timer);this.drop();}
+  private setState(change:Partial<LiveState>){this.state={...this.state,...change};this.emit('state',this.state);}
+  private drop(){this.wire?.close();this.wire=undefined;this.snapshot=undefined;this.profile=undefined;this.trace?.end();this.trace=undefined;this.traceGap=0;for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();}
+  private record(row:Row){const out=this.trace;if(!out)return;if(out.writableNeedDrain){this.traceGap++;return;}
+    if(this.traceGap){out.write(JSON.stringify({event:'recording_gap',omitted:this.traceGap,simulation_s:row.simulation_s})+'\n');this.traceGap=0;}out.write(JSON.stringify(row)+'\n');}
+  async scan(){if(this.working||this.ended)return;this.working=true;
+    try{
+      let dirs;try{dirs=await readdir(this.root,{withFileTypes:true});}catch{dirs=[] as import('node:fs').Dirent<string>[];}
+      let best='',newest=Date.now()-12000;
+      for(const d of dirs){if(!d.isDirectory()||!/^\w{32}$/.test(d.name))continue;const dir=join(this.root,d.name);try{const m=(await stat(join(dir,'preview'))).mtimeMs;if(m>newest){best=dir;newest=m;}}catch{}}
+      if(!best){if(this.directory){this.drop();this.directory='';this.preview='';this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined});}return;}
+      if(best!==this.directory){this.drop();this.nonce='';this.preview='';this.directory=best;this.setState({phase:'menu',title:'',description:'',briefing:'',side:undefined,session:undefined,error:undefined,capturedAt:undefined});}
+      const text=await readFile(join(best,'preview'),'utf8');if(text!==this.preview){const [phase,title='',description='',file='']=text.split('\n').map(s=>decodeURIComponent(s));const briefing=await pane(this.game,file);
+        this.preview=text;this.setState({phase:this.snapshot?this.state.phase:phase==='selected'||phase==='briefing'?phase:'menu',title,description,briefing});}
+      let ready='';try{ready=(await readFile(join(best,'ready'),'utf8')).trim();}catch{}if(this.ended)return;
+      if(this.wire&&!this.profile&&ready===this.nonce&&Date.now()-this.offerAt>15000){this.drop();this.nonce='';}
+      if(this.wire||!(/^[a-f0-9]{32}$/.test(ready))||ready===this.nonce)return;
+      await mkdir(join(this.data,'matches'),{recursive:true,mode:0o700});
+      this.wire=await receiveBridge((kind,row)=>this.frame(kind,row),reason=>{this.drop();this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined,error:reason});});
+      this.nonce=ready;this.offerAt=Date.now();const dest=join(best,'request-'+ready),tmp=join(best,'.offer-'+randomUUID());
+      try{await writeFile(tmp,`${this.wire.port}\n${this.wire.key.toString('base64')}\noff\n`,{mode:0o600,flag:'wx'});await link(tmp,dest);}catch{this.drop();}finally{await rm(tmp,{force:true});}
+    }catch(e){if(!this.state.error)this.setState({error:'Companion discovery unavailable'});}finally{this.working=false;}
+  }
+  private frame(kind:number,row:Row){
+    if(kind===1){if(row.game_assembly_sha256!==stockHash||row.role!==1||!row.controlled_side_id)throw Error('unexpected game profile');this.profile=row;return;}
+    if(kind===2){if(!this.profile||row.execution_profile_id!==this.profile.profile_id||!Number.isFinite(row.simulation_s)||!Array.isArray(row.own_units)||!Array.isArray(row.contacts))throw Error('observation without current player profile');
+      if(!missionStarted(row,this.snapshot)){if(this.state.phase!=='briefing')this.setState({phase:'briefing'});return;}
+      if(!this.trace&&!this.snapshot){this.chat=[];this.deckRequests.clear();const session=matchIdForProfile(this.profile),dir=join(this.data,'matches'),path=join(dir,session+'.jsonl');const resumed=reconnectTrace(path);const out=createWriteStream(path,{flags:'a',mode:0o600});this.trace=out;
+        this.journal=new PendingOrders(dir,session);this.pendingRecovery=this.journal.uncertain();
+        out.on('error',()=>{if(this.trace===out){this.trace=undefined;this.setState({error:'Recording unavailable; live view continues'});}});
+        this.record({terra_trace_format:1,event:resumed?'companion_reattach':'companion_session',title:this.state.title,side:this.profile.controlled_side_id,wire_session:row.session_id,uncertain_orders:this.pendingRecovery,simulation_s:row.simulation_s});this.setState({session,error:undefined});}
+      for(const [key,req] of this.deckRequests){const unit=row.own_units.find((u:Row)=>u.actor_id===req.actor),entries=unit?.tactical_state?.flight_deck?.[req.list];
+        if(!unit||(Array.isArray(entries)&&!entries.some((p:Row)=>p.launch_id===req.launchId)))this.deckRequests.delete(key);}
+      this.snapshot=row;this.record(row);this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};this.emit('snapshot',row);return;}
+    if(kind===4){this.record(row);if(row.stage>2){this.journal?.settle(row.command_id);this.outstanding.get(row.command_id)?.resolve(row);this.outstanding.delete(row.command_id);
+      if(this.pendingRecovery.length)this.pendingRecovery=this.pendingRecovery.filter(p=>p.command_id!==row.command_id);}
+      this.emit('receipt',row);}
+    if(kind===5){this.record(row);this.snapshot=undefined;this.profile=undefined;this.trace?.end();this.trace=undefined;this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined});}
+  }
+}

@@ -4,6 +4,8 @@
 !.env.example
 
 # Local experiment outputs and Python caches
+node_modules/
+.companion/
 artifacts/
 __pycache__/
 *.py[cod]

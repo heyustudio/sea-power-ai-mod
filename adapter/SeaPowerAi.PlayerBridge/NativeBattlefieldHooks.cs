@@ -15,15 +15,17 @@ internal sealed class NativeBattlefieldHooks
     private readonly Harmony harmony=new Harmony(PatchId);
     private readonly NativeBattlefieldTelemetry? telemetry;
     private readonly NativeSurfaceNavigation navigation;
+    private readonly NativeLandingObservation? landings;
+    private readonly NativeTakeoffObservation? takeoffs;
     private readonly bool dismiss;
     private readonly NativeMissionPopup popup;
     private readonly MethodInfo launch,hit,intercept,destruction,samed,ciwsed,failure,sonobuoyDeployment,waypointFinish;
     private readonly Queue<object> popupsToDismiss=new Queue<object>();
     private readonly Queue<MissionReport> published=new Queue<MissionReport>();
 
-    public NativeBattlefieldHooks(Assembly game,NativeBattlefieldTelemetry? telemetry,NativeSurfaceNavigation navigation,bool dismiss)
+    public NativeBattlefieldHooks(Assembly game,NativeBattlefieldTelemetry? telemetry,NativeSurfaceNavigation navigation,bool dismiss,NativeLandingObservation? landings=null,NativeTakeoffObservation? takeoffs=null)
     {
-        this.telemetry=telemetry;this.navigation=navigation;this.dismiss=dismiss;
+        this.telemetry=telemetry;this.navigation=navigation;this.dismiss=dismiss;this.landings=landings;this.takeoffs=takeoffs;
         Type reports=game.GetType("SeaPower.TaskforceWeaponReportExtensions",true)!;
         launch=Require(reports,"RecordWeaponLaunch");hit=Require(reports,"RecordWeaponHitUnit");
         samed=Require(reports,"RecordWeaponSamed");ciwsed=Require(reports,"RecordWeaponCiwsed");failure=Require(reports,"RecordWeaponFailure");
@@ -53,6 +55,8 @@ internal sealed class NativeBattlefieldHooks
             Hook(samed,nameof(OnOwnIntercepted));Hook(ciwsed,nameof(OnOwnIntercepted));Hook(failure,nameof(OnWeaponFailure));
             Hook(sonobuoyDeployment,nameof(BeforeSonobuoyDeployment),true);Hook(sonobuoyDeployment,nameof(OnSonobuoyDeployment));
             Hook(waypointFinish,nameof(BeforeWaypointFinish),true);
+            if(landings!=null)foreach(var exit in landings.Exits){Hook(exit,nameof(BeforeLandingExit),true);Hook(exit,nameof(AfterLandingExit));}
+            if(takeoffs!=null)foreach(var exit in takeoffs.Exits){Hook(exit,nameof(BeforeTakeoffExit),true);Hook(exit,nameof(AfterTakeoffExit));}
         }
         Hook(popup.Factory,nameof(OnPopup));
     }
@@ -102,6 +106,17 @@ internal sealed class NativeBattlefieldHooks
     private static void OnSonobuoyDeployment(object __instance,bool __state)
     {if (!__state) Try(h=>h.telemetry?.RecordSonobuoyDeployment(__instance));}
     private static void BeforeWaypointFinish(object __instance)=>Try(h=>h.telemetry?.RecordWaypointFinish(__instance,h.navigation));
+    private static void BeforeLandingExit(object __instance,out string? __state)
+    {
+        string? actor=null;Try(h=>actor=h.landings?.FinishedOwnedActor(__instance));__state=actor;
+    }
+    private static void AfterLandingExit(string? __state){if(__state!=null)Try(h=>h.telemetry?.RecordAircraftLanded(__state));}
+    private static void BeforeTakeoffExit(object __instance,out NativeTakeoffObservation.Start? __state)
+    {
+        NativeTakeoffObservation.Start? start=null;Try(h=>start=h.takeoffs?.Before(__instance));__state=start;
+    }
+    private static void AfterTakeoffExit(NativeTakeoffObservation.Start? __state)
+    {if(__state!=null)Try(h=>{if(h.takeoffs?.After(__state) is { } e)h.telemetry?.RecordAircraftTakeoff(e.Actor,e.Deck);});}
     private static void OnDestruction(object __instance,object __2)=>Try(h=>{
         if (__2.ToString()=="Destroyed") h.telemetry?.RecordDestruction(__instance);
     });

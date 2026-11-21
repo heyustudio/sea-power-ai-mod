@@ -48,6 +48,7 @@ public sealed class NativePlayerObservationSource
     private readonly string session;
     private readonly string profileNamespace;
     private readonly bool allowSurfaceCommands;
+    private readonly CompanionMatchIdentity? companionIdentity;
     private readonly PlayerMissionObjectivesReader? objectiveReader;
     private readonly NativeMissionBriefingReader? briefingReader;
     private readonly NativeMissionAreasReader? areaReader;
@@ -83,9 +84,10 @@ public sealed class NativePlayerObservationSource
 
     // The complete native read allowlist is resolved once. In particular there is NO binding for
     // Vehicle.Object/BaseObject/RealUnityPosition, Track.TrueTargetPosition, hidden targets or scripts.
-    public NativePlayerObservationSource(Assembly game, string sessionId,bool allowSurfaceCommands=false,bool capturePlayerObjectives=false,bool captureMissionBriefing=false,string? surfaceEngagementMode=null,bool enableRadioIdentification=false)
+    public NativePlayerObservationSource(Assembly game, string sessionId,bool allowSurfaceCommands=false,bool capturePlayerObjectives=false,bool captureMissionBriefing=false,string? surfaceEngagementMode=null,bool enableRadioIdentification=false,CompanionMatchIdentity? companionIdentity=null)
     {
         session=sessionId;
+        this.companionIdentity=companionIdentity;
         this.allowSurfaceCommands=allowSurfaceCommands;
         if (enableRadioIdentification && !allowSurfaceCommands) throw new ArgumentException("radio_requires_explicit_command_profile");
         RadioIdentificationEnabled=enableRadioIdentification;
@@ -272,6 +274,7 @@ public sealed class NativePlayerObservationSource
     internal double CurrentSimulationSeconds => Number(sim.Read());
     public double CurrentSimulationRate => (bool)paused.Invoke(null,null)! ? 0 : Number(compression.Read());
     internal string? OwnActorId(object? actor)=>actor!=null && actorIds.TryGetValue(actor,out string id) ? id : null;
+    internal string? CurrentOwnActorId(object actor)=>OwnActorId(actor) is string id && ReferenceEquals(ResolveControlledActor(generation,id),actor) ? id : null;
     internal object? AdmittedVehicle(string track)=>reportedContacts.TryGetValue(track,out object vehicle) ? vehicle : null;
     internal string? AdmittedTrackId(object? vehicle)
     {
@@ -367,13 +370,14 @@ public sealed class NativePlayerObservationSource
     {
         object? current=player.Read();
         if (current==null || !(bool)ready.Read()!)
-        {Clear();return new PlayerCapture(CaptureState.Waiting,"mission_unavailable",generation);}
+        {companionIdentity?.Invalidate();Clear();return new PlayerCapture(CaptureState.Waiting,"mission_unavailable",generation);}
         if ((bool)reactiveBool.Read(enemyControl.Read())!) throw new InvalidOperationException("enemy_control_enabled");
         object currentPlot=plot.Read(current) ?? throw new InvalidOperationException("missing_player_plot");
         if (!ReferenceEquals(plotSide.Read(currentPlot),current)) throw new InvalidOperationException("foreign_plot");
         double seconds=Number(sim.Read()),rate=CurrentSimulationRate;long currentTick=(long)tick.Read()!;
         int sideValue=Convert.ToInt32(side.Read(current),CultureInfo.InvariantCulture);
         if (seconds<0||rate<0||currentTick<0) throw new InvalidOperationException("invalid_clock");
+        companionIdentity?.Update(current,currentPlot,sideValue,seconds,currentTick);
         if (!ReferenceEquals(current,activeSide)||!ReferenceEquals(currentPlot,activePlot)||sideValue!=lastSide||seconds<lastSimulation||currentTick<lastTick)
         {
             Clear();generation=checked(generation+1);activeSide=current;activePlot=currentPlot;
@@ -403,6 +407,11 @@ public sealed class NativePlayerObservationSource
                         Value=classifications.NatoNamesEnabled==null ? null : classifications.NatoNamesEnabled==true ? "true" : "false"},
                     new NativeSetting {Code="unit_metadata_cache_version",Known=true,Value=metadataVersion.ToString(CultureInfo.InvariantCulture)},
                      new NativeSetting {Code="unit_catalog_revision",Known=catalogVersion!=null,Value=catalogVersion?.ToString(CultureInfo.InvariantCulture)}}};
+            if(companionIdentity!=null)
+            {
+                var settings=new List<NativeSetting>(profile.NativeSettings);
+                settings.Add(new NativeSetting{Code="companion_match_id",Known=true,Value=companionIdentity.MatchId});profile.NativeSettings=settings.ToArray();
+            }
             if (ownedPlatform || surfaceCommandActorIds.Length>0)
             {
                 var settings=new List<NativeSetting>(profile.NativeSettings);
@@ -440,7 +449,7 @@ public sealed class NativePlayerObservationSource
         {
             if (unit==null || !(bool)isOwn.Read(unit)!) continue;
             string id;
-            if (!actorIds.TryGetValue(unit,out id)) id="actor-"+(nextActor=checked(nextActor+1)).ToString(CultureInfo.InvariantCulture);
+            if (!actorIds.TryGetValue(unit,out id)) id=companionIdentity?.ActorId(unit)??("actor-"+(nextActor=checked(nextActor+1)).ToString(CultureInfo.InvariantCulture));
             retained.Add(unit,id);
             double knots=Number(speed.Read(unit));if (knots<0) throw new InvalidOperationException("invalid_own_speed");
             ownRecords.Add(new OwnUnitObservation {ActorId=id,Kind=Kind(unit),Identity=ownIdentity.Read(unit),Position=Point(ownPosition.Read(unit)),SpeedKnots=knots,
@@ -510,7 +519,7 @@ public sealed class NativePlayerObservationSource
         actorIds=retained;reportedContacts=retainedContacts;
         CaptureMissionIntent(out var playerObjectives,out var missionBriefing);
         var observation=new ObservationEnvelope {SchemaVersion=ProtocolVersion.CandidateV1,SessionId=session,SceneGeneration=generation,
-            ObjectiveGeneration=objectiveGeneration,ExecutionProfileId=profile.ProfileId,SnapshotSequence=(sequence=checked(sequence+1)),PlayerObjectives=playerObjectives,
+            ObjectiveGeneration=objectiveGeneration,ExecutionProfileId=profile.ProfileId,SnapshotSequence=(sequence=companionIdentity?.NextSequence()??checked(sequence+1)),PlayerObjectives=playerObjectives,
              MissionBriefing=missionBriefing,MissionReports=briefingReader?.ReleasedIntelligence(),
             MissionAreas=missionAreas,
             SimulationSeconds=seconds,SimulationRate=rate,Lane=ObservationLane.ControlledSideKnowledge,

@@ -1,0 +1,202 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {mkdtemp,mkdir,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
+import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
+import {openTheater,type ChatLine} from '../host/theater.ts';import {LiveSession} from '../host/live.ts';import {defaults} from '../shared/settings.ts';
+import {updateChat} from '../shared/chat.ts';
+import type {Row} from '../shared/replay.ts';
+
+test('a delegated Pi group inherits a waiting program and sees all units without gaining authority over them',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-theater-')),session='authored';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'Survey briefing: North pier.',description:'',session};
+  const point={latitude_deg:50,longitude_deg:5},stock={latitude_deg:49,longitude_deg:6};
+  live.snapshot={session_id:'wire-current',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],mission_briefing:{initial_orders_chunks:['Record the water level.']},own_units:[{actor_id:'A',position:stock,speed:{availability:2},platform_controls:{waypoints:[stock]}},{actor_id:'B'}]};
+  live.playEnabled=true;
+  const writes:string[]=[];live.setUnitSpeed=async(_,actor)=>{writes.push(actor);return {stage:8};};live.issueMovement=async()=>{writes.push('route-order');return {stage:8};};
+  const models=createModels(),faux=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(faux.provider);
+  const calls=(name:string,args:Parameters<typeof fauxToolCall>[1])=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
+  const unit={actor_id:'A',link_id:'wire-current'},plan={...unit,program_id:'original',steps:[{op:'wait',until:{kind:'distance_within',actor_id:'A',destination:point,radius_nmi:.5}}]};
+  const roleInputs=new Map<string,string>();
+  let step=0,parent=0;faux.setResponses(Array.from({length:16},()=> (context,_,__,model)=>{
+    roleInputs.set(model.id,JSON.stringify(context.messages.filter(m=>m.role==='system')));
+    if(model.id===defaults.theater.model)switch(parent++){
+      case 0:return calls('submit_waypoint_program',plan);
+      case 1:return calls('assign_group',{name:'Survey',actors:['A'],order:'Check own speed'});
+      case 2:return calls('assign_group',{name:'Survey',actors:['A'],order:'Check own speed'});
+      case 3:return calls('set_unit_speed',{...unit,speed_knots:11});
+      default:return fauxAssistantMessage('Assignment issued');
+    }
+    switch(step++){
+      case 0:return calls('read_player_report',{});
+      case 1:return calls('set_unit_speed',{...unit,actor_id:'B',speed_knots:7});
+      case 2:return calls('set_unit_speed',{...unit,link_id:'wire-old',speed_knots:9});
+      case 3:return calls('set_unit_speed',{...unit,speed_knots:9});
+      case 4:return calls('submit_waypoint_program',{...plan,program_id:'revision',replace_program_id:plan.program_id});
+      case 5:return calls('stop_waypoint_program',{...unit,program_id:'revision'});
+      default:return fauxAssistantMessage('Finished');
+    }
+  }));
+  const original=await openTheater(live,dir,models,'faux',defaults,session);await original.close();
+  live.state.briefing='A later preview.';live.snapshot.mission_briefing={initial_orders_chunks:['Changed preview.']};
+  const theater=await openTheater(live,dir,models,'faux',defaults,session);try{
+    const report=new Promise<void>((ok,fail)=>{const timeout=setTimeout(()=>fail(Error('Missing commander answer')),5000),replies=new Set<string>();live.on('chat',(line:ChatLine)=>{if(line.event==='agent_reply')replies.add(line.thread);if(replies.has('Theater')&&replies.has('Survey')){clearTimeout(timeout);ok();}});});
+    await theater.send('Delegate inspection.','fixture-start');await report;
+    assert.equal(roleInputs.size,2);for(const instructions of roleInputs.values()){
+      assert.ok(instructions.includes('Survey briefing: North pier.')&&instructions.includes('Record the water level.'));
+      assert.ok(!instructions.includes('A later preview.')&&!instructions.includes('Changed preview.'));
+    }
+    assert.deepEqual(live.chat.filter(l=>l.text==='assign_group').map(l=>l.data?.changed),[true,false]);
+    assert.equal(live.chat.filter(l=>l.thread==='Survey'&&l.event==='agent_prompt').length,1);
+    assert.deepEqual(writes,['A']);const inspected=live.chat.find(x=>x.thread==='Survey'&&x.text==='read_player_report'),units=inspected?.data?.result.own_units;
+    assert.deepEqual(units.map((u:{id:string;commander:string})=>[u.id,u.commander]),[['A','Survey'],['B','Theater']]);
+    assert.deepEqual(units[0].queued_waypoints,[stock]);assert.equal(units[0].waypoint_program.program_id,'original');assert.deepEqual(units[0].waypoint_program.remaining_steps,plan.steps);
+    assert.ok(units[0].available_actions.includes('set_unit_speed'));
+    const opening=JSON.parse(live.chat.find(x=>x.thread==='Survey'&&x.event==='agent_prompt')!.text).battlefield_baseline.state.units;
+    assert.deepEqual(Object.keys(opening),['A','B']);assert.equal(opening.A.waypoint_program.phase,'waiting');
+    assert.equal(live.chat.find(x=>x.text==='stop_waypoint_program')?.data?.result.reason,'program_stopped');
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('Theater waits through the first 30 simulated seconds, retaining early events without a review backlog',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-clock-')),session='clock-fixture';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Clock fixture',description:'',briefing:'',session};
+  const advance=(t:number,rate=1)=>{live.snapshot={simulation_s:t,simulation_rate:rate,snapshot_sequence:t,contacts:[],own_units:[],
+    mission_reports:t>=20?[{kind:'message',text_chunks:['New orders.']}]:[]};live.emit('snapshot',live.snapshot);};advance(1);
+  const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+  let release!:()=>void,started!:()=>void;const hold=new Promise<void>(ok=>release=ok),first=new Promise<void>(ok=>started=ok);
+  fake.setResponses([async()=>{started();await hold;return fauxAssistantMessage('First review complete');},fauxAssistantMessage('Second review complete')]);
+  const nextReply=()=>new Promise<void>((ok,fail)=>{const timeout=setTimeout(()=>{live.off('chat',listener);fail(Error('No scheduled reply'));},4000);function listener(l:ChatLine){if(l.event==='agent_reply'){clearTimeout(timeout);live.off('chat',listener);ok();}}live.on('chat',listener);});
+  const theater=await openTheater(live,dir,models,'faux',defaults,session);try{
+    advance(10);live.playEnabled=true;advance(20);advance(29);advance(30,0);
+    await new Promise<void>(ok=>setImmediate(ok));assert.equal(fake.state.callCount,0);assert.equal(live.chat.length,0);
+    const r1=nextReply();advance(30);await first;advance(1813);release();await r1;
+    const r2=nextReply();advance(2200);await r2;
+    const prompts=live.chat.filter(l=>l.event==='agent_prompt');assert.deepEqual(prompts.map(p=>p.simulation_s),[30,2200]);assert.equal(fake.state.callCount,2);
+    const opening=JSON.parse(prompts[0].text.split('\n')[1]);assert.equal(opening.battlefield_baseline.simulation_s,30);
+    assert.deepEqual(opening.triggering_events.map((e:Row)=>[e.kind,e.simulation_s]),[['mission_report',20]]);
+  }finally{release();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('Theater and task reviews follow separate match profile intervals',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-profile-clock-')),session='profile-clock';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Clock fixture',briefing:'',description:'',session};
+  const advance=(t:number)=>{live.snapshot={session_id:'link',simulation_s:t,simulation_rate:1,snapshot_sequence:t,contacts:[],own_units:[{actor_id:'A'}]};live.emit('snapshot',live.snapshot);};advance(10);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  let assigned=false;fake.setResponses(Array.from({length:6},()=>()=>{
+    if(assigned)return fauxAssistantMessage('Review complete.');assigned=true;
+    return fauxAssistantMessage(fauxToolCall('assign_group',{name:'Survey',actors:['A'],order:'Inspect current plan.'}),{stopReason:'toolUse'});
+  }));
+  const settings=structuredClone(defaults);settings.theater.reviewIntervalSeconds=45;settings.subagents.reviewIntervalSeconds=20;
+  const nextReply=(thread:string)=>new Promise<void>((ok,fail)=>{
+    const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`No reply from ${thread}`));},4000);
+    function listen(l:ChatLine){if(l.thread===thread&&l.event==='agent_reply'){clearTimeout(timer);live.off('chat',listen);ok();}}live.on('chat',listen);
+  });
+  const theater=await openTheater(live,dir,models,'faux',settings,session);try{
+    live.playEnabled=true;const opening=Promise.all([nextReply('Theater'),nextReply('Survey')]);advance(30);await opening;
+    const firstTask=nextReply('Survey');advance(50);await firstTask;
+    const both=Promise.all([nextReply('Theater'),nextReply('Survey')]);advance(75);await both;
+    assert.deepEqual(live.chat.filter(l=>l.event==='agent_prompt'&&l.data?.sender==='Mission clock').map(l=>[l.thread,l.simulation_s,l.data?.review_interval_sim_s]),
+      [['Theater',30,45],['Survey',50,20],['Theater',75,45],['Survey',75,20]]);
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('Theater gets event-only notices, both roles get scheduled updates, and notices leave the clock and report cursor alone',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-event-wake-')),session='event-fixture';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Event fixture',briefing:'',description:'',session};
+  const hit={sequence:1,kind:'own_unit_hit',actor_id:'A',simulation_s:35};
+  const advance=(t:number,battlefield_events:Row[]=[],state=1)=>{
+    live.snapshot={session_id:'link',scene_generation:1,simulation_s:t,simulation_rate:1,snapshot_sequence:t,contacts:[],own_units:[{actor_id:'A'}],battlefield_events,
+      player_objectives:{known:true,entries:[{objective_id:'goal',state,text_chunks:['Survey']}]}};live.emit('snapshot',live.snapshot);
+  };advance(10);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  let theaterTurns=0,taskTurns=0,release!:()=>void,startTask!:()=>void;
+  const busy=new Promise<void>(ok=>release=ok),started=new Promise<void>(ok=>startTask=ok);
+  fake.setResponses(Array.from({length:12},()=>async(_request,_,__,model)=>{
+    if(model.id===defaults.theater.model&&theaterTurns++===0)return fauxAssistantMessage(fauxToolCall('assign_group',{name:'Survey',actors:['A'],order:'Survey.'}),{stopReason:'toolUse'});
+    if(model.id===defaults.subagents.model&&taskTurns++===0){startTask();await busy;}
+    return fauxAssistantMessage('Reviewed.');
+  }));
+  const next=(thread:string,event:ChatLine['event'])=>new Promise<ChatLine>((ok,fail)=>{
+    const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`No ${event} from ${thread}`));},3000);
+    function listen(l:ChatLine){if(l.thread===thread&&l.event===event){clearTimeout(timer);live.off('chat',listen);ok(l);}}live.on('chat',listen);
+  });
+  const theater=await openTheater(live,dir,models,'faux',defaults,session);try{
+    live.playEnabled=true;const opening=next('Theater','agent_reply');advance(30);await Promise.all([opening,started]);
+    advance(35,[hit]);
+    // A second event arrives during the assignment turn. Use the next observation to flush the batched wake.
+    await new Promise<void>(ok=>setImmediate(ok));
+    const strategic=next('Theater','agent_prompt'),theaterReply=next('Theater','agent_reply');advance(36,[hit],2);
+    const rootWake=await strategic;await theaterReply;
+    assert.equal(rootWake.data?.sender,'Game events');assert.deepEqual(rootWake.data?.triggering_events.map((e:Row)=>e.kind),['objective_changed']);
+    const notice=JSON.parse(rootWake.text.split('\n')[1]);assert.equal(notice.triggering_events[0].state,'completed');
+    assert.equal(notice.scheduled_review_due,false);assert.equal(notice.battlefield_baseline,undefined);assert.equal(notice.battlefield_delta,undefined);
+    const assignmentReply=next('Survey','agent_reply');release();await assignmentReply;
+    const taskWake=next('Survey','agent_prompt'),taskReply=next('Survey','agent_reply');advance(37,[hit],2);
+    const local=await taskWake;await taskReply;
+    assert.equal(local.data?.sender,'Game events');assert.deepEqual(local.data?.triggering_events.map((e:Row)=>e.kind),['own_unit_hit','objective_changed']);
+    const update=JSON.parse(local.text.split('\n')[1]);assert.equal(update.battlefield_delta.base_snapshot_sequence,30);
+    assert.deepEqual(update.battlefield_delta.state_changes.set.recent_unit_events,[hit]);
+    const routine=next('Survey','agent_prompt'),routineReply=next('Survey','agent_reply');advance(60,[hit],2);
+    const taskTick=await routine;assert.equal(taskTick.data?.sender,'Mission clock');await routineReply;
+    assert.equal(JSON.parse(taskTick.text.split('\n')[1]).battlefield_delta.base_snapshot_sequence,37);
+    const combined=next('Theater','agent_prompt'),settled=Promise.all([next('Theater','agent_reply'),next('Survey','agent_reply')]);advance(330,[hit],3);
+    const combinedWake=await combined,tick=JSON.parse(combinedWake.text.split('\n')[1]);await settled;
+    assert.equal(combinedWake.data?.review_interval_sim_s,defaults.theater.reviewIntervalSeconds);
+    assert.equal(tick.scheduled_review_due,true);assert.equal(tick.battlefield_delta.base_snapshot_sequence,30);
+    assert.equal(tick.battlefield_delta.state_changes.set.objectives[0].reported_state,'failed');
+    assert.equal(tick.triggering_events[0].state,'failed');assert.equal(live.chat.filter(l=>l.thread==='Theater'&&l.event==='agent_prompt'&&l.simulation_s===330).length,1);
+  }finally{release();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('a two-part group reply streams to its own panel row and settles once',{timeout:10000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-chat-')),session='stream-fixture';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'',description:'',session};
+  live.snapshot={session_id:'fixture-link',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],own_units:[{actor_id:'A'}]};
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true})),
+    tokenSize:{min:4,max:4},tokensPerSecond:16});models.setProvider(fake.provider);
+  const first='Survey standing.',answer=first+' Orders checked.';let root=0;
+  fake.setResponses(Array.from({length:3},()=> (_request,_,__,model)=>model.id===defaults.theater.model?
+    root++===0?fauxAssistantMessage(fauxToolCall('assign_group',{name:'Survey',actors:['A'],order:'Report.'}),{stopReason:'toolUse'}):fauxAssistantMessage('Delegated.'):
+    fauxAssistantMessage(answer)));
+  let panel:ChatLine[]=[];const events:ChatLine[]=[];
+  live.on('chat',(l:ChatLine)=>{events.push(l);panel=updateChat(panel,l);});
+  const next=(check:(line:ChatLine)=>boolean)=>new Promise<void>(ok=>{function see(l:ChatLine){if(check(l)){live.off('chat',see);ok();}}live.on('chat',see);});
+  const early=next(l=>l.event==='agent_partial'&&l.text===first),done=next(l=>l.event==='agent_reply'&&l.thread==='Survey');
+  const theater=await openTheater(live,dir,models,'faux',defaults,session);
+  try{
+    await theater.send('Delegate the report.','stream-test');await early;
+    assert.deepEqual(panel.filter(l=>l.event==='agent_partial'&&l.text===first).map(l=>l.thread),['Survey']);
+    assert.ok(!events.some(l=>l.event==='agent_reply'&&l.thread==='Survey'));
+    // A reconnect starts with the same in-progress row as the event stream.
+    assert.deepEqual(live.chat,panel);await done;
+    const displayed=panel.filter(l=>l.thread==='Survey'&&(l.event==='agent_partial'||l.event==='agent_reply'));
+    assert.deepEqual(displayed.map(l=>[l.event,l.text]),[['agent_reply',answer]]);
+    assert.equal(events.filter(l=>l.thread==='Survey'&&l.event==='agent_reply').length,1);assert.deepEqual(live.chat,panel);
+    t.diagnostic('Survey panel before settlement: “Survey standing.” After settlement: one “Survey standing. Orders checked.” row; no remaining draft.');
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('a follow-up to busy Theater moves from queued to placed on its existing prompt row',{timeout:10000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-placement-')),session='placement-fixture';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'',description:'',session};
+  live.snapshot={session_id:'fixture-link',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],own_units:[]};
+  const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+  let releaseFirst!:()=>void,releaseSecond!:()=>void,started!:()=>void;
+  const first=new Promise<void>(ok=>releaseFirst=ok),second=new Promise<void>(ok=>releaseSecond=ok),running=new Promise<void>(ok=>started=ok);
+  fake.setResponses([async()=>{started();await first;return fauxAssistantMessage('First reply.');},async()=>{await second;return fauxAssistantMessage('Second reply.');}]);
+  let panel:ChatLine[]=[];live.on('chat',(l:ChatLine)=>{panel=updateChat(panel,l);});
+  function next(check:(l:ChatLine)=>boolean){return new Promise<void>(ok=>{function see(l:ChatLine){if(check(l)){live.off('chat',see);ok();}}live.on('chat',see);});}
+  const theater=await openTheater(live,dir,models,'faux',defaults,session);
+  try{
+    await theater.send('First prompt','one');await running;
+    assert.equal(panel[0].data?.placement,'placed');
+    const id=await theater.send('Second prompt','two');
+    const prompts=()=>panel.filter(l=>l.event==='agent_prompt'&&l.data?.submission===id);
+    const [queued]=prompts();assert.equal(queued.data?.placement,'queued');const index=panel.indexOf(queued);
+    const placed=next(l=>l.event==='agent_prompt_status'&&l.data?.submission===id&&l.data.placement==='placed');
+    live.snapshot!.simulation_s=13;releaseFirst();await placed;
+    assert.deepEqual(prompts(),[{...queued,data:{...queued.data,placement:'placed'}}]);assert.equal(panel[index],prompts()[0]);assert.deepEqual(live.chat,panel);
+    assert.ok(!panel.some(l=>l.event==='agent_reply'&&l.data?.submission===id));
+    const answered=next(l=>l.event==='agent_reply'&&l.data?.submission===id);releaseSecond();await answered;
+    assert.equal(prompts().length,1);t.diagnostic('Second prompt queued during first reply; placed before its own reply; same submission, timestamp and row index.');
+  }finally{releaseFirst();releaseSecond();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});

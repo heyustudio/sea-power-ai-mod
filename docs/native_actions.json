@@ -222,7 +222,7 @@
     {
       "id": "jam_point", "family": "sensors", "platforms": ["surface", "fixed_wing", "helicopter", "mobile_ground", "installation"],
       "arguments": {"actor_id": "owned_actor", "destination": "point_ref"},
-      "native": {"evidence": "inspected", "members": ["SeaPower.JamTask..ctor", "SeaPower.ObjectBase.CeaseOffensiveJamming"], "notes": "Existing binding uses explicit point ECM. Audit suitable native air/ground mounts and any contact-target alternative rather than assuming point and contact semantics match."},
+      "native": {"evidence": "inspected", "members": ["SeaPower.JamTask..ctor", "SeaPower.ECM.ceaseOffensiveJam"], "notes": "Existing binding uses explicit point ECM. Audit suitable native air/ground mounts and any contact-target alternative rather than assuming point and contact semantics match."},
       "effect": "Request offensive ECM toward a point when a suitable enabled emitter is operable.", "observe": ["native jamming activity", "emitter status"],
       "lifecycle": "Persistent native action. Existing cancel is actor-local; verify resource/precedence semantics before widening.",
       "bridge": {"operations": ["jam_point", "cancel_action"], "evidence": {"surface": "offline"}}
@@ -237,7 +237,7 @@
     {
       "id": "mark_contact", "family": "plot", "platforms": [],
       "arguments": {"track_id": "current_side_track", "affiliation": "friendly|neutral|hostile"},
-      "native": {"evidence": "inspected", "members": ["SeaPower.Vehicle.OverrideRelationship"], "notes": "Side-plot operation. Current adapter requires a surface actor as a routing/authority reference, not as the owner of the plotted affiliation."},
+      "native": {"evidence": "inspected", "members": ["SeaPower.Vehicle.OverrideRelationship"], "notes": "Side-plot operation. In the companion profile an owned actor with platform controls supplies routing authority; the affiliation belongs to the side's plot."},
       "effect": "Change the native side's affiliation label; can influence native targeting. Does not change the object's actual side or turn commander notes into observations.",
       "observe": ["reported native affiliation", "plot lifecycle"], "lifecycle": "A deliberate local judgment, not a policy gate requiring any particular label before an engagement.",
       "bridge": {"operations": ["mark_contact"], "evidence": {"surface": "offline"}}
@@ -261,7 +261,7 @@
     {
       "id": "cancel_platform_action", "family": "plot", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],
       "arguments": {"actor_id": "owned_actor", "action": "advertised_owned_action"},
-      "native": {"evidence": "inspected", "members": ["SeaPower.Order.SetOrderValue", "SeaPower.ObjectBase.CeaseOffensiveJamming"], "notes": "Current cancel is scoped to visual ID or offensive jam on the addressed ship; other action types need exact semantics."},
+      "native": {"evidence": "inspected", "members": ["SeaPower.Order.SetOrderValue", "SeaPower.ECM.ceaseOffensiveJam"], "notes": "Cancel the addressed unit's matching owned visual order or its still-owned point jams, checked per fitted emitter."},
       "effect": "Stop the addressed actor's matching native action if it is still owned by the adapter.", "observe": ["absence of the matching action", "unchanged unrelated tasks"],
       "lifecycle": "Not a generic clear-orders command. Use exact task release for queue resources.", "bridge": {"operations": ["cancel_action"], "evidence": {"surface": "offline"}}
     },

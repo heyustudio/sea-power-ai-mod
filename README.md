@@ -1,5 +1,140 @@
 # Sea Power AI Mod
 
+## Commander companion (v2)
+
+With Node 22.19+ and npm installed, run `npm ci` once, then `npm start`. Open the printed local URL. In **Sessions → Import recording**, select the `.jsonl` snapshot trace and matching `.acmi`, `.zip` or `.gz` recording together. Either source works on its own. Switch map sources without changing the playhead, or select a transcript entry to inspect the recorded input, output or receipt. Imported sessions stay in this browser’s local library. **Profiles** saves independent model and reasoning preferences for theater and task commanders. See [epic #98](https://github.com/heyustudio/sea-power-ai-mod/issues/98) for the live attachment and orchestration milestones.
+
+For live provider checks, run `npm run copilot:login` in your own terminal and complete GitHub’s device authorization. `npm run copilot:login -- --status` checks configuration without sending an inference request. `npm run copilot:probe -- --live` exercises three Pi sessions with a harmless tool and synthetic data. Replay requires no account. The provider probe does not attach to Sea Power.
+
+The original Python implementation and CLI are in the [MVP archive](archive/mvp-python/README.md). Historical Python commands below refer to that directory. The active adapter and canonical native action catalog remain at the repository root.
+
+**Commander threads.** The live panel opens with Theater’s conversation and its message composer. Expand any task commander by name to read that thread; each opens and closes independently. A row labeled `replying…` shows public reply text as it arrives. The completed reply replaces that row and is saved once in the match recording.
+
+Both roles receive the same frozen opening briefing and initial orders, including task commanders created after a reconnect. Later published orders arrive in the live reports. A task’s new assignment supplies its roster, intent and shared baseline; changing the assignment supplies the new roster and intent. An identical roster and order do not wake it again. Ordinary replies stay in their thread; use `send_message` for an addressed request or decision.
+
+**Shared picture, one commander per unit.** Theater and every task commander see the same detailed player-side units, assignments, native orders, companion programs and observations. Each conversation has its own change cursor. Theater’s `assign_group` transfers command immediately, even for a unit with orders in progress. `release_units` hands units back to Theater and ends the assignment if none remain. A transfer sends no game order, replays nothing and does not interrupt native queues or companion programs. Use messages for orders, requests and commitments, not plot summaries.
+
+**Review intervals.** Theater’s first automatic review waits until 30 simulated seconds into the mission. Events collected during that opening can be included in the first review, but don’t wake Theater early. An explicit operator prompt can still start a turn sooner. Set recurring intervals separately in **Profiles → Review interval (simulated seconds)**: Theater defaults to 300 seconds (5 minutes); task commanders default to 30 seconds. Saved profiles apply to the next mission and stay with that match on reconnect. Peer messages and event-only wakes do not postpone routine reviews.
+
+**Automatic updates.** Scheduled reviews push a player-side baseline or delta to both roles. Event-only Theater wakes carry just the triggering facts, without moving the report cursor; Theater can fetch the picture or ignore the notice. Task commanders also receive a player-side update on event wakes. If an event and a scheduled review coincide, the host sends one prompt with both. New mission reports, objectives and significant contact changes can wake both roles; unit events usually go to the current commander. Repeated snapshots don’t resend the same event, and a busy commander gets a batch rather than a turn per event.
+
+Use a supplied update directly. For an on-demand refresh pass the last report’s `snapshot_sequence` to `read_player_changes`. A full read also resets that conversation’s cursor: the next delta updates that full picture (`own_units` indexed by `id` becomes `units`). If the base was lost, omit `since` for a fresh baseline. A notice alone is never a base.
+
+**Combat delegation.** Theater’s instructions require assigning all combat units to task commanders and leaving tactical decisions to them. Theater sets objectives, priorities and resource allocations. Passive or support assets such as surveillance AWACS, merchant ships and facilities may stay under Theater when appropriate to their mission role.
+
+**Direct tools.** Each unit’s `available_actions` lists tool names suggested by the current report; use each tool’s schema and the unit’s reported choices and IDs. Seeing another commander’s tools and unit state does not grant authority to issue orders for it. The **Catalog** tab remains the full audit, including unsupported native paths; commanders don’t need a catalog lookup before acting.
+
+**Native air defense.** When a unit already has air-target work in its game queue, on a weapon mount, or with an interceptor in flight, `air_defense_busy` is true. The companion bridge skips a new air-target request from that same unit, even against another track, and returns `native_air_defense_busy` without touching the ongoing engagement. This does not block another unit or orders against non-air targets, and does not change stock salvo size.
+
+A prompt labeled `queued` is waiting in Pi’s inbox. The same row changes to `placed` once Pi adds that input to the commander’s conversation. Replay labels each prompt with its recorded sender and recipient (for example, `Operator → Theater` or `Survey → Theater`). The row and its inspector show that submission’s placement at the playhead, including when seeking backward. Older recordings without placement evidence show `placement not recorded`.
+
+Replay tool rows show the recorded name, such as `Tool · assign_group`. Select a row to inspect that call’s original record. A call without a recorded name is labeled `Tool name not recorded`.
+
+**Mission updates.** `read_player_report` includes the bridge’s current `mission_reports` list: published messages, briefing popups and released intelligence, with their text, native time when supplied, and truncation flag. `null` means the list was unavailable; `[]` means it was reported empty. `read_player_changes` sends the list when it changes. Later orders arrive through these reports; the theater retains its opening briefing and initial orders.
+
+**Named mission areas.** In either report tool, match an order’s area name to a `label` in `mission_areas.by_id`. Subsequent center updates use the same area ID. The center is a geographic reference: even a unit at those coordinates has no confirmed arrival from that fact alone. `moving` and `completed` come from the game’s area record. A missing area report is `null`; an unavailable one carries `known: false` and the bridge’s `reason_code`.
+
+**Player-side contacts.** Theater and task commanders can read `contacts` by game track ID in `read_player_report`. `read_player_changes` uses those same keys to add, update and remove tracks, even when `reported_contacts` (the count) stays constant. A track can have a `position_estimate`, a bearing only, or unknown geometry. A bearing sector’s origin and display extent describe the fan on the chart; neither is an estimate of the contact’s position or range.
+
+On the live chart and in snapshot replay, a bearing sector appears as a dashed fan from its reported origin. If a track loses its position estimate, its marker disappears. The fan uses the reported display extent, or a 20 nmi drawing length when none is supplied.
+
+**Radio identification.** `radio_identify` takes the assigned caller’s `actor_id`, current `link_id`, and `track_ids` (one to eight distinct IDs from `contacts`). The caller must report `can_radio_identify`; a bearing-only track can be hailed. A hail can disclose the caller. The tool returns the native receipt and its per-track `radio_results`; a `reply_received` outcome does not establish a contact’s identity or affiliation. Check the subsequent player-side plot for those facts.
+
+**Mark a contact.** `mark_contact` takes an assigned unit’s `actor_id`, the current `link_id`, a `track_id` from `contacts`, and `affiliation` (`friendly`, `neutral`, or `hostile`). The unit must report `can_mark_contact`. The mark applies to the shared player-side plot. The tool returns the requested label and native receipt; check `contacts[track_id].affiliation` in a later report for the observed label.
+
+Both roles are prompted to mark unknown in-game tracks hostile when they meet the gameplay criteria: a clearly fast lone aircraft, aircraft moving in formation at any speed, a surface ship at 20 knots or more, or a ship moving in formation with a known hostile. Mission rules and contrary evidence take precedence. For subsurface tracks, use reported movement and available in-game sensor evidence to distinguish possible submarines from biologics. The host does not classify tracks automatically, and a mark is not an engagement order.
+
+**Visual identification.** `visual_identify` takes the assigned unit’s `actor_id`, current `link_id`, and a `track_id` with a current `position_estimate`. The unit must still report `can_visual_identify` when the order is sent. The receipt acknowledges the order; `contacts[track_id].identification` in later player-side reports shows any observed change.
+
+**Cancel a platform action.** Call `cancel_action` with the assigned unit’s `actor_id`, current `link_id`, and `action: "visual_identify"` or `"jam"`. `can_cancel_action` means the bridge reports a cancellable platform action. Visual cancellation checks the order object, type and target. Jam cancellation stops only fitted emitters still carrying the bridge-issued point. If nothing matches the requested action, the bridge returns `no_matching_owned_action`.
+
+**Unit activity.** `read_player_report` and `read_player_changes` expose each unit’s `observed_activity` from the current snapshot (`null` when unreported). For example, a unit can report `Aligning` while its `queued_waypoints` still contains the same route.
+
+**Point ECM.** `jam_point` takes an assigned unit’s `actor_id`, the current `link_id`, and a `destination`: coordinates (`latitude_deg`, `longitude_deg`), an `area_center`, or a `contact_estimate`. The host resolves the point from the current player-side snapshot and rechecks `can_jam` before dispatch. The tool returns the native order receipt; an effect requires separate observation.
+
+**Altitude and depth presets.** `read_player_report` and `read_player_changes` expose each unit’s currently available `vertical_presets`. Use `set_vertical_preset` with the unit, current link, action (`set_height` or `set_depth`) and exact `preset_id`. Aircraft presets can include a nominal value in feet; submarine presets can be named without a fixed depth. The tool returns the native receipt. Actual altitude (`observed_altitude_ft`) or positive-down depth (`observed_depth_ft`) comes from timestamped observations, and is unknown if the game supplies no measurement.
+
+**Submarine silent running.** When a submarine reports `can_set_silent_running`, its commander can call `silent_running` with `actor_id`, the current `link_id`, and `state: "on"` or `"off"`. The tool returns the native receipt. Read `observed_silent_running` in a later snapshot for the game’s Cavitation Forbidden switch value (`true`, `false`, or `null` if unknown).
+
+**Fitted snorkel.** `set_submarine_mast` supports `mast_id: "snorkel"`. Supply the assigned unit’s `actor_id`, current `link_id`, and a `state` (`raise` or `lower`) from its `snorkel_choices`. A receipt acknowledges the order. Full and delta reports use `observed_snorkel` for the native position (`raised`, `lowered`, or `null` when unreported).
+
+**Unit doctrine.** When an assigned unit reports `can_set_doctrine`, call `set_doctrine` with its `actor_id`, the current `link_id`, and `value` set to `hold`, `tight`, or `free`. The tool returns the native receipt. `read_player_report` and `read_player_changes` expose the unit’s `observed_doctrine` from game telemetry (`null` when unreported).
+
+**Stock inventory and task orders.** Call `engage_target`, `deploy_store` or `release_owned_task` directly with `actor_id` and `link_id`. Select IDs from the unit’s `weapons` and `active_tasks` in the current report. The first two tools take a typed `order` object:
+
+| Tool | `order.op` | Other fields |
+|---|---|---|
+| `engage_target` | `attack` | `track_id` (stock game selection) |
+| `engage_target` | `engage_contact` | `track_id`, `weapon_id`, `rounds` |
+| `engage_target` | `engage_point` | `destination`, `weapon_id`, `rounds` |
+| `engage_target` | `engage_estimate` | `track_id`, `weapon_id`, `rounds: 1`; legacy capability only |
+| `deploy_store` | `launch_weapon` | `weapon_id` (one fitted untargeted expendable) |
+| `deploy_store` | `drop_sonobuoy_at_waypoint` | `destination`, `weapon_id` (eligible aircraft) |
+| `release_owned_task` | — | `task_id` as a direct argument; use the program’s own release/stop for its handle |
+
+Point references resolve against the current snapshot. The receipt contains the game’s task handle when one was admitted. Later `active_tasks`, `own_weapons_in_flight`, `recent_store_events` and objective reports supply separate evidence about what happened.
+
+**Unit emission control.** `set_emcon` takes `actor_id`, the current `link_id`, and a `state` (`on` or `off`) from that unit’s `emcon_choices`. A receipt acknowledges the order. The unit’s EMCON posture is reported as `observed_emcon` (`null` when unavailable); individual sensor states require their own observations.
+
+**Sensor power.** `set_sensor_power` takes `actor_id`, `link_id`, a `setting_id` from that unit’s `sensor_power` report, and `state` (`on` or `off`) from that row’s `choices`. A group is addressed by its group ID; an independently controlled device has its own ID. An empty choice list is read-only. Check `observed_power` after the receipt: a group can still report `mixed`.
+
+**Search radar roles.** `set_radar_role` takes `actor_id`, `link_id`, a `role` (`radar-air-search` or `radar-surface-search`) from that unit’s `radar_roles`, and a `state` from the role’s current `choices`. The native receipt acknowledges the order. Full and delta reports show `observed_power` (`on`, `off`, or `mixed`) for each fitted role.
+
+**Sonar mode.** `set_sonar_mode` takes `actor_id`, `link_id`, a `setting_id` from the assigned unit’s `sonar_modes`, and a `mode` from that row’s current `choices`. Use `on`/`off` for the active-sonar group and `active`/`passive` for an independent device mode. After acknowledgement, read `observed_mode` in a later snapshot; the group can report `mixed`.
+
+**Towed arrays.** `set_towed_array` takes `actor_id`, `link_id`, a `system_id` from the assigned unit’s `towed_arrays`, and an advertised `state` (`deploy` or `retract`). Each array reports its physical `observed_deployment`, its `powered` flag, and any native deployment speed limits. After the receipt, check later snapshots for `deployed` or `stowed`; the array can still be in transit.
+
+**Return to station.** When a unit’s report shows `formation.can_return_to_station`, its commander can call `return_to_station` with `actor_id` and the current `link_id`. Sea Power replaces that follower’s waypoint queue with the approach to its assigned station. The tool returns the native receipt; later snapshots show `formation.following_formation` and `formation.on_station` separately. A follower can be following but still off station.
+
+**Aircraft recovery.** `return_to_base(actor_id, link_id)` requests stock recovery for an assigned aircraft whose current report shows `can_return_to_base`. Sea Power chooses its assigned owned deck or configured virtual recovery point. A `native_recovery_ordered_not_landed` receipt acknowledges the order. The companion bridge’s `recent_observed_landings` lists timestamped physical landing completions by actor ID, including an assigned aircraft that has since left the roster. A deck in use, an absent aircraft, and virtual recovery alone do not establish a physical landing.
+
+**Standby aircraft.** `launch_aircraft` takes `actor_id`, `link_id`, `aircraft_id`, `loadout_id` and the requested `count`. Select an available loadout from that aircraft’s entry in `flight_deck.standby_aircraft` on the assigned deck. The inventory row reports the total stock (`count`) and the largest group available from one squadron (`max_launch_count`). Sea Power rechecks the fit for the requested quantity. The launch receipt acknowledges the queue request. Read a later `flight_deck.owned_pending` observation for a cancellable `launch_id`, or `recent_observed_takeoffs` for evidence of flight.
+
+**Prepared aircraft.** Use `launch_prepared_aircraft(actor_id, launch_id, link_id)` for an existing group on an assigned deck. Copy its `launch_id` from that deck’s `flight_deck.pending_groups`: `phase` must be `ready` and `launch_allowed` must be `false`. The order authorizes that group once, with its existing aircraft and loadout. `recent_observed_takeoffs` reports a separate native transition to flight, with the observed aircraft ID, deck ID and simulation time. It does not map a takeoff to a pending group by name or timing.
+
+**Cancel a pending launch.** `cancel_pending_launch(actor_id, launch_id, link_id)` uses the addressed deck’s `flight_deck.owned_pending` list. Select a bridge-owned request with `cancel_requested: false` while `can_cancel_pending` is true. The native receipt acknowledges the abort request; removal can appear in a later snapshot. A pre-existing group remains outside cancellation authority even after its launch was authorized.
+
+**Waypoint programs.** The theater or the unit’s assigned group can call `submit_waypoint_program` with the current `link_id`, an `actor_id`, an immutable `program_id`, and ordered steps. For example:
+
+```json
+[
+  {"op":"navigate","result":"survey_stop","destination":{"latitude_deg":50,"longitude_deg":5}},
+  {"op":"wait_arrival","ref":"survey_stop","radius_nmi":0.1},
+  {"op":"release","ref":"survey_stop"}
+]
+```
+
+The host runs the sequence while the agent is free to do other work. `radius_nmi` uses the unit’s observed distance to its waypoint; omit it to wait for confirmed native arrival. Release uses the task handle from the named navigation result and skips cancellation if native feedback confirms the task was already retired. A unit’s `waypoint_program` is companion-side intent, distinct from its native queue. Inspect it in the report or by `waypoint_program_status(actor_id, program_id)`. An unfinished program reopened on a new attachment is reported as unknown and is not resent.
+
+The current commander can stop the program with `stop_waypoint_program(actor_id, program_id, link_id)` or submit a new `program_id` with `replace_program_id` pointing to the current one. A pure wait stops without sending a native command. If an order is in flight or the program still holds a native waypoint, the host waits for the receipt and releases only the exact retained handle before starting the replacement. Other native orders are left alone. If cleanup is unconfirmed, inspect the result and the current native queue rather than resending.
+
+`wait.until` tests the current player-side snapshot. `waypoint_program_status` shows the pending condition. Select published IDs when submitting; if evidence disappears, the program keeps waiting. The first match advances that step once, without another model call.
+
+| `until.kind` | Condition |
+|---|---|
+| `contact_identified` | The selected `track_id` reports **identified**, not merely detected or classified. |
+| `contact_affiliation` | The selected `track_id` reports the requested `affiliation`: `friendly`, `neutral` or `hostile`. |
+| `objective_state` | The published `objective_id` reports the requested `state`: `active`, `completed`, `failed` or `cancelled`. |
+| `distance_within` | The program’s `actor_id` is within `radius_nmi` of `destination` (coordinates, current area center or contact estimate). This is a geometric condition, not mission completion. |
+
+A `navigate` destination such as `{"kind":"area_center","area_id":"area-7"}` uses an ID from `mission_areas.by_id`. When that leg runs, the host sends the latest published center as a fixed waypoint. If the area is unavailable then, the program stops before sending the leg. Later center movements do not move that waypoint or satisfy `wait_arrival`.
+
+For `{"kind":"contact_estimate","track_id":"track-9"}`, choose a player-side track with a reported `position_estimate`. The leg uses the latest estimate when it runs and keeps that waypoint fixed afterward. If the track has disappeared or has only a bearing, the program stops before sending the leg.
+
+**Following another owned unit.** A `navigate` step can instead use a relative destination:
+
+```json
+{"op":"navigate","result":"station","destination":{"kind":"relative_actor","reference_actor_id":"actor-2","bearing_deg":90,"distance_nmi":2,"bearing_frame":"heading","hold_station":true}}
+```
+
+Choose a different unit from `relative_reference_ids`. It may belong to another group: only the follower receives an order. `true` fixes the bearing on the chart; `heading` rotates the offset with the reference. Sea Power updates the target of the same relative task as the reference moves. A relative `wait_arrival` requires a radius and compares against the follower’s current native `active_waypoint`; a missing target leaves the wait pending. End the program with a station hold to follow until `release_held_station(actor_id, program_id, link_id)` or loss of the reference. On reference loss the host waits for the broker’s exact-task cleanup receipt.
+
+### Live chart on Linux / Proton
+
+With the game stopped, build `adapter/SeaPowerAi.PlayerBridge/SeaPowerAi.PlayerBridge.csproj` in Release against the installed game (`GameDir`) and BepInEx core (`BepInExDir`). Point `COMPANION_BEPINEX` at the staged BepInEx distribution (the folder containing `winhttp.dll`); set `SEA_POWER_GAME_DIR` if the installation is not in the default Steam library. Run `npm run bridge -- install --live` once, then `npm start` and `npm run bridge -- launch --live`. The latter sets Proton’s loader override for that launch only. Previously configured Steam launches that already load BepInEx work with the same opt-in marker.
+
+Select **Live** in the companion. Scenario selection publishes the title, description and available English briefing text. The game can load its units while the opening briefing is on screen; the live chart waits for simulation advancement. Snapshots are recorded under `.companion/matches/` with the browser open or closed and can be reopened in **Sessions**. To remove the installation, exit Sea Power normally and run `npm run bridge -- remove --live` from the same directory. It only removes exact manifest files. Imported replays do not require a plugin.
+
 Private development of a model-assisted commander for **Sea Power: Naval Combat in the Missile Age**, for personal gameplay.
 
 This is a private hobby project, not a production or broad-distribution effort. Prefer simple implementation, targeted checks and occasional compact CI over defensive scaffolding and exhaustive validation campaigns.
@@ -33,8 +168,8 @@ Native-scenario conversion and enemy-script takeover are not goals. Two-sided pl
 - Separate [finite surface point/guided-contact profiles](docs/FINITE_POINT_ENGAGEMENT.md) connect native scheduling to the broker/JSON path, with owned weapon IDs, explicit shooter selection and one-request/one-round limits, disabled by default. One corrected **authored, zero-model Gabriel2 case** now confirms native exact-request handoff, natural JSON scheduling completion, one observed round expended (6→5), and launch/hit in separate native event evidence. Native execution continued after scheduler retirement. The earlier prematurely stopped case remains inconclusive; point mode has no native firing acceptance. This validates one guided actuator path, not Terra contact judgment, a sink, general combat capability or mission victory.
 - Terra receives best-effort [contact motion](docs/PLAYER_KNOWLEDGE_BOUNDARY.md#apparent-contact-motion-for-commander-reviews): plot displacement, displacement between received shared positions, and explicit local sensor velocity when available. Shared payload velocity and sender state are not used; the native payload cannot distinguish estimates from its true-velocity fallback. Offline coverage only; motion does not infer hostility or change firing permission.
 - A separate disabled-by-default [radio-identification operation](docs/RADIO_IDENTIFICATION.md) now connects an explicit owned surface caller/current side contact to guarded UI-independent native communication primitives, the broker and JSON programs. It preserves LOS/horizon/compliance and possible caller disclosure, returns typed communication outcomes and waits for later side knowledge rather than exporting hidden identity. It has offline/metadata/authored-interop coverage only; actual native hailing and model contact judgment remain unexercised.
-- One [offline contact-development replay](evaluation/README.md#separate-offline-contact-development-replay) combines motion, a simulated radio reply and later side reports across four 60-second reviews. It verifies program continuation and revision with weapons disabled; the review responses are authored, not model decisions.
-- In a separate [Terra-only pilot on the same reports](evaluation/README.md#bounded-terra-contact-pilot--one-model-only-result), Terra generated a valid simulated hail but missed the final neutral identification. Reviews now highlight changed contact reports directly. That update is verified offline; improved model judgment is not yet demonstrated.
+- One [offline contact-development replay](archive/mvp-python/evaluation/README.md#separate-offline-contact-development-replay) combines motion, a simulated radio reply and later side reports across four 60-second reviews. It verifies program continuation and revision with weapons disabled; the review responses are authored, not model decisions.
+- In a separate [Terra-only pilot on the same reports](archive/mvp-python/evaluation/README.md#bounded-terra-contact-pilot--one-model-only-result), Terra generated a valid simulated hail but missed the final neutral identification. Reviews now highlight changed contact reports directly. That update is verified offline; improved model judgment is not yet demonstrated.
 
 ## Plans live in issues
 
@@ -47,7 +182,7 @@ Use the [issue tracker](https://github.com/heyustudio/sea-power-ai-mod/issues) f
 - [Architecture and platform boundaries](docs/ARCHITECTURE.md)
 - [Performance budgets and measurement](docs/PERFORMANCE.md)
 - [Repository and data safety](SECURITY.md)
-- [Evaluation design](evaluation/README.md)
+- [Evaluation design](archive/mvp-python/evaluation/README.md)
 - [Commander Replay — review Tacview, Terra traces and Sea Power logs locally](docs/COMMANDER_REPLAY.md)
 - [Research index](research/README.md)
 
