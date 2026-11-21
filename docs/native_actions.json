@@ -163,33 +163,33 @@
     },
     {
       "id": "set_emcon", "family": "sensors", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],
-      "arguments": {"actor_id": "owned_actor_or_formation_leader", "scope?": "unit|formation", "state": "on|off"},
-      "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.setEMCON", "SeaPower.ObjectBase.LogForcedEmconRadarActivationAttempt"], "notes": "Explicit formation scope applies the same unit setter to the verified roster with native propagation disabled. Does not unlock global scenario settings."},
+      "arguments": {"actor_id": "owned_actor", "state": "on|off"},
+      "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.setEMCON", "SeaPower.ObjectBase.LogForcedEmconRadarActivationAttempt"], "notes": "Uses the unit setter without native formation propagation. Does not unlock global scenario settings."},
       "effect": "Change own emission-control posture, not an assertion that every emitter is silent or enabled.", "observe": ["EMCON setting", "individual emitter states"],
       "lifecycle": "Persistent setting; native readiness or alerts may change actual emissions.",
       "bridge": {"operations": ["set_setting"], "evidence": {"surface": "offline"}}
     },
     {
       "id": "set_sensor_power", "family": "sensors", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],
-      "arguments": {"actor_id": "owned_actor_or_formation_leader", "scope?": "unit|formation", "setting_id": "fitted_sensor_group_or_unit_device", "state": "on|off"},
+      "arguments": {"actor_id": "owned_actor", "setting_id": "fitted_sensor_group_or_unit_device", "state": "on|off"},
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.getSensorSystems", "SeaPower.SensorSystem.Enable", "SeaPower.SensorSystem.Disable"], "notes": "Use fitted, operable equipment. Enable is not a pure power setter for every device: for towed systems it evaluates deployment conditions and can initiate physical deployment. Do not offer misleading independent power controls for such a system unless their semantics are known."},
       "effect": "Request native power behavior for operable members of a fitted equipment group, or for one explicitly advertised device.", "observe": ["fitted group on/off/mixed", "per-device power in raw telemetry", "physical deployment when relevant"],
-      "lifecycle": "Unit is default. Explicit formation scope applies only fitted groups on the verified roster, never a per-unit device index. Check each member after the receipt; deployment stays separate.",
+      "lifecycle": "The group only covers fitted equipment on the addressed unit. Check observed power after the receipt; deployment stays separate.",
       "bridge": {"operations": ["set_setting"], "evidence": {"surface": "offline", "submarine": "offline", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound", "installation": "offline"}, "notes": "Shared equipment-type groups cover sonar power, ESM, ECM, optics, MAD and laser designator power; stock radar roles are separate. Unclassified devices retain explicit controls."}
     },
     {
       "id": "set_radar_role", "family": "sensors", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],
-      "arguments": {"actor_id": "owned_actor_or_formation_leader", "scope?": "unit|formation", "role": "advertised_radar_role", "state": "on|off"},
+      "arguments": {"actor_id": "owned_actor", "role": "advertised_radar_role", "state": "on|off"},
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.EnableAirSearchRadars", "SeaPower.ObjectBase.DisableAirSearchRadars", "SeaPower.ObjectBase.EnableSurfaceSearchRadars", "SeaPower.ObjectBase.DisableSurfaceSearchRadars"], "notes": "Uses the stock air-search and surface-search member lists with formation propagation disabled. Does not reinterpret a multifunction radar as two independent emitters."},
       "effect": "Request bulk power for the unit's advertised air-search or surface-search radar role. Other fitted radars are summarized read-only.", "observe": ["role on/off/mixed state", "individual radar states in raw telemetry"],
-      "lifecycle": "Native EMCON and operability still apply. Explicit formation scope calls the same role setter for eligible fitted members; ordinary unit scope does not propagate.", "bridge": {"operations": ["set_setting"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound", "installation": "bound"}}
+      "lifecycle": "Native EMCON and operability still apply. The companion does not propagate the order to other units.", "bridge": {"operations": ["set_setting"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound", "installation": "bound"}}
     },
     {
       "id": "set_sonar_mode", "family": "sensors", "platforms": ["surface", "submarine", "helicopter", "installation"],
-      "arguments": {"actor_id": "owned_actor_or_formation_leader", "scope?": "unit|formation for active-sonar group only", "setting_id": "active_sonar_group_or_deployable_sonar_mode", "mode": "on|off for the group; active|passive for a device"},
+      "arguments": {"actor_id": "owned_actor", "setting_id": "active_sonar_group_or_deployable_sonar_mode", "mode": "on|off for the group; active|passive for a device"},
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.EnableActiveSonars", "SeaPower.ObjectBase.DisableActiveSonars", "SeaPower.ObjectBase.TowedSonarsSetActive"], "notes": "The unit family calls are not arbitrary per-device mode setters. Audit hull, active tow and dipping fits individually under the same typed operation."},
       "effect": "Change the native active/passive mode of powered, operable dual-mode non-deployable sonars as a unit-local group. Deployable sonar modes remain device-specific.", "observe": ["group active state from power and native mode", "per-device mode and deployment in raw telemetry"],
-      "lifecycle": "Power, mode, physical deployment and actual emission are distinct. Passive-only fits have no active mode; active-only fits cannot switch to passive.", "bridge": {"operations": ["set_setting"], "evidence": {"surface": "bound", "submarine": "offline", "helicopter": "bound", "installation": "bound"}, "notes": "Explicit formation scope runs the active group on verified fitted members only. Individual mode and deployment stay unit-local."}
+      "lifecycle": "Power, mode, physical deployment and actual emission are distinct. Passive-only fits have no active mode; active-only fits cannot switch to passive.", "bridge": {"operations": ["set_setting"], "evidence": {"surface": "bound", "submarine": "offline", "helicopter": "bound", "installation": "bound"}, "notes": "Active group, individual mode and deployment stay unit-local."}
     },
     {
       "id": "set_towed_array", "family": "sensors", "platforms": ["surface", "submarine"],
@@ -274,11 +274,11 @@
     },
     {
       "id": "set_weapon_posture", "family": "weapons", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],
-      "arguments": {"actor_id": "owned_actor_or_formation_leader", "scope?": "unit|formation", "value": "hold|tight|free"},
+      "arguments": {"actor_id": "owned_actor", "value": "hold|tight|free"},
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.SetWeaponStatus"], "notes": "A shared setter does not mean every auto-use family has the same player-role doctrine gates."},
       "effect": "Set the owned unit's native weapons posture without a host-written reaction controller.", "observe": ["native posture", "later native defense/engagement events"],
       "lifecycle": "Persistent setting. Acknowledgement does not prove an automatic launch.",
-      "bridge": {"operations": ["set_setting", "set_doctrine"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound", "installation": "bound"}, "notes": "Unit scope remains default. Explicit scope: formation on the leader sets each verified member individually. This changes Weapons Hold/Tight/Free, not inherited tactical doctrine overrides."}
+      "bridge": {"operations": ["set_setting", "set_doctrine"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound", "installation": "bound"}, "notes": "Unit only, with native mode-driven propagation disabled. This changes Weapons Hold/Tight/Free, not inherited tactical doctrine overrides."}
     },
     {
       "id": "engage_contact", "family": "weapons", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],

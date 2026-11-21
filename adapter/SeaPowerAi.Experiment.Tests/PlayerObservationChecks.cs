@@ -469,7 +469,6 @@ namespace SeaPower
     {
         public Station? LeaderStation;
         public System.Collections.Generic.List<Station> Stations {get;}=new System.Collections.Generic.List<Station>();
-        public bool Disabled {get;set;}
         public Station? GetStationForUnit(ObjectBase actor)=>Stations.Find(s=>ReferenceEquals(s.UnitObject,actor));
         public void MakeUnitActIndependently(ObjectBase actor)=>GetStationForUnit(actor)!.UnitActsIndependently.Value=true;
         public void ReturnToFormation(ObjectBase actor,bool display)
