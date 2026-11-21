@@ -60,6 +60,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
       const thread=typeof row.thread==='string'&&row.thread.trim()?row.thread:kind==='agent_prompt'?'Unknown recipient':'Theater';
       const label = kind === 'receipt' ? `${stages[feedback.stage] ?? 'Feedback'} · ${feedback.command_id ?? ''}` :
         kind === 'command' ? `Order · ${row.command.command_id}` :
+        kind === 'agent_tool' ? (typeof row.text==='string'&&row.text.trim()?`Tool · ${row.text}`:'Tool name not recorded') :
         kind === 'agent_prompt' ? `${typeof row.data?.sender==='string'&&row.data.sender.trim()?row.data.sender:'Unknown sender'} → ${thread}` : String(kind).replaceAll('_',' ');
       const mark:Mark={time,scene,offset,length,kind,label,thread};
       if(kind==='agent_prompt'||kind==='agent_prompt_status'){

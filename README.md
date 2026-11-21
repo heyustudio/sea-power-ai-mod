@@ -12,6 +12,8 @@ The original Python implementation and CLI are in the [MVP archive](archive/mvp-
 
 A prompt labeled `queued` is waiting in Pi’s inbox. The same row changes to `placed` once Pi adds that input to the commander’s conversation. Replay labels each prompt with its recorded sender and recipient (for example, `Operator → Theater` or `Survey → Theater`). The row and its inspector show that submission’s placement at the playhead, including when seeking backward. Older recordings without placement evidence show `placement not recorded`.
 
+Replay tool rows show the recorded name, such as `Tool · assign_group`. Select a row to inspect that call’s original record. A call without a recorded name is labeled `Tool name not recorded`.
+
 **Mission updates.** `read_player_report` includes the bridge’s current `mission_reports` list: published messages, briefing popups and released intelligence, with their text, native time when supplied, and truncation flag. `null` means the list was unavailable; `[]` means it was reported empty. `read_player_changes` sends the list when it changes. Later orders arrive through these reports; the theater retains its opening briefing and initial orders.
 
 **Named mission areas.** In either report tool, match an order’s area name to a `label` in `mission_areas.by_id`. Subsequent center updates use the same area ID. The center is a geographic reference: even a unit at those coordinates has no confirmed arrival from that fact alone. `moving` and `completed` come from the game’s area record. A missing area report is `null`; an unavailable one carries `known: false` and the bridge’s `reason_code`.

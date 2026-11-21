@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import { gzipSync, strToU8, zipSync } from 'fflate';
 import { indexTrace, original, promptPlacementAt, snapshotPlot, at, logEntries } from '../shared/replay.ts';
 import { readAcmi, acmiPlot } from '../shared/acmi.ts';
@@ -29,6 +30,16 @@ test('replay seeks prompt placement by session, thread and submission without ch
   assert.deepEqual(await original(blob,mark),prompt);
   const legacy=await indexTrace(new Blob([JSON.stringify({...prompt,thread:undefined,data:{submission:7}})]));assert.equal(promptPlacementAt(legacy.marks[0],99),'placement not recorded');assert.equal(legacy.marks[0].label,'Unknown sender → Unknown recipient');
   t.diagnostic('One Theater row for submission 7: at 17 s queued, at 18 s placed, back at 17 s queued. Other submissions, sessions and threads stayed independent.');
+});
+test('named tool calls retain their own original records across replay seeks',async()=>{
+  const text=await readFile(new URL('./fixtures/replay-tool-calls.jsonl',import.meta.url),'utf8');
+  const blob=new Blob([text]),{marks}=await indexTrace(blob),records=text.trim().split('\n').map(l=>JSON.parse(l));
+  assert.deepEqual(marks.map(m=>m.label),['Tool · assign_group','Tool · send_message']);
+  for(const [time,index] of [[17,1],[18,2],[17,1]]){
+    const mark=at(marks,time)!;assert.equal(mark.label,`Tool · ${records[index].text}`);assert.deepEqual(await original(blob,mark),records[index]);
+  }
+  const legacy=await indexTrace(new Blob([JSON.stringify({event:'agent_tool',data:{name:'not the tool name'}})]));
+  assert.equal(legacy.marks[0].label,'Tool name not recorded');
 });
 test('sparse ACMI transforms and deletion seek identically in text, gzip and ZIP',async()=>{
   const bytes=strToU8('FileType=text/acmi/tacview\nFileVersion=2.2\n0,ReferenceLongitude=10\n#0\nA,T=1|2|300,Name=First\\, flight,Color=Blue\n#2\nA,T=|3\n#4\n-A\n');
