@@ -19,7 +19,6 @@ public sealed class NativePlatformControls
     private readonly MethodInfo deployConditions;
     private readonly NativeSensorModes sensorModes;
     private readonly NativeRadarRoles radarRoles;
-    private readonly NativeFormationRoster formationRoster;
     private readonly MethodInfo knots,setSpeed,setTelegraph,setEmcon,enable,disable,setWeaponStatus,overrideRelation,readRelation;
     private readonly Member visualSensors,ecmSystems,currentOrder,orderValue,orderType,contactTarget;
     private readonly ConstructorInfo makePoint,jamAtPoint;
@@ -36,7 +35,6 @@ public sealed class NativePlatformControls
     {
         this.source=source;
         Type actor=game.GetType("SeaPower.ObjectBase",true)!,request=game.GetType("SeaPower.SpeedRequest",true)!,sensor=game.GetType("SeaPower.SensorSystem",true)!,system=game.GetType("SeaPower.BaseSystem",true)!;
-        formationRoster=new NativeFormationRoster(source,actor);
         parameters=Bind(actor,"_obp");sensors=Bind(parameters.ValueType,"_sensorSystems");
         controllable=Bind(actor,"IsControllable");hasControl=Bind(actor,"HasControl");destroyed=Bind(actor,"IsDestroyed");
         towedSonars=Bind(parameters.ValueType,"_towedSonarSystems");isTowed=Bind(sensor,"IsTowedSensor");parentTowed=Bind(sensor,"_parentTowedSystem");
@@ -260,8 +258,6 @@ public sealed class NativePlatformControls
             ProjectSensorSettings(actor,settings);
             unit.PlatformControls=new PlatformControls {CommandSpeedKnots=speed.Read(actor) is object state ? NativePlayerObservationSource.FiniteNumber(commandSpeed.Read(state)) : null,Settings=settings.ToArray(),
                 CanVisualIdentify=CanIdentify(actor,Order(actor)),CanJam=CanJam(actor),CanCancelAction=OwnVisualOrder(unit.ActorId,actor) | CheckPointJams(unit.ActorId,actor)};
-            if(source.CommandsOwnedPlatform(row.SceneGeneration)&&formationRoster.TryRead(actor,out var roster))
-                unit.NativeFormation=new NativeFormationState {MemberIds=roster};
             if (unit.Kind==UnitKind.Surface)
             {
                 unit.MaximumSpeedKnots=Convert.ToDouble(maximumSpeed.Read(actor),CultureInfo.InvariantCulture);
@@ -271,7 +267,6 @@ public sealed class NativePlatformControls
     }
     public bool TryApply(CommandEnvelope command,out string reason)
     {
-        if(command.FormationMemberIds!=null)return TryApplyFormation(command,out reason);
         if (Companion!=null && NativeCompanionOrders.Handles(command.SettingId)) return Companion.Apply(command,out reason);
         reason="platform_actor_unavailable";
         object? actor=command.Kind==CommandKind.SetSpeed && source.CommandsOwnedPlatform(command.SceneGeneration) ?
@@ -372,31 +367,4 @@ public sealed class NativePlatformControls
         reason="native_setting_order_returned_check_observation";return true;
     }
 
-    private bool TryApplyFormation(CommandEnvelope command,out string reason)
-    {
-        reason="native_formation_roster_changed";
-        if(!source.CommandsOwnedPlatform(command.SceneGeneration)||Actor(command.SceneGeneration,command.ActorId) is not object actor||
-            !formationRoster.TryRead(actor,out var ids)||!new HashSet<string>(ids,StringComparer.Ordinal).SetEquals(command.FormationMemberIds!))return false;
-        var members=new List<object>();
-        foreach(var id in ids)
-        {
-            if(Actor(command.SceneGeneration,id) is not object member){reason="native_formation_member_unavailable";return false;}
-            members.Add(member);
-        }
-        string idSetting=command.SettingId!,value=command.SettingValue!;
-        int applied=0;
-        foreach(var member in members)
-        {
-            if(idSetting=="set-doctrine"&&(value is "hold" or "tight" or "free"))
-            {setWeaponStatus.Invoke(member,new[]{Enum.Parse(weaponStatus.ValueType,value,true),(object)false});applied++;}
-            else if(idSetting=="emcon"&&(value is "on" or "off"))
-            {setEmcon.Invoke(member,new object[]{value=="on",false});applied++;}
-            else if(radarRoles.Handles(idSetting))
-            {if(radarRoles.Apply(member,parameters.Read(member),idSetting,value))applied++;}
-            else if(idSetting.StartsWith(SensorGroupPrefix,StringComparison.Ordinal)&&ApplySensorGroup(member,idSetting,value))applied++;
-        }
-        reason=applied==0 ? "native_formation_setting_unavailable" : applied==members.Count ?
-            "native_formation_setting_ordered_check_observation" : "native_formation_setting_ordered_on_fitted_members";
-        return applied>0;
-    }
 }

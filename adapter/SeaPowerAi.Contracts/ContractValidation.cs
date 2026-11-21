@@ -251,6 +251,7 @@ public static class ContractValidation
             command.ValidUntilSimulationSeconds-context.CurrentSimulationSeconds > context.MaximumAdmissionHorizonSeconds) return "invalid_expiry";
         if (!context.ControlledActorIds.Contains(command.ActorId)) return "foreign_actor";
         if (command.ActorId != context.ActorId) return "actor_context_mismatch";
+        if (command.FormationMemberIds!=null) return "formation_settings_not_supported";
         if (command.RelativeWaypoint!=null && command.Kind!=CommandKind.Navigate) return "unexpected_body";
         if (command.SonobuoyWeaponId!=null && command.Kind!=CommandKind.Navigate) return "unexpected_body";
         if (command.MovementScope!=MovementScope.Unit && (command.MovementScope!=MovementScope.Formation ||
@@ -323,15 +324,6 @@ public static class ContractValidation
             case CommandKind.SetPlatformSetting:
                 if (!context.PlatformCommand) return "unsupported_action";
                 if (!Token(command.SettingId) || !Token(command.SettingValue)) return "invalid_platform_setting";
-                if (command.FormationMemberIds is string[] members)
-                {
-                    if (context.FormationControl!=FormationControl.Leader || members.Length<2 || members.Length>MaximumOwnUnits ||
-                        (command.SettingId is not ("set-doctrine" or "emcon" or "radar-air-search" or "radar-surface-search") &&
-                            !command.SettingId!.StartsWith("sensor-group-",StringComparison.Ordinal))) return "invalid_formation_setting";
-                    var seen=new HashSet<string>(StringComparer.Ordinal);
-                    foreach(var id in members)if(!Token(id)||!context.ControlledActorIds.Contains(id)||!seen.Add(id))return "invalid_formation_roster";
-                    if(!seen.Contains(command.ActorId))return "invalid_formation_roster";
-                }
                 if (command.SettingId is "return-to-station" or "return-to-base" && command.SettingValue!="start") return "invalid_platform_setting";
                 if (launchAircraft && (!Token(command.AircraftId) || !Token(command.LoadoutId) || command.AircraftCount is null || command.AircraftCount<1 || command.AircraftCount>16)) return "invalid_aircraft_launch";
                 if (command.TargetTaskId!=null || command.SpeedKnots!=null || command.NavigationPolicy!=NavigationPolicy.Unspecified) return "unexpected_body";
@@ -353,7 +345,7 @@ public static class ContractValidation
             default:
                 return "unsupported_action";
         }
-        return command.FormationMemberIds!=null && command.Kind!=CommandKind.SetPlatformSetting ? "unexpected_body" : null;
+        return null;
     }
 
     private static bool MovementAllowed(CommandEnvelope command,AdmissionContext context)=>command.MovementScope==MovementScope.Formation ?

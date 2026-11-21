@@ -80,6 +80,7 @@ public sealed class CommandEnvelope : StampedMessage
     [DataMember(Name = "valid_until_sim_s", IsRequired = true)] public double ValidUntilSimulationSeconds { get; set; }
     [DataMember(Name = "navigation_policy", EmitDefaultValue = false)] public NavigationPolicy NavigationPolicy { get; set; }
     [DataMember(Name = "movement_scope", EmitDefaultValue = false)] public MovementScope MovementScope { get; set; }
+    // Decode the retired fan-out field so stale clients get a rejection, not a broken link.
     [DataMember(Name = "formation_member_ids", EmitDefaultValue = false)] public string[]? FormationMemberIds { get; set; }
     [DataMember(Name = "waypoints", EmitDefaultValue = false)] public GeoPoint[]? Waypoints { get; set; }
     [DataMember(Name="relative_waypoint",EmitDefaultValue=false)] public RelativeWaypoint? RelativeWaypoint {get;set;}
@@ -135,7 +136,6 @@ public sealed class OwnUnitObservation : StrictMessage
     [DataMember(Name = "speed_knots", EmitDefaultValue = false)] public double? SpeedKnots { get; set; }
     [DataMember(Name = "movement_owner", IsRequired = true)] public MovementOwner MovementOwner { get; set; }
     [DataMember(Name = "formation_control", IsRequired = true)] public FormationControl FormationControl { get; set; }
-    [DataMember(Name="native_formation",EmitDefaultValue=false)] public NativeFormationState? NativeFormation {get;set;}
     [DataMember(Name = "movement_owner_reason_code", IsRequired = true)] public string MovementOwnerReasonCode { get; set; } = "unverified";
     [DataMember(Name = "navigation", IsRequired = true)] public ActionCapability Navigation { get; set; } = new ActionCapability();
     [DataMember(Name = "maximum_waypoints", IsRequired = true)] public int MaximumWaypoints { get; set; }

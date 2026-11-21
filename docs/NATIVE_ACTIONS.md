@@ -44,12 +44,7 @@ The nearby operations are intentionally different: a following follower cannot s
 
 Altitude is separate. Companion-created absolute and relative waypoints do not order a height change or copy the relative reference’s altitude. `set_vertical_preset` uses the addressed airborne aircraft’s advertised presets and updates its own native altitude intent; it does not send a formation-wide altitude order. Guam showed Marlin 2 climbing after a 25,000 ft preset request, alongside a relative route. That is not evidence that it reached the preset or that formation followers mirror a leader’s preset. Exact altitude/depth and per-leg altitude are not exposed.
 
-| Formation control | Companion behavior |
-| --- | --- |
-| **Posture and emissions** | `set_doctrine` sets Weapons Hold/Tight/Free and `set_emcon` sets emissions. Both default to unit scope. Explicit formation scope applies each unit setter to the verified roster, without relying on native mode-driven propagation. Resolved tactical doctrine toggles remain read-only. |
-| **Fitted sensor groups** | Explicit formation scope covers sensor-power groups, air/surface search radar roles, and the active-sonar group. Unfitted members are skipped; observe each member after the receipt. Individual sensor indices, deployable sonar mode, towed arrays, masts, and point ECM stay unit-local. Non-search radar summaries are read-only. |
-
-These settings require the native leader and complete owned roster under one commander; the bridge compares the roster again before applying the order. Pattern and control-mode changes, leader replacement, joins/detach, spacing and station edits, and editing inherited doctrine are not exposed by these tools. New formation settings are verified offline, not live.
+Weapons posture, EMCON, and fitted sensor groups are unit-only. Sea Power has some mode-dependent native propagation, but the retired companion option was a loop of per-unit setters, not that stock behavior. Older formation-setting requests are rejected as unsupported, not silently applied to the leader. Resolved doctrine toggles remain read-only. Pattern and control-mode changes, leader replacement, joins/detach, spacing and station edits, and editing inherited doctrine remain unbound.
 
 ## How to implement from it
 

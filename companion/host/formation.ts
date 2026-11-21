@@ -3,11 +3,6 @@ import type {Row} from '../shared/replay.ts';
 export const movementScopes=['unit','formation'] as const;
 export type MovementScope=typeof movementScopes[number];
 
-export function formationMemberIds(unit:Row|undefined):string[]|undefined{
-  const ids=unit?.native_formation?.member_ids;
-  if(unit?.formation_control===2&&Array.isArray(ids)&&ids.length>=2&&ids.includes(unit.actor_id))return ids;
-}
-
 /** Native leaders command the formation; no unit order is ever silently widened. */
 export function movementScope(unit:Row):MovementScope|null {
   switch(unit.formation_control){
@@ -34,6 +29,5 @@ export function formationReport(unit:Row){
   const state=unit.tactical_state;
   return {role:(['unknown','independent','leader','follower'] as const)[unit.formation_control]??'unknown',
     leader_id:state?.formation_leader_id??null,following_formation:state?.following_formation??null,
-    on_station:state?.on_station??null,can_return_to_station:canReturnToStation(unit),
-    ...(unit.native_formation?{member_ids:formationMemberIds(unit)??null}:{})};
+    on_station:state?.on_station??null,can_return_to_station:canReturnToStation(unit)};
 }
