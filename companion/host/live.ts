@@ -1,7 +1,7 @@
 import {EventEmitter} from 'node:events';import {createWriteStream,type WriteStream} from 'node:fs';
 import {readdir,readFile,link,rm,writeFile,stat,mkdir,realpath} from 'node:fs/promises';import {join,resolve,sep} from 'node:path';import {homedir} from 'node:os';import {randomUUID} from 'node:crypto';
 import {receiveBridge} from './wire.ts';import type {Row} from '../shared/replay.ts';
-import type {ChatLine} from './theater.ts';
+import {updateChat,type ChatLine} from '../shared/chat.ts';
 import {PendingOrders,matchIdForProfile,reconnectTrace} from './match-files.ts';
 import {presetsFor,verticalSetting,type VerticalAction} from './vertical.ts';
 import {canReturnToStation} from './formation.ts';
@@ -192,7 +192,7 @@ export class LiveSession extends EventEmitter{
     const timer=setTimeout(()=>{this.outstanding.get(id)?.({command_id:id,outcome:'unknown',reason:'No application receipt; do not resend automatically'});this.outstanding.delete(id);},15000);
     try{const receipt=await reply;if(deckKey&&this.deckRequests.get(deckKey)===deckRequest&&(receipt.stage===10||receipt.stage===11))this.deckRequests.delete(deckKey);return receipt;}finally{clearTimeout(timer);}
   }
-  reportChat(line:ChatLine){if(line.session!==this.state.session)return;this.chat.push(line);if(this.chat.length>100)this.chat.shift();this.record(line);this.emit('chat',line);}
+  reportChat(line:ChatLine){if(line.session!==this.state.session)return;this.chat=updateChat(this.chat,line);if(line.event!=='agent_partial')this.record(line);this.emit('chat',line);}
   constructor(game:string,data:string){super();this.game=game;this.root=join(game,'BepInEx/config/SeaPowerCompanion');this.data=data;}
   start(){void this.scan();this.timer=setInterval(()=>void this.scan(),900);this.timer.unref();}
   close(){this.ended=true;clearInterval(this.timer);this.drop();}

@@ -2,6 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {openTheater,type ChatLine} from '../host/theater.ts';import {LiveSession} from '../host/live.ts';import {defaults} from '../shared/settings.ts';
+import {updateChat} from '../shared/chat.ts';
 
 test('a delegated Pi group sees only its units and cannot change another group’s speed',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-theater-')),session='authored';await mkdir(join(dir,'matches'));
@@ -35,4 +36,32 @@ test('advancing snapshots wake an opted-in theater without a browser or a backlo
     const r2=nextReply();advance(2200);await r2;
     const prompts=live.chat.filter(l=>l.event==='agent_prompt');assert.deepEqual(prompts.map(p=>p.simulation_s),[12,2200]);assert.equal(fake.state.callCount,2);
   }finally{release();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('a two-part group reply streams to its own panel row and settles once',{timeout:10000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-chat-')),session='stream-fixture';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'',description:'',session};
+  live.snapshot={session_id:'fixture-link',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],own_units:[{actor_id:'A'}]};
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true})),
+    tokenSize:{min:4,max:4},tokensPerSecond:16});models.setProvider(fake.provider);
+  const first='Survey standing.',answer=first+' Orders checked.';let root=0;
+  fake.setResponses(Array.from({length:3},()=> (_request,_,__,model)=>model.id===defaults.theater.model?
+    root++===0?fauxAssistantMessage(fauxToolCall('assign_group',{name:'Survey',actors:['A'],order:'Report.'}),{stopReason:'toolUse'}):fauxAssistantMessage('Delegated.'):
+    fauxAssistantMessage(answer)));
+  let panel:ChatLine[]=[];const events:ChatLine[]=[];
+  live.on('chat',(l:ChatLine)=>{events.push(l);panel=updateChat(panel,l);});
+  const next=(check:(line:ChatLine)=>boolean)=>new Promise<void>(ok=>{function see(l:ChatLine){if(check(l)){live.off('chat',see);ok();}}live.on('chat',see);});
+  const early=next(l=>l.event==='agent_partial'&&l.text===first),done=next(l=>l.event==='agent_reply'&&l.thread==='Survey');
+  const theater=await openTheater(live,dir,models,'faux',defaults,session);
+  try{
+    await theater.send('Delegate the report.','stream-test');await early;
+    assert.deepEqual(panel.filter(l=>l.event==='agent_partial'&&l.text===first).map(l=>l.thread),['Survey']);
+    assert.ok(!events.some(l=>l.event==='agent_reply'&&l.thread==='Survey'));
+    // A reconnect starts with the same in-progress row as the event stream.
+    assert.deepEqual(live.chat,panel);await done;
+    const displayed=panel.filter(l=>l.thread==='Survey'&&(l.event==='agent_partial'||l.event==='agent_reply'));
+    assert.deepEqual(displayed.map(l=>[l.event,l.text]),[['agent_reply',answer]]);
+    assert.equal(events.filter(l=>l.thread==='Survey'&&l.event==='agent_reply').length,1);assert.deepEqual(live.chat,panel);
+    t.diagnostic('Survey panel before settlement: “Survey standing.” After settlement: one “Survey standing. Orders checked.” row; no remaining draft.');
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });

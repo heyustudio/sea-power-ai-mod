@@ -9,7 +9,7 @@ import './ntds.css';
 import {ntdsGlyph} from '../shared/ntds.ts';
 import {colors,snapshotPlot} from '../shared/replay.ts';
 import type {LiveState} from '../host/live.ts';
-import type {ChatLine} from '../host/theater.ts';
+import {updateChat,type ChatLine} from '../shared/chat.ts';
 import {LiveChat} from './LiveChat.tsx';
 import {ActionCatalog} from './ActionCatalog.tsx';
 
@@ -41,7 +41,7 @@ function App(){
   onMount(async()=>{
     events=new EventSource('/api/events');events.addEventListener('state',e=>{const state:LiveState=JSON.parse(e.data);setLive(state);if(state.phase!=='paused'&&state.phase!=='live'){setNative();if(!match())setRows([]);}void updateRecordings();});
     events.addEventListener('snapshot',e=>{const {state,snapshot}=JSON.parse(e.data);setLive(state);setNative(snapshot);if(!match())setRows(snapshotPlot(snapshot));});
-    events.addEventListener('chat_history',e=>setChat(JSON.parse(e.data)));events.addEventListener('chat',e=>setChat(lines=>[...lines.slice(-99),JSON.parse(e.data)]));
+    events.addEventListener('chat_history',e=>setChat(JSON.parse(e.data)));events.addEventListener('chat',e=>setChat(lines=>updateChat(lines,JSON.parse(e.data))));
     events.onerror=()=>{setLive({...live(),phase:'disconnected'});setNative();if(!match())setRows([]);};
     try {map=chart(node,setObject);map.draw(rows());}catch{setNotice('Chart requires WebGL. Replay times and records remain available.');}
     try{setLibrary(await listMatches());const r=await fetch('/api/settings');if(!r.ok)throw Error();const v=await r.json();setChoices(v.choices);setSettings(v.profiles);setPlayEnabled(v.playEnabled===true);}catch{setNotice('Could not load local library or settings.');}

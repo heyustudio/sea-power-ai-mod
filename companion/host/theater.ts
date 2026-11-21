@@ -1,7 +1,7 @@
 import {join} from 'node:path';
 import {BACKGROUND_CONTEXT as ctx} from '@earendil-works/chord/context';
 import type {Models} from '@earendil-works/pi-ai/models';
-import {Harness,createRegistry,defineTool,defineExtension,AssistantEntry,configure,defineDoc,type ConversationId,type Conversation,type AgentChange} from '@earendil-works/pi-durable';
+import {Harness,createRegistry,defineTool,defineExtension,AssistantEntry,LiveDoc,configure,defineDoc,type ConversationId,type Conversation,type AgentChange,type Submission,type EntryId,type LiveState as PiLiveState} from '@earendil-works/pi-durable';
 import {openNodeSqliteStorage} from '@earendil-works/pi-durable/storage/sqlite/node';
 import {obj,str,num,int,arr,opt,oneOf} from '@earendil-works/pi-schema';
 import {verticalReport} from './vertical.ts';
@@ -25,7 +25,8 @@ import type {Settings} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
 import type {LiveSession} from './live.ts';
 
-export type ChatLine={event:'agent_prompt'|'agent_tool'|'agent_reply'|'agent_failure';thread:string;session:string;simulation_s:number;text:string;data?:Row};
+import type {ChatLine} from '../shared/chat.ts';
+export type {ChatLine} from '../shared/chat.ts';
 type Assignment={name:string;id:ConversationId;actors:string[];order:string};
 const assignments=defineDoc<{items:Assignment[]}>({kind:'commander.assignments',version:1,scope:'conversation',history:'latest',fork:'initial',initial:()=>({items:[]}),checkpointWhen:()=>false});
 export function roleAgent(settings:Settings,role:keyof Settings,provider:string,window:number,instructions:string):AgentChange{
@@ -62,14 +63,38 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const role=(key:keyof Settings,instructions:string)=>{const m=models.getModel(provider,settings[key].model);if(!m)throw Error('Selected model unavailable');return roleAgent(settings,key,provider,m.contextWindow,instructions);};
   const current=async()=>((await harness.snapshot(assignments,root.id,ctx))?.items??[]);
   async function scope(id:ConversationId){const all=await current();const assignment=all.find(g=>g.id===id);if(!assignment&&id!==root.id)throw Error('Assignment ended');return {all,assignment,name:assignment?.name??'Theater'};}
+  const lastAnswer=new Map<ConversationId,EntryId>();
+  async function relayReply(c:Conversation,thread:string,submitted:Submission,model:string){
+    let primary=submitted.id,previous='';
+    const meta=()=>({submission:primary,model});
+    function preview(state:Readonly<PiLiveState>){
+      if(stopped||!state.run?.inputs.includes(submitted.id))return;
+      // Pi can place several inputs in one run. Only its leading input publishes the draft.
+      primary=state.run.inputs[0];if(primary!==submitted.id)return;
+      const text=(state.generation?.message?.content??[]).filter(b=>b.type==='text').map(b=>b.text).join('\n');
+      if(text!==previous){previous=text;record('agent_partial',text,meta(),thread);}
+    }
+    try{
+      const watch=await harness.watchDoc(LiveDoc,c.id,ctx);
+      let final:Awaited<ReturnType<Submission['wait']>>;
+      try{
+        if(watch){preview(watch.value);watch.start(async call=>{if(call.kind==='value')preview(call.value);});}
+        final=await submitted.wait(ctx);
+      }finally{await watch?.stop();}
+      if(stopped)return;
+      if(final.status!=='done'||final.type!=='input'){record('agent_failure',`Turn ended: ${final.status}`,meta(),thread);return;}
+      const answer=await c.commit(tx=>tx.entry(AssistantEntry,final.answer),ctx);
+      if(stopped||lastAnswer.get(c.id)===final.answer)return;
+      lastAnswer.set(c.id,final.answer);
+      const output=(answer?.model??[]).flatMap(m=>m.role==='assistant'?m.content.filter(b=>b.type==='text').map(b=>b.text):[]).join('\n');
+      record('agent_reply',output||'(No text output)',meta(),thread);
+    }catch{if(!stopped)record('agent_failure','Turn interrupted',meta(),thread);}
+  }
   async function deliver(c:Conversation,thread:string,text:string,id:string,sender:string,routine=false){const snapshot=fresh();if(stopped)throw Error('Theater stopped');
     const submitted=await c.submit({type:'input',requestId:id,content:text,whenBusy:routine?'reject':'followUp'},ctx);
     clock.schedule(c.id,snapshot.simulation_s,c.id===root.id?300:60);
     const config=settings[c.id===root.id?'theater':'subagents'];record('agent_prompt',text,{sender,submission:submitted.id,model:config.model,effort:config.effort},thread);
-    void submitted.wait(ctx).then(async final=>{if(final.status!=='done'||final.type!=='input'){record('agent_failure',`Turn ended: ${final.status}`,undefined,thread);return;}
-      const answer=await c.commit(tx=>tx.entry(AssistantEntry,final.answer),ctx);
-      const output=(answer?.model??[]).flatMap(m=>m.role==='assistant'?m.content.filter(b=>b.type==='text').map(b=>b.text):[]).join('\n');
-      record('agent_reply',output||'(No text output)',{submission:submitted.id,model:config.model},thread);}).catch(()=>record('agent_failure','Turn interrupted',undefined,thread));return submitted.id;}
+    void relayReply(c,thread,submitted,config.model);return submitted.id;}
   const inspect=defineTool({name:'read_player_report',description:'Read the player-side clock, objectives, published messages, mission areas, roster, observed activity, waypoint queues, motion and contact reports. Match named areas by label in mission_areas.by_id. A center is an approach reference, not evidence of unit arrival. A bearing sector describes a direction from its origin; only position_estimate locates a contact.',parameters:obj({}),replay:'safe',
     execute:async(_,api)=>{const {all,assignment,name}=await scope(api.conversationId);const s=fresh(),r=playerReport(s);if(assignment)r.own_units=r.own_units.filter((u:Row)=>assignment.actors.includes(u.id));const packet={...r,recent_observed_takeoffs:takeoffReports(s,assignment?.actors),recent_observed_landings:landingReports(s,assignment?.actors),assignments:all.map(({name,actors,order})=>({name,actors,order})),play_enabled:live.playEnabled,unconfirmed_orders:live.pendingRecovery.filter(x=>!assignment||assignment.actors.includes(x.actor_id))};record('agent_tool','read_player_report',{result:packet},name);return result(packet);}});
   const cursors=new Map<ConversationId,ReportCursor>();
