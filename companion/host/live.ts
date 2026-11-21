@@ -4,7 +4,7 @@ import {receiveBridge} from './wire.ts';import type {Row} from '../shared/replay
 import {updateChat,type ChatLine} from '../shared/chat.ts';
 import {PendingOrders,matchIdForProfile,reconnectTrace} from './match-files.ts';
 import {presetsFor,verticalSetting,type VerticalAction} from './vertical.ts';
-import {canReturnToStation} from './formation.ts';
+import {canReturnToStation,formationMemberIds,requireMovementScope,wireMovementScope,type MovementScope} from './formation.ts';
 import {canReturnToBase} from './recovery.ts';
 import {storeCommand,type NativeOrder,type StoreBody} from './native-orders.ts';
 import {canRadioIdentify,radioBatchLimit} from './radio.ts';
@@ -22,6 +22,7 @@ import type {ReferenceQuery} from './reference.ts';
 
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(homedir(),'.local/share/Steam/steamapps/common/Sea Power'));
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number};
+export type FormationSetting='set-doctrine'|'emcon'|RadarRole|`sensor-group-${string}`;
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Sea Power publishes valid player units at t=0 while the pre-play briefing is still on screen.
 // Once the native clock has advanced, a subsequent pause is an ordinary live pause.
@@ -74,8 +75,11 @@ export class LiveSession extends EventEmitter{
   cancelAction(session:string,actor:string,action:'visual_identify'|'jam',thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'cancel-action',setting_value:action});
   }
-  setUnitSpeed(session:string,actor:string,knots:number,thread:string,linkId:string){
-    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:2,speed_knots:knots});
+  setUnitSpeed(session:string,actor:string,knots:number,thread:string,linkId:string,scope?:MovementScope){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:2,speed_knots:knots,...wireMovementScope(scope)});
+  }
+  setFormationSetting(session:string,actor:string,settingId:FormationSetting,value:string,memberIds:string[],thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:settingId,setting_value:value,formation_member_ids:memberIds});
   }
   setVerticalPreset(session:string,actor:string,action:VerticalAction,preset:string,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:verticalSetting[action],setting_value:preset});
@@ -123,8 +127,9 @@ export class LiveSession extends EventEmitter{
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'cancel-launch',setting_value:launchId});
   }
   async issueMovement(session:string,actor:string,thread:string,linkId:string,id:string,
-    body:StoreBody|{kind:6;track_ids:string[]}|{kind:2;speed_knots:number}|{kind:1;navigation_policy:1;waypoints:[{latitude_deg:number;longitude_deg:number}]}|
-    {kind:1;navigation_policy:1;relative_waypoint:{reference_actor_id:string;bearing_deg:number;distance_nmi:number;rotate_with_reference:boolean;hold_station:boolean}}|{kind:3;target_task_id:string}|
+    body:StoreBody|{kind:6;track_ids:string[]}|{kind:2;speed_knots:number;movement_scope?:1}|{kind:1;navigation_policy:1;waypoints:[{latitude_deg:number;longitude_deg:number}];movement_scope?:1}|
+    {kind:1;navigation_policy:1;relative_waypoint:{reference_actor_id:string;bearing_deg:number;distance_nmi:number;rotate_with_reference:boolean;hold_station:boolean};movement_scope?:1}|{kind:3;target_task_id:string}|
+    {kind:7;setting_id:FormationSetting;setting_value:string;formation_member_ids:string[]}|
     {kind:7;setting_id:'launch-aircraft';setting_value:'start';aircraft_id:string;loadout_id:string;aircraft_count:number}|
     {kind:7;setting_id:'silent-running';setting_value:'on'|'off'}|
     {kind:7;setting_id:'set-doctrine';setting_value:Doctrine}|
@@ -141,6 +146,7 @@ export class LiveSession extends EventEmitter{
     const row=this.snapshot,unit=row?.own_units.find((u:Row)=>u.actor_id===actor);
     if(!this.playEnabled||!this.wire||!row||this.state.session!==session||linkId!==row.session_id||row.simulation_rate===0||Date.now()-(this.state.capturedAt??0)>10000)throw Error('Live command session is not ready; read a fresh report');
     if(!unit)throw Error('Unit not currently owned');
+    if(body.kind===1||body.kind===2)requireMovementScope(unit,'movement_scope' in body&&body.movement_scope===1?'formation':'unit');
     if(body.kind===6){
       if(!canRadioIdentify(unit))throw Error('Radio identification unavailable for this caller');
       const tracks=body.track_ids;
@@ -148,7 +154,11 @@ export class LiveSession extends EventEmitter{
       if(!tracks.every(id=>row.contacts.some((c:Row)=>c.track_id===id)))throw Error('Radio request requires current player-side tracks');
     }
     let deckKey:string|undefined,deckRequest:{actor:string;launchId:string;list:'pending_groups'|'owned_pending'}|undefined;
-    if(body.kind===7){
+    if(body.kind===7&&'formation_member_ids' in body){
+      const current=formationMemberIds(unit),expected=body.formation_member_ids;
+      if(!current||new Set(expected).size!==current.length||expected.length!==current.length||!current.every(id=>expected.includes(id)))
+        throw Error('Native formation roster changed; read the current player report');
+    }else if(body.kind===7){
       if(body.setting_id==='silent-running'){
         if(!canSetSilentRunning(unit))throw Error('Silent running unavailable for this unit');
       }else if(body.setting_id==='mark-contact'){

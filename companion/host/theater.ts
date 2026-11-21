@@ -7,14 +7,14 @@ import {createCodemodeExtension} from '@earendil-works/pi-durable/codemode';
 import {CodemodeSandbox} from '@earendil-works/pi-codemode';
 import {obj,str,num,int,arr,opt,oneOf} from '@earendil-works/pi-schema';
 import {verticalReport} from './vertical.ts';
-import {formationReport} from './formation.ts';
+import {formationMemberIds,formationReport,movementScope,movementScopes} from './formation.ts';
 import {canReturnToBase,landingReports} from './recovery.ts';
 import {silentRunningReport} from './silent-running.ts';
 import {doctrineReport,doctrineValues} from './doctrine.ts';
 import {canJam,emconReport,emconStates,snorkelReport,snorkelActions} from './platform-switches.ts';
 import {pointRef} from './point-ref.ts';
 import {sensorPowerReport,radarRoleReport,radarRoles,powerStates} from './sensor-power.ts';
-import {sonarModeReport,sonarModes} from './sonar-mode.ts';
+import {activeSonarGroup,sonarModeReport,sonarModes} from './sonar-mode.ts';
 import {towedArrayReport,arrayActions} from './towed-array.ts';
 import {deckReport,takeoffReports,wireLaunchLimit} from './deck.ts';
 import {canCancelAction,canMarkContact,canVisualIdentify,contactsByTrack,knownAffiliations} from './contacts.ts';
@@ -29,7 +29,7 @@ import {MissionEvents,type MissionEvent} from './mission-events.ts';
 import {WaypointPrograms,waypointSubmission,reportedObjectiveState} from './waypoint-program.ts';
 import type {Settings} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
-import type {LiveSession} from './live.ts';
+import type {FormationSetting,LiveSession} from './live.ts';
 
 import type {ChatLine,PromptPlacement} from '../shared/chat.ts';
 export type {ChatLine} from '../shared/chat.ts';
@@ -41,7 +41,7 @@ function availableActions(u:Row,r:Row){
   const choices=(entries?:Row)=>Object.values(entries??{}).some((v:Row)=>v.choices?.length);
   const deck=r.flight_deck,stores=u.surface_weapons,budget=stores?.known&&stores.remaining_request_budget>0;
   return [
-    [u.speed?.availability===2,'set_unit_speed'],[u.navigation?.availability===2&&u.maximum_waypoints>=1,'submit_waypoint_program'],
+    [r.speed_scope,'set_unit_speed'],[r.navigation_scope,'submit_waypoint_program'],
     [r.formation?.can_return_to_station,'return_to_station'],[r.can_return_to_base,'return_to_base'],[r.vertical_presets,'set_vertical_preset'],
     [r.can_set_silent_running,'silent_running'],[r.can_set_doctrine,'set_doctrine'],[r.emcon_choices?.length,'set_emcon'],[r.snorkel_choices?.length,'set_submarine_mast'],
     [choices(r.sensor_power),'set_sensor_power'],[choices(r.radar_roles),'set_radar_role'],[choices(r.sonar_modes),'set_sonar_mode'],[choices(r.towed_arrays),'set_towed_array'],
@@ -76,7 +76,9 @@ export function playerReport(snapshot:Row,history?:(contact:Row)=>Row|undefined)
       observed_activity:u.platform_controls?.activity??u.tactical_state?.activity??null,activity_target_track_id:u.tactical_state?.activity_target_track_id,
       observed_activity_reason:u.tactical_state?.activity_reason??null,
      active_tasks:u.owned_tasks,active_tasks_known:u.owned_tasks_known,active_waypoint:u.platform_controls?.active_waypoint??null,
-     queued_waypoints:u.platform_controls?.waypoints??u.tactical_state?.waypoints,navigation:u.navigation,cancel_own_task:u.cancel_own_task};return {...r,available_actions:availableActions(u,r)};}),
+      queued_waypoints:u.platform_controls?.waypoints??u.tactical_state?.waypoints,navigation:u.navigation,cancel_own_task:u.cancel_own_task,
+      navigation_scope:u.navigation?.availability===2&&u.maximum_waypoints>=1?movementScope(u):null,
+      speed_scope:u.speed?.availability===2?movementScope(u):null};return {...r,available_actions:availableActions(u,r)};}),
    reported_contacts:snapshot.contacts.length,contacts:contactsByTrack(snapshot.contacts,history),
    recent_contact_events:snapshot.battlefield_events?.filter((e:Row)=>e.kind==='contact_destroyed'&&e.track_id)??null};}
 
@@ -172,8 +174,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const lookupReference=defineTool({name:'lookup_reference',description:'Read one definition from Sea Power’s resolved in-game encyclopedia. Pass reference_id or an exact game name (optionally kind). Omit section for all available sections. For ambiguous names, choose a returned reference_id. Never live fit or contact data; unavailable if the resolved catalog cannot be read. Does not advance your report cursor.',parameters:referenceQuery,replay:'safe',
     execute:async(args,api)=>{const {name,worker}=await readScope(api.conversationId);fresh();const card=await live.referenceLookup(session,args)??{status:'reference_unavailable'};fresh();
       if(!worker)record('agent_tool','lookup_reference',{args,result:card},name);return result(card);}});
-  const speed=defineTool({name:'set_unit_speed',description:'Set commanded speed in knots. Compare command_speed_knots with later measured speed_knots.',parameters:obj({actor_id:str(),speed_knots:num(),link_id:str()}),replay:'unsafe',
-    execute:(a,api)=>assignedOrder(api.conversationId,'set_unit_speed',a,name=>live.setUnitSpeed(session,a.actor_id,a.speed_knots,name,a.link_id))});
+  const speed=defineTool({name:'set_unit_speed',description:'Set commanded speed in knots. Use the reported speed_scope; a native leader requires movement_scope: formation and sets leader pace. Compare commanded with later measured speed.',parameters:obj({actor_id:str(),speed_knots:num(),link_id:str(),movement_scope:opt(oneOf(movementScopes))}),replay:'unsafe',
+    execute:(a,api)=>assignedOrder(api.conversationId,'set_unit_speed',a,name=>live.setUnitSpeed(session,a.actor_id,a.speed_knots,name,a.link_id,a.movement_scope))});
   const station=defineTool({name:'return_to_station',description:'Replace an eligible follower’s waypoint queue with its stock return to formation station. formation.on_station records arrival.',parameters:obj({actor_id:str(),link_id:str()}),replay:'unsafe',
     execute:async(args,api)=>{
       const {name,reply}=await withLease(async()=>{const {all,assignment,name}=await scope(api.conversationId);
@@ -198,6 +200,17 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       return {name,reply:send(name)};
     });const native_receipt=await reply,response={requested:args,native_receipt,...describe?.(native_receipt)};record('agent_tool',tool,response,name);return result(response);
   }
+  async function formationOrder(conversation:ConversationId,tool:string,args:{actor_id:string;link_id:string},setting:FormationSetting,value:string){
+    const {name,reply}=await withLease(async()=>{
+      const {all,assignment,name}=await scope(conversation),s=fresh();
+      if(stopped||args.link_id!==s.session_id)throw Error('Stale connection; read the current player report');
+      const members=formationMemberIds(s.own_units.find((u:Row)=>u.actor_id===args.actor_id));
+      if(!members)throw Error('Formation order requires the current native leader and a reported roster');
+      if(members.some(id=>all.find(g=>g.actors.includes(id))?.id!==assignment?.id))throw Error('All native formation members must belong to this commander');
+      return {name,reply:live.setFormationSetting(session,args.actor_id,setting,value,members,name,args.link_id)};
+    });
+    const response={requested:args,native_receipt:await reply};record('agent_tool',tool,response,name);return result(response);
+  }
   const radio=defineTool({name:'radio_identify',description:'Hail 1–8 distinct current tracks, including bearing-only tracks. May disclose the caller. radio_results is the reply outcome, not track identification.',parameters:obj({actor_id:str(),link_id:str(),track_ids:arr(str(),{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),replay:'unsafe',
     execute:(a,api)=>assignedOrder(api.conversationId,'radio_identify',a,name=>live.radioIdentify(session,a.actor_id,a.track_ids,name,a.link_id),radioResult)});
   function storeOrder(id:ConversationId,tool:string,a:{actor_id:string;link_id:string;order:NativeOrder}){
@@ -219,18 +232,27 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     execute:(a,api)=>assignedOrder(api.conversationId,'cancel_action',a,name=>live.cancelAction(session,a.actor_id,a.action,name,a.link_id))});
   const silent=defineTool({name:'silent_running',description:'Set the submarine’s Cavitation Forbidden switch. observed_silent_running is its reported state.',parameters:obj({actor_id:str(),link_id:str(),state:oneOf(['on','off'])}),replay:'unsafe',
     execute:(a,api)=>assignedOrder(api.conversationId,'silent_running',a,name=>live.setSilentRunning(session,a.actor_id,a.state,name,a.link_id))});
-  const doctrine=defineTool({name:'set_doctrine',description:'Set the unit’s native doctrine. observed_doctrine is the reported setting.',parameters:obj({actor_id:str(),link_id:str(),value:oneOf(doctrineValues)}),replay:'unsafe',
-    execute:(a,api)=>assignedOrder(api.conversationId,'set_doctrine',a,name=>live.setDoctrine(session,a.actor_id,a.value,name,a.link_id))});
-  const emcon=defineTool({name:'set_emcon',description:'Choose a unit-wide emission posture from emcon_choices. observed_emcon is distinct from individual sensor power.',parameters:obj({actor_id:str(),link_id:str(),state:oneOf(emconStates)}),replay:'unsafe',
-    execute:(a,api)=>assignedOrder(api.conversationId,'set_emcon',a,name=>live.setEmcon(session,a.actor_id,a.state,name,a.link_id))});
+  const scopeField={scope:opt(oneOf(movementScopes))};
+  const doctrine=defineTool({name:'set_doctrine',description:'Set Weapons Hold/Tight/Free. Unit scope is default; explicit formation scope uses the native leader and requires all members under your command. Observe doctrine per member.',parameters:obj({...unitArgs,...scopeField,value:oneOf(doctrineValues)}),replay:'unsafe',
+    execute:(a,api)=>a.scope==='formation'?formationOrder(api.conversationId,'set_doctrine',a,'set-doctrine',a.value):assignedOrder(api.conversationId,'set_doctrine',a,name=>live.setDoctrine(session,a.actor_id,a.value,name,a.link_id))});
+  const emcon=defineTool({name:'set_emcon',description:'Choose emission posture for the unit, or use explicit formation scope on its leader. observed_emcon is distinct from individual sensor power.',parameters:obj({...unitArgs,...scopeField,state:oneOf(emconStates)}),replay:'unsafe',
+    execute:(a,api)=>a.scope==='formation'?formationOrder(api.conversationId,'set_emcon',a,'emcon',a.state):assignedOrder(api.conversationId,'set_emcon',a,name=>live.setEmcon(session,a.actor_id,a.state,name,a.link_id))});
   const mast=defineTool({name:'set_submarine_mast',description:'Choose raise or lower from snorkel_choices for the fitted snorkel. Position: observed_snorkel.',parameters:obj({actor_id:str(),link_id:str(),mast_id:oneOf(['snorkel']),state:oneOf(snorkelActions)}),replay:'unsafe',
     execute:(a,api)=>assignedOrder(api.conversationId,'set_submarine_mast',a,name=>live.setSnorkel(session,a.actor_id,a.state,name,a.link_id))});
-  const sensorPower=defineTool({name:'set_sensor_power',description:'Use a setting_id and choice from sensor_power. A group’s observed_power may be mixed.',parameters:obj({actor_id:str(),link_id:str(),setting_id:str(),state:oneOf(powerStates)}),replay:'unsafe',
-    execute:(a,api)=>assignedOrder(api.conversationId,'set_sensor_power',a,name=>live.setSensorPower(session,a.actor_id,a.setting_id,a.state,name,a.link_id))});
-  const radar=defineTool({name:'set_radar_role',description:'Use a role and choice from radar_roles. observed_power is the aggregate for that role.',parameters:obj({actor_id:str(),link_id:str(),role:oneOf(radarRoles),state:oneOf(powerStates)}),replay:'unsafe',
-    execute:(a,api)=>assignedOrder(api.conversationId,'set_radar_role',a,name=>live.setRadarRole(session,a.actor_id,a.role,a.state,name,a.link_id))});
-  const sonar=defineTool({name:'set_sonar_mode',description:'Use a setting_id and choice from sonar_modes: on/off for the active group, active/passive for device mode.',parameters:obj({actor_id:str(),link_id:str(),setting_id:str(),mode:oneOf(sonarModes)}),replay:'unsafe',
-    execute:(a,api)=>assignedOrder(api.conversationId,'set_sonar_mode',a,name=>live.setSonarMode(session,a.actor_id,a.setting_id,a.mode,name,a.link_id))});
+  const sensorPower=defineTool({name:'set_sensor_power',description:'Use a setting_id and choice from sensor_power. Explicit formation scope on the leader accepts fitted sensor-group IDs, not individual device IDs; it applies to members with that group.',parameters:obj({...unitArgs,...scopeField,setting_id:str(),state:oneOf(powerStates)}),replay:'unsafe',
+    execute:(a,api)=>{
+      if(a.scope!=='formation')return assignedOrder(api.conversationId,'set_sensor_power',a,name=>live.setSensorPower(session,a.actor_id,a.setting_id,a.state,name,a.link_id));
+      if(!/^sensor-group-[\w-]+$/.test(a.setting_id)||a.setting_id===activeSonarGroup)throw Error('Use an advertised sensor-power group for formation scope');
+      return formationOrder(api.conversationId,'set_sensor_power',a,a.setting_id as `sensor-group-${string}`,a.state);
+    }});
+  const radar=defineTool({name:'set_radar_role',description:'Use a role from radar_roles. Explicit formation scope on the leader applies it to members fitted for that radar role.',parameters:obj({...unitArgs,...scopeField,role:oneOf(radarRoles),state:oneOf(powerStates)}),replay:'unsafe',
+    execute:(a,api)=>a.scope==='formation'?formationOrder(api.conversationId,'set_radar_role',a,a.role,a.state):assignedOrder(api.conversationId,'set_radar_role',a,name=>live.setRadarRole(session,a.actor_id,a.role,a.state,name,a.link_id))});
+  const sonar=defineTool({name:'set_sonar_mode',description:'On/off for the active-sonar group; active/passive for a fitted device. Only the active-sonar group supports explicit formation scope.',parameters:obj({...unitArgs,...scopeField,setting_id:str(),mode:oneOf(sonarModes)}),replay:'unsafe',
+    execute:(a,api)=>{
+      if(a.scope!=='formation')return assignedOrder(api.conversationId,'set_sonar_mode',a,name=>live.setSonarMode(session,a.actor_id,a.setting_id,a.mode,name,a.link_id));
+      if(a.setting_id!==activeSonarGroup||!['on','off'].includes(a.mode))throw Error('Formation sonar mode requires the active-sonar group and on/off');
+      return formationOrder(api.conversationId,'set_sonar_mode',a,activeSonarGroup,a.mode);
+    }});
   const tow=defineTool({name:'set_towed_array',description:'Deploy or retract an advertised towed_arrays system_id within its reported limits. observed_deployment tracks progress.',parameters:obj({actor_id:str(),link_id:str(),system_id:str(),state:oneOf(arrayActions)}),replay:'unsafe',
     execute:(a,api)=>assignedOrder(api.conversationId,'set_towed_array',a,name=>live.setTowedArray(session,a.actor_id,a.system_id,a.state,name,a.link_id))});
   const standby=defineTool({name:'launch_aircraft',description:'Queue standby aircraft from flight_deck.standby_aircraft with an available loadout. Count must fit stock and max_launch_count; a queued group is not airborne.',parameters:obj({actor_id:str(),link_id:str(),aircraft_id:str(),loadout_id:str(),count:int({minimum:1,maximum:wireLaunchLimit})}),replay:'unsafe',
@@ -241,7 +263,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     execute:(a,api)=>assignedOrder(api.conversationId,'cancel_pending_launch',a,name=>live.cancelPendingLaunch(session,a.actor_id,a.launch_id,name,a.link_id))});
   const message=defineTool({name:'send_message',description:'Send an actionable message to Theater or a named active commander. Submission is not acceptance and does not transfer units.',parameters:obj({to:str(),text:str()}),replay:'unsafe',execute:async({to,text},api)=>{
     const {name,all}=await scope(api.conversationId);const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;if(!target||target===api.conversationId)throw Error('Unknown or self recipient');const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');const ticket=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name);record('agent_tool','send_message',{to,submission:ticket},name);return result({submitted_to:to,submission:ticket});}});
-  const route=defineTool({name:'submit_waypoint_program',description:'Start a background step sequence; use a new program_id and the exact replace_program_id to revise one. Reference a navigate result in wait_arrival and release. Relative arrival needs radius_nmi; a final relative hold may stay active. An observation wait sends no order.',parameters:waypointSubmission,replay:'unsafe',execute:({replace_program_id,...args},api)=>withLease(async()=>{
+  const route=defineTool({name:'submit_waypoint_program',description:'Start a background step sequence; use a new program_id and the exact replace_program_id to revise one. For navigate use the reported navigation_scope; a native leader requires program-level movement_scope: formation for either absolute or relative waypoints. Reference a navigate result in wait_arrival and release. Relative arrival needs radius_nmi; a final relative hold may stay active. An observation wait sends no order.',parameters:waypointSubmission,replay:'unsafe',execute:({replace_program_id,...args},api)=>withLease(async()=>{
     const {all,assignment,name}=await scope(api.conversationId);if(stopped||args.link_id!==fresh().session_id||all.find(g=>g.actors.includes(args.actor_id))?.id!==assignment?.id)throw Error('Waypoint outside current assignment or connection');
     const outcome=routes.submit(api.conversationId,name,args,replace_program_id);record('agent_tool','submit_waypoint_program',{args:{...args,replace_program_id},result:outcome},name);return result(outcome);})});
   const routeStatus=defineTool({name:'waypoint_program_status',description:'Inspect a saved program by actor and ID, including terminal outcomes. The current active program is already in the unit row.',parameters:obj({actor_id:str(),program_id:str()}),replay:'safe',execute:({actor_id,program_id},api)=>withLease(async()=>{const {name,worker}=await readScope(api.conversationId);if(!fresh().own_units.some((u:Row)=>u.actor_id===actor_id))throw Error('Unit not currently owned');const r=routes.inspect(actor_id,program_id)??{reason:'unknown_program'};if(!worker)record('agent_tool','waypoint_program_status',{result:r},name);return result(r);})});

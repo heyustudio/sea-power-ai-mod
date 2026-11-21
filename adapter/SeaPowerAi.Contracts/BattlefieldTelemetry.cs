@@ -4,6 +4,12 @@ using System;
 namespace SeaPowerAi.Contracts;
 
 [DataContract]
+public sealed class NativeFormationState : StrictMessage
+{
+    [DataMember(Name="member_ids",IsRequired=true)] public string[] MemberIds {get;set;}=Array.Empty<string>();
+}
+
+[DataContract]
 public sealed class NativeEngagementObservation : StrictMessage
 {
     public const int MaximumPerUnit=32;

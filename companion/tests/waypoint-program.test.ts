@@ -20,6 +20,49 @@ function sight(sequence:number,position:typeof destination,tasks:Row[]){return {
     {actor_id:otherActor,position:destination,owned_tasks:[task('other-unit-route')]}]};}
 function feedback(command:Row,stage:number,taskId:string,time:number,reason:string){return {session_id:link,scene_generation:4,actor_id:actor,command_id:command.command_id,task_id:taskId,simulation_s:time,stage,reason_code:reason};}
 
+for(const geometry of ['absolute','relative'] as const)test(`native leader requires explicit formation scope for ${geometry} routes and pace`,{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-formation-scope-')),live=new LiveSession(dir,dir),bridge=await fixtureBridge(live,dir);
+  let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
+  try{
+    const snapshot=sight(1,destination,[]);
+    Object.assign(snapshot.own_units[0]!,{formation_control:2,speed:{availability:2}});
+    Object.assign(snapshot.own_units[1]!,{formation_control:3,navigation:{availability:2},maximum_waypoints:1,speed:{availability:1}});
+    await bridge.observation(snapshot);live.playEnabled=true;
+    const lead=playerReport(snapshot).own_units[0];assert.equal(lead.navigation_scope,'formation');assert.equal(lead.speed_scope,'formation');
+    const follower=playerReport(snapshot).own_units[1];assert.equal(follower.navigation_scope,'unit');assert.equal(follower.speed_scope,null);
+    const route:WaypointPlan={...plan,program_id:'explicit-scope',steps:geometry==='relative'?
+      [{op:'navigate',result:'escort',destination:{kind:'relative_actor',reference_actor_id:otherActor,bearing_deg:90,distance_nmi:3,bearing_frame:'true',hold_station:true}}]:plan.steps};
+    const args={actor_id:actor,link_id:link,speed_knots:240};
+    const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+    const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
+    const failures:string[]=[];let n=0;
+    fake.setResponses(Array.from({length:6},()=>async(context)=>{
+      const last=context.messages.at(-1);
+      if(last?.role==='toolResult'&&last.isError)failures.push(last.content.filter(b=>b.type==='text').map(b=>b.text).join(' '));
+      switch(n++){
+        case 0:return call('submit_waypoint_program',route);
+        case 1:return call('submit_waypoint_program',{...route,actor_id:otherActor,steps:plan.steps,movement_scope:'formation'});
+        case 2:return call('set_unit_speed',args);
+        case 3:return call('set_unit_speed',{...args,movement_scope:'formation'});
+        case 4:return call('submit_waypoint_program',{...route,movement_scope:'formation'});
+        default:return fauxAssistantMessage('Done');
+      }
+    }));
+    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);
+    const done=new Promise<void>(ok=>{function visit(line:ChatLine){if(line.event==='agent_reply'){live.off('chat',visit);ok();}}live.on('chat',visit);});
+    await theater.send('Exercise movement scope.','formation-scope');
+    const pace=await bridge.command();assert.deepEqual([pace.kind,pace.actor_id,pace.movement_scope,pace.speed_knots],[2,actor,1,240]);
+    await bridge.receipt(feedback(pace,8,'',1,'native_speed_order_returned_not_motion_proof'));
+    const nav=await bridge.command();assert.deepEqual([nav.kind,nav.actor_id,nav.movement_scope],[1,actor,1]);
+    if(geometry==='absolute')assert.deepEqual(nav.waypoints,[destination]);
+    else assert.deepEqual(nav.relative_waypoint,{reference_actor_id:otherActor,bearing_deg:90,distance_nmi:3,rotate_with_reference:false,hold_station:true});
+    await bridge.receipt(feedback(nav,3,'scoped-waypoint',1,'native_task_admitted_not_applied'));await done;
+    assert.equal(failures.length,3);assert.match(failures[0]!,/requires movement_scope: formation/);assert.match(failures[1]!,/requires a current native formation leader/);
+    assert.match(failures[2]!,/requires movement_scope: formation/);
+    live.close();await bridge.assertNoMoreCommandsAfterClose();
+  }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+});
+
 test('delegated Survey completes navigate → wait_arrival → exact release and preserves other orders on the wire',{timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-route-wire-')),live=new LiveSession(dir,dir);let socket:Socket|undefined,theater:Awaited<ReturnType<typeof openTheater>>|undefined;
   try{
