@@ -19,6 +19,7 @@ import {canCancelAction,canMarkContact,canVisualIdentify,contactsByTrack,knownAf
 import {canRadioIdentify,radioBatchLimit,radioResult} from './radio.ts';
 import {targetOrder,storeDeployment,storeReport,storeObservations,type NativeOrder} from './native-orders.ts';
 import {ReportCursor} from '../shared/report-delta.ts';
+import {referenceQuery} from './reference.ts';
 import {openingMarker,reviewPrompt,taskPolicy,theaterPolicy} from './commander-prompts.ts';
 import {ReviewClock} from './review-clock.ts';
 import {MissionEvents,type MissionEvent} from './mission-events.ts';
@@ -157,6 +158,9 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const changes=defineTool({name:'read_player_changes',description:'Refresh from your last report: pass its snapshot_sequence as since. Omit since (or supply a missing base) for a baseline. Baselines and deltas key units by id. Event-only notices do not count as reports.',parameters:obj({since:opt(num())}),replay:'safe',
     execute:({since},api)=>withLease(async()=>{const {all,name}=await scope(api.conversationId);const packet=reportChanges(api.conversationId,fresh(),all,since);
       record('agent_tool','read_player_changes',{result:packet},name);return result(packet);})});
+  const lookupReference=defineTool({name:'lookup_reference',description:'Read one definition from Sea Power’s resolved in-game encyclopedia. Pass reference_id or an exact game name (optionally kind). Omit section for all available sections. For ambiguous names, choose a returned reference_id. Never live fit or contact data; unavailable if the resolved catalog cannot be read. Does not advance your report cursor.',parameters:referenceQuery,replay:'safe',
+    execute:async(args,api)=>{const {name}=await scope(api.conversationId);fresh();const card=await live.referenceLookup(session,args)??{status:'reference_unavailable'};fresh();
+      record('agent_tool','lookup_reference',{args,result:card},name);return result(card);}});
   const speed=defineTool({name:'set_unit_speed',description:'Set commanded speed in knots. Compare command_speed_knots with later measured speed_knots.',parameters:obj({actor_id:str(),speed_knots:num(),link_id:str()}),replay:'unsafe',
     execute:(a,api)=>assignedOrder(api.conversationId,'set_unit_speed',a,name=>live.setUnitSpeed(session,a.actor_id,a.speed_knots,name,a.link_id))});
   const station=defineTool({name:'return_to_station',description:'Replace an eligible follower’s waypoint queue with its stock return to formation station. formation.on_station records arrival.',parameters:obj({actor_id:str(),link_id:str()}),replay:'unsafe',
@@ -256,7 +260,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     catch{if(!stopped)record('agent_failure','Units were returned, but the handoff prompt could not be delivered',undefined,name);}
     return result(r);
   }});
-  const registry=createRegistry();const groupTools=defineExtension({name:'player-group',tools:[inspect,changes,radio,mark,visual,jam,cancelAction,speed,vertical,silent,doctrine,emcon,mast,sensorPower,radar,sonar,tow,station,recover,standby,prepared,cancelLaunch,engage,deploy,releaseTask,message,route,routeStatus,stopRoute,endStation]});registry.install(groupTools);
+  const registry=createRegistry();const groupTools=defineExtension({name:'player-group',tools:[inspect,changes,lookupReference,radio,mark,visual,jam,cancelAction,speed,vertical,silent,doctrine,emcon,mast,sensorPower,radar,sonar,tow,station,recover,standby,prepared,cancelLaunch,engage,deploy,releaseTask,message,route,routeStatus,stopRoute,endStation]});registry.install(groupTools);
   const taskTools=defineExtension({name:'task-control',tools:[giveBack]});registry.install(taskTools);
   const assign=defineTool({name:'assign_group',description:'Set a task commander’s FULL roster and intent. Added units transfer from any owner; omitted units return to Theater. Empty ends it. Orders continue. The recipient gets the assignment automatically.',parameters:obj({name:str(),actors:arr(str()),order:str()}),replay:'unsafe',execute:async(args,api)=>{
     if(api.conversationId!==root.id||args.name==='Theater'||!args.name.trim())throw Error('Invalid assignment');const actors=[...new Set(args.actors)];

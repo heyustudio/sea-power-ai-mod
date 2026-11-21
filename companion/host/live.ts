@@ -17,6 +17,7 @@ import {isRadarRole,isSensorPowerId,radarRoleReport,sensorPowerReport,type Power
 import {isSonarModeId,sonarModeReport,type SonarMode,type SonarModeId} from './sonar-mode.ts';
 import {isDeviceId,towedArrayReport,type ArrayAction,type DeviceId} from './towed-array.ts';
 import {cancellableOnDeck,checkStandbySelection,readyOnDeck} from './deck.ts';
+import type {ReferenceQuery} from './reference.ts';
 
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(homedir(),'.local/share/Steam/steamapps/common/Sea Power'));
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number};
@@ -37,6 +38,9 @@ export class LiveSession extends EventEmitter{
   state:LiveState={phase:'waiting',title:'',description:'',briefing:''};snapshot:Row|undefined;profile:Row|undefined;
   private game:string;private root:string;private data:string;private timer?:NodeJS.Timeout;private working=false;private ended=false;private directory='';private preview='';private nonce='';private offerAt=0;
   private wire?:Awaited<ReturnType<typeof receiveBridge>>;private trace?:WriteStream;private traceGap=0;
+  private referencePending?:{id:string;finish:(card?:Row)=>void};
+  private referenceTail=Promise.resolve();
+  private referenceQueued=0;
   chat:ChatLine[]=[];
   playEnabled=false;
   private journal?:PendingOrders;
@@ -205,7 +209,20 @@ export class LiveSession extends EventEmitter{
   start(){void this.scan();this.timer=setInterval(()=>void this.scan(),900);this.timer.unref();}
   close(){this.ended=true;clearInterval(this.timer);this.drop();}
   private setState(change:Partial<LiveState>){this.state={...this.state,...change};this.emit('state',this.state);}
-  private drop(){this.wire?.close();this.wire=undefined;this.snapshot=undefined;this.profile=undefined;this.trace?.end();this.trace=undefined;this.traceGap=0;for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();}
+  private drop(){this.wire?.close();this.wire=undefined;this.snapshot=undefined;this.profile=undefined;this.trace?.end();this.trace=undefined;this.traceGap=0;this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();}
+  referenceLookup(session:string,q:ReferenceQuery):Promise<Row|undefined>{
+    const wire=this.wire;if(!wire||!this.profile?.native_settings?.some((s:Row)=>s.code==='reference_lookup'&&s.known===true&&s.value==='resolved-v1'))return Promise.resolve(undefined);
+    if(this.referenceQueued>=8)return Promise.resolve({status:'reference_busy'});
+    const read=()=>new Promise<Row|undefined>(resolve=>{
+      if(this.state.session!==session||this.wire!==wire||!this.snapshot){resolve(undefined);return;}
+      const id=randomUUID();
+      const finish=(card?:Row)=>{clearTimeout(timer);this.referencePending=undefined;resolve(card);};
+      const timer=setTimeout(()=>finish(),2000);
+      this.referencePending={id,finish};try{wire.sendReference({...q,request_id:id});}catch{finish();}
+    });
+    this.referenceQueued++;
+    const task=this.referenceTail.then(read);this.referenceTail=task.then(()=>{this.referenceQueued--;});return task;
+  }
   private record(row:Row){const out=this.trace;if(!out)return;if(out.writableNeedDrain){this.traceGap++;return;}
     if(this.traceGap){out.write(JSON.stringify({event:'recording_gap',omitted:this.traceGap,simulation_s:row.simulation_s})+'\n');this.traceGap=0;}out.write(JSON.stringify(row)+'\n');}
   async scan(){if(this.working||this.ended)return;this.working=true;
@@ -227,6 +244,7 @@ export class LiveSession extends EventEmitter{
     }catch(e){if(!this.state.error)this.setState({error:'Companion discovery unavailable'});}finally{this.working=false;}
   }
   private frame(kind:number,row:Row){
+    if(kind===7){if(this.referencePending&&row.request_id===this.referencePending.id){const {request_id,...card}=row;this.referencePending.finish(card);}return;}
     if(kind===1){if(row.game_assembly_sha256!==stockHash||row.role!==1||!row.controlled_side_id)throw Error('unexpected game profile');this.profile=row;return;}
     if(kind===2){if(!this.profile||row.execution_profile_id!==this.profile.profile_id||!Number.isFinite(row.simulation_s)||!Array.isArray(row.own_units)||!Array.isArray(row.contacts))throw Error('observation without current player profile');
       if(!missionStarted(row,this.snapshot)){if(this.state.phase!=='briefing')this.setState({phase:'briefing'});return;}

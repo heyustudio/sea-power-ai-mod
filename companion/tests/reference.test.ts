@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import test from 'node:test';
+import {createModels} from '@earendil-works/pi-ai/models';
+import {fauxAssistantMessage,fauxProvider,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
+import {LiveSession} from '../host/live.ts';
+import {openTheater,type ChatLine} from '../host/theater.ts';
+import type {Row} from '../shared/replay.ts';
+import {defaults} from '../shared/settings.ts';
+import {fixtureBridge} from './fixture-bridge.ts';
+
+test('a resolved encyclopedia lookup crosses its own wire path and leaves commander delta cursors alone',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-reference-tool-')),live=new LiveSession(dir,dir);
+  const bridge=await fixtureBridge(live,dir,{native_settings:[{code:'reference_lookup',known:true,value:'resolved-v1'}]});
+  let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
+  try{
+    await bridge.observation({execution_profile_id:'fixture-profile',session_id:'link',scene_generation:1,simulation_s:12,simulation_rate:1,snapshot_sequence:12,own_units:[{actor_id:'A'}],contacts:[]});
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
+    let parent=0,child=0;
+    fake.setResponses(Array.from({length:10},()=>async(_,__,___,model)=>{
+      if(model.id===defaults.theater.model)switch(parent++){
+        case 0:return call('lookup_reference',{name:'Reference fixture'});
+        case 1:return call('assign_group',{name:'Survey',actors:['A'],order:'Inspect the database card.'});
+        default:return fauxAssistantMessage('Done');
+      }
+      switch(child++){
+        case 0:return call('lookup_reference',{reference_id:'vessels:fixture',section:'sensors_ew'});
+        case 1:return call('read_player_changes',{since:12});
+        default:return fauxAssistantMessage('Done');
+      }
+    }));
+    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);
+    const done=new Promise<void>(ok=>{function reply(row:ChatLine){if(row.thread==='Survey'&&row.event==='agent_reply'){live.off('chat',reply);ok();}}live.on('chat',reply);});
+    await theater.send('Check the database.','check-ref');
+    const first=await bridge.referenceRequest();assert.equal(first.name,'Reference fixture');assert.equal(first.section,undefined);
+    const card={status:'found',source:'sea_power_resolved_encyclopedia',reference:{reference_id:'vessels:fixture',sections:{overview:{display_name:'Reference fixture'},sensors_ew:{systems:[]}}}};
+    bridge.referenceAnswer({request_id:'stale-request',status:'not_found'});
+    bridge.referenceAnswer({request_id:first.request_id,...card});
+    const second=await bridge.referenceRequest();assert.equal(second.reference_id,'vessels:fixture');assert.equal(second.section,'sensors_ew');
+    bridge.referenceAnswer({request_id:second.request_id,status:'reference_unavailable'});
+    await done;
+    const lookups=live.chat.filter(l=>l.event==='agent_tool'&&l.text==='lookup_reference');
+    assert.deepEqual(lookups.map(l=>l.thread),['Theater','Survey']);
+    assert.deepEqual(lookups[0].data?.result,card);
+    assert.deepEqual(lookups[1].data?.result,{status:'reference_unavailable'});
+    assert.equal(live.chat.find(l=>l.text==='read_player_changes')?.data?.result.battlefield_delta.base_snapshot_sequence,12);
+  }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+});
