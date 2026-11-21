@@ -8,7 +8,7 @@ For live provider checks, run `npm run copilot:login` in your own terminal and c
 
 The original Python implementation and CLI are in the [MVP archive](archive/mvp-python/README.md). Historical Python commands below refer to that directory. The active adapter and canonical native action catalog remain at the repository root.
 
-**Streaming replies.** The live Commander panel shows public reply text as it arrives in the theater or task commander’s thread. A row labeled `replying…` updates until the turn settles. The completed reply replaces that row and is saved once in the match recording.
+**Commander threads.** The live panel opens with Theater’s conversation and its message composer. Expand any task commander by name to read that thread; each opens and closes independently. A row labeled `replying…` shows public reply text as it arrives. The completed reply replaces that row and is saved once in the match recording.
 
 **Mission updates.** `read_player_report` includes the bridge’s current `mission_reports` list: published messages, briefing popups and released intelligence, with their text, native time when supplied, and truncation flag. `null` means the list was unavailable; `[]` means it was reported empty. `read_player_changes` sends the list when it changes. Later orders arrive through these reports; the theater retains its opening briefing and initial orders.
 
