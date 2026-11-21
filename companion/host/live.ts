@@ -8,7 +8,7 @@ import {canReturnToStation} from './formation.ts';
 import {canReturnToBase} from './recovery.ts';
 import {canSetSilentRunning} from './silent-running.ts';
 import {canSetDoctrine,type Doctrine} from './doctrine.ts';
-import {emconReport,type EmconState} from './emcon.ts';
+import {emconReport,snorkelReport,type EmconState,type SnorkelAction} from './platform-switches.ts';
 import {isRadarRole,isSensorPowerId,radarRoleReport,sensorPowerReport,type PowerState,type RadarRole} from './sensor-power.ts';
 import {isSonarModeId,sonarModeReport,type SonarMode,type SonarModeId} from './sonar-mode.ts';
 import {isDeviceId,towedArrayReport,type ArrayAction,type DeviceId} from './towed-array.ts';
@@ -57,6 +57,9 @@ export class LiveSession extends EventEmitter{
   setEmcon(session:string,actor:string,state:EmconState,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'emcon',setting_value:state});
   }
+  setSnorkel(session:string,actor:string,state:SnorkelAction,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'snorkel',setting_value:state});
+  }
   setSensorPower(session:string,actor:string,settingId:string,state:PowerState,thread:string,linkId:string){
     if(!isSensorPowerId(settingId))throw Error('Not a sensor power setting ID');
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:settingId,setting_value:state});
@@ -94,6 +97,7 @@ export class LiveSession extends EventEmitter{
     {kind:7;setting_id:'silent-running';setting_value:'on'|'off'}|
     {kind:7;setting_id:'set-doctrine';setting_value:Doctrine}|
     {kind:7;setting_id:'emcon';setting_value:EmconState}|
+    {kind:7;setting_id:'snorkel';setting_value:SnorkelAction}|
     {kind:7;setting_id:`sensor-${string}`|RadarRole;setting_value:PowerState}|
     {kind:7;setting_id:SonarModeId;setting_value:SonarMode}|
     {kind:7;setting_id:DeviceId;setting_value:ArrayAction}|
@@ -109,6 +113,8 @@ export class LiveSession extends EventEmitter{
         if(!canSetDoctrine(unit))throw Error('Doctrine setting unavailable for this unit');
       }else if(body.setting_id==='emcon'){
         if(!emconReport(unit).emcon_choices.includes(body.setting_value))throw Error('EMCON choice unavailable for this unit');
+      }else if(body.setting_id==='snorkel'){
+        if(!snorkelReport(unit).snorkel_choices.includes(body.setting_value))throw Error('Snorkel choice unavailable for this unit');
       }else if(isSonarModeId(body.setting_id)){
         if(!sonarModeReport(unit).sonar_modes?.[body.setting_id]?.choices.some(v=>v===body.setting_value))throw Error('Sonar mode choice unavailable for this unit');
       }else if(body.setting_id.startsWith('sensor-')){

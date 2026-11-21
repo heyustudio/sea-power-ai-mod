@@ -20,6 +20,8 @@ On the live chart and in snapshot replay, a bearing sector appears as a dashed f
 
 **Submarine silent running.** When a submarine reports `can_set_silent_running`, its commander can call `silent_running` with `actor_id`, the current `link_id`, and `state: "on"` or `"off"`. The tool returns the native receipt. Read `observed_silent_running` in a later snapshot for the game’s Cavitation Forbidden switch value (`true`, `false`, or `null` if unknown).
 
+**Fitted snorkel.** `set_submarine_mast` supports `mast_id: "snorkel"`. Supply the assigned unit’s `actor_id`, current `link_id`, and a `state` (`raise` or `lower`) from its `snorkel_choices`. A receipt acknowledges the order. Full and delta reports use `observed_snorkel` for the native position (`raised`, `lowered`, or `null` when unreported).
+
 **Unit doctrine.** When an assigned unit reports `can_set_doctrine`, call `set_doctrine` with its `actor_id`, the current `link_id`, and `value` set to `hold`, `tight`, or `free`. The tool returns the native receipt. `read_player_report` and `read_player_changes` expose the unit’s `observed_doctrine` from game telemetry (`null` when unreported).
 
 **Unit emission control.** `set_emcon` takes `actor_id`, the current `link_id`, and a `state` (`on` or `off`) from that unit’s `emcon_choices`. A receipt acknowledges the order. The unit’s EMCON posture is reported as `observed_emcon` (`null` when unavailable); individual sensor states require their own observations.
