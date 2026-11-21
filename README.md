@@ -74,6 +74,8 @@ On the live chart and in snapshot replay, a bearing sector appears as a dashed f
 
 The host runs the sequence while the agent is free to do other work. `radius_nmi` uses the unit’s observed distance to its waypoint; omit it to wait for confirmed native arrival. Release uses the task handle from the named navigation result and skips cancellation if native feedback confirms the task was already retired. The owner can inspect `waypoint_program_status` without restarting the route. An unfinished program reopened on a new attachment is reported as unknown and is not resent.
 
+A conditional step such as `{"op":"wait","until":{"kind":"contact_affiliation","track_id":"track-9","affiliation":"neutral"}}` waits for the exact player-side track to report `friendly`, `neutral`, or `hostile`, as requested. Select a current track ID at submission. If the track later disappears or reports a different or unknown affiliation, the program stays on that step. The first matching observation advances the sequence once.
+
 A `navigate` destination such as `{"kind":"area_center","area_id":"area-7"}` uses an ID from `mission_areas.by_id`. When that leg runs, the host sends the latest published center as a fixed waypoint. If the area is unavailable then, the program stops before sending the leg. Later center movements do not move that waypoint or satisfy `wait_arrival`.
 
 For `{"kind":"contact_estimate","track_id":"track-9"}`, choose a player-side track with a reported `position_estimate`. The leg uses the latest estimate when it runs and keeps that waypoint fixed afterward. If the track has disappeared or has only a bearing, the program stops before sending the leg.

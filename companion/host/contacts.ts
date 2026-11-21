@@ -1,8 +1,9 @@
 import type {Row} from '../shared/replay.ts';
 
-export const markAffiliations=['friendly','neutral','hostile'] as const;
-export type MarkAffiliation=typeof markAffiliations[number];
-const affiliation=['unknown',...markAffiliations];
+export const knownAffiliations=['friendly','neutral','hostile'] as const;
+export type MarkAffiliation=typeof knownAffiliations[number];
+const affiliation=['unknown',...knownAffiliations] as const;
+export const reportedAffiliation=(contact:Row)=>affiliation[contact.affiliation]??'unknown';
 // NativePlatformControls projects this block only for an actor it can route platform orders through.
 export const canMarkContact=(unit:Row)=>unit.platform_controls!=null;
 export const canVisualIdentify=(unit:Row)=>unit.platform_controls?.can_visual_identify===true;
@@ -37,7 +38,7 @@ function geometry(c:Row){
 export function contactsByTrack(contacts:Row[]){
   return Object.fromEntries(contacts.map(c=>{
     const d=c.details,k=c.classification,m=c.reported_motion;
-    return [c.track_id,{...geometry(c),affiliation:affiliation[c.affiliation]??'unknown',affiliation_basis:affiliationBasis[c.affiliation_basis]??'unknown',
+    return [c.track_id,{...geometry(c),affiliation:reportedAffiliation(c),affiliation_basis:affiliationBasis[c.affiliation_basis]??'unknown',
       age_sim_s:c.age_sim_s??null,track_state:['unknown','tracking','dormant','lost'][d?.track_state]??'unknown',
       identification:['unknown','detected','classified','identified'][d?.identification]??'unknown',reported_type:d?.reported_type,hail_attempted:d?.hail_attempted,
       classification:k&&{label:k.label,detail_label:k.detail_label,basis:classificationBasis[k.basis]??'unknown'},

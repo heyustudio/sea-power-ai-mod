@@ -3,12 +3,15 @@ import {DatabaseSync} from 'node:sqlite';
 import {arr,bool,lit,num,obj,oneOf,opt,str,union,type Static} from '@earendil-works/pi-schema';
 import type {LiveSession} from './live.ts';
 import type {Row} from '../shared/replay.ts';
+import {knownAffiliations,reportedAffiliation} from './contacts.ts';
 import {point,areaCenter,contactEstimate,validPoint,resolvePoint,type Point} from './point-ref.ts';
 
 const relative=obj({kind:lit('relative_actor'),reference_actor_id:str(),bearing_deg:num(),distance_nmi:num(),bearing_frame:oneOf(['true','heading']),hold_station:bool()});
 const destination=union([point,relative,areaCenter,contactEstimate]);
+const contactAffiliation=obj({kind:lit('contact_affiliation'),track_id:str(),affiliation:oneOf(knownAffiliations)});
 const step=union([
   obj({op:lit('navigate'),result:str(),destination}),
+  obj({op:lit('wait'),until:contactAffiliation}),
   obj({op:lit('wait_arrival'),ref:str(),radius_nmi:opt(num())}),
   obj({op:lit('release'),ref:str()}),
 ]);
@@ -32,7 +35,9 @@ function validate(plan:WaypointPlan){
   if(!plan.program_id.trim()||!plan.steps.length)throw Error('Provide an immutable program ID and steps');
   const names=new Set<string>();let resource:string|undefined,hold=false,relativeTarget=false;
   for(const s of plan.steps){
-    if(s.op==='navigate'){
+    if(s.op==='wait'){
+      if(s.until.kind!=='contact_affiliation'||!s.until.track_id.trim()||!knownAffiliations.includes(s.until.affiliation))throw Error('Invalid contact affiliation condition');
+    }else if(s.op==='navigate'){
       if(resource||!s.result.trim()||names.has(s.result))throw Error('Duplicate result or previous waypoint not released');
       const d=s.destination;relativeTarget=isRelative(d);hold=isRelative(d)&&d.hold_station;
       if(isRelative(d)){
@@ -77,7 +82,9 @@ export class WaypointPrograms {
     if(this.closed||!this.live.playEnabled||this.live.state.session!==this.session||!snap||plan.link_id!==snap.session_id||!snap.own_units.some((u:Row)=>u.actor_id===plan.actor_id))throw Error('A current owned actor, link and Play with AI are required');
     const row=this.db.prepare('SELECT state FROM routes WHERE owner=? AND id=?').get(owner,plan.program_id);
     if(row){const prior=JSON.parse(String(row.state)) as Run;if(JSON.stringify(prior.plan)!==JSON.stringify(plan))throw Error('Program ID already belongs to a different plan');return summary(prior);}
-    for(const s of plan.steps)if(s.op==='navigate'){
+    for(const s of plan.steps)if(s.op==='wait'){
+      if(!snap.contacts.some((c:Row)=>c.track_id===s.until.track_id))throw Error(`Contact not on the current player-side plot: ${s.until.track_id}`);
+    }else if(s.op==='navigate'){
       const d=s.destination;
       if(isRelative(d)&&!snap.own_units.some((u:Row)=>u.actor_id===d.reference_actor_id))throw Error('Relative reference must be another currently owned unit');
       if(isPlotReference(d)&&!resolvePoint(snap,d))throw Error(d.kind==='area_center'?`Area center unavailable: ${d.area_id}`:`Contact position estimate unavailable: ${d.track_id}`);
@@ -141,6 +148,14 @@ export class WaypointPrograms {
         if(!r.resource){this.save(r,'complete','sequence_complete');return;}
         if(!r.releaseHold){if(r.phase!=='holding')this.save(r,'holding','holding_relative_station');return;}
         step={op:'release',ref:r.resource.ref};
+      }
+      if(step.op==='wait'){
+        const {track_id,affiliation}=step.until;
+        const contact=s.contacts.find((c:Row)=>c.track_id===track_id);
+        if(!contact||reportedAffiliation(contact)!==affiliation){
+          if(r.phase!=='waiting'||r.reason!=='awaiting_contact_affiliation')this.save(r,'waiting','awaiting_contact_affiliation');return;
+        }
+        r.pc++;this.save(r,'ready','contact_affiliation_matched');continue;
       }
       if(step.op==='navigate'){
         if(!this.live.movementCredit())return;

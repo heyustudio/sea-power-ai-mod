@@ -51,6 +51,36 @@ test('delegated Survey completes navigate → wait_arrival → exact release and
   }finally{await theater?.close();live.close();socket?.destroy();await rm(dir,{recursive:true,force:true});}
 });
 
+test('contact affiliation wait advances once on the selected track’s reported match',{timeout:10000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-affiliation-')),live=new LiveSession(dir,dir);
+  const bridge=await fixtureBridge(live,dir);let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
+  try{
+    const track='track-9',handle='survey-task';
+    const frame=(seq:number,affiliation:number|null,tasks:Row[]=[])=>({...sight(seq,{latitude_deg:49,longitude_deg:5},tasks),contacts:[
+      {track_id:'track-8',affiliation:2,location_kind:0},...(affiliation===null?[]:[{track_id:track,affiliation,location_kind:0}])]});
+    await bridge.observation(frame(1,0));live.playEnabled=true;
+    const program:WaypointPlan={...plan,program_id:'wait-for-report',steps:[{op:'wait',until:{kind:'contact_affiliation',track_id:track,affiliation:'neutral'}},...plan.steps]};
+    const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+    fake.setResponses([fauxAssistantMessage(fauxToolCall('submit_waypoint_program',program),{stopReason:'toolUse'}),fauxAssistantMessage('Survey queued.')]);
+    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);
+    const submitted=new Promise<void>(ok=>{function see(l:ChatLine){if(l.event==='agent_reply'){live.off('chat',see);ok();}}live.on('chat',see);});
+    await theater.send('Submit the conditional survey.','affiliation-fixture');await submitted;
+    const transitions=()=>live.chat.filter(l=>l.text==='waypoint_program'&&l.data?.program_id===program.program_id);
+    const waiting=transitions().at(-1);assert.equal(waiting?.data?.phase,'waiting');assert.equal(waiting?.data?.step,0);
+    await bridge.observation(frame(2,null));assert.equal(transitions().at(-1),waiting);
+    await bridge.observation(frame(3,1));assert.equal(transitions().at(-1),waiting);
+    await bridge.observation(frame(4,2));const nav=await bridge.command();
+    assert.deepEqual([nav.kind,nav.actor_id,nav.source_snapshot_sequence,nav.waypoints],[1,actor,4,[destination]]);
+    await bridge.observation(frame(5,2));await bridge.receipt(feedback(nav,3,handle,5,'native_waypoint_task_admitted'));
+    await bridge.observation(frame(6,2,[task(handle)]));assert.equal(transitions().at(-1)?.data?.reason,'awaiting_arrival');
+    await bridge.receipt(feedback(nav,8,handle,6,'native_waypoint_arrival_confirmed'));
+    await bridge.observation(frame(7,2));assert.equal(transitions().at(-1)?.data?.phase,'complete');
+    assert.deepEqual(transitions().filter(l=>l.data?.reason==='contact_affiliation_matched').map(l=>[l.simulation_s,l.data!.step]),[[4,1]]);
+    live.close();await bridge.assertNoMoreCommandsAfterClose();
+    t.diagnostic('Unknown, missing, and friendly: 0 commands even with another neutral track. First neutral report at snapshot 4: 1 transition and 1 survey waypoint. Three further matching snapshots: 0 reissues.');
+  }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+});
+
 test('native retirement is an idempotent release; disappearance alone is not arrival',async()=>{
   for(const arrived of [false,true]){
     const live=new LiveSession('unused','unused');live.playEnabled=true;live.state={phase:'live',title:'Fixture',briefing:'',description:'',session:'fixture'};live.snapshot=sight(1,destination,[]);
