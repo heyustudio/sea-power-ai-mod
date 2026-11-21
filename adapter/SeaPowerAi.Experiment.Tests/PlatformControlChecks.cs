@@ -142,6 +142,27 @@ public static class PlatformControlChecks
         jam.SettingId="jam-point";jam.SettingValue="start";jam.NavigationPolicy=NavigationPolicy.Unspecified;
         Check(snapshot.OwnUnits[0].PlatformControls!.CanJam && Apply(jam).Stage==FeedbackStage.Completed && ship.JamPoint!=null,"owned ECM runs native point jam");
 
+        CommandEnvelope VisualAction(string id,bool cancel)
+        {
+            var cmd=SurfaceCommandBrokerChecks.Command(snapshot,id);cmd.Kind=CommandKind.SetPlatformSetting;
+            cmd.SettingId=cancel?"cancel-action":"visual-identify";cmd.SettingValue=cancel?"visual_identify":"start";
+            cmd.TrackId=cancel?null:"track-7001";cmd.Waypoints=null;cmd.NavigationPolicy=NavigationPolicy.Unspecified;return cmd;
+        }
+        snapshot=Capture();var originalOrder=ship.CurrentOrder.Value!;
+        Check(snapshot.OwnUnits[0].PlatformControls!.CanCancelAction && Apply(VisualAction("cancel-visual",true)).Stage==FeedbackStage.Completed &&
+            originalOrder.OrderType==SeaPower.Order.Type.None && originalOrder.Target==null && ship.JamPoint!=null,"visual cancellation clears only the owned order and preserves the unrelated action");
+        snapshot=Capture();Check(Apply(VisualAction("second-visual",false)).Stage==FeedbackStage.Completed,"start another owned visual order");
+        snapshot=Capture();var replacement=new SeaPower.Order {OrderType=SeaPower.Order.Type.Identify,Target=originalOrder.Target};
+        ship.CurrentOrder.Value=replacement; // Slot replaced after the cancellable snapshot; same action and target.
+        var refused=Apply(VisualAction("cancel-after-replacement",true));
+        Check(refused.Stage==FeedbackStage.Rejected && refused.ReasonCode=="no_matching_owned_action" &&
+            ReferenceEquals(ship.CurrentOrder.Value,replacement) && replacement.OrderType==SeaPower.Order.Type.Identify &&
+            ReferenceEquals(replacement.Target,track.ExecutionTarget) && ship.JamPoint!=null,"stale cancellation preserves the replacement order");
+        ship.CurrentOrder.Value=originalOrder;snapshot=Capture();
+        Check(snapshot.OwnUnits[0].PlatformControls!.CanCancelAction && Apply(VisualAction("cancel-reused-slot",true)).ReasonCode=="no_matching_owned_action" &&
+            originalOrder.OrderType==SeaPower.Order.Type.Identify && ReferenceEquals(originalOrder.Target,track.ExecutionTarget),"an unrelated cancellable action and reused slot do not restore visual ownership");
+        Console.WriteLine("Visual cancellation passed: owned order cleared; unrelated action, same-target replacement and reused slot preserved (authored native doubles).");
+
         snapshot=Capture();var waypoint=Apply(SurfaceCommandBrokerChecks.Command(snapshot,"route"));
         var route=(SeaPower.GoToWaypointTask)((NodeCanvas.BehaviourTrees.ActionNode)ship._userRoot.outConnections[0].targetNode).task;
         route.status=NodeCanvas.Framework.Status.Running;ship.CommandPosition=route._waypointGeoPos.value;

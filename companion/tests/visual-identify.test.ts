@@ -4,23 +4,24 @@ import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,f
 import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';
 import {defaults} from '../shared/settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
 
-test('assigned visual identification rechecks the latest plot fix and observes identification after the receipt',{timeout:10000},async t=>{
+test('assigned visual identification rechecks the plot fix, observes identification and cancels the owned action',{timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-visual-')),live=new LiveSession(dir,dir);
   const bridge=await fixtureBridge(live,dir);let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
   try{
     const actor='survey-unit',peer='peer',link='visual-link',gone='track-1',current='track-2',point={latitude_deg:50,longitude_deg:3};
-    const unit=(actor_id:string,eligible:boolean)=>({actor_id,kind:1,platform_controls:{settings:[],...(eligible?{can_visual_identify:true}:{})}});
+    const unit=(actor_id:string,eligible:boolean,cancellable:boolean)=>({actor_id,kind:1,platform_controls:{settings:[],...(eligible?{can_visual_identify:true}:{}),...(cancellable?{can_cancel_action:true}:{})}});
     const frame=(seq:number)=>({schema_version:1,session_id:link,scene_generation:1,objective_generation:1,execution_profile_id:'fixture-profile',
-      simulation_s:seq,snapshot_sequence:seq,simulation_rate:1,own_units:[unit(actor,seq!==3&&seq<5),unit(peer,true)],
-      contacts:[{track_id:current,affiliation:0,details:{identification:seq===6?3:1},...(seq===2?
+      simulation_s:seq,snapshot_sequence:seq,simulation_rate:1,own_units:[unit(actor,seq!==3&&(seq<5||seq>=7),seq===5||seq===6),unit(peer,true,true)],
+      contacts:[{track_id:current,affiliation:0,details:{identification:seq>=6?3:1},...(seq===2?
         {location_kind:0,bearing_sector:{origin_estimate:point,bearing_true_deg:40,half_width_deg:6,display_range_nmi:12}}:
         {location_kind:1,position_estimate:point})},{track_id:seq===1?gone:'track-3',affiliation:0,location_kind:1,position_estimate:point}]});
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     const identify=(track_id:string,actor_id=actor)=>call('visual_identify',{actor_id,link_id:link,track_id});
+    const cancel=(actor_id=actor)=>call('cancel_action',{actor_id,link_id:link,action:'visual_identify'});
     let parents=0,child=0;const refused:string[]=[],received:Row[]=[];
-    fake.setResponses(Array.from({length:16},()=>async(context,_,__,model)=>{
+    fake.setResponses(Array.from({length:20},()=>async(context,_,__,model)=>{
       if(model.id===defaults.theater.model)return parents++===0?call('assign_group',{name:'Survey',actors:[actor],order:'Check the visual order.'}):fauxAssistantMessage('Delegated');
       const last=context.messages.at(-1),text=last?.role==='toolResult'&&last.content.find(b=>b.type==='text');
       if(text){if(last.isError)refused.push(text.text);else received.push(JSON.parse(text.text));}
@@ -34,6 +35,9 @@ test('assigned visual identification rechecks the latest plot fix and observes i
         case 6:return call('read_player_changes');
         case 7:await bridge.observation(frame(5));return call('read_player_report');
         case 8:await bridge.observation(frame(6));return call('read_player_changes',{since:4});
+        case 9:return cancel(peer); // Cancellable but not assigned to this conversation.
+        case 10:return cancel();
+        case 11:await bridge.observation(frame(7));return cancel(); // No current cancellable action.
         default:return fauxAssistantMessage('Observations checked.');
       }
     }));
@@ -41,13 +45,19 @@ test('assigned visual identification rechecks the latest plot fix and observes i
     theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Delegate the visual check.','visual-fixture');
     const cmd=await bridge.command();assert.deepEqual([cmd.kind,cmd.setting_id,cmd.setting_value,cmd.actor_id,cmd.track_id,cmd.source_snapshot_sequence],[7,'visual-identify','start',actor,current,4]);assert.equal(cmd.waypoints,undefined);
     const receipt={session_id:link,scene_generation:1,actor_id:actor,command_id:cmd.command_id,simulation_s:4,stage:8,reason_code:'native_setting_order_returned_check_observation'};
-    await bridge.receipt(receipt);await done;
-    assert.equal(refused.length,4);assert.match(refused[0],/different commander/);for(const r of refused.slice(1,3))assert.match(r,/current position estimate/);assert.match(refused[3],/unavailable/);
-    const [opening,result,atReceipt,next,changed]=received;assert.equal(opening.own_units[0].can_visual_identify,true);assert.ok(opening.contacts[gone].position_estimate);
+    await bridge.receipt(receipt);
+    const stop=await bridge.command();assert.deepEqual([stop.kind,stop.actor_id,stop.setting_id,stop.setting_value,stop.source_snapshot_sequence],[7,actor,'cancel-action','visual_identify',6]);
+    for(const k of ['track_id','target_task_id','waypoints'])assert.equal(stop[k],undefined);
+    const stopped={...receipt,command_id:stop.command_id,simulation_s:6};await bridge.receipt(stopped);await done;
+    assert.equal(refused.length,6);assert.match(refused[0],/different commander/);for(const r of refused.slice(1,3))assert.match(r,/current position estimate/);assert.match(refused[3],/unavailable/);
+    assert.match(refused[4],/different commander/);assert.match(refused[5],/No cancellable platform action/);
+    const [opening,result,atReceipt,next,changed,stopResult]=received;assert.equal(opening.own_units[0].can_visual_identify,true);assert.ok(opening.contacts[gone].position_estimate);
     assert.deepEqual(result,{requested:{actor_id:actor,link_id:link,track_id:current},native_receipt:receipt});
     assert.equal(atReceipt.battlefield_baseline.state.contacts[current].identification,'detected');assert.equal(next.contacts[current].identification,'detected');
     assert.equal(next.own_units[0].can_visual_identify,false);assert.deepEqual(changed.battlefield_delta.state_changes.patch.contacts,{patch:{[current]:{set:{identification:'identified'}}}});
+    assert.equal(next.own_units[0].can_cancel_action,true);assert.deepEqual(stopResult,{requested:{actor_id:actor,link_id:link,action:'visual_identify'},native_receipt:stopped});
     live.close();await bridge.assertNoMoreCommandsAfterClose();
     t.diagnostic('Vanished and bearing-only tracks: 0 commands. Positioned track: 1 visual order acknowledged at snapshot 4; still detected at 5, first observed identified at 6.');
+    t.diagnostic('Survey: 1 cancel-action=visual_identify for its own unit; 0 cancels for its peer or after the cancellation flag cleared.');
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });

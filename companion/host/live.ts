@@ -7,7 +7,7 @@ import {presetsFor,verticalSetting,type VerticalAction} from './vertical.ts';
 import {canReturnToStation} from './formation.ts';
 import {canReturnToBase} from './recovery.ts';
 import {canRadioIdentify,radioBatchLimit} from './radio.ts';
-import {canMarkContact,canVisualIdentify,reportedContactPoint,type MarkAffiliation} from './contacts.ts';
+import {canCancelAction,canMarkContact,canVisualIdentify,reportedContactPoint,type MarkAffiliation} from './contacts.ts';
 import {canSetSilentRunning} from './silent-running.ts';
 import {canSetDoctrine,type Doctrine} from './doctrine.ts';
 import {emconReport,snorkelReport,type EmconState,type SnorkelAction} from './platform-switches.ts';
@@ -52,6 +52,9 @@ export class LiveSession extends EventEmitter{
   }
   visualIdentify(session:string,actor:string,track:string,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'visual-identify',track_id:track,setting_value:'start'});
+  }
+  cancelVisualIdentify(session:string,actor:string,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'cancel-action',setting_value:'visual_identify'});
   }
   setUnitSpeed(session:string,actor:string,knots:number,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:2,speed_knots:knots});
@@ -109,6 +112,7 @@ export class LiveSession extends EventEmitter{
     {kind:7;setting_id:'set-doctrine';setting_value:Doctrine}|
     {kind:7;setting_id:'mark-contact';track_id:string;setting_value:MarkAffiliation}|
     {kind:7;setting_id:'visual-identify';track_id:string;setting_value:'start'}|
+    {kind:7;setting_id:'cancel-action';setting_value:'visual_identify'}|
     {kind:7;setting_id:'emcon';setting_value:EmconState}|
     {kind:7;setting_id:'snorkel';setting_value:SnorkelAction}|
     {kind:7;setting_id:`sensor-${string}`|RadarRole;setting_value:PowerState}|
@@ -134,6 +138,8 @@ export class LiveSession extends EventEmitter{
       }else if(body.setting_id==='visual-identify'){
         if(!canVisualIdentify(unit))throw Error('Visual identification unavailable for this unit');
         if(!reportedContactPoint(row.contacts.find((c:Row)=>c.track_id===body.track_id)))throw Error('Visual identification requires a current position estimate for this track');
+      }else if(body.setting_id==='cancel-action'){
+        if(!canCancelAction(unit))throw Error('No cancellable platform action advertised for this unit');
       }else if(body.setting_id==='set-doctrine'){
         if(!canSetDoctrine(unit))throw Error('Doctrine setting unavailable for this unit');
       }else if(body.setting_id==='emcon'){

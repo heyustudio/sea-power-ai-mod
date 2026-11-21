@@ -195,8 +195,14 @@ public sealed class NativePlatformControls
                 Convert.ToInt32(ecmType.Read(config),CultureInfo.InvariantCulture) is 1 or 2) return true;
         return false;
     }
-    private bool OwnVisualOrder(string id,object actor)=>identification.TryGetValue(id,out var issued) && ReferenceEquals(Order(actor),issued.Order) &&
-        Equals(orderType.Read(issued.Order),identify) && ReferenceEquals(orderTarget.Read(issued.Order),issued.Target);
+    private bool OwnVisualOrder(string id,object actor)
+    {
+        if (!identification.TryGetValue(id,out var issued)) return false;
+        if (ReferenceEquals(Order(actor),issued.Order) && Equals(orderType.Read(issued.Order),identify) &&
+            ReferenceEquals(orderTarget.Read(issued.Order),issued.Target)) return true;
+        // The game can reuse this order slot. Once a replacement is seen, a later similar order isn't ours.
+        identification.Remove(id);return false;
+    }
     private object Position(GeoPoint p)=>makePoint.Invoke(new object[]{p.LatitudeDegrees,p.LongitudeDegrees,0d});
     public void ProjectCapabilities(ObservationEnvelope row)
     {
@@ -210,7 +216,7 @@ public sealed class NativePlatformControls
             if (sensorModes.SnorkelSetting(actor) is PlatformSetting snorkelSetting) settings.Add(snorkelSetting);
             ProjectSensorSettings(actor,settings);
             unit.PlatformControls=new PlatformControls {CommandSpeedKnots=speed.Read(actor) is object state ? NativePlayerObservationSource.FiniteNumber(commandSpeed.Read(state)) : null,Settings=settings.ToArray(),
-                CanVisualIdentify=CanIdentify(actor,Order(actor)),CanJam=CanJam(actor),CanCancelAction=orderedJam.Contains(unit.ActorId) || OwnVisualOrder(unit.ActorId,actor)};
+                CanVisualIdentify=CanIdentify(actor,Order(actor)),CanJam=CanJam(actor),CanCancelAction=OwnVisualOrder(unit.ActorId,actor) || orderedJam.Contains(unit.ActorId)};
             if (unit.Kind==UnitKind.Surface)
             {
                 unit.MaximumSpeedKnots=Convert.ToDouble(maximumSpeed.Read(actor),CultureInfo.InvariantCulture);
