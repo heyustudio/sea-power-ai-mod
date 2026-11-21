@@ -6,7 +6,7 @@ import {openNodeSqliteStorage} from '@earendil-works/pi-durable/storage/sqlite/n
 import {obj,str,num,arr,opt} from '@earendil-works/pi-schema';
 import {ReportCursor} from '../shared/report-delta.ts';
 import {ReviewClock} from './review-clock.ts';
-import {readFile} from 'node:fs/promises';
+import {catalogLookup} from './catalog.ts';
 import type {Settings} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
 import type {LiveSession} from './live.ts';
@@ -53,8 +53,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const speed=defineTool({name:'set_unit_speed',description:'Request a native game speed in knots for one owned unit, only with Play with AI enabled. Check later observed speed separately.',parameters:obj({actor_id:str(),speed_knots:num()}),replay:'unsafe',
     execute:async(args,api)=>{const {all,assignment,name}=await scope(api.conversationId);const owner=all.find(a=>a.actors.includes(args.actor_id));if(owner?.id!==assignment?.id)throw Error('Unit belongs to a different commander');
       const receipt=await live.setUnitSpeed(session,args.actor_id,args.speed_knots,name);record('agent_tool','set_unit_speed',{args,receipt},name);return result(receipt);}});
-  const catalog=JSON.parse(await readFile(new URL('../../docs/native_actions.json',import.meta.url),'utf8'));
-  const lookup=defineTool({name:'action_catalog',description:'Inspect game catalog by family or action ID; empty query lists families. Bridge evidence and callable v2 tools are distinct.',parameters:obj({query:str()}),replay:'safe',execute:async({query},api)=>{const {name}=await scope(api.conversationId);const items=catalog.actions.filter((a:Row)=>a.family===query||a.id===query);const r=query?items.map((a:Row)=>({id:a.id,family:a.family,bridge:a.bridge,callable_tool:a.id==='set_speed'?'set_unit_speed':null})):catalog.families;record('agent_tool','action_catalog',{query,result:r},name);return result(r);}});
+  const lookup=defineTool({name:'action_catalog',description:'Inspect game catalog by family or action ID; empty query lists families. Bridge evidence and callable v2 tools are distinct.',parameters:obj({query:str()}),replay:'safe',execute:async({query},api)=>{const {name}=await scope(api.conversationId);const r=catalogLookup(query);record('agent_tool','action_catalog',{query,result:r},name);return result(r);}});
   const message=defineTool({name:'send_message',description:'Send a nonblocking, addressed follow-up to an active group or Theater. Never transfers units.',parameters:obj({to:str(),text:str()}),replay:'unsafe',execute:async({to,text},api)=>{
     const {name,all}=await scope(api.conversationId);const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;if(!target||target===api.conversationId)throw Error('Unknown or self recipient');const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');const ticket=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name);record('agent_tool','send_message',{to,submission:ticket},name);return result({delivered_to:to,submission:ticket});}});
   const registry=createRegistry();const groupTools=defineExtension({name:'player-group',tools:[inspect,changes,lookup,speed,message]});registry.install(groupTools);

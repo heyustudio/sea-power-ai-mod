@@ -6,6 +6,7 @@ import { resolve, extname, sep } from 'node:path';
 import { copilotModels,provider } from './copilot.ts';
 import { defaults, validSettings, type Settings } from '../shared/settings.ts';
 import {LiveSession,gamePath} from './live.ts';
+import {catalog} from './catalog.ts';
 import {openTheater,type ChatLine} from './theater.ts';
 
 const root=fileURLToPath(new URL('../../dist/companion/',import.meta.url));
@@ -36,6 +37,7 @@ const listener=createServer(async(req,res)=>{
     if(req.headers.host!==host){res.writeHead(403).end();return;}
     const url=new URL(req.url??'/',`http://${host}`);res.setHeader('X-Content-Type-Options','nosniff');
     const json=(v:unknown)=>{res.setHeader('Content-Type','application/json');res.setHeader('Cache-Control','no-store');res.end(JSON.stringify(v));};
+    if(req.method==='GET'&&url.pathname==='/api/catalog'){json(catalog);return;}
     if(req.method==='GET' && url.pathname==='/api/status'){json({...live.state,liveBridge:!!live.profile,copilotConfigured:!!await models.checkAuth(provider),snapshotSequence:live.snapshot?.snapshot_sequence});return;}
     if(req.method==='GET' && url.pathname==='/api/events'){
       res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','Connection':'keep-alive'});
