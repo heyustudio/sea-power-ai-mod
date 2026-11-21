@@ -5,14 +5,21 @@ export type MarkAffiliation=typeof markAffiliations[number];
 const affiliation=['unknown',...markAffiliations];
 // NativePlatformControls projects this block only for an actor it can route platform orders through.
 export const canMarkContact=(unit:Row)=>unit.platform_controls!=null;
+export const canVisualIdentify=(unit:Row)=>unit.platform_controls?.can_visual_identify===true;
 const classificationBasis=['unknown','controlled_side_plot','released_intelligence','operator_designation'];
 const affiliationBasis=['unknown','sensor_assessment','released_intelligence','operator_designation','controlled_side_plot'];
 const point=(p?:Row)=>p&&{latitude_deg:p.latitude_deg,longitude_deg:p.longitude_deg};
 
+export function reportedContactPoint(c:Row|undefined){
+  const p=c?.location_kind===1?c.position_estimate:undefined;
+  if(p&&Number.isFinite(p.latitude_deg)&&Math.abs(p.latitude_deg)<=90&&Number.isFinite(p.longitude_deg)&&Math.abs(p.longitude_deg)<=180)return point(p);
+}
+
 function geometry(c:Row){
-  if(c.location_kind===1&&c.position_estimate){
+  const estimate=reportedContactPoint(c);
+  if(estimate){
     const e=c.uncertainty_ellipse;
-    return {location_kind:'position_estimate',position_estimate:point(c.position_estimate),uncertainty_radius_nmi:c.uncertainty_radius_nmi,
+    return {location_kind:'position_estimate',position_estimate:estimate,uncertainty_radius_nmi:c.uncertainty_radius_nmi,
       uncertainty_ellipse:e&&{semi_major_nmi:e.semi_major_nmi,semi_minor_nmi:e.semi_minor_nmi,major_axis_true_deg:e.major_axis_true_deg,confidence_probability:e.confidence_probability}};
   }
   // The stock player bridge can report a bearing fan even when location_kind is Unknown.

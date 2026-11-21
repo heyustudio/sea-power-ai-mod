@@ -3,6 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {arr,bool,lit,num,obj,oneOf,opt,str,union,type Static} from '@earendil-works/pi-schema';
 import type {LiveSession} from './live.ts';
 import type {Row} from '../shared/replay.ts';
+import {reportedContactPoint} from './contacts.ts';
 
 const point=obj({latitude_deg:num(),longitude_deg:num()});
 const areaCenter=obj({kind:lit('area_center'),area_id:str()});
@@ -30,9 +31,8 @@ type PlotReference=Static<typeof areaCenter>|Static<typeof contactEstimate>;
 const isPlotReference=(d:Destination):d is PlotReference=>'kind' in d&&(d.kind==='area_center'||d.kind==='contact_estimate');
 function validPoint(p:Point){return Number.isFinite(p?.latitude_deg)&&Math.abs(p.latitude_deg)<=90&&Number.isFinite(p?.longitude_deg)&&Math.abs(p.longitude_deg)<=180;}
 function publishedPoint(s:Row,ref:PlotReference):Point|undefined{
-  const p=ref.kind==='contact_estimate'
-    ? s.contacts.find((c:Row)=>c.track_id===ref.track_id&&c.location_kind===1)?.position_estimate
-    : s.mission_areas?.known===true?s.mission_areas.entries.find((a:Row)=>a.area_id===ref.area_id)?.center:undefined;
+  if(ref.kind==='contact_estimate')return reportedContactPoint(s.contacts.find((c:Row)=>c.track_id===ref.track_id));
+  const p=s.mission_areas?.known===true?s.mission_areas.entries.find((a:Row)=>a.area_id===ref.area_id)?.center:undefined;
   if(validPoint(p))return {latitude_deg:p.latitude_deg,longitude_deg:p.longitude_deg};
 }
 function within(p:Point,d:Point,r:number){if(!validPoint(p))return false;
