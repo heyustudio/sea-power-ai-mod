@@ -1,5 +1,7 @@
 import type {Row} from '../shared/replay.ts';
 
+export const canJam=(unit:Row)=>unit.platform_controls?.can_jam===true;
+
 export const emconStates=['on','off'] as const;
 export type EmconState=typeof emconStates[number];
 export const snorkelActions=['raise','lower'] as const;

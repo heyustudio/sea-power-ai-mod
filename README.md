@@ -26,6 +26,8 @@ On the live chart and in snapshot replay, a bearing sector appears as a dashed f
 
 **Unit activity.** `read_player_report` and `read_player_changes` expose each unit’s `observed_activity` from the current snapshot (`null` when unreported). For example, a unit can report `Aligning` while its `queued_waypoints` still contains the same route.
 
+**Point ECM.** `jam_point` takes an assigned unit’s `actor_id`, the current `link_id`, and a `destination`: coordinates (`latitude_deg`, `longitude_deg`), an `area_center`, or a `contact_estimate`. The host resolves the point from the current player-side snapshot and rechecks `can_jam` before dispatch. The tool returns the native order receipt; an effect requires separate observation.
+
 **Altitude and depth presets.** `read_player_report` and `read_player_changes` expose each unit’s currently available `vertical_presets`. Use `set_vertical_preset` with the unit, current link, action (`set_height` or `set_depth`) and exact `preset_id`. Aircraft presets can include a nominal value in feet; submarine presets can be named without a fixed depth. The tool returns the native receipt. Actual altitude (`observed_altitude_ft`) or positive-down depth (`observed_depth_ft`) comes from timestamped observations, and is unknown if the game supplies no measurement.
 
 **Submarine silent running.** When a submarine reports `can_set_silent_running`, its commander can call `silent_running` with `actor_id`, the current `link_id`, and `state: "on"` or `"off"`. The tool returns the native receipt. Read `observed_silent_running` in a later snapshot for the game’s Cavitation Forbidden switch value (`true`, `false`, or `null` if unknown).

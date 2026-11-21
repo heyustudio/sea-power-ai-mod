@@ -10,7 +10,8 @@ import {canRadioIdentify,radioBatchLimit} from './radio.ts';
 import {canCancelAction,canMarkContact,canVisualIdentify,reportedContactPoint,type MarkAffiliation} from './contacts.ts';
 import {canSetSilentRunning} from './silent-running.ts';
 import {canSetDoctrine,type Doctrine} from './doctrine.ts';
-import {emconReport,snorkelReport,type EmconState,type SnorkelAction} from './platform-switches.ts';
+import {canJam,emconReport,snorkelReport,type EmconState,type SnorkelAction} from './platform-switches.ts';
+import {resolvePoint,type Point,type PointRef} from './point-ref.ts';
 import {isRadarRole,isSensorPowerId,radarRoleReport,sensorPowerReport,type PowerState,type RadarRole} from './sensor-power.ts';
 import {isSonarModeId,sonarModeReport,type SonarMode,type SonarModeId} from './sonar-mode.ts';
 import {isDeviceId,towedArrayReport,type ArrayAction,type DeviceId} from './towed-array.ts';
@@ -52,6 +53,11 @@ export class LiveSession extends EventEmitter{
   }
   visualIdentify(session:string,actor:string,track:string,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'visual-identify',track_id:track,setting_value:'start'});
+  }
+  jamPoint(session:string,actor:string,destination:PointRef,thread:string,linkId:string){
+    const fixed=this.snapshot&&resolvePoint(this.snapshot,destination);
+    if(!fixed)throw Error('Jam point requires valid coordinates or a current published point');
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'jam-point',setting_value:'start',waypoints:[fixed]});
   }
   cancelVisualIdentify(session:string,actor:string,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'cancel-action',setting_value:'visual_identify'});
@@ -112,6 +118,7 @@ export class LiveSession extends EventEmitter{
     {kind:7;setting_id:'set-doctrine';setting_value:Doctrine}|
     {kind:7;setting_id:'mark-contact';track_id:string;setting_value:MarkAffiliation}|
     {kind:7;setting_id:'visual-identify';track_id:string;setting_value:'start'}|
+    {kind:7;setting_id:'jam-point';setting_value:'start';waypoints:[Point]}|
     {kind:7;setting_id:'cancel-action';setting_value:'visual_identify'}|
     {kind:7;setting_id:'emcon';setting_value:EmconState}|
     {kind:7;setting_id:'snorkel';setting_value:SnorkelAction}|
@@ -138,6 +145,8 @@ export class LiveSession extends EventEmitter{
       }else if(body.setting_id==='visual-identify'){
         if(!canVisualIdentify(unit))throw Error('Visual identification unavailable for this unit');
         if(!reportedContactPoint(row.contacts.find((c:Row)=>c.track_id===body.track_id)))throw Error('Visual identification requires a current position estimate for this track');
+      }else if(body.setting_id==='jam-point'){
+        if(!canJam(unit))throw Error('Point jamming unavailable for this unit');
       }else if(body.setting_id==='cancel-action'){
         if(!canCancelAction(unit))throw Error('No cancellable platform action advertised for this unit');
       }else if(body.setting_id==='set-doctrine'){

@@ -3,11 +3,8 @@ import {DatabaseSync} from 'node:sqlite';
 import {arr,bool,lit,num,obj,oneOf,opt,str,union,type Static} from '@earendil-works/pi-schema';
 import type {LiveSession} from './live.ts';
 import type {Row} from '../shared/replay.ts';
-import {reportedContactPoint} from './contacts.ts';
+import {point,areaCenter,contactEstimate,validPoint,resolvePoint,type Point} from './point-ref.ts';
 
-const point=obj({latitude_deg:num(),longitude_deg:num()});
-const areaCenter=obj({kind:lit('area_center'),area_id:str()});
-const contactEstimate=obj({kind:lit('contact_estimate'),track_id:str()});
 const relative=obj({kind:lit('relative_actor'),reference_actor_id:str(),bearing_deg:num(),distance_nmi:num(),bearing_frame:oneOf(['true','heading']),hold_station:bool()});
 const destination=union([point,relative,areaCenter,contactEstimate]);
 const step=union([
@@ -17,7 +14,6 @@ const step=union([
 ]);
 export const waypointParameters=obj({program_id:str(),actor_id:str(),link_id:str(),steps:arr(step)});
 export type WaypointPlan=Static<typeof waypointParameters>;
-type Point=Static<typeof point>;
 type Destination=Static<typeof destination>;
 type Phase='ready'|'admitting'|'waiting'|'holding'|'releasing'|'complete'|'interrupted'|'unknown';
 type Run={plan:WaypointPlan;owner:number;thread:string;scene:number;pc:number;phase:Phase;reason:string;
@@ -29,12 +25,6 @@ const terminal=(p:Phase)=>p==='complete'||p==='unknown'||p==='interrupted';
 const isRelative=(d:Destination):d is Static<typeof relative>=>'kind' in d&&d.kind==='relative_actor';
 type PlotReference=Static<typeof areaCenter>|Static<typeof contactEstimate>;
 const isPlotReference=(d:Destination):d is PlotReference=>'kind' in d&&(d.kind==='area_center'||d.kind==='contact_estimate');
-function validPoint(p:Point){return Number.isFinite(p?.latitude_deg)&&Math.abs(p.latitude_deg)<=90&&Number.isFinite(p?.longitude_deg)&&Math.abs(p.longitude_deg)<=180;}
-function publishedPoint(s:Row,ref:PlotReference):Point|undefined{
-  if(ref.kind==='contact_estimate')return reportedContactPoint(s.contacts.find((c:Row)=>c.track_id===ref.track_id));
-  const p=s.mission_areas?.known===true?s.mission_areas.entries.find((a:Row)=>a.area_id===ref.area_id)?.center:undefined;
-  if(validPoint(p))return {latitude_deg:p.latitude_deg,longitude_deg:p.longitude_deg};
-}
 function within(p:Point,d:Point,r:number){if(!validPoint(p))return false;
   const rad=Math.PI/180,a=Math.sin((d.latitude_deg-p.latitude_deg)*rad/2)**2+Math.cos(p.latitude_deg*rad)*Math.cos(d.latitude_deg*rad)*Math.sin((d.longitude_deg-p.longitude_deg)*rad/2)**2;
   return 2*3440.065*Math.asin(Math.sqrt(Math.max(0,Math.min(1,a))))<=r;}
@@ -90,7 +80,7 @@ export class WaypointPrograms {
     for(const s of plan.steps)if(s.op==='navigate'){
       const d=s.destination;
       if(isRelative(d)&&!snap.own_units.some((u:Row)=>u.actor_id===d.reference_actor_id))throw Error('Relative reference must be another currently owned unit');
-      if(isPlotReference(d)&&!publishedPoint(snap,d))throw Error(d.kind==='area_center'?`Area center unavailable: ${d.area_id}`:`Contact position estimate unavailable: ${d.track_id}`);
+      if(isPlotReference(d)&&!resolvePoint(snap,d))throw Error(d.kind==='area_center'?`Area center unavailable: ${d.area_id}`:`Contact position estimate unavailable: ${d.track_id}`);
     }
     if(this.busy(plan.actor_id))throw Error('Unit already has an active navigation program');
     const r:Run={owner,thread,plan:structuredClone(plan),scene:snap.scene_generation,pc:0,phase:'ready',reason:'submitted',afterSequence:-1,afterTime:-1};
@@ -158,7 +148,7 @@ export class WaypointPrograms {
         const dest=step.destination;
         let d:Point|Static<typeof relative>;
         if(isPlotReference(dest)){
-          const fixed=publishedPoint(s,dest);if(!fixed){this.save(r,'interrupted',`${dest.kind}_unavailable_before_dispatch`);return;}
+          const fixed=resolvePoint(s,dest);if(!fixed){this.save(r,'interrupted',`${dest.kind}_unavailable_before_dispatch`);return;}
           d=fixed;
         }else d=dest;
         if(isRelative(d)&&!s.own_units.some((unit:Row)=>unit.actor_id===d.reference_actor_id)){this.save(r,'interrupted','relative_anchor_unavailable_before_dispatch');return;}

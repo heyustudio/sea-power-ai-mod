@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';import test from 'node:test';
+import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
+import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
+import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';
+import {defaults} from '../shared/settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
+
+test('assigned jam_point rechecks can_jam and returns the native receipt for the resolved point',{timeout:10000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-point-')),live=new LiveSession(dir,dir);
+  const bridge=await fixtureBridge(live,dir);let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
+  try{
+    const actor='survey-unit',peer='peer',link='point-link',area={kind:'area_center',area_id:'area-7'};
+    const center=(longitude_deg:number)=>({latitude_deg:50,longitude_deg});
+    const unit=(actor_id:string,available:boolean)=>({actor_id,kind:1,platform_controls:{settings:[],...(available?{can_jam:true}:{})}});
+    const frame=(seq:number)=>({schema_version:1,session_id:link,scene_generation:1,objective_generation:1,execution_profile_id:'fixture-profile',
+      simulation_s:seq,snapshot_sequence:seq,simulation_rate:1,own_units:[unit(actor,seq!==2),unit(peer,true)],
+      mission_areas:{known:true,reason_code:'native_side_area_centers',entries:[{area_id:area.area_id,label:'Survey',moving:true,completed:false,center:center(seq)}]},
+      contacts:[{track_id:'track-1',location_kind:2,bearing_from_actor_id:actor,bearing_deg:90}]});
+    await bridge.observation(frame(1));live.playEnabled=true;
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
+    const request=(destination:Row,actor_id=actor)=>call('jam_point',{actor_id,link_id:link,destination});
+    let parents=0,child=0;const refused:string[]=[],received:Row[]=[];
+    fake.setResponses(Array.from({length:14},()=>async(context,_,__,model)=>{
+      if(model.id===defaults.theater.model)return parents++===0?call('assign_group',{name:'Survey',actors:[actor],order:'Check the point order.'}):fauxAssistantMessage('Delegated');
+      const last=context.messages.at(-1),text=last?.role==='toolResult'&&last.content.find(b=>b.type==='text');
+      if(text){if(last.isError)refused.push(text.text);else received.push(JSON.parse(text.text));}
+      switch(child++){
+        case 0:return call('read_player_report');
+        case 1:return request(area,peer);
+        case 2:await bridge.observation(frame(2));return request({kind:'coordinates',...center(1)}); // Capability withdrawn since the last read.
+        case 3:return call('read_player_report');
+        case 4:await bridge.observation(frame(3));return request({kind:'contact_estimate',track_id:'track-1'});
+        case 5:return request(area);
+        default:return fauxAssistantMessage('Receipt checked.');
+      }
+    }));
+    const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.thread==='Survey'&&l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
+    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Delegate the point order check.','jam-point-fixture');
+    const cmd=await bridge.command();assert.deepEqual([cmd.kind,cmd.setting_id,cmd.setting_value,cmd.actor_id,cmd.waypoints,cmd.source_snapshot_sequence],[7,'jam-point','start',actor,[center(3)],3]);
+    for(const k of ['track_id','navigation_policy','target_task_id'])assert.equal(cmd[k],undefined);
+    const receipt={session_id:link,scene_generation:1,actor_id:actor,command_id:cmd.command_id,simulation_s:3,stage:8,reason_code:'native_setting_order_returned_check_observation'};
+    await bridge.receipt(receipt);await done;
+    assert.equal(refused.length,3);assert.match(refused[0],/different commander/);assert.match(refused[1],/Point jamming unavailable/);assert.match(refused[2],/current published point/);
+    const [opening,withdrawn,result]=received;assert.equal(opening.own_units[0].can_jam,true);assert.equal(withdrawn.own_units[0].can_jam,false);
+    assert.deepEqual(result,{requested:{actor_id:actor,link_id:link,destination:area},native_receipt:receipt});
+    live.close();await bridge.assertNoMoreCommandsAfterClose();
+    t.diagnostic('Withdrawn can_jam: 0 commands. Restored at snapshot 3: 1 jam-point order with the current area center; exact native receipt delivered to Survey.');
+  }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+});

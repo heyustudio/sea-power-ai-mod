@@ -9,7 +9,8 @@ import {formationReport} from './formation.ts';
 import {canReturnToBase,landingReports} from './recovery.ts';
 import {silentRunningReport} from './silent-running.ts';
 import {doctrineReport,doctrineValues} from './doctrine.ts';
-import {emconReport,emconStates,snorkelReport,snorkelActions} from './platform-switches.ts';
+import {canJam,emconReport,emconStates,snorkelReport,snorkelActions} from './platform-switches.ts';
+import {pointRef} from './point-ref.ts';
 import {sensorPowerReport,radarRoleReport,radarRoles,powerStates} from './sensor-power.ts';
 import {sonarModeReport,sonarModes} from './sonar-mode.ts';
 import {towedArrayReport,arrayActions} from './towed-array.ts';
@@ -43,7 +44,7 @@ export function playerReport(snapshot:Row){return {link_id:snapshot.session_id,s
   mission_areas:missionAreas(snapshot.mission_areas),
   relative_reference_ids:snapshot.own_units.map((u:Row)=>u.actor_id),
   own_units:snapshot.own_units.map((u:Row)=>({id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...verticalReport(u),...deckReport(u),...silentRunningReport(u),...doctrineReport(u),...emconReport(u),...snorkelReport(u),...sensorPowerReport(u),...radarRoleReport(u),...sonarModeReport(u),...towedArrayReport(u),can_radio_identify:canRadioIdentify(u),can_mark_contact:canMarkContact(u),can_visual_identify:canVisualIdentify(u),can_cancel_action:canCancelAction(u),formation:formationReport(u),...(u.kind===3||u.kind===4?{can_return_to_base:canReturnToBase(u)}:{}),speed_knots:u.speed_knots,command_speed_knots:u.platform_controls?.command_speed_knots,position:u.position,
-    observed_activity:u.platform_controls?.activity??u.tactical_state?.activity??null,active_tasks:u.owned_tasks,active_waypoint:u.platform_controls?.active_waypoint??null,
+    can_jam:canJam(u),observed_activity:u.platform_controls?.activity??u.tactical_state?.activity??null,active_tasks:u.owned_tasks,active_waypoint:u.platform_controls?.active_waypoint??null,
     queued_waypoints:u.platform_controls?.waypoints??u.tactical_state?.waypoints,navigation:u.navigation,cancel_own_task:u.cancel_own_task})),
   reported_contacts:snapshot.contacts.length,contacts:contactsByTrack(snapshot.contacts)};}
 
@@ -115,6 +116,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     execute:(a,api)=>assignedOrder(api.conversationId,'mark_contact',a,name=>live.markContact(session,a.actor_id,a.track_id,a.affiliation,name,a.link_id))});
   const visual=defineTool({name:'visual_identify',description:'Request native visual identification from an assigned unit with can_visual_identify. Choose a current track_id with a position_estimate. Check contacts[track_id].identification in later snapshots.',parameters:obj({actor_id:str(),link_id:str(),track_id:str()}),replay:'unsafe',
     execute:(a,api)=>assignedOrder(api.conversationId,'visual_identify',a,name=>live.visualIdentify(session,a.actor_id,a.track_id,name,a.link_id))});
+  const jam=defineTool({name:'jam_point',description:'Request the game’s point ECM order for one assigned unit with can_jam. Supply coordinates, an area_center or a contact_estimate. The tool returns the native receipt.',parameters:obj({actor_id:str(),link_id:str(),destination:pointRef}),replay:'unsafe',
+    execute:(a,api)=>assignedOrder(api.conversationId,'jam_point',a,name=>live.jamPoint(session,a.actor_id,a.destination,name,a.link_id))});
   const cancelAction=defineTool({name:'cancel_action',description:'Request cancellation of the assigned unit’s bridge-owned visual identification order. can_cancel_action is a general availability flag; the bridge verifies the exact current order before clearing it.',parameters:obj({actor_id:str(),link_id:str(),action:oneOf(['visual_identify'])}),replay:'unsafe',
     execute:(a,api)=>assignedOrder(api.conversationId,'cancel_action',a,name=>live.cancelVisualIdentify(session,a.actor_id,name,a.link_id))});
   const silent=defineTool({name:'silent_running',description:'Set the game’s Cavitation Forbidden switch on or off for an assigned submarine with can_set_silent_running. The receipt acknowledges the order; read observed_silent_running for the actual switch state.',parameters:obj({actor_id:str(),link_id:str(),state:oneOf(['on','off'])}),replay:'unsafe',
@@ -146,7 +149,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     const outcome=routes.submit(api.conversationId,name,args);record('agent_tool','submit_waypoint_program',{args,result:outcome},name);return result(outcome);})});
   const routeStatus=defineTool({name:'waypoint_program_status',description:'Inspect your saved waypoint program without changing it.',parameters:obj({program_id:str()}),replay:'safe',execute:async({program_id},api)=>{await scope(api.conversationId);return result(routes.status(api.conversationId,program_id)??{reason:'unknown_program'});}});
   const endStation=defineTool({name:'release_held_station',description:'End your program’s final relative station hold. Uses its exact retained waypoint; unrelated orders are preserved.',parameters:obj({program_id:str(),link_id:str()}),replay:'unsafe',execute:({program_id,link_id},api)=>withLease(async()=>{const {name}=await scope(api.conversationId);fresh();const r=routes.releaseStation(api.conversationId,program_id,link_id);record('agent_tool','release_held_station',{result:r},name);return result(r);})});
-  const registry=createRegistry();const groupTools=defineExtension({name:'player-group',tools:[inspect,changes,lookup,radio,mark,visual,cancelAction,speed,vertical,silent,doctrine,emcon,mast,sensorPower,radar,sonar,tow,station,recover,standby,prepared,cancelLaunch,message,route,routeStatus,endStation]});registry.install(groupTools);
+  const registry=createRegistry();const groupTools=defineExtension({name:'player-group',tools:[inspect,changes,lookup,radio,mark,visual,jam,cancelAction,speed,vertical,silent,doctrine,emcon,mast,sensorPower,radar,sonar,tow,station,recover,standby,prepared,cancelLaunch,message,route,routeStatus,endStation]});registry.install(groupTools);
   const assign=defineTool({name:'assign_group',description:'Create or update a task commander with the specified roster and order. Returns immediately; children can work at the same time. Empty roster releases its assignment.',parameters:obj({name:str(),actors:arr(str()),order:str()}),replay:'unsafe',execute:async(args,api)=>{
     if(api.conversationId!==root.id||args.name==='Theater'||!args.name.trim())throw Error('Invalid assignment');const snapshot=fresh(),actors=[...new Set(args.actors)];if(actors.some(id=>!snapshot.own_units.some((u:Row)=>u.actor_id===id)))throw Error('Only currently owned units can be assigned');
     const id=await withLease(()=>root.commit(async tx=>{const state=await tx.doc(assignments,root.id);const other=state.items.find(i=>i.name!==args.name&&i.actors.some(id=>actors.includes(id)));if(other)throw Error(`Unit still assigned to ${other.name}`);
