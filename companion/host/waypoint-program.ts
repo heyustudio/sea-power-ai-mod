@@ -5,6 +5,7 @@ import type {LiveSession} from './live.ts';
 import type {Row} from '../shared/replay.ts';
 import {knownAffiliations,reportedAffiliation,reportedIdentification} from './contacts.ts';
 import {point,pointRef,areaCenter,contactEstimate,validPoint,resolvePoint,type Point} from './point-ref.ts';
+import {movementScopes,requireMovementScope,wireMovementScope} from './formation.ts';
 
 const relative=obj({kind:lit('relative_actor'),reference_actor_id:str(),bearing_deg:num(),distance_nmi:num(),bearing_frame:oneOf(['true','heading']),hold_station:bool()});
 const destination=union([point,relative,areaCenter,contactEstimate]);
@@ -23,7 +24,7 @@ const step=union([
   obj({op:lit('wait_arrival'),ref:str(),radius_nmi:opt(num())}),
   obj({op:lit('release'),ref:str()}),
 ]);
-const planFields={program_id:str(),actor_id:str(),link_id:str(),steps:arr(step)};
+const planFields={program_id:str(),actor_id:str(),link_id:str(),movement_scope:opt(oneOf(movementScopes)),steps:arr(step)};
 const waypointParameters=obj(planFields);
 export const waypointSubmission=obj({...planFields,replace_program_id:opt(str())});
 export type WaypointPlan=Static<typeof waypointParameters>;
@@ -34,6 +35,7 @@ type Run={plan:WaypointPlan;owner:number;createdBy?:number;thread:string;scene:n
   releaseHold?:boolean;revision?:{replacement?:WaypointPlan;createdBy:number};pending?:string;afterSequence:number;afterTime:number};
 type Summary=ReturnType<typeof summary>;
 function summary(r:Run){const step=r.plan.steps[r.pc];return {program_id:r.plan.program_id,actor_id:r.plan.actor_id,thread:r.thread,step:r.pc,phase:r.phase,reason:r.reason,
+  ...(r.plan.movement_scope?{movement_scope:r.plan.movement_scope}:{}),
   ...(r.phase==='waiting'&&step?.op==='wait'?{until:step.until}:{})};}
 const view=(r:Run)=>({...summary(r),remaining_steps:r.plan.steps.slice(r.pc),native_task_id:r.resource?.task??null,
   pending_command_id:r.pending??null,requested_change:r.revision?(r.revision.replacement??'stop'):null});
@@ -114,7 +116,8 @@ export class WaypointPrograms {
   }
   submit(owner:number,thread:string,plan:WaypointPlan,replace?:string){
     validate(plan);const snap=this.live.snapshot;
-    if(this.closed||!this.live.playEnabled||this.live.state.session!==this.session||!snap||plan.link_id!==snap.session_id||!snap.own_units.some((u:Row)=>u.actor_id===plan.actor_id))throw Error('A current owned actor, link and Play with AI are required');
+    const unit=snap?.own_units.find((u:Row)=>u.actor_id===plan.actor_id);
+    if(this.closed||!this.live.playEnabled||this.live.state.session!==this.session||!snap||plan.link_id!==snap.session_id||!unit)throw Error('A current owned actor, link and Play with AI are required');
     const prior=this.saved(plan.actor_id,plan.program_id);
     if(prior){if(JSON.stringify(prior.plan)!==JSON.stringify(plan))throw Error('Program ID already belongs to a different plan');return summary(prior);}
     if(this.db.prepare('SELECT 1 FROM routes WHERE owner=? AND id=?').get(owner,plan.program_id)||
@@ -125,6 +128,7 @@ export class WaypointPrograms {
       else if(c.kind==='distance_within'){if(c.actor_id!==plan.actor_id||!resolvePoint(snap,c.destination))throw Error('Distance wait requires this program’s actor and a current point');}
       else if(!snap.contacts.some((t:Row)=>t.track_id===c.track_id))throw Error(`Contact not on the current player-side plot: ${c.track_id}`);
     }else if(s.op==='navigate'){
+      requireMovementScope(unit,plan.movement_scope);
       const d=s.destination;
       if(isRelative(d)&&!snap.own_units.some((u:Row)=>u.actor_id===d.reference_actor_id))throw Error('Relative reference must be another currently owned unit');
       if(isPlotReference(d)&&!resolvePoint(snap,d))throw Error(d.kind==='area_center'?`Area center unavailable: ${d.area_id}`:`Contact position estimate unavailable: ${d.track_id}`);
@@ -232,8 +236,9 @@ export class WaypointPrograms {
         }else d=dest;
         if(isRelative(d)&&!s.own_units.some((unit:Row)=>unit.actor_id===d.reference_actor_id)){this.save(r,'interrupted','relative_anchor_unavailable_before_dispatch');return;}
         const id=randomUUID();r.resource={ref:step.result,command:id,point:d,arrived:false,retired:false};r.pending=id;r.afterSequence=s.snapshot_sequence;
-        this.save(r,'admitting','navigate_dispatched');this.issue(r,isRelative(d)?{kind:1,navigation_policy:1,relative_waypoint:{reference_actor_id:d.reference_actor_id,
-          bearing_deg:d.bearing_deg,distance_nmi:d.distance_nmi,rotate_with_reference:d.bearing_frame==='heading',hold_station:d.hold_station}}:{kind:1,navigation_policy:1,waypoints:[d]});return;
+        const scope=wireMovementScope(r.plan.movement_scope);
+        this.save(r,'admitting','navigate_dispatched');this.issue(r,isRelative(d)?{kind:1,navigation_policy:1,...scope,relative_waypoint:{reference_actor_id:d.reference_actor_id,
+          bearing_deg:d.bearing_deg,distance_nmi:d.distance_nmi,rotate_with_reference:d.bearing_frame==='heading',hold_station:d.hold_station}}:{kind:1,navigation_policy:1,...scope,waypoints:[d]});return;
       }
       const h=r.resource;if(!h?.task||h.ref!==step.ref){this.save(r,'unknown','missing_exact_handle');return;}
       const present=u.owned_tasks_known===true&&u.owned_tasks?.some((t:Row)=>t.task_id===h.task&&t.kind===1);

@@ -347,6 +347,30 @@ public static class PlatformControlChecks
             return broker.Submit(ContractJson.Encode(command),wall-7);
         }
         var row=Capture();string wingId=row.OwnUnits[1].ActorId;
+        string[] roster={row.OwnUnits[0].ActorId,wingId,row.OwnUnits[2].ActorId};
+        var formation=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(row)).OwnUnits[0].NativeFormation!;
+        Check(formation.MemberIds.Length==3 &&
+            row.OwnUnits[1].NativeFormation==null,"formation settings are advertised by the leader with the owned native roster");
+        CommandEnvelope Setting(ObservationEnvelope snapshot,string commandId,string id,string value,string[] members)
+        {
+            var c=SurfaceCommandBrokerChecks.Command(snapshot,commandId);c.Kind=CommandKind.SetPlatformSetting;
+            c.Waypoints=null;c.NavigationPolicy=NavigationPolicy.Unspecified;c.SettingId=id;c.SettingValue=value;c.FormationMemberIds=members;return c;
+        }
+        foreach (var setting in new[]{"formation-pattern","formation-control-mode"})
+            Check(broker.Submit(ContractJson.Encode(Setting(row,setting,setting,"unavailable",roster)),wall-9).ReasonCode=="invalid_formation_setting",
+                "pattern and mode are not exposed as formation orders");
+        var partialRoster=new[]{roster[0],roster[1]};
+        Check(Apply(Setting(row,"stale-roster","set-doctrine","free",partialRoster)).ReasonCode=="native_formation_roster_changed" &&
+            leader._weaponStatus!=SeaPower.ObjectBase.WeaponStatus.Free,"formation settings fail before mutation on a roster mismatch");
+        row=Capture();
+        Check(Apply(Setting(row,"formation-doctrine","set-doctrine","free",roster)).Stage==FeedbackStage.Completed &&
+            leader._weaponStatus==SeaPower.ObjectBase.WeaponStatus.Free && follower._weaponStatus==SeaPower.ObjectBase.WeaponStatus.Free && sibling._weaponStatus==SeaPower.ObjectBase.WeaponStatus.Free,
+            "explicit formation posture applies individually to every verified member");
+        var fittedSonar=new SeaPower.SensorSystemSonar();follower._obp._sensorSystems.Add(fittedSonar);
+        row=Capture();
+        Check(Apply(Setting(row,"formation-sensor","sensor-group-sonar","on",roster)).ReasonCode=="native_formation_setting_ordered_on_fitted_members" &&
+            fittedSonar.IsOn.Value,"group settings apply only where fitted, including a follower with a group absent on the leader");
+        row=Capture();
         Check(row.OwnUnits[0].FormationControl==FormationControl.Leader && row.OwnUnits[1].FormationControl==FormationControl.Follower &&
             row.OwnUnits[1].Navigation.Availability==Availability.Eligible && row.OwnUnits[1].Speed.Availability==Availability.Unavailable,
             "follower can take a waypoint, but station keeping owns speed while following");
@@ -354,7 +378,7 @@ public static class PlatformControlChecks
         Check(broker.Submit(ContractJson.Encode(leadMove),wall-9).Stage==FeedbackStage.Rejected,"an implicit unit move cannot change the whole formation");
         leadMove.CommandId="formation-route";leadMove.MovementScope=MovementScope.Formation;
         Check(Apply(leadMove).Stage==FeedbackStage.TaskAdmitted && follower._userRoot.outConnections.Count==1,
-            "formation move reaches only the leader route");
+             "formation move reaches only the leader route");
         row=Capture();var wingMove=SurfaceCommandBrokerChecks.Command(row,"follower-maneuver");wingMove.ActorId=wingId;
         var maneuver=Apply(wingMove);
         Check(maneuver.Stage==FeedbackStage.TaskAdmitted && ReferenceEquals(follower.Formation,group) && wing.UnitActsIndependently.Value &&

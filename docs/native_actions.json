@@ -45,10 +45,10 @@
       "id": "navigate", "family": "movement", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground"],
       "arguments": {"actor_id": "owned_actor", "movement_scope": "unit|formation", "destination": "point_ref"},
       "native": {"evidence": "inspected", "members": ["SeaPower.UserRootNode.AddTaskNow", "SeaPower.GoToWaypointTask.OnExecute", "SeaPower.LandUnit.ApplyMovement"], "notes": "Use an explicitly constructed waypoint, not a SelectedTask/UI insertion. Land movement reads CommandPosition and has a native mobility gate. The adapter checks that gate rather than attempting to handle terrain itself."},
-      "effect": "Insert one native waypoint without clearing the existing route. For formation scope bind the current leader; an individually ordered follower keeps its station assignment but acts independently.",
+      "effect": "Insert one horizontal native waypoint without clearing the existing route or ordering a preset altitude change. For formation scope bind the current leader; an individually ordered follower keeps its station assignment but acts independently.",
       "observe": ["exact waypoint task and queue", "command position", "actual movement", "formation following state", "verified native finish of an absolute waypoint within tolerance"],
       "lifecycle": "Retain the exact task. Temporary native reactions may take precedence. No silent detachment, reissue or replacement of an external route.",
-      "bridge": {"operations": ["navigate"], "evidence": {"surface": "live", "submarine": "offline", "fixed_wing": "offline", "helicopter": "offline", "mobile_ground": "offline"}, "notes": "Native land mobility gates dispatch. Live independent surface only; formation scopes and other domains are not live verified."}
+      "bridge": {"operations": ["navigate"], "evidence": {"surface": "live", "submarine": "offline", "fixed_wing": "offline", "helicopter": "offline", "mobile_ground": "offline"}, "notes": "The companion reports navigation_scope and passes program-level movement_scope to each leg. Explicit formation for a leader; omitted scope means unit. Land mobility still gates dispatch. Live evidence covers independent movement, not the new companion formation path."}
     },
     {
       "id": "set_speed", "family": "movement", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground"],
@@ -56,15 +56,15 @@
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.SetSpeedCommand", "SeaPower.ObjectBase.setTelegraph", "SeaPower.LandUnit.GetPermittedVelocity"], "notes": "Surface restoration uses the native telegraph intent. Formation pace is the leader's setting; native follower speed is not directly commanded by it."},
       "effect": "Change commanded speed, not the route or the observed velocity.", "observe": ["commanded speed", "actual speed", "native override/controller"],
       "lifecycle": "Persistent native setting; no old-speed rollback. Following followers use station pace until independently maneuvering. Fixed installations do not acquire a movement actuator from their land kind.",
-      "bridge": {"operations": ["set_speed"], "evidence": {"surface": "live", "submarine": "offline", "fixed_wing": "offline", "helicopter": "offline", "mobile_ground": "bound"}, "notes": "Live evidence is independent surface only."}
+      "bridge": {"operations": ["set_speed"], "evidence": {"surface": "live", "submarine": "offline", "fixed_wing": "offline", "helicopter": "offline", "mobile_ground": "bound"}, "notes": "The companion reports speed_scope and forwards explicit movement_scope: formation for leader pace. A following unit has no independent speed offer. Live command evidence is independent surface only."}
     },
     {
       "id": "set_height", "family": "movement", "platforms": ["fixed_wing", "helicopter"],
       "arguments": {"actor_id": "owned_actor", "preset": "height_preset_ref"},
       "native": {"evidence": "inspected", "members": ["SeaPower.Aircraft.setPresetHeight", "SeaPower.Helicopter.setPresetHeight"], "notes": "Separate native entry points. Presets come from the owned platform; don't invent a common altitude table."},
-      "effect": "Set a native altitude preset for an eligible aircraft.", "observe": ["reported preset or desired altitude", "actual altitude", "recovery/flight controller"],
+      "effect": "Set the addressed aircraft’s native altitude preset and update its waypoint and alignment altitude intent. The command does not directly set a follower’s altitude.", "observe": ["advertised presets", "actual altitude", "recovery/flight controller"],
       "lifecycle": "Persistent request, subject to native overrides; not a new route task.",
-      "bridge": {"operations": ["set_height"], "evidence": {"fixed_wing": "offline", "helicopter": "bound"}}
+      "bridge": {"operations": ["set_height"], "evidence": {"fixed_wing": "live", "helicopter": "bound"}, "notes": "Guam confirmed an independent fixed-wing aircraft climbed after a preset request, not that it reached the preset or that a formation follower will mirror it. Presets only; no per-leg altitude, exact feet or formation-wide altitude tool."}
     },
     {
       "id": "set_depth", "family": "movement", "platforms": ["submarine"],
@@ -90,11 +90,11 @@
     },
     {
       "id": "relative_route", "family": "movement", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground"],
-      "arguments": {"actor_id": "owned_actor", "reference_actor_id": "other_owned_actor", "bearing_deg": "clockwise_degrees", "distance_nmi": "local_offset_nautical_miles", "bearing_frame": "true|heading", "hold_station": "bool"},
+      "arguments": {"actor_id": "owned_actor", "movement_scope": "unit|formation", "reference_actor_id": "other_owned_actor", "bearing_deg": "clockwise_degrees", "distance_nmi": "local_offset_nautical_miles", "bearing_frame": "true|heading", "hold_station": "bool"},
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.SetRelativeWaypointTask", "SeaPower.GoToRelativePoint.OnUpdate", "SeaPower.GoToRelativePoint.get_WaypointPosition", "SeaPower.UserRootNode.AddTaskNow"], "notes": "Construct an explicit GoToRelativePoint without SelectedTask. A true bearing initializes a fixed chart offset; heading frame rotates with the reference. Station-object operands are not exposed."},
-      "effect": "Move to or hold a native waypoint relative to another owned unit. Native steering updates the target; the adapter does not give repeated absolute waypoints or force facing.",
+      "effect": "Move to or hold a horizontal native waypoint relative to another owned unit without copying its altitude. Native steering updates the target; the adapter does not give repeated absolute waypoints or force facing.",
       "observe": ["relative order and reference", "native last commanded target when confirmed", "actual movement"], "lifecycle": "Hold remains active until exact release, program replacement, work limits or loss of the owned anchor. Preserve native routes and do not move the anchor.",
-      "bridge": {"operations": ["navigate"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound"}}
+      "bridge": {"operations": ["navigate"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "live", "helicopter": "bound", "mobile_ground": "bound"}, "notes": "Guam showed independent aircraft following admitted moving waypoints. The companion now also forwards formation scope for a leader; the leader path was not exercised live after the fix. Following a moving waypoint does not establish arrival."}
     },
     {
       "id": "change_course", "family": "movement", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground"],
@@ -144,8 +144,15 @@
       "id": "set_formation_control_mode", "family": "formation", "platforms": ["surface", "submarine", "fixed_wing", "helicopter"],
       "arguments": {"actor_id": "owned_formation_leader", "mode": "local|follow_leader|synchronized"},
       "native": {"evidence": "inspected", "members": ["SeaPower.UnitFormation.set_SelectedControlMode", "SeaPower.AttackAtWaypoint.AttackCalculations", "SeaPower.ObjectBase.SetWeaponStatus"], "notes": "The setter writes native mode and notifies listeners; attack and posture code consume the mode. It is not synonymous with the bridge's per-order movement_scope or a logical commander group."},
-      "effect": "Candidate stock formation control mode change with potentially different downstream order scope.", "observe": ["current leader and native mode", "which owned members later receive native effects"],
-      "lifecycle": "Audit propagation per action before allowing the mode change. No automatic remapping of assigned actors.", "bridge": {"operations": [], "evidence": {}}
+      "effect": "Native behavior mode is separate from the station pattern and logical group.", "observe": ["native mode"],
+      "lifecycle": "Catalog only. Unit-scoped companion controls continue to disable implicit propagation.", "bridge": {"operations": [], "evidence": {}}
+    },
+    {
+      "id": "set_formation_pattern", "family": "formation", "platforms": ["surface", "submarine", "fixed_wing", "helicopter"],
+      "arguments": {"actor_id": "owned_formation_leader", "pattern": "circle|vic|echelon|line_abreast|line_astern|box"},
+      "native": {"evidence": "inspected", "members": ["SeaPower.UnitFormation.Reform", "SeaPower.UnitFormation.ChangeStationPosition"], "notes": "The stock in-mission context menu uses the non-teleport path. The companion does not expose a pattern setter or spacing change."},
+      "effect": "Change native station layout; the engine can rebuild follower approaches. Does not change leadership, control mode or membership.", "observe": ["native pattern", "following_formation", "on_station", "follower route"],
+      "lifecycle": "Catalog only. A native request is not arrival on station.", "bridge": {"operations": [], "evidence": {}}
     },
     {
       "id": "offset_formation_station_route", "family": "formation", "platforms": ["surface", "submarine", "fixed_wing", "helicopter"],
@@ -156,33 +163,33 @@
     },
     {
       "id": "set_emcon", "family": "sensors", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],
-      "arguments": {"actor_id": "owned_actor", "state": "on|off"},
-      "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.setEMCON", "SeaPower.ObjectBase.LogForcedEmconRadarActivationAttempt"], "notes": "Existing branch uses a unit setter. Check local forced-EMCON and native alert effects before widening; do not unlock global scenario settings."},
+      "arguments": {"actor_id": "owned_actor_or_formation_leader", "scope?": "unit|formation", "state": "on|off"},
+      "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.setEMCON", "SeaPower.ObjectBase.LogForcedEmconRadarActivationAttempt"], "notes": "Explicit formation scope applies the same unit setter to the verified roster with native propagation disabled. Does not unlock global scenario settings."},
       "effect": "Change own emission-control posture, not an assertion that every emitter is silent or enabled.", "observe": ["EMCON setting", "individual emitter states"],
       "lifecycle": "Persistent setting; native readiness or alerts may change actual emissions.",
       "bridge": {"operations": ["set_setting"], "evidence": {"surface": "offline"}}
     },
     {
       "id": "set_sensor_power", "family": "sensors", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],
-      "arguments": {"actor_id": "owned_actor", "setting_id": "fitted_sensor_group_or_advertised_device", "state": "on|off"},
+      "arguments": {"actor_id": "owned_actor_or_formation_leader", "scope?": "unit|formation", "setting_id": "fitted_sensor_group_or_unit_device", "state": "on|off"},
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.getSensorSystems", "SeaPower.SensorSystem.Enable", "SeaPower.SensorSystem.Disable"], "notes": "Use fitted, operable equipment. Enable is not a pure power setter for every device: for towed systems it evaluates deployment conditions and can initiate physical deployment. Do not offer misleading independent power controls for such a system unless their semantics are known."},
       "effect": "Request native power behavior for operable members of a fitted equipment group, or for one explicitly advertised device.", "observe": ["fitted group on/off/mixed", "per-device power in raw telemetry", "physical deployment when relevant"],
-      "lifecycle": "An acknowledged setter is not emission or detection. No propagation to other units; deployable devices stay separate.",
+      "lifecycle": "Unit is default. Explicit formation scope applies only fitted groups on the verified roster, never a per-unit device index. Check each member after the receipt; deployment stays separate.",
       "bridge": {"operations": ["set_setting"], "evidence": {"surface": "offline", "submarine": "offline", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound", "installation": "offline"}, "notes": "Shared equipment-type groups cover sonar power, ESM, ECM, optics, MAD and laser designator power; stock radar roles are separate. Unclassified devices retain explicit controls."}
     },
     {
       "id": "set_radar_role", "family": "sensors", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],
-      "arguments": {"actor_id": "owned_actor", "role": "advertised_radar_role", "state": "on|off"},
+      "arguments": {"actor_id": "owned_actor_or_formation_leader", "scope?": "unit|formation", "role": "advertised_radar_role", "state": "on|off"},
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.EnableAirSearchRadars", "SeaPower.ObjectBase.DisableAirSearchRadars", "SeaPower.ObjectBase.EnableSurfaceSearchRadars", "SeaPower.ObjectBase.DisableSurfaceSearchRadars"], "notes": "Uses the stock air-search and surface-search member lists with formation propagation disabled. Does not reinterpret a multifunction radar as two independent emitters."},
       "effect": "Request bulk power for the unit's advertised air-search or surface-search radar role. Other fitted radars are summarized read-only.", "observe": ["role on/off/mixed state", "individual radar states in raw telemetry"],
-      "lifecycle": "Native EMCON and operability still apply. No changes to another unit's radar state.", "bridge": {"operations": ["set_setting"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound", "installation": "bound"}}
+      "lifecycle": "Native EMCON and operability still apply. Explicit formation scope calls the same role setter for eligible fitted members; ordinary unit scope does not propagate.", "bridge": {"operations": ["set_setting"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound", "installation": "bound"}}
     },
     {
       "id": "set_sonar_mode", "family": "sensors", "platforms": ["surface", "submarine", "helicopter", "installation"],
-      "arguments": {"actor_id": "owned_actor", "setting_id": "active_sonar_group_or_deployable_sonar_mode", "mode": "on|off for the group; active|passive for a device"},
+      "arguments": {"actor_id": "owned_actor_or_formation_leader", "scope?": "unit|formation for active-sonar group only", "setting_id": "active_sonar_group_or_deployable_sonar_mode", "mode": "on|off for the group; active|passive for a device"},
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.EnableActiveSonars", "SeaPower.ObjectBase.DisableActiveSonars", "SeaPower.ObjectBase.TowedSonarsSetActive"], "notes": "The unit family calls are not arbitrary per-device mode setters. Audit hull, active tow and dipping fits individually under the same typed operation."},
       "effect": "Change the native active/passive mode of powered, operable dual-mode non-deployable sonars as a unit-local group. Deployable sonar modes remain device-specific.", "observe": ["group active state from power and native mode", "per-device mode and deployment in raw telemetry"],
-      "lifecycle": "Power, mode, physical deployment and actual emission are distinct. Passive-only fits have no active mode; active-only fits cannot switch to passive.", "bridge": {"operations": ["set_setting"], "evidence": {"surface": "bound", "submarine": "offline", "helicopter": "bound", "installation": "bound"}, "notes": "Apply the native reactive mode property used by the stock helpers to the addressed unit's eligible members only. No formation propagation."}
+      "lifecycle": "Power, mode, physical deployment and actual emission are distinct. Passive-only fits have no active mode; active-only fits cannot switch to passive.", "bridge": {"operations": ["set_setting"], "evidence": {"surface": "bound", "submarine": "offline", "helicopter": "bound", "installation": "bound"}, "notes": "Explicit formation scope runs the active group on verified fitted members only. Individual mode and deployment stay unit-local."}
     },
     {
       "id": "set_towed_array", "family": "sensors", "platforms": ["surface", "submarine"],
@@ -267,11 +274,11 @@
     },
     {
       "id": "set_weapon_posture", "family": "weapons", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],
-      "arguments": {"actor_id": "owned_actor", "posture": "hold|tight|free"},
+      "arguments": {"actor_id": "owned_actor_or_formation_leader", "scope?": "unit|formation", "value": "hold|tight|free"},
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.SetWeaponStatus"], "notes": "A shared setter does not mean every auto-use family has the same player-role doctrine gates."},
       "effect": "Set the owned unit's native weapons posture without a host-written reaction controller.", "observe": ["native posture", "later native defense/engagement events"],
       "lifecycle": "Persistent setting. Acknowledgement does not prove an automatic launch.",
-      "bridge": {"operations": ["set_setting", "set_doctrine"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound", "installation": "bound"}, "notes": "Non-surface posture is projected/applied through the shared companion path; no per-domain live proof."}
+      "bridge": {"operations": ["set_setting", "set_doctrine"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound", "installation": "bound"}, "notes": "Unit scope remains default. Explicit scope: formation on the leader sets each verified member individually. This changes Weapons Hold/Tight/Free, not inherited tactical doctrine overrides."}
     },
     {
       "id": "engage_contact", "family": "weapons", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],
@@ -308,7 +315,7 @@
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.SetAttackAtWaypointTask", "SeaPower.AttackAtWaypoint.OnUpdate", "SeaPower.Bomb.DeploySonobuoy", "SeaPower.UserRootNode.DeleteTask"], "notes": "Bind the 12-argument stock call. Use native Sonobuoy subtype, not the primary Bomb type. Append one owned task with coincident route/drop point, no target object, no area search, one round, and no formation propagation."},
       "effect": "Append one native drop task after a preservable route; the game flies the approach and handles the release envelope.", "observe": ["exact route admission", "native route completion without deployment proof", "separate owned sonobuoy_deployed event"],
       "lifecycle": "Release only the exact pending route task. Never recall a handed-off or deployed buoy, clear an unrelated route, or infer deployment from task completion.",
-      "bridge": {"operations": ["drop_sonobuoy_at_waypoint", "release"], "evidence": {"fixed_wing": "offline", "helicopter": "bound"}, "notes": "Offline exact insertion/cancellation and side-event codec checks; actual native deployment has not been live-tested."}
+      "bridge": {"operations": ["drop_sonobuoy_at_waypoint", "release"], "evidence": {"fixed_wing": "offline", "helicopter": "bound"}, "notes": "Unit scope only: an eligible independent aircraft or follower, not a formation leader. Offline exact insertion/cancellation and side-event codec checks; deployment has not been live-tested."}
     },
     {
       "id": "attack", "family": "weapons", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],

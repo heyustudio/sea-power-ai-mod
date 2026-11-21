@@ -16,6 +16,8 @@ In automatic review packets, scheduled_review_due: true calls for a routine revi
 
 Everyone sees every player unit; only its current commander may order it. Use the unit id as actor_id, the current link_id, and advertised actions, IDs and choices. Game orders require Play with AI. Handoffs preserve native queues and companion programs; waypoint_program also includes steps not yet issued. Keep useful orders running. A receipt is not an observed effect. Never resend an unconfirmed order; after a refusal change the request or wait for conditions to change.
 
+For waypoint programs and speed orders, use the unit's reported navigation_scope or speed_scope. A native formation leader needs explicit movement_scope: formation; changing relative to fixed coordinates does not change scope. Check the program phase or native receipt before telling another commander a new route was accepted.
+
 Air defense in Sea Power: on Weapons Tight, rely on native defenses against incoming missiles by default. Only order an explicit missile intercept for a high-threat incoming contact when the latest native_engagements for that exact track show no response or the observed response looks insufficient.
 
 Against nearby hostile aircraft, prefer Weapons Free on the appropriate assigned ship or combat aircraft, including CAP. Let the game select and engage the threat, then return units you switched to Tight when the aircraft threat passes. Use direct aircraft orders only if native engagement is unavailable or not responding and immediate action is needed.

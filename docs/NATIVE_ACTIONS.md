@@ -36,6 +36,21 @@ The JSON `reference_audits.multiplayer.order_map` maps all named [multiplayer `O
 
 The waypoint audit now has one narrow implementation: `drop_sonobuoy_at_waypoint` appends one owned drop task for one fitted sonobuoy. Exact route insertion and cancellation are covered offline; the separate `sonobuoy_deployed` event records native deployment when it occurs. Existing point drops remain a separate action, and generic waypoint attacks, broad target selection and formation propagation remain unbound. No multiplayer patches were imported.
 
+### Companion formation-scope audit
+
+The saved Guam run showed `unsupported_formation_control` on both relative and fixed waypoints for the War Horse and Dice formation leaders. Independent-aircraft routes were admitted and observed running. The native bridge already accepted explicit formation scope for leader waypoints and speed; the companion exposed eligibility but always defaulted to unit scope. Both tools now pass explicit `movement_scope: "formation"` and reports publish `navigation_scope` and `speed_scope`. The tools never silently widen a unit order into a formation order. A leader order writes the leader’s task or pace; it does not issue separate orders to followers.
+
+The nearby operations are intentionally different: a following follower cannot set independent speed until it maneuvers independently; `return_to_station` already checks the follower role and replaces only its route; a waypoint-linked sonobuoy drop is unit-only and already rejects leader scope. The new companion wire paths were checked with fixtures; the saved run is evidence of the original failure, not live verification of the fix.
+
+Altitude is separate. Companion-created absolute and relative waypoints do not order a height change or copy the relative reference’s altitude. `set_vertical_preset` uses the addressed airborne aircraft’s advertised presets and updates its own native altitude intent; it does not send a formation-wide altitude order. Guam showed Marlin 2 climbing after a 25,000 ft preset request, alongside a relative route. That is not evidence that it reached the preset or that formation followers mirror a leader’s preset. Exact altitude/depth and per-leg altitude are not exposed.
+
+| Formation control | Companion behavior |
+| --- | --- |
+| **Posture and emissions** | `set_doctrine` sets Weapons Hold/Tight/Free and `set_emcon` sets emissions. Both default to unit scope. Explicit formation scope applies each unit setter to the verified roster, without relying on native mode-driven propagation. Resolved tactical doctrine toggles remain read-only. |
+| **Fitted sensor groups** | Explicit formation scope covers sensor-power groups, air/surface search radar roles, and the active-sonar group. Unfitted members are skipped; observe each member after the receipt. Individual sensor indices, deployable sonar mode, towed arrays, masts, and point ECM stay unit-local. Non-search radar summaries are read-only. |
+
+These settings require the native leader and complete owned roster under one commander; the bridge compares the roster again before applying the order. Pattern and control-mode changes, leader replacement, joins/detach, spacing and station edits, and editing inherited doctrine are not exposed by these tools. New formation settings are verified offline, not live.
+
 ## How to implement from it
 
 1. **Keep one action contract per meaning.** `arguments` provides named operands and their intended type domain (a `?` suffix means optional); they are a spec sketch, not the current wire schema. Reuse typed ref forms such as owned actor, fitted system, current side track, owned task, bounded count and point reference. Resolve concrete eligibility from the current controlled-side observation and native execution, not from platform names in the catalog. If the stock call actually acts on a unit-wide family or an entire formation, make that scope explicit; never label it a per-device edit.
