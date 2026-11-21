@@ -1,10 +1,12 @@
 // Recorded data is never a source of live agent knowledge. Keep archive formats at this boundary.
 import {reportedDomain,type Domain,type Affiliation} from './ntds.ts';
+import type {PromptPlacement} from './chat.ts';
 export type Row = Record<string, any>;
 export type Coord = [number, number];
 export type Plot = { id: string; label: string; position?: Coord; color: string; kind: string; domain:Domain; affiliation:Affiliation; heading?: number;
   route?: Coord[]; bearing?: { origin: Coord; degrees: number; halfWidthDeg?:number; displayRangeNmi?:number }; ellipse?: { major: number; minor: number; angle: number } };
-export type Mark = { time: number; scene: number; label: string; kind: string; offset: number; length: number; thread: string };
+type PlacementChange={time:number;placement:PromptPlacement};
+export type Mark = { time: number; scene: number; label: string; kind: string; offset: number; length: number; thread: string; placements?:PlacementChange[] };
 export type Snapshot = Pick<Mark, 'time'|'scene'|'offset'|'length'>;
 export type Trace = { snapshots: Snapshot[]; marks: Mark[]; skipped: number; end: number; scenes: number[] };
 
@@ -31,8 +33,17 @@ export async function* lines(blob: Blob): AsyncGenerator<[string, number, number
 }
 
 const stages = ['Unknown','Received','Queued','Task admitted','Native task running','Actuation applied','Observed effect','Interrupted','Completed','Cancelled','Rejected','Expired'];
+function promptKey(row:Row){
+  const id=row.data?.submission;
+  if(typeof row.session==='string'&&typeof row.thread==='string'&&(typeof id==='string'||Number.isSafeInteger(id)))return JSON.stringify([row.session,row.thread,id]);
+}
+export function promptPlacementAt(mark:Mark,time:number){
+  if(time<mark.time)return 'not yet submitted';
+  return mark.placements?.findLast(change=>change.time<=time)?.placement??'placement not recorded';
+}
 export async function indexTrace(blob: Blob): Promise<Trace> {
   const snapshots: Snapshot[] = [], marks: Mark[] = [], scenes = new Set<number>();
+  const prompts=new Map<string,Mark>();
   let scene = 0, clock = 0, end = 0, skipped = 0;
   for await (const [line, offset, length] of lines(blob)) {
     if (!line.trim()) continue;
@@ -40,6 +51,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
     if (!row || typeof row !== 'object') { skipped++; continue; }
     if (Number.isFinite(row.scene_generation) && Number.isFinite(row.simulation_s)) scene = row.scene_generation;
     const time = [row.simulation_s, row.feedback?.simulation_s, row.context?.battlefield?.simulation_s, clock].find(Number.isFinite);
+    end = Math.max(end, time);
     if (Number.isFinite(row.snapshot_sequence) && Array.isArray(row.own_units)) {
       clock = time; scenes.add(scene); snapshots.push({time, scene, offset, length});
     } else {
@@ -47,9 +59,18 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
       const kind = row.command ? 'command' : feedback.stage != null ? 'receipt' : row.event ?? 'metadata';
       const label = kind === 'receipt' ? `${stages[feedback.stage] ?? 'Feedback'} · ${feedback.command_id ?? ''}` :
         kind === 'command' ? `Order · ${row.command.command_id}` : String(kind).replaceAll('_',' ');
-      marks.push({time, scene, offset, length, kind, label, thread: row.thread ?? 'Theater'});
+      const mark:Mark={time,scene,offset,length,kind,label,thread:row.thread??'Theater'};
+      if(kind==='agent_prompt'||kind==='agent_prompt_status'){
+        const key=promptKey(row),status=row.data?.placement;
+        const prompt=kind==='agent_prompt'?mark:key===undefined?undefined:prompts.get(key);
+        if(kind==='agent_prompt'&&key!==undefined)prompts.set(key,mark);
+        if(prompt&&(status==='queued'||status==='placed'||status==='not placed')){
+          (prompt.placements??=[]).push({time,placement:status});
+          if(kind==='agent_prompt_status')continue; // An update belongs to its original row.
+        }
+      }
+      marks.push(mark);
     }
-    end = Math.max(end, time);
   }
   if (!snapshots.length && !marks.some(m => /terra_request|review_input|agent_|command/.test(m.kind))) throw Error('No supported trace records.');
   return {snapshots, marks, scenes:[...scenes], skipped, end};

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gzipSync, strToU8, zipSync } from 'fflate';
-import { indexTrace, original, snapshotPlot, at, logEntries } from '../shared/replay.ts';
+import { indexTrace, original, promptPlacementAt, snapshotPlot, at, logEntries } from '../shared/replay.ts';
 import { readAcmi, acmiPlot } from '../shared/acmi.ts';
 import {trackOverlays} from '../web/track-overlays.ts';
 import type {Coord,Row} from '../shared/replay.ts';
@@ -11,6 +11,20 @@ test('lazy byte ranges preserve UTF-8, report gaps and do not invent bearing-onl
   const second={...first,snapshot_sequence:6,simulation_s:20};const blob=new Blob(['{bad}\r\n',JSON.stringify(first),'\n',JSON.stringify(second)]);
   const t=await indexTrace(blob);assert.equal(t.skipped,1);const item=at(t.snapshots,19)!;assert.equal(await original(blob,item).then(s=>s.snapshot_sequence),1);
   assert.deepEqual(snapshotPlot(first)[1].bearing,{origin:[7,65],degrees:82});assert.equal(snapshotPlot(first)[1].position,undefined);
+});
+test('replay seeks prompt placement by session, thread and submission without changing the original row',async t=>{
+  const prompt={event:'agent_prompt',session:'match-a',thread:'Theater',text:'Inspect the harbor.',simulation_s:12,data:{submission:7,placement:'queued'}};
+  const update={...prompt,event:'agent_prompt_status',text:'',data:{submission:7,placement:'placed'}};
+  const rows=[prompt,{...prompt,thread:'Survey'},{...prompt,session:'match-b'},{...prompt,data:{...prompt.data,submission:8}},
+    {...update,thread:'Survey',simulation_s:13},{...update,session:'match-b',simulation_s:14},{...update,data:{...update.data,submission:8},simulation_s:15},
+    {...update,simulation_s:18}];
+  const blob=new Blob(rows.map(r=>JSON.stringify(r)+'\n')),trace=await indexTrace(blob),[mark]=trace.marks;
+  assert.deepEqual(trace.marks.map(m=>m.kind),Array(4).fill('agent_prompt'));assert.equal(trace.end,18);
+  assert.deepEqual([11,12,17,18,17].map(time=>promptPlacementAt(mark,time)),['not yet submitted','queued','queued','placed','queued']);
+  assert.deepEqual(trace.marks.map(m=>promptPlacementAt(m,15)),['queued','placed','placed','placed']);
+  assert.deepEqual(await original(blob,mark),prompt);
+  const legacy=await indexTrace(new Blob([JSON.stringify({...prompt,data:{submission:7}})]));assert.equal(promptPlacementAt(legacy.marks[0],99),'placement not recorded');
+  t.diagnostic('One Theater row for submission 7: at 17 s queued, at 18 s placed, back at 17 s queued. Other submissions, sessions and threads stayed independent.');
 });
 test('sparse ACMI transforms and deletion seek identically in text, gzip and ZIP',async()=>{
   const bytes=strToU8('FileType=text/acmi/tacview\nFileVersion=2.2\n0,ReferenceLongitude=10\n#0\nA,T=1|2|300,Name=First\\, flight,Color=Blue\n#2\nA,T=|3\n#4\n-A\n');
