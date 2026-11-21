@@ -22,7 +22,7 @@ On the live chart and in snapshot replay, a bearing sector appears as a dashed f
 
 **Visual identification.** `visual_identify` takes the assigned unit’s `actor_id`, current `link_id`, and a `track_id` with a current `position_estimate`. The unit must still report `can_visual_identify` when the order is sent. The receipt acknowledges the order; `contacts[track_id].identification` in later player-side reports shows any observed change.
 
-**Cancel visual identification.** Call `cancel_action` with the assigned unit’s `actor_id`, current `link_id`, and `action: "visual_identify"`. `can_cancel_action` means the bridge reports a cancellable platform action. At application the bridge checks that its visual order object, type and target still match. If an operator has replaced that order, the request returns `no_matching_owned_action` and leaves the replacement in place.
+**Cancel a platform action.** Call `cancel_action` with the assigned unit’s `actor_id`, current `link_id`, and `action: "visual_identify"` or `"jam"`. `can_cancel_action` means the bridge reports a cancellable platform action. Visual cancellation checks the order object, type and target. Jam cancellation stops only fitted emitters still carrying the bridge-issued point. If nothing matches the requested action, the bridge returns `no_matching_owned_action`.
 
 **Unit activity.** `read_player_report` and `read_player_changes` expose each unit’s `observed_activity` from the current snapshot (`null` when unreported). For example, a unit can report `Aligning` while its `queued_waypoints` still contains the same route.
 

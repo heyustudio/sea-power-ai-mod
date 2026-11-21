@@ -133,6 +133,7 @@ public static class PlatformControlChecks
 
         ship._obp._visualSensors.Add(sensor);
         var jammer=new SeaPower.SensorSystemECM();jammer.IsOn.Value=true;ship._obp._ecmSystems.Add(jammer);
+        var retasked=new SeaPower.SensorSystemECM();retasked.IsOn.Value=true;ship._obp._ecmSystems.Add(retasked);
         snapshot=Capture();var identify=SurfaceCommandBrokerChecks.Command(snapshot,"visual-identify");identify.Kind=CommandKind.SetPlatformSetting;
         identify.SettingId="visual-identify";identify.SettingValue="start";identify.TrackId="track-7001";identify.Waypoints=null;identify.NavigationPolicy=NavigationPolicy.Unspecified;
         Check(snapshot.OwnUnits[0].PlatformControls!.CanVisualIdentify && Apply(identify).Stage==FeedbackStage.Completed &&
@@ -140,7 +141,7 @@ public static class PlatformControlChecks
         snapshot=Capture();Check(!snapshot.OwnUnits[0].PlatformControls!.CanVisualIdentify,"existing order is not advertised as replaceable");
         var jam=SurfaceCommandBrokerChecks.Command(snapshot,"jam-point");jam.Kind=CommandKind.SetPlatformSetting;
         jam.SettingId="jam-point";jam.SettingValue="start";jam.NavigationPolicy=NavigationPolicy.Unspecified;
-        Check(snapshot.OwnUnits[0].PlatformControls!.CanJam && Apply(jam).Stage==FeedbackStage.Completed && ship.JamPoint!=null,"owned ECM runs native point jam");
+        Check(snapshot.OwnUnits[0].PlatformControls!.CanJam && Apply(jam).Stage==FeedbackStage.Completed && jammer._geoPositionTargeted && retasked._geoPositionTargeted,"owned ECM runs native point jam");
 
         CommandEnvelope VisualAction(string id,bool cancel)
         {
@@ -150,14 +151,14 @@ public static class PlatformControlChecks
         }
         snapshot=Capture();var originalOrder=ship.CurrentOrder.Value!;
         Check(snapshot.OwnUnits[0].PlatformControls!.CanCancelAction && Apply(VisualAction("cancel-visual",true)).Stage==FeedbackStage.Completed &&
-            originalOrder.OrderType==SeaPower.Order.Type.None && originalOrder.Target==null && ship.JamPoint!=null,"visual cancellation clears only the owned order and preserves the unrelated action");
+            originalOrder.OrderType==SeaPower.Order.Type.None && originalOrder.Target==null && jammer._geoPositionTargeted,"visual cancellation clears only the owned order and preserves the unrelated action");
         snapshot=Capture();Check(Apply(VisualAction("second-visual",false)).Stage==FeedbackStage.Completed,"start another owned visual order");
         snapshot=Capture();var replacement=new SeaPower.Order {OrderType=SeaPower.Order.Type.Identify,Target=originalOrder.Target};
         ship.CurrentOrder.Value=replacement; // Slot replaced after the cancellable snapshot; same action and target.
         var refused=Apply(VisualAction("cancel-after-replacement",true));
         Check(refused.Stage==FeedbackStage.Rejected && refused.ReasonCode=="no_matching_owned_action" &&
             ReferenceEquals(ship.CurrentOrder.Value,replacement) && replacement.OrderType==SeaPower.Order.Type.Identify &&
-            ReferenceEquals(replacement.Target,track.ExecutionTarget) && ship.JamPoint!=null,"stale cancellation preserves the replacement order");
+            ReferenceEquals(replacement.Target,track.ExecutionTarget) && jammer._geoPositionTargeted,"stale cancellation preserves the replacement order");
         ship.CurrentOrder.Value=originalOrder;snapshot=Capture();
         Check(snapshot.OwnUnits[0].PlatformControls!.CanCancelAction && Apply(VisualAction("cancel-reused-slot",true)).ReasonCode=="no_matching_owned_action" &&
             originalOrder.OrderType==SeaPower.Order.Type.Identify && ReferenceEquals(originalOrder.Target,track.ExecutionTarget),"an unrelated cancellable action and reused slot do not restore visual ownership");
@@ -165,6 +166,17 @@ public static class PlatformControlChecks
 
         snapshot=Capture();var waypoint=Apply(SurfaceCommandBrokerChecks.Command(snapshot,"route"));
         var route=(SeaPower.GoToWaypointTask)((NodeCanvas.BehaviourTrees.ActionNode)ship._userRoot.outConnections[0].targetNode).task;
+        snapshot=Capture();var cancelJam=VisualAction("cancel-point-jam",true);cancelJam.SettingValue="jam";
+        var operatorPoint=new SeaPower.GeoPosition(22,33);retasked._associatedTargetPosition=operatorPoint; // After capture, before application.
+        Check(Apply(cancelJam).Stage==FeedbackStage.Completed && !jammer._geoPositionTargeted &&
+            retasked._geoPositionTargeted && retasked._associatedTargetPosition.Equals(operatorPoint) &&
+            ReferenceEquals(ship.CurrentOrder.Value,originalOrder) && originalOrder.OrderType==SeaPower.Order.Type.Identify && ReferenceEquals(originalOrder.Target,track.ExecutionTarget) &&
+            ship._userRoot.outConnections.Count==1 && ReferenceEquals(((NodeCanvas.BehaviourTrees.ActionNode)ship._userRoot.outConnections[0].targetNode).task,route),
+            "jam cancellation stops the owned point and preserves a retasked emitter, visual order and exact waypoint");
+        snapshot=Capture();var again=VisualAction("no-owned-jam",true);again.SettingValue="jam";
+        Check(!snapshot.OwnUnits[0].PlatformControls!.CanCancelAction && Apply(again).ReasonCode=="no_matching_owned_action" &&
+            retasked._geoPositionTargeted,"no bridge-owned jam remains; operator's point is preserved");
+        Console.WriteLine("Jam cancellation passed: owned emitter stopped; replacement point, visual order and exact waypoint preserved (authored native doubles).");
         route.status=NodeCanvas.Framework.Status.Running;ship.CommandPosition=route._waypointGeoPos.value;
         broker.PollNative();while (broker.TryTakeFeedback(out _)) { }
         ship.StateMachine.CurrentState=new object();

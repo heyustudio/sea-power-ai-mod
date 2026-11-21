@@ -308,8 +308,17 @@ namespace SeaPower
         public enum SystemState {Stowed,Deploying,Deployed,Retracting}
         public SystemState TowedSystemState {get;set;}
     }
-    public sealed class SensorSystemECM : SensorSystem {public ECM _ecm=new ECM();}
-    public sealed class ECM {public ECMParameters _ep=new ECMParameters();}
+    public sealed class SensorSystemECM : SensorSystem
+    {
+        public readonly ECM _ecm;public bool _geoPositionTargeted;public GeoPosition _associatedTargetPosition;public ObjectBase? _associatedTarget;
+        public SensorSystemECM(){_ecm=new ECM(this);}
+    }
+    public sealed class ECM
+    {
+        private readonly SensorSystemECM device;public ECM(SensorSystemECM device){this.device=device;}
+        public ECMParameters _ep=new ECMParameters();
+        public void ceaseOffensiveJam(){device._geoPositionTargeted=false;device._associatedTarget=null;}
+    }
     public sealed class ECMParameters {public int _type=1;}
     public class WeaponSystem
     {
@@ -334,7 +343,11 @@ namespace SeaPower
     public sealed class JamTask
     {
         public JamTask(ObjectBase actor,ObjectBase? target,GeoPosition point,bool display,bool execute)
-        {if (display || !execute || target!=null) throw new Exception("wrong point jam request");actor.JamPoint=point;}
+        {
+            if (display || !execute || target!=null) throw new Exception("wrong point jam request");
+            foreach(var device in actor._obp._ecmSystems)if(device.IsOn.Value && !device.Inoperable.Value && device._ecm._ep._type is 1 or 2)
+            {device._geoPositionTargeted=true;device._associatedTarget=null;device._associatedTargetPosition=point;}
+        }
     }
     public sealed class Ammunition
     {

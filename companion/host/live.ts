@@ -59,8 +59,8 @@ export class LiveSession extends EventEmitter{
     if(!fixed)throw Error('Jam point requires valid coordinates or a current published point');
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'jam-point',setting_value:'start',waypoints:[fixed]});
   }
-  cancelVisualIdentify(session:string,actor:string,thread:string,linkId:string){
-    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'cancel-action',setting_value:'visual_identify'});
+  cancelAction(session:string,actor:string,action:'visual_identify'|'jam',thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'cancel-action',setting_value:action});
   }
   setUnitSpeed(session:string,actor:string,knots:number,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:2,speed_knots:knots});
@@ -119,7 +119,7 @@ export class LiveSession extends EventEmitter{
     {kind:7;setting_id:'mark-contact';track_id:string;setting_value:MarkAffiliation}|
     {kind:7;setting_id:'visual-identify';track_id:string;setting_value:'start'}|
     {kind:7;setting_id:'jam-point';setting_value:'start';waypoints:[Point]}|
-    {kind:7;setting_id:'cancel-action';setting_value:'visual_identify'}|
+    {kind:7;setting_id:'cancel-action';setting_value:'visual_identify'|'jam'}|
     {kind:7;setting_id:'emcon';setting_value:EmconState}|
     {kind:7;setting_id:'snorkel';setting_value:SnorkelAction}|
     {kind:7;setting_id:`sensor-${string}`|RadarRole;setting_value:PowerState}|

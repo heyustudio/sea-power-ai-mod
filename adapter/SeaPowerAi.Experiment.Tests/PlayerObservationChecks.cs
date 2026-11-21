@@ -411,8 +411,6 @@ namespace SeaPower
         public ReferenceValue<object> CourseCommand {get;}=new ReferenceValue<object>();
         public UserRootNode _userRoot;
         public GeoPosition? CommandPosition {get;set;}
-        public GeoPosition? JamPoint;
-        public void CeaseOffensiveJamming()=>JamPoint=null;
         public ReferenceValue<Order> CurrentOrder {get;}=new ReferenceValue<Order> {Value=new Order()};
         public System.Collections.Generic.Dictionary<string,Ammunition> AmmunitionNameToAmmunitionDictionary {get;}=new System.Collections.Generic.Dictionary<string,Ammunition>();
         public System.Collections.Generic.Dictionary<string,int> AmmunitionAmountDictionary {get;}=new System.Collections.Generic.Dictionary<string,int>();
