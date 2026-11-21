@@ -8,6 +8,8 @@ For live provider checks, run `npm run copilot:login` in your own terminal and c
 
 The original Python implementation and CLI are in the [MVP archive](archive/mvp-python/README.md). Historical Python commands below refer to that directory. The active adapter and canonical native action catalog remain at the repository root.
 
+**Mission updates.** `read_player_report` includes the bridge’s current `mission_reports` list: published messages, briefing popups and released intelligence, with their text, native time when supplied, and truncation flag. `null` means the list was unavailable; `[]` means it was reported empty. `read_player_changes` sends the list when it changes. Later orders arrive through these reports; the theater retains its opening briefing and initial orders.
+
 **Player-side contacts.** Theater and task commanders can read `contacts` by game track ID in `read_player_report`. `read_player_changes` uses those same keys to add, update and remove tracks, even when `reported_contacts` (the count) stays constant. A track can have a `position_estimate`, a bearing only, or unknown geometry. A bearing sector’s origin and display extent describe the fan on the chart; neither is an estimate of the contact’s position or range.
 
 On the live chart and in snapshot replay, a bearing sector appears as a dashed fan from its reported origin. If a track loses its position estimate, its marker disappears. The fan uses the reported display extent, or a 20 nmi drawing length when none is supplied.
