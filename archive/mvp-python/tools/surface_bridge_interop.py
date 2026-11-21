@@ -139,7 +139,7 @@ def main():
     parser.add_argument('--point-engagement',action='store_true',help='Exercise a separately armed finite scheduling request using authored native doubles; never a game weapon launch')
     parser.add_argument('--contact-engagement',action='store_true',help='Exercise the reported-hostile target-guided profile using authored native doubles, not game launch evidence')
     parser.add_argument('--radio-identification',action='store_true',help='Exercise explicit radio caller/contact and typed reply over authored native doubles; no real hail')
-    parser.add_argument('--assembly',type=Path,default=ROOT/'adapter/SeaPowerAi.Experiment.Tests/bin/Release/net10.0/SeaPowerAi.Experiment.Tests.dll')
+    parser.add_argument('--assembly',type=Path,default=ROOT.parents[1]/'adapter/SeaPowerAi.Experiment.Tests/bin/Release/net10.0/SeaPowerAi.Experiment.Tests.dll')
     args=parser.parse_args();print(json.dumps(asyncio.run(probe(args.dotnet,args.assembly.resolve(),objectives=args.objectives,briefing=args.mission_briefing,group=args.group,point_engagement=args.point_engagement,contact_engagement=args.contact_engagement,radio_identification=args.radio_identification)),indent=2))
 
 

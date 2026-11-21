@@ -10,7 +10,7 @@ Actionable work is tracked in [GitHub issues](https://github.com/heyustudio/sea-
 - [Scenario corpus summary](scenario_corpus_summary.json): authored file/feature counts, not scenario conversion.
 - [Decision API probe](DECISION_MODEL_PROBE_2026-11-16.md).
 - [Grounded snapshot evaluation v1](GROUNDED_TASK_EVALUATION_V1.md) and [machine-readable summary](grounded_task_evaluation_v1_summary.json).
-- [Frozen fixture design/reproduction](../evaluation/README.md).
+- [Frozen fixture design/reproduction](../archive/mvp-python/evaluation/README.md).
 - [Deferred follow-ups](../FUTURE_FOLLOWUPS.md): two-sided play is outside the current plan.
 
 Raw experiment artifacts remain local/ignored. Do not commit proprietary native files or credentials to improve reproducibility. Record hashes, minimal public metadata and authored fixtures instead. Snapshot acceptance is not game victory, and the same agent authored v1 fixtures/labels; the final capability gate remains open.

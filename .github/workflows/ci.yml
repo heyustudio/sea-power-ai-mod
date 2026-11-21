@@ -40,7 +40,13 @@ jobs:
         with:
           python-version: '3.11'
       - name: Offline Python checks
-        run: python tools/dev.py check
+        run: python archive/mvp-python/tools/dev.py check
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '10.0.x'
@@ -49,4 +55,4 @@ jobs:
       - name: Offline managed checks
         run: dotnet run --project adapter/SeaPowerAi.Experiment.Tests --configuration Release --no-build
       - name: Representative command, feedback and objective interop (authored doubles)
-        run: python tools/surface_bridge_interop.py --objectives
+        run: python archive/mvp-python/tools/surface_bridge_interop.py --objectives

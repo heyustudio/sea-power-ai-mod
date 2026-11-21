@@ -14,16 +14,17 @@ import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[1]
+REPO = ROOT.parents[1]
 sys.path.insert(0, str(ROOT))
 from tools.check_repository import candidate_files, check, local_secret_values
 from tools.game_paths import find_game_dir
 
 
 def sanity() -> int:
-    names = candidate_files(ROOT)
-    errors = check(ROOT, names, local_secret_values(ROOT / ".env"))
+    names = candidate_files(REPO)
+    errors = check(REPO, names, local_secret_values(REPO / ".env"))
     for name in names:
-        path = ROOT / name
+        path = REPO / name
         if not path.is_file():
             continue
         try:
@@ -73,7 +74,7 @@ def main() -> int:
         if not shutil.which("dotnet"):
             print("A .NET 10 SDK is required; no tool installation or game deployment was attempted.")
             return 1
-        return subprocess.run(["dotnet", "build", "SeaPowerAi.slnx", "--configuration", "Release"], cwd=ROOT).returncode
+        return subprocess.run(["dotnet", "build", "SeaPowerAi.slnx", "--configuration", "Release"], cwd=REPO).returncode
     return 0
 
 

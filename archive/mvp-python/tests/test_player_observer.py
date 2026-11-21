@@ -135,7 +135,7 @@ class PlayerObserverTests(unittest.TestCase):
                 run.assert_not_called()
 
     def test_host_and_managed_reader_compatibility_pins_match(self):
-        source = (Path(__file__).resolve().parents[1] / "adapter/SeaPowerAi.Adapter.Core/NativePlayerObservationSource.cs").read_text()
+        source = (Path(__file__).resolve().parents[3] / "adapter/SeaPowerAi.Adapter.Core/NativePlayerObservationSource.cs").read_text()
         self.assertIn('SupportedAssemblySha256 = "' + SUPPORTED_SHA256 + '"', source)
         self.assertIn('SupportedModuleVersionId = "' + SUPPORTED_MVID + '"', source)
 

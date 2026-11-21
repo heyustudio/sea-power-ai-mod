@@ -111,7 +111,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--viewer", type=Path, default=ROOT.parent / "acmi-viewer.github.io",
+    parser.add_argument("--viewer", type=Path, default=ROOT.parents[2] / "acmi-viewer.github.io",
                         help="Path to the ACMI Viewer checkout")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--title")

@@ -10,7 +10,7 @@ import re
 import subprocess
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 FORBIDDEN_DIRS = {"artifacts", "game", "game-data", "game-references", "saves", "logs", ".venv", ".tools", "bin", "obj", "__pycache__"}
 BINARY_SUFFIXES = {".dll", ".exe", ".pdb", ".so", ".dylib", ".zip", ".7z", ".unity3d", ".assetbundle", ".pdf"}
 

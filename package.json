@@ -1,0 +1,29 @@
+{
+  "name": "sea-power-companion",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.19.0" },
+  "scripts": {
+    "copilot:login": "node --experimental-strip-types companion/host/login.ts",
+    "copilot:probe": "node --experimental-strip-types companion/host/probe.ts",
+    "build": "tsc --noEmit && vite build",
+    "start": "npm run build && node --experimental-strip-types companion/host/server.ts",
+    "test": "node --experimental-strip-types --test companion/tests/*.test.ts"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.6.0",
+    "@earendil-works/pi-schema": "1.6.0",
+    "@earendil-works/pi-ai": "1.6.0",
+    "@earendil-works/pi-durable": "1.6.0",
+    "fflate": "^0.8.2",
+    "maplibre-gl": "^5.0.0",
+    "solid-js": "^1.9.9"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8",
+    "vite-plugin-solid": "^2.11.0"
+  }
+}

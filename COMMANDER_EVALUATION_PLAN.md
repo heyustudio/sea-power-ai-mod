@@ -14,7 +14,7 @@ Research date: **16 November 2026**. Target: installed Sea Power **0.9.2 / build
 
 **Model probe update:** user-authorized synthetic API checks succeeded; see [DECISION_MODEL_PROBE_2026-11-16.md](research/DECISION_MODEL_PROBE_2026-11-16.md). Connectivity, all three primitive shapes and batches up to 64 questions have been exercised. These shallow probes do not establish tactical capability or constitute live game runs.
 
-**Grounded snapshot evaluation v1 completed:** [results](research/GROUNDED_TASK_EVALUATION_V1.md), [design/commands](evaluation/README.md). Twenty-seven authored tabletop cases are grounded in player-visible material from nine native mission families. Direct and atomic methods tied on development/validation; validation selected direct for latency. The selected method passed 23/24 held-out presentations (12 unique cases), with one unnecessary abstention. These are rubric-based snapshot results, not game captures, wins or proof of closed-loop commander competence. The capability gate remains open.
+**Grounded snapshot evaluation v1 completed:** [results](research/GROUNDED_TASK_EVALUATION_V1.md), [design/commands](archive/mvp-python/evaluation/README.md). Twenty-seven authored tabletop cases are grounded in player-visible material from nine native mission families. Direct and atomic methods tied on development/validation; validation selected direct for latency. The selected method passed 23/24 held-out presentations (12 unique cases), with one unnecessary abstention. These are rubric-based snapshot results, not game captures, wins or proof of closed-loop commander competence. The capability gate remains open.
 
 ## 1. Recommendation
 

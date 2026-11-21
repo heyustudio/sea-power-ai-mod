@@ -13,8 +13,8 @@ from tools.native_experiment import install_surface_bridge, require_stopped_game
 from tools.surface_player_bridge import surface_preflight
 
 MISSION = Path('Sea Power_Data/StreamingAssets/original/missions/Intro/01 Red Sea Breakout 1988.ini')
-BUNDLE = ROOT/'adapter/SeaPowerAi.PlayerBridge/bin/Release/net472'
-LOADER = ROOT/'.tools/bepinex-5.4.23.6'
+BUNDLE = ROOT.parents[1]/'adapter/SeaPowerAi.PlayerBridge/bin/Release/net472'
+LOADER = ROOT.parents[1]/'.tools/bepinex-5.4.23.6'
 GOAL = 'Transit the Bab al-Mandab Strait'
 
 

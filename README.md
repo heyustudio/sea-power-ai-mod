@@ -1,5 +1,13 @@
 # Sea Power AI Mod
 
+## Commander companion (v2)
+
+With Node 22.19+ and npm installed, run `npm ci` once, then `npm start`. Open the printed local URL. In **Sessions → Import recording**, select the `.jsonl` snapshot trace and matching `.acmi`, `.zip` or `.gz` recording together. Either source works on its own. Switch map sources without changing the playhead, or select a transcript entry to inspect the recorded input, output or receipt. Imported sessions stay in this browser’s local library. **Profiles** saves independent model and reasoning preferences for theater and task commanders. See [epic #98](https://github.com/heyustudio/sea-power-ai-mod/issues/98) for the live attachment and orchestration milestones.
+
+For live provider checks, run `npm run copilot:login` in your own terminal and complete GitHub’s device authorization. `npm run copilot:login -- --status` checks configuration without sending an inference request. `npm run copilot:probe -- --live` exercises three Pi sessions with a harmless tool and synthetic data. Replay requires no account. The provider probe does not attach to Sea Power.
+
+The original Python implementation and CLI are in the [MVP archive](archive/mvp-python/README.md). Historical Python commands below refer to that directory. The active adapter and canonical native action catalog remain at the repository root.
+
 Private development of a model-assisted commander for **Sea Power: Naval Combat in the Missile Age**, for personal gameplay.
 
 This is a private hobby project, not a production or broad-distribution effort. Prefer simple implementation, targeted checks and occasional compact CI over defensive scaffolding and exhaustive validation campaigns.
@@ -33,8 +41,8 @@ Native-scenario conversion and enemy-script takeover are not goals. Two-sided pl
 - Separate [finite surface point/guided-contact profiles](docs/FINITE_POINT_ENGAGEMENT.md) connect native scheduling to the broker/JSON path, with owned weapon IDs, explicit shooter selection and one-request/one-round limits, disabled by default. One corrected **authored, zero-model Gabriel2 case** now confirms native exact-request handoff, natural JSON scheduling completion, one observed round expended (6→5), and launch/hit in separate native event evidence. Native execution continued after scheduler retirement. The earlier prematurely stopped case remains inconclusive; point mode has no native firing acceptance. This validates one guided actuator path, not Terra contact judgment, a sink, general combat capability or mission victory.
 - Terra receives best-effort [contact motion](docs/PLAYER_KNOWLEDGE_BOUNDARY.md#apparent-contact-motion-for-commander-reviews): plot displacement, displacement between received shared positions, and explicit local sensor velocity when available. Shared payload velocity and sender state are not used; the native payload cannot distinguish estimates from its true-velocity fallback. Offline coverage only; motion does not infer hostility or change firing permission.
 - A separate disabled-by-default [radio-identification operation](docs/RADIO_IDENTIFICATION.md) now connects an explicit owned surface caller/current side contact to guarded UI-independent native communication primitives, the broker and JSON programs. It preserves LOS/horizon/compliance and possible caller disclosure, returns typed communication outcomes and waits for later side knowledge rather than exporting hidden identity. It has offline/metadata/authored-interop coverage only; actual native hailing and model contact judgment remain unexercised.
-- One [offline contact-development replay](evaluation/README.md#separate-offline-contact-development-replay) combines motion, a simulated radio reply and later side reports across four 60-second reviews. It verifies program continuation and revision with weapons disabled; the review responses are authored, not model decisions.
-- In a separate [Terra-only pilot on the same reports](evaluation/README.md#bounded-terra-contact-pilot--one-model-only-result), Terra generated a valid simulated hail but missed the final neutral identification. Reviews now highlight changed contact reports directly. That update is verified offline; improved model judgment is not yet demonstrated.
+- One [offline contact-development replay](archive/mvp-python/evaluation/README.md#separate-offline-contact-development-replay) combines motion, a simulated radio reply and later side reports across four 60-second reviews. It verifies program continuation and revision with weapons disabled; the review responses are authored, not model decisions.
+- In a separate [Terra-only pilot on the same reports](archive/mvp-python/evaluation/README.md#bounded-terra-contact-pilot--one-model-only-result), Terra generated a valid simulated hail but missed the final neutral identification. Reviews now highlight changed contact reports directly. That update is verified offline; improved model judgment is not yet demonstrated.
 
 ## Plans live in issues
 
@@ -47,7 +55,7 @@ Use the [issue tracker](https://github.com/heyustudio/sea-power-ai-mod/issues) f
 - [Architecture and platform boundaries](docs/ARCHITECTURE.md)
 - [Performance budgets and measurement](docs/PERFORMANCE.md)
 - [Repository and data safety](SECURITY.md)
-- [Evaluation design](evaluation/README.md)
+- [Evaluation design](archive/mvp-python/evaluation/README.md)
 - [Commander Replay — review Tacview, Terra traces and Sea Power logs locally](docs/COMMANDER_REPLAY.md)
 - [Research index](research/README.md)
 

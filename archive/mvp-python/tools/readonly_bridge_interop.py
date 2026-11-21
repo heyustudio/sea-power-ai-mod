@@ -57,7 +57,7 @@ async def probe(dotnet,assembly):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--dotnet',default='dotnet')
-    parser.add_argument('--assembly',type=Path,default=ROOT/'adapter/SeaPowerAi.Experiment.Tests/bin/Release/net10.0/SeaPowerAi.Experiment.Tests.dll')
+    parser.add_argument('--assembly',type=Path,default=ROOT.parents[1]/'adapter/SeaPowerAi.Experiment.Tests/bin/Release/net10.0/SeaPowerAi.Experiment.Tests.dll')
     args=parser.parse_args();print(json.dumps(asyncio.run(probe(args.dotnet,args.assembly.resolve())),indent=2))
 
 
