@@ -28,14 +28,22 @@ export class LiveSession extends EventEmitter{
   private journal?:PendingOrders;
   pendingRecovery:Row[]=[];
   private outstanding=new Map<string,(r:Row)=>void>();
-  async setUnitSpeed(session:string,actor:string,knots:number,thread:string,linkId:string):Promise<Row>{
+  movementCredit(){return this.outstanding.size<4;}
+  setUnitSpeed(session:string,actor:string,knots:number,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:2,speed_knots:knots});
+  }
+  async issueMovement(session:string,actor:string,thread:string,linkId:string,id:string,
+    body:{kind:2;speed_knots:number}|{kind:1;navigation_policy:1;waypoints:[{latitude_deg:number;longitude_deg:number}]}|{kind:3;target_task_id:string}):Promise<Row>{
     const row=this.snapshot,unit=row?.own_units.find((u:Row)=>u.actor_id===actor);
     if(!this.playEnabled||!this.wire||!row||this.state.session!==session||linkId!==row.session_id||row.simulation_rate===0||Date.now()-(this.state.capturedAt??0)>10000)throw Error('Live command session is not ready; read a fresh report');
-    if(unit?.speed?.availability!==2||!Number.isFinite(knots))throw Error('Speed control unavailable for this unit');
+    if(!unit)throw Error('Unit not currently owned');
+    if(body.kind===2&&(unit.speed?.availability!==2||!Number.isFinite(body.speed_knots)))throw Error('Speed control unavailable for this unit');
+    if(body.kind===1&&(unit.navigation?.availability!==2||!(unit.maximum_waypoints>=1)))throw Error('Waypoint unavailable for this unit');
+    if(body.kind===3&&(unit.cancel_own_task?.availability!==2||!unit.owned_tasks_known||!unit.owned_tasks?.some((t:Row)=>t.kind===1&&t.task_id===body.target_task_id)))throw Error('Exact waypoint is not currently releasable');
     if(this.outstanding.size>=4)throw Error('Native command queue busy');
-    const id=randomUUID();const command:Row={command_id:id,actor_id:actor,kind:2,speed_knots:knots,max_snapshot_wall_age_ms:10000,source_snapshot_sequence:row.snapshot_sequence,valid_until_sim_s:row.simulation_s+30};
+    const command:Row={...body,command_id:id,actor_id:actor,max_snapshot_wall_age_ms:10000,source_snapshot_sequence:row.snapshot_sequence,valid_until_sim_s:row.simulation_s+30};
     for(const k of ['schema_version','session_id','scene_generation','objective_generation','execution_profile_id'])command[k]=row[k];
-    if(!this.journal)throw Error('No current match journal');this.journal.issue(id,{actor_id:actor,thread,speed_knots:knots,session_id:linkId,simulation_s:row.simulation_s});
+    if(!this.journal)throw Error('No current match journal');this.journal.issue(id,{...body,actor_id:actor,thread,session_id:linkId,simulation_s:row.simulation_s});
     const reply=new Promise<Row>(yes=>this.outstanding.set(id,yes));
     this.record({event:'command_sent',thread,simulation_s:row.simulation_s,command});
     try {this.wire.sendCommand(command);}catch(e){this.outstanding.delete(id);throw e;}

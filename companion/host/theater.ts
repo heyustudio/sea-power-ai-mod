@@ -7,6 +7,7 @@ import {obj,str,num,arr,opt} from '@earendil-works/pi-schema';
 import {ReportCursor} from '../shared/report-delta.ts';
 import {ReviewClock} from './review-clock.ts';
 import {catalogLookup} from './catalog.ts';
+import {WaypointPrograms,waypointParameters} from './waypoint-program.ts';
 import type {Settings} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
 import type {LiveSession} from './live.ts';
@@ -21,7 +22,7 @@ export function roleAgent(settings:Settings,role:keyof Settings,provider:string,
 }
 export function playerReport(snapshot:Row){return {link_id:snapshot.session_id,simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
   objectives:snapshot.player_objectives?.entries?.map((e:Row)=>({name:e.text_chunks?.join(''),state:e.state})),
-  own_units:snapshot.own_units.map((u:Row)=>({id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,speed_knots:u.speed_knots,command_speed_knots:u.platform_controls?.command_speed_knots,position:u.position,active_tasks:u.owned_tasks})),
+  own_units:snapshot.own_units.map((u:Row)=>({id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,speed_knots:u.speed_knots,command_speed_knots:u.platform_controls?.command_speed_knots,position:u.position,active_tasks:u.owned_tasks,queued_waypoints:u.platform_controls?.waypoints,navigation:u.navigation,cancel_own_task:u.cancel_own_task})),
   reported_contacts:snapshot.contacts.length};}
 
 export async function openTheater(live:LiveSession,data:string,models:Models,provider:string,settings:Settings,session:string){
@@ -30,6 +31,10 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const record=(event:ChatLine['event'],text:string,data?:Row,thread='Theater')=>{if(live.state.session!==session)return;live.reportChat({event,text,data,session,thread,simulation_s:live.snapshot?.simulation_s??0});};
   const result=(data:unknown)=>({output:[{type:'text' as const,text:JSON.stringify(data)}]});
   let harness:Harness,root:Conversation;
+  let routes:WaypointPrograms;
+  // Admission and roster transfer touch the same ownership boundary. Serialize only
+  // these short operations, never the trip, native feedback or another model turn.
+  let leaseTail=Promise.resolve();function withLease<T>(fn:()=>Promise<T>){const op=leaseTail.then(fn);leaseTail=op.then(()=>{},()=>{});return op;}
   const clock=new ReviewClock();let stopped=false,dispatching=false;
   const role=(key:keyof Settings,instructions:string)=>{const m=models.getModel(provider,settings[key].model);if(!m)throw Error('Selected model unavailable');return roleAgent(settings,key,provider,m.contextWindow,instructions);};
   const current=async()=>((await harness.snapshot(assignments,root.id,ctx))?.items??[]);
@@ -57,20 +62,27 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const lookup=defineTool({name:'action_catalog',description:'Inspect game catalog by family or action ID; empty query lists families. Bridge evidence and callable v2 tools are distinct.',parameters:obj({query:str()}),replay:'safe',execute:async({query},api)=>{const {name}=await scope(api.conversationId);const r=catalogLookup(query);record('agent_tool','action_catalog',{query,result:r},name);return result(r);}});
   const message=defineTool({name:'send_message',description:'Send a nonblocking, addressed follow-up to an active group or Theater. Never transfers units.',parameters:obj({to:str(),text:str()}),replay:'unsafe',execute:async({to,text},api)=>{
     const {name,all}=await scope(api.conversationId);const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;if(!target||target===api.conversationId)throw Error('Unknown or self recipient');const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');const ticket=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name);record('agent_tool','send_message',{to,submission:ticket},name);return result({delivered_to:to,submission:ticket});}});
-  const registry=createRegistry();const groupTools=defineExtension({name:'player-group',tools:[inspect,changes,lookup,speed,message]});registry.install(groupTools);
+  const route=defineTool({name:'submit_waypoint_program',description:'Submit ordered navigate, wait_arrival and release steps for one assigned unit. Name each navigate result and refer to it in wait/release. Omit radius_nmi for verified native arrival, or use proximity in nautical miles. The host runs the steps on observations. Reuse an identical program_id to check the same execution.',parameters:waypointParameters,replay:'unsafe',execute:(args,api)=>withLease(async()=>{
+    const {all,assignment,name}=await scope(api.conversationId);if(stopped||args.link_id!==fresh().session_id||all.find(g=>g.actors.includes(args.actor_id))?.id!==assignment?.id)throw Error('Waypoint outside current assignment or connection');
+    const outcome=routes.submit(api.conversationId,name,args);record('agent_tool','submit_waypoint_program',{args,result:outcome},name);return result(outcome);})});
+  const routeStatus=defineTool({name:'waypoint_program_status',description:'Inspect your saved waypoint program without changing it.',parameters:obj({program_id:str()}),replay:'safe',execute:async({program_id},api)=>{await scope(api.conversationId);return result(routes.status(api.conversationId,program_id)??{reason:'unknown_program'});}});
+  const registry=createRegistry();const groupTools=defineExtension({name:'player-group',tools:[inspect,changes,lookup,speed,message,route,routeStatus]});registry.install(groupTools);
   const assign=defineTool({name:'assign_group',description:'Create or update a task commander with the specified roster and order. Returns immediately; children can work at the same time. Empty roster releases its assignment.',parameters:obj({name:str(),actors:arr(str()),order:str()}),replay:'unsafe',execute:async(args,api)=>{
     if(api.conversationId!==root.id||args.name==='Theater'||!args.name.trim())throw Error('Invalid assignment');const snapshot=fresh(),actors=[...new Set(args.actors)];if(actors.some(id=>!snapshot.own_units.some((u:Row)=>u.actor_id===id)))throw Error('Only currently owned units can be assigned');
-    const id=await root.commit(async tx=>{const state=await tx.doc(assignments,root.id);const other=state.items.find(i=>i.name!==args.name&&i.actors.some(id=>actors.includes(id)));if(other)throw Error(`Unit still assigned to ${other.name}`);
-      const prev=state.items.find(a=>a.name===args.name);if(!actors.length){state.items=state.items.filter(i=>i.name!==args.name);return undefined;}
+    const id=await withLease(()=>root.commit(async tx=>{const state=await tx.doc(assignments,root.id);const other=state.items.find(i=>i.name!==args.name&&i.actors.some(id=>actors.includes(id)));if(other)throw Error(`Unit still assigned to ${other.name}`);
+      const prev=state.items.find(a=>a.name===args.name);const was=prev?.actors??[];
+      if([...was,...actors].some(id=>was.includes(id)!==actors.includes(id)&&routes.busy(id)))throw Error('Unit still executing an owned navigation program');
+      if(!actors.length){state.items=state.items.filter(i=>i.name!==args.name);return undefined;}
       const id=prev?.id??(await tx.createConversation({ownership:{kind:'ownerless'}})).id;
       if(!prev)await configure(tx,id,{...role('subagents',`You are ${args.name}, a temporary task commander in Sea Power. Consult read_player_report for current assignment and facts, use only your units, and message Theater for decisions outside your assignment.`),extensions:[groupTools]});
-      state.items=state.items.filter(i=>i.name!==args.name);state.items.push({id,name:args.name,actors,order:args.order});return id;},ctx);
+      state.items=state.items.filter(i=>i.name!==args.name);state.items.push({id,name:args.name,actors,order:args.order});return id;},ctx));
     const r={name:args.name,actors,order:args.order,active:id!==undefined};record('agent_tool','assign_group',r);if(id!==undefined){const c=(await harness.conversation(id,ctx))!;const view=playerReport(fresh());view.own_units=view.own_units.filter((u:Row)=>actors.includes(u.id));await deliver(c,args.name,JSON.stringify({from:'Theater',assignment:r,baseline:view}),`assign-${api.taskId}`,'Theater');}return result(r);}});
   const theaterTools=defineExtension({name:'theater-control',tools:[assign]});registry.install(theaterTools);
   const snapshot=fresh();const instructions=`You are the theater commander for a Sea Power video game session. Answer the operator concisely. Use read_player_report for current facts; report unknowns as unknown. You can give separate focused assignments to independent task commanders and continue immediately. Commands require Play with AI. Distinguish your proposal, a native receipt and a later observed effect.\nOpening scenario: ${live.state.title}\n${live.state.description}\n${live.state.briefing}\nInitial orders: ${snapshot.mission_briefing?.initial_orders_chunks?.join('')??snapshot.mission_briefing?.text_chunks?.join('')??''}`;
   harness=await Harness.open(await openNodeSqliteStorage(join(data,'matches',session+'.sqlite')),{models,registry},ctx);
   try{
     root=await harness.root(ctx,{agent:{...role('theater',instructions),extensions:[groupTools,theaterTools]}});
+    routes=new WaypointPrograms(live,session,join(data,'matches',session+'.routes.sqlite'));
     async function tick(){
       if(stopped||dispatching||!live.playEnabled||live.state.session!==session)return;
       const snap=live.snapshot;if(!snap||snap.simulation_rate<=0)return;dispatching=true;
@@ -83,6 +95,6 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       }finally{dispatching=false;}
     }
     const onSnapshot=()=>{void tick().catch(()=>{if(!stopped)record('agent_failure','Scheduled review unavailable');});};live.on('snapshot',onSnapshot);
-    return {close:async()=>{stopped=true;live.off('snapshot',onSnapshot);await harness.close(ctx);},send:(text:string,id:string)=>deliver(root,'Theater',text,id,'Operator')};
+    return {close:async()=>{stopped=true;live.off('snapshot',onSnapshot);routes.close();await harness.close(ctx);},send:(text:string,id:string)=>deliver(root,'Theater',text,id,'Operator')};
   }catch(e){await harness.close(ctx);throw e;}
 }

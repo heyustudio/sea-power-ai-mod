@@ -8,6 +8,18 @@ For live provider checks, run `npm run copilot:login` in your own terminal and c
 
 The original Python implementation and CLI are in the [MVP archive](archive/mvp-python/README.md). Historical Python commands below refer to that directory. The active adapter and canonical native action catalog remain at the repository root.
 
+**Waypoint programs.** The theater or the unit’s assigned group can call `submit_waypoint_program` with the current `link_id`, an `actor_id`, an immutable `program_id`, and ordered steps. For example:
+
+```json
+[
+  {"op":"navigate","result":"survey_stop","destination":{"latitude_deg":50,"longitude_deg":5}},
+  {"op":"wait_arrival","ref":"survey_stop","radius_nmi":0.1},
+  {"op":"release","ref":"survey_stop"}
+]
+```
+
+The host runs the sequence while the agent is free to do other work. `radius_nmi` uses the unit’s observed distance to its waypoint; omit it to wait for confirmed native arrival. Release uses the task handle from the named navigation result and skips cancellation if native feedback confirms the task was already retired. The owner can inspect `waypoint_program_status` without restarting the route. An unfinished program reopened on a new attachment is reported as unknown and is not resent.
+
 ### Live chart on Linux / Proton
 
 With the game stopped, build `adapter/SeaPowerAi.PlayerBridge/SeaPowerAi.PlayerBridge.csproj` in Release against the installed game (`GameDir`) and BepInEx core (`BepInExDir`). Point `COMPANION_BEPINEX` at the staged BepInEx distribution (the folder containing `winhttp.dll`); set `SEA_POWER_GAME_DIR` if the installation is not in the default Steam library. Run `npm run bridge -- install --live` once, then `npm start` and `npm run bridge -- launch --live`. The latter sets Proton’s loader override for that launch only. Previously configured Steam launches that already load BepInEx work with the same opt-in marker.
