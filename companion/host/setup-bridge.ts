@@ -16,7 +16,12 @@ if(op==='install'){
   for(const entry of await readdir(join(loader,'BepInEx/core'),{withFileTypes:true}))if(entry.isFile())sources.set('BepInEx/core/'+entry.name,join(loader,'BepInEx/core',entry.name));
   for(const name of ['PlayerBridge','Adapter.Core','Contracts','Transport']){const file=`SeaPowerAi.${name}.dll`;sources.set('BepInEx/plugins/SeaPowerAi.PlayerBridge/'+file,join(bundle,file));}
   const files=[];for(const [rel,src] of sources){const out=await target(rel);if(await stat(out).catch(()=>undefined))throw Error('Install collision: '+rel);files.push({rel,sha:await hash(src)});}
-  if(await lstat(dir).catch(()=>undefined))throw Error('Companion config directory already exists.');
+  // Removal intentionally preserves old session directories. A private config directory
+  // can be reused; the opt-in marker and every deployed file must still be new.
+  await target(marker);
+  const config=await lstat(dir).catch(e=>{if(e.code!=='ENOENT')throw e;});
+  if(config&&(!config.isDirectory()||config.uid!==process.getuid!()||(config.mode&0o077)!==0))throw Error('Companion config must be a private owned directory.');
+  if(await lstat(join(game,marker)).catch(e=>{if(e.code!=='ENOENT')throw e;}))throw Error('Companion is already enabled.');
   const content='companion discovery v1\n';files.push({rel:marker,sha:createHash('sha256').update(content).digest('hex')});
   await mkdir(data,{recursive:true,mode:0o700});await writeFile(manifest,JSON.stringify({game,files}),{flag:'wx',mode:0o600});
   for(const [rel,src] of sources){const out=await target(rel);await mkdir(dirname(out),{recursive:true});await copyFile(src,out,constants.COPYFILE_EXCL);}
