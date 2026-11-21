@@ -112,6 +112,13 @@ export function snapshotPlot(row: Row): Plot[] {
     }
     units.push(p);
   }
+  for (const shot of row.own_weapons_in_flight ?? []) {
+    const position=coord(shot.position);if(!position||!shot.shot_id)continue;
+    // The bridge supplies display types (e.g. SAM/ASuW), not the contact domain enum.
+    const tags=String(shot.weapon_type??'').toLowerCase().split('/').map(t=>t.trim());
+    const domain=tags.some(t=>['missile','sam','asm','aam','ssm','ashm'].includes(t))?'missile':tags.includes('torpedo')?'torpedo':'unknown';
+    units.push({id:shot.shot_id,label:shot.name||shot.shot_id,kind:'Owned weapon',domain,affiliation:'friendly',color:colors.owned,position,heading:shot.heading_deg});
+  }
   return units;
 }
 

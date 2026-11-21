@@ -1,4 +1,4 @@
-// Each Pi conversation owns one cursor. Scene/assignment changes and absent or
+// Each Pi conversation owns one cursor. Scope changes and absent or
 // unacknowledged cursors re-baseline instead of patching an unknown report.
 type State=Record<string,unknown>;
 type Previous={scope:string;sequence:number;state:State};
@@ -16,6 +16,7 @@ function compare(before:State,after:State):Patch{
 }
 export class ReportCursor {
   private previous?:Previous;
+  get sequence(){return this.previous?.sequence;}
   next(scope:string,sequence:number,simulation_s:number,state:State,since?:number){
     // Exactly the same JSON representation that the recipient can reconstruct.
     const canonical=JSON.parse(JSON.stringify(state));const p=this.previous;

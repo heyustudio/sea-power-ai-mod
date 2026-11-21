@@ -4,7 +4,7 @@ import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,f
 import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';import {defaults} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';import {storeCommand,type NativeOrder} from '../host/native-orders.ts';
 
-test('one delegated native-order tool carries the platform MVP operands, receipts and scoped observations',{timeout:10000},async t=>{
+test('direct delegated order tools carry the platform MVP operands, receipts and shared observations',{timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-native-orders-')),live=new LiveSession(dir,dir),bridge=await fixtureBridge(live,dir);
   let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
   try{
@@ -30,7 +30,8 @@ test('one delegated native-order tool carries the platform MVP operands, receipt
     ];
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const order=(o:NativeOrder,a=actor)=>call('issue_native_order',{actor_id:a,link_id:link,order:o});
+    const order=(o:NativeOrder,a=actor)=>o.op==='release_owned_task'?call('release_owned_task',{actor_id:a,link_id:link,task_id:o.task_id}):
+      call(o.op==='launch_weapon'||o.op==='drop_sonobuoy_at_waypoint'?'deploy_store':'engage_target',{actor_id:a,link_id:link,order:o});
     let parents=0,child=0;const refused:string[]=[];
     fake.setResponses(Array.from({length:24},()=>async(context,_,__,model)=>{
       if(model.id===defaults.theater.model)return parents++===0?call('assign_group',{name:'Survey',actors:[actor],order:'Check the available stock order forms.'}):fauxAssistantMessage('Delegated');
@@ -56,13 +57,14 @@ test('one delegated native-order tool carries the platform MVP operands, receipt
     }
     await done;assert.equal(refused.length,4);assert.match(refused[0],/different commander/);assert.match(refused[1],/position estimate/);assert.match(refused[2],/Exact owned task/);assert.match(refused[3],/Selection unavailable/);
     const reports=live.chat.filter(l=>l.thread==='Survey'),initial=reports.find(l=>l.text==='read_player_report')!.data!.result;
-    assert.deepEqual(initial.own_units.map((u:Row)=>u.id),[actor]);assert.deepEqual(initial.own_units[0].weapons,inventory.entries);assert.deepEqual(initial.recent_store_events,[]);
-    assert.deepEqual(reports.filter(l=>l.text==='issue_native_order').map(l=>l.data?.native_receipt.task_id),cases.map(c=>c.handle??c.body.target_task_id));
+    assert.deepEqual(initial.own_units.map((u:Row)=>u.id),[actor,peer]);assert.deepEqual(initial.own_units[0].weapons,inventory.entries);assert.deepEqual(initial.recent_store_events,[{kind:'sonobuoy_deployed',actor_id:peer}]);
+    assert.ok(initial.own_units[0].available_actions.includes('engage_target')&&initial.own_units[0].available_actions.includes('deploy_store'));
+    assert.deepEqual(reports.filter(l=>['engage_target','deploy_store','release_owned_task'].includes(l.text)).map(l=>l.data?.native_receipt.task_id),cases.map(c=>c.handle??c.body.target_task_id));
     // Historical point profile publishes a different capability. Do not silently substitute kind 5.
     const legacy={op:'engage_estimate',track_id:track,weapon_id:fixtureStore,rounds:1} as const;
     assert.throws(()=>storeCommand(frame(15),actor,legacy),/unavailable/);
     const old=frame(16);Object.assign(old.own_units[0],{kind:1,engage_contact:undefined,engage_estimate:eligible});
     assert.deepEqual(storeCommand(old,actor,legacy),{kind:4,track_id:track,weapon_id:fixtureStore,rounds:1});
-    live.close();await bridge.assertNoMoreCommandsAfterClose();t.diagnostic('All six platform paths crossed the Pi/loopback boundary; exact route and engagement releases, per-unit report scope, and the separate legacy kind-4 encoder passed.');
+    live.close();await bridge.assertNoMoreCommandsAfterClose();t.diagnostic('Stock order paths crossed the Pi/loopback boundary; exact releases, shared reports and the separate legacy kind-4 encoder passed.');
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });

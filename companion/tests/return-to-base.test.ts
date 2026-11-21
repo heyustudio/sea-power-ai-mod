@@ -43,7 +43,7 @@ test('delegated aircraft requests stock recovery once and observes its own landi
     await bridge.receipt({session_id:link,scene_generation:1,actor_id:plane,command_id:cmd.command_id,simulation_s:3,stage:8,reason_code:'native_recovery_ordered_not_landed'});await done;
     const logs=live.chat.filter(l=>l.thread==='Survey');const receipts=logs.filter(l=>l.text==='return_to_base');assert.equal(receipts.length,1);assert.equal(receipts[0].data?.native_receipt.reason_code,'native_recovery_ordered_not_landed');
     const reports=logs.filter(l=>l.text==='read_player_report').map(l=>l.data!.result);assert.equal(reports[0].own_units[0].can_return_to_base,true);
-    assert.deepEqual(reports.map(r=>[r.snapshot_sequence,r.recent_observed_landings.map((e:Row)=>e.actor_id)]),[[1,[]],[3,[]],[4,[]],[5,[plane]]]);
+    assert.deepEqual(reports.map(r=>[r.snapshot_sequence,r.recent_observed_landings.map((e:Row)=>e.actor_id)]),[[1,[]],[3,[]],[4,[sibling]],[5,[sibling,plane]]]);
     t.diagnostic('Unavailable destination: 0 commands. Eligible aircraft: 1 RTB receipt at snapshot 3. Absent aircraft at 4: no landing. Actor-specific landing observed at 5.');
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });

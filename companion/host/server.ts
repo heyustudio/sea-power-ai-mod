@@ -4,7 +4,7 @@ import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promi
 import { fileURLToPath } from 'node:url';
 import { resolve, extname, sep } from 'node:path';
 import { copilotModels,provider } from './copilot.ts';
-import { defaults, validSettings, type Settings } from '../shared/settings.ts';
+import { defaults, validSettings, withReviewDefaults, type Settings } from '../shared/settings.ts';
 import {LiveSession,gamePath} from './live.ts';
 import {catalog} from './catalog.ts';
 import {freezeProfiles} from './match-files.ts';
@@ -19,7 +19,7 @@ const choices=models.getModels('github-copilot').map(m=>({id:m.id,name:m.name,co
 const profilePath=resolve(data,'profiles.json');let profiles:Settings=structuredClone(defaults);
 const playPath=resolve(data,'play-mode.json');
 try{live.playEnabled=JSON.parse(await readFile(playPath,'utf8')).enabled===true;}catch{/* First launch is observe-only. */}
-try {const saved=JSON.parse(await readFile(profilePath,'utf8'));if(validSettings(saved,choices))profiles=saved;}
+try {const saved=withReviewDefaults(JSON.parse(await readFile(profilePath,'utf8')));if(validSettings(saved,choices))profiles=saved;}
 catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')console.warn('Could not read saved profiles; using defaults.');}
 const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.geojson':'application/geo+json','.json':'application/json','.svg':'image/svg+xml','.woff2':'font/woff2'};
 const settingsWrites=()=>({profiles,choices,provider:'github-copilot',providerContextMode:'model-managed',playEnabled:live.playEnabled});

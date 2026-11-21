@@ -9,7 +9,7 @@ import {point,pointRef,areaCenter,contactEstimate,validPoint,resolvePoint,type P
 const relative=obj({kind:lit('relative_actor'),reference_actor_id:str(),bearing_deg:num(),distance_nmi:num(),bearing_frame:oneOf(['true','heading']),hold_station:bool()});
 const destination=union([point,relative,areaCenter,contactEstimate]);
 const objectiveStates=['active','completed','failed','cancelled'] as const;
-export const reportedObjectiveState=(code:number)=>objectiveStates[code-1]??'unknown';
+export const reportedObjectiveState=(code:number):typeof objectiveStates[number]|'unknown'=>objectiveStates[code-1]??'unknown';
 const condition=union([
   obj({kind:lit('contact_affiliation'),track_id:str(),affiliation:oneOf(knownAffiliations)}),
   obj({kind:lit('contact_identified'),track_id:str()}),
@@ -23,16 +23,20 @@ const step=union([
   obj({op:lit('wait_arrival'),ref:str(),radius_nmi:opt(num())}),
   obj({op:lit('release'),ref:str()}),
 ]);
-export const waypointParameters=obj({program_id:str(),actor_id:str(),link_id:str(),steps:arr(step)});
+const planFields={program_id:str(),actor_id:str(),link_id:str(),steps:arr(step)};
+const waypointParameters=obj(planFields);
+export const waypointSubmission=obj({...planFields,replace_program_id:opt(str())});
 export type WaypointPlan=Static<typeof waypointParameters>;
 type Destination=Static<typeof destination>;
 type Phase='ready'|'admitting'|'waiting'|'holding'|'releasing'|'complete'|'interrupted'|'unknown';
-type Run={plan:WaypointPlan;owner:number;thread:string;scene:number;pc:number;phase:Phase;reason:string;
+type Run={plan:WaypointPlan;owner:number;createdBy?:number;thread:string;scene:number;pc:number;phase:Phase;reason:string;
   resource?:{ref:string;command:string;point:Point|Static<typeof relative>;task?:string;arrived:boolean;retired:boolean};
-  releaseHold?:boolean;pending?:string;afterSequence:number;afterTime:number};
+  releaseHold?:boolean;revision?:{replacement?:WaypointPlan;createdBy:number};pending?:string;afterSequence:number;afterTime:number};
 type Summary=ReturnType<typeof summary>;
 function summary(r:Run){const step=r.plan.steps[r.pc];return {program_id:r.plan.program_id,actor_id:r.plan.actor_id,thread:r.thread,step:r.pc,phase:r.phase,reason:r.reason,
   ...(r.phase==='waiting'&&step?.op==='wait'?{until:step.until}:{})};}
+const view=(r:Run)=>({...summary(r),remaining_steps:r.plan.steps.slice(r.pc),native_task_id:r.resource?.task??null,
+  pending_command_id:r.pending??null,requested_change:r.revision?(r.revision.replacement??'stop'):null});
 const terminal=(p:Phase)=>p==='complete'||p==='unknown'||p==='interrupted';
 const isRelative=(d:Destination):d is Static<typeof relative>=>'kind' in d&&d.kind==='relative_actor';
 type PlotReference=Static<typeof areaCenter>|Static<typeof contactEstimate>;
@@ -85,19 +89,36 @@ export class WaypointPrograms {
   close(){if(this.closed)return;this.closed=true;this.live.off('snapshot',this.observe);this.live.off('receipt',this.feedback);this.db.close();}
   busy(actor:string){return this.active.has(actor);}
   ownsTask(actor:string,task:string){return this.active.get(actor)?.resource?.task===task;}
-  status(owner:number,id:string):Summary|undefined{
-    const row=this.db.prepare('SELECT state FROM routes WHERE owner=? AND id=?').get(owner,id);return row?summary(JSON.parse(String(row.state))):undefined;
+  activeReport(actor:string){const r=this.active.get(actor);return r?view(r):null;}
+  inspect(actor:string,id:string){const r=this.active.get(actor);if(r?.plan.program_id===id)return view(r);
+    const saved=this.saved(actor,id);return saved?view(saved):undefined;}
+  private saved(actor:string,id:string){
+    const row=this.db.prepare("SELECT state FROM routes WHERE id=? AND json_extract(state,'$.plan.actor_id')=?").get(id,actor);
+    return row?JSON.parse(String(row.state)) as Run:undefined;
   }
-  releaseStation(owner:number,id:string,linkId:string){
-    const r=[...this.active.values()].find(x=>x.owner===owner&&x.plan.program_id===id);
-    if(!r||r.phase!=='holding'||linkId!==r.plan.link_id||linkId!==this.live.snapshot?.session_id||!this.live.playEnabled)throw Error('No current held station for this program');
+  handoff(actor:string,owner:number,thread:string){
+    const r=this.active.get(actor);if(!r||r.owner===owner)return;
+    r.createdBy??=r.owner;r.owner=owner;r.thread=thread;this.persist(r);
+    // No advance, release, or resend on a change of commander.
+    this.live.reportChat({event:'agent_tool',thread,session:this.session,simulation_s:this.live.snapshot?.simulation_s??0,text:'waypoint_program_handoff',data:view(r)});
+  }
+  releaseStation(owner:number,actor:string,id:string,linkId:string){
+    const r=this.active.get(actor);
+    if(!r||r.owner!==owner||r.plan.program_id!==id||r.phase!=='holding'||linkId!==r.plan.link_id||linkId!==this.live.snapshot?.session_id||!this.live.playEnabled)throw Error('No current held station for this program');
     r.releaseHold=true;this.save(r,'ready','station_release_requested');this.advance(r);return summary(r);
   }
-  submit(owner:number,thread:string,plan:WaypointPlan){
+  stop(owner:number,actor:string,id:string,linkId:string){
+    const r=this.active.get(actor);
+    if(!r||r.owner!==owner||r.plan.program_id!==id||r.plan.link_id!==linkId||linkId!==this.live.snapshot?.session_id)throw Error('No matching current program for this unit');
+    return this.revise(r,{createdBy:owner});
+  }
+  submit(owner:number,thread:string,plan:WaypointPlan,replace?:string){
     validate(plan);const snap=this.live.snapshot;
     if(this.closed||!this.live.playEnabled||this.live.state.session!==this.session||!snap||plan.link_id!==snap.session_id||!snap.own_units.some((u:Row)=>u.actor_id===plan.actor_id))throw Error('A current owned actor, link and Play with AI are required');
-    const row=this.db.prepare('SELECT state FROM routes WHERE owner=? AND id=?').get(owner,plan.program_id);
-    if(row){const prior=JSON.parse(String(row.state)) as Run;if(JSON.stringify(prior.plan)!==JSON.stringify(plan))throw Error('Program ID already belongs to a different plan');return summary(prior);}
+    const prior=this.saved(plan.actor_id,plan.program_id);
+    if(prior){if(JSON.stringify(prior.plan)!==JSON.stringify(plan))throw Error('Program ID already belongs to a different plan');return summary(prior);}
+    if(this.db.prepare('SELECT 1 FROM routes WHERE owner=? AND id=?').get(owner,plan.program_id)||
+      [...this.active.values()].some(r=>r.plan.actor_id!==plan.actor_id&&r.revision?.createdBy===owner&&r.revision.replacement?.program_id===plan.program_id))throw Error('Use a new program ID');
     for(const s of plan.steps)if(s.op==='wait'){
       const c=s.until;
       if(c.kind==='objective_state'){if(!objective(snap,c.objective_id))throw Error(`Objective not currently published: ${c.objective_id}`);}
@@ -108,12 +129,33 @@ export class WaypointPrograms {
       if(isRelative(d)&&!snap.own_units.some((u:Row)=>u.actor_id===d.reference_actor_id))throw Error('Relative reference must be another currently owned unit');
       if(isPlotReference(d)&&!resolvePoint(snap,d))throw Error(d.kind==='area_center'?`Area center unavailable: ${d.area_id}`:`Contact position estimate unavailable: ${d.track_id}`);
     }
-    if(this.busy(plan.actor_id))throw Error('Unit already has an active navigation program');
-    const r:Run={owner,thread,plan:structuredClone(plan),scene:snap.scene_generation,pc:0,phase:'ready',reason:'submitted',afterSequence:-1,afterTime:-1};
+    const running=this.active.get(plan.actor_id);
+    if(replace!==undefined){
+      if(!running||running.owner!==owner||running.plan.program_id!==replace)throw Error('Replace the current program by its exact ID');
+      return this.revise(running,{replacement:structuredClone(plan),createdBy:owner});
+    }
+    if(running)throw Error('Unit already has an active navigation program; stop it or supply replace_program_id');
+    return this.start(owner,thread,plan,snap.scene_generation);
+  }
+  private start(owner:number,thread:string,plan:WaypointPlan,scene:number,createdBy=owner,afterSequence=-1,afterTime=-1):Summary{
+    const r:Run={owner,createdBy,thread,plan:structuredClone(plan),scene,pc:0,phase:'ready',reason:'submitted',afterSequence,afterTime};
     this.active.set(plan.actor_id,r);this.save(r,'ready','submitted');this.advance(r);return summary(r);
   }
+  private revise(r:Run,revision:NonNullable<Run['revision']>){
+    r.revision=revision;this.save(r,r.phase,revision.replacement?'replacement_requested':'stop_requested');
+    return this.advance(r)??view(r);
+  }
+  private finishRevision(r:Run){
+    const {replacement,createdBy}=r.revision!;
+    delete r.revision;this.save(r,'interrupted',replacement?'program_replaced':'program_stopped');
+    if(replacement)return this.start(r.owner,r.thread,replacement,r.scene,createdBy,r.afterSequence,r.afterTime);
+    return view(r);
+  }
+  private persist(r:Run){
+    this.db.prepare('INSERT OR REPLACE INTO routes VALUES(?,?,?,?)').run(r.createdBy??r.owner,r.plan.program_id,JSON.stringify(r),terminal(r.phase)?0:1);
+  }
   private save(r:Run,phase:Phase,reason:string){r.phase=phase;r.reason=reason;
-    this.db.prepare('INSERT OR REPLACE INTO routes VALUES(?,?,?,?)').run(r.owner,r.plan.program_id,JSON.stringify(r),terminal(phase)?0:1);
+    this.persist(r);
     if(terminal(phase))this.active.delete(r.plan.actor_id);
     this.live.reportChat({event:'agent_tool',thread:r.thread,session:this.session,simulation_s:this.live.snapshot?.simulation_s??0,text:'waypoint_program',data:summary(r)});
   }
@@ -150,11 +192,16 @@ export class WaypointPrograms {
       if(f.outcome||!f.stage){this.save(r,'unknown',String(f.outcome??'missing_native_receipt'));return;}this.receive(r,f);
     }).catch(e=>{if(!this.closed&&this.active.get(r.plan.actor_id)===r&&r.pending===id)this.save(r,'interrupted',String(e.message));});
   }
-  private advance(r:Run){
+  private advance(r:Run):Summary|ReturnType<typeof view>|undefined{
     if(this.closed||this.active.get(r.plan.actor_id)!==r||r.pending)return;
     const s=this.live.snapshot;if(!s||this.live.state.session!==this.session||s.session_id!==r.plan.link_id||s.scene_generation!==r.scene){this.save(r,'unknown','link_changed');return;}
+    if(r.revision&&(!r.resource||r.resource.retired))return this.finishRevision(r);
     if(!this.live.playEnabled||s.simulation_rate<=0||s.simulation_s<r.afterTime||s.snapshot_sequence<=r.afterSequence)return;
     const u=s.own_units.find((unit:Row)=>unit.actor_id===r.plan.actor_id);if(!u){this.save(r,'interrupted','unit_no_longer_owned');return;}
+    if(r.revision){const h=r.resource!;
+      if(!h.task||u.owned_tasks_known!==true||!u.owned_tasks?.some((t:Row)=>t.task_id===h.task&&t.kind===1)||u.cancel_own_task?.availability!==2||!this.live.movementCredit())return;
+      r.pending=randomUUID();r.afterSequence=s.snapshot_sequence;this.save(r,'releasing','revision_release_dispatched');this.issue(r,{kind:3,target_task_id:h.task});return;
+    }
     while(true){
       // The broker monitors its retained reference and retires only its exact task on loss.
       // A temporarily missing reference or target is not an arrival or a request to cancel a route.

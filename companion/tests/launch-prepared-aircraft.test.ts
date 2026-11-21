@@ -46,7 +46,8 @@ test('delegated deck authorizes one exact ready group; a later takeoff names the
     assert.equal(refused.length,4);assert.match(refused[3],/already sent/);
     const logs=live.chat.filter(l=>l.thread==='Deck');const receipts=logs.filter(l=>l.text==='launch_prepared_aircraft');assert.equal(receipts.length,1);assert.equal(receipts[0].data?.native_receipt.reason_code,'native_prepared_launch_authorized_not_airborne');
     const reports=logs.filter(l=>l.text==='read_player_report').map(l=>l.data!.result);assert.deepEqual(reports[0].own_units[0].flight_deck.pending_groups.map((g:Row)=>[g.launch_id,g.phase,g.launch_allowed]),[[id,'ready',false]]);
-    assert.deepEqual(reports.map(r=>[r.snapshot_sequence,r.recent_observed_takeoffs]),[[1,[]],[3,[]],[4,[]],[5,[{actor_id:'survey-plane',deck_actor_id:deck,sequence:5,simulation_s:5}]]]);
-    t.diagnostic('Unready group: 0 commands. Ready group: 1 exact authorization at snapshot 3; duplicate refused. No takeoff at 3 or 4; owned deck + airborne aircraft observed at 5.');
+    const peer={actor_id:'another-plane',deck_actor_id:other,sequence:4,simulation_s:4};
+    assert.deepEqual(reports.map(r=>[r.snapshot_sequence,r.recent_observed_takeoffs]),[[1,[]],[3,[]],[4,[peer]],[5,[peer,{actor_id:'survey-plane',deck_actor_id:deck,sequence:5,simulation_s:5}]]]);
+    t.diagnostic('Unready group: 0 commands. Ready group: 1 exact authorization at snapshot 3; duplicate refused. Peer takeoff at 4; assigned deck + airborne aircraft observed at 5.');
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });

@@ -38,7 +38,7 @@ public static class NativeBindingProbe
             phase="point_engagement_constructor";_=new NativeSurfaceEngagement(game,source);
             phase="contact_engagement_constructor";_=new NativeSurfaceEngagement(game,new NativePlayerObservationSource(game,"guided-metadata-audit",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.GuidedMode));
             phase="surface_salvo_constructor";_=new NativeSurfaceEngagement(game,new NativePlayerObservationSource(game,"salvo-metadata-audit",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.SalvoMode));
-            phase="platform_constructor";var platform=new NativePlayerObservationSource(game,"platform-metadata-audit",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode);_=new NativeSurfaceEngagement(game,platform);_=new NativePlatformControls(game,platform);
+            phase="platform_constructor";var platform=new NativePlayerObservationSource(game,"platform-metadata-audit",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode);_=new NativeSurfaceEngagement(game,platform,deferToAirDefense:true);_=new NativePlatformControls(game,platform);
             phase="platform_movement_constructor";_=new NativeSurfaceNavigation(game,platform,requireExplicitSelection:true);
             phase="battlefield_metadata";_=new NativeBattlefieldTelemetry(game,platform);_=new NativeCompanionOrders(game,platform);
             phase="aircraft_landing_metadata";_=new NativeLandingObservation(game,platform);

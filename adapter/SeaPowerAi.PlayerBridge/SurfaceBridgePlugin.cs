@@ -296,7 +296,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             link.Source=new NativePlayerObservationSource(game,Guid.NewGuid().ToString("N"),allowSurfaceCommands:true,capturePlayerObjectives:objectives,
                 captureMissionBriefing:briefing,surfaceEngagementMode:engagementMode,enableRadioIdentification:radioEnabled,companionIdentity:companionRoot!=null?companionIdentity:null);
             link.Navigation=new NativeSurfaceNavigation(game,link.Source,requireExplicitSelection:true);
-            link.Engagement=engagementMode==null ? null : new NativeSurfaceEngagement(game,link.Source);
+            link.Engagement=engagementMode==null ? null : new NativeSurfaceEngagement(game,link.Source,deferToAirDefense:companionRoot!=null);
             link.Radio=radioEnabled ? new NativeRadioIdentification(game,link.Source) : null;
             link.Controls=ownedPlatform ? new NativePlatformControls(game,link.Source) : null;
             if (link.Controls!=null) link.Controls.Companion=new NativeCompanionOrders(game,link.Source);

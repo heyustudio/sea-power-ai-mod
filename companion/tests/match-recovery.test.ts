@@ -9,8 +9,12 @@ test('a fresh host keeps the verified match profile, marks a lost receipt unknow
   const dir=await mkdtemp(join(tmpdir(),'sp-recover-'));try{
     const id=randomUUID(),order=randomUUID(),profile={native_settings:[{code:'companion_match_id',known:true,value:id}]};
     assert.equal(matchIdForProfile(profile),id);assert.notEqual(matchIdForProfile({}),matchIdForProfile({}));
-    const first=freezeProfiles(dir,id,defaults);const altered=structuredClone(defaults);altered.theater.model=altered.subagents.model;
+    const settings=structuredClone(defaults);settings.theater.reviewIntervalSeconds=45;settings.subagents.reviewIntervalSeconds=20;
+    const first=freezeProfiles(dir,id,settings);const altered=structuredClone(defaults);altered.theater.model=altered.subagents.model;
     assert.deepEqual(freezeProfiles(dir,id,altered),first);
+    const legacyId=randomUUID();const legacy={theater:{model:altered.theater.model,effort:'medium',context:'long'},subagents:{model:defaults.subagents.model,effort:'medium',context:'standard'}};
+    await writeFile(join(dir,legacyId+'.profiles.json'),JSON.stringify(legacy));
+    assert.deepEqual(freezeProfiles(dir,legacyId,settings),altered);
     const writer=new PendingOrders(dir,id);writer.issue(order,{actor_id:'A',session_id:'old-link'});
     // The game accepted the call, but the original host did not receive a result.
     const recovered=new PendingOrders(dir,matchIdForProfile(profile));

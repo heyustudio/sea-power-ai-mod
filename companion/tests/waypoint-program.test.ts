@@ -87,9 +87,9 @@ test('native retirement is an idempotent release; disappearance alone is not arr
     const sent:string[]=[];live.issueMovement=async(_s,_a,_t,_l,id,b)=>{sent.push(id);assert.equal(b.kind,1);return feedback({command_id:id},3,'mine',1,'admitted');};
     const routes=new WaypointPrograms(live,'fixture',':memory:');try{
       const nativeWait={...plan,steps:[plan.steps[0],{op:'wait_arrival' as const,ref:'stop1'},plan.steps[2]]};
-      routes.submit(1,'Survey',nativeWait);await Promise.resolve();live.snapshot=sight(10,destination,[]);live.emit('snapshot',live.snapshot);assert.equal(routes.status(1,plan.program_id)?.phase,'waiting');
+      routes.submit(1,'Survey',nativeWait);await Promise.resolve();live.snapshot=sight(10,destination,[]);live.emit('snapshot',live.snapshot);assert.equal(routes.inspect(actor,plan.program_id)?.phase,'waiting');
       live.emit('receipt',feedback({command_id:sent[0]},arrived?8:7,'mine',10,arrived?'native_waypoint_arrival_confirmed':'native_task_absent_not_arrival_proof'));
-      live.snapshot=sight(11,destination,[]);live.emit('snapshot',live.snapshot);assert.equal(routes.status(1,plan.program_id)?.phase,arrived?'complete':'interrupted');assert.equal(sent.length,1);
+      live.snapshot=sight(11,destination,[]);live.emit('snapshot',live.snapshot);assert.equal(routes.inspect(actor,plan.program_id)?.phase,arrived?'complete':'interrupted');assert.equal(sent.length,1);
     }finally{routes.close();live.close();}
   }
 });
@@ -209,11 +209,12 @@ test('relative arrival tracks the native active point; only the station owner ca
     assert.deepEqual(moves[0],{kind:1,navigation_policy:1,relative_waypoint:{reference_actor_id:otherActor,bearing_deg:90,distance_nmi:2,rotate_with_reference:false,hold_station:true}});
     const advance=(seq:number,pos:typeof destination,projected?:typeof destination)=>{const s=sight(seq,pos,[task('external'),task('mine')]);Object.assign(s.own_units[0],{platform_controls:{active_waypoint:projected}});live.snapshot=s;live.emit('snapshot',s);};
     const west={latitude_deg:50,longitude_deg:4},east={latitude_deg:50,longitude_deg:6};
-    advance(2,west,destination);advance(3,destination,east);advance(4,east);assert.equal(routes.status(1,holdPlan.program_id)?.phase,'waiting');
-    advance(5,east,east);assert.equal(routes.status(1,holdPlan.program_id)?.phase,'holding');assert.equal(moves.length,1);
-    assert.throws(()=>routes.releaseStation(2,holdPlan.program_id,link),/No current held station/);
-    routes.releaseStation(1,holdPlan.program_id,link);await Promise.resolve();advance(6,east,east);
-    assert.equal(routes.status(1,holdPlan.program_id)?.phase,'complete');assert.deepEqual(moves.slice(1),[{kind:3,target_task_id:'mine'}]);
+    advance(2,west,destination);advance(3,destination,east);advance(4,east);assert.equal(routes.inspect(actor,holdPlan.program_id)?.phase,'waiting');
+    advance(5,east,east);assert.equal(routes.inspect(actor,holdPlan.program_id)?.phase,'holding');assert.equal(moves.length,1);
+    routes.handoff(actor,2,'Relief');assert.equal(moves.length,1);assert.equal(routes.activeReport(actor)?.native_task_id,'mine');
+    assert.throws(()=>routes.releaseStation(1,actor,holdPlan.program_id,link),/No current held station/);
+    routes.releaseStation(2,actor,holdPlan.program_id,link);await Promise.resolve();advance(6,east,east);
+    assert.equal(routes.inspect(actor,holdPlan.program_id)?.phase,'complete');assert.deepEqual(moves.slice(1),[{kind:3,target_task_id:'mine'}]);
   }finally{routes.close();live.close();}
 });
 
@@ -241,7 +242,7 @@ test('a delegated follower holds one native relative task as the reference moves
     assert.deepEqual(nav.relative_waypoint,{reference_actor_id:otherActor,bearing_deg:90,distance_nmi:2,rotate_with_reference:true,hold_station:true});
     queue.splice(1,0,relativeTask);await bridge.receipt(feedback(nav,3,relativeTask,1,'native_waypoint_task_admitted'));await groupReply;
     const report=live.chat.find(x=>x.thread==='Survey'&&x.text==='read_player_report')!.data!.result;
-    assert.deepEqual(report.own_units.map((u:Row)=>u.id),[actor]);assert.deepEqual(report.relative_reference_ids,[actor,otherActor]);
+    assert.deepEqual(report.own_units.map((u:Row)=>u.id),[actor,otherActor]);assert.deepEqual(report.relative_reference_ids,[actor,otherActor]);
     const status=()=>live.chat.filter(x=>x.thread==='Survey'&&x.text==='waypoint_program').at(-1)?.data;
     // The fixture supplies the game's changing projection and follower observations. The host
     // must use that reported projection, even while the reference turns; it never calculates steering.

@@ -65,7 +65,42 @@ namespace SeaPowerAi.Experiment.Tests
             Guided();
             SurfaceSalvos();
             MainGunAndNavigation();
+            AirDefensePrecedence();
             Console.WriteLine("Surface engagement checks passed (authored native doubles; no game, firing or model claim).");
+        }
+        private static void AirDefensePrecedence()
+        {
+            var (ship,contact,source,_,scene,actor,_)=World(NativeSurfaceEngagement.PlatformMode);
+            var native=new NativeSurfaceEngagement(Assembly.GetExecutingAssembly(),source,deferToAirDefense:true);
+            var side=SeaPower.Globals._playerTaskforce!;
+            var incoming=new SeaPower.Missile {Owned=false};
+            contact.AllowExecutionTargetRead=true;
+            contact.ExecutionTarget=new SeaPower.Aircraft {Owned=false};
+            var ammo=new SeaPower.Ammunition {_ap=new SeaPower.AmmunitionParameters {_targetType=SeaPower.Ammunition.Target.AAW}};
+            ship.AmmunitionNameToAmmunitionDictionary.Add("authored-air",ammo);ship.AmmunitionAmountDictionary.Add("authored-air",8);
+            string weapon=Array.Find(native.CaptureWeapons(scene,actor).Entries,w=>w.AlsoAirDefense)!.WeaponId;
+            var queued=new SeaPower.EngageTask("authored-air",incoming,ship,2,1,true,false);
+            ship._currentEngageTasks.Add(queued);
+            void Busy(string phase)
+            {
+                var row=source.Capture().Observation!;native.ProjectCapabilities(row);
+                Check(ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(row)).OwnUnits[0].AirDefenseBusy==true,"reported air defense is busy: "+phase);
+                Check(!native.TryStart(scene,actor,"track-7001",weapon,2,out string task,out string reason) &&
+                    reason=="native_air_defense_busy" && task=="" && native.RequestsIssued==0 && ship.EngagementAddCalls==0,
+                    "new air order against a different target is skipped without mutating native work: "+phase);
+            }
+            Busy("queued");Check(ReferenceEquals(ship._currentEngageTasks[0],queued),"native request is preserved");
+            ship._currentEngageTasks.Clear();
+            var mount=new SeaPower.WeaponSystem {_takenEngageTask=queued};ship._obp._weaponSystems.Add(mount);
+            Busy("mount handoff");Check(ReferenceEquals(mount._takenEngageTask,queued),"native mount work is preserved");
+            ship._obp._weaponSystems.Clear();
+            var shot=new SeaPower.Missile {_isLaunched=true,_launchPlatform=ship,_currentIntendedTargetObject=incoming,_ap=ammo._ap};
+            side._taskforceWeapons.Add(shot);Busy("interceptor in flight");
+            contact.ExecutionTarget=new SeaPower.Vessel {Owned=false};
+            Check(native.TryStart(scene,actor,"track-7001",weapon,1,out var surface,out _) && native.TryRelease(surface,out _),"air defense does not block a surface request using the same store");
+            contact.ExecutionTarget=new SeaPower.Aircraft {Owned=false};
+            shot._launchPlatform=new SeaPower.Vessel();
+            Check(native.TryStart(scene,actor,"track-7001",weapon,2,out var air,out _) && native.TryRelease(air,out _),"another platform's interceptor does not block this platform");
         }
         private static void MainGunAndNavigation()
         {
@@ -265,6 +300,7 @@ namespace SeaPower
 {
     public sealed class ObjectBaseParameters
     {
+        public readonly System.Collections.Generic.List<WeaponSystem> _weaponSystems=new System.Collections.Generic.List<WeaponSystem>();
         public readonly System.Collections.Generic.List<WeaponSystemGun> _gunWeapons=new System.Collections.Generic.List<WeaponSystemGun>();
         public readonly System.Collections.Generic.List<WeaponSystemChaff> _chaffWeapons=new System.Collections.Generic.List<WeaponSystemChaff>();
         public readonly System.Collections.Generic.List<SensorSystem> _visualSensors=new System.Collections.Generic.List<SensorSystem>();
@@ -323,6 +359,9 @@ namespace SeaPower
     public class WeaponSystem
     {
         public bool _executingEngageTask;public int _alignmentUID,EndCalls;
+        public bool _isAutoEngaging;
+        public ObjectBase? _targetObject;
+        public EngageTask? _takenEngageTask;
         public void EndEngageTask(bool endAlignment) {EndCalls++;_executingEngageTask=false;}
     }
     public sealed class WeaponSystemGun : WeaponSystem {}
@@ -384,9 +423,17 @@ namespace SeaPower
         public readonly int _uid=++nextUid;
         public int _shotsToFire;public readonly bool Auto,Formation;public readonly UnityEngine.Vector3 Target;
         public readonly ObjectBase? NativeTarget;
+        public ObjectBase? _targetObject=>NativeTarget;
         public EngageTask(string ammunition,UnityEngine.Vector3 target,ObjectBase actor,int shots,int priority,bool auto,bool formation)
         {_shotsToFire=shots;Target=target;Auto=auto;Formation=formation;}
         public EngageTask(string ammunition,ObjectBase target,ObjectBase actor,int shots,int priority,bool auto,bool formation)
         {_shotsToFire=shots;NativeTarget=target;Auto=auto;Formation=formation;}
     }
+    public class WeaponBase : ObjectBase
+    {
+        public bool _isLaunched;
+        public ObjectBase? _launchPlatform,_currentIntendedTargetObject;
+        public AmmunitionParameters _ap=new AmmunitionParameters();
+    }
+    public sealed class Missile : WeaponBase {}
 }

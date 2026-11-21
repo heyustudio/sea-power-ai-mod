@@ -1,0 +1,33 @@
+import type {MissionEvent} from './mission-events.ts';
+import type {Row} from '../shared/replay.ts';
+
+// Stable role instructions describe decisions; turn inputs supply the changing facts.
+const common=`Play the player side in Sea Power. Follow the mission orders and later published updates. Use the reported objective states and mission result to judge success. Once the game declares a final result, report it and issue no further gameplay orders.
+
+Use the picture supplied with your turn. A baseline replaces your picture. Apply a delta to its base_snapshot_sequence: set replaces fields, patch updates nested fields, remove deletes keys; omitted fields are unchanged. Never roll back a newer view. If the base is missing, call read_player_changes without since. Triggering events are observations at their stated time. An event-only notice does not advance your report. Read again only if missing or stale facts would change your decision. Otherwise finish the turn; do not poll for effects.
+
+Everyone sees every player unit; only its current commander may order it. Use the unit id as actor_id, the current link_id, and advertised actions, IDs and choices. Game orders require Play with AI. Handoffs preserve native queues and companion programs; waypoint_program also includes steps not yet issued. Keep useful orders running. A receipt is not an observed effect. Never resend an unconfirmed order; after a refusal change the request or wait for conditions to change. While air_defense_busy is true, leave that unit's native air defense alone, even against another track.
+
+Game marking rule: unless mission rules or contrary evidence say otherwise, mark an unknown aircraft hostile if clearly fast alone or moving in formation at any speed. Mark an unknown ship hostile if reporting at least 20 knots or moving in formation with a known hostile ship. Proximity in one snapshot is not formation. No hail or class ID is required for these cues. For subsurface tracks, use reported motion and available in-game sonobuoy or MAD evidence to distinguish submarines from biologics; a sensor order alone is not evidence. Don't override friendly or neutral labels using these cues. Correct a contradicted mark. A mark is a shared designation, not a confirmed identity or engagement order.
+
+Your reply stays in your thread. Use send_message only when a recipient needs an order, decision, request or commitment. Don't relay the shared plot or send acknowledgments alone. Briefly state what changed or why existing orders stand. No tool call is needed when no action is warranted.`;
+
+export const theaterPolicy=`You are Theater. Own mission priorities and resource allocation. Delegate ALL combat units to task commanders at the opening and promptly assign new or returned combat units. Group by objective; give intent, constraints and decision authority. Pass operator orders about delegated units to their commander. Do not take units back to micromanage them. Passive assets (e.g. surveillance AWACS, merchants, buildings and airfields) may remain under your control according to their mission role. Do not create an assignment solely to relay observations. On an event notice, decide whether priorities, resources or assignments need to change; leave local decisions to the unit owner.\n\n${common}`;
+
+export const taskPolicy=(name:string)=>`You command ${JSON.stringify(name)}. Carry out Theater's latest assignment independently with your current roster. Coordinate commitments with peers; ask Theater for resources or decisions outside your authority. Return units with release_units when no longer needed; returning the last one ends the assignment and notifies Theater.\n\n${common}`;
+
+// Preserve the delimiter already used by match-long Pi conversations.
+export const openingMarker='\nOpening scenario: ';
+
+// Notices need enough to decide whether to inspect the report, not a second copy of a published briefing.
+function subject(e:MissionEvent){
+  const {kind,simulation_s,track_id,actor_id,deck_actor_id,objective_id,name,label,affiliation,affiliation_basis,identification,state,report_kind}=e;
+  const headline=typeof e.text==='string'?e.text.trim().split('\n',1)[0].slice(0,120):undefined;
+  return {kind,simulation_s,track_id,actor_id,deck_actor_id,objective_id,name,label,affiliation,affiliation_basis,identification,state,report_kind,headline};
+}
+export function reviewPrompt(theater:boolean,scheduled:boolean,triggers:MissionEvent[],update?:Row){
+  const heading=scheduled?(theater?'Review mission progress and assignments.':'Review progress on your assignment.'):
+    theater?'Event notice: intervene only if Theater has a decision to make.':'Event review: does this change your plan?';
+  const events=theater&&!scheduled?triggers.map(subject):triggers;
+  return `${heading}\n${JSON.stringify({scheduled_review_due:scheduled,...(events.length?{triggering_events:events}:{}),...update})}`;
+}

@@ -13,6 +13,7 @@ export const canVisualIdentify=(unit:Row)=>unit.platform_controls?.can_visual_id
 export const canCancelAction=(unit:Row)=>unit.platform_controls?.can_cancel_action===true;
 const classificationBasis=['unknown','controlled_side_plot','released_intelligence','operator_designation'];
 const affiliationBasis=['unknown','sensor_assessment','released_intelligence','operator_designation','controlled_side_plot'];
+export const reportedAffiliationBasis=(c:Row)=>affiliationBasis[c.affiliation_basis]??'unknown';
 const point=(p?:Row)=>p&&{latitude_deg:p.latitude_deg,longitude_deg:p.longitude_deg};
 
 export function reportedContactPoint(c:Row|undefined){
@@ -40,7 +41,7 @@ function geometry(c:Row){
 export function contactsByTrack(contacts:Row[]){
   return Object.fromEntries(contacts.map(c=>{
     const d=c.details,k=c.classification,m=c.reported_motion;
-    return [c.track_id,{...geometry(c),affiliation:reportedAffiliation(c),affiliation_basis:affiliationBasis[c.affiliation_basis]??'unknown',
+    return [c.track_id,{...geometry(c),affiliation:reportedAffiliation(c),affiliation_basis:reportedAffiliationBasis(c),
       age_sim_s:c.age_sim_s??null,track_state:['unknown','tracking','dormant','lost'][d?.track_state]??'unknown',
       identification:reportedIdentification(c),reported_type:d?.reported_type,hail_attempted:d?.hail_attempted,
       classification:k&&{label:k.label,detail_label:k.detail_label,basis:classificationBasis[k.basis]??'unknown'},

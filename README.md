@@ -10,6 +10,22 @@ The original Python implementation and CLI are in the [MVP archive](archive/mvp-
 
 **Commander threads.** The live panel opens with Theater’s conversation and its message composer. Expand any task commander by name to read that thread; each opens and closes independently. A row labeled `replying…` shows public reply text as it arrives. The completed reply replaces that row and is saved once in the match recording.
 
+Both roles receive the same frozen opening briefing and initial orders, including task commanders created after a reconnect. Later published orders arrive in the live reports. A task’s new assignment supplies its roster, intent and shared baseline; changing the assignment supplies the new roster and intent. An identical roster and order do not wake it again. Ordinary replies stay in their thread; use `send_message` for an addressed request or decision.
+
+**Shared picture, one commander per unit.** Theater and every task commander see the same detailed player-side units, assignments, native orders, companion programs and observations. Each conversation has its own change cursor. Theater’s `assign_group` transfers command immediately, even for a unit with orders in progress. `release_units` hands units back to Theater and ends the assignment if none remain. A transfer sends no game order, replays nothing and does not interrupt native queues or companion programs. Use messages for orders, requests and commitments, not plot summaries.
+
+**Review intervals.** Theater’s first automatic review waits until 30 simulated seconds into the mission. Events collected during that opening can be included in the first review, but don’t wake Theater early. An explicit operator prompt can still start a turn sooner. Set recurring intervals separately in **Profiles → Review interval (simulated seconds)**: Theater defaults to 300 seconds (5 minutes); task commanders default to 30 seconds. Saved profiles apply to the next mission and stay with that match on reconnect. Peer messages and event-only wakes do not postpone routine reviews.
+
+**Automatic updates.** Scheduled reviews push a player-side baseline or delta to both roles. Event-only Theater wakes carry just the triggering facts, without moving the report cursor; Theater can fetch the picture or ignore the notice. Task commanders also receive a player-side update on event wakes. If an event and a scheduled review coincide, the host sends one prompt with both. New mission reports, objectives and significant contact changes can wake both roles; unit events usually go to the current commander. Repeated snapshots don’t resend the same event, and a busy commander gets a batch rather than a turn per event.
+
+Use a supplied update directly. For an on-demand refresh pass the last report’s `snapshot_sequence` to `read_player_changes`. A full read also resets that conversation’s cursor: the next delta updates that full picture (`own_units` indexed by `id` becomes `units`). If the base was lost, omit `since` for a fresh baseline. A notice alone is never a base.
+
+**Combat delegation.** Theater’s instructions require assigning all combat units to task commanders and leaving tactical decisions to them. Theater sets objectives, priorities and resource allocations. Passive or support assets such as surveillance AWACS, merchant ships and facilities may stay under Theater when appropriate to their mission role.
+
+**Direct tools.** Each unit’s `available_actions` lists tool names suggested by the current report; use each tool’s schema and the unit’s reported choices and IDs. Seeing another commander’s tools and unit state does not grant authority to issue orders for it. The **Catalog** tab remains the full audit, including unsupported native paths; commanders don’t need a catalog lookup before acting.
+
+**Native air defense.** When a unit already has air-target work in its game queue, on a weapon mount, or with an interceptor in flight, `air_defense_busy` is true. The companion bridge skips a new air-target request from that same unit, even against another track, and returns `native_air_defense_busy` without touching the ongoing engagement. This does not block another unit or orders against non-air targets, and does not change stock salvo size.
+
 A prompt labeled `queued` is waiting in Pi’s inbox. The same row changes to `placed` once Pi adds that input to the commander’s conversation. Replay labels each prompt with its recorded sender and recipient (for example, `Operator → Theater` or `Survey → Theater`). The row and its inspector show that submission’s placement at the playhead, including when seeking backward. Older recordings without placement evidence show `placement not recorded`.
 
 Replay tool rows show the recorded name, such as `Tool · assign_group`. Select a row to inspect that call’s original record. A call without a recorded name is labeled `Tool name not recorded`.
@@ -25,6 +41,8 @@ On the live chart and in snapshot replay, a bearing sector appears as a dashed f
 **Radio identification.** `radio_identify` takes the assigned caller’s `actor_id`, current `link_id`, and `track_ids` (one to eight distinct IDs from `contacts`). The caller must report `can_radio_identify`; a bearing-only track can be hailed. A hail can disclose the caller. The tool returns the native receipt and its per-track `radio_results`; a `reply_received` outcome does not establish a contact’s identity or affiliation. Check the subsequent player-side plot for those facts.
 
 **Mark a contact.** `mark_contact` takes an assigned unit’s `actor_id`, the current `link_id`, a `track_id` from `contacts`, and `affiliation` (`friendly`, `neutral`, or `hostile`). The unit must report `can_mark_contact`. The mark applies to the shared player-side plot. The tool returns the requested label and native receipt; check `contacts[track_id].affiliation` in a later report for the observed label.
+
+Both roles are prompted to mark unknown in-game tracks hostile when they meet the gameplay criteria: a clearly fast lone aircraft, aircraft moving in formation at any speed, a surface ship at 20 knots or more, or a ship moving in formation with a known hostile. Mission rules and contrary evidence take precedence. For subsurface tracks, use reported movement and available in-game sensor evidence to distinguish possible submarines from biologics. The host does not classify tracks automatically, and a mark is not an engagement order.
 
 **Visual identification.** `visual_identify` takes the assigned unit’s `actor_id`, current `link_id`, and a `track_id` with a current `position_estimate`. The unit must still report `can_visual_identify` when the order is sent. The receipt acknowledges the order; `contacts[track_id].identification` in later player-side reports shows any observed change.
 
@@ -42,17 +60,17 @@ On the live chart and in snapshot replay, a bearing sector appears as a dashed f
 
 **Unit doctrine.** When an assigned unit reports `can_set_doctrine`, call `set_doctrine` with its `actor_id`, the current `link_id`, and `value` set to `hold`, `tight`, or `free`. The tool returns the native receipt. `read_player_report` and `read_player_changes` expose the unit’s `observed_doctrine` from game telemetry (`null` when unreported).
 
-**Stock inventory and task orders.** `issue_native_order` takes `actor_id`, `link_id`, and an `order` object. Use the current unit’s `weapons`, capability and `active_tasks` from the player report. The following variants use the existing bridge:
+**Stock inventory and task orders.** Call `engage_target`, `deploy_store` or `release_owned_task` directly with `actor_id` and `link_id`. Select IDs from the unit’s `weapons` and `active_tasks` in the current report. The first two tools take a typed `order` object:
 
-| `order.op` | Other fields |
-|---|---|
-| `attack` | `track_id` (stock game selection) |
-| `engage_contact` | `track_id`, `weapon_id`, `rounds` |
-| `engage_point` | `destination`, `weapon_id`, `rounds` |
-| `launch_weapon` | `weapon_id` (one fitted untargeted expendable) |
-| `drop_sonobuoy_at_waypoint` | `destination`, `weapon_id` (eligible aircraft) |
-| `release_owned_task` | `task_id` from that actor’s current owned tasks; use a running waypoint program’s own release step for its handle |
-| `engage_estimate` | `track_id`, `weapon_id`, `rounds: 1`; only when the legacy point profile advertises this capability |
+| Tool | `order.op` | Other fields |
+|---|---|---|
+| `engage_target` | `attack` | `track_id` (stock game selection) |
+| `engage_target` | `engage_contact` | `track_id`, `weapon_id`, `rounds` |
+| `engage_target` | `engage_point` | `destination`, `weapon_id`, `rounds` |
+| `engage_target` | `engage_estimate` | `track_id`, `weapon_id`, `rounds: 1`; legacy capability only |
+| `deploy_store` | `launch_weapon` | `weapon_id` (one fitted untargeted expendable) |
+| `deploy_store` | `drop_sonobuoy_at_waypoint` | `destination`, `weapon_id` (eligible aircraft) |
+| `release_owned_task` | — | `task_id` as a direct argument; use the program’s own release/stop for its handle |
 
 Point references resolve against the current snapshot. The receipt contains the game’s task handle when one was admitted. Later `active_tasks`, `own_weapons_in_flight`, `recent_store_events` and objective reports supply separate evidence about what happened.
 
@@ -86,7 +104,9 @@ Point references resolve against the current snapshot. The receipt contains the 
 ]
 ```
 
-The host runs the sequence while the agent is free to do other work. `radius_nmi` uses the unit’s observed distance to its waypoint; omit it to wait for confirmed native arrival. Release uses the task handle from the named navigation result and skips cancellation if native feedback confirms the task was already retired. The owner can inspect `waypoint_program_status` without restarting the route. An unfinished program reopened on a new attachment is reported as unknown and is not resent.
+The host runs the sequence while the agent is free to do other work. `radius_nmi` uses the unit’s observed distance to its waypoint; omit it to wait for confirmed native arrival. Release uses the task handle from the named navigation result and skips cancellation if native feedback confirms the task was already retired. A unit’s `waypoint_program` is companion-side intent, distinct from its native queue. Inspect it in the report or by `waypoint_program_status(actor_id, program_id)`. An unfinished program reopened on a new attachment is reported as unknown and is not resent.
+
+The current commander can stop the program with `stop_waypoint_program(actor_id, program_id, link_id)` or submit a new `program_id` with `replace_program_id` pointing to the current one. A pure wait stops without sending a native command. If an order is in flight or the program still holds a native waypoint, the host waits for the receipt and releases only the exact retained handle before starting the replacement. Other native orders are left alone. If cleanup is unconfirmed, inspect the result and the current native queue rather than resending.
 
 `wait.until` tests the current player-side snapshot. `waypoint_program_status` shows the pending condition. Select published IDs when submitting; if evidence disappears, the program keeps waiting. The first match advances that step once, without another model call.
 
@@ -107,7 +127,7 @@ For `{"kind":"contact_estimate","track_id":"track-9"}`, choose a player-side tra
 {"op":"navigate","result":"station","destination":{"kind":"relative_actor","reference_actor_id":"actor-2","bearing_deg":90,"distance_nmi":2,"bearing_frame":"heading","hold_station":true}}
 ```
 
-Choose a different unit from `relative_reference_ids`. It may belong to another group: only the follower receives an order. `true` fixes the bearing on the chart; `heading` rotates the offset with the reference. Sea Power updates the target of the same relative task as the reference moves. A relative `wait_arrival` requires a radius and compares against the follower’s current native `active_waypoint`; a missing target leaves the wait pending. End the program with a station hold to follow until `release_held_station(program_id, link_id)` or loss of the reference. On reference loss the host waits for the broker’s exact-task cleanup receipt.
+Choose a different unit from `relative_reference_ids`. It may belong to another group: only the follower receives an order. `true` fixes the bearing on the chart; `heading` rotates the offset with the reference. Sea Power updates the target of the same relative task as the reference moves. A relative `wait_arrival` requires a radius and compares against the follower’s current native `active_waypoint`; a missing target leaves the wait pending. End the program with a station hold to follow until `release_held_station(actor_id, program_id, link_id)` or loss of the reference. On reference loss the host waits for the broker’s exact-task cleanup receipt.
 
 ### Live chart on Linux / Proton
 

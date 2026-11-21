@@ -338,6 +338,7 @@ namespace SeaPower
         public int Side {get;set;}=1;
         public Unity.Entities.Entity Entity {get;}=new Unity.Entities.Entity(10);
         public IList _taskforceUnits=new ArrayList();
+        public IList _taskforceWeapons=new ArrayList();
         public PlottingTable PlottingTable=new PlottingTable();
     }
     public sealed class PlottingTable
@@ -396,6 +397,7 @@ namespace SeaPower
         public UnitFormation? Formation {get;set;}
         public bool IsFormationLeader=>ReferenceEquals(Formation?.LeaderStation?.UnitObject,this);
         public bool IsDestroyed {get;set;}
+        public bool isAirTarget()=>this is Aircraft or Helicopter or Missile;
         public bool IsLanding {get;set;}
         public string _flightDeckState="";
         public ObjectBase? HomeBase;

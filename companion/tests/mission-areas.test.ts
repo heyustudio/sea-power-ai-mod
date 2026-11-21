@@ -26,7 +26,7 @@ test('a later order resolves to a published area whose moving center does not es
         case 1:await bridge.observation(frame(2));return call('read_player_report');
         case 2:{const order=packet.mission_reports[0].text;
           resolved=Object.entries<Row>(packet.mission_areas.by_id).find(([,area])=>area.label&&order.includes(area.label))?.[0];
-          return call('read_player_changes',{since:1});}
+           return call('read_player_changes',{since:packet.snapshot_sequence});}
         case 3:await bridge.observation(frame(3));return call('read_player_changes',{since:2});
         case 4:return call('read_player_report');
         default:return fauxAssistantMessage('Area update read.');
@@ -36,7 +36,8 @@ test('a later order resolves to a published area whose moving center does not es
     theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Resolve the area in the later order.','area-fixture');await done;
     const [opening,order,orderDelta,update,full]=received;assert.deepEqual(opening.battlefield_baseline.state.mission_reports,[]);
     assert.equal(resolved,'area-7');assert.deepEqual(order.mission_areas.by_id[resolved],{label:'Glass Cove',center:before,moving:true,completed:false});
-    assert.deepEqual(orderDelta.battlefield_delta.state_changes,{set:{mission_reports:order.mission_reports}});
+    assert.equal(orderDelta.battlefield_delta.base_snapshot_sequence,order.snapshot_sequence);
+    assert.deepEqual(orderDelta.battlefield_delta.state_changes,{}); // Full read at 2 already supplied the new order.
     assert.deepEqual(update.battlefield_delta.state_changes,{patch:{mission_areas:{patch:{by_id:{patch:{[resolved]:{patch:{center:{set:{longitude_deg:4}}}}}}}}}});
     const area=full.mission_areas.by_id[resolved];assert.deepEqual(area.center,full.own_units[0].position);assert.equal(area.completed,false);assert.equal(full.objectives[0].state,1);
     t.diagnostic('Later order “Proceed to Glass Cove.” resolved to area-7. Only center longitude changed (3° → 4°). Center coincided with the stationary boat; area incomplete, survey objective active.');

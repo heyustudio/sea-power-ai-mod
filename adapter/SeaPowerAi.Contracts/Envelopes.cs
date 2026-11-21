@@ -123,6 +123,7 @@ public sealed class OwnUnitObservation : StrictMessage
     [DataMember(Name="surface_weapons",EmitDefaultValue=false)] public SurfaceWeapons? SurfaceWeapons {get;set;}
     [DataMember(Name="engage_estimate",EmitDefaultValue=false)] public ActionCapability? EngageEstimate {get;set;}
     [DataMember(Name="engage_contact",EmitDefaultValue=false)] public ActionCapability? EngageContact {get;set;}
+    [DataMember(Name="air_defense_busy",EmitDefaultValue=false)] public bool? AirDefenseBusy {get;set;}
     [DataMember(Name="radio_identify",EmitDefaultValue=false)] public ActionCapability? RadioIdentify {get;set;}
     [DataMember(Name="platform_controls",EmitDefaultValue=false)] public PlatformControls? PlatformControls {get;set;}
     [DataMember(Name="tactical_state",EmitDefaultValue=false)] public UnitTacticalState? TacticalState {get;set;}

@@ -5,16 +5,17 @@ import type {Row} from '../shared/replay.ts';
 
 // The MVP's finite game orders share one inventory, wire path, and native task lifecycle.
 const track=str(),weapon=str(),rounds=int({minimum:1,maximum:32});
-export const nativeOrder=union([
+export const targetOrder=union([
   obj({op:lit('attack'),track_id:track}),
   obj({op:lit('engage_contact'),track_id:track,weapon_id:weapon,rounds}),
   obj({op:lit('engage_estimate'),track_id:track,weapon_id:weapon,rounds:lit(1)}),
   obj({op:lit('engage_point'),destination:pointRef,weapon_id:weapon,rounds}),
+]);
+export const storeDeployment=union([
   obj({op:lit('launch_weapon'),weapon_id:weapon}),
   obj({op:lit('drop_sonobuoy_at_waypoint'),destination:pointRef,weapon_id:weapon}),
-  obj({op:lit('release_owned_task'),task_id:str()}),
 ]);
-export type NativeOrder=Static<typeof nativeOrder>;
+export type NativeOrder=Static<typeof targetOrder>|Static<typeof storeDeployment>|{op:'release_owned_task';task_id:string};
 export type StoreBody={kind:4|5;rounds:number;weapon_id?:string;track_id?:string;waypoints?:[Point]}|
   {kind:1;navigation_policy:1;sonobuoy_weapon_id:string;waypoints:[Point]}|{kind:3;target_task_id:string};
 

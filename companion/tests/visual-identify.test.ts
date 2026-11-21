@@ -37,7 +37,7 @@ test('assigned visual identification rechecks the plot fix, observes identificat
         case 5:await bridge.observation(frame(4));return identify(current);
         case 6:return call('read_player_changes');
         case 7:await bridge.observation(frame(5));return call('read_player_report');
-        case 8:await bridge.observation(frame(6));return call('read_player_changes',{since:4});
+        case 8:await bridge.observation(frame(6));return call('read_player_changes',{since:5});
         case 9:return cancel(peer); // Cancellable but not assigned to this conversation.
         case 10:return cancel();
         case 11:await bridge.observation(frame(7));return cancel(); // No current cancellable action.
