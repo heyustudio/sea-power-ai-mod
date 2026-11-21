@@ -1,4 +1,5 @@
 import type {Row} from '../shared/replay.ts';
+import {activeSonarGroup} from './sonar-mode.ts';
 
 export const powerStates=['on','off'] as const;
 export type PowerState=typeof powerStates[number];
@@ -8,7 +9,7 @@ export const isRadarRole=(id:string):id is RadarRole=>radarRoles.some(role=>role
 
 export function isSensorPowerId(id:string):id is `sensor-${string}`{
   // The active-sonar group uses on/off for mode, not power.
-  return id!=='sensor-group-active-sonar'&&/^sensor-(?:group-[\w-]+|(?:tow-)?\d+)$/.test(id);
+  return id!==activeSonarGroup&&/^sensor-(?:group-[\w-]+|(?:tow-)?\d+)$/.test(id);
 }
 
 function powerSettings(unit:Row,accepts:(s:Row)=>boolean):Record<string,{label:string;observed_power:string;choices:PowerState[]}>|null{
