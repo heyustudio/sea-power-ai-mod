@@ -2,6 +2,7 @@ import {EventEmitter} from 'node:events';import {createWriteStream,type WriteStr
 import {readdir,readFile,link,rm,writeFile,stat,mkdir,realpath} from 'node:fs/promises';import {join,resolve,sep} from 'node:path';import {homedir} from 'node:os';import {randomUUID} from 'node:crypto';
 import {receiveBridge} from './wire.ts';import type {Row} from '../shared/replay.ts';
 import type {ChatLine} from './theater.ts';
+import {PendingOrders,matchIdForProfile,reconnectTrace} from './match-files.ts';
 
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(homedir(),'.local/share/Steam/steamapps/common/Sea Power'));
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number};
@@ -24,14 +25,17 @@ export class LiveSession extends EventEmitter{
   private wire?:Awaited<ReturnType<typeof receiveBridge>>;private trace?:WriteStream;private traceGap=0;
   chat:ChatLine[]=[];
   playEnabled=false;
+  private journal?:PendingOrders;
+  pendingRecovery:Row[]=[];
   private outstanding=new Map<string,(r:Row)=>void>();
-  async setUnitSpeed(session:string,actor:string,knots:number,thread:string):Promise<Row>{
+  async setUnitSpeed(session:string,actor:string,knots:number,thread:string,linkId:string):Promise<Row>{
     const row=this.snapshot,unit=row?.own_units.find((u:Row)=>u.actor_id===actor);
-    if(!this.playEnabled||!this.wire||!row||this.state.session!==session||row.simulation_rate===0||Date.now()-(this.state.capturedAt??0)>10000)throw Error('Live command session is not ready');
+    if(!this.playEnabled||!this.wire||!row||this.state.session!==session||linkId!==row.session_id||row.simulation_rate===0||Date.now()-(this.state.capturedAt??0)>10000)throw Error('Live command session is not ready; read a fresh report');
     if(unit?.speed?.availability!==2||!Number.isFinite(knots))throw Error('Speed control unavailable for this unit');
     if(this.outstanding.size>=4)throw Error('Native command queue busy');
     const id=randomUUID();const command:Row={command_id:id,actor_id:actor,kind:2,speed_knots:knots,max_snapshot_wall_age_ms:10000,source_snapshot_sequence:row.snapshot_sequence,valid_until_sim_s:row.simulation_s+30};
     for(const k of ['schema_version','session_id','scene_generation','objective_generation','execution_profile_id'])command[k]=row[k];
+    if(!this.journal)throw Error('No current match journal');this.journal.issue(id,{actor_id:actor,thread,speed_knots:knots,session_id:linkId,simulation_s:row.simulation_s});
     const reply=new Promise<Row>(yes=>this.outstanding.set(id,yes));
     this.record({event:'command_sent',thread,simulation_s:row.simulation_s,command});
     try {this.wire.sendCommand(command);}catch(e){this.outstanding.delete(id);throw e;}
@@ -68,11 +72,12 @@ export class LiveSession extends EventEmitter{
     if(kind===1){if(row.game_assembly_sha256!==stockHash||row.role!==1||!row.controlled_side_id)throw Error('unexpected game profile');this.profile=row;return;}
     if(kind===2){if(!this.profile||row.execution_profile_id!==this.profile.profile_id||!Number.isFinite(row.simulation_s)||!Array.isArray(row.own_units)||!Array.isArray(row.contacts))throw Error('observation without current player profile');
       if(!missionStarted(row,this.snapshot)){if(this.state.phase!=='briefing')this.setState({phase:'briefing'});return;}
-      if(!this.trace&&!this.snapshot){this.chat=[];const session=randomUUID();const out=createWriteStream(join(this.data,'matches',session+'.jsonl'),{flags:'wx',mode:0o600});this.trace=out;
+      if(!this.trace&&!this.snapshot){this.chat=[];const session=matchIdForProfile(this.profile),dir=join(this.data,'matches'),path=join(dir,session+'.jsonl');const resumed=reconnectTrace(path);const out=createWriteStream(path,{flags:'a',mode:0o600});this.trace=out;
+        this.journal=new PendingOrders(dir,session);this.pendingRecovery=this.journal.uncertain();
         out.on('error',()=>{if(this.trace===out){this.trace=undefined;this.setState({error:'Recording unavailable; live view continues'});}});
-        this.record({terra_trace_format:1,event:'companion_session',title:this.state.title,side:this.profile.controlled_side_id});this.setState({session});}
+        this.record({terra_trace_format:1,event:resumed?'companion_reattach':'companion_session',title:this.state.title,side:this.profile.controlled_side_id,wire_session:row.session_id,uncertain_orders:this.pendingRecovery,simulation_s:row.simulation_s});this.setState({session,error:undefined});}
       this.snapshot=row;this.record(row);this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};this.emit('snapshot',row);return;}
-    if(kind===4){this.record(row);this.emit('receipt',row);if(row.stage>2){this.outstanding.get(row.command_id)?.(row);this.outstanding.delete(row.command_id);}}
+    if(kind===4){this.record(row);this.emit('receipt',row);if(row.stage>2){this.journal?.settle(row.command_id);this.outstanding.get(row.command_id)?.(row);this.outstanding.delete(row.command_id);}}
     if(kind===5){this.record(row);this.snapshot=undefined;this.profile=undefined;this.trace?.end();this.trace=undefined;this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined});}
   }
 }

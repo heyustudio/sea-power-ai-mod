@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,readFile,rm,writeFile,appendFile} from 'node:fs/promises';
+import {join} from 'node:path';import {tmpdir} from 'node:os';import {randomUUID} from 'node:crypto';
+import {matchIdForProfile,freezeProfiles,reconnectTrace,PendingOrders} from '../host/match-files.ts';
+import {defaults} from '../shared/settings.ts';
+
+test('a fresh host keeps the verified match profile, marks a lost receipt unknown and appends after a torn trace line',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-recover-'));try{
+    const id=randomUUID(),order=randomUUID(),profile={native_settings:[{code:'companion_match_id',known:true,value:id}]};
+    assert.equal(matchIdForProfile(profile),id);assert.notEqual(matchIdForProfile({}),matchIdForProfile({}));
+    const first=freezeProfiles(dir,id,defaults);const altered=structuredClone(defaults);altered.theater.model=altered.subagents.model;
+    assert.deepEqual(freezeProfiles(dir,id,altered),first);
+    const writer=new PendingOrders(dir,id);writer.issue(order,{actor_id:'A',session_id:'old-link'});
+    // The game accepted the call, but the original host did not receive a result.
+    const recovered=new PendingOrders(dir,matchIdForProfile(profile));
+    assert.deepEqual(recovered.uncertain(),[{command_id:order,actor_id:'A',session_id:'old-link',outcome:'unknown_after_disconnect'}]);
+    const otherMatch=new PendingOrders(dir,randomUUID());assert.deepEqual(otherMatch.uncertain(),[]);
+    const path=join(dir,id+'.jsonl');await writeFile(path,'{"before":1}\n{"broken":');assert.ok(reconnectTrace(path));await appendFile(path,'{"after":2}\n');
+    assert.deepEqual((await readFile(path,'utf8')).trimEnd().split('\n'),['{"before":1}','{"broken":','{"after":2}']);
+    recovered.settle(order);assert.deepEqual(new PendingOrders(dir,id).uncertain(),[]);
+  }finally{await rm(dir,{recursive:true,force:true});}
+});

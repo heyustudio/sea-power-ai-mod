@@ -19,13 +19,14 @@ export function roleAgent(settings:Settings,role:keyof Settings,provider:string,
   return {model:{provider,modelId:p.model},thinkingLevel:p.effort==='default'?undefined:p.effort as AgentChange['thinkingLevel'],instructions,
     compaction:{reserveTokens:window-target+Math.min(16384,Math.floor(target/4)),keepRecentTokens:Math.min(32000,Math.floor(target/4))}};
 }
-export function playerReport(snapshot:Row){return {simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
+export function playerReport(snapshot:Row){return {link_id:snapshot.session_id,simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
   objectives:snapshot.player_objectives?.entries?.map((e:Row)=>({name:e.text_chunks?.join(''),state:e.state})),
   own_units:snapshot.own_units.map((u:Row)=>({id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,speed_knots:u.speed_knots,command_speed_knots:u.platform_controls?.command_speed_knots,position:u.position,active_tasks:u.owned_tasks})),
   reported_contacts:snapshot.contacts.length};}
 
 export async function openTheater(live:LiveSession,data:string,models:Models,provider:string,settings:Settings,session:string){
-  const fresh=()=>{if(live.state.session!==session||!live.snapshot)throw Error('Match is no longer attached');return live.snapshot;};
+  const link=live.snapshot?.session_id;
+  const fresh=()=>{if(live.state.session!==session||!live.snapshot||live.snapshot.session_id!==link)throw Error('Match is no longer attached');return live.snapshot;};
   const record=(event:ChatLine['event'],text:string,data?:Row,thread='Theater')=>{if(live.state.session!==session)return;live.reportChat({event,text,data,session,thread,simulation_s:live.snapshot?.simulation_s??0});};
   const result=(data:unknown)=>({output:[{type:'text' as const,text:JSON.stringify(data)}]});
   let harness:Harness,root:Conversation;
@@ -42,17 +43,17 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       const output=(answer?.model??[]).flatMap(m=>m.role==='assistant'?m.content.filter(b=>b.type==='text').map(b=>b.text):[]).join('\n');
       record('agent_reply',output||'(No text output)',{submission:submitted.id,model:config.model},thread);}).catch(()=>record('agent_failure','Turn interrupted',undefined,thread));return submitted.id;}
   const inspect=defineTool({name:'read_player_report',description:'Read the current stock player-side mission clock, objectives, roster, motion and contact count.',parameters:obj({}),replay:'safe',
-    execute:async(_,api)=>{const {all,assignment,name}=await scope(api.conversationId);const r=playerReport(fresh());if(assignment)r.own_units=r.own_units.filter((u:Row)=>assignment.actors.includes(u.id));const packet={...r,assignments:all.map(({name,actors,order})=>({name,actors,order})),play_enabled:live.playEnabled};record('agent_tool','read_player_report',{result:packet},name);return result(packet);}});
+    execute:async(_,api)=>{const {all,assignment,name}=await scope(api.conversationId);const r=playerReport(fresh());if(assignment)r.own_units=r.own_units.filter((u:Row)=>assignment.actors.includes(u.id));const packet={...r,assignments:all.map(({name,actors,order})=>({name,actors,order})),play_enabled:live.playEnabled,unconfirmed_orders:live.pendingRecovery.filter(x=>!assignment||assignment.actors.includes(x.actor_id))};record('agent_tool','read_player_report',{result:packet},name);return result(packet);}});
   const cursors=new Map<ConversationId,ReportCursor>();
   const changes=defineTool({name:'read_player_changes',description:'On first read omit since. Later pass the last snapshot sequence you have. A baseline replaces prior state. A delta patches that baseline: set replaces fields; patch updates nested fields; remove deletes keys. Missing fields are unchanged. Each group has its own cursor.',parameters:obj({since:opt(num())}),replay:'safe',
     execute:async({since},api)=>{const {all,assignment,name}=await scope(api.conversationId);const s=fresh(),report=playerReport(s);
       const units=report.own_units.filter((u:Row)=>!assignment||assignment.actors.includes(u.id));const owners=all.map(g=>[g.name,{actors:g.actors,order:g.order}]);
-      const state={units:Object.fromEntries(units.map((u:Row)=>[u.id,u])),objectives:report.objectives,reported_contacts:report.reported_contacts,assignments:Object.fromEntries(owners),simulation_rate:s.simulation_rate};
+      const state={link_id:s.session_id,units:Object.fromEntries(units.map((u:Row)=>[u.id,u])),objectives:report.objectives,reported_contacts:report.reported_contacts,assignments:Object.fromEntries(owners),simulation_rate:s.simulation_rate,unconfirmed_orders:live.pendingRecovery.filter(x=>!assignment||assignment.actors.includes(x.actor_id))};
       let c=cursors.get(api.conversationId);if(!c)cursors.set(api.conversationId,c=new ReportCursor());const key=JSON.stringify([s.session_id,s.scene_generation,assignment?.actors,assignment?.order]);const packet=c.next(key,s.snapshot_sequence,s.simulation_s,state,since);
       record('agent_tool','read_player_changes',{result:packet},name);return result(packet);}});
-  const speed=defineTool({name:'set_unit_speed',description:'Request a native game speed in knots for one owned unit, only with Play with AI enabled. Check later observed speed separately.',parameters:obj({actor_id:str(),speed_knots:num()}),replay:'unsafe',
+  const speed=defineTool({name:'set_unit_speed',description:'Request a game speed for one owned unit, citing link_id from your current report. Read again after reconnect; do not repeat unconfirmed orders. Check observed speed separately.',parameters:obj({actor_id:str(),speed_knots:num(),link_id:str()}),replay:'unsafe',
     execute:async(args,api)=>{const {all,assignment,name}=await scope(api.conversationId);const owner=all.find(a=>a.actors.includes(args.actor_id));if(owner?.id!==assignment?.id)throw Error('Unit belongs to a different commander');
-      const receipt=await live.setUnitSpeed(session,args.actor_id,args.speed_knots,name);record('agent_tool','set_unit_speed',{args,receipt},name);return result(receipt);}});
+      if(args.link_id!==fresh().session_id)throw Error('Stale connection; read the current player report');const receipt=await live.setUnitSpeed(session,args.actor_id,args.speed_knots,name,args.link_id);record('agent_tool','set_unit_speed',{args,receipt},name);return result(receipt);}});
   const lookup=defineTool({name:'action_catalog',description:'Inspect game catalog by family or action ID; empty query lists families. Bridge evidence and callable v2 tools are distinct.',parameters:obj({query:str()}),replay:'safe',execute:async({query},api)=>{const {name}=await scope(api.conversationId);const r=catalogLookup(query);record('agent_tool','action_catalog',{query,result:r},name);return result(r);}});
   const message=defineTool({name:'send_message',description:'Send a nonblocking, addressed follow-up to an active group or Theater. Never transfers units.',parameters:obj({to:str(),text:str()}),replay:'unsafe',execute:async({to,text},api)=>{
     const {name,all}=await scope(api.conversationId);const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;if(!target||target===api.conversationId)throw Error('Unknown or self recipient');const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');const ticket=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name);record('agent_tool','send_message',{to,submission:ticket},name);return result({delivered_to:to,submission:ticket});}});

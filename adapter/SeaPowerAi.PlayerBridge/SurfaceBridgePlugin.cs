@@ -29,6 +29,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private bool radioEnabled,ownedPlatform;
     private string? companionRoot;
     private volatile CompanionPreview? preview;
+    private readonly CompanionMatchIdentity companionIdentity=new CompanionMatchIdentity();
 
     // Exactly one link. Unity owns all mutable native state; the worker requests
     // stop, then waits for main-thread cleanup before accepting another ticket.
@@ -293,7 +294,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             bool objectives=companionRoot!=null || Environment.GetEnvironmentVariable("SPAI_SURFACE_OBJECTIVES")==PlayerMissionObjectivesReader.CapabilityCode;
             bool briefing=companionRoot!=null || Environment.GetEnvironmentVariable("SPAI_SURFACE_MISSION_BRIEFING")==NativeMissionBriefingReader.CapabilityCode;
             link.Source=new NativePlayerObservationSource(game,Guid.NewGuid().ToString("N"),allowSurfaceCommands:true,capturePlayerObjectives:objectives,
-                captureMissionBriefing:briefing,surfaceEngagementMode:engagementMode,enableRadioIdentification:radioEnabled);
+                captureMissionBriefing:briefing,surfaceEngagementMode:engagementMode,enableRadioIdentification:radioEnabled,companionIdentity:companionRoot!=null?companionIdentity:null);
             link.Navigation=new NativeSurfaceNavigation(game,link.Source,requireExplicitSelection:true);
             link.Engagement=engagementMode==null ? null : new NativeSurfaceEngagement(game,link.Source);
             link.Radio=radioEnabled ? new NativeRadioIdentification(game,link.Source) : null;

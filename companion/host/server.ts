@@ -7,6 +7,7 @@ import { copilotModels,provider } from './copilot.ts';
 import { defaults, validSettings, type Settings } from '../shared/settings.ts';
 import {LiveSession,gamePath} from './live.ts';
 import {catalog} from './catalog.ts';
+import {freezeProfiles} from './match-files.ts';
 import {openTheater,type ChatLine} from './theater.ts';
 
 const root=fileURLToPath(new URL('../../dist/companion/',import.meta.url));
@@ -23,7 +24,7 @@ catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')console.warn('Could not
 const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.geojson':'application/geo+json','.json':'application/json','.svg':'image/svg+xml','.woff2':'font/woff2'};
 const settingsWrites=()=>({profiles,choices,provider:'github-copilot',providerContextMode:'model-managed',playEnabled:live.playEnabled});
 let matchProfiles:Settings=profiles,matchId:string|undefined,agent:ReturnType<typeof openTheater>|undefined;
-live.on('state',()=>{if(matchId===live.state.session)return;matchId=live.state.session;matchProfiles=structuredClone(profiles);const old=agent;agent=undefined;void old?.then(x=>x.close()).catch(()=>{});});
+live.on('state',()=>{if(matchId===live.state.session)return;matchId=live.state.session;matchProfiles=matchId?freezeProfiles(resolve(data,'matches'),matchId,profiles):structuredClone(profiles);const old=agent;agent=undefined;void old?.then(x=>x.close()).catch(()=>{});});
 let retryOpenAfter=0;
 // First advancing observation starts the opted-in session, even with no web client.
 live.on('snapshot',()=>{if(!live.playEnabled||!matchId||agent||!live.snapshot?.simulation_rate||Date.now()<retryOpenAfter)return;
