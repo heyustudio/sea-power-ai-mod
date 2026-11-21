@@ -3,7 +3,8 @@ import {BACKGROUND_CONTEXT as ctx} from '@earendil-works/chord/context';
 import type {Models} from '@earendil-works/pi-ai/models';
 import {Harness,createRegistry,defineTool,defineExtension,AssistantEntry,configure,defineDoc,type ConversationId,type Conversation,type AgentChange} from '@earendil-works/pi-durable';
 import {openNodeSqliteStorage} from '@earendil-works/pi-durable/storage/sqlite/node';
-import {obj,str,num,arr} from '@earendil-works/pi-schema';
+import {obj,str,num,arr,opt} from '@earendil-works/pi-schema';
+import {ReportCursor} from '../shared/report-delta.ts';
 import {readFile} from 'node:fs/promises';
 import type {Settings} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
@@ -38,6 +39,13 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       record('agent_reply',output||'(No text output)',{submission:submitted.id,model:config.model},thread);}).catch(()=>record('agent_failure','Turn interrupted',undefined,thread));return submitted.id;}
   const inspect=defineTool({name:'read_player_report',description:'Read the current stock player-side mission clock, objectives, roster, motion and contact count.',parameters:obj({}),replay:'safe',
     execute:async(_,api)=>{const {all,assignment,name}=await scope(api.conversationId);const r=playerReport(fresh());if(assignment)r.own_units=r.own_units.filter((u:Row)=>assignment.actors.includes(u.id));const packet={...r,assignments:all.map(({name,actors,order})=>({name,actors,order})),play_enabled:live.playEnabled};record('agent_tool','read_player_report',{result:packet},name);return result(packet);}});
+  const cursors=new Map<ConversationId,ReportCursor>();
+  const changes=defineTool({name:'read_player_changes',description:'On first read omit since. Later pass the last snapshot sequence you have. A baseline replaces prior state. A delta patches that baseline: set replaces fields; patch updates nested fields; remove deletes keys. Missing fields are unchanged. Each group has its own cursor.',parameters:obj({since:opt(num())}),replay:'safe',
+    execute:async({since},api)=>{const {all,assignment,name}=await scope(api.conversationId);const s=fresh(),report=playerReport(s);
+      const units=report.own_units.filter((u:Row)=>!assignment||assignment.actors.includes(u.id));const owners=all.map(g=>[g.name,{actors:g.actors,order:g.order}]);
+      const state={units:Object.fromEntries(units.map((u:Row)=>[u.id,u])),objectives:report.objectives,reported_contacts:report.reported_contacts,assignments:Object.fromEntries(owners),simulation_rate:s.simulation_rate};
+      let c=cursors.get(api.conversationId);if(!c)cursors.set(api.conversationId,c=new ReportCursor());const key=JSON.stringify([s.session_id,s.scene_generation,assignment?.actors,assignment?.order]);const packet=c.next(key,s.snapshot_sequence,s.simulation_s,state,since);
+      record('agent_tool','read_player_changes',{result:packet},name);return result(packet);}});
   const speed=defineTool({name:'set_unit_speed',description:'Request a native game speed in knots for one owned unit, only with Play with AI enabled. Check later observed speed separately.',parameters:obj({actor_id:str(),speed_knots:num()}),replay:'unsafe',
     execute:async(args,api)=>{const {all,assignment,name}=await scope(api.conversationId);const owner=all.find(a=>a.actors.includes(args.actor_id));if(owner?.id!==assignment?.id)throw Error('Unit belongs to a different commander');
       const receipt=await live.setUnitSpeed(session,args.actor_id,args.speed_knots,name);record('agent_tool','set_unit_speed',{args,receipt},name);return result(receipt);}});
@@ -45,7 +53,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const lookup=defineTool({name:'action_catalog',description:'Inspect game catalog by family or action ID; empty query lists families. Bridge evidence and callable v2 tools are distinct.',parameters:obj({query:str()}),replay:'safe',execute:async({query},api)=>{const {name}=await scope(api.conversationId);const items=catalog.actions.filter((a:Row)=>a.family===query||a.id===query);const r=query?items.map((a:Row)=>({id:a.id,family:a.family,bridge:a.bridge,callable_tool:a.id==='set_speed'?'set_unit_speed':null})):catalog.families;record('agent_tool','action_catalog',{query,result:r},name);return result(r);}});
   const message=defineTool({name:'send_message',description:'Send a nonblocking, addressed follow-up to an active group or Theater. Never transfers units.',parameters:obj({to:str(),text:str()}),replay:'unsafe',execute:async({to,text},api)=>{
     const {name,all}=await scope(api.conversationId);const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;if(!target||target===api.conversationId)throw Error('Unknown or self recipient');const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');const ticket=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name);record('agent_tool','send_message',{to,submission:ticket},name);return result({delivered_to:to,submission:ticket});}});
-  const registry=createRegistry();const groupTools=defineExtension({name:'player-group',tools:[inspect,lookup,speed,message]});registry.install(groupTools);
+  const registry=createRegistry();const groupTools=defineExtension({name:'player-group',tools:[inspect,changes,lookup,speed,message]});registry.install(groupTools);
   const assign=defineTool({name:'assign_group',description:'Create or update a task commander with the specified roster and order. Returns immediately; children can work at the same time. Empty roster releases its assignment.',parameters:obj({name:str(),actors:arr(str()),order:str()}),replay:'unsafe',execute:async(args,api)=>{
     if(api.conversationId!==root.id||args.name==='Theater'||!args.name.trim())throw Error('Invalid assignment');const snapshot=fresh(),actors=[...new Set(args.actors)];if(actors.some(id=>!snapshot.own_units.some((u:Row)=>u.actor_id===id)))throw Error('Only currently owned units can be assigned');
     const id=await root.commit(async tx=>{const state=await tx.doc(assignments,root.id);const other=state.items.find(i=>i.name!==args.name&&i.actors.some(id=>actors.includes(id)));if(other)throw Error(`Unit still assigned to ${other.name}`);
