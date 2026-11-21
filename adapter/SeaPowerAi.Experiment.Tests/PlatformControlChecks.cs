@@ -290,6 +290,10 @@ public static class PlatformControlChecks
         side._taskforceUnits.Add(leader);side._taskforceUnits.Add(follower);
         var lead=new SeaPower.Station {UnitObject=leader};var wing=new SeaPower.Station {UnitObject=follower};
         group.LeaderStation=lead;group.Stations.Add(lead);group.Stations.Add(wing);
+        var sibling=new SeaPower.Vessel {Formation=group};side._taskforceUnits.Add(sibling);
+        group.Stations.Add(new SeaPower.Station {UnitObject=sibling});
+        sibling._userRoot.AddTaskNow(new SeaPower.GoToRelativePoint {_baseObject=sibling});
+        var siblingRoute=sibling._userRoot.outConnections[0];
         follower._userRoot.AddTaskNow(new SeaPower.GoToRelativePoint {_baseObject=follower});
         var prior=follower._userRoot.outConnections[0];
         var game=Assembly.GetExecutingAssembly();
@@ -329,10 +333,12 @@ public static class PlatformControlChecks
             "formation pace only commands the leader directly");
         var restore=SurfaceCommandBrokerChecks.Command(row,"follower-return");restore.ActorId=wingId;restore.Kind=CommandKind.SetPlatformSetting;
         restore.Waypoints=null;restore.NavigationPolicy=NavigationPolicy.Unspecified;restore.SettingId="return-to-station";restore.SettingValue="start";
-        var returned=Apply(restore);
+        var leaderRoute=leader._userRoot.outConnections[0];var returned=Apply(restore);
         Check(returned.Stage==FeedbackStage.Completed && returned.TaskId==maneuver.TaskId && !wing.UnitActsIndependently.Value &&
-            !follower._userRoot.outConnections.Contains(prior) && follower._userRoot.outConnections.Count==1 && leader._userRoot.outConnections.Count==1,
-            "explicit stock return clears that follower's route, retires the owned waypoint and does not touch the leader");
+            !follower._userRoot.outConnections.Contains(prior) && follower._userRoot.outConnections.Count==1 &&
+            leader._userRoot.outConnections.Count==1 && ReferenceEquals(leaderRoute,leader._userRoot.outConnections[0]) &&
+            sibling._userRoot.outConnections.Count==1 && ReferenceEquals(siblingRoute,sibling._userRoot.outConnections[0]),
+            "stock return replaces only the addressed follower's route; leader and sibling retain their exact prior tasks");
     }
 
     private static void FittedControlsAcrossDomains()

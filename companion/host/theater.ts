@@ -5,6 +5,7 @@ import {Harness,createRegistry,defineTool,defineExtension,AssistantEntry,configu
 import {openNodeSqliteStorage} from '@earendil-works/pi-durable/storage/sqlite/node';
 import {obj,str,num,arr,opt,oneOf} from '@earendil-works/pi-schema';
 import {verticalReport} from './vertical.ts';
+import {formationReport} from './formation.ts';
 import {ReportCursor} from '../shared/report-delta.ts';
 import {ReviewClock} from './review-clock.ts';
 import {catalogLookup} from './catalog.ts';
@@ -24,7 +25,7 @@ export function roleAgent(settings:Settings,role:keyof Settings,provider:string,
 export function playerReport(snapshot:Row){return {link_id:snapshot.session_id,simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
   objectives:snapshot.player_objectives?.entries?.map((e:Row)=>({name:e.text_chunks?.join(''),state:e.state})),
   relative_reference_ids:snapshot.own_units.map((u:Row)=>u.actor_id),
-  own_units:snapshot.own_units.map((u:Row)=>({id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...verticalReport(u),speed_knots:u.speed_knots,command_speed_knots:u.platform_controls?.command_speed_knots,position:u.position,active_tasks:u.owned_tasks,active_waypoint:u.platform_controls?.active_waypoint??null,queued_waypoints:u.platform_controls?.waypoints,navigation:u.navigation,cancel_own_task:u.cancel_own_task})),
+  own_units:snapshot.own_units.map((u:Row)=>({id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...verticalReport(u),formation:formationReport(u),speed_knots:u.speed_knots,command_speed_knots:u.platform_controls?.command_speed_knots,position:u.position,active_tasks:u.owned_tasks,active_waypoint:u.platform_controls?.active_waypoint??null,queued_waypoints:u.platform_controls?.waypoints??u.tactical_state?.waypoints,navigation:u.navigation,cancel_own_task:u.cancel_own_task})),
   reported_contacts:snapshot.contacts.length};}
 
 export async function openTheater(live:LiveSession,data:string,models:Models,provider:string,settings:Settings,session:string){
@@ -62,6 +63,15 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     execute:async(args,api)=>{const {all,assignment,name}=await scope(api.conversationId);const owner=all.find(a=>a.actors.includes(args.actor_id));if(owner?.id!==assignment?.id)throw Error('Unit belongs to a different commander');
       if(args.link_id!==fresh().session_id)throw Error('Stale connection; read the current player report');const receipt=await live.setUnitSpeed(session,args.actor_id,args.speed_knots,name,args.link_id);record('agent_tool','set_unit_speed',{args,receipt},name);return result(receipt);}});
   const lookup=defineTool({name:'action_catalog',description:'Inspect game catalog by family or action ID; empty query lists families. Bridge evidence and callable v2 tools are distinct.',parameters:obj({query:str()}),replay:'safe',execute:async({query},api)=>{const {name}=await scope(api.conversationId);const r=catalogLookup(query);record('agent_tool','action_catalog',{query,result:r},name);return result(r);}});
+  const station=defineTool({name:'return_to_station',description:'Replace only the addressed eligible follower’s waypoint queue with the stock approach to its assigned station. Read formation.on_station on a later snapshot for arrival.',parameters:obj({actor_id:str(),link_id:str()}),replay:'unsafe',
+    execute:async(args,api)=>{
+      const {name,reply}=await withLease(async()=>{const {all,assignment,name}=await scope(api.conversationId);
+        if(all.find(g=>g.actors.includes(args.actor_id))?.id!==assignment?.id)throw Error('Unit belongs to a different commander');
+        if(stopped||args.link_id!==fresh().session_id)throw Error('Stale connection; read the current player report');
+        return {name,reply:live.returnToStation(session,args.actor_id,name,args.link_id)};
+      });
+      const response={requested:args,native_receipt:await reply};record('agent_tool','return_to_station',response,name);return result(response);
+    }});
   const vertical=defineTool({name:'set_vertical_preset',description:'Select a preset_id from this unit’s current vertical_presets for set_height or set_depth. A receipt acknowledges the native order; consult later snapshots for observed_altitude_ft or observed_depth_ft.',parameters:obj({actor_id:str(),link_id:str(),action:oneOf(['set_height','set_depth']),preset_id:str()}),replay:'unsafe',
     execute:async(args,api)=>{const {all,assignment,name}=await scope(api.conversationId);if(all.find(a=>a.actors.includes(args.actor_id))?.id!==assignment?.id)throw Error('Unit belongs to a different commander');
       if(args.link_id!==fresh().session_id)throw Error('Stale connection; read the current player report');
@@ -74,7 +84,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     const outcome=routes.submit(api.conversationId,name,args);record('agent_tool','submit_waypoint_program',{args,result:outcome},name);return result(outcome);})});
   const routeStatus=defineTool({name:'waypoint_program_status',description:'Inspect your saved waypoint program without changing it.',parameters:obj({program_id:str()}),replay:'safe',execute:async({program_id},api)=>{await scope(api.conversationId);return result(routes.status(api.conversationId,program_id)??{reason:'unknown_program'});}});
   const endStation=defineTool({name:'release_held_station',description:'End your program’s final relative station hold. Uses its exact retained waypoint; unrelated orders are preserved.',parameters:obj({program_id:str(),link_id:str()}),replay:'unsafe',execute:({program_id,link_id},api)=>withLease(async()=>{const {name}=await scope(api.conversationId);fresh();const r=routes.releaseStation(api.conversationId,program_id,link_id);record('agent_tool','release_held_station',{result:r},name);return result(r);})});
-  const registry=createRegistry();const groupTools=defineExtension({name:'player-group',tools:[inspect,changes,lookup,speed,vertical,message,route,routeStatus,endStation]});registry.install(groupTools);
+  const registry=createRegistry();const groupTools=defineExtension({name:'player-group',tools:[inspect,changes,lookup,speed,vertical,station,message,route,routeStatus,endStation]});registry.install(groupTools);
   const assign=defineTool({name:'assign_group',description:'Create or update a task commander with the specified roster and order. Returns immediately; children can work at the same time. Empty roster releases its assignment.',parameters:obj({name:str(),actors:arr(str()),order:str()}),replay:'unsafe',execute:async(args,api)=>{
     if(api.conversationId!==root.id||args.name==='Theater'||!args.name.trim())throw Error('Invalid assignment');const snapshot=fresh(),actors=[...new Set(args.actors)];if(actors.some(id=>!snapshot.own_units.some((u:Row)=>u.actor_id===id)))throw Error('Only currently owned units can be assigned');
     const id=await withLease(()=>root.commit(async tx=>{const state=await tx.doc(assignments,root.id);const other=state.items.find(i=>i.name!==args.name&&i.actors.some(id=>actors.includes(id)));if(other)throw Error(`Unit still assigned to ${other.name}`);

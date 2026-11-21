@@ -92,6 +92,12 @@ export class WaypointPrograms {
   private receive(r:Run,f:Row){
     if(this.closed||this.active.get(r.plan.actor_id)!==r||f.session_id!==r.plan.link_id||f.scene_generation!==r.scene||f.actor_id!==r.plan.actor_id||!r.resource)return;
     const h=r.resource;if(f.stage<=2)return;
+    // The station command has its own command ID. The broker names our displaced task
+    // even when it removed the waypoint but could not confirm the rest of the return.
+    if(h.task && f.task_id===h.task && ((f.stage===8 && f.reason_code==='native_station_ordered_waypoint_released') ||
+      (f.stage===10 && f.reason_code==='native_station_order_unconfirmed_waypoint_released'))){
+      h.retired=true;this.save(r,'interrupted',f.reason_code);return;
+    }
     if(f.command_id===h.command){
       if(f.stage===3&&r.phase==='admitting'&&typeof f.task_id==='string'&&f.task_id){h.task=f.task_id;r.pc++;delete r.pending;r.afterTime=f.simulation_s;this.save(r,'ready','waypoint_admitted');}
       else if(f.stage===3&&r.phase==='admitting'){this.save(r,'unknown','admission_without_task_handle');}
