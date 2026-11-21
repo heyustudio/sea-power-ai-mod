@@ -19,6 +19,7 @@ export async function fixtureBridge(live:LiveSession,game:string){
   socket.write(Buffer.concat([peer,mac('adapter')]));assert.deepEqual(await take(32),mac('service'));
   socket.write(wireFrame(1,{game_assembly_sha256:stockHash,controlled_side_id:'player',role:1,profile_id:'fixture-profile'}));
   return {socket,async command(){const size=(await take(4)).readUInt32BE(),body=await take(size);assert.equal(body[0],3);return JSON.parse(body.toString('utf8',1));},
+    async assertNoMoreCommandsAfterClose(){assert.equal(bytes.length,0);assert.equal((await iter.next()).done,true);},
     async observation(row:Row){const done=once(live,'snapshot');socket.write(wireFrame(2,row));await done;},
     async receipt(row:Row){const done=once(live,'receipt');socket.write(wireFrame(4,row));await done;}};
 }

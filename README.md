@@ -16,6 +16,8 @@ The original Python implementation and CLI are in the [MVP archive](archive/mvp-
 
 **Prepared aircraft.** Use `launch_prepared_aircraft(actor_id, launch_id, link_id)` for an existing group on an assigned deck. Copy its `launch_id` from that deck’s `flight_deck.pending_groups`: `phase` must be `ready` and `launch_allowed` must be `false`. The order authorizes that group once, with its existing aircraft and loadout. `recent_observed_takeoffs` reports a separate native transition to flight, with the observed aircraft ID, deck ID and simulation time. It does not map a takeoff to a pending group by name or timing.
 
+**Cancel a pending launch.** `cancel_pending_launch(actor_id, launch_id, link_id)` uses the addressed deck’s `flight_deck.owned_pending` list. Select a bridge-owned request with `cancel_requested: false` while `can_cancel_pending` is true. The native receipt acknowledges the abort request; removal can appear in a later snapshot. A pre-existing group remains outside cancellation authority even after its launch was authorized.
+
 **Waypoint programs.** The theater or the unit’s assigned group can call `submit_waypoint_program` with the current `link_id`, an `actor_id`, an immutable `program_id`, and ordered steps. For example:
 
 ```json
