@@ -40,6 +40,7 @@ export class LiveSession extends EventEmitter{
   readonly contactHistory=new ContactHistory();
   private game:string;private root:string;private data:string;private timer?:NodeJS.Timeout;private working=false;private ended=false;private directory='';private preview='';private nonce='';private offerAt=0;
   private wire?:Awaited<ReturnType<typeof receiveBridge>>;private trace?:WriteStream;private traceGap=0;
+  private invalidationReason?:string;
   private referencePending?:{id:string;finish:(card?:Row)=>void};
   private referenceTail=Promise.resolve();
   private referenceQueued=0;
@@ -241,7 +242,9 @@ export class LiveSession extends EventEmitter{
       if(this.wire&&!this.profile&&ready===this.nonce&&Date.now()-this.offerAt>15000){this.drop();this.nonce='';}
       if(this.wire||!(/^[a-f0-9]{32}$/.test(ready))||ready===this.nonce)return;
       await mkdir(join(this.data,'matches'),{recursive:true,mode:0o700});
-      this.wire=await receiveBridge((kind,row)=>this.frame(kind,row),reason=>{this.drop();this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined,error:reason});});
+      this.invalidationReason=undefined;
+      this.wire=await receiveBridge((kind,row)=>this.frame(kind,row),reason=>{this.drop();this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined,
+        error:reason==='disconnected'?(this.invalidationReason??reason):reason});});
       this.nonce=ready;this.offerAt=Date.now();const dest=join(best,'request-'+ready),tmp=join(best,'.offer-'+randomUUID());
       try{await writeFile(tmp,`${this.wire.port}\n${this.wire.key.toString('base64')}\noff\n`,{mode:0o600,flag:'wx'});await link(tmp,dest);}catch{this.drop();}finally{await rm(tmp,{force:true});}
     }catch(e){if(!this.state.error)this.setState({error:'Companion discovery unavailable'});}finally{this.working=false;}
@@ -262,6 +265,8 @@ export class LiveSession extends EventEmitter{
        if(pending){this.contactHistory.recordReceipt(pending.order,row);pending.resolve(row);}this.outstanding.delete(row.command_id);
       if(this.pendingRecovery.length)this.pendingRecovery=this.pendingRecovery.filter(p=>p.command_id!==row.command_id);}
       this.emit('receipt',row);}
-    if(kind===5){this.record(row);this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.trace?.end();this.trace=undefined;this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined});}
+    if(kind===5){this.record(row);this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.trace?.end();this.trace=undefined;
+      this.invalidationReason=typeof row.reason_code==='string'&&/^[a-z0-9_]{1,80}$/.test(row.reason_code)?row.reason_code:undefined;
+      this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined,error:this.invalidationReason??'disconnected'});}
   }
 }

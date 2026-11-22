@@ -24,12 +24,21 @@ catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')console.warn('Could not
 const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.geojson':'application/geo+json','.json':'application/json','.svg':'image/svg+xml','.woff2':'font/woff2'};
 const settingsWrites=()=>({profiles,choices,provider:'github-copilot',providerContextMode:'model-managed',playEnabled:live.playEnabled});
 let matchProfiles:Settings=profiles,matchId:string|undefined,agent:ReturnType<typeof openTheater>|undefined;
-live.on('state',()=>{if(matchId===live.state.session)return;matchId=live.state.session;matchProfiles=matchId?freezeProfiles(resolve(data,'matches'),matchId,profiles):structuredClone(profiles);const old=agent;agent=undefined;void old?.then(x=>x.close()).catch(()=>{});});
+let previousClose=Promise.resolve();
+live.on('state',()=>{if(matchId===live.state.session)return;matchId=live.state.session;matchProfiles=matchId?freezeProfiles(resolve(data,'matches'),matchId,profiles):structuredClone(profiles);const old=agent;agent=undefined;
+  if(old)previousClose=previousClose.then(()=>old).then(x=>x.close()).catch(()=>{});});
 let retryOpenAfter=0;
 // First advancing observation starts the opted-in session, even with no web client.
 live.on('snapshot',()=>{if(!live.playEnabled||!matchId||agent||!live.snapshot?.simulation_rate||Date.now()<retryOpenAfter)return;
-  const session=matchId,selected=matchProfiles;
-  const opening=(async()=>{if(!await models.checkAuth(provider))throw Error('Copilot sign-in required');if(live.state.session!==session||!live.playEnabled)throw Error('Match changed');return openTheater(live,data,models,provider,selected,session);})();agent=opening;
+  const session=matchId,selected=matchProfiles,link=live.snapshot.session_id,closing=previousClose;
+  const current=()=>live.state.session===session&&live.snapshot?.session_id===link&&live.playEnabled;
+  const opening=(async()=>{
+    await closing; // A quick reattach can reopen the same match database.
+    if(!current())throw Error('Match changed');
+    if(!await models.checkAuth(provider))throw Error('Copilot sign-in required');
+    if(!current())throw Error('Match changed');
+    return openTheater(live,data,models,provider,selected,session);
+  })();agent=opening;
   void opening.catch(()=>{if(agent===opening){agent=undefined;retryOpenAfter=Date.now()+15000;live.reportChat({event:'agent_failure',text:'Commander could not start; check sign-in and selected model.',session,thread:'Theater',simulation_s:live.snapshot?.simulation_s??0});}});
 });
 const listener=createServer(async(req,res)=>{

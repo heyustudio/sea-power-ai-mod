@@ -32,6 +32,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private string? companionRoot;
     private volatile CompanionPreview? preview;
     private readonly CompanionMatchIdentity companionIdentity=new CompanionMatchIdentity();
+    private readonly CaptureReattachBudget captureReattach=new CaptureReattachBudget();
 
     // Exactly one link. Unity owns all mutable native state; the worker requests
     // stop, then waits for main-thread cleanup before accepting another ticket.
@@ -57,6 +58,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public long SelectedScene;
         public string? StopReason,StopDetail,CleanupException;
         public PlayerCapture? StopCapture;
+        public CaptureFaultDiagnostic? CaptureFault;
         public bool CanReattach=>CleanupConfirmed && StopReason is ("operator_stop" or "transport_disconnected" or "watchdog_expired");
         public void Dispose() {Mailbox.Dispose();MainDrained.Dispose();}
     }
@@ -168,7 +170,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 link.Controls?.Companion?.Project(capture.Observation!);
                 link.Mailbox.Publish(capture);
             }
-            else if (link.Selected || capture.State==CaptureState.Fault) {StopMain(link,capture.ReasonCode);DrainStopping(link);}
+            else if (link.Selected || capture.State==CaptureState.Fault) {link.CaptureFault=capture.Fault;StopMain(link,capture.ReasonCode);DrainStopping(link);}
             else link.Mailbox.Publish(capture);
         }
         catch (Exception exception) when (!(exception is OutOfMemoryException))
@@ -364,7 +366,16 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         Logger.LogInfo("surface_bridge_stop_reason="+link.StopReason+
             (link.StopDetail==null ? "" : ";exception="+link.StopDetail)+";cleanup_confirmed="+link.CleanupConfirmed+
             (link.CleanupException==null ? "" : ";cleanup_exception="+link.CleanupException));
-        bool mayReattach=link.CanReattach && publisher?.TransportStopped==true && !gameClosing.WaitOne(0);
+        bool transportClosed=publisher?.TransportStopped==true&&!gameClosing.WaitOne(0);
+        bool retryCapture=transportClosed&&companionRoot!=null&&link.StopReason=="native_capture_failed"&&
+            captureReattach.TryConsume(link.CaptureFault,link.CleanupConfirmed,lifetime.ElapsedMilliseconds);
+        if(link.CaptureFault is { } fault)
+            Logger.LogWarning("surface_bridge_capture_fault;phase="+fault.Phase+";subject="+(fault.SubjectId??"none")+
+                ";exception="+fault.ExceptionType+";invariant="+(fault.InvariantCode??"none")+
+                ";last_snapshot="+fault.LastSnapshotSequence.ToString(CultureInfo.InvariantCulture)+
+                ";last_read_sim_s="+fault.LastReadSimulationSeconds.ToString("F3",CultureInfo.InvariantCulture)+";reattach="+retryCapture+
+                ";message="+fault.LocalExceptionMessage);
+        bool mayReattach=transportClosed&&(link.CanReattach||retryCapture);
         active=null;link.Dispose();return mayReattach;
     }
 }
