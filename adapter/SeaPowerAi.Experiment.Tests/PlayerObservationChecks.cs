@@ -53,9 +53,51 @@ namespace SeaPowerAi.Experiment.Tests
             SeaPower.GameTime.missionElapsedTime=1;Check(Match(nextSource.Capture())!=Match(first),"rewind starts a new companion match");
             var newSide=World();Check(!ReferenceEquals(side,newSide) && Match(Connect("link-c").Capture())!=Match(first),"reloading the same scenario does not resume its old match");
         }
+        private static void CaptureFailureDiagnostics()
+        {
+            var side=World();var identity=new CompanionMatchIdentity();
+            var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"capture-link",companionIdentity:identity);
+            var before=source.Capture(1000).Observation!;
+            var plot=(SeaPower.Vehicle)side.PlottingTable.Vehicles[0]!;plot.ThrowOnEstimate=true;plot.EstimateError="estimate\r\n"+new string('x',350);
+            var failed=source.Capture(2000);var diagnostic=failed.Fault;
+            Check(failed.State==CaptureState.Fault && failed.Observation==null && failed.CapturedWallMilliseconds==2000 &&
+                diagnostic?.Phase=="contact_geometry" && diagnostic.SubjectId=="track-7001" && diagnostic.ExceptionType=="Exception" &&
+                diagnostic.InvariantCode==null && diagnostic.LastSnapshotSequence==before.SnapshotSequence &&
+                diagnostic.LocalExceptionMessage=="estimate  "+new string('x',310)+"...",
+                "local fault has the stage, admitted track, unwrapped type and bounded single-line message but no snapshot");
+            var retry=new CaptureReattachBudget();
+            Check(!retry.TryConsume(diagnostic,false,2000) && retry.TryConsume(diagnostic,true,2000) &&
+                !retry.TryConsume(diagnostic,true,31999) && retry.TryConsume(diagnostic,true,32000),
+                "capture recovery requires confirmed cleanup and one attempt per wall-time window");
+            plot.ThrowOnEstimate=false;plot.ReportingSide=new SeaPower.Taskforce();
+            var foreign=source.Capture().Fault;
+            Check(foreign?.Phase=="plot_admission" && foreign.SubjectId==null && foreign.InvariantCode=="foreign_plot_record" &&
+                !retry.TryConsume(foreign,true,62000),"a side-boundary violation is identified without exposing the plot or retrying");
+        }
+        private static void OwnSpeedDuringRecovery()
+        {
+            var side=World();var helicopter=new SeaPower.Helicopter();side._taskforceUnits.Add(helicopter);
+            var source=Source();var before=source.Capture().Observation!;
+            string actor=before.OwnUnits[1].ActorId;
+            helicopter._velocityInKnots=-3.5f;
+            var backing=source.Capture();
+            var row=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(backing.Observation!));
+            Check(backing.State==CaptureState.Snapshot && ContractValidation.Observation(row,true)==null && row.SceneGeneration==before.SceneGeneration &&
+                row.ExecutionProfileId==before.ExecutionProfileId && row.SnapshotSequence==before.SnapshotSequence+1 && row.OwnUnits[1].ActorId==actor &&
+                row.OwnUnits[1].SpeedKnots==3.5 && row.Contacts.Length==before.Contacts.Length,
+                "signed helicopter motion reports a speed magnitude without disconnecting or losing the picture");
+            helicopter._velocityInKnots=float.NaN;
+            row=source.Capture().Observation!;
+            Check(ContractValidation.Observation(row,true)==null && row.OwnUnits[1].SpeedKnots==null && row.OwnUnits[0].SpeedKnots==12,
+                "a nonfinite reading leaves just that unit's speed unknown");
+            helicopter._velocityInKnots=0;
+            Check(source.Capture().Observation!.OwnUnits[1].SpeedKnots==0,"an observed stop is distinct from unknown speed");
+        }
         public static void Run()
         {
             CompanionReconnect();
+            CaptureFailureDiagnostics();
+            OwnSpeedDuringRecovery();
             var side=World();var source=Source();var result=source.Capture();var observation=result.Observation!;
             Check(result.State==CaptureState.Snapshot && ContractValidation.Observation(observation,true)==null,"sanitized snapshot validates");
             Check(ContractValidation.Profile(result.Profile)==null,"resolved read-only profile validates");
@@ -484,6 +526,7 @@ namespace SeaPower
         private static object Forbidden() {ForbiddenReads++;throw new Exception("hidden native state");}
         public PlottingTable? Table=null;public Taskforce? ReportingSide=null;
         public bool _isSelfCached=false,Shown=true,ThrowOnEstimate=false;
+        public string EstimateError="estimate must not be read";
         public bool HasReactiveState {get;set;}=true;
         public int Id {get;set;}=7001;
         public RelationsState ReportedRelation=RelationsState.Unknown;
@@ -503,7 +546,7 @@ namespace SeaPower
         public Unity.Entities.Entity Entity=new Unity.Entities.Entity(1);
         public Unity.Entities.Entity _bestTrack=new Unity.Entities.Entity(2);
         public (GeoPosition,int,int)? CachedPosition=(new GeoPosition(45,55),0,0);
-        public (GeoPosition,int,int)? PositionEstimate=>ThrowOnEstimate ? throw new Exception("estimate must not be read") : CachedPosition;
+        public (GeoPosition,int,int)? PositionEstimate=>ThrowOnEstimate ? throw new Exception(EstimateError) : CachedPosition;
         public bool IsVisible()=>Shown;
         public static int ExecutionTargetReads;
         public bool AllowExecutionTargetRead;

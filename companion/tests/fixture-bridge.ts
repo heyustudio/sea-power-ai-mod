@@ -22,5 +22,6 @@ export async function fixtureBridge(live:LiveSession,game:string,profile:Row={})
   return {socket,command:()=>request(3),referenceRequest:()=>request(6),referenceAnswer:(row:Row)=>socket.write(wireFrame(7,row)),
     async assertNoMoreCommandsAfterClose(){assert.equal(bytes.length,0);assert.equal((await iter.next()).done,true);},
     async observation(row:Row){const done=once(live,'snapshot');socket.write(wireFrame(2,row));await done;},
-    async receipt(row:Row){const done=once(live,'receipt');socket.write(wireFrame(4,row));await done;}};
+    async receipt(row:Row){const done=once(live,'receipt');socket.write(wireFrame(4,row));await done;},
+    async invalidate(row:Row){const done=once(live,'state');socket.write(wireFrame(5,row));await done;}};
 }

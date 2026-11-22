@@ -133,6 +133,7 @@ public sealed class OwnUnitObservation : StrictMessage
     [DataMember(Name="platform_controls",EmitDefaultValue=false)] public PlatformControls? PlatformControls {get;set;}
     [DataMember(Name="tactical_state",EmitDefaultValue=false)] public UnitTacticalState? TacticalState {get;set;}
     [DataMember(Name = "position", EmitDefaultValue = false)] public GeoPoint? Position { get; set; }
+    // Magnitude of the signed native unit velocity; absent if unavailable.
     [DataMember(Name = "speed_knots", EmitDefaultValue = false)] public double? SpeedKnots { get; set; }
     [DataMember(Name = "movement_owner", IsRequired = true)] public MovementOwner MovementOwner { get; set; }
     [DataMember(Name = "formation_control", IsRequired = true)] public FormationControl FormationControl { get; set; }

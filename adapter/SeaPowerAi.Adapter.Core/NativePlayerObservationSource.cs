@@ -30,9 +30,10 @@ public sealed class PlayerCapture
     public ExecutionProfileDeclaration? Profile { get; }
     public ClassificationDiagnostic[] ClassificationDiagnostics {get;}
     public long CapturedWallMilliseconds {get;}
+    public CaptureFaultDiagnostic? Fault {get;}
     internal PlayerCapture(CaptureState state, string reason, long generation, ObservationEnvelope? observation = null, ExecutionProfileDeclaration? profile = null,
-        ClassificationDiagnostic[]? diagnostics=null,long capturedWallMilliseconds=-1)
-    { State=state; ReasonCode=reason; SceneGeneration=generation; Observation=observation; Profile=profile; ClassificationDiagnostics=diagnostics ?? Array.Empty<ClassificationDiagnostic>();CapturedWallMilliseconds=capturedWallMilliseconds; }
+        ClassificationDiagnostic[]? diagnostics=null,long capturedWallMilliseconds=-1,CaptureFaultDiagnostic? fault=null)
+    { State=state; ReasonCode=reason; SceneGeneration=generation; Observation=observation; Profile=profile; ClassificationDiagnostics=diagnostics ?? Array.Empty<ClassificationDiagnostic>();CapturedWallMilliseconds=capturedWallMilliseconds;Fault=fault; }
 }
 
 /// <summary>
@@ -156,6 +157,13 @@ public sealed class NativePlayerObservationSource
         }
         throw new MissingMemberException(type.FullName,name);
     }
+
+    // Only these locally defined codes may cross the capture diagnostic boundary.
+    private sealed class CaptureInvariant : InvalidOperationException
+    {
+        internal string Code {get;}
+        internal CaptureInvariant(string code):base(code) {Code=code;}
+    }
     private static MethodInfo ReadMethod(Type type, string name, bool isStatic)
     {
         var method=type.GetMethod(name,BindingFlags.Public|BindingFlags.NonPublic|(isStatic ? BindingFlags.Static : BindingFlags.Instance),null,System.Type.EmptyTypes,null);
@@ -179,16 +187,16 @@ public sealed class NativePlayerObservationSource
     {AssertThread();Clear();return new PlayerCapture(CaptureState.Waiting,reason,generation);}
     private static double Number(object? value)
     {
-        if (!(value is double) && !(value is float)) throw new InvalidOperationException("invalid_native_number");
+        if (!(value is double) && !(value is float)) throw new CaptureInvariant("invalid_native_number");
         double result=Convert.ToDouble(value,CultureInfo.InvariantCulture);
-        if (double.IsNaN(result)||double.IsInfinity(result)) throw new InvalidOperationException("invalid_native_number");
+        if (double.IsNaN(result)||double.IsInfinity(result)) throw new CaptureInvariant("invalid_native_number");
         return result;
     }
     internal GeoPoint Point(object? value)
     {
-        if (value==null) throw new InvalidOperationException("missing_native_position");
+        if (value==null) throw new CaptureInvariant("missing_native_position");
         double lat=Number(latitude.Read(value)),lon=Number(longitude.Read(value));
-        if (lat < -90 || lat > 90 || lon < -180 || lon > 180) throw new InvalidOperationException("invalid_native_position");
+        if (lat < -90 || lat > 90 || lon < -180 || lon > 180) throw new CaptureInvariant("invalid_native_position");
         return new GeoPoint {LatitudeDegrees=lat,LongitudeDegrees=lon};
     }
     internal UnitKind Kind(object value) => helicopter.IsInstanceOfType(value) ? UnitKind.Helicopter :
@@ -341,19 +349,22 @@ public sealed class NativePlayerObservationSource
     public PlayerCapture Capture()
     {
         AssertThread();
-        try {return Read();}
+        string phase="authority";string? subject=null;
+        try {return Read(ref phase,ref subject);}
         catch (Exception exception) when (!(exception is OutOfMemoryException))
         {
             // Never publish a partial snapshot or a previous scene after a failed native read.
-            // Exception messages can contain game internals/paths, so emit only a fixed code.
-            Clear();return new PlayerCapture(CaptureState.Fault,"native_capture_failed",generation);
+            // Reflective getters wrap native errors. Keep the bounded message local, never on the wire.
+            for(int i=0;i<2 && exception is TargetInvocationException && exception.InnerException is Exception inner;i++)exception=inner;
+            var fault=new CaptureFaultDiagnostic(phase,subject,exception.GetType().Name,(exception as CaptureInvariant)?.Code,exception.Message,sequence,lastSimulation);
+            Clear();return new PlayerCapture(CaptureState.Fault,"native_capture_failed",generation,fault:fault);
         }
     }
     public PlayerCapture Capture(long capturedWallMilliseconds)
     {
         if (capturedWallMilliseconds<0) throw new ArgumentOutOfRangeException(nameof(capturedWallMilliseconds));
         var result=Capture();
-        return new PlayerCapture(result.State,result.ReasonCode,result.SceneGeneration,result.Observation,result.Profile,result.ClassificationDiagnostics,capturedWallMilliseconds);
+        return new PlayerCapture(result.State,result.ReasonCode,result.SceneGeneration,result.Observation,result.Profile,result.ClassificationDiagnostics,capturedWallMilliseconds,result.Fault);
     }
     private void CaptureMissionIntent(out PlayerObjectives? goals,out MissionBriefing? briefing)
     {
@@ -366,17 +377,18 @@ public sealed class NativePlayerObservationSource
         if (objectiveRevision!=goalsRevision || briefingRevision!=textRevision || areaRevision!=regionsRevision)
         {objectiveGeneration++;objectiveRevision=goalsRevision;briefingRevision=textRevision;areaRevision=regionsRevision;}
     }
-    private PlayerCapture Read()
+    private PlayerCapture Read(ref string phase,ref string? subject)
     {
         object? current=player.Read();
         if (current==null || !(bool)ready.Read()!)
         {companionIdentity?.Invalidate();Clear();return new PlayerCapture(CaptureState.Waiting,"mission_unavailable",generation);}
-        if ((bool)reactiveBool.Read(enemyControl.Read())!) throw new InvalidOperationException("enemy_control_enabled");
-        object currentPlot=plot.Read(current) ?? throw new InvalidOperationException("missing_player_plot");
-        if (!ReferenceEquals(plotSide.Read(currentPlot),current)) throw new InvalidOperationException("foreign_plot");
+        if ((bool)reactiveBool.Read(enemyControl.Read())!) throw new CaptureInvariant("enemy_control_enabled");
+        object currentPlot=plot.Read(current) ?? throw new CaptureInvariant("missing_player_plot");
+        if (!ReferenceEquals(plotSide.Read(currentPlot),current)) throw new CaptureInvariant("foreign_plot");
+        phase="clock";
         double seconds=Number(sim.Read()),rate=CurrentSimulationRate;long currentTick=(long)tick.Read()!;
         int sideValue=Convert.ToInt32(side.Read(current),CultureInfo.InvariantCulture);
-        if (seconds<0||rate<0||currentTick<0) throw new InvalidOperationException("invalid_clock");
+        if (seconds<0||rate<0||currentTick<0) throw new CaptureInvariant("invalid_clock");
         companionIdentity?.Update(current,currentPlot,sideValue,seconds,currentTick);
         if (!ReferenceEquals(current,activeSide)||!ReferenceEquals(currentPlot,activePlot)||sideValue!=lastSide||seconds<lastSimulation||currentTick<lastTick)
         {
@@ -384,10 +396,12 @@ public sealed class NativePlayerObservationSource
         }
         lastSimulation=seconds;lastTick=currentTick;lastSide=sideValue;
         double liveSeconds=Number(sessionTime.Read());
-        var own=(IList)(units.Read(current) ?? throw new InvalidOperationException("missing_own_units"));
-        var plots=(IList)(vehicles.Read(currentPlot) ?? throw new InvalidOperationException("missing_plot_records"));
+        phase="roster";
+        var own=(IList)(units.Read(current) ?? throw new CaptureInvariant("missing_own_units"));
+        var plots=(IList)(vehicles.Read(currentPlot) ?? throw new CaptureInvariant("missing_plot_records"));
         // Check collection counts BEFORE iteration; never search a global object registry.
-        if (own.Count>ContractValidation.MaximumOwnUnits||plots.Count>MaximumPlotRecords) throw new InvalidOperationException("capture_limit");
+        if (own.Count>ContractValidation.MaximumOwnUnits||plots.Count>MaximumPlotRecords) throw new CaptureInvariant("capture_limit");
+        phase="profile";
         classifications.BeginCapture();
         signals.BeginCapture();
         motion.BeginCapture(current,currentPlot);
@@ -447,15 +461,21 @@ public sealed class NativePlayerObservationSource
         var retained=new Dictionary<object,string>(IdentityComparer.Instance);
         foreach (object? unit in own)
         {
+            phase="own_identity";subject=null;
             if (unit==null || !(bool)isOwn.Read(unit)!) continue;
             string id;
             if (!actorIds.TryGetValue(unit,out id)) id=companionIdentity?.ActorId(unit)??("actor-"+(nextActor=checked(nextActor+1)).ToString(CultureInfo.InvariantCulture));
             retained.Add(unit,id);
-            double knots=Number(speed.Read(unit));if (knots<0) throw new InvalidOperationException("invalid_own_speed");
-            ownRecords.Add(new OwnUnitObservation {ActorId=id,Kind=Kind(unit),Identity=ownIdentity.Read(unit),Position=Point(ownPosition.Read(unit)),SpeedKnots=knots,
+            phase="own_telemetry";subject=id;
+            // Native own-unit velocity is signed (e.g. astern or helicopter backing).
+            // The public speed field is its magnitude, not an inferred course over ground.
+            double? velocity=FiniteNumber(speed.Read(unit));
+            ownRecords.Add(new OwnUnitObservation {ActorId=id,Kind=Kind(unit),Identity=ownIdentity.Read(unit),Position=Point(ownPosition.Read(unit)),
+                SpeedKnots=velocity is double knots ? Math.Abs(knots) : (double?)null,
                 MovementOwner=MovementOwner.Unknown,MovementOwnerReasonCode="controller_not_mapped",FormationControl=FormationControl.Unknown,
                 Navigation=Unsupported(),Speed=Unsupported(),CancelOwnTask=Unsupported(),ExclusiveNavigationHandoff=Unsupported(),OwnedTasksKnown=true});
         }
+        phase="observers";subject=null;
         var observers=motion.OwnObservers(retained);
         var contacts=new List<ContactObservation>(Math.Min(plots.Count,ContractValidation.MaximumContacts));
         var retainedContacts=new Dictionary<string,object>(StringComparer.Ordinal);
@@ -463,13 +483,16 @@ public sealed class NativePlayerObservationSource
         var trackIds=new HashSet<int>();
         foreach (object? vehicle in plots)
         {
-            if (vehicle==null) throw new InvalidOperationException("null_plot_record");
-            if (!ReferenceEquals(trackTable.Read(vehicle),currentPlot)||!ReferenceEquals(trackSide.Read(vehicle),current)) throw new InvalidOperationException("foreign_plot_record");
+            phase="plot_admission";subject=null;
+            if (vehicle==null) throw new CaptureInvariant("null_plot_record");
+            if (!ReferenceEquals(trackTable.Read(vehicle),currentPlot)||!ReferenceEquals(trackSide.Read(vehicle),current)) throw new CaptureInvariant("foreign_plot_record");
             // Use the same fixed native display-admission predicate as the UI. Its internal
             // object/type checks are not exported or reused as contact knowledge.
             if ((bool)self.Read(vehicle)! || !(bool)reactive.Read(vehicle)! || !(bool)visible.Invoke(vehicle,null)!) continue;
-            if (contacts.Count>=ContractValidation.MaximumContacts) throw new InvalidOperationException("contact_limit");
-            int id=(int)trackId.Read(vehicle)!;if (id<=0 || !trackIds.Add(id)) throw new InvalidOperationException("invalid_plot_id");
+            if (contacts.Count>=ContractValidation.MaximumContacts) throw new CaptureInvariant("contact_limit");
+            int id=(int)trackId.Read(vehicle)!;if (id<=0 || !trackIds.Add(id)) throw new CaptureInvariant("invalid_plot_id");
+            string plotId="track-"+id.ToString(CultureInfo.InvariantCulture);
+            phase="contact_geometry";subject=plotId;
             // PositionEstimate reads only cached detected/extrapolated plot estimates in this
             // fingerprint. NEVER use Position.Value, Known/RealUnityPosition or Vehicle.Object.
             // A bearing fan exports its UI origin/angles separately, without inventing a
@@ -487,8 +510,8 @@ public sealed class NativePlayerObservationSource
             else if (fan!=null)
                 sector=new ContactBearingSector {OriginEstimate=Point(fanOrigin.Read(fan)),BearingTrueDegrees=(Number(fanHeading.Read(fan))%360+360)%360,
                     HalfWidthDegrees=Number(fanWidth.Read(fan))/2,DisplayRangeNauticalMiles=null};
-            string plotId="track-"+id.ToString(CultureInfo.InvariantCulture);
             retainedContacts.Add(plotId,vehicle);
+            phase="contact_details";
             ContactClassification? classification=classifications.Read(vehicle,out ClassificationAvailability availability);
             bool identifiedInDetails=reportedClassKnowledge.Read(vehicle)!=null;
             var contactDetails=new ContactDetails {TrackState=(bool)dormantValue.Read(dormant.Read(vehicle))! ? ContactTrackState.Dormant :
@@ -508,8 +531,11 @@ public sealed class NativePlayerObservationSource
             }
             diagnostics.Add(new ClassificationDiagnostic(plotId,availability));
             SharedPositionReport? sharedPosition=null;
+            phase="contact_motion";
             var reportedMotion=motion.Read(vehicle,liveSeconds,contactDetails,observers,out sharedPosition);
+            phase="contact_signal";
             if (!identifiedInDetails && contactDetails.TrackState!=ContactTrackState.Lost) signals.Read(vehicle,contactDetails);
+            phase="contact_geometry";
             contacts.Add(new ContactObservation {TrackId=plotId,AgeSimulationSeconds=age,Affiliation=affiliation,
                 AffiliationBasis=affiliation==ContactAffiliation.Unknown ? AffiliationBasis.Unknown : AffiliationBasis.ControlledSidePlot,
                 LocationKind=position==null ? ContactLocationKind.Unknown : ContactLocationKind.PositionEstimate,
@@ -518,6 +544,7 @@ public sealed class NativePlayerObservationSource
             contacts[contacts.Count-1].UncertaintyEllipse=uncertainty;contacts[contacts.Count-1].BearingSector=sector;
         }
         actorIds=retained;reportedContacts=retainedContacts;
+        phase="mission_reports";subject=null;
         CaptureMissionIntent(out var playerObjectives,out var missionBriefing);
         var observation=new ObservationEnvelope {SchemaVersion=ProtocolVersion.CandidateV1,SessionId=session,SceneGeneration=generation,
             ObjectiveGeneration=objectiveGeneration,ExecutionProfileId=profile.ProfileId,SnapshotSequence=(sequence=companionIdentity?.NextSequence()??checked(sequence+1)),PlayerObjectives=playerObjectives,
