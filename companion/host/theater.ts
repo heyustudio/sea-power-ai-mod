@@ -297,27 +297,33 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   });registry.install(delegation);
   const taskTools=defineExtension({name:'task-control',tools:[giveBack]});registry.install(taskTools);
   const taskExtensions=[readTools,groupTools,taskTools,delegation];
-  const assign=defineTool({name:'assign_group',description:'Set a task commander’s FULL roster and intent. Added units transfer from any owner; omitted units return to Theater. Empty ends it. Orders continue. The recipient gets the assignment automatically.',parameters:obj({name:str(),actors:arr(str()),order:str()}),replay:'unsafe',execute:async(args,api)=>{
-    if(api.conversationId!==root.id||args.name==='Theater'||!args.name.trim())throw Error('Invalid assignment');const actors=[...new Set(args.actors)];
-    const {before,after,target,opening,unchanged}=await withLease(async()=>{
-      const snap=fresh();if(actors.some(id=>!snap.own_units.some((u:Row)=>u.actor_id===id)))throw Error('Only currently owned units can be assigned');
+  const assign=defineTool({name:'assign_group',description:'Create with the full actors roster and one short order. For an existing group, supply only what changes: actors replaces the full roster without changing the order; order replaces the objective and binding limits without changing the roster. Added units transfer; removed units return to Theater. An empty roster ends the group. Existing native orders continue.',parameters:obj({name:str(),actors:opt(arr(str())),order:opt(str())}),replay:'unsafe',execute:async(args,api)=>{
+    if(api.conversationId!==root.id||args.name==='Theater'||!args.name.trim())throw Error('Invalid assignment');
+    const roster=args.actors===undefined?undefined:[...new Set(args.actors)],directive=args.order?.trim();
+    if((roster===undefined&&directive===undefined)||directive==='')throw Error('Supply a roster or a nonblank order');
+    const {before,after,target,opening,rosterChanged,orderChanged}=await withLease(async()=>{
+      const snap=fresh();if(roster?.some(id=>!snap.own_units.some((u:Row)=>u.actor_id===id)))throw Error('Only currently owned units can be assigned');
       const change=await root.commit(async tx=>{const state=await tx.doc(assignments,root.id);const before=copyRoster(state.items),prev=before.find(a=>a.name===args.name);
-        if(prev?prev.order===args.order&&prev.actors.length===actors.length&&actors.every(a=>prev.actors.includes(a)):!actors.length)
-          return {before,after:before,target:prev,first:false,unchanged:true};
+        if(!prev&&(roster===undefined||(roster.length>0&&directive===undefined)))throw Error('A new assignment requires a roster and an order');
+        const actors=roster??prev?.actors??[],order=directive??prev?.order??'';
+        const rosterChanged=prev?prev.actors.length!==actors.length||actors.some(a=>!prev.actors.includes(a)):actors.length>0;
+        const orderChanged=actors.length>0&&order!==prev?.order;
+        if(!rosterChanged&&!orderChanged)return {before,after:before,target:prev,first:false,rosterChanged,orderChanged};
         const id=actors.length?(prev?.id??(await tx.createConversation({ownership:{kind:'ownerless'}})).id):undefined;
-        const target=id===undefined?undefined:{id,name:args.name,actors,order:args.order};
+        const target=id===undefined?undefined:{id,name:args.name,actors,order};
         if(target&&!prev)await configure(tx,target.id,{...role('subagents',taskPolicy(target.name)+missionOpening),extensions:taskExtensions});
         const after=before.filter(g=>g!==prev).map(g=>({...g,actors:g.actors.filter(a=>!actors.includes(a))})).filter(g=>g.actors.length);
         if(target)after.push(target);state.items=after;
-        return {before,after,target,first:!prev,unchanged:false};},ctx);
-      if(change.unchanged)return {...change,opening:undefined};
-      syncHandoffs(change.before,change.after);
-      const g=change.target,s=fresh();if(g&&change.first){clock.schedule(g.id,s.simulation_s,settings.subagents.reviewIntervalSeconds);eventCursors.set(g.id,missionEvents.cursor);}
-      return {...change,opening:g&&change.first?reportChanges(g.id,s,change.after):undefined};
+        return {before,after,target,first:!prev,rosterChanged,orderChanged};},ctx);
+      if(change.rosterChanged)syncHandoffs(change.before,change.after);
+      const g=change.target;if(!g||!change.first)return {...change,opening:undefined};
+      const s=fresh();clock.schedule(g.id,s.simulation_s,settings.subagents.reviewIntervalSeconds);eventCursors.set(g.id,missionEvents.cursor);
+      return {...change,opening:reportChanges(g.id,s,change.after)};
     });
-    const r={name:args.name,actors,order:args.order,active:!!target,changed:!unchanged};record('agent_tool','assign_group',r);
-    if(target&&!unchanged)await notify(target,JSON.stringify({from:'Theater',assignment:r,...opening}),`assign-${api.taskId}`);
-    await Promise.all(after.filter(g=>g.id!==target?.id&&g.actors.length!==before.find(b=>b.id===g.id)?.actors.length).map(g=>notify(g,JSON.stringify({from:'Theater',assignment:{name:g.name,actors:g.actors,order:g.order,active:true,changed:true}}),`transfer-${api.taskId}-${g.id}`)));
+    const r={name:args.name,actors:target?.actors??[],order:target?.order,active:!!target,changed:rosterChanged||orderChanged};record('agent_tool','assign_group',r);
+    if(target&&r.changed)await notify(target,JSON.stringify({from:'Theater',assignment:{name:target.name,
+      ...(rosterChanged?{actors:target.actors}:{}),...(orderChanged?{order:target.order}:{})},...opening}),`assign-${api.taskId}`);
+    await Promise.all(after.filter(g=>g.id!==target?.id&&g.actors.length!==before.find(b=>b.id===g.id)?.actors.length).map(g=>notify(g,JSON.stringify({from:'Theater',assignment:{name:g.name,actors:g.actors}}),`transfer-${api.taskId}-${g.id}`)));
     return result(r);
   }});
   const theaterTools=defineExtension({name:'theater-control',tools:[assign]});registry.install(theaterTools);

@@ -56,6 +56,50 @@ test('a delegated Pi group inherits a waiting program and sees all units without
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 
+test('roster handoffs and order revisions update independently',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-assign-')),session='assignment-fixture';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'',description:'',session};
+  live.snapshot={session_id:'link',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],own_units:['A','B','C'].map(actor_id=>({actor_id}))};
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  const commands=[
+    fauxToolCall('assign_group',{name:'Survey',actors:['A','B'],order:'Survey the northern passage.'}),
+    fauxToolCall('assign_group',{name:'Screen',actors:['C'],order:'Guard the convoy.'}),
+    fauxToolCall('assign_group',{name:'Screen',actors:['C','B']}),
+    fauxToolCall('assign_group',{name:'Screen',order:'Escort the convoy to port.'}),
+    fauxToolCall('assign_group',{name:'New',actors:['A']}),
+    fauxToolCall('read_player_report',{}),
+  ];
+  let step=0,rejected=false;fake.setResponses(Array.from({length:18},()=> (context,_,__,model)=>{
+    const last=context.messages.at(-1);
+    if(model.id===defaults.theater.model){
+      if(last?.role==='user')return fauxAssistantMessage(commands[step++],{stopReason:'toolUse'});
+      if(step===5&&last?.role==='toolResult')rejected=last.isError;
+    }
+    return fauxAssistantMessage('Done.');
+  }));
+  const theater=await openTheater(live,dir,models,'faux',defaults,session);try{
+    async function run(label:string,...threads:string[]){
+      const expected=new Set(['Theater',...threads]);
+      const settled=new Promise<void>((ok,fail)=>{
+        const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`Missing replies: ${[...expected]}`));},3000);
+        function listen(l:ChatLine){if(l.event==='agent_reply'&&expected.delete(l.thread)&&!expected.size){clearTimeout(timer);live.off('chat',listen);ok();}}
+        live.on('chat',listen);
+      });
+      const start=live.chat.length;await theater.send(label,label);await settled;
+      return Object.fromEntries(live.chat.slice(start).filter(l=>l.event==='agent_prompt'&&l.data?.sender==='Theater')
+        .map(l=>[l.thread,JSON.parse(l.text).assignment]));
+    }
+    await run('Create Survey','Survey');await run('Create Screen','Screen');
+    assert.deepEqual(await run('Transfer B','Survey','Screen'),{Survey:{name:'Survey',actors:['A']},Screen:{name:'Screen',actors:['C','B']}});
+    assert.deepEqual(await run('Change objective','Screen'),{Screen:{name:'Screen',order:'Escort the convoy to port.'}});
+    await run('Reject missing order');assert.equal(rejected,true);
+    await run('Inspect assignments');
+    assert.deepEqual(live.chat.find(l=>l.text==='read_player_report')?.data?.result.assignments,{
+      Survey:{actors:['A'],order:'Survey the northern passage.'},Screen:{actors:['C','B'],order:'Escort the convoy to port.'},
+    });
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
 test('Theater waits through the first 30 simulated seconds, retaining early events without a review backlog',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-clock-')),session='clock-fixture';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Clock fixture',description:'',briefing:'',session};
