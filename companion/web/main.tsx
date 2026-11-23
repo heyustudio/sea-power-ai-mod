@@ -30,6 +30,17 @@ const accentKey='sea-power.accent';
 const clockKey='sea-power.clock-mode';
 type Page=typeof pages[number][0];
 const phaseLabel={waiting:'Waiting for game',menu:'Game menu',selected:'Scenario selected',briefing:'Briefing',live:'Live',paused:'Paused',disconnected:'Disconnected'};
+const disconnectReason=(code?:string)=>{
+  switch(code){
+    case 'observation_encoding_failed':return 'The bridge could not encode an observation.';
+    case 'native_capture_failed':return 'The bridge could not read the current game state.';
+    case 'scene_changed':return 'The game changed scenes.';
+    case 'game_destroyed':return 'Sea Power closed.';
+    case 'bridge_connection_timed_out':return 'The game bridge did not respond in time.';
+    case 'invalid bridge message':return 'The companion rejected an invalid bridge message.';
+    default:return 'The connection to the game bridge ended.';
+  }
+};
 const speeds=[1,2,3,5,10];
 function SymbolKey(){
   const examples=[['surface','friendly'],['aircraft','hostile'],['helicopter','friendly'],['submarine','unknown'],['land','neutral'],['unknown','unknown']] as const;
@@ -91,6 +102,18 @@ function Workspace(props:{onStop:()=>void}){
     catch{setProfileLoadError(true);}
   }
   const [live,setLive]=createSignal<LiveState>({phase:'waiting',title:'',description:'',briefing:''}),[native,setNative]=createSignal<Row>(),[recordings,setRecordings]=createSignal<{id:string;created:number}[]>([]);
+  const [streamDown,setStreamDown]=createSignal(false),[requestingReconnect,setRequestingReconnect]=createSignal(false),[reconnectError,setReconnectError]=createSignal('');
+  const disconnected=()=>live().phase==='disconnected',reconnectAvailable=()=>!streamDown()&&disconnected()&&live().reconnect==='available';
+  const reconnecting=()=>requestingReconnect()||live().reconnect==='connecting';
+  async function reconnect(){
+    if(!reconnectAvailable()||reconnecting())return;
+    setRequestingReconnect(true);setReconnectError('');
+    try{
+      const r=await fetch('/api/game/reconnect',{method:'POST'});
+      if(!r.ok&&disconnected())setReconnectError(r.status===409?'A reconnect offer is not ready. Try again when available.':'Could not request a reconnect.');
+    }catch{if(disconnected())setReconnectError('Could not reach the companion.');}
+    finally{setRequestingReconnect(false);}
+  }
   const liveClock=createMemo(()=>readMissionClock(native()?.mission_clock),undefined,{equals:sameMissionClock});
   const liveModes=createMemo(()=>clockModes(liveClock()));
   const liveMode=createMemo(()=>liveModes().includes(clockMode())?clockMode():'elapsed');
@@ -106,7 +129,7 @@ function Workspace(props:{onStop:()=>void}){
   async function setPlay(enabled:boolean){setSavingPlay(true);setPlayError('');try{const r=await fetch('/api/play',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});if(!r.ok)throw Error();setPlayEnabled((await r.json()).enabled);}catch{setPlayError('Could not save play mode.');}finally{setSavingPlay(false);}}
   const [canLaunchGame,setCanLaunchGame]=createSignal(false),[launching,setLaunching]=createSignal(false);
   const [launchResult,setLaunchResult]=createSignal<{text:string;error?:boolean}>();
-  const showLaunch=()=>canLaunchGame()&&['waiting','disconnected'].includes(live().phase);
+  const showLaunch=()=>!streamDown()&&canLaunchGame()&&(live().phase==='waiting'||(disconnected()&&!live().bridgeDetected));
   async function launchGame(){
     setLaunching(true);setLaunchResult();
     try{
@@ -153,9 +176,14 @@ function Workspace(props:{onStop:()=>void}){
   const adaptLayout=(e:MediaQueryListEvent)=>{if(!explicitLayout&&!mapFull())setMapShown(!e.matches);};
   const exitFull=(e:KeyboardEvent)=>{if(e.key==='Escape'&&mapFull()){e.preventDefault();setMapFull(false);}};
   let historySession:string|undefined;
+  function clearLivePicture(){
+    setNative();setLiveMotions();
+    if(!match()){setObject('');if(page()==='live')setMapFull(false);}
+  }
   function liveState(state:LiveState){
     if(state.session!==live().session){historyWorker?.terminate();historyWorker=undefined;historySession=undefined;setLiveThread('');setLiveOwners({});setChat([]);}
-    setLive(state);
+    if(state.phase!=='disconnected'||state.reconnect==='connecting'||state.error!==live().error)setReconnectError('');
+    setStreamDown(false);setLive(state);
     if(!showLaunch())setLaunchResult();
   }
   function loadLiveHistory(session:string){
@@ -172,13 +200,13 @@ function Workspace(props:{onStop:()=>void}){
   onMount(async()=>{
     narrow.addEventListener('change',adaptLayout);
     window.addEventListener('keydown',exitFull);
-    events=new EventSource('/api/events');events.addEventListener('state',e=>{const state:LiveState=JSON.parse(e.data);liveState(state);if(state.phase!=='paused'&&state.phase!=='live')setNative();if(page()==='replays'&&!match())void updateRecordings();});
+    events=new EventSource('/api/events');events.addEventListener('state',e=>{const state:LiveState=JSON.parse(e.data);batch(()=>{liveState(state);if(state.phase!=='paused'&&state.phase!=='live')clearLivePicture();});if(page()==='replays'&&!match())void updateRecordings();});
     events.addEventListener('snapshot',e=>{const {state,snapshot,motions}=JSON.parse(e.data);batch(()=>{liveState(state);setNative(snapshot);setLiveMotions(motions);});if(state.session&&historySession!==state.session)loadLiveHistory(state.session);});
     events.addEventListener('chat_history',e=>{
       setChat(lines=>mergeChatHistory(lines,JSON.parse(e.data)));
     });events.addEventListener('chat',e=>setChat(lines=>updateChat(lines,JSON.parse(e.data),Infinity)));
     events.addEventListener('ownership',e=>setLiveOwners(JSON.parse(e.data)));
-    events.onerror=()=>{historySession=undefined;setLive({...live(),phase:'disconnected'});setNative();};
+    events.onerror=()=>{historySession=undefined;batch(()=>{setStreamDown(true);clearLivePicture();});};
     void loadSettings();
     try{setLibrary(await listMatches());}catch{setNotice('Could not load local replay library.');}
   });onCleanup(()=>{events?.close();clearInterval(playingTimer);worker?.terminate();historyWorker?.terminate();map?.destroy();narrow.removeEventListener('change',adaptLayout);window.removeEventListener('keydown',exitFull);});
@@ -231,18 +259,26 @@ function Workspace(props:{onStop:()=>void}){
   <Show when={page()==='live'}>
      <section class="session-bar" aria-label="Game session">
       <div class="session-title"><h1>{live().title||'Live commander'}</h1>
-         <label class="play-switch" title="Allow the commander to issue native orders"><input type="checkbox" checked={playEnabled()===true} disabled={playEnabled()===undefined||savingPlay()} onChange={e=>{const enabled=e.currentTarget.checked;e.currentTarget.checked=playEnabled()===true;void setPlay(enabled);}}/> Play with AI</label>
-      </div>
-         <div class="session-meta"><span class="phase" classList={{'phase-live':live().phase==='live','phase-held':['paused','disconnected'].includes(live().phase)}}>{phaseLabel[live().phase]}</span><Show when={native()}>{n=><span><ClockButton text={liveTime(n().simulation_s)} mode={liveMode()} modes={liveModes()} onChange={changeClock}/> · {Number(n().simulation_rate.toFixed(2))}×</span>}</Show>
-         <Show when={live().description||live().briefing}><details class="briefing" ref={initBriefing}><summary>Mission briefing</summary><div class="briefing-body"><Show when={live().description}><p>{live().description}</p></Show><Show when={live().briefing}><pre>{live().briefing}</pre></Show></div></details></Show>
+          <label class="play-switch" title="Allow the commander to issue native orders"><input type="checkbox" checked={playEnabled()===true} disabled={streamDown()||playEnabled()===undefined||savingPlay()} onChange={e=>{const enabled=e.currentTarget.checked;e.currentTarget.checked=playEnabled()===true;void setPlay(enabled);}}/> Play with AI</label>
+       </div>
+          <div class="session-meta"><span class="phase" classList={{'phase-live':!streamDown()&&live().phase==='live','phase-held':streamDown()||['paused','disconnected'].includes(live().phase)}}>{streamDown()?'Companion offline':reconnecting()&&disconnected()?'Reconnecting':phaseLabel[live().phase]}</span><Show when={native()}>{n=><span><ClockButton text={liveTime(n().simulation_s)} mode={liveMode()} modes={liveModes()} onChange={changeClock}/> · {Number(n().simulation_rate.toFixed(2))}×</span>}</Show>
+          <Show when={!streamDown()&&!disconnected()&&(live().description||live().briefing)}><details class="briefing" ref={initBriefing}><summary>Mission briefing</summary><div class="briefing-body"><Show when={live().description}><p>{live().description}</p></Show><Show when={live().briefing}><pre>{live().briefing}</pre></Show></div></details></Show>
        </div>
        <Show when={showLaunch()}><button type="button" class="primary launch-game" disabled={launching()} onClick={()=>void launchGame()}>{launching()?'Requesting…':'Launch Sea Power'}</button></Show>
        <Show when={(native()?.simulation_rate??0)>10}><p class="inline-error" role="status">{native()!.simulation_rate>(live().commandRateLimit??10)
          ?`New AI orders are held above ${live().commandRateLimit??10}×. Live observations continue.`:'Experimental compression: Sea Power uses approximate physics and orders may expire faster.'}</p></Show>
-       <Show when={live().error||playError()}><p class="inline-error" role="alert">{playError()||live().error}</p></Show>
+        <Show when={playError()||(!disconnected()&&!streamDown()&&live().error)}><p class="inline-error" role="alert">{playError()||live().error}</p></Show>
        <Show when={showLaunch()&&launchResult()}>{result=><p class={result().error?'inline-error':'launch-status'} role={result().error?'alert':'status'}>{result().text}</p>}</Show>
     </section>
-    <Show when={native()&&live().session} keyed fallback={<div class="scroll"><p class="empty">{live().phase==='disconnected'?'Waiting to reconnect to the companion.':'Commander feeds and messaging are available when a mission is attached.'}</p></div>}>
+     <Show when={native()&&live().session} keyed fallback={<div class="scroll">
+       <Show when={!streamDown()} fallback={<p class="empty" role="status">The browser lost its connection to the companion. It retries automatically.</p>}>
+         <Show when={disconnected()} fallback={<p class="empty">Commander feeds and messaging are available when a mission is attached.</p>}>
+           <p class="empty" role="status">{disconnectReason(live().error)} {reconnecting()?'Waiting for a fresh game snapshot.':reconnectAvailable()?'Sea Power is ready to reconnect.':live().error==='game_destroyed'?'Launch Sea Power to attach again.':live().bridgeDetected?'Waiting for a new bridge connection.':'If Sea Power is still open, restart it with the bridge enabled.'}</p>
+           <Show when={reconnectAvailable()||reconnecting()}><button class="primary" type="button" disabled={reconnecting()} onClick={()=>void reconnect()}>{reconnecting()?'Reconnecting…':'Reconnect'}</button></Show>
+           <Show when={reconnectError()}><p class="inline-error" role="alert">{reconnectError()}</p></Show>
+         </Show>
+       </Show>
+     </div>}>
        {session=><LiveChat session={session} lines={chat()} thread={liveThread()} onThread={setLiveThread} actorNames={liveActorNames()} timeLabel={liveTime}/>}
     </Show>
   </Show>

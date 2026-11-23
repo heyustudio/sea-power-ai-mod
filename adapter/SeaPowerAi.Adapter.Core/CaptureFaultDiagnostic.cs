@@ -43,6 +43,9 @@ public sealed class CaptureReattachBudget
     private const long CooldownMs=30_000;
     private long? lastAttempt;
 
+    public static bool AllowsManual(string? stopReason,CaptureFaultDiagnostic? fault,bool cleanupConfirmed)=>cleanupConfirmed&&
+        (stopReason=="observation_encoding_failed" || stopReason=="native_capture_failed"&&fault?.IsRetriableRead==true);
+
     public bool TryConsume(CaptureFaultDiagnostic? fault,bool cleanupConfirmed,long nowMs)
     {
         if(!cleanupConfirmed||fault?.IsRetriableRead!=true||(lastAttempt is long prior&&nowMs-prior<CooldownMs))return false;

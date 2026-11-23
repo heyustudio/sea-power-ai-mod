@@ -263,18 +263,20 @@ test('an early-warning contact batch wakes the assigned unit commander with plot
     const wake=live.chat.filter(l=>l.thread==='Transit'&&l.event==='agent_prompt').at(-1)!;
     const packet=JSON.parse(wake.text.split('\n')[1]);
     assert.equal(packet.scheduled_review_due,false);
-    assert.deepEqual(packet.triggering_events.map((e:Row)=>[e.kind,e.track_id,e.relevant_actor_ids]),[
-      ['contact_new','new-missile',['ship']],['contact_new','new-air',['ship']],
+    assert.deepEqual(packet.triggering_events.map((e:Row)=>[e.kind,e.track_id]),[
+      ['contact_new','new-missile'],['contact_new','new-air'],
     ]);
+    assert.ok(packet.triggering_events.every((e:Row)=>!('relevant_actor_ids' in e)));
     const plots=packet.battlefield_delta.state_changes.patch.contacts.set;
     assert.equal(plots['new-missile'].reported_type,'missile');assert.ok(!('detections' in plots['new-missile']));
     assert.equal(plots['new-air'].detected_signature_count,1);assert.ok(!('detected_signatures' in plots['new-air']));
     const rootWake=live.chat.filter(l=>l.thread==='Theater'&&l.event==='agent_prompt').at(-1)!;
     const notice=JSON.parse(rootWake.text.split('\n')[1]);
     assert.equal(notice.scheduled_review_due,false);assert.equal(notice.battlefield_delta,undefined);
-    assert.deepEqual(notice.triggering_events.map((e:Row)=>[e.kind,e.track_id,e.reported_type,e.relevant_actor_ids]),[
-      ['contact_new','new-missile','missile',undefined],['contact_new','new-air','aircraft',undefined],
+    assert.deepEqual(notice.triggering_events.map((e:Row)=>[e.kind,e.track_id,e.reported_type]),[
+      ['contact_new','new-missile','missile'],['contact_new','new-air','aircraft'],
     ]);
+    assert.ok(notice.triggering_events.every((e:Row)=>!('relevant_actor_ids' in e)));
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 

@@ -1,10 +1,16 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.Serialization;
 using SeaPowerAi.Contracts;
 using SeaPowerAi.Transport;
 
 namespace SeaPowerAi.Adapter.Core;
+
+public sealed class ObservationEncodingException : Exception
+{
+    internal ObservationEncodingException(SerializationException error):base("observation_encoding_failed",error) { }
+}
 
 /// <summary>Dedicated worker-only surface-command transport. Never used by the read-only publisher.</summary>
 public sealed class SurfaceBridgePublisher : IDisposable
@@ -82,6 +88,9 @@ public sealed class SurfaceBridgePublisher : IDisposable
             }
             if (!(backend && actor || ownedPlatform) || capture.CapturedWallMilliseconds<0 || ContractValidation.Profile(declaration)!=null ||
                 ContractValidation.Observation(row,true)!=null || row.ExecutionProfileId!=declaration.ProfileId) throw new InvalidDataException("invalid_surface_capture");
+            byte[] payload;
+            try {payload=ContractJson.Encode(row);}
+            catch(SerializationException error) {throw new ObservationEncodingException(error);}
             broker.Retain(row,capture.CapturedWallMilliseconds);
             if (profile!=declaration.ProfileId)
             {
@@ -96,7 +105,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
                 if (!client.TryPublish(new WireMessage(WireKind.Profile,ContractJson.Encode(declaration)))) throw new InvalidDataException("surface_profile_backpressure");
                 profile=declaration.ProfileId;
             }
-            if (!client.TryPublish(new WireMessage(WireKind.Observation,ContractJson.Encode(row)))) throw new InvalidDataException("surface_snapshot_closed");
+            if (!client.TryPublish(new WireMessage(WireKind.Observation,payload))) throw new InvalidDataException("surface_snapshot_closed");
             last=row;
         }
         else if (last!=null)
