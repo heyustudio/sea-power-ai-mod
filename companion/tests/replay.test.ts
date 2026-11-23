@@ -4,7 +4,7 @@ import {mkdtemp,mkdir,readFile,rm,stat,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import { gzipSync, strToU8, zipSync } from 'fflate';
-import { indexTrace, original, promptPlacementAt, snapshotPlot, at, nearest, logEntries } from '../shared/replay.ts';
+import { indexTrace, original, promptPlacementAt, snapshotPlot, at, nearest, logEntries, replayOpening } from '../shared/replay.ts';
 import { readAcmi, acmiPlot } from '../shared/acmi.ts';
 import {focusPlots} from '../shared/ownership.ts';
 import {matchingTacview,recordedChat} from '../host/replay-files.ts';
@@ -18,6 +18,15 @@ test('lazy byte ranges preserve UTF-8, report gaps and do not invent bearing-onl
   const second={...first,snapshot_sequence:6,simulation_s:20};const blob=new Blob(['{bad}\r\n',JSON.stringify(first),'\n',JSON.stringify(second)]);
   const t=await indexTrace(blob);assert.equal(t.skipped,1);const item=at(t.snapshots,19)!;assert.equal(await original(blob,item).then(s=>s.snapshot_sequence),1);
   assert.deepEqual(snapshotPlot(first)[1].bearing,{origin:[7,65],degrees:82});assert.equal(snapshotPlot(first)[1].position,undefined);
+});
+
+test('opening a combined replay seeks to the first frame of its default map source',async()=>{
+  const rows=[{event:'agent_reply',simulation_s:2,text:'Earlier transcript entry'},
+    {scene_generation:4,snapshot_sequence:1,simulation_s:12,own_units:[],contacts:[]}];
+  const trace=await indexTrace(new Blob(rows.map(r=>JSON.stringify(r)+'\n')));
+  assert.deepEqual(replayOpening(trace,0),{source:'snapshot',scene:4,time:12,start:0});
+  assert.deepEqual(replayOpening(trace),{source:'snapshot',scene:4,time:12,start:2});
+  assert.deepEqual(replayOpening(undefined,5),{source:'tacview',scene:0,time:5,start:5});
 });
 test('replay seeks prompt placement by session, thread and submission without changing the original row',async t=>{
   const prompt={event:'agent_prompt',session:'match-a',thread:'Theater',text:'Inspect the harbor.',simulation_s:12,data:{submission:7,sender:'Operator',placement:'queued'}};
@@ -40,12 +49,48 @@ test('replay seeks prompt placement by session, thread and submission without ch
 test('named tool calls retain their own original records across replay seeks',async()=>{
   const text=await readFile(new URL('./fixtures/replay-tool-calls.jsonl',import.meta.url),'utf8');
   const blob=new Blob([text]),{marks}=await indexTrace(blob),records=text.trim().split('\n').map(l=>JSON.parse(l));
-  assert.deepEqual(marks.map(m=>m.label),['Tool · assign_group','Tool · send_message']);
+  assert.deepEqual(marks.map(m=>m.label),['Theater · Assign units','Theater → Survey']);
   for(const [time,index] of [[17,1],[18,2],[17,1]]){
-    const mark=at(marks,time)!;assert.equal(mark.label,`Tool · ${records[index].text}`);assert.deepEqual(await original(blob,mark),records[index]);
+    const mark=at(marks,time)!;assert.equal(mark.label,index===1?'Theater · Assign units':'Theater → Survey');assert.deepEqual(await original(blob,mark),records[index]);
   }
   const legacy=await indexTrace(new Blob([JSON.stringify({event:'agent_tool',data:{name:'not the tool name'}})]));
-  assert.equal(legacy.marks[0].label,'Tool name not recorded');
+  assert.equal(legacy.marks[0].label,'Unknown commander · Unrecorded action');
+});
+
+test('native feedback stays with its named order and tool calls use the acting unit',async()=>{
+  const stamp={session_id:'link',scene_generation:1,actor_id:'a',command_id:'long-command-id'};
+  const order={event:'command_sent',thread:'Survey',simulation_s:10,command:{...stamp,kind:2,speed_knots:18}};
+  const queued={...stamp,simulation_s:11,stage:2};
+  const completed={...stamp,simulation_s:12,stage:8,reason_code:'native_speed_order_returned_not_motion_proof'};
+  const tool={event:'agent_tool',thread:'Survey',simulation_s:12,text:'take_action',data:{requested:{actor_id:'a',op:'set_speed'}}};
+  const blob=new Blob([{...stamp,snapshot_sequence:1,simulation_s:9,contacts:[],own_units:[{actor_id:'a',identity:{display_name:'Bodø'}}]},
+    order,queued,completed,tool,{...queued,session_id:'different-link',simulation_s:13}].map(row=>JSON.stringify(row)+'\n'));
+  const {marks}=await indexTrace(blob);
+  assert.deepEqual(marks.map(m=>[m.kind,m.label]),[['command','Bodø · Set speed'],['agent_tool','Bodø · Set speed'],['receipt','Bodø · Queued for game']]);
+  assert.equal(marks[0].preview,'18 kt');
+  assert.deepEqual(marks[0].updates?.map(u=>[u.time,u.label]),[[11,'Queued for game'],[12,'Speed ordered; movement not confirmed']]);
+  assert.deepEqual(await original(blob,marks[0].updates![1]),completed);
+});
+
+test('sender receipts display their message or recover it from the exact recipient prompt in older replays',async()=>{
+  const receipt={event:'agent_tool',session:'s',thread:'Theater',text:'send_message',simulation_s:2,data:{to:'Survey',submission:4}};
+  const incoming={event:'agent_prompt',session:'s',thread:'Survey',text:'From Theater: Check the harbor.\nReport back.',simulation_s:3,data:{sender:'Theater',submission:4}};
+  const rows=[receipt,{...receipt,data:{...receipt.data,submission:5,message:'New recording'}},{...receipt,session:'other'},
+    {...incoming,thread:'Screen',text:'From Theater: Different recipient'},incoming];
+  const blob=new Blob(rows.map(r=>JSON.stringify(r)+'\n')),{marks}=await indexTrace(blob);
+  const receipts=marks.filter(m=>m.kind==='agent_tool');
+  assert.deepEqual(receipts.map(m=>m.peerText),['Check the harbor.\nReport back.','New recording',undefined]);
+  assert.deepEqual(await original(blob,receipts[0]),receipt);
+  assert.deepEqual(await original(blob,marks.at(-1)!),incoming);
+});
+
+test('reply titles reverse the matching prompt without inventing a recipient for automatic reviews',async()=>{
+  const prompt={event:'agent_prompt',session:'s',thread:'Survey',text:'Check the harbor.',simulation_s:1,data:{submission:5,sender:'Theater'}};
+  const reply={...prompt,event:'agent_reply',text:'Harbor checked.',simulation_s:3,data:{submission:5}};
+  const rows=[prompt,{...prompt,session:'other',data:{submission:5,sender:'Operator'}},
+    {...prompt,simulation_s:2,data:{submission:6,sender:'Game events'}},reply,{...reply,data:{submission:6}},{...reply,data:{submission:99}}];
+  const {marks}=await indexTrace(new Blob(rows.map(r=>JSON.stringify(r)+'\n')));
+  assert.deepEqual(marks.filter(m=>m.kind==='agent_reply').map(m=>m.label),['Survey → Theater','Survey · Reply','Survey · Reply']);
 });
 test('sparse ACMI transforms and deletion seek identically in text, gzip and ZIP',async()=>{
   const bytes=strToU8('FileType=text/acmi/tacview\nFileVersion=2.2\n0,ReferenceLongitude=10\n#0\nA,T=1|2|300,Name=First\\, flight,Color=Blue\n#2\nA,T=|3\n#4\n-A\n');
@@ -63,6 +108,14 @@ test('Tacview uses recorded heading or course from recorded fixes with plain mot
   assert.equal(trackMarker(b).motionLabel,'43 kt · 090° over ground');
   assert.equal(acmiPlot(r,12).find(p=>p.id==='acmi:B')?.details?.speedKnots,undefined);
   assert.equal(acmiPlot(r,0)[0].details?.courseDeg,undefined);
+});
+
+test('Snapshot and Tacview use the same friendly palette and map glyphs',async()=>{
+  const position={longitude_deg:1,latitude_deg:2};
+  const snapshot=snapshotPlot({own_units:[{actor_id:'a',kind:1,position,tactical_state:{heading_deg:40}}],
+    own_weapons_in_flight:[{shot_id:'b',position,weapon_type:'missile',heading_deg:40}]});
+  const truth=acmiPlot(await readAcmi(new Blob(['FileType=text/acmi/tacview\n#0\nA,T=1|2|0|0|0|40,Type=Sea,Color=Blue\nB,T=1|2|0|0|0|40,Type=Weapon+Missile,Color=Blue\n'])),0);
+  assert.deepEqual(snapshot.map(p=>[p.color,trackMarker(p).glyph]),truth.map(p=>[p.color,trackMarker(p).glyph]));
 });
 
 test('unrecognized Tacview objects use yellow dots and expire one simulated minute after spawning',async()=>{

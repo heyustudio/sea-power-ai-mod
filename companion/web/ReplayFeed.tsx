@@ -2,12 +2,12 @@ import {createEffect,createMemo,createSignal,For,Show,onCleanup} from 'solid-js'
 import {nearest,promptPlacementAt,type Mark,type Row} from '../shared/replay.ts';
 import type {ChatLine} from '../shared/chat.ts';
 import {activity,simClock} from './chat-display.ts';
-import {ReviewDetails} from './LiveChat.tsx';
+import {ReviewDetails,SentMessage} from './LiveChat.tsx';
 import {ArrowLeft,LocateFixed} from 'lucide-solid';
 import {IconButton} from './IconButton.tsx';
 
 export function ReplayFeed(props:{marks:Mark[];time:number;scene:number;multiScene:boolean;thread:string;onThread:(name:string)=>void;
-  selected?:Mark;detail?:Row;onExpand:(mark?:Mark)=>void;onBack:()=>void;status:string;
+  selected?:Mark;detail?:Row;orderRecords:Row[];onExpand:(mark?:Mark)=>void;onBack:()=>void;notice:string;
   logs:{label:string;time:number|null}[];onAttach:()=>void;canAttach:boolean}){
   let viewport!:HTMLDivElement,frame=0,entrySeek:number|undefined;
   const elements=new Map<number,HTMLElement>();
@@ -41,39 +41,53 @@ export function ReplayFeed(props:{marks:Mark[];time:number;scene:number;multiSce
       <div class="filters"><select id="replay-feed" aria-label="Commander feed" value={props.thread} onChange={e=>props.onThread(e.currentTarget.value)}>
         <option value="" selected={!props.thread}>All feeds</option><For each={threads()}>{t=><option value={t} selected={t===props.thread}>{t}</option>}</For>
       </select>
-        <IconButton label="Find playhead" onClick={locate} disabled={!near()}><LocateFixed/></IconButton></div>
-      <div class="replay-feed-info"><small role="status">{props.status}{props.marks.length?` · ${visible().length} entries`:''}</small>
-        <Show when={props.canAttach}><button onClick={props.onAttach}>Attach Tacview…</button></Show>
-      </div>
+        <IconButton label="Find playhead" onClick={locate} disabled={!near()}><LocateFixed/></IconButton>
+        <Show when={props.canAttach}><button onClick={props.onAttach}>Attach Tacview…</button></Show></div>
     </div>
     <div class="feed-scroll replay-scroll" ref={viewport} tabIndex={0} role="region" aria-label={`${props.thread||'All feeds'} timeline`}>
       <div class="feed-content">
+        <Show when={props.notice}><p class="notice" role="status">{props.notice}</p></Show>
         <For each={visible()}>{m=>{
           const open=()=>props.selected?.offset===m.offset;
-          const rowLabel=m.kind==='agent_reply'?'Reply':m.kind==='agent_failure'?'Issue':m.label;
+          const rowLabel=m.kind==='agent_failure'?'Issue':m.label;
+          const update=()=>m.updates?.findLast(u=>u.time<=props.time)?.label;
           onCleanup(()=>elements.delete(m.offset));
           return <article class="replay-row" classList={{'at-playhead':near()?.offset===m.offset}} aria-current={near()?.offset===m.offset?'time':undefined}>
             <button ref={el=>elements.set(m.offset,el)} class="replay-entry" aria-expanded={open()} onClick={e=>expand(e.currentTarget,open()?undefined:m)}>
-              <span class="replay-entry-meta"><time>{simClock(m.time)}</time><strong>{rowLabel}</strong><small>{m.kind==='agent_prompt'?promptPlacementAt(m,props.time):m.thread}</small></span>
-              <Show when={m.preview&&!open()}><span class="replay-preview">{m.preview}</span></Show>
+              <span class="replay-entry-meta"><time>{simClock(m.time)}</time><strong>{rowLabel}</strong><Show when={m.kind!=='agent_reply'}><small>{m.kind==='agent_prompt'?promptPlacementAt(m,props.time):m.thread}</small></Show></span>
+               <Show when={!open()&&(m.preview||update())}><span class="replay-preview">{[m.preview,update()].filter(Boolean).join(' · ')}</span></Show>
             </button>
             <Show when={open()}><section class="details" aria-label="Recorded details">
               <Show when={props.detail} fallback={<p class="notice">Loading details…</p>}>{r=>{
                 const automatic=()=>m.kind==='agent_prompt'?activity(r() as ChatLine):undefined;
                 return <>
                   <Show when={m.kind==='agent_prompt'}><p>Prompt at playhead: <strong>{promptPlacementAt(m,props.time)}</strong></p></Show>
-                  <Show when={automatic()} fallback={<>
+                   <Show when={automatic()} fallback={<>
+                     <Show when={m.kind==='command'}>
+                       <p class="chat-text">{m.preview||'Order sent to the game bridge.'}</p>
+                       <Show when={m.updates?.length} fallback={<p class="empty">No bridge updates recorded.</p>}>
+                         <ul class="event-list"><For each={m.updates}>{u=><li>
+                           <strong>{u.label}</strong><time>{simClock(u.time)}</time>
+                         </li>}</For></ul>
+                       </Show>
+                     </Show>
                     <Show when={typeof r().text==='string'&&['agent_prompt','agent_reply','agent_failure'].includes(m.kind)}><p class="chat-text">{r().text}</p></Show>
-                    <Show when={m.kind==='agent_tool'&&r().data}><pre>{JSON.stringify(r().data,null,2)}</pre></Show>
+                     <Show when={m.kind==='agent_tool'&&r().data}>
+                       <Show when={r().text==='send_message'&&typeof r().data?.to==='string'} fallback={<pre>{JSON.stringify(r().data,null,2)}</pre>}>
+                         <SentMessage text={m.peerText}/>
+                       </Show>
+                     </Show>
                     <Show when={r().mission_session?.model_update}><details><summary>Exact model packet</summary><pre>{JSON.stringify(r().mission_session.model_update,null,2)}</pre></details></Show>
-                    <details open={!m.kind.startsWith('agent_')&&!r().mission_session?.model_update}><summary>Original record</summary><pre>{JSON.stringify(r(),null,2)}</pre></details>
+                     <details open={!['command','receipt'].includes(m.kind)&&!m.kind.startsWith('agent_')&&!r().mission_session?.model_update}><summary>Original record</summary><pre>{JSON.stringify(r(),null,2)}</pre>
+                       <Show when={props.orderRecords.length}><details><summary>Bridge records</summary><pre>{JSON.stringify(props.orderRecords,null,2)}</pre></details></Show>
+                     </details>
                   </>}>{a=><ReviewDetails line={r() as ChatLine} events={a().events}/>}</Show>
                 </>;
               }}</Show>
             </section></Show>
           </article>;
         }}</For>
-        <Show when={!visible().length}><p class="empty">{props.marks.length?'No entries for this feed in this scene.':'No commander transcript in this recording.'}</p></Show>
+        <Show when={!props.notice&&!visible().length}><p class="empty">{props.marks.length?'No entries for this feed in this scene.':'No commander transcript in this recording.'}</p></Show>
         <Show when={props.logs.length}><details onToggle={e=>setShowLogs(e.currentTarget.open)}><summary>Game logs ({props.logs.length})</summary>
           <Show when={showLogs()}><For each={props.logs}>{entry=><p>{entry.label}</p>}</For></Show>
         </details></Show>

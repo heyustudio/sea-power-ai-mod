@@ -1,4 +1,4 @@
-import { indexTrace,at,original,snapshotPlot,logEntries,lines,type Trace,type Mark,type Snapshot } from '../shared/replay.ts';
+import { indexTrace,at,original,snapshotPlot,logEntries,lines,replayOpening,type Trace,type Mark,type Snapshot } from '../shared/replay.ts';
 import {readAcmi,acmiPlot,type Recording} from '../shared/acmi.ts';
 import type {ChatLine} from '../shared/chat.ts';
 import {unitInventory} from '../shared/unit-inventory.ts';
@@ -42,7 +42,7 @@ self.onmessage=async({data:d})=>{try{
     const [,warning]=await Promise.all([loadTrace(),loadTacview()]);
     const logs=[];for(const f of d.logs??[])logs.push(...logEntries(await f.text()));
     self.postMessage({type:'opened',marks:trace?.marks??[],scenes:trace?.scenes??[],skipped:trace?.skipped??0,snapshotCount:trace?.snapshots.length??0,
-      acmiCount:recording?.tracks.size??0,start:Math.min(trace?.snapshots[0]?.time??Infinity,trace?.marks[0]?.time??Infinity,recording?.start??Infinity),
+      acmiCount:recording?.tracks.size??0,opening:replayOpening(trace,recording?.start),
       end:Math.max(trace?.end??0,recording?.end??0),logs,warning});
   }else if(d.type==='attach-tacview'){
     const next=await readAcmi(d.file);recording=next;
@@ -56,5 +56,7 @@ self.onmessage=async({data:d})=>{try{
     const inventory=picture&&d.source==='snapshot'&&d.object?unitInventory(picture.row,d.object):undefined;
     self.postMessage({type:'frame',id:d.id,rows,playerRows:d.source==='tacview'?playerRows:undefined,snapshotTime:frame?.time,inventory,object:d.object,
       owners:roster?(at(roster,d.time)?.owners??{}):undefined});
-  }else if(d.type==='detail'&&blob){const mark:Mark=d.mark;self.postMessage({type:'detail',offset:mark.offset,row:await original(blob,mark)});}
+  }else if(d.type==='detail'&&blob){const mark:Mark=d.mark,source=blob;
+    const [row,updates]=await Promise.all([original(source,mark),Promise.all((mark.updates??[]).map(update=>original(source,update)))]);
+    self.postMessage({type:'detail',offset:mark.offset,row,updates});}
 }catch(e){self.postMessage({type:'error',message:String(e)});}};

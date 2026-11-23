@@ -1,5 +1,6 @@
 import {createEffect,createMemo,createSignal,For,Show,onCleanup,onMount} from 'solid-js';
 import type {ChatLine} from '../shared/chat.ts';
+import {peerMessageKey,promptKey,receivedPeerText,replyTitle,sentMessageTitle} from '../shared/chat.ts';
 import {activity,eventFact,reviewText,simClock} from './chat-display.ts';
 
 export function ReviewDetails(props:{line:ChatLine;events:NonNullable<ReturnType<typeof activity>>['events']}){
@@ -17,27 +18,55 @@ export function ReviewDetails(props:{line:ChatLine;events:NonNullable<ReturnType
   </>;
 }
 
-function ChatRow(props:{line:ChatLine;onExpand:()=>void}){
-  const [open,setOpen]=createSignal(false),entry=createMemo(()=>activity(props.line));
-  const label=()=>props.line.event==='agent_prompt'&&!entry()?`${props.line.data?.sender??'Unknown sender'} → ${props.line.thread}`:props.line.thread;
+export function SentMessage(props:{text?:string}){
+  return <div class="sent-message">
+    <Show when={props.text!==undefined} fallback={<p class="empty">Message text was not recorded.</p>}><p class="chat-text">{props.text}</p></Show>
+  </div>;
+}
+
+function ChatRow(props:{line:ChatLine;onExpand:()=>void;peerText?:string;promptSender?:string;actorName?:string}){
+  const [open,setOpen]=createSignal(false),entry=createMemo(()=>activity(props.line,props.actorName));
+  const label=()=>props.line.event==='agent_prompt'&&!entry()?`${props.line.data?.sender??'Unknown sender'} → ${props.line.thread}`:
+    props.line.event==='agent_reply'||props.line.event==='agent_partial'?replyTitle(props.line.thread,props.promptSender):props.line.thread;
   const status=()=>props.line.event==='agent_prompt'?props.line.data?.placement:
     props.line.event==='agent_partial'?'Replying…':props.line.event==='agent_failure'?'Issue':undefined;
   return <article class="chat-line" classList={{'chat-activity':!!entry(),'chat-issue':props.line.event==='agent_failure','chat-input':props.line.event==='agent_prompt'&&!entry()}}>
     <div class="chat-meta"><strong>{label()}</strong><Show when={status()}>{value=><span class="chat-badge">{value()}</span>}</Show><time title="Simulation time">{simClock(props.line.simulation_s)}</time></div>
     <Show when={entry()} fallback={<p class="chat-text">{props.line.text}</p>}>{item=><details onToggle={e=>{setOpen(e.currentTarget.open);if(e.currentTarget.open)props.onExpand();}}>
-      <summary>{item().title}<Show when={item().context}>{context=><small>{context()}</small>}</Show></summary>
+      <summary>{sentMessageTitle(props.line)??item().title}<Show when={item().context}>{context=><small>{context()}</small>}</Show></summary>
       <Show when={open()}>
         <Show when={props.line.event==='agent_tool'} fallback={<ReviewDetails line={props.line} events={item().events}/>}>
-          <Show when={props.line.data} fallback={<p class="empty">No details recorded.</p>}><pre>{JSON.stringify(props.line.data,null,2)}</pre></Show>
+          <Show when={props.line.text==='send_message'&&typeof props.line.data?.to==='string'} fallback={
+            <Show when={props.line.data} fallback={<p class="empty">No details recorded.</p>}><pre>{JSON.stringify(props.line.data,null,2)}</pre></Show>}>
+            <SentMessage text={props.peerText}/>
+          </Show>
         </Show>
       </Show>
     </details>}</Show>
   </article>;
 }
 
-export function LiveChat(props:{session:string;lines:ChatLine[];thread:string;onThread:(name:string)=>void}){
+export function LiveChat(props:{session:string;lines:ChatLine[];thread:string;onThread:(name:string)=>void;actorNames:ReadonlyMap<string,string>}){
   const [draft,setDraft]=createSignal(''),[sending,setSending]=createSignal(false),[error,setError]=createSignal('');
   const thread=()=>props.thread,[following,setFollowing]=createSignal(true);
+  const prompts=createMemo(()=>{
+    const peers=new Map<string,string>(),senders=new Map<string,string>();
+    for(const line of props.lines)if(line.event==='agent_prompt'){
+      const peer=peerMessageKey(line),key=promptKey(line),sender=line.data?.sender;
+      if(peer)peers.set(peer,receivedPeerText(line));
+      if(key&&typeof sender==='string'&&sender.trim())senders.set(key,sender);
+    }
+    return {peers,senders};
+  });
+  function sentText(line:ChatLine){
+    if(line.event!=='agent_tool'||line.text!=='send_message')return;
+    if(typeof line.data?.message==='string')return line.data.message;
+    const key=peerMessageKey(line);return key===undefined?undefined:prompts().peers.get(key);
+  }
+  function promptSender(line:ChatLine){
+    if(line.event!=='agent_reply'&&line.event!=='agent_partial')return;
+    const key=promptKey(line);return key===undefined?undefined:prompts().senders.get(key);
+  }
   let viewport!:HTMLDivElement, frame=0, width=0, height=0;
   const threads=createMemo(()=>{
     const groups=new Map<string,ChatLine[]>([['Theater',[]]]);
@@ -92,7 +121,8 @@ export function LiveChat(props:{session:string;lines:ChatLine[];thread:string;on
     <div class="feed-body">
       <div class="feed-scroll" ref={viewport} onScroll={trackScroll} tabIndex={0} role="region" aria-label={`${thread()||'All'} feed`}>
         <div class="feed-content"><Show when={lines().length} fallback={<p class="empty">No messages in this feed yet.</p>}>
-           <For each={[...rows().keys()]}>{key=><ChatRow line={rows().get(key)!} onExpand={()=>setFollowing(false)}/>}</For>
+           <For each={[...rows().keys()]}>{key=>{const line=()=>rows().get(key)!;return <ChatRow line={line()} peerText={sentText(line())} promptSender={promptSender(line())}
+            actorName={line().data?.actor_name??props.actorNames.get(line().data?.requested?.actor_id??line().data?.actor_id)} onExpand={()=>setFollowing(false)}/>;}}</For>
         </Show></div>
       </div>
       <Show when={!following()}><button class="latest" type="button" onClick={()=>{viewport.focus({preventScroll:true});toLatest();}}>↓ Latest</button></Show>

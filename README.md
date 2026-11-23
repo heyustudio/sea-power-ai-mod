@@ -6,7 +6,7 @@ With Node 22.19+ and npm installed, run `npm ci` once, then `npm start`. Open th
 
 **Snapshot** and **Tacview** share the playhead and transcript. Scrubbing brings the nearest message into view without clipping the feed to a time window. Clicking an entry expands it in place and seeks to its timestamp. The playback speed also sets the step size: at 5×, the arrows move five simulated seconds. In live or replay, choosing a task feed dims only player-side units outside its roster. Contacts stay at full brightness. In Tacview, only units that match the snapshot by a unique name and compatible type can be dimmed.
 
-**Profiles** saves independent model and reasoning preferences for theater and task commanders. See [epic #98](https://github.com/heyustudio/sea-power-ai-mod/issues/98) for the live attachment and orchestration milestones.
+**Profiles** automatically saves independent settings for Theater and task commanders, effective from the next mission. **Catalog** lets you look up available actions and contact report fields. See [epic #98](https://github.com/heyustudio/sea-power-ai-mod/issues/98) for the live attachment and orchestration milestones.
 
 For live provider checks, run `npm run copilot:login` in your own terminal and complete GitHub’s device authorization. `npm run copilot:login -- --status` checks configuration without sending an inference request. `npm run copilot:probe -- --live` exercises three Pi sessions with a harmless tool and synthetic data. Replay requires no account. The provider probe does not attach to Sea Power.
 

@@ -1,6 +1,7 @@
 // Recorded data is never a source of live agent knowledge. Keep archive formats at this boundary.
 import {reportedDomain,type Domain,type Affiliation} from './ntds.ts';
-import type {PromptPlacement} from './chat.ts';
+import {peerMessageKey,promptKey,receivedPeerText,replyTitle,type PromptPlacement} from './chat.ts';
+import {orderSummary,orderTitle,receiptLabel,toolTitle} from './feed-display.ts';
 import {ownershipUpdate,type Ownership} from './ownership.ts';
 import {ContactMotionHistory,displayContactMotion,estimatedContactMotions,type DisplayMotion} from './contact-motion.ts';
 export type Row = Record<string, any>;
@@ -9,9 +10,19 @@ type TrackDetails=DisplayMotion & {classLabel?:string;heightFt?:number;activity?
 export type Plot = { id: string; label: string; position?: Coord; color: string; kind: string; domain:Domain; affiliation:Affiliation; heading?: number; marker?:'dot';
   actorId?:string;identity?:string;dimmed?:boolean;details?:TrackDetails;route?: Coord[]; bearing?: { origin: Coord; degrees: number; halfWidthDeg?:number; displayRangeNmi?:number }; ellipse?: { major: number; minor: number; angle: number } };
 type PlacementChange={time:number;placement:PromptPlacement};
-export type Mark = { time: number; scene: number; label: string; kind: string; offset: number; length: number; thread: string; preview?:string; placements?:PlacementChange[] };
+export type OrderUpdate={time:number;label:string;offset:number;length:number};
+export type Mark = { time: number; scene: number; label: string; kind: string; offset: number; length: number; thread: string; preview?:string; peerText?:string; placements?:PlacementChange[];updates?:OrderUpdate[] };
 export type Snapshot = Pick<Mark, 'time'|'scene'|'offset'|'length'> & {motions?:Record<string,DisplayMotion>};
 export type Trace = { snapshots: Snapshot[]; marks: Mark[]; ownership:{time:number;scene:number;owners:Ownership}[]; skipped: number; end: number; scenes: number[] };
+
+export function replayOpening(trace?:Trace,tacviewStart?:number){
+  // Start on the first frame of the default map source, not the earliest timestamp across both sources.
+  const snapshot=trace?.snapshots[0],mark=trace?.marks[0];
+  const source=snapshot||tacviewStart===undefined?'snapshot':'tacview';
+  return {source,scene:snapshot?.scene??mark?.scene??0,
+    time:snapshot?.time??tacviewStart??mark?.time??0,
+    start:Math.min(snapshot?.time??Infinity,mark?.time??Infinity,tacviewStart??Infinity)} as const;
+}
 
 export async function* lines(blob: Blob): AsyncGenerator<[string, number, number]> {
   const decoder = new TextDecoder();
@@ -35,11 +46,6 @@ export async function* lines(blob: Blob): AsyncGenerator<[string, number, number
   if (size) yield finish(new Uint8Array());
 }
 
-const stages = ['Unknown','Received','Queued','Task admitted','Native task running','Actuation applied','Observed effect','Interrupted','Completed','Cancelled','Rejected','Expired'];
-function promptKey(row:Row){
-  const id=row.data?.submission;
-  if(typeof row.session==='string'&&typeof row.thread==='string'&&(typeof id==='string'||Number.isSafeInteger(id)))return JSON.stringify([row.session,row.thread,id]);
-}
 export function promptPlacementAt(mark:Mark,time:number){
   if(time<mark.time)return 'not yet submitted';
   return mark.placements?.findLast(change=>change.time<=time)?.placement??'placement not recorded';
@@ -48,6 +54,10 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
   const snapshots: Snapshot[] = [], marks: Mark[] = [], scenes = new Set<number>();
   const ownership:Trace['ownership']=[];let owners:Ownership={},authoritative=false;
   const prompts=new Map<string,Mark>();
+  const senders=new Map<string,string>(),replies=new Map<Mark,string>();
+  const peerPrompts=new Map<string,string>(),peerReceipts=new Map<Mark,string>();
+  const orders=new Map<string,Mark>(),receipts=new Map<Mark,{key:string;label:string}>();
+  let actors=new Map<string,string>(),contacts=new Map<string,string>();
   const motion=new ContactMotionHistory();
   let scene = 0, clock = 0, end = 0, skipped = 0;
   for await (const [line, offset, length] of lines(blob)) {
@@ -57,11 +67,14 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
     // Snapshot and explicit roster rows establish the scene; invalidation/feedback may
     // cite a different generation and must not move later transcript entries into it.
     if (Number.isFinite(row.scene_generation) && (Array.isArray(row.own_units)||row.event==='commander_ownership')&&scene!==row.scene_generation){
-      scene=row.scene_generation;owners={};authoritative=false;
+      scene=row.scene_generation;owners={};authoritative=false;actors.clear();contacts.clear();
     }
     const time = [row.simulation_s, row.feedback?.simulation_s, row.context?.battlefield?.simulation_s, clock].find(Number.isFinite);
     end = Math.max(end, time);
     if (Number.isFinite(row.snapshot_sequence) && Array.isArray(row.own_units)) {
+      for(const unit of row.own_units)if(unit.identity?.display_name)actors.set(unit.actor_id,unit.identity.display_name);
+      contacts=new Map((row.contacts??[]).filter((c:Row)=>c.classification?.label||c.details?.class_label)
+        .map((c:Row)=>[c.track_id,c.classification?.label??c.details.class_label]));
       motion.observe(row);
       const motions=estimatedContactMotions(motion,row);
       clock = time; scenes.add(scene); snapshots.push({time, scene, offset, length,motions});
@@ -70,9 +83,9 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
       const feedback = row.feedback ?? row;
       const kind = row.command ? 'command' : feedback.stage != null ? 'receipt' : row.event ?? 'metadata';
       const thread=typeof row.thread==='string'&&row.thread.trim()?row.thread:kind==='agent_prompt'?'Unknown recipient':'Theater';
-      const label = kind === 'receipt' ? `${stages[feedback.stage] ?? 'Feedback'} · ${feedback.command_id ?? ''}` :
-        kind === 'command' ? `Order · ${row.command.command_id}` :
-        kind === 'agent_tool' ? (typeof row.text==='string'&&row.text.trim()?`Tool · ${row.text}`:'Tool name not recorded') :
+      const label = kind === 'receipt' ? `${actors.get(feedback.actor_id)??'Game bridge'} · ${receiptLabel(feedback)}` :
+        kind === 'command' ? orderTitle(row.command,row.actor_name??actors.get(row.command.actor_id)) :
+        kind === 'agent_tool' ? toolTitle(row,row.actor_name??actors.get(row.data?.requested?.actor_id??row.data?.actor_id))! :
         kind === 'agent_prompt' ? `${typeof row.data?.sender==='string'&&row.data.sender.trim()?row.data.sender:'Unknown sender'} → ${thread}` : String(kind).replaceAll('_',' ');
       if(row.event==='commander_ownership')authoritative=true;
       if(!authoritative||row.event==='commander_ownership'){
@@ -83,10 +96,26 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
       const text=typeof row.text==='string'&&['agent_prompt','agent_reply','agent_failure'].includes(kind)?row.text:undefined;
       const preview=text?.startsWith('{"from":"Theater","assignment":')?'Assignment update':text?.split('\n',1)[0].slice(0,200);
       const mark:Mark={time,scene,offset,length,kind,label,thread,preview};
+      if(kind==='command'){
+        mark.preview=orderSummary(row.command,id=>contacts.get(id));
+        if(typeof row.command.command_id==='string')orders.set(commandKey(row.command,scene),mark);
+      }else if(kind==='receipt'&&typeof feedback.command_id==='string')receipts.set(mark,{key:commandKey(feedback,scene),label:receiptLabel(feedback)});
+      if(kind==='agent_reply'){
+        const key=promptKey(row);mark.label=replyTitle(thread);if(key)replies.set(mark,key);
+      }
+      const peer=peerMessageKey(row);
+      if(peer&&kind==='agent_prompt')peerPrompts.set(peer,receivedPeerText(row));
+      if(peer&&kind==='agent_tool'){
+        if(typeof row.data?.message==='string')mark.peerText=row.data.message;
+        else peerReceipts.set(mark,peer);
+      }
       if(kind==='agent_prompt'||kind==='agent_prompt_status'){
         const key=promptKey(row),status=row.data?.placement;
         const prompt=kind==='agent_prompt'?mark:key===undefined?undefined:prompts.get(key);
-        if(kind==='agent_prompt'&&key!==undefined)prompts.set(key,mark);
+        if(kind==='agent_prompt'&&key!==undefined){
+          prompts.set(key,mark);
+          if(typeof row.data?.sender==='string'&&row.data.sender.trim())senders.set(key,row.data.sender);
+        }
         if(prompt&&(status==='queued'||status==='placed'||status==='not placed')){
           (prompt.placements??=[]).push({time,placement:status});
           if(kind==='agent_prompt_status')continue; // An update belongs to its original row.
@@ -96,11 +125,21 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
     }
   }
   if (!snapshots.length && !marks.some(m => /terra_request|review_input|agent_|command/.test(m.kind))) throw Error('No supported trace records.');
-  marks.sort((a,b)=>a.time-b.time||a.offset-b.offset);
+  for(const [mark,key] of peerReceipts)mark.peerText=peerPrompts.get(key);
+  for(const [mark,key] of replies)mark.label=replyTitle(mark.thread,senders.get(key));
+  const grouped=new Set<Mark>();
+  for(const [mark,{key,label}] of receipts){
+    const order=orders.get(key);if(!order)continue;
+    grouped.add(mark);(order.updates??=[]).push({time:mark.time,label,offset:mark.offset,length:mark.length});
+  }
+  for(const order of orders.values())order.updates?.sort((a,b)=>a.time-b.time||a.offset-b.offset);
+  const timeline=marks.filter(mark=>!grouped.has(mark));
+  timeline.sort((a,b)=>a.time-b.time||a.offset-b.offset);
   // Assignment receipts may share the exact same timestamp; keep append order for ties.
   ownership.sort((a,b)=>a.time-b.time);
-  return {snapshots, marks, ownership, scenes:[...scenes], skipped, end};
+  return {snapshots, marks:timeline, ownership, scenes:[...scenes], skipped, end};
 }
+function commandKey(c:Row,scene:number){return JSON.stringify([c.session_id??'',c.scene_generation??scene,c.command_id]);}
 export async function original(blob: Blob, r: Pick<Snapshot, 'offset'|'length'>): Promise<Row> {
   return JSON.parse(await blob.slice(r.offset, r.offset+r.length).text());
 }
@@ -118,10 +157,10 @@ export function nearest<T extends {time:number}>(rows:T[],time:number):T|undefin
 }
 function coord(v?: Row): Coord|undefined { return v && Number.isFinite(v.longitude_deg) && Number.isFinite(v.latitude_deg) ? [v.longitude_deg,v.latitude_deg] : undefined; }
 const feet=(metres:unknown)=>typeof metres==='number'&&Number.isFinite(metres)?metres/0.3048:undefined;
-export const colors = {owned:'#7cd9ed', unknown:'#e9cd71', hostile:'#ff928d', neutral:'#89dbac', friendly:'#87c7f5'};
+export const colors = {unknown:'#e9cd71', hostile:'#ff928d', neutral:'#89dbac', friendly:'#87c7f5'};
 export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>): Plot[] {
   const units: Plot[] = (row.own_units ?? []).map((u:Row) => ({id:u.actor_id,identity:u.identity?.display_name, label:u.identity?.display_name || u.actor_id,
-    color:colors.owned, kind:'Owned', affiliation:'friendly',domain:(['unknown','surface','submarine','aircraft','helicopter','land'] as const)[u.kind]??'unknown',position:coord(u.position), heading:u.tactical_state?.heading_deg,
+    color:colors.friendly, kind:'Owned', affiliation:'friendly',domain:(['unknown','surface','submarine','aircraft','helicopter','land'] as const)[u.kind]??'unknown',position:coord(u.position), heading:u.tactical_state?.heading_deg,
     details:{classLabel:u.identity?.class_label,speedKnots:u.speed_knots,heightFt:feet(u.tactical_state?.height_m),
       activity:u.platform_controls?.activity??u.tactical_state?.activity,damage:u.tactical_state?.damage_state,effects:u.tactical_state?.critical_effects},
     route:(u.platform_controls?.waypoints ?? []).map(coord).filter(Boolean)}));
@@ -151,7 +190,7 @@ export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>): Pl
     // The bridge supplies display types (e.g. SAM/ASuW), not the contact domain enum.
     const tags=String(shot.weapon_type??'').toLowerCase().split('/').map(t=>t.trim());
     const domain=tags.some(t=>['missile','sam','asm','aam','ssm','ashm'].includes(t))?'missile':tags.includes('torpedo')?'torpedo':'unknown';
-    units.push({id:shot.shot_id,actorId:shot.launcher_id,label:shot.name||shot.shot_id,kind:'Owned weapon',domain,affiliation:'friendly',color:colors.owned,position,heading:shot.heading_deg,
+    units.push({id:shot.shot_id,actorId:shot.launcher_id,label:shot.name||shot.shot_id,kind:'Owned weapon',domain,affiliation:'friendly',color:colors.friendly,position,heading:shot.heading_deg,
       details:{speedKnots:shot.speed_knots,heightFt:feet(shot.height_m)}});
   }
   return units;

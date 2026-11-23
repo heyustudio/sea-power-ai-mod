@@ -230,7 +230,7 @@ export class LiveSession extends EventEmitter{
     for(const k of ['schema_version','session_id','scene_generation','objective_generation','execution_profile_id'])command[k]=row[k];
     if(!this.journal)throw Error('No current match journal');const order={...body,actor_id:actor,thread,session_id:linkId,simulation_s:row.simulation_s};this.journal.issue(id,order);
     const reply=new Promise<Row>(resolve=>this.outstanding.set(id,{resolve,order:{...order,source_snapshot_sequence:row.snapshot_sequence,command_id:id,outcome:'awaiting_native_receipt'}}));
-    this.record({event:'command_sent',thread,simulation_s:row.simulation_s,command});
+    this.record({event:'command_sent',thread,actor_name:unit.identity?.display_name,simulation_s:row.simulation_s,command});
     try {this.wire.sendCommand(command);}catch(e){this.outstanding.delete(id);this.wakeCommandWaiters();throw e;}
     if(deckKey&&deckRequest)this.deckRequests.set(deckKey,deckRequest);
     const timer=setTimeout(()=>{const pending=this.outstanding.get(id);if(!pending)return;

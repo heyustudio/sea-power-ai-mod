@@ -221,12 +221,12 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
         if(args.leader_id)assertControl(all,assignment?.id,args.leader_id);
         if(stopped||args.link_id!==fresh().session_id)throw Error('Stale connection; read the current player report');
         if(!live.movementCredit())return;
-        return {name,reply:send(name)};
+        return {name,actorName:fresh().own_units.find((u:Row)=>u.actor_id===args.actor_id)?.identity?.display_name,reply:send(name)};
       });
       // Wait outside the ownership lease; resolve fresh ownership and operands on admission.
       if(!dispatch){await live.waitForCommandCredit(expires-Date.now());continue;}
       const native_receipt=await dispatch.reply,response={requested:args,native_receipt,...describe?.(native_receipt)};
-      record('agent_tool',tool,response,dispatch.name);return result(response);
+      record('agent_tool',tool,{...response,actor_name:dispatch.actorName},dispatch.name);return result(response);
     }
   }
   const radio=defineTool({name:'radio_identify',description:'Hail 1–8 distinct current tracks, including bearing-only tracks. May disclose the caller. radio_results is the reply outcome, not track identification.',parameters:obj({actor_id:str(),link_id:str(),track_ids:arr(str(),{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),replay:'unsafe',
@@ -271,7 +271,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const cancelLaunch=defineTool({name:'cancel_pending_launch',description:'Cancel an exact flight_deck.owned_pending launch_id with cancel_requested false. A pre-existing scenario group is not yours to cancel.',parameters:obj({actor_id:str(),link_id:str(),launch_id:str()}),replay:'unsafe',
     execute:(a,api)=>assignedOrder(api.conversationId,'cancel_pending_launch',a,name=>live.cancelPendingLaunch(session,a.actor_id,a.launch_id,name,a.link_id))});
   const message=defineTool({name:'send_message',description:'Wake a named commander only for a needed action, decision, or changed commitment. Do not send shared plot summaries, unchanged status, or acknowledgments. Submission is not acceptance and does not transfer units.',parameters:obj({to:str(),text:str()}),replay:'unsafe',execute:async({to,text},api)=>{
-    const {name,all}=await scope(api.conversationId);const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;if(!target||target===api.conversationId)throw Error('Unknown or self recipient');const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');const ticket=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name);record('agent_tool','send_message',{to,submission:ticket},name);return result({submitted_to:to,submission:ticket});}});
+    const {name,all}=await scope(api.conversationId);const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;if(!target||target===api.conversationId)throw Error('Unknown or self recipient');const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');const ticket=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name);record('agent_tool','send_message',{to,submission:ticket,message:text},name);return result({submitted_to:to,submission:ticket});}});
   const route=defineTool({name:'submit_waypoint_program',description:'Start a background step sequence; use a new program_id and the exact replace_program_id to revise one. For navigate use the reported navigation_scope; a native leader requires program-level movement_scope: formation for either absolute or relative waypoints. Reference a navigate result in wait_arrival and release. Relative arrival needs radius_nmi; a final relative hold may stay active. An observation wait sends no order.',parameters:waypointSubmission,replay:'unsafe',execute:({replace_program_id,...args},api)=>withLease(async()=>{
     const {all,assignment,name}=await scope(api.conversationId);if(stopped||args.link_id!==fresh().session_id)throw Error('Waypoint outside current connection');assertControl(all,assignment?.id,args.actor_id);
     const outcome=routes.submit(api.conversationId,name,args,replace_program_id);record('agent_tool','submit_waypoint_program',{args:{...args,replace_program_id},result:outcome},name);return result(outcome);})});
