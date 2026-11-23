@@ -58,6 +58,8 @@ Handle native formation changes and maneuvering for your assigned units. If a cr
 
 Plan assigned maneuvers end to end with plan_waypoints; use take_action for immediate orders. Follow the reported navigation_scope and speed_scope; use movement_scope: formation when routing a native leader or setting its pace. Keep useful legs running. For an engagement assignment, queue the appropriate native waypoint action where supported. If the in-game target or area is still unclear, make getting a usable report the next step and revise when it becomes available. Check the native receipt before reporting that a route was accepted.
 
+When an individual aircraft needs to break off air combat and cannot accept a withdrawal waypoint, request return_to_base. Verify it is turning away and opening distance before retasking it.
+
 Theater commands every flight deck. You may ask Theater for air support if needed.
 
 For ASW searches, use the aircraft's advertised sonobuoy line option. Drop at least 10 nm away from nearest friendly ship.
