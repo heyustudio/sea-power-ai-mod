@@ -92,6 +92,8 @@ public sealed class SurfaceCommandBroker
         CommandId=value.CommandId,ActorId=value.ActorId,TaskId=value.TaskId,Stage=value.Stage,ReasonCode=value.ReasonCode,
         RadioIdentification=value.RadioIdentification==null ? null : new RadioIdentificationResult {TrackId=value.RadioIdentification.TrackId,Outcome=value.RadioIdentification.Outcome},
         RadioIdentifications=value.RadioIdentifications==null ? null : Array.ConvertAll(value.RadioIdentifications,r=>new RadioIdentificationResult {TrackId=r.TrackId,Outcome=r.Outcome}),
+        RouteLandIntersection=value.RouteLandIntersection is RouteLandIntersection land ? new RouteLandIntersection {LegNumber=land.LegNumber,
+            Point=new GeoPoint {LatitudeDegrees=land.Point.LatitudeDegrees,LongitudeDegrees=land.Point.LongitudeDegrees}} : null,
          SimulationSeconds=value.SimulationSeconds,MovementOwner=value.MovementOwner,InterruptionCheck=value.InterruptionCheck};
 
     public void Retain(ObservationEnvelope observation,long capturedWallMs)
@@ -277,7 +279,7 @@ public sealed class SurfaceCommandBroker
             {
                 if (command.RouteLegs!=null)
                 {
-                    bool ok=native.TryQueueRoute(command,engagement,out string route,out string routeReason);
+                    bool ok=native.TryQueueRoute(command,engagement,out string route,out string routeReason,out var land);
                     var view=native.Inspect(command.ActorId);
                     lock (gate)
                     {
@@ -286,7 +288,8 @@ public sealed class SurfaceCommandBroker
                         else if (route.Length>0) activeNavigations[command.ActorId]=entry;
                     }
                     result=Outcome(command,ok?(view.TaskId.Length==0?FeedbackStage.Completed:FeedbackStage.TaskAdmitted):route.Length>0?FeedbackStage.Interrupted:FeedbackStage.Rejected,
-                        routeReason,simulation,route.Length==0?null:route);
+                         routeReason,simulation,route.Length==0?null:route);
+                    result.RouteLandIntersection=land;
                 }
                 else
                 {

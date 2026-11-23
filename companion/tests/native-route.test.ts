@@ -23,7 +23,7 @@ test('intact formation receives native waypoint plans and separate immediate act
   await bridge.observation(snapshot);
   const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(p=>({id:p.model,reasoning:true}))});models.setProvider(fake.provider);
   const tool=(name:string,args:Parameters<typeof fauxToolCall>[1])=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-  let theaterCalls=0,taskCalls=0,partialRejected=false;
+  let theaterCalls=0,taskCalls=0,partialRejected=false,landReceipt:Row|undefined;
   fake.setResponses(Array.from({length:12},()=> (context,_,__,model)=>{
     const last=context.messages.at(-1);
     if(model.id===defaults.theater.model){
@@ -35,10 +35,15 @@ test('intact formation receives native waypoint plans and separate immediate act
     }
     switch(taskCalls++){
       case 0:return tool('plan_waypoints',{actor_id:'leader',link_id:'link',movement_scope:'formation',legs:[{point,surface_radar:true},{point,attack:{area,radius_nmi:5}},{point:area}]});
-      case 1:return tool('take_action',{action:{op:'set_doctrine',actor_id:'wing',link_id:'link',value:'free'}});
-      case 2:return tool('plan_waypoints',{op:'return_to_station',actor_id:'wing',link_id:'link'});
-      case 3:return tool('take_action',{action:{op:'set_formation_mode',actor_id:'leader',link_id:'link',mode:'synchronized'}});
-      case 4:return tool('plan_waypoints',{op:'release_route',actor_id:'leader',link_id:'link',route_id:'route-1'});
+       case 1:{
+         const text=last?.role==='toolResult'?last.content.find(c=>c.type==='text'):undefined;
+         if(text)landReceipt=JSON.parse(text.text).native_receipt;
+         return tool('plan_waypoints',{actor_id:'leader',link_id:'link',movement_scope:'formation',legs:[{point},{point:area}]});
+       }
+       case 2:return tool('take_action',{action:{op:'set_doctrine',actor_id:'wing',link_id:'link',value:'free'}});
+       case 3:return tool('plan_waypoints',{op:'return_to_station',actor_id:'wing',link_id:'link'});
+       case 4:return tool('take_action',{action:{op:'set_formation_mode',actor_id:'leader',link_id:'link',mode:'synchronized'}});
+       case 5:return tool('plan_waypoints',{op:'release_route',actor_id:'leader',link_id:'link',route_id:'route-1'});
       default:return fauxAssistantMessage('Executing the plan.');
     }
   }));
@@ -51,7 +56,11 @@ test('intact formation receives native waypoint plans and separate immediate act
     })]);
     const route=await nextCommand();assert.equal(partialRejected,true);assert.deepEqual(route.formation_roster,members);
     assert.deepEqual(route.route_legs,[{point,surface_radar:true},{point,attack:{point:area,radius_nmi:5}},{point:area}]);
-    await bridge.receipt({...route,stage:3,task_id:'route-1',reason_code:'native_route_queued'});
+    const intersection={leg_number:3,point:{latitude_deg:4,longitude_deg:5.5}};
+    await bridge.receipt({...route,stage:10,reason_code:'native_route_crosses_land',route_land_intersection:intersection});
+    const detour=await nextCommand();
+    assert.equal(landReceipt?.reason_code,'native_route_crosses_land');assert.deepEqual(landReceipt?.route_land_intersection,intersection);
+    await bridge.receipt({...detour,stage:3,task_id:'route-1',reason_code:'native_route_queued'});
     const action=await nextCommand();assert.equal(action.actor_id,'wing');assert.equal(action.setting_id,'set-doctrine');assert.equal(action.route_legs,undefined);
     await bridge.receipt({...action,stage:8,reason_code:'native_setting_order_returned_check_observation'});
     const station=await nextCommand();assert.equal(station.actor_id,'wing');assert.equal(station.setting_id,'return-to-station');

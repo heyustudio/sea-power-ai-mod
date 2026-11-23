@@ -226,7 +226,11 @@ public sealed partial class NativeSurfaceNavigation
             platformMovement=new PlatformMovement(game,actor,formation.ValueType,submarine,geo,factory);
             sonobuoyWaypoint=new NativeSonobuoyWaypoint(game,actor,geo);
             // Legacy authored probes need only the single-waypoint binding.
-            if (source.HasCompanionIdentity) routeBinding=new NativeRouteBinding(game,actor,task,geo,root.ValueType);
+            if (source.HasCompanionIdentity)
+            {
+                routeBinding=new NativeRouteBinding(game,actor,task,geo,root.ValueType);
+                routeTerrain=new NativeRouteTerrain(game,actor,geo,source);
+            }
         }
         Type action=task.BaseType!;
         while (action.FullName!="NodeCanvas.Framework.ActionTask") action=action.BaseType ?? throw new InvalidOperationException("native_action_base_missing");

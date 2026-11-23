@@ -357,6 +357,13 @@ public sealed class RadioIdentificationResult : StrictMessage
 }
 
 [DataContract]
+public sealed class RouteLandIntersection : StrictMessage
+{
+    [DataMember(Name="leg_number",IsRequired=true)] public int LegNumber {get;set;}
+    [DataMember(Name="point",IsRequired=true)] public GeoPoint Point {get;set;}=new GeoPoint();
+}
+
+[DataContract]
 public sealed class CommandFeedback : StampedMessage
 {
     [DataMember(Name = "command_id", IsRequired = true)] public string CommandId { get; set; } = "";
@@ -364,6 +371,7 @@ public sealed class CommandFeedback : StampedMessage
     [DataMember(Name = "task_id", EmitDefaultValue = false)] public string? TaskId { get; set; }
     [DataMember(Name="radio_identification",EmitDefaultValue=false)] public RadioIdentificationResult? RadioIdentification {get;set;}
     [DataMember(Name="radio_identifications",EmitDefaultValue=false)] public RadioIdentificationResult[]? RadioIdentifications {get;set;}
+    [DataMember(Name="route_land_intersection",EmitDefaultValue=false)] public RouteLandIntersection? RouteLandIntersection {get;set;}
     [DataMember(Name = "stage", IsRequired = true)] public FeedbackStage Stage { get; set; }
     [DataMember(Name = "movement_owner", IsRequired = true)] public MovementOwner MovementOwner { get; set; }
     [DataMember(Name = "simulation_s", IsRequired = true)] public double SimulationSeconds { get; set; }

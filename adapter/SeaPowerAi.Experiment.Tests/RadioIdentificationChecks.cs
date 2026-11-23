@@ -117,7 +117,13 @@ namespace SeaPower
     }
     public sealed class Biologic : ObjectBase {}
     public struct LineOfSightResult {public bool _los;}
-    public static class TerrainUtils {public static LineOfSightResult IsLineOfSightBetween(ObjectBase a,ObjectBase b,float height)=>new LineOfSightResult {_los=RadioFixture.Los};}
+    public static class TerrainManager {public static bool Ready=true;public static bool InstanceExists(bool log)=>Ready;}
+    public static class TerrainUtils
+    {
+        public static Func<GeoPosition,float>? RouteHeight;
+        public static float GetHeightAt(GeoPosition point,bool log,bool isCalledFromJob,bool demPeak)=>RouteHeight?.Invoke(point)??-10000f;
+        public static LineOfSightResult IsLineOfSightBetween(ObjectBase a,ObjectBase b,float height)=>new LineOfSightResult {_los=RadioFixture.Los};
+    }
     public static class RadarCalculator
     {
         public static float GetCommPosition(ObjectBase actor)=>10;
