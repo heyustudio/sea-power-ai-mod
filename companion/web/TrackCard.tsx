@@ -50,9 +50,9 @@ export function TrackCard(props:{track:Plot;inventory?:UnitInventory;commander?:
       <div><h2>{t().label}</h2><small>{[t().commandShip?'Surface formation leader':domains[t().domain],t().details?.classLabel,t().kind==='Contact'?humanize(t().affiliation):undefined].filter(Boolean).join(' · ')}</small></div>
       <IconButton label="Dismiss track details" onClick={props.onClose}><X/></IconButton>
     </header>
-    <dl><For each={facts()}>{([label,value])=><div><dt>{label}</dt><dd>{value}</dd></div>}</For></dl>
+    <Show when={facts().length}><dl class="fact-list"><For each={facts()}>{([label,value])=><div><dt>{label}</dt><dd>{value}</dd></div>}</For></dl></Show>
     <Show when={t().details?.effects?.length}><p class="track-effects">{t().details!.effects!.map(humanize).join(' · ')}</p></Show>
     <Show when={props.inventory}>{inventory=><InventoryDetails inventory={inventory()}/>}</Show>
-    <small>{props.truth?'Tacview recording':'Player snapshot'}{props.time!=null?` · ${simClock(props.time)}`:''}{t().details?.courseSource?` · ${t().details!.courseSource}`:''}</small>
+    <footer class="track-source">{props.truth?'Tacview recording':'Player snapshot'}<Show when={props.time!=null}> · <time>{simClock(props.time!)}</time></Show>{t().details?.courseSource?` · ${t().details!.courseSource}`:''}</footer>
   </section>;
 }

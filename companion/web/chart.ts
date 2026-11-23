@@ -3,35 +3,71 @@ import type * as GeoJSON from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type {Plot} from '../shared/replay.ts';
 import {trackMarker,trackOverlays} from './track-overlays.ts';
+import {layoutTrackLabels,type LabelPoint} from './track-labels.ts';
 
 const empty=():GeoJSON.FeatureCollection=>({type:'FeatureCollection',features:[]});
+// Geographic graticule, anchored to the chart as it pans and rotates.
+const graticule:GeoJSON.MultiLineString={type:'MultiLineString',coordinates:[
+  ...Array.from({length:36},(_,i)=>[[-180+i*10,-85],[-180+i*10,85]]),
+  ...Array.from({length:17},(_,i)=>[[-180,-80+i*10],[0,-80+i*10],[180,-80+i*10]])
+]};
 export function chart(container:HTMLElement,select:(id:string)=>void) {
   const map=new maplibregl.Map({container,center:[135,15],zoom:3,trackResize:false,attributionControl:false,style:{version:8,sources:{
-    world:{type:'geojson',data:'/charts/world.geojson'},lines:{type:'geojson',data:empty()}},layers:[
-    {id:'water',type:'background',paint:{'background-color':'#304c5d'}},
-    ...([['slope','#29475b'],['deep','#1e384b'],['land','#666b58']] as const).map(([band,color])=>({id:band,type:'fill' as const,source:'world',filter:['==',['get','band'],band] as maplibregl.FilterSpecification,paint:{'fill-color':color}})),
-    {id:'coast',type:'line',source:'world',filter:['==',['get','band'],'land'],paint:{'line-color':'#a2a283','line-width':.8}},
+    world:{type:'geojson',data:'/charts/world.geojson'},grid:{type:'geojson',data:graticule},lines:{type:'geojson',data:empty()}},layers:[
+    {id:'water',type:'background',paint:{'background-color':'#1b2024'}},
+    ...([['slope','#0e1114'],['deep','#000000'],['land','#303338']] as const).map(([band,color])=>({id:band,type:'fill' as const,source:'world',filter:['==',['get','band'],band] as maplibregl.FilterSpecification,paint:{'fill-color':color}})),
+    {id:'graticule',type:'line',source:'grid',paint:{'line-color':'#70767c','line-width':1,'line-opacity':.28}},
+    {id:'coast',type:'line',source:'world',filter:['==',['get','band'],'land'],paint:{'line-color':'#888e94','line-width':1}},
     {id:'routes',type:'line',source:'lines',paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':1.2,'line-dasharray':[4,3]}}
   ]}});
   map.addControl(new maplibregl.NavigationControl({showCompass:false}),'bottom-left');map.addControl(new maplibregl.ScaleControl({unit:'nautical'}),'bottom-right');
-  let last:Plot[]=[];let needsFit=true;
-  const observer=new ResizeObserver(([entry])=>{if(entry.contentRect.width&&entry.contentRect.height){map.resize();if(needsFit)draw(last);}});observer.observe(container);
+  let last:Plot[]=[],selected='';let needsFit=true;
+  type CaptionNode={plot:Plot;text:string;marker:maplibregl.Marker;span:HTMLElement};
+  const captions:CaptionNode[]=[],context=document.createElement('canvas').getContext('2d')!;
+  let placement:ReturnType<typeof layoutTrackLabels>|undefined;
+  let frame=0;
+  function queueLabels(){if(!frame)frame=requestAnimationFrame(placeLabels);}
+  function placeLabels(){
+    frame=0;const view=container.getBoundingClientRect();if(!view.width||!view.height||!captions.length){placement=undefined;return;}
+    const css=getComputedStyle(captions[0].span);context.font=`${css.fontSize} ${css.fontFamily}`;
+    const height=Math.ceil(parseFloat(css.lineHeight));
+    // Batch geometry reads before any DOM writes. Markers supply the actual wrapped
+    // world copy, icon dimensions and screen center used by MapLibre.
+    const points:LabelPoint[]=captions.map(({plot:p,marker,text})=>{
+      const r=marker.getElement().getBoundingClientRect(),rx=r.width/2,ry=r.height/2;
+      return {id:p.id,text,x:r.left-view.left+rx,y:r.top-view.top+ry,rx,ry,
+        family:`${p.kind}/${p.domain}/${p.affiliation}/${!!p.dimmed}`,priority:p.dimmed?0:p.commandShip?2:1};
+    });
+    const obstacles=Array.from(container.parentElement!.querySelectorAll('.mapbar,.symbol-key summary,.symbol-key[open] .symbol-panel,.track-card,.maplibregl-ctrl'),el=>{
+      const r=el.getBoundingClientRect();return {left:r.left-view.left,top:r.top-view.top,right:r.right-view.left,bottom:r.bottom-view.top};
+    });
+    placement=layoutTrackLabels(points,view.width,view.height,height,s=>context.measureText(s).width,selected,obstacles,placement);
+    for(const {plot,span} of captions){const label=placement.get(plot.id);span.hidden=!label;if(!label)continue;
+      if(span.textContent!==label.text)span.textContent=label.text;
+      span.style.transform=`translate(${label.dx}px,${label.dy}px)`;
+    }
+  }
+  const observer=new ResizeObserver(([entry])=>{if(entry.contentRect.width&&entry.contentRect.height){map.resize();if(needsFit)draw(last);queueLabels();}});observer.observe(container);
   const overlays=trackOverlays<maplibregl.Marker>((p,pos,marker)=>{
     if(!marker){const el=document.createElement('button');el.type='button';el.className='track';const icon=document.createElement('b'),label=document.createElement('span');
-      label.className='track-label';el.append(icon,label);el.onclick=()=>select(p.id);
-      marker=new maplibregl.Marker({element:el,anchor:'center'}).setLngLat(pos).addTo(map);}
+      label.className='track-label';label.hidden=true;el.append(icon,label);el.onclick=()=>select(p.id);
+      marker=new maplibregl.Marker({element:el,anchor:'center',subpixelPositioning:true}).setLngLat(pos).addTo(map);}
     marker.setLngLat(pos);const el=marker.getElement();el.style.color=p.color;el.classList.toggle('track-dimmed',!!p.dimmed);
     const dot=p.marker==='dot',{glyph,label,motionLabel}=trackMarker(p,map.getBearing());
-    el.classList.toggle('track-dot',dot);
+    el.classList.toggle('track-dot',dot);el.setAttribute('aria-pressed',String(p.id===selected));
     const description=`${p.label} · ${p.affiliation} · ${p.domain}${motionLabel?` · ${motionLabel}`:''}`;
     el.title=dot?'':description;el.setAttribute('aria-label',description);
-    el.firstElementChild!.textContent=glyph;el.lastElementChild!.textContent=label;
+    el.firstElementChild!.textContent=glyph;const span=el.lastElementChild as HTMLElement;
+    captions.push({plot:p,text:label,marker,span});
     return marker;
   });
   function draw(rows:Plot[],focus=false){last=rows;const source=map.getSource<GeoJSONSource>('lines');if(!source)return;
-    const bounds=new maplibregl.LngLatBounds();source.setData(overlays(rows,focus||needsFit?pos=>bounds.extend(pos):undefined));
+    const bounds=new maplibregl.LngLatBounds();captions.length=0;source.setData(overlays(rows,focus||needsFit?pos=>bounds.extend(pos):undefined));queueLabels();
     if(!bounds.isEmpty()&&container.clientWidth&&container.clientHeight){map.resize();map.fitBounds(bounds,{padding:62,maxZoom:8,duration:0});needsFit=false;}
   }
-  map.on('load',()=>draw(last));map.on('rotateend',()=>draw(last));
-  return {draw,reset:()=>{needsFit=true;},fit:()=>draw(last,true),destroy:()=>{observer.disconnect();map.remove();}};
+  function resetPlacement(){placement=undefined;}
+  map.on('load',()=>draw(last));map.on('rotateend',()=>draw(last));map.on('move',queueLabels);
+  map.on('zoom',resetPlacement);map.on('rotate',resetPlacement);map.on('pitch',resetPlacement);
+  const pane=container.parentElement!;pane.addEventListener('toggle',queueLabels,true);
+  return {draw:(rows:Plot[],id:string)=>{selected=id;draw(rows);},reset:()=>{needsFit=true;resetPlacement();},fit:()=>draw(last,true),destroy:()=>{observer.disconnect();pane.removeEventListener('toggle',queueLabels,true);map.remove();cancelAnimationFrame(frame);}};
 }

@@ -3,8 +3,8 @@
 .track b{display:block;min-width:16px;pointer-events:none}
 .track-card-glyph{font-size:20px}
 .symbol-key{position:absolute;right:.7rem;top:.75rem;margin:0;z-index:1}
-.symbol-key summary{list-style:none;background:#20343d;border:1px solid #49616b;border-radius:6px}
+.symbol-key summary{list-style:none;background:var(--control);border-radius:2px}
 .symbol-key summary::-webkit-details-marker{display:none}
-.symbol-panel{position:absolute;right:0;top:calc(100% + .35rem);white-space:nowrap;background:#17262df7;border:1px solid #49616b;border-radius:5px;padding:.55rem .7rem;font-size:12px}
+.symbol-panel{position:absolute;right:0;top:calc(100% + .35rem);white-space:nowrap;background:var(--surface);border:1px solid var(--line);padding:.55rem .7rem;font-size:12px}
 .symbol-panel div{display:flex;align-items:center;gap:.4rem;margin-top:.15rem}
 .symbol-panel i{display:inline-block;width:18px;text-align:center}
