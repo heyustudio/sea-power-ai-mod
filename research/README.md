@@ -2,6 +2,8 @@
 
 Actionable work is tracked in [GitHub issues](https://github.com/heyustudio/sea-power-ai-mod/issues). These files preserve evidence, assumptions and experiment provenance; historical recommendations do not override current issue scope.
 
+- [Stock commander study](STOCK_COMMANDER_STUDY_2026-11-23.md) and [scenario-by-scenario atlas](STOCK_SCENARIO_ATLAS_2026-11-23.md): all 124 installed 0.9.3 definitions, current-build mission and controller semantics, doctrine reading and recent Guam replay evidence. Proposes role-policy improvements; no new live run.
+
 - [Companion v2 live evidence](https://github.com/heyustudio/sea-power-ai-mod/pull/99): operator-assisted stock Red Sea Breakout runs; [epic #98](https://github.com/heyustudio/sea-power-ai-mod/issues/98) tracks remaining live acceptance.
 - [Original capability and evaluation plan](../COMMANDER_EVALUATION_PLAN.md): unchanged native benchmarks, prompt/harness tuning without weight updates, then newly authored AI-adversary scenarios after the capability gate.
 - [Native AI audit](../NATIVE_AI_CAPABILITIES.md): implemented unit/formation behavior and incomplete/asymmetric interfaces, based on installed 0.9.2.
