@@ -18,7 +18,8 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     ...([['slope','#0e1114'],['deep','#000000'],['land','#303338']] as const).map(([band,color])=>({id:band,type:'fill' as const,source:'world',filter:['==',['get','band'],band] as maplibregl.FilterSpecification,paint:{'fill-color':color}})),
     {id:'graticule',type:'line',source:'grid',paint:{'line-color':'#70767c','line-width':1,'line-opacity':.28}},
     {id:'coast',type:'line',source:'world',filter:['==',['get','band'],'land'],paint:{'line-color':'#888e94','line-width':1}},
-    {id:'routes',type:'line',source:'lines',paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':1.2,'line-dasharray':[4,3]}}
+    {id:'routes',type:'line',source:'lines',filter:['!=',['get','kind'],'uncertainty'],paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':['match',['get','kind'],'bearing',1.2,0.5],'line-dasharray':[4,3]}},
+    {id:'uncertainty',type:'line',source:'lines',filter:['==',['get','kind'],'uncertainty'],layout:{'line-cap':'round'},paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':0.5,'line-dasharray':[0,6]}}
   ]}});
   map.addControl(new maplibregl.NavigationControl({showCompass:false}),'bottom-left');map.addControl(new maplibregl.ScaleControl({unit:'nautical'}),'bottom-right');
   let last:Plot[]=[],selected='';let needsFit=true;
