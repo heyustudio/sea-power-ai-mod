@@ -133,4 +133,6 @@ public sealed class BattlefieldEvent : StrictMessage
     [DataMember(Name="track_id",EmitDefaultValue=false)] public string? TrackId {get;set;}
     [DataMember(Name="task_id",EmitDefaultValue=false)] public string? TaskId {get;set;}
     [DataMember(Name="waypoint",EmitDefaultValue=false)] public GeoPoint? Waypoint {get;set;}
+    // Completion orders that were reached, not proof of their effects.
+    [DataMember(Name="waypoint_actions",EmitDefaultValue=false)] public string[]? WaypointActions {get;set;}
 }

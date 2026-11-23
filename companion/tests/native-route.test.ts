@@ -66,14 +66,16 @@ test('intact formation receives native waypoint plans and separate immediate act
   }finally{await commander.close();live.close();bridge.socket.destroy();await rm(dir,{force:true,recursive:true});}
 });
 
-test('native waypoints automatically wake the owner and repeated events are coalesced',()=>{
+test('plain arrivals batch, while waypoint actions and route interruptions wake the owner',()=>{
   const events=new MissionEvents();const snapshot={session_id:'link',scene_generation:1,simulation_s:1,contacts:[],own_units:[{actor_id:'leader'}]};
   events.observe(snapshot,true,true);const before=events.cursor;
   const step={sequence:1,kind:'waypoint_arrived',actor_id:'leader',task_id:'route-1',simulation_s:2};
   events.observe({...snapshot,simulation_s:2,battlefield_events:[step]},true,true);
-  assert.deepEqual(events.since(before,()=>true,false).map(e=>e.sequence),[1]);
-  events.observe({...snapshot,simulation_s:3,battlefield_events:[step,{...step,kind:'attack_waypoint_triggered',sequence:2,simulation_s:3}]},true,true);
-  assert.deepEqual(events.since(before,id=>id==='leader',false).map(e=>e.sequence),[1,2]);
+  assert.deepEqual(events.pending(before,()=>true,false),{immediate:[],deferred:[step]});
+  const sensor={...step,sequence:2,simulation_s:3,waypoint_actions:['surface_radar','posture']};
+  const attack={...step,kind:'attack_waypoint_triggered',sequence:3,simulation_s:3};
+  events.observe({...snapshot,simulation_s:3,battlefield_events:[step,sensor,attack]},true,true);
+  assert.deepEqual(events.pending(before,id=>id==='leader',false),{immediate:[sensor,attack],deferred:[step]});
   assert.deepEqual(events.since(before,()=>false,false),[]);
   events.routeOutcome({stage:7,actor_id:'leader',task_id:'route-1',reason_code:'native_route_interrupted_exact_tasks_released'},4);
   assert.deepEqual(events.since(before,()=>true,false).map((e:Row)=>e.kind),['waypoint_arrived','attack_waypoint_triggered','native_route_interrupted']);
@@ -82,4 +84,20 @@ test('native waypoints automatically wake the owner and repeated events are coal
   events.observe({...snapshot,simulation_s:6,contacts:[{...contact,details:{track_state:2}}]},true,true);
   assert.deepEqual(events.since(prior,()=>true,false,new Set(['target'])).map(e=>e.kind),['target_fix_lost']);
   assert.deepEqual(events.since(prior,()=>true,false,new Set(['another-target'])),[]);
+});
+
+test('destruction wakes only commanders with exact active target references, including the prior snapshot',()=>{
+  const events=new MissionEvents();const snapshot={session_id:'link',scene_generation:1,simulation_s:1,contacts:[],own_units:[
+    {actor_id:'leader',native_route:[{attack:{track_id:'track-1'}}]},
+    {actor_id:'escort',native_engagements:[{track_id:'track-2'}]},
+    {actor_id:'scout',tactical_state:{activity_target_track_id:'track-3'}}]};
+  events.observe(snapshot,true,true);
+  const eventsAt2=['track-1','track-2','track-3','track-4'].map((track_id,i)=>({kind:'contact_destroyed',track_id,sequence:i+1,simulation_s:2}));
+  events.observe({...snapshot,simulation_s:2,own_units:snapshot.own_units.map(u=>({actor_id:u.actor_id})),battlefield_events:eventsAt2},true,true);
+  for(const [actor,track] of [['leader','track-1'],['escort','track-2'],['scout','track-3']]){
+    const {immediate,deferred}=events.pending(0,id=>id===actor,false);
+    assert.deepEqual(immediate.map(e=>e.track_id),[track]);
+    assert.deepEqual(deferred.map(e=>e.track_id),eventsAt2.filter(e=>e.track_id!==track).map(e=>e.track_id));
+  }
+  assert.deepEqual(events.pending(0,()=>false,true),{immediate:[],deferred:eventsAt2});
 });

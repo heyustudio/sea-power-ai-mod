@@ -34,7 +34,7 @@ public sealed class NativeBattlefieldTelemetry
         ammo=Bind(weapon,"_ap");name=Bind(ammo.ValueType,"_displayedName");kind=Bind(ammo.ValueType,"_displayedType");
         position=Bind(actor,"_geoPosition");speed=Bind(actor,"_velocityInKnots");
         absoluteWaypoint=game.GetType("SeaPower.GoToWaypointTask",true)!;
-        waypointActor=Bind(absoluteWaypoint,"_baseObject");waypointPosition=Bind(absoluteWaypoint,"WaypointPosition");
+        waypointActor=Bind(absoluteWaypoint,"_baseObject");waypointPosition=Bind(absoluteWaypoint.BaseType!,"WaypointPosition");
         waypointTolerance=Bind(absoluteWaypoint,"Tolerance");subWaypoints=Bind(absoluteWaypoint,"_waypointsData");
         actorPosition=Bind(actor,"Position");actorPositionValue=Bind(actorPosition.ValueType,"Value");
         waypointDistance=Method(waypointPosition.ValueType,"GetDistance",waypointPosition.ValueType,typeof(bool));
@@ -138,12 +138,12 @@ public sealed class NativeBattlefieldTelemetry
     public void RecordAircraftLanded(string actorId)=>Add("own_aircraft_landed",null,null,actorId,null);
     public void RecordAircraftTakeoff(string actorId,string deckId)=>Add("own_aircraft_took_off",null,null,actorId,null,deckActorId:deckId);
 
-    public void RecordWaypointFinish(object task,NativeSurfaceNavigation navigation)
+    public BattlefieldEvent? ReadWaypointFinish(object task,NativeSurfaceNavigation navigation)
     {
         // Only ordinary stock waypoints or exact companion tasks; native attack finish is not arrival.
         bool planned=navigation.IsPlannedWaypoint(task);
         if ((!planned&&task.GetType()!=absoluteWaypoint) || source.ControlledSide==null || waypointActor.Read(task) is not object actor ||
-            source.OwnActorId(actor) is not string actorId || waypointPosition.Read(task) is not object destination) return;
+            source.OwnActorId(actor) is not string actorId || waypointPosition.Read(task) is not object destination) return null;
         object? actual=actorPositionValue.Read(actorPosition.Read(actor));
         // Ordinary OnFinished also covers native failsafe and time-to-follow expiry.
         // Only report arrival if the actual position meets the same distance test.
@@ -151,16 +151,28 @@ public sealed class NativeBattlefieldTelemetry
             distance>=0 && Number((absoluteWaypoint.IsInstanceOfType(task)?waypointTolerance:tolerance).Read(absoluteWaypoint.IsInstanceOfType(task)?task:actor)) is double bound && distance<bound;
         bool final=arrived && subWaypoints.Read(task) is IList children && children.Count==0 && (bool)isLastWaypoint.Invoke(actor,null)!;
         string? ownedTask=planned?navigation.ObservePlannedWaypointFinish(task,arrived):navigation.ObserveWaypointFinish(actorId,task,arrived);
-        Add(planned&&navigation.PlannedAttackTriggered(task)?"attack_waypoint_triggered":final ? "final_waypoint_reached" : arrived ? "waypoint_arrived" : "waypoint_finished_unconfirmed",
-            null,null,actorId,null,ownedTask,source.Point(destination));
+        // Capture arrival and exact task before native completion can retire it.
+        return new BattlefieldEvent {Kind=planned&&navigation.PlannedAttackTriggered(task)?"attack_waypoint_triggered":
+            final?"final_waypoint_reached":arrived?"waypoint_arrived":"waypoint_finished_unconfirmed",
+            SimulationSeconds=source.CurrentSimulationSeconds,ActorId=actorId,TaskId=ownedTask,Waypoint=source.Point(destination)};
+    }
+
+    public void RecordWaypointFinish(BattlefieldEvent finished,object task,NativeSurfaceNavigation navigation,bool refuelOrdered)
+    {
+        // The native callback returned; do not infer power state, identification or landing.
+        finished.WaypointActions=navigation.PlannedCompletionActions(task,refuelOrdered);
+        Enqueue(finished);
     }
 
     private void Add(string kindName,object? shot,string? owner,string? actor,string? track,string? taskId=null,GeoPoint? waypoint=null,string? deckActorId=null)
     {
-        if (events.Count==64) events.Dequeue();
         string? weaponName=shot!=null && ammo.Read(shot) is object data ? Display(name.Read(data)) : null;
-        events.Enqueue(new BattlefieldEvent {Sequence=++sequence,Kind=kindName,SimulationSeconds=source.CurrentSimulationSeconds,
+        Enqueue(new BattlefieldEvent {Kind=kindName,SimulationSeconds=source.CurrentSimulationSeconds,
             ShotId=shot!=null ? ShotId(shot) : null,WeaponName=weaponName,LauncherId=owner,ActorId=actor,TrackId=track,TaskId=taskId,Waypoint=waypoint,DeckActorId=deckActorId});
+    }
+    private void Enqueue(BattlefieldEvent value)
+    {
+        if(events.Count==64)events.Dequeue();value.Sequence=++sequence;events.Enqueue(value);
     }
 
     public void RecordLaunch(object side,object shot)

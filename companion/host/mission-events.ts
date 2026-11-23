@@ -11,6 +11,14 @@ const bufferSize=128;
 const reportKey=(r:Row)=>JSON.stringify([r.kind,r.time,r.text_chunks]);
 const usableFix=(c:Row)=>!!reportedContactPoint(c)&&c.details?.track_state!==2&&c.details?.track_state!==3;
 
+function activeTargetTracks(unit:Row):string[]{
+  return [unit.tactical_state?.activity_target_track_id,
+    ...(unit.native_route??[]).flatMap((l:Row)=>[l.attack?.track_id,l.visual_track_id]),
+    ...(unit.native_engagements??[]).map((e:Row)=>e.track_id)].filter(id=>typeof id==='string');
+}
+
+function waypointHasAction(event:MissionEvent){return Array.isArray(event.waypoint_actions)&&event.waypoint_actions.length>0;}
+
 /** Compare consecutive player-side observations, not agent reads. Retain short-lived facts while a turn is busy. */
 export class MissionEvents {
   private previous?:Row;
@@ -78,7 +86,14 @@ export class MissionEvents {
     for(const event of s.battlefield_events??[]){
       if(event.sequence<=last||!Number.isSafeInteger(event.sequence))continue;
       this.nativeSequence=Math.max(this.nativeSequence,event.sequence);
-      if(event.kind==='contact_destroyed'&&event.track_id)add(event);
+      if(event.kind==='contact_destroyed'&&event.track_id){
+        // The tracker/engagement can vanish in the same snapshot as the kill.
+        // Retain only exact actor/track associations, not class or position guesses.
+        const relevant=new Set<string>();
+        for(const frame of [before,s])for(const unit of frame?.own_units??[])
+          if(activeTargetTracks(unit).includes(event.track_id))relevant.add(unit.actor_id);
+        add(event,[...relevant]);
+      }
       else if(event.task_id?.startsWith('route-')&&event.actor_id&&routeEvents.has(event.kind))add(event,[event.actor_id]);
       else if(localEvents.has(event.kind))add(event,[event.actor_id,event.deck_actor_id].filter(Boolean),strategicEvents.has(event.kind));
     }
@@ -91,9 +106,22 @@ export class MissionEvents {
     if(this.alerts.length>bufferSize)this.alerts.shift();
   }
 
+  pending(cursor:number,owns:(actor:string)=>boolean,theater:boolean,watch?:ReadonlySet<string>){
+    const immediate:MissionEvent[]=[],deferred:MissionEvent[]=[];
+    if(cursor===this.serial)return {immediate,deferred};
+    for(const a of this.alerts){
+      if(a.id<=cursor)continue;
+      const e=a.event,owned=!a.actors||(theater&&a.theater)||a.actors.some(owns);
+      if(e.kind==='contact_destroyed'){
+        (owned||watch?.has(e.track_id)?immediate:deferred).push(e);
+      }else if(owned&&(!a.plotWake||(theater?a.plotWake==='watched':watch?.has(e.track_id)))){
+        (e.kind==='waypoint_arrived'&&!waypointHasAction(e)?deferred:immediate).push(e);
+      }
+    }
+    return {immediate,deferred};
+  }
+
   since(cursor:number,owns:(actor:string)=>boolean,theater:boolean,watch?:ReadonlySet<string>){
-    if(cursor===this.serial)return [];
-    return this.alerts.filter(a=>a.id>cursor&&(!a.actors||(theater&&a.theater)||a.actors.some(owns))&&
-      (!a.plotWake||(theater?a.plotWake==='watched':watch?.has(a.event.track_id)))).map(a=>a.event);
+    return this.pending(cursor,owns,theater,watch).immediate;
   }
 }

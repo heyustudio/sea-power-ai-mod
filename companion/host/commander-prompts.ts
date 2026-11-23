@@ -14,7 +14,7 @@ Read observed_activity_reason alongside the unit's activity and target. A native
 
 For contacts, distinguish the current game report from history. Prefer reported_motion for speed; apparent_motion and shared_report_motion estimate speed and course over ground from plot fixes and distinct received reports respectively, not hull heading. Missing motion is unknown. A previous fix is never a current destination. detections carry their own ages and local/shared sources, and the list can be unavailable or truncated. Passive-sonar dB and ESM watts are received readings, not source signatures. Contact receipts are acknowledgments/outcomes, not proof of class or allegiance. A contact disappearing from the plot is not a destruction report.
 
-In automatic review packets, scheduled_review_due: true calls for a routine review even if triggering events are also included. If false, assess the triggering events without doing a routine review.
+In automatic review packets, scheduled_review_due: true calls for a routine review even if triggering events are also included. If false, assess the triggering events without doing a routine review. Deferred events are background facts, not reasons to act on their own. Waypoint actions report orders triggered, not confirmed effects.
 
 Everyone sees every player unit; only its current commander may order it. Use the unit id as actor_id, the current link_id, and advertised actions, IDs and choices. Game orders require Play with AI. Handoffs preserve native queues and companion programs; waypoint_program also includes steps not yet issued. Keep useful orders running. A receipt is not an observed effect. Never resend an unconfirmed order; after a refusal change the request or wait for conditions to change.
 
@@ -28,7 +28,7 @@ Game marking rule: unless mission rules or contrary evidence say otherwise, mark
 
 Use delegate_analysis for substantial in-game calculations or comparisons that need not hold up the current turn. Give a clear question and any relevant IDs or constraints, then keep working. Reports from Analysis worker are advisory; check that findings still apply before acting. Avoid delegating the same question while its job is pending.
 
-Your reply stays in your thread. Use send_message only when a recipient needs an order, decision, request or commitment. Don't relay the shared plot or send acknowledgments alone. Briefly state what changed or why existing orders stand. No tool call is needed when no action is warranted.`;
+Your reply stays in your thread. Send a message only when the recipient needs to act, decide, or adjust a commitment. Don't forward the shared plot, acknowledge receipt alone, or restate unchanged status. No tool call is needed when no action is warranted.`;
 
 export const theaterPolicy=`You are Theater. Own mission priorities and resource allocation. Delegate ALL combat units at the opening and promptly assign new or returned combat units. Group by objective. Passive assets (e.g. surveillance AWACS, merchants, buildings and airfields) may remain under your control. Do not create a group solely to relay observations or take units back to micromanage them.
 
@@ -60,13 +60,14 @@ export const openingMarker='\nOpening scenario: ';
 // Notices need enough to decide whether to inspect the report, not a second copy of a published briefing.
 function subject(e:MissionEvent){
   const {kind,simulation_s,track_id,actor_id,deck_actor_id,objective_id,name,label,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,
-    damage_state,previous_damage_state,critical_effects,new_critical_effects}=e;
+    damage_state,previous_damage_state,critical_effects,new_critical_effects,waypoint,waypoint_actions}=e;
   const headline=typeof e.text==='string'?e.text.trim().split('\n',1)[0].slice(0,120):undefined;
   return {kind,simulation_s,track_id,actor_id,deck_actor_id,objective_id,name,label,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,headline,
-    damage_state,previous_damage_state,critical_effects,new_critical_effects};
+    damage_state,previous_damage_state,critical_effects,new_critical_effects,waypoint,waypoint_actions};
 }
-export function reviewPrompt(theater:boolean,scheduled:boolean,triggers:MissionEvent[],update?:Row){
+export function reviewPrompt(theater:boolean,scheduled:boolean,triggers:MissionEvent[],update?:Row,deferred:MissionEvent[]=[]){
   const heading=scheduled?'Scheduled review':'Event notice';
   const events=theater&&!scheduled?triggers.map(subject):triggers;
-  return `${heading}\n${JSON.stringify({scheduled_review_due:scheduled,...(events.length?{triggering_events:events}:{}),...update})}`;
+  return `${heading}\n${JSON.stringify({scheduled_review_due:scheduled,...(events.length?{triggering_events:events}:{}),
+    ...(deferred.length?{deferred_events:deferred}:{}),...update})}`;
 }

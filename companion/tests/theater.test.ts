@@ -175,17 +175,18 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
     await new Promise<void>(ok=>setImmediate(ok));
     const strategic=next('Theater','agent_prompt'),theaterReply=next('Theater','agent_reply');advance(36,[hit,destroyed],2);
     const rootWake=await strategic;await theaterReply;
-    assert.equal(rootWake.data?.sender,'Game events');assert.deepEqual(rootWake.data?.triggering_events.map((e:Row)=>e.kind),['objective_changed','contact_destroyed']);
+    assert.equal(rootWake.data?.sender,'Game events');assert.deepEqual(rootWake.data?.triggering_events.map((e:Row)=>e.kind),['objective_changed']);
     const [theaterHeading,theaterPacket]=rootWake.text.split('\n');assert.equal(theaterHeading,'Event notice');
     const notice=JSON.parse(theaterPacket);assert.equal(notice.triggering_events[0].state,'completed');
-    assert.equal(notice.triggering_events[1].track_id,'track-17');
+    assert.deepEqual(notice.deferred_events,[destroyed]);
     assert.equal(notice.scheduled_review_due,false);assert.equal(notice.battlefield_baseline,undefined);assert.equal(notice.battlefield_delta,undefined);
     const assignmentReply=next('Survey','agent_reply');release();await assignmentReply;
     const taskWake=next('Survey','agent_prompt'),taskReply=next('Survey','agent_reply');advance(37,[hit,destroyed],2);
     const local=await taskWake;await taskReply;
-    assert.equal(local.data?.sender,'Game events');assert.deepEqual(local.data?.triggering_events.map((e:Row)=>e.kind),['own_unit_hit','objective_changed','contact_destroyed']);
+    assert.equal(local.data?.sender,'Game events');assert.deepEqual(local.data?.triggering_events.map((e:Row)=>e.kind),['own_unit_hit','objective_changed']);
     const [taskHeading,taskPacket]=local.text.split('\n');assert.equal(taskHeading,'Event notice');
     const update=JSON.parse(taskPacket);assert.equal(update.scheduled_review_due,false);assert.equal(update.battlefield_delta.base_snapshot_sequence,30);
+    assert.deepEqual(update.deferred_events,[destroyed]);
     assert.deepEqual(update.battlefield_delta.state_changes.set.recent_unit_events,[hit]);
     assert.deepEqual(update.battlefield_delta.state_changes.set.recent_contact_events,[destroyed]);
     assert.match(roleInputs.get(defaults.theater.model)??'',/On an event-only turn, intervene only if Theater needs to make a decision/);
@@ -194,10 +195,15 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
       assert.match(input,/prefer Weapons Free on the appropriate assigned ship or combat aircraft/);
       assert.match(input,/return units you switched to Tight when the aircraft threat passes/);
     }
-    const routine=next('Survey','agent_prompt'),routineReply=next('Survey','agent_reply');wall=defaults.subagents.reviewIntervalSeconds;advance(150,[hit],2);
+    const arrival={sequence:3,kind:'waypoint_arrived',actor_id:'A',task_id:'route-1',simulation_s:40};
+    const promptCount=live.chat.filter(l=>l.event==='agent_prompt').length;
+    advance(40,[hit,arrival],2);await new Promise<void>(ok=>setImmediate(ok));
+    assert.equal(live.chat.filter(l=>l.event==='agent_prompt').length,promptCount);
+    const routine=next('Survey','agent_prompt'),routineReply=next('Survey','agent_reply');wall=defaults.subagents.reviewIntervalSeconds;advance(150,[],2);
     const taskTick=await routine;assert.equal(taskTick.data?.sender,'Review clock');await routineReply;
     const [routineHeading,routinePacket]=taskTick.text.split('\n');assert.equal(routineHeading,'Scheduled review');
     assert.equal(JSON.parse(routinePacket).battlefield_delta.base_snapshot_sequence,37);
+    assert.deepEqual(JSON.parse(routinePacket).deferred_events,[arrival]);
     const combined=next('Theater','agent_prompt'),settled=Promise.all([next('Theater','agent_reply'),next('Survey','agent_reply')]);wall=300;advance(330,[hit],3);
     const combinedWake=await combined;await settled;
     const [combinedHeading,combinedPacket]=combinedWake.text.split('\n');assert.equal(combinedHeading,'Scheduled review');
