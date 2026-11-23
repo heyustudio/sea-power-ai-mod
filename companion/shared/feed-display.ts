@@ -2,7 +2,7 @@ import type {Row} from './replay.ts';
 import {sentMessageTitle} from './chat.ts';
 
 const actions:Record<string,string>={
-  plan_waypoints:'Plan waypoints',take_action:'Issue action',read_player_report:'Read player report',read_player_changes:'Read player changes',
+  plan_waypoints:'Plan waypoints',take_action:'Issue action',read_player_report:'Read player report',read_player_changes:'Read player changes',contact_info:'Inspect contact',
   assign_group:'Assign units',release_units:'Return units to Theater',engage_contact:'Engage contact',engage_estimate:'Engage estimated position',
   radio_identify:'Hail contact',visual_identify:'Request visual identification',mark_contact:'Mark contact',set_unit_speed:'Set speed',
   set_speed:'Set speed',set_height:'Set altitude',set_height_preset:'Set altitude',height_preset:'Set altitude',set_depth:'Set depth',depth_preset:'Set depth',

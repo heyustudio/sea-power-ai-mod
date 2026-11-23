@@ -18,6 +18,7 @@ test('assigned contact mark rejects a vanished track and keeps the receipt separ
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     const mark=(track_id:string,actor_id=actor)=>call('mark_contact',{actor_id,link_id:link,track_id,affiliation:'neutral'});
+    const inspect=()=>call('contact_info',{track_id:current});
     let parents=0,child=0;const refused:string[]=[],received:Row[]=[];
     fake.setResponses(Array.from({length:16},()=>async(context,_,__,model)=>{
       if(model.id===defaults.theater.model)return parents++===0?call('assign_group',{name:'Survey',actors:[actor],order:'Check the player plot mark.'}):fauxAssistantMessage('Delegated');
@@ -29,9 +30,10 @@ test('assigned contact mark rejects a vanished track and keeps the receipt separ
         case 2:await bridge.observation(frame(2));return mark(gone);
         case 3:await bridge.observation(frame(3));return mark(current);
         case 4:await bridge.observation(frame(4));return mark(current);
-        case 5:return call('read_player_changes'); // Acknowledged, same observation.
-        case 6:await bridge.observation(frame(5));return call('read_player_changes',{since:4});
-        case 7:await bridge.observation(frame(6));return call('read_player_changes',{since:5});
+        case 5:return inspect(); // Acknowledged, same observation.
+        case 6:await bridge.observation(frame(5));return inspect();
+        case 7:await bridge.observation(frame(6));return call('read_player_changes',{since:1});
+        case 8:return inspect();
         default:return fauxAssistantMessage('Plot checked.');
       }
     }));
@@ -41,14 +43,14 @@ test('assigned contact mark rejects a vanished track and keeps the receipt separ
     const receipt={session_id:link,scene_generation:1,actor_id:actor,command_id:cmd.command_id,simulation_s:4,stage:8,reason_code:'native_setting_order_returned_check_observation'};
     await bridge.receipt(receipt);await done;
     assert.equal(refused.length,3);assert.match(refused[0],/different commander/);assert.match(refused[1],/current player-side track/);assert.match(refused[2],/unavailable/);
-    const [opening,result,atReceipt,unchanged,updated]=received;assert.ok(opening.contacts[gone]);assert.equal(opening.own_units[0].can_mark_contact,true);
+    const [opening,result,atReceipt,unchanged,updated,identified]=received;assert.ok(opening.contacts[gone]);assert.equal(opening.own_units[0].can_mark_contact,true);
     assert.deepEqual(result,{requested:{actor_id:actor,link_id:link,track_id:current,affiliation:'neutral'},native_receipt:receipt});
-    const before=atReceipt.battlefield_baseline.state.contacts[current];assert.equal(before.affiliation,'unknown');assert.deepEqual(before.history.recent_contact_receipts,[]);
-    const acknowledged=unchanged.battlefield_delta.state_changes.patch.contacts.patch[current];assert.equal(acknowledged.set,undefined);
-    assert.deepEqual(acknowledged.patch.history.set.recent_contact_receipts,[{kind:'designation_receipt',requested_affiliation:'neutral',simulation_s:4,actor_id:actor,source_snapshot_sequence:4}]);
+    const before=atReceipt.contact;assert.equal(before.affiliation,'unknown');assert.deepEqual(before.history.recent_contact_receipts,[]);
+    assert.equal(unchanged.contact.affiliation,'unknown');
+    assert.deepEqual(unchanged.contact.history.recent_contact_receipts,[{kind:'designation_receipt',requested_affiliation:'neutral',simulation_s:4,actor_id:actor,source_snapshot_sequence:4}]);
     const observed=updated.battlefield_delta.state_changes.patch.contacts.patch[current];
     assert.deepEqual(observed.set,{affiliation:'neutral',affiliation_basis:'controlled_side_plot'});
-    assert.deepEqual(observed.patch.history.set.recent_changes[0].changes.affiliation,{previous:'unknown',current:'neutral'});
+    assert.deepEqual(identified.contact.history.recent_changes[0].changes.affiliation,{previous:'unknown',current:'neutral'});
     live.close();await bridge.assertNoMoreCommandsAfterClose();
     t.diagnostic('Vanished track: 0 commands. Current bearing-only track: 1 neutral mark, acknowledged at 4. Plot still unknown at 5; observed neutral at 6.');
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}

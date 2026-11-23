@@ -3,6 +3,7 @@ import test from 'node:test';
 import {at,indexTrace,original,snapshotPlot,type Row} from '../shared/replay.ts';
 import {ContactHistory} from '../host/contact-history.ts';
 import {playerReport} from '../host/theater.ts';
+import {contactInfo} from '../host/contacts.ts';
 import {MissionEvents} from '../host/mission-events.ts';
 
 const track=(longitude:number,changes:Row={})=>({track_id:'track-1',location_kind:1,affiliation:0,
@@ -16,12 +17,15 @@ test('motion crosses the date line, distinguishes native speed from a plot estim
   const next=frame(30,[track(-179.998,{details:{track_state:1,reported_type:'submarine',radar_echo_size:'small',signal_strength_db:-2.3,detections_known:false},
     reported_motion:{source:'local_detected_velocity',speed_knots:34,state_epoch_source:'detected_position',state_age_sim_s:2,state_max_age_sim_s:20}})]);
   for(const s of [before,next]){history.observe(s);events.observe(s,true);}
-  const c=playerReport(next,row=>history.read(next,row)).contacts['track-1'];
+  const c=contactInfo(next.contacts[0],history.read(next,next.contacts[0]));
   assert.deepEqual(c.apparent_motion,{source:'player_plot_displacement',speed_knots:32.4,course_over_ground_deg:90,
     sample_start_sim_s:10,sample_end_sim_s:30,start_plot_age_sim_s:1,end_plot_age_sim_s:1,start_plot_error_nmi:null,end_plot_error_nmi:null});
   assert.deepEqual(JSON.parse(JSON.stringify(c.reported_motion)),{source:'local_detected_velocity',speed_knots:34,state_epoch_source:'detected_position',state_age_sim_s:2,state_max_age_sim_s:20});
   assert.equal(c.radar_echo_size,'small');assert.equal(c.passive_sonar_signal_db,-2.3);
   assert.equal(c.detections_known,false);assert.equal(c.detections,undefined);
+  assert.equal(c.detected_signatures,null);
+  const summary=playerReport(next,row=>history.motion.read(next,row)).contacts['track-1'];
+  assert.deepEqual(summary.reported_motion,{speed_knots:34});assert.deepEqual(summary.apparent_motion,{speed_knots:32.4,course_over_ground_deg:90});
   assert.deepEqual(events.since(0,()=>true,false),[]);
 });
 
@@ -45,7 +49,7 @@ test('shared motion uses distinct receive report epochs; lifecycle resets and cu
   assert.equal(history.read(repeat,repeat.contacts[0]!)?.shared_report_motion,undefined);
   const next=frame(22,[track(.002,{shared_position_report:shared(.002,4),reported_motion:{source:'local_detected_velocity',speed_knots:0,
     velocity_native_xz:[0,0],covariance_native:[1,-1,1],true_velocity:[88]}})]);history.observe(next);
-  const project=(s:Row)=>JSON.parse(JSON.stringify(playerReport(s,c=>history.read(s,c)).contacts['track-1']));
+  const project=(s:Row)=>JSON.parse(JSON.stringify(contactInfo(s.contacts[0],history.read(s,s.contacts[0]))));
   const current=project(next);
   assert.deepEqual(current.shared_report_motion,{source:'received_position_displacement',speed_knots:43.2,course_over_ground_deg:90,
     start_report_sim_s:8,end_report_sim_s:18,start_position_std_dev_native:[2,1],end_position_std_dev_native:[2,1]});

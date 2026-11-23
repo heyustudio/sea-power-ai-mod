@@ -271,6 +271,47 @@ public static class PlayerClassificationChecks
             reportContact.Details.Detections=new[] {new ContactDetection {ObserverLabel=invalid,SensorLabel="Passive sonar"}};
             Check(ContractValidation.Observation(reportObservation,true)=="invalid_contact_detection","invalid released observer label rejected");
         }
+        Signatures();
         Console.WriteLine("Player-classification invariants passed: "+assertions+" (authored poison source; no native run/model).");
+    }
+
+    private static void Signatures()
+    {
+        var side=PlayerObservationChecks.World();var contact=Track(side);var manager=PlayerReportedMotionChecks.Configure(side,contact);
+        var catalog=SeaPower.SensorMetadataProvider.Fixture=new SeaPower.SensorMetadataProvider();
+        const string weather="Radar_Weather_Radar";
+        catalog.SignatureIdMap[67]=weather;catalog.CategoryMap[weather]="ESM";
+        catalog.SignatureIdMap[68]="Radar_Unobserved";catalog.CategoryMap["Radar_Unobserved"]="ESM";
+        var state=(typeof(SeaPower.DetectedSignature),3);
+        manager.Components[state]=new SeaPower.DetectedSignature {SetBits=new[]{67}};
+        manager.Components[(state.Item1,2)]=new SeaPower.DetectedSignature {SetBits=new[]{68}};
+        var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"authored-signatures",companionIdentity:new CompanionMatchIdentity());
+        var observation=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(source.Capture().Observation!));
+        var row=observation.Contacts[0];var signatures=row.Details!.DetectedSignatures!;
+        Check(ContractValidation.Observation(observation,true)==null && signatures.Length==1 && signatures[0].Key==weather &&
+            signatures[0].Label=="Airliner Weather Radar" && signatures[0].Category=="ESM" && row.Classification==null && row.Affiliation==ContactAffiliation.Unknown,
+            "only the observed state bit is decoded, independent of classification and affiliation");
+        signatures[0].Category="ESM\nforged";
+        Check(ContractValidation.Observation(observation,true)=="invalid_contact_signatures","signature text uses the detached contract boundary");
+
+        var bits=new int[ContractValidation.MaximumContactSignatures+1];
+        for(int i=0;i<bits.Length;i++)
+        {
+            bits[i]=100+i;var key="Radar_Fixture"+i;catalog.SignatureIdMap[bits[i]]=key;catalog.CategoryMap[key]="ESM";
+        }
+        manager.Components[state]=new SeaPower.DetectedSignature {SetBits=bits};
+        var capped=source.Capture().Observation!.Contacts[0].Details!;
+        Check(capped.DetectedSignatures?.Length==ContractValidation.MaximumContactSignatures && capped.DetectedSignaturesTruncated,"signature output is bounded and reports truncation");
+        manager.Components[state]=new SeaPower.DetectedSignature {SetBits=Array.Empty<int>()};
+        Check(source.Capture().Observation!.Contacts[0].Details!.DetectedSignatures?.Length==0,"an empty observed state differs from an unavailable component");
+
+        var componentKey=(typeof(SeaPower.VehicleComponent),contact.Entity.Id);
+        var component=(SeaPower.VehicleComponent)manager.Components[componentKey];component.ReportingSide=new Unity.Entities.Entity(99);
+        manager.Components[componentKey]=component;int reads=manager.SignatureReads;
+        Check(source.Capture().Observation!.Contacts[0].Details!.DetectedSignatures==null && manager.SignatureReads==reads,"foreign receiver state is not read");
+        component.ReportingSide=side.Entity;manager.Components[componentKey]=component;
+        manager.Components[(typeof(SeaPower.SelfTrack),3)]=new SeaPower.SelfTrack();
+        Check(source.Capture().Observation!.Contacts[0].Details!.DetectedSignatures==null && manager.SignatureReads==reads,"self state is not read");
+        SeaPower.SensorMetadataProvider.Fixture=new SeaPower.SensorMetadataProvider();
     }
 }

@@ -26,9 +26,10 @@ internal sealed class PlayerPlotMotionReader
     private readonly Member fixReport,fixHasReport,reportSelf,reportEpoch,reportMaxAge,reportPosition,latitude,longitude,reportError,major,minor;
     private readonly MethodInfo getFix;
     private readonly PlayerPlotDetectionReader detections;
+    private readonly PlayerPlotSignatureReader? signatures;
     private object? manager,currentSide,currentTable;
     private double ageDilation;
-    public PlayerPlotMotionReader(Assembly game)
+    public PlayerPlotMotionReader(Assembly game,bool includeSignatures)
     {
         Type vehicle=game.GetType("SeaPower.Vehicle",true)!,component=game.GetType("SeaPower.VehicleComponent",true)!,motion=game.GetType("SeaPower.DetectedVelocity",true)!;
         entity=Bind(vehicle,"Entity");vehicleId=Bind(vehicle,"Id");
@@ -58,6 +59,7 @@ internal sealed class PlayerPlotMotionReader
         epochValue=Bind(epochs[0].ValueType,"Value");ageFrom=epochs[0].ValueType.GetMethod("AgeFrom",new[] {typeof(float)}) ?? throw new MissingMethodException("reported_motion_epoch");
         dilation=Bind(game.GetType("SeaPower.VehicleAgeOut",true)!,"Dilation");
         detections=new PlayerPlotDetectionReader(game,entityManager.ValueType,entity.ValueType);
+        if(includeSignatures)signatures=new PlayerPlotSignatureReader(game,entityManager.ValueType,entity.ValueType);
     }
     public Dictionary<object,string> OwnObservers(Dictionary<object,string> actors)=>detections.OwnObservers(actors);
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
@@ -80,6 +82,7 @@ internal sealed class PlayerPlotMotionReader
         manager=null;currentSide=null;currentTable=null;
         object? current=world.Read();if (current==null || !(bool)created.Read(current)!) return;
         manager=entityManager.Read(current);currentSide=sideEntity.Read(side);currentTable=tableEntity.Read(table);ageDilation=Number(dilation.Read());
+        signatures?.BeginCapture();
     }
     public ContactReportedMotion? Read(object vehicle,double liveSeconds,ContactDetails details,Dictionary<object,string> observers,out SharedPositionReport? sharedPosition)
     {
@@ -90,8 +93,10 @@ internal sealed class PlayerPlotMotionReader
         if (!Equals(componentSide.Read(component),currentSide) || !Equals(componentTable.Read(component),currentTable) || !Equals(componentId.Read(component),vehicleId.Read(vehicle))) return null;
         object? estimate=state.Read(component);
         detections.Read(manager,record!,component,estimate,liveSeconds,observers,details);
-        if(details.TrackState!=ContactTrackState.Tracking || !Finite(ageDilation) || ageDilation<=0)return null;
+        if(details.TrackState==ContactTrackState.Lost)return null;
         if (Has(hasSelf,estimate)) return null;
+        signatures?.Read(manager,estimate,details);
+        if(details.TrackState!=ContactTrackState.Tracking || !Finite(ageDilation) || ageDilation<=0)return null;
         // Receive attaches the selected report component to the plot record, not its
         // CurrentState entity. A local estimate can coexist with a delivered report.
         if (Has(hasSharedFix,record)) sharedPosition=ReadShared(record,liveSeconds);

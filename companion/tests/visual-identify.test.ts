@@ -24,7 +24,7 @@ test('assigned visual identification rechecks the plot fix, observes identificat
     const identify=(track_id:string,actor_id=actor)=>call('visual_identify',{actor_id,link_id:link,track_id});
     const cancel=(actor_id=actor)=>call('cancel_action',{actor_id,link_id:link,action:'visual_identify'});
     let parents=0,child=0;const refused:string[]=[],received:Row[]=[];
-    fake.setResponses(Array.from({length:20},()=>async(context,_,__,model)=>{
+    fake.setResponses(Array.from({length:22},()=>async(context,_,__,model)=>{
       if(model.id===defaults.theater.model)return parents++===0?call('assign_group',{name:'Survey',actors:[actor],order:'Check the visual order.'}):fauxAssistantMessage('Delegated');
       const last=context.messages.at(-1),text=last?.role==='toolResult'&&last.content.find(b=>b.type==='text');
       if(text){if(last.isError)refused.push(text.text);else received.push(JSON.parse(text.text));}
@@ -44,6 +44,7 @@ test('assigned visual identification rechecks the plot fix, observes identificat
         case 12:return call('read_player_changes',{since:6});
         case 13:await bridge.observation(frame(8));return call('read_player_changes',{since:7});
         case 14:return call('read_player_report');
+        case 15:return call('contact_info',{track_id:current});
         default:return fauxAssistantMessage('Observations checked.');
       }
     }));
@@ -57,13 +58,13 @@ test('assigned visual identification rechecks the plot fix, observes identificat
     const stopped={...receipt,command_id:stop.command_id,simulation_s:6};await bridge.receipt(stopped);await done;
     assert.equal(refused.length,6);assert.match(refused[0],/different commander/);for(const r of refused.slice(1,3))assert.match(r,/current position estimate/);assert.match(refused[3],/unavailable/);
     assert.match(refused[4],/different commander/);assert.match(refused[5],/No cancellable platform action/);
-    const [opening,result,atReceipt,next,changed,stopResult,,activityChange,latest]=received;assert.equal(opening.own_units[0].can_visual_identify,true);assert.ok(opening.contacts[gone].position_estimate);
+    const [opening,result,atReceipt,next,changed,stopResult,,activityChange,latest,card]=received;assert.equal(opening.own_units[0].can_visual_identify,true);assert.ok(opening.contacts[gone].position_estimate);
     assert.deepEqual(result,{requested:{actor_id:actor,link_id:link,track_id:current},native_receipt:receipt});
     assert.equal(atReceipt.battlefield_baseline.state.contacts[current].identification,'detected');assert.equal(next.contacts[current].identification,'detected');
     assert.equal(next.own_units[0].can_visual_identify,false);
     const contactChange=changed.battlefield_delta.state_changes.patch.contacts.patch[current];
     assert.deepEqual(contactChange.set,{identification:'identified'});
-    assert.deepEqual(contactChange.patch.history.set.recent_changes.at(-1),{snapshot_sequence:6,simulation_s:6,
+    assert.deepEqual(card.contact.history.recent_changes.at(-1),{snapshot_sequence:6,simulation_s:6,
       changes:{identification:{previous:'detected',current:'identified'}}});
     assert.equal(next.own_units[0].can_cancel_action,true);assert.deepEqual(stopResult,{requested:{actor_id:actor,link_id:link,action:'visual_identify'},native_receipt:stopped});
     for(const [report,activity] of [[opening,null],[next,'Aligning'],[latest,'Heading to waypoint']] as const){

@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Text;
@@ -324,7 +325,8 @@ namespace SeaPower
         public static T Instance => !Exists ? throw new Exception("must not create a singleton") : typeof(T)==typeof(UnitMetadataProvider) ? (T)(object)UnitMetadataProvider.Fixture :
             typeof(T)==typeof(MissionManager) ? (T)(object)MissionManager.Fixture : typeof(T)==typeof(EventLog) ? (T)(object)EventLog.Fixture :
             typeof(T)==typeof(SceneCreator) ? (T)(object)SceneCreator.Fixture : typeof(T)==typeof(LanguageResourceHandler) ? (T)(object)LanguageResourceHandler.Fixture :
-            typeof(T)==typeof(EncyclopedicDataManager) ? (T)(object)EncyclopedicDataManager.Fixture : throw new Exception("must not create a singleton");
+            typeof(T)==typeof(EncyclopedicDataManager) ? (T)(object)EncyclopedicDataManager.Fixture :
+            typeof(T)==typeof(SensorMetadataProvider) ? (T)(object)SensorMetadataProvider.Fixture : throw new Exception("must not create a singleton");
     }
     public sealed class OptionsManager
     {
@@ -632,6 +634,17 @@ namespace SeaPower
         public object Object=>throw new Exception("true object ECS component forbidden");
     }
     public struct DetectedVelocity {public UnityEngine.Vector2 VelocityVecInUnity;public UnityEngine.Vector3 Covariance;}
+    public struct DetectedSignature {public int[] SetBits;}
+    public static class ClassInfoUtils
+    {
+        public static IEnumerable<int> EachBit<T>(T value) where T:struct=>(value is DetectedSignature s ? s.SetBits : throw new Exception("unadmitted bitset"));
+    }
+    public sealed class SensorMetadataProvider
+    {
+        public static SensorMetadataProvider Fixture=new SensorMetadataProvider();
+        public readonly Dictionary<int,string> SignatureIdMap=new Dictionary<int,string>();
+        public readonly Dictionary<string,string> CategoryMap=new Dictionary<string,string>();
+    }
     public struct Epoch
     {
         public static float LiveOffset;public float Value;
@@ -677,13 +690,14 @@ namespace Unity.Entities
         public SeaPower.IncomingSignalData? Signal;
         public readonly System.Collections.Generic.Dictionary<(Type,int),object> Components=new System.Collections.Generic.Dictionary<(Type,int),object>();
         public readonly System.Collections.Generic.Dictionary<(Type,int),object> Buffers=new System.Collections.Generic.Dictionary<(Type,int),object>();
-        public int MotionReads;
+        public int MotionReads,SignatureReads;
         public bool HasComponent<T>(Entity entity)
         {
             if (typeof(T)==typeof(SeaPower.IncomingSignalData)) return entity.Id==2 && Signal.HasValue;
             if (typeof(T)!=typeof(SeaPower.VehicleComponent) && typeof(T)!=typeof(SeaPower.DetectedVelocity) && typeof(T)!=typeof(SeaPower.DetectedPosition) &&
                  typeof(T)!=typeof(SeaPower.EstimatedPosition) && typeof(T)!=typeof(SeaPower.SelfTrack) && typeof(T)!=typeof(SeaPower.SharedSensorFix) && typeof(T)!=typeof(SeaPower.SharedSensorReport) &&
-                 typeof(T)!=typeof(SeaPower.DeleteVehicle) && typeof(T)!=typeof(SeaPower.TrackComponent) && typeof(T)!=typeof(SeaPower.SPObject)) throw new Exception("unadmitted component read");
+                 typeof(T)!=typeof(SeaPower.DeleteVehicle) && typeof(T)!=typeof(SeaPower.TrackComponent) && typeof(T)!=typeof(SeaPower.SPObject) &&
+                 typeof(T)!=typeof(SeaPower.DetectedSignature)) throw new Exception("unadmitted component read");
             return Components.ContainsKey((typeof(T),entity.Id));
         }
         public T GetComponentData<T>(Entity entity)
@@ -691,6 +705,7 @@ namespace Unity.Entities
             if (!HasComponent<T>(entity)) throw new Exception("component must be checked before access");
             if (typeof(T)==typeof(SeaPower.IncomingSignalData)) return (T)(object)Signal!.Value;
             if (typeof(T)==typeof(SeaPower.DetectedVelocity)) {if (entity.Id==2) throw new Exception("best track is not the admitted motion state");MotionReads++;}
+            if (typeof(T)==typeof(SeaPower.DetectedSignature)) {if (entity.Id==2) throw new Exception("best track is not the admitted signature state");SignatureReads++;}
             return (T)Components[(typeof(T),entity.Id)];
         }
         public bool HasBuffer<T>(Entity entity)=>Buffers.ContainsKey((typeof(T),entity.Id));

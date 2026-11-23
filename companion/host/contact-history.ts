@@ -21,7 +21,7 @@ export class ContactHistory {
     const retained=new Set<string>();
     for(const c of s.contacts){
       retained.add(c.track_id);
-      const {location_kind,position_estimate}=contactGeometry(c),facts={location_kind,...contactFacts(c)};
+      const geometry=contactGeometry(c),facts={location_kind:geometry.location_kind,...contactFacts(c)};
       let t=this.tracks.get(c.track_id);
       if(!t){t={first:stamp(s),facts,changes:[],receipts:[],pending:[]};this.tracks.set(c.track_id,t);}
       else{
@@ -32,7 +32,7 @@ export class ContactHistory {
         for(const row of t.pending)retainRecent(t.receipts,row);
         t.pending=[];
       }
-      if(position_estimate)t.lastFix={...stamp(s),position_estimate,age_sim_s:c.age_sim_s??null};
+      if(geometry.location_kind==='position_estimate')t.lastFix={...stamp(s),position_estimate:geometry.position_estimate,age_sim_s:c.age_sim_s??null};
     }
     for(const id of this.tracks.keys())if(!retained.has(id))this.tracks.delete(id);
   }
