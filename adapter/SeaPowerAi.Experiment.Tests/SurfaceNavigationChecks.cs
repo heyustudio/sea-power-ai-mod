@@ -165,22 +165,26 @@ namespace SeaPower
 {
     public sealed class ReferenceValue<T> {public T? Value {get;set;}}
     public sealed class StateMachine {public object CurrentState {get;set;}=new VesselStates.Default();}
-    public static class WaypointData {public enum WaypointHeightState {Change,NoChange}}
+    public static class WaypointData {public enum WaypointHeightState {Number,Change,NoChange,Low}}
     public class VisualActionTask : NodeCanvas.Framework.ActionTask
     {
+        public virtual GeoPosition WaypointPosition=>default;
         public ObjectBase _baseObject=null!;
         public bool _isReachable;
         public NodeCanvas.Framework.BBParameter<WaypointData.WaypointHeightState> _heightState=new NodeCanvas.Framework.BBParameter<WaypointData.WaypointHeightState>();
         public NodeCanvas.Framework.BBParameter<bool> _setSpeed=new NodeCanvas.Framework.BBParameter<bool> {value=true};
+        public NodeCanvas.Framework.BBParameter<SeapowerUI.ViewModels.ObjectSpeed.SpeedSettings> _speedState=new();
         public bool _setEmcon=true,_returnToFormation=true;
-        public (bool,int) _setWeaponStatus=(true,1);
+        public (bool,ObjectBase.WeaponStatus) _setWeaponStatus=(true,ObjectBase.WeaponStatus.Tight);
         public (bool,bool) _setAirSearchRadars=(true,true),_setSurfaceSearchRadars=(true,true),_setActiveSonars=(true,true),_setTowedSonars=(true,true);
         public SeapowerUI.ViewModels.WaypointCompletionOrder _completionOrder=SeapowerUI.ViewModels.WaypointCompletionOrder.ReturnToBase;
         public string _completionTargetKey="authored poison";
+        public float _towedSonarsEnabledTime;
         public List<object> _objectsToVIDList=new List<object> {new object()},_waypointsData=new List<object> {new object()};
     }
     public class GoToWaypointTask : VisualActionTask
     {
+        public override GeoPosition WaypointPosition=>_waypointGeoPos.value;
         public object? _presetAttackData=new object();
         public NodeCanvas.Framework.BBParameter<GeoPosition> _waypointGeoPos=new NodeCanvas.Framework.BBParameter<GeoPosition>();
         public NodeCanvas.Framework.BBParameter<string> wpName=new NodeCanvas.Framework.BBParameter<string>();
@@ -190,7 +194,9 @@ namespace SeaPower
     }
     public sealed class AttackAtWaypoint : GoToWaypointTask
     {
-        public bool _isCompleted,_isSonobouyDrop;
+        public bool _isCompleted,_isSonobouyDrop,_isEngageTriggered,FormationAttack,DetectedOnly;
+        public float Radius;
+        public ObjectBase? Target;
         public string _ammunitionName="";
     }
     public partial class ObjectBase
@@ -198,16 +204,19 @@ namespace SeaPower
         public AttackAtWaypoint SetAttackAtWaypointTask(string ammo,ObjectBase? target,GeoPosition drop,GeoPosition waypoint,
             int count,VisualActionTask? after,EngageTask.SalvoType salvo,float radius,bool formation,bool detectedOnly,string? roles,string? filters)
         {
-            if (target!=null || count!=1 || after!=null || salvo!=EngageTask.SalvoType.PerLauncher || radius!=0 || formation || !detectedOnly ||
-                roles!=null || filters!=null || drop.Latitude!=waypoint.Latitude || drop.Longitude!=waypoint.Longitude ||
-                AmmunitionNameToAmmunitionDictionary[ammo]._ap._subType!=Ammunition.Type.Sonobuoy)
+            bool buoy=ammo!="Auto"&&AmmunitionNameToAmmunitionDictionary[ammo]._ap._subType==Ammunition.Type.Sonobuoy;
+            if (buoy && (target!=null || count!=1 || after!=null || salvo!=EngageTask.SalvoType.PerLauncher || radius!=0 || formation || !detectedOnly ||
+                roles!=null || filters!=null || drop.Latitude!=waypoint.Latitude || drop.Longitude!=waypoint.Longitude))
                 throw new InvalidOperationException("unexpected drop task operands");
-            var task=new AttackAtWaypoint {_baseObject=this,_ammunitionName=ammo,_isSonobouyDrop=true};
+            var task=new AttackAtWaypoint {_baseObject=this,_ammunitionName=ammo,_isSonobouyDrop=buoy,FormationAttack=formation,DetectedOnly=detectedOnly,Radius=radius,Target=target};
             task._waypointGeoPos.value=waypoint;task._setCourse.value=task._setTurn.value=task._toCurrentPosition.value=false;
-            _userRoot.outConnections.Add(new NodeCanvas.Framework.Connection {targetNode=new NodeCanvas.BehaviourTrees.ActionNode {task=task}});
-            if (_userRoot.ThrowAfterAdd) throw new InvalidOperationException("authored native partial admission");
+            if(after==null)_userRoot.AddTask(task);else _userRoot.AddTask(task,after);
             return task;
         }
+        public bool HasAirSearchRadar()=>true;
+        public bool HasSurfaceSearchRadar()=>true;
+        public bool HasActiveSonar()=>true;
+        public bool HasTowedSonar()=>true;
     }
     public sealed class GoToRelativePoint : VisualActionTask
     {
@@ -231,6 +240,13 @@ namespace SeaPower
             AddCalls++;outConnections.Insert(0,new NodeCanvas.Framework.Connection {targetNode=new NodeCanvas.BehaviourTrees.ActionNode {task=task}});
             if (ThrowAfterAdd) throw new Exception("authored native partial admission");
         }
+        public void AddTask(VisualActionTask task)=>Insert(task,outConnections.Count);
+        public void AddTask(VisualActionTask task,VisualActionTask after)=>Insert(task,outConnections.FindIndex(c=>ReferenceEquals(((NodeCanvas.BehaviourTrees.ActionNode)c.targetNode).task,after))+1);
+        private void Insert(VisualActionTask task,int index)
+        {
+            outConnections.Insert(index,new NodeCanvas.Framework.Connection {targetNode=new NodeCanvas.BehaviourTrees.ActionNode {task=task}});
+            if(ThrowAfterAdd)throw new InvalidOperationException("authored native partial admission");
+        }
         public void DeleteTask(VisualActionTask task)
         {
             DeleteCalls++;if (DeleteNoop) return;
@@ -242,4 +258,6 @@ namespace SeaPower
     }
 }
 namespace VesselStates {public sealed class Default {}}
-namespace SeapowerUI.ViewModels {public enum WaypointCompletionOrder {None,ReturnToBase,RefuelFrom}}
+namespace AircraftStates {public sealed class Loitering {}}
+namespace SeapowerUI.ViewModels {public enum WaypointCompletionOrder {None,ReturnToBase,RefuelFrom}
+    public static class ObjectSpeed {public enum SpeedSettings {AllStop,Ahead_1_3,Ahead_2_3,Ahead_Standard,Ahead_Full,Ahead_Flank}}}

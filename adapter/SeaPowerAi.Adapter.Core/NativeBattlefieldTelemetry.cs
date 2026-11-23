@@ -19,6 +19,7 @@ public sealed class NativeBattlefieldTelemetry
     private readonly MethodInfo mapVehicle,mapType,instanceId,height,heading,stationDistance,currentTarget,route,toFeet,isLastWaypoint,waypointDistance;
     private readonly PlayerPlotSignalReader signals;
     private readonly NativeAlignmentActivity alignmentActivity;
+    private readonly NativeOwnDamage damage;
     private readonly Queue<BattlefieldEvent> events=new Queue<BattlefieldEvent>();
     private long sequence;
     private bool eventHookFault;
@@ -52,6 +53,7 @@ public sealed class NativeBattlefieldTelemetry
         route=Method(actor,"GetAllWaypointsGeoPositions",typeof(bool));waypointPoint=Bind(route.ReturnType.GetGenericArguments()[0],"Item1");
         signals=new PlayerPlotSignalReader(game,true);
         alignmentActivity=new NativeAlignmentActivity(game);
+        damage=new NativeOwnDamage(game);
     }
 
     private static Member Bind(Type type,string field)=>NativePlayerObservationSource.Bind(type,field);
@@ -63,13 +65,15 @@ public sealed class NativeBattlefieldTelemetry
     private string ShotId(object shot)=>"shot-"+Convert.ToString(instanceId.Invoke(shot,null),CultureInfo.InvariantCulture);
     private double? Heading(object actor)=>Number(heading.Invoke(actor,null)) is double d ? (d%360+360)%360 : (double?)null;
 
-    public void Capture(ObservationEnvelope observation)
+    public void Capture(ObservationEnvelope observation,NativeSurfaceNavigation? navigation=null)
     {
         object? side=source.ControlledSide;if (side==null) return;
         foreach (var unit in observation.OwnUnits)
         {
             object? actor=source.ResolveControlledActor(observation.SceneGeneration,unit.ActorId);if (actor==null) continue;
             var state=new UnitTacticalState {HeightMetres=Number(height.Invoke(actor,null)),HeadingDegrees=Heading(actor)};
+            damage.Read(actor,state);
+            state.CanTanker=navigation?.CanTanker(actor)==true;state.CanReceiveFuel=navigation?.CanReceiveFuel(actor)==true;
             if (unit.PlatformControls?.Activity==null && machine.Read(actor) is object controller) state.Activity=Display(stateName.Read(controller));
             if (unit.PlatformControls?.Waypoints==null && unit.Kind is UnitKind.Aircraft or UnitKind.Helicopter or UnitKind.Submarine &&
                 route.Invoke(actor,new object[]{false}) is IList nativeRoute)
@@ -79,6 +83,8 @@ public sealed class NativeBattlefieldTelemetry
                 state.Waypoints=points.ToArray();
             }
             object? group=formation.Read(actor);
+            if (group!=null) state.FormationId=source.FormationId(group);
+            state.FormationMode=navigation?.FormationMode(group);
             if (group!=null && leaderStation.Read(group) is object station)
             {
                 state.FormationLeaderId=source.OwnActorId(stationUnit.Read(station));
@@ -134,17 +140,18 @@ public sealed class NativeBattlefieldTelemetry
 
     public void RecordWaypointFinish(object task,NativeSurfaceNavigation navigation)
     {
-        // AttackAtWaypoint also calls OnFinished, including paths that do not arrive.
-        if (task.GetType()!=absoluteWaypoint || source.ControlledSide==null || waypointActor.Read(task) is not object actor ||
+        // Only ordinary stock waypoints or exact companion tasks; native attack finish is not arrival.
+        bool planned=navigation.IsPlannedWaypoint(task);
+        if ((!planned&&task.GetType()!=absoluteWaypoint) || source.ControlledSide==null || waypointActor.Read(task) is not object actor ||
             source.OwnActorId(actor) is not string actorId || waypointPosition.Read(task) is not object destination) return;
         object? actual=actorPositionValue.Read(actorPosition.Read(actor));
         // Ordinary OnFinished also covers native failsafe and time-to-follow expiry.
         // Only report arrival if the actual position meets the same distance test.
-        bool arrived=actual!=null && Number(waypointDistance.Invoke(actual,new[]{destination,(object)true})) is double distance &&
-            distance>=0 && Number(waypointTolerance.Read(task)) is double tolerance && distance<tolerance;
+        bool arrived=!(planned&&navigation.IsPlannedAttack(task))&&actual!=null && Number(waypointDistance.Invoke(actual,new[]{destination,(object)true})) is double distance &&
+            distance>=0 && Number((absoluteWaypoint.IsInstanceOfType(task)?waypointTolerance:tolerance).Read(absoluteWaypoint.IsInstanceOfType(task)?task:actor)) is double bound && distance<bound;
         bool final=arrived && subWaypoints.Read(task) is IList children && children.Count==0 && (bool)isLastWaypoint.Invoke(actor,null)!;
-        string? ownedTask=navigation.ObserveWaypointFinish(actorId,task,arrived);
-        Add(final ? "final_waypoint_reached" : arrived ? "waypoint_arrived" : "waypoint_finished_unconfirmed",
+        string? ownedTask=planned?navigation.ObservePlannedWaypointFinish(task,arrived):navigation.ObserveWaypointFinish(actorId,task,arrived);
+        Add(planned&&navigation.PlannedAttackTriggered(task)?"attack_waypoint_triggered":final ? "final_waypoint_reached" : arrived ? "waypoint_arrived" : "waypoint_finished_unconfirmed",
             null,null,actorId,null,ownedTask,source.Point(destination));
     }
 

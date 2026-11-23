@@ -1,4 +1,4 @@
-/** Simulation time determines when work is due. There is no queue of missed intervals. */
+/** Monotonic wall seconds determine when work is due. There is no queue of missed intervals. */
 export class ReviewClock {
   private next=new Map<number,number>();
   due(id:number,now:number){return now>=(this.next.get(id)??-Infinity);}

@@ -23,9 +23,15 @@ public sealed class NativeAutoEngagementDoctrine : StrictMessage
 [DataContract]
 public sealed class UnitTacticalState : StrictMessage
 {
+    [DataMember(Name="damage_state",EmitDefaultValue=false)] public string? DamageState {get;set;}
+    [DataMember(Name="critical_effects",EmitDefaultValue=false)] public string[]? CriticalEffects {get;set;}
     [DataMember(Name="height_m",EmitDefaultValue=false)] public double? HeightMetres {get;set;}
     [DataMember(Name="heading_deg",EmitDefaultValue=false)] public double? HeadingDegrees {get;set;}
     [DataMember(Name="formation_leader_id",EmitDefaultValue=false)] public string? FormationLeaderId {get;set;}
+    [DataMember(Name="formation_id",EmitDefaultValue=false)] public string? FormationId {get;set;}
+    [DataMember(Name="formation_mode",EmitDefaultValue=false)] public string? FormationMode {get;set;}
+    [DataMember(Name="can_tanker",EmitDefaultValue=false)] public bool CanTanker {get;set;}
+    [DataMember(Name="can_receive_fuel",EmitDefaultValue=false)] public bool CanReceiveFuel {get;set;}
     [DataMember(Name="is_leader",EmitDefaultValue=false)] public bool? IsLeader {get;set;}
     [DataMember(Name="on_station",EmitDefaultValue=false)] public bool? OnStation {get;set;}
     [DataMember(Name="following_formation",EmitDefaultValue=false)] public bool? FollowingFormation {get;set;}

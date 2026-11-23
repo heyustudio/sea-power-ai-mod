@@ -249,6 +249,17 @@ public sealed class NativeSurfaceEngagement
     }
     internal void RecordRouteSonobuoyRequest(string actorId)=>CountRequest(actorId);
 
+    internal bool TryResolveWaypointWeapon(long scene,string actorId,string weaponId,int rounds,bool hasTarget,out string? code)
+    {
+        code=null;var inventory=CaptureWeapons(scene,actorId);
+        if (!inventory.Known) return false;
+        foreach (var offer in inventory.Entries)
+            if (offer.WeaponId==weaponId && (offer.AvailableRounds==null || offer.AvailableRounds>0) &&
+                (hasTarget || offer.AcceptsPoint) && offer.WeaponType is not ("Chaff" or "Noisemaker") && (offer.GunWindowSeconds==0 || rounds==1))
+                foreach (var weapon in weapons.Values) if (weapon.Id==weaponId && weapon.ActorId==actorId) {code=weapon.Code;return true;}
+        return false;
+    }
+
     public bool TryStart(long scene,string actorId,string trackId,string weaponId,out string taskId,out string reason)
         =>TryStart(scene,actorId,trackId,weaponId,1,out taskId,out reason);
     public bool TryStart(long scene,string actorId,string? trackId,string? weaponId,int rounds,out string taskId,out string reason,GeoPoint? explicitPoint=null)

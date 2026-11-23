@@ -318,6 +318,7 @@ namespace SeaPower
 {
     public sealed class ObjectBaseParameters
     {
+        public AerialRefuelingEquipment? _aerialRefuelingEquipment;
         public readonly System.Collections.Generic.List<WeaponSystem> _weaponSystems=new System.Collections.Generic.List<WeaponSystem>();
         public readonly System.Collections.Generic.List<WeaponSystemGun> _gunWeapons=new System.Collections.Generic.List<WeaponSystemGun>();
         public readonly System.Collections.Generic.List<WeaponSystemChaff> _chaffWeapons=new System.Collections.Generic.List<WeaponSystemChaff>();
@@ -392,10 +393,18 @@ namespace SeaPower
     }
     public sealed class Order
     {
-        public enum Type {None,Identify,Attack,ReturnToBase} public Type OrderType {get;set;}
+        public enum Type {None,Identify,Attack,ReturnToBase,Refuel} public Type OrderType {get;set;}
         public ObjectBase? Target;
         public ObjectBase? TargetUnit=>Target;
         public void SetOrderValue(Type order,ObjectBase target,GeoPosition position) {OrderType=order;Target=target;}
+    }
+    public enum AerialRefuelingSystemType {Boom}
+    public sealed class AerialRefuelingEquipment
+    {
+        public bool CanTanker {get;set;}
+        public bool CanReceive {get;set;}
+        public static bool TryGetCompatibleSystem(ObjectBase tanker,ObjectBase receiver,out AerialRefuelingSystemType system)
+        {system=AerialRefuelingSystemType.Boom;return tanker._obp._aerialRefuelingEquipment?.CanTanker==true&&receiver._obp._aerialRefuelingEquipment?.CanReceive==true;}
     }
     public sealed class JamTask
     {
@@ -425,6 +434,7 @@ namespace SeaPower
     }
     public static class Utils
     {
+        public static float heightInFeetToUnity(float feet)=>feet*0.01f;
         public static float unityHeightToNauticalMiles(float value)=>value/27.559496f;
         public static UnityEngine.Vector3 longLatToLocalV3(GeoPosition point,UnityEngine.Vector2 center)=>new UnityEngine.Vector3((float)point.Latitude,0,(float)point.Longitude);
         public static float TerrainAltForHorizon(ObjectBase a,ObjectBase b)=>0;

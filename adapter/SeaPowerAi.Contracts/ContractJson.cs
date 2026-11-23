@@ -24,7 +24,7 @@ public static class ContractJson
     private static Dictionary<string, Member> Model(Type type)
     {
         if (type != typeof(CommandEnvelope) && type != typeof(ObservationEnvelope) && type != typeof(CommandFeedback) &&
-            type != typeof(ExecutionProfileDeclaration) && type != typeof(GeoPoint) && type != typeof(RelativeWaypoint) && type != typeof(OwnUnitObservation) &&
+            type != typeof(ExecutionProfileDeclaration) && type != typeof(GeoPoint) && type != typeof(RelativeWaypoint) && type != typeof(NativeRouteLeg) && type != typeof(NativeWaypointAttack) && type != typeof(OwnUnitObservation) &&
             type != typeof(ContactObservation) && type != typeof(NativeSetting) && type != typeof(AutomaticBehavior) &&
             type != typeof(ActionCapability) && type != typeof(OwnedTaskObservation) && type != typeof(ContactClassification) && type != typeof(ObservationInvalidation) &&
             type != typeof(ContactDetails) && type != typeof(ContactDetection) && type != typeof(ContactUncertaintyEllipse) && type != typeof(ContactBearingSector) &&
@@ -51,7 +51,9 @@ public static class ContractJson
     }
     private static int ByteLimit(Type type) => type == typeof(MissionBriefing) ? 163840 : type == typeof(PlayerObjectives) ? 65536 : type == typeof(ObservationInvalidation) ? 1024 : type == typeof(ObservationEnvelope) ? ContractValidation.MaximumObservationBytes :
         type == typeof(ExecutionProfileDeclaration) ? 65536 : ContractValidation.MaximumCommandBytes;
-    private static int ArrayLimit(Type type) => type == typeof(GeoPoint) ? ContractValidation.MaximumWaypoints :
+    // Observation queues include stock waypoints as well as the bounded owned plan.
+    // Command admission still applies the stricter per-command waypoint limit.
+    private static int ArrayLimit(Type type,bool command) => type == typeof(NativeRouteLeg) || command && type==typeof(GeoPoint) ? ContractValidation.MaximumWaypoints :
         type == typeof(SurfaceWeapon) ? 64 :
         type == typeof(PlatformSetting) ? 66 :
         type == typeof(PlayerObjective) ? ContractValidation.MaximumPlayerObjectives :
@@ -71,7 +73,7 @@ public static class ContractJson
         {
             reader.MoveToContent();
             if (reader.GetAttribute("type") != "object") throw new SerializationException("invalid_root");
-            Visit(reader, typeof(T), 0);
+            Visit(reader, typeof(T), 0, typeof(T)==typeof(CommandEnvelope));
             if (reader.MoveToContent() != XmlNodeType.None) throw new SerializationException("trailing_json");
         }
         using (var source = new MemoryStream(payload, false))
@@ -80,7 +82,7 @@ public static class ContractJson
             // DataContractJsonSerializer allocates an EMPTY ExtensionDataObject even for
             // ordinary valid objects. Structural preflight above proves there are no unknown
             // members, so clear those empty containers, without depending on private BCL fields.
-            Walk(value, typeof(T), true, 0);
+            Walk(value, typeof(T), true, 0, typeof(T)==typeof(CommandEnvelope));
             return value;
         }
     }
@@ -88,7 +90,7 @@ public static class ContractJson
     public static byte[] Encode<T>(T value) where T : StrictMessage
     {
         if (value == null) throw new SerializationException("invalid_root");
-        Model(typeof(T)); Walk(value, typeof(T), false, 0);
+        Model(typeof(T)); Walk(value, typeof(T), false, 0, typeof(T)==typeof(CommandEnvelope));
         using (var destination = new MemoryStream())
         {
             Serializer(typeof(T)).WriteObject(destination, value);
@@ -217,7 +219,7 @@ public static class ContractJson
         return index == text.Length;
     }
 
-    private static void Walk(object? value, Type expected, bool clearExtensions, int depth)
+    private static void Walk(object? value, Type expected, bool clearExtensions, int depth,bool command)
     {
         if (depth > 12) throw new SerializationException("depth_limit");
         if (value == null) return;
@@ -228,17 +230,17 @@ public static class ContractJson
         if (expected.IsArray)
         {
             var array = (Array)value; Type element = expected.GetElementType()!;
-            if (array.Length > ArrayLimit(element)) throw new SerializationException("array_limit");
-            foreach (object? item in array) Walk(item, element, clearExtensions, depth + 1);
+            if (array.Length > ArrayLimit(element,command)) throw new SerializationException("array_limit");
+            foreach (object? item in array) Walk(item, element, clearExtensions, depth + 1,command);
             return;
         }
         var message = (StrictMessage)value;
         if (clearExtensions) message.ExtensionData = null;
         else if (message.ExtensionData != null) throw new SerializationException("unknown_fields");
-        foreach (var member in Model(expected).Values) Walk(member.Property.GetValue(value, null), member.Property.PropertyType, clearExtensions, depth + 1);
+        foreach (var member in Model(expected).Values) Walk(member.Property.GetValue(value, null), member.Property.PropertyType, clearExtensions, depth + 1,command);
     }
 
-    private static void Visit(XmlDictionaryReader reader, Type expected, int depth)
+    private static void Visit(XmlDictionaryReader reader, Type expected, int depth,bool command)
     {
         if (depth > 12 || reader.NodeType != XmlNodeType.Element) throw new SerializationException("invalid_json_structure");
         if (reader.GetAttribute("__type") != null) throw new SerializationException("type_annotation_forbidden");
@@ -288,8 +290,8 @@ public static class ContractJson
             if (empty) return;
             while (reader.MoveToContent() == XmlNodeType.Element)
             {
-                if (++count > ArrayLimit(element)) throw new SerializationException("array_limit");
-                Visit(reader, element, depth + 1);
+                if (++count > ArrayLimit(element,command)) throw new SerializationException("array_limit");
+                Visit(reader, element, depth + 1,command);
             }
             reader.ReadEndElement(); return;
         }
@@ -303,7 +305,7 @@ public static class ContractJson
                 string key = reader.GetAttribute("item") ?? reader.LocalName;
                 Member member;
                 if (!seen.Add(key) || !model.TryGetValue(key, out member)) throw new SerializationException("unknown_or_duplicate_field");
-                Visit(reader, member.Property.PropertyType, depth + 1);
+                Visit(reader, member.Property.PropertyType, depth + 1,command);
             }
             reader.ReadEndElement();
         }

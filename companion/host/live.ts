@@ -19,6 +19,7 @@ import {isSonarModeId,sonarModeReport,type SonarMode,type SonarModeId} from './s
 import {isDeviceId,towedArrayReport,type ArrayAction,type DeviceId} from './towed-array.ts';
 import {cancellableOnDeck,checkStandbySelection,readyOnDeck} from './deck.ts';
 import type {ReferenceQuery} from './reference.ts';
+import type {NativeRouteBody} from './native-route.ts';
 
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(homedir(),'.local/share/Steam/steamapps/common/Sea Power'));
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number};
@@ -49,10 +50,22 @@ export class LiveSession extends EventEmitter{
   private journal?:PendingOrders;
   pendingRecovery:Row[]=[];
   private outstanding=new Map<string,{resolve:(r:Row)=>void;order:Row}>();
+  private commandWaiters=new Set<()=>void>();
   // Suppress a second send while observations still show the old queue state.
   // These records track issued commands, never ownership of a deck task.
   private deckRequests=new Map<string,{actor:string;launchId:string;list:'pending_groups'|'owned_pending'}>();
   movementCredit(){return this.outstanding.size<4;}
+  async waitForCommandCredit(remainingMs:number):Promise<void>{
+    if(remainingMs<=0)throw Error('Native command queue busy');
+    if(this.movementCredit())return;
+    if(this.commandWaiters.size>=32)throw Error('Native command queue busy');
+    await new Promise<void>((ok,fail)=>{
+      const wake=()=>{clearTimeout(timeout);this.commandWaiters.delete(wake);ok();};
+      const timeout=setTimeout(()=>{this.commandWaiters.delete(wake);fail(Error('Native command queue busy'));},remainingMs);
+      this.commandWaiters.add(wake);
+    });
+  }
+  private wakeCommandWaiters(){for(const wake of this.commandWaiters)wake();}
   unconfirmedOrders(){return [...this.pendingRecovery,...Array.from(this.outstanding.values(),entry=>entry.order)];}
   issueNativeOrder(session:string,actor:string,order:NativeOrder,thread:string,linkId:string){
     if(!this.snapshot)throw Error('No current game observation');
@@ -124,7 +137,7 @@ export class LiveSession extends EventEmitter{
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'cancel-launch',setting_value:launchId});
   }
   async issueMovement(session:string,actor:string,thread:string,linkId:string,id:string,
-    body:StoreBody|{kind:6;track_ids:string[]}|{kind:2;speed_knots:number;movement_scope?:1}|{kind:1;navigation_policy:1;waypoints:[{latitude_deg:number;longitude_deg:number}];movement_scope?:1}|
+    body:NativeRouteBody|StoreBody|{kind:6;track_ids:string[]}|{kind:2;speed_knots:number;movement_scope?:1}|{kind:1;navigation_policy:1;waypoints:[{latitude_deg:number;longitude_deg:number}];movement_scope?:1}|
     {kind:1;navigation_policy:1;relative_waypoint:{reference_actor_id:string;bearing_deg:number;distance_nmi:number;rotate_with_reference:boolean;hold_station:boolean};movement_scope?:1}|{kind:3;target_task_id:string}|
     {kind:7;setting_id:'launch-aircraft';setting_value:'start';aircraft_id:string;loadout_id:string;aircraft_count:number}|
     {kind:7;setting_id:'silent-running';setting_value:'on'|'off'}|
@@ -138,11 +151,14 @@ export class LiveSession extends EventEmitter{
     {kind:7;setting_id:`sensor-${string}`|RadarRole;setting_value:PowerState}|
     {kind:7;setting_id:SonarModeId;setting_value:SonarMode}|
     {kind:7;setting_id:DeviceId;setting_value:ArrayAction}|
-    {kind:7;setting_id:'height-preset'|'depth-preset'|'launch-prepared-aircraft'|'cancel-launch';setting_value:string}|{kind:7;setting_id:'return-to-station'|'return-to-base';setting_value:'start'}):Promise<Row>{
+    {kind:7;setting_id:'height-preset'|'depth-preset'|'launch-prepared-aircraft'|'cancel-launch';setting_value:string}|{kind:7;setting_id:'return-to-station'|'return-to-base';setting_value:'start'}|
+    {kind:7;setting_id:'formation-mode'|'detach-formation'|'disband-formation';setting_value:string;formation_roster:string[]}|
+    {kind:7;setting_id:'join-formation'|'merge-formation';setting_value:'start';formation_roster?:string[];target_formation_roster:string[];target_actor_id:string}|
+    {kind:7;setting_id:'refuel-aircraft';setting_value:'start';target_actor_id:string}):Promise<Row>{
     const row=this.snapshot,unit=row?.own_units.find((u:Row)=>u.actor_id===actor);
     if(!this.playEnabled||!this.wire||!row||this.state.session!==session||linkId!==row.session_id||row.simulation_rate===0||Date.now()-(this.state.capturedAt??0)>10000)throw Error('Live command session is not ready; read a fresh report');
     if(!unit)throw Error('Unit not currently owned');
-    if(body.kind===1||body.kind===2)requireMovementScope(unit,'movement_scope' in body&&body.movement_scope===1?'formation':'unit');
+    if(body.kind===2||body.kind===1&&(!('route_legs' in body)||body.route_legs.length))requireMovementScope(unit,'movement_scope' in body&&body.movement_scope===1?'formation':'unit');
     if(body.kind===6){
       if(!canRadioIdentify(unit))throw Error('Radio identification unavailable for this caller');
       const tracks=body.track_ids;
@@ -177,6 +193,12 @@ export class LiveSession extends EventEmitter{
         }else if(!sensorPowerReport(unit).sensor_power?.[body.setting_id]?.choices.includes(body.setting_value as PowerState))throw Error('Sensor power choice unavailable for this unit');
       }else if(isRadarRole(body.setting_id)){
         if(!radarRoleReport(unit).radar_roles?.[body.setting_id]?.choices.some(v=>v===body.setting_value))throw Error('Radar role choice unavailable for this unit');
+      }else if(body.setting_id==='join-formation'||body.setting_id==='merge-formation'){
+        if(!('target_formation_roster' in body)||!body.target_formation_roster.includes(body.target_actor_id))throw Error('Current destination formation required');
+      }else if(body.setting_id==='refuel-aircraft'){
+        if(!('target_actor_id' in body)||!unit.tactical_state?.can_receive_fuel||!row.own_units.some((u:Row)=>u.actor_id===body.target_actor_id&&u.tactical_state?.can_tanker))throw Error('Airborne receiver and owned tanker required');
+      }else if('formation_roster' in body){
+        if(!body.formation_roster?.includes(actor)||!unit.tactical_state?.formation_id)throw Error('Current native formation required');
       }else if(body.setting_id==='return-to-station'){
         if(!canReturnToStation(unit))throw Error('Return to station requires a current follower advertising return_to_station');
       }else if(body.setting_id==='return-to-base'){
@@ -192,7 +214,11 @@ export class LiveSession extends EventEmitter{
       }else if(!presetsFor(unit,body.setting_id==='height-preset'?'set_height':'set_depth').some(p=>p.preset_id===body.setting_value))throw Error('Preset is not currently advertised for this action on this unit');
     }
     if(body.kind===2&&(unit.speed?.availability!==2||!Number.isFinite(body.speed_knots)))throw Error('Speed control unavailable for this unit');
-    if(body.kind===1&&(unit.navigation?.availability!==2||!(unit.maximum_waypoints>=1)))throw Error('Waypoint unavailable for this unit');
+    if(body.kind===1){
+      if('route_legs' in body&&body.target_task_id){
+        if(!unit.owned_tasks?.some((t:Row)=>t.task_id===body.target_task_id&&t.kind===1))throw Error('Native route no longer present');
+      }else if(unit.navigation?.availability!==2||!(unit.maximum_waypoints>=1))throw Error('Waypoint unavailable for this unit');
+    }
     if('relative_waypoint' in body&&(body.relative_waypoint.reference_actor_id===actor||!row.own_units.some((u:Row)=>u.actor_id===body.relative_waypoint.reference_actor_id)))throw Error('Relative reference no longer available');
     if(body.kind===3&&(unit.cancel_own_task?.availability!==2||!unit.owned_tasks_known||!unit.owned_tasks?.some((t:Row)=>[1,4,5].includes(t.kind)&&t.task_id===body.target_task_id)))throw Error('Exact owned task is not currently releasable');
     if(this.outstanding.size>=4)throw Error('Native command queue busy');
@@ -201,11 +227,11 @@ export class LiveSession extends EventEmitter{
     if(!this.journal)throw Error('No current match journal');const order={...body,actor_id:actor,thread,session_id:linkId,simulation_s:row.simulation_s};this.journal.issue(id,order);
     const reply=new Promise<Row>(resolve=>this.outstanding.set(id,{resolve,order:{...order,source_snapshot_sequence:row.snapshot_sequence,command_id:id,outcome:'awaiting_native_receipt'}}));
     this.record({event:'command_sent',thread,simulation_s:row.simulation_s,command});
-    try {this.wire.sendCommand(command);}catch(e){this.outstanding.delete(id);throw e;}
+    try {this.wire.sendCommand(command);}catch(e){this.outstanding.delete(id);this.wakeCommandWaiters();throw e;}
     if(deckKey&&deckRequest)this.deckRequests.set(deckKey,deckRequest);
     const timer=setTimeout(()=>{const pending=this.outstanding.get(id);if(!pending)return;
       const receipt={command_id:id,outcome:'unknown',reason:'No application receipt; do not resend automatically'};this.pendingRecovery.push({...pending.order,...receipt});
-      this.outstanding.delete(id);pending.resolve(receipt);},15000);
+      this.outstanding.delete(id);pending.resolve(receipt);this.wakeCommandWaiters();},15000);
     try{const receipt=await reply;if(deckKey&&this.deckRequests.get(deckKey)===deckRequest&&(receipt.stage===10||receipt.stage===11))this.deckRequests.delete(deckKey);return receipt;}finally{clearTimeout(timer);}
   }
   reportChat(line:ChatLine){if(line.session!==this.state.session)return;this.chat=updateChat(this.chat,line);if(line.event!=='agent_partial')this.record(line);this.emit('chat',line);}
@@ -213,7 +239,7 @@ export class LiveSession extends EventEmitter{
   start(){void this.scan();this.timer=setInterval(()=>void this.scan(),900);this.timer.unref();}
   close(){this.ended=true;clearInterval(this.timer);this.drop();}
   private setState(change:Partial<LiveState>){this.state={...this.state,...change};this.emit('state',this.state);}
-  private drop(){this.wire?.close();this.wire=undefined;this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.trace?.end();this.trace=undefined;this.traceGap=0;this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();}
+  private drop(){this.wire?.close();this.wire=undefined;this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.trace?.end();this.trace=undefined;this.traceGap=0;this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();this.wakeCommandWaiters();}
   referenceLookup(session:string,q:ReferenceQuery):Promise<Row|undefined>{
     const wire=this.wire;if(!wire||!this.profile?.native_settings?.some((s:Row)=>s.code==='reference_lookup'&&s.known===true&&s.value==='resolved-v1'))return Promise.resolve(undefined);
     if(this.referenceQueued>=8)return Promise.resolve({status:'reference_busy'});
@@ -254,7 +280,10 @@ export class LiveSession extends EventEmitter{
     if(kind===1){if(row.game_assembly_sha256!==stockHash||row.role!==1||!row.controlled_side_id)throw Error('unexpected game profile');this.profile=row;return;}
     if(kind===2){if(!this.profile||row.execution_profile_id!==this.profile.profile_id||!Number.isFinite(row.simulation_s)||!Array.isArray(row.own_units)||!Array.isArray(row.contacts))throw Error('observation without current player profile');
       if(!missionStarted(row,this.snapshot)){if(this.state.phase!=='briefing')this.setState({phase:'briefing'});return;}
-      if(!this.trace&&!this.snapshot){this.chat=[];this.deckRequests.clear();const session=matchIdForProfile(this.profile),dir=join(this.data,'matches'),path=join(dir,session+'.jsonl');const resumed=reconnectTrace(path);const out=createWriteStream(path,{flags:'a',mode:0o600});this.trace=out;
+      if(!this.trace&&!this.snapshot){this.chat=[];this.deckRequests.clear();const session=matchIdForProfile(this.profile),dir=join(this.data,'matches'),path=join(dir,session+'.jsonl');const resumed=reconnectTrace(path);
+        // A single observation can exceed the stream default. Keep nearby command and
+        // receipt rows between disk writes without allowing unbounded recording pressure.
+        const out=createWriteStream(path,{flags:'a',mode:0o600,highWaterMark:1024*1024});this.trace=out;
         this.journal=new PendingOrders(dir,session);this.pendingRecovery=this.journal.uncertain();
         out.on('error',()=>{if(this.trace===out){this.trace=undefined;this.setState({error:'Recording unavailable; live view continues'});}});
         this.record({terra_trace_format:1,event:resumed?'companion_reattach':'companion_session',title:this.state.title,side:this.profile.controlled_side_id,wire_session:row.session_id,uncertain_orders:this.pendingRecovery,simulation_s:row.simulation_s});this.setState({session,error:undefined});}
@@ -262,7 +291,7 @@ export class LiveSession extends EventEmitter{
         if(!unit||(Array.isArray(entries)&&!entries.some((p:Row)=>p.launch_id===req.launchId)))this.deckRequests.delete(key);}
       this.contactHistory.observe(row);this.snapshot=row;this.record(row);this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};this.emit('snapshot',row);return;}
     if(kind===4){this.record(row);if(row.stage>2){this.journal?.settle(row.command_id);const pending=this.outstanding.get(row.command_id);
-       if(pending){this.contactHistory.recordReceipt(pending.order,row);pending.resolve(row);}this.outstanding.delete(row.command_id);
+       if(pending){this.contactHistory.recordReceipt(pending.order,row);pending.resolve(row);this.outstanding.delete(row.command_id);this.wakeCommandWaiters();}
       if(this.pendingRecovery.length)this.pendingRecovery=this.pendingRecovery.filter(p=>p.command_id!==row.command_id);}
       this.emit('receipt',row);}
     if(kind===5){this.record(row);this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.trace?.end();this.trace=undefined;

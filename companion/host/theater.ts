@@ -1,13 +1,14 @@
 import {join} from 'node:path';
+import {randomUUID} from 'node:crypto';
 import {BACKGROUND_CONTEXT as ctx} from '@earendil-works/chord/context';
 import type {Models} from '@earendil-works/pi-ai/models';
 import {Harness,createRegistry,defineTool,defineExtension,AgentDoc,AssistantEntry,LiveDoc,configure,defineDoc,type ConversationId,type Conversation,type AgentChange,type Submission,type EntryId,type LiveState as PiLiveState} from '@earendil-works/pi-durable';
 import {openNodeSqliteStorage} from '@earendil-works/pi-durable/storage/sqlite/node';
 import {createCodemodeExtension} from '@earendil-works/pi-durable/codemode';
 import {CodemodeSandbox} from '@earendil-works/pi-codemode';
-import {obj,str,num,int,arr,opt,oneOf} from '@earendil-works/pi-schema';
+import {obj,str,num,int,arr,opt,oneOf,lit,union} from '@earendil-works/pi-schema';
 import {verticalReport} from './vertical.ts';
-import {formationReport,movementScope,movementScopes} from './formation.ts';
+import {formationReport,movementScope,movementScopes,ownerOf,formationMembers,requireWholeFormations,formationConflicts} from './formation.ts';
 import {canReturnToBase,landingReports} from './recovery.ts';
 import {silentRunningReport} from './silent-running.ts';
 import {doctrineReport,doctrineValues} from './doctrine.ts';
@@ -22,11 +23,12 @@ import {canRadioIdentify,radioBatchLimit,radioResult} from './radio.ts';
 import {targetOrder,storeDeployment,storeReport,storeObservations,type NativeOrder} from './native-orders.ts';
 import {ReportCursor} from '../shared/report-delta.ts';
 import {referenceQuery} from './reference.ts';
-import {analysisPolicy,openingMarker,reviewPrompt,taskPolicy,theaterPolicy} from './commander-prompts.ts';
+import {analysisPolicy,nativePlanPolicy,openingMarker,reviewPrompt,taskPolicy,theaterPolicy} from './commander-prompts.ts';
 import {analysisJobs,workerOwner} from './analysis-worker.ts';
 import {ReviewClock} from './review-clock.ts';
 import {MissionEvents,type MissionEvent} from './mission-events.ts';
 import {WaypointPrograms,waypointSubmission,reportedObjectiveState} from './waypoint-program.ts';
+import {waypointToolArgs,nativeRoutesAvailable,nativeWaypointOptions,routeCommand} from './native-route.ts';
 import type {Settings} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
 import type {LiveSession} from './live.ts';
@@ -70,7 +72,8 @@ export function playerReport(snapshot:Row,history?:(contact:Row)=>Row|undefined)
   mission_areas:missionAreas(snapshot.mission_areas),
   relative_reference_ids:snapshot.own_units.map((u:Row)=>u.actor_id),
   own_units:snapshot.own_units.map((u:Row)=>{const r={id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...verticalReport(u),...deckReport(u),...silentRunningReport(u),...doctrineReport(u),...emconReport(u),...snorkelReport(u),...sensorPowerReport(u),...radarRoleReport(u),...sonarModeReport(u),...towedArrayReport(u),can_radio_identify:canRadioIdentify(u),can_mark_contact:canMarkContact(u),can_visual_identify:canVisualIdentify(u),can_cancel_action:canCancelAction(u),formation:formationReport(u),...(u.kind===3||u.kind===4?{can_return_to_base:canReturnToBase(u)}:{}),speed_knots:u.speed_knots,command_speed_knots:u.platform_controls?.command_speed_knots,position:u.position,
-      ...storeReport(u),air_defense_busy:u.air_defense_busy??null,resolved_auto_engagement:u.resolved_auto_engagement??null,
+      ...storeReport(u),damage_state:u.tactical_state?.damage_state??'unknown',critical_effects:u.tactical_state?.critical_effects??null,
+      air_defense_busy:u.air_defense_busy??null,resolved_auto_engagement:u.resolved_auto_engagement??null,
       native_engagements:u.native_engagements??null,native_engagements_truncated:u.native_engagements_truncated??false,
       can_jam:canJam(u),maximum_speed_knots:u.maximum_speed_knots,observed_heading_deg:u.tactical_state?.heading_deg,
       observed_activity:u.platform_controls?.activity??u.tactical_state?.activity??null,activity_target_track_id:u.tactical_state?.activity_target_track_id,
@@ -82,7 +85,7 @@ export function playerReport(snapshot:Row,history?:(contact:Row)=>Row|undefined)
    reported_contacts:snapshot.contacts.length,contacts:contactsByTrack(snapshot.contacts,history),
    recent_contact_events:snapshot.battlefield_events?.filter((e:Row)=>e.kind==='contact_destroyed'&&e.track_id)??null};}
 
-export async function openTheater(live:LiveSession,data:string,models:Models,provider:string,settings:Settings,session:string){
+export async function openTheater(live:LiveSession,data:string,models:Models,provider:string,settings:Settings,session:string,wallSeconds=()=>performance.now()/1000){
   const link=live.snapshot?.session_id;
   const fresh=()=>{if(live.state.session!==session||!live.snapshot||live.snapshot.session_id!==link)throw Error('Match is no longer attached');return live.snapshot;};
   const record=(event:ChatLine['event'],text:string,data?:Row,thread='Theater')=>{if(live.state.session!==session)return;live.reportChat({event,text,data,session,thread,simulation_s:live.snapshot?.simulation_s??0});};
@@ -95,6 +98,10 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const clock=new ReviewClock(),inFlight=new Map<ConversationId,number>(),missionEvents=new MissionEvents(),eventCursors=new Map<ConversationId,number>();let stopped=false,dispatching=false;
   const role=(key:keyof Settings,instructions:string)=>{const m=models.getModel(provider,settings[key].model);if(!m)throw Error('Selected model unavailable');return roleAgent(settings,key,provider,m.contextWindow,instructions);};
   const current=async()=>((await harness.snapshot(assignments,root.id,ctx))?.items??[]);
+  function assertControl(all:Assignment[],owner:ConversationId|undefined,actor:string){
+    const members=formationMembers(fresh(),actor)??[actor];
+    if(members.some(id=>ownerOf(all,id)!==owner))throw Error('Unit or native formation belongs to a different commander');
+  }
   const copyRoster=(items:Assignment[])=>items.map(({id,name,order,actors})=>({id,name,order,actors:[...actors]}));
   async function scope(id:ConversationId){const all=await current();const assignment=all.find(g=>g.id===id);if(!assignment&&id!==root.id)throw Error('Assignment ended');return {all,assignment,name:assignment?.name??'Theater'};}
   async function readScope(id:ConversationId){
@@ -144,18 +151,31 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       const admission=await submitted.status(ctx);
       const placement:PromptPlacement=admission.status==='queued'?'queued':admission.type==='input'&&admission.entry!=null?'placed':'not placed';
       const config=settings[c.id===root.id?'theater':'subagents'];record('agent_prompt',text,{sender,submission:submitted.id,placement,model:config.model,effort:config.effort,
-        ...(scheduled?{review_interval_sim_s:config.reviewIntervalSeconds}:{}),...(triggers?{triggering_events:triggers}:{})},thread);
+        ...(scheduled?{review_interval_wall_s:config.reviewIntervalSeconds}:{}),...(triggers?{triggering_events:triggers}:{})},thread);
       void relayReply(c,thread,submitted,config.model,placement);return submitted.id;
     }catch(e){settleTurn(c.id);throw e;}
   }
   function sharedReport(s:Row,all:Assignment[]){
     const report=playerReport(s,c=>live.contactHistory.read(s,c)),owners=new Map(all.flatMap(g=>g.actors.map(actor=>[actor,g.name] as const)));
-    return {...report,own_units:report.own_units.map((u:Row)=>{
+    return {...report,own_units:report.own_units.map((u:Row,i:number)=>{
       const program=routes.activeReport(u.id);
+      const raw=s.own_units[i],modern=nativeRoutesAvailable(live.profile);
+      const actions=modern?u.available_actions.filter((a:string)=>!['submit_waypoint_program','deploy_store','release_owned_task'].includes(a)):u.available_actions;
+      if(modern&&u.available_actions.includes('deploy_store'))actions.push('launch_weapon');
+      if(modern&&(u.navigation_scope||raw?.native_route?.length))actions.push('plan_waypoints');
+      if(modern&&u.formation.id)actions.push('detach_formation',...(u.formation.role==='leader'?['set_formation_mode','disband_formation','merge_formation']:[]));
+      if(modern&&u.formation.role==='independent')actions.push('join_formation');
+      if(modern&&raw.tactical_state?.can_receive_fuel)actions.push('refuel');
+      if(modern&&u.available_actions.includes('release_owned_task')){
+        if(raw.owned_tasks?.some((t:Row)=>[4,5].includes(t.kind)))actions.push('release_engagement');
+        if(raw.owned_tasks?.some((t:Row)=>t.kind===1)&&!program)actions.push('release_route');
+      }
       return {...u,commander:owners.get(u.id)??'Theater',waypoint_program:program,
-        available_actions:program?[...u.available_actions,'stop_waypoint_program',...(program.phase==='holding'?['release_held_station']:[])]:u.available_actions};
+         ...(modern?{native_route:raw.native_route??null,native_route_loop:raw.native_route_loop===true,can_tanker:raw.tactical_state?.can_tanker===true,
+           can_receive_fuel:raw.tactical_state?.can_receive_fuel===true,native_waypoint_options:u.navigation_scope||raw.native_route?.length?nativeWaypointOptions(raw,u):null}:{}),
+        available_actions:program?[...actions,'stop_waypoint_program',...(program.phase==='holding'?['release_held_station']:[])]:actions};
     }),...storeObservations(s),recent_observed_takeoffs:takeoffReports(s),recent_observed_landings:landingReports(s),
-      recent_unit_events:s.battlefield_events?.filter((e:Row)=>['own_unit_hit','own_unit_destroyed','waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed'].includes(e.kind))??null,
+      recent_unit_events:s.battlefield_events?.filter((e:Row)=>['own_unit_hit','own_unit_destroyed','waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed','attack_waypoint_triggered'].includes(e.kind))??null,
       battlefield_events_degraded:s.battlefield_events_degraded??false,
       assignments:Object.fromEntries(all.map(({name,actors,order})=>[name,{actors,order}])),play_enabled:live.playEnabled,unconfirmed_orders:live.unconfirmedOrders()};
   }
@@ -179,7 +199,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const station=defineTool({name:'return_to_station',description:'Replace an eligible follower’s waypoint queue with its stock return to formation station. formation.on_station records arrival.',parameters:obj({actor_id:str(),link_id:str()}),replay:'unsafe',
     execute:async(args,api)=>{
       const {name,reply}=await withLease(async()=>{const {all,assignment,name}=await scope(api.conversationId);
-        if(all.find(g=>g.actors.includes(args.actor_id))?.id!==assignment?.id)throw Error('Unit belongs to a different commander');
+        assertControl(all,assignment?.id,args.actor_id);
         if(stopped||args.link_id!==fresh().session_id)throw Error('Stale connection; read the current player report');
         return {name,reply:live.returnToStation(session,args.actor_id,name,args.link_id)};
       });
@@ -189,16 +209,25 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     execute:(a,api)=>assignedOrder(api.conversationId,'set_vertical_preset',a,name=>live.setVerticalPreset(session,a.actor_id,a.action,a.preset_id,name,a.link_id))});
   const recover=defineTool({name:'return_to_base',description:'Request stock recovery to the aircraft’s assigned deck or virtual point. recent_observed_landings confirms physical landing.',parameters:obj({actor_id:str(),link_id:str()}),replay:'unsafe',
     execute:async(args,api)=>{const {name,reply}=await withLease(async()=>{const {all,assignment,name}=await scope(api.conversationId);
-      if(all.find(g=>g.actors.includes(args.actor_id))?.id!==assignment?.id)throw Error('Unit belongs to a different commander');
+        assertControl(all,assignment?.id,args.actor_id);
       if(stopped||args.link_id!==fresh().session_id)throw Error('Stale connection; read the current player report');
       return {name,reply:live.returnToBase(session,args.actor_id,name,args.link_id)};
     });const response={requested:args,native_receipt:await reply};record('agent_tool','return_to_base',response,name);return result(response);}});
-  async function assignedOrder(conversation:ConversationId,tool:string,args:{actor_id:string;link_id:string},send:(thread:string)=>Promise<Row>,describe?:(receipt:Row)=>Row){
-    const {name,reply}=await withLease(async()=>{const {all,assignment,name}=await scope(conversation);
-      if(all.find(g=>g.actors.includes(args.actor_id))?.id!==assignment?.id)throw Error('Unit belongs to a different commander');
-      if(stopped||args.link_id!==fresh().session_id)throw Error('Stale connection; read the current player report');
-      return {name,reply:send(name)};
-    });const native_receipt=await reply,response={requested:args,native_receipt,...describe?.(native_receipt)};record('agent_tool',tool,response,name);return result(response);
+  async function assignedOrder(conversation:ConversationId,tool:string,args:{actor_id:string;link_id:string;leader_id?:string},send:(thread:string)=>Promise<Row>,describe?:(receipt:Row)=>Row){
+    const expires=Date.now()+4000;
+    for(;;){
+      const dispatch=await withLease(async()=>{const {all,assignment,name}=await scope(conversation);
+        assertControl(all,assignment?.id,args.actor_id);
+        if(args.leader_id)assertControl(all,assignment?.id,args.leader_id);
+        if(stopped||args.link_id!==fresh().session_id)throw Error('Stale connection; read the current player report');
+        if(!live.movementCredit())return;
+        return {name,reply:send(name)};
+      });
+      // Wait outside the ownership lease; resolve fresh ownership and operands on admission.
+      if(!dispatch){await live.waitForCommandCredit(expires-Date.now());continue;}
+      const native_receipt=await dispatch.reply,response={requested:args,native_receipt,...describe?.(native_receipt)};
+      record('agent_tool',tool,response,dispatch.name);return result(response);
+    }
   }
   const radio=defineTool({name:'radio_identify',description:'Hail 1–8 distinct current tracks, including bearing-only tracks. May disclose the caller. radio_results is the reply outcome, not track identification.',parameters:obj({actor_id:str(),link_id:str(),track_ids:arr(str(),{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),replay:'unsafe',
     execute:(a,api)=>assignedOrder(api.conversationId,'radio_identify',a,name=>live.radioIdentify(session,a.actor_id,a.track_ids,name,a.link_id),radioResult)});
@@ -244,12 +273,34 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const message=defineTool({name:'send_message',description:'Send an actionable message to Theater or a named active commander. Submission is not acceptance and does not transfer units.',parameters:obj({to:str(),text:str()}),replay:'unsafe',execute:async({to,text},api)=>{
     const {name,all}=await scope(api.conversationId);const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;if(!target||target===api.conversationId)throw Error('Unknown or self recipient');const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');const ticket=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name);record('agent_tool','send_message',{to,submission:ticket},name);return result({submitted_to:to,submission:ticket});}});
   const route=defineTool({name:'submit_waypoint_program',description:'Start a background step sequence; use a new program_id and the exact replace_program_id to revise one. For navigate use the reported navigation_scope; a native leader requires program-level movement_scope: formation for either absolute or relative waypoints. Reference a navigate result in wait_arrival and release. Relative arrival needs radius_nmi; a final relative hold may stay active. An observation wait sends no order.',parameters:waypointSubmission,replay:'unsafe',execute:({replace_program_id,...args},api)=>withLease(async()=>{
-    const {all,assignment,name}=await scope(api.conversationId);if(stopped||args.link_id!==fresh().session_id||all.find(g=>g.actors.includes(args.actor_id))?.id!==assignment?.id)throw Error('Waypoint outside current assignment or connection');
+    const {all,assignment,name}=await scope(api.conversationId);if(stopped||args.link_id!==fresh().session_id)throw Error('Waypoint outside current connection');assertControl(all,assignment?.id,args.actor_id);
     const outcome=routes.submit(api.conversationId,name,args,replace_program_id);record('agent_tool','submit_waypoint_program',{args:{...args,replace_program_id},result:outcome},name);return result(outcome);})});
-  const routeStatus=defineTool({name:'waypoint_program_status',description:'Inspect a saved program by actor and ID, including terminal outcomes. The current active program is already in the unit row.',parameters:obj({actor_id:str(),program_id:str()}),replay:'safe',execute:({actor_id,program_id},api)=>withLease(async()=>{const {name,worker}=await readScope(api.conversationId);if(!fresh().own_units.some((u:Row)=>u.actor_id===actor_id))throw Error('Unit not currently owned');const r=routes.inspect(actor_id,program_id)??{reason:'unknown_program'};if(!worker)record('agent_tool','waypoint_program_status',{result:r},name);return result(r);})});
+  const routeStatus=defineTool({name:'waypoint_program_status',description:'Inspect a legacy saved waypoint program. For a native waypoint plan use the unit report and its active_tasks handle.',parameters:obj({actor_id:str(),program_id:str()}),replay:'safe',execute:({actor_id,program_id},api)=>withLease(async()=>{const {name,worker}=await readScope(api.conversationId);if(!fresh().own_units.some((u:Row)=>u.actor_id===actor_id))throw Error('Unit not currently owned');const r=routes.inspect(actor_id,program_id)??{reason:'unknown_program'};if(!worker)record('agent_tool','waypoint_program_status',{result:r},name);return result(r);})});
   const routeControl={...unitArgs,program_id:str()};
   const stopRoute=defineTool({name:'stop_waypoint_program',description:'Stop future steps of the exact program. A pure wait stops immediately; any retained native waypoint needs exact cleanup.',parameters:obj(routeControl),replay:'unsafe',execute:(a,api)=>withLease(async()=>{const {all,assignment,name}=await scope(api.conversationId);if(stopped||a.link_id!==fresh().session_id||all.find(g=>g.actors.includes(a.actor_id))?.id!==assignment?.id)throw Error('Waypoint outside current assignment or connection');const r=routes.stop(api.conversationId,a.actor_id,a.program_id,a.link_id);record('agent_tool','stop_waypoint_program',{args:a,result:r},name);return result(r);})});
   const endStation=defineTool({name:'release_held_station',description:'End this unit’s final relative hold using the program’s exact retained waypoint.',parameters:obj(routeControl),replay:'unsafe',execute:(a,api)=>withLease(async()=>{const {name}=await scope(api.conversationId);fresh();const r=routes.releaseStation(api.conversationId,a.actor_id,a.program_id,a.link_id);record('agent_tool','release_held_station',{args:a,result:r},name);return result(r);})});
+  const submitRoute=defineTool({name:'plan_waypoints',description:'Queue up to eight native legs. Use formation scope on a leader. replace_route_id changes unstarted legs. loop repeats a navigation-only circuit. Use a final finish: refuel with tanker_id, or op: refuel to start now. Other immediate movement ops: return_to_base, return_to_station, or release_route with route_id. Waypoint events notify automatically.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>assignedOrder(api.conversationId,'plan_waypoints',a,name=>{
+    if(!nativeRoutesAvailable(live.profile))throw Error('Native waypoint planning requires the current bridge');
+    const s=fresh();
+    if(a.op){
+      if(a.legs!==undefined||a.replace_route_id!==undefined||a.loop!==undefined||a.tanker_id!==undefined&&a.op!=='refuel')throw Error('Use a movement op or route legs, not both');
+      if(a.op==='release_route'){
+        const unit=s.own_units.find((u:Row)=>u.actor_id===a.actor_id);
+        if(!a.route_id||routes.ownsTask(a.actor_id,a.route_id)||!unit?.owned_tasks?.some((t:Row)=>t.kind===1&&t.task_id===a.route_id))throw Error('Use an exact owned route ID');
+        return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),{kind:3,target_task_id:a.route_id});
+      }
+      if(a.route_id!==undefined)throw Error('route_id is only used to release a route');
+      if(a.movement_scope==='formation')throw Error('Recovery, station return and refuel address one actor; omit formation scope');
+      if(a.op==='refuel'){
+        if(!a.tanker_id)throw Error('Provide an owned airborne tanker_id');
+        return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),{kind:7,setting_id:'refuel-aircraft',setting_value:'start',target_actor_id:a.tanker_id});
+      }
+      return a.op==='return_to_base'?live.returnToBase(session,a.actor_id,name,a.link_id):live.returnToStation(session,a.actor_id,name,a.link_id);
+    }
+    if(!a.legs||a.route_id!==undefined||a.tanker_id!==undefined)throw Error('Provide route legs or a movement op');
+    if(routes.busy(a.actor_id))throw Error('Stop the legacy waypoint program before starting a native route');
+    return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),routeCommand(s,{...a,legs:a.legs},formationMembers(s,a.actor_id)));
+  })});
   function syncHandoffs(before:Assignment[],after:Assignment[]){
     for(const group of before)if(!after.some(g=>g.id===group.id)){clock.forget(group.id);cursors.delete(group.id);eventCursors.delete(group.id);}
     for(const actor of new Set([...before,...after].flatMap(g=>g.actors))){
@@ -262,9 +313,9 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   }
   const giveBack=defineTool({name:'release_units',description:'Return specified units and ongoing work to Theater; returning the last unit ends your assignment. Include the handoff here; Theater is notified.',parameters:obj({actors:arr(str(),{minItems:1}),handoff:str()}),replay:'unsafe',execute:async({actors,handoff},api)=>{
     const {name,remaining}=await withLease(async()=>{
-      fresh();const {before,after,name,remaining}=await root.commit(async tx=>{const state=await tx.doc(assignments,root.id);const before=copyRoster(state.items);const group=before.find(g=>g.id===api.conversationId);
+      const snap=fresh();const {before,after,name,remaining}=await root.commit(async tx=>{const state=await tx.doc(assignments,root.id);const before=copyRoster(state.items);const group=before.find(g=>g.id===api.conversationId);
         if(!group||!actors.every(a=>group.actors.includes(a)))throw Error('Release only units in your current assignment');
-        const remaining=group.actors.filter(a=>!actors.includes(a));const after=before.flatMap(g=>g!==group?[g]:remaining.length?[{...g,actors:remaining}]:[]);state.items=after;
+        const remaining=group.actors.filter(a=>!actors.includes(a));const after=before.flatMap(g=>g!==group?[g]:remaining.length?[{...g,actors:remaining}]:[]);requireWholeFormations(snap,after);state.items=after;
         return {before,after,name:group.name,remaining};},ctx);
       syncHandoffs(before,after);return {name,remaining};
     });
@@ -275,7 +326,53 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   }});
   const registry=createRegistry();
   const readTools=defineExtension({name:'player-read',tools:[inspect,changes,lookupReference,routeStatus]});registry.install(readTools);
-  const groupTools=defineExtension({name:'player-group',tools:[radio,mark,visual,jam,cancelAction,speed,vertical,silent,doctrine,emcon,mast,sensorPower,radar,sonar,tow,station,recover,standby,prepared,cancelLaunch,engage,deploy,releaseTask,message,route,stopRoute,endStation]});registry.install(groupTools);
+  const immediate=[radio,mark,visual,jam,cancelAction,speed,vertical,silent,doctrine,emcon,mast,sensorPower,radar,sonar,tow,standby,prepared,cancelLaunch,engage];
+  const takeAction=defineTool({name:'take_action',description:'Apply one immediate native action. Formation controls can change routes: detach a member (including the leader), join an independent unit to a leader, or merge two formations you command. Use current IDs and advertised choices.',parameters:obj({action:union([
+    obj({op:lit('radio_identify'),...unitArgs,track_ids:arr(str(),{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),
+    obj({op:lit('mark_contact'),...unitArgs,track_id:str(),affiliation:oneOf(knownAffiliations)}),obj({op:lit('visual_identify'),...unitArgs,track_id:str()}),
+    obj({op:lit('jam_point'),...unitArgs,destination:pointRef}),obj({op:lit('cancel_action'),...unitArgs,action:oneOf(['visual_identify','jam'])}),
+    obj({op:lit('set_unit_speed'),...unitArgs,speed_knots:num(),movement_scope:opt(oneOf(movementScopes))}),
+    obj({op:lit('set_vertical_preset'),...unitArgs,action:oneOf(['set_height','set_depth']),preset_id:str()}),
+    obj({op:lit('silent_running'),...unitArgs,state:oneOf(['on','off'])}),obj({op:lit('set_doctrine'),...unitArgs,value:oneOf(doctrineValues)}),
+    obj({op:lit('set_emcon'),...unitArgs,state:oneOf(emconStates)}),obj({op:lit('set_submarine_mast'),...unitArgs,action:oneOf(snorkelActions)}),
+    obj({op:lit('set_sensor_power'),...unitArgs,setting_id:str(),state:oneOf(powerStates)}),obj({op:lit('set_radar_role'),...unitArgs,role:oneOf(radarRoles),state:oneOf(powerStates)}),
+    obj({op:lit('set_sonar_mode'),...unitArgs,setting_id:str(),mode:oneOf(sonarModes)}),obj({op:lit('set_towed_array'),...unitArgs,system_id:str(),state:oneOf(arrayActions)}),
+    obj({op:lit('launch_aircraft'),...unitArgs,aircraft_id:str(),loadout_id:str(),count:int({minimum:1,maximum:wireLaunchLimit})}),
+    obj({op:oneOf(['launch_prepared_aircraft','cancel_pending_launch']),...unitArgs,launch_id:str()}),
+    obj({op:lit('engage_target'),...unitArgs,order:targetOrder}),obj({op:lit('launch_weapon'),...unitArgs,weapon_id:str()}),
+    obj({op:lit('release_engagement'),...unitArgs,task_id:str()}),
+    obj({op:lit('set_formation_mode'),...unitArgs,mode:oneOf(['local','follow_leader','synchronized'])}),
+    obj({op:oneOf(['detach_formation','disband_formation']),...unitArgs}),
+    obj({op:oneOf(['join_formation','merge_formation']),...unitArgs,leader_id:str()}),
+  ])}),replay:'unsafe',execute:async({action},api,context)=>{
+    if('leader_id' in action)return assignedOrder(api.conversationId,'take_action',action,name=>{
+      const s=fresh(),target=formationMembers(s,action.leader_id),origin=formationMembers(s,action.actor_id);
+      if(!nativeRoutesAvailable(live.profile)||!target||target.includes(action.actor_id)||
+         (action.op==='merge_formation'?!origin:!!origin))throw Error('Join an independent unit or merge an entire formation into another native formation');
+      return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,
+        setting_id:action.op==='join_formation'?'join-formation':'merge-formation',setting_value:'start',
+        target_actor_id:action.leader_id,target_formation_roster:target,...(origin?{formation_roster:origin}:{})});
+    });
+    if(action.op==='set_formation_mode'||action.op==='detach_formation'||action.op==='disband_formation')
+      return assignedOrder(api.conversationId,'take_action',action,name=>{
+        const roster=formationMembers(fresh(),action.actor_id);if(!nativeRoutesAvailable(live.profile)||!roster)throw Error('Current native formation required');
+        return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,formation_roster:roster,
+          setting_id:action.op==='set_formation_mode'?'formation-mode':action.op==='detach_formation'?'detach-formation':'disband-formation',setting_value:'mode' in action?action.mode:'start'});
+      });
+    const {op,...a}=action;
+    if(action.op==='release_engagement')return assignedOrder(api.conversationId,'take_action',action,name=>{
+      const unit=fresh().own_units.find((u:Row)=>u.actor_id===action.actor_id);
+      if(!unit?.owned_tasks?.some((t:Row)=>[4,5].includes(t.kind)&&t.task_id===action.task_id))throw Error('Use an exact owned engagement ID');
+      return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:3,target_task_id:action.task_id});
+    });
+    if(action.op==='launch_weapon')return deploy.execute({...a,order:{op:action.op,weapon_id:action.weapon_id}} as never,api,context);
+    // The discriminated schema above validates these arguments before handing the
+    // same typed operation to the existing one-order authority and receipt path.
+    return immediate.find(tool=>tool.name===op)!.execute(a as never,api,context);
+  }});
+  const groupTools=defineExtension({name:'player-group',tools:[...immediate,takeAction,station,recover,deploy,releaseTask,message,route,submitRoute,stopRoute,endStation]});registry.install(groupTools);
+  const modern=nativeRoutesAvailable(live.profile),modelTools={remove:modern?[...immediate,deploy,route,station,recover,releaseTask]:[takeAction,submitRoute]};
+  const planPolicy=modern?nativePlanPolicy:'';
   const sandbox=new CodemodeSandbox({timeoutMs:5000,memoryLimitBytes:32*1024*1024});
   const code=createCodemodeExtension({sandbox,models:false});registry.install(code);
   const requester=async(id:ConversationId)=>{
@@ -309,15 +406,16 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
         const rosterChanged=prev?prev.actors.length!==actors.length||actors.some(a=>!prev.actors.includes(a)):actors.length>0;
         const orderChanged=actors.length>0&&order!==prev?.order;
         if(!rosterChanged&&!orderChanged)return {before,after:before,target:prev,first:false,rosterChanged,orderChanged};
+        const after=before.filter(g=>g!==prev).map(g=>({...g,actors:g.actors.filter(a=>!actors.includes(a))})).filter(g=>g.actors.length);
+        requireWholeFormations(snap,actors.length?[...after,{id:prev?.id??-1,actors}]:after);
         const id=actors.length?(prev?.id??(await tx.createConversation({ownership:{kind:'ownerless'}})).id):undefined;
         const target=id===undefined?undefined:{id,name:args.name,actors,order};
-        if(target&&!prev)await configure(tx,target.id,{...role('subagents',taskPolicy(target.name)+missionOpening),extensions:taskExtensions});
-        const after=before.filter(g=>g!==prev).map(g=>({...g,actors:g.actors.filter(a=>!actors.includes(a))})).filter(g=>g.actors.length);
+        if(target&&!prev)await configure(tx,target.id,{...role('subagents',taskPolicy(target.name)+planPolicy+missionOpening),extensions:taskExtensions,modelTools});
         if(target)after.push(target);state.items=after;
         return {before,after,target,first:!prev,rosterChanged,orderChanged};},ctx);
       if(change.rosterChanged)syncHandoffs(change.before,change.after);
       const g=change.target;if(!g||!change.first)return {...change,opening:undefined};
-      const s=fresh();clock.schedule(g.id,s.simulation_s,settings.subagents.reviewIntervalSeconds);eventCursors.set(g.id,missionEvents.cursor);
+      const s=fresh();clock.schedule(g.id,wallSeconds(),settings.subagents.reviewIntervalSeconds);eventCursors.set(g.id,missionEvents.cursor);
       return {...change,opening:reportChanges(g.id,s,change.after)};
     });
     const r={name:args.name,actors:target?.actors??[],order:target?.order,active:!!target,changed:rosterChanged||orderChanged};record('agent_tool','assign_group',r);
@@ -328,25 +426,46 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   }});
   const theaterTools=defineExtension({name:'theater-control',tools:[assign]});registry.install(theaterTools);
   const theaterExtensions=[readTools,groupTools,theaterTools,delegation];
+  async function reconcileFormations(s:Row){
+    const change=await withLease(async()=>{
+      const before=copyRoster(await current()),splits=formationConflicts(fresh(),before);
+      if(!splits.length)return;
+      const after=copyRoster(before);
+      for(const {members,owner} of splits){
+        for(const group of after)if(group.id!==owner)group.actors=group.actors.filter(id=>!members.includes(id));
+        const target=after.find(g=>g.id===owner);
+        if(target)for(const member of members)if(!target.actors.includes(member))target.actors.push(member);
+      }
+      const remaining=after.filter(g=>g.actors.length);
+      await root.commit(async tx=>{(await tx.doc(assignments,root.id)).items=remaining;},ctx);
+      syncHandoffs(before,remaining);return {before,after:remaining,splits};
+    });
+    if(!change)return;
+    const changed=change.after.filter(g=>{const old=change.before.find(b=>b.id===g.id)!;return old.actors.length!==g.actors.length||g.actors.some(id=>!old.actors.includes(id));});
+    const key=`native-formation-${s.session_id}-${s.snapshot_sequence}`;
+    for(const g of changed)await notify(g,JSON.stringify({from:'Theater',assignment:{name:g.name,actors:g.actors}}),`${key}-${g.id}`);
+    await deliver(root,'Theater',`Native formation membership changed. Each formation follows its current leader's commander. Reconciled: ${JSON.stringify(change.splits.map(x=>x.members))}.`,key,'Game events');
+  }
   const snapshot=fresh();
   let missionOpening=`${openingMarker}${live.state.title}\n${live.state.description}\n${live.state.briefing}\nInitial orders: ${snapshot.mission_briefing?.initial_orders_chunks?.join('')??snapshot.mission_briefing?.text_chunks?.join('')??''}`;
   harness=await Harness.open(await openNodeSqliteStorage(join(data,'matches',session+'.sqlite')),{models,registry},ctx);
   try{
-    root=await harness.root(ctx,{agent:{...role('theater',theaterPolicy+missionOpening),extensions:theaterExtensions}});
+    root=await harness.root(ctx,{agent:{...role('theater',theaterPolicy+planPolicy+missionOpening),extensions:theaterExtensions,modelTools}});
     routes=new WaypointPrograms(live,session,join(data,'matches',session+'.routes.sqlite'));
     // Pi keeps prior agent settings on root resume. Update the role policy without replacing the saved opening briefing.
     await root.commit(async tx=>{
       const old=(await tx.doc(AgentDoc,root.id)).instructions,index=old?.indexOf(openingMarker)??-1;
       if(old&&index>=0)missionOpening=old.slice(index);
-      if(old!==theaterPolicy+missionOpening)await configure(tx,root.id,{instructions:theaterPolicy+missionOpening,extensions:theaterExtensions});
-      for(const a of (await tx.doc(assignments,root.id)).items){const text=taskPolicy(a.name)+missionOpening;
-        if((await tx.doc(AgentDoc,a.id)).instructions!==text)await configure(tx,a.id,{instructions:text,extensions:taskExtensions});}
+      await configure(tx,root.id,{instructions:theaterPolicy+planPolicy+missionOpening,extensions:theaterExtensions,modelTools});
+      for(const a of (await tx.doc(assignments,root.id)).items)
+        await configure(tx,a.id,{instructions:taskPolicy(a.name)+planPolicy+missionOpening,extensions:taskExtensions,modelTools});
     },ctx);
-    missionEvents.observe(fresh(),live.playEnabled);
+    missionEvents.observe(fresh(),live.playEnabled,modern);
     async function tick(){
       if(stopped||dispatching||!live.playEnabled||live.state.session!==session)return;
       const snap=live.snapshot;if(!snap||snap.simulation_rate<=0)return;dispatching=true;
-      try{const roster=await current(),delegated=new Set(roster.flatMap(g=>g.actors));
+      try{if(modern)await reconcileFormations(snap);
+        const roster=await current(),delegated=new Set(roster.flatMap(g=>g.actors));
         for(const group of [undefined,...roster]){
           const id=group?.id??root.id,isTheater=!group;if(inFlight.has(id))continue;
           const name=group?.name??'Theater',interval=settings[isTheater?'theater':'subagents'].reviewIntervalSeconds;
@@ -355,8 +474,11 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
           // Keep collecting events during the opening; neither clock nor events can wake Theater early.
           if(isTheater&&s.simulation_s<theaterOpeningSimS)continue;
           const latest=missionEvents.cursor;
-          const triggers=missionEvents.since(eventCursors.get(id)??0,actor=>group?group.actors.includes(actor):!delegated.has(actor),isTheater);
-          const routine=clock.due(id,s.simulation_s);
+          const owns=(actor:string)=>group?group.actors.includes(actor):!delegated.has(actor);
+          const watch=modern&&!isTheater?new Set<string>(s.own_units.filter((u:Row)=>owns(u.actor_id)).flatMap((u:Row)=>
+            (u.native_route??[]).flatMap((l:Row)=>[l.attack?.track_id,l.visual_track_id].filter(Boolean)))):undefined;
+          const triggers=missionEvents.since(eventCursors.get(id)??0,owns,isTheater,watch);
+          const routine=clock.due(id,wallSeconds());
           if(!triggers.length){eventCursors.set(id,latest);if(!routine)continue;}
           const c=isTheater?root:await harness.conversation(id,ctx);if(!c||inFlight.has(id)||stopped||!live.playEnabled||!(live.snapshot?.simulation_rate>0))continue;
           try{
@@ -364,15 +486,18 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
             const includeReport=routine||!isTheater;
             const update=includeReport?reportChanges(id,s,roster,cursors.get(id)?.sequence):undefined;
             await deliver(c,name,reviewPrompt(isTheater,routine,triggers,update),triggers.length?`event-${id}-${s.snapshot_sequence}-${latest}`:`review-${id}-${s.snapshot_sequence}`,
-              triggers.length?'Game events':'Mission clock',triggers.length?triggers:undefined,routine);
+              triggers.length?'Game events':'Review clock',triggers.length?triggers:undefined,routine);
             eventCursors.set(id,latest);
-            if(routine)clock.schedule(id,s.simulation_s,interval);
+            if(routine)clock.schedule(id,wallSeconds(),interval);
           }catch{cursors.delete(id);if(!stopped)record('agent_failure','Mission review deferred',undefined,name);}
         }
       }finally{dispatching=false;}
     }
-    const onSnapshot=(s:Row)=>{if(stopped||live.state.session!==session)return;missionEvents.observe(s,live.playEnabled);void tick().catch(()=>{if(!stopped)record('agent_failure','Mission review unavailable');});};live.on('snapshot',onSnapshot);
+    const onSnapshot=(s:Row)=>{if(stopped||live.state.session!==session)return;missionEvents.observe(s,live.playEnabled,modern);void tick().catch(()=>{if(!stopped)record('agent_failure','Mission review unavailable');});};live.on('snapshot',onSnapshot);
+    const onReceipt=(f:Row)=>{if(modern&&!stopped&&live.playEnabled&&f.session_id===link&&f.task_id?.startsWith('route-')&&
+      (f.stage===7||f.reason_code==='native_route_finished_not_effect_proof'))missionEvents.routeOutcome(f,f.simulation_s??live.snapshot?.simulation_s??0);};
+    live.on('receipt',onReceipt);
     harness.resume();
-    return {close:async()=>{stopped=true;live.off('snapshot',onSnapshot);routes.close();try{await harness.close(ctx);}finally{await sandbox.close();}},send:(text:string,id:string)=>deliver(root,'Theater',text,id,'Operator')};
+    return {close:async()=>{stopped=true;live.off('snapshot',onSnapshot);live.off('receipt',onReceipt);routes.close();try{await harness.close(ctx);}finally{await sandbox.close();}},send:(text:string,id:string)=>deliver(root,'Theater',text,id,'Operator')};
   }catch(e){routes!?.close();await harness.close(ctx);await sandbox.close();throw e;}
 }

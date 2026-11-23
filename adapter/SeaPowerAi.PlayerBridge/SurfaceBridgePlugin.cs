@@ -181,12 +181,13 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         if (link.StopReason!=null) return;
         link.StopReason=reason;link.StopDetail=detail;
         bool hooksStopped=true;
+        try {link.CleanupConfirmed=link.Broker.TryStop(out _);}
+        catch (Exception exception) when (!(exception is OutOfMemoryException))
+        {link.CleanupException=exception.GetType().Name;}
         try {link.Hooks?.Stop();}
         catch (Exception exception) when (!(exception is OutOfMemoryException))
         {hooksStopped=false;link.CleanupException=exception.GetType().Name;}
-        try {link.CleanupConfirmed=link.Broker.TryStop(out _) && hooksStopped;}
-        catch (Exception exception) when (!(exception is OutOfMemoryException))
-        {link.CleanupException??=exception.GetType().Name;}
+        link.CleanupConfirmed=link.CleanupConfirmed&&hooksStopped;
         try {link.StopCapture=link.Source.Invalidate(reason);}
         catch (Exception exception) when (!(exception is OutOfMemoryException))
         {link.CleanupConfirmed=false;link.CleanupException??=exception.GetType().Name;}
@@ -351,7 +352,11 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         }
         catch (Exception exception) when (!(exception is OutOfMemoryException))
         {
-            Logger.LogWarning("surface_bridge_worker_failed_phase="+phase+";exception="+exception.GetType().Name);
+            // Keep native/serialization text local. A compact code helps distinguish a
+            // failed snapshot encoding from an invalid incoming frame without logging data.
+            string detail=exception is System.Runtime.Serialization.SerializationException &&
+                System.Text.RegularExpressions.Regex.IsMatch(exception.Message,"^[a-z_]{1,64}$") ? ";code="+exception.Message : "";
+            Logger.LogWarning("surface_bridge_worker_failed_phase="+phase+";exception="+exception.GetType().Name+detail);
             if (!published) return phase=="authenticated_transport_start";
             link.WorkerStopReason=publisher?.LinkFailed==true ? "transport_disconnected" : "bridge_worker_fault";
         }
