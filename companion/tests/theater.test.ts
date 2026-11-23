@@ -43,12 +43,19 @@ test('a delegated Pi group inherits a waiting program and sees all units without
     assert.equal(roleInputs.size,2);for(const instructions of roleInputs.values()){
       assert.ok(instructions.includes('Survey briefing: North pier.')&&instructions.includes('Record the water level.'));
       assert.ok(!instructions.includes('A later preview.')&&!instructions.includes('Changed preview.'));
+      assert.match(instructions,/Use delegate_analysis for route planning and timing estimates that benefit from calculation\./);
     }
     const theaterInstructions=roleInputs.get(defaults.theater.model)!,taskInstructions=roleInputs.get(defaults.subagents.model)!;
+    assert.match(theaterInstructions,/Assign and release whole native formations/);
+    assert.doesNotMatch(taskInstructions,/Assign and release whole native formations/);
+    assert.match(taskInstructions,/Plan assigned maneuvers end to end with plan_waypoints/);
+    assert.doesNotMatch(theaterInstructions,/Plan assigned maneuvers end to end with plan_waypoints/);
     assert.match(theaterInstructions,/You command every flight deck/);
     assert.match(theaterInstructions,/ASW helicopters fitted with surface-search radar can scout/);
     assert.match(theaterInstructions,/On observed takeoff, retain aircraft for shared coverage, or assign them to tasks/);
     assert.match(taskInstructions,/Theater commands every flight deck\. You may ask Theater for air support if needed/);
+    assert.match(taskInstructions,/Use release_units to return units you no longer need to Theater/);
+    assert.doesNotMatch(theaterInstructions,/Use release_units to return units/);
     assert.deepEqual(live.chat.filter(l=>l.text==='assign_group').map(l=>l.data?.changed),[true,false]);
     assert.equal(live.chat.filter(l=>l.thread==='Survey'&&l.event==='agent_prompt').length,1);
     assert.deepEqual(writes,['A']);const inspected=live.chat.find(x=>x.thread==='Survey'&&x.text==='read_player_report'),units=inspected?.data?.result.own_units;

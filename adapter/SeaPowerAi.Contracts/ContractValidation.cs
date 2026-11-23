@@ -392,6 +392,7 @@ public static class ContractValidation
                 if ((formationOrder||refuel) && ((!combineFormation&&formationOrder||command.SettingId=="merge-formation")&&command.FormationRoster==null || (command.SettingId=="formation-mode" ?
                     command.SettingValue is not ("local" or "follow_leader" or "synchronized") : command.SettingValue!="start"))) return "invalid_formation_order";
                 if (command.SettingId is "return-to-station" or "return-to-base" && command.SettingValue!="start") return "invalid_platform_setting";
+                if (command.SettingId=="sonobuoy-mode" && command.SettingValue is not ("above_layer" or "below_layer" or "intermittent")) return "invalid_platform_setting";
                 if (launchAircraft && (!Token(command.AircraftId) || !Token(command.LoadoutId) || command.AircraftCount is null || command.AircraftCount<1 || command.AircraftCount>16)) return "invalid_aircraft_launch";
                 if (command.TargetTaskId!=null || command.SpeedKnots!=null || command.NavigationPolicy!=NavigationPolicy.Unspecified) return "unexpected_body";
                 if (command.SettingId=="mark-contact")

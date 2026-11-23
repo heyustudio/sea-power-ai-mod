@@ -128,6 +128,8 @@ Point references resolve against the current snapshot. The receipt contains the 
 
 **Sonar mode.** `set_sonar_mode` takes `actor_id`, `link_id`, a `setting_id` from the assigned unit’s `sonar_modes`, and a `mode` from that row’s current `choices`. Use `on`/`off` for the active-sonar group and `active`/`passive` for an independent device mode. After acknowledgement, read `observed_mode` in a later snapshot; the group can report `mixed`.
 
+**Sonobuoy lines.** An eligible aircraft can queue an approach and individual native drops with the `sonobuoy_line` leg in [`plan_waypoints`](docs/COMMANDER_TOOL_REVIEW.md#plan_waypoints--queue-future-work). All expanded legs count against the eight-leg route bound. `set_sonobuoy_mode` uses the aircraft’s advertised choices; `observed_sonobuoy_mode` reports its setting. Intermittent leaves above/below-layer alternation to the game. A deployment event confirms a drop, not its depth.
+
 **Towed arrays.** `set_towed_array` takes `actor_id`, `link_id`, a `system_id` from the assigned unit’s `towed_arrays`, and an advertised `state` (`deploy` or `retract`). Each array reports its physical `observed_deployment`, its `powered` flag, and any native deployment speed limits. After the receipt, check later snapshots for `deployed` or `stowed`; the array can still be in transit.
 
 **Return to station.** When a unit’s report shows `formation.can_return_to_station`, its commander can call `return_to_station` with `actor_id` and the current `link_id`. Sea Power replaces that follower’s waypoint queue with the approach to its assigned station. The tool returns the native receipt; later snapshots show `formation.following_formation` and `formation.on_station` separately. A follower can be following but still off station.

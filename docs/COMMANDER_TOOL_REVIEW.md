@@ -1,24 +1,17 @@
 # Commander review: prompts and native tools
 
-This is a readable view of the current draft, not a new set of instructions. Examples use illustrative in-game coordinates and IDs. The draft has not been merged or deployed.
+This is a readable summary of the companion’s role and tool behavior. Examples use illustrative in-game coordinates and IDs. The connected bridge determines which capabilities are available in a match.
 
-## Prompt changes
+## Role prompts
 
-On the `waypoint-v1` bridge, **both Theater and task commanders** receive this exact addition, after their existing role and shared instructions and before the frozen mission briefing. Shown as separate sentences for review:
+- **Theater** owns assignment rosters and assigns or releases whole native formations. It leaves maneuver plans and formation handling for assigned units to their task commanders.
+- **Task commanders** handle native detachments, maneuvering, and waypoint plans for assigned units. They use `release_units` to return units they no longer need, keeping native formations whole and reporting ongoing work in the handoff. Theater decides where returned units go next.
 
-> Assign and release whole native formations. If a crippled leader stalls the group, detach it and route the new leader. Plan each maneuvering task end to end with current intel. If the task calls for engagement, include a waypoint attack or Auto Attack Area; an approach alone is not a strike plan. If you lack a usable target or area, plan to acquire one and revise the route when it appears. Keep useful legs running. Use take_action for orders needed now.
-
-Theater also receives: “Authorize ready, held aircraft that serve the mission before queuing equivalent new sorties.” The other role wording is unchanged. In particular:
-
-| Role | Existing wording, retained verbatim |
-| --- | --- |
-| Theater | “Give each commander one short imperative objective. Don't list alternatives, prescribe a tactical sequence, or restate the shared picture.” |
-| Task commander | “Do not debate the objective or ask Theater to reconfirm a delegated decision.” |
-| Both | “Play to win the game. Act promptly on hostile contacts.” |
+These instructions are part of the role prompts, not a bridge-specific addendum. They describe the division of work; they do not change which tools are registered or their authority checks.
 
 The **five-minute Theater / two-minute task intervals** use wall time for routine reviews. Plain intermediate arrivals batch into the next automatic review. Attacks, waypoint completion actions, and route outcomes wake the current owner without gating the next leg.
 
-**Source:** [role prompts and new paragraph](../companion/host/commander-prompts.ts), [scheduler defaults](../companion/shared/settings.ts#L5).
+**Source:** [role prompts](../companion/host/commander-prompts.ts), [scheduler defaults](../companion/shared/settings.ts#L5).
 
 ## `plan_waypoints` — queue future work
 
@@ -61,7 +54,7 @@ For example, `{ "op": "return_to_base", "actor_id": "actor-8", "link_id": "curre
 
 | When | Fields | Meaning |
 | --- | --- | --- |
-| Destination | **Exactly one of** `point` or `relative` | A point can be coordinates, a published area center, or a current contact estimate. A relative leg follows another owned actor. |
+| Destination | **Exactly one of** `point`, `relative`, or `sonobuoy_line` | A point can be coordinates, a published area center, or a current contact estimate. A relative leg follows another owned actor. A buoy line is a separate leg form. |
 | Leg start | `speed` | `stop`, `slow`, `half`, `standard`, `full`, `flank`, `reverse`. |
 | Absolute leg start | One of `vertical`, `altitude_ft`, `depth_ft` | Aircraft presets: `very_low`, `low`, `medium`, `high`, `very_high`, `cruise`, `ceiling`. Submarine presets: `surface`, `periscope`, `shallow`, `above_layer`, `below_layer`, `deep`, `very_deep`. Numeric altitude: 0–100,000 ft; positive-down depth: 0–10,000 ft. These are input bounds, not a promise of platform performance. |
 | Leg completion | `air_radar`, `surface_radar`, `active_sonar`, `towed_sonar`, `emcon` | Optional booleans. The four fitted sensor fields explicitly switch on or off. `emcon: true` requests native silence; `false` does not automatically enable emitters. Use explicit sensor settings for that. `towed_duration_s` is optional when deploying towed sonar: greater than 0, at most 86,400 simulated seconds. |
@@ -95,6 +88,8 @@ An eligible independent unit or follower can take its own waypoint plan with `mo
 
 Fitted-weapon forms accept 1–32 `rounds` and optional `salvo`: `per_launcher` (default), `per_target`, or `total`. Native fit and salvo constraints still apply. The explicit formation attack needs a non-`local` formation mode. Auto Attack Area accepts a radius greater than 0 and at most 200 nmi. Detected-only means an entry in the side’s native plot table, not necessarily a fresh reported fix; Sea Power also uses native positions for the area check. The model does not receive those positions or the internal candidate list.
 
+**Sonobuoy line.** When `native_waypoint_options.sonobuoy_line` is true on a unit-scope aircraft, provide a leg with `sonobuoy_line: { start, end, weapon_id, spacing_nmi }`. Start and end are point references; spacing takes a stock choice (1, 2, 4, 5, 8, or 10 nmi). The companion queues an approach to the start, then individual native point drops, using the stock interval and endpoint rule. The approach and each drop count as legs in the eight-leg limit; a line cannot be part of a navigation loop. `native_route` lists the expanded legs. Watch `sonobuoy_deployed` for actual drops. The aircraft's mode at release determines depth.
+
 **Source:** [waypoint schema and operand resolution](../companion/host/native-route.ts#L7), [tool description](../companion/host/theater.ts#L265), [native audit](NATIVE_ACTIONS.md#native-waypoint-planning).
 
 ## `take_action` — one immediate order
@@ -124,6 +119,7 @@ Every action uses `action.op`, `action.actor_id`, and `action.link_id`. The othe
 | `set_sensor_power` | `setting_id`; `state`: `on` or `off`. |
 | `set_radar_role` | `role`: `radar-air-search` or `radar-surface-search`; `state`: `on` or `off`. |
 | `set_sonar_mode` | `setting_id`; `mode`: `on`/`off` for the active-sonar group, or `active`/`passive` for a device. |
+| `set_sonobuoy_mode` | `mode`: `above_layer`, `below_layer`, or `intermittent`, from the aircraft's `sonobuoy_mode_choices`. Confirm the aircraft-wide setting in `observed_sonobuoy_mode`; it remains in effect for later releases. |
 | `set_towed_array` | `system_id`; `state`: `deploy` or `retract`. |
 | `jam_point` | `destination`: a point reference. |
 | `radio_identify` | `track_ids`: one to eight distinct current tracks. |

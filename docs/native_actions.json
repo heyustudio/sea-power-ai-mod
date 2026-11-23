@@ -24,7 +24,7 @@
         {"orders": ["FireWeapon", "ManualGunFire", "CeaseFire"], "catalog_actions": ["engage_contact", "engage_point", "release_engagement"], "note": "Nearby, not one-to-one. Manual gun trigger and broad cease-fire are not exact native request admission or release."},
         {"orders": ["AttackTarget"], "catalog_actions": [], "note": "Persistent contact designation is not the bridge's one-shot native default-weapon attack."},
         {"orders": ["DropSonobuoy", "LaunchChaff", "LaunchNoisemaker"], "catalog_actions": ["launch_weapon", "engage_point"], "note": "Expendables and explicit point drops overlap; a route-bound drop is a separate native task."},
-        {"orders": ["AttackAtWaypoint"], "catalog_actions": ["attack_at_waypoint", "drop_sonobuoy_at_waypoint"], "patch": "src/Gameplay/HarmonyPatches.cs#L441-L485", "note": "Pinned installed method takes 12 arguments, not the 10 targeted by this external patch. The bridge exposes only the narrow single-buoy specialization."},
+      {"orders": ["AttackAtWaypoint"], "catalog_actions": ["attack_at_waypoint", "drop_sonobuoy_at_waypoint", "sonobuoy_line"], "patch": "src/Gameplay/HarmonyPatches.cs#L441-L485", "note": "Pinned installed method takes 12 arguments, not the 10 targeted by this external patch. The companion expands a buoy line into individual stock drop tasks."},
         {"orders": ["LaunchAircraft", "AllowLaunch", "AbortLaunch"], "catalog_actions": ["launch_aircraft", "launch_prepared_aircraft", "cancel_pending_launch"], "patch": "src/Sync/FlightDeckStreamer.cs#L153-L212", "note": "Standby inventory, an exact pending task, launch authorization and airborne state are distinct. Multiplayer launch intent also supports preparation without launch; this bridge does not."},
         {"orders": ["ReturnToBase"], "catalog_actions": ["return_to_base"], "note": "No implication of alternate-deck recovery or an airborne recovery result."},
         {"orders": ["DropFuelTanks"], "catalog_actions": [], "note": "Unmapped lead; native fitted-release and ownership semantics were not checked in this pass."}
@@ -199,6 +199,13 @@
       "lifecycle": "Power, mode, physical deployment and actual emission are distinct. Passive-only fits have no active mode; active-only fits cannot switch to passive.", "bridge": {"operations": ["set_setting"], "evidence": {"surface": "bound", "submarine": "offline", "helicopter": "bound", "installation": "bound"}, "notes": "Active group, individual mode and deployment stay unit-local."}
     },
     {
+      "id": "set_sonobuoy_mode", "family": "sensors", "platforms": ["fixed_wing", "helicopter"],
+      "arguments": {"actor_id": "owned airborne aircraft with a buoy fit", "mode": "above_layer|below_layer|intermittent"},
+      "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.get_SonoDeployState", "SeaPower.Bomb.SetupSonobuoyDepth"], "notes": "Same aircraft-local setting used by the stock sonobuoy menu. Native code chooses layer-relative depth and alternates in Intermittent mode."},
+      "effect": "Choose the aircraft's mode for later buoy releases.", "observe": ["observed_sonobuoy_mode"],
+      "lifecycle": "Aircraft-wide current setting, not a per-drop override or an observation of released buoy depth.", "bridge": {"operations": ["set_sonobuoy_mode"], "evidence": {"fixed_wing": "bound", "helicopter": "bound"}}
+    },
+    {
       "id": "set_towed_array", "family": "sensors", "platforms": ["surface", "submarine"],
       "arguments": {"actor_id": "owned_actor", "system_id": "owned_towed_array_or_explicit_unit_family", "state": "deploy|retract"},
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.HasTowedSonar", "SeaPower.ObjectBase.DeployTowedSonars", "SeaPower.ObjectBase.RetractTowedSonars", "SeaPower.SensorSystem.Enable", "SeaPower.BaseSystem.getTowedSystemDeployConditions", "SeaPower.TowedSystem.get_TowedSystemState"], "notes": "Stock unit helpers traverse fitted arrays and can propagate to a formation. An individual action must disable that propagation. Native Enable checks fitted deploy speed/altitude bounds; physical state is separate from IsOn. Do not label a bulk native call as per-system control."},
@@ -337,6 +344,13 @@
       "effect": "Append one native drop task after a preservable route; the game flies the approach and handles the release envelope.", "observe": ["exact route admission", "native route completion without deployment proof", "separate owned sonobuoy_deployed event"],
       "lifecycle": "Release only the exact pending route task. Never recall a handed-off or deployed buoy, clear an unrelated route, or infer deployment from task completion.",
       "bridge": {"operations": ["drop_sonobuoy_at_waypoint", "release"], "evidence": {"fixed_wing": "offline", "helicopter": "bound"}, "notes": "Unit scope only: an eligible independent aircraft or follower, not a formation leader. Offline exact insertion/cancellation and side-event codec checks; deployment has not been live-tested."}
+    },
+    {
+      "id": "sonobuoy_line", "family": "weapons", "platforms": ["fixed_wing", "helicopter"],
+      "arguments": {"start": "point_ref", "end": "point_ref", "weapon_id": "owned_fitted_sonobuoy", "spacing_nmi": "stock spacing choice"},
+      "native": {"evidence": "inspected", "members": ["SeapowerUI.ViewModels.SonobuoyLineState.MouseAction", "SeaPower.ObjectBase.SetAttackAtWaypointTask"], "notes": "The stock line consists of individual drop tasks. The companion reproduces the spacing rule and queues the tasks without invoking the selection-dependent UI path."},
+      "effect": "Expand the line into an approach and individual drop tasks on one aircraft.", "observe": ["expanded native_route", "sonobuoy_deployed events"],
+      "lifecycle": "Approach and drops count against the existing route limit; stock is checked before modifying the queue. Drop depth follows the aircraft's native mode.", "bridge": {"operations": ["plan_waypoints"], "evidence": {"fixed_wing": "offline", "helicopter": "offline"}}
     },
     {
       "id": "attack", "family": "weapons", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],

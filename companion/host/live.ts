@@ -17,6 +17,7 @@ import {canJam,emconReport,snorkelReport,type EmconState,type SnorkelAction} fro
 import {resolvePoint,type Point,type PointRef} from './point-ref.ts';
 import {isRadarRole,isSensorPowerId,radarRoleReport,sensorPowerReport,type PowerState,type RadarRole} from './sensor-power.ts';
 import {isSonarModeId,sonarModeReport,type SonarMode,type SonarModeId} from './sonar-mode.ts';
+import {sonobuoyModeReport,type SonobuoyMode} from './sonobuoy.ts';
 import {isDeviceId,towedArrayReport,type ArrayAction,type DeviceId} from './towed-array.ts';
 import {cancellableOnDeck,checkStandbySelection,readyOnDeck} from './deck.ts';
 import type {ReferenceQuery} from './reference.ts';
@@ -137,6 +138,9 @@ export class LiveSession extends EventEmitter{
   launchAircraft(session:string,actor:string,aircraftId:string,loadoutId:string,count:number,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'launch-aircraft',setting_value:'start',aircraft_id:aircraftId,loadout_id:loadoutId,aircraft_count:count});
   }
+  setSonobuoyMode(session:string,actor:string,mode:SonobuoyMode,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'sonobuoy-mode',setting_value:mode});
+  }
   launchPreparedAircraft(session:string,actor:string,launchId:string,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'launch-prepared-aircraft',setting_value:launchId});
   }
@@ -156,7 +160,8 @@ export class LiveSession extends EventEmitter{
     {kind:7;setting_id:'emcon';setting_value:EmconState}|
     {kind:7;setting_id:'snorkel';setting_value:SnorkelAction}|
     {kind:7;setting_id:`sensor-${string}`|RadarRole;setting_value:PowerState}|
-    {kind:7;setting_id:SonarModeId;setting_value:SonarMode}|
+     {kind:7;setting_id:SonarModeId;setting_value:SonarMode}|
+     {kind:7;setting_id:'sonobuoy-mode';setting_value:SonobuoyMode}|
     {kind:7;setting_id:DeviceId;setting_value:ArrayAction}|
     {kind:7;setting_id:'height-preset'|'depth-preset'|'launch-prepared-aircraft'|'cancel-launch';setting_value:string}|{kind:7;setting_id:'return-to-station'|'return-to-base';setting_value:'start'}|
     {kind:7;setting_id:'formation-mode'|'detach-formation'|'disband-formation';setting_value:string;formation_roster:string[]}|
@@ -195,6 +200,8 @@ export class LiveSession extends EventEmitter{
         if(!snorkelReport(unit).snorkel_choices.includes(body.setting_value))throw Error('Snorkel choice unavailable for this unit');
       }else if(isSonarModeId(body.setting_id)){
         if(!sonarModeReport(unit).sonar_modes?.[body.setting_id]?.choices.some(v=>v===body.setting_value))throw Error('Sonar mode choice unavailable for this unit');
+      }else if(body.setting_id==='sonobuoy-mode'){
+        if(!sonobuoyModeReport(unit).sonobuoy_mode_choices.includes(body.setting_value))throw Error('Sonobuoy mode unavailable for this unit');
       }else if(body.setting_id.startsWith('sensor-')){
         if(body.setting_value==='deploy'||body.setting_value==='retract'){
           if(!towedArrayReport(unit).towed_arrays?.[body.setting_id]?.choices.includes(body.setting_value))throw Error('Towed array choice unavailable for this unit');

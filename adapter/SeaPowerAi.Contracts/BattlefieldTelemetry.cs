@@ -40,6 +40,7 @@ public sealed class UnitTacticalState : StrictMessage
     [DataMember(Name="native_actions",EmitDefaultValue=false)] public string[]? NativeActions {get;set;}
     [DataMember(Name="aircraft",EmitDefaultValue=false)] public AircraftInventory[]? Aircraft {get;set;}
     [DataMember(Name="silent_running",EmitDefaultValue=false)] public bool? SilentRunning {get;set;}
+    [DataMember(Name="sonobuoy_mode",EmitDefaultValue=false)] public string? SonobuoyMode {get;set;}
     [DataMember(Name="doctrine",EmitDefaultValue=false)] public string? Doctrine {get;set;}
     [DataMember(Name="activity",EmitDefaultValue=false)] public string? Activity {get;set;}
     [DataMember(Name="waypoints",EmitDefaultValue=false)] public GeoPoint[]? Waypoints {get;set;}
@@ -50,6 +51,7 @@ public sealed class UnitTacticalState : StrictMessage
 [DataContract]
 public sealed class FlightDeckStatus : StrictMessage
 {
+    [DataMember(Name="deck_kind",EmitDefaultValue=false)] public string? DeckKind {get;set;}
     [DataMember(Name="pending_count",IsRequired=true)] public int PendingCount {get;set;}
     [DataMember(Name="launch_task_count",IsRequired=true)] public int LaunchTaskCount {get;set;}
     [DataMember(Name="landing_in_progress",IsRequired=true)] public bool LandingInProgress {get;set;}

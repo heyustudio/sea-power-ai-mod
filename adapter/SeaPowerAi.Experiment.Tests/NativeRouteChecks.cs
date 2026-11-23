@@ -87,7 +87,51 @@ internal static class NativeRouteChecks
             "stock plus owned queue can exceed the eight-leg command bound without disconnecting the wire");
         RecoveryAndFormation();
         LandIntersections();
+        SonobuoyLine();
         Console.WriteLine("Native waypoint queue passed (authored formation, fitted attack, detected-only area, suffix edit, exact cleanup and land rejection).");
+    }
+
+    private static void SonobuoyLine()
+    {
+        var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();var helo=new SeaPower.Helicopter();side._taskforceUnits.Add(helo);
+        helo.AmmunitionNameToAmmunitionDictionary.Add("buoy",new SeaPower.Ammunition {_ap=new SeaPower.AmmunitionParameters {
+            _type=SeaPower.Ammunition.Type.Bomb,_subType=SeaPower.Ammunition.Type.Sonobuoy}});
+        helo.AmmunitionAmountDictionary.Add("buoy",2);
+        var unrelated=new SeaPower.GoToWaypointTask {_baseObject=helo};unrelated._waypointGeoPos.value=new SeaPower.GeoPosition(31,41);
+        unrelated._setCourse.value=unrelated._setTurn.value=unrelated._toCurrentPosition.value=false;
+        helo._userRoot.AddTaskNow(unrelated);
+        var game=Assembly.GetExecutingAssembly();var source=new NativePlayerObservationSource(game,"buoy-line",allowSurfaceCommands:true,
+            surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode,companionIdentity:new CompanionMatchIdentity());
+        var nav=new NativeSurfaceNavigation(game,source,true);var stores=new NativeSurfaceEngagement(game,source);
+        Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,(_,_)=>true),"sonobuoy fixture armed");
+        var broker=new SurfaceCommandBroker(nav,stores,controls:new NativePlatformControls(game,source));long wall=1000;
+        CommandFeedback Plan(string id,string? replace,int drops)
+        {
+            var s=source.Capture(wall).Observation!;nav.ProjectCapabilities(s);stores.ProjectCapabilities(s);broker.Retain(s,wall);wall+=10;
+            var a=SurfaceCommandBrokerChecks.Command(s,id);a.Waypoints=null;a.TargetTaskId=replace;
+            string weapon=s.OwnUnits[0].SurfaceWeapons!.Entries[0].WeaponId;
+            a.RouteLegs=new NativeRouteLeg[drops+1];a.RouteLegs[0]=new NativeRouteLeg {Point=new GeoPoint {LatitudeDegrees=30,LongitudeDegrees=40}};
+            for(int i=1;i<=drops;i++)
+            {
+                var p=new GeoPoint {LatitudeDegrees=30,LongitudeDegrees=40+i/100d};
+                a.RouteLegs[i]=new NativeRouteLeg {Point=p,Attack=new NativeWaypointAttack {Point=p,WeaponId=weapon,Rounds=1}};
+            }
+            var q=broker.Submit(ContractJson.Encode(a),wall-9);Check(q.Stage==FeedbackStage.Queued,"buoy plan enters broker: "+q.ReasonCode);
+            Check(broker.ApplyNext(wall-8),"apply buoy plan");broker.TryTakeFeedback(out var receipt);return receipt!;
+        }
+        object Task(int i)=>((NodeCanvas.BehaviourTrees.ActionNode)helo._userRoot.outConnections[i].targetNode).task;
+        var first=Plan("two-drops",null,2);var drop1=Task(1);var drop2=Task(2);
+        Check(first.Stage==FeedbackStage.TaskAdmitted && drop1 is SeaPower.AttackAtWaypoint {_isSonobouyDrop:true,_salvo:1} &&
+            drop2 is SeaPower.AttackAtWaypoint {_isSonobouyDrop:true,_salvo:1} && ReferenceEquals(Task(3),unrelated),"line keeps stock route and inserts individual native tasks");
+        var excess=Plan("three-drops",first.TaskId,3);
+        Check(excess.ReasonCode=="route_sonobuoy_stock_exceeded" && ReferenceEquals(Task(1),drop1) && ReferenceEquals(Task(2),drop2) &&
+            ReferenceEquals(Task(3),unrelated),"reject overbooked suffix before replacing either owned or stock work");
+        Check(Plan("use-released-stock",first.TaskId,2).Stage==FeedbackStage.TaskAdmitted && ReferenceEquals(Task(3),unrelated),"exact replacement releases the old suffix's buoy allocation");
+        var running=(SeaPower.AttackAtWaypoint)Task(1);helo._userRoot.outConnections.RemoveAt(0);running.status=NodeCanvas.Framework.Status.Running;
+        helo.CommandPosition=running._waypointGeoPos.value;
+        Check(Plan("reserve-running-drop",first.TaskId,2).ReasonCode=="route_sonobuoy_stock_exceeded" && ReferenceEquals(Task(0),running),
+            "a running native drop retains its stock allocation until trigger or removal");
+        Console.WriteLine("Sonobuoy line passed (authored native drop tasks, aggregate stock and exact suffix preservation).");
     }
 
     private static void LandIntersections()

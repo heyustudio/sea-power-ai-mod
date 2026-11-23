@@ -12,6 +12,8 @@ for(const id of ['set_speed','set_height','set_depth','silent_running','set_weap
 for(const id of ['navigate','relative_route','configure_waypoint','attack_at_waypoint','auto_attack_area_at_waypoint','drop_sonobuoy_at_waypoint','aerial_refuel','route_loop'])tools.set(id,'plan_waypoints');
 for(const id of ['change_formation_membership','disband_formation','set_formation_control_mode','release_engagement'])tools.set(id,'take_action');
 for(const id of ['return_to_station','return_to_base','release_waypoint'])tools.set(id,'plan_waypoints');
+tools.set('sonobuoy_line','plan_waypoints');
+tools.set('set_sonobuoy_mode','take_action');
 export const catalog={build:source.game.build,version:source.game.version,families:source.families,contactFields:contactBook.fields,
   actions:source.actions.map(a=>({id:a.id,family:a.family,platforms:a.platforms,effect:a.effect,observe:a.observe,
     lifecycle:a.lifecycle,nativeEvidence:a.native.evidence,bridge:a.bridge,callable_tool:tools.get(a.id)??null}))};
