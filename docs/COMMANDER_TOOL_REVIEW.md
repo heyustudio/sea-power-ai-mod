@@ -1,0 +1,158 @@
+# Commander review: prompts and native tools
+
+This is a readable view of the current draft, not a new set of instructions. Examples use illustrative in-game coordinates and IDs. The draft has not been merged or deployed.
+
+## Prompt changes
+
+On the `waypoint-v1` bridge, **both Theater and task commanders** receive this exact addition, after their existing role and shared instructions and before the frozen mission briefing. Shown as separate sentences for review:
+
+> Assign and release whole native formations. If a crippled leader stalls the group, detach it and route the new leader. Plan each maneuvering task end to end with current intel. If the task calls for engagement, include a waypoint attack or Auto Attack Area; an approach alone is not a strike plan. If you lack a usable target or area, plan to acquire one and revise the route when it appears. Keep useful legs running. Use take_action for orders needed now.
+
+Theater also receives: “Authorize ready, held aircraft that serve the mission before queuing equivalent new sorties.” The other role wording is unchanged. In particular:
+
+| Role | Existing wording, retained verbatim |
+| --- | --- |
+| Theater | “Give each commander one short imperative objective. Don't list alternatives, prescribe a tactical sequence, or restate the shared picture.” |
+| Task commander | “Do not debate the objective or ask Theater to reconfirm a delegated decision.” |
+| Both | “Play to win the game. Act promptly on hostile contacts.” |
+
+The **five-minute Theater / two-minute task intervals** use wall time for routine reviews. Waypoint arrivals and attack triggers still notify the current owner immediately during play, without gating the next leg.
+
+**Source:** [role prompts and new paragraph](../companion/host/commander-prompts.ts), [scheduler defaults](../companion/shared/settings.ts#L5).
+
+## `plan_waypoints` — queue future work
+
+**Example: approach with radar activation, native formation area attack, then continue.**
+
+```json
+{
+  "actor_id": "actor-2",
+  "link_id": "current-link",
+  "movement_scope": "formation",
+  "legs": [
+    { "point": { "latitude_deg": 14.6, "longitude_deg": 142.7 }, "speed": "full", "surface_radar": true },
+    {
+      "point": { "latitude_deg": 14.8, "longitude_deg": 142.3 },
+      "attack": { "area": { "kind": "area_center", "area_id": "area-3" }, "radius_nmi": 12 }
+    },
+    { "point": { "latitude_deg": 14.6, "longitude_deg": 142.9 }, "posture": "tight" }
+  ]
+}
+```
+
+### Top-level fields
+
+| Field | Required? | Meaning |
+| --- | --- | --- |
+| `actor_id`, `link_id` | Yes | Address an owned unit using its current ID and link. For a formation route, address its leader. |
+| `movement_scope` | On a leader | `formation` for a leader; `unit` is the default otherwise. The host supplies the formation roster; it is not a model operand. |
+| `legs` | When planning a route | One to eight for a new route. A revision can supply `[]` to clear only unstarted legs. A running leg retained by a revision counts toward the eight-leg limit. |
+| `replace_route_id` | For revisions | Exact native route task ID from `active_tasks`. Replace only unstarted owned legs, not the active leg or unrelated work. |
+| `loop` | Optional | `true` repeats two to eight absolute navigation legs after verified completion. No attacks, visual ID, relative hold, or terminal action inside a loop. |
+| `op` | Instead of `legs` | `return_to_base`, `return_to_station`, `refuel`, or `release_route`. These issue an order now. |
+| `tanker_id` | For immediate `refuel` | Owned compatible airborne tanker. |
+| `route_id` | For `release_route` | Exact owned navigation task ID from `active_tasks`. |
+
+For example, `{ "op": "return_to_base", "actor_id": "actor-8", "link_id": "current-link" }` starts stock recovery now. A final leg with `finish: "return_to_base"` requests recovery after that leg instead. Immediate recovery and station return address one actor, not a formation. `return_to_station` replaces the addressed follower's route with a native station approach. Exact release does not recall launched weapons.
+
+### Fields on each leg
+
+| When | Fields | Meaning |
+| --- | --- | --- |
+| Destination | **Exactly one of** `point` or `relative` | A point can be coordinates, a published area center, or a current contact estimate. A relative leg follows another owned actor. |
+| Leg start | `speed` | `stop`, `slow`, `half`, `standard`, `full`, `flank`, `reverse`. |
+| Absolute leg start | One of `vertical`, `altitude_ft`, `depth_ft` | Aircraft presets: `very_low`, `low`, `medium`, `high`, `very_high`, `cruise`, `ceiling`. Submarine presets: `surface`, `periscope`, `shallow`, `above_layer`, `below_layer`, `deep`, `very_deep`. Numeric altitude: 0–100,000 ft; positive-down depth: 0–10,000 ft. These are input bounds, not a promise of platform performance. |
+| Leg completion | `air_radar`, `surface_radar`, `active_sonar`, `towed_sonar`, `emcon` | Optional booleans. The four fitted sensor fields explicitly switch on or off. `emcon: true` requests native silence; `false` does not automatically enable emitters. Use explicit sensor settings for that. `towed_duration_s` is optional when deploying towed sonar: greater than 0, at most 86,400 simulated seconds. |
+| Leg completion | `posture`, `visual_track_id` | Weapons `hold`, `tight`, or `free`; optional visual identification of a current positioned track. Put sensor/posture preparation on an earlier leg if it must precede the attack. |
+| Final leg only | `finish` | `return_to_base`, `return_to_station`, or `refuel` with `tanker_id`. A refuel order is not observed fuel transfer. |
+| Native attack trigger | `attack` | Absolute legs only. Choose one form below. The game's attack trigger can differ from ordinary waypoint arrival. |
+
+**Point forms:** `{ "latitude_deg": 14.8, "longitude_deg": 142.3 }` (optional `kind: "coordinates"`); `{ "kind": "area_center", "area_id": "area-3" }`; `{ "kind": "contact_estimate", "track_id": "track-7006" }`. These resolve to fixed points at submission; a `track_id` inside `attack` instead binds a native target.
+
+**Relative form:** `{ "reference_actor_id": "actor-4", "bearing_deg": 90, "distance_nmi": 3, "rotate_with_reference": true, "hold_station": false }`. Bearing is 0 to less than 360 degrees; distance is greater than 0 and at most 100 nmi. `hold_station: true` is final-leg only.
+
+### Single units and formations
+
+An eligible independent unit or follower can take its own waypoint plan with `movement_scope: "unit"` (the default). A follower can maneuver independently without leaving the formation or changing commander. A formation plan is queued on the **leader**, not copied to every member.
+
+| Waypoint order | What a leader-scoped plan does |
+| --- | --- |
+| Route and pace | Sets the leader’s route and pace. Following ships keep station through native behavior. |
+| Altitude/depth | Sets the leader’s leg intent. Do not assume every follower uses the same altitude or depth. |
+| Sensors and weapons posture | The waypoint uses stock setters. Search radar and active sonar can propagate to following members where fitted; weapons posture follows the native control mode. Towed sonar and EMCON follow their own stock rules. The companion does not copy the fields to followers. |
+| Explicit attack or Auto Attack Area | Lets the game recruit eligible native participants. An explicit fitted-weapon formation attack requires a non-`local` mode and suitable matching ammunition. A single-unit attack does not request formation participation. |
+| Visual ID, terminal RTB, station return | Addresses the selected actor, not all followers. Station return is follower-only. |
+
+### Three `attack` forms
+
+| Intent | Example `attack` object |
+| --- | --- |
+| Fitted weapon against a reported track | `{ "track_id": "track-7006", "weapon_id": "weapon-2", "rounds": 2 }` |
+| Fitted weapon or compatible store against a point | `{ "point": { "latitude_deg": 14.8, "longitude_deg": 142.3 }, "weapon_id": "weapon-2", "rounds": 2 }` |
+| Stock detected-only Auto Attack Area | `{ "area": { "kind": "area_center", "area_id": "area-3" }, "radius_nmi": 12 }` |
+
+Fitted-weapon forms accept 1–32 `rounds` and optional `salvo`: `per_launcher` (default), `per_target`, or `total`. Native fit and salvo constraints still apply. The explicit formation attack needs a non-`local` formation mode. Auto Attack Area accepts a radius greater than 0 and at most 200 nmi. Detected-only means an entry in the side’s native plot table, not necessarily a fresh reported fix; Sea Power also uses native positions for the area check. The model does not receive those positions or the internal candidate list.
+
+**Source:** [waypoint schema and operand resolution](../companion/host/native-route.ts#L7), [tool description](../companion/host/theater.ts#L265), [native audit](NATIVE_ACTIONS.md#native-waypoint-planning).
+
+## `take_action` — one immediate order
+
+Every action uses `action.op`, `action.actor_id`, and `action.link_id`. The other arguments depend on `op`. Ordinary actions do not edit the waypoint plan; the game can still temporarily take over movement for alignment or reactions. Explicit formation changes can affect native routes.
+
+```json
+{
+  "action": {
+    "op": "set_doctrine",
+    "actor_id": "actor-3",
+    "link_id": "current-link",
+    "value": "free"
+  }
+}
+```
+
+| `op` | Additional fields |
+| --- | --- |
+| `engage_target` | `order`: see below. |
+| `launch_weapon` | `weapon_id` for a supported untargeted store. |
+| `set_unit_speed` | `speed_knots`; `movement_scope: "formation"` on a leader. |
+| `set_vertical_preset` | `action`: `set_height` or `set_depth`; `preset_id`. |
+| `set_doctrine` | `value`: `hold`, `tight`, or `free`. This is weapons posture, not the inherited doctrine editor. |
+| `set_emcon`, `silent_running` | `state`: `on` or `off`. |
+| `set_submarine_mast` | `action`: `raise` or `lower`. |
+| `set_sensor_power` | `setting_id`; `state`: `on` or `off`. |
+| `set_radar_role` | `role`: `radar-air-search` or `radar-surface-search`; `state`: `on` or `off`. |
+| `set_sonar_mode` | `setting_id`; `mode`: `on`/`off` for the active-sonar group, or `active`/`passive` for a device. |
+| `set_towed_array` | `system_id`; `state`: `deploy` or `retract`. |
+| `jam_point` | `destination`: a point reference. |
+| `radio_identify` | `track_ids`: one to eight distinct current tracks. |
+| `visual_identify` | `track_id`: a current positioned track. |
+| `mark_contact` | `track_id`; `affiliation`: `friendly`, `neutral`, or `hostile`. |
+| `cancel_action` | `action`: `visual_identify` or `jam`. |
+| `launch_aircraft` | `aircraft_id`, `loadout_id`, `count` (1–16 and subject to deck availability). |
+| `launch_prepared_aircraft`, `cancel_pending_launch` | `launch_id`: exact pending group or request as advertised. |
+| `release_engagement` | `task_id`: exact owned engagement in `active_tasks`. |
+| `set_formation_mode` | Address the leader; `mode`: `local`, `follow_leader`, or `synchronized`. |
+| `detach_formation`, `disband_formation` | Address the member for detach or the leader for disband. Wait for observed membership before splitting assignments. |
+| `join_formation`, `merge_formation` | Address an independent unit or the source leader, respectively, and pass destination `leader_id`. Both sides must have the same commander. Native changes can replace routes. |
+
+`engage_target.order` is one of:
+
+| `order.op` | Additional fields |
+| --- | --- |
+| `attack` | `track_id`; the game selects the weapon. |
+| `engage_contact` | `track_id`, `weapon_id`, `rounds` (1–32, or one window for a gun). |
+| `engage_point` | `destination`, `weapon_id`, `rounds` (same bounds; fitted point-compatible weapon). |
+| `engage_estimate` | `track_id`, `weapon_id`, `rounds: 1`; **legacy capability only**. |
+
+All operations use the unit’s advertised fit and current IDs. A receipt is not a launch, landing, arrival, or observed setting change.
+
+**Source:** [immediate-action schema](../companion/host/theater.ts#L304), [engagement variants](../companion/host/native-orders.ts#L7).
+
+## Assignment tools
+
+| Tool | Arguments | Effect |
+| --- | --- | --- |
+| `assign_group` | `name`, optional `actors`, optional `order` | Theater only. Supply both for a new assignment. Existing groups can get a roster-only or objective-only update. A roster replaces the full list; it cannot split a native formation. |
+| `release_units` | `actors`, `handoff` | Task commander returns units and their ongoing work to Theater. A native formation must be released whole. |
+
+**Review points:** The new planning paragraph is shared by both roles. Native triggers and automatic notifications are distinct from actual effects. No waypoint or attack waits for model approval.

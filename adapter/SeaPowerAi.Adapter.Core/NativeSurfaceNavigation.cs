@@ -24,6 +24,7 @@ public sealed class SurfaceNavigationStatus
     public bool RelativeAnchorUnavailable {get;internal set;}
     public bool SonobuoyRouteFinished {get;internal set;}
     public bool WaypointArrivalObserved {get;internal set;}
+    public bool NativeRouteFinished {get;internal set;}
     public GeoPoint? ActiveRelativeTarget {get;internal set;}
     public MovementOwner MovementOwner {get;internal set;}
 }
@@ -34,7 +35,7 @@ public sealed class SurfaceNavigationStatus
 /// No profile/AI/state/rudder/selection setters, speed commands or automatic deployment/arming.
 /// The caller must validate command stamps, freshness, expiry, capabilities and idempotency first.
 /// </summary>
-public sealed class NativeSurfaceNavigation
+public sealed partial class NativeSurfaceNavigation
 {
     public const string BackendCode="surface-navigation-v0";
     public const string GroupBackendCode="surface-group-navigation-v1";
@@ -224,6 +225,8 @@ public sealed class NativeSurfaceNavigation
         {
             platformMovement=new PlatformMovement(game,actor,formation.ValueType,submarine,geo,factory);
             sonobuoyWaypoint=new NativeSonobuoyWaypoint(game,actor,geo);
+            // Legacy authored probes need only the single-waypoint binding.
+            if (source.HasCompanionIdentity) routeBinding=new NativeRouteBinding(game,actor,task,geo,root.ValueType);
         }
         Type action=task.BaseType!;
         while (action.FullName!="NodeCanvas.Framework.ActionTask") action=action.BaseType ?? throw new InvalidOperationException("native_action_base_missing");
@@ -239,7 +242,8 @@ public sealed class NativeSurfaceNavigation
     internal bool CheckCommandBoundary(CommandEnvelope command,out double simulation,out string reason)=>source.CheckCommandBoundary(command,out simulation,out reason);
     internal bool TryReadOwnedClock(string actorId,out double simulation)
     {
-        AssertThread();simulation=0;return owned.TryGetValue(actorId,out var item) && source.TryReadOwnedClock(item.Authority,out simulation);
+        AssertThread();simulation=0;return owned.TryGetValue(actorId,out var item) ? source.TryReadOwnedClock(item.Authority,out simulation) :
+            nativeRoutes.TryGetValue(actorId,out var route) && source.TryReadOwnedClock(route.Authority,out simulation);
     }
     private readonly Member connectionTarget;
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
@@ -260,8 +264,10 @@ public sealed class NativeSurfaceNavigation
     private bool RouteController(object actor,bool platform)
     {
         Type? state=stateMachine.Read(actor) is object machine ? currentState.Read(machine)?.GetType() : null;
-        return state==defaultState || (platform && (state?.Name is "Default" or "MovingInFormation" || platformMovement!.LandMobile(actor)));
+        return state==defaultState || (platform && (state?.Name is "Default" or "MovingInFormation" || state?.FullName=="AircraftStates.Loitering" || platformMovement!.LandMobile(actor)));
     }
+
+    private bool AircraftLoitering(object actor)=>stateMachine.Read(actor) is object machine && currentState.Read(machine)?.GetType().FullName=="AircraftStates.Loitering";
     private (FormationControl Role,object? Station,object? Leader) MovementRole(object actor,object? group,long scene)
     {
         var binding=platformMovement!.Read(actor,group);
@@ -432,7 +438,7 @@ public sealed class NativeSurfaceNavigation
             object? node=connectionTarget.Read(link);
             if (node==null || !actionNodeType.IsInstanceOfType(node)) return null;
             object? task=nodeTask.Read(node);
-            if (task==null || (task.GetType()!=waypointType && sonobuoyWaypoint?.IsDrop(task)!=true) || !ReferenceEquals(baseObject.GetValue(task),actor)) return null;
+            if (task==null || (task.GetType()!=waypointType && sonobuoyWaypoint?.IsDrop(task)!=true && routeBinding?.IsAttack(task)!=true) || !ReferenceEquals(baseObject.GetValue(task),actor)) return null;
             if ((bool)setCourse.Read(task)! || (bool)setTurn.Read(task)! || (bool)toCurrent.Read(task)!) return null;
             object? destination=point.Read(task);
             if (destination==null) return null;
@@ -480,11 +486,13 @@ public sealed class NativeSurfaceNavigation
             actor.MovementOwner=human ? MovementOwner.HumanOverride : route ? MovementOwner.NativeRoute : MovementOwner.Unknown;
             actor.MovementOwnerReasonCode=human ? "human_override" : route ? "surface_default_route_controller" : "unmapped_or_competing_controller";
             string? blocked=Preflight(nativeActor,out object? nativeRoot,ownedPlatform);
-            bool eligible=blocked==null && actor.FormationControl!=FormationControl.Unknown && !owned.ContainsKey(actor.ActorId) &&
+            bool eligible=blocked==null && actor.FormationControl!=FormationControl.Unknown && !owned.ContainsKey(actor.ActorId) && !nativeRoutes.ContainsKey(actor.ActorId) &&
                 ReadPreservableRoute(nativeActor,nativeRoot!,out _,out _,ownedPlatform);
             actor.Navigation=Capability(eligible);
             actor.MaximumWaypoints=eligible ? 1 : 0;
             var inspection=Inspect(actor.ActorId);
+            if (routeBinding!=null&&(eligible||nativeRoutes.ContainsKey(actor.ActorId))) actor.NativeWaypointSensors=routeBinding.Sensors(nativeActor);
+            if (nativeRoutes.TryGetValue(actor.ActorId,out var running)) {actor.NativeRoute=PendingLegs(running);actor.NativeRouteLoop=running.Loop!=null;}
             if (actor.PlatformControls is PlatformControls controls && inspection.ActiveRelativeTarget!=null)
             {controls.ActiveWaypoint=inspection.ActiveRelativeTarget;if (route) controls.Activity="Following relative waypoint";}
             actor.CancelOwnTask=new ActionCapability {Availability=inspection.CanCancelSafely ? Availability.Eligible : Availability.Unavailable,
@@ -515,7 +523,7 @@ public sealed class NativeSurfaceNavigation
         AssertThread();taskId="";reason="unverified";
         bool platform=source.CommandsOwnedPlatform(sceneGeneration);
         if (explicitSelectionRequired && (selectedScene!=sceneGeneration || (!platform && Array.IndexOf(selectedActors,actorId)<0))) {reason="actor_outside_command_profile";return false;}
-        if (owned.ContainsKey(actorId)) {reason="owned_navigation_already_present";return false;}
+        if (owned.ContainsKey(actorId) || nativeRoutes.ContainsKey(actorId)) {reason="owned_navigation_already_present";return false;}
         if (!platform && owned.Count>=MaximumCommandActors) {reason="owned_navigation_actor_limit";return false;}
         NativePlayerObservationSource.ActorCleanupAuthority? anchor=null;
         if (relative!=null)
@@ -637,7 +645,9 @@ public sealed class NativeSurfaceNavigation
         catch (TargetInvocationException) {returned=false;}
         if (owned.TryGetValue(command.ActorId,out var item) && !Present(item))
         {owned.Remove(command.ActorId);releasedTask=item.Id;}
-        if (!returned || !platformMovement.Following(binding.Station!) || owned.ContainsKey(command.ActorId))
+        if (nativeRoutes.TryGetValue(command.ActorId,out var route) && PendingLegs(route).Length==0)
+        {ForgetRoute(route);releasedTask=route.Id;}
+        if (!returned || !platformMovement.Following(binding.Station!) || owned.ContainsKey(command.ActorId) || nativeRoutes.ContainsKey(command.ActorId))
         {reason=releasedTask==null ? "native_station_order_unconfirmed" : "native_station_order_unconfirmed_waypoint_released";return false;}
         reason=releasedTask==null ? "native_station_ordered_not_on_station" : "native_station_ordered_waypoint_released";
         return true;
@@ -670,6 +680,7 @@ public sealed class NativeSurfaceNavigation
     public SurfaceNavigationStatus Inspect(string actorId)
     {
         AssertThread();var result=new SurfaceNavigationStatus();
+        if (nativeRoutes.TryGetValue(actorId,out var route)) return InspectRoute(route);
         if (!owned.TryGetValue(actorId,out var item)) return result;
         result.TaskId=item.Id;result.ActorId=item.ActorId;result.SceneGeneration=item.Scene;result.State=OwnedTaskState.Interrupted;
         if (!ReferenceEquals(source.ResolveControlledActor(item.Scene,item.ActorId),item.Actor)) {result.ReasonCode="actor_or_lifecycle_changed";return result;}
@@ -702,6 +713,8 @@ public sealed class NativeSurfaceNavigation
     public bool TryCancel(string taskId,out string reason)
     {
         AssertThread();
+        foreach (var route in nativeRoutes.Values)
+            if (route.Id==taskId) return StopRoute(route,out reason);
         foreach (var item in owned.Values)
             if (item.Id==taskId)
             {
@@ -739,6 +752,7 @@ public sealed class NativeSurfaceNavigation
     public bool TryStopOwned(string actorId,out string reason)
     {
         AssertThread();
+        if (nativeRoutes.TryGetValue(actorId,out var route)) return StopRoute(route,out reason);
         if (!owned.TryGetValue(actorId,out var item)) {reason="no_owned_native_resource";return true;}
         try {return CleanUp(item,out reason);}
         catch (Exception exception) when (!(exception is OutOfMemoryException)) {reason="native_cleanup_fault_unconfirmed";return false;}
@@ -747,6 +761,8 @@ public sealed class NativeSurfaceNavigation
     public bool TryRetireAbsent(string actorId,out string reason)
     {
         AssertThread();var inspection=Inspect(actorId);
+        if (nativeRoutes.TryGetValue(actorId,out var route) && inspection.NativeTaskPresenceKnown && !inspection.NativeTaskPresent)
+        {ForgetRoute(route);reason="native_route_absent";return true;}
         if (!owned.ContainsKey(actorId) || !inspection.NativeTaskPresenceKnown || inspection.NativeTaskPresent) {reason="native_task_absence_unconfirmed";return false;}
         owned.Remove(actorId);reason="native_task_absent_not_arrival_proof";return true;
     }

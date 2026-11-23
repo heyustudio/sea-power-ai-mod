@@ -70,6 +70,43 @@ public sealed class RelativeWaypoint : StrictMessage
 }
 
 [DataContract]
+public sealed class NativeRouteLeg : StrictMessage
+{
+    [DataMember(Name="point",EmitDefaultValue=false)] public GeoPoint? Point {get;set;}
+    [DataMember(Name="relative",EmitDefaultValue=false)] public RelativeWaypoint? Relative {get;set;}
+    [DataMember(Name="speed",EmitDefaultValue=false)] public string? Speed {get;set;}
+    [DataMember(Name="vertical",EmitDefaultValue=false)] public string? Vertical {get;set;}
+    [DataMember(Name="altitude_ft",EmitDefaultValue=false)] public double? AltitudeFeet {get;set;}
+    [DataMember(Name="depth_ft",EmitDefaultValue=false)] public double? DepthFeet {get;set;}
+    [DataMember(Name="emcon",EmitDefaultValue=false)] public bool? Emcon {get;set;}
+    [DataMember(Name="air_radar",EmitDefaultValue=false)] public bool? AirRadar {get;set;}
+    [DataMember(Name="surface_radar",EmitDefaultValue=false)] public bool? SurfaceRadar {get;set;}
+    [DataMember(Name="active_sonar",EmitDefaultValue=false)] public bool? ActiveSonar {get;set;}
+    [DataMember(Name="towed_sonar",EmitDefaultValue=false)] public bool? TowedSonar {get;set;}
+    [DataMember(Name="towed_duration_s",EmitDefaultValue=false)] public double? TowedDuration {get;set;}
+    [DataMember(Name="posture",EmitDefaultValue=false)] public string? Posture {get;set;}
+    [DataMember(Name="visual_track_id",EmitDefaultValue=false)] public string? VisualTrackId {get;set;}
+    [DataMember(Name="finish",EmitDefaultValue=false)] public string? Finish {get;set;}
+    [DataMember(Name="tanker_id",EmitDefaultValue=false)] public string? TankerId {get;set;}
+    [DataMember(Name="attack",EmitDefaultValue=false)] public NativeWaypointAttack? Attack {get;set;}
+    [DataMember(Name="started",EmitDefaultValue=false)] public bool Started {get;set;}
+    // Nested refs are fixed after command admission. Detach the only changing field for the worker.
+    public NativeRouteLeg Project(bool started)
+    {var copy=(NativeRouteLeg)MemberwiseClone();copy.Started=started;return copy;}
+}
+
+[DataContract]
+public sealed class NativeWaypointAttack : StrictMessage
+{
+    [DataMember(Name="weapon_id",EmitDefaultValue=false)] public string? WeaponId {get;set;}
+    [DataMember(Name="track_id",EmitDefaultValue=false)] public string? TrackId {get;set;}
+    [DataMember(Name="point",EmitDefaultValue=false)] public GeoPoint? Point {get;set;}
+    [DataMember(Name="radius_nmi",EmitDefaultValue=false)] public double? Radius {get;set;}
+    [DataMember(Name="rounds",EmitDefaultValue=false)] public int? Rounds {get;set;}
+    [DataMember(Name="salvo",EmitDefaultValue=false)] public string? Salvo {get;set;}
+}
+
+[DataContract]
 public sealed class CommandEnvelope : StampedMessage
 {
     [DataMember(Name = "command_id", IsRequired = true)] public string CommandId { get; set; } = "";
@@ -83,6 +120,11 @@ public sealed class CommandEnvelope : StampedMessage
     // Decode the retired fan-out field so stale clients get a rejection, not a broken link.
     [DataMember(Name = "formation_member_ids", EmitDefaultValue = false)] public string[]? FormationMemberIds { get; set; }
     [DataMember(Name = "waypoints", EmitDefaultValue = false)] public GeoPoint[]? Waypoints { get; set; }
+    [DataMember(Name="route_legs",EmitDefaultValue=false)] public NativeRouteLeg[]? RouteLegs {get;set;}
+    [DataMember(Name="route_loop",EmitDefaultValue=false)] public bool RouteLoop {get;set;}
+    [DataMember(Name="formation_roster",EmitDefaultValue=false)] public string[]? FormationRoster {get;set;}
+    [DataMember(Name="target_formation_roster",EmitDefaultValue=false)] public string[]? TargetFormationRoster {get;set;}
+    [DataMember(Name="target_actor_id",EmitDefaultValue=false)] public string? TargetActorId {get;set;}
     [DataMember(Name="relative_waypoint",EmitDefaultValue=false)] public RelativeWaypoint? RelativeWaypoint {get;set;}
     [DataMember(Name="sonobuoy_weapon_id",EmitDefaultValue=false)] public string? SonobuoyWeaponId {get;set;}
     [DataMember(Name = "speed_knots", EmitDefaultValue = false)] public double? SpeedKnots { get; set; }
@@ -132,6 +174,9 @@ public sealed class OwnUnitObservation : StrictMessage
     [DataMember(Name="radio_identify",EmitDefaultValue=false)] public ActionCapability? RadioIdentify {get;set;}
     [DataMember(Name="platform_controls",EmitDefaultValue=false)] public PlatformControls? PlatformControls {get;set;}
     [DataMember(Name="tactical_state",EmitDefaultValue=false)] public UnitTacticalState? TacticalState {get;set;}
+    [DataMember(Name="native_route",EmitDefaultValue=false)] public NativeRouteLeg[]? NativeRoute {get;set;}
+    [DataMember(Name="native_route_loop",EmitDefaultValue=false)] public bool NativeRouteLoop {get;set;}
+    [DataMember(Name="native_waypoint_sensors",EmitDefaultValue=false)] public string[]? NativeWaypointSensors {get;set;}
     [DataMember(Name = "position", EmitDefaultValue = false)] public GeoPoint? Position { get; set; }
     // Magnitude of the signed native unit velocity; absent if unavailable.
     [DataMember(Name = "speed_knots", EmitDefaultValue = false)] public double? SpeedKnots { get; set; }

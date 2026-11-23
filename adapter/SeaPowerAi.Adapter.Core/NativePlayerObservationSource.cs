@@ -282,6 +282,8 @@ public sealed class NativePlayerObservationSource
     internal double CurrentSimulationSeconds => Number(sim.Read());
     public double CurrentSimulationRate => (bool)paused.Invoke(null,null)! ? 0 : Number(compression.Read());
     internal string? OwnActorId(object? actor)=>actor!=null && actorIds.TryGetValue(actor,out string id) ? id : null;
+    internal string? FormationId(object group)=>companionIdentity?.FormationId(group);
+    internal bool HasCompanionIdentity=>companionIdentity!=null;
     internal string? CurrentOwnActorId(object actor)=>OwnActorId(actor) is string id && ReferenceEquals(ResolveControlledActor(generation,id),actor) ? id : null;
     internal object? AdmittedVehicle(string track)=>reportedContacts.TryGetValue(track,out object vehicle) ? vehicle : null;
     internal string? AdmittedTrackId(object? vehicle)
@@ -424,7 +426,9 @@ public sealed class NativePlayerObservationSource
             if(companionIdentity!=null)
             {
                 var settings=new List<NativeSetting>(profile.NativeSettings);
-                settings.Add(new NativeSetting{Code="companion_match_id",Known=true,Value=companionIdentity.MatchId});profile.NativeSettings=settings.ToArray();
+                settings.Add(new NativeSetting{Code="companion_match_id",Known=true,Value=companionIdentity.MatchId});
+                if (ownedPlatform) settings.Add(new NativeSetting{Code="native_route",Known=true,Value="waypoint-v1"});
+                profile.NativeSettings=settings.ToArray();
             }
             if (ownedPlatform || surfaceCommandActorIds.Length>0)
             {

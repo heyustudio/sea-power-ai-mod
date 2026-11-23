@@ -160,7 +160,7 @@ public sealed class SurfaceCommandBroker
                     engagementCapability=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.ActorUnavailable};
                 if (engagement.IsGuided) context.EngageContact=engagementCapability;else context.EngageEstimate=engagementCapability;
                 context.MaximumEngagementRounds=engagement.MaximumRounds;
-                 if (actor.SurfaceWeapons!=null && actor.SurfaceWeapons.Known && actor.SurfaceWeapons.RemainingRequestBudget>0)
+                 if (actor.SurfaceWeapons!=null && actor.SurfaceWeapons.Known && (command.RouteLegs!=null || actor.SurfaceWeapons.RemainingRequestBudget>0))
                      foreach (var weapon in actor.SurfaceWeapons.Entries) if ((engagement.PlatformCommand && !air) || weapon.AvailableRounds>0) context.ActorWeaponIds.Add(weapon.WeaponId);
                 foreach (string track in current.EngagementTracks) context.EligibleEngagementTrackIds.Add(track);
             }
@@ -246,6 +246,16 @@ public sealed class SurfaceCommandBroker
             double simulation=current.Simulation;
             if (rejection==null && !native.CheckCommandBoundary(command,out simulation,out string boundaryReason)) rejection=boundaryReason;
             if (rejection!=null) result=Outcome(command,FeedbackStage.Rejected,rejection,simulation);
+            else if (command.Kind==CommandKind.SetPlatformSetting && command.SettingId is "formation-mode" or "detach-formation" or "disband-formation" or "join-formation" or "merge-formation")
+            {
+                bool ok=native.TryFormationOrder(command,out string reason);
+                result=Outcome(command,ok?FeedbackStage.Completed:FeedbackStage.Rejected,reason,simulation);
+            }
+            else if(command.Kind==CommandKind.SetPlatformSetting&&command.SettingId=="refuel-aircraft")
+            {
+                bool ok=native.TryRefuel(command.SceneGeneration,command.ActorId,command.TargetActorId!,out string reason);
+                result=Outcome(command,ok?FeedbackStage.Completed:FeedbackStage.Rejected,reason,simulation);
+            }
             else if (command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="return-to-station" && controls!=null)
             {
                 bool applied=native.TryReturnToStation(command,out string reason,out string? released);
@@ -265,6 +275,21 @@ public sealed class SurfaceCommandBroker
             }
             else if (command.Kind==CommandKind.Navigate)
             {
+                if (command.RouteLegs!=null)
+                {
+                    bool ok=native.TryQueueRoute(command,engagement,out string route,out string routeReason);
+                    var view=native.Inspect(command.ActorId);
+                    lock (gate)
+                    {
+                        owned[command.ActorId]=view;
+                        if (view.TaskId.Length==0) activeNavigations.Remove(command.ActorId);
+                        else if (route.Length>0) activeNavigations[command.ActorId]=entry;
+                    }
+                    result=Outcome(command,ok?(view.TaskId.Length==0?FeedbackStage.Completed:FeedbackStage.TaskAdmitted):route.Length>0?FeedbackStage.Interrupted:FeedbackStage.Rejected,
+                        routeReason,simulation,route.Length==0?null:route);
+                }
+                else
+                {
                 string task="",reason="sonobuoy_route_backend_unavailable";string? ammo=null;
                 bool resolved=command.SonobuoyWeaponId==null || (engagement!=null && engagement.TryResolveRouteSonobuoy(
                     command.SceneGeneration,command.ActorId,command.SonobuoyWeaponId,out ammo,out reason));
@@ -274,6 +299,7 @@ public sealed class SurfaceCommandBroker
                 result=Outcome(command,admitted ? FeedbackStage.TaskAdmitted : task.Length>0 ? FeedbackStage.Interrupted : FeedbackStage.Rejected,
                     reason,simulation,task.Length==0 ? null : task);
                 if (task.Length>0) lock (gate) activeNavigations[command.ActorId]=entry;
+                }
             }
             else if ((command.Kind==CommandKind.EngageEstimate || command.Kind==CommandKind.EngageContact) && engagement!=null)
             {
@@ -417,7 +443,34 @@ public sealed class SurfaceCommandBroker
         double simulation=native.TryReadOwnedClock(actor,out double now) ? now : entry.Latest.SimulationSeconds;
         CommandFeedback? update=null;
         bool retired=false;
-        if (inspection.NativeTaskPresenceKnown && inspection.SonobuoyRouteFinished)
+        if (entry.Command.RouteLegs!=null)
+        {
+            if (inspection.NativeTaskPresenceKnown && !inspection.NativeTaskPresent)
+            {
+                if(inspection.NativeRouteFinished&&native.TryContinueRouteLoop(actor))return true;
+                inspection=native.Inspect(actor);
+                if(inspection.NativeTaskPresent)
+                {
+                    retired=native.TryStopOwned(actor,out _);
+                    update=Outcome(entry.Command,FeedbackStage.Interrupted,retired?"native_route_interrupted_exact_tasks_released":"native_interruption_cleanup_unconfirmed",simulation,entry.Latest.TaskId);
+                }
+                else
+                {
+                retired=native.TryRetireAbsent(actor,out _);
+                update=Outcome(entry.Command,inspection.NativeRouteFinished?FeedbackStage.Completed:FeedbackStage.Interrupted,
+                    inspection.NativeRouteFinished?"native_route_finished_not_effect_proof":"native_route_absent_unconfirmed",simulation,entry.Latest.TaskId);
+                }
+            }
+            else if (!inspection.RetainedRouteIntact || inspection.RelativeAnchorUnavailable || inspection.MovementOwner==MovementOwner.HumanOverride || inspection.State==OwnedTaskState.Interrupted)
+            {
+                retired=native.TryStopOwned(actor,out _);
+                update=Outcome(entry.Command,FeedbackStage.Interrupted,
+                    retired?"native_route_interrupted_exact_tasks_released":"native_interruption_cleanup_unconfirmed",simulation,entry.Latest.TaskId);
+            }
+            else if (inspection.State==OwnedTaskState.NativeRunning && entry.Latest.Stage!=FeedbackStage.NativeTaskRunning)
+                update=Outcome(entry.Command,FeedbackStage.NativeTaskRunning,"native_route_running",simulation,entry.Latest.TaskId);
+        }
+        else if (inspection.NativeTaskPresenceKnown && inspection.SonobuoyRouteFinished)
         {
             retired=inspection.NativeTaskPresent ? native.TryStopOwned(actor,out _) : native.TryRetireAbsent(actor,out _);
             update=Outcome(entry.Command,retired ? FeedbackStage.Completed : FeedbackStage.Interrupted,

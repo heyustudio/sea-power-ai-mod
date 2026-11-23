@@ -109,11 +109,11 @@ test('Theater waits through the first 30 simulated seconds, retaining early even
   let release!:()=>void,started!:()=>void;const hold=new Promise<void>(ok=>release=ok),first=new Promise<void>(ok=>started=ok);
   fake.setResponses([async()=>{started();await hold;return fauxAssistantMessage('First review complete');},fauxAssistantMessage('Second review complete')]);
   const nextReply=()=>new Promise<void>((ok,fail)=>{const timeout=setTimeout(()=>{live.off('chat',listener);fail(Error('No scheduled reply'));},4000);function listener(l:ChatLine){if(l.event==='agent_reply'){clearTimeout(timeout);live.off('chat',listener);ok();}}live.on('chat',listener);});
-  const theater=await openTheater(live,dir,models,'faux',defaults,session);try{
+  let wall=0;const theater=await openTheater(live,dir,models,'faux',defaults,session,()=>wall);try{
     advance(10);live.playEnabled=true;advance(20);advance(29);advance(30,0);
     await new Promise<void>(ok=>setImmediate(ok));assert.equal(fake.state.callCount,0);assert.equal(live.chat.length,0);
     const r1=nextReply();advance(30);await first;advance(1813);release();await r1;
-    const r2=nextReply();advance(2200);await r2;
+    const r2=nextReply();wall=300;advance(2200);await r2;
     const prompts=live.chat.filter(l=>l.event==='agent_prompt');assert.deepEqual(prompts.map(p=>p.simulation_s),[30,2200]);assert.equal(fake.state.callCount,2);
     const opening=JSON.parse(prompts[0].text.split('\n')[1]);assert.equal(opening.battlefield_baseline.simulation_s,30);
     assert.deepEqual(opening.triggering_events.map((e:Row)=>[e.kind,e.simulation_s]),[['mission_report',20]]);
@@ -134,12 +134,14 @@ test('Theater and task reviews follow separate match profile intervals',async()=
     const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`No reply from ${thread}`));},4000);
     function listen(l:ChatLine){if(l.thread===thread&&l.event==='agent_reply'){clearTimeout(timer);live.off('chat',listen);ok();}}live.on('chat',listen);
   });
-  const theater=await openTheater(live,dir,models,'faux',settings,session);try{
+  let wall=0;const theater=await openTheater(live,dir,models,'faux',settings,session,()=>wall);try{
     live.playEnabled=true;const opening=Promise.all([nextReply('Theater'),nextReply('Survey')]);advance(30);await opening;
-    const firstTask=nextReply('Survey');advance(50);await firstTask;
-    const both=Promise.all([nextReply('Theater'),nextReply('Survey')]);advance(75);await both;
-    assert.deepEqual(live.chat.filter(l=>l.event==='agent_prompt'&&l.data?.sender==='Mission clock').map(l=>[l.thread,l.simulation_s,l.data?.review_interval_sim_s]),
-      [['Theater',30,45],['Survey',50,20],['Theater',75,45],['Survey',75,20]]);
+    advance(130);await new Promise<void>(ok=>setImmediate(ok));
+    assert.equal(live.chat.filter(l=>l.event==='agent_prompt').length,2);
+    const firstTask=nextReply('Survey');wall=20;advance(150);await firstTask;
+    const both=Promise.all([nextReply('Theater'),nextReply('Survey')]);wall=45;advance(275);await both;
+    assert.deepEqual(live.chat.filter(l=>l.event==='agent_prompt'&&l.data?.sender==='Review clock').map(l=>[l.thread,l.simulation_s,l.data?.review_interval_wall_s]),
+      [['Theater',30,45],['Survey',150,20],['Theater',275,45],['Survey',275,20]]);
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 
@@ -166,7 +168,7 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
     const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`No ${event} from ${thread}`));},3000);
     function listen(l:ChatLine){if(l.thread===thread&&l.event===event){clearTimeout(timer);live.off('chat',listen);ok(l);}}live.on('chat',listen);
   });
-  const theater=await openTheater(live,dir,models,'faux',defaults,session);try{
+  let wall=0;const theater=await openTheater(live,dir,models,'faux',defaults,session,()=>wall);try{
     live.playEnabled=true;const opening=next('Theater','agent_reply');advance(30);await Promise.all([opening,started]);
     advance(35,[hit]);
     // A second event arrives during the assignment turn. Use the next observation to flush the batched wake.
@@ -192,15 +194,15 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
       assert.match(input,/prefer Weapons Free on the appropriate assigned ship or combat aircraft/);
       assert.match(input,/return units you switched to Tight when the aircraft threat passes/);
     }
-    const routine=next('Survey','agent_prompt'),routineReply=next('Survey','agent_reply');advance(60,[hit],2);
-    const taskTick=await routine;assert.equal(taskTick.data?.sender,'Mission clock');await routineReply;
+    const routine=next('Survey','agent_prompt'),routineReply=next('Survey','agent_reply');wall=defaults.subagents.reviewIntervalSeconds;advance(150,[hit],2);
+    const taskTick=await routine;assert.equal(taskTick.data?.sender,'Review clock');await routineReply;
     const [routineHeading,routinePacket]=taskTick.text.split('\n');assert.equal(routineHeading,'Scheduled review');
     assert.equal(JSON.parse(routinePacket).battlefield_delta.base_snapshot_sequence,37);
-    const combined=next('Theater','agent_prompt'),settled=Promise.all([next('Theater','agent_reply'),next('Survey','agent_reply')]);advance(330,[hit],3);
+    const combined=next('Theater','agent_prompt'),settled=Promise.all([next('Theater','agent_reply'),next('Survey','agent_reply')]);wall=300;advance(330,[hit],3);
     const combinedWake=await combined;await settled;
     const [combinedHeading,combinedPacket]=combinedWake.text.split('\n');assert.equal(combinedHeading,'Scheduled review');
     const tick=JSON.parse(combinedPacket);
-    assert.equal(combinedWake.data?.review_interval_sim_s,defaults.theater.reviewIntervalSeconds);
+    assert.equal(combinedWake.data?.review_interval_wall_s,defaults.theater.reviewIntervalSeconds);
     assert.equal(tick.scheduled_review_due,true);assert.equal(tick.battlefield_delta.base_snapshot_sequence,30);
     assert.equal(tick.battlefield_delta.state_changes.set.objectives[0].reported_state,'failed');
     assert.equal(tick.triggering_events[0].state,'failed');assert.equal(live.chat.filter(l=>l.thread==='Theater'&&l.event==='agent_prompt'&&l.simulation_s===330).length,1);

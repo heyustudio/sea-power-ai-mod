@@ -113,9 +113,9 @@ function App(){
          <label>Reasoning<select onChange={e=>profile(role,{effort:e.currentTarget.value})}><For each={choices().find(m=>m.id===settings()[role].model)?.efforts}>{v=><option selected={settings()[role].effort===v}>{v}</option>}</For></select></label>
          <label>Working context preference<select onChange={e=>profile(role,{context:e.currentTarget.value as 'standard'|'long'})}><For each={['standard','long']}>{v=><option selected={settings()[role].context===v}>{v}</option>}</For></select></label>
          <small>Provider window: model-managed · {choices().find(m=>m.id===settings()[role].model)?.contextWindow.toLocaleString()} tokens (catalog).</small>
-         <label>Review interval (simulated seconds)<input type="number" min="1" step="1" required value={settings()[role].reviewIntervalSeconds||''} onInput={e=>profile(role,{reviewIntervalSeconds:e.currentTarget.valueAsNumber})}/></label>
+          <label>Review interval (real seconds)<input type="number" min="1" step="1" required value={settings()[role].reviewIntervalSeconds||''} onInput={e=>profile(role,{reviewIntervalSeconds:e.currentTarget.valueAsNumber})}/></label>
        </fieldset>}</For>
-       <p><small>Review intervals use the game clock. Saved profiles take effect on the next mission.</small></p>
+        <p><small>Routine reviews use wall time, independent of time compression. Event reviews can still happen sooner. Saved profiles take effect on the next mission.</small></p>
        <button class="primary" type="submit">Save profiles</button>
      </form>
    </Show>

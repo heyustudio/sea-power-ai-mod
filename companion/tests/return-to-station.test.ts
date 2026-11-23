@@ -17,7 +17,7 @@ test('delegated station return addresses only an eligible follower and observes 
       execution_profile_id:'fixture-profile',snapshot_sequence:seq,simulation_s:seq,simulation_rate:1,contacts:[],own_units:[leader,wing,peer].map(id=>({
         actor_id:id,formation_control:id===leader?2:3,navigation:{availability:2},maximum_waypoints:1,position:pt(0),owned_tasks_known:true,
         owned_tasks:owned&&id===wing?[{kind:1,task_id:taskId,state:2}]:[],cancel_own_task:{availability:2},
-        platform_controls:{waypoints:routes[id]},tactical_state:{formation_leader_id:leader,following_formation:id===wing?following:undefined,
+         platform_controls:{waypoints:routes[id]},tactical_state:{formation_leader_id:id===peer?'other-leader':leader,following_formation:id===wing?following:undefined,
           on_station:id===wing?onStation:undefined,native_actions:id===wing&&!advertised?[]:['return_to_station']}}))});
     await bridge.observation(snapshot(1,true));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);

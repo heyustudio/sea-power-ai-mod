@@ -76,6 +76,28 @@ public static class ContractValidation
         Finite(point.LatitudeDegrees) && Finite(point.LongitudeDegrees) &&
         point.LatitudeDegrees >= -90 && point.LatitudeDegrees <= 90 && point.LongitudeDegrees >= -180 && point.LongitudeDegrees <= 180;
 
+    private static bool RouteLeg(NativeRouteLeg? leg,string actor)
+    {
+        if (leg==null || leg.ExtensionData!=null || (leg.Point==null)==(leg.Relative==null) ||
+            (leg.Point!=null && !Point(leg.Point)) || (leg.Relative!=null && !ValidRelativeWaypoint(leg.Relative,actor)) ||
+            (leg.Speed!=null && leg.Speed is not ("stop" or "slow" or "half" or "standard" or "full" or "flank" or "reverse")) ||
+            (leg.Vertical!=null && leg.Vertical is not ("surface" or "periscope" or "shallow" or "above_layer" or "below_layer" or "deep" or "very_deep" or "very_low" or "low" or "medium" or "high" or "very_high" or "cruise" or "ceiling")) ||
+            (leg.AltitudeFeet is double alt && (!Finite(alt) || alt<0 || alt>100000 || leg.Relative!=null || leg.DepthFeet!=null || leg.Vertical!=null)) ||
+            (leg.DepthFeet is double depth && (!Finite(depth) || depth<0 || depth>10000 || leg.Relative!=null || leg.Vertical!=null)) ||
+            (leg.Posture!=null && leg.Posture is not ("hold" or "tight" or "free")) ||
+            (leg.TowedDuration is double duration && (leg.TowedSonar!=true || !Finite(duration) || duration<=0 || duration>86400)) ||
+            (leg.Finish!=null && leg.Finish is not ("return_to_base" or "return_to_station" or "refuel")) ||
+            (leg.Finish=="refuel" ? !Token(leg.TankerId)||leg.TankerId==actor : leg.TankerId!=null) ||
+            (leg.VisualTrackId!=null && !Token(leg.VisualTrackId))) return false;
+        var a=leg.Attack;if (a==null) return true;
+        if (leg.Point==null || a.ExtensionData!=null) return false;
+        if (a.Radius is double radius) return Finite(radius) && radius>0 && radius<=200 && Point(a.Point) &&
+            a.WeaponId==null && a.TrackId==null && a.Rounds==null && a.Salvo==null;
+        return Token(a.WeaponId) && a.Rounds is >=1 and <=MaximumPlatformRounds &&
+            (a.Salvo==null || a.Salvo is "per_launcher" or "per_target" or "total") &&
+            (a.TrackId!=null ? Token(a.TrackId) && a.Point==null : Point(a.Point));
+    }
+
     public static bool Capability(Availability availability, CapabilityReason reason)
     {
         switch (availability)
@@ -252,6 +274,26 @@ public static class ContractValidation
         if (!context.ControlledActorIds.Contains(command.ActorId)) return "foreign_actor";
         if (command.ActorId != context.ActorId) return "actor_context_mismatch";
         if (command.FormationMemberIds!=null) return "formation_settings_not_supported";
+        bool combineFormation=command.Kind==CommandKind.SetPlatformSetting && command.SettingId is "join-formation" or "merge-formation";
+        bool formationOrder=combineFormation || command.Kind==CommandKind.SetPlatformSetting && command.SettingId is "formation-mode" or "detach-formation" or "disband-formation";
+        bool refuel=command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="refuel-aircraft";
+        if(command.RouteLoop&&command.RouteLegs==null || command.TargetFormationRoster!=null&&!combineFormation ||
+            (combineFormation||refuel ? !Token(command.TargetActorId)||command.TargetActorId==command.ActorId||!context.ControlledActorIds.Contains(command.TargetActorId!) : command.TargetActorId!=null))return "unexpected_body";
+        if (command.RouteLegs==null && command.FormationRoster!=null && !formationOrder || command.RouteLegs!=null && command.Kind!=CommandKind.Navigate) return "unexpected_body";
+        if (command.FormationRoster is string[] roster)
+        {
+            var ids=new HashSet<string>(StringComparer.Ordinal);
+            if (roster.Length<1 || roster.Length>MaximumOwnUnits) return "invalid_formation_roster";
+            foreach (string id in roster) if (!Token(id) || !ids.Add(id) || !context.ControlledActorIds.Contains(id)) return "invalid_formation_roster";
+            if (!ids.Contains(command.ActorId)) return "invalid_formation_roster";
+        }
+        if(combineFormation)
+        {
+            var ids=new HashSet<string>(StringComparer.Ordinal);
+            if(command.TargetFormationRoster is not string[] other||other.Length<1||other.Length>MaximumOwnUnits)return "invalid_formation_roster";
+            foreach(string id in other)if(!Token(id)||!ids.Add(id)||!context.ControlledActorIds.Contains(id))return "invalid_formation_roster";
+            if(!ids.Contains(command.TargetActorId!)||ids.Contains(command.ActorId))return "invalid_formation_roster";
+        }
         if (command.RelativeWaypoint!=null && command.Kind!=CommandKind.Navigate) return "unexpected_body";
         if (command.SonobuoyWeaponId!=null && command.Kind!=CommandKind.Navigate) return "unexpected_body";
         if (command.MovementScope!=MovementScope.Unit && (command.MovementScope!=MovementScope.Formation ||
@@ -265,6 +307,28 @@ public static class ContractValidation
         switch (command.Kind)
         {
             case CommandKind.Navigate:
+                if (command.RouteLegs is NativeRouteLeg[] legs)
+                {
+                    if (!context.PlatformCommand || command.Waypoints!=null || command.RelativeWaypoint!=null || command.SonobuoyWeaponId!=null || command.SpeedKnots!=null ||
+                        command.NavigationPolicy!=NavigationPolicy.AllowNativeTacticalDeviations || legs.Length>MaximumWaypoints ||
+                        (command.TargetTaskId==null ? legs.Length==0 : !Token(command.TargetTaskId)) || command.RouteLoop&&legs.Length<2) return "invalid_native_route";
+                    if (command.TargetTaskId==null) {error=Action(context.Navigation);if(error!=null)return error;}
+                    else if (!context.ActorOwnedTaskIds.Contains(command.TargetTaskId)) return "foreign_task";
+                    if (!MovementAllowed(command,context) && command.TargetTaskId==null) return "unsupported_formation_control";
+                    if (command.MovementScope==MovementScope.Formation && command.FormationRoster==null) return "invalid_formation_roster";
+                    for (int i=0;i<legs.Length;i++)
+                    {
+                        var leg=legs[i];if (!RouteLeg(leg,command.ActorId) || leg.Started ||
+                            (leg.TankerId!=null&&!context.ControlledActorIds.Contains(leg.TankerId)) ||
+                            (command.RouteLoop&&(leg.Relative!=null||leg.Attack!=null||leg.Finish!=null||leg.VisualTrackId!=null)) ||
+                            (leg.Relative!=null && !context.ControlledActorIds.Contains(leg.Relative.ReferenceActorId)) ||
+                            (leg.Relative?.HoldStation==true && leg.Finish!=null || i<legs.Length-1 && (leg.Relative?.HoldStation==true || leg.Finish!=null))) return "invalid_native_route_leg";
+                        if (leg.VisualTrackId!=null && !context.EligibleEngagementTrackIds.Contains(leg.VisualTrackId) ||
+                            leg.Attack?.TrackId is string track && !context.EligibleEngagementTrackIds.Contains(track)) return "contact_not_permitted";
+                        if (leg.Attack?.WeaponId is string weapon && !context.ActorWeaponIds.Contains(weapon)) return "weapon_not_owned";
+                    }
+                    break;
+                }
                 error = Action(context.Navigation); if (error != null) return error;
                 if (!MovementAllowed(command,context)) return "unsupported_formation_control";
                 if (command.SonobuoyWeaponId!=null && (!context.PlatformCommand || !context.AircraftEngagement || command.MovementScope!=MovementScope.Unit ||
@@ -324,6 +388,8 @@ public static class ContractValidation
             case CommandKind.SetPlatformSetting:
                 if (!context.PlatformCommand) return "unsupported_action";
                 if (!Token(command.SettingId) || !Token(command.SettingValue)) return "invalid_platform_setting";
+                if ((formationOrder||refuel) && ((!combineFormation&&formationOrder||command.SettingId=="merge-formation")&&command.FormationRoster==null || (command.SettingId=="formation-mode" ?
+                    command.SettingValue is not ("local" or "follow_leader" or "synchronized") : command.SettingValue!="start"))) return "invalid_formation_order";
                 if (command.SettingId is "return-to-station" or "return-to-base" && command.SettingValue!="start") return "invalid_platform_setting";
                 if (launchAircraft && (!Token(command.AircraftId) || !Token(command.LoadoutId) || command.AircraftCount is null || command.AircraftCount<1 || command.AircraftCount>16)) return "invalid_aircraft_launch";
                 if (command.TargetTaskId!=null || command.SpeedKnots!=null || command.NavigationPolicy!=NavigationPolicy.Unspecified) return "unexpected_body";
@@ -427,6 +493,9 @@ public static class ContractValidation
                     (e.Phase!="queued" && e.Phase!="mount" && e.Phase!="in_flight"))))) return "invalid_native_engagements";
             if (unit.TacticalState?.ActivityReason is string activityReason &&
                 (!Token(unit.TacticalState.ActivityTargetTrackId) || (activityReason!="target_too_far" && activityReason!="target_too_close"))) return "invalid_activity_reason";
+            if (unit.TacticalState?.DamageState is string damage && damage is not ("undamaged" or "light" or "moderate" or "severe" or "critical" or "destroyed" or "unknown")) return "invalid_damage_state";
+            if (unit.TacticalState?.CriticalEffects is string[] effects && (effects.Length>3 ||
+                Array.Exists(effects,e=>e is not ("immobile" or "sinking" or "severe_fire")))) return "invalid_critical_effects";
             if (unit.SurfaceWeapons!=null)
             {
                 var inventory=unit.SurfaceWeapons;
@@ -452,6 +521,7 @@ public static class ContractValidation
                         (s.MaximumDeployKnots is double max && (!Finite(max) || max<0)) ||
                         (s.MinimumDeployKnots is double low && s.MaximumDeployKnots is double high && low>high)) return "invalid_platform_setting";
             }
+            if(unit.NativeRoute is NativeRouteLeg[] route && (route.Length>MaximumWaypoints || Array.Exists(route,leg=>!RouteLeg(leg,unit.ActorId)))) return "invalid_native_route";
             if (unit.EngageEstimate!=null && Eligible(unit.EngageEstimate) && (unit.SurfaceWeapons==null || !unit.SurfaceWeapons.Known || unit.SurfaceWeapons.RemainingRequestBudget==0)) return "unavailable_engagement_inventory";
             if (unit.EngageContact!=null && Eligible(unit.EngageContact) && (unit.SurfaceWeapons==null || !unit.SurfaceWeapons.Known || unit.SurfaceWeapons.RemainingRequestBudget==0)) return "unavailable_engagement_inventory";
             if (unit.Position != null && !Point(unit.Position)) return "invalid_own_position";

@@ -458,7 +458,7 @@ namespace SeaPower
         public ObjectBase? getHomeBase()=>HomeBase;
         public void setOrder(Order.Type type,ObjectBase? destination,bool display)
         {
-            if (display || type!=Order.Type.ReturnToBase) throw new Exception("wrong recovery order");
+            if (display || type is not (Order.Type.ReturnToBase or Order.Type.Refuel)) throw new Exception("wrong recovery order");
             CurrentOrder.Value!.OrderType=type;CurrentOrder.Value.Target=destination;
         }
         public bool _playerCommandOverride=false;
@@ -509,9 +509,19 @@ namespace SeaPower
     }
     public sealed class UnitFormation
     {
+        public enum ControlMode {Local,FollowLeader,Synchronized}
+        public ControlMode SelectedControlMode=ControlMode.FollowLeader;
         public Station? LeaderStation;
         public System.Collections.Generic.List<Station> Stations {get;}=new System.Collections.Generic.List<Station>();
         public Station? GetStationForUnit(ObjectBase actor)=>Stations.Find(s=>ReferenceEquals(s.UnitObject,actor));
+        public static bool CheckFormationJoin(ObjectBase a,ObjectBase b)=>a.GetType()==b.GetType();
+        public void AddUnit(ObjectBase actor,bool lead)
+        {
+            if(actor.Formation is UnitFormation other){if(ReferenceEquals(other.LeaderStation?.UnitObject,actor))other.Disband();else other.DetachUnit(actor);}
+            var station=new Station{UnitObject=actor};Stations.Add(station);actor.Formation=this;if(lead||LeaderStation==null)LeaderStation=station;
+        }
+        public void DetachUnit(ObjectBase actor){var s=GetStationForUnit(actor);Stations.Remove(s!);if(ReferenceEquals(s,LeaderStation))LeaderStation=Stations.Count>0?Stations[0]:null;actor.Formation=null;}
+        public void Disband(){foreach(var station in Stations)if(station.UnitObject!=null)station.UnitObject.Formation=null;Stations.Clear();LeaderStation=null;}
         public void MakeUnitActIndependently(ObjectBase actor)=>GetStationForUnit(actor)!.UnitActsIndependently.Value=true;
         public void ReturnToFormation(ObjectBase actor,bool display)
         {

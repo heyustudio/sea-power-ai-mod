@@ -16,7 +16,7 @@ export function activity(line:ChatLine){
   }
   if(line.event!=='agent_prompt')return;
   const events=Array.isArray(line.data?.triggering_events)?line.data.triggering_events as Row[]:[];
-  const scheduled=line.data?.review_interval_sim_s!=null||line.data?.sender==='Mission clock';
+  const scheduled=line.data?.review_interval_wall_s!=null||line.data?.review_interval_sim_s!=null||['Mission clock','Review clock'].includes(line.data?.sender);
   if(!events.length&&!scheduled&&line.data?.sender!=='Game events')return;
   return {title:scheduled?'Scheduled review':'Game events',context:events.length?`${events.length} ${events.length===1?'event':'events'}`:undefined,events};
 }
@@ -31,11 +31,12 @@ export function reviewText(text:string){
 
 export function eventFact(event:Row){
   const title=words(fact(event.kind)??'event');
+  const damage=event.kind==='own_unit_damage_changed';
   return {
     title:title[0].toUpperCase()+title.slice(1),
     subject:fact(event.name,event.label,event.track_id,event.actor_id,event.objective_id,event.report_kind),
-    change:fact(event.state,event.affiliation),
+    change:damage?fact(event.damage_state):fact(event.state,event.affiliation),
     at:typeof event.simulation_s==='number'?simClock(event.simulation_s):undefined,
-    body:fact(event.text,event.headline),
+    body:damage&&event.new_critical_effects?.length?event.new_critical_effects.map(words).join(', '):fact(event.text,event.headline),
   };
 }

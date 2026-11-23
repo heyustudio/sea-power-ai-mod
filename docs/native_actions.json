@@ -1,7 +1,7 @@
 {
   "catalog_version": 1,
   "game": {"version": "0.9.3", "build": 261116, "assembly": "Seapower-Scripts.dll", "sha256": "5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44", "mvid": "f8b0a944-adb6-4c08-bf6c-352196ebb729"},
-  "bridge_baseline": "Action paths through main 1f058e2 plus the waypoint sonobuoy implementation. Live evidence is recorded per action; the multiplayer cross-check is static only.",
+  "bridge_baseline": "Companion waypoint-v1 extends the previously verified platform orders. Live evidence is recorded per action; the multiplayer cross-check is static only.",
   "reference_audits": {
     "multiplayer": {
       "repository": "https://github.com/malfboi/SeaPowerMultiplayerMod",
@@ -121,10 +121,17 @@
     },
     {
       "id": "change_formation_membership", "family": "formation", "platforms": ["surface", "submarine", "fixed_wing", "helicopter"],
-      "arguments": {"actor_id": "owned_actor", "change": "join|detach", "formation_id?": "owned_formation"},
+      "arguments": {"actor_id": "owned_actor", "change": "join|detach|merge", "leader_id?": "owned_destination_leader"},
       "native": {"evidence": "inspected", "members": ["SeaPower.UnitFormation.CheckFormationJoin", "SeaPower.UnitFormation.AddUnitFromMenu", "SeaPower.UnitFormation.AddUnit", "SeaPower.UnitFormation.DetachUnit", "SeaPower.UnitFormation.CleanUpStation"], "notes": "The menu path checks join eligibility before calling AddUnit, which can create a station. The menu may also propose a separate formation merge. Detaching a leader may choose a new leader; cleanup can clear waypoints. Do not use the UI helper or assume an isolated unit move."},
       "effect": "Explicitly add or remove a formation assignment, distinct from an individual route.", "observe": ["owned roster", "leader", "station and task effects"],
-      "lifecycle": "No automatic detach for a follower waypoint, and no fabricated station after detach.", "bridge": {"operations": [], "evidence": {}}
+      "lifecycle": "No automatic detach for a follower waypoint. Leader detach and merge can rebuild routes; re-read membership before routing the successor.", "bridge": {"operations": ["detach_formation", "join_formation", "merge_formation"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound"}, "notes": "The two sides of a join or merge must have the same commander. Join takes an independent actor; merge takes the source leader."}
+    },
+    {
+      "id": "disband_formation", "family": "formation", "platforms": ["surface", "submarine", "fixed_wing", "helicopter"],
+      "arguments": {"actor_id": "owned_formation_leader"},
+      "native": {"evidence": "inspected", "members": ["SeaPower.UnitFormation.Disband"], "notes": "Native disband removes station membership and can rebuild relative follower routes."},
+      "effect": "Explicitly dissolve the owned native formation.", "observe": ["native membership", "remaining routes"],
+      "lifecycle": "The companion does not disband during ordinary roster changes.", "bridge": {"operations": ["disband_formation"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound"}}
     },
     {
       "id": "change_station", "family": "formation", "platforms": ["surface", "submarine", "fixed_wing", "helicopter"],
@@ -145,7 +152,7 @@
       "arguments": {"actor_id": "owned_formation_leader", "mode": "local|follow_leader|synchronized"},
       "native": {"evidence": "inspected", "members": ["SeaPower.UnitFormation.set_SelectedControlMode", "SeaPower.AttackAtWaypoint.AttackCalculations", "SeaPower.ObjectBase.SetWeaponStatus"], "notes": "The setter writes native mode and notifies listeners; attack and posture code consume the mode. It is not synonymous with the bridge's per-order movement_scope or a logical commander group."},
       "effect": "Native behavior mode is separate from the station pattern and logical group.", "observe": ["native mode"],
-      "lifecycle": "Catalog only. Unit-scoped companion controls continue to disable implicit propagation.", "bridge": {"operations": [], "evidence": {}}
+      "lifecycle": "Immediate unit settings remain unit-scoped. Settings attached to native waypoints use stock mode-dependent behavior.", "bridge": {"operations": ["set_formation_mode"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound"}}
     },
     {
       "id": "set_formation_pattern", "family": "formation", "platforms": ["surface", "submarine", "fixed_wing", "helicopter"],
@@ -303,11 +310,25 @@
       "bridge": {"operations": ["engage_point"], "evidence": {"surface": "offline", "fixed_wing": "offline", "helicopter": "offline"}}
     },
     {
-      "id": "attack_at_waypoint", "family": "weapons", "platforms": ["fixed_wing", "helicopter"],
-      "arguments": {"actor_id": "owned_airborne_actor", "destination": "owned_route_point", "target": "admitted_track_or_supported_point", "weapon_id": "owned_fitted_weapon"},
+      "id": "attack_at_waypoint", "family": "weapons", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground"],
+      "arguments": {"actor_id": "eligible_owned_mobile_actor", "destination": "owned_route_point", "target": "admitted_track_or_supported_point", "weapon_id": "owned_fitted_weapon", "salvo?": "per_launcher|per_target|total"},
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.SetAttackAtWaypointTask", "SeaPower.AttackAtWaypoint.OnUpdate", "SeaPower.AttackAtWaypoint.AttackCalculations", "SeaPower.UserRootNode.AddTask", "SeaPower.UserRootNode.DeleteTask"], "notes": "The installed 12-argument overload adds attackTargetRoles and attackTargetFilters beyond the 10-argument external patch. It returns an AttackAtWaypoint, appends or inserts it after an exact native task, and uses native trigger/weapon checks. Ordinary attack and sonobuoy-line UI callers reach this overload. A non-player branch explicitly enables attack of undetected targets; do not inherit that behavior for commander orders."},
-      "effect": "Candidate route-linked weapon or sonobuoy task; distinct from immediate point scheduling and a plain navigation waypoint.", "observe": ["exact route task insertion and trigger state", "owned launch or drop effect", "confirmed absence after exact cancellation"],
-      "lifecycle": "Verify exact-task deletion and route preservation before exposing it. Pending task removal is not a recall after a native launch. Do not copy Auto, broad target selection, or formation propagation without a separate controlled-side audit.", "bridge": {"operations": [], "evidence": {}}
+      "effect": "Queue a fitted weapon or sonobuoy on a native attack leg. Formation scope uses stock attack on eligible following members in non-Local mode, not individual bridge-issued engagements.", "observe": ["exact route task insertion", "route finish is not weapon launch", "separate owned weapon or drop evidence"],
+      "lifecycle": "Exact route cleanup never recalls a weapon. Target must resolve from the current side plot at admission. Native timing can differ from normal waypoint arrival.", "bridge": {"operations": ["plan_waypoints"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound"}}
+    },
+    {
+      "id": "auto_attack_area_at_waypoint", "family": "weapons", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground"],
+      "arguments": {"actor_id": "eligible_owned_mobile_actor", "destination": "owned_route_point", "area": "point_ref", "radius_nmi": "positive_number"},
+      "native": {"evidence": "inspected", "members": ["SeaPower.AttackAtWaypoint.OnUpdate", "SeaPower.AI.AutoAttackArea", "SeaPower.AI.GetAutoAttackWaypointMembers", "SeaPower.PlottingTable.VehicleForObject"], "notes": "Stock in-mission Auto, detected-only, no class or role filter. Detected-only requires a native side plot entry, not a fresh reported fix. Native radius uses actual positions; no actual position or candidate list is exported to the model."},
+      "effect": "Select and allocate targets once using the game's native area attack and fitted weapons.", "observe": ["admitted attack leg", "native engagement and launch events where observed"],
+      "lifecycle": "No continuous area patrol, no host retargeting or salvo fan-out. Never expose the undetected-target option in this profile.", "bridge": {"operations": ["plan_waypoints"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound"}}
+    },
+    {
+      "id": "configure_waypoint", "family": "movement", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground"],
+      "arguments": {"route_leg": "stock pace, vertical, sensors, posture, visual identification, recovery or station return"},
+      "native": {"evidence": "inspected", "members": ["SeaPower.GoToWaypointTask.OnExecute", "SeaPower.GoToWaypointTask.OnFinished", "SeaPower.GoToRelativePoint.CompleteWaypoint", "SeaPower.VisualActionTask.ExecuteCompletionOrder"], "notes": "Pace and applicable height state take effect on leg start; completion settings are distinct and may propagate under native formation behavior."},
+      "effect": "Attach fitted settings and completion orders to an owned native route instead of waking the model for each leg.", "observe": ["owned route legs", "waypoint finish", "later observed platform settings"],
+      "lifecycle": "A plan edit replaces only unstarted owned legs, not the current leg or external queue. Route-changing completion orders use stock semantics.", "bridge": {"operations": ["plan_waypoints"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound"}}
     },
     {
       "id": "drop_sonobuoy_at_waypoint", "family": "weapons", "platforms": ["fixed_wing", "helicopter"],
@@ -400,9 +421,16 @@
     {
       "id": "aerial_refuel", "family": "support", "platforms": ["fixed_wing"],
       "arguments": {"actor_id": "owned_receiver", "tanker_id": "owned_compatible_tanker"},
-      "native": {"evidence": "symbols", "members": ["SeaPower.RefuelTask.ValidateSetup", "SeaPower.RefuelTask.OnExecute", "SeaPower.AerialRefuelingEquipment.TryGetCompatibleSystem", "SeaPower.SupplySystem.CanAerialRefuel"], "notes": "Native queue and receiver approach exist. Resolve the stock Refuel order path and route/formation precedence before implementation. Emergency refuel is not the explicit action."},
+      "native": {"evidence": "inspected", "members": ["SeaPower.Order.setOrder", "SeaPower.RefuelTask.OnExecute", "SeaPower.AerialRefuelingEquipment.TryGetCompatibleSystem"], "notes": "Use stock Refuel order with explicit owned airborne tanker. The game manages rendezvous and receiver queue."},
       "effect": "Request compatible native tanker rendezvous/transfer.", "observe": ["receiver queue and station", "fuel amount change", "task completion"],
-      "lifecycle": "Do not edit fuel directly, override native flight safety or steal another receiver's station.", "bridge": {"operations": [], "evidence": {}}
+      "lifecycle": "Do not edit fuel directly or override native flight safety. This is not proof of fuel transferred.", "bridge": {"operations": ["refuel", "finish: refuel"], "evidence": {"fixed_wing": "offline"}}
+    },
+    {
+      "id": "route_loop", "family": "movement", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground"],
+      "arguments": {"loop": "true", "legs": "two to eight absolute navigation legs"},
+      "native": {"evidence": "inspected", "members": ["SeaPower.GoToWaypointTask.OnFinished", "SeaPower.UserRootNode.AddTask"], "notes": "The bridge retains the circuit and queues one native lap after confirmed completion. It does not implement steering."},
+      "effect": "Repeat a navigation circuit without model turns or repeated order submissions.", "observe": ["native_route_loop", "native waypoint arrivals"],
+      "lifecycle": "Stops on release, replacement, or interruption. No recursive or repeated engagement legs.", "bridge": {"operations": ["loop"], "evidence": {"fixed_wing": "offline", "surface": "bound", "submarine": "bound", "helicopter": "bound", "mobile_ground": "bound"}}
     },
     {
       "id": "set_supply_allowed", "family": "support", "platforms": ["surface", "mobile_ground", "installation"],

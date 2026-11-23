@@ -10,6 +10,7 @@ public static class PlatformControlChecks
     private static void Check(bool value,string label) {if (!value) throw new Exception("Platform controls: "+label);}
     public static void Run()
     {
+        NativeRouteChecks.Run();
         MultiUnit();
         FormationMovement();
         FittedControlsAcrossDomains();

@@ -20,7 +20,7 @@ internal sealed class NativeBattlefieldHooks
     private readonly NativeTakeoffObservation? takeoffs;
     private readonly bool dismiss;
     private readonly NativeMissionPopup popup;
-    private readonly MethodInfo launch,hit,blastHit,intercept,destruction,samed,ciwsed,failure,sonobuoyDeployment,waypointFinish;
+    private readonly MethodInfo launch,hit,blastHit,intercept,destruction,samed,ciwsed,failure,sonobuoyDeployment,waypointFinish,waypointUpdate,relativeUpdate,relativeFinish,attackUpdate,waypointStart,relativeStart;
     private bool ownHitsFromBlast;
     private readonly Queue<object> popupsToDismiss=new Queue<object>();
     private readonly Queue<MissionReport> published=new Queue<MissionReport>();
@@ -35,7 +35,11 @@ internal sealed class NativeBattlefieldHooks
         blastHit=Require(blast,"OnHitUnit");intercept=Require(blast,"OnHitWeapon");
         destruction=Require(game.GetType("SeaPower.ObjectBase",true)!,"destroyObject");
         sonobuoyDeployment=Require(game.GetType("SeaPower.Bomb",true)!,"DeploySonobuoy");
-        waypointFinish=Require(game.GetType("SeaPower.GoToWaypointTask",true)!,"OnFinished");
+        var waypoint=game.GetType("SeaPower.GoToWaypointTask",true)!;var relative=game.GetType("SeaPower.GoToRelativePoint",true)!;
+        waypointFinish=Require(waypoint,"OnFinished");waypointUpdate=Require(waypoint,"OnUpdate");
+        relativeFinish=Require(relative,"CompleteWaypoint");relativeUpdate=Require(relative,"OnUpdate");
+        waypointStart=Require(waypoint,"OnExecute");relativeStart=Require(relative,"OnExecute");
+        attackUpdate=Require(game.GetType("SeaPower.AttackAtWaypoint",true)!,"OnUpdate");
         popup=new NativeMissionPopup(game);
     }
     private static MethodInfo Require(Type type,string name)=>type.GetMethod(name,BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance|BindingFlags.Static)
@@ -62,6 +66,11 @@ internal sealed class NativeBattlefieldHooks
             Hook(samed,nameof(OnOwnIntercepted));Hook(ciwsed,nameof(OnOwnIntercepted));Hook(failure,nameof(OnWeaponFailure));
             Hook(sonobuoyDeployment,nameof(BeforeSonobuoyDeployment),true);Hook(sonobuoyDeployment,nameof(OnSonobuoyDeployment));
             Hook(waypointFinish,nameof(BeforeWaypointFinish),true);
+            Hook(relativeFinish,nameof(BeforeRelativeFinish),true);
+            Hook(waypointFinish,nameof(AfterWaypointFinish));Hook(relativeFinish,nameof(AfterWaypointFinish));
+            Hook(waypointUpdate,nameof(BeforeWaypointUpdate),true);Hook(relativeUpdate,nameof(BeforeWaypointUpdate),true);
+            Hook(waypointStart,nameof(BeforeWaypointStart),true);Hook(relativeStart,nameof(BeforeWaypointStart),true);
+            Hook(attackUpdate,nameof(BeforeAttackWaypointUpdate),true);
             if(landings!=null)foreach(var exit in landings.Exits){Hook(exit,nameof(BeforeLandingExit),true);Hook(exit,nameof(AfterLandingExit));}
             if(takeoffs!=null)foreach(var exit in takeoffs.Exits){Hook(exit,nameof(BeforeTakeoffExit),true);Hook(exit,nameof(AfterTakeoffExit));}
         }
@@ -74,7 +83,7 @@ internal sealed class NativeBattlefieldHooks
     }
     public void Capture(ObservationEnvelope row)
     {
-        telemetry?.Capture(row);
+        telemetry?.Capture(row,navigation);
         if (published.Count>0)
         {
             var reports=new List<MissionReport>(row.MissionReports ?? Array.Empty<MissionReport>());reports.AddRange(published);
@@ -137,6 +146,18 @@ internal sealed class NativeBattlefieldHooks
     private static void OnSonobuoyDeployment(object __instance,bool __state)
     {if (!__state) Try(h=>h.telemetry?.RecordSonobuoyDeployment(__instance));}
     private static void BeforeWaypointFinish(object __instance)=>Try(h=>h.telemetry?.RecordWaypointFinish(__instance,h.navigation));
+    private static void BeforeRelativeFinish(object __instance)=>Try(h=>{if(h.navigation.IsPlannedWaypoint(__instance))h.telemetry?.RecordWaypointFinish(__instance,h.navigation);});
+    private static void AfterWaypointFinish(object __instance)=>Try(h=>h.navigation.FinishPlannedRefuel(__instance));
+    private static bool BeforeWaypointUpdate(object __instance)=>AllowWaypoint(__instance,false);
+    private static bool BeforeWaypointStart(object __instance)=>AllowWaypoint(__instance,false,starting:true);
+    private static bool BeforeAttackWaypointUpdate(object __instance)=>AllowWaypoint(__instance,true);
+    private static bool AllowWaypoint(object task,bool attack,bool starting=false)
+    {
+        var hooks=active;if(hooks==null || !hooks.navigation.IsPlannedWaypoint(task))return true;
+        bool allowed=false;
+        Try(h=>allowed=attack?h.navigation.AllowPlannedWaypointAttack(task):h.navigation.AllowPlannedWaypointUpdate(task,starting));
+        return allowed;
+    }
     private static void BeforeLandingExit(object __instance,out string? __state)
     {
         string? actor=null;Try(h=>actor=h.landings?.FinishedOwnedActor(__instance));__state=actor;
