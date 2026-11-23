@@ -73,7 +73,10 @@ public static class SurfaceCommandBrokerChecks
             !SurfaceCommandBroker.AllowsCommandRate(5,2) &&
             !SurfaceCommandBroker.AllowsCommandRate(10,5) && !SurfaceCommandBroker.AllowsCommandRate(20,10),
             "unapproved native compression cannot apply queued work");
-        foreach (int rate in new[]{5,10})
+        foreach (float rate in new[]{.1f,.2f,.5f,1,2,3,5,10,20,30,50,100,200,300,500,1000,2000,3000,5000})
+            Check(SurfaceCommandBroker.AllowsCompanionCommandRate(rate),"companion admits each stock compression step");
+        Check(!SurfaceCommandBroker.AllowsCompanionCommandRate(5001) && !SurfaceCommandBroker.AllowsCompanionCommandRate(double.NaN),"invalid compression is not admitted");
+        foreach (int rate in new[]{5,10,100,5000})
         {
             var (ship,source,broker,snapshot)=World();var command=Command(snapshot);
             command.ValidUntilSimulationSeconds=snapshot.SimulationSeconds+30;
@@ -83,6 +86,18 @@ public static class SurfaceCommandBrokerChecks
                 update!.Stage==FeedbackStage.Rejected && update.ReasonCode=="invalid_expiry" && ship._userRoot.AddCalls==0,
                 "native simulation expiration still wins while the snapshot is wall-clock fresh at the accelerated rate");
         }
+        var (escort,reader,queue,frame)=World();
+        SeaPower.GameTime.TimeCompression=5001;
+        Check(Submit(queue,Command(frame,"rate-crossed")).Stage==FeedbackStage.Queued &&
+            queue.ApplyNext(1250,SurfaceCommandBroker.AllowsCompanionCommandRate(reader.CurrentSimulationRate)) &&
+            queue.TryTakeFeedback(out var rejected) && rejected!.Stage==FeedbackStage.Rejected && rejected.ReasonCode=="unsupported_time_compression" && escort._userRoot.AddCalls==0,
+            "rate change before execution rejects queued command without mutation");
+        SeaPower.GameTime.TimeCompression=100;
+        Check(!queue.ApplyNext(1500,SurfaceCommandBroker.AllowsCompanionCommandRate(reader.CurrentSimulationRate)) &&
+            Submit(queue,Command(frame,"fresh-100x"),1501).Stage==FeedbackStage.Queued &&
+            queue.ApplyNext(1750,SurfaceCommandBroker.AllowsCompanionCommandRate(reader.CurrentSimulationRate)) &&
+            queue.TryTakeFeedback(out var applied) && applied!.Stage==FeedbackStage.TaskAdmitted && escort._userRoot.AddCalls==1,
+            "a still-fresh order can apply at high compression, without replaying the rejected command");
     }
 
     public static void Run()

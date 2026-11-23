@@ -169,6 +169,7 @@ public sealed partial class NativeSurfaceNavigation
         {reason="native_running_leg_scope_changed";return false;}
 
         var prepared=new List<(NativeRouteLeg Leg,object? Absolute,NativePlayerObservationSource.ActorCleanupAuthority? Anchor,object? Target,object? TargetPoint,object? Visual,string? Ammo)>();
+        Dictionary<string,int>? buoyRemaining=null;
         foreach (var leg in legs)
         {
             if ((leg.Vertical!=null && (leg.Relative!=null || (SubDepth(leg.Vertical) ? !submarine.IsInstanceOfType(actor) : !source.IsAircraft(actor)))) ||
@@ -197,8 +198,22 @@ public sealed partial class NativeSurfaceNavigation
                 else if (attack.Point!=null) targetPoint=MakePoint(attack.Point);
                 if (attack.WeaponId is string weapon)
                 {
-                    if (stores==null || !stores.TryResolveWaypointWeapon(command.SceneGeneration,command.ActorId,weapon,attack.Rounds!.Value,target!=null,out ammo))
+                    if (stores==null || !stores.TryResolveWaypointWeapon(command.SceneGeneration,command.ActorId,weapon,attack.Rounds!.Value,target!=null,out ammo,out var stock))
                     {reason="route_weapon_unavailable";return false;}
+                    if (stock is int onBoard)
+                    {
+                        buoyRemaining??=new Dictionary<string,int>(StringComparer.Ordinal);
+                        if (!buoyRemaining.TryGetValue(ammo!,out int remaining))
+                        {
+                            remaining=onBoard;
+                            for (int j=0;j<links.Count;j++)
+                                if (TaskAt(links,j) is object existing && !replaceable.Exists(x=>ReferenceEquals(x.Task,existing)))
+                                    remaining-=routeBinding.PendingDrops(existing,ammo!);
+                        }
+                        remaining-=attack.Rounds.Value;
+                        if (remaining<0) {reason="route_sonobuoy_stock_exceeded";return false;}
+                        buoyRemaining[ammo!]=remaining;
+                    }
                 }
                 else ammo="Auto";
             }

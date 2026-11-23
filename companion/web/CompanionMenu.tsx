@@ -1,0 +1,39 @@
+import {createSignal,Show} from 'solid-js';
+import {Ellipsis,RotateCw,Square} from 'lucide-solid';
+
+async function waitForReplacement(instance:string){
+  const deadline=performance.now()+20000;
+  while(performance.now()<deadline){
+    try{
+      const r=await fetch('/api/health',{cache:'no-store',signal:AbortSignal.timeout(1200)});
+      const current=r.headers.get('X-Companion-Instance');
+      if(r.ok&&current&&current!==instance)return;
+    }catch{/* The old backend has stopped; the replacement may not be listening yet. */}
+    await new Promise<void>(ok=>setTimeout(ok,350));
+  }
+  throw Error('The companion did not come back in time. Reopen it from the launcher if needed.');
+}
+
+export function CompanionMenu(props:{onStop:()=>void}){
+  let menu!:HTMLDivElement;
+  const [busy,setBusy]=createSignal(false),[notice,setNotice]=createSignal(''),[error,setError]=createSignal(false);
+  async function act(action:'restart'|'stop'){
+    setBusy(true);setError(false);setNotice(action==='restart'?'Restarting companion…':'Stopping companion…');menu.hidePopover();
+    try{
+      const r=await fetch(`/api/companion/${action}`,{method:'POST',signal:AbortSignal.timeout(5000)});
+      if(r.status===405||r.status===404)throw Error('This backend predates the menu. Stop it and reopen the companion once to enable these controls.');
+      if(!r.ok)throw Error(await r.text()||'Companion request failed');
+      if(action==='stop'){props.onStop();window.close();return;}
+      const {instance}=await r.json();
+      await waitForReplacement(instance);window.location.reload();
+    }catch(e){setError(true);setNotice(e instanceof Error?e.message:'Companion request failed');setBusy(false);}
+  }
+  return <>
+    <button class="icon-button menu-toggle" type="button" title="Companion menu" aria-label="Companion menu" popovertarget="companion-menu" disabled={busy()}><Ellipsis aria-hidden="true"/></button>
+    <div id="companion-menu" class="companion-menu" popover="auto" ref={menu}>
+      <button type="button" onClick={()=>void act('restart')}><RotateCw aria-hidden="true"/>Restart</button>
+      <button type="button" onClick={()=>void act('stop')}><Square aria-hidden="true"/>Stop</button>
+    </div>
+    <Show when={notice()}><p class="companion-notice" role={error()?'alert':'status'}>{notice()}</p></Show>
+  </>;
+}

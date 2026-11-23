@@ -325,11 +325,19 @@ public sealed class ContactObservation : StrictMessage
 }
 
 [DataContract]
+public sealed class MissionClock : StrictMessage
+{
+    [DataMember(Name="zulu_at_zero_s",IsRequired=true)] public long ZuluAtZeroSeconds {get;set;}
+    [DataMember(Name="local_offset_hours",EmitDefaultValue=false)] public int? LocalOffsetHours {get;set;}
+}
+
+[DataContract]
 public sealed class ObservationEnvelope : StampedMessage
 {
     [DataMember(Name = "snapshot_sequence", IsRequired = true)] public long SnapshotSequence { get; set; }
     [DataMember(Name = "simulation_s", IsRequired = true)] public double SimulationSeconds { get; set; }
     [DataMember(Name = "simulation_rate", IsRequired = true)] public double SimulationRate { get; set; }
+    [DataMember(Name="mission_clock",EmitDefaultValue=false)] public MissionClock? MissionClock {get;set;}
     [DataMember(Name = "lane", IsRequired = true)] public ObservationLane Lane { get; set; }
     [DataMember(Name = "own_units", IsRequired = true)] public OwnUnitObservation[] OwnUnits { get; set; } = Array.Empty<OwnUnitObservation>();
     [DataMember(Name = "contacts", IsRequired = true)] public ContactObservation[] Contacts { get; set; } = Array.Empty<ContactObservation>();

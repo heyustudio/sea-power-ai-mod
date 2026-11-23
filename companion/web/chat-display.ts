@@ -10,11 +10,6 @@ export function taskFeedColors(threads:Iterable<string>){
   return colors;
 }
 
-export function simClock(t:number){
-  const s=Math.floor(Math.abs(t)),h=Math.floor(s/3600),m=Math.floor(s/60)%60;
-  return `${t<0?'−':''}${h?`${h}:${String(m).padStart(2,'0')}`:m}:${String(s%60).padStart(2,'0')}`;
-}
-
 function fact(...values:unknown[]){return values.find(v=>typeof v==='string'&&v.trim()) as string|undefined;}
 function words(key:string){return key.replaceAll('_',' ');}
 
@@ -44,7 +39,7 @@ export function eventFact(event:Row){
     title:title[0].toUpperCase()+title.slice(1),
     subject:fact(event.name,event.label,event.track_id,event.actor_id,event.objective_id,event.report_kind),
     change:damage?fact(event.damage_state):fact(event.state,event.affiliation),
-    at:typeof event.simulation_s==='number'?simClock(event.simulation_s):undefined,
+    at:Number.isFinite(event.simulation_s)?event.simulation_s as number:undefined,
     body:damage&&event.new_critical_effects?.length?event.new_critical_effects.map(words).join(', '):fact(event.text,event.headline),
   };
 }

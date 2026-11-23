@@ -53,6 +53,21 @@ namespace SeaPowerAi.Experiment.Tests
             SeaPower.GameTime.missionElapsedTime=1;Check(Match(nextSource.Capture())!=Match(first),"rewind starts a new companion match");
             var newSide=World();Check(!ReferenceEquals(side,newSide) && Match(Connect("link-c").Capture())!=Match(first),"reloading the same scenario does not resume its old match");
         }
+        private static void MissionClock()
+        {
+            World();var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"clock-link",companionIdentity:new CompanionMatchIdentity());
+            Check(source.Capture().Observation!.MissionClock==null,"absent environment leaves the display clock unknown");
+            SeaPower.Singleton<SeaPower.Environment>._instance=new SeaPower.Environment {DateTime=new DateTime(1987,4,30,22,10,30),
+                Seconds=30.25f,TimeZoneAdjustedHour=1,TimeZoneAdjustedDay=1};
+            try
+            {
+                SeaPower.GameTime.missionElapsedTime=30.25;
+                var row=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(source.Capture().Observation!));
+                Check(row.MissionClock?.ZuluAtZeroSeconds==new DateTimeOffset(1987,4,30,22,10,0,TimeSpan.Zero).ToUnixTimeSeconds() &&
+                    row.MissionClock.LocalOffsetHours==3,"scenario clock keeps its Zulu origin and native offset across midnight and on the wire");
+            }
+            finally {SeaPower.Singleton<SeaPower.Environment>._instance=null;}
+        }
         private static void CaptureFailureDiagnostics()
         {
             var side=World();var identity=new CompanionMatchIdentity();
@@ -96,6 +111,7 @@ namespace SeaPowerAi.Experiment.Tests
         public static void Run()
         {
             CompanionReconnect();
+            MissionClock();
             CaptureFailureDiagnostics();
             OwnSpeedDuringRecovery();
             var side=World();var source=Source();var result=source.Capture();var observation=result.Observation!;
@@ -302,6 +318,7 @@ namespace SeaPower
     public sealed class BoolValue {public bool Value {get;set;}}
     public class Singleton<T> where T : class
     {
+        public static T? _instance;
         public static bool Exists=true;
         public static bool InstanceExists(bool log) => log ? throw new Exception("must not enable native debug logging") : Exists;
         public static T Instance => !Exists ? throw new Exception("must not create a singleton") : typeof(T)==typeof(UnitMetadataProvider) ? (T)(object)UnitMetadataProvider.Fixture :
@@ -378,6 +395,13 @@ namespace SeaPower
         public static bool Paused {get;set;}
         public static float missionSessionTime=0;
         public static bool IsPaused()=>Paused;
+    }
+    public sealed class Environment
+    {
+        public DateTime DateTime {get;set;}
+        public float Seconds {get;set;}
+        public int TimeZoneAdjustedHour {get;set;}
+        public int TimeZoneAdjustedDay {get;set;}
     }
     public sealed class Taskforce
     {

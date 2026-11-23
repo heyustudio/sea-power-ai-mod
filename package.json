@@ -6,6 +6,7 @@
   "engines": { "node": ">=22.19.0" },
   "scripts": {
     "bridge": "node --experimental-strip-types companion/host/setup-bridge.ts",
+    "desktop:install": "node --experimental-strip-types companion/host/setup-desktop.ts",
     "copilot:login": "node --experimental-strip-types companion/host/login.ts",
     "copilot:probe": "node --experimental-strip-types companion/host/probe.ts",
     "build": "tsc --noEmit && vite build",

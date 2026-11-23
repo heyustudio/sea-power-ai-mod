@@ -15,7 +15,7 @@ public sealed partial class NativeSurfaceNavigation
         private readonly Type aircraft,refuelSystem;
         private readonly object refuel;
         private readonly Member aircraftInFlight,parameters,equipment,canTanker,canReceive,currentOrder,orderValue,orderType;
-        private readonly Member weaponStatus,plotTarget,stations,leaderStation,stationUnit,mode,attackTriggered,waypointPosition;
+        private readonly Member weaponStatus,plotTarget,stations,leaderStation,stationUnit,mode,attackTriggered,waypointPosition,attackAmmo,attackCount;
         private readonly Member airRadar,surfaceRadar,sonar,tow;
         private readonly Parameter speed;
         private readonly FieldInfo towedDuration;
@@ -52,6 +52,7 @@ public sealed partial class NativeSurfaceNavigation
             currentOrder=Bind(actor,"CurrentOrder");orderValue=Bind(currentOrder.ValueType,"Value");orderType=Bind(orderValue.ValueType,"OrderType");
             plotTarget=Bind(game.GetType("SeaPower.Vehicle",true)!,"Object");
             attackTriggered=Bind(attackType,"_isEngageTriggered");
+            attackAmmo=Bind(attackType,"_ammunitionName");attackCount=Bind(attackType,"_salvo");
             weaponStatus=Bind(visual,"_setWeaponStatus");airRadar=Bind(visual,"_setAirSearchRadars");surfaceRadar=Bind(visual,"_setSurfaceSearchRadars");
             sonar=Bind(visual,"_setActiveSonars");tow=Bind(visual,"_setTowedSonars");towedDuration=Field(visual,"_towedSonarsEnabledTime");
             speed=new Parameter(visual,"_speedState");
@@ -61,6 +62,7 @@ public sealed partial class NativeSurfaceNavigation
         private static MethodInfo Require(Type type,string name)=>type.GetMethod(name,Type.EmptyTypes) ?? throw new MissingMethodException(type.FullName,name);
         public bool IsAttack(object task)=>task.GetType()==attackType;
         public bool Triggered(object task)=>(bool)attackTriggered.Read(task)!;
+        public int PendingDrops(object task,string ammo)=>IsAttack(task)&&!Triggered(task)&&Equals(attackAmmo.Read(task),ammo)?(int)attackCount.Read(task)!:0;
         public double Height(double feet)=>(float)feetToUnity.Invoke(null,new object[]{(float)feet})!;
         public bool IsLocal(object group)=>Convert.ToInt32(mode.Read(group))==0;
         public string? Mode(object? group)=>group==null?null:Convert.ToInt32(mode.Read(group)) switch {0=>"local",1=>"follow_leader",2=>"synchronized",_=>null};

@@ -198,6 +198,7 @@ namespace SeaPower
         public float Radius;
         public ObjectBase? Target;
         public string _ammunitionName="";
+        public int _salvo;
     }
     public partial class ObjectBase
     {
@@ -205,10 +206,10 @@ namespace SeaPower
             int count,VisualActionTask? after,EngageTask.SalvoType salvo,float radius,bool formation,bool detectedOnly,string? roles,string? filters)
         {
             bool buoy=ammo!="Auto"&&AmmunitionNameToAmmunitionDictionary[ammo]._ap._subType==Ammunition.Type.Sonobuoy;
-            if (buoy && (target!=null || count!=1 || after!=null || salvo!=EngageTask.SalvoType.PerLauncher || radius!=0 || formation || !detectedOnly ||
+            if (buoy && (target!=null || count!=1 || salvo!=EngageTask.SalvoType.PerLauncher || radius!=0 || formation || !detectedOnly ||
                 roles!=null || filters!=null || drop.Latitude!=waypoint.Latitude || drop.Longitude!=waypoint.Longitude))
                 throw new InvalidOperationException("unexpected drop task operands");
-            var task=new AttackAtWaypoint {_baseObject=this,_ammunitionName=ammo,_isSonobouyDrop=buoy,FormationAttack=formation,DetectedOnly=detectedOnly,Radius=radius,Target=target};
+            var task=new AttackAtWaypoint {_baseObject=this,_ammunitionName=ammo,_salvo=count,_isSonobouyDrop=buoy,FormationAttack=formation,DetectedOnly=detectedOnly,Radius=radius,Target=target};
             task._waypointGeoPos.value=waypoint;task._setCourse.value=task._setTurn.value=task._toCurrentPosition.value=false;
             if(after==null)_userRoot.AddTask(task);else _userRoot.AddTask(task,after);
             return task;

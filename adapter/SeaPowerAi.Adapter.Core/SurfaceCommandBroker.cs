@@ -16,6 +16,9 @@ namespace SeaPowerAi.Adapter.Core;
 public sealed class SurfaceCommandBroker
 {
     public const int MaximumRetainedSnapshots=16;
+    public const int MaximumCompanionSimulationRate=5000; // Highest step in this game's GameTime selector.
+
+    public static bool AllowsCompanionCommandRate(double rate)=>rate>=0 && rate<=MaximumCompanionSimulationRate;
 
     public static bool AllowsCommandRate(double rate,int maximumRate)=>rate switch
     {
@@ -231,7 +234,7 @@ public sealed class SurfaceCommandBroker
         }
     }
 
-    public bool ApplyNext(long nowMs)
+    public bool ApplyNext(long nowMs,bool rateAllowed=true)
     {
         Thread(ref mainThread);Entry entry;Retained current;string? rejection;
         lock (gate)
@@ -239,7 +242,8 @@ public sealed class SurfaceCommandBroker
             // Reserve reliable feedback capacity BEFORE a native mutation, never drop an outcome.
             if (applying || pending.Count==0 || feedback.Count==ContractValidation.MaximumCommandQueue || latest==null) return false;
             applying=true;entry=pending.Dequeue();current=latest;
-            rejection=stopping ? "stopped_before_native_admission" : ContractValidation.Command(entry.Command,Context(entry.Command,current,entry.CapturedWall,nowMs));
+            rejection=stopping ? "stopped_before_native_admission" : !rateAllowed ? "unsupported_time_compression" :
+                ContractValidation.Command(entry.Command,Context(entry.Command,current,entry.CapturedWall,nowMs));
         }
         CommandFeedback result=Outcome(entry.Command,FeedbackStage.Rejected,"native_application_not_completed",current.Simulation);
         try

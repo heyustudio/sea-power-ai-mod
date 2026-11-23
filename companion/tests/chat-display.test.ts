@@ -19,7 +19,7 @@ test('event disclosures use recorded facts and keep unfamiliar input text intact
   const event={kind:'objective_changed',name:'Survey harbor',state:'complete',simulation_s:74};
   const display=activity({...prompt,data:{sender:'Game events',triggering_events:[event]}});
   assert.equal(display?.context,'1 event');
-  assert.deepEqual(display?.events?.map(eventFact),[{title:'Objective changed',subject:'Survey harbor',change:'complete',at:'1:14',body:undefined}]);
+  assert.deepEqual(display?.events?.map(eventFact),[{title:'Objective changed',subject:'Survey harbor',change:'complete',at:74,body:undefined}]);
   assert.deepEqual(reviewText(prompt.text),{heading:'Check the current report.',packet:{scheduled_review_due:false}});
   assert.deepEqual(reviewText('An older input\nthat is not a packet'),{heading:'An older input\nthat is not a packet'});
 });

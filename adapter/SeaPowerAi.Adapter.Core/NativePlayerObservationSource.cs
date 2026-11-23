@@ -50,9 +50,11 @@ public sealed class NativePlayerObservationSource
     private readonly string profileNamespace;
     private readonly bool allowSurfaceCommands;
     private readonly CompanionMatchIdentity? companionIdentity;
+    private readonly int maximumCommandRate;
     private readonly PlayerMissionObjectivesReader? objectiveReader;
     private readonly NativeMissionBriefingReader? briefingReader;
     private readonly NativeMissionAreasReader? areaReader;
+    private readonly NativeMissionClockReader? clockReader;
     private long objectiveGeneration;
     private long objectiveRevision,briefingRevision,areaRevision;
     private MissionAreas? missionAreas;
@@ -85,10 +87,12 @@ public sealed class NativePlayerObservationSource
 
     // The complete native read allowlist is resolved once. In particular there is NO binding for
     // Vehicle.Object/BaseObject/RealUnityPosition, Track.TrueTargetPosition, hidden targets or scripts.
-    public NativePlayerObservationSource(Assembly game, string sessionId,bool allowSurfaceCommands=false,bool capturePlayerObjectives=false,bool captureMissionBriefing=false,string? surfaceEngagementMode=null,bool enableRadioIdentification=false,CompanionMatchIdentity? companionIdentity=null)
+    public NativePlayerObservationSource(Assembly game, string sessionId,bool allowSurfaceCommands=false,bool capturePlayerObjectives=false,bool captureMissionBriefing=false,string? surfaceEngagementMode=null,bool enableRadioIdentification=false,CompanionMatchIdentity? companionIdentity=null,int maximumCommandRate=10)
     {
         session=sessionId;
         this.companionIdentity=companionIdentity;
+        this.maximumCommandRate=maximumCommandRate;
+        if (companionIdentity!=null) clockReader=new NativeMissionClockReader(game);
         this.allowSurfaceCommands=allowSurfaceCommands;
         if (enableRadioIdentification && !allowSurfaceCommands) throw new ArgumentException("radio_requires_explicit_command_profile");
         RadioIdentificationEnabled=enableRadioIdentification;
@@ -126,7 +130,11 @@ public sealed class NativePlayerObservationSource
         motion=new PlayerPlotMotionReader(game);
         ownIdentity=new NativeOwnUnitIdentityReader(game);
         if (capturePlayerObjectives) objectiveReader=new PlayerMissionObjectivesReader(game);
-        if (captureMissionBriefing) {briefingReader=new NativeMissionBriefingReader(game);areaReader=new NativeMissionAreasReader(game);}
+        if (captureMissionBriefing) {
+            briefingReader=new NativeMissionBriefingReader(game);
+            // Legacy runners validate the older area shape strictly.
+            areaReader=new NativeMissionAreasReader(game,includeRadius:companionIdentity!=null);
+        }
     }
 
     private static Type Type(Assembly assembly, string name) => assembly.GetType("SeaPower."+name,true)!;
@@ -427,7 +435,11 @@ public sealed class NativePlayerObservationSource
             {
                 var settings=new List<NativeSetting>(profile.NativeSettings);
                 settings.Add(new NativeSetting{Code="companion_match_id",Known=true,Value=companionIdentity.MatchId});
-                if (ownedPlatform) settings.Add(new NativeSetting{Code="native_route",Known=true,Value="waypoint-v1"});
+                 if (ownedPlatform)
+                 {
+                     settings.Add(new NativeSetting{Code="native_route",Known=true,Value="waypoint-v1"});
+                     settings.Add(new NativeSetting{Code="command_max_simulation_rate",Known=true,Value=maximumCommandRate.ToString(CultureInfo.InvariantCulture)});
+                 }
                 profile.NativeSettings=settings.ToArray();
             }
             if (ownedPlatform || surfaceCommandActorIds.Length>0)
@@ -554,7 +566,7 @@ public sealed class NativePlayerObservationSource
             ObjectiveGeneration=objectiveGeneration,ExecutionProfileId=profile.ProfileId,SnapshotSequence=(sequence=companionIdentity?.NextSequence()??checked(sequence+1)),PlayerObjectives=playerObjectives,
              MissionBriefing=missionBriefing,MissionReports=briefingReader?.ReleasedIntelligence(),
             MissionAreas=missionAreas,
-            SimulationSeconds=seconds,SimulationRate=rate,Lane=ObservationLane.ControlledSideKnowledge,
+             SimulationSeconds=seconds,SimulationRate=rate,MissionClock=clockReader?.Capture(seconds),Lane=ObservationLane.ControlledSideKnowledge,
             OwnUnits=ownRecords.ToArray(),Contacts=contacts.ToArray()};
         return new PlayerCapture(CaptureState.Snapshot,"player_plot",generation,observation,profile,diagnostics.ToArray());
     }

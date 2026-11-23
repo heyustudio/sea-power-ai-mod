@@ -1,4 +1,4 @@
-import { batch, createEffect, createMemo, createSignal, For, Show, onCleanup, onMount } from 'solid-js';
+import { batch, createEffect, createMemo, createSignal, For, Show, onCleanup, onMount, untrack } from 'solid-js';
 import { render } from 'solid-js/web';
 import {Map as MapIcon, Maximize, Minimize, Focus, CircleHelp, Play, Pause, ChevronLeft, ChevronRight} from 'lucide-solid';
 import { chart } from './chart.ts';
@@ -7,8 +7,9 @@ import type { Mark, Plot, Row } from '../shared/replay.ts';
 import type {Choice,Settings,Role} from '../shared/settings.ts';
 import './style.css';
 import './ntds.css';
+import commanderIcon from './icons/commander.svg?raw';
 import {ntdsGlyph} from '../shared/ntds.ts';
-import {colors,snapshotPlot} from '../shared/replay.ts';
+import {at,colors,snapshotPlot} from '../shared/replay.ts';
 import {focusPlots,type Ownership} from '../shared/ownership.ts';
 import type {LiveState} from '../host/live.ts';
 import {mergeChatHistory,updateChat,type ChatLine} from '../shared/chat.ts';
@@ -17,14 +18,16 @@ import {ReplayFeed} from './ReplayFeed.tsx';
 import {ActionCatalog} from './ActionCatalog.tsx';
 import {defaultAccent,SettingsPage} from './SettingsPage.tsx';
 import {profileAutoSave,type SaveStatus} from './profile-save.ts';
-import {simClock as clock} from './chat-display.ts';
+import {clockModes,clockName,formatMissionTime,readMissionClock,sameMissionClock,type ClockMode,type ClockChange,type MissionClock} from '../shared/mission-clock.ts';
 import {IconButton} from './IconButton.tsx';
+import {CompanionMenu} from './CompanionMenu.tsx';
 import {TrackCard} from './TrackCard.tsx';
 import type {DisplayMotion} from '../shared/contact-motion.ts';
 import {unitInventory,type UnitInventory} from '../shared/unit-inventory.ts';
 
 const pages=[['live','Live'],['replays','Replays'],['settings','Settings'],['catalog','Catalog']] as const;
 const accentKey='sea-power.accent';
+const clockKey='sea-power.clock-mode';
 type Page=typeof pages[number][0];
 const phaseLabel={waiting:'Waiting for game',menu:'Game menu',selected:'Scenario selected',briefing:'Briefing',live:'Live',paused:'Paused',disconnected:'Disconnected'};
 const speeds=[1,2,3,5,10];
@@ -35,7 +38,14 @@ function SymbolKey(){
       <div><i aria-hidden="true" style={{color:colors.friendly}}>{ntdsGlyph('surface','friendly',undefined,true)}</i>Own surface formation leader</div>
     </div></details>;
 }
-function App(){
+function ClockButton(props:{text:string;mode:ClockMode;modes:readonly ClockMode[];onChange:(mode:ClockMode)=>void}){
+  const next=()=>props.modes[(props.modes.indexOf(props.mode)+1)%props.modes.length];
+  const hint=()=>`${clockName[props.mode]} · Switch to ${clockName[next()].toLowerCase()}`;
+  return <Show when={props.modes.length>1} fallback={<time title="Only elapsed time is available">{props.text}</time>}>
+    <button class="clock-switch" type="button" title={hint()} aria-label={`${props.text} · ${hint()}`} onClick={()=>props.onChange(next())}><time>{props.text}</time></button>
+  </Show>;
+}
+function Workspace(props:{onStop:()=>void}){
   let node!:HTMLDivElement,fileInput!:HTMLInputElement,tacviewInput!:HTMLInputElement,map:ReturnType<typeof chart>|undefined,worker:Worker|undefined,historyWorker:Worker|undefined,id=0;
   const [library,setLibrary]=createSignal<MatchFiles[]>([]),[match,setMatch]=createSignal<MatchFiles>(),[notice,setNotice]=createSignal('');
   const narrow=window.matchMedia('(max-width: 720px)'),mapKey='sea-power.map-visible';
@@ -43,11 +53,26 @@ function App(){
   let explicitLayout=preference!==null;
   let savedAccent:string|null=null;try{savedAccent=localStorage.getItem(accentKey);}catch{/* Browser storage is optional. */}
   const [accent,setAccent]=createSignal(savedAccent&&/^#[0-9a-f]{6}$/i.test(savedAccent)?savedAccent:defaultAccent);
+  createEffect(()=>{
+    const icon=document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if(icon)icon.href='data:image/svg+xml,'+encodeURIComponent(commanderIcon.replace(/fill="#[0-9a-f]{6}"/i,`fill="${accent()}"`));
+  });
   function changeAccent(value:string){setAccent(value);try{localStorage.setItem(accentKey,value);}catch{/* Applies for this page. */}}
   const [mapShown,setMapShown]=createSignal(explicitLayout?preference==='true':!narrow.matches),[chartError,setChartError]=createSignal(false),[mapFull,setMapFull]=createSignal(false);
   function toggleMap(){explicitLayout=true;setMapFull(false);setMapShown(v=>!v);try{localStorage.setItem(mapKey,String(mapShown()));}catch{/* Still works for this page. */}}
   const [source,setSource]=createSignal<'snapshot'|'tacview'>('snapshot'),[scene,setScene]=createSignal(0),[scenes,setScenes]=createSignal<number[]>([]),[counts,setCounts]=createSignal([0,0]);
   const [page,setPage]=createSignal<Page>('live'),[time,setTime]=createSignal(0),[start,setStart]=createSignal(0),[end,setEnd]=createSignal(0),[playing,setPlaying]=createSignal(false),[speed,setSpeed]=createSignal(1);
+  let savedClock:string|null=null;try{savedClock=localStorage.getItem(clockKey);}catch{/* Browser storage is optional. */}
+  const [clockMode,setClockMode]=createSignal<ClockMode>(savedClock==='zulu'||savedClock==='local'?savedClock:'elapsed');
+  function changeClock(mode:ClockMode){setClockMode(mode);try{localStorage.setItem(clockKey,mode);}catch{/* Applies for this page. */}}
+  const [replayClocks,setReplayClocks]=createSignal<Record<number,ClockChange[]>>({}),[tacviewClock,setTacviewClock]=createSignal<MissionClock>();
+  function replayClockAt(t:number,sceneId:number){
+    const changes=replayClocks()[sceneId];
+    return (changes && (at(changes,t)??changes[0])?.clock)??(scenes().length<=1?tacviewClock():undefined);
+  }
+  const replayModes=createMemo(()=>clockModes(replayClockAt(time(),scene())));
+  const replayMode=createMemo(()=>replayModes().includes(clockMode())?clockMode():'elapsed');
+  const replayTime=(t:number,sceneId=scene())=>formatMissionTime(t,replayMode(),replayMode()==='elapsed'?undefined:replayClockAt(t,sceneId));
   const referencePage=()=>page()==='settings'||page()==='catalog';
   const showMap=()=>mapShown()&&!referencePage();
   const [marks,setMarks]=createSignal<Mark[]>([]),[thread,setThread]=createSignal(''),[liveThread,setLiveThread]=createSignal(''),[selected,setSelected]=createSignal<Mark>(),[detail,setDetail]=createSignal<Row>(),[object,setObject]=createSignal('');
@@ -62,14 +87,36 @@ function App(){
   },setProfileSaveStatus);
   async function loadSettings(){
     setProfileLoadError(false);
-    try{const r=await fetch('/api/settings');if(!r.ok)throw Error();const v=await r.json();batch(()=>{setChoices(v.choices);setSettings(v.profiles);if(!savingPlay())setPlayEnabled(v.playEnabled===true);});}
+    try{const r=await fetch('/api/settings');if(!r.ok)throw Error();const v=await r.json();batch(()=>{setChoices(v.choices);setSettings(v.profiles);setCanLaunchGame(v.canLaunchGame===true);if(!savingPlay())setPlayEnabled(v.playEnabled===true);});}
     catch{setProfileLoadError(true);}
   }
   const [live,setLive]=createSignal<LiveState>({phase:'waiting',title:'',description:'',briefing:''}),[native,setNative]=createSignal<Row>(),[recordings,setRecordings]=createSignal<{id:string;created:number}[]>([]);
+  const liveClock=createMemo(()=>readMissionClock(native()?.mission_clock),undefined,{equals:sameMissionClock});
+  const liveModes=createMemo(()=>clockModes(liveClock()));
+  const liveMode=createMemo(()=>liveModes().includes(clockMode())?clockMode():'elapsed');
+  const liveTime=(t:number)=>formatMissionTime(t,liveMode(),liveMode()==='elapsed'?undefined:liveClock());
+  function initBriefing(el:HTMLDetailsElement){
+    // Set the initial state once; the browser owns the disclosure after that.
+    const phase=untrack(live).phase;
+    el.open=phase==='selected'||phase==='briefing';
+  }
   const [liveMotions,setLiveMotions]=createSignal<Record<string,DisplayMotion>>();
   const [chat,setChat]=createSignal<ChatLine[]>([]);
-  const [playEnabled,setPlayEnabled]=createSignal(false),[savingPlay,setSavingPlay]=createSignal(false),[playError,setPlayError]=createSignal('');
+  const [playEnabled,setPlayEnabled]=createSignal<boolean>(),[savingPlay,setSavingPlay]=createSignal(false),[playError,setPlayError]=createSignal('');
   async function setPlay(enabled:boolean){setSavingPlay(true);setPlayError('');try{const r=await fetch('/api/play',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});if(!r.ok)throw Error();setPlayEnabled((await r.json()).enabled);}catch{setPlayError('Could not save play mode.');}finally{setSavingPlay(false);}}
+  const [canLaunchGame,setCanLaunchGame]=createSignal(false),[launching,setLaunching]=createSignal(false);
+  const [launchResult,setLaunchResult]=createSignal<{text:string;error?:boolean}>();
+  const showLaunch=()=>canLaunchGame()&&['waiting','disconnected'].includes(live().phase);
+  async function launchGame(){
+    setLaunching(true);setLaunchResult();
+    try{
+      const r=await fetch('/api/game/launch',{method:'POST'});
+      if(r.status===409)setLaunchResult({text:await r.text(),error:true});
+      else if(!r.ok)throw Error();
+      else if(showLaunch())setLaunchResult({text:'Steam launch requested. If the bridge does not connect, check Sea Power’s Steam launch options.'});
+    }catch{setLaunchResult({text:'Could not request the launch.',error:true});}
+    finally{setLaunching(false);}
+  }
   let events:EventSource|undefined;const updateRecordings=async()=>{const r=await fetch('/api/matches');if(r.ok)setRecordings((await r.json()).sort((a:{created:number},b:{created:number})=>b.created-a.created));};
   const livePicture=createMemo(()=>native()?snapshotPlot(native()!,liveMotions()):[]);
   const liveActorNames=createMemo(()=>new Map<string,string>(native()?.own_units?.filter((u:Row)=>u.identity?.display_name)
@@ -81,6 +128,8 @@ function App(){
   });
   const selectedTrack=createMemo(()=>object()?mapRows().find(p=>p.id===object()):undefined);
   const truth=()=>!!match()&&source()==='tacview';
+  function trackTime(){const t=match()?(truth()?time():replayFrame().snapshotTime):native()?.simulation_s;
+    return t==null?undefined:match()?replayTime(t):liveTime(t);}
   const inventory=createMemo(()=>{
     const p=selectedTrack();if(p?.kind!=='Owned'||truth())return;
     if(match()){const f=replayFrame();return f.object===p.id?f.inventory:undefined;}
@@ -107,6 +156,7 @@ function App(){
   function liveState(state:LiveState){
     if(state.session!==live().session){historyWorker?.terminate();historyWorker=undefined;historySession=undefined;setLiveThread('');setLiveOwners({});setChat([]);}
     setLive(state);
+    if(!showLaunch())setLaunchResult();
   }
   function loadLiveHistory(session:string){
     historyWorker?.terminate();historySession=session;
@@ -133,16 +183,16 @@ function App(){
     try{setLibrary(await listMatches());}catch{setNotice('Could not load local replay library.');}
   });onCleanup(()=>{events?.close();clearInterval(playingTimer);worker?.terminate();historyWorker?.terminate();map?.destroy();narrow.removeEventListener('change',adaptLayout);window.removeEventListener('keydown',exitFull);});
   function load(m:MatchFiles){worker?.terminate();worker=new Worker(new URL('./replay.worker.ts',import.meta.url),{type:'module'});
-    batch(()=>{setIndexed(false);setPlaying(false);setSpeed(1);setSelected();setDetail();setObject('');setMarks([]);setLogs([]);setReplayFrame({rows:[]});setCounts([0,0]);setScenes([]);setTime(0);setStart(0);setEnd(0);setThread('');setMatch(m);map?.reset();setNotice('Opening recording…');});
+    batch(()=>{setIndexed(false);setPlaying(false);setSpeed(1);setSelected();setDetail();setObject('');setMarks([]);setLogs([]);setReplayFrame({rows:[]});setReplayClocks({});setTacviewClock();setCounts([0,0]);setScenes([]);setTime(0);setStart(0);setEnd(0);setThread('');setMatch(m);map?.reset();setNotice('Opening recording…');});
     worker.onerror=e=>setNotice('Replay worker: '+e.message);worker.onmessage=({data:d})=>{if(d.type==='opened'){
       batch(()=>{
         const {scene,source,start,time}=d.opening;
-        setScenes(d.scenes);setScene(scene);setCounts([d.snapshotCount,d.acmiCount]);setSource(source);
+        setScenes(d.scenes);setScene(scene);setReplayClocks(d.clocks);setTacviewClock(d.tacviewClock);setCounts([d.snapshotCount,d.acmiCount]);setSource(source);
         setMarks(d.marks);setLogs(d.logs);setStart(Number.isFinite(start)?start:0);setTime(time);setEnd(d.end);
         setNotice([d.skipped?`Skipped ${d.skipped} unreadable rows.`:'',d.warning].filter(Boolean).join(' '));setIndexed(true);
       });
     }else if(d.type==='attached-tacview'){
-      setCounts([counts()[0],d.acmiCount]);setStart(Math.min(start(),d.start));setEnd(Math.max(end(),d.end));setSource('tacview');setObject('');setNotice('');
+      setTacviewClock(d.tacviewClock);setCounts([counts()[0],d.acmiCount]);setStart(Math.min(start(),d.start));setEnd(Math.max(end(),d.end));setSource('tacview');setObject('');setNotice('');
     }else if(d.type==='frame'&&id===d.id)setReplayFrame(d);else if(d.type==='detail'&&selected()?.offset===d.offset)batch(()=>{setDetail(d.row);setOrderRecords(d.updates);});else if(d.type==='error')setNotice(d.message);};
     worker.postMessage({type:'open',trace:m.trace,acmi:m.acmi,logs:m.logs,capture:m.capture?m.id:undefined});
   }
@@ -159,9 +209,10 @@ function App(){
     if(Object.keys(change).every(key=>next[key as keyof typeof next]===current[role][key as keyof typeof next]))return;
     const updated={...current,[role]:next};setSettings(updated);void autoSave.update(updated);
   }
-  return <main style={{'--accent':accent()}} classList={{'map-fullscreen':mapFull()}}><header class="topbar"><strong>SEA POWER <small>/ COMMANDER</small></strong>
+  return <main style={{'--accent':accent()}} classList={{'map-fullscreen':mapFull()}}><header class="topbar"><strong class="app-brand"><i class="app-icon" aria-hidden="true"/><span>SEA POWER COMMANDER</span></strong>
     <nav aria-label="Workspace"><For each={pages}>{([key,label])=><button aria-current={page()===key?'page':undefined} classList={{active:page()===key}} onClick={()=>navigate(key)}>{label}</button>}</For></nav>
-    <Show when={!referencePage()}><IconButton class="map-toggle" controls="mission-map" label="Show map" pressed={mapShown()} onClick={toggleMap}><MapIcon/></IconButton></Show>
+    <div class="topbar-actions"><Show when={!referencePage()}><IconButton class="map-toggle" controls="mission-map" label="Show map" pressed={mapShown()} onClick={toggleMap}><MapIcon/></IconButton></Show>
+      <CompanionMenu onStop={props.onStop}/></div>
   </header>
    <section class="desk" classList={{'chat-only':!showMap()}}><div class="ocean" id="mission-map" hidden={!showMap()}>
     <div ref={node} class="chart"/>
@@ -173,25 +224,29 @@ function App(){
         <IconButton label={mapFull()?'Exit fullscreen map':'Fullscreen map'} onClick={()=>setMapFull(v=>!v)}><Show when={mapFull()} fallback={<Maximize/>}><Minimize/></Show></IconButton>
       </div>
       <SymbolKey/>
-      <Show when={selectedTrack()}>{p=><TrackCard track={p()} inventory={inventory()} commander={commander(p())} truth={truth()} time={match()?(truth()?time():replayFrame().snapshotTime):native()?.simulation_s} onClose={()=>setObject('')}/>}</Show>
+      <Show when={selectedTrack()}>{p=><TrackCard track={p()} inventory={inventory()} commander={commander(p())} truth={truth()} timeLabel={trackTime()} onClose={()=>setObject('')}/>}</Show>
     </Show></Show>
   </div>
    <aside class="workspace-pane">
   <Show when={page()==='live'}>
      <section class="session-bar" aria-label="Game session">
       <div class="session-title"><h1>{live().title||'Live commander'}</h1>
-        <label class="play-switch" title="Allow the commander to issue native orders"><input type="checkbox" checked={playEnabled()} disabled={savingPlay()} onChange={e=>{const enabled=e.currentTarget.checked;e.currentTarget.checked=playEnabled();void setPlay(enabled);}}/> Play with AI</label>
+         <label class="play-switch" title="Allow the commander to issue native orders"><input type="checkbox" checked={playEnabled()===true} disabled={playEnabled()===undefined||savingPlay()} onChange={e=>{const enabled=e.currentTarget.checked;e.currentTarget.checked=playEnabled()===true;void setPlay(enabled);}}/> Play with AI</label>
       </div>
-       <div class="session-meta"><span class="phase" classList={{'phase-live':live().phase==='live','phase-held':['paused','disconnected'].includes(live().phase)}}>{phaseLabel[live().phase]}</span><Show when={native()}>{n=><span><time title="Simulation time">{clock(n().simulation_s)}</time> · {n().simulation_rate}×</span>}</Show>
-        <Show when={live().description||live().briefing}><details class="briefing" open={!native()}><summary>Mission briefing</summary><div class="briefing-body"><Show when={live().description}><p>{live().description}</p></Show><Show when={live().briefing}><pre>{live().briefing}</pre></Show></div></details></Show>
-      </div>
-      <Show when={live().error||playError()}><p class="inline-error" role="alert">{playError()||live().error}</p></Show>
+         <div class="session-meta"><span class="phase" classList={{'phase-live':live().phase==='live','phase-held':['paused','disconnected'].includes(live().phase)}}>{phaseLabel[live().phase]}</span><Show when={native()}>{n=><span><ClockButton text={liveTime(n().simulation_s)} mode={liveMode()} modes={liveModes()} onChange={changeClock}/> · {Number(n().simulation_rate.toFixed(2))}×</span>}</Show>
+         <Show when={live().description||live().briefing}><details class="briefing" ref={initBriefing}><summary>Mission briefing</summary><div class="briefing-body"><Show when={live().description}><p>{live().description}</p></Show><Show when={live().briefing}><pre>{live().briefing}</pre></Show></div></details></Show>
+       </div>
+       <Show when={showLaunch()}><button type="button" class="primary launch-game" disabled={launching()} onClick={()=>void launchGame()}>{launching()?'Requesting…':'Launch Sea Power'}</button></Show>
+       <Show when={(native()?.simulation_rate??0)>10}><p class="inline-error" role="status">{native()!.simulation_rate>(live().commandRateLimit??10)
+         ?`New AI orders are held above ${live().commandRateLimit??10}×. Live observations continue.`:'Experimental compression: Sea Power uses approximate physics and orders may expire faster.'}</p></Show>
+       <Show when={live().error||playError()}><p class="inline-error" role="alert">{playError()||live().error}</p></Show>
+       <Show when={showLaunch()&&launchResult()}>{result=><p class={result().error?'inline-error':'launch-status'} role={result().error?'alert':'status'}>{result().text}</p>}</Show>
     </section>
     <Show when={native()&&live().session} keyed fallback={<div class="scroll"><p class="empty">{live().phase==='disconnected'?'Waiting to reconnect to the companion.':'Commander feeds and messaging are available when a mission is attached.'}</p></div>}>
-      {session=><LiveChat session={session} lines={chat()} thread={liveThread()} onThread={setLiveThread} actorNames={liveActorNames()}/>}
+       {session=><LiveChat session={session} lines={chat()} thread={liveThread()} onThread={setLiveThread} actorNames={liveActorNames()} timeLabel={liveTime}/>}
     </Show>
   </Show>
-   <Show when={page()==='replays'&&match()}><ReplayFeed marks={marks()} time={time()} scene={scene()} multiScene={scenes().length>1} thread={thread()}
+   <Show when={page()==='replays'&&match()}><ReplayFeed marks={marks()} time={time()} scene={scene()} multiScene={scenes().length>1} thread={thread()} timeLabel={replayTime}
       onThread={name=>{inspect();setThread(name);}} selected={selected()} detail={detail()} orderRecords={orderRecords()} onExpand={inspect}
       onBack={()=>{closeReplay();setNotice('');void updateRecordings();}} notice={notice()} logs={logs()} canAttach={indexed()&&counts()[1]===0}
      onAttach={()=>tacviewInput.click()}/></Show>
@@ -211,11 +266,17 @@ function App(){
         <IconButton label={stepLabel('Forward')} disabled={time()>=end()} onClick={()=>movePlayhead(time()+speed())}><ChevronRight/></IconButton>
       </div>
       <select aria-label="Playback speed" title="Playback speed" value={speed()} onChange={e=>setSpeed(+e.currentTarget.value)}><For each={speeds}>{s=><option value={s} selected={s===speed()}>{s}×</option>}</For></select>
-      <div class="transport-timeline"><time>{clock(time())}</time><input type="range" aria-label="Playhead" aria-valuetext={clock(time())}
-        disabled={end()<=start()} min={start()} max={end()} step="any" value={time()} onInput={e=>movePlayhead(+e.currentTarget.value)}/><time>{clock(end())}</time></div>
+       <div class="transport-timeline"><ClockButton text={replayTime(time())} mode={replayMode()} modes={replayModes()} onChange={changeClock}/><input type="range" aria-label="Playhead" aria-valuetext={replayTime(time())}
+         disabled={end()<=start()} min={start()} max={end()} step="any" value={time()} onInput={e=>movePlayhead(+e.currentTarget.value)}/><time>{replayTime(end())}</time></div>
       <Show when={scenes().length>1}><select aria-label="Replay scene" title="Replay scene" value={scene()} onChange={e=>{inspect();setObject('');setScene(+e.currentTarget.value);}}><For each={scenes()}>{s=><option value={s} selected={s===scene()}>Scene {s}</option>}</For></select></Show>
     </div></footer></Show>
    <input hidden ref={fileInput} type="file" multiple accept=".jsonl,.acmi,.gz,.zip,.html,.htm" onChange={e=>void importFiles(e.currentTarget.files)}/>
    <input hidden ref={tacviewInput} type="file" accept=".acmi,.gz,.zip" onChange={e=>{const file=e.currentTarget.files?.[0];if(file){setNotice('Opening Tacview…');worker?.postMessage({type:'attach-tacview',file});}e.currentTarget.value='';}}/></main>;
+}
+function App(){
+  const [stopped,setStopped]=createSignal(false);
+  return <Show when={!stopped()} fallback={<main class="companion-stopped"><h1>Companion stopped</h1><p>You can close this tab. Sea Power is left open.</p></main>}>
+    <Workspace onStop={()=>setStopped(true)}/>
+  </Show>;
 }
 render(App,document.getElementById('root')!);

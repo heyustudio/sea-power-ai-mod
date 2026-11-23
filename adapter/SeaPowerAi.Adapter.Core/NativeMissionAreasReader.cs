@@ -11,13 +11,16 @@ namespace SeaPowerAi.Adapter.Core;
 /// <summary>Native side-area cache, not rendered UI. The observation source owns threading/lifetime.</summary>
 public sealed class NativeMissionAreasReader
 {
+    // The scenario loader multiplies both Condition and Action AreaRadiusNM by this factor.
+    private const float WorldUnitsPerNauticalMile=27.559496f;
     private readonly MethodInfo exists;
     private readonly Member instance,areas,sideKnown,enabled,label,position,latitude,longitude,anchor,completed;
+    private readonly Member? radius;
     private Dictionary<object,string> ids=new Dictionary<object,string>();
     private MissionAreas? previous;
     private long nextId;
     public long Revision {get;private set;}
-    public NativeMissionAreasReader(Assembly game)
+    public NativeMissionAreasReader(Assembly game,bool includeRadius=true)
     {
         Type manager=game.GetType("SeaPower.MissionManager",true)!,area=game.GetType("SeapowerUI.OnMapAreaViewModel",true)!;
         Type singleton=game.GetType("SeaPower.Singleton`1",true)!.MakeGenericType(manager);
@@ -26,6 +29,7 @@ public sealed class NativeMissionAreasReader
         instance=Bind(singleton,"Instance");areas=Bind(manager,"OnMapAreas");
         sideKnown=Bind(area,"VisibleForCurrentSide");enabled=Bind(area,"IsEnabled");label=Bind(area,"Label");
         position=Bind(area,"Position");anchor=Bind(area,"PositionAnchor");completed=Bind(area,"Completed");
+        if (includeRadius) radius=Bind(area,"Radius");
         latitude=Bind(position.ValueType,"Latitude");longitude=Bind(position.ValueType,"Longitude");
     }
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
@@ -36,7 +40,7 @@ public sealed class NativeMissionAreasReader
         for (int i=0;i<a.Entries.Length;i++)
         {
             var x=a.Entries[i];var y=b.Entries[i];
-            if (x.AreaId!=y.AreaId || x.Label!=y.Label || x.Moving!=y.Moving || x.Completed!=y.Completed ||
+            if (x.AreaId!=y.AreaId || x.Label!=y.Label || x.RadiusNauticalMiles!=y.RadiusNauticalMiles || x.Moving!=y.Moving || x.Completed!=y.Completed ||
                 (!x.Moving && (x.Center.LatitudeDegrees!=y.Center.LatitudeDegrees || x.Center.LongitudeDegrees!=y.Center.LongitudeDegrees))) return false;
         }
         return true;
@@ -58,8 +62,10 @@ public sealed class NativeMissionAreasReader
             object center=position.Read(row)!;
             if (!ids.TryGetValue(row,out string id)) id="area-"+(++nextId).ToString(CultureInfo.InvariantCulture);
             string? name=label.Read(row) as string;
+            float radiusNmi=radius?.Read(row) is float raw ? raw/WorldUnitsPerNauticalMile : float.NaN;
             retained.Add(row,id);entries.Add(new MissionArea {AreaId=id,Label=string.IsNullOrWhiteSpace(name) ? null : name,
-                Center=new GeoPoint {LatitudeDegrees=Convert.ToDouble(latitude.Read(center),CultureInfo.InvariantCulture),LongitudeDegrees=Convert.ToDouble(longitude.Read(center),CultureInfo.InvariantCulture)},
+                 Center=new GeoPoint {LatitudeDegrees=Convert.ToDouble(latitude.Read(center),CultureInfo.InvariantCulture),LongitudeDegrees=Convert.ToDouble(longitude.Read(center),CultureInfo.InvariantCulture)},
+                 RadiusNauticalMiles=radiusNmi>=0 && !float.IsInfinity(radiusNmi) ? Math.Round(radiusNmi,4) : (double?)null,
                 Moving=anchor.Read(row)!=null,Completed=(bool)completed.Read(row)!});
         }
         ids=retained;

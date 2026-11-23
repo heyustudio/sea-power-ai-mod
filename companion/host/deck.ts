@@ -19,7 +19,7 @@ export function cancellableOnDeck(unit:Row,launchId:string):boolean {
 }
 export function deckReport(unit:Row){
   const deck=unit.tactical_state?.flight_deck;if(!deck)return {};
-  return {flight_deck:{can_authorize_prepared:unit.tactical_state.native_actions?.includes('launch_prepared_aircraft')===true,
+  return {flight_deck:{deck_kind:deck.deck_kind??null,can_authorize_prepared:unit.tactical_state.native_actions?.includes('launch_prepared_aircraft')===true,
     can_launch_standby:unit.tactical_state.native_actions?.includes('launch_aircraft')===true,
     standby_aircraft:unit.tactical_state.aircraft?.filter((a:Row)=>a.count>0).map((a:Row)=>({aircraft_id:a.aircraft_id,name:a.name,count:a.count,max_launch_count:a.max_launch_count??null,
       loadouts:a.loadouts.map((fit:Row)=>({loadout_id:fit.loadout_id,name:fit.name,available:fit.available??null}))}))??null,

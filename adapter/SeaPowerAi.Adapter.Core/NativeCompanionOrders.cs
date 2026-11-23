@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using SeaPowerAi.Contracts;
@@ -11,8 +12,10 @@ public sealed class NativeCompanionOrders
 {
     private readonly NativePlayerObservationSource source;
     private readonly Type airplane,helicopter,submarine;
-    private readonly Member controllable,hasControl,destroyed,airborne,helicopterAirborne,parameters,deck,
-        cavitationForbidden,cavitationValue,weaponStatus,airParams,helicopterParams,airHeights,helicopterHeights;
+    private readonly Member controllable,hasControl,destroyed,airborne,helicopterAirborne,parameters,deck,unitRoles,
+        cavitationForbidden,cavitationValue,weaponStatus,airParams,helicopterParams,airHeights,helicopterHeights,
+        initialLoadout,hasSonobuoys,sonobuoyState,sonobuoyValue;
+    private readonly object airfieldRole,carrierRole,cvsRole,cvlRole;
     private readonly MethodInfo setDepth,airHeight,helicopterHeight,setPosture,toFeet;
     private readonly NativeAircraftRecovery recovery;
     private readonly NativeFlightDeckQueue deckQueue;
@@ -28,6 +31,10 @@ public sealed class NativeCompanionOrders
         controllable=Bind(actor,"IsControllable");hasControl=Bind(actor,"HasControl");destroyed=Bind(actor,"IsDestroyed");
         airborne=Bind(airplane,"_isInFlight");helicopterAirborne=Bind(helicopter,"_isInFlight");
         parameters=Bind(actor,"_obp");deck=Bind(parameters.ValueType,"_flightDeck");
+        unitRoles=Bind(parameters.ValueType,"_unitRoles");
+        var roleType=unitRoles.ValueType.GetGenericArguments()[0];
+        airfieldRole=Enum.Parse(roleType,"Airfield");carrierRole=Enum.Parse(roleType,"Carrier");
+        cvsRole=Enum.Parse(roleType,"CVS");cvlRole=Enum.Parse(roleType,"CVL");
         deckQueue=new NativeFlightDeckQueue(game,deck.ValueType,onBoard,fit,squadron,launchParameters);
         airParams=Bind(airplane,"Ap");helicopterParams=Bind(helicopter,"_hp");airHeights=Bind(airParams.ValueType,"_presetAltitudes");helicopterHeights=Bind(helicopterParams.ValueType,"_presetAltitudes");
         airHeight=Method(airplane,"setPresetHeight",typeof(int),typeof(bool));helicopterHeight=Method(helicopter,"setPresetHeight",typeof(int),typeof(bool));
@@ -35,6 +42,8 @@ public sealed class NativeCompanionOrders
         toFeet=game.GetType("SeaPower.Utils",true)!.GetMethod("unityHeightToFeet",new[]{typeof(float)}) ?? throw new MissingMethodException("native_height_conversion");
         cavitationForbidden=Bind(actor,"CavitationForbidden");cavitationValue=Bind(cavitationForbidden.ValueType,"Value");
         weaponStatus=Bind(actor,"_weaponStatus");setPosture=Method(actor,"SetWeaponStatus",weaponStatus.ValueType,typeof(bool));
+        initialLoadout=Bind(actor,"_initialLoadoutCapabilities");hasSonobuoys=Bind(initialLoadout.ValueType,"_hasSonobuoys");
+        sonobuoyState=Bind(actor,"SonoDeployState");sonobuoyValue=Bind(sonobuoyState.ValueType,"Value");
         recovery=new NativeAircraftRecovery(actor);
     }
     private static Member Bind(Type type,string field)=>NativePlayerObservationSource.Bind(type,field);
@@ -42,7 +51,14 @@ public sealed class NativeCompanionOrders
         ?? throw new MissingMethodException(type.FullName,name);
     private bool Ready(object actor)=>!(bool)destroyed.Read(actor)! && (bool)controllable.Read(actor)! && (bool)hasControl.Read(actor)!;
     private bool InFlight(object actor)=>airplane.IsInstanceOfType(actor) ? (bool)airborne.Read(actor)! : helicopter.IsInstanceOfType(actor) && (bool)helicopterAirborne.Read(actor)!;
+    private bool FittedSonobuoys(object actor)=>(bool)hasSonobuoys.Read(initialLoadout.Read(actor))!;
     private object? Deck(object actor)=>parameters.Read(actor) is object p ? deck.Read(p) : null;
+    private string? DeckKind(object parametersValue)
+    {
+        if (unitRoles.Read(parametersValue) is not IList roles) return null;
+        if (roles.Contains(airfieldRole)) return "airfield";
+        return roles.Contains(carrierRole)||roles.Contains(cvsRole)||roles.Contains(cvlRole) ? "carrier" : null;
+    }
     public bool CanBootstrap(long scene,string id)=>source.ResolveControlledActor(scene,id) is object actor && !(bool)destroyed.Read(actor)! &&
         (Deck(actor)!=null || (Ready(actor) && source.Kind(actor)!=UnitKind.Unknown && (!source.IsAircraft(actor) || InFlight(actor))));
 
@@ -52,11 +68,11 @@ public sealed class NativeCompanionOrders
         {
             object? actor=source.ResolveControlledActor(row.SceneGeneration,unit.ActorId);if (actor==null) continue;
             var state=unit.TacticalState??(unit.TacticalState=new UnitTacticalState());var operations=new List<string>();
-            object? flightDeck=Deck(actor);
-            if (flightDeck!=null)
+            if (parameters.Read(actor) is object p && deck.Read(p) is object flightDeck)
             {
                 state.Aircraft=deckQueue.Standby(flightDeck);
                 state.FlightDeck=deckQueue.Observe(flightDeck,row.SceneGeneration,unit.ActorId);
+                if (state.FlightDeck!=null) state.FlightDeck.DeckKind=DeckKind(p);
                 if (!(bool)destroyed.Read(actor)! && state.FlightDeck!=null)
                 {
                     if (deckQueue.LaunchEnabled(flightDeck))
@@ -72,6 +88,12 @@ public sealed class NativeCompanionOrders
             {
                 if (InFlight(actor))
                 {
+                    if (FittedSonobuoys(actor))
+                    {
+                        state.SonobuoyMode=sonobuoyValue.Read(sonobuoyState.Read(actor))?.ToString() switch
+                        {"AboveLayer"=>"above_layer","BelowLayer"=>"below_layer","Intermittent"=>"intermittent",_=>null};
+                        operations.Add("set_sonobuoy_mode");
+                    }
                     if (TryRecoveryDestination(row.SceneGeneration,actor,out _)) operations.Add("return_to_base");
                     float[]? heights=Heights(actor);
                     if (heights!=null && heights.Length>0)
@@ -95,7 +117,7 @@ public sealed class NativeCompanionOrders
         }
     }
     public static bool Handles(string? id)=>id=="launch-aircraft" || id=="launch-prepared-aircraft" || id=="height-preset" || id=="depth-preset" || id=="silent-running" ||
-        id=="return-to-station" || id=="return-to-base" || id=="set-doctrine" || id=="cancel-launch";
+        id=="return-to-station" || id=="return-to-base" || id=="set-doctrine" || id=="cancel-launch" || id=="sonobuoy-mode";
     public bool Apply(CommandEnvelope command,out string reason)
     {
         reason="native_unit_order_unavailable";
@@ -127,6 +149,11 @@ public sealed class NativeCompanionOrders
             case "silent-running":
                 if (!submarine.IsInstanceOfType(actor) || (command.SettingValue!="on" && command.SettingValue!="off")) return false;
                 cavitationValue.Write(cavitationForbidden.Read(actor),command.SettingValue=="on");
+                break;
+            case "sonobuoy-mode":
+                string? mode=command.SettingValue switch {"above_layer"=>"AboveLayer","below_layer"=>"BelowLayer","intermittent"=>"Intermittent",_=>null};
+                if (mode==null || !InFlight(actor) || !FittedSonobuoys(actor)) return false;
+                sonobuoyValue.Write(sonobuoyState.Read(actor),Enum.Parse(sonobuoyValue.ValueType,mode));
                 break;
             case "set-doctrine":
                 if (command.SettingValue!="hold" && command.SettingValue!="tight" && command.SettingValue!="free") return false;

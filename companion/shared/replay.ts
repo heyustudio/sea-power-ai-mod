@@ -4,6 +4,7 @@ import {peerMessageKey,promptKey,receivedPeerText,replyTitle,type PromptPlacemen
 import {orderSummary,orderTitle,receiptLabel,toolTitle} from './feed-display.ts';
 import {ownershipUpdate,type Ownership} from './ownership.ts';
 import {ContactMotionHistory,displayContactMotion,estimatedContactMotions,type DisplayMotion} from './contact-motion.ts';
+import {readMissionClock,sameMissionClock,type ClockChange} from './mission-clock.ts';
 export type Row = Record<string, any>;
 export type Coord = [number, number];
 type TrackDetails=DisplayMotion & {classLabel?:string;heightFt?:number;activity?:string;damage?:string;effects?:string[];ageS?:number};
@@ -13,7 +14,7 @@ type PlacementChange={time:number;placement:PromptPlacement};
 export type OrderUpdate={time:number;label:string;offset:number;length:number};
 export type Mark = { time: number; scene: number; label: string; kind: string; offset: number; length: number; thread: string; preview?:string; peerText?:string; placements?:PlacementChange[];updates?:OrderUpdate[] };
 export type Snapshot = Pick<Mark, 'time'|'scene'|'offset'|'length'> & {motions?:Record<string,DisplayMotion>};
-export type Trace = { snapshots: Snapshot[]; marks: Mark[]; ownership:{time:number;scene:number;owners:Ownership}[]; skipped: number; end: number; scenes: number[] };
+export type Trace = { snapshots: Snapshot[]; marks: Mark[]; ownership:{time:number;scene:number;owners:Ownership}[]; clocks:Record<number,ClockChange[]>; skipped: number; end: number; scenes: number[] };
 
 export function replayOpening(trace?:Trace,tacviewStart?:number){
   // Start on the first frame of the default map source, not the earliest timestamp across both sources.
@@ -53,6 +54,7 @@ export function promptPlacementAt(mark:Mark,time:number){
 export async function indexTrace(blob: Blob): Promise<Trace> {
   const snapshots: Snapshot[] = [], marks: Mark[] = [], scenes = new Set<number>();
   const ownership:Trace['ownership']=[];let owners:Ownership={},authoritative=false;
+  const clocks:Trace['clocks']={};
   const prompts=new Map<string,Mark>();
   const senders=new Map<string,string>(),replies=new Map<Mark,string>();
   const peerPrompts=new Map<string,string>(),peerReceipts=new Map<Mark,string>();
@@ -72,6 +74,8 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
     const time = [row.simulation_s, row.feedback?.simulation_s, row.context?.battlefield?.simulation_s, clock].find(Number.isFinite);
     end = Math.max(end, time);
     if (Number.isFinite(row.snapshot_sequence) && Array.isArray(row.own_units)) {
+      const sample=readMissionClock(row.mission_clock);
+      if(sample){const changes=clocks[scene]??=[];if(!sameMissionClock(changes.at(-1)?.clock,sample))changes.push({time,clock:sample});}
       for(const unit of row.own_units)if(unit.identity?.display_name)actors.set(unit.actor_id,unit.identity.display_name);
       contacts=new Map((row.contacts??[]).filter((c:Row)=>c.classification?.label||c.details?.class_label)
         .map((c:Row)=>[c.track_id,c.classification?.label??c.details.class_label]));
@@ -137,7 +141,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
   timeline.sort((a,b)=>a.time-b.time||a.offset-b.offset);
   // Assignment receipts may share the exact same timestamp; keep append order for ties.
   ownership.sort((a,b)=>a.time-b.time);
-  return {snapshots, marks:timeline, ownership, scenes:[...scenes], skipped, end};
+  return {snapshots, marks:timeline, ownership, clocks, scenes:[...scenes], skipped, end};
 }
 function commandKey(c:Row,scene:number){return JSON.stringify([c.session_id??'',c.scene_generation??scene,c.command_id]);}
 export async function original(blob: Blob, r: Pick<Snapshot, 'offset'|'length'>): Promise<Row> {
