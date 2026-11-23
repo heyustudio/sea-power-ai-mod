@@ -2,7 +2,7 @@ import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {BACKGROUND_CONTEXT as ctx} from '@earendil-works/chord/context';
 import type {Models} from '@earendil-works/pi-ai/models';
-import {Harness,createRegistry,defineTool,defineExtension,AgentDoc,AssistantEntry,LiveDoc,configure,defineDoc,type ConversationId,type Conversation,type AgentChange,type Submission,type EntryId,type LiveState as PiLiveState} from '@earendil-works/pi-durable';
+import {Harness,createRegistry,defineTool,defineExtension,hook,CompactionTask,AgentDoc,AssistantEntry,LiveDoc,configure,defineDoc,type ConversationId,type Conversation,type AgentChange,type Submission,type EntryId,type LiveState as PiLiveState} from '@earendil-works/pi-durable';
 import {openNodeSqliteStorage} from '@earendil-works/pi-durable/storage/sqlite/node';
 import {createCodemodeExtension} from '@earendil-works/pi-durable/codemode';
 import {CodemodeSandbox} from '@earendil-works/pi-codemode';
@@ -58,10 +58,15 @@ function availableActions(u:Row,r:Row){
     [u.cancel_own_task?.availability===2&&u.owned_tasks_known&&u.owned_tasks?.some((t:Row)=>[1,4,5].includes(t.kind)),'release_owned_task'],
   ].filter(([available])=>available).map(([,name])=>name as string);
 }
+function workingCompaction(context:Settings[keyof Settings]['context'],window:number){
+  const target=Math.min(window,context==='standard'?272000:window);
+  const reserve=Math.min(16384,Math.floor(target/8));
+  return {reserveTokens:window-target+reserve,backgroundTokens:target-reserve-Math.floor(target*0.8),keepRecentTokens:Math.min(32000,Math.floor(target/4))};
+}
 export function roleAgent(settings:Settings,role:keyof Settings,provider:string,window:number,instructions:string):AgentChange{
-  const p=settings[role],target=Math.min(window,p.context==='standard'?272000:window);
+  const p=settings[role];
   return {model:{provider,modelId:p.model},thinkingLevel:p.effort==='default'?undefined:p.effort as AgentChange['thinkingLevel'],instructions,
-    compaction:{reserveTokens:window-target+Math.min(16384,Math.floor(target/4)),keepRecentTokens:Math.min(32000,Math.floor(target/4))}};
+    compaction:workingCompaction(p.context,window)};
 }
 function missionAreas(areas?:Row){
   if(!areas)return null;
@@ -98,7 +103,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   // these short operations, never the trip, native feedback or another model turn.
   let leaseTail=Promise.resolve();function withLease<T>(fn:()=>Promise<T>){const op=leaseTail.then(fn);leaseTail=op.then(()=>{},()=>{});return op;}
   const clock=new ReviewClock(),inFlight=new Map<ConversationId,number>(),missionEvents=new MissionEvents(),eventCursors=new Map<ConversationId,number>();let stopped=false,dispatching=false;
-  const role=(key:keyof Settings,instructions:string)=>{const m=models.getModel(provider,settings[key].model);if(!m)throw Error('Selected model unavailable');return roleAgent(settings,key,provider,m.contextWindow,instructions);};
+  const modelWindow=(model:string)=>{const m=models.getModel(provider,model);if(!m)throw Error('Selected model unavailable');return m.contextWindow;};
+  const role=(key:keyof Settings,instructions:string)=>roleAgent(settings,key,provider,modelWindow(settings[key].model),instructions);
   const current=async()=>((await harness.snapshot(assignments,root.id,ctx))?.items??[]);
   function assertControl(all:Assignment[],owner:ConversationId|undefined,actor:string){
     const members=formationMembers(fresh(),actor)??[actor];
@@ -395,6 +401,18 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     if(stopped||live.state.session!==session||!live.snapshot||live.snapshot.session_id!==link)return;
     return id===root.id?'Theater':(await current()).find(g=>g.id===id)?.name;
   };
+  const contextRecovery=defineExtension({name:'commander-context-recovery',hooks:[hook(CompactionTask,{
+    beforeCompact:async({reason},api,context)=>{
+      if(reason==='manual')return;
+      const failure=(await api.snapshot(LiveDoc,api.conversationId,context))?.compactionFailure;
+      // Pi only records this once its summarizer settles unsuccessfully, after any provider retries.
+      if(!failure?.error.startsWith('Summarization '))return;
+      const name=await requester(api.conversationId);if(!name)return;
+      cursors.delete(api.conversationId);
+      record('agent_failure','Model compaction failed; attempting local context recovery',{reason:'local_context_recovery'},name);
+      return {summary:'Local context recovery: older history could not be summarized. On the first turn after recovery, call read_player_changes without since before issuing orders. Use that fresh baseline for the current assignment, objectives, plot and active work, then resume normal delta updates. Keep valid native orders and programs running; never resend an uncertain order. Confirm any missing operator or peer commitment before relying on it.'};
+    }
+  })]});registry.install(contextRecovery);
   const delegation=analysisJobs({
     agent:()=>{
       const profile=role('subagents',analysisPolicy+missionOpening);
@@ -409,7 +427,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     })
   });registry.install(delegation);
   const taskTools=defineExtension({name:'task-control',tools:[giveBack]});registry.install(taskTools);
-  const taskExtensions=[readTools,groupTools,taskTools,delegation];
+  const taskExtensions=[readTools,groupTools,taskTools,delegation,contextRecovery];
   const assign=defineTool({name:'assign_group',description:'Create with the full actors roster and one short order. For an existing group, actors replaces the full roster; order replaces the objective and limits. Omitted fields stay as they are. Added units transfer; removed units return to Theater. An empty roster ends the group. Existing native orders continue.',parameters:obj({name:str(),actors:opt(arr(str())),order:opt(str())}),replay:'unsafe',execute:async(args,api)=>{
     if(api.conversationId!==root.id||args.name==='Theater'||!args.name.trim())throw Error('Invalid assignment');
     const roster=args.actors===undefined?undefined:[...new Set(args.actors)],directive=args.order?.trim();
@@ -441,7 +459,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     return result(r);
   }});
   const theaterTools=defineExtension({name:'theater-control',tools:[assign]});registry.install(theaterTools);
-  const theaterExtensions=[readTools,groupTools,theaterTools,delegation];
+  const theaterExtensions=[readTools,groupTools,theaterTools,delegation,contextRecovery];
   async function reconcileFormations(s:Row){
     const change=await withLease(async()=>{
       const before=copyRoster(await current()),splits=formationConflicts(fresh(),before);
@@ -464,17 +482,19 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   }
   const snapshot=fresh();
   let missionOpening=`${openingMarker}${live.state.title}\n${live.state.description}\n${live.state.briefing}\nInitial orders: ${snapshot.mission_briefing?.initial_orders_chunks?.join('')??snapshot.mission_briefing?.text_chunks?.join('')??''}`;
-  harness=await Harness.open(await openNodeSqliteStorage(join(data,'matches',session+'.sqlite')),{models,registry},ctx);
+  // Pi's default parks queued follow-ups after a failed run. A parked submission
+  // still counts as in flight here, so the review clock can't wake the conversation.
+  harness=await Harness.open(await openNodeSqliteStorage(join(data,'matches',session+'.sqlite')),{models,registry,settings:{afterFailedRun:'continue'}},ctx);
   try{
     root=await harness.root(ctx,{agent:{...role('theater',theaterPolicy+missionOpening),extensions:theaterExtensions,modelTools}});
     routes=new WaypointPrograms(live,session,join(data,'matches',session+'.routes.sqlite'));
-    // Pi keeps prior agent settings on root resume. Update the role policy without replacing the saved opening briefing.
+    // Keep the persisted model and effort on resume; refresh the policy and local compaction settings.
     await root.commit(async tx=>{
       const old=(await tx.doc(AgentDoc,root.id)).instructions,index=old?.indexOf(openingMarker)??-1;
       if(old&&index>=0)missionOpening=old.slice(index);
-      await configure(tx,root.id,{instructions:theaterPolicy+missionOpening,extensions:theaterExtensions,modelTools});
+      await configure(tx,root.id,{instructions:theaterPolicy+missionOpening,compaction:workingCompaction(settings.theater.context,modelWindow(settings.theater.model)),extensions:theaterExtensions,modelTools});
       for(const a of (await tx.doc(assignments,root.id)).items)
-        await configure(tx,a.id,{instructions:taskPolicy(a.name)+missionOpening,extensions:taskExtensions,modelTools});
+        await configure(tx,a.id,{instructions:taskPolicy(a.name)+missionOpening,compaction:workingCompaction(settings.subagents.context,modelWindow(settings.subagents.model)),extensions:taskExtensions,modelTools});
     },ctx);
     publishOwnership(await current());
     missionEvents.observe(fresh(),live.playEnabled,modern);

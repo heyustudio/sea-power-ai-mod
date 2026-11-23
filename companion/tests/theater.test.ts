@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
-import {openTheater,type ChatLine} from '../host/theater.ts';import {LiveSession} from '../host/live.ts';import {defaults} from '../shared/settings.ts';
+import {openTheater,roleAgent,type ChatLine} from '../host/theater.ts';import {LiveSession} from '../host/live.ts';import {defaults} from '../shared/settings.ts';
 import {updateChat} from '../shared/chat.ts';
 import type {Row} from '../shared/replay.ts';
 
@@ -160,6 +160,89 @@ test('Theater and task reviews follow separate match profile intervals',async()=
     const both=Promise.all([nextReply('Theater'),nextReply('Survey')]);wall=45;advance(275);await both;
     assert.deepEqual(live.chat.filter(l=>l.event==='agent_prompt'&&l.data?.sender==='Review clock').map(l=>[l.thread,l.simulation_s,l.data?.review_interval_wall_s]),
       [['Theater',30,45],['Survey',150,20],['Theater',275,45],['Survey',275,20]]);
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('a failed turn drains queued follow-ups and does not stall automatic reviews',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-failed-run-')),session='failed-run';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Failure fixture',briefing:'',description:'',session};
+  live.snapshot={session_id:'link',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],own_units:[]};
+  live.playEnabled=true;
+  const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+  let release!:()=>void,markStarted!:()=>void;
+  const hold=new Promise<void>(ok=>release=ok),started=new Promise<void>(ok=>markStarted=ok);
+  fake.setResponses([
+    async()=>{markStarted();await hold;return fauxAssistantMessage('',{stopReason:'error',errorMessage:'Invalid request (400)'});},
+    ({messages})=>{assert.equal(messages.at(-1)?.content,'Queued follow-up');return fauxAssistantMessage('Follow-up answered.');},
+    fauxAssistantMessage('Review answered.'),
+  ]);
+  const next=(event:ChatLine['event'])=>new Promise<ChatLine>((ok,fail)=>{
+    const timeout=setTimeout(()=>{live.off('chat',listen);fail(Error(`Missing ${event}`));},3000);
+    function listen(line:ChatLine){if(line.event===event){clearTimeout(timeout);live.off('chat',listen);ok(line);}}
+    live.on('chat',listen);
+  });
+  const theater=await openTheater(live,dir,models,'faux',defaults,session,()=>0);try{
+    const first=await theater.send('First input','first');await started;
+    const second=await theater.send('Queued follow-up','follow-up');
+    assert.equal(live.chat.find(l=>l.data?.submission===second)?.data?.placement,'queued');
+    const failed=next('agent_failure'),followUp=next('agent_reply');release();
+    assert.equal((await failed).data?.submission,first);assert.equal((await followUp).data?.submission,second);
+    const review=next('agent_reply');live.snapshot={...live.snapshot,simulation_s:30,snapshot_sequence:30};live.emit('snapshot',live.snapshot);
+    assert.equal((await review).text,'Review answered.');assert.equal(fake.state.callCount,3);
+  }finally{release();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('both commander roles start background compaction at 80% of their working windows',()=>{
+  const window=1_050_000;
+  for(const role of ['theater','subagents'] as const){
+    const policy=roleAgent(defaults,role,'faux',window,'').compaction!;
+    assert.equal(window-policy.reserveTokens!-policy.backgroundTokens!,840_000);
+    assert.equal(window-policy.reserveTokens!,1_033_616);
+  }
+  const standard=structuredClone(defaults);standard.subagents.context='standard';
+  const policy=roleAgent(standard,'subagents','faux',window,'').compaction!;
+  assert.equal(window-policy.reserveTokens!-policy.backgroundTokens!,217_600);
+});
+
+test('after a failed summarization, local compaction lets the commander recover the live report',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-compact-')),session='compact';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Recovery fixture',briefing:'Survey North pier.',description:'',session};
+  live.snapshot={session_id:'link',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],own_units:[{actor_id:'A',platform_controls:{waypoints:[{latitude_deg:50,longitude_deg:5}]}}]};
+  live.playEnabled=true;
+  const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,contextWindow:80_000}]});models.setProvider(fake.provider);
+  const old='Older plot data. '.repeat(8_000),recent='Recent review. '.repeat(10_000);
+  fake.setResponses([
+    fauxAssistantMessage('Monitoring.'),
+    ({messages})=>{
+      assert.match(JSON.stringify(messages[0]),/context summarization assistant/);
+      return fauxAssistantMessage('',{stopReason:'error',errorMessage:'Invalid request (400)'});
+    },
+    ({messages})=>{
+      const text=JSON.stringify(messages);assert.match(text,/Local context recovery/);assert.match(text,/Survey North pier/);
+      assert.match(text,/Recent review\./);assert.doesNotMatch(text,/Older plot data\./);
+      return fauxAssistantMessage(fauxToolCall('read_player_changes',{}),{stopReason:'toolUse'});
+    },
+    ({messages})=>{
+      assert.match(JSON.stringify(messages.at(-1)),/battlefield_baseline/);
+      return fauxAssistantMessage('Context recovered.');
+    },
+  ]);
+  const theater=await openTheater(live,dir,models,'faux',defaults,session);try{
+    async function exchange(text:string,id:string,event:ChatLine['event']){
+      const response=new Promise<ChatLine>((ok,fail)=>{
+        const timer=setTimeout(()=>{live.off('chat',listener);fail(Error(`Missing ${event}`));},3000);
+        function listener(line:ChatLine){if(line.event===event){clearTimeout(timer);live.off('chat',listener);ok(line);}}
+        live.on('chat',listener);
+      });
+      await theater.send(text,id);return response;
+    }
+    await exchange(old,'old','agent_reply');await exchange(recent,'recent','agent_failure');
+    live.snapshot={...live.snapshot,simulation_s:20,snapshot_sequence:20};
+    assert.equal((await exchange('Review now.','recover','agent_reply')).text,'Context recovered.');
+    assert.equal(fake.state.callCount,4);
+    const baseline=live.chat.find(l=>l.text==='read_player_changes')?.data?.result.battlefield_baseline;
+    assert.equal(baseline.snapshot_sequence,20);assert.deepEqual(baseline.state.units.A.queued_waypoints,[{latitude_deg:50,longitude_deg:5}]);
+    assert.equal(live.chat.filter(l=>l.data?.reason==='local_context_recovery').length,1);
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 
