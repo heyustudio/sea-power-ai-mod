@@ -28,9 +28,9 @@ Model/network latency is separate from local CPU time. Provider quota is a ceili
 - Optimize allocations after measuring attribution; do not make pooled mutable state race-prone merely to reduce a benchmark number.
 - Prefer quiet idle/event-driven behavior. Wall-clock caps still apply under compression. Drop obsolete observations, not accepted irreversible commands without acknowledgment.
 - Verified native defenses, guidance and immediate safety do not wait for cloud decisions. Some player-manual reactions have no equivalent default native automation; see the [role audit](../research/PLAYER_SIDE_AUTOMATION_AUDIT_2026-11-16.md). Any added reaction controller needs separate authorization/design, bounded local execution and explicit evaluation attribution; do not silently enable opponent/debug AI to fill the gap.
-- Prefer verified native execution under a declared profile to duplicating reaction controllers. The [authorized experiment](NATIVE_EXECUTION_EXPERIMENT.md) compares stock/observer/native/driver configurations; record the cost of enabling extra native behavior as well as adapter overhead. Instrumented frame times are not uninstrumented baseline measurements.
+- Prefer verified native execution under a declared profile to duplicating reaction controllers. The [historical experiment](../archive/mvp-python/docs/NATIVE_EXECUTION_EXPERIMENT.md) distinguishes stock, observer, native and driver configurations; record the cost of enabling extra native behavior as well as adapter overhead. Instrumented frame times are not uninstrumented baseline measurements.
 
-## Required measurements
+## When investigating a slowdown
 
 Compare baseline game versus adapter-only versus adapter + idle service versus active commander, on the same recorded settings/workload. Measure frame-time distribution, adapter-attributed CPU and allocations, GC, service CPU/RSS, queue depth, payload size, command admission/apply delay and end-to-end model latency. Report absolute cost and regression, not average FPS alone.
 

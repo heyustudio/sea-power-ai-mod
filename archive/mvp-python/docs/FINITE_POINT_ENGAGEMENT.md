@@ -1,5 +1,7 @@
 # Finite native surface point and guided-contact requests
 
+Historical MVP profile and acceptance evidence. Commands below refer to the archived runner.
+
 **Current development:** the user's commander-discretion correction supersedes the tactical restrictions below for the new [platform-command profile](PLATFORM_COMMANDS.md), including speed, sensors, emissions, weapon posture and engagements against assessed-hostile detected contacts in any domain. The older profiles and evidence below remain preserved rather than silently changing their meaning.
 
 Tracking: [#66](https://github.com/heyustudio/sea-power-ai-mod/issues/66), with [Terra #58](https://github.com/heyustudio/sea-power-ai-mod/issues/58) / [JSON runtime #60](https://github.com/heyustudio/sea-power-ai-mod/issues/60). These separately armed experimental profiles are **disabled by default**. An authored guided-contact case verified a native Gabriel2 launch and logged hit. The Red Sea Breakout surface-salvo runs below verify Terra-selected missile and gun execution. Point-mode firing, a sinking, and mission success remain unverified.

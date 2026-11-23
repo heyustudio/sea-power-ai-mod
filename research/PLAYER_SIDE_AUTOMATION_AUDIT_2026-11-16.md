@@ -14,7 +14,7 @@ Date: **16 November 2026**. Tracking: [audit #29](https://github.com/heyustudio/
 
 **No debug/ownership flags were changed. No game code was executed. No player runtime behavior or performance has been validated by this audit.**
 
-**Subsequent design decision (17 November):** this report preserves the stock-path static findings, not a requirement to reproduce human-player micromanagement. The user approved [native-ai-execution-v0](../docs/NATIVE_EXECUTION_EXPERIMENT.md), tracked in [#32](https://github.com/heyustudio/sea-power-ai-mod/issues/32), to explicitly reuse native AI execution for player-side tests of the eventual AI-side commander. Its declared broad debug-gate lease is a prototype, not complete role parity. Recommendations below against *silent* assistance remain; replacing native reactions is not the preferred default. Runtime outcomes are recorded separately and must not be retroactively presented as findings of this static audit.
+**Subsequent design decision (17 November):** this report preserves the stock-path static findings, not a requirement to reproduce human-player micromanagement. The user approved [native-ai-execution-v0](../archive/mvp-python/docs/NATIVE_EXECUTION_EXPERIMENT.md), tracked in [#32](https://github.com/heyustudio/sea-power-ai-mod/issues/32), to explicitly reuse native AI execution for player-side tests of the eventual AI-side commander. Its declared broad debug-gate lease is a prototype, not complete role parity. Recommendations below against *silent* assistance remain; replacing native reactions is not the preferred default. Runtime outcomes are recorded separately and must not be retroactively presented as findings of this static audit.
 
 ## Scope, provenance and method
 

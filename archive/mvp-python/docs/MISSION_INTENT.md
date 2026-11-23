@@ -1,5 +1,7 @@
 # Mission intent without UI dependence
 
+Historical MVP implementation and native evidence. The active host is described in [Architecture](../../../docs/ARCHITECTURE.md).
+
 Tracking: [#12](https://github.com/heyustudio/sea-power-ai-mod/issues/12). The commander consumes controlled-side mission data, not the contents of whichever human UI panel happens to be open. Current player-role missions are the proving ground; future adversary scenarios should provide explicit directives through the same commander-facing representation.
 
 ## Native briefing source

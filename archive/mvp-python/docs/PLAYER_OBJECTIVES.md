@@ -1,5 +1,7 @@
 # Released player objectives — initial UI-led projection
 
+Historical MVP projection and evidence.
+
 Tracking: [#12](https://github.com/heyustudio/sea-power-ai-mod/issues/12), [fair observations #6](https://github.com/heyustudio/sea-power-ai-mod/issues/6), [contracts #3](https://github.com/heyustudio/sea-power-ai-mod/issues/3). This increment is **offline/static/metadata/interop checked only**. Native bridge0.1.1/model operator-task results do not retroactively validate plugin0.2.0 or every new objective mapping.
 
 ## Release boundary and status semantics

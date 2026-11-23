@@ -149,7 +149,7 @@ At 60s Terra recognized both the confirmed release and the new box, explicitly d
 
 ## Red Sea: reassess the active program when reports change
 
-[The native outcome run](../../../docs/FINITE_POINT_ENGAGEMENT.md#opt-in-surface-salvo-profile-for-red-sea-breakout) reached failed survival and cancelled transit after four Terra waypoints and no engagements. A paired development check replayed three of its exact review inputs, without later frames or referee data. The sole request change was the review instruction: keep an existing program without restarting when it still fits, reassess new risk against what the program actually does, and account for losing existing work on replacement. Native immediate defense is not evidence that the whole plan remains adequate, and a new contact report does not require a shot.
+[The native outcome run](../docs/FINITE_POINT_ENGAGEMENT.md#opt-in-surface-salvo-profile-for-red-sea-breakout) reached failed survival and cancelled transit after four Terra waypoints and no engagements. A paired development check replayed three of its exact review inputs, without later frames or referee data. The sole request change was the review instruction: keep an existing program without restarting when it still fits, reassess new risk against what the program actually does, and account for losing existing work on replacement. Native immediate defense is not evidence that the whole plan remains adequate, and a new contact report does not require a shot.
 
 | Frozen decision input | Old prompt | Revised prompt |
 | --- | --- | --- |

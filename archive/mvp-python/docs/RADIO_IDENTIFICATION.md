@@ -1,5 +1,7 @@
 # Side-scoped radio identification
 
+Historical MVP bridge profile.
+
 Tracking: [commander grounding #12](https://github.com/heyustudio/sea-power-ai-mod/issues/12), [knowledge boundary #6](https://github.com/heyustudio/sea-power-ai-mod/issues/6), [JSON programs #60](https://github.com/heyustudio/sea-power-ai-mod/issues/60). **Disabled by default; offline/native-metadata/authored-interop evidence only. No native hail or model judgment result yet.**
 
 ## Supported increment

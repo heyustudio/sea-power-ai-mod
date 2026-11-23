@@ -2,9 +2,9 @@
 
 Date: 15 November 2026. Target: the installed **0.9.2 / 261113** build, not an older online description of the game.
 
-**Important player-role correction — 16 November:** the [follow-up role/settings audit](research/PLAYER_SIDE_AUTOMATION_AUDIT_2026-11-16.md) supersedes this document's blanket delegation recommendations wherever player availability was not established. Default player ship/submarine evasion and several submarine/assignment/launch paths are excluded by explicit gates. Aircraft missile evasion, damage control and wire protections have different gates. Implemented/wired native behavior below must not be read as automatically active for player units. See [#29](https://github.com/heyustudio/sea-power-ai-mod/issues/29).
+**Important player-role correction — 16 November:** the [follow-up role/settings audit](PLAYER_SIDE_AUTOMATION_AUDIT_2026-11-16.md) supersedes this document's blanket delegation recommendations wherever player availability was not established. Default player ship/submarine evasion and several submarine/assignment/launch paths are excluded by explicit gates. Aircraft missile evasion, damage control and wire protections have different gates. Implemented/wired native behavior below must not be read as automatically active for player units. See [#29](https://github.com/heyustudio/sea-power-ai-mod/issues/29).
 
-**Scope clarified 16 November:** this is a capability/evidence audit, not a commitment to implement every enemy-control feature below. The active plan is [COMMANDER_EVALUATION_PLAN.md](COMMANDER_EVALUATION_PLAN.md): one commander plays the player role in unchanged native missions, prompts/harness are tuned without weight updates, and capability is assessed before new AI-adversary scenarios are authored. Native-scenario conversion is not a goal; two-sided play is [future follow-up only](FUTURE_FOLLOWUPS.md).
+This is a build-specific capability audit. Its implementation recommendations belong to the [original evaluation plan](https://github.com/heyustudio/sea-power-ai-mod/blob/5dcc0c9/COMMANDER_EVALUATION_PLAN.md); see [AGENTS.md](../AGENTS.md) for current direction.
 
 ## Executive finding
 
