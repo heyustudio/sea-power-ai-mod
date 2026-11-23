@@ -32,11 +32,13 @@ time{font:12px ui-monospace,monospace;font-variant-numeric:tabular-nums}
 .topbar nav{display:flex;gap:.2rem}
 .topbar nav button:not(.active){border-color:transparent;background:transparent;color:var(--muted)}
 .topbar nav button:hover:not(.active){background:#243941;color:#fff}
-.map-toggle{justify-self:end;white-space:nowrap}
+.map-toggle{justify-self:end;color:var(--muted)}
+.map-toggle[aria-pressed="true"]{background:#264c47;border-color:#76ae9e;color:#eefbf7}
 
 .desk{flex:1;min-height:0;display:flex}
 .ocean{flex:1;min-width:0;position:relative;background:#284455}
-.ocean.map-full{position:fixed;inset:0;z-index:4}
+.map-fullscreen .topbar,.map-fullscreen .workspace-pane{display:none}
+.map-fullscreen .ocean{flex:1;min-height:0}
 .chart{position:absolute;inset:0}
 .mapbar{position:absolute;left:.7rem;top:.75rem;display:flex;align-items:center;gap:.3rem}
 .map-sources{display:flex;border:1px solid #49616b;border-radius:6px;overflow:hidden}
