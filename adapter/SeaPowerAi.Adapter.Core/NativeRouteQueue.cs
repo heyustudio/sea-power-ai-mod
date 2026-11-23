@@ -9,6 +9,7 @@ namespace SeaPowerAi.Adapter.Core;
 public sealed partial class NativeSurfaceNavigation
 {
     private readonly NativeRouteBinding? routeBinding;
+    private readonly NativeRouteTerrain? routeTerrain;
     private readonly Dictionary<string,QueuedRoute> nativeRoutes=new Dictionary<string,QueuedRoute>(StringComparer.Ordinal);
     private readonly Dictionary<object,(QueuedRoute Route,QueuedLeg Leg)> plannedTasks=new Dictionary<object,(QueuedRoute,QueuedLeg)>(NativePlayerObservationSource.IdentityComparer.Instance);
     private sealed class QueuedRoute
@@ -130,9 +131,9 @@ public sealed partial class NativeSurfaceNavigation
 
     private static bool SubDepth(string vertical)=>vertical is "surface" or "periscope" or "shallow" or "above_layer" or "below_layer" or "deep" or "very_deep";
 
-    internal bool TryQueueRoute(CommandEnvelope command,NativeSurfaceEngagement? stores,out string taskId,out string reason)
+    internal bool TryQueueRoute(CommandEnvelope command,NativeSurfaceEngagement? stores,out string taskId,out string reason,out RouteLandIntersection? land)
     {
-        AssertThread();taskId="";reason="native_route_unavailable";
+        AssertThread();taskId="";reason="native_route_unavailable";land=null;
         if (routeBinding==null || !source.CommandsOwnedPlatform(command.SceneGeneration) || selectedScene!=command.SceneGeneration || owned.ContainsKey(command.ActorId)) return false;
         var authority=source.RetainCleanupAuthority(command.SceneGeneration,command.ActorId);if (authority==null) return false;
         object actor=authority.Actor;object? group=formation.Read(actor);
@@ -202,6 +203,30 @@ public sealed partial class NativeSurfaceNavigation
                 else ammo="Auto";
             }
             prepared.Add((leg,absolute,anchor,target,targetPoint,visual,ammo));
+        }
+
+        if (prepared.Count>0 && (source.Kind(actor) is UnitKind.Surface or UnitKind.Submarine) && routeTerrain!.Available())
+        {
+            object? FixedDestination(object? task)=>task!=null && (task.GetType()==waypointType || routeBinding.IsAttack(task))
+                ? routeBinding.WaypointPosition(task) : null;
+            object? origin=item.Legs.Count>0 ? FixedDestination(item.Legs[item.Legs.Count-1].Task) : routeTerrain.Position(actor);
+            // A leading attack appends after retained stock work, unlike an ordinary first leg.
+            if (item.Legs.Count==0 && legs[0].Attack!=null)
+                for (int i=links.Count-1;i>=0;i--)
+                {
+                    var task=TaskAt(links,i);
+                    if (replaceable.Exists(leg=>ReferenceEquals(leg.Task,task))) continue;
+                    origin=FixedDestination(task);break;
+                }
+            for (int i=0;i<prepared.Count;i++)
+            {
+                var destination=prepared[i].Absolute;
+                if (destination!=null && routeTerrain.FirstLand(origin,destination) is GeoPoint hit)
+                {land=new RouteLandIntersection {LegNumber=i+1,Point=hit};reason="native_route_crosses_land";return false;}
+                origin=destination; // A moving leg gives the next leg no fixed origin.
+            }
+            if (command.RouteLoop && routeTerrain.FirstLand(origin,prepared[0].Absolute!) is GeoPoint closure)
+            {land=new RouteLandIntersection {LegNumber=1,Point=closure};reason="native_route_crosses_land";return false;}
         }
 
         item.Id=previous?.Id??"route-"+(++nextTask).ToString(CultureInfo.InvariantCulture);

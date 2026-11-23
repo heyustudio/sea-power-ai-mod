@@ -23,7 +23,7 @@ public static class ContractJson
 
     private static Dictionary<string, Member> Model(Type type)
     {
-        if (type != typeof(CommandEnvelope) && type != typeof(ObservationEnvelope) && type != typeof(CommandFeedback) &&
+        if (type != typeof(CommandEnvelope) && type != typeof(ObservationEnvelope) && type != typeof(CommandFeedback) && type != typeof(RouteLandIntersection) &&
             type != typeof(ExecutionProfileDeclaration) && type != typeof(GeoPoint) && type != typeof(RelativeWaypoint) && type != typeof(NativeRouteLeg) && type != typeof(NativeWaypointAttack) && type != typeof(OwnUnitObservation) &&
             type != typeof(ContactObservation) && type != typeof(NativeSetting) && type != typeof(AutomaticBehavior) &&
             type != typeof(ActionCapability) && type != typeof(OwnedTaskObservation) && type != typeof(ContactClassification) && type != typeof(ObservationInvalidation) &&

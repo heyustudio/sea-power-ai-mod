@@ -397,7 +397,9 @@ namespace SeaPower
     {
         public GeoPosition(double latitude,double longitude) {Latitude=latitude;Longitude=longitude;}
         public GeoPosition(double latitude,double longitude,double height) {Latitude=latitude;Longitude=longitude==180 ? -180 : longitude;}
+        public GeoPosition(UnityEngine.Vector3 projected):this(projected.z/1600d,projected.x/1600d) {}
         public double Latitude {get;}public double Longitude {get;}
+        public UnityEngine.Vector3 ToUnity()=>new UnityEngine.Vector3((float)(Longitude*1600),0,(float)(Latitude*1600));
         public GeoPosition GeoOffsetByDistanceOnHeading(float distance,float bearing)=>new GeoPosition(
             Latitude+distance*Math.Cos(bearing*Math.PI/180)/60,Longitude+distance*Math.Sin(bearing*Math.PI/180)/60);
     }

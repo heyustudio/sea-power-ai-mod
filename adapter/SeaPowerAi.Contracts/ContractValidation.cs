@@ -431,6 +431,13 @@ public static class ContractValidation
         if (feedback.TaskId != null && !Token(feedback.TaskId)) return "invalid_task_identity";
         if (!Finite(feedback.SimulationSeconds) || feedback.SimulationSeconds < 0 || feedback.Stage == FeedbackStage.Unknown ||
             !Enum.IsDefined(typeof(FeedbackStage), feedback.Stage) || !Enum.IsDefined(typeof(MovementOwner), feedback.MovementOwner)) return "invalid_feedback_state";
+        if (feedback.RouteLandIntersection!=null || feedback.ReasonCode=="native_route_crosses_land")
+        {
+            var land=feedback.RouteLandIntersection;
+            if (land==null || land.ExtensionData!=null || land.LegNumber<1 || land.LegNumber>MaximumWaypoints || !Point(land.Point) ||
+                feedback.ReasonCode!="native_route_crosses_land" || feedback.Stage!=FeedbackStage.Rejected || feedback.TaskId!=null)
+                return "invalid_route_land_intersection";
+        }
         if (feedback.RadioIdentification!=null)
         {
             var radio=feedback.RadioIdentification;

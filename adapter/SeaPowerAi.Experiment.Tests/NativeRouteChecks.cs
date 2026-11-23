@@ -86,7 +86,72 @@ internal static class NativeRouteChecks
             ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(combined)).OwnUnits[0].PlatformControls!.Waypoints!.Length==9,
             "stock plus owned queue can exceed the eight-leg command bound without disconnecting the wire");
         RecoveryAndFormation();
-        Console.WriteLine("Native waypoint queue passed (authored formation, fitted attack, detected-only area, suffix edit and exact cleanup).");
+        LandIntersections();
+        Console.WriteLine("Native waypoint queue passed (authored formation, fitted attack, detected-only area, suffix edit, exact cleanup and land rejection).");
+    }
+
+    private static void LandIntersections()
+    {
+        var world=PlayerObservationChecks.World();world._taskforceUnits.Clear();
+        var ship=new SeaPower.Vessel();var sub=new SeaPower.Submarine();var air=new SeaPower.Aircraft();
+        foreach(var actor in new SeaPower.ObjectBase[]{ship,sub,air})world._taskforceUnits.Add(actor);
+        var game=Assembly.GetExecutingAssembly();var source=new NativePlayerObservationSource(game,"route-land",allowSurfaceCommands:true,
+            surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode,companionIdentity:new CompanionMatchIdentity());
+        var nav=new NativeSurfaceNavigation(game,source,true);var broker=new SurfaceCommandBroker(nav,new NativeSurfaceEngagement(game,source),
+            controls:new NativePlatformControls(game,source));long wall=1000;
+        Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,(_,_)=>true),"terrain fixture armed");
+        var ids=Array.ConvertAll(source.Capture().Observation!.OwnUnits,u=>u.ActorId);
+        NativeRouteLeg Leg(double lon,double lat=30)=>new NativeRouteLeg{Point=new GeoPoint{LatitudeDegrees=lat,LongitudeDegrees=lon}};
+        CommandEnvelope Plan(string id,int actor,params NativeRouteLeg[] legs)
+        {
+            var snapshot=source.Capture(wall).Observation!;nav.ProjectCapabilities(snapshot);broker.Retain(snapshot,wall);wall+=10;
+            var cmd=SurfaceCommandBrokerChecks.Command(snapshot,id);cmd.ActorId=ids[actor];cmd.Waypoints=null;cmd.RouteLegs=legs;return cmd;
+        }
+        CommandFeedback Apply(CommandEnvelope cmd)
+        {
+            var q=broker.Submit(ContractJson.Encode(cmd),wall-9);
+            Check(q.Stage==FeedbackStage.Queued,"terrain plan reaches native queue: "+q.ReasonCode);
+            Check(broker.ApplyNext(wall-8),"terrain plan applied");
+            Check(broker.TryTakeFeedback(out var feedback),"terrain receipt available");return feedback!;
+        }
+        object ShipTask(int i)=>((NodeCanvas.BehaviourTrees.ActionNode)ship._userRoot.outConnections[i].targetNode).task;
+        try
+        {
+            SeaPower.TerrainUtils.RouteHeight=p=>p.Longitude>=40.015&&p.Longitude<=40.028 ? 2 : -0.01f;
+            var crossing=Plan("land-between-water-points",0,Leg(40.008),Leg(40.04));
+            var rejected=Apply(crossing);var hit=rejected.RouteLandIntersection;
+            Check(rejected.Stage==FeedbackStage.Rejected&&rejected.ReasonCode=="native_route_crosses_land"&&rejected.TaskId==null&&ship._userRoot.outConnections.Count==0 &&
+                hit!=null&&hit.LegNumber==2&&hit.Point.LongitudeDegrees>=40.015&&hit.Point.LongitudeDegrees<40.0152,"first land entry on the second leg, not the endpoint");
+            var decoded=ContractJson.Decode<CommandFeedback>(ContractJson.Encode(rejected));
+            Check(ContractValidation.Feedback(decoded)==null&&decoded.RouteLandIntersection?.LegNumber==2,"land rejection round-trips on the wire");
+            hit!.Point.LongitudeDegrees=0;
+            Check(broker.Submit(ContractJson.Encode(crossing),wall-7).RouteLandIntersection!.Point.LongitudeDegrees>=40.015,"replayed rejection preserves detached hit coordinates");
+
+            var dive=Leg(40.008);dive.DepthFeet=300;
+            var subPlan=Apply(Plan("sub-shallow-water",1,dive));
+            Check(subPlan.Stage==FeedbackStage.TaskAdmitted&&subPlan.RouteLandIntersection==null,"sub plan ignores shallow water vs requested depth");
+            var subCross=Plan("sub-land",1,Leg(40.04));subCross.TargetTaskId=subPlan.TaskId;
+            Check(Apply(subCross).RouteLandIntersection?.LegNumber==1&&sub._userRoot.outConnections.Count==1,"land blocks a sub revision without removing its existing leg");
+
+            int airReads=0;SeaPower.TerrainUtils.RouteHeight=_=>{airReads++;return 2;};
+            Check(Apply(Plan("air-over-land",2,Leg(40.04))).Stage==FeedbackStage.TaskAdmitted&&airReads==0,"aircraft do not query route terrain");
+            SeaPower.TerrainUtils.RouteHeight=p=>p.Longitude>=40.022&&p.Longitude<=40.027&&p.Latitude>=30.013&&p.Latitude<=30.019 ? 2 : -1;
+            var loop=Plan("land-on-loop-closure",0,Leg(40.008),Leg(40.008,30.03),Leg(40.04,30.03));loop.RouteLoop=true;
+            var closure=Apply(loop).RouteLandIntersection;
+            Check(closure?.LegNumber==1&&closure.Point.LatitudeDegrees>30.013&&ship._userRoot.outConnections.Count==0,"check loop return to leg one before inserting any tasks");
+
+            SeaPower.TerrainUtils.RouteHeight=_=>-10000f;
+            var original=Apply(Plan("unknown-terrain",0,Leg(40.008,30.02),Leg(40.008,30.03)));
+            Check(original.Stage==FeedbackStage.TaskAdmitted&&original.RouteLandIntersection==null,"unavailable terrain leaves admission and receipt unchanged");
+            var active=(SeaPower.GoToWaypointTask)ShipTask(0);var suffix=ShipTask(1);
+            active.status=NodeCanvas.Framework.Status.Running;ship.CommandPosition=active._waypointGeoPos.value;
+            SeaPower.TerrainUtils.RouteHeight=p=>p.Latitude>=30.018&&p.Longitude>=40.015&&p.Longitude<=40.028 ? 2 : -1;
+            var revise=Plan("land-after-active-leg",0,Leg(40.04,30.02));revise.TargetTaskId=original.TaskId;
+            var refusal=Apply(revise);
+            Check(refusal.RouteLandIntersection?.Point.LatitudeDegrees>30.019&&ship._userRoot.outConnections.Count==2&&
+                ReferenceEquals(ShipTask(0),active)&&ReferenceEquals(ShipTask(1),suffix),"revision checks from active destination and preserves the exact old queue on rejection");
+        }
+        finally {SeaPower.TerrainUtils.RouteHeight=null;}
     }
 
     private static void RecoveryAndFormation()
