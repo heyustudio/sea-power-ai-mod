@@ -15,7 +15,7 @@ import {mergeChatHistory,updateChat,type ChatLine} from '../shared/chat.ts';
 import {LiveChat} from './LiveChat.tsx';
 import {ReplayFeed} from './ReplayFeed.tsx';
 import {ActionCatalog} from './ActionCatalog.tsx';
-import {Profiles} from './Profiles.tsx';
+import {defaultAccent,SettingsPage} from './SettingsPage.tsx';
 import {profileAutoSave,type SaveStatus} from './profile-save.ts';
 import {simClock as clock} from './chat-display.ts';
 import {IconButton} from './IconButton.tsx';
@@ -23,7 +23,8 @@ import {TrackCard} from './TrackCard.tsx';
 import type {DisplayMotion} from '../shared/contact-motion.ts';
 import {unitInventory,type UnitInventory} from '../shared/unit-inventory.ts';
 
-const pages=[['live','Live'],['replays','Replays'],['profiles','Profiles'],['catalog','Catalog']] as const;
+const pages=[['live','Live'],['replays','Replays'],['settings','Settings'],['catalog','Catalog']] as const;
+const accentKey='sea-power.accent';
 type Page=typeof pages[number][0];
 const phaseLabel={waiting:'Waiting for game',menu:'Game menu',selected:'Scenario selected',briefing:'Briefing',live:'Live',paused:'Paused',disconnected:'Disconnected'};
 const speeds=[1,2,3,5,10];
@@ -40,11 +41,14 @@ function App(){
   const narrow=window.matchMedia('(max-width: 720px)'),mapKey='sea-power.map-visible';
   let preference:string|null=null;try{preference=localStorage.getItem(mapKey);}catch{/* Browser storage is optional. */}
   let explicitLayout=preference!==null;
+  let savedAccent:string|null=null;try{savedAccent=localStorage.getItem(accentKey);}catch{/* Browser storage is optional. */}
+  const [accent,setAccent]=createSignal(savedAccent&&/^#[0-9a-f]{6}$/i.test(savedAccent)?savedAccent:defaultAccent);
+  function changeAccent(value:string){setAccent(value);try{localStorage.setItem(accentKey,value);}catch{/* Applies for this page. */}}
   const [mapShown,setMapShown]=createSignal(explicitLayout?preference==='true':!narrow.matches),[chartError,setChartError]=createSignal(false),[mapFull,setMapFull]=createSignal(false);
   function toggleMap(){explicitLayout=true;setMapFull(false);setMapShown(v=>!v);try{localStorage.setItem(mapKey,String(mapShown()));}catch{/* Still works for this page. */}}
   const [source,setSource]=createSignal<'snapshot'|'tacview'>('snapshot'),[scene,setScene]=createSignal(0),[scenes,setScenes]=createSignal<number[]>([]),[counts,setCounts]=createSignal([0,0]);
   const [page,setPage]=createSignal<Page>('live'),[time,setTime]=createSignal(0),[start,setStart]=createSignal(0),[end,setEnd]=createSignal(0),[playing,setPlaying]=createSignal(false),[speed,setSpeed]=createSignal(1);
-  const referencePage=()=>page()==='profiles'||page()==='catalog';
+  const referencePage=()=>page()==='settings'||page()==='catalog';
   const showMap=()=>mapShown()&&!referencePage();
   const [marks,setMarks]=createSignal<Mark[]>([]),[thread,setThread]=createSignal(''),[liveThread,setLiveThread]=createSignal(''),[selected,setSelected]=createSignal<Mark>(),[detail,setDetail]=createSignal<Row>(),[object,setObject]=createSignal('');
   const [orderRecords,setOrderRecords]=createSignal<Row[]>([]);
@@ -94,7 +98,7 @@ function App(){
   createEffect(()=>{
     if(!showMap())return;
     if(!map&&!chartError()){try{map=chart(node,setObject);}catch{setChartError(true);}}
-    map?.draw(mapRows());
+    map?.draw(mapRows(),object());
   });
   const playingTimer=window.setInterval(()=>{if(playing()){setTime(t=>Math.min(end(),t+.25*speed()));if(time()>=end())setPlaying(false);}},250);
   const adaptLayout=(e:MediaQueryListEvent)=>{if(!explicitLayout&&!mapFull())setMapShown(!e.matches);};
@@ -155,14 +159,14 @@ function App(){
     if(Object.keys(change).every(key=>next[key as keyof typeof next]===current[role][key as keyof typeof next]))return;
     const updated={...current,[role]:next};setSettings(updated);void autoSave.update(updated);
   }
-  return <main classList={{'map-fullscreen':mapFull()}}><header class="topbar"><strong>SEA POWER <small>/ COMMANDER</small></strong>
+  return <main style={{'--accent':accent()}} classList={{'map-fullscreen':mapFull()}}><header class="topbar"><strong>SEA POWER <small>/ COMMANDER</small></strong>
     <nav aria-label="Workspace"><For each={pages}>{([key,label])=><button aria-current={page()===key?'page':undefined} classList={{active:page()===key}} onClick={()=>navigate(key)}>{label}</button>}</For></nav>
     <Show when={!referencePage()}><IconButton class="map-toggle" controls="mission-map" label="Show map" pressed={mapShown()} onClick={toggleMap}><MapIcon/></IconButton></Show>
   </header>
    <section class="desk" classList={{'chat-only':!showMap()}}><div class="ocean" id="mission-map" hidden={!showMap()}>
     <div ref={node} class="chart"/>
      <Show when={!chartError()} fallback={<p class="map-error">The map requires WebGL. Messages and replays are still available.</p>}><Show when={showMap()}>
-      <div class="mapbar"><Show when={match()&&counts()[0]>0&&counts()[1]>0}><div class="map-sources" role="group" aria-label="Map source">
+       <div class="mapbar"><Show when={match()&&counts()[0]>0&&counts()[1]>0}><div class="map-sources" role="group" aria-label="Map source">
         <button aria-pressed={source()==='snapshot'} classList={{active:source()==='snapshot'}} onClick={()=>{setObject('');setSource('snapshot');}}>Snapshot</button>
         <button aria-pressed={source()==='tacview'} classList={{active:source()==='tacview'}} onClick={()=>{setObject('');setSource('tacview');}}>Tacview</button>
       </div></Show><IconButton label="Fit tracks" disabled={!mapRows().length} onClick={()=>map?.fit()}><Focus/></IconButton>
@@ -174,11 +178,11 @@ function App(){
   </div>
    <aside class="workspace-pane">
   <Show when={page()==='live'}>
-    <section class="session-bar" aria-label="Game session">
+     <section class="session-bar" aria-label="Game session">
       <div class="session-title"><h1>{live().title||'Live commander'}</h1>
         <label class="play-switch" title="Allow the commander to issue native orders"><input type="checkbox" checked={playEnabled()} disabled={savingPlay()} onChange={e=>{const enabled=e.currentTarget.checked;e.currentTarget.checked=playEnabled();void setPlay(enabled);}}/> Play with AI</label>
       </div>
-      <div class="session-meta"><span class="phase" classList={{'phase-live':live().phase==='live'}}>{phaseLabel[live().phase]}</span><Show when={native()}>{n=><span><time title="Simulation time">{clock(n().simulation_s)}</time> · {n().simulation_rate}×</span>}</Show>
+       <div class="session-meta"><span class="phase" classList={{'phase-live':live().phase==='live','phase-held':['paused','disconnected'].includes(live().phase)}}>{phaseLabel[live().phase]}</span><Show when={native()}>{n=><span><time title="Simulation time">{clock(n().simulation_s)}</time> · {n().simulation_rate}×</span>}</Show>
         <Show when={live().description||live().briefing}><details class="briefing" open={!native()}><summary>Mission briefing</summary><div class="briefing-body"><Show when={live().description}><p>{live().description}</p></Show><Show when={live().briefing}><pre>{live().briefing}</pre></Show></div></details></Show>
       </div>
       <Show when={live().error||playError()}><p class="inline-error" role="alert">{playError()||live().error}</p></Show>
@@ -193,8 +197,10 @@ function App(){
      onAttach={()=>tacviewInput.click()}/></Show>
     <Show when={page()!=='live'&&!(page()==='replays'&&match())}><div class="scroll" classList={{'reference-scroll':referencePage()}}>
   <Show when={page()==='catalog'}><ActionCatalog/></Show>
-    <Show when={page()==='replays'&&!match()}><h2>Replay library</h2><p>Open a bridge capture to load its matching Tacview when available, or import recordings from this device.</p><button class="primary" onClick={()=>fileInput.click()}>Import recording…</button><For each={recordings()}>{m=><button class="entry" onClick={()=>load({...m,title:'Bridge capture',capture:true})}>Bridge capture<small>{new Date(m.created).toLocaleString()}</small></button>}</For><For each={library()}>{m=><button class="entry" onClick={()=>load(m)}>{m.title}<small>{new Date(m.created).toLocaleString()}</small></button>}</For></Show>
-    <Show when={page()==='profiles'}><Profiles settings={settings()} choices={choices()} loadError={profileLoadError()} status={profileSaveStatus()}
+    <Show when={page()==='replays'&&!match()}><header class="library-heading"><h1>Replay library</h1><button onClick={()=>fileInput.click()}>Import recording…</button></header>
+      <Show when={!recordings().length&&!library().length}><p class="empty">No recordings yet. Import a trace or Tacview recording to get started.</p></Show>
+      <For each={recordings()}>{m=><button class="entry" onClick={()=>load({...m,title:'Bridge capture',capture:true})}>Bridge capture<small>{new Date(m.created).toLocaleString()}</small></button>}</For><For each={library()}>{m=><button class="entry" onClick={()=>load(m)}>{m.title}<small>{new Date(m.created).toLocaleString()}</small></button>}</For></Show>
+    <Show when={page()==='settings'}><SettingsPage accent={accent()} onAccent={changeAccent} settings={settings()} choices={choices()} loadError={profileLoadError()} status={profileSaveStatus()}
       onChange={profile} onReload={()=>void loadSettings()} onRetry={()=>void autoSave.retry()}/></Show>
     <Show when={notice()}><p class="notice" role="status">{notice()}</p></Show>
    </div></Show></aside></section>

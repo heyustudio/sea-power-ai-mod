@@ -1,9 +1,9 @@
 import {createEffect,createMemo,createSignal,For,Show,onCleanup} from 'solid-js';
 import {nearest,promptPlacementAt,type Mark,type Row} from '../shared/replay.ts';
 import type {ChatLine} from '../shared/chat.ts';
-import {activity,simClock} from './chat-display.ts';
-import {ReviewDetails,SentMessage} from './LiveChat.tsx';
-import {ArrowLeft,LocateFixed} from 'lucide-solid';
+import {activity,simClock,taskFeedColors} from './chat-display.ts';
+import {FeedStatus,ReviewDetails,SentMessage} from './LiveChat.tsx';
+import {ArrowLeft,LocateFixed,Paperclip} from 'lucide-solid';
 import {IconButton} from './IconButton.tsx';
 
 export function ReplayFeed(props:{marks:Mark[];time:number;scene:number;multiScene:boolean;thread:string;onThread:(name:string)=>void;
@@ -13,6 +13,7 @@ export function ReplayFeed(props:{marks:Mark[];time:number;scene:number;multiSce
   const elements=new Map<number,HTMLElement>();
   const sceneMarks=createMemo(()=>props.marks.filter(m=>!props.multiScene||m.scene===props.scene||m.scene===0));
   const threads=createMemo(()=>[...new Set(props.marks.map(m=>m.thread))]);
+  const colors=createMemo(()=>taskFeedColors(threads()));
   const visible=createMemo(()=>props.thread?sceneMarks().filter(m=>m.thread===props.thread):sceneMarks());
   const messages=createMemo(()=>visible().filter(m=>m.kind==='agent_prompt'||m.kind==='agent_reply'||m.kind==='agent_failure'));
   const near=createMemo(()=>props.selected?.time===props.time?props.selected:nearest(messages().length?messages():visible(),props.time));
@@ -37,24 +38,25 @@ export function ReplayFeed(props:{marks:Mark[];time:number;scene:number;multiSce
   }
   onCleanup(()=>cancelAnimationFrame(frame));
   return <section class="replay-feed" aria-label="Replay transcript">
-    <div class="feed-bar replay-feed-bar"><div class="replay-title"><IconButton label="Back to library" onClick={props.onBack}><ArrowLeft/></IconButton><h2>Match transcript</h2></div>
-      <div class="filters"><select id="replay-feed" aria-label="Commander feed" value={props.thread} onChange={e=>props.onThread(e.currentTarget.value)}>
-        <option value="" selected={!props.thread}>All feeds</option><For each={threads()}>{t=><option value={t} selected={t===props.thread}>{t}</option>}</For>
+    <div class="feed-bar"><IconButton label="Back to library" onClick={props.onBack}><ArrowLeft/></IconButton>
+      <select id="replay-feed" aria-label="Commander feed" value={props.thread} style={{color:colors().get(props.thread)}} onChange={e=>props.onThread(e.currentTarget.value)}>
+        <option value="" selected={!props.thread}>All feeds</option><For each={threads()}>{t=><option value={t} style={{color:colors().get(t)}} selected={t===props.thread}>{t}</option>}</For>
       </select>
-        <IconButton label="Find playhead" onClick={locate} disabled={!near()}><LocateFixed/></IconButton>
-        <Show when={props.canAttach}><button onClick={props.onAttach}>Attach Tacview…</button></Show></div>
+      <IconButton label="Find playhead" onClick={locate} disabled={!near()}><LocateFixed/></IconButton>
+      <Show when={props.canAttach}><IconButton label="Attach Tacview…" onClick={props.onAttach}><Paperclip/></IconButton></Show>
     </div>
     <div class="feed-scroll replay-scroll" ref={viewport} tabIndex={0} role="region" aria-label={`${props.thread||'All feeds'} timeline`}>
-      <div class="feed-content">
+      <div class="feed-content" classList={{'all-feeds':!props.thread}}>
         <Show when={props.notice}><p class="notice" role="status">{props.notice}</p></Show>
         <For each={visible()}>{m=>{
           const open=()=>props.selected?.offset===m.offset;
           const rowLabel=m.kind==='agent_failure'?'Issue':m.label;
           const update=()=>m.updates?.findLast(u=>u.time<=props.time)?.label;
           onCleanup(()=>elements.delete(m.offset));
-          return <article class="replay-row" classList={{'at-playhead':near()?.offset===m.offset}} aria-current={near()?.offset===m.offset?'time':undefined}>
+          return <article class="replay-row" style={{'--task-ink':colors().get(m.thread)}} aria-label={`${m.thread} feed`} classList={{'at-playhead':near()?.offset===m.offset}} aria-current={near()?.offset===m.offset?'time':undefined}>
             <button ref={el=>elements.set(m.offset,el)} class="replay-entry" aria-expanded={open()} onClick={e=>expand(e.currentTarget,open()?undefined:m)}>
-              <span class="replay-entry-meta"><time>{simClock(m.time)}</time><strong>{rowLabel}</strong><Show when={m.kind!=='agent_reply'}><small>{m.kind==='agent_prompt'?promptPlacementAt(m,props.time):m.thread}</small></Show></span>
+              <span class="replay-entry-meta"><time>{simClock(m.time)}</time><strong title={`${m.thread} feed`}>{rowLabel}</strong>
+                <Show when={m.kind==='agent_prompt'}><FeedStatus value={promptPlacementAt(m,props.time)}/></Show></span>
                <Show when={!open()&&(m.preview||update())}><span class="replay-preview">{[m.preview,update()].filter(Boolean).join(' · ')}</span></Show>
             </button>
             <Show when={open()}><section class="details" aria-label="Recorded details">

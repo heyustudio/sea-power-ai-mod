@@ -2,6 +2,14 @@ import type {ChatLine} from '../shared/chat.ts';
 import type {Row} from '../shared/replay.ts';
 import {receiptLabel,toolTitle} from '../shared/feed-display.ts';
 
+const taskPalette=['#96bcff','#b9a0ed','#98dbea','#a6a7ff','#bacddd','#78b5de'];
+export function taskFeedColors(threads:Iterable<string>){
+  const colors=new Map<string,string>();
+  for(const name of threads)if(name&&name!=='Theater'&&name!=='Unknown recipient'&&!colors.has(name))
+    colors.set(name,taskPalette[colors.size%taskPalette.length]);
+  return colors;
+}
+
 export function simClock(t:number){
   const s=Math.floor(Math.abs(t)),h=Math.floor(s/3600),m=Math.floor(s/60)%60;
   return `${t<0?'−':''}${h?`${h}:${String(m).padStart(2,'0')}`:m}:${String(s%60).padStart(2,'0')}`;

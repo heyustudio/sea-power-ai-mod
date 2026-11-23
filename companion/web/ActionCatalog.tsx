@@ -1,5 +1,5 @@
 import {createSignal,createResource,createMemo,For,Show,type JSX} from 'solid-js';
-import {ChevronsUpDown, Search} from 'lucide-solid';
+import {ChevronRight, Search} from 'lucide-solid';
 import type {Catalog} from '../host/catalog.ts';
 
 type View='actions'|'contacts';
@@ -8,10 +8,9 @@ const title=(text:string)=>readable(text).replace(/^./,c=>c.toUpperCase());
 const sourceLabels:Record<string,string>={'player plot':'Player plot',derived:'Derived from reports',nominal:'Reference data','referee / cheat':'Referee only'};
 const platformLabel=(p:string)=>p==='fixed_wing'?'Fixed-wing aircraft':p==='mobile_ground'?'Mobile ground units':title(p);
 
-function CatalogRow(props:{title:string;category:string;badge:string;featured?:boolean;children:JSX.Element}){
+function CatalogRow(props:{title:string;category:string;access:string;children:JSX.Element}){
   return <details class="catalog-row"><summary>
-    <span><strong>{props.title}</strong><small>{props.category}</small></span>
-    <span class="catalog-badge" classList={{'catalog-available':props.featured}}>{props.badge}</span><ChevronsUpDown size={15} aria-hidden="true"/>
+    <ChevronRight size={14} aria-hidden="true"/><strong>{props.title}</strong><small>{props.category} · {props.access}</small>
   </summary><div class="catalog-detail">{props.children}</div></details>;
 }
 
@@ -32,7 +31,7 @@ export function ActionCatalog(){
   function clear(){if(actions()){query('');setFamily('');setCallable(false);}else{searchContacts('');setLane('');}}
 
   return <section class="reference-page" aria-labelledby="catalog-title">
-    <header class="reference-heading"><div><h1 id="catalog-title">Catalog</h1><p>Look up what commanders can do and what their contact reports can tell them.</p></div>
+    <header class="reference-heading"><h1 id="catalog-title">Catalog</h1>
       <Show when={!book.error&&book()}>{b=><small class="catalog-version">Sea Power {b().version} · Build {b().build}</small>}</Show>
     </header>
     <div class="catalog-switch" role="group" aria-label="Catalog section">
@@ -42,7 +41,6 @@ export function ActionCatalog(){
     <Show when={book.loading}><p class="reference-empty" role="status">Loading catalog…</p></Show>
     <Show when={book.error&&!book.loading}><p class="reference-empty" role="alert">Could not load the catalog. <button type="button" onClick={()=>void refetch()}>Try again</button></p></Show>
     <Show when={!book.error&&book()}>{b=><>
-      <p class="catalog-hint">{actions()?'Available actions still depend on the unit and its current state.':'Referee-only entries are documented for reference; commanders do not receive them.'}</p>
       <div class="catalog-filters">
         <div class="catalog-search"><Search aria-hidden="true" size={16}/><input aria-label={actions()?'Search actions':'Search contact information'} type="search"
           placeholder={actions()?'Search actions or platforms…':'Search contact information…'} value={actions()?search():contactSearch()}
@@ -60,14 +58,14 @@ export function ActionCatalog(){
         <Show when={filtered()}><button class="clear-filters" type="button" onClick={clear}>Clear filters</button></Show>
       </div>
       <Show when={count()} fallback={<p class="reference-empty">No matches. Try another search or clear the filters.</p>}>
-        <div class="reference-card catalog-list"><Show when={actions()} fallback={<For each={fields()}>{f=><CatalogRow title={title(f.id)} category={f.family} badge={sourceLabels[f.lane]??title(f.lane)}>
-          <p>{f.notes}</p><dl><div><dt>Commander report</dt><dd>{f.report?<code>{f.report}</code>:'Not exposed'}</dd></div>
+        <div class="catalog-list"><Show when={actions()} fallback={<For each={fields()}>{f=><CatalogRow title={title(f.id)} category={f.family} access={sourceLabels[f.lane]??title(f.lane)}>
+          <p>{f.notes}</p><dl class="fact-list"><div><dt>Commander report</dt><dd>{f.report?<code>{f.report}</code>:'Not exposed'}</dd></div>
             <div><dt>Source</dt><dd>{f.source}</dd></div><div><dt>Bridge</dt><dd>{title(f.bridge)}</dd></div><div><dt>Evidence</dt><dd>{title(f.evidence)}</dd></div></dl>
         </CatalogRow>}</For>}>
-          <For each={rows()}>{a=><CatalogRow title={title(a.id)} category={title(a.family)} badge={a.callable_tool?'Commander tool':'Reference only'} featured={!!a.callable_tool}>
-            <p>{a.effect}</p><dl><div><dt>Applies to</dt><dd>{a.platforms.map(platformLabel).join(', ')||'Side plot'}</dd></div>
+          <For each={rows()}>{a=><CatalogRow title={title(a.id)} category={title(a.family)} access={a.callable_tool?'Commander tool':'Reference only'}>
+            <p>{a.effect}</p><dl class="fact-list"><div><dt>Applies to</dt><dd>{a.platforms.map(platformLabel).join(', ')||'Side plot'}</dd></div>
               <Show when={a.callable_tool}><div><dt>Tool</dt><dd><code>{a.callable_tool}</code></dd></div></Show></dl>
-            <details class="catalog-evidence"><summary>Technical details</summary><dl><div><dt>Action ID</dt><dd><code>{a.id}</code></dd></div>
+            <details class="catalog-evidence"><summary>Technical details</summary><dl class="fact-list"><div><dt>Action ID</dt><dd><code>{a.id}</code></dd></div>
               <div><dt>Native evidence</dt><dd>{title(a.nativeEvidence)}</dd></div>
               <For each={Object.entries(a.bridge.evidence??{})}>{([domain,level])=><div><dt>{platformLabel(domain)}</dt><dd>{title(level)}</dd></div>}</For>
             </dl><Show when={a.bridge.notes}><p>{a.bridge.notes}</p></Show><p>{a.lifecycle}</p></details>

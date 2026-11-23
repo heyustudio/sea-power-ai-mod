@@ -1,7 +1,18 @@
 import {createEffect,createMemo,createSignal,For,Show,onCleanup,onMount} from 'solid-js';
 import type {ChatLine} from '../shared/chat.ts';
 import {peerMessageKey,promptKey,receivedPeerText,replyTitle,sentMessageTitle} from '../shared/chat.ts';
-import {activity,eventFact,reviewText,simClock} from './chat-display.ts';
+import {activity,eventFact,reviewText,simClock,taskFeedColors} from './chat-display.ts';
+import {Check,Clock} from 'lucide-solid';
+
+export function FeedStatus(props:{value?:string}){
+  return <Show when={props.value&&props.value!=='not yet submitted'}><small class="feed-status">
+    <Show when={props.value==='queued'||props.value==='placed'} fallback={props.value}>
+      <span role="img" aria-label={props.value==='queued'?'Queued':'Placed'} title={props.value==='queued'?'Queued for delivery':'Placed in conversation'}>
+        <Show when={props.value==='queued'} fallback={<Check size={15} aria-hidden="true"/>}><Clock size={15} aria-hidden="true"/></Show>
+      </span>
+    </Show>
+  </small></Show>;
+}
 
 export function ReviewDetails(props:{line:ChatLine;events:NonNullable<ReturnType<typeof activity>>['events']}){
   const message=createMemo(()=>reviewText(props.line.text));
@@ -24,14 +35,14 @@ export function SentMessage(props:{text?:string}){
   </div>;
 }
 
-function ChatRow(props:{line:ChatLine;onExpand:()=>void;peerText?:string;promptSender?:string;actorName?:string}){
+function ChatRow(props:{line:ChatLine;color?:string;onExpand:()=>void;peerText?:string;promptSender?:string;actorName?:string}){
   const [open,setOpen]=createSignal(false),entry=createMemo(()=>activity(props.line,props.actorName));
   const label=()=>props.line.event==='agent_prompt'&&!entry()?`${props.line.data?.sender??'Unknown sender'} → ${props.line.thread}`:
     props.line.event==='agent_reply'||props.line.event==='agent_partial'?replyTitle(props.line.thread,props.promptSender):props.line.thread;
   const status=()=>props.line.event==='agent_prompt'?props.line.data?.placement:
     props.line.event==='agent_partial'?'Replying…':props.line.event==='agent_failure'?'Issue':undefined;
-  return <article class="chat-line" classList={{'chat-activity':!!entry(),'chat-issue':props.line.event==='agent_failure','chat-input':props.line.event==='agent_prompt'&&!entry()}}>
-    <div class="chat-meta"><strong>{label()}</strong><Show when={status()}>{value=><span class="chat-badge">{value()}</span>}</Show><time title="Simulation time">{simClock(props.line.simulation_s)}</time></div>
+  return <article class="chat-line" style={{'--task-ink':props.color}} classList={{'chat-activity':!!entry(),'chat-issue':props.line.event==='agent_failure','chat-input':props.line.event==='agent_prompt'&&!entry()}}>
+    <div class="chat-meta"><strong>{label()}</strong><FeedStatus value={status()}/><time title="Simulation time">{simClock(props.line.simulation_s)}</time></div>
     <Show when={entry()} fallback={<p class="chat-text">{props.line.text}</p>}>{item=><details onToggle={e=>{setOpen(e.currentTarget.open);if(e.currentTarget.open)props.onExpand();}}>
       <summary>{sentMessageTitle(props.line)??item().title}<Show when={item().context}>{context=><small>{context()}</small>}</Show></summary>
       <Show when={open()}>
@@ -75,6 +86,7 @@ export function LiveChat(props:{session:string;lines:ChatLine[];thread:string;on
     return groups;
   });
   const tasks=createMemo(()=>[...threads().keys()].filter(name=>name!=='Theater'));
+  const colors=createMemo(()=>taskFeedColors(tasks()));
   const lines=createMemo(()=>!thread()?props.lines.filter(line=>line.session===props.session):threads().get(thread())??[]);
   const replying=()=>lines().some(line=>line.event==='agent_partial');
   const rows=createMemo(()=>new Map(lines().map(line=>{
@@ -111,17 +123,17 @@ export function LiveChat(props:{session:string;lines:ChatLine[];thread:string;on
   }
   return <section class="live-chat" aria-label="Commander messages">
     <div class="feed-bar"><label for="commander-feed">Feed</label>
-      <select id="commander-feed" value={thread()} onChange={e=>{setFollowing(true);props.onThread(e.currentTarget.value);}}>
+      <select id="commander-feed" value={thread()} style={{color:colors().get(thread())}} onChange={e=>{setFollowing(true);props.onThread(e.currentTarget.value);}}>
         <option value="" selected={!thread()}>All feeds</option>
         <option value="Theater" selected={thread()==='Theater'}>Theater</option>
-        <Show when={tasks().length}><optgroup label="Task commanders"><For each={tasks()}>{name=><option value={name} selected={thread()===name}>{name}</option>}</For></optgroup></Show>
+        <Show when={tasks().length}><optgroup label="Task commanders"><For each={tasks()}>{name=><option value={name} style={{color:colors().get(name)}} selected={thread()===name}>{name}</option>}</For></optgroup></Show>
       </select>
       <Show when={replying()}><small class="reply-state" role="status">Replying…</small></Show>
     </div>
     <div class="feed-body">
       <div class="feed-scroll" ref={viewport} onScroll={trackScroll} tabIndex={0} role="region" aria-label={`${thread()||'All'} feed`}>
-        <div class="feed-content"><Show when={lines().length} fallback={<p class="empty">No messages in this feed yet.</p>}>
-           <For each={[...rows().keys()]}>{key=>{const line=()=>rows().get(key)!;return <ChatRow line={line()} peerText={sentText(line())} promptSender={promptSender(line())}
+        <div class="feed-content" classList={{'all-feeds':!thread()}}><Show when={lines().length} fallback={<p class="empty">No messages in this feed yet.</p>}>
+           <For each={[...rows().keys()]}>{key=>{const line=()=>rows().get(key)!;return <ChatRow line={line()} color={colors().get(line().thread)} peerText={sentText(line())} promptSender={promptSender(line())}
             actorName={line().data?.actor_name??props.actorNames.get(line().data?.requested?.actor_id??line().data?.actor_id)} onExpand={()=>setFollowing(false)}/>;}}</For>
         </Show></div>
       </div>
