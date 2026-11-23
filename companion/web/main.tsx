@@ -1,6 +1,6 @@
 import { batch, createEffect, createMemo, createSignal, For, Show, onCleanup, onMount } from 'solid-js';
 import { render } from 'solid-js/web';
-import {Map as MapIcon, MapPinned, Maximize, Minimize, Focus, CircleHelp, Play, Pause, ChevronLeft, ChevronRight} from 'lucide-solid';
+import {Map as MapIcon, Maximize, Minimize, Focus, CircleHelp, Play, Pause, ChevronLeft, ChevronRight} from 'lucide-solid';
 import { chart } from './chart.ts';
 import { listMatches, saveMatch, type MatchFiles } from './library.ts';
 import type { Mark, Plot, Row } from '../shared/replay.ts';
@@ -155,11 +155,11 @@ function App(){
     if(Object.keys(change).every(key=>next[key as keyof typeof next]===current[role][key as keyof typeof next]))return;
     const updated={...current,[role]:next};setSettings(updated);void autoSave.update(updated);
   }
-  return <main><header class="topbar" inert={mapFull()}><strong>SEA POWER <small>/ COMMANDER</small></strong>
+  return <main classList={{'map-fullscreen':mapFull()}}><header class="topbar"><strong>SEA POWER <small>/ COMMANDER</small></strong>
     <nav aria-label="Workspace"><For each={pages}>{([key,label])=><button aria-current={page()===key?'page':undefined} classList={{active:page()===key}} onClick={()=>navigate(key)}>{label}</button>}</For></nav>
-    <Show when={!referencePage()}><IconButton class="map-toggle" controls="mission-map" label={mapShown()?'Hide map':'Show map'} onClick={toggleMap}><Show when={mapShown()} fallback={<MapIcon/>}><MapPinned/></Show></IconButton></Show>
+    <Show when={!referencePage()}><IconButton class="map-toggle" controls="mission-map" label="Show map" pressed={mapShown()} onClick={toggleMap}><MapIcon/></IconButton></Show>
   </header>
-   <section class="desk" classList={{'chat-only':!showMap()}}><div class="ocean" classList={{'map-full':mapFull()}} id="mission-map" hidden={!showMap()}>
+   <section class="desk" classList={{'chat-only':!showMap()}}><div class="ocean" id="mission-map" hidden={!showMap()}>
     <div ref={node} class="chart"/>
      <Show when={!chartError()} fallback={<p class="map-error">The map requires WebGL. Messages and replays are still available.</p>}><Show when={showMap()}>
       <div class="mapbar"><Show when={match()&&counts()[0]>0&&counts()[1]>0}><div class="map-sources" role="group" aria-label="Map source">
@@ -172,7 +172,7 @@ function App(){
       <Show when={selectedTrack()}>{p=><TrackCard track={p()} inventory={inventory()} commander={commander(p())} truth={truth()} time={match()?(truth()?time():replayFrame().snapshotTime):native()?.simulation_s} onClose={()=>setObject('')}/>}</Show>
     </Show></Show>
   </div>
-   <aside class="workspace-pane" inert={mapFull()}>
+   <aside class="workspace-pane">
   <Show when={page()==='live'}>
     <section class="session-bar" aria-label="Game session">
       <div class="session-title"><h1>{live().title||'Live commander'}</h1>
@@ -198,7 +198,7 @@ function App(){
       onChange={profile} onReload={()=>void loadSettings()} onRetry={()=>void autoSave.retry()}/></Show>
     <Show when={notice()}><p class="notice" role="status">{notice()}</p></Show>
    </div></Show></aside></section>
-    <Show when={page()==='replays'&&match()}><footer class="replay-footer" inert={mapFull()}><div class="transport">
+    <Show when={page()==='replays'&&match()}><footer class="replay-footer"><div class="transport">
       <div class="transport-buttons" role="group" aria-label="Playback">
         <IconButton label={stepLabel('Back')} disabled={time()<=start()} onClick={()=>movePlayhead(time()-speed())}><ChevronLeft/></IconButton>
         <IconButton class="playback-main" label={playing()?'Pause':'Play'} disabled={end()<=start()} onClick={togglePlaying}><Show when={playing()} fallback={<Play/>}><Pause/></Show></IconButton>
