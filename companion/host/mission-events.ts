@@ -1,13 +1,16 @@
 import type {Row} from '../shared/replay.ts';
 import {reportedAffiliation,reportedAffiliationBasis,reportedIdentification,reportedContactPoint} from './contacts.ts';
 import {reportedObjectiveState} from './waypoint-program.ts';
+import {within} from './point-ref.ts';
 
 export type MissionEvent=Row & {kind:string;simulation_s:number};
-type Alert={event:MissionEvent;actors?:string[];theater?:boolean;plotWake?:'watched'|'task-watch'};
+type Routing={actors?:string[];theater?:boolean;plotWake?:'watched'|'task-watch'|'theater-only';nearby?:string[]};
+type Alert=Routing & {event:MissionEvent};
 const localEvents=new Set(['own_unit_hit','own_unit_destroyed','own_aircraft_took_off','own_aircraft_landed','final_waypoint_reached','waypoint_finished_unconfirmed']);
 const routeEvents=new Set(['waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed','attack_waypoint_triggered']);
 const strategicEvents=new Set(['own_unit_destroyed','own_aircraft_took_off']);
 const bufferSize=128;
+const contactBubbleNmi=100;
 const reportKey=(r:Row)=>JSON.stringify([r.kind,r.time,r.text_chunks]);
 const usableFix=(c:Row)=>!!reportedContactPoint(c)&&c.details?.track_state!==2&&c.details?.track_state!==3;
 
@@ -25,6 +28,7 @@ export class MissionEvents {
   private objectives=new Map<string,number>();
   private objectivesKnown=false;
   private reports=new Set<string>();
+  private lastAffiliation=new Map<string,ReturnType<typeof reportedAffiliation>>();
   private nativeSequence=0;
   private alerts:(Alert & {id:number})[]=[];
   private serial=0;
@@ -33,10 +37,10 @@ export class MissionEvents {
   observe(s:Row,enabled:boolean,planned=false){
     const before=this.previous;this.previous=s;
     const same=!!before&&before.session_id===s.session_id&&before.scene_generation===s.scene_generation;
-    if(!same){this.objectives.clear();this.objectivesKnown=false;this.reports.clear();this.nativeSequence=0;this.alerts=[];}
+    if(!same){this.objectives.clear();this.objectivesKnown=false;this.reports.clear();this.lastAffiliation.clear();this.nativeSequence=0;this.alerts=[];}
     if(!enabled)this.alerts=[];
-    const add=(event:MissionEvent,actors?:string[],theater=false,plotWake?:Alert['plotWake'])=>{
-      if(same&&enabled)this.alerts.push({id:++this.serial,event,actors,theater,plotWake});
+    const add=(event:MissionEvent,routing:Routing={})=>{
+      if(same&&enabled)this.alerts.push({id:++this.serial,event,...routing});
     };
     const at=s.simulation_s;
     if(s.player_objectives?.known===true){
@@ -56,20 +60,30 @@ export class MissionEvents {
     if(same&&enabled){
       const tracks=new Map<string,Row>(before.contacts.map((c:Row)=>[c.track_id,c] as const));
       for(const c of s.contacts){
-        const old=tracks.get(c.track_id) as Row|undefined,affiliation=reportedAffiliation(c),identification=reportedIdentification(c);
-        if((affiliation==='hostile'&&(!old||reportedAffiliation(old)!=='hostile'))||
-          (identification==='identified'&&(!old||reportedIdentification(old)!=='identified')&&affiliation!=='friendly'&&affiliation!=='neutral')){
-          add({kind:'contact_changed',simulation_s:at,track_id:c.track_id,affiliation,affiliation_basis:reportedAffiliationBasis(c),identification,label:c.classification?.label??c.details?.reported_type},undefined,false,planned?'watched':undefined);
+        const id=c.track_id,old=tracks.get(id),affiliation=reportedAffiliation(c),identification=reportedIdentification(c);
+        const last=this.lastAffiliation.get(id);this.lastAffiliation.set(id,affiliation);
+        const becameHostile=last!==undefined&&affiliation==='hostile'&&last!=='hostile';
+        const isNew=last===undefined&&(affiliation==='hostile'||affiliation==='unknown'&&identification!=='identified');
+        const changed=affiliation==='hostile'&&(!old||reportedAffiliation(old)!=='hostile')||
+          identification==='identified'&&(!old||reportedIdentification(old)!=='identified')&&affiliation!=='friendly'&&affiliation!=='neutral';
+        if(isNew||changed){
+          // Evaluate proximity at the observation that caused the event, not after a busy turn settles.
+          const point=(isNew||becameHostile)&&usableFix(c)?reportedContactPoint(c):undefined;
+          const nearby=point?s.own_units.filter((u:Row)=>within(u.position,point,contactBubbleNmi)).map((u:Row)=>u.actor_id):undefined;
+          add({kind:isNew?'contact_new':'contact_changed',simulation_s:at,track_id:id,affiliation,affiliation_basis:reportedAffiliationBasis(c),
+            identification,label:c.classification?.label??c.details?.reported_type,reported_type:c.details?.reported_type},
+            {plotWake:changed?(planned?'watched':undefined):'theater-only',nearby});
         }
-        if(planned&&usableFix(c)!==(old?usableFix(old):false))
-          add({kind:usableFix(c)?'target_fix_regained':'target_fix_lost',simulation_s:at,track_id:c.track_id},undefined,false,'task-watch');
+        // A first fix on a brand-new hostile track is already covered by its contact notice.
+        if(planned&&!(isNew&&changed)&&usableFix(c)!==(old?usableFix(old):false))
+          add({kind:usableFix(c)?'target_fix_regained':'target_fix_lost',simulation_s:at,track_id:c.track_id},{plotWake:'task-watch'});
         tracks.delete(c.track_id);
       }
-      if(planned)for(const [id,c] of tracks)if(usableFix(c))add({kind:'target_fix_lost',simulation_s:at,track_id:id},undefined,false,'task-watch');
+      if(planned)for(const [id,c] of tracks)if(usableFix(c))add({kind:'target_fix_lost',simulation_s:at,track_id:id},{plotWake:'task-watch'});
       const actors=new Map<string,Row>(before.own_units.map((u:Row)=>[u.actor_id,u]));
       for(const u of s.own_units){
         const id=u.actor_id,name=u.identity?.display_name,prior=actors.get(id);
-        if(!prior){add({kind:'owned_unit_added',simulation_s:at,actor_id:id,name},[id],true);continue;}
+        if(!prior){add({kind:'owned_unit_added',simulation_s:at,actor_id:id,name},{actors:[id],theater:true});continue;}
         const state=u.tactical_state,old=prior.tactical_state;
         const band=state?.damage_state,oldBand=old?.damage_state,effects=state?.critical_effects as string[]|undefined;
         const added=effects?.filter(e=>!old?.critical_effects?.includes(e))??[];
@@ -79,9 +93,9 @@ export class MissionEvents {
         const leadership=state?.is_leader===true||u.formation_control===2||old?.is_leader===true||prior.formation_control===2;
         const needsTheater=leadership&&added.some(e=>e==='immobile'||e==='sinking');
         add({kind:'own_unit_damage_changed',simulation_s:at,actor_id:id,name,damage_state:band??'unknown',
-          previous_damage_state:oldBand??'unknown',critical_effects:effects??null,new_critical_effects:added},[id],needsTheater);
+          previous_damage_state:oldBand??'unknown',critical_effects:effects??null,new_critical_effects:added},{actors:[id],theater:needsTheater});
       }
-    }
+    }else for(const c of s.contacts)this.lastAffiliation.set(c.track_id,reportedAffiliation(c));
     const last=this.nativeSequence;
     for(const event of s.battlefield_events??[]){
       if(event.sequence<=last||!Number.isSafeInteger(event.sequence))continue;
@@ -92,10 +106,10 @@ export class MissionEvents {
         const relevant=new Set<string>();
         for(const frame of [before,s])for(const unit of frame?.own_units??[])
           if(activeTargetTracks(unit).includes(event.track_id))relevant.add(unit.actor_id);
-        add(event,[...relevant]);
+        add(event,{actors:[...relevant]});
       }
-      else if(event.task_id?.startsWith('route-')&&event.actor_id&&routeEvents.has(event.kind))add(event,[event.actor_id]);
-      else if(localEvents.has(event.kind))add(event,[event.actor_id,event.deck_actor_id].filter(Boolean),strategicEvents.has(event.kind));
+      else if(event.task_id?.startsWith('route-')&&event.actor_id&&routeEvents.has(event.kind))add(event,{actors:[event.actor_id]});
+      else if(localEvents.has(event.kind))add(event,{actors:[event.actor_id,event.deck_actor_id].filter(Boolean),theater:strategicEvents.has(event.kind)});
     }
     if(this.alerts.length>bufferSize)this.alerts.splice(0,this.alerts.length-bufferSize);
   }
@@ -114,7 +128,12 @@ export class MissionEvents {
       const e=a.event,owned=!a.actors||(theater&&a.theater)||a.actors.some(owns);
       if(e.kind==='contact_destroyed'){
         (owned||watch?.has(e.track_id)?immediate:deferred).push(e);
-      }else if(owned&&(!a.plotWake||(theater?a.plotWake==='watched':watch?.has(e.track_id)))){
+      }else if(owned){
+        if(!theater&&a.nearby){
+          const relevant=a.nearby.filter(owns);
+          if(relevant.length){immediate.push({...e,relevant_actor_ids:relevant});continue;}
+        }
+        if(a.plotWake&&!(theater?a.plotWake!=='task-watch':a.plotWake!=='theater-only'&&watch?.has(e.track_id)))continue;
         (e.kind==='waypoint_arrived'&&!waypointHasAction(e)?deferred:immediate).push(e);
       }
     }
