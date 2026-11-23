@@ -33,6 +33,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private volatile CompanionPreview? preview;
     private readonly CompanionMatchIdentity companionIdentity=new CompanionMatchIdentity();
     private readonly CaptureReattachBudget captureReattach=new CaptureReattachBudget();
+    private enum Attach { Stop, Automatic, ManualRead, ManualEncoding }
 
     // Exactly one link. Unity owns all mutable native state; the worker requests
     // stop, then waits for main-thread cleanup before accepting another ticket.
@@ -242,19 +243,20 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 throw new InvalidDataException("unsupported_surface_assembly");
             if(companionRoot!=null){linkDirectory=Path.Combine(companionRoot,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(linkDirectory);preview=new CompanionPreview(game,linkDirectory);}
             phase="initial_ticket";
+            var mode=Attach.Automatic;
             if (portText.Length!=0 || secret.Length!=0)
             {
                 var (port,key)=DecodeTicket(portText,secret);secret="";
-                if (!RunLink(game,port,key,stopFile,Duration(Environment.GetEnvironmentVariable("SPAI_SURFACE_SECONDS")))) return;
+                mode=RunLink(game,port,key,stopFile,Duration(Environment.GetEnvironmentVariable("SPAI_SURFACE_SECONDS")),mode);
             }
             else if (linkDirectory==null) throw new InvalidDataException("missing_surface_bootstrap");
             phase="attach_rendezvous";
-            while (linkDirectory!=null && !gameClosing.WaitOne(0))
+            while (linkDirectory!=null && mode!=Attach.Stop && !gameClosing.WaitOne(0))
             {
-                var ticket=WaitForOffer(linkDirectory);
+                var ticket=WaitForOffer(linkDirectory,mode);
                 if (ticket==null) break;
                 var (port,key,stop,seconds)=ticket.Value;
-                if (!RunLink(game,port,key,stop,seconds)) break;
+                mode=RunLink(game,port,key,stop,seconds,mode);
             }
         }
         catch (Exception exception) when (!(exception is OutOfMemoryException))
@@ -272,11 +274,13 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         Array.Clear(key,0,key.Length);throw new InvalidDataException("invalid_surface_attach_key");
     }
 
-    private (int port,byte[] key,string stop,double seconds)? WaitForOffer(string directory)
+    private (int port,byte[] key,string stop,double seconds)? WaitForOffer(string directory,Attach mode)
     {
         string nonce=Guid.NewGuid().ToString("N"),ready=Path.Combine(directory,"ready");
         string request=Path.Combine(directory,"request-"+nonce);
-        File.WriteAllText(ready+".tmp",nonce);File.Move(ready+".tmp",ready);
+        // A second line requires an explicit request; older hosts won't consume it.
+        string readyText=mode==Attach.ManualRead ? nonce+"\nnative_capture_failed" : mode==Attach.ManualEncoding ? nonce+"\nobservation_encoding_failed" : nonce;
+        File.WriteAllText(ready+".tmp",readyText);File.Move(ready+".tmp",ready);
         try
         {
             while (!gameClosing.WaitOne(CommandTickMilliseconds))
@@ -301,7 +305,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         finally {File.Delete(ready);File.Delete(request);}
     }
 
-    private bool RunLink(Assembly game,int port,byte[] key,string stop,double seconds)
+    private Attach RunLink(Assembly game,int port,byte[] key,string stop,double seconds,Attach mode)
     {
         var link=new Link {StopFile=stop,Deadline=lifetime.Elapsed.TotalSeconds+seconds};
         SurfaceBridgePublisher? publisher=null;
@@ -331,7 +335,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             try {publisher=new SurfaceBridgePublisher(port,key,link.Broker,()=>lifetime.ElapsedMilliseconds,
                 link.Reference==null?null:new Action<ReferenceRequest>(request=>Interlocked.CompareExchange(ref link.ReferencePending,request,null)));}
             finally {Array.Clear(key,0,key.Length);}
-            if (gameClosing.WaitOne(0)) return false;
+            if (gameClosing.WaitOne(0)) return Attach.Stop;
             active=link;published=true;phase="capture_transport";
             while (link.Mailbox.Take(out var capture,CommandTickMilliseconds))
             {
@@ -357,11 +361,13 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         {
             // Keep native/serialization text local. A compact code helps distinguish a
             // failed snapshot encoding from an invalid incoming frame without logging data.
-            string detail=exception is System.Runtime.Serialization.SerializationException &&
-                System.Text.RegularExpressions.Regex.IsMatch(exception.Message,"^[a-z_]{1,64}$") ? ";code="+exception.Message : "";
+            var cause=exception is ObservationEncodingException ? exception.InnerException! : exception;
+            string detail=cause is System.Runtime.Serialization.SerializationException &&
+                System.Text.RegularExpressions.Regex.IsMatch(cause.Message,"^[a-z_]{1,64}$") ? ";code="+cause.Message : "";
             Logger.LogWarning("surface_bridge_worker_failed_phase="+phase+";exception="+exception.GetType().Name+detail);
-            if (!published) return phase=="authenticated_transport_start";
-            link.WorkerStopReason=publisher?.LinkFailed==true ? "transport_disconnected" : "bridge_worker_fault";
+            if (!published) return phase=="authenticated_transport_start" ? mode : Attach.Stop;
+            link.WorkerStopReason=publisher?.LinkFailed==true ? "transport_disconnected" :
+                exception is ObservationEncodingException ? "observation_encoding_failed" : "bridge_worker_fault";
         }
         finally
         {
@@ -370,7 +376,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             if (!published) link.Dispose();
         }
         // Retain main-thread state if Unity has not confirmed the drain.
-        if (!link.MainDrained.WaitOne(5000)) {Logger.LogWarning("surface_bridge_main_drain_unconfirmed");return false;}
+        if (!link.MainDrained.WaitOne(5000)) {Logger.LogWarning("surface_bridge_main_drain_unconfirmed");return Attach.Stop;}
         Logger.LogInfo("surface_bridge_stop_reason="+link.StopReason+
             (link.StopDetail==null ? "" : ";exception="+link.StopDetail)+";cleanup_confirmed="+link.CleanupConfirmed+
             (link.CleanupException==null ? "" : ";cleanup_exception="+link.CleanupException));
@@ -383,7 +389,13 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 ";last_snapshot="+fault.LastSnapshotSequence.ToString(CultureInfo.InvariantCulture)+
                 ";last_read_sim_s="+fault.LastReadSimulationSeconds.ToString("F3",CultureInfo.InvariantCulture)+";reattach="+retryCapture+
                 ";message="+fault.LocalExceptionMessage);
-        bool mayReattach=transportClosed&&(link.CanReattach||retryCapture);
-        active=null;link.Dispose();return mayReattach;
+        Attach next=Attach.Stop;
+        if(transportClosed)
+        {
+            if(link.CanReattach||retryCapture) next=Attach.Automatic;
+            else if(companionRoot!=null&&CaptureReattachBudget.AllowsManual(link.StopReason,link.CaptureFault,link.CleanupConfirmed))
+                next=link.StopReason=="observation_encoding_failed" ? Attach.ManualEncoding : Attach.ManualRead;
+        }
+        active=null;link.Dispose();return next;
     }
 }

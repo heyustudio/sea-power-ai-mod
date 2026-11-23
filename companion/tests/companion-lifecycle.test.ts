@@ -31,6 +31,9 @@ test('companion restart replaces the backend on the same port; stop exits it', {
     const action=(op:string,from=origin)=>fetch(`${origin}/api/companion/${op}`,{method:'POST',headers:{Origin:from}});
     const before=await health();
     const denied=await action('stop','https://unrelated.invalid');assert.equal(denied.status,403);await denied.text();
+    const reconnect=(from:string)=>fetch(origin+'/api/game/reconnect',{method:'POST',headers:{Origin:from}});
+    assert.equal((await reconnect('https://unrelated.invalid')).status,403);
+    assert.equal((await reconnect(origin)).status,409);
     assert.equal(await health(),before);
     const replacement=ready();
     const restarting=await action('restart');assert.equal(restarting.status,202);assert.deepEqual(await restarting.json(),{instance:before});

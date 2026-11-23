@@ -82,6 +82,10 @@ const listener=createServer(async(req,res)=>{
       if(error){res.writeHead(409,{'Content-Type':'text/plain; charset=utf-8'}).end(error);return;}
       res.writeHead(202).end();return;
     }
+    if(req.method==='POST'&&url.pathname==='/api/game/reconnect'){
+      if(req.headers.origin!==`http://${host}`){res.writeHead(403).end();return;}
+      res.writeHead(await live.reconnect()?202:409).end();return;
+    }
     if(req.method==='GET'&&url.pathname==='/api/catalog'){json(catalog);return;}
     if(req.method==='GET' && url.pathname==='/api/status'){json({...live.state,liveBridge:!!live.profile,copilotConfigured:!!await models.checkAuth(provider),snapshotSequence:live.snapshot?.snapshot_sequence});return;}
     if(req.method==='GET' && url.pathname==='/api/events'){

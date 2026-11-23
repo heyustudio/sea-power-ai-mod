@@ -6,12 +6,17 @@ import {join} from 'node:path';import {once} from 'node:events';
 import {LiveSession,stockHash} from '../host/live.ts';import type {Row} from '../shared/replay.ts';
 
 function wireFrame(kind:number,row:Row){const payload=Buffer.from(JSON.stringify(row)),header=Buffer.alloc(5);header.writeUInt32BE(payload.length+1);header[4]=kind;return Buffer.concat([header,payload]);}
+export const fixtureRendezvous=(game:string)=>join(game,'BepInEx/config/SeaPowerCompanion','a'.repeat(32));
 
 /** Use the real serialized command boundary; only the native game's queue and observations are authored. */
 export async function fixtureBridge(live:LiveSession,game:string,profile:Row={}){
-  const dir=join(game,'BepInEx/config/SeaPowerCompanion','a'.repeat(32)),ticket='b'.repeat(32);
+  const dir=fixtureRendezvous(game),ticket='b'.repeat(32);
   await mkdir(dir,{recursive:true});await writeFile(join(dir,'preview'),'briefing\nFixture\n\n');await writeFile(join(dir,'ready'),ticket);await live.scan();
-  const [port,secret]=(await readFile(join(dir,'request-'+ticket),'utf8')).split('\n');
+  return connectFixtureOffer(live,dir,ticket,profile);
+}
+
+export async function connectFixtureOffer(live:LiveSession,dir:string,ticket:string,profile:Row={}){
+  const requestPath=join(dir,'request-'+ticket),[port,secret]=(await readFile(requestPath,'utf8')).split('\n');
   const socket=createConnection(Number(port),'127.0.0.1');const iter=socket[Symbol.asyncIterator]();let bytes:Buffer=Buffer.alloc(0);
   async function take(count:number){while(bytes.length<count){const part=await iter.next();assert.equal(part.done,false);bytes=Buffer.concat([bytes,part.value]);}const out=bytes.subarray(0,count);bytes=bytes.subarray(count);return out;}
   const hello=await take(38),peer=randomBytes(32);assert.deepEqual(hello.subarray(0,6),Buffer.from('SPAI\0\x01','binary'));

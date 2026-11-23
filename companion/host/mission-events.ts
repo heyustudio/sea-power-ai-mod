@@ -129,10 +129,7 @@ export class MissionEvents {
       if(e.kind==='contact_destroyed'){
         (owned||watch?.has(e.track_id)?immediate:deferred).push(e);
       }else if(owned){
-        if(!theater&&a.nearby){
-          const relevant=a.nearby.filter(owns);
-          if(relevant.length){immediate.push({...e,relevant_actor_ids:relevant});continue;}
-        }
+        if(!theater&&a.nearby?.some(owns)){immediate.push(e);continue;}
         if(a.plotWake&&!(theater?a.plotWake!=='task-watch':a.plotWake!=='theater-only'&&watch?.has(e.track_id)))continue;
         (e.kind==='waypoint_arrived'&&!waypointHasAction(e)?deferred:immediate).push(e);
       }

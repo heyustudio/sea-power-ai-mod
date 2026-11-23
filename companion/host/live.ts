@@ -25,7 +25,7 @@ import type {NativeRouteBody} from './native-route.ts';
 import type {Ownership} from '../shared/ownership.ts';
 
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(homedir(),'.local/share/Steam/steamapps/common/Sea Power'));
-export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number};
+export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting'};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Sea Power publishes valid player units at t=0 while the pre-play briefing is still on screen.
 // Once the native clock has advanced, a subsequent pause is an ordinary live pause.
@@ -44,6 +44,7 @@ export class LiveSession extends EventEmitter{
   readonly contactHistory=new ContactHistory();
   private game:string;private root:string;private data:string;private timer?:NodeJS.Timeout;private working=false;private ended=false;private directory='';private preview='';private nonce='';private offerAt=0;
   private wire?:Awaited<ReturnType<typeof receiveBridge>>;private trace?:WriteStream;private traceGap=0;
+  private offerPath?:string;
   private invalidationReason?:string;
   private referencePending?:{id:string;finish:(card?:Row)=>void};
   private referenceTail=Promise.resolve();
@@ -262,7 +263,11 @@ export class LiveSession extends EventEmitter{
   close(){this.ended=true;clearInterval(this.timer);
     const flushed=this.trace?finished(this.trace,{cleanup:true}).catch(()=>{}):Promise.resolve();this.drop();return flushed;}
   private setState(change:Partial<LiveState>){this.state={...this.state,...change};this.emit('state',this.state);}
-  private drop(){this.wire?.close();this.wire=undefined;this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.trace?.end();this.trace=undefined;this.traceGap=0;this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();this.wakeCommandWaiters();}
+  private drop(){this.wire?.close();this.wire=undefined;this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.trace?.end();this.trace=undefined;this.traceGap=0;this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();this.wakeCommandWaiters();
+    const offer=this.offerPath;this.offerPath=undefined;if(offer)void rm(offer,{force:true}).catch(()=>{});}
+  private disconnected(error:string,change:Partial<LiveState>={}){
+    this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined,commandRateLimit:undefined,reconnect:undefined,error,...change});
+  }
   referenceLookup(session:string,q:ReferenceQuery):Promise<Row|undefined>{
     const wire=this.wire;if(!wire||!this.profile?.native_settings?.some((s:Row)=>s.code==='reference_lookup'&&s.known===true&&s.value==='resolved-v1'))return Promise.resolve(undefined);
     if(this.referenceQueued>=8)return Promise.resolve({status:'reference_busy'});
@@ -278,41 +283,63 @@ export class LiveSession extends EventEmitter{
   }
   private record(row:Row){const out=this.trace;if(!out)return;if(out.writableNeedDrain){this.traceGap++;return;}
     if(this.traceGap){out.write(JSON.stringify({event:'recording_gap',omitted:this.traceGap,simulation_s:row.simulation_s})+'\n');this.traceGap=0;}out.write(JSON.stringify(row)+'\n');}
-  async scan(){if(this.working||this.ended)return;this.working=true;
+  reconnect(){return this.state.phase==='disconnected'&&this.state.reconnect==='available' ? this.scan(true) : Promise.resolve(false);}
+  async scan(manual=false){if(this.working||this.ended)return false;this.working=true;
     try{
       let dirs;try{dirs=await readdir(this.root,{withFileTypes:true});}catch{dirs=[] as import('node:fs').Dirent<string>[];}
       let best='',newest=Date.now()-12000;
       for(const d of dirs){if(!d.isDirectory()||!/^\w{32}$/.test(d.name))continue;const dir=join(this.root,d.name);try{const m=(await stat(join(dir,'preview'))).mtimeMs;if(m>newest){best=dir;newest=m;}}catch{}}
-      if(!best){if(this.directory){this.drop();this.directory='';this.preview='';this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined});}return;}
-      if(best!==this.directory){this.drop();this.nonce='';this.preview='';this.directory=best;this.setState({phase:'menu',title:'',description:'',briefing:'',side:undefined,session:undefined,error:undefined,capturedAt:undefined});}
+      if(!best){if(this.directory){this.drop();this.directory='';this.preview='';const reason=this.state.phase==='disconnected'?this.state.error:undefined;
+        this.disconnected(reason??'disconnected',{bridgeDetected:false,title:'',description:'',briefing:''});}return false;}
+      if(best!==this.directory){this.drop();this.nonce='';this.preview='';this.directory=best;this.setState({phase:'menu',title:'',description:'',briefing:'',side:undefined,session:undefined,error:undefined,capturedAt:undefined,
+        commandRateLimit:undefined,bridgeDetected:true,reconnect:undefined});}
       const text=await readFile(join(best,'preview'),'utf8');if(text!==this.preview){const [phase,title='',description='',file='']=text.split('\n').map(s=>decodeURIComponent(s));const briefing=await pane(this.game,file);
-        this.preview=text;this.setState({phase:this.snapshot?this.state.phase:phase==='selected'||phase==='briefing'?phase:'menu',title,description,briefing});}
-      let ready='';try{ready=(await readFile(join(best,'ready'),'utf8')).trim();}catch{}if(this.ended)return;
-      if(this.wire&&!this.profile&&ready===this.nonce&&Date.now()-this.offerAt>15000){this.drop();this.nonce='';}
-      if(this.wire||!(/^[a-f0-9]{32}$/.test(ready))||ready===this.nonce)return;
+        this.preview=text;this.setState({phase:this.snapshot||this.state.phase==='disconnected'?this.state.phase:phase==='selected'||phase==='briefing'?phase:'menu',title,description,briefing});}
+      let textReady='';try{textReady=(await readFile(join(best,'ready'),'utf8')).trim();}catch{}if(this.ended)return false;
+      const [ready,mode,...extra]=textReady.split(/\r?\n/),manualReason=mode==='observation_encoding_failed'||mode==='native_capture_failed'?mode:undefined;
+      if(this.wire&&!this.profile&&Date.now()-this.offerAt>15000){this.drop();this.disconnected('bridge_connection_timed_out');}
+      if(this.wire)return false;
+      if(!(/^[a-f0-9]{32}$/.test(ready))||ready===this.nonce||extra.length||(mode!==undefined&&!manualReason)){
+        if(this.state.reconnect==='available')this.setState({reconnect:undefined});return false;
+      }
+      if(manualReason&&!manual){
+        if(this.state.reconnect!=='available'||this.state.error!==manualReason)this.disconnected(manualReason,{reconnect:'available'});
+        return false;
+      }
+      // The scan rechecks readiness: a stale click cannot act on an automatic offer or another game.
+      if(manual&&(!manualReason||this.state.reconnect!=='available'))return false;
       await mkdir(join(this.data,'matches'),{recursive:true,mode:0o700});
       this.invalidationReason=undefined;
-      const wire=await receiveBridge((kind,row)=>this.frame(kind,row),reason=>{this.drop();this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined,
-        error:reason==='disconnected'?(this.invalidationReason??reason):reason});});
-      if(this.ended){wire.close();return;}this.wire=wire;
+      const wire=await receiveBridge((kind,row)=>this.frame(kind,row),reason=>{if(this.wire!==wire)return;this.drop();
+        this.disconnected(reason==='disconnected'?(this.invalidationReason??manualReason??reason):reason);});
+      if(this.ended){wire.close();return false;}this.wire=wire;
       this.nonce=ready;this.offerAt=Date.now();const dest=join(best,'request-'+ready),tmp=join(best,'.offer-'+randomUUID());
-      try{await writeFile(tmp,`${this.wire.port}\n${this.wire.key.toString('base64')}\noff\n`,{mode:0o600,flag:'wx'});await link(tmp,dest);}catch{this.drop();}finally{await rm(tmp,{force:true});}
-    }catch(e){if(!this.state.error)this.setState({error:'Companion discovery unavailable'});}finally{this.working=false;}
+      if(manual)this.setState({reconnect:'connecting'});
+      try{
+        await writeFile(tmp,`${wire.port}\n${wire.key.toString('base64')}\noff\n`,{mode:0o600,flag:'wx'});
+        if(this.wire!==wire)return false;
+        await link(tmp,dest);if(this.wire===wire&&!this.profile)this.offerPath=dest;
+        else if(this.ended)await rm(dest,{force:true});
+        return true;
+      }catch{this.drop();this.disconnected(manualReason??'bridge_connection_unavailable');return false;}finally{await rm(tmp,{force:true});}
+    }catch{if(!this.state.error)this.setState({error:'Companion discovery unavailable'});return false;}finally{this.working=false;}
   }
   private frame(kind:number,row:Row){
     if(kind===7){if(this.referencePending&&row.request_id===this.referencePending.id){const {request_id,...card}=row;this.referencePending.finish(card);}return;}
-    if(kind===1){if(row.game_assembly_sha256!==stockHash||row.role!==1||!row.controlled_side_id)throw Error('unexpected game profile');this.profile=row;
+    if(kind===1){if(row.game_assembly_sha256!==stockHash||row.role!==1||!row.controlled_side_id)throw Error('unexpected game profile');this.profile=row;this.offerPath=undefined;
       const rate=Number(row.native_settings?.find((s:Row)=>s.code==='command_max_simulation_rate'&&s.known===true)?.value);
       this.state={...this.state,commandRateLimit:Number.isSafeInteger(rate)&&rate>=1?rate:10};return;}
     if(kind===2){if(!this.profile||row.execution_profile_id!==this.profile.profile_id||!Number.isFinite(row.simulation_s)||!Array.isArray(row.own_units)||!Array.isArray(row.contacts))throw Error('observation without current player profile');
-      if(!missionStarted(row,this.snapshot)){if(this.state.phase!=='briefing')this.setState({phase:'briefing'});return;}
+      if(!missionStarted(row,this.snapshot)){if(this.state.phase!=='briefing')this.setState({phase:'briefing',error:undefined,reconnect:undefined});return;}
       if(!this.trace&&!this.snapshot){this.chat=[];this.owners={};this.emit('ownership',this.owners);this.deckRequests.clear();const session=matchIdForProfile(this.profile),dir=join(this.data,'matches'),path=join(dir,session+'.jsonl');const resumed=reconnectTrace(path);
         // A single observation can exceed the stream default. Keep nearby command and
         // receipt rows between disk writes without allowing unbounded recording pressure.
         const out=createWriteStream(path,{flags:'a',mode:0o600,highWaterMark:1024*1024});this.trace=out;
         this.journal=new PendingOrders(dir,session);this.pendingRecovery=this.journal.uncertain();
         out.on('error',()=>{if(this.trace===out){this.trace=undefined;this.setState({error:'Recording unavailable; live view continues'});}});
-        this.record({terra_trace_format:1,event:resumed?'companion_reattach':'companion_session',title:this.state.title,side:this.profile.controlled_side_id,wire_session:row.session_id,command_rate_limit:this.commandRateLimit,uncertain_orders:this.pendingRecovery,simulation_s:row.simulation_s});this.setState({session,error:undefined});}
+        this.record({terra_trace_format:1,event:resumed?'companion_reattach':'companion_session',title:this.state.title,side:this.profile.controlled_side_id,wire_session:row.session_id,command_rate_limit:this.commandRateLimit,uncertain_orders:this.pendingRecovery,simulation_s:row.simulation_s});
+        // The server needs the match ID before snapshot dispatch. Publish a coherent first state.
+        this.setState({session,error:undefined,reconnect:undefined,phase:row.simulation_rate===0?'paused':'live',side:this.profile.controlled_side_id});}
       for(const [key,req] of this.deckRequests){const unit=row.own_units.find((u:Row)=>u.actor_id===req.actor),entries=unit?.tactical_state?.flight_deck?.[req.list];
         if(!unit||(Array.isArray(entries)&&!entries.some((p:Row)=>p.launch_id===req.launchId)))this.deckRequests.delete(key);}
       this.contactHistory.observe(row);this.snapshot=row;this.record(row);this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};this.emit('snapshot',row);return;}
@@ -322,6 +349,6 @@ export class LiveSession extends EventEmitter{
       this.emit('receipt',row);}
     if(kind===5){this.record(row);this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.trace?.end();this.trace=undefined;
       this.invalidationReason=typeof row.reason_code==='string'&&/^[a-z0-9_]{1,80}$/.test(row.reason_code)?row.reason_code:undefined;
-      this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined,error:this.invalidationReason??'disconnected'});}
+      this.disconnected(this.invalidationReason??'disconnected');}
   }
 }

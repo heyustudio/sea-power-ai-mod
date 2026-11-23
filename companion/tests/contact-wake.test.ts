@@ -19,14 +19,17 @@ test('task contact bubbles batch new unidentified or hostile reports and hostile
 
   const owns=(id:string)=>id==='leader'||id==='wing';
   const task=events.since(0,owns,false,new Set(['hostile-on-arrival']));
-  assert.deepEqual(task.map(e=>[e.kind,e.track_id,e.relevant_actor_ids]),[
-    ['contact_changed','marked',['leader','wing']],['contact_new','new',['leader','wing']],['contact_new','hostile-on-arrival',['wing']],
+  assert.deepEqual(task.map(e=>[e.kind,e.track_id]),[
+    ['contact_changed','marked'],['contact_new','new'],['contact_new','hostile-on-arrival'],
   ]);
+  assert.ok(task.every(e=>!('relevant_actor_ids' in e)));
   assert.equal(task[1].reported_type,'aircraft');
-  assert.deepEqual(events.since(0,id=>id==='other',false).map(e=>[e.track_id,e.relevant_actor_ids]),[['hostile-on-arrival',['other']]]);
-  assert.deepEqual(events.since(0,id=>id==='hawkeye',true).map(e=>[e.kind,e.track_id,e.relevant_actor_ids]),[
-    ['contact_changed','marked',undefined],['contact_new','new',undefined],['contact_new','hostile-on-arrival',undefined],
-    ['contact_changed','identified-unknown',undefined],['contact_new','bearing-only',undefined],['contact_new','outside',undefined],
+  assert.deepEqual(events.since(0,id=>id==='leader',false).map(e=>e.track_id),['marked','new']);
+  assert.deepEqual(events.since(0,id=>id==='wing',false).map(e=>e.track_id),['marked','new','hostile-on-arrival']);
+  assert.deepEqual(events.since(0,id=>id==='other',false).map(e=>e.track_id),['hostile-on-arrival']);
+  assert.deepEqual(events.since(0,id=>id==='hawkeye',true).map(e=>[e.kind,e.track_id]),[
+    ['contact_changed','marked'],['contact_new','new'],['contact_new','hostile-on-arrival'],
+    ['contact_changed','identified-unknown'],['contact_new','bearing-only'],['contact_new','outside'],
   ]);
 
   const cursor=events.cursor;
@@ -42,7 +45,7 @@ test('exact watched tracks still wake outside the bubble or with a bearing only'
   events.observe(first,true,true);
   events.observe({...first,simulation_s:2,contacts:first.contacts.map(c=>({...c,affiliation:3}))},true,true);
   assert.deepEqual(events.since(0,()=>true,false),[]);
-  assert.deepEqual(events.since(0,()=>true,false,new Set(['distant','bearing'])).map(e=>[e.kind,e.track_id,e.relevant_actor_ids]),[
-    ['contact_changed','distant',undefined],['contact_changed','bearing',undefined],
+  assert.deepEqual(events.since(0,()=>true,false,new Set(['distant','bearing'])).map(e=>[e.kind,e.track_id]),[
+    ['contact_changed','distant'],['contact_changed','bearing'],
   ]);
 });

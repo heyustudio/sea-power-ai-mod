@@ -89,6 +89,12 @@ namespace SeaPowerAi.Experiment.Tests
             var foreign=source.Capture().Fault;
             Check(foreign?.Phase=="plot_admission" && foreign.SubjectId==null && foreign.InvariantCode=="foreign_plot_record" &&
                 !retry.TryConsume(foreign,true,62000),"a side-boundary violation is identified without exposing the plot or retrying");
+            Check(CaptureReattachBudget.AllowsManual("native_capture_failed",diagnostic,true) &&
+                 CaptureReattachBudget.AllowsManual("observation_encoding_failed",null,true) &&
+                 !CaptureReattachBudget.AllowsManual("observation_encoding_failed",null,false) &&
+                 !CaptureReattachBudget.AllowsManual("native_capture_failed",foreign,true) &&
+                 !CaptureReattachBudget.AllowsManual("bridge_worker_fault",null,true),
+                 "manual reconnect requires confirmed cleanup and a known read or encoding failure");
         }
         private static void OwnSpeedDuringRecovery()
         {
