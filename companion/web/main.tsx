@@ -31,6 +31,7 @@ function SymbolKey(){
   const examples=[['surface','friendly'],['aircraft','hostile'],['helicopter','friendly'],['submarine','unknown'],['land','neutral'],['unknown','unknown']] as const;
   return <details class="symbol-key"><summary class="icon-button" aria-label="NTDS symbols" title="NTDS symbols"><CircleHelp aria-hidden="true"/></summary>
     <div class="symbol-panel"><strong>NTDS symbols</strong><For each={examples}>{e=><div><i aria-hidden="true" style={{color:colors[e[1]]}}>{ntdsGlyph(e[0],e[1])}</i>{e[1]} · {e[0]==='unknown'?'class unknown':e[0]}</div>}</For>
+      <div><i aria-hidden="true" style={{color:colors.friendly}}>{ntdsGlyph('surface','friendly',undefined,true)}</i>Own surface formation leader</div>
     </div></details>;
 }
 function App(){

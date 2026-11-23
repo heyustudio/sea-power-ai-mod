@@ -7,7 +7,7 @@ import {ContactMotionHistory,displayContactMotion,estimatedContactMotions,type D
 export type Row = Record<string, any>;
 export type Coord = [number, number];
 type TrackDetails=DisplayMotion & {classLabel?:string;heightFt?:number;activity?:string;damage?:string;effects?:string[];ageS?:number};
-export type Plot = { id: string; label: string; position?: Coord; color: string; kind: string; domain:Domain; affiliation:Affiliation; heading?: number; marker?:'dot';
+export type Plot = { id: string; label: string; position?: Coord; color: string; kind: string; domain:Domain; affiliation:Affiliation; heading?: number; marker?:'dot'; commandShip?:boolean;
   actorId?:string;identity?:string;dimmed?:boolean;details?:TrackDetails;route?: Coord[]; bearing?: { origin: Coord; degrees: number; halfWidthDeg?:number; displayRangeNmi?:number }; ellipse?: { major: number; minor: number; angle: number } };
 type PlacementChange={time:number;placement:PromptPlacement};
 export type OrderUpdate={time:number;label:string;offset:number;length:number};
@@ -161,6 +161,7 @@ export const colors = {unknown:'#e9cd71', hostile:'#ff928d', neutral:'#89dbac', 
 export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>): Plot[] {
   const units: Plot[] = (row.own_units ?? []).map((u:Row) => ({id:u.actor_id,identity:u.identity?.display_name, label:u.identity?.display_name || u.actor_id,
     color:colors.friendly, kind:'Owned', affiliation:'friendly',domain:(['unknown','surface','submarine','aircraft','helicopter','land'] as const)[u.kind]??'unknown',position:coord(u.position), heading:u.tactical_state?.heading_deg,
+    commandShip:u.kind===1&&u.formation_control===2,
     details:{classLabel:u.identity?.class_label,speedKnots:u.speed_knots,heightFt:feet(u.tactical_state?.height_m),
       activity:u.platform_controls?.activity??u.tactical_state?.activity,damage:u.tactical_state?.damage_state,effects:u.tactical_state?.critical_effects},
     route:(u.platform_controls?.waypoints ?? []).map(coord).filter(Boolean)}));

@@ -3,8 +3,8 @@ const base={aircraft:0xe000,helicopter:0xe004,surface:0xe008,submarine:0xe00c,la
 const offset={friendly:0,hostile:1,unknown:2,neutral:3};
 export type Domain=keyof typeof base;
 export type Affiliation=keyof typeof offset;
-export function ntdsGlyph(domain:Domain,affiliation:Affiliation,heading?:number){
-  const symbol=String.fromCodePoint(base[domain]+offset[affiliation]);
+export function ntdsGlyph(domain:Domain,affiliation:Affiliation,heading?:number,commandShip=false){
+  const symbol=String.fromCodePoint((commandShip&&domain==='surface'?0xe010:base[domain])+offset[affiliation]);
   return Number.isFinite(heading)?symbol+String.fromCodePoint(0xe022+((Math.round(heading!/5)%72+72)%72)):symbol;
 }
 export function reportedDomain(value:unknown):Domain {
