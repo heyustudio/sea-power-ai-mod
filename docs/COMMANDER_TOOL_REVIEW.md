@@ -13,6 +13,14 @@ The **five-minute Theater / two-minute task intervals** use wall time for routin
 
 **Source:** [role prompts](../companion/host/commander-prompts.ts), [scheduler defaults](../companion/shared/settings.ts#L5).
 
+## `contact_info` — inspect one track
+
+Pass `{ "track_id": "track-7006" }` from the current player-side plot. Theater, task commanders and read-only analysis workers can use it. It returns `status`, `track_id`, `snapshot_sequence`, `simulation_s`, and the `contact` detail on success. A track absent from the current plot returns `track_unavailable`. The lookup reads the captured observation and issues no native request, changes no order, and leaves the report cursor untouched.
+
+- `detected_signatures` lists up to eight decoded keys, categories and available labels, e.g. `Radar_Weather_Radar` / `ESM` / `Airliner Weather Radar`. `null` means unavailable (including older bridges); `[]` means no decoded signatures in the available state. `detected_signatures_truncated` indicates additional resolved signatures were omitted. These are accumulated side-plot detections, with no per-signature age or observer. Candidate equipment, live emitter status and inferred affiliation are separate.
+- `detections` lists bounded local or received reports with observer and age when available. `detections_known: false` means unavailable, `detections_truncated` means more eligible rows than the eight-row cap, and `detections_scan_limited` means the native scan stopped short. Sonar dB and ESM watts are received readings separate from the signature list.
+- `history` separates material plot changes, mark/hail receipts and the last fix from current evidence. A receipt is an acknowledgement or outcome, and a past fix is not a current position. Motion detail retains the estimate source, source ages and sampling window where reported.
+
 ## `plan_waypoints` — queue future work
 
 For surface ships and submarines, the bridge samples fixed movement legs against native terrain before changing the queue. A land rejection (`native_route_crosses_land`) leaves the previous route intact and returns `native_receipt.route_land_intersection` with the one-based `leg_number` from the submitted `legs` and `point` (`latitude_deg`, `longitude_deg`) near the first sampled intersection in travel order. For a loop's closing leg, the number is `1` (the return to the first waypoint). Use that point to plan a detour. Only land blocks a route, not shallow water or the submarine's requested depth. Unavailable terrain or an unknown leg origin does not block a route; a fixed destination can still be checked on its own. Admission is not a clearance guarantee: sampling can miss small obstacles, and doesn't cover turns or formation width.

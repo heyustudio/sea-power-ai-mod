@@ -127,7 +127,7 @@ public sealed class NativePlayerObservationSource
         vessel=Type(game,"Vessel");submarine=Type(game,"Submarine");aircraft=Type(game,"Aircraft");helicopter=Type(game,"Helicopter");landUnit=Type(game,"LandUnit");
         classifications=new PlayerPlotClassificationReader(game);
         signals=new PlayerPlotSignalReader(game);
-        motion=new PlayerPlotMotionReader(game);
+        motion=new PlayerPlotMotionReader(game,includeSignatures:companionIdentity!=null);
         ownIdentity=new NativeOwnUnitIdentityReader(game);
         if (capturePlayerObjectives) objectiveReader=new PlayerMissionObjectivesReader(game);
         if (captureMissionBriefing) {

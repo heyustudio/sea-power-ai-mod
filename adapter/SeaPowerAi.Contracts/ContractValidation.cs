@@ -46,6 +46,7 @@ public static class ContractValidation
 {
     public const int MaximumOwnUnits = 64;
     public const int MaximumContacts = 384;
+    public const int MaximumContactSignatures = 8;
     public const int MaximumWaypoints = 8;
     public const int MaximumOwnedTasksPerUnit = 8;
     public const int MaximumCommandBytes = 16384;
@@ -601,7 +602,14 @@ public static class ContractValidation
                         (detection.ObserverActorId==null && detection.ObserverLabel==null && detection.Source==null) ||
                         (detection.ObserverActorId!=null && (!Token(detection.ObserverActorId) || !actors.Contains(detection.ObserverActorId))) ||
                         (detection.ObserverLabel!=null && !DisplayText(detection.ObserverLabel)) ||
-                        (detection.AgeSimulationSeconds!=null && (!Finite(detection.AgeSimulationSeconds.Value) || detection.AgeSimulationSeconds<0))) return "invalid_contact_detection";
+                         (detection.AgeSimulationSeconds!=null && (!Finite(detection.AgeSimulationSeconds.Value) || detection.AgeSimulationSeconds<0))) return "invalid_contact_detection";
+                if (details.DetectedSignatures is ContactSignature[] signatures)
+                {
+                    if (signatures.Length>MaximumContactSignatures || (details.DetectedSignaturesTruncated && signatures.Length!=MaximumContactSignatures) ||
+                        Array.Exists(signatures,s=>s==null || s.ExtensionData!=null || !DisplayText(s.Key) || !DisplayText(s.Category) ||
+                            (s.Label!=null && !DisplayText(s.Label)))) return "invalid_contact_signatures";
+                }
+                else if (details.DetectedSignaturesTruncated) return "invalid_contact_signatures";
             }
             if ((track.AgeSimulationSeconds != null && (!Finite(track.AgeSimulationSeconds.Value) || track.AgeSimulationSeconds < 0)) ||
                 !Enum.IsDefined(typeof(ContactAffiliation), track.Affiliation) || !Enum.IsDefined(typeof(AffiliationBasis), track.AffiliationBasis)) return "invalid_track_knowledge";

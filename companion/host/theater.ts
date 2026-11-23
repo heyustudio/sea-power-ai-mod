@@ -19,7 +19,7 @@ import {sonarModeReport,sonarModes} from './sonar-mode.ts';
 import {sonobuoyModeReport,sonobuoyModes} from './sonobuoy.ts';
 import {towedArrayReport,arrayActions} from './towed-array.ts';
 import {deckReport,takeoffReports,wireLaunchLimit} from './deck.ts';
-import {canCancelAction,canMarkContact,canVisualIdentify,contactsByTrack,knownAffiliations} from './contacts.ts';
+import {canCancelAction,canMarkContact,canVisualIdentify,contactInfo,contactsByTrack,knownAffiliations} from './contacts.ts';
 import {canRadioIdentify,radioBatchLimit,radioResult} from './radio.ts';
 import {targetOrder,storeDeployment,storeReport,storeObservations,type NativeOrder} from './native-orders.ts';
 import {ReportCursor} from '../shared/report-delta.ts';
@@ -68,7 +68,7 @@ function missionAreas(areas?:Row){
   return {known:areas.known,reason_code:areas.reason_code,by_id:areas.known?Object.fromEntries(areas.entries.map((a:Row)=>[a.area_id,{
     label:a.label??null,center:{latitude_deg:a.center.latitude_deg,longitude_deg:a.center.longitude_deg},radius_nmi:a.radius_nmi??null,moving:a.moving,completed:a.completed}])):null};
 }
-export function playerReport(snapshot:Row,history?:(contact:Row)=>Row|undefined){return {link_id:snapshot.session_id,simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
+export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined){return {link_id:snapshot.session_id,simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
   objectives:snapshot.player_objectives?.entries?.map((e:Row)=>({objective_id:e.objective_id,name:e.text_chunks?.join(''),state:e.state,reported_state:reportedObjectiveState(e.state)})),
   mission_reports:snapshot.mission_reports?.map((r:Row)=>({kind:r.kind,text:r.text_chunks.join(''),time:r.time??null,truncated:r.truncated??false}))??null,
   mission_areas:missionAreas(snapshot.mission_areas),
@@ -84,7 +84,7 @@ export function playerReport(snapshot:Row,history?:(contact:Row)=>Row|undefined)
       queued_waypoints:u.platform_controls?.waypoints??u.tactical_state?.waypoints,navigation:u.navigation,cancel_own_task:u.cancel_own_task,
       navigation_scope:u.navigation?.availability===2&&u.maximum_waypoints>=1?movementScope(u):null,
       speed_scope:u.speed?.availability===2?movementScope(u):null};return {...r,available_actions:availableActions(u,r)};}),
-   reported_contacts:snapshot.contacts.length,contacts:contactsByTrack(snapshot.contacts,history),
+    reported_contacts:snapshot.contacts.length,contacts:contactsByTrack(snapshot.contacts,motion),
    recent_contact_events:snapshot.battlefield_events?.filter((e:Row)=>e.kind==='contact_destroyed'&&e.track_id)??null};}
 
 export async function openTheater(live:LiveSession,data:string,models:Models,provider:string,settings:Settings,session:string,wallSeconds=()=>performance.now()/1000){
@@ -158,7 +158,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     }catch(e){settleTurn(c.id);throw e;}
   }
   function sharedReport(s:Row,all:Assignment[]){
-    const report=playerReport(s,c=>live.contactHistory.read(s,c)),owners=new Map(all.flatMap(g=>g.actors.map(actor=>[actor,g.name] as const)));
+    const report=playerReport(s,c=>live.contactHistory.motion.read(s,c)),owners=new Map(all.flatMap(g=>g.actors.map(actor=>[actor,g.name] as const)));
     return {...report,own_units:report.own_units.map((u:Row,i:number)=>{
       const program=routes.activeReport(u.id);
       const raw=s.own_units[i],modern=nativeRoutesAvailable(live.profile);
@@ -194,6 +194,12 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const changes=defineTool({name:'read_player_changes',description:'Refresh from your last report: pass its snapshot_sequence as since. Omit since (or supply a missing base) for a baseline. Baselines and deltas key units by id. Event-only notices do not count as reports.',parameters:obj({since:opt(num())}),replay:'safe',
     execute:({since},api)=>withLease(async()=>{const {all,name,worker}=await readScope(api.conversationId);const packet=reportChanges(api.conversationId,fresh(),all,since);
       if(!worker)record('agent_tool','read_player_changes',{result:packet},name);return result(packet);})});
+  const inspectContact=defineTool({name:'contact_info',description:'Inspect one current player-side track by track_id: detected signatures, sensor reports and ages, uncertainty, and history. Signatures are accumulated evidence. Does not advance your report cursor.',parameters:obj({track_id:str()}),replay:'safe',
+    execute:async({track_id},api)=>{const {name,worker}=await readScope(api.conversationId),s=fresh();
+      const c=s.contacts.find((c:Row)=>c.track_id===track_id);
+      const card={track_id,snapshot_sequence:s.snapshot_sequence,simulation_s:s.simulation_s,
+        ...(c?{status:'ok',contact:contactInfo(c,live.contactHistory.read(s,c))}:{status:'track_unavailable'})};
+      if(!worker)record('agent_tool','contact_info',{result:card},name);return result(card);}});
   const lookupReference=defineTool({name:'lookup_reference',description:'Read one definition from Sea Power’s resolved in-game encyclopedia. Pass reference_id or an exact game name (optionally kind). Omit section for all available sections. For ambiguous names, choose a returned reference_id. Never live fit or contact data; unavailable if the resolved catalog cannot be read. Does not advance your report cursor.',parameters:referenceQuery,replay:'safe',
     execute:async(args,api)=>{const {name,worker}=await readScope(api.conversationId);fresh();const card=await live.referenceLookup(session,args)??{status:'reference_unavailable'};fresh();
       if(!worker)record('agent_tool','lookup_reference',{args,result:card},name);return result(card);}});
@@ -335,7 +341,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     return result(r);
   }});
   const registry=createRegistry();
-  const readTools=defineExtension({name:'player-read',tools:[inspect,changes,lookupReference,routeStatus]});registry.install(readTools);
+  const readTools=defineExtension({name:'player-read',tools:[inspect,changes,inspectContact,lookupReference,routeStatus]});registry.install(readTools);
   const immediate=[radio,mark,visual,jam,cancelAction,speed,vertical,silent,doctrine,emcon,mast,sensorPower,radar,sonar,buoyMode,tow,standby,prepared,cancelLaunch,engage];
   const takeAction=defineTool({name:'take_action',description:'Apply one immediate native action. Use flight_deck.commander for launch orders and pending launch cancellation. Formation controls can change routes: detach a member (including the leader), join an independent unit to a leader, or merge two formations you command. Use current IDs and advertised choices.',parameters:obj({action:union([
     obj({op:lit('radio_identify'),...unitArgs,track_ids:arr(str(),{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),

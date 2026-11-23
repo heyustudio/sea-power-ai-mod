@@ -246,6 +246,14 @@ public sealed class ContactDetection : StrictMessage
 }
 
 [DataContract]
+public sealed class ContactSignature : StrictMessage
+{
+    [DataMember(Name="key",IsRequired=true)] public string Key {get;set;}="";
+    [DataMember(Name="category",IsRequired=true)] public string Category {get;set;}="";
+    [DataMember(Name="label",EmitDefaultValue=false)] public string? Label {get;set;}
+}
+
+[DataContract]
 public sealed class ContactDetails : StrictMessage
 {
     [DataMember(Name="track_state",IsRequired=true)] public ContactTrackState TrackState {get;set;}
@@ -256,6 +264,8 @@ public sealed class ContactDetails : StrictMessage
     [DataMember(Name="detections_known",IsRequired=true)] public bool DetectionsKnown {get;set;}
     [DataMember(Name="detections_truncated",EmitDefaultValue=false)] public bool DetectionsTruncated {get;set;}
     [DataMember(Name="detections_scan_limited",EmitDefaultValue=false)] public bool DetectionsScanLimited {get;set;}
+    [DataMember(Name="detected_signatures",EmitDefaultValue=false)] public ContactSignature[]? DetectedSignatures {get;set;}
+    [DataMember(Name="detected_signatures_truncated",EmitDefaultValue=false)] public bool DetectedSignaturesTruncated {get;set;}
     [DataMember(Name="reported_type",EmitDefaultValue=false)] public string? ReportedType {get;set;}
     [DataMember(Name="radar_echo_size",EmitDefaultValue=false)] public string? RadarEchoSize {get;set;}
     [DataMember(Name="reported_height_ft",EmitDefaultValue=false)] public double? ReportedHeightFeet {get;set;}

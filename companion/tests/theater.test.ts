@@ -44,6 +44,8 @@ test('a delegated Pi group inherits a waiting program and sees all units without
       assert.ok(instructions.includes('Survey briefing: North pier.')&&instructions.includes('Record the water level.'));
       assert.ok(!instructions.includes('A later preview.')&&!instructions.includes('Changed preview.'));
       assert.match(instructions,/Use delegate_analysis for route planning and timing estimates that benefit from calculation\./);
+      assert.match(instructions,/Use contact_info when identification matters\./);
+      assert.match(instructions,/clearly fast \(>500 kts\) alone or moving in formation at any speed/);
     }
     const theaterInstructions=roleInputs.get(defaults.theater.model)!,taskInstructions=roleInputs.get(defaults.subagents.model)!;
     assert.match(theaterInstructions,/Assign and release whole native formations/);
@@ -255,7 +257,8 @@ test('an early-warning contact batch wakes the assigned unit commander with plot
     live.playEnabled=true;const ready=Promise.all([nextReply('Theater'),nextReply('Transit')]);advance(30);await ready;
     const missile={track_id:'new-missile',affiliation:3,location_kind:1,position_estimate:point(0.37),age_sim_s:0.5,
       details:{reported_type:'missile',identification:3,track_state:1,detections_known:true,detections:[{observer_actor_id:'hawkeye',age_sim_s:0.5,source:'local'}]}};
-    const air={...missile,track_id:'new-air',affiliation:0,position_estimate:point(1.5),details:{...missile.details,reported_type:'aircraft',identification:1}};
+    const air={...missile,track_id:'new-air',affiliation:0,position_estimate:point(1.5),details:{...missile.details,reported_type:'aircraft',identification:1,
+      detected_signatures:[{key:'Radar_Weather_Radar',category:'ESM',label:'Airliner Weather Radar'}]}};
     const done=Promise.all([nextReply('Theater'),nextReply('Transit')]);advance(31,[missile,air]);await done;
     const wake=live.chat.filter(l=>l.thread==='Transit'&&l.event==='agent_prompt').at(-1)!;
     const packet=JSON.parse(wake.text.split('\n')[1]);
@@ -263,7 +266,9 @@ test('an early-warning contact batch wakes the assigned unit commander with plot
     assert.deepEqual(packet.triggering_events.map((e:Row)=>[e.kind,e.track_id,e.relevant_actor_ids]),[
       ['contact_new','new-missile',['ship']],['contact_new','new-air',['ship']],
     ]);
-    assert.equal(packet.battlefield_delta.state_changes.patch.contacts.set['new-missile'].detections[0].observer_actor_id,'hawkeye');
+    const plots=packet.battlefield_delta.state_changes.patch.contacts.set;
+    assert.equal(plots['new-missile'].reported_type,'missile');assert.ok(!('detections' in plots['new-missile']));
+    assert.equal(plots['new-air'].detected_signature_count,1);assert.ok(!('detected_signatures' in plots['new-air']));
     const rootWake=live.chat.filter(l=>l.thread==='Theater'&&l.event==='agent_prompt').at(-1)!;
     const notice=JSON.parse(rootWake.text.split('\n')[1]);
     assert.equal(notice.scheduled_review_due,false);assert.equal(notice.battlefield_delta,undefined);

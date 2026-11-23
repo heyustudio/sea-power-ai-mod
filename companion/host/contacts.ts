@@ -18,20 +18,20 @@ const affiliationBasis=['unknown','sensor_assessment','released_intelligence','o
 export const reportedAffiliationBasis=(c:Row)=>affiliationBasis[c.affiliation_basis]??'unknown';
 const point=(p?:Row)=>p&&{latitude_deg:p.latitude_deg,longitude_deg:p.longitude_deg};
 
-export function contactGeometry(c:Row){
+export function contactGeometry(c:Row,includeUncertainty=false){
   const estimate=reportedContactPoint(c);
   if(estimate){
     const e=c.uncertainty_ellipse;
-    return {location_kind:'position_estimate',position_estimate:estimate,uncertainty_radius_nmi:c.uncertainty_radius_nmi,
-      uncertainty_ellipse:e&&{semi_major_nmi:e.semi_major_nmi,semi_minor_nmi:e.semi_minor_nmi,major_axis_true_deg:e.major_axis_true_deg,confidence_probability:e.confidence_probability}};
+    return {location_kind:'position_estimate' as const,position_estimate:estimate,...(includeUncertainty?{uncertainty_radius_nmi:c.uncertainty_radius_nmi,
+      uncertainty_ellipse:e&&{semi_major_nmi:e.semi_major_nmi,semi_minor_nmi:e.semi_minor_nmi,major_axis_true_deg:e.major_axis_true_deg,confidence_probability:e.confidence_probability}}:{})};
   }
   // The stock player bridge can report a bearing fan even when location_kind is Unknown.
   // Its origin is the vertex of the fan. Its display extent is not a measured range.
   const s=c.bearing_sector;
-  if(c.location_kind===2||s)return {location_kind:'bearing_only',
+  if(c.location_kind===2||s)return {location_kind:'bearing_only' as const,
     ...(c.location_kind===2?{bearing_from_actor_id:c.bearing_from_actor_id,bearing_deg:c.bearing_deg}:{}),
     ...(s?{bearing_sector:{origin_estimate:point(s.origin_estimate),bearing_true_deg:s.bearing_true_deg,half_width_deg:s.half_width_deg,display_range_nmi:s.display_range_nmi}}:{})};
-  return {location_kind:'unknown'};
+  return {location_kind:'unknown' as const};
 }
 
 /** Slow-changing facts only; timestamps and drifting geometry don't create transitions. */
@@ -43,22 +43,34 @@ export function contactFacts(c:Row){
     hail_attempted:d?.hail_attempted};
 }
 
-/** Allowlist the entire detached player contact DTO; no generic raw-object spill. */
-export function contactsByTrack(contacts:Row[],history?:(contact:Row)=>Row|undefined){
+const motionSummary=(m?:Row)=>m&&{speed_knots:m.speed_knots,course_over_ground_deg:m.course_over_ground_deg};
+
+/** Routine plot: keep stable decision inputs and a cue to inspect the signature evidence. */
+export function contactsByTrack(contacts:Row[],motion?:(contact:Row)=>Row|undefined){
   return Object.fromEntries(contacts.map(c=>{
-    const d=c.details,m=c.reported_motion,shared=c.shared_position_report;
-    const recent=history?.(c);
-    return [c.track_id,{...contactGeometry(c),...contactFacts(c),age_sim_s:c.age_sim_s??null,
-      reported_height_ft:d?.reported_height_ft,radar_echo_size:d?.radar_echo_size,passive_sonar_signal_db:d?.signal_strength_db,
-      esm_signal_watts:d?.esm_signal_watts,
-      detections_known:d?.detections_known??false,detections_truncated:d?.detections_truncated,detections_scan_limited:d?.detections_scan_limited,
-      detections:d?.detections_known===true?d.detections.map((e:Row)=>({observer_actor_id:e.observer_actor_id,
-        observer_label:e.observer_label,sensor_label:e.sensor_label,age_sim_s:e.age_sim_s,source:e.source})):undefined,
-      reported_motion:m&&{source:m.source,speed_knots:m.speed_knots,state_epoch_source:m.state_epoch_source,
-        state_age_sim_s:m.state_age_sim_s,state_max_age_sim_s:m.state_max_age_sim_s,
-        velocity_native_xz:m.velocity_native_xz?.slice(),covariance_native:m.covariance_native?.slice()},
-      shared_position_report:shared&&{position_estimate:point(shared.position_estimate),age_sim_s:shared.age_sim_s,
-        position_std_dev_native:shared.position_std_dev_native?.slice()},
-      apparent_motion:recent?.apparent_motion,shared_report_motion:recent?.shared_report_motion,history:recent?.history}];
+    const d=c.details,m=c.reported_motion,{hail_attempted:_,...facts}=contactFacts(c);
+    const recent=motion?.(c);
+    return [c.track_id,{...contactGeometry(c),...facts,reported_height_ft:d?.reported_height_ft,
+      detected_signature_count:d?.detected_signatures?.length,reported_motion:m&&{speed_knots:m.speed_knots},
+      apparent_motion:motionSummary(recent?.apparent_motion),shared_report_motion:motionSummary(recent?.shared_report_motion)}];
   }));
+}
+
+/** One track's contact panel, allowlisted from the detached player-side picture. */
+export function contactInfo(c:Row,recent?:Row){
+  const d=c.details,m=c.reported_motion,shared=c.shared_position_report;
+  return {...contactGeometry(c,true),...contactFacts(c),age_sim_s:c.age_sim_s??null,
+    reported_height_ft:d?.reported_height_ft,radar_echo_size:d?.radar_echo_size,passive_sonar_signal_db:d?.signal_strength_db,
+    esm_signal_watts:d?.esm_signal_watts,
+    detected_signatures:d?.detected_signatures?.map(({key,label,category}:Row)=>({key,label,category}))??null,
+    detected_signatures_truncated:d?.detected_signatures_truncated??false,
+    detections_known:d?.detections_known??false,detections_truncated:d?.detections_truncated,detections_scan_limited:d?.detections_scan_limited,
+    detections:d?.detections_known===true?d.detections.map((e:Row)=>({observer_actor_id:e.observer_actor_id,
+      observer_label:e.observer_label,sensor_label:e.sensor_label,age_sim_s:e.age_sim_s,source:e.source})):undefined,
+    reported_motion:m&&{source:m.source,speed_knots:m.speed_knots,state_epoch_source:m.state_epoch_source,
+      state_age_sim_s:m.state_age_sim_s,state_max_age_sim_s:m.state_max_age_sim_s,
+      velocity_native_xz:m.velocity_native_xz?.slice(),covariance_native:m.covariance_native?.slice()},
+    shared_position_report:shared&&{position_estimate:point(shared.position_estimate),age_sim_s:shared.age_sim_s,
+      position_std_dev_native:shared.position_std_dev_native?.slice()},
+    apparent_motion:recent?.apparent_motion,shared_report_motion:recent?.shared_report_motion,history:recent?.history};
 }

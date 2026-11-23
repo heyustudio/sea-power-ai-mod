@@ -27,7 +27,7 @@ public static class ContractJson
             type != typeof(ExecutionProfileDeclaration) && type != typeof(GeoPoint) && type != typeof(RelativeWaypoint) && type != typeof(NativeRouteLeg) && type != typeof(NativeWaypointAttack) && type != typeof(OwnUnitObservation) &&
             type != typeof(ContactObservation) && type != typeof(NativeSetting) && type != typeof(AutomaticBehavior) &&
             type != typeof(ActionCapability) && type != typeof(OwnedTaskObservation) && type != typeof(ContactClassification) && type != typeof(ObservationInvalidation) &&
-            type != typeof(ContactDetails) && type != typeof(ContactDetection) && type != typeof(ContactUncertaintyEllipse) && type != typeof(ContactBearingSector) &&
+            type != typeof(ContactDetails) && type != typeof(ContactDetection) && type != typeof(ContactSignature) && type != typeof(ContactUncertaintyEllipse) && type != typeof(ContactBearingSector) &&
             type != typeof(PlayerObjectives) && type != typeof(PlayerObjective) && type != typeof(MissionBriefing) && type != typeof(RadioIdentificationResult) && type != typeof(ContactReportedMotion) && type != typeof(SharedPositionReport) &&
             type != typeof(MissionAreas) && type != typeof(MissionArea) && type != typeof(OwnUnitIdentity) && type != typeof(SurfaceWeapons) && type != typeof(SurfaceWeapon) &&
             type != typeof(PlatformControls) && type != typeof(PlatformSetting) && type != typeof(MissionReport) &&
@@ -59,6 +59,7 @@ public static class ContractJson
         type == typeof(PlayerObjective) ? ContractValidation.MaximumPlayerObjectives :
         type == typeof(MissionArea) ? 16 :
         type == typeof(ContactDetection) ? 8 :
+        type == typeof(ContactSignature) ? ContractValidation.MaximumContactSignatures :
         type == typeof(OwnedTaskObservation) ? ContractValidation.MaximumOwnedTasksPerUnit :
         type == typeof(ContactObservation) ? ContractValidation.MaximumContacts : 64;
 
@@ -99,7 +100,10 @@ public static class ContractJson
         }
     }
     private static DataContractJsonSerializer Serializer(Type type) => new DataContractJsonSerializer(type,
-        new DataContractJsonSerializerSettings { MaxItemsInObjectGraph = 16384, IgnoreExtensionDataObject = false, EmitTypeInformation = EmitTypeInformation.Never });
+        // The serializer counts optional members even when absent. Full plots with
+        // nested report/signature rows need more slots; the observation byte cap is unchanged.
+        new DataContractJsonSerializerSettings { MaxItemsInObjectGraph = type==typeof(ObservationEnvelope) ? 65536 : 16384,
+            IgnoreExtensionDataObject = false, EmitTypeInformation = EmitTypeInformation.Never });
 
     // Framework JSON readers accept extensions such as trailing commas and ignore a second
     // root. Check the complete RFC-8259 syntax first, without creating an object graph.

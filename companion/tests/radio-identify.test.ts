@@ -30,8 +30,8 @@ test('assigned radio caller refuses a vanished track and returns the bridge outc
         case 3:return hail([current,gone]); // No partial dispatch of the valid member.
         case 4:await bridge.observation(frame(3));return hail([current]);
         case 5:await bridge.observation(frame(4));return hail([current]);
-        case 6:return call('read_player_report');
-        case 7:await bridge.observation(frame(5));return call('read_player_report');
+        case 6:return call('contact_info',{track_id:current});
+        case 7:await bridge.observation(frame(5));return call('contact_info',{track_id:current});
         default:return fauxAssistantMessage('Radio outcome received.');
       }
     }));
@@ -43,10 +43,10 @@ test('assigned radio caller refuses a vanished track and returns the bridge outc
     assert.equal(refused.length,4);assert.match(refused[0],/different commander/);for(const r of refused.slice(1,3))assert.match(r,/current player-side tracks/);assert.match(refused[3],/unavailable for this caller/);
     const [opening,result,atReceipt,later]=received;assert.equal(opening.own_units[0].can_radio_identify,true);assert.ok(opening.contacts[gone]);
     assert.deepEqual(result.native_receipt.radio_identifications,batch);assert.deepEqual(result.radio_results,[{track_id:current,outcome:'reply_received'}]);
-    assert.equal(atReceipt.contacts[current].identification,'detected');assert.equal(atReceipt.contacts[current].location_kind,'bearing_only');
-    assert.equal(atReceipt.contacts[current].hail_attempted,undefined);assert.equal(later.contacts[current].hail_attempted,true);
-    assert.deepEqual(later.contacts[current].history.recent_contact_receipts,[{kind:'hail_receipt',outcome:'reply_received',simulation_s:4,actor_id:actor,source_snapshot_sequence:4}]);
-    assert.equal(later.contacts[current].identification,'detected');
+    assert.equal(atReceipt.contact.identification,'detected');assert.equal(atReceipt.contact.location_kind,'bearing_only');
+    assert.equal(atReceipt.contact.hail_attempted,undefined);assert.equal(later.contact.hail_attempted,true);
+    assert.deepEqual(later.contact.history.recent_contact_receipts,[{kind:'hail_receipt',outcome:'reply_received',simulation_s:4,actor_id:actor,source_snapshot_sequence:4}]);
+    assert.equal(later.contact.identification,'detected');
     live.close();await bridge.assertNoMoreCommandsAfterClose();
     t.diagnostic('Vanished track: 0 commands. Current bearing-only track: 1 hail; bridge outcome 5 returned as reply_received. Player plot still reported detected.');
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}

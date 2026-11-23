@@ -137,6 +137,7 @@ namespace SeaPower
     {
         public static LanguageResourceHandler Fixture=new LanguageResourceHandler();
         public string Language {get;set;}="en";
+        public string? getSignatureName(string key,bool log)=>log ? throw new Exception("must not log during capture") : key=="Radar_Weather_Radar" ? "Airliner Weather Radar" : null;
     }
     public sealed class BriefingTextValue {public string Value {get;set;}="";}
     public sealed class EventLog
