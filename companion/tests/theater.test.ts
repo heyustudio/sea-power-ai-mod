@@ -52,6 +52,9 @@ test('a delegated Pi group inherits a waiting program and sees all units without
     assert.doesNotMatch(taskInstructions,/Assign and release whole native formations/);
     assert.match(taskInstructions,/Plan assigned maneuvers end to end with plan_waypoints/);
     assert.doesNotMatch(theaterInstructions,/Plan assigned maneuvers end to end with plan_waypoints/);
+    const disengagement=/cannot accept a withdrawal waypoint, request return_to_base\. Verify it is turning away and opening distance before retasking it\./;
+    assert.match(taskInstructions,disengagement);
+    assert.doesNotMatch(theaterInstructions,disengagement);
     assert.match(theaterInstructions,/You command every flight deck/);
     assert.match(theaterInstructions,/ASW helicopters fitted with surface-search radar can scout/);
     assert.match(theaterInstructions,/On observed takeoff, retain aircraft for shared coverage, or assign them to tasks/);
