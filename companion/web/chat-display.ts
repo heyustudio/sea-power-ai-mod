@@ -1,5 +1,6 @@
 import type {ChatLine} from '../shared/chat.ts';
 import type {Row} from '../shared/replay.ts';
+import {receiptLabel,toolTitle} from '../shared/feed-display.ts';
 
 export function simClock(t:number){
   const s=Math.floor(Math.abs(t)),h=Math.floor(s/3600),m=Math.floor(s/60)%60;
@@ -9,10 +10,9 @@ export function simClock(t:number){
 function fact(...values:unknown[]){return values.find(v=>typeof v==='string'&&v.trim()) as string|undefined;}
 function words(key:string){return key.replaceAll('_',' ');}
 
-export function activity(line:ChatLine){
+export function activity(line:ChatLine,actorName?:string){
   if(line.event==='agent_tool'){
-    const receipt=fact(line.data?.native_receipt?.reason_code);
-    return {title:`Tool · ${line.text||'name not recorded'}`,context:receipt&&words(receipt)};
+    return {title:toolTitle(line,actorName),context:line.data?.native_receipt&&receiptLabel(line.data.native_receipt)};
   }
   if(line.event!=='agent_prompt')return;
   const events=Array.isArray(line.data?.triggering_events)?line.data.triggering_events as Row[]:[];

@@ -3,6 +3,35 @@ import type {Row} from './replay.ts';
 export type PromptPlacement='queued'|'placed'|'not placed';
 export type ChatLine={event:'agent_prompt'|'agent_prompt_status'|'agent_tool'|'agent_partial'|'agent_reply'|'agent_failure';thread:string;session:string;simulation_s:number;text:string;data?:Row;feed_id?:string};
 
+export function sentMessageTitle(row:Row){
+  if(row.event==='agent_tool'&&row.text==='send_message'&&typeof row.thread==='string'&&typeof row.data?.to==='string')
+    return `${row.thread} → ${row.data.to}`;
+}
+
+export function promptKey(row:Row){
+  const id=row.data?.submission;
+  if(typeof row.session==='string'&&typeof row.thread==='string'&&(typeof id==='string'||Number.isSafeInteger(id)))return JSON.stringify([row.session,row.thread,id]);
+}
+
+export function replyTitle(thread:string,sender?:string){
+  // Review clocks and game events are inputs, not conversation participants.
+  if(sender&&!['Mission clock','Review clock','Game events'].includes(sender))return `${thread} → ${sender}`;
+  return `${thread} · Reply`;
+}
+
+/** Older sender receipts only carry a submission ID. Match the exact recipient prompt. */
+export function peerMessageKey(row:Row){
+  const submission=row.data?.submission;
+  if(typeof row.session!=='string'||(typeof submission!=='string'&&!Number.isSafeInteger(submission)))return;
+  const outgoing=row.event==='agent_tool'&&row.text==='send_message';
+  if(!outgoing&&row.event!=='agent_prompt')return;
+  const from=outgoing?row.thread:row.data?.sender,to=outgoing?row.data?.to:row.thread;
+  if(typeof from==='string'&&typeof to==='string'&&(outgoing||typeof row.text==='string'&&row.text.startsWith(`From ${from}: `)))
+    return JSON.stringify([row.session,from,to,submission]);
+}
+
+export function receivedPeerText(row:Row){return row.text.slice(`From ${row.data?.sender}: `.length) as string;}
+
 /** A partial is the latest public text for a submission, not another transcript entry. */
 export function updateChat(lines:ChatLine[],line:ChatLine,limit=100):ChatLine[]{
   if(line.event==='agent_prompt_status'){

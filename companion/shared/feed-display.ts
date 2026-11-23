@@ -1,0 +1,47 @@
+import type {Row} from './replay.ts';
+import {sentMessageTitle} from './chat.ts';
+
+const actions:Record<string,string>={
+  plan_waypoints:'Plan waypoints',take_action:'Issue action',read_player_report:'Read player report',read_player_changes:'Read player changes',
+  assign_group:'Assign units',release_units:'Return units to Theater',engage_contact:'Engage contact',engage_estimate:'Engage estimated position',
+  radio_identify:'Hail contact',visual_identify:'Request visual identification',mark_contact:'Mark contact',set_unit_speed:'Set speed',
+  set_speed:'Set speed',set_height:'Set altitude',set_height_preset:'Set altitude',height_preset:'Set altitude',set_depth:'Set depth',depth_preset:'Set depth',
+  emcon:'Set emissions control',set_emcon:'Set emissions control',release_route:'Release route',release_owned_task:'Release task',
+  jam_point:'Jam area',launch_prepared_aircraft:'Authorize prepared launch',set_doctrine:'Set doctrine',
+};
+export function actionLabel(id:string){const key=id.replaceAll('-','_');return actions[key]??key.replaceAll('_',' ').replace(/^./,letter=>letter.toUpperCase());}
+
+export function toolTitle(row:Row,actorName?:string){
+  if(row.event!=='agent_tool')return;
+  const args=row.data?.requested,op=args?.op;
+  const action=typeof op==='string'?op:row.text;
+  const who=actorName??row.actor_name??row.data?.actor_name??(args?.actor_id?'Unnamed unit':row.thread);
+  return sentMessageTitle(row)??`${who||'Unknown commander'} · ${typeof action==='string'&&action.trim()?actionLabel(action):'Unrecorded action'}`;
+}
+
+export function orderTitle(c:Row,actorName?:string){
+  const setting=typeof c.setting_id==='string'?c.setting_id:undefined;
+  const action=c.kind===1?(c.route_loop?'Loop waypoints':Array.isArray(c.route_legs)?'Plan waypoints':c.relative_waypoint?'Set relative waypoint':'Set waypoint'):
+    c.kind===2?'Set speed':c.kind===3?'Release task':c.kind===4?c.track_id?'Engage estimated position':'Engage point':
+      c.kind===5?c.track_id?'Engage contact':'Deploy store':c.kind===6?'Hail contact':setting?actionLabel(setting):'Native order';
+  return `${actorName??'Unnamed unit'} · ${action}`;
+}
+
+export function orderSummary(c:Row,contactName?:(id:string)=>string|undefined){
+  const target=typeof c.track_id==='string'?(contactName?.(c.track_id)??`Contact ${c.track_id.replace(/^track-/,'')}`):undefined;
+  const count=Array.isArray(c.route_legs)?c.route_legs.length:Array.isArray(c.waypoints)?c.waypoints.length:0;
+  return [target,Number.isFinite(c.speed_knots)?`${c.speed_knots} kt`:undefined,
+    c.kind===1&&count?`${count} ${count===1?'waypoint':'waypoints'}`:undefined,c.movement_scope===1?'Formation':undefined].filter(Boolean).join(' · ');
+}
+
+const stages=['Status unknown','Received by bridge','Queued for game','Accepted by game','Native task running','Applied','Effect observed','Interrupted','Order completed','Cancelled','Rejected','Expired'];
+const outcomes:Record<string,string>={
+  native_setting_order_returned_check_observation:'Setting sent; check the next observation',native_speed_order_returned_not_motion_proof:'Speed ordered; movement not confirmed',
+  native_prepared_launch_authorized_not_airborne:'Launch authorized; not yet airborne',native_aircraft_launch_queued_not_airborne:'Launch queued; not yet airborne',
+  native_recovery_ordered_not_landed:'Recovery ordered; landing not confirmed',native_station_ordered_not_on_station:'Return to station ordered; arrival not confirmed',
+  native_contact_request_admitted_not_launch:'Engagement accepted; launch not confirmed',native_contact_request_pending_not_launch:'Engagement pending; launch not confirmed',
+  native_request_handed_off_not_launch_proof:'Handed off to game; launch not confirmed',native_route_absent_unconfirmed:'Route ended; completion not confirmed',
+  native_route_finished_not_effect_proof:'Route finished; waypoint effects not confirmed',exact_native_route_absence_confirmed:'Route cleared',
+  worker_checked_not_applied:'Queued for game',
+};
+export function receiptLabel(row:Row){return outcomes[row.reason_code]??stages[row.stage]??'Bridge update';}

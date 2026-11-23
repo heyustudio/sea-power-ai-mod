@@ -4,7 +4,7 @@ import {Map as MapIcon, MapPinned, Maximize, Minimize, Focus, CircleHelp, Play, 
 import { chart } from './chart.ts';
 import { listMatches, saveMatch, type MatchFiles } from './library.ts';
 import type { Mark, Plot, Row } from '../shared/replay.ts';
-import { defaults, type Choice, type Settings, type Role } from '../shared/settings.ts';
+import type {Choice,Settings,Role} from '../shared/settings.ts';
 import './style.css';
 import './ntds.css';
 import {ntdsGlyph} from '../shared/ntds.ts';
@@ -15,6 +15,8 @@ import {mergeChatHistory,updateChat,type ChatLine} from '../shared/chat.ts';
 import {LiveChat} from './LiveChat.tsx';
 import {ReplayFeed} from './ReplayFeed.tsx';
 import {ActionCatalog} from './ActionCatalog.tsx';
+import {Profiles} from './Profiles.tsx';
+import {profileAutoSave,type SaveStatus} from './profile-save.ts';
 import {simClock as clock} from './chat-display.ts';
 import {IconButton} from './IconButton.tsx';
 import {TrackCard} from './TrackCard.tsx';
@@ -41,10 +43,23 @@ function App(){
   function toggleMap(){explicitLayout=true;setMapFull(false);setMapShown(v=>!v);try{localStorage.setItem(mapKey,String(mapShown()));}catch{/* Still works for this page. */}}
   const [source,setSource]=createSignal<'snapshot'|'tacview'>('snapshot'),[scene,setScene]=createSignal(0),[scenes,setScenes]=createSignal<number[]>([]),[counts,setCounts]=createSignal([0,0]);
   const [page,setPage]=createSignal<Page>('live'),[time,setTime]=createSignal(0),[start,setStart]=createSignal(0),[end,setEnd]=createSignal(0),[playing,setPlaying]=createSignal(false),[speed,setSpeed]=createSignal(1);
+  const referencePage=()=>page()==='profiles'||page()==='catalog';
+  const showMap=()=>mapShown()&&!referencePage();
   const [marks,setMarks]=createSignal<Mark[]>([]),[thread,setThread]=createSignal(''),[liveThread,setLiveThread]=createSignal(''),[selected,setSelected]=createSignal<Mark>(),[detail,setDetail]=createSignal<Row>(),[object,setObject]=createSignal('');
+  const [orderRecords,setOrderRecords]=createSignal<Row[]>([]);
   const [replayFrame,setReplayFrame]=createSignal<{rows:Plot[];playerRows?:Plot[];owners?:Ownership;snapshotTime?:number;inventory?:UnitInventory;object?:string}>({rows:[]}),[liveOwners,setLiveOwners]=createSignal<Ownership>({});
   const [indexed,setIndexed]=createSignal(false);
-  const [logs,setLogs]=createSignal<{label:string;time:number|null}[]>([]),[settings,setSettings]=createSignal<Settings>(structuredClone(defaults)),[choices,setChoices]=createSignal<Choice[]>([]);
+  const [logs,setLogs]=createSignal<{label:string;time:number|null}[]>([]),[settings,setSettings]=createSignal<Settings>(),[choices,setChoices]=createSignal<Choice[]>([]);
+  const [profileLoadError,setProfileLoadError]=createSignal(false),[profileSaveStatus,setProfileSaveStatus]=createSignal<SaveStatus>('saved');
+  const autoSave=profileAutoSave(async next=>{
+    const r=await fetch('/api/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(next)});
+    if(!r.ok)throw Error('settings not saved');
+  },setProfileSaveStatus);
+  async function loadSettings(){
+    setProfileLoadError(false);
+    try{const r=await fetch('/api/settings');if(!r.ok)throw Error();const v=await r.json();batch(()=>{setChoices(v.choices);setSettings(v.profiles);if(!savingPlay())setPlayEnabled(v.playEnabled===true);});}
+    catch{setProfileLoadError(true);}
+  }
   const [live,setLive]=createSignal<LiveState>({phase:'waiting',title:'',description:'',briefing:''}),[native,setNative]=createSignal<Row>(),[recordings,setRecordings]=createSignal<{id:string;created:number}[]>([]);
   const [liveMotions,setLiveMotions]=createSignal<Record<string,DisplayMotion>>();
   const [chat,setChat]=createSignal<ChatLine[]>([]);
@@ -52,8 +67,10 @@ function App(){
   async function setPlay(enabled:boolean){setSavingPlay(true);setPlayError('');try{const r=await fetch('/api/play',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});if(!r.ok)throw Error();setPlayEnabled((await r.json()).enabled);}catch{setPlayError('Could not save play mode.');}finally{setSavingPlay(false);}}
   let events:EventSource|undefined;const updateRecordings=async()=>{const r=await fetch('/api/matches');if(r.ok)setRecordings((await r.json()).sort((a:{created:number},b:{created:number})=>b.created-a.created));};
   const livePicture=createMemo(()=>native()?snapshotPlot(native()!,liveMotions()):[]);
+  const liveActorNames=createMemo(()=>new Map<string,string>(native()?.own_units?.filter((u:Row)=>u.identity?.display_name)
+    .map((u:Row)=>[u.actor_id,u.identity.display_name])));
   const mapRows=createMemo(()=>{
-    if(!mapShown())return [];
+    if(!showMap())return [];
     if(match()){const f=replayFrame();return focusPlots(f.rows,thread(),f.owners,f.playerRows);}
     return focusPlots(livePicture(),liveThread(),liveOwners());
   });
@@ -74,7 +91,7 @@ function App(){
   function seek(){if(indexed())worker?.postMessage({type:'seek',id:++id,source:source(),scene:scene(),time:time(),object:object()});}
   createEffect(seek);
   createEffect(()=>{
-    if(!mapShown())return;
+    if(!showMap())return;
     if(!map&&!chartError()){try{map=chart(node,setObject);}catch{setChartError(true);}}
     map?.draw(mapRows());
   });
@@ -107,14 +124,21 @@ function App(){
     });events.addEventListener('chat',e=>setChat(lines=>updateChat(lines,JSON.parse(e.data),Infinity)));
     events.addEventListener('ownership',e=>setLiveOwners(JSON.parse(e.data)));
     events.onerror=()=>{historySession=undefined;setLive({...live(),phase:'disconnected'});setNative();};
-    try{setLibrary(await listMatches());const r=await fetch('/api/settings');if(!r.ok)throw Error();const v=await r.json();setChoices(v.choices);setSettings(v.profiles);setPlayEnabled(v.playEnabled===true);}catch{setNotice('Could not load local library or settings.');}
+    void loadSettings();
+    try{setLibrary(await listMatches());}catch{setNotice('Could not load local replay library.');}
   });onCleanup(()=>{events?.close();clearInterval(playingTimer);worker?.terminate();historyWorker?.terminate();map?.destroy();narrow.removeEventListener('change',adaptLayout);window.removeEventListener('keydown',exitFull);});
-  function load(m:MatchFiles){worker?.terminate();setIndexed(false);worker=new Worker(new URL('./replay.worker.ts',import.meta.url),{type:'module'});setPlaying(false);setSpeed(1);setSelected();setDetail();setObject('');setMarks([]);setLogs([]);setReplayFrame({rows:[]});setCounts([0,0]);setScenes([]);setTime(0);setEnd(0);setThread('');setMatch(m);map?.reset();setNotice('Opening recording…');
+  function load(m:MatchFiles){worker?.terminate();worker=new Worker(new URL('./replay.worker.ts',import.meta.url),{type:'module'});
+    batch(()=>{setIndexed(false);setPlaying(false);setSpeed(1);setSelected();setDetail();setObject('');setMarks([]);setLogs([]);setReplayFrame({rows:[]});setCounts([0,0]);setScenes([]);setTime(0);setStart(0);setEnd(0);setThread('');setMatch(m);map?.reset();setNotice('Opening recording…');});
     worker.onerror=e=>setNotice('Replay worker: '+e.message);worker.onmessage=({data:d})=>{if(d.type==='opened'){
-      setScenes(d.scenes);setScene(d.scenes[0]??0);setCounts([d.snapshotCount,d.acmiCount]);setSource(d.acmiCount&&!d.snapshotCount?'tacview':'snapshot');setMarks(d.marks);setLogs(d.logs);setStart(Number.isFinite(d.start)?d.start:0);setTime(start());setEnd(d.end);setNotice(`${d.snapshotCount} snapshots · ${d.acmiCount?`${d.acmiCount} Tacview tracks`:'no Tacview match'}${d.skipped?` · ${d.skipped} unreadable rows`:''}${d.warning?` · ${d.warning}`:''}`);setIndexed(true);
+      batch(()=>{
+        const {scene,source,start,time}=d.opening;
+        setScenes(d.scenes);setScene(scene);setCounts([d.snapshotCount,d.acmiCount]);setSource(source);
+        setMarks(d.marks);setLogs(d.logs);setStart(Number.isFinite(start)?start:0);setTime(time);setEnd(d.end);
+        setNotice([d.skipped?`Skipped ${d.skipped} unreadable rows.`:'',d.warning].filter(Boolean).join(' '));setIndexed(true);
+      });
     }else if(d.type==='attached-tacview'){
-      setCounts([counts()[0],d.acmiCount]);setStart(Math.min(start(),d.start));setEnd(Math.max(end(),d.end));setSource('tacview');setObject('');setNotice(`${counts()[0]} snapshots · ${d.acmiCount} Tacview tracks`);
-    }else if(d.type==='frame'&&id===d.id)setReplayFrame(d);else if(d.type==='detail'&&selected()?.offset===d.offset)setDetail(d.row);else if(d.type==='error')setNotice(d.message);};
+      setCounts([counts()[0],d.acmiCount]);setStart(Math.min(start(),d.start));setEnd(Math.max(end(),d.end));setSource('tacview');setObject('');setNotice('');
+    }else if(d.type==='frame'&&id===d.id)setReplayFrame(d);else if(d.type==='detail'&&selected()?.offset===d.offset)batch(()=>{setDetail(d.row);setOrderRecords(d.updates);});else if(d.type==='error')setNotice(d.message);};
     worker.postMessage({type:'open',trace:m.trace,acmi:m.acmi,logs:m.logs,capture:m.capture?m.id:undefined});
   }
   async function importFiles(input:FileList|null){if(!input?.length)return;const fs=[...input],trace=fs.find(f=>/\.jsonl$/i.test(f.name)),acmi=fs.find(f=>/\.(acmi|zip|gz)$/i.test(f.name)),log=fs.filter(f=>/\.html?$/i.test(f.name));if(!trace&&!acmi){setNotice('Select a trace (.jsonl) or Tacview recording (.acmi, .zip, .gz).');return;}
@@ -123,15 +147,20 @@ function App(){
   function movePlayhead(t:number){setPlaying(false);setTime(Math.max(start(),Math.min(end(),t)));}
   function togglePlaying(){if(!playing()&&time()>=end())setTime(start());setPlaying(!playing());}
   const stepLabel=(dir:string)=>`${dir} ${speed()} ${speed()===1?'second':'seconds'}`;
-  function profile(role:Role,change:Partial<Settings[Role]>){const next={...settings()[role],...change};const m=choices().find(x=>x.id===next.model);if(m&&!m.efforts.includes(next.effort))next.effort=m.efforts.includes('medium')?'medium':m.efforts[0];setSettings({...settings(),[role]:next});}
-  async function save(){try{const r=await fetch('/api/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(settings())});if(!r.ok)throw Error();setNotice('Role profiles saved for the next mission.');}catch{setNotice('Could not save profiles.');}}
+  function profile(role:Role,change:Partial<Settings[Role]>){
+    const current=settings();if(!current)return;
+    const next={...current[role],...change},m=choices().find(x=>x.id===next.model);
+    if(m?.efforts.length&&!m.efforts.includes(next.effort))next.effort=m.efforts.includes('medium')?'medium':m.efforts[0];
+    if(Object.keys(change).every(key=>next[key as keyof typeof next]===current[role][key as keyof typeof next]))return;
+    const updated={...current,[role]:next};setSettings(updated);void autoSave.update(updated);
+  }
   return <main><header class="topbar" inert={mapFull()}><strong>SEA POWER <small>/ COMMANDER</small></strong>
     <nav aria-label="Workspace"><For each={pages}>{([key,label])=><button aria-current={page()===key?'page':undefined} classList={{active:page()===key}} onClick={()=>navigate(key)}>{label}</button>}</For></nav>
-    <IconButton class="map-toggle" controls="mission-map" label={mapShown()?'Hide map':'Show map'} onClick={toggleMap}><Show when={mapShown()} fallback={<MapIcon/>}><MapPinned/></Show></IconButton>
+    <Show when={!referencePage()}><IconButton class="map-toggle" controls="mission-map" label={mapShown()?'Hide map':'Show map'} onClick={toggleMap}><Show when={mapShown()} fallback={<MapIcon/>}><MapPinned/></Show></IconButton></Show>
   </header>
-   <section class="desk" classList={{'chat-only':!mapShown()}}><div class="ocean" classList={{'map-full':mapFull()}} id="mission-map" hidden={!mapShown()}>
+   <section class="desk" classList={{'chat-only':!showMap()}}><div class="ocean" classList={{'map-full':mapFull()}} id="mission-map" hidden={!showMap()}>
     <div ref={node} class="chart"/>
-    <Show when={!chartError()} fallback={<p class="map-error">The map requires WebGL. Messages and replays are still available.</p>}><Show when={mapShown()}>
+     <Show when={!chartError()} fallback={<p class="map-error">The map requires WebGL. Messages and replays are still available.</p>}><Show when={showMap()}>
       <div class="mapbar"><Show when={match()&&counts()[0]>0&&counts()[1]>0}><div class="map-sources" role="group" aria-label="Map source">
         <button aria-pressed={source()==='snapshot'} classList={{active:source()==='snapshot'}} onClick={()=>{setObject('');setSource('snapshot');}}>Snapshot</button>
         <button aria-pressed={source()==='tacview'} classList={{active:source()==='tacview'}} onClick={()=>{setObject('');setSource('tacview');}}>Tacview</button>
@@ -154,30 +183,18 @@ function App(){
       <Show when={live().error||playError()}><p class="inline-error" role="alert">{playError()||live().error}</p></Show>
     </section>
     <Show when={native()&&live().session} keyed fallback={<div class="scroll"><p class="empty">{live().phase==='disconnected'?'Waiting to reconnect to the companion.':'Commander feeds and messaging are available when a mission is attached.'}</p></div>}>
-      {session=><LiveChat session={session} lines={chat()} thread={liveThread()} onThread={setLiveThread}/>}
+      {session=><LiveChat session={session} lines={chat()} thread={liveThread()} onThread={setLiveThread} actorNames={liveActorNames()}/>}
     </Show>
   </Show>
    <Show when={page()==='replays'&&match()}><ReplayFeed marks={marks()} time={time()} scene={scene()} multiScene={scenes().length>1} thread={thread()}
-      onThread={name=>{inspect();setThread(name);}} selected={selected()} detail={detail()} onExpand={inspect}
-     onBack={()=>{closeReplay();setNotice('');void updateRecordings();}} status={notice()} logs={logs()} canAttach={indexed()&&counts()[1]===0}
+      onThread={name=>{inspect();setThread(name);}} selected={selected()} detail={detail()} orderRecords={orderRecords()} onExpand={inspect}
+      onBack={()=>{closeReplay();setNotice('');void updateRecordings();}} notice={notice()} logs={logs()} canAttach={indexed()&&counts()[1]===0}
      onAttach={()=>tacviewInput.click()}/></Show>
-   <Show when={page()!=='live'&&!(page()==='replays'&&match())}><div class="scroll">
+    <Show when={page()!=='live'&&!(page()==='replays'&&match())}><div class="scroll" classList={{'reference-scroll':referencePage()}}>
   <Show when={page()==='catalog'}><ActionCatalog/></Show>
     <Show when={page()==='replays'&&!match()}><h2>Replay library</h2><p>Open a bridge capture to load its matching Tacview when available, or import recordings from this device.</p><button class="primary" onClick={()=>fileInput.click()}>Import recording…</button><For each={recordings()}>{m=><button class="entry" onClick={()=>load({...m,title:'Bridge capture',capture:true})}>Bridge capture<small>{new Date(m.created).toLocaleString()}</small></button>}</For><For each={library()}>{m=><button class="entry" onClick={()=>load(m)}>{m.title}<small>{new Date(m.created).toLocaleString()}</small></button>}</For></Show>
-   <Show when={page()==='profiles'}><h2>Commander profiles</h2>
-     <form onSubmit={e=>{e.preventDefault();void save();}}>
-       <For each={['theater','subagents'] as Role[]}>{role=><fieldset>
-         <legend>{role==='theater'?'Theater commander':'Task commanders'}</legend>
-         <label>Copilot model<select value={settings()[role].model} onChange={e=>profile(role,{model:e.currentTarget.value})}><For each={choices()}>{m=><option value={m.id} selected={settings()[role].model===m.id}>{m.name}</option>}</For></select></label>
-         <label>Reasoning<select onChange={e=>profile(role,{effort:e.currentTarget.value})}><For each={choices().find(m=>m.id===settings()[role].model)?.efforts}>{v=><option selected={settings()[role].effort===v}>{v}</option>}</For></select></label>
-         <label>Working context preference<select onChange={e=>profile(role,{context:e.currentTarget.value as 'standard'|'long'})}><For each={['standard','long']}>{v=><option selected={settings()[role].context===v}>{v}</option>}</For></select></label>
-         <small>Provider window: model-managed · {choices().find(m=>m.id===settings()[role].model)?.contextWindow.toLocaleString()} tokens (catalog).</small>
-          <label>Review interval (real seconds)<input type="number" min="1" step="1" required value={settings()[role].reviewIntervalSeconds||''} onInput={e=>profile(role,{reviewIntervalSeconds:e.currentTarget.valueAsNumber})}/></label>
-       </fieldset>}</For>
-        <p><small>Routine reviews use wall time, independent of time compression. Event reviews can still happen sooner. Saved profiles take effect on the next mission.</small></p>
-       <button class="primary" type="submit">Save profiles</button>
-     </form>
-   </Show>
+    <Show when={page()==='profiles'}><Profiles settings={settings()} choices={choices()} loadError={profileLoadError()} status={profileSaveStatus()}
+      onChange={profile} onReload={()=>void loadSettings()} onRetry={()=>void autoSave.retry()}/></Show>
     <Show when={notice()}><p class="notice" role="status">{notice()}</p></Show>
    </div></Show></aside></section>
     <Show when={page()==='replays'&&match()}><footer class="replay-footer" inert={mapFull()}><div class="transport">

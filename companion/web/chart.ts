@@ -15,7 +15,7 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
   ]}});
   map.addControl(new maplibregl.NavigationControl({showCompass:false}),'bottom-left');map.addControl(new maplibregl.ScaleControl({unit:'nautical'}),'bottom-right');
   let last:Plot[]=[];let needsFit=true;
-  const observer=new ResizeObserver(([entry])=>{if(entry.contentRect.width&&entry.contentRect.height)map.resize();});observer.observe(container);
+  const observer=new ResizeObserver(([entry])=>{if(entry.contentRect.width&&entry.contentRect.height){map.resize();if(needsFit)draw(last);}});observer.observe(container);
   const overlays=trackOverlays<maplibregl.Marker>((p,pos,marker)=>{
     if(!marker){const el=document.createElement('button');el.type='button';el.className='track';const icon=document.createElement('b'),label=document.createElement('span');
       label.className='track-label';el.append(icon,label);el.onclick=()=>select(p.id);
@@ -30,7 +30,7 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
   });
   function draw(rows:Plot[],focus=false){last=rows;const source=map.getSource<GeoJSONSource>('lines');if(!source)return;
     const bounds=new maplibregl.LngLatBounds();source.setData(overlays(rows,focus||needsFit?pos=>bounds.extend(pos):undefined));
-    if(!bounds.isEmpty()){map.fitBounds(bounds,{padding:62,maxZoom:8,duration:0});needsFit=false;}
+    if(!bounds.isEmpty()&&container.clientWidth&&container.clientHeight){map.resize();map.fitBounds(bounds,{padding:62,maxZoom:8,duration:0});needsFit=false;}
   }
   map.on('load',()=>draw(last));map.on('rotateend',()=>draw(last));
   return {draw,reset:()=>{needsFit=true;},fit:()=>draw(last,true),destroy:()=>{observer.disconnect();map.remove();}};
