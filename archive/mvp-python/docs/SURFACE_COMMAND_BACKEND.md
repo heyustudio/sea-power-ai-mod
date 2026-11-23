@@ -1,5 +1,7 @@
 # Initial owned surface-navigation backend
 
+Historical MVP protocol and native evidence. For current live setup, use the [companion guide](../../../README.md#connect-the-game-one-time-setup).
+
 Tracking: [#7](https://github.com/heyustudio/sea-power-ai-mod/issues/7), [#8](https://github.com/heyustudio/sea-power-ai-mod/issues/8), [controller correctness #33](https://github.com/heyustudio/sea-power-ai-mod/issues/33).
 
 **Current scope: library, separately armed plugin/transport policy, authored offline tests and one narrow current-build native functional result.** Nothing in the read-only observer installs, constructs or enables this backend; its publisher still rejects commands and its action capabilities remain unavailable. `SeaPowerAi.PlayerBridge` is a separate optional build, disabled without its exact mode, consent and private bootstrap. [Native 0.1.1 evidence](https://github.com/heyustudio/sea-power-ai-mod/issues/10#issuecomment-6941644387) covers one independent surface waypoint/cancellation at 1×, not general role/effect/mission competence. The earlier diagnostic handoff used a different game assembly and does not certify this implementation.

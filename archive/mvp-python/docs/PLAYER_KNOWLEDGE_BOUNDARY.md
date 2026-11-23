@@ -2,9 +2,9 @@
 
 Tracking: [#6](https://github.com/heyustudio/sea-power-ai-mod/issues/6), [contracts #3](https://github.com/heyustudio/sea-power-ai-mod/issues/3), and [read-only bridge #9](https://github.com/heyustudio/sea-power-ai-mod/issues/9). This is an implementation boundary for the pinned game assembly, not an exhaustive audit of every UI or a new native acceptance result. Proprietary method bodies/raw inspection remain local and are not reproduced here.
 
-For the active companion's field-by-field report coverage and the separate referee-only lane, see the [native contact information catalog](NATIVE_CONTACT_INFO.md). The Python history and native probe descriptions below are historical evidence, not the live TypeScript report contract.
+For the active companion's field-by-field report coverage and the separate referee-only lane, see the [native contact information catalog](../../../docs/NATIVE_CONTACT_INFO.md). The Python history and native probe descriptions below are historical evidence, not the live TypeScript report contract.
 
-**Method:** use native controlled-side state, APIs/events/caches and declared scenario/profile privileges. The UI paths below were useful for interpreting native contact semantics, not an exclusive information contract or a requirement that a human render data before the AI can receive it. Prefer direct native inputs, preserve meaningful uncertainty and keep cross-side/evaluator truth separate. See [AGENTS.md](../AGENTS.md) for the adversary goal and [mission intent](MISSION_INTENT.md) for the non-UI briefing source.
+**Method:** use native controlled-side state, APIs/events/caches and declared scenario/profile privileges. The UI paths below were useful for interpreting native contact semantics, not an exclusive information contract or a requirement that a human render data before the AI can receive it. Prefer direct native inputs, preserve meaningful uncertainty and keep cross-side/evaluator truth separate. See [AGENTS.md](../../../AGENTS.md) for the adversary goal and [mission intent](MISSION_INTENT.md) for the non-UI briefing source.
 
 ## Contact inventory and current integration
 

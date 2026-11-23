@@ -1,6 +1,6 @@
 # Native commander action catalog
 
-The [structured catalog](native_actions.json) is the implementation map for the **in-mission** commander API, pinned to Sea Power **0.9.3 / build 261116** and the assembly identity in the file. It records stock native mechanisms and the current bridge separately. It is an audit and design input, **not** a list of operations Terra can already call.
+The [structured catalog](native_actions.json) records stock game mechanisms and bridge coverage for Sea Power **0.9.3 / build 261116**. For callable operations, consult the [commander tool reference](COMMANDER_TOOL_REVIEW.md) and each unit’s advertised actions in the current match.
 
 ## Coverage and evidence
 
@@ -21,9 +21,11 @@ This breadth-first pass covers surface ships and boats, submarines, fixed-wing a
 
 The native column uses `inspected` for a relevant body, caller, or bridge binding with identified semantics; `symbols` for a concrete lead that still needs a caller or execution-path audit; `unresolved` for no suitable boundary established. Even an inspected shared method may not work for every platform or player role. The bridge column is per applicable domain: an omitted entry means no bridge path is recorded; `bound` means bridge code/bindings exist but the specific flow is not covered; `offline` means a relevant contract, executor or authored path was checked offline; `live` means the row has recorded native evidence, at the exact level stated in its notes. The catalog does not upgrade a receipt into an effect, or a surface result into aircraft/submarine coverage.
 
-Sources: current installed assembly metadata and targeted body/caller inspection, stock UI/asset fit where useful, the [earlier native capability audit](../NATIVE_AI_CAPABILITIES.md), the [player-role audit](../research/PLAYER_SIDE_AUTOMATION_AUDIT_2026-11-16.md), and the [bridge implementation and saved live results](PLATFORM_COMMANDS.md). No game or model was launched for the catalog. No proprietary binaries, asset copies, or raw native inspection output belong here.
+Sources: installed assembly metadata and targeted body/caller inspection, stock UI/asset fit where useful, the [earlier native capability audit](../research/NATIVE_AI_CAPABILITIES.md), the [player-role audit](../research/PLAYER_SIDE_AUTOMATION_AUDIT_2026-11-16.md), and the [historical platform-command results](../archive/mvp-python/docs/PLATFORM_COMMANDS.md). No game or model was launched for the catalog.
 
-## Multiplayer mod cross-check
+## Multiplayer mod cross-check (original audit)
+
+The bridge-consequence column below records the initial audit, before waypoint plans and formation controls shipped. The following companion sections and the linked tool reference describe current support.
 
 The JSON `reference_audits.multiplayer.order_map` maps all named [multiplayer `OrderType` values at `8c429c5`](https://github.com/malfboi/SeaPowerMultiplayerMod/blob/8c429c540f2c873e5a2f40cb49528be8975a190f/src/Messages/PlayerOrderMessage.cs#L5-L67) to nearby actions or explicit gaps. This is an index of what that mod synchronizes, not an exhaustive native action catalog or a compatibility guarantee. The selected checks below examined the installed `Seapower-Scripts.dll`; both its SHA-256 and module ID matched the catalog. Only a local native implementation or live result changes `bridge.evidence`.
 
@@ -65,7 +67,9 @@ Immediate weapons posture, EMCON, and fitted sensor groups are unit-only. Native
 3. **Record effects and ownership separately.** `effect`, `observe` and `lifecycle` distinguish order admission, persistent intent, an exact owned scheduler/task and actual outcome. Exact cancellation does not clear unrelated orders or recall a weapon. Explicit commands with a broader native effect, such as a follower's `return_to_station`, must describe that effect. Automatic steering, guidance, defenses and support are cataloged separately in `native_behaviors`; keep local execution in the game and check role gates rather than reimplementing it.
 4. **Verify the boundary once, then integrate.** First resolve symbol-only leads for the family in use, then do focused offline tests for ownership, dispatch, observed state and partial/no-op outcomes. Use the next authorized live runs for genuine unanswered questions. No code generation, extra registry service, or live certification of every row is required before taking the next useful increment.
 
-### Shared implementation and live acceptance
+### Historical Terra implementation and live evidence
+
+The observations below concern the archived Python host. In the current companion, Theater transfers ownership immediately and valid native orders survive the handoff.
 
 - **Fitted sensors and deployable systems.** Terra sees fitted group states (`on`, `off`, `mixed`) for native radar roles and other equipment families, with unit-local controls where supported. The actual fitted power and mode states, not the UI's toggle flags, supply the summaries. Raw telemetry retains device detail. Deployable sensors retain physical state, power, limits and fitted mode controls separately; unclassified devices are not assigned invented group semantics. No default scenario policy raises a mast, streams a device, switches sonar modes or changes speed.
 - **Owned engagement across domains.** Surface, airborne, submarine and fitted ground actors share inventory projection, per-unit pending slots, native scheduling and exact cleanup. The native mount still resolves actual compatibility, readiness and execution. Ground movement requires the actual native land mobility flag. A bearing-only contact must not gain a guessed firing point.

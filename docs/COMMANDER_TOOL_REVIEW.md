@@ -7,11 +7,18 @@ This is a readable summary of the companion’s role and tool behavior. Examples
 - **Theater** owns assignment rosters and assigns or releases whole native formations. It leaves maneuver plans and formation handling for assigned units to their task commanders.
 - **Task commanders** handle native detachments, maneuvering, and waypoint plans for assigned units. They use `release_units` to return units they no longer need, keeping native formations whole and reporting ongoing work in the handoff. Theater decides where returned units go next.
 
-These instructions are part of the role prompts, not a bridge-specific addendum. They describe the division of work; they do not change which tools are registered or their authority checks.
-
-The **five-minute Theater / two-minute task intervals** use wall time for routine reviews. Plain intermediate arrivals batch into the next automatic review. Attacks, waypoint completion actions, and route outcomes wake the current owner without gating the next leg.
+Routine review intervals use wall time (defaults: **five minutes for Theater, two for tasks**). Plain intermediate arrivals batch into the next automatic review. Waypoint actions and route outcomes can wake the current owner while the native route continues.
 
 **Source:** [role prompts](../companion/host/commander-prompts.ts), [scheduler defaults](../companion/shared/settings.ts#L5).
+
+## Reading the picture
+
+| Tool | When to use it |
+| --- | --- |
+| `read_player_changes` | Refresh from the last battlefield report’s `snapshot_sequence`. Omit `since` to recover a baseline. Each conversation has its own cursor; an event-only notice is not a new baseline. |
+| `read_player_report` | Inspect the full current side picture, including owned units, assignments, mission reports and keyed contact summaries. This read resets that conversation’s cursor. |
+| `lookup_reference` | Read a platform or weapon definition from the game’s loaded encyclopedia. The entry describes nominal equipment; `contact_info` supplies the observations for an actual track. |
+| `delegate_analysis` | Give a read-only worker one question. The caller continues its turn and receives the result later. The worker can read the side picture and calculate, but cannot issue orders. |
 
 ## `contact_info` — inspect one track
 
@@ -98,7 +105,7 @@ Fitted-weapon forms accept 1–32 `rounds` and optional `salvo`: `per_launcher` 
 
 **Sonobuoy line.** When `native_waypoint_options.sonobuoy_line` is true on a unit-scope aircraft, provide a leg with `sonobuoy_line: { start, end, weapon_id, spacing_nmi }`. Start and end are point references; spacing takes a stock choice (1, 2, 4, 5, 8, or 10 nmi). The companion queues an approach to the start, then individual native point drops, using the stock interval and endpoint rule. The approach and each drop count as legs in the eight-leg limit; a line cannot be part of a navigation loop. `native_route` lists the expanded legs. Watch `sonobuoy_deployed` for actual drops. The aircraft's mode at release determines depth.
 
-**Source:** [waypoint schema and operand resolution](../companion/host/native-route.ts#L7), [tool description](../companion/host/theater.ts#L265), [native audit](NATIVE_ACTIONS.md#native-waypoint-planning).
+**Source:** [waypoint schema and operand resolution](../companion/host/native-route.ts), [`plan_waypoints` declaration](../companion/host/theater.ts), [native audit](NATIVE_ACTIONS.md#native-waypoint-planning).
 
 ## `take_action` — one immediate order
 
@@ -154,7 +161,7 @@ Launch and pending-launch orders are Theater-only, regardless of deck kind or pl
 
 All operations use the unit’s advertised fit and current IDs. A receipt is not a launch, landing, arrival, or observed setting change.
 
-**Source:** [immediate-action schema](../companion/host/theater.ts#L304), [engagement variants](../companion/host/native-orders.ts#L7).
+**Source:** [`take_action` schema](../companion/host/theater.ts), [engagement variants](../companion/host/native-orders.ts).
 
 ## Assignment tools
 
@@ -163,4 +170,4 @@ All operations use the unit’s advertised fit and current IDs. A receipt is not
 | `assign_group` | `name`, optional `actors`, optional `order` | Theater only. Supply both for a new assignment. Existing groups can get a roster-only or objective-only update. A roster replaces the full list; it cannot split a native formation. |
 | `release_units` | `actors`, `handoff` | Task commander returns units and their ongoing work to Theater. A native formation must be released whole. |
 
-**Review points:** The new planning paragraph is shared by both roles. Native triggers and automatic notifications are distinct from actual effects. No waypoint or attack waits for model approval.
+`send_message` addresses a commander when a directive, request or changed commitment needs attention. Use the assignment tools to transfer authority; a message alone leaves the roster intact.

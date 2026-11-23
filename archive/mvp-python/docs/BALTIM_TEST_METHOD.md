@@ -1,5 +1,7 @@
 # Baltim: separate execution testing from contact judgment
 
+Historical MVP test method and evidence.
+
 Tracking: [#66](https://github.com/heyustudio/sea-power-ai-mod/issues/66), mission knowledge [#12](https://github.com/heyustudio/sea-power-ai-mod/issues/12). Revised after the user's18November playthrough. This plan is not authorization to load saves, launch/install/fire or spend model quota.
 
 ## Findings and evidence limits

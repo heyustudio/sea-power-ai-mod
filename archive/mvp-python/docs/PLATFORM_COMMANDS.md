@@ -1,6 +1,6 @@
 # Terra platform command profile
 
-`--live-engagement --engagement-kind platform` arms the `owned-platform-v1` backend with `platform-command-v1` operations. Its roster is the current owned units with native capabilities, not a preselected ship list. Terra can assign disjoint logical groups under one session without changing native formations. Fitted surface, airborne, submarine and ground actors share inventory-based engagement and fitted settings; a native mobility flag distinguishes moving ground units from fixed sites. Fitted decks can launch and cancel exact pending owned requests. The older point, guided and surface-salvo profiles and their frozen results are unchanged. See [the catalog](NATIVE_ACTIONS.md) for per-domain evidence and remaining gaps.
+Historical Python host: `--live-engagement --engagement-kind platform` arms the `owned-platform-v1` backend with `platform-command-v1` operations. Its roster is the current owned units with native capabilities, not a preselected ship list. Terra can assign disjoint logical groups under one session without changing native formations. Fitted surface, airborne, submarine and ground actors share inventory-based engagement and fitted settings; a native mobility flag distinguishes moving ground units from fixed sites. Fitted decks can launch and cancel exact pending owned requests. The older point, guided and surface-salvo profiles and their frozen results are unchanged. See [the catalog](../../../docs/NATIVE_ACTIONS.md) for per-domain evidence and remaining gaps.
 
 ## Native controls
 

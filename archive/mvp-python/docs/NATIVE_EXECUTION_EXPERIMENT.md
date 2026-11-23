@@ -2,7 +2,7 @@
 
 Tracking: [#32](https://github.com/heyustudio/sea-power-ai-mod/issues/32); static findings [#29](https://github.com/heyustudio/sea-power-ai-mod/issues/29); runtime follow-up [#30](https://github.com/heyustudio/sea-power-ai-mod/issues/30).
 
-Actual [initial results](../research/NATIVE_EXECUTION_PROBE_2026-11-17.md) confirm flag activation but **do not** confirm waypoint actuator control: native `ClassifyContact` persisted. [#33](https://github.com/heyustudio/sea-power-ai-mod/issues/33) owns arbitration/effect-feedback follow-up. Criteria below are protocol/design, not claims that every behavior or budget passed.
+Actual [initial results](../../../research/NATIVE_EXECUTION_PROBE_2026-11-17.md) confirm flag activation but **do not** confirm waypoint actuator control: native `ClassifyContact` persisted. [#33](https://github.com/heyustudio/sea-power-ai-mod/issues/33) records the arbitration/effect-feedback follow-up. Criteria below are historical protocol/design, not claims that every behavior or budget passed.
 
 ## Decision and authorization
 
