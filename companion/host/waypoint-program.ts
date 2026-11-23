@@ -4,7 +4,7 @@ import {arr,bool,lit,num,obj,oneOf,opt,str,union,type Static} from '@earendil-wo
 import type {LiveSession} from './live.ts';
 import type {Row} from '../shared/replay.ts';
 import {knownAffiliations,reportedAffiliation,reportedIdentification} from './contacts.ts';
-import {point,pointRef,areaCenter,contactEstimate,validPoint,resolvePoint,type Point} from './point-ref.ts';
+import {point,pointRef,areaCenter,contactEstimate,validPoint,resolvePoint,within,type Point} from './point-ref.ts';
 import {movementScopes,requireMovementScope,wireMovementScope} from './formation.ts';
 
 const relative=obj({kind:lit('relative_actor'),reference_actor_id:str(),bearing_deg:num(),distance_nmi:num(),bearing_frame:oneOf(['true','heading']),hold_station:bool()});
@@ -43,9 +43,6 @@ const terminal=(p:Phase)=>p==='complete'||p==='unknown'||p==='interrupted';
 const isRelative=(d:Destination):d is Static<typeof relative>=>'kind' in d&&d.kind==='relative_actor';
 type PlotReference=Static<typeof areaCenter>|Static<typeof contactEstimate>;
 const isPlotReference=(d:Destination):d is PlotReference=>'kind' in d&&(d.kind==='area_center'||d.kind==='contact_estimate');
-function within(p:Point,d:Point,r:number){if(!validPoint(p))return false;
-  const rad=Math.PI/180,a=Math.sin((d.latitude_deg-p.latitude_deg)*rad/2)**2+Math.cos(p.latitude_deg*rad)*Math.cos(d.latitude_deg*rad)*Math.sin((d.longitude_deg-p.longitude_deg)*rad/2)**2;
-  return 2*3440.065*Math.asin(Math.sqrt(Math.max(0,Math.min(1,a))))<=r;}
 function objective(s:Row,id:string){return s.player_objectives?.known===true?s.player_objectives.entries.find((g:Row)=>g.objective_id===id):undefined;}
 function matches(c:Condition,s:Row,unit:Row){
   if(c.kind==='objective_state')return reportedObjectiveState(objective(s,c.objective_id)?.state)===c.state;

@@ -16,6 +16,8 @@ For contacts, distinguish the current game report from history. Prefer reported_
 
 In automatic review packets, scheduled_review_due: true calls for a routine review even if triggering events are also included. If false, assess the triggering events without doing a routine review. Deferred events are background facts, not reasons to act on their own. Waypoint actions report orders triggered, not confirmed effects.
 
+In a contact notice, relevant_actor_ids names your units within 100 nmi of the reported fix when the notice was created. Proximity is not evidence the contact is inbound, targeting those units, or in weapon range. Use the accompanying report for current details.
+
 Everyone sees every player unit; only its current commander may order it. Use the unit id as actor_id, the current link_id, and advertised actions, IDs and choices. Game orders require Play with AI. Handoffs preserve native queues and companion programs; waypoint_program also includes steps not yet issued. Keep useful orders running. A receipt is not an observed effect. Never resend an unconfirmed order; after a refusal change the request or wait for conditions to change.
 
 For waypoint programs and speed orders, use the unit's reported navigation_scope or speed_scope. A native formation leader needs explicit movement_scope: formation; changing relative to fixed coordinates does not change scope. Check the program phase or native receipt before telling another commander a new route was accepted.
@@ -59,10 +61,10 @@ export const openingMarker='\nOpening scenario: ';
 
 // Notices need enough to decide whether to inspect the report, not a second copy of a published briefing.
 function subject(e:MissionEvent){
-  const {kind,simulation_s,track_id,actor_id,deck_actor_id,objective_id,name,label,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,
+  const {kind,simulation_s,track_id,actor_id,deck_actor_id,objective_id,name,label,reported_type,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,
     damage_state,previous_damage_state,critical_effects,new_critical_effects,waypoint,waypoint_actions}=e;
   const headline=typeof e.text==='string'?e.text.trim().split('\n',1)[0].slice(0,120):undefined;
-  return {kind,simulation_s,track_id,actor_id,deck_actor_id,objective_id,name,label,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,headline,
+  return {kind,simulation_s,track_id,actor_id,deck_actor_id,objective_id,name,label,reported_type,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,headline,
     damage_state,previous_damage_state,critical_effects,new_critical_effects,waypoint,waypoint_actions};
 }
 export function reviewPrompt(theater:boolean,scheduled:boolean,triggers:MissionEvent[],update?:Row,deferred:MissionEvent[]=[]){

@@ -217,6 +217,48 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
   }finally{release();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 
+test('an early-warning contact batch wakes the assigned unit commander with plot data',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-contact-bubble-')),session='bubble-fixture';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Contact bubble fixture',briefing:'',description:'',session};
+  const point=(longitude_deg:number)=>({latitude_deg:0,longitude_deg});
+  const advance=(t:number,contacts:Row[]=[])=>{
+    live.snapshot={session_id:'link',scene_generation:1,snapshot_sequence:t,simulation_s:t,simulation_rate:1,contacts,own_units:[
+      {actor_id:'ship',position:point(0)},{actor_id:'hawkeye',position:point(3)}]};
+    live.emit('snapshot',live.snapshot);
+  };advance(10);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  let opening=true;
+  fake.setResponses(Array.from({length:6},()=> (_context,_,__,model)=>{
+    if(model.id===defaults.theater.model&&opening){opening=false;return fauxAssistantMessage(fauxToolCall('assign_group',{name:'Transit',actors:['ship'],order:'Transit.'}),{stopReason:'toolUse'});}
+    return fauxAssistantMessage('Reviewed.');
+  }));
+  const nextReply=(thread:string)=>new Promise<void>((ok,fail)=>{
+    const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`No reply from ${thread}`));},3000);
+    function listen(l:ChatLine){if(l.thread===thread&&l.event==='agent_reply'){clearTimeout(timer);live.off('chat',listen);ok();}}live.on('chat',listen);
+  });
+  const theater=await openTheater(live,dir,models,'faux',defaults,session,()=>0);
+  try{
+    live.playEnabled=true;const ready=Promise.all([nextReply('Theater'),nextReply('Transit')]);advance(30);await ready;
+    const missile={track_id:'new-missile',affiliation:3,location_kind:1,position_estimate:point(0.37),age_sim_s:0.5,
+      details:{reported_type:'missile',identification:3,track_state:1,detections_known:true,detections:[{observer_actor_id:'hawkeye',age_sim_s:0.5,source:'local'}]}};
+    const air={...missile,track_id:'new-air',affiliation:0,position_estimate:point(1.5),details:{...missile.details,reported_type:'aircraft',identification:1}};
+    const done=Promise.all([nextReply('Theater'),nextReply('Transit')]);advance(31,[missile,air]);await done;
+    const wake=live.chat.filter(l=>l.thread==='Transit'&&l.event==='agent_prompt').at(-1)!;
+    const packet=JSON.parse(wake.text.split('\n')[1]);
+    assert.equal(packet.scheduled_review_due,false);
+    assert.deepEqual(packet.triggering_events.map((e:Row)=>[e.kind,e.track_id,e.relevant_actor_ids]),[
+      ['contact_new','new-missile',['ship']],['contact_new','new-air',['ship']],
+    ]);
+    assert.equal(packet.battlefield_delta.state_changes.patch.contacts.set['new-missile'].detections[0].observer_actor_id,'hawkeye');
+    const rootWake=live.chat.filter(l=>l.thread==='Theater'&&l.event==='agent_prompt').at(-1)!;
+    const notice=JSON.parse(rootWake.text.split('\n')[1]);
+    assert.equal(notice.scheduled_review_due,false);assert.equal(notice.battlefield_delta,undefined);
+    assert.deepEqual(notice.triggering_events.map((e:Row)=>[e.kind,e.track_id,e.reported_type,e.relevant_actor_ids]),[
+      ['contact_new','new-missile','missile',undefined],['contact_new','new-air','aircraft',undefined],
+    ]);
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
 test('a two-part group reply streams to its own panel row and settles once',{timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-chat-')),session='stream-fixture';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'',description:'',session};
