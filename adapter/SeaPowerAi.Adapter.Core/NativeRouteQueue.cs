@@ -451,10 +451,28 @@ public sealed partial class NativeSurfaceNavigation
         return work.Route.Id;
     }
 
-    public void FinishPlannedRefuel(object task)
+    public string[]? PlannedCompletionActions(object task,bool refuelOrdered)
     {
-        if(FindLeg(task) is not { } work||!work.Leg.Finished||work.Leg.RefuelRequested||work.Leg.Order.TankerId is not string tanker)return;
+        if(FindLeg(task) is not { } work)return null;
+        // These settings are invoked by the native completion callback, not at leg start.
+        var order=work.Leg.Order;var actions=new List<string>();
+        if(order.Emcon==true)actions.Add("emcon");
+        if(order.AirRadar!=null)actions.Add("air_radar");
+        if(order.SurfaceRadar!=null)actions.Add("surface_radar");
+        if(order.ActiveSonar!=null)actions.Add("active_sonar");
+        if(order.TowedSonar!=null)actions.Add("towed_sonar");
+        if(order.Posture!=null)actions.Add("posture");
+        if(order.VisualTrackId!=null)actions.Add("visual_identify");
+        if(order.Finish is "return_to_base" or "return_to_station")actions.Add(order.Finish);
+        if(refuelOrdered)actions.Add("refuel");
+        return actions.Count==0?null:actions.ToArray();
+    }
+
+    public bool FinishPlannedRefuel(object task)
+    {
+        if(FindLeg(task) is not { } work||!work.Leg.Finished||work.Leg.RefuelRequested||work.Leg.Order.TankerId is not string tanker)return false;
         work.Leg.RefuelRequested=true;
-        if(!TryRefuel(work.Route.Scene,work.Route.ActorId,tanker,out _))work.Route.Interrupted=true;
+        if(TryRefuel(work.Route.Scene,work.Route.ActorId,tanker,out _))return true;
+        work.Route.Interrupted=true;return false;
     }
 }

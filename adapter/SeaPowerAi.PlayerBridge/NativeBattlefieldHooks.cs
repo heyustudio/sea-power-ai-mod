@@ -145,9 +145,20 @@ internal sealed class NativeBattlefieldHooks
     }
     private static void OnSonobuoyDeployment(object __instance,bool __state)
     {if (!__state) Try(h=>h.telemetry?.RecordSonobuoyDeployment(__instance));}
-    private static void BeforeWaypointFinish(object __instance)=>Try(h=>h.telemetry?.RecordWaypointFinish(__instance,h.navigation));
-    private static void BeforeRelativeFinish(object __instance)=>Try(h=>{if(h.navigation.IsPlannedWaypoint(__instance))h.telemetry?.RecordWaypointFinish(__instance,h.navigation);});
-    private static void AfterWaypointFinish(object __instance)=>Try(h=>h.navigation.FinishPlannedRefuel(__instance));
+    private static void BeforeWaypointFinish(object __instance,out BattlefieldEvent? __state)
+    {
+        BattlefieldEvent? value=null;Try(h=>value=h.telemetry?.ReadWaypointFinish(__instance,h.navigation));__state=value;
+    }
+    private static void BeforeRelativeFinish(object __instance,out BattlefieldEvent? __state)=>BeforeWaypointFinish(__instance,out __state);
+    private static void AfterWaypointFinish(object __instance,BattlefieldEvent? __state)
+    {
+        if(__state==null)return;
+        Try(h=>{
+            bool refuelOrdered=false;
+            try {refuelOrdered=h.navigation.FinishPlannedRefuel(__instance);}
+            finally {h.telemetry?.RecordWaypointFinish(__state,__instance,h.navigation,refuelOrdered);}
+        });
+    }
     private static bool BeforeWaypointUpdate(object __instance)=>AllowWaypoint(__instance,false);
     private static bool BeforeWaypointStart(object __instance)=>AllowWaypoint(__instance,false,starting:true);
     private static bool BeforeAttackWaypointUpdate(object __instance)=>AllowWaypoint(__instance,true);

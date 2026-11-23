@@ -46,6 +46,10 @@ internal static class NativeRouteChecks
             attackTask.FormationAttack&&attackTask.DetectedOnly&&ReferenceEquals(attackTask.Target,vehicle.ExecutionTarget)&&
             area._ammunitionName=="Auto"&&area.Radius>0&&area.DetectedOnly&&ReferenceEquals(Task(4),old)&&wing._userRoot.outConnections.Count==0,
             "one native leader route with both attack modes and preserved unrelated work");
+        var effect=new BattlefieldEvent{Kind="waypoint_arrived",TaskId=accepted.TaskId,WaypointActions=nav.PlannedCompletionActions(approach,false)};
+        s.BattlefieldEvents=new[]{effect};
+        Check(string.Join(",",ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(s)).BattlefieldEvents![0].WaypointActions!)=="surface_radar,posture" &&
+            nav.PlannedCompletionActions(Task(3),false)==null,"waypoint completion tags round-trip, excluding leg-start speed and plain arrivals");
         s=Capture();approach.status=NodeCanvas.Framework.Status.Running;ship.CommandPosition=approach._waypointGeoPos.value;
         var revise=SurfaceCommandBrokerChecks.Command(s,"route-revise");revise.Waypoints=null;revise.MovementScope=MovementScope.Formation;
         revise.FormationRoster=new[]{leader,member};revise.TargetTaskId=accepted.TaskId;revise.RouteLegs=new[]{new NativeRouteLeg {Point=next,Attack=attack}};
@@ -115,8 +119,10 @@ internal static class NativeRouteChecks
         replace.RouteLegs=new[]{new NativeRouteLeg{Point=p,Finish="refuel",TankerId=ids[1]}};
         Check(Apply(replace).Stage==FeedbackStage.TaskAdmitted&&cap._userRoot.outConnections.Count==1,"replace the loop with a tanker rendezvous");
         var task=((NodeCanvas.BehaviourTrees.ActionNode)cap._userRoot.outConnections[0].targetNode).task;
-        nav.ObservePlannedWaypointFinish(task,true);nav.FinishPlannedRefuel(task);
-        Check(cap.CurrentOrder.Value?.OrderType==SeaPower.Order.Type.Refuel,"waypoint orders stock refuel on arrival");
+        Check(nav.PlannedCompletionActions(task,false)==null,"pending refuel is not a completion action");
+        nav.ObservePlannedWaypointFinish(task,true);
+        Check(nav.FinishPlannedRefuel(task)&&cap.CurrentOrder.Value?.OrderType==SeaPower.Order.Type.Refuel&&
+            string.Join(",",nav.PlannedCompletionActions(task,true)!)=="refuel"&&!nav.FinishPlannedRefuel(task),"waypoint reports stock refuel once the order starts");
         CommandEnvelope Change(string id,string setting,int actor,int leader,string[]? origin,string[] target)
         {
             var cmd=SurfaceCommandBrokerChecks.Command(row,id);cmd.ActorId=ids[actor];cmd.Kind=CommandKind.SetPlatformSetting;cmd.Waypoints=null;

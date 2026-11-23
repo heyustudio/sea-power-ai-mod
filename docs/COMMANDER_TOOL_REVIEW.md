@@ -16,7 +16,7 @@ Theater also receives: “Authorize ready, held aircraft that serve the mission 
 | Task commander | “Do not debate the objective or ask Theater to reconfirm a delegated decision.” |
 | Both | “Play to win the game. Act promptly on hostile contacts.” |
 
-The **five-minute Theater / two-minute task intervals** use wall time for routine reviews. Waypoint arrivals and attack triggers still notify the current owner immediately during play, without gating the next leg.
+The **five-minute Theater / two-minute task intervals** use wall time for routine reviews. Plain intermediate arrivals batch into the next automatic review. Attacks, waypoint completion actions, and route outcomes wake the current owner without gating the next leg.
 
 **Source:** [role prompts and new paragraph](../companion/host/commander-prompts.ts), [scheduler defaults](../companion/shared/settings.ts#L5).
 
