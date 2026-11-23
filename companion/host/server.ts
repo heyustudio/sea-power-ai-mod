@@ -12,8 +12,23 @@ import {freezeProfiles} from './match-files.ts';
 import {openTheater,type ChatLine} from './theater.ts';
 import {matchingTacview,recordedChat} from './replay-files.ts';
 import {estimatedContactMotions} from '../shared/contact-motion.ts';
+import {companionAppId,companionHealth,companionHealthPath,defaultCompanionPort,dispatchDesktop,hasBridge,launchSeaPower} from './desktop-launch.ts';
 
 const root=fileURLToPath(new URL('../../dist/companion/',import.meta.url));
+const port=Number(process.env.COMPANION_PORT??defaultCompanionPort),openDesktop=process.argv.includes('--open');
+const instance=crypto.randomUUID();let stopping=false;
+async function desktopError(message:string){
+  console.error(message);
+  if(openDesktop)await dispatchDesktop('notify-send',['Sea Power Commander',message]).catch(()=>{});
+}
+async function openBrowser(url:string){
+  try{await dispatchDesktop('xdg-open',[url]);}
+  catch{await desktopError(`Could not open the browser. Open ${url} manually.`);}
+}
+if(openDesktop&&!(await stat(resolve(root,'index.html')).catch(()=>undefined))?.isFile()){
+  await desktopError('Companion web files not found. Run npm run build in the project directory.');
+  throw Error('Companion web files not found');
+}
 const data=resolve(process.env.COMPANION_DATA_DIR || '.companion');
 const game=gamePath(),live=new LiveSession(game,data);
 const models=copilotModels();
@@ -21,20 +36,21 @@ const choices=models.getModels('github-copilot').map(m=>({id:m.id,name:m.name,co
   efforts:m.thinkingLevelMap ? Object.entries(m.thinkingLevelMap).filter(([,v])=>v!==null).map(([k])=>k) : ['default']}));
 const profilePath=resolve(data,'profiles.json');let profiles:Settings=structuredClone(defaults);
 const playPath=resolve(data,'play-mode.json');
-try{live.playEnabled=JSON.parse(await readFile(playPath,'utf8')).enabled===true;}catch{/* First launch is observe-only. */}
+try{live.playEnabled=JSON.parse(await readFile(playPath,'utf8'))?.enabled===true;}
+catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')live.playEnabled=true;else console.warn('Could not read saved play mode; live AI is disabled.');}
 try {const saved=withReviewDefaults(JSON.parse(await readFile(profilePath,'utf8')));if(validSettings(saved,choices))profiles=saved;}
 catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')console.warn('Could not read saved profiles; using defaults.');}
 const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.geojson':'application/geo+json','.json':'application/json','.svg':'image/svg+xml','.woff2':'font/woff2'};
-const settingsWrites=()=>({profiles,choices,provider:'github-copilot',providerContextMode:'model-managed',playEnabled:live.playEnabled});
+const settingsWrites=()=>({profiles,choices,provider:'github-copilot',providerContextMode:'model-managed',playEnabled:live.playEnabled,canLaunchGame:process.platform==='linux'});
 let matchProfiles:Settings=profiles,matchId:string|undefined,agent:ReturnType<typeof openTheater>|undefined;
 let previousClose=Promise.resolve();
-live.on('state',()=>{if(matchId===live.state.session)return;matchId=live.state.session;matchProfiles=matchId?freezeProfiles(resolve(data,'matches'),matchId,profiles):structuredClone(profiles);const old=agent;agent=undefined;
+live.on('state',()=>{if(stopping||matchId===live.state.session)return;matchId=live.state.session;matchProfiles=matchId?freezeProfiles(resolve(data,'matches'),matchId,profiles):structuredClone(profiles);const old=agent;agent=undefined;
   if(old)previousClose=previousClose.then(()=>old).then(x=>x.close()).catch(()=>{});});
 let retryOpenAfter=0;
-// First advancing observation starts the opted-in session, even with no web client.
-live.on('snapshot',()=>{if(!live.playEnabled||!matchId||agent||!live.snapshot?.simulation_rate||Date.now()<retryOpenAfter)return;
+// First advancing observation starts the commander when Play with AI is enabled, even with no web client.
+live.on('snapshot',()=>{if(stopping||!live.playEnabled||!matchId||agent||!live.snapshot?.simulation_rate||live.compressionHeld||Date.now()<retryOpenAfter)return;
   const session=matchId,selected=matchProfiles,link=live.snapshot.session_id,closing=previousClose;
-  const current=()=>live.state.session===session&&live.snapshot?.session_id===link&&live.playEnabled;
+  const current=()=>!stopping&&live.state.session===session&&live.snapshot?.session_id===link&&live.playEnabled&&!live.compressionHeld;
   const opening=(async()=>{
     await closing; // A quick reattach can reopen the same match database.
     if(!current())throw Error('Match changed');
@@ -46,10 +62,26 @@ live.on('snapshot',()=>{if(!live.playEnabled||!matchId||agent||!live.snapshot?.s
 });
 const listener=createServer(async(req,res)=>{
   try{
-    const addr=listener.address();const host=`127.0.0.1:${typeof addr==='object'&&addr?addr.port:34731}`;
+    const addr=listener.address(),activePort=typeof addr==='object'&&addr?addr.port:port,host=`127.0.0.1:${activePort}`;
     if(req.headers.host!==host){res.writeHead(403).end();return;}
     const url=new URL(req.url??'/',`http://${host}`);res.setHeader('X-Content-Type-Options','nosniff');
     const json=(v:unknown)=>{res.setHeader('Content-Type','application/json');res.setHeader('Cache-Control','no-store');res.end(JSON.stringify(v));};
+    if(stopping){res.writeHead(503).end('Companion is shutting down');return;}
+    if(req.method==='GET'&&url.pathname===companionHealthPath){res.setHeader('X-Companion-Instance',instance);json(companionHealth(await hasBridge(game)));return;}
+    if(req.method==='POST'&&(url.pathname==='/api/companion/restart'||url.pathname==='/api/companion/stop')){
+      if(req.headers.origin!==`http://${host}`){res.writeHead(403).end();return;}
+      const restart=url.pathname==='/api/companion/restart';
+      if(restart&&!process.execve){res.writeHead(501).end('In-app restart is not available on this platform');return;}
+      stopping=true;
+      res.once('finish',()=>void shutdown(restart?activePort:undefined));
+      res.statusCode=202;res.setHeader('Connection','close');json({instance});return;
+    }
+    if(req.method==='POST'&&url.pathname==='/api/game/launch'){
+      if(req.headers.origin!==`http://${host}`){res.writeHead(403).end();return;}
+      const error=await launchSeaPower(game);
+      if(error){res.writeHead(409,{'Content-Type':'text/plain; charset=utf-8'}).end(error);return;}
+      res.writeHead(202).end();return;
+    }
     if(req.method==='GET'&&url.pathname==='/api/catalog'){json(catalog);return;}
     if(req.method==='GET' && url.pathname==='/api/status'){json({...live.state,liveBridge:!!live.profile,copilotConfigured:!!await models.checkAuth(provider),snapshotSequence:live.snapshot?.snapshot_sequence});return;}
     if(req.method==='GET' && url.pathname==='/api/events'){
@@ -69,7 +101,7 @@ const listener=createServer(async(req,res)=>{
       if(typeof prompt?.text!=='string'||!prompt.text.trim()){res.writeHead(400).end('Empty prompt');return;}
       if(!matchId||prompt.session!==matchId||!live.snapshot){res.writeHead(409).end('Match changed or not live');return;}
       const session=matchId;if(!await models.checkAuth(provider)){res.writeHead(401).end('Sign in with npm run copilot:login');return;}
-      if(session!==matchId){res.writeHead(409).end('Match changed');return;}
+      if(stopping||session!==matchId){res.writeHead(409).end('Match changed');return;}
       const opening=agent??=openTheater(live,data,models,provider,matchProfiles,session);
       try{const id=await (await opening).send(prompt.text,crypto.randomUUID());res.statusCode=202;json({submission:id});}catch{if(opening===agent)agent=undefined;res.writeHead(503).end('Theater unavailable');}return;
     }
@@ -107,10 +139,33 @@ const listener=createServer(async(req,res)=>{
     const path=resolve(root,'.'+decodeURIComponent(url.pathname==='/'?'/index.html':url.pathname));
     if(!path.startsWith(resolve(root)+sep)){res.writeHead(404).end();return;}
     let file;try{file=await stat(path);}catch{res.writeHead(404).end();return;}if(!file.isFile()){res.writeHead(404).end();return;}
-    res.writeHead(200,{'Content-Type':types[extname(path)]??'application/octet-stream','Content-Length':file.size});
+    res.writeHead(200,{'Content-Type':types[extname(path)]??'application/octet-stream','Content-Length':file.size,
+      ...(extname(path)==='.html'?{'Cache-Control':'no-cache'}:{})});
     if(req.method==='HEAD'){res.end();return;}const stream=createReadStream(path);stream.on('error',()=>res.destroy());res.on('close',()=>stream.destroy());stream.pipe(res);
   }catch{if(!res.headersSent)res.writeHead(500);res.end('Companion request failed');}
 });
-listener.on('error',e=>{console.error('Companion could not listen:',e.message);process.exitCode=1;});
-listener.listen(Number(process.env.COMPANION_PORT??34731),'127.0.0.1',()=>{live.start();const addr=listener.address();console.log(`Sea Power Commander: http://127.0.0.1:${typeof addr==='object'&&addr?.port}/`);});
-process.once('SIGTERM',()=>{live.close();listener.close();listener.closeAllConnections();});
+listener.on('error',async(e:NodeJS.ErrnoException)=>{
+  if(openDesktop&&e.code==='EADDRINUSE'){
+    const url=`http://127.0.0.1:${port}/`;
+    const health=await fetch(new URL(companionHealthPath,url),{signal:AbortSignal.timeout(2000),redirect:'error'}).then(async r=>r.ok?await r.json():null).catch(()=>null);
+    if(health?.app===companionAppId){await openBrowser(url);return;}
+  }
+  process.exitCode=1;await desktopError(e.code==='EADDRINUSE'?`Port ${port} is already in use.`:`Companion could not listen: ${e.message}`);
+});
+listener.listen(port,'127.0.0.1',()=>{
+  live.start();const addr=listener.address(),url=`http://127.0.0.1:${typeof addr==='object'&&addr?.port}/`;
+  console.log(`Sea Power Commander: ${url}`);if(openDesktop)void openBrowser(url);
+});
+async function shutdown(restartPort?:number){
+  // Closing the wire lets the game's bridge clean up only its own work. Do not stop Sea Power.
+  const flushed=live.close(),old=agent;agent=undefined;
+  const closed=new Promise<void>(ok=>listener.close(()=>ok()));listener.closeAllConnections();
+  await Promise.all([flushed,closed,previousClose.then(()=>old).then(x=>x?.close()).catch(()=>{})]);
+  if(restartPort!==undefined){
+    try{
+      // Replace this host on the same port, without --open (the existing tab reloads itself).
+      process.execve!(process.execPath,[process.execPath,...process.execArgv,fileURLToPath(import.meta.url)],{...process.env,COMPANION_PORT:String(restartPort)});
+    }catch{console.error('Could not restart the companion.');process.exitCode=1;}
+  }
+}
+process.once('SIGTERM',()=>{if(!stopping){stopping=true;void shutdown();}});

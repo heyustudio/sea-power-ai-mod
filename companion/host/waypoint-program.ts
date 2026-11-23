@@ -197,7 +197,7 @@ export class WaypointPrograms {
     if(this.closed||this.active.get(r.plan.actor_id)!==r||r.pending)return;
     const s=this.live.snapshot;if(!s||this.live.state.session!==this.session||s.session_id!==r.plan.link_id||s.scene_generation!==r.scene){this.save(r,'unknown','link_changed');return;}
     if(r.revision&&(!r.resource||r.resource.retired))return this.finishRevision(r);
-    if(!this.live.playEnabled||s.simulation_rate<=0||s.simulation_s<r.afterTime||s.snapshot_sequence<=r.afterSequence)return;
+    if(!this.live.playEnabled||this.live.compressionHeld||s.simulation_rate<=0||s.simulation_s<r.afterTime||s.snapshot_sequence<=r.afterSequence)return;
     const u=s.own_units.find((unit:Row)=>unit.actor_id===r.plan.actor_id);if(!u){this.save(r,'interrupted','unit_no_longer_owned');return;}
     if(r.revision){const h=r.resource!;
       if(!h.task||u.owned_tasks_known!==true||!u.owned_tasks?.some((t:Row)=>t.task_id===h.task&&t.kind===1)||u.cancel_own_task?.availability!==2||!this.live.movementCredit())return;

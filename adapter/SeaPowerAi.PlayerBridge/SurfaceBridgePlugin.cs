@@ -71,7 +71,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         if(backend.Length==0 && Environment.GetEnvironmentVariable("SPAI_PLAYER_OBSERVER")!="yes")
         {
             companionRoot=Path.Combine(Paths.ConfigPath,"SeaPowerCompanion");
-            ownedPlatform=true;maximumSimulationRate=10;engagementMode=NativeSurfaceEngagement.PlatformMode;radioEnabled=true;
+            ownedPlatform=true;maximumSimulationRate=SurfaceCommandBroker.MaximumCompanionSimulationRate;engagementMode=NativeSurfaceEngagement.PlatformMode;radioEnabled=true;
             StartWorker();return;
         }
         ownedPlatform=backend==NativeSurfaceNavigation.OwnedPlatformBackendCode;
@@ -139,7 +139,9 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             {
                 double rate=reader.CurrentSimulationRate;
                 link.NextCommandTick=now+(rate==0 ? 1 : CommandTickMilliseconds/1000.0);
-                if (SurfaceCommandBroker.AllowsCommandRate(rate,maximumSimulationRate)) commands.ApplyNext(lifetime.ElapsedMilliseconds);
+                bool allowed=companionRoot!=null ? SurfaceCommandBroker.AllowsCompanionCommandRate(rate) : SurfaceCommandBroker.AllowsCommandRate(rate,maximumSimulationRate);
+                // Refuse a command if compression rose after the host's last observation; don't apply it later.
+                if (allowed || companionRoot!=null) commands.ApplyNext(lifetime.ElapsedMilliseconds,allowed);
             }
             if (!captureDue) return;
             phase="native_capture";link.NextTick=now+1; // Full observations remain at 1 Hz.
@@ -310,7 +312,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             bool objectives=companionRoot!=null || Environment.GetEnvironmentVariable("SPAI_SURFACE_OBJECTIVES")==PlayerMissionObjectivesReader.CapabilityCode;
             bool briefing=companionRoot!=null || Environment.GetEnvironmentVariable("SPAI_SURFACE_MISSION_BRIEFING")==NativeMissionBriefingReader.CapabilityCode;
             link.Source=new NativePlayerObservationSource(game,Guid.NewGuid().ToString("N"),allowSurfaceCommands:true,capturePlayerObjectives:objectives,
-                captureMissionBriefing:briefing,surfaceEngagementMode:engagementMode,enableRadioIdentification:radioEnabled,companionIdentity:companionRoot!=null?companionIdentity:null);
+                captureMissionBriefing:briefing,surfaceEngagementMode:engagementMode,enableRadioIdentification:radioEnabled,
+                companionIdentity:companionRoot!=null?companionIdentity:null,maximumCommandRate:maximumSimulationRate);
             link.Navigation=new NativeSurfaceNavigation(game,link.Source,requireExplicitSelection:true);
             link.Engagement=engagementMode==null ? null : new NativeSurfaceEngagement(game,link.Source,observeNativeEngagements:companionRoot!=null);
             link.Radio=radioEnabled ? new NativeRadioIdentification(game,link.Source) : null;

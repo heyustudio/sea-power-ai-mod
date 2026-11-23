@@ -2,18 +2,19 @@ import { Gunzip, Unzip, UnzipInflate } from 'fflate';
 import { at, colors, type Plot } from './replay.ts';
 import {recorderDomain} from './ntds.ts';
 import {groundDisplacement} from './ground-motion.ts';
+import type {MissionClock} from './mission-clock.ts';
 
 const rad=Math.PI/180;
 const unknownTrackLifetimeS=60;
 type State = {time:number; spawnedAt?:number; name?:string; callSign?:string; color?:string; type?:string; lon?:number; lat?:number; deleted?:boolean;
   fixTime?:number;heading?:number;speedKnots?:number;courseDeg?:number};
-export type Recording = {tracks: Map<string,State[]>; start:number; end:number};
+export type Recording = {tracks: Map<string,State[]>; start:number; end:number; clock?:MissionClock};
 
 // Read the subset emitted by the game: sparse T updates, reference coordinates,
 // escaped property values and removals. Store per-object histories, not world copies.
 export async function readAcmi(blob: Blob): Promise<Recording> {
   const tracks = new Map<string,State[]>(); let time=0, start=Infinity,end=0, lon0=0,lat0=0,header=false;
-  let pending='', continuation=''; const decoder=new TextDecoder();
+  let pending='', continuation='', referenceTime=NaN, seaPower=false; const decoder=new TextDecoder();
   function line(s:string) {
     s=continuation+s.replace(/\r$/,''); continuation='';
     if (s.endsWith('\\')) { continuation=s.slice(0,-1)+'\n'; return; }
@@ -26,7 +27,14 @@ export async function readAcmi(blob: Blob): Promise<Recording> {
     for (const pair of s.slice(comma+1).match(/(?:\\.|[^,\\])+/gs) ?? []) {
       const at=pair.indexOf('=');if(at<1)continue;
       const k=pair.slice(0,at),v=pair.slice(at+1).replace(/\\([\\,])/g,'$1');
-      if(id==='0') {if(k==='ReferenceLongitude')lon0=Number(v)||0;if(k==='ReferenceLatitude')lat0=Number(v)||0;continue;}
+      if(id==='0') {
+        if(k==='ReferenceLongitude')lon0=Number(v)||0;
+        if(k==='ReferenceLatitude')lat0=Number(v)||0;
+        // Stock Sea Power writes scenario UTC to ReferenceTime. RecordingTime is real-world time.
+        if(k==='ReferenceTime'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v))referenceTime=Date.parse(v)/1000;
+        if(k==='DataSource')seaPower=/^Sea Power\b/i.test(v);
+        continue;
+      }
       if(k==='T') {
         const [x,y,,,,yaw]=v.split('|');
         if(x&&Number.isFinite(+x)){state.lon=+x+lon0;fix=true;}
@@ -54,7 +62,9 @@ export async function readAcmi(blob: Blob): Promise<Recording> {
   if(prefix[0]===31 && prefix[1]===139){const z=new Gunzip(chunk);feed=(b,f)=>z.push(b,f);}
   else if(prefix[0]===80&&prefix[1]===75){let found=false;const z=new Unzip(file=>{if(!found&&/\.acmi$/i.test(file.name)){found=true;file.ondata=(err,b,f)=>{if(err)throw err;chunk(b,f);};file.start();}});z.register(UnzipInflate);feed=(b,f)=>z.push(b,f);}
   const reader=blob.stream().getReader();try {for(;;){const {value,done}=await reader.read();if(done)break;feed(value,false);}feed(new Uint8Array(),true);}finally{reader.releaseLock();}
-  if(!header||!tracks.size)throw Error('No supported ACMI tracks.');return {tracks,start:Number.isFinite(start)?start:0,end};
+  if(!header||!tracks.size)throw Error('No supported ACMI tracks.');
+  const clock=seaPower&&start===0&&Number.isFinite(referenceTime)?{zulu_at_zero_s:referenceTime}:undefined;
+  return {tracks,start:Number.isFinite(start)?start:0,end,clock};
 }
 export function acmiPlot(recording:Recording,time:number):Plot[]{
   const out:Plot[]=[];if(time<recording.start||time>recording.end)return out;

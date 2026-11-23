@@ -3,7 +3,6 @@ import {X} from 'lucide-solid';
 import {ntdsGlyph} from '../shared/ntds.ts';
 import type {Plot} from '../shared/replay.ts';
 import type {UnitInventory} from '../shared/unit-inventory.ts';
-import {simClock} from './chat-display.ts';
 import {IconButton} from './IconButton.tsx';
 
 const formatNumber=new Intl.NumberFormat(undefined,{maximumFractionDigits:0});
@@ -29,7 +28,7 @@ function InventoryDetails(props:{inventory:UnitInventory}){
   </details>;
 }
 
-export function TrackCard(props:{track:Plot;inventory?:UnitInventory;commander?:string;time?:number;truth:boolean;onClose:()=>void}){
+export function TrackCard(props:{track:Plot;inventory?:UnitInventory;commander?:string;timeLabel?:string;truth:boolean;onClose:()=>void}){
   const t=()=>props.track;
   const facts=createMemo(()=>{
     const {kind,domain,heading,position,bearing,details:d}=t();
@@ -53,6 +52,6 @@ export function TrackCard(props:{track:Plot;inventory?:UnitInventory;commander?:
     <Show when={facts().length}><dl class="fact-list"><For each={facts()}>{([label,value])=><div><dt>{label}</dt><dd>{value}</dd></div>}</For></dl></Show>
     <Show when={t().details?.effects?.length}><p class="track-effects">{t().details!.effects!.map(humanize).join(' · ')}</p></Show>
     <Show when={props.inventory}>{inventory=><InventoryDetails inventory={inventory()}/>}</Show>
-    <footer class="track-source">{props.truth?'Tacview recording':'Player snapshot'}<Show when={props.time!=null}> · <time>{simClock(props.time!)}</time></Show>{t().details?.courseSource?` · ${t().details!.courseSource}`:''}</footer>
+    <footer class="track-source">{props.truth?'Tacview recording':'Player snapshot'}<Show when={props.timeLabel}> · <time>{props.timeLabel}</time></Show>{t().details?.courseSource?` · ${t().details!.courseSource}`:''}</footer>
   </section>;
 }

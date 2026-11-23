@@ -13,7 +13,7 @@ test('a later order resolves to a published area whose moving center does not es
       contacts:[],own_units:[{actor_id:'survey-boat',position:stationary}],player_objectives:{entries:[{text_chunks:['Complete the survey.'],state:1}]},
       mission_reports:seq===1?[]:[{kind:'message',text_chunks:['Proceed to Glass Cove.']}],mission_areas:{known:true,reason_code:'native_side_area_centers',entries:[
         {area_id:'area-2',label:'Harbor',center:stationary,moving:false,completed:true},
-        {area_id:'area-7',label:'Glass Cove',center:seq<3?before:stationary,moving:true,completed:false}]}});
+         {area_id:'area-7',label:'Glass Cove',center:seq<3?before:stationary,radius_nmi:3.5,moving:true,completed:false}]}});
     await bridge.observation(frame(1));
     const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
@@ -35,7 +35,8 @@ test('a later order resolves to a published area whose moving center does not es
     const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.thread==='Theater'&&l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
     theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Resolve the area in the later order.','area-fixture');await done;
     const [opening,order,orderDelta,update,full]=received;assert.deepEqual(opening.battlefield_baseline.state.mission_reports,[]);
-    assert.equal(resolved,'area-7');assert.deepEqual(order.mission_areas.by_id[resolved],{label:'Glass Cove',center:before,moving:true,completed:false});
+    assert.equal(resolved,'area-7');assert.deepEqual(order.mission_areas.by_id[resolved],{label:'Glass Cove',center:before,radius_nmi:3.5,moving:true,completed:false});
+    assert.equal(order.mission_areas.by_id['area-2'].radius_nmi,null);
     assert.equal(orderDelta.battlefield_delta.base_snapshot_sequence,order.snapshot_sequence);
     assert.deepEqual(orderDelta.battlefield_delta.state_changes,{}); // Full read at 2 already supplied the new order.
     assert.deepEqual(update.battlefield_delta.state_changes,{patch:{mission_areas:{patch:{by_id:{patch:{[resolved]:{patch:{center:{set:{longitude_deg:4}}}}}}}}}});

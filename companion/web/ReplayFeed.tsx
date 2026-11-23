@@ -1,12 +1,12 @@
 import {createEffect,createMemo,createSignal,For,Show,onCleanup} from 'solid-js';
 import {nearest,promptPlacementAt,type Mark,type Row} from '../shared/replay.ts';
 import type {ChatLine} from '../shared/chat.ts';
-import {activity,simClock,taskFeedColors} from './chat-display.ts';
+import {activity,taskFeedColors} from './chat-display.ts';
 import {FeedStatus,ReviewDetails,SentMessage} from './LiveChat.tsx';
 import {ArrowLeft,LocateFixed,Paperclip} from 'lucide-solid';
 import {IconButton} from './IconButton.tsx';
 
-export function ReplayFeed(props:{marks:Mark[];time:number;scene:number;multiScene:boolean;thread:string;onThread:(name:string)=>void;
+export function ReplayFeed(props:{marks:Mark[];time:number;scene:number;multiScene:boolean;thread:string;onThread:(name:string)=>void;timeLabel:(time:number,scene:number)=>string;
   selected?:Mark;detail?:Row;orderRecords:Row[];onExpand:(mark?:Mark)=>void;onBack:()=>void;notice:string;
   logs:{label:string;time:number|null}[];onAttach:()=>void;canAttach:boolean}){
   let viewport!:HTMLDivElement,frame=0,entrySeek:number|undefined;
@@ -49,13 +49,14 @@ export function ReplayFeed(props:{marks:Mark[];time:number;scene:number;multiSce
       <div class="feed-content" classList={{'all-feeds':!props.thread}}>
         <Show when={props.notice}><p class="notice" role="status">{props.notice}</p></Show>
         <For each={visible()}>{m=>{
+          const labelTime=(t:number)=>props.timeLabel(t,m.scene||props.scene);
           const open=()=>props.selected?.offset===m.offset;
           const rowLabel=m.kind==='agent_failure'?'Issue':m.label;
           const update=()=>m.updates?.findLast(u=>u.time<=props.time)?.label;
           onCleanup(()=>elements.delete(m.offset));
           return <article class="replay-row" style={{'--task-ink':colors().get(m.thread)}} aria-label={`${m.thread} feed`} classList={{'at-playhead':near()?.offset===m.offset}} aria-current={near()?.offset===m.offset?'time':undefined}>
             <button ref={el=>elements.set(m.offset,el)} class="replay-entry" aria-expanded={open()} onClick={e=>expand(e.currentTarget,open()?undefined:m)}>
-              <span class="replay-entry-meta"><time>{simClock(m.time)}</time><strong title={`${m.thread} feed`}>{rowLabel}</strong>
+               <span class="replay-entry-meta"><time>{labelTime(m.time)}</time><strong title={`${m.thread} feed`}>{rowLabel}</strong>
                 <Show when={m.kind==='agent_prompt'}><FeedStatus value={promptPlacementAt(m,props.time)}/></Show></span>
                <Show when={!open()&&(m.preview||update())}><span class="replay-preview">{[m.preview,update()].filter(Boolean).join(' · ')}</span></Show>
             </button>
@@ -69,7 +70,7 @@ export function ReplayFeed(props:{marks:Mark[];time:number;scene:number;multiSce
                        <p class="chat-text">{m.preview||'Order sent to the game bridge.'}</p>
                        <Show when={m.updates?.length} fallback={<p class="empty">No bridge updates recorded.</p>}>
                          <ul class="event-list"><For each={m.updates}>{u=><li>
-                           <strong>{u.label}</strong><time>{simClock(u.time)}</time>
+                            <strong>{u.label}</strong><time>{labelTime(u.time)}</time>
                          </li>}</For></ul>
                        </Show>
                      </Show>
@@ -83,7 +84,7 @@ export function ReplayFeed(props:{marks:Mark[];time:number;scene:number;multiSce
                      <details open={!['command','receipt'].includes(m.kind)&&!m.kind.startsWith('agent_')&&!r().mission_session?.model_update}><summary>Original record</summary><pre>{JSON.stringify(r(),null,2)}</pre>
                        <Show when={props.orderRecords.length}><details><summary>Bridge records</summary><pre>{JSON.stringify(props.orderRecords,null,2)}</pre></details></Show>
                      </details>
-                  </>}>{a=><ReviewDetails line={r() as ChatLine} events={a().events}/>}</Show>
+                   </>}>{a=><ReviewDetails line={r() as ChatLine} events={a().events} timeLabel={labelTime}/>}</Show>
                 </>;
               }}</Show>
             </section></Show>

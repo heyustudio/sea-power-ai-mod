@@ -137,6 +137,8 @@ Every action uses `action.op`, `action.actor_id`, and `action.link_id`. The othe
 | `detach_formation`, `disband_formation` | Address the member for detach or the leader for disband. Wait for observed membership before splitting assignments. |
 | `join_formation`, `merge_formation` | Address an independent unit or the source leader, respectively, and pass destination `leader_id`. Both sides must have the same commander. Native changes can replace routes. |
 
+Launch and pending-launch orders are Theater-only, regardless of deck kind or platform assignment. `flight_deck.commander` shows that authority separately from the platform's `commander`. `return_to_base` remains with the aircraft commander.
+
 `engage_target.order` is one of:
 
 | `order.op` | Additional fields |

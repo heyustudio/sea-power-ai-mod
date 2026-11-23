@@ -24,9 +24,9 @@ The operator `waypoint-atomic-v2` panel includes native briefing text when avail
 
 ## Geographic references without a map window
 
-The native mission manager maintains side-published area records during mission loading; a map window is not required. The optional mission context now projects active records into `mission_areas`: local ID, label when present, geographic center, moving-reference and completion state. It reads cached area data only, not parent triggers, thresholds or an anchor object's true position. Future authored adversary scenarios can provide equivalent goal references directly.
+The native mission manager maintains side-published area records during mission loading; a map window is not required. The optional mission context projects active records into `mission_areas`: local ID, label when present, center, published circle radius in nautical miles, moving-reference and completion state. It reads cached area data only, not parent triggers, thresholds or an anchor object's true position. Future authored adversary scenarios can provide equivalent goal references directly.
 
-The current projection provides **centers for approach planning**, not area extents or an area-entry/completion test. It does not invent a radius unit or claim the center is the whole region. Native objective/result logic remains authoritative. At most64 native records/16 published references are handled; unavailable/overflow is explicit. Static reference changes revise intent. Moving centers remain fresh in observations without invalidating the mission every snapshot.
+The radius uses the inverse of the native scenario loader’s `AreaRadiusNM` conversion. Older bridges and invalid radii leave the field unknown. The published circle is for planning, not an area-entry or completion test; native objective/result logic remains authoritative. At most64 native records/16 published references are handled; unavailable/overflow is explicit. Static reference or radius changes revise intent. Moving centers remain fresh in observations without invalidating the mission every snapshot.
 
 ## Named owned assets
 

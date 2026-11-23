@@ -69,14 +69,16 @@ namespace SeaPowerAi.Experiment.Tests
             Check(reader.ReleasedIntelligence().Length==1 && reader.ReleasedIntelligence()[0].TextChunks[0]=="Released intelligence.", "reads published reports only");
             SeaPower.SceneCreator.Fixture.MissionIni.Values.Clear();SeaPower.LanguageResourceHandler.Fixture.Language="en";
             var manager=SeaPower.MissionManager.Fixture;manager.OnMapAreas.Clear();
-            var exit=new SeapowerUI.OnMapAreaViewModel {Label="Exit area",Position=new SeaPower.GeoPosition(31,41)};
+            var exit=new SeapowerUI.OnMapAreaViewModel {Label="Exit area",Position=new SeaPower.GeoPosition(31,41),Radius=3.5f*27.559496f};
             manager.OnMapAreas.Add(exit);manager.OnMapAreas.Add(new SeapowerUI.OnMapAreaViewModel {VisibleForCurrentSide=false,PoisonPosition=true});
             var areasReader=new NativeMissionAreasReader(Assembly.GetExecutingAssembly());var regions=areasReader.Capture();
-            Check(regions.Known && regions.Entries.Length==1 && regions.Entries[0].Center.LatitudeDegrees==31 && ContractValidation.Areas(regions)==null,
-                "native side-area cache supplies centers without UI/trigger/anchor-object traversal");
+            Check(regions.Known && regions.Entries.Length==1 && regions.Entries[0].Center.LatitudeDegrees==31 &&
+                regions.Entries[0].RadiusNauticalMiles==3.5 && ContractValidation.Areas(regions)==null,
+                "native side-area cache supplies center and radius in nmi without UI/trigger/anchor-object traversal");
             exit.PositionAnchor=new object();areasReader.Capture();long areaRevision=areasReader.Revision;exit.Position=new SeaPower.GeoPosition(31.001,41);
             Check(areasReader.Capture().Entries[0].Center.LatitudeDegrees==31.001 && areasReader.Revision==areaRevision,"moving center stays fresh without invalidating the mission every snapshot");
-            exit.IsEnabled=false;Check(areasReader.Capture().Entries.Length==0 && areasReader.Revision>areaRevision,"native activation changes revise available mission areas");
+            exit.Radius=4*27.559496f;Check(areasReader.Capture().Entries[0].RadiusNauticalMiles==4 && areasReader.Revision>areaRevision,"radius changes revise a moving area too");
+            areaRevision=areasReader.Revision;exit.IsEnabled=false;Check(areasReader.Capture().Entries.Length==0 && areasReader.Revision>areaRevision,"native activation changes revise available mission areas");
             var popup=new NativeMissionPopup(Assembly.GetExecutingAssembly());
             var data=new SeaPower.MissionPopupData {MessageRole="Intro",Header="New orders",Body="Proceed on the published route."};
             var report=popup.ReadReport(data);
@@ -106,6 +108,7 @@ namespace SeapowerUI
         private SeaPower.GeoPosition position;
         public bool PoisonPosition;
         public SeaPower.GeoPosition Position {get=>PoisonPosition ? throw new Exception("other side area position") : position;set=>position=value;}
+        public float Radius {get;set;}
         public object? PositionAnchor {get;set;}
         public bool Completed {get;set;}
         public object ParentTrigger=>throw new Exception("trigger rules are not area references");

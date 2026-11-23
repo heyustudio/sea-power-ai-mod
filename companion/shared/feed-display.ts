@@ -43,5 +43,6 @@ const outcomes:Record<string,string>={
   native_request_handed_off_not_launch_proof:'Handed off to game; launch not confirmed',native_route_absent_unconfirmed:'Route ended; completion not confirmed',
   native_route_finished_not_effect_proof:'Route finished; waypoint effects not confirmed',exact_native_route_absence_confirmed:'Route cleared',
   worker_checked_not_applied:'Queued for game',
+  unsupported_time_compression:'Not applied; time compression exceeded the bridge limit',
 };
 export function receiptLabel(row:Row){return outcomes[row.reason_code]??stages[row.stage]??'Bridge update';}

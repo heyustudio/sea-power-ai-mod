@@ -8,8 +8,9 @@ public sealed class MissionArea : StrictMessage
 {
     [DataMember(Name="area_id",IsRequired=true)] public string AreaId {get;set;}="";
     [DataMember(Name="label",EmitDefaultValue=false)] public string? Label {get;set;}
-    // A geographic approach reference, not a claim about the area's extent or entry test.
+    // Published map geometry, not an objective entry or completion test.
     [DataMember(Name="center",IsRequired=true)] public GeoPoint Center {get;set;}=new GeoPoint();
+    [DataMember(Name="radius_nmi",EmitDefaultValue=false)] public double? RadiusNauticalMiles {get;set;}
     [DataMember(Name="moving",IsRequired=true)] public bool Moving {get;set;}
     [DataMember(Name="completed",IsRequired=true)] public bool Completed {get;set;}
 }
