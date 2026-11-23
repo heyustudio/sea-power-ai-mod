@@ -60,6 +60,7 @@ test('roster handoffs and order revisions update independently',{timeout:10000},
   const dir=await mkdtemp(join(tmpdir(),'sp-assign-')),session='assignment-fixture';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'',description:'',session};
   live.snapshot={session_id:'link',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],own_units:['A','B','C'].map(actor_id=>({actor_id}))};
+  const ownership:Row[]=[];live.on('ownership',owners=>ownership.push(owners));
   const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
   const commands=[
     fauxToolCall('assign_group',{name:'Survey',actors:['A','B'],order:'Survey the northern passage.'}),
@@ -97,6 +98,7 @@ test('roster handoffs and order revisions update independently',{timeout:10000},
     assert.deepEqual(live.chat.find(l=>l.text==='read_player_report')?.data?.result.assignments,{
       Survey:{actors:['A'],order:'Survey the northern passage.'},Screen:{actors:['C','B'],order:'Escort the convoy to port.'},
     });
+    assert.deepEqual(ownership,[{},{A:'Survey',B:'Survey'},{A:'Survey',B:'Survey',C:'Screen'},{A:'Survey',C:'Screen',B:'Screen'}]);
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 

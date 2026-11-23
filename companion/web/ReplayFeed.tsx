@@ -1,0 +1,83 @@
+import {createEffect,createMemo,createSignal,For,Show,onCleanup} from 'solid-js';
+import {nearest,promptPlacementAt,type Mark,type Row} from '../shared/replay.ts';
+import type {ChatLine} from '../shared/chat.ts';
+import {activity,simClock} from './chat-display.ts';
+import {ReviewDetails} from './LiveChat.tsx';
+import {ArrowLeft,LocateFixed} from 'lucide-solid';
+import {IconButton} from './IconButton.tsx';
+
+export function ReplayFeed(props:{marks:Mark[];time:number;scene:number;multiScene:boolean;thread:string;onThread:(name:string)=>void;
+  selected?:Mark;detail?:Row;onExpand:(mark?:Mark)=>void;onBack:()=>void;status:string;
+  logs:{label:string;time:number|null}[];onAttach:()=>void;canAttach:boolean}){
+  let viewport!:HTMLDivElement,frame=0,entrySeek:number|undefined;
+  const elements=new Map<number,HTMLElement>();
+  const sceneMarks=createMemo(()=>props.marks.filter(m=>!props.multiScene||m.scene===props.scene||m.scene===0));
+  const threads=createMemo(()=>[...new Set(props.marks.map(m=>m.thread))]);
+  const visible=createMemo(()=>props.thread?sceneMarks().filter(m=>m.thread===props.thread):sceneMarks());
+  const messages=createMemo(()=>visible().filter(m=>m.kind==='agent_prompt'||m.kind==='agent_reply'||m.kind==='agent_failure'));
+  const near=createMemo(()=>props.selected?.time===props.time?props.selected:nearest(messages().length?messages():visible(),props.time));
+  const [showLogs,setShowLogs]=createSignal(false);
+  function locate(){
+    const m=near(),el=m&&elements.get(m.offset);if(!el||!el.isConnected)return;
+    const bounds=viewport.getBoundingClientRect(),line=el.getBoundingClientRect();
+    if(line.top<bounds.top+4||line.bottom>bounds.bottom-4)viewport.scrollTop+=line.top-bounds.top-viewport.clientHeight*.25;
+  }
+  createEffect(()=>{
+    const t=props.time;visible();cancelAnimationFrame(frame);
+    if(entrySeek!==t)frame=requestAnimationFrame(locate);
+    entrySeek=undefined;
+  });
+  // The clicked header stays put even when it moves the playhead or closes a row above it.
+  function expand(button:HTMLButtonElement,mark?:Mark){
+    cancelAnimationFrame(frame);
+    const top=button.getBoundingClientRect().top;
+    if(mark&&mark.time!==props.time)entrySeek=mark.time;
+    props.onExpand(mark);
+    viewport.scrollTop+=button.getBoundingClientRect().top-top;
+  }
+  onCleanup(()=>cancelAnimationFrame(frame));
+  return <section class="replay-feed" aria-label="Replay transcript">
+    <div class="feed-bar replay-feed-bar"><div class="replay-title"><IconButton label="Back to library" onClick={props.onBack}><ArrowLeft/></IconButton><h2>Match transcript</h2></div>
+      <div class="filters"><select id="replay-feed" aria-label="Commander feed" value={props.thread} onChange={e=>props.onThread(e.currentTarget.value)}>
+        <option value="" selected={!props.thread}>All feeds</option><For each={threads()}>{t=><option value={t} selected={t===props.thread}>{t}</option>}</For>
+      </select>
+        <IconButton label="Find playhead" onClick={locate} disabled={!near()}><LocateFixed/></IconButton></div>
+      <div class="replay-feed-info"><small role="status">{props.status}{props.marks.length?` · ${visible().length} entries`:''}</small>
+        <Show when={props.canAttach}><button onClick={props.onAttach}>Attach Tacview…</button></Show>
+      </div>
+    </div>
+    <div class="feed-scroll replay-scroll" ref={viewport} tabIndex={0} role="region" aria-label={`${props.thread||'All feeds'} timeline`}>
+      <div class="feed-content">
+        <For each={visible()}>{m=>{
+          const open=()=>props.selected?.offset===m.offset;
+          const rowLabel=m.kind==='agent_reply'?'Reply':m.kind==='agent_failure'?'Issue':m.label;
+          onCleanup(()=>elements.delete(m.offset));
+          return <article class="replay-row" classList={{'at-playhead':near()?.offset===m.offset}} aria-current={near()?.offset===m.offset?'time':undefined}>
+            <button ref={el=>elements.set(m.offset,el)} class="replay-entry" aria-expanded={open()} onClick={e=>expand(e.currentTarget,open()?undefined:m)}>
+              <span class="replay-entry-meta"><time>{simClock(m.time)}</time><strong>{rowLabel}</strong><small>{m.kind==='agent_prompt'?promptPlacementAt(m,props.time):m.thread}</small></span>
+              <Show when={m.preview&&!open()}><span class="replay-preview">{m.preview}</span></Show>
+            </button>
+            <Show when={open()}><section class="details" aria-label="Recorded details">
+              <Show when={props.detail} fallback={<p class="notice">Loading details…</p>}>{r=>{
+                const automatic=()=>m.kind==='agent_prompt'?activity(r() as ChatLine):undefined;
+                return <>
+                  <Show when={m.kind==='agent_prompt'}><p>Prompt at playhead: <strong>{promptPlacementAt(m,props.time)}</strong></p></Show>
+                  <Show when={automatic()} fallback={<>
+                    <Show when={typeof r().text==='string'&&['agent_prompt','agent_reply','agent_failure'].includes(m.kind)}><p class="chat-text">{r().text}</p></Show>
+                    <Show when={m.kind==='agent_tool'&&r().data}><pre>{JSON.stringify(r().data,null,2)}</pre></Show>
+                    <Show when={r().mission_session?.model_update}><details><summary>Exact model packet</summary><pre>{JSON.stringify(r().mission_session.model_update,null,2)}</pre></details></Show>
+                    <details open={!m.kind.startsWith('agent_')&&!r().mission_session?.model_update}><summary>Original record</summary><pre>{JSON.stringify(r(),null,2)}</pre></details>
+                  </>}>{a=><ReviewDetails line={r() as ChatLine} events={a().events}/>}</Show>
+                </>;
+              }}</Show>
+            </section></Show>
+          </article>;
+        }}</For>
+        <Show when={!visible().length}><p class="empty">{props.marks.length?'No entries for this feed in this scene.':'No commander transcript in this recording.'}</p></Show>
+        <Show when={props.logs.length}><details onToggle={e=>setShowLogs(e.currentTarget.open)}><summary>Game logs ({props.logs.length})</summary>
+          <Show when={showLogs()}><For each={props.logs}>{entry=><p>{entry.label}</p>}</For></Show>
+        </details></Show>
+      </div>
+    </div>
+  </section>;
+}

@@ -20,6 +20,7 @@ import {isDeviceId,towedArrayReport,type ArrayAction,type DeviceId} from './towe
 import {cancellableOnDeck,checkStandbySelection,readyOnDeck} from './deck.ts';
 import type {ReferenceQuery} from './reference.ts';
 import type {NativeRouteBody} from './native-route.ts';
+import type {Ownership} from '../shared/ownership.ts';
 
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(homedir(),'.local/share/Steam/steamapps/common/Sea Power'));
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number};
@@ -46,11 +47,14 @@ export class LiveSession extends EventEmitter{
   private referenceTail=Promise.resolve();
   private referenceQueued=0;
   chat:ChatLine[]=[];
+  owners:Ownership={};
   playEnabled=false;
   private journal?:PendingOrders;
   pendingRecovery:Row[]=[];
   private outstanding=new Map<string,{resolve:(r:Row)=>void;order:Row}>();
   private commandWaiters=new Set<()=>void>();
+  private feedEpoch=randomUUID();
+  private feedSequence=0;
   // Suppress a second send while observations still show the old queue state.
   // These records track issued commands, never ownership of a deck task.
   private deckRequests=new Map<string,{actor:string;launchId:string;list:'pending_groups'|'owned_pending'}>();
@@ -234,7 +238,14 @@ export class LiveSession extends EventEmitter{
       this.outstanding.delete(id);pending.resolve(receipt);this.wakeCommandWaiters();},15000);
     try{const receipt=await reply;if(deckKey&&this.deckRequests.get(deckKey)===deckRequest&&(receipt.stage===10||receipt.stage===11))this.deckRequests.delete(deckKey);return receipt;}finally{clearTimeout(timer);}
   }
-  reportChat(line:ChatLine){if(line.session!==this.state.session)return;this.chat=updateChat(this.chat,line);if(line.event!=='agent_partial')this.record(line);this.emit('chat',line);}
+  reportChat(line:ChatLine){if(line.session!==this.state.session)return;
+    line={...line,feed_id:`${this.feedEpoch}:${++this.feedSequence}`};
+    this.chat=updateChat(this.chat,line);if(line.event!=='agent_partial')this.record(line);this.emit('chat',line);}
+  reportOwnership(session:string,owners:Ownership){
+    if(session!==this.state.session||!this.snapshot)return;
+    this.owners=owners;this.record({event:'commander_ownership',scene_generation:this.snapshot.scene_generation,simulation_s:this.snapshot.simulation_s,owners});
+    this.emit('ownership',owners);
+  }
   constructor(game:string,data:string){super();this.game=game;this.root=join(game,'BepInEx/config/SeaPowerCompanion');this.data=data;}
   start(){void this.scan();this.timer=setInterval(()=>void this.scan(),900);this.timer.unref();}
   close(){this.ended=true;clearInterval(this.timer);this.drop();}
@@ -280,7 +291,7 @@ export class LiveSession extends EventEmitter{
     if(kind===1){if(row.game_assembly_sha256!==stockHash||row.role!==1||!row.controlled_side_id)throw Error('unexpected game profile');this.profile=row;return;}
     if(kind===2){if(!this.profile||row.execution_profile_id!==this.profile.profile_id||!Number.isFinite(row.simulation_s)||!Array.isArray(row.own_units)||!Array.isArray(row.contacts))throw Error('observation without current player profile');
       if(!missionStarted(row,this.snapshot)){if(this.state.phase!=='briefing')this.setState({phase:'briefing'});return;}
-      if(!this.trace&&!this.snapshot){this.chat=[];this.deckRequests.clear();const session=matchIdForProfile(this.profile),dir=join(this.data,'matches'),path=join(dir,session+'.jsonl');const resumed=reconnectTrace(path);
+      if(!this.trace&&!this.snapshot){this.chat=[];this.owners={};this.emit('ownership',this.owners);this.deckRequests.clear();const session=matchIdForProfile(this.profile),dir=join(this.data,'matches'),path=join(dir,session+'.jsonl');const resumed=reconnectTrace(path);
         // A single observation can exceed the stream default. Keep nearby command and
         // receipt rows between disk writes without allowing unbounded recording pressure.
         const out=createWriteStream(path,{flags:'a',mode:0o600,highWaterMark:1024*1024});this.trace=out;

@@ -1,8 +1,12 @@
 import { Gunzip, Unzip, UnzipInflate } from 'fflate';
 import { at, colors, type Plot } from './replay.ts';
 import {recorderDomain} from './ntds.ts';
+import {groundDisplacement} from './ground-motion.ts';
 
-type State = {time:number; name?:string; color?:string; type?:string; lon?:number; lat?:number; deleted?:boolean};
+const rad=Math.PI/180;
+const unknownTrackLifetimeS=60;
+type State = {time:number; spawnedAt?:number; name?:string; callSign?:string; color?:string; type?:string; lon?:number; lat?:number; deleted?:boolean;
+  fixTime?:number;heading?:number;speedKnots?:number;courseDeg?:number};
 export type Recording = {tracks: Map<string,State[]>; start:number; end:number};
 
 // Read the subset emitted by the game: sparse T updates, reference coordinates,
@@ -18,15 +22,30 @@ export async function readAcmi(blob: Blob): Promise<Recording> {
     if (s.startsWith('-')) {const history=tracks.get(s.slice(1)); if(history) history.push({time,deleted:true});return;}
     const comma=s.indexOf(','); if(comma<1)return;
     const id=s.slice(0,comma);let history=tracks.get(id);const prev=history?.at(-1);
-    const state:State=prev && !prev.deleted?{...prev,time}:{time};let changed=false;
+    const state:State=prev && !prev.deleted?{...prev,time}:{time,spawnedAt:time};let changed=false,fix=false;
     for (const pair of s.slice(comma+1).match(/(?:\\.|[^,\\])+/gs) ?? []) {
       const at=pair.indexOf('=');if(at<1)continue;
       const k=pair.slice(0,at),v=pair.slice(at+1).replace(/\\([\\,])/g,'$1');
       if(id==='0') {if(k==='ReferenceLongitude')lon0=Number(v)||0;if(k==='ReferenceLatitude')lat0=Number(v)||0;continue;}
-      if(k==='T') {const [x,y]=v.split('|');if(x && Number.isFinite(+x))state.lon=+x+lon0;if(y && Number.isFinite(+y))state.lat=+y+lat0;changed=true;}
-      if(k==='Name'||k==='CallSign') {if(v)state.name=v;changed=true;}
+      if(k==='T') {
+        const [x,y,,,,yaw]=v.split('|');
+        if(x&&Number.isFinite(+x)){state.lon=+x+lon0;fix=true;}
+        if(y&&Number.isFinite(+y)){state.lat=+y+lat0;fix=true;}
+        if(yaw&&Number.isFinite(+yaw))state.heading=(+yaw%360+360)%360;
+        changed=true;
+      }
+      if(k==='Name') {if(v)state.name=v;changed=true;}
+      if(k==='CallSign') {if(v)state.callSign=v;changed=true;}
       if(k==='Type'){state.type=v;changed=true;}
       if(k==='Color'){state.color=v;changed=true;}
+    }
+    if(fix&&state.lon!==undefined&&state.lat!==undefined){
+      const prior=prev?.fixTime===time?history?.at(-2):prev;
+      state.fixTime=time;
+      if(prior&&!prior.deleted&&prior.fixTime!==undefined&&prior.fixTime<time&&prior.lon!==undefined&&prior.lat!==undefined){
+        const {distance,course}=groundDisplacement({lat:prior.lat*rad,lon:prior.lon*rad},{lat:state.lat*rad,lon:state.lon*rad});
+        state.speedKnots=distance/(time-prior.fixTime)*3600;state.courseDeg=distance>0?course:undefined;
+      }
     }
     if(changed) {if(!history) tracks.set(id,history=[]);if(history.at(-1)?.time===time)history[history.length-1]=state;else history.push(state);}
   }
@@ -40,7 +59,10 @@ export async function readAcmi(blob: Blob): Promise<Recording> {
 export function acmiPlot(recording:Recording,time:number):Plot[]{
   const out:Plot[]=[];if(time<recording.start||time>recording.end)return out;
   for(const [id,rows] of recording.tracks){const s=at(rows,time);if(!s||s.deleted||s.lon===undefined||s.lat===undefined)continue;
+    const domain=recorderDomain(s.type),dot=domain==='unknown';
+    if(dot&&time-(s.spawnedAt??s.time)>=unknownTrackLifetimeS)continue;
     const affiliation=({blue:'friendly',red:'hostile',green:'neutral'} as const)[s.color?.toLowerCase() as 'blue'|'red'|'green']??'unknown';
-    out.push({id:`acmi:${id}`,label:s.name||id,position:[s.lon,s.lat],kind:s.type||'Recorded object',domain:recorderDomain(s.type),affiliation,color:colors[affiliation]});}
+    out.push({id:`acmi:${id}`,identity:s.callSign??s.name,label:s.callSign||s.name||id,position:[s.lon,s.lat],kind:s.type||'Recorded object',domain,affiliation,color:dot?colors.unknown:colors[affiliation],marker:dot?'dot':undefined,
+      heading:s.heading,details:{speedKnots:s.speedKnots,courseDeg:s.courseDeg}});}
   return out;
 }

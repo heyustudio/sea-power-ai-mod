@@ -1,7 +1,21 @@
 import type * as GeoJSON from 'geojson';
 import type {Plot,Coord} from '../shared/replay.ts';
+import {ntdsGlyph} from '../shared/ntds.ts';
 
 const rad=Math.PI/180;
+
+export function trackMarker(p:Plot,mapBearing=0){
+  if(p.marker==='dot')return {glyph:'',label:'',motionLabel:undefined};
+  const course=p.kind==='Contact'&&p.position?p.details?.courseDeg:undefined;
+  const recorded=p.id.startsWith('acmi:');
+  const direction=course??p.heading??(recorded?p.details?.courseDeg:undefined);
+  const speed=p.details?.estimatedSpeedKnots;
+  const recordedMotion=recorded?[Number.isFinite(p.details?.speedKnots)?`${Math.round(p.details!.speedKnots!)} kt`:undefined,
+    Number.isFinite(p.details?.courseDeg)?`${String(p.details!.courseDeg).padStart(3,'0')}° over ground`:undefined].filter(Boolean).join(' · '):undefined;
+  return {glyph:ntdsGlyph(p.domain,p.affiliation,direction===undefined?undefined:direction-mapBearing),
+    label:p.kind==='Contact'?p.label.replace(/^track-(\d+)$/,'$1'):p.label,
+    motionLabel:recordedMotion||(Number.isFinite(course)&&Number.isFinite(speed)?`Est. ${speed} kt · ${String(course).padStart(3,'0')}° over ground`:undefined)};
+}
 function offset(p:Coord,east:number,north:number):Coord {
   return [p[0]+east/(60*Math.max(.015,Math.cos(p[1]*rad))), Math.max(-89.9,Math.min(89.9,p[1]+north/60))];
 }
@@ -24,7 +38,7 @@ export function trackOverlays<M extends {remove():void}>(place:(p:Plot,pos:Coord
   const markers=new Map<string,M>();
   return (rows:Plot[],includeInFit?:(p:Coord)=>void):GeoJSON.FeatureCollection<GeoJSON.LineString>=>{
     const seen=new Set<string>(),features:GeoJSON.Feature<GeoJSON.LineString>[]=[];
-    const line=(coords:Coord[],p:Plot)=>features.push({type:'Feature',properties:{color:p.color},geometry:{type:'LineString',coordinates:coords}});
+    const line=(coords:Coord[],p:Plot)=>features.push({type:'Feature',properties:{color:p.color,opacity:p.dimmed?.25:1},geometry:{type:'LineString',coordinates:coords}});
     for(const p of rows){
       const pos=p.position;
       if(!pos){if(p.bearing){const coords=bearingOutline(p.bearing);line(coords,p);if(includeInFit)coords.forEach(includeInFit);}continue;}

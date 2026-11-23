@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve, extname, sep } from 'node:path';
@@ -9,10 +10,12 @@ import {LiveSession,gamePath} from './live.ts';
 import {catalog} from './catalog.ts';
 import {freezeProfiles} from './match-files.ts';
 import {openTheater,type ChatLine} from './theater.ts';
+import {matchingTacview,recordedChat} from './replay-files.ts';
+import {estimatedContactMotions} from '../shared/contact-motion.ts';
 
 const root=fileURLToPath(new URL('../../dist/companion/',import.meta.url));
 const data=resolve(process.env.COMPANION_DATA_DIR || '.companion');
-const live=new LiveSession(gamePath(),data);
+const game=gamePath(),live=new LiveSession(game,data);
 const models=copilotModels();
 const choices=models.getModels('github-copilot').map(m=>({id:m.id,name:m.name,contextWindow:m.contextWindow,
   efforts:m.thinkingLevelMap ? Object.entries(m.thinkingLevelMap).filter(([,v])=>v!==null).map(([k])=>k) : ['default']}));
@@ -52,8 +55,12 @@ const listener=createServer(async(req,res)=>{
     if(req.method==='GET' && url.pathname==='/api/events'){
       res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','Connection':'keep-alive'});
       const send=(kind:string,value:unknown)=>{if(res.writableEnded)return;if(res.writableLength>1024*1024){res.end();return;}res.write(`event: ${kind}\ndata: ${JSON.stringify(value)}\n\n`);};
-      const state=()=>send('state',live.state);const frame=()=>send('snapshot',{state:live.state,snapshot:live.snapshot});
-      const chat=(line:ChatLine)=>send('chat',line);live.on('chat',chat);live.on('state',state);live.on('snapshot',frame);res.on('close',()=>{live.off('chat',chat);live.off('state',state);live.off('snapshot',frame);});state();if(live.snapshot){frame();send('chat_history',live.chat);}return;
+      const state=()=>send('state',live.state);const frame=()=>{const snapshot=live.snapshot;
+        if(snapshot)send('snapshot',{state:live.state,snapshot,motions:estimatedContactMotions(live.contactHistory.motion,snapshot)});};
+      const chat=(line:ChatLine)=>send('chat',line),ownership=()=>send('ownership',live.owners);
+      live.on('chat',chat);live.on('state',state);live.on('snapshot',frame);live.on('ownership',ownership);
+      res.on('close',()=>{live.off('chat',chat);live.off('state',state);live.off('snapshot',frame);live.off('ownership',ownership);});
+      state();if(live.snapshot){frame();ownership();send('chat_history',live.chat);}return;
     }
     if(url.pathname==='/api/theater/prompt'&&req.method==='POST'){
       if((req.headers.origin&&req.headers.origin!==`http://${host}`)||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403).end();return;}
@@ -73,7 +80,21 @@ const listener=createServer(async(req,res)=>{
       await mkdir(data,{recursive:true,mode:0o700});const tmp=playPath+'.'+crypto.randomUUID();await writeFile(tmp,JSON.stringify({enabled:value.enabled}),{mode:0o600});await rename(tmp,playPath);live.playEnabled=value.enabled;json({enabled:live.playEnabled});return;
     }
     if(req.method==='GET'&&url.pathname==='/api/matches'){let files:string[]=[];try{files=await readdir(resolve(data,'matches'));}catch{}json(await Promise.all(files.filter(x=>/^[\da-f-]{36}\.jsonl$/.test(x)).map(async file=>({id:file.slice(0,-6),created:(await stat(resolve(data,'matches',file))).birthtimeMs}))));return;}
-    if(req.method==='GET'&&/^\/api\/matches\/[\da-f-]{36}$/.test(url.pathname)){const file=resolve(data,'matches',url.pathname.slice(13)+'.jsonl');let size;try{size=(await stat(file)).size;}catch{res.writeHead(404).end();return;}res.writeHead(200,{'Content-Type':'application/x-ndjson','Content-Length':size});if(!size){res.end();return;}const stream=createReadStream(file,{end:size-1});res.on('close',()=>stream.destroy());stream.on('error',()=>res.destroy());stream.pipe(res);return;}
+    const replay=/^\/api\/matches\/([\da-f-]{36})(?:\/(tacview|chat))?$/.exec(url.pathname);
+    if(req.method==='GET'&&replay){
+      const trace=resolve(data,'matches',replay[1]+'.jsonl');const info=await stat(trace).catch(()=>undefined);
+      if(!info?.isFile()){res.writeHead(404).end();return;}
+      if(replay[2]==='chat'){
+        if(!info.size){res.writeHead(404).end();return;}
+        const abort=new AbortController();res.on('close',()=>abort.abort());
+        res.writeHead(200,{'Content-Type':'application/x-ndjson','Cache-Control':'no-store'});
+        await pipeline(recordedChat(trace,info.size,abort.signal),res).catch(()=>res.destroy());return;
+      }
+      const source=replay[2]==='tacview'?await matchingTacview(game,info.birthtimeMs):{file:trace,size:info.size};
+      if(!source?.size){res.writeHead(404).end();return;}
+      res.writeHead(200,{'Content-Type':replay[2]?'application/octet-stream':'application/x-ndjson','Content-Length':source.size,'Cache-Control':'no-store'});
+      const stream=createReadStream(source.file,{end:source.size-1});res.on('close',()=>stream.destroy());stream.on('error',()=>res.destroy());stream.pipe(res);return;
+    }
     if(url.pathname==='/api/settings'){
       if(req.method==='GET'){json(settingsWrites());return;}
       if(req.method==='PUT' && (!req.headers.origin||req.headers.origin===`http://${host}`) && req.headers['content-type']?.startsWith('application/json')){

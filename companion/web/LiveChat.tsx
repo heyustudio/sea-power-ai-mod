@@ -2,7 +2,7 @@ import {createEffect,createMemo,createSignal,For,Show,onCleanup,onMount} from 's
 import type {ChatLine} from '../shared/chat.ts';
 import {activity,eventFact,reviewText,simClock} from './chat-display.ts';
 
-function ReviewDetails(props:{line:ChatLine;events:NonNullable<ReturnType<typeof activity>>['events']}){
+export function ReviewDetails(props:{line:ChatLine;events:NonNullable<ReturnType<typeof activity>>['events']}){
   const message=createMemo(()=>reviewText(props.line.text));
   const events=createMemo(()=>props.events?.map(eventFact)??[]);
   return <>
@@ -35,9 +35,9 @@ function ChatRow(props:{line:ChatLine;onExpand:()=>void}){
   </article>;
 }
 
-export function LiveChat(props:{session:string;lines:ChatLine[]}){
+export function LiveChat(props:{session:string;lines:ChatLine[];thread:string;onThread:(name:string)=>void}){
   const [draft,setDraft]=createSignal(''),[sending,setSending]=createSignal(false),[error,setError]=createSignal('');
-  const [thread,setThread]=createSignal('Theater'),[following,setFollowing]=createSignal(true);
+  const thread=()=>props.thread,[following,setFollowing]=createSignal(true);
   let viewport!:HTMLDivElement, frame=0, width=0, height=0;
   const threads=createMemo(()=>{
     const groups=new Map<string,ChatLine[]>([['Theater',[]]]);
@@ -46,14 +46,12 @@ export function LiveChat(props:{session:string;lines:ChatLine[]}){
     return groups;
   });
   const tasks=createMemo(()=>[...threads().keys()].filter(name=>name!=='Theater'));
-  // Keep the selected task available even if it ages out of the bounded live buffer.
-  const taskOptions=()=>thread()!=='Theater'&&!threads().has(thread())?[...tasks(),thread()]:tasks();
-  const lines=createMemo(()=>threads().get(thread())??[]);
+  const lines=createMemo(()=>!thread()?props.lines.filter(line=>line.session===props.session):threads().get(thread())??[]);
   const replying=()=>lines().some(line=>line.event==='agent_partial');
   const rows=createMemo(()=>new Map(lines().map(line=>{
     const id=line.data?.submission;
     const role=line.event==='agent_prompt'?'prompt':['agent_partial','agent_reply','agent_failure'].includes(line.event)?'reply':undefined;
-    return [id!=null&&role?JSON.stringify([line.thread,role,id]):line,line] as const;
+    return [id!=null&&role?JSON.stringify([line.thread,role,id]):line.feed_id??line,line] as const;
   })));
   function toLatest(){setFollowing(true);viewport.scrollTop=viewport.scrollHeight;}
   function trackScroll(){
@@ -84,16 +82,17 @@ export function LiveChat(props:{session:string;lines:ChatLine[]}){
   }
   return <section class="live-chat" aria-label="Commander messages">
     <div class="feed-bar"><label for="commander-feed">Feed</label>
-      <select id="commander-feed" value={thread()} onChange={e=>{setFollowing(true);setThread(e.currentTarget.value);}}>
+      <select id="commander-feed" value={thread()} onChange={e=>{setFollowing(true);props.onThread(e.currentTarget.value);}}>
+        <option value="" selected={!thread()}>All feeds</option>
         <option value="Theater" selected={thread()==='Theater'}>Theater</option>
-        <Show when={taskOptions().length}><optgroup label="Task commanders"><For each={taskOptions()}>{name=><option value={name} selected={thread()===name}>{name}</option>}</For></optgroup></Show>
+        <Show when={tasks().length}><optgroup label="Task commanders"><For each={tasks()}>{name=><option value={name} selected={thread()===name}>{name}</option>}</For></optgroup></Show>
       </select>
       <Show when={replying()}><small class="reply-state" role="status">Replying…</small></Show>
     </div>
     <div class="feed-body">
-      <div class="feed-scroll" ref={viewport} onScroll={trackScroll} tabIndex={0} role="region" aria-label={`${thread()} feed`}>
-        <div class="feed-content"><Show when={lines().length} fallback={<p class="empty">No recent messages in this feed.</p>}>
-          <For each={[...rows().keys()]}>{key=><ChatRow line={rows().get(key)!} onExpand={trackScroll}/>}</For>
+      <div class="feed-scroll" ref={viewport} onScroll={trackScroll} tabIndex={0} role="region" aria-label={`${thread()||'All'} feed`}>
+        <div class="feed-content"><Show when={lines().length} fallback={<p class="empty">No messages in this feed yet.</p>}>
+           <For each={[...rows().keys()]}>{key=><ChatRow line={rows().get(key)!} onExpand={()=>setFollowing(false)}/>}</For>
         </Show></div>
       </div>
       <Show when={!following()}><button class="latest" type="button" onClick={()=>{viewport.focus({preventScroll:true});toLatest();}}>↓ Latest</button></Show>

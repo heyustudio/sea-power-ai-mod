@@ -1,10 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {mkdtemp,mkdir,readFile,rm,stat,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import { gzipSync, strToU8, zipSync } from 'fflate';
-import { indexTrace, original, promptPlacementAt, snapshotPlot, at, logEntries } from '../shared/replay.ts';
+import { indexTrace, original, promptPlacementAt, snapshotPlot, at, nearest, logEntries } from '../shared/replay.ts';
 import { readAcmi, acmiPlot } from '../shared/acmi.ts';
-import {trackOverlays} from '../web/track-overlays.ts';
+import {focusPlots} from '../shared/ownership.ts';
+import {matchingTacview,recordedChat} from '../host/replay-files.ts';
+import {mergeChatHistory,type ChatLine} from '../shared/chat.ts';
+import {unitInventory} from '../shared/unit-inventory.ts';
+import {trackMarker,trackOverlays} from '../web/track-overlays.ts';
 import type {Coord,Row} from '../shared/replay.ts';
 
 test('lazy byte ranges preserve UTF-8, report gaps and do not invent bearing-only contact positions',async()=>{
@@ -47,6 +53,31 @@ test('sparse ACMI transforms and deletion seek identically in text, gzip and ZIP
     const r=await readAcmi(new Blob([Uint8Array.from(payload)]));const [p]=acmiPlot(r,3);assert.deepEqual(p.position,[11,3]);assert.equal(p.label,'First, flight');assert.deepEqual(acmiPlot(r,4),[]);
   }
 });
+
+test('Tacview uses recorded heading or course from recorded fixes with plain motion labels',async()=>{
+  const r=await readAcmi(new Blob(['FileType=text/acmi/tacview\n#0\nA,T=179.999|0|0|0|0|40,Type=Sea\nB,T=179.999|0|0,Type=Sea\n#10\nA,T=-179.999|||||\nB,T=-179.999\n#11\n-B\n#12\nB,T=1|2|0,Type=Sea\n']));
+  const [a,b]=acmiPlot(r,10);
+  assert.equal(a.heading,40);assert.equal(a.details?.courseDeg,90);assert.equal(Math.round(a.details!.speedKnots!),43);
+  assert.equal(trackMarker(a).glyph,trackMarker({...a,heading:40,details:undefined}).glyph);
+  assert.equal(trackMarker(b).glyph,trackMarker({...b,heading:90,details:undefined}).glyph);
+  assert.equal(trackMarker(b).motionLabel,'43 kt · 090° over ground');
+  assert.equal(acmiPlot(r,12).find(p=>p.id==='acmi:B')?.details?.speedKnots,undefined);
+  assert.equal(acmiPlot(r,0)[0].details?.courseDeg,undefined);
+});
+
+test('unrecognized Tacview objects use yellow dots and expire one simulated minute after spawning',async()=>{
+  const r=await readAcmi(new Blob(['FileType=text/acmi/tacview\n#0\nA,T=1|2|0|0|0|40,Type=Weapon+Shell,Color=Red\nB,T=2|3|0,Type=Sea\nC,T=3|4|0\n#30\nA,T=1.1\n-C\n#70\nA,T=1.2\n#80\n-A\n#85\nA,T=1|3|0,Type=Unknown\n#90\n']));
+  const before=acmiPlot(r,59.99);
+  const shell=before.find(p=>p.id==='acmi:A')!;
+  assert.equal(shell.marker,'dot');assert.equal(shell.color,'#e9cd71');assert.ok(shell.details?.courseDeg!=null);
+  assert.deepEqual(trackMarker(shell),{glyph:'',label:'',motionLabel:undefined});
+  assert.deepEqual(acmiPlot(r,60).map(p=>p.id),['acmi:B']);
+  assert.deepEqual(acmiPlot(r,70).map(p=>p.id),['acmi:B']);
+  assert.equal(acmiPlot(r,85).find(p=>p.id==='acmi:A')?.marker,'dot');
+  assert.equal(acmiPlot(r,30).some(p=>p.id==='acmi:A'),true);
+  const [contact]=snapshotPlot({contacts:[{track_id:'u'}]});
+  assert.equal(contact.marker,undefined);assert.notEqual(trackMarker(contact).glyph,'');
+});
 test('live and replay replace a positioned marker with the stock bearing fan from its reported origin',async t=>{
   const frame=(n:number,geometry:Row)=>({scene_generation:1,snapshot_sequence:n,simulation_s:n,own_units:[],contacts:[{track_id:'track-9',...geometry}]});
   const sector={origin_estimate:{longitude_deg:8,latitude_deg:0},bearing_true_deg:90,half_width_deg:30,display_range_nmi:null};
@@ -73,4 +104,93 @@ test('live and replay replace a positioned marker with the stock bearing fan fro
 });
 test('wall clock logs never borrow an inferred simulation time',()=>{
   const rows=logEntries('<div class="fd info">[10:31] opened</div><div class="fd x">[10:32] [status] [1] 00:28 done</div>');assert.deepEqual(rows.map(x=>x.time),[null,28]);
+});
+
+test('the full transcript is ordered by time and seeks to the closest message on either side',async()=>{
+  const rows=Array.from({length:40},(_,i)=>({event:'agent_reply',thread:'Theater',simulation_s:10*(39-i),text:`Message ${39-i}`}));
+  const {marks}=await indexTrace(new Blob(rows.map(r=>JSON.stringify(r)+'\n')));
+  assert.equal(marks.length,40);
+  assert.deepEqual([0,104,105,106,500].map(t=>nearest(marks,t)?.preview),['Message 0','Message 10','Message 10','Message 11','Message 39']);
+});
+
+test('snapshot tracks carry reported inspector details without borrowing owned-unit facts for contacts',()=>{
+  const [unit,contact]=snapshotPlot({own_units:[{actor_id:'a',kind:3,identity:{display_name:'Patrol',class_label:'Patrol aircraft'},speed_knots:312,
+    tactical_state:{heading_deg:278,height_m:609.6,activity:'loiter',damage_state:'damaged',critical_effects:['radar_offline']},platform_controls:{activity:'Following waypoint'}}],
+    contacts:[{track_id:'b',age_sim_s:8,classification:{label:'Reported ship'},reported_motion:{speed_knots:0}}]});
+  assert.deepEqual(unit.details,{classLabel:'Patrol aircraft',speedKnots:312,heightFt:2000,activity:'Following waypoint',damage:'damaged',effects:['radar_offline']});
+  assert.equal(unit.heading,278);
+  assert.equal(contact.label,'Reported ship');
+  assert.equal(contact.details?.speedKnots,0);assert.equal(contact.details?.ageS,8);
+  assert.equal(contact.details?.damage,undefined);assert.equal(contact.heading,undefined);
+});
+
+test('contact course uses the owned-unit direction glyph and respects chart rotation',()=>{
+  const [contact]=snapshotPlot({contacts:[{track_id:'c',location_kind:1,position_estimate:{latitude_deg:10,longitude_deg:20}}]},
+    {c:{speedKnots:60,speedSource:'Reported',estimatedSpeedKnots:10,courseDeg:90}});
+  const own={...contact,kind:'Owned',affiliation:'friendly' as const,heading:90};
+  for(const rotation of [0,90])assert.equal(trackMarker(contact,rotation).glyph.at(-1),trackMarker(own,rotation).glyph.at(-1));
+  assert.equal(trackMarker(contact).motionLabel,'Est. 10 kt · 090° over ground');
+  assert.equal(trackMarker({...contact,position:undefined}).glyph.length,1);
+  assert.equal(trackMarker({...contact,details:{speedKnots:60}}).glyph.length,1);
+});
+
+test('map labels shorten numeric contact IDs without changing the track ID or class label',()=>{
+  const [unknown,identified]=snapshotPlot({contacts:[{track_id:'track-7010'},{track_id:'track-7011',classification:{label:'Reported ship'}}]});
+  assert.equal(trackMarker(unknown).label,'7010');assert.equal(unknown.id,'track-7010');
+  assert.equal(trackMarker(identified).label,'Reported ship');
+});
+
+test('expanded inventory shows only the selected unit’s reported weapons and deck',()=>{
+  const snapshot={own_units:[{actor_id:'a',surface_weapons:{known:true,entries:[{label:'Gun',available_rounds:0},{label:'Missile'}]},
+    tactical_state:{aircraft:[{name:'Helicopter',count:2,loadouts:[{name:'Patrol'},{name:'Unavailable',available:false}]}],
+      flight_deck:{pending_count:2,launch_task_count:1,landing_in_progress:true,pending_groups:[{name:'Helicopter',loadout_name:'Patrol',count:2,phase:'prepared'}]}}},
+    {actor_id:'b',surface_weapons:{known:false,entries:[{label:'Not reported'}]}}],contacts:[{track_id:'x'}]};
+  assert.deepEqual(unitInventory(snapshot,'a'),{weapons:[{label:'Gun',rounds:0},{label:'Missile',rounds:undefined}],aircraft:[{name:'Helicopter',count:2,loadouts:['Patrol']}],
+    deck:{pending:2,launchTasks:1,recovering:true,groups:[{name:'Helicopter',loadout:'Patrol',count:2,phase:'prepared'}]}});
+  assert.equal(unitInventory(snapshot,'b'),undefined);assert.equal(unitInventory(snapshot,'x'),undefined);
+});
+
+test('ownership follows the playhead and dims only friendly units outside the selected roster',async()=>{
+  const units=[{actor_id:'a',kind:1,identity:{display_name:'Survey Ship'}},{actor_id:'b',kind:1,identity:{display_name:'Reserve Ship'}}];
+  const snapshots=snapshotPlot({own_units:units,contacts:[{track_id:'u'},{track_id:'f',affiliation:1}],
+    own_weapons_in_flight:[{shot_id:'w',launcher_id:'b',position:{longitude_deg:1,latitude_deg:2}}]});
+  const assign=(simulation_s:number,actors:string[])=>({event:'agent_tool',thread:'Theater',text:'assign_group',simulation_s,data:{name:'Survey',actors,changed:true}});
+  const {marks,ownership}=await indexTrace(new Blob([
+    {scene_generation:1,snapshot_sequence:1,simulation_s:0,own_units:units},assign(10,['a']),
+    {event:'agent_tool',text:'release_units',thread:'Survey',simulation_s:15,data:{actors:['a']}},
+    {event:'commander_ownership',scene_generation:1,simulation_s:20,owners:{b:'Survey'}},assign(21,['a']),
+    {scene_generation:2,snapshot_sequence:2,simulation_s:0,own_units:units},assign(5,['a']),
+  ].map(r=>JSON.stringify(r)+'\n')));
+  const first=ownership.filter(r=>r.scene===1),ownersAt=(time:number)=>at(first,time)?.owners;
+  assert.deepEqual([10,15,21,10].map(t=>focusPlots(snapshots,'Survey',ownersAt(t)).map(p=>p.dimmed)),
+    [[false,true,false,false,false],[true,true,false,false,false],[true,false,false,false,false],[false,true,false,false,false]]);
+  assert.deepEqual(ownership.filter(r=>r.scene===2).map(r=>r.owners),[{a:'Survey'}]);
+  assert.equal(marks.length,4);
+  const record=await readAcmi(new Blob(['FileType=text/acmi/tacview\n#0\n1,T=1|2,CallSign=Reserve Ship,Name=Class,Color=Red,Type=Sea+Watercraft\n2,T=2|3,CallSign=Survey Ship,Color=Red,Type=Sea+Watercraft\n3,T=3|4,CallSign=Survey Ship,Color=Blue,Type=Sea+Watercraft\n4,T=4|5,CallSign=Other Ship,Color=Blue,Type=Sea+Watercraft\n']));
+  const truth=acmiPlot(record,0);
+  assert.deepEqual(focusPlots(truth,'Survey',ownersAt(21),snapshots).map(p=>p.dimmed),[false,false,false,false]);
+  assert.deepEqual(focusPlots(truth,'Survey',ownersAt(10),snapshots).map(p=>p.dimmed),[true,false,false,false]);
+  assert.equal(focusPlots(truth,'',ownersAt(21),snapshots),truth);
+});
+
+test('local capture pairs only with a unique overlapping stock Tacview and streams chat separately',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'sea-power-replay-')),logs=join(root,'Sea Power_Data','Logs');
+  try{
+    await mkdir(logs,{recursive:true});
+    const trace=join(root,'trace.jsonl');
+    const prompt={event:'agent_prompt',session:'mission',thread:'Theater',simulation_s:0,text:'Test',data:{submission:4,placement:'queued'}} as const;
+    await writeFile(trace,[{snapshot_sequence:1,own_units:[]},prompt].map(r=>JSON.stringify(r)+'\n').join(''));
+    const info=await stat(trace),opened=info.birthtimeMs;
+    const acmi=(name:string,delay:number,frame=0)=>writeFile(join(logs,`2026-11-23_tacview_${name}.acmi`),
+      `FileType=text/acmi/tacview\n0,RecordingTime=${new Date(opened-delay).toISOString()}\n0,DataSource=Sea Power fixture\n#${frame}.00\n`);
+    await Promise.all([acmi('1',400_000),acmi('2',100,20),acmi('3',100)]);
+    assert.equal((await matchingTacview(root,opened))?.file,join(logs,'2026-11-23_tacview_3.acmi'));
+    await acmi('4',100);
+    assert.equal(await matchingTacview(root,opened),undefined);
+    const lines=[];for await(const line of recordedChat(trace,info.size,new AbortController().signal))lines.push(JSON.parse(line));
+    assert.deepEqual(lines,[prompt]);
+    const placed:ChatLine={...prompt,data:{...prompt.data,placement:'placed'}},partial:ChatLine={...prompt,event:'agent_partial',text:'Draft'};
+    const reply:ChatLine={...prompt,event:'agent_reply',text:'Reply'};
+    assert.deepEqual(mergeChatHistory([...lines,reply],[placed,partial]),[placed,reply]);
+  }finally{await rm(root,{recursive:true,force:true});}
 });
