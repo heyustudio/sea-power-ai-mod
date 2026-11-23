@@ -38,13 +38,13 @@ export function trackOverlays<M extends {remove():void}>(place:(p:Plot,pos:Coord
   const markers=new Map<string,M>();
   return (rows:Plot[],includeInFit?:(p:Coord)=>void):GeoJSON.FeatureCollection<GeoJSON.LineString>=>{
     const seen=new Set<string>(),features:GeoJSON.Feature<GeoJSON.LineString>[]=[];
-    const line=(coords:Coord[],p:Plot)=>features.push({type:'Feature',properties:{color:p.color,opacity:p.dimmed?.25:1},geometry:{type:'LineString',coordinates:coords}});
+    const line=(coords:Coord[],p:Plot,kind:'route'|'bearing'|'uncertainty')=>features.push({type:'Feature',properties:{color:p.color,opacity:p.dimmed?.25:1,kind},geometry:{type:'LineString',coordinates:coords}});
     for(const p of rows){
       const pos=p.position;
-      if(!pos){if(p.bearing){const coords=bearingOutline(p.bearing);line(coords,p);if(includeInFit)coords.forEach(includeInFit);}continue;}
+      if(!pos){if(p.bearing){const coords=bearingOutline(p.bearing);line(coords,p,'bearing');if(includeInFit)coords.forEach(includeInFit);}continue;}
       seen.add(p.id);includeInFit?.(pos);markers.set(p.id,place(p,pos,markers.get(p.id)));
-      if(p.route?.length)line([pos,...p.route],p);
-      if(p.ellipse){const e=p.ellipse,a=e.angle*rad;line(Array.from({length:41},(_,i)=>{const u=e.major*Math.cos(i*Math.PI/20),v=e.minor*Math.sin(i*Math.PI/20);return offset(pos,u*Math.sin(a)+v*Math.cos(a),u*Math.cos(a)-v*Math.sin(a));}),p);}
+      if(p.route?.length)line([pos,...p.route],p,'route');
+      if(p.ellipse){const e=p.ellipse,a=e.angle*rad;line(Array.from({length:41},(_,i)=>{const u=e.major*Math.cos(i*Math.PI/20),v=e.minor*Math.sin(i*Math.PI/20);return offset(pos,u*Math.sin(a)+v*Math.cos(a),u*Math.cos(a)-v*Math.sin(a));}),p,'uncertainty');}
     }
     for(const [id,m] of markers)if(!seen.has(id)){m.remove();markers.delete(id);}
     return {type:'FeatureCollection',features};
