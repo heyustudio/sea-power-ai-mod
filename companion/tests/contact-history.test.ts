@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type {Row} from '../shared/replay.ts';
+import {at,indexTrace,original,snapshotPlot,type Row} from '../shared/replay.ts';
 import {ContactHistory} from '../host/contact-history.ts';
 import {playerReport} from '../host/theater.ts';
 import {MissionEvents} from '../host/mission-events.ts';
@@ -58,4 +58,20 @@ test('shared motion uses distinct receive report epochs; lifecycle resets and cu
   assert.deepEqual(bearing.history.recent_changes[0].changes.affiliation,{previous:'unknown',current:'hostile'});
   history.observe(frame(24,[]));const reused=frame(25,[track(.003)]);history.observe(reused);
   assert.deepEqual(project(reused).history,{first_observed:{snapshot_sequence:25,simulation_s:25},recent_changes:[],recent_contact_receipts:[]});
+});
+
+test('replay uses live motion estimates without borrowing future fixes or crossing a recorded gap',async()=>{
+  const reported={reported_motion:{speed_knots:0}};
+  const first=frame(10,[track(0)]),second=frame(20,[track(.001,reported)]),third=frame(30,[track(.002)]);
+  const blob=new Blob([first,second,third,{event:'recording_gap',omitted:1},frame(40,[track(.003)]),
+    frame(50,[track(.004,{location_kind:2,bearing_deg:90})])].map(r=>JSON.stringify(r)+'\n'));
+  const trace=await indexTrace(blob),motion=async(t:number)=>{
+    const frame=at(trace.snapshots,t)!;return snapshotPlot(await original(blob,frame),frame.motions)[0].details;
+  };
+  const history=new ContactHistory();history.observe(first);history.observe(second);
+  const live=history.read(second,second.contacts[0])!.apparent_motion!;
+  const values=await Promise.all([20,30,10,40,50].map(motion));
+  assert.deepEqual(values.map(d=>[d?.speedKnots,d?.speedSource,d?.courseDeg]),
+    [[0,'Reported',live.course_over_ground_deg],[live.speed_knots,'Estimated',live.course_over_ground_deg],
+      [undefined,undefined,undefined],[undefined,undefined,undefined],[undefined,undefined,undefined]]);
 });

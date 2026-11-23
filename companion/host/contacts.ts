@@ -1,4 +1,6 @@
 import type {Row} from '../shared/replay.ts';
+import {reportedContactPoint} from '../shared/contact-motion.ts';
+export {reportedContactPoint};
 
 export const knownAffiliations=['friendly','neutral','hostile'] as const;
 export type MarkAffiliation=typeof knownAffiliations[number];
@@ -15,11 +17,6 @@ const classificationBasis=['unknown','controlled_side_plot','released_intelligen
 const affiliationBasis=['unknown','sensor_assessment','released_intelligence','operator_designation','controlled_side_plot'];
 export const reportedAffiliationBasis=(c:Row)=>affiliationBasis[c.affiliation_basis]??'unknown';
 const point=(p?:Row)=>p&&{latitude_deg:p.latitude_deg,longitude_deg:p.longitude_deg};
-
-export function reportedContactPoint(c:Row|undefined){
-  const p=c?.location_kind===1?c.position_estimate:undefined;
-  if(p&&Number.isFinite(p.latitude_deg)&&Math.abs(p.latitude_deg)<=90&&Number.isFinite(p.longitude_deg)&&Math.abs(p.longitude_deg)<=180)return point(p);
-}
 
 export function contactGeometry(c:Row){
   const estimate=reportedContactPoint(c);

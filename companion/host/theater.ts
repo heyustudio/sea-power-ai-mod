@@ -306,7 +306,9 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     for(const actor of new Set([...before,...after].flatMap(g=>g.actors))){
       const next=after.find(g=>g.actors.includes(actor));routes.handoff(actor,next?.id??root.id,next?.name??'Theater');
     }
+    publishOwnership(after);
   }
+  function publishOwnership(roster:Assignment[]){live.reportOwnership(session,Object.fromEntries(roster.flatMap(g=>g.actors.map(id=>[id,g.name]))));}
   async function notify(group:Assignment,text:string,key:string){
     try{const c=await harness.conversation(group.id,ctx);if(c)await deliver(c,group.name,text,key,'Theater');}
     catch{if(!stopped)record('agent_failure','Assignment was transferred, but the prompt could not be delivered',undefined,group.name);}
@@ -460,6 +462,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       for(const a of (await tx.doc(assignments,root.id)).items)
         await configure(tx,a.id,{instructions:taskPolicy(a.name)+planPolicy+missionOpening,extensions:taskExtensions,modelTools});
     },ctx);
+    publishOwnership(await current());
     missionEvents.observe(fresh(),live.playEnabled,modern);
     async function tick(){
       if(stopped||dispatching||!live.playEnabled||live.state.session!==session)return;

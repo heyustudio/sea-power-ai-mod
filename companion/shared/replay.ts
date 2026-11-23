@@ -1,14 +1,17 @@
 // Recorded data is never a source of live agent knowledge. Keep archive formats at this boundary.
 import {reportedDomain,type Domain,type Affiliation} from './ntds.ts';
 import type {PromptPlacement} from './chat.ts';
+import {ownershipUpdate,type Ownership} from './ownership.ts';
+import {ContactMotionHistory,displayContactMotion,estimatedContactMotions,type DisplayMotion} from './contact-motion.ts';
 export type Row = Record<string, any>;
 export type Coord = [number, number];
-export type Plot = { id: string; label: string; position?: Coord; color: string; kind: string; domain:Domain; affiliation:Affiliation; heading?: number;
-  route?: Coord[]; bearing?: { origin: Coord; degrees: number; halfWidthDeg?:number; displayRangeNmi?:number }; ellipse?: { major: number; minor: number; angle: number } };
+type TrackDetails=DisplayMotion & {classLabel?:string;heightFt?:number;activity?:string;damage?:string;effects?:string[];ageS?:number};
+export type Plot = { id: string; label: string; position?: Coord; color: string; kind: string; domain:Domain; affiliation:Affiliation; heading?: number; marker?:'dot';
+  actorId?:string;identity?:string;dimmed?:boolean;details?:TrackDetails;route?: Coord[]; bearing?: { origin: Coord; degrees: number; halfWidthDeg?:number; displayRangeNmi?:number }; ellipse?: { major: number; minor: number; angle: number } };
 type PlacementChange={time:number;placement:PromptPlacement};
-export type Mark = { time: number; scene: number; label: string; kind: string; offset: number; length: number; thread: string; placements?:PlacementChange[] };
-export type Snapshot = Pick<Mark, 'time'|'scene'|'offset'|'length'>;
-export type Trace = { snapshots: Snapshot[]; marks: Mark[]; skipped: number; end: number; scenes: number[] };
+export type Mark = { time: number; scene: number; label: string; kind: string; offset: number; length: number; thread: string; preview?:string; placements?:PlacementChange[] };
+export type Snapshot = Pick<Mark, 'time'|'scene'|'offset'|'length'> & {motions?:Record<string,DisplayMotion>};
+export type Trace = { snapshots: Snapshot[]; marks: Mark[]; ownership:{time:number;scene:number;owners:Ownership}[]; skipped: number; end: number; scenes: number[] };
 
 export async function* lines(blob: Blob): AsyncGenerator<[string, number, number]> {
   const decoder = new TextDecoder();
@@ -43,18 +46,27 @@ export function promptPlacementAt(mark:Mark,time:number){
 }
 export async function indexTrace(blob: Blob): Promise<Trace> {
   const snapshots: Snapshot[] = [], marks: Mark[] = [], scenes = new Set<number>();
+  const ownership:Trace['ownership']=[];let owners:Ownership={},authoritative=false;
   const prompts=new Map<string,Mark>();
+  const motion=new ContactMotionHistory();
   let scene = 0, clock = 0, end = 0, skipped = 0;
   for await (const [line, offset, length] of lines(blob)) {
     if (!line.trim()) continue;
-    let row: Row; try { row = JSON.parse(line); } catch { skipped++; continue; }
-    if (!row || typeof row !== 'object') { skipped++; continue; }
-    if (Number.isFinite(row.scene_generation) && Number.isFinite(row.simulation_s)) scene = row.scene_generation;
+    let row: Row; try { row = JSON.parse(line); } catch { skipped++; motion.clear(); continue; }
+    if (!row || typeof row !== 'object') { skipped++; motion.clear(); continue; }
+    // Snapshot and explicit roster rows establish the scene; invalidation/feedback may
+    // cite a different generation and must not move later transcript entries into it.
+    if (Number.isFinite(row.scene_generation) && (Array.isArray(row.own_units)||row.event==='commander_ownership')&&scene!==row.scene_generation){
+      scene=row.scene_generation;owners={};authoritative=false;
+    }
     const time = [row.simulation_s, row.feedback?.simulation_s, row.context?.battlefield?.simulation_s, clock].find(Number.isFinite);
     end = Math.max(end, time);
     if (Number.isFinite(row.snapshot_sequence) && Array.isArray(row.own_units)) {
-      clock = time; scenes.add(scene); snapshots.push({time, scene, offset, length});
+      motion.observe(row);
+      const motions=estimatedContactMotions(motion,row);
+      clock = time; scenes.add(scene); snapshots.push({time, scene, offset, length,motions});
     } else {
+      if(['companion_session','companion_reattach','recording_gap'].includes(row.event))motion.clear();
       const feedback = row.feedback ?? row;
       const kind = row.command ? 'command' : feedback.stage != null ? 'receipt' : row.event ?? 'metadata';
       const thread=typeof row.thread==='string'&&row.thread.trim()?row.thread:kind==='agent_prompt'?'Unknown recipient':'Theater';
@@ -62,7 +74,15 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
         kind === 'command' ? `Order · ${row.command.command_id}` :
         kind === 'agent_tool' ? (typeof row.text==='string'&&row.text.trim()?`Tool · ${row.text}`:'Tool name not recorded') :
         kind === 'agent_prompt' ? `${typeof row.data?.sender==='string'&&row.data.sender.trim()?row.data.sender:'Unknown sender'} → ${thread}` : String(kind).replaceAll('_',' ');
-      const mark:Mark={time,scene,offset,length,kind,label,thread};
+      if(row.event==='commander_ownership')authoritative=true;
+      if(!authoritative||row.event==='commander_ownership'){
+        const next=ownershipUpdate(owners,row);
+        if(next){owners=next;ownership.push({time,scene,owners});}
+      }
+      if(row.event==='commander_ownership')continue; // Display assignment tool/message rows, not duplicate map metadata.
+      const text=typeof row.text==='string'&&['agent_prompt','agent_reply','agent_failure'].includes(kind)?row.text:undefined;
+      const preview=text?.startsWith('{"from":"Theater","assignment":')?'Assignment update':text?.split('\n',1)[0].slice(0,200);
+      const mark:Mark={time,scene,offset,length,kind,label,thread,preview};
       if(kind==='agent_prompt'||kind==='agent_prompt_status'){
         const key=promptKey(row),status=row.data?.placement;
         const prompt=kind==='agent_prompt'?mark:key===undefined?undefined:prompts.get(key);
@@ -76,7 +96,10 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
     }
   }
   if (!snapshots.length && !marks.some(m => /terra_request|review_input|agent_|command/.test(m.kind))) throw Error('No supported trace records.');
-  return {snapshots, marks, scenes:[...scenes], skipped, end};
+  marks.sort((a,b)=>a.time-b.time||a.offset-b.offset);
+  // Assignment receipts may share the exact same timestamp; keep append order for ties.
+  ownership.sort((a,b)=>a.time-b.time);
+  return {snapshots, marks, ownership, scenes:[...scenes], skipped, end};
 }
 export async function original(blob: Blob, r: Pick<Snapshot, 'offset'|'length'>): Promise<Row> {
   return JSON.parse(await blob.slice(r.offset, r.offset+r.length).text());
@@ -86,16 +109,27 @@ export function at<T extends {time:number}>(rows: T[], t: number): T | undefined
   while (lo<hi) { const mid=(lo+hi)>>>1; if (rows[mid].time<=t) lo=mid+1; else hi=mid; }
   return rows[lo-1];
 }
+export function nearest<T extends {time:number}>(rows:T[],time:number):T|undefined{
+  let lo=0,hi=rows.length;
+  while(lo<hi){const mid=(lo+hi)>>>1;if(rows[mid].time<time)lo=mid+1;else hi=mid;}
+  const next=rows[lo],previous=rows[lo-1];
+  if(!previous)return next;
+  return next&&next.time-time<time-previous.time?next:previous;
+}
 function coord(v?: Row): Coord|undefined { return v && Number.isFinite(v.longitude_deg) && Number.isFinite(v.latitude_deg) ? [v.longitude_deg,v.latitude_deg] : undefined; }
+const feet=(metres:unknown)=>typeof metres==='number'&&Number.isFinite(metres)?metres/0.3048:undefined;
 export const colors = {owned:'#7cd9ed', unknown:'#e9cd71', hostile:'#ff928d', neutral:'#89dbac', friendly:'#87c7f5'};
-export function snapshotPlot(row: Row): Plot[] {
-  const units: Plot[] = (row.own_units ?? []).map((u:Row) => ({id:u.actor_id, label:u.identity?.display_name || u.actor_id,
+export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>): Plot[] {
+  const units: Plot[] = (row.own_units ?? []).map((u:Row) => ({id:u.actor_id,identity:u.identity?.display_name, label:u.identity?.display_name || u.actor_id,
     color:colors.owned, kind:'Owned', affiliation:'friendly',domain:(['unknown','surface','submarine','aircraft','helicopter','land'] as const)[u.kind]??'unknown',position:coord(u.position), heading:u.tactical_state?.heading_deg,
+    details:{classLabel:u.identity?.class_label,speedKnots:u.speed_knots,heightFt:feet(u.tactical_state?.height_m),
+      activity:u.platform_controls?.activity??u.tactical_state?.activity,damage:u.tactical_state?.damage_state,effects:u.tactical_state?.critical_effects},
     route:(u.platform_controls?.waypoints ?? []).map(coord).filter(Boolean)}));
   const owned = new Map(units.map(u => [u.id,u.position]));
   for (const c of row.contacts ?? []) {
     const affiliation=(['unknown','friendly','neutral','hostile'] as const)[c.affiliation]??'unknown';
-    const p: Plot = {id:c.track_id,label:c.details?.class_label || c.track_id,kind:'Contact',affiliation,domain:reportedDomain(c.details?.reported_type),color:colors[affiliation]};
+    const p: Plot = {id:c.track_id,label:c.details?.class_label || c.classification?.label || c.track_id,kind:'Contact',affiliation,domain:reportedDomain(c.details?.reported_type),color:colors[affiliation],
+      details:{classLabel:c.classification?.detail_label,...(motions&&Object.hasOwn(motions,c.track_id)?motions[c.track_id]:displayContactMotion(c)),heightFt:c.details?.reported_height_ft,ageS:c.age_sim_s}};
     if (c.location_kind===1) {
       p.position=coord(c.position_estimate);
       const e=c.uncertainty_ellipse;
@@ -117,7 +151,8 @@ export function snapshotPlot(row: Row): Plot[] {
     // The bridge supplies display types (e.g. SAM/ASuW), not the contact domain enum.
     const tags=String(shot.weapon_type??'').toLowerCase().split('/').map(t=>t.trim());
     const domain=tags.some(t=>['missile','sam','asm','aam','ssm','ashm'].includes(t))?'missile':tags.includes('torpedo')?'torpedo':'unknown';
-    units.push({id:shot.shot_id,label:shot.name||shot.shot_id,kind:'Owned weapon',domain,affiliation:'friendly',color:colors.owned,position,heading:shot.heading_deg});
+    units.push({id:shot.shot_id,actorId:shot.launcher_id,label:shot.name||shot.shot_id,kind:'Owned weapon',domain,affiliation:'friendly',color:colors.owned,position,heading:shot.heading_deg,
+      details:{speedKnots:shot.speed_knots,heightFt:feet(shot.height_m)}});
   }
   return units;
 }

@@ -1,0 +1,19 @@
+import type {Row} from './replay.ts';
+
+export type UnitInventory={
+  weapons?:{label:string;rounds?:number}[];
+  aircraft?:{name:string;count:number;loadouts:string[]}[];
+  deck?:{pending:number;launchTasks:number;recovering:boolean;groups:{name:string;loadout:string;count:number;phase:string}[]};
+};
+
+/** Project only the selected player's unit, not entire inventories on every map marker. */
+export function unitInventory(snapshot:Row,id:string):UnitInventory|undefined{
+  const u=snapshot.own_units?.find((unit:Row)=>unit.actor_id===id);if(!u)return;
+  const w=u.surface_weapons,t=u.tactical_state,d=t?.flight_deck;
+  const weapons=w?.known===true&&Array.isArray(w.entries)?w.entries.map((entry:Row)=>({label:entry.label||entry.weapon_type||'Unnamed weapon',rounds:entry.available_rounds})):undefined;
+  const aircraft=Array.isArray(t?.aircraft)?t.aircraft.map((a:Row)=>({name:a.name,count:a.count,
+    loadouts:(a.loadouts??[]).filter((l:Row)=>l.available!==false).map((l:Row)=>l.name).filter(Boolean)})):undefined;
+  const deck=d&&{pending:d.pending_count,launchTasks:d.launch_task_count,recovering:d.landing_in_progress,
+    groups:(d.pending_groups??[]).map((g:Row)=>({name:g.name,loadout:g.loadout_name,count:g.count,phase:g.phase}))};
+  if(weapons||aircraft||deck)return {weapons,aircraft,deck};
+}

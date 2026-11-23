@@ -19,6 +19,7 @@
     "@earendil-works/pi-codemode": "1.6.0",
     "@earendil-works/pi-durable": "1.6.0",
     "fflate": "^0.8.2",
+    "lucide-solid": "^1.77.0",
     "maplibre-gl": "^5.0.0",
     "solid-js": "^1.9.9"
   },
