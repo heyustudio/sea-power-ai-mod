@@ -46,8 +46,8 @@ export function TrackCard(props:{track:Plot;inventory?:UnitInventory;commander?:
     ] as const).filter(([,value])=>value!=null);
   });
   return <section class="object track-card" aria-label="Selected track">
-    <header><i class="track-card-glyph" aria-hidden="true" style={{color:t().color}}>{ntdsGlyph(t().domain,t().affiliation)}</i>
-      <div><h2>{t().label}</h2><small>{[domains[t().domain],t().details?.classLabel,t().kind==='Contact'?humanize(t().affiliation):undefined].filter(Boolean).join(' · ')}</small></div>
+    <header><i class="track-card-glyph" aria-hidden="true" style={{color:t().color}}>{ntdsGlyph(t().domain,t().affiliation,undefined,t().commandShip)}</i>
+      <div><h2>{t().label}</h2><small>{[t().commandShip?'Surface formation leader':domains[t().domain],t().details?.classLabel,t().kind==='Contact'?humanize(t().affiliation):undefined].filter(Boolean).join(' · ')}</small></div>
       <IconButton label="Dismiss track details" onClick={props.onClose}><X/></IconButton>
     </header>
     <dl><For each={facts()}>{([label,value])=><div><dt>{label}</dt><dd>{value}</dd></div>}</For></dl>

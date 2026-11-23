@@ -12,7 +12,7 @@ export function trackMarker(p:Plot,mapBearing=0){
   const speed=p.details?.estimatedSpeedKnots;
   const recordedMotion=recorded?[Number.isFinite(p.details?.speedKnots)?`${Math.round(p.details!.speedKnots!)} kt`:undefined,
     Number.isFinite(p.details?.courseDeg)?`${String(p.details!.courseDeg).padStart(3,'0')}° over ground`:undefined].filter(Boolean).join(' · '):undefined;
-  return {glyph:ntdsGlyph(p.domain,p.affiliation,direction===undefined?undefined:direction-mapBearing),
+  return {glyph:ntdsGlyph(p.domain,p.affiliation,direction===undefined?undefined:direction-mapBearing,p.commandShip),
     label:p.kind==='Contact'?p.label.replace(/^track-(\d+)$/,'$1'):p.label,
     motionLabel:recordedMotion||(Number.isFinite(course)&&Number.isFinite(speed)?`Est. ${speed} kt · ${String(course).padStart(3,'0')}° over ground`:undefined)};
 }

@@ -118,6 +118,14 @@ test('Snapshot and Tacview use the same friendly palette and map glyphs',async()
   assert.deepEqual(snapshot.map(p=>[p.color,trackMarker(p).glyph]),truth.map(p=>[p.color,trackMarker(p).glyph]));
 });
 
+test('only owned surface formation leaders use the command-ship glyph',()=>{
+  const snapshot=(leader:string)=>snapshotPlot({own_units:[...['a','b'].map(actor_id=>({actor_id,kind:1,formation_control:actor_id===leader?2:3,tactical_state:{heading_deg:90}})),
+    {actor_id:'c',kind:3,formation_control:2}],contacts:[{track_id:'d',affiliation:1,details:{reported_type:'surface'}}]});
+  const symbols=(leader:string)=>snapshot(leader).map(p=>trackMarker(p).glyph);
+  assert.deepEqual(symbols('a'),['\ue010\ue034','\ue008\ue034','\ue000','\ue008']);
+  assert.deepEqual(symbols('b'),['\ue008\ue034','\ue010\ue034','\ue000','\ue008']);
+});
+
 test('unrecognized Tacview objects use yellow dots and expire one simulated minute after spawning',async()=>{
   const r=await readAcmi(new Blob(['FileType=text/acmi/tacview\n#0\nA,T=1|2|0|0|0|40,Type=Weapon+Shell,Color=Red\nB,T=2|3|0,Type=Sea\nC,T=3|4|0\n#30\nA,T=1.1\n-C\n#70\nA,T=1.2\n#80\n-A\n#85\nA,T=1|3|0,Type=Unknown\n#90\n']));
   const before=acmiPlot(r,59.99);
