@@ -15,7 +15,7 @@ internal sealed class CinemaCamera
     private int epoch=-1,consumed=-1,yielded=-1;private bool held;private ObjectBase? saved,subject,partner;private Mode savedMode;private bool savedAttached;
     private int acquired;private bool reportedLost;
     private GeoPosition savedPosition,lastFix;private float savedDistance,savedPitch,savedYaw,cut,baseDistance,nextCheck,minimumHold=10f;private int direction;private string move="",target="";
-    private readonly CinemaLens lens=new CinemaLens();private float passLead,passSeconds,shotTime,hullMetres;
+    private readonly CinemaLens lens=new CinemaLens();private float passLead,passSeconds,shotTime,hullMetres,platformScale;
     private CameraManager? framingOwner;private bool savedSmooth,savedLock;
     private BattlefieldEvent? cue;
     private readonly Queue<(string Reason,string Subject,string Other,double At)> detail=new Queue<(string,string,string,double)>();
@@ -102,7 +102,7 @@ internal sealed class CinemaCamera
         else if(IsTracking(move)&&cam.CurrentMode==Mode.Follow){
             var pose=CinemaFraming.Tracking(move,t,direction);var heading=TravelYaw(subject);var c=cam.getCurrentCamera();
             c.rotateXY(CinemaFraming.PanStep(Mathf.DeltaAngle(-c.getCameraPitch(),pose.Pitch),dt,.25f,6),CinemaFraming.PanStep(Mathf.DeltaAngle(c.getCameraHeading(),heading+pose.Yaw),dt,.22f,24));
-            ((FollowCamera)c).setWantedDistanceToPivot(baseDistance*pose.Distance);
+            ((FollowCamera)c).setWantedDistanceToPivot(TrackingScale()*pose.Distance);
         }
         else if(move=="pair"&&cam.CurrentMode==Mode.Follow&&partner!=null&&!partner.IsDestroyed&&!partner.IsDespawned){
             var delta=partner.getUnityPosition()-subject.getUnityPosition();if(delta.magnitude<baseDistance*12){var c=cam.getCurrentCamera();var aim=subject.getUnityPosition()+delta*.42f+Vector3.up*subject.getCameraPivotHeight()-cam.getCameraUnityPosition();
@@ -111,10 +111,11 @@ internal sealed class CinemaCamera
         }
         else if(cam.CurrentMode==Mode.Follow&&(move=="orbit"||move=="waterline"))cam.getCurrentCamera().rotateXY(0,dt*ease*direction*(move=="orbit"?3.5f:1.5f));
     }
-    private static bool IsTracking(string recipe)=>recipe is "trail" or "wake" or "bow" or "tracking" or "weapon-profile" or "launch-wide" or "overhead" or "underside";
+    private static bool IsTracking(string recipe)=>CinemaFraming.IsStablePlatform(recipe)||recipe is "trail" or "wake" or "bow" or "tracking" or "weapon-profile" or "launch-wide" or "overhead" or "underside";
     private static bool IsShipDetail(string recipe)=>recipe is "hull-close" or "deck-rake";
+    private float TrackingScale()=>CinemaFraming.IsStablePlatform(move)?platformScale:baseDistance;
     private void SetTracking(CameraManager cam,ObjectBase actor,float t){var pose=CinemaFraming.Tracking(move,t,direction);
-        cam.setDistanceToPivot(baseDistance*pose.Distance);cam.getCurrentCamera().setPivotAngles(pose.Pitch,TravelYaw(actor)+pose.Yaw);}
+        cam.setDistanceToPivot(TrackingScale()*pose.Distance);cam.getCurrentCamera().setPivotAngles(pose.Pitch,TravelYaw(actor)+pose.Yaw);}
     private static string ElevationFallback(ObjectBase actor)=>actor is Aircraft?"tracking":actor is Vessel&&actor is not Submarine?"bow":"orbit";
     private bool CanShootUnder(ObjectBase actor,float t,float distance){
         bool sub=actor is Submarine;if(!sub&&!(actor is Aircraft plane&&plane._isInFlight))return false;
@@ -126,6 +127,11 @@ internal sealed class CinemaCamera
     }
     private void BeginFollow(CameraManager cam,ObjectBase actor){
         cam.setCurrentMode(Mode.Follow,true,false);
+        if(CinemaFraming.IsStablePlatform(move)){
+            bool suitable=move=="bow-escort"?actor is Vessel&&actor is not Submarine:actor is Aircraft plane&&plane._isInFlight;
+            if(!suitable)move=ElevationFallback(actor);
+            else{var length=actor._obp?._length??0;platformScale=length>0&&length<=550?Utils.heightInMeterToUnity(length):baseDistance;}
+        }
         if(move=="overhead"&&!(actor is Aircraft||actor is Vessel&&actor is not Submarine))move=ElevationFallback(actor);
         if(move=="underside"){
             cam.setDistanceToPivot(baseDistance*CinemaFraming.Tracking(move,0,direction).Distance);

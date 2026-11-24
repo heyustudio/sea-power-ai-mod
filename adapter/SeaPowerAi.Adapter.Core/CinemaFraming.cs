@@ -40,10 +40,21 @@ public static class CinemaFraming
     public const float DetailMinLength=12, DetailMaxLength=550, DetailTravelPerSecond=.19f, DetailClearance=.54f;
     public static bool CanPlantDetail(float lengthM,float wallKnots)=>lengthM>=DetailMinLength&&lengthM<=DetailMaxLength&&Math.Abs(wallKnots)*.514444f<=lengthM*DetailTravelPerSecond;
 
+    public static bool IsStablePlatform(string move)=>move is "bow-escort" or "wingman";
+    // Native Follow carries the pivot. Keep fore/aft station and eye height fixed in subject
+    // lengths while the observer slides sideways; point the lens back at the moving pivot.
+    private static (float Yaw,float Pitch,float Distance) Platform(bool ship,float t,int sign){
+        float ahead=ship?2.45f:-8f,up=ship?.035f:.3f;
+        float across=(ship?1.1f:2.8f)+(ship?.9f:1.5f)*Ease(t/16);
+        var horizontal=Math.Sqrt(ahead*ahead+across*across);
+        return (sign*(float)(Math.Atan2(across,-ahead)*180/Math.PI),(float)(Math.Atan2(up,horizontal)*180/Math.PI),(float)Math.Sqrt(horizontal*horizontal+up*up));
+    }
+
     // Follow yaw is the direction of the lens: zero looks up the wake, 180 looks at the bow.
     public static (float Yaw,float Pitch,float Distance) Tracking(string move,float seconds,int side)
     {
         if(move=="trail")return Chase(seconds,side);
+        if(IsStablePlatform(move))return Platform(move=="bow-escort",seconds,side<0?-1:1);
         var drift=Ease(seconds/9);var sign=side<0?-1:1;
         return move switch {
             "overhead"=>(sign*(32+6*drift),73+6*drift,2.05f),
@@ -69,9 +80,11 @@ public static class CinemaFraming
     {
         private readonly float start,end,delay,duration;
         private readonly double from,to;
-        private Lens(float start,float end,float delay=0,float duration=0){this.start=start;this.end=end;this.delay=delay;this.duration=duration;
+        public bool Stabilized {get;}
+        private Lens(float start,float end,float delay=0,float duration=0,bool stabilized=false){this.start=start;this.end=end;this.delay=delay;this.duration=duration;Stabilized=stabilized;
             from=1/Math.Tan(start*Math.PI/360);to=1/Math.Tan(end*Math.PI/360);}
         public static Lens For(string move,float passSeconds=4)=>move switch {
+            "bow-escort"=>new Lens(10,10,stabilized:true), "wingman"=>new Lens(12,12,stabilized:true),
             "overhead"=>new Lens(40,44,2,7), "underside"=>new Lens(36,36),
             "hull-close"=>new Lens(42,25,.8f,5), "deck-rake"=>new Lens(28,28),
             "wake"=>new Lens(46,66,1,8), "wide"=>new Lens(60,60), "pair"=>new Lens(58,58),

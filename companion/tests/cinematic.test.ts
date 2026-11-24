@@ -46,6 +46,14 @@ test('steep angles match the subject, require a height for underside, and have b
   for(const p of ['air','surface','sub'] as const)for(const last of ['underside','overhead'] as const){const set=choices(p,p==='sub'?-90:400,[last]);assert.ok(!set.has('overhead')&&!set.has('underside'));}
   assert.equal(framing('mast','sub',2,false,1,[],-3),'waterline');assert.equal(framing('launch','surface',20,false,1,[]),'launch-wide');
 });
+test('station coverage can ride with ships or airborne fixed-wing subjects without replacing deck or action shots',()=>{
+  assert.equal(framing('station','surface',18,false,0,[]),'bow-escort');
+  assert.equal(framing('station','air',300,false,0,[],1200),'wingman');
+  for(const h of [undefined,0,-10])assert.notEqual(framing('station','air',0,false,0,[],h),'wingman');
+  assert.notEqual(framing('station','helo',80,false,0,[],300),'wingman');
+  assert.equal(framing('approach','surface',18,true,0,[]),'pair');
+  assert.notEqual(framing('station','air',300,false,0,['bow-escort'],1200),'wingman');
+});
 test('real action wins at the deadline and can interrupt a roster view at five seconds without advancing its cursor',()=>{
   const s=frame(),e=new FilmEditor();s.own_units.push({actor_id:'air-2',kind:3,identity:{class_label:'A-7'}});
   const first=e.observe(s,0)!;e.applied(first.id,0);
