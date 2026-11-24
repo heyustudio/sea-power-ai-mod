@@ -17,6 +17,10 @@ internal static class CinemaFramingChecks
         Check(cut.Yaw>20&&end.Yaw>cut.Yaw&&end.Distance>cut.Distance&&end.Pitch>cut.Pitch&&other.Yaw<0,"Chase moves out from the rear quarter and mirrors side");
         Check(CinemaFraming.Chase(-1,1)==cut&&CinemaFraming.Chase(30,1)==end,"Time is clamped at both ends of a chase");
         var bow=CinemaFraming.Tracking("bow",10,1);var wake=CinemaFraming.Tracking("wake",10,-1);
+        var hull=CinemaFraming.ShipDetail(false,0,1);var deck=CinemaFraming.ShipDetail(true,0,-1);var finish=CinemaFraming.ShipDetail(true,20,-1);
+        Check(hull.Across<-.54f&&deck.Across>.54f&&deck.Height>3*hull.Height,"Plant outside the hull on the requested side at distinct elevations");
+        Check(deck.Across==finish.Across&&deck.Ahead==finish.Ahead&&deck.LookAhead>0&&finish.LookAhead<0,"The deck camera stays put as its aim travels from fore to aft");
+        Check(CinemaFraming.CanPlantDetail(126,20)&&CinemaFraming.CanPlantDetail(40,0)&&!CinemaFraming.CanPlantDetail(40,100)&&!CinemaFraming.CanPlantDetail(float.NaN,4),"Allow a stationary close-up, reject unknown hull dimensions and unframeable travel");
         Check(bow.Pitch<5&&wake.Pitch>35&&bow.Distance<wake.Distance,"Bow and wake show different elevations and scales");
         var profile=CinemaFraming.Tracking("weapon-profile",5,-1);Check(Math.Abs(profile.Yaw)>65&&profile.Distance>end.Distance,"See the weapon from the side with space behind it");
         var close=CinemaFraming.Lens.For("bow");var wide=CinemaFraming.Lens.For("wake");

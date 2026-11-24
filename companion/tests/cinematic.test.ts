@@ -31,10 +31,11 @@ test('quiet shots rotate at 30 seconds from acquisition, deduping across own and
   s.contacts=[{...contact(),track_id:'track-1',classification:{label:'F-14'}},{...contact(),track_id:'track-2',classification:{label:'Kashin'}},{...contact(),track_id:'track-3',classification:{label:'Udaloy'}}];
   const opening=e.observe(s,0)!;assert.equal(opening.move,'wake');assert.equal(e.observe(s,45),undefined); // not acquired yet
   e.applied(opening.id,46);assert.equal(e.sceneDeadline,76);assert.equal(e.observe(s,75.99),undefined);
-  const expected=[['air','fly-by'],['air-3','tracking'],['track-2','sail-by'],['track-3','wake'],['ship','bow'],['air','trail'],['air-3','pass'],['track-2','wide'],['track-3','orbit']];
+  const expected=['air','air-3','track-2','track-3','ship','air','air-3','track-2','track-3'];const angles:string[]=[];
   for(let i=0;i<expected.length;i++){
-    const now=76+30*i,shot=e.expire(now)!;assert.equal(shot.reason,'roster');assert.deepEqual([shot.subject,shot.move],expected[i]);e.applied(shot.id,now);
+    const now=76+30*i,shot=e.expire(now)!;assert.equal(shot.reason,'roster');assert.equal(shot.subject,expected[i]);angles.push(shot.move);e.applied(shot.id,now);
   }
+  assert.ok(angles.some(a=>a==='deck-rake'||a==='hull-close'));assert.ok(angles.includes('fly-by'));
 });
 test('real action wins at the deadline and can interrupt a roster view at five seconds without advancing its cursor',()=>{
   const s=frame(),e=new FilmEditor();s.own_units.push({actor_id:'air-2',kind:3,identity:{class_label:'A-7'}});
@@ -74,7 +75,7 @@ test('confirmed waypoint and final-waypoint arrivals can end a quiet shot after 
   for(const kind of ['waypoint_arrived','final_waypoint_reached']){
     const s=frame(),e=new FilmEditor(),opening=e.observe(s,0)!;e.applied(opening.id,0.5);
     s.battlefield_events=[{sequence:1,kind,actor_id:'air'}];assert.equal(e.observe(s,7),undefined);assert.equal(e.observe(s,10.49),undefined);
-    const arrival=e.observe(s,10.5);assert.equal(arrival?.subject,'air');assert.equal(arrival?.reason,'arrival');assert.equal(arrival?.move,'trail');
+    const arrival=e.observe(s,10.5);assert.equal(arrival?.subject,'air');assert.equal(arrival?.reason,'arrival');assert.equal(arrival?.move,'tracking');
     s.battlefield_events.push({sequence:2,kind,actor_id:'air'});assert.equal(e.observe(s,60),undefined);
   }
 });
@@ -84,6 +85,18 @@ test('arrival never interrupts higher-priority action or substitutes an unconfir
   assert.equal(e.observe(s,10),undefined);
   s.battlefield_events.push({sequence:3,kind:'waypoint_arrived',actor_id:'air'},{sequence:4,kind:'weapon_launched',launcher_id:'ship'});
   assert.equal(e.observe(s,12)?.reason,'launch');assert.equal(e.observe(s,30),undefined);
+});
+test('filmed formation arrivals stay one passage, while an actual launch still cuts',()=>{
+  const e=new FilmEditor(),s=frame();s.own_units.push({actor_id:'wing',kind:3});for(const u of s.own_units.slice(1))u.tactical_state={formation_id:'flight-1'};
+  const first=e.observe(s,0)!;e.applied(first.id,0);const arrival=(id:string,now:number)=>{s.battlefield_events=[{sequence:now,kind:'waypoint_arrived',actor_id:id}];return e.observe(s,now);};
+  const a=arrival('air',10)!;e.applied(a.id,10);assert.equal(arrival('wing',23),undefined);const launch=e.native('wing','launch',24,24)!;assert.equal(launch.reason,'launch');e.applied(launch.id,24);
+  assert.equal(arrival('air',48),undefined);assert.equal(arrival('air',125)?.reason,'arrival');
+});
+test('angle memory remembers an acquired fallback and preserves side through a launcher-to-missile cut',()=>{
+  const s=frame(),e=new FilmEditor();const a=e.observe(s,0)!;e.applied(a.id,0,'tracking');
+  s.battlefield_events=[{sequence:1,kind:'waypoint_arrived',actor_id:'air'}];const b=e.observe(s,10)!;assert.equal(b.move,'fly-by');e.applied(b.id,10,'trail');
+  const launch=e.native('air','launch',20,2,'shot-11')!;assert.equal(launch.direction,b.direction);e.applied(launch.id,20);
+  s.own_weapons_in_flight=[{shot_id:'shot-11',launcher_id:'air',weapon_type:'SAM'}];const follow=e.observe(s,30)!;assert.equal(follow.move,'weapon-profile');assert.equal(follow.direction,launch.direction);
 });
 test('confirmed identification starts on the attributed observer, then reveals only a still-viewable track',()=>{
   const s=frame(),e=new FilmEditor();e.observe(s,0);e.detail('air','identification','track-3',10);

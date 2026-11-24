@@ -16,7 +16,7 @@ internal sealed class CinemaLink
     internal sealed class Fix { public double Lat {get;set;} public double Lon {get;set;} public double HeightM {get;set;} public string Label {get;set;}=""; }
     internal sealed class Shot { public int Id {get;set;} public string Subject {get;set;}="";public string? Other {get;set;} public string Move {get;set;}="";public int Direction {get;set;} public string Reason {get;set;}="";public Fix? LossFix {get;set;} }
     internal sealed class State {public bool On {get;set;} public int Epoch {get;set;} public Shot? Shot {get;set;} }
-    private sealed class Feedback {public int epoch,id;public long sequence;public double? at;public string kind="",text="",subject="",reason="";public string other="";}
+    private sealed class Feedback {public int epoch,id;public long sequence;public double? at;public string kind="",text="",subject="",reason="";public string other="";public string? move;}
     private readonly string ticket;private volatile bool closed;private volatile State? state;
     private Feedback? control,shot,beat;
     private readonly ConcurrentQueue<Feedback> details=new ConcurrentQueue<Feedback>();
@@ -24,7 +24,7 @@ internal sealed class CinemaLink
     public State? Latest=>state;
     public CinemaLink(string directory,string session){ticket=Path.Combine(directory,"cinema-"+session);new Thread(Run){IsBackground=true,Name="SeaPower.Cinematic"}.Start();}
     public void Close(){closed=true;state=null;}
-    public void Report(string kind,int epoch,string text="",string subject="",string reason="",int id=0,long sequence=0,double? at=null,string other=""){var f=new Feedback{kind=kind,epoch=epoch,text=text,subject=subject,reason=reason,id=id,sequence=sequence,at=at,other=other};
+    public void Report(string kind,int epoch,string text="",string subject="",string reason="",int id=0,long sequence=0,double? at=null,string other="",string? actualMove=null){var f=new Feedback{kind=kind,epoch=epoch,text=text,subject=subject,reason=reason,id=id,sequence=sequence,at=at,other=other,move=actualMove};
         if(kind=="shot")Interlocked.Exchange(ref shot,f);else if(kind=="beat")Interlocked.Exchange(ref beat,f);else if(kind=="detail"){
             if(Interlocked.Increment(ref detailCount)<=32)details.Enqueue(f);else Interlocked.Decrement(ref detailCount);
         }else Interlocked.Exchange(ref control,f);}
