@@ -44,16 +44,22 @@ public static class CinemaFraming
     public static bool HoldsBearing(string move)=>move is "overhead" or "underside";
     public static float Bearing(string move,float atCut,float current)=>HoldsBearing(move)?atCut:current;
     public static float CantLimit(string move)=>HoldsBearing(move)?0:move is "wingman" or "tracking" or "trail"?.60f:.25f;
-    public static bool IsFollowComposition(string move)=>IsStablePlatform(move)||move is "trail" or "wake" or "bow" or "tracking" or "weapon-profile" or "launch-wide" or "overhead" or "underside" or "orbit" or "push" or "waterline" or "pair";
+    public static bool IsFollowComposition(string move)=>IsStablePlatform(move)||move is "trail" or "wake" or "bow" or "tracking" or "weapon-profile" or "weapon-chase" or "weapon-pass" or "approach-left" or "launch-wide" or "overhead" or "underside" or "orbit" or "push" or "waterline" or "pair";
+    public const float DepartureAft=9,DepartureRight=1.8f,DepartureUp=.9f;
+    public static float WeaponPitch(float pitch,float climb)=>Clamp(pitch-climb,-70,70);
+    public static (float X,float Y) LockBuffet(string move,float t){float w=Ease(t/.45f)*(move=="weapon-pass"?(float)Math.Exp(-Math.Pow((t-3.7f)/1.35,2))*.0035f:.0016f);
+        return (w*(float)Math.Sin(15*t),w*(float)(.7*Math.Sin(19*t)+.3*Math.Sin(26*t)));}
     // X/Y place the pivot in the frame. Along moves the point of interest in subject lengths
     // (+ = bow/nose). A take traverses once, then holds its destination through any long hold.
     public static (float X,float Y,float Along,float Cant) ScreenPan(string move,float t,int side,int take){
-        if(!IsFollowComposition(move)&&move is not ("wide" or "sail-by" or "fly-by" or "pass" or "hull-close" or "deck-rake"))return default;
+        if(!IsFollowComposition(move)&&move is not ("wide" or "sail-by" or "fly-by" or "pass" or "hull-close" or "deck-rake" or "departure-right"))return default;
         int path=take&3;float sweep=2*Ease(t/(12+2*path))-1,sign=side<0?-1:1;
-        float scale=move switch{"overhead" or "underside"=>.15f,"pair"=>.28f,"fly-by" or "pass"=>.20f,"hull-close" or "deck-rake"=>.31f,"sail-by" or "wide"=>.42f,"bow-escort"=>.53f,"waterline" or "push"=>.70f,_=>1f};
+        float scale=move switch{"departure-right" or "weapon-pass" or "weapon-chase"=>.27f,"approach-left"=>.45f,"overhead" or "underside"=>.15f,"pair"=>.28f,"fly-by" or "pass"=>.20f,"hull-close" or "deck-rake"=>.31f,"sail-by" or "wide"=>.42f,"bow-escort"=>.53f,"waterline" or "push"=>.70f,_=>1f};
         // Keep a little headroom even while crossing screen centre. Tilt the track diagonally
         // and give the horizon a small, slowly changing cant (degrees), not a roll oscillation.
         float arc=1-sweep*sweep; // Secondary axis bows through the interior of the sweep.
+        if(move=="approach-left")return (.11f+.03f*sweep,-.07f+.018f*arc,0,0); // leave the landing surface visible beside the aircraft
+        if(move=="departure-right")return (.035f+.025f*sweep,.025f+.02f*arc,0,0);
         float y=scale*(-.048f+sign*.031f*sweep+.017f*arc);
         float cant=sign*CantLimit(move)*scale*(.70f+.30f*sweep);
         return path<2?((path==0?-1:1)*.19f*scale*sweep,y,0,cant):
@@ -93,6 +99,10 @@ public static class CinemaFraming
             "bow"=>(sign*(154-9*drift),3.5f,1.85f),
             "tracking"=>(sign*(114-42*drift),5+3*drift,1.65f),
             "weapon-profile"=>(sign*(72+10*drift),12f,2.9f),
+            "weapon-chase"=>(sign*(9+5*drift),4+2*drift,2.35f),
+            // A moving pass: the subject overtakes the observation point; finish in a trailing station.
+            "weapon-pass"=>(sign*(128-114*Ease(seconds/7)),5+2*drift,2.45f-.65f*(float)Math.Sin(Math.PI*Ease(seconds/7))),
+            "approach-left"=>(17+4*drift,5.5f+drift,5.8f),
             "launch-wide"=>(sign*99f,7f,2.2f),
             _=>throw new ArgumentOutOfRangeException(nameof(move))
         };
@@ -133,6 +143,8 @@ public static class CinemaFraming
             "bow"=>new Lens(50,35,1,7),
             "fly-by"=>new Lens(23,TelephotoFov,0,Clamp(passSeconds,.5f,16)), "sail-by"=>new Lens(48,58,.5f,Clamp(passSeconds-.5f,2,16)), "pass"=>new Lens(25,TelephotoFov,0,2.5f),
             "tracking"=>new Lens(34,34), "trail"=>new Lens(38,46,2,7), "weapon-profile"=>new Lens(36,36),
+            "weapon-chase"=>new Lens(32,30,1,4), "weapon-pass"=>new Lens(42,32,2,5),
+            "departure-right"=>new Lens(16,10,1,5,stabilized:true), "approach-left"=>new Lens(18,18,stabilized:true),
             "launch-wide"=>new Lens(53,61,.5f,4), "push"=>new Lens(52,34,1,7),
             "aftermath"=>new Lens(48,58,2,7), "waterline"=>new Lens(42,42), _=>new Lens(46,46)
         };
