@@ -30,8 +30,14 @@ internal static class CinemaFramingChecks
         var fastPass=CinemaFraming.Lens.For("fly-by",3);var slowPass=CinemaFraming.Lens.For("fly-by",9);
         Check(fastPass.At(0)>fastPass.At(1)&&fastPass.At(3)<slowPass.At(3)&&fastPass.At(3)==10&&slowPass.At(9)==slowPass.At(30)&&slowPass.At(30)==10,"Zoom in to maximum telephoto by the crossing, then hold through departure");
         var stock=CinemaFraming.Lens.For("pass");Check(stock.At(0)==25&&stock.At(1)>stock.At(3)&&stock.At(30)==10,"Stock Flyby also pulls into a long lens");
-        Check(CinemaFraming.FlybyShake(.5f,500,3)==default&&CinemaFraming.FlybyShake(.2f,50,3)==default&&CinemaFraming.FlybyShake(.2f,500,20)==default,"No flyby tremor on distant, slow or expired passes");
-        var shake=CinemaFraming.FlybyShake(.16f,500,3);Check(Math.Abs(shake.Pitch)+Math.Abs(shake.Yaw)>.02f&&Math.Abs(shake.Pitch)<.4f&&Math.Abs(shake.Yaw)<.3f,"A nearby fast pass gives a bounded angular disturbance");
+        Check(CinemaFraming.FlybyShake(.5f,500,3,1)==default&&CinemaFraming.FlybyShake(.2f,50,3,1)==default&&CinemaFraming.FlybyShake(.2f,500,20,1)==default,"No flyby tremor on distant, slow or expired passes");
+        var gain=CinemaFraming.ShakeGain(10);Check(gain>.23f&&gain<.25f&&CinemaFraming.ShakeGain(66)==1,"Telephoto dampens shake; wide coverage does not amplify it");
+        static double ImageOffset(float pitch,float fov)=>Math.Tan(pitch*Math.PI/180)/(2*Math.Tan(fov*Math.PI/360));
+        double peak=0;for(int i=0;i<600;i++){
+            float t=i/60f;var normal=CinemaFraming.FlybyShake(.16f,500,t,1);var tele=CinemaFraming.FlybyShake(.16f,500,t,gain);
+            var offset=ImageOffset(tele.Pitch,10);peak=Math.Max(peak,Math.Abs(offset));
+            Check(Math.Abs(offset-ImageOffset(normal.Pitch,40))<.00001,"Zoom must not magnify the buffet's screen displacement");}
+        Check(peak>.001&&peak<.01,"A close telephoto pass retains motion below one percent of picture height");
         // Project a level fly-by through the pan and lens curves. Include aircraft half-span and
         // both screen edges on a 4:3 display, the slowest admitted crossing, and a compressed pass.
         foreach(var fps in new[]{20,60})foreach(var knots in new[]{40,350,750,900})foreach(var rate in new[]{1,2})foreach(var lengthM in new[]{15,60}){
