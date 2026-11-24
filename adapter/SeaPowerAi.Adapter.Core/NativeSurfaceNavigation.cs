@@ -467,7 +467,14 @@ public sealed partial class NativeSurfaceNavigation
             if (ownedPlatform ? actor.Kind==UnitKind.Unknown :
                 actor.Kind!=UnitKind.Surface || Array.IndexOf(selectedActors,actor.ActorId)<0) continue;
             object? nativeActor=source.ResolveControlledActor(observation.SceneGeneration,actor.ActorId);
-            if (nativeActor==null || (ownedPlatform && !Mobile(nativeActor))) continue;
+            if (nativeActor==null) continue;
+            if (CanOrderCeaseFire(observation.SceneGeneration,nativeActor))
+            {
+                var tactical=actor.TacticalState??(actor.TacticalState=new UnitTacticalState());
+                tactical.NativeActions=CanOrderFormationCeaseFire(observation.SceneGeneration,nativeActor)?
+                    new[]{"cease_fire","formation_cease_fire"}:new[]{"cease_fire"};
+            }
+            if (ownedPlatform && !Mobile(nativeActor)) continue;
             object? group=formation.Read(nativeActor);
             var binding=ownedPlatform ? MovementRole(nativeActor,group,observation.SceneGeneration) : default;
             actor.FormationControl=ownedPlatform ? binding.Role : group==null ? FormationControl.Independent : FormationControl.Unknown;

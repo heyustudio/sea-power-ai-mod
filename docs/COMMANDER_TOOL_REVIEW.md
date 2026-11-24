@@ -146,6 +146,8 @@ Every action uses `action.op`, `action.actor_id`, and `action.link_id`. The othe
 | `launch_aircraft` | `aircraft_id`, `loadout_id`, `count` (1–16 and subject to deck availability). |
 | `launch_prepared_aircraft`, `cancel_pending_launch` | `launch_id`: exact pending group or request as advertised. |
 | `release_engagement` | `task_id`: exact owned engagement in `active_tasks`. |
+| `cease_fire` | Address one unit. Clears its attack work, including attack waypoints; stops offensive jamming and laser guidance; sets Weapons Tight. |
+| `formation_cease_fire` | Address the current native leader. Applies the stock formation stop without recall or a posture change; independently maneuvering members may continue. |
 | `set_formation_mode` | Address the leader; `mode`: `local`, `follow_leader`, or `synchronized`. |
 | `detach_formation`, `disband_formation` | Address the member for detach or the leader for disband. Wait for observed membership before splitting assignments. |
 | `join_formation`, `merge_formation` | Address an independent unit or the source leader, respectively, and pass destination `leader_id`. Both sides must have the same commander. Native changes can replace routes. |
@@ -161,7 +163,7 @@ Launch and pending-launch orders are Theater-only, regardless of deck kind or pl
 | `engage_point` | `destination`, `weapon_id`, `rounds` (same bounds; fitted point-compatible weapon). |
 | `engage_estimate` | `track_id`, `weapon_id`, `rounds: 1`; **legacy capability only**. |
 
-All operations use the unit’s advertised fit and current IDs. A receipt is not a launch, landing, arrival, or observed setting change.
+All operations use the unit’s advertised fit and current IDs. A cease-fire order does not direct a withdrawal course or request recovery; check the resulting activity and route before retasking. A receipt is not a launch, landing, arrival, or observed setting change.
 
 **Source:** [`take_action` schema](../companion/host/theater.ts), [engagement variants](../companion/host/native-orders.ts).
 

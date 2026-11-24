@@ -166,6 +166,7 @@ export class LiveSession extends EventEmitter{
      {kind:7;setting_id:SonarModeId;setting_value:SonarMode}|
      {kind:7;setting_id:'sonobuoy-mode';setting_value:SonobuoyMode}|
     {kind:7;setting_id:DeviceId;setting_value:ArrayAction}|
+    {kind:7;setting_id:'cease-fire';setting_value:'start'}|{kind:7;setting_id:'formation-cease-fire';setting_value:'start';formation_roster:string[]}|
     {kind:7;setting_id:'height-preset'|'depth-preset'|'launch-prepared-aircraft'|'cancel-launch';setting_value:string}|{kind:7;setting_id:'return-to-station'|'return-to-base';setting_value:'start'}|
     {kind:7;setting_id:'formation-mode'|'detach-formation'|'disband-formation';setting_value:string;formation_roster:string[]}|
     {kind:7;setting_id:'join-formation'|'merge-formation';setting_value:'start';formation_roster?:string[];target_formation_roster:string[];target_actor_id:string}|
@@ -197,6 +198,10 @@ export class LiveSession extends EventEmitter{
         if(!canCancelAction(unit))throw Error('No cancellable platform action advertised for this unit');
       }else if(body.setting_id==='set-doctrine'){
         if(!canSetDoctrine(unit))throw Error('Doctrine setting unavailable for this unit');
+      }else if(body.setting_id==='cease-fire'||body.setting_id==='formation-cease-fire'){
+        const op=body.setting_id==='cease-fire'?'cease_fire':'formation_cease_fire';
+        if(!unit.tactical_state?.native_actions?.includes(op))throw Error('Cease Fire is not currently advertised for this scope');
+        if(body.setting_id==='formation-cease-fire'&&(unit.formation_control!==2||!body.formation_roster.includes(actor)))throw Error('Formation Cease Fire requires the current leader and roster');
       }else if(body.setting_id==='emcon'){
         if(!emconReport(unit).emcon_choices.includes(body.setting_value))throw Error('EMCON choice unavailable for this unit');
       }else if(body.setting_id==='snorkel'){

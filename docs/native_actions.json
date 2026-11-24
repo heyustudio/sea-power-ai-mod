@@ -16,12 +16,13 @@
         {"orders": ["SetAltitude", "SetDepth"], "catalog_actions": ["set_height", "set_depth", "set_exact_depth"], "note": "The multiplayer depth hook also observes recurring native setDepth calls. Current bridge actions are fitted presets, not slider commits or replicated controller writes."},
         {"orders": ["SetHeightCustom"], "catalog_actions": ["set_exact_altitude", "set_exact_depth"], "patch": "src/Gameplay/HarmonyPatches.cs#L2731-L2835"},
         {"orders": ["SetFormationMode"], "catalog_actions": ["set_formation_control_mode"], "patch": "src/Gameplay/HarmonyPatches.cs#L529-L558"},
-        {"orders": ["FormationCommand"], "catalog_actions": ["return_to_station", "change_formation_membership", "change_station", "offset_formation_station_route", "swap_formation_leader"], "patch": "src/Gameplay/FormationPatches.cs#L165-L401", "note": "Only overlapping sub-operations. Formation create, rename, recall-all, cease-fire and disband are not covered by this mapping."},
+        {"orders": ["FormationCommand"], "catalog_actions": ["return_to_station", "change_formation_membership", "change_station", "offset_formation_station_route", "swap_formation_leader", "formation_cease_fire"], "patch": "src/Gameplay/FormationPatches.cs#L165-L401", "note": "Only overlapping sub-operations. Formation cease-fire without recall is distinct from cease-fire-and-return. Formation create, rename, recall-all and disband are not covered by this mapping."},
         {"orders": ["SetEMCON", "SensorToggle", "SubmarineMast"], "catalog_actions": ["set_emcon", "set_radar_role", "set_sonar_mode", "set_submarine_mast"], "note": "Match fitted capabilities and explicit desired state rather than copying the multiplayer groups or raw mast toggles."},
         {"orders": ["JamSystem"], "catalog_actions": ["jam_point"], "note": "Multiplayer includes both target and point forms; only the point form overlaps this bridge action."},
         {"orders": ["ClassifyContact", "RequestIdentify"], "catalog_actions": ["mark_contact", "radio_identify"], "note": "Do not reuse remote entity IDs; use current side plot references and the bridge's own hail/affiliation semantics."},
         {"orders": ["SetWeaponStatus"], "catalog_actions": ["set_weapon_posture"]},
-        {"orders": ["FireWeapon", "ManualGunFire", "CeaseFire"], "catalog_actions": ["engage_contact", "engage_point", "release_engagement"], "note": "Nearby, not one-to-one. Manual gun trigger and broad cease-fire are not exact native request admission or release."},
+        {"orders": ["FireWeapon", "ManualGunFire"], "catalog_actions": ["engage_contact", "engage_point"], "note": "Nearby, not one-to-one. Manual gun trigger is not exact native request admission."},
+        {"orders": ["CeaseFire"], "catalog_actions": ["cease_fire"], "note": "Broad native cancellation, not release by exact task ID."},
         {"orders": ["AttackTarget"], "catalog_actions": [], "note": "Persistent contact designation is not the bridge's one-shot native default-weapon attack."},
         {"orders": ["DropSonobuoy", "LaunchChaff", "LaunchNoisemaker"], "catalog_actions": ["launch_weapon", "engage_point"], "note": "Expendables and explicit point drops overlap; a route-bound drop is a separate native task."},
       {"orders": ["AttackAtWaypoint"], "catalog_actions": ["attack_at_waypoint", "drop_sonobuoy_at_waypoint", "sonobuoy_line"], "patch": "src/Gameplay/HarmonyPatches.cs#L441-L485", "note": "Pinned installed method takes 12 arguments, not the 10 targeted by this external patch. The companion expands a buoy line into individual stock drop tasks."},
@@ -365,6 +366,24 @@
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.RemoveEngageTask", "SeaPower.ObjectBase.AnySystemExecutingEngageTask", "SeaPower.WeaponSystem.EndEngageTask"], "notes": "Avoid ClearEngageTasks. Keep exact native request/mount IDs; ending a gun window is not a general weapon recall."},
       "effect": "Withdraw exact pending scheduling or end the exact bounded owned gun window.", "observe": ["absent request", "matching mount state", "in-flight effects separately"],
       "lifecycle": "An already launched weapon and its guidance remain native.", "bridge": {"operations": ["release"], "evidence": {"surface": "live", "fixed_wing": "offline", "helicopter": "offline"}}
+    },
+    {
+      "id": "cease_fire", "family": "weapons", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],
+      "arguments": {"actor_id": "owned_actor"},
+      "native": {"evidence": "inspected", "members": ["SeapowerUI.ViewModels.ObjectBaseViewModel.GetContextMenuItems", "SeaPower.ObjectBase.CeaseFire", "SeaPower.ObjectBase.SetWeaponStatus", "SeaPower.Aircraft.CeaseFire"], "notes": "Orders → Engage with → Cease Fire also sets Weapons Tight. The bridge disables both native formation propagation switches and posture propagation. The aircraft override can end active advanced missile evasion instead of clearing attack work, so that state is excluded."},
+      "effect": "Clear the addressed unit's native attack order, engagement queue and attack-at-waypoint tasks; stop offensive jamming and laser guidance; set Weapons Tight. Does not order a turn or recovery.",
+      "observe": ["unit activity and target", "native engagements and remaining waypoints", "observed_doctrine", "in-flight effects separately"],
+      "lifecycle": "Broad native stop, including work not issued by the bridge. Does not recall a launched weapon; stopping laser guidance can affect it. Exact release is a separate action. Confirm changes on a later observation.",
+      "bridge": {"operations": ["cease_fire"], "evidence": {"surface": "bound", "submarine": "bound", "fixed_wing": "offline", "helicopter": "bound", "mobile_ground": "bound", "installation": "bound"}}
+    },
+    {
+      "id": "formation_cease_fire", "family": "weapons", "platforms": ["surface", "submarine", "fixed_wing", "helicopter"],
+      "arguments": {"actor_id": "owned_formation_leader"},
+      "native": {"evidence": "inspected", "members": ["SeaPower.UnitFormation.GetContextMenuItems", "SeaPower.UnitFormation.CeaseFire", "SeaPower.ObjectBase.CeaseFire"], "notes": "Use the stock no-recall path. Native handling depends on following status and may preserve an alignment that is guiding a weapon. The bridge checks every member, blocks active evasion and refuses an air formation call while Shift could trigger a nested recall."},
+      "effect": "Stop the native formation attack without a recall or a Weapons Tight setting. Independently maneuvering members may continue their own attacks.",
+      "observe": ["current leader and roster", "member activity and native engagements", "remaining attack and navigation waypoints"],
+      "lifecycle": "Validate the current leader and exact owned roster at execution. Confirm effects per member rather than treating a receipt as proof that everyone stopped.",
+      "bridge": {"operations": ["formation_cease_fire"], "evidence": {"surface": "bound", "submarine": "bound", "fixed_wing": "offline", "helicopter": "bound"}}
     },
     {
       "id": "launch_weapon", "family": "weapons", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],

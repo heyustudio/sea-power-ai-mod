@@ -506,6 +506,16 @@ namespace SeaPower
         public System.Collections.Generic.List<EngageTask> _currentEngageTasks=new System.Collections.Generic.List<EngageTask>();
         public bool ThrowAfterEngagementAdd,EngagementRemoveNoop;
         public int EngagementAddCalls,EngagementRemoveCalls;
+        public (bool Report,bool ResetOrder,bool Propagate,bool StopJamming,bool AirFormation,bool ClearAttackTasks)? LastCeaseFire;
+        public void CeaseFire(bool report,bool resetOrder,bool propagate,bool stopJamming,bool airFormation,bool clearAttackTasks)
+        {
+            LastCeaseFire=(report,resetOrder,propagate,stopJamming,airFormation,clearAttackTasks);
+            _currentEngageTasks.Clear();
+            if(clearAttackTasks)
+                for(int i=_userRoot.outConnections.Count-1;i>=0;i--)
+                    if(((NodeCanvas.BehaviourTrees.ActionNode)_userRoot.outConnections[i].targetNode).task is AttackAtWaypoint attack)
+                        _userRoot.DeleteTask(attack);
+        }
         public int? ExecutingEngagementUid;
         public ObjectBaseParameters _obp=new ObjectBaseParameters();
         private bool AnySystemExecutingEngageTask(int uid)=>ExecutingEngagementUid==uid ||
@@ -556,6 +566,14 @@ namespace SeaPower
         }
         public void DetachUnit(ObjectBase actor){var s=GetStationForUnit(actor);Stations.Remove(s!);if(ReferenceEquals(s,LeaderStation))LeaderStation=Stations.Count>0?Stations[0]:null;actor.Formation=null;}
         public void Disband(){foreach(var station in Stations)if(station.UnitObject!=null)station.UnitObject.Formation=null;Stations.Clear();LeaderStation=null;}
+        public (bool Recall,bool Report)? LastCeaseFire;
+        public void CeaseFire(bool recall,bool report)
+        {
+            LastCeaseFire=(recall,report);
+            foreach(var station in Stations)
+                if(station.UnitObject is object && (recall||!station.UnitActsIndependently.Value))
+                    station.UnitObject.CeaseFire(false,true,true,true,true,true);
+        }
         public void MakeUnitActIndependently(ObjectBase actor)=>GetStationForUnit(actor)!.UnitActsIndependently.Value=true;
         public void ReturnToFormation(ObjectBase actor,bool display)
         {

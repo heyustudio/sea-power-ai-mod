@@ -67,7 +67,7 @@ public sealed class NativeCompanionOrders
         foreach (var unit in row.OwnUnits)
         {
             object? actor=source.ResolveControlledActor(row.SceneGeneration,unit.ActorId);if (actor==null) continue;
-            var state=unit.TacticalState??(unit.TacticalState=new UnitTacticalState());var operations=new List<string>();
+            var state=unit.TacticalState??(unit.TacticalState=new UnitTacticalState());var operations=new List<string>(state.NativeActions??Array.Empty<string>());
             if (navigation.CanOrderRefuel(row.SceneGeneration,actor)) operations.Add("refuel");
             if (parameters.Read(actor) is object p && deck.Read(p) is object flightDeck)
             {

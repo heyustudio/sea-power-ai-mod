@@ -76,6 +76,73 @@ public sealed partial class NativeSurfaceNavigation
 
     public string? FormationMode(object? group)=>routeBinding?.Mode(group);
 
+    private bool CeaseFireReady(object actor)=>platformMovement!.Ready(actor) && (bool)controllable.Read(actor)! && (bool)hasControl.Read(actor)! &&
+        !(bool)manual.Read(actor)! && !routeBinding!.Refueling(actor) &&
+        !(stateMachine.Read(actor) is object machine && currentState.Read(machine)?.GetType().FullName=="AircraftStates.AdvancedMissileEvasion");
+
+    private bool CanOrderCeaseFire(long scene,object actor)=>source.CommandsOwnedPlatform(scene)&&routeBinding!=null&&CeaseFireReady(actor);
+
+    private bool CanOrderFormationCeaseFire(long scene,object actor)=>
+        formation.Read(actor) is object group&&CeaseFireFormationRoster(scene,actor,group)!=null;
+
+    private List<object>? CeaseFireFormationRoster(long scene,object leader,object group)
+    {
+        if(routeBinding==null || !ReferenceEquals(routeBinding.Leader(group),leader))return null;
+        var members=new List<object>();
+        foreach(var station in routeBinding.Stations(group))
+        {
+            if(routeBinding.StationUnit(station) is not object member)continue;
+            // Stock can recurse from an air leader to station members. Don't admit mixed or inconsistent membership.
+            if(source.OwnActorId(member) is not string id || !ReferenceEquals(source.ResolveControlledActor(scene,id),member) ||
+                !ReferenceEquals(formation.Read(member),group))return null;
+            if(!platformMovement!.IsAlive(member))continue;
+            if(!CeaseFireReady(member)||members.Count>=ContractValidation.MaximumOwnUnits)return null;
+            members.Add(member);
+        }
+        return members.Exists(m=>ReferenceEquals(m,leader))?members:null;
+    }
+
+    internal bool TryCeaseFire(CommandEnvelope command,out string reason)
+    {
+        AssertThread();reason="native_cease_fire_unavailable";
+        long scene=command.SceneGeneration;
+        if(!source.CommandsOwnedPlatform(scene)||source.ResolveControlledActor(scene,command.ActorId) is not object actor)return false;
+        bool formationScope=command.SettingId=="formation-cease-fire";
+        object? group=null;List<object> members;
+        if(formationScope)
+        {
+            group=formation.Read(actor);
+            if(group==null||CeaseFireFormationRoster(scene,actor,group) is not { } roster)return false;
+            var cited=new HashSet<string>(command.FormationRoster!,StringComparer.Ordinal);
+            if(!roster.TrueForAll(member=>cited.Remove(source.OwnActorId(member)!))||cited.Count!=0){reason="formation_changed";return false;}
+            // A nested stock aircraft call reads Shift to recall members even in the no-recall path.
+            if(source.IsAircraft(actor)&&routeBinding!.ShiftHeld()){reason="native_cease_fire_shift_modifier_active";return false;}
+            members=roster;
+        }
+        else
+        {
+            if(!CanOrderCeaseFire(scene,actor))return false;
+            members=new List<object>{actor};
+        }
+        var attackLegs=new List<(QueuedRoute Route,QueuedLeg Leg)>();
+        foreach(var member in members)
+            if(source.OwnActorId(member) is string id&&nativeRoutes.TryGetValue(id,out var route))
+                foreach(var leg in PresentLegs(route))if(routeBinding!.IsAttack(leg.Task))attackLegs.Add((route,leg));
+        try
+        {
+            if(formationScope)routeBinding!.CeaseFormationFire(group!);else routeBinding!.CeaseUnitFire(actor);
+        }
+        finally
+        {
+            // Native Cease Fire can delete attack legs. Forget just those observed removed so a
+            // retained navigation leg is not treated as an interrupted route and cleaned up too.
+            foreach(var (route,leg) in attackLegs)
+                if(SameRoot(route)&&IndexOf(RootConnections(route.Root),leg.Task)<0)
+                {route.Legs.Remove(leg);plannedTasks.Remove(leg.Task);}
+        }
+        reason="native_cease_fire_order_returned_check_observation";return true;
+    }
+
     private bool StopFormationRoutes(IEnumerable<object> members,out string reason)
     {
         foreach(var member in members)
