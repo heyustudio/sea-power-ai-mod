@@ -15,7 +15,7 @@ internal sealed class CinemaCamera
     private int epoch=-1,consumed=-1,yielded=-1;private bool held;private ObjectBase? saved,subject,partner;private Mode savedMode;private bool savedAttached;
     private int acquired;private bool reportedLost;
     private GeoPosition savedPosition,lastFix;private float savedDistance,savedPitch,savedYaw,cut,baseDistance,nextCheck,minimumHold=10f;private int direction;private string move="",target="";
-    private readonly CinemaLens lens=new CinemaLens();private float passLead,passSeconds,shotTime,hullMetres,platformScale,panLength;
+    private readonly CinemaLens lens=new CinemaLens();private float passLead,passSeconds,shotTime,hullMetres,platformScale,panLength,cutHeading;
     private readonly CinemaPan pan=new CinemaPan();
     private CinemaLink.Keys keys=new CinemaLink.Keys();private float motionClock;
     private CameraManager? framingOwner;private bool savedSmooth,savedLock;
@@ -104,7 +104,7 @@ internal sealed class CinemaCamera
             if(move=="sail-by")rp.moveInDirection(Vector3.right*(direction*.09f*ease),true);
         }
         else if(IsTracking(move)&&cam.CurrentMode==Mode.Follow){
-            var pose=FollowingPose(motionT);var heading=TravelYaw(subject);var c=cam.getCurrentCamera();
+            var pose=FollowingPose(motionT);var heading=TrackingBearing(subject);var c=cam.getCurrentCamera();
             c.rotateXY(CinemaFraming.PanStep(Mathf.DeltaAngle(-c.getCameraPitch(),pose.Pitch),dt,.25f,6),CinemaFraming.PanStep(Mathf.DeltaAngle(c.getCameraHeading(),heading+pose.Yaw),dt,.22f,24));
             ((FollowCamera)c).setWantedDistanceToPivot(TrackingDistance(subject,pose.Distance));
         }
@@ -112,7 +112,8 @@ internal sealed class CinemaCamera
         offset.X*=offset.X<0?keys.Left:keys.Right;offset.Along*=offset.Along<0?keys.Left:keys.Right;offset.Y*=keys.Headroom;
         var limit=CinemaFraming.CantLimit(move);offset.Cant=Mathf.Clamp(offset.Cant*keys.Cant,-limit,limit);
         var rangeToSubject=Vector3.Distance(subject.getUnityPosition()+Vector3.up*subject.getCameraPivotHeight(),cam.getCameraUnityPosition());
-        pan.Set(offset,offset.Along==0?Vector3.zero:subject.transform.forward*(panLength/Mathf.Max(.001f,rangeToSubject)));
+        var forward=CinemaFraming.HoldsBearing(move)?Quaternion.Euler(0,cutHeading,0)*Vector3.forward:subject.transform.forward;
+        pan.Set(offset,offset.Along==0?Vector3.zero:forward*(panLength/Mathf.Max(.001f,rangeToSubject)));
     }
     private static bool IsTracking(string recipe)=>CinemaFraming.IsFollowComposition(recipe);
     private static bool IsShipDetail(string recipe)=>recipe is "hull-close" or "deck-rake";
@@ -121,13 +122,14 @@ internal sealed class CinemaCamera
             return CinemaFraming.PairDistance(baseDistance,span,multiplier);}
         return (CinemaFraming.IsStablePlatform(move)?platformScale:baseDistance)*multiplier;}
     private (float Yaw,float Pitch,float Distance) FollowingPose(float t){var pose=CinemaFraming.Tracking(move,t,direction,keys.Path);pose.Pitch+=keys.Lift;pose.Distance*=keys.Range;return pose;}
+    private float TrackingBearing(ObjectBase actor)=>CinemaFraming.Bearing(move,cutHeading,TravelYaw(actor));
     private void SetTracking(CameraManager cam,ObjectBase actor,float t){var pose=FollowingPose(t);
-        cam.setDistanceToPivot(TrackingDistance(actor,pose.Distance));cam.getCurrentCamera().setPivotAngles(pose.Pitch,TravelYaw(actor)+pose.Yaw);}
+        cam.setDistanceToPivot(TrackingDistance(actor,pose.Distance));cam.getCurrentCamera().setPivotAngles(pose.Pitch,TrackingBearing(actor)+pose.Yaw);}
     private static string ElevationFallback(ObjectBase actor)=>actor is Aircraft?"tracking":actor is Vessel&&actor is not Submarine?"bow":"orbit";
     private bool CanShootUnder(ObjectBase actor,float t,float distance){
         bool sub=actor is Submarine;if(!sub&&!(actor is Aircraft plane&&plane._isInFlight))return false;
         var pose=FollowingPose(t);var centre=actor.getUnityPosition();
-        var eye=centre+Vector3.up*actor.getCameraPivotHeight()-Quaternion.Euler(pose.Pitch,TravelYaw(actor)+pose.Yaw,0)*Vector3.forward*distance;
+        var eye=centre+Vector3.up*actor.getCameraPivotHeight()-Quaternion.Euler(pose.Pitch,TrackingBearing(actor)+pose.Yaw,0)*Vector3.forward*distance;
         var geo=Utils.worldPositionFromUnityToLongLat(eye,Globals._currentCenterTile);if(geo.IsInvalid())return false;
         var floor=TerrainUtils.GetHeightAt(geo,false,false,false); // native missing-terrain sentinel, in Unity units
         return floor!=-10000f&&CinemaFraming.UnderClear(sub,Utils.unityHeightToMeter(centre.y),Utils.unityHeightToMeter(eye.y),Utils.unityHeightToMeter(floor));
@@ -157,7 +159,7 @@ internal sealed class CinemaCamera
         else return false;
         var actual=rp.getSelectedObject();if(actual==null||(s is ObjectBase own&&actual!=own))return false;
         subject=actual;partner=recipe=="pair"&&shot.Other is string other?source.CameraSubject(scene,other) as ObjectBase:null;target=id;acquired=shot.Id;reportedLost=false;cut=now;minimumHold=shot.Reason=="roster"?5f:10f;direction=shot.Direction<0?-1:1;move=recipe;baseDistance=Mathf.Max(actual.getDefaultCameraDistanceToTarget(),.002f);
-        var length=actual._obp?._length??0;panLength=length>0&&length<=550?Utils.heightInMeterToUnity(length):baseDistance;
+        cutHeading=TravelYaw(actual);var length=actual._obp?._length??0;panLength=length>0&&length<=550?Utils.heightInMeterToUnity(length):baseDistance;
         keys=shot.Motion is {Valid:true} k?k:new CinemaLink.Keys{Path=shot.Id&3};motionClock=0;
         bool wantsPass=move=="sail-by"||move=="fly-by";
         bool wantsDetail=IsShipDetail(move);
