@@ -34,10 +34,11 @@ export function dispatchDesktop(command:string,args:string[]){
   });
 }
 
-export async function launchSeaPower(game:string){
+export async function launchSeaPower(game:string,scenarioToken?:string){
   if(process.platform!=='linux')return 'Launching Sea Power from the companion is supported on Linux with Steam.';
   if(!await hasBridge(game))return 'Install and enable the companion bridge before launching Sea Power.';
   if(await seaPowerRunning())return 'Sea Power is already running. If the bridge has not connected, check the Steam launch options and restart the game normally.';
-  try{await dispatchDesktop('steam',['-applaunch','1286220']);}
+  if(scenarioToken!==undefined&&!/^[a-f0-9]{32}$/.test(scenarioToken))return 'Invalid scenario launch ticket.';
+  try{await dispatchDesktop('steam',['-applaunch','1286220',...(scenarioToken?['--spai-scenario='+scenarioToken]:[])]);}
   catch{return 'Could not start Steam. Check that the steam command is available.';}
 }

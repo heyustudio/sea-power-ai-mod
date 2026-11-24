@@ -13,7 +13,8 @@ internal sealed class CompanionPreview
     private readonly Harmony harmony=new Harmony("studio.heyu.seapower.companion.preview");
     private readonly Type mission;
     private readonly PropertyInfo title,description,file;
-    private readonly MethodInfo selection,load;
+    private readonly MethodInfo selection,load,exit,unload,unloaded;
+    private readonly Action beforeUnload,afterUnload;
     private readonly string directory;
     private static CompanionPreview? current;
     private bool started;
@@ -21,24 +22,33 @@ internal sealed class CompanionPreview
     private string? written;
     private long nextHeartbeat;
 
-    internal CompanionPreview(Assembly game,string directory)
+    internal CompanionPreview(Assembly game,string directory,Action beforeUnload,Action afterUnload)
     {
-        this.directory=directory;
+        this.directory=directory;this.beforeUnload=beforeUnload;this.afterUnload=afterUnload;
         mission=game.GetType("SeapowerUI.ViewModels.Mission",true)!;
         title=AccessTools.Property(mission,"Name");description=AccessTools.Property(mission,"Description");file=AccessTools.Property(mission,"FileName");
         var menu=game.GetType("SeapowerUI.ViewModels.ScenarioMenuViewModel",true)!;
         selection=AccessTools.PropertySetter(menu,"SelectedMission");load=AccessTools.Method(menu,"TryLoadBriefing",new[]{mission});
+        var manager=game.GetType("SeaPower.MissionManager",true)!;
+        exit=AccessTools.Method(manager,"BeginAcceptedExit");unload=AccessTools.Method(manager,"DoUnload");unloaded=AccessTools.Method(manager,"SceneManager_missionUnloaded");
     }
     internal void Start()
     {
         if(started)return;started=true;current=this;
         harmony.Patch(selection,postfix:new HarmonyMethod(typeof(CompanionPreview),nameof(Selection)));
         harmony.Patch(load,postfix:new HarmonyMethod(typeof(CompanionPreview),nameof(Briefing)));
+        harmony.Patch(exit,prefix:new HarmonyMethod(typeof(CompanionPreview),nameof(BeforeUnload)));
+        harmony.Patch(unload,prefix:new HarmonyMethod(typeof(CompanionPreview),nameof(BeforeUnload)));
+        harmony.Patch(unloaded,postfix:new HarmonyMethod(typeof(CompanionPreview),nameof(AfterUnload)));
     }
     internal void Stop(){if(started){current=null;harmony.UnpatchSelf();}}
     private static void Selection(object? __0)=>current?.Read(__0,"selected");
     private static void Briefing(object? __0)=>current?.Read(__0,"briefing");
+    private static void BeforeUnload()=>current?.beforeUnload();
+    private static void AfterUnload(){if(current is {} p){p.packet="mission-ended\n\n\n";p.afterUnload();}}
     private static string Text(object? s)=>Uri.EscapeDataString(s is string text && text.Length<=8192 ? text : "");
+    internal void LaunchState(string stage,CompanionScenario scenario)=>packet=stage+"\n"+Text(scenario.Title)+"\n"+Text(scenario.Description)+"\n"+Text(scenario.Path)+"\n"+scenario.Token;
+    internal void ClearLaunch(CompanionScenario scenario){if(packet.EndsWith("\n"+scenario.Token,StringComparison.Ordinal))packet="menu\n\n\n";}
     private void Read(object? item,string state)
     {
         try
