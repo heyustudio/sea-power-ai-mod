@@ -8,6 +8,7 @@ const actions:Record<string,string>={
   set_speed:'Set speed',set_height:'Set altitude',set_height_preset:'Set altitude',height_preset:'Set altitude',set_depth:'Set depth',depth_preset:'Set depth',
   emcon:'Set emissions control',set_emcon:'Set emissions control',release_route:'Release route',release_owned_task:'Release task',
   jam_point:'Jam area',launch_prepared_aircraft:'Authorize prepared launch',set_doctrine:'Set doctrine',
+  cease_fire:'Cease Fire',formation_cease_fire:'Formation Cease Fire',
 };
 export function actionLabel(id:string){const key=id.replaceAll('-','_');return actions[key]??key.replaceAll('_',' ').replace(/^./,letter=>letter.toUpperCase());}
 
@@ -39,6 +40,7 @@ const outcomes:Record<string,string>={
   native_setting_order_returned_check_observation:'Setting sent; check the next observation',native_speed_order_returned_not_motion_proof:'Speed ordered; movement not confirmed',
   native_prepared_launch_authorized_not_airborne:'Launch authorized; not yet airborne',native_aircraft_launch_queued_not_airborne:'Launch queued; not yet airborne',
   native_recovery_ordered_not_landed:'Recovery ordered; landing not confirmed',native_station_ordered_not_on_station:'Return to station ordered; arrival not confirmed',
+  native_cease_fire_order_returned_check_observation:'Cease Fire ordered; check the next observation',
   native_contact_request_admitted_not_launch:'Engagement accepted; launch not confirmed',native_contact_request_pending_not_launch:'Engagement pending; launch not confirmed',
   native_request_handed_off_not_launch_proof:'Handed off to game; launch not confirmed',native_route_absent_unconfirmed:'Route ended; completion not confirmed',
   native_route_finished_not_effect_proof:'Route finished; waypoint effects not confirmed',exact_native_route_absence_confirmed:'Route cleared',

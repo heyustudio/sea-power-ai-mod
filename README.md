@@ -36,7 +36,7 @@ With Sea Power closed, open **Live**, choose a stock scenario, and select **Laun
 
 During play, use the **AI Commander** switch in Live at any time. With AI off, the live map and recording continue, but commanders stop taking turns and **Message Theater** is unavailable. Turning AI off does not cancel orders already sent to Sea Power. Turn it back on to review the current situation without restarting the mission.
 
-When AI is on, use **Message Theater** to send instructions to the lead commander. To switch scenarios, exit the mission and start another in Sea Power; the companion reconnects automatically. **Settings** saves role and model preferences for the next mission.
+When AI is on, use **Message Theater** to send instructions to the lead commander. You can ask commanders to break off an attack with Cease Fire and keep aircraft on cover instead of recalling them. To switch scenarios, exit the mission and start another in Sea Power; the companion reconnects automatically. **Settings** saves role and model preferences for the next mission.
 
 Open **Mission briefing** using the icon beside the title in Live or in a replay that contains a briefing. The Live feed follows new messages until you scroll up; scroll back to the bottom to resume.
 

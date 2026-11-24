@@ -48,6 +48,8 @@ The legacy relative route does not copy its reference’s altitude. Immediate `s
 
 Immediate weapons posture, EMCON, and fitted sensor groups are unit-only. Native waypoint completion settings use the game's own scope and propagation. Formation mode, detach (including the leader), disband, join to an existing formation, and same-commander merge are exposed. Pattern/spacing, station edits, explicit leader swap, and editing inherited doctrine remain catalog-only.
 
+Cease Fire is separate from changing posture or releasing one owned engagement. The unit action uses the stock stop and Tight setting with formation propagation disabled. The formation action uses the stock no-recall path; it requires the current owned roster and can leave independent members or weapon guidance active. The bridge preserves the ordinary route when it observes only attack legs removed. Neither action orders recovery. See the [tool reference](COMMANDER_TOOL_REVIEW.md#take_action--one-immediate-order) for commander usage.
+
 ### Native waypoint planning
 
 - `plan_waypoints` inserts a bounded sequence of exact native tasks before the retained route without clearing it. A standalone leading attack can only use the stock append path when there is already a route, so begin with an approach leg when the new plan should precede existing work. A suffix edit leaves the active leg untouched. Exact task release, external route replacement, native finish, and actual weapon effects are distinct.

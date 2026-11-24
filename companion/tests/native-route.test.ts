@@ -17,14 +17,15 @@ test('intact formation receives native waypoint plans and separate immediate act
   const bridge=await fixtureBridge(live,dir,{native_settings:[{code:'native_route',known:true,value:'waypoint-v1'}]});
   const members=['leader','wing'],point={latitude_deg:4,longitude_deg:5},area={latitude_deg:4,longitude_deg:6};
   const unit=(actor_id:string,index:number)=>({actor_id,kind:1,formation_control:index===0?2:3,navigation:{availability:2},maximum_waypoints:1,
-    tactical_state:{formation_id:'formation-1',formation_leader_id:'leader',following_formation:false,native_actions:['set_doctrine','return_to_station']},
+    tactical_state:{formation_id:'formation-1',formation_leader_id:'leader',following_formation:false,
+      native_actions:['set_doctrine','return_to_station','cease_fire',...(index===0?['formation_cease_fire']:[])]},
     surface_weapons:{known:true,remaining_request_budget:4,entries:[{weapon_id:'weapon-1',available_rounds:4}]}});
   const snapshot={session_id:'link',scene_generation:1,execution_profile_id:'fixture-profile',snapshot_sequence:1,simulation_s:12,simulation_rate:1,contacts:[],own_units:members.map(unit)};
   await bridge.observation(snapshot);
   const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(p=>({id:p.model,reasoning:true}))});models.setProvider(fake.provider);
   const tool=(name:string,args:Parameters<typeof fauxToolCall>[1])=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-  let theaterCalls=0,taskCalls=0,partialRejected=false,landReceipt:Row|undefined;
-  fake.setResponses(Array.from({length:12},()=> (context,_,__,model)=>{
+  let theaterCalls=0,taskCalls=0,partialRejected=false,followerCeaseFireRejected=false,landReceipt:Row|undefined;
+  fake.setResponses(Array.from({length:16},()=> (context,_,__,model)=>{
     const last=context.messages.at(-1);
     if(model.id===defaults.theater.model){
       switch(theaterCalls++){
@@ -44,6 +45,10 @@ test('intact formation receives native waypoint plans and separate immediate act
        case 3:return tool('plan_waypoints',{op:'return_to_station',actor_id:'wing',link_id:'link'});
        case 4:return tool('take_action',{action:{op:'set_formation_mode',actor_id:'leader',link_id:'link',mode:'synchronized'}});
        case 5:return tool('plan_waypoints',{op:'release_route',actor_id:'leader',link_id:'link',route_id:'route-1'});
+       case 6:return tool('take_action',{action:{op:'formation_cease_fire',actor_id:'wing',link_id:'link'}});
+       case 7:followerCeaseFireRejected=last?.role==='toolResult'&&last.isError;return tool('take_action',{action:{op:'cease_fire',actor_id:'wing',link_id:'link'}});
+       case 8:return tool('take_action',{action:{op:'formation_cease_fire',actor_id:'leader',link_id:'link'}});
+       case 9:return tool('read_player_report',{});
       default:return fauxAssistantMessage('Executing the plan.');
     }
   }));
@@ -70,7 +75,15 @@ test('intact formation receives native waypoint plans and separate immediate act
       {...u,owned_tasks_known:true,cancel_own_task:{availability:2},owned_tasks:[{kind:1,task_id:'route-1'}]}:u)});
     await bridge.receipt({...mode,stage:8,reason_code:'native_setting_order_returned_check_observation'});
     const release=await nextCommand();assert.equal(release.kind,3);assert.equal(release.target_task_id,'route-1');
-    await bridge.receipt({...release,stage:9,task_id:'route-1',reason_code:'exact_native_route_absence_confirmed'});await done;
+    await bridge.receipt({...release,stage:9,task_id:'route-1',reason_code:'exact_native_route_absence_confirmed'});
+    const cease=await nextCommand();assert.equal(followerCeaseFireRejected,true);assert.equal(cease.setting_id,'cease-fire');
+    assert.equal(cease.actor_id,'wing');assert.equal(cease.formation_roster,undefined);
+    await bridge.receipt({...cease,stage:8,reason_code:'native_cease_fire_order_returned_check_observation'});
+    const formationCease=await nextCommand();assert.equal(formationCease.setting_id,'formation-cease-fire');
+    assert.equal(formationCease.actor_id,'leader');assert.deepEqual(formationCease.formation_roster,members);
+    await bridge.receipt({...formationCease,stage:8,reason_code:'native_cease_fire_order_returned_check_observation'});await done;
+    const reported=live.chat.find(r=>r.thread==='Surface'&&r.text==='read_player_report')?.data?.result.own_units;
+    assert.deepEqual(reported?.map((u:Row)=>u.available_actions.filter((op:string)=>op.endsWith('cease_fire'))),[['cease_fire','formation_cease_fire'],['cease_fire']]);
     assert.equal(live.chat.filter(r=>r.event==='agent_prompt'&&r.thread==='Surface').length,1);
   }finally{await commander.close();live.close();bridge.socket.destroy();await rm(dir,{force:true,recursive:true});}
 });

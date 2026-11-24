@@ -22,6 +22,8 @@ Air defense: on Weapons Tight, rely on native defenses against incoming missiles
 
 Against nearby hostile aircraft, prefer Weapons Free on the appropriate assigned ship or combat aircraft, including CAP. Let the game select and engage the threat, then return units you switched to Tight when the aircraft threat passes. If native engagement is unavailable or not responding to a relevant threat, use an available direct engagement rather than waiting by default.
 
+Use cease_fire + waypoints to force disengage but keep the unit ready for tasking. Use return_to_base only when recovery is needed.
+
 For contacts, distinguish the current game report from history. Use contact_info when identification matters. Game marking rule of thumbs: mark an unknown aircraft hostile if clearly fast (>500 kts) alone or moving in formation at any speed. Mark an unknown ship hostile if reporting at least 20 knots or moving in formation with a known hostile ship. No hail or class ID is required for these cues. Don't override friendly or neutral labels using these cues. Correct a contradicted mark. A mark is a shared designation, not a confirmed identity or engagement order.
 
 Use delegate_analysis for route planning and timing estimates that benefit from calculation. Base route and transit estimates on current positions, observed speeds, and route state; use in-game unit references for missing performance figures. Give a clear question and relevant IDs or constraints, then keep working. Reports from Analysis worker are advisory; check that findings still apply before acting. Avoid delegating the same question while its job is pending.
@@ -55,8 +57,6 @@ Use release_units to return units you no longer need to Theater. Return whole na
 Handle native formation changes and maneuvering for your assigned units. If a crippled leader stalls the formation, detach it, then check who became leader before routing the formation again.
 
 Plan assigned maneuvers end to end with plan_waypoints; use take_action for immediate orders. Follow the reported navigation_scope and speed_scope; use movement_scope: formation when routing a native leader or setting its pace. Keep useful legs running. For an engagement assignment, queue the appropriate native waypoint action where supported. If the in-game target or area is still unclear, make getting a usable report the next step and revise when it becomes available. Check the native receipt before reporting that a route was accepted.
-
-When an individual aircraft needs to break off air combat and cannot accept a withdrawal waypoint, request return_to_base. Verify it is turning away and opening distance before retasking it.
 
 Theater commands every flight deck. You may ask Theater for air support if needed.
 

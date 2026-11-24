@@ -86,9 +86,74 @@ internal static class NativeRouteChecks
             ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(combined)).OwnUnits[0].PlatformControls!.Waypoints!.Length==9,
             "stock plus owned queue can exceed the eight-leg command bound without disconnecting the wire");
         RecoveryAndFormation();
+        CeaseFire();
         LandIntersections();
         SonobuoyLine();
         Console.WriteLine("Native waypoint queue passed (authored formation, fitted attack, detected-only area, suffix edit, exact cleanup and land rejection).");
+    }
+
+    private static void CeaseFire()
+    {
+        var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();var group=new SeaPower.UnitFormation();
+        var lead=new SeaPower.Aircraft {_weaponStatus=SeaPower.ObjectBase.WeaponStatus.Free};
+        var wing=new SeaPower.Aircraft {_weaponStatus=SeaPower.ObjectBase.WeaponStatus.Free};
+        group.AddUnit(lead,true);group.AddUnit(wing,false);side._taskforceUnits.Add(lead);side._taskforceUnits.Add(wing);
+        var game=Assembly.GetExecutingAssembly();var source=new NativePlayerObservationSource(game,"cease-fire-test",allowSurfaceCommands:true,
+            surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode,companionIdentity:new CompanionMatchIdentity());
+        var nav=new NativeSurfaceNavigation(game,source,true);var stores=new NativeSurfaceEngagement(game,source);
+        var controls=new NativePlatformControls(game,source);
+        Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,(_,_)=>true),"cease fire profile armed");
+        var broker=new SurfaceCommandBroker(nav,stores,controls:controls);long wall=1000;
+        ObservationEnvelope Capture()
+        {
+            var row=source.Capture(wall).Observation!;controls.ProjectCapabilities(row);nav.ProjectCapabilities(row);
+            stores.ProjectCapabilities(row);broker.Retain(row,wall);wall+=10;return row;
+        }
+        CommandFeedback Apply(CommandEnvelope command)
+        {
+            var queued=broker.Submit(ContractJson.Encode(command),wall-9);if(queued.Stage==FeedbackStage.Rejected)return queued;
+            Check(broker.ApplyNext(wall-8)&&broker.TryTakeFeedback(out _),"cease fire command applied");
+            return broker.Submit(ContractJson.Encode(command),wall-7);
+        }
+        var s=Capture();string leader=s.OwnUnits[0].ActorId,member=s.OwnUnits[1].ActorId;
+        bool Advertises(OwnUnitObservation unit,string action)=>unit.TacticalState?.NativeActions is string[] actions&&Array.Exists(actions,a=>a==action);
+        Check(Advertises(s.OwnUnits[0],"formation_cease_fire")&&Advertises(s.OwnUnits[1],"cease_fire")&&
+            !Advertises(s.OwnUnits[1],"formation_cease_fire"),"only the leader advertises formation Cease Fire");
+        var route=SurfaceCommandBrokerChecks.Command(s,"fire-route");route.Waypoints=null;route.MovementScope=MovementScope.Formation;
+        var point=new GeoPoint{LatitudeDegrees=31,LongitudeDegrees=41};route.FormationRoster=new[]{leader,member};
+        route.RouteLegs=new[]{new NativeRouteLeg{Point=point},new NativeRouteLeg{Point=point,Attack=new NativeWaypointAttack{Point=point,Radius=5}}};
+        Check(Apply(route).Stage==FeedbackStage.TaskAdmitted,"air formation attack plan admitted");
+        var retained=lead._userRoot.outConnections[0];
+        CommandEnvelope Stop(string id,string actor,bool formation,string[]? roster=null)
+        {
+            var order=SurfaceCommandBrokerChecks.Command(s,id);order.ActorId=actor;order.Kind=CommandKind.SetPlatformSetting;order.Waypoints=null;
+            order.NavigationPolicy=NavigationPolicy.Unspecified;order.SettingId=formation?"formation-cease-fire":"cease-fire";
+            order.SettingValue="start";order.FormationRoster=roster;return order;
+        }
+        Check(Apply(Stop("unit-stop",member,false)).Stage==FeedbackStage.Completed&&wing.LastCeaseFire==(false,true,false,true,false,true)&&
+            wing._weaponStatus==SeaPower.ObjectBase.WeaponStatus.Tight&&lead.LastCeaseFire==null&&lead._userRoot.outConnections.Count==2,
+            "unit cease fire applies only to the addressed aircraft");
+        Check(Apply(Stop("missing-roster",leader,true)).Stage==FeedbackStage.Rejected&&
+            Apply(Stop("partial-roster",leader,true,new[]{leader})).ReasonCode=="formation_changed", "formation order requires the exact roster");
+        group.Stations.Add(new SeaPower.Station{UnitObject=new SeaPower.Aircraft{Owned=false,Formation=group}});
+        Check(Apply(Stop("foreign-member",leader,true,new[]{leader,member})).Stage==FeedbackStage.Rejected&&group.LastCeaseFire==null,
+            "new foreign member blocks formation Cease Fire before native dispatch");
+        group.Stations.RemoveAt(2);
+        wing.StateMachine.CurrentState=new AircraftStates.AdvancedMissileEvasion();
+        Check(Apply(Stop("evading",leader,true,new[]{leader,member})).Stage==FeedbackStage.Rejected&&group.LastCeaseFire==null,
+            "main thread rejects when any member has started evading since the cited snapshot");
+        var evading=Capture();Check(!Advertises(evading.OwnUnits[0],"formation_cease_fire")&&!Advertises(evading.OwnUnits[1],"cease_fire"),"evading aircraft suppress relevant capabilities");
+        wing.StateMachine.CurrentState=new AircraftStates.Loitering();s=Capture();
+        UnityEngine.Input.Shift=true;
+        try {Check(Apply(Stop("shift",leader,true,new[]{leader,member})).Stage==FeedbackStage.Rejected,"no native recall via Shift");}
+        finally {UnityEngine.Input.Shift=false;}
+        group.MakeUnitActIndependently(wing);wing.LastCeaseFire=null;
+        Check(Apply(Stop("formation-stop",leader,true,new[]{leader,member})).Stage==FeedbackStage.Completed&&group.LastCeaseFire==(false,false)&&
+            lead._weaponStatus==SeaPower.ObjectBase.WeaponStatus.Free&&wing.LastCeaseFire==null,
+            "stock no-recall path leaves weapons posture and independently maneuvering wing alone");
+        broker.PollNative();
+        Check(lead._userRoot.outConnections.Count==1&&ReferenceEquals(lead._userRoot.outConnections[0],retained)&&
+            lead.CurrentOrder.Value!.OrderType!=SeaPower.Order.Type.ReturnToBase,"a removed attack waypoint does not retire ordinary navigation or order recovery");
     }
 
     private static void SonobuoyLine()

@@ -179,6 +179,9 @@ public sealed class SurfaceCommandBroker
                 if (ownedEngagement.SceneGeneration==command.SceneGeneration && ownedEngagement.CanRelease) context.ActorOwnedTaskIds.Add(ownedEngagement.TaskId);
             }
         }
+        if (command.Kind==CommandKind.SetPlatformSetting && command.SettingId is "cease-fire" or "formation-cease-fire")
+            context.PlatformCommand=current.Actors.TryGetValue(command.ActorId,out var advertised) &&
+                advertised.TacticalState?.NativeActions is string[] actions && Array.IndexOf(actions,command.SettingId.Replace('-','_'))>=0;
         return context;
     }
     private static CommandFeedback Outcome(CommandEnvelope command,FeedbackStage stage,string reason,double simulation,string? task=null)=>
@@ -252,6 +255,11 @@ public sealed class SurfaceCommandBroker
             double simulation=current.Simulation;
             if (rejection==null && !native.CheckCommandBoundary(command,out simulation,out string boundaryReason)) rejection=boundaryReason;
             if (rejection!=null) result=Outcome(command,FeedbackStage.Rejected,rejection,simulation);
+            else if (command.Kind==CommandKind.SetPlatformSetting && command.SettingId is "cease-fire" or "formation-cease-fire")
+            {
+                bool ok=native.TryCeaseFire(command,out string reason);
+                result=Outcome(command,ok?FeedbackStage.Completed:FeedbackStage.Rejected,reason,simulation);
+            }
             else if (command.Kind==CommandKind.SetPlatformSetting && command.SettingId is "formation-mode" or "detach-formation" or "disband-formation" or "join-formation" or "merge-formation")
             {
                 bool ok=native.TryFormationOrder(command,out string reason);

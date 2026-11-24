@@ -186,6 +186,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       if(modern&&(u.navigation_scope||raw?.native_route?.length))actions.push('plan_waypoints');
       if(modern&&u.formation.id)actions.push('detach_formation',...(u.formation.role==='leader'?['set_formation_mode','disband_formation','merge_formation']:[]));
       if(modern&&u.formation.role==='independent')actions.push('join_formation');
+      if(modern&&raw.tactical_state?.native_actions?.includes('cease_fire'))actions.push('cease_fire');
+      if(modern&&u.formation.role==='leader'&&raw.tactical_state?.native_actions?.includes('formation_cease_fire'))actions.push('formation_cease_fire');
        if(modern&&canOrderRefuel(raw))actions.push('refuel');
       if(modern&&u.available_actions.includes('release_owned_task')){
         if(raw.owned_tasks?.some((t:Row)=>[4,5].includes(t.kind)))actions.push('release_engagement');
@@ -366,7 +368,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const registry=createRegistry();
   const readTools=defineExtension({name:'player-read',tools:[inspect,changes,inspectContact,lookupReference,routeStatus]});registry.install(readTools);
   const immediate=[radio,mark,visual,jam,cancelAction,speed,vertical,silent,doctrine,emcon,mast,sensorPower,radar,sonar,buoyMode,tow,standby,prepared,cancelLaunch,engage];
-  const takeAction=defineTool({name:'take_action',description:'Apply one immediate native action. Use flight_deck.commander for launch orders and pending launch cancellation. Formation controls can change routes: detach a member (including the leader), join an independent unit to a leader, or merge two formations you command. Use current IDs and advertised choices.',parameters:obj({action:union([
+  const takeAction=defineTool({name:'take_action',description:'Apply one immediate native action. cease_fire clears the unit’s attack work, including attack waypoints, stops offensive jamming and laser guidance, and sets Weapons Tight. formation_cease_fire addresses the leader and stops the native formation attack without recall; independent members may continue. Neither orders recovery or a withdrawal course. Use release_engagement for one exact owned engagement. Use flight_deck.commander for launch orders and pending launch cancellation. Formation controls can change routes: detach a member (including the leader), join an independent unit to a leader, or merge two formations you command. Use current IDs and advertised choices.',parameters:obj({action:union([
     obj({op:lit('radio_identify'),...unitArgs,track_ids:arr(str(),{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),
     obj({op:lit('mark_contact'),...unitArgs,track_id:str(),affiliation:oneOf(knownAffiliations)}),obj({op:lit('visual_identify'),...unitArgs,track_id:str()}),
     obj({op:lit('jam_point'),...unitArgs,destination:pointRef}),obj({op:lit('cancel_action'),...unitArgs,action:oneOf(['visual_identify','jam'])}),
@@ -381,10 +383,16 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     obj({op:oneOf(['launch_prepared_aircraft','cancel_pending_launch']),...unitArgs,launch_id:str()}),
     obj({op:lit('engage_target'),...unitArgs,order:targetOrder}),obj({op:lit('launch_weapon'),...unitArgs,weapon_id:str()}),
     obj({op:lit('release_engagement'),...unitArgs,task_id:str()}),
+    obj({op:oneOf(['cease_fire','formation_cease_fire']),...unitArgs}),
     obj({op:lit('set_formation_mode'),...unitArgs,mode:oneOf(['local','follow_leader','synchronized'])}),
     obj({op:oneOf(['detach_formation','disband_formation']),...unitArgs}),
     obj({op:oneOf(['join_formation','merge_formation']),...unitArgs,leader_id:str()}),
   ])}),replay:'unsafe',execute:async({action},api,context)=>{
+    if(action.op==='cease_fire'||action.op==='formation_cease_fire')return assignedOrder(api.conversationId,'take_action',action,name=>{
+      if(action.op==='cease_fire')return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,setting_id:'cease-fire',setting_value:'start'});
+      const roster=formationMembers(fresh(),action.actor_id);if(!roster)throw Error('Current native formation required');
+      return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,setting_id:'formation-cease-fire',setting_value:'start',formation_roster:roster});
+    });
     if('leader_id' in action)return assignedOrder(api.conversationId,'take_action',action,name=>{
       const s=fresh(),target=formationMembers(s,action.leader_id),origin=formationMembers(s,action.actor_id);
       if(!nativeRoutesAvailable(live.profile)||!target||target.includes(action.actor_id)||

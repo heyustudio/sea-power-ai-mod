@@ -10,7 +10,7 @@ const contactBook:{fields:ContactField[]}=JSON.parse(await readFile(new URL('../
 const tools=new Map<string,string>();
 for(const id of ['set_speed','set_height','set_depth','silent_running','set_weapon_posture','set_emcon','set_submarine_mast','set_sensor_power','set_radar_role','set_sonar_mode','set_towed_array','radio_identify','mark_contact','visual_identify','cancel_platform_action','jam_point','launch_aircraft','launch_prepared_aircraft','cancel_pending_launch','attack','engage_contact','engage_estimate','engage_point','launch_weapon'])tools.set(id,'take_action');
 for(const id of ['navigate','relative_route','configure_waypoint','attack_at_waypoint','auto_attack_area_at_waypoint','drop_sonobuoy_at_waypoint','aerial_refuel','route_loop'])tools.set(id,'plan_waypoints');
-for(const id of ['change_formation_membership','disband_formation','set_formation_control_mode','release_engagement'])tools.set(id,'take_action');
+for(const id of ['change_formation_membership','disband_formation','set_formation_control_mode','release_engagement','cease_fire','formation_cease_fire'])tools.set(id,'take_action');
 for(const id of ['return_to_station','return_to_base','release_waypoint'])tools.set(id,'plan_waypoints');
 tools.set('sonobuoy_line','plan_waypoints');
 tools.set('set_sonobuoy_mode','take_action');

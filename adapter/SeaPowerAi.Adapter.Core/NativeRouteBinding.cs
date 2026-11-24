@@ -12,6 +12,8 @@ public sealed partial class NativeSurfaceNavigation
     {
         private readonly Type attackType;
         private readonly MethodInfo append,appendLast,attack,unityToNm,detach,disband,addMember,canJoin,feetToUnity,canRefuel,setOrder;
+        private readonly MethodInfo unitCeaseFire,formationCeaseFire,setWeaponStatus,shiftKey;
+        private readonly object tight;
         private readonly Type aircraft,refuelSystem;
         private readonly object refuel;
         private readonly Member aircraftInFlight,parameters,equipment,canTanker,canReceive,currentOrder,orderValue,orderType;
@@ -38,6 +40,12 @@ public sealed partial class NativeSurfaceNavigation
             feetToUnity=utils.GetMethod("heightInFeetToUnity",new[]{typeof(float)}) ?? throw new MissingMethodException("native_waypoint_height_scale");
             var group=Bind(actor,"Formation").ValueType;
             stations=Bind(group,"Stations");leaderStation=Bind(group,"LeaderStation");stationUnit=Bind(leaderStation.ValueType,"UnitObject");mode=Bind(group,"SelectedControlMode");
+            unitCeaseFire=actor.GetMethod("CeaseFire",new[]{typeof(bool),typeof(bool),typeof(bool),typeof(bool),typeof(bool),typeof(bool)}) ?? throw new MissingMethodException("native_unit_cease_fire");
+            formationCeaseFire=group.GetMethod("CeaseFire",new[]{typeof(bool),typeof(bool)}) ?? throw new MissingMethodException("native_formation_cease_fire");
+            var posture=Bind(actor,"_weaponStatus").ValueType;
+            setWeaponStatus=actor.GetMethod("SetWeaponStatus",new[]{posture,typeof(bool)}) ?? throw new MissingMethodException("native_weapons_posture");tight=Enum.Parse(posture,"Tight");
+            var input=game.GetType("UnityEngine.Input")??Type.GetType("UnityEngine.Input, UnityEngine.InputLegacyModule",false);
+            shiftKey=input?.GetMethod("GetKey",new[]{typeof(string)}) ?? throw new MissingMethodException("native_shift_modifier");
             detach=group.GetMethod("DetachUnit",new[]{actor}) ?? throw new MissingMethodException("native_formation_detach");
             disband=Require(group,"Disband");
             addMember=group.GetMethod("AddUnit",new[]{actor,typeof(bool)})!;
@@ -69,6 +77,14 @@ public sealed partial class NativeSurfaceNavigation
         public void SetMode(object group,string value)=>mode.Write(group,Enum.ToObject(mode.ValueType,value switch {"local"=>0,"follow_leader"=>1,_=>2}));
         public void Detach(object group,object actor)=>detach.Invoke(group,new[]{actor});
         public void Disband(object group)=>disband.Invoke(group,null);
+        public bool ShiftHeld()=>Equals(shiftKey.Invoke(null,new object[]{"left shift"}),true)||Equals(shiftKey.Invoke(null,new object[]{"right shift"}),true);
+        public void CeaseUnitFire(object actor)
+        {
+            // Same stop as the unit menu, except no alert or implicit formation propagation.
+            unitCeaseFire.Invoke(actor,new object[]{false,true,false,true,false,true});
+            setWeaponStatus.Invoke(actor,new[]{tight,(object)false});
+        }
+        public void CeaseFormationFire(object group)=>formationCeaseFire.Invoke(group,new object[]{false,false}); // No recall or alert.
         public void Join(object group,object unit)=>addMember.Invoke(group,new[]{unit,(object)false});
         public bool CanJoin(object member,object leader)=>(bool)canJoin.Invoke(null,new[]{member,leader})!;
         public bool IsAirborne(object unit)=>aircraft.IsInstanceOfType(unit)&&(bool)aircraftInFlight.Read(unit)!;
@@ -78,7 +94,7 @@ public sealed partial class NativeSurfaceNavigation
         public void Refuel(object receiver,object tanker)=>setOrder.Invoke(receiver,new[]{refuel,tanker,(object)false});
         public bool Refueling(object receiver)=>currentOrder.Read(receiver) is object value&&orderValue.Read(value) is object order&&Equals(orderType.Read(order),refuel);
         public IEnumerable Stations(object group)=>(IEnumerable)stations.Read(group)!;
-        public object? StationUnit(object station)=>stationUnit.Read(station);
+        public object? StationUnit(object? station)=>station==null?null:stationUnit.Read(station);
         public object? Leader(object group)=>leaderStation.Read(group) is object station?StationUnit(station):null;
         public object? Target(object vehicle)=>plotTarget.Read(vehicle);
         public object? WaypointPosition(object task)=>waypointPosition.Read(task);
