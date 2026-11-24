@@ -19,7 +19,7 @@ export class Cinematic extends EventEmitter{
   }
   private send(){this.link?.send({on:this.prefs.enabled,epoch:this.epoch,shot:this.prefs.enabled?this.editor.shot:null});}
   private log(stage:string,details:Row={}){this.live.recordDirector?.({stage,epoch:this.epoch,...details});}
-  private issue(shot:CinemaShot|undefined,source:string,at?:number){if(shot){this.log('proposed',{id:shot.id,reason:shot.reason,subject:shot.subject,move:shot.move,source,native_simulation_s:at});this.send();}}
+  private issue(shot:CinemaShot|undefined,source:string,at?:number){if(shot){this.log('proposed',{id:shot.id,reason:shot.reason,subject:shot.subject,other:shot.other,move:shot.move,source,native_simulation_s:at});this.send();}}
   private reset(){this.editor=new FilmEditor();this.subject='';}
   private drop(){this.link?.close();this.link=undefined;this.online=false;this.session='';this.epoch++;this.reset();this.notify();}
   private state=()=>{if(this.session&&(!this.live.state.session||this.live.state.session!==this.match))this.drop();};
@@ -32,7 +32,8 @@ export class Cinematic extends EventEmitter{
   private nativeEvent(r:Row){if(r.kind==='toggle'){void this.set({enabled:!this.prefs.enabled}).catch(()=>{});return;}
     if(!this.prefs.enabled)return;
     const now=performance.now()/1000,at=Number.isFinite(r.at)?r.at:undefined;
-    if(r.kind==='beat'&&this.live.snapshot?.simulation_rate){this.issue(this.editor.native(r.subject,r.reason,now,r.sequence),'native_event',at);return;}
+    if(r.kind==='beat'&&this.live.snapshot?.simulation_rate){this.issue(this.editor.native(r.subject,r.reason,now,r.sequence,r.other),'native_event',at);return;}
+    if(r.kind==='detail'&&this.live.snapshot?.simulation_rate&&typeof r.subject==='string'&&typeof r.other==='string'){this.issue(this.editor.detail(r.subject,r.reason,r.other,now),'native_effect',at);return;}
     if(r.kind==='shot'){this.log('camera',{id:r.id??null,subject:r.subject??null,result:r.reason||'status',description:String(r.text??'').slice(0,120),native_simulation_s:at});
       if(r.id&&r.id!==this.editor.shot?.id)return;if(r.reason==='applied'||r.reason==='last_position')this.editor.applied(r.id,now);
       this.subject=String(r.text??'').slice(0,120);this.notify();}
