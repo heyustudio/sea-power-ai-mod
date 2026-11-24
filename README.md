@@ -44,6 +44,8 @@ Event shots hold for at least **10 real seconds**; roster shots hold for at leas
 
 For ships the Free camera can sit low alongside the hull (**hull-close**), look down and pan from fore to aft (**deck-rake**), or let the ship sail past. Both close-ups scale to the ship’s length and can frame a stationary hull. Wake, bow and wide shots give the viewer the whole ship again. The editor chooses among suitable angles using the last two acquired views, including native fallbacks. Related cuts retain the same side. Aircraft get planted fly-bys, tight side tracking, rear-quarter chases, and stock Flyby. A close, fast aircraft pass can buffet the camera when the game’s **Camera Shake** setting is on.
 
+On a planted aircraft fly-by the lens zooms **in**, from 23° to 10° vertical field of view at the expected crossing. It stays tight as the plane recedes. Stock Flyby also tightens to 10°. These are the default lenses, with no playground trim needed.
+
 When the evidence supports it, the director can film a contact's observing platform before revealing the contact, frame a launch wide and then an owned missile side-on with room for its trail, stay with the ship that intercepted a reported inbound, or frame deck approach, a buoy drop line, surfacing or mast deployment, confirmed tanker transfer, and a unit settling into formation.
 
 During a lull, a confirmed waypoint arrival can move the camera to the arriving unit. Once an aircraft arrival is filmed, allow 30 wall seconds before another aircraft arrival. Repeated arrivals of the same known flight remain one passage until 75 seconds of quiet. Other events and the roster keep their usual timing.

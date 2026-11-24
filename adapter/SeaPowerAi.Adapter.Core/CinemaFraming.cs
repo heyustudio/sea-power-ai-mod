@@ -8,7 +8,8 @@ public static class CinemaFraming
     private static float Clamp(float v,float min,float max)=>Math.Max(min,Math.Min(max,v));
     private static float Ease(float t){t=Clamp(t,0,1);return t*t*(3-2*t);}
 
-    public static bool Pass(bool air,float knots,double rate,int side,out (float Ahead,float Across,float LookAhead) frame)
+    public const float TelephotoFov=10, AirPanResponse=.035f, AirPanSpeed=90, AirPitchSpeed=65;
+    public static bool Pass(bool air,float knots,double rate,int side,out (float Ahead,float Across,float LookAhead) frame,float aircraftLengthM=0)
     {
         frame=default;
         var speed=Math.Abs(knots)*rate;
@@ -16,8 +17,12 @@ public static class CinemaFraming
         if(!(speed>=(air?40:4)&&speed<=(air?1800:260)))return false;
         float travel=(float)(speed/3600);
         var ahead=Clamp(travel*(air?3.5f:6f),air?.14f:.018f,air?1.6f:.40f);
-        var across=Clamp(travel*(air?2.3f:1.75f),air?.16f:.065f,air?1.1f:.22f);
-        frame=(ahead,(side<0?-1:1)*across,Math.Min(across*.18f,travel*.65f));return true;
+        var across=air?Clamp(travel*1.3f,.12f,.72f):Clamp(travel*1.75f,.065f,.22f);
+        // A long lens makes lead room expensive. Back the tripod away for larger airframes,
+        // and aim near the fuselage rather than at the open sky ahead of it.
+        if(air&&aircraftLengthM>0&&aircraftLengthM<=150)across=Math.Max(across,10*aircraftLengthM/1852);
+        var lead=air?Math.Min(across*.022f,travel*.07f):Math.Min(across*.18f,travel*.65f);
+        frame=(ahead,(side<0?-1:1)*across,lead);return true;
     }
 
     public static (float Yaw,float Pitch,float Distance) Chase(float seconds,int side)
@@ -59,10 +64,10 @@ public static class CinemaFraming
         private Lens(float start,float end,float delay=0,float duration=0){this.start=start;this.end=end;this.delay=delay;this.duration=duration;
             from=1/Math.Tan(start*Math.PI/360);to=1/Math.Tan(end*Math.PI/360);}
         public static Lens For(string move,float passSeconds=4)=>move switch {
-            "hull-close"=>new Lens(42,34,.8f,5), "deck-rake"=>new Lens(34,34),
-            "wake"=>new Lens(46,59,1,8), "wide"=>new Lens(60,60), "pair"=>new Lens(58,58),
+            "hull-close"=>new Lens(42,25,.8f,5), "deck-rake"=>new Lens(28,28),
+            "wake"=>new Lens(46,66,1,8), "wide"=>new Lens(60,60), "pair"=>new Lens(58,58),
             "bow"=>new Lens(50,35,1,7),
-            "fly-by"=>new Lens(29,48,.25f,Clamp(passSeconds-.25f,1,12)), "sail-by"=>new Lens(48,58,.5f,Clamp(passSeconds-.5f,2,16)), "pass"=>new Lens(50,50),
+            "fly-by"=>new Lens(23,TelephotoFov,0,Clamp(passSeconds,.5f,16)), "sail-by"=>new Lens(48,58,.5f,Clamp(passSeconds-.5f,2,16)), "pass"=>new Lens(25,TelephotoFov,0,2.5f),
             "tracking"=>new Lens(34,34), "trail"=>new Lens(38,46,2,7), "weapon-profile"=>new Lens(36,36),
             "launch-wide"=>new Lens(53,61,.5f,4), "push"=>new Lens(52,34,1,7),
             "aftermath"=>new Lens(48,58,2,7), "waterline"=>new Lens(42,42), _=>new Lens(46,46)
