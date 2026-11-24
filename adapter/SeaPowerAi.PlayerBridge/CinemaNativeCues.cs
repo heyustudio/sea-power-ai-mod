@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using HarmonyLib;
 using SeaPower;
 using SeaPowerAi.Adapter.Core;
+using UnityEngine;
 
 namespace SeaPowerAi.PlayerBridge;
 
@@ -18,6 +20,7 @@ internal sealed class CinemaNativeCues
     private readonly CinemaCamera camera;
     private readonly FieldInfo owner=AccessTools.Field(typeof(BaseSystem),"_baseObject"),deck=AccessTools.Field(typeof(FlightDeckTask),"_flightDeck");
     private readonly Dictionary<Type,FieldInfo> tasks=new Dictionary<Type,FieldInfo>();
+    private readonly ConditionalWeakTable<object,object> filmedFinals=new ConditionalWeakTable<object,object>();
     private readonly Dictionary<WeaponBase,CinemaLink.Lock> locks=new Dictionary<WeaponBase,CinemaLink.Lock>();
     private readonly List<WeaponBase> expired=new List<WeaponBase>();
     private bool locksChanged;private float nextLockCheck;
@@ -32,19 +35,25 @@ internal sealed class CinemaNativeCues
             var original=AccessTools.DeclaredMethod(type,method);if(original==null)return;var patch=new HarmonyMethod(typeof(CinemaNativeCues),callback);
             if(il)harmony.Patch(original,transpiler:patch);else harmony.Patch(original,postfix:patch);
         }catch(Exception e) when(!(e is OutOfMemoryException)){/* An optional cue must not disable camera or command execution. */}}
-        foreach(var type in new[]{typeof(Approach),typeof(HelicopterLanding),typeof(VTOL_Landing),typeof(PlaneTakeOff),typeof(STOLTakeOff)}){
+        foreach(var type in new[]{typeof(PlaneTakeOff),typeof(STOLTakeOff)}){
             if(AccessTools.Field(type,"_flightDeckTask") is FieldInfo field){tasks[type]=field;
-                if(type==typeof(PlaneTakeOff)||type==typeof(STOLTakeOff))Patch(type,"onFixedUpdate",nameof(RollStarted),true);
-                else Patch(type,"onEnter",nameof(DeckStateEntered));}
+                Patch(type,"onFixedUpdate",nameof(RollStarted),true);}
         }
+        Patch(typeof(Approach),"onUpdate",nameof(FixedWingFinal));
+        foreach(var type in new[]{typeof(HelicopterLanding),typeof(VTOL_Landing)})Patch(type,"onFixedUpdate",nameof(VerticalFinal));
+        foreach(var type in new[]{typeof(Approach),typeof(HelicopterLanding),typeof(VTOL_Landing)})Patch(type,"onExit",nameof(EndFinal));
         Patch(typeof(Projectile),"fire",nameof(GunDischarged));
         Patch(typeof(CIWS),"CtrateTraces",nameof(TracerEmitted));
         Patch(typeof(SeekerBase),"update",nameof(SeekerUpdated));
+        // Capture the final fix before stock WeaponBase cleanup deselects and pools the missile.
+        try{harmony.Patch(AccessTools.DeclaredMethod(typeof(Missile),"destroyObject"),prefix:new HarmonyMethod(typeof(CinemaNativeCues),nameof(MissileEnding)));}
+        catch(Exception e) when(!(e is OutOfMemoryException)){}
         Patch(typeof(SupplySystem),"TransferAerialFuel",nameof(FuelTransferred));
         Patch(typeof(SensorUtils),"CheckClassificationOrIdentification",nameof(IdentifyWritten),true);
     }
     internal void Stop(){if(!installed)return;if(ReferenceEquals(active,this))active=null;installed=false;harmony.UnpatchSelf();}
     private static CinemaNativeCues? Here()=>active is {} p&&p.thread==Thread.CurrentThread.ManagedThreadId&&p.camera.AcceptsDetails?p:null;
+    private static void MissileEnding(Missile __instance){try{Here()?.camera.MissileEnding(__instance);}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     private string? Owned(object? candidate)=>candidate is ObjectBase o&&o!=null?source.CinemaActorId(o):null;
 
     // onEnter actually sets velocity to zero. The fixed update starts the stroke/roll once.
@@ -57,8 +66,26 @@ internal sealed class CinemaNativeCues
     private static void DeckStateEntered(object __instance){try{if(Here() is {} p&&p.tasks.TryGetValue(__instance.GetType(),out var field)&&field.GetValue(__instance) is FlightDeckTask t&&
         t.Vehicle is ObjectBase aircraft&&aircraft!=null&&!aircraft.IsDestroyed&&!aircraft.IsDespawned&&
         p.Owned(aircraft) is string receiver&&p.deck.GetValue(t) is object d&&p.owner.GetValue(d) is ObjectBase platform&&p.Owned(platform) is string host){
-            if(aircraft is Aircraft plane&&(__instance is PlaneTakeOff||__instance is STOLTakeOff))p.camera.Departure(receiver,plane,platform,host);else p.camera.Detail("approach",host,receiver);}
+            if(aircraft is Aircraft plane)p.camera.Departure(receiver,plane,platform,host);}
     }catch(Exception e) when(!(e is OutOfMemoryException)) {}}
+    // Stock Approach.onUpdate steers to the assigned recovery point on its final waypoint.
+    // Compare the same transformed wheel pivot and deck point as Approach.IsFinished, while still airborne.
+    private static void FixedWingFinal(Approach __instance,int ____numberOfWaypoints,bool ____vtolLanding,FlightDeckTask ____flightDeckTask){try{
+        if(____vtolLanding||____numberOfWaypoints>1||Here() is not {} p||p.filmedFinals.TryGetValue(__instance,out _)||
+            ____flightDeckTask.Vehicle is not Aircraft a||a==null||a._taskforce!=Globals._playerTaskforce||a._obp==null||____flightDeckTask._recoveryPoint is not {} point||____flightDeckTask._flightDeck?._baseObject is not {} host)return;
+        var gap=a.transform.TransformPoint(a._obp._onGroundPivot)-host.transform.TransformPoint(point._position);
+        if(NearFinal(gap,a.getVelocityInKnots(),false))p.ReportFinal(__instance,____flightDeckTask);
+    }catch(Exception e) when(!(e is OutOfMemoryException)) {}}
+    // Both vertical states move in host-local space toward their own gear-corrected end position.
+    private static void VerticalFinal(object __instance,bool ___hasLanded,Vector3 ____currentPosition,Vector3 ____endPosition,float ____currentlandingSpeedKnots,FlightDeckTask ____flightDeckTask){try{
+        if(!___hasLanded&&Here() is {} p&&!p.filmedFinals.TryGetValue(__instance,out _)&&NearFinal(____currentPosition-____endPosition,____currentlandingSpeedKnots,true))p.ReportFinal(__instance,____flightDeckTask);
+    }catch(Exception e) when(!(e is OutOfMemoryException)) {}}
+    private static bool NearFinal(Vector3 gap,float speed,bool vertical){float y=gap.y;gap.y=0;return CinemaFraming.ShortFinal(Utils.unityHeightToMeter(gap.magnitude),Utils.unityHeightToMeter(y),speed,vertical);}
+    private void ReportFinal(object state,FlightDeckTask task){
+        if(task.Vehicle is ObjectBase a&&a!=null&&!a.IsDestroyed&&!a.IsDespawned&&Owned(a) is string receiver&&Owned(task._flightDeck?._baseObject) is string host){
+            filmedFinals.Add(state,state);camera.Detail("short-final",host,receiver);}
+    }
+    private static void EndFinal(object __instance)=>active?.filmedFinals.Remove(__instance);
     // Projectile.fire is called after the barrel creates the round; CtrateTraces appends an emitted CIWS tracer.
     private static void GunDischarged(ObjectBase ____launchPlatform){try{if(Here() is {} p&&p.Owned(____launchPlatform) is string actor)p.camera.Detail("gunfire",actor);}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     private static void TracerEmitted(ObjectBase ____baseObject){try{if(Here() is {} p&&p.Owned(____baseObject) is string actor)p.camera.Detail("gunfire",actor);}catch(Exception e) when(!(e is OutOfMemoryException)) {}}

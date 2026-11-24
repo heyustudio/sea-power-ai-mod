@@ -23,7 +23,7 @@ export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promi
     if(s?.event==='cinematic_director'){
       const f=scene?.frames.at(-1);if(!scene||!f||!f.rate||s.snapshot_sequence!==lastSeq)continue;
       const sim=finite(s.native_simulation_s)??f.sim,now=f.time;
-      if(s.stage==='cue'&&['gunfire','roll','approach'].includes(s.reason)&&typeof s.subject==='string'){
+      if(s.stage==='cue'&&['gunfire','roll','approach','short-final'].includes(s.reason)&&typeof s.subject==='string'){
         scene.events.push({time:now,sim,kind:s.reason,subject:s.subject});const cut=editor.detail(s.subject,s.reason,s.other??'',now);if(cut){scene.cuts.push({...cut,time:now});editor.applied(cut.id,now);}}
       if(s.stage==='lock_state'&&Array.isArray(s.locks)){
         const locks=s.locks.filter((l:Row)=>l&&typeof l.shot==='string'&&typeof l.launcher==='string').slice(0,64);

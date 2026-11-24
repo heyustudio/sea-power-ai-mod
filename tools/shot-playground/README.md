@@ -22,7 +22,7 @@ That form reads just the named recording and serves a compact projection in memo
 
 For a scale comparison, store **wake** on a surface ship, then try **hull-close** or **deck-rake** at the same instant. Both use a planted Free camera scaled to the proxy hull; `deck-rake` holds its lens and pans its aim aft. Start with neutral trims.
 
-To see the telephoto pass, choose an aircraft **fly-by** cut, reset trims, and replay it. The tripod stays planted, the field of view tightens from 23° to 10° at the expected crossing, and the aircraft recedes on the same long lens. Stock **pass** reaches 10° in 2.5 seconds. Use a positive lens offset to compare a wider take at the same instant.
+To see the telephoto pass, choose an aircraft **fly-by** cut, reset trims, and replay it. The tripod stays planted; the aircraft approaches, crosses, and recedes at a constant 10° field of view. Stock **pass** uses the same fixed lens. Use a positive lens offset to compare a wider take at the same instant.
 
 Choose **overhead** for a ship or plane, or **underside** for an airborne plane or submerged submarine. They travel with the subject but keep the bearing captured at the start of the shot: a turn rotates the subject within the picture. The underwater preview shows the keel against the sea surface. Recordings do not carry a seabed mesh: the preview assumes clear water below the subject; the live bridge checks the actual camera footprint and can fall back to a side view.
 

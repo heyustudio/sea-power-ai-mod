@@ -8,6 +8,10 @@ internal static class CinemaFramingChecks
     internal static void Run()
     {
         static void Check(bool test,string reason){if(!test)throw new Exception(reason);}
+        var tail=new CinemaMissileTail<object>();var chased=new object();tail.Follow(chased);
+        Check(!tail.Start(new object())&&!tail.Active&&tail.Start(chased)&&tail.NeedsFreeCamera,"Only destruction of the acquired missile arms an effect hold");
+        tail.Planted(80);tail.Planted(80.5f);Check(!tail.Start(chased)&&!tail.NeedsFreeCamera&&tail.Holding(80.999f)&&!tail.Holding(81),"A queued cut waits one spectator second from Free-camera placement; duplicate ends do not extend it");
+        tail.Follow(null);Check(!tail.Active&&!tail.Start(chased),"Releasing the camera clears the tail and its subject");
         Check(CinemaFraming.Pass(false,20,1,1,out var ship)&&ship.Ahead>0&&ship.Across>0,"A ship sails past a camera placed ahead on one side");
         Check(CinemaFraming.Pass(true,350,1,1,out var air)&&air.Ahead>ship.Ahead&&air.Across>ship.Across,"An aircraft needs a wider angle with more lead");
         Check(CinemaFraming.Pass(true,350,1,-1,out var port)&&port.Across==-air.Across&&port.Ahead==air.Ahead,"Mirrored passes preserve their timing");
@@ -72,9 +76,11 @@ internal static class CinemaFramingChecks
             var middle=CinemaFraming.ScreenPan(move,6+take,1,take);
             Check((take<2?first.X*panEnd.X:first.Along*panEnd.Along)<0&&Math.Abs(middle.Y-(first.Y+panEnd.Y)/2)>.002&&(CinemaFraming.HoldsBearing(move)||first.Cant!=panEnd.Cant)&&panEnd==CinemaFraming.ScreenPan(move,65,1,take),"Pan goes end to end on a shallow arc and holds the destination");}
         Check(CinemaFraming.PairDistance(1,4,2.15f)*Math.Sin(29*Math.PI/180)>4.5,"Paired shot includes a nearby partner and margin in the 58-degree vertical view cone");
-        var fastPass=CinemaFraming.Lens.For("fly-by",3);var slowPass=CinemaFraming.Lens.For("fly-by",9);
-        Check(fastPass.At(0)>fastPass.At(1)&&fastPass.At(3)<slowPass.At(3)&&fastPass.At(3)==10&&slowPass.At(9)==slowPass.At(30)&&slowPass.At(30)==10,"Zoom in to maximum telephoto by the crossing, then hold through departure");
-        var stock=CinemaFraming.Lens.For("pass");Check(stock.At(0)==25&&stock.At(1)>stock.At(3)&&stock.At(30)==10,"Stock Flyby also pulls into a long lens");
+        foreach(var move in new[]{"pass","fly-by"})foreach(var crossing in new[]{.5f,9f}){
+            var lens=CinemaFraming.Lens.For(move,crossing);foreach(var t in new[]{0f,.2f,crossing,30f})
+                Check(lens.At(t)==10,"Stock and planted flybys hold maximum telephoto from acquisition through departure");}
+        Check(!CinemaFraming.ShortFinal(400,18,125)&&!CinemaFraming.ShortFinal(120,40,125)&&CinemaFraming.ShortFinal(160,11,125)&&!CinemaFraming.ShortFinal(0,0,125),"Trigger low on the last leg, not high, far away, or on the ground");
+        Check(!CinemaFraming.ShortFinal(1,25,5,true)&&CinemaFraming.ShortFinal(2,6,5,true),"A vertical arrival waits for the final metres of descent");
         Check(CinemaFraming.FlybyShake(.5f,500,3,1)==default&&CinemaFraming.FlybyShake(.2f,50,3,1)==default&&CinemaFraming.FlybyShake(.2f,500,20,1)==default,"No flyby tremor on distant, slow or expired passes");
         var gain=CinemaFraming.ShakeGain(10);Check(gain>.23f&&gain<.25f&&CinemaFraming.ShakeGain(66)==1,"Telephoto dampens shake; wide coverage does not amplify it");
         static double ImageOffset(float pitch,float fov)=>Math.Tan(pitch*Math.PI/180)/(2*Math.Tan(fov*Math.PI/360));
