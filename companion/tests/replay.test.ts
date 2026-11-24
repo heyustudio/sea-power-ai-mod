@@ -28,6 +28,23 @@ test('opening a combined replay seeks to the first frame of its default map sour
   assert.deepEqual(replayOpening(trace),{source:'snapshot',scene:4,time:12,start:2});
   assert.deepEqual(replayOpening(undefined,5),{source:'tacview',scene:0,time:5,start:5});
 });
+test('recorded mission briefings belong to their scene and keep opening text rather than later reports',async()=>{
+  const frame=(scene:number,seq:number,fields:Row={})=>({scene_generation:scene,snapshot_sequence:seq,simulation_s:seq,own_units:[],contacts:[],...fields});
+  const rows=[
+    {event:'companion_session',title:'Channel survey',description:'Original description',briefing:'Original briefing'},
+    frame(4,1,{mission_briefing:{known:true,source:'native_start_orders',text_chunks:['Check the ','channel.']}}),
+    frame(4,2,{mission_briefing:{known:true,text_chunks:['Changed briefing cache']},mission_reports:[{text_chunks:['Later report']}]}),
+    {event:'companion_reattach',title:'Repeated title'},frame(4,3),
+    {event:'companion_session',title:'Harbor survey'},frame(8,4,{mission_briefing:{known:false,text_chunks:['Unavailable text']}}),
+    frame(8,5,{mission_briefing:{known:true,scenario_description_chunks:['Survey the harbor.'],text_chunks:['Recorded side briefing.']}}),
+    frame(9,6,{mission_reports:[{text_chunks:['Not an opening briefing.']}]}),
+  ];
+  const trace=await indexTrace(new Blob(rows.map(row=>JSON.stringify(row)+'\n')));
+  assert.deepEqual(trace.missions,{
+    4:{title:'Channel survey',description:'Original description',briefing:'Original briefing',orders:'Check the channel.'},
+    8:{title:'Harbor survey',description:'Survey the harbor.',briefing:'Recorded side briefing.'},
+  });
+});
 test('replay seeks prompt placement by session, thread and submission without changing the original row',async t=>{
   const prompt={event:'agent_prompt',session:'match-a',thread:'Theater',text:'Inspect the harbor.',simulation_s:12,data:{submission:7,sender:'Operator',placement:'queued'}};
   const update={...prompt,event:'agent_prompt_status',text:'',data:{submission:7,placement:'placed'}};
@@ -113,9 +130,37 @@ test('Tacview uses recorded heading or course from recorded fixes with plain mot
 test('Snapshot and Tacview use the same friendly palette and map glyphs',async()=>{
   const position={longitude_deg:1,latitude_deg:2};
   const snapshot=snapshotPlot({own_units:[{actor_id:'a',kind:1,position,tactical_state:{heading_deg:40}}],
-    own_weapons_in_flight:[{shot_id:'b',position,weapon_type:'missile',heading_deg:40}]});
+    own_weapons_in_flight:[{shot_id:'b',name:'AIM-54A',position,weapon_type:'AR AAM',heading_deg:40}]});
   const truth=acmiPlot(await readAcmi(new Blob(['FileType=text/acmi/tacview\n#0\nA,T=1|2|0|0|0|40,Type=Sea,Color=Blue\nB,T=1|2|0|0|0|40,Type=Weapon+Missile,Color=Blue\n'])),0);
   assert.deepEqual(snapshot.map(p=>[p.color,trackMarker(p).glyph]),truth.map(p=>[p.color,trackMarker(p).glyph]));
+});
+
+test('owned weapon glyphs prefer native domains and recognize older stock labels without guessing contacts',()=>{
+  const position={longitude_deg:1,latitude_deg:2};
+  const fixtures=[
+    ['AIM-7M','SARH AAM',undefined,'missile','\ue018'],
+    ['AIM-9M','IR AAM',undefined,'missile','\ue018'],
+    ['RIM-66','SAM/ASuW',undefined,'missile','\ue018'],
+    ['AGM-45B','ARM',undefined,'missile','\ue018'],
+    ['BGM-109C','Land Attack',undefined,'missile','\ue018'],
+    ['Mk-48','ASuW Torpedo',undefined,'torpedo','\ue01c'],
+    ['Unknown launch','ASW',undefined,'unknown','\ue0a2'],
+    ['Localized AAM','主动空对空','missile','missile','\ue018'],
+    ['Localized torpedo','Torpille','torpedo','torpedo','\ue01c'],
+    ['Unsupported object','AAM','unknown','unknown','\ue0a2'],
+  ] as const;
+  const plots=snapshotPlot({own_weapons_in_flight:fixtures.map(([name,weapon_type,weapon_domain],i)=>({shot_id:`shot-${i}`,name,weapon_type,weapon_domain,position}))});
+  assert.deepEqual(plots.map(p=>[p.label,p.domain,trackMarker(p).glyph]),fixtures.map(([name,,,domain,glyph])=>[name,domain,glyph]));
+  const contacts=snapshotPlot({contacts:[{track_id:'a',details:{class_label:'AIM-54A'}},{track_id:'b',affiliation:3,details:{reported_type:'missile'}}]});
+  assert.deepEqual(contacts.map(p=>[p.domain,trackMarker(p).glyph]),[['unknown','\ue0a4'],['missile','\ue019']]);
+});
+
+test('Tacview keeps pilots and sea sensors out of platform symbols without losing SAM vehicles or torpedoes',async()=>{
+  const types=['Ground+Light+Human+Air+Parachutist','Sea+Sensor','Sea+Biologic','Air+Weapon+Bomb','Ground+Vehicle+SAM','Sea+Torpedo',' Air + Rotorcraft '];
+  const r=await readAcmi(new Blob(['FileType=text/acmi/tacview\n#0\n',...types.map((type,i)=>`${i+1},T=1|2,Type=${type}\n`)]));
+  assert.deepEqual(acmiPlot(r,0).map(p=>[p.domain,p.marker]),[
+    ['unknown','dot'],['unknown','dot'],['unknown','dot'],['unknown','dot'],['land',undefined],['torpedo',undefined],['helicopter',undefined],
+  ]);
 });
 
 test('only owned surface formation leaders use the command-ship glyph',()=>{

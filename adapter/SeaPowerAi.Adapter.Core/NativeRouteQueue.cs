@@ -111,10 +111,9 @@ public sealed partial class NativeSurfaceNavigation
     {
         reason="native_refuel_unavailable";
         if(routeBinding==null||!source.CommandsOwnedPlatform(scene)||receiverId==tankerId ||
-            source.ResolveControlledActor(scene,receiverId) is not object receiver || source.ResolveControlledActor(scene,tankerId) is not object tanker ||
-            !platformMovement!.Ready(receiver)||!platformMovement.Ready(tanker)||!(bool)controllable.Read(receiver)!||!(bool)hasControl.Read(receiver)!||
-            (bool)manual.Read(receiver)!||!routeBinding.CanReceive(receiver)||!routeBinding.IsTanker(tanker)||!routeBinding.Compatible(tanker,receiver))return false;
-        if(routeBinding.Refueling(receiver)){reason="native_refuel_already_ordered";return false;}
+            source.ResolveControlledActor(scene,receiverId) is not object receiver || source.ResolveControlledActor(scene,tankerId) is not object tanker)return false;
+        if(RefuelReceiverBlock(receiver) is string blocked){reason=blocked;return false;}
+        if(!platformMovement!.Ready(tanker)||!routeBinding.IsTanker(tanker)||!routeBinding.Compatible(tanker,receiver))return false;
         routeBinding.Refuel(receiver,tanker);
         if(!routeBinding.Refueling(receiver)){reason="native_refuel_order_unconfirmed";return false;}
         reason="native_setting_order_returned_check_observation";return true;
@@ -122,6 +121,16 @@ public sealed partial class NativeSurfaceNavigation
 
     public bool CanTanker(object actor)=>routeBinding?.IsTanker(actor)==true;
     public bool CanReceiveFuel(object actor)=>routeBinding?.CanReceive(actor)==true;
+    internal bool CanOrderRefuel(long scene,object actor)=>source.CommandsOwnedPlatform(scene)&&RefuelReceiverBlock(actor)==null;
+
+    private string? RefuelReceiverBlock(object receiver)
+    {
+        if(routeBinding?.CanReceive(receiver)!=true)return "native_refuel_unavailable";
+        if(!platformMovement!.Ready(receiver)||!(bool)controllable.Read(receiver)!||!(bool)hasControl.Read(receiver)!||(bool)manual.Read(receiver)!)
+            return stateMachine.Read(receiver) is object machine && currentState.Read(machine)?.GetType().FullName=="AircraftStates.BingoFuel"
+                ? "receiver_in_bingo_recovery" : "native_refuel_unavailable";
+        return routeBinding.Refueling(receiver) ? "native_refuel_already_ordered" : null;
+    }
 
     private object? RouteTarget(long scene,string id,out GeoPoint? destination)
     {

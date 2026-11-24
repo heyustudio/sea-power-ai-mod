@@ -36,7 +36,7 @@ export function SentMessage(props:{text?:string}){
   </div>;
 }
 
-function ChatRow(props:{line:ChatLine;color?:string;onExpand:()=>void;peerText?:string;promptSender?:string;actorName?:string;timeLabel:TimeLabel}){
+function ChatRow(props:{line:ChatLine;color?:string;peerText?:string;promptSender?:string;actorName?:string;timeLabel:TimeLabel}){
   const [open,setOpen]=createSignal(false),entry=createMemo(()=>activity(props.line,props.actorName));
   const label=()=>props.line.event==='agent_prompt'&&!entry()?`${props.line.data?.sender??'Unknown sender'} → ${props.line.thread}`:
     props.line.event==='agent_reply'||props.line.event==='agent_partial'?replyTitle(props.line.thread,props.promptSender):props.line.thread;
@@ -44,7 +44,7 @@ function ChatRow(props:{line:ChatLine;color?:string;onExpand:()=>void;peerText?:
     props.line.event==='agent_partial'?'Replying…':props.line.event==='agent_failure'?'Issue':undefined;
   return <article class="chat-line" style={{'--task-ink':props.color}} classList={{'chat-activity':!!entry(),'chat-issue':props.line.event==='agent_failure','chat-input':props.line.event==='agent_prompt'&&!entry()}}>
     <div class="chat-meta"><strong>{label()}</strong><FeedStatus value={status()}/><time>{props.timeLabel(props.line.simulation_s)}</time></div>
-    <Show when={entry()} fallback={<p class="chat-text">{props.line.text}</p>}>{item=><details onToggle={e=>{setOpen(e.currentTarget.open);if(e.currentTarget.open)props.onExpand();}}>
+    <Show when={entry()} fallback={<p class="chat-text">{props.line.text}</p>}>{item=><details onToggle={e=>setOpen(e.currentTarget.open)}>
       <summary>{sentMessageTitle(props.line)??item().title}<Show when={item().context}>{context=><small>{context()}</small>}</Show></summary>
       <Show when={open()}>
         <Show when={props.line.event==='agent_tool'} fallback={<ReviewDetails line={props.line} events={item().events} timeLabel={props.timeLabel}/>}>
@@ -79,7 +79,7 @@ export function LiveChat(props:{session:string;enabled:boolean;lines:ChatLine[];
     if(line.event!=='agent_reply'&&line.event!=='agent_partial')return;
     const key=promptKey(line);return key===undefined?undefined:prompts().senders.get(key);
   }
-  let viewport!:HTMLDivElement, frame=0, width=0, height=0;
+  let viewport!:HTMLDivElement,content!:HTMLDivElement,frame=0,pinnedTop=0;
   const threads=createMemo(()=>{
     const groups=new Map<string,ChatLine[]>([['Theater',[]]]);
     for(const line of props.lines){if(line.session!==props.session)continue;
@@ -95,23 +95,22 @@ export function LiveChat(props:{session:string;enabled:boolean;lines:ChatLine[];
     const role=line.event==='agent_prompt'?'prompt':['agent_partial','agent_reply','agent_failure'].includes(line.event)?'reply':undefined;
     return [id!=null&&role?JSON.stringify([line.thread,role,id]):line.feed_id??line,line] as const;
   })));
-  function toLatest(){setFollowing(true);viewport.scrollTop=viewport.scrollHeight;}
+  function pin(){if(!following())return;viewport.scrollTop=viewport.scrollHeight;pinnedTop=viewport.scrollTop;}
+  function toLatest(){setFollowing(true);pin();}
   function trackScroll(){
-    // A resize can emit a scroll event before the ResizeObserver restores the tail.
-    if(width!==viewport.clientWidth||height!==viewport.clientHeight)return;
-    setFollowing(viewport.scrollHeight-height-viewport.scrollTop<40);
+    const {scrollHeight,clientHeight,scrollTop}=viewport;
+    if(scrollHeight-clientHeight-scrollTop<=1)toLatest();
+    // Growth alone leaves scrollTop at the last pinned position; only moving up detaches.
+    else if(following()&&scrollTop<pinnedTop-1)setFollowing(false);
   }
   createEffect(()=>{
-    rows(); // The layout must include the newly appended or updated row before scrolling.
+    thread(); // A different feed can replace the rows without changing their total height.
     cancelAnimationFrame(frame);
-    frame=requestAnimationFrame(()=>{if(following())toLatest();});
+    frame=requestAnimationFrame(pin);
   });
   onMount(()=>{
-    const observer=new ResizeObserver(()=>{
-      width=viewport.clientWidth;height=viewport.clientHeight;
-      if(following())toLatest();
-    });
-    observer.observe(viewport);
+    const observer=new ResizeObserver(pin);
+    observer.observe(viewport);observer.observe(content);
     onCleanup(()=>observer.disconnect());
   });
   onCleanup(()=>cancelAnimationFrame(frame));
@@ -132,10 +131,10 @@ export function LiveChat(props:{session:string;enabled:boolean;lines:ChatLine[];
       <Show when={replying()}><small class="reply-state" role="status">Replying…</small></Show>
     </div>
     <div class="feed-body">
-      <div class="feed-scroll" ref={viewport} onScroll={trackScroll} tabIndex={0} role="region" aria-label={`${thread()||'All'} feed`}>
-        <div class="feed-content" classList={{'all-feeds':!thread()}}><Show when={lines().length} fallback={<p class="empty">No messages in this feed yet.</p>}>
+      <div class="feed-scroll" ref={viewport} classList={{following:following()}} onScroll={trackScroll} tabIndex={0} role="region" aria-label={`${thread()||'All'} feed`}>
+        <div class="feed-content" ref={content} classList={{'all-feeds':!thread()}}><Show when={lines().length} fallback={<p class="empty">No messages in this feed yet.</p>}>
            <For each={[...rows().keys()]}>{key=>{const line=()=>rows().get(key)!;return <ChatRow line={line()} timeLabel={props.timeLabel} color={colors().get(line().thread)} peerText={sentText(line())} promptSender={promptSender(line())}
-            actorName={line().data?.actor_name??props.actorNames.get(line().data?.requested?.actor_id??line().data?.actor_id)} onExpand={()=>setFollowing(false)}/>;}}</For>
+             actorName={line().data?.actor_name??props.actorNames.get(line().data?.requested?.actor_id??line().data?.actor_id)}/>;}}</For>
         </Show></div>
       </div>
       <Show when={!following()}><button class="latest" type="button" onClick={()=>{viewport.focus({preventScroll:true});toLatest();}}>↓ Latest</button></Show>

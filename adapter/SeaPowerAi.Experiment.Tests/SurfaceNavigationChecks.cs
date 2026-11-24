@@ -259,6 +259,6 @@ namespace SeaPower
     }
 }
 namespace VesselStates {public sealed class Default {}}
-namespace AircraftStates {public sealed class Loitering {}}
+namespace AircraftStates {public sealed class Loitering {} public sealed class BingoFuel {}}
 namespace SeapowerUI.ViewModels {public enum WaypointCompletionOrder {None,ReturnToBase,RefuelFrom}
     public static class ObjectSpeed {public enum SpeedSettings {AllStop,Ahead_1_3,Ahead_2_3,Ahead_Standard,Ahead_Full,Ahead_Flank}}}

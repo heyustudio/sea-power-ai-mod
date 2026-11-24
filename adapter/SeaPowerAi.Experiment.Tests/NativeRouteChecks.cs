@@ -238,6 +238,14 @@ internal static class NativeRouteChecks
             cmd.NavigationPolicy=NavigationPolicy.Unspecified;cmd.SettingId=setting;cmd.SettingValue="start";cmd.FormationRoster=origin;
             cmd.TargetActorId=ids[leader];cmd.TargetFormationRoster=target;return cmd;
         }
+        cap.CurrentOrder.Value=new SeaPower.Order();row=Grab();
+        var lateRefuel=Change("late-refuel","refuel-aircraft",0,1,null,Array.Empty<string>());lateRefuel.TargetFormationRoster=null;
+        Check(broker.Submit(ContractJson.Encode(lateRefuel),wall-9).Stage==FeedbackStage.Queued,"refuel queued before bingo");
+        cap.StateMachine.CurrentState=new AircraftStates.BingoFuel();cap.IsControllable=false;
+        cap.CurrentOrder.Value!.OrderType=SeaPower.Order.Type.ReturnToBase;
+        Check(nav.CanReceiveFuel(cap)&&broker.ApplyNext(wall-8)&&broker.TryTakeFeedback(out var late)&&late!.Stage==FeedbackStage.Rejected&&
+            late.ReasonCode=="receiver_in_bingo_recovery"&&cap.CurrentOrder.Value.OrderType==SeaPower.Order.Type.ReturnToBase,
+            "bingo after the snapshot leaves the fitted receiver's native recovery untouched and reports the reason");
         var join=Change("join","join-formation",5,4,null,new[]{ids[4]});Check(Apply(join).Stage==FeedbackStage.Completed&&d.Formation==h,"independent unit joins destination");
         var merge=Change("merge","merge-formation",4,2,new[]{ids[4],ids[5]},new[]{ids[2],ids[3]});
         Check(Apply(merge).Stage==FeedbackStage.Completed&&c.Formation==g&&d.Formation==g,"stock merge moves both source members");

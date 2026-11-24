@@ -38,6 +38,8 @@ During play, use the **AI Commander** switch in Live at any time. With AI off, t
 
 When AI is on, use **Message Theater** to send instructions to the lead commander. To switch scenarios, exit the mission and start another in Sea Power; the companion reconnects automatically. **Settings** saves role and model preferences for the next mission.
 
+Open **Mission briefing** using the icon beside the title in Live or in a replay that contains a briefing. The Live feed follows new messages until you scroll up; scroll back to the bottom to resume.
+
 The host keeps recording when you close the browser. Reopen the local URL to rejoin; use **Replays** to open saved matches from `.companion/matches/`. If Live shows **Reconnect**, the bridge is ready to reopen the link. If you launched the game before the companion, exit and relaunch it with the companion running.
 
 ### Watch in cinematic mode

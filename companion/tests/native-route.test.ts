@@ -75,6 +75,38 @@ test('intact formation receives native waypoint plans and separate immediate act
   }finally{await commander.close();live.close();bridge.socket.destroy();await rm(dir,{force:true,recursive:true});}
 });
 
+test('refuel uses current receiver order availability, not equipment fit',{timeout:8000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-refuel-')),live=new LiveSession(dir,dir);
+  const bridge=await fixtureBridge(live,dir,{native_settings:[{code:'native_route',known:true,value:'waypoint-v1'}]});
+  let commander:Awaited<ReturnType<typeof openTheater>>|undefined;
+  try{
+    const link='link',receiver='receiver',tanker='tanker';
+    const frame=(seq:number,bingo:boolean)=>({session_id:link,scene_generation:1,execution_profile_id:'fixture-profile',snapshot_sequence:seq,simulation_s:seq,
+      simulation_rate:1,contacts:[],own_units:[{actor_id:receiver,kind:3,tactical_state:{can_receive_fuel:true,
+        activity:bingo?'BingoFuel':'Loitering',native_actions:bingo?[]:['refuel']}},{actor_id:tanker,kind:3,tactical_state:{can_tanker:true}}]});
+    await bridge.observation(frame(1,false));live.playEnabled=true;
+    const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+    const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
+    const refuel=()=>call('plan_waypoints',{op:'refuel',actor_id:receiver,tanker_id:tanker,link_id:link});
+    let refused:unknown;
+    fake.setResponses([
+      ()=>call('read_player_report',{}),
+      refuel,
+      async()=>{await bridge.observation(frame(2,true));return refuel();},
+      context=>{const last=context.messages.at(-1);refused=last?.role==='toolResult'&&last.isError?last.content:undefined;return call('read_player_report',{});},
+      ()=>fauxAssistantMessage('Recovery in progress.'),
+    ]);
+    const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.event==='agent_reply'&&l.thread==='Theater'){live.off('chat',finished);ok();}}live.on('chat',finished);});
+    commander=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await commander.send('Check refueling.','fixture');
+    const cmd=await bridge.command();assert.equal(cmd.setting_id,'refuel-aircraft');assert.equal(cmd.target_actor_id,tanker);assert.equal(cmd.source_snapshot_sequence,1);
+    await bridge.receipt({...cmd,stage:8,reason_code:'native_setting_order_returned_check_observation'});await done;
+    assert.match(JSON.stringify(refused)??'',/Receiver cannot currently accept a refuel order/);
+    const reports=live.chat.filter(l=>l.text==='read_player_report').map(l=>l.data!.result.own_units[0]);
+    assert.deepEqual(reports.map(u=>[u.can_receive_fuel,u.available_actions.includes('refuel')]),[[true,true],[true,false]]);
+    assert.equal(live.chat.filter(l=>l.text==='plan_waypoints').length,1);
+  }finally{await commander?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+});
+
 test('plain arrivals batch, while waypoint actions and route interruptions wake the owner',()=>{
   const events=new MissionEvents();const snapshot={session_id:'link',scene_generation:1,simulation_s:1,contacts:[],own_units:[{actor_id:'leader'}]};
   events.observe(snapshot,true,true);const before=events.cursor;

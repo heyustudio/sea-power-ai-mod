@@ -13,7 +13,7 @@ public sealed class NativeBattlefieldTelemetry
 {
     private readonly NativePlayerObservationSource source;
     private readonly Type weapon,absoluteWaypoint;
-    private readonly Member weapons,launcher,launched,destroyed,destructionNotified,ammo,name,kind,position,speed,formation,leaderStation,stationUnit,
+    private readonly Member weapons,launcher,launched,destroyed,destructionNotified,ammo,name,kind,objectType,position,speed,formation,leaderStation,stationUnit,
         leader,following,tolerance,order,orderValue,orderTarget,alignments,alignmentTarget,blastWeapon,reportedAltitude,reportedValue,reportedEstimate,
         machine,stateName,waypointPoint,deployed,deployedValue,waypointActor,waypointPosition,waypointTolerance,subWaypoints,actorPosition,actorPositionValue;
     private readonly MethodInfo mapVehicle,mapType,instanceId,height,heading,stationDistance,currentTarget,route,toFeet,isLastWaypoint,waypointDistance;
@@ -34,7 +34,7 @@ public sealed class NativeBattlefieldTelemetry
         weapons=Bind(side,"_taskforceWeapons");launcher=Bind(weapon,"_launchPlatform");launched=Bind(weapon,"_isLaunched");destroyed=Bind(actor,"IsDestroyed");
         destructionNotified=Bind(actor,"_externalDestructionNotified");
         ammo=Bind(weapon,"_ap");name=Bind(ammo.ValueType,"_displayedName");kind=Bind(ammo.ValueType,"_displayedType");
-        position=Bind(actor,"_geoPosition");speed=Bind(actor,"_velocityInKnots");
+        objectType=Bind(actor,"_type");position=Bind(actor,"_geoPosition");speed=Bind(actor,"_velocityInKnots");
         absoluteWaypoint=game.GetType("SeaPower.GoToWaypointTask",true)!;
         waypointActor=Bind(absoluteWaypoint,"_baseObject");waypointPosition=Bind(absoluteWaypoint.BaseType!,"WaypointPosition");
         waypointTolerance=Bind(absoluteWaypoint,"Tolerance");subWaypoints=Bind(absoluteWaypoint,"_waypointsData");
@@ -128,7 +128,9 @@ public sealed class NativeBattlefieldTelemetry
                 object? data=ammo.Read(shot);if (data==null) continue;
                 object? target=currentTarget.Invoke(shot,null);
                 inFlight.Add(new OwnWeaponInFlight {ShotId=ShotId(shot),LauncherId=owner,Name=Display(name.Read(data)) ?? "Unknown weapon",
-                    WeaponType=Display(kind.Read(data)) ?? "Unknown",TargetTrackId=Track(target,side),Position=position.Read(shot) is object fix ? source.Point(fix) : null,
+                    WeaponType=Display(kind.Read(data)) ?? "Unknown",WeaponDomain=objectType.Read(shot)?.ToString() switch {
+                        "Missile" or "ASROC"=>"missile", "Torpedo"=>"torpedo", _=>"unknown"},
+                    TargetTrackId=Track(target,side),Position=position.Read(shot) is object fix ? source.Point(fix) : null,
                     SpeedKnots=Number(speed.Read(shot)),HeadingDegrees=Heading(shot),HeightMetres=Number(height.Invoke(shot,null))});
             }
         observation.OwnWeaponsInFlight=inFlight.ToArray();observation.BattlefieldEvents=events.ToArray();

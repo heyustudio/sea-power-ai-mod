@@ -1,10 +1,11 @@
 // Recorded data is never a source of live agent knowledge. Keep archive formats at this boundary.
-import {reportedDomain,type Domain,type Affiliation} from './ntds.ts';
+import {reportedDomain,weaponDomain,type Domain,type Affiliation} from './ntds.ts';
 import {peerMessageKey,promptKey,receivedPeerText,replyTitle,type PromptPlacement} from './chat.ts';
 import {orderSummary,orderTitle,receiptLabel,toolTitle} from './feed-display.ts';
 import {ownershipUpdate,type Ownership} from './ownership.ts';
 import {ContactMotionHistory,displayContactMotion,estimatedContactMotions,type DisplayMotion} from './contact-motion.ts';
 import {readMissionClock,sameMissionClock,type ClockChange} from './mission-clock.ts';
+import {snapshotBriefing,type MissionBriefing} from './mission-briefing.ts';
 export type Row = Record<string, any>;
 export type Coord = [number, number];
 type TrackDetails=DisplayMotion & {classLabel?:string;heightFt?:number;activity?:string;damage?:string;effects?:string[];ageS?:number};
@@ -14,7 +15,8 @@ type PlacementChange={time:number;placement:PromptPlacement};
 export type OrderUpdate={time:number;label:string;offset:number;length:number};
 export type Mark = { time: number; scene: number; label: string; kind: string; offset: number; length: number; thread: string; preview?:string; peerText?:string; placements?:PlacementChange[];updates?:OrderUpdate[] };
 export type Snapshot = Pick<Mark, 'time'|'scene'|'offset'|'length'> & {motions?:Record<string,DisplayMotion>};
-export type Trace = { snapshots: Snapshot[]; marks: Mark[]; ownership:{time:number;scene:number;owners:Ownership}[]; clocks:Record<number,ClockChange[]>; skipped: number; end: number; scenes: number[] };
+type RecordedMission=MissionBriefing & {title?:string};
+export type Trace = { snapshots: Snapshot[]; marks: Mark[]; ownership:{time:number;scene:number;owners:Ownership}[]; clocks:Record<number,ClockChange[]>; missions:Record<number,RecordedMission>; skipped: number; end: number; scenes: number[] };
 
 export function replayOpening(trace?:Trace,tacviewStart?:number){
   // Start on the first frame of the default map source, not the earliest timestamp across both sources.
@@ -55,6 +57,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
   const snapshots: Snapshot[] = [], marks: Mark[] = [], scenes = new Set<number>();
   const ownership:Trace['ownership']=[];let owners:Ownership={},authoritative=false;
   const clocks:Trace['clocks']={};
+  const missions:Trace['missions']={},briefed=new Set<number>();let nextMission:RecordedMission|undefined;
   const prompts=new Map<string,Mark>();
   const senders=new Map<string,string>(),replies=new Map<Mark,string>();
   const peerPrompts=new Map<string,string>(),peerReceipts=new Map<Mark,string>();
@@ -74,6 +77,15 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
     const time = [row.simulation_s, row.feedback?.simulation_s, row.context?.battlefield?.simulation_s, clock].find(Number.isFinite);
     end = Math.max(end, time);
     if (Number.isFinite(row.snapshot_sequence) && Array.isArray(row.own_units)) {
+      // Session headers precede the first snapshot; that snapshot identifies their scene.
+      if(nextMission){const mission=missions[scene]??={};
+        for(const key of ['title','description','briefing'] as const)if(!mission[key]&&nextMission[key])mission[key]=nextMission[key];
+        nextMission=undefined;
+      }
+      if(!briefed.has(scene)){
+        const opening=snapshotBriefing(row);
+        if(Object.keys(opening).length){missions[scene]={...opening,...missions[scene]};briefed.add(scene);}
+      }
       const sample=readMissionClock(row.mission_clock);
       if(sample){const changes=clocks[scene]??=[];if(!sameMissionClock(changes.at(-1)?.clock,sample))changes.push({time,clock:sample});}
       for(const unit of row.own_units)if(unit.identity?.display_name)actors.set(unit.actor_id,unit.identity.display_name);
@@ -83,6 +95,10 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
       const motions=estimatedContactMotions(motion,row);
       clock = time; scenes.add(scene); snapshots.push({time, scene, offset, length,motions});
     } else {
+      if(row.event==='companion_session'||row.event==='companion_reattach'){
+        nextMission={};for(const key of ['title','description','briefing'] as const)
+          if(typeof row[key]==='string'&&row[key].trim())nextMission[key]=row[key].trim();
+      }
       if(['companion_session','companion_reattach','recording_gap'].includes(row.event))motion.clear();
       const feedback = row.feedback ?? row;
       const kind = row.command ? 'command' : feedback.stage != null ? 'receipt' : row.event ?? 'metadata';
@@ -141,7 +157,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
   timeline.sort((a,b)=>a.time-b.time||a.offset-b.offset);
   // Assignment receipts may share the exact same timestamp; keep append order for ties.
   ownership.sort((a,b)=>a.time-b.time);
-  return {snapshots, marks:timeline, ownership, clocks, scenes:[...scenes], skipped, end};
+  return {snapshots, marks:timeline, ownership, clocks, missions, scenes:[...scenes], skipped, end};
 }
 function commandKey(c:Row,scene:number){return JSON.stringify([c.session_id??'',c.scene_generation??scene,c.command_id]);}
 export async function original(blob: Blob, r: Pick<Snapshot, 'offset'|'length'>): Promise<Row> {
@@ -192,9 +208,7 @@ export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>): Pl
   }
   for (const shot of row.own_weapons_in_flight ?? []) {
     const position=coord(shot.position);if(!position||!shot.shot_id)continue;
-    // The bridge supplies display types (e.g. SAM/ASuW), not the contact domain enum.
-    const tags=String(shot.weapon_type??'').toLowerCase().split('/').map(t=>t.trim());
-    const domain=tags.some(t=>['missile','sam','asm','aam','ssm','ashm'].includes(t))?'missile':tags.includes('torpedo')?'torpedo':'unknown';
+    const domain=weaponDomain(shot.weapon_domain,shot.weapon_type);
     units.push({id:shot.shot_id,actorId:shot.launcher_id,label:shot.name||shot.shot_id,kind:'Owned weapon',domain,affiliation:'friendly',color:colors.friendly,position,heading:shot.heading_deg,
       details:{speedKnots:shot.speed_knots,heightFt:feet(shot.height_m)}});
   }

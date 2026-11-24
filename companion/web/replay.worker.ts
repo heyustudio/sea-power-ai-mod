@@ -41,7 +41,7 @@ self.onmessage=async({data:d})=>{try{
     };
     const [,warning]=await Promise.all([loadTrace(),loadTacview()]);
     const logs=[];for(const f of d.logs??[])logs.push(...logEntries(await f.text()));
-    self.postMessage({type:'opened',marks:trace?.marks??[],scenes:trace?.scenes??[],clocks:trace?.clocks??{},tacviewClock:recording?.clock,skipped:trace?.skipped??0,snapshotCount:trace?.snapshots.length??0,
+    self.postMessage({type:'opened',marks:trace?.marks??[],scenes:trace?.scenes??[],clocks:trace?.clocks??{},missions:trace?.missions??{},tacviewClock:recording?.clock,skipped:trace?.skipped??0,snapshotCount:trace?.snapshots.length??0,
       acmiCount:recording?.tracks.size??0,opening:replayOpening(trace,recording?.start),
       end:Math.max(trace?.end??0,recording?.end??0),logs,warning});
   }else if(d.type==='attach-tacview'){
