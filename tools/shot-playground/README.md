@@ -26,6 +26,8 @@ To see the telephoto pass, choose an aircraft **fly-by** cut, reset trims, and r
 
 Choose **overhead** for a ship or plane, or **underside** for an airborne plane or submerged submarine. Both ease toward the vertical without crossing it. The underwater preview shows the keel against the sea surface. Recordings do not carry a seabed mesh: the preview assumes clear water below the subject; the live bridge checks the actual camera footprint and can fall back to a side view.
 
+For the stable moving-platform shots, compare **bow-escort** with **bow** on a ship, or **wingman** with **trail** on an aircraft. Replay the first 16 seconds: the escort or wingman camera travels sideways at constant relative height and fore/aft spacing as it pans toward the subject. The lens stays fixed and the shot has no shake. **Mirror side** swaps the observer to the opposite quarter.
+
 1. In **Follow director edit**, select a cut and **Play**. The labels show its reason, applied preview profile, shot age, lens angle, simulation timestamp and recorded rate. **Recorded event** jumps to the snapshot where a native event was first observed, including events that didn't win a cut.
 2. Choose a subject and profile to switch to **Manual audition**. Scrub to plant the shot at another instant. Select the second subject for `pair`. Adjust lens offset, distance, camera height, side or near-pass shake. **Replay shot** returns to its start; **Loop shot** repeats the cut (up to 30 seconds in manual).
 3. Pause, **Store A**, adjust the framing, **Store B**. Recall either to compare with its stored subject, time, shot origin and trims. Takes stay in the current segment and browser tab; editing them doesn't change production settings.
