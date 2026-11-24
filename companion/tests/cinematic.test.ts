@@ -17,7 +17,9 @@ test('radio yields immediately to a native transmission; Off cancels queued and 
   try{await director.start();await director.set({enabled:true,voices:true,captions:true});live.emit('snapshot',s);await ready;
     const [port,key]=(await readFile(join(dir,'cinema-'+s.session_id),'utf8')).split('\n');const socket=connect(+port,'127.0.0.1');const lines=createInterface({input:socket})[Symbol.asyncIterator]();socket.write(key+'\n');const {epoch}=JSON.parse((await lines.next()).value!);
     const heard=once(events,'play',wait);const send=(submission:number)=>live.emit('chat',{event:'agent_tool',text:'send_message',thread:'Theater',session:'match',data:{to:'Escort',message:'Hold position.',submission}});send(1);send(2);await heard;
-    assert.match(director.display().caption,/Escort, Theater/);const changed=once(director,'display',wait);socket.write(JSON.stringify({epoch,kind:'radio',active:true,text:'Vampire!'})+'\n');await changed;assert.equal(director.display().caption,'Vampire!');assert.equal(paused,true);
+    const manual=once(director,'display',wait);socket.write(JSON.stringify({epoch,kind:'manual'})+'\n');await manual;
+    assert.equal(director.display().enabled,true);assert.match(director.display().caption,/Escort, Theater/);assert.equal(JSON.parse(await readFile(join(dir,'cinematic.json'),'utf8')).enabled,true);
+    const changed=once(director,'display',wait);socket.write(JSON.stringify({epoch,kind:'radio',active:true,text:'Vampire!'})+'\n');await changed;assert.equal(director.display().caption,'Vampire!');assert.equal(paused,true);
     const clear=once(director,'display',wait);socket.write(JSON.stringify({epoch,kind:'radio',active:false,text:''})+'\n');await clear;assert.match(director.display().caption,/Hold position/);assert.equal(paused,false);
     await director.set({enabled:false,voices:true,captions:true});assert.equal(director.display().caption,'');assert.equal(spoken,1);socket.destroy();
   }finally{watcher.close();director.close();await rm(dir,{recursive:true,force:true});}

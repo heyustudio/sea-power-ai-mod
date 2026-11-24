@@ -36,7 +36,7 @@ export class Cinematic extends EventEmitter{
   private showEvent(text:string){if(this.nativeBusy)return;this.event=text;clearTimeout(this.eventTimer);this.eventTimer=setTimeout(()=>{this.event='';this.notify();},3200);this.notify();}
   private nativeEvent(r:Row){if(r.kind==='toggle'){void this.set({...this.prefs,enabled:!this.prefs.enabled}).catch(()=>{});return;}
     if(!this.prefs.enabled)return;
-    if(r.kind==='manual'){void this.set({...this.prefs,enabled:false}).catch(()=>{});return;}
+    if(r.kind==='manual'){this.subject='Manual camera';this.notify();return;} // Status from a 0.9.0 bridge, not a toggle.
     if(r.kind==='shot'){this.subject=String(r.text??'').slice(0,120);this.notify();}
     if(r.kind==='radio'){this.native=String(r.text??'').slice(0,560);this.nativeBusy=r.active===true;if(this.nativeBusy)this.event='';this.player.pause(this.nativeBusy||!this.live.snapshot?.simulation_rate);this.notify();}
   }

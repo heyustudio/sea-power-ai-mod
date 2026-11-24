@@ -38,7 +38,7 @@ The host keeps recording when you close the browser. Reopen the local URL to rej
 
 ### Watch in cinematic mode
 
-With the current bridge installed, enable **Live → Cinematic mode** before or during play. The director selects camera subjects, follows launches and hits, reveals identified hostile contacts and mixes orbit, push-in, wide, flyby and trailing shots. **Ctrl+F11** toggles the director in a live scene (configurable in the bridge's BepInEx config). Clicking in the game or taking camera control yields the view to you. Camera direction also works with **Play with AI** off.
+With the current bridge installed, enable **Live → Cinematic mode** before or during play. The director selects camera subjects, follows launches and hits, reveals identified hostile contacts and mixes orbit, push-in, wide, flyby and trailing shots. **Ctrl+F11** toggles the director in a live scene (configurable in the bridge's BepInEx config). Moving the camera or selecting a unit gives you the current shot. Cinematic mode stays on: radio and captions continue, and the director resumes on the next fresh shot after you release the controls. Camera direction also works with **Play with AI** off.
 
 **Captions** appear near the bottom center of the **companion browser**. **Commander voices (online)** sends addressed commander dialogue to Microsoft's speech service through [rany2/edge-tts](https://github.com/rany2/edge-tts). Each speaker keeps a US English male voice for the match and speaks at the voice's default speed. Analysis requests and worker replies stay off the radio. Native radio takes priority. Audio and camera cuts continue when the browser is closed. If speech or playback is unavailable, captions still work.
 
