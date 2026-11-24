@@ -27,6 +27,14 @@ public static class CinemaFraming
         return ((side<0?-1:1)*(32+16*drift),9+4*drift,1.52f+.42f*drift);
     }
 
+    // Ship-local offsets in hull lengths, camera planted once; only the point of interest moves.
+    // Positive direction means looking to starboard (observer on the port side), like Follow yaw.
+    public static (float Ahead,float Across,float Height,float LookAhead,float LookHeight) ShipDetail(bool deck,float t,int side){
+        var e=Ease(t/9);return deck?(.27f,-side*.63f,.19f,.24f-.42f*e,.075f):(.31f,-side*.83f,.045f,.17f-.14f*e,.06f);
+    }
+    public const float DetailMinLength=12, DetailMaxLength=550, DetailTravelPerSecond=.19f, DetailClearance=.54f;
+    public static bool CanPlantDetail(float lengthM,float wallKnots)=>lengthM>=DetailMinLength&&lengthM<=DetailMaxLength&&Math.Abs(wallKnots)*.514444f<=lengthM*DetailTravelPerSecond;
+
     // Follow yaw is the direction of the lens: zero looks up the wake, 180 looks at the bow.
     public static (float Yaw,float Pitch,float Distance) Tracking(string move,float seconds,int side)
     {
@@ -51,6 +59,7 @@ public static class CinemaFraming
         private Lens(float start,float end,float delay=0,float duration=0){this.start=start;this.end=end;this.delay=delay;this.duration=duration;
             from=1/Math.Tan(start*Math.PI/360);to=1/Math.Tan(end*Math.PI/360);}
         public static Lens For(string move,float passSeconds=4)=>move switch {
+            "hull-close"=>new Lens(42,34,.8f,5), "deck-rake"=>new Lens(34,34),
             "wake"=>new Lens(46,59,1,8), "wide"=>new Lens(60,60), "pair"=>new Lens(58,58),
             "bow"=>new Lens(50,35,1,7),
             "fly-by"=>new Lens(29,48,.25f,Clamp(passSeconds-.25f,1,12)), "sail-by"=>new Lens(48,58,.5f,Clamp(passSeconds-.5f,2,16)), "pass"=>new Lens(50,50),

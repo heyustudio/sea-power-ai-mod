@@ -1,5 +1,5 @@
 import {EventEmitter} from 'node:events';import {randomUUID} from 'node:crypto';import {mkdir,readFile,rename,writeFile} from 'node:fs/promises';import {join} from 'node:path';
-import type {CinemaPreferences,CinemaDisplay,CinemaShot} from '../shared/cinematic.ts';import type {Row} from '../shared/replay.ts';import type {LiveSession} from './live.ts';
+import {cameraMoves,type CinemaPreferences,type CinemaDisplay,type CinemaShot} from '../shared/cinematic.ts';import type {Row} from '../shared/replay.ts';import type {LiveSession} from './live.ts';
 import {FilmEditor} from './cinematic-editor.ts';import {cameraLink} from './cinematic-link.ts';
 
 export function validCinema(p:unknown):p is CinemaPreferences{return !!p&&typeof p==='object'&&typeof (p as Row).enabled==='boolean';}
@@ -44,9 +44,10 @@ export class Cinematic extends EventEmitter{
     const now=performance.now()/1000,at=Number.isFinite(r.at)?r.at:undefined;
     if(r.kind==='beat'&&this.live.snapshot?.simulation_rate){this.issue(this.editor.native(r.subject,r.reason,now,r.sequence,r.other),'native_event',at);return;}
     if(r.kind==='detail'&&this.live.snapshot?.simulation_rate&&typeof r.subject==='string'&&typeof r.other==='string'){this.issue(this.editor.detail(r.subject,r.reason,r.other,now),'native_effect',at);return;}
-    if(r.kind==='shot'){this.log('camera',{id:r.id??null,subject:r.subject??null,result:r.reason||'status',description:String(r.text??'').slice(0,120),native_simulation_s:at});
+    if(r.kind==='shot'){const actual=cameraMoves.find(m=>m===r.move);this.log('camera',{id:r.id??null,subject:r.subject??null,result:r.reason||'status',move:actual,description:String(r.text??'').slice(0,120),native_simulation_s:at});
       if(r.id&&r.id!==this.editor.shot?.id)return;
-      if((r.reason==='applied'||r.reason==='last_position')&&this.editor.applied(r.id,now))this.armExpiry();
+      if(r.reason==='reframed'&&actual)this.editor.reframed(r.id,actual);
+      if((r.reason==='applied'||r.reason==='last_position')&&this.editor.applied(r.id,now,r.reason==='last_position'?'aftermath':actual))this.armExpiry();
       if(r.reason==='subject_lost'||r.reason==='unavailable')this.editor.unavailable(r.id,r.subject,now,r.reason==='unavailable');
       this.subject=String(r.text??'').slice(0,120);this.notify();}
   }

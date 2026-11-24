@@ -1,0 +1,31 @@
+import type {FilmBeat,Move} from '../shared/cinematic.ts';
+
+export type Profile='surface'|'air'|'helo'|'sub'|'fixed';
+type Seen=Move|'aftermath';
+const roster:Record<Profile,Move[]>={surface:['hull-close','wake','deck-rake','sail-by','bow','wide'],air:['fly-by','tracking','trail','pass'],helo:['tracking','wide','trail'],sub:['orbit','wide'],fixed:['orbit','push']};
+const family=(m:Seen)=>{
+  if(['deck-rake','hull-close','tracking','bow','push'].includes(m))return 'close';
+  if(['fly-by','sail-by','pass'].includes(m))return 'pass';
+  if(['wide','wake','launch-wide','aftermath','pair'].includes(m))return 'context';return m;
+};
+const primary:Record<FilmBeat,Move>={opening:'wide',reframe:'wide',roster:'wide',arrival:'wide',identification:'orbit',reveal:'orbit',station:'wide',mast:'waterline',surface:'waterline',refuel:'pair',buoy:'trail',approach:'pair',landing:'trail',takeoff:'pass','weapon-follow':'weapon-profile',launch:'launch-wide',intercept:'wide',impact:'push',loss:'wide'};
+
+/** Choose among suitable framings only after a beat wins. */
+export function framing(reason:FilmBeat,profile:Profile|undefined,wallKnots:number|undefined,partner:boolean,take:number,history:Seen[]):Move{
+  const air=profile==='air',helo=profile==='helo',ship=profile==='surface';let choices:Move[]=[primary[reason]];
+  if(reason==='roster'&&profile){const all=roster[profile],i=take%all.length;choices=[...all.slice(i),...all.slice(0,i)];}
+  else if(reason==='opening')choices=ship?['wake','wide']:air||helo?['tracking','trail']:['wide'];
+  else if(reason==='arrival')choices=ship?['sail-by','deck-rake','wake','hull-close']:air?['tracking','fly-by','trail']:helo?['wide','tracking']:['wide'];
+  else if(reason==='reveal'||reason==='identification')choices=ship?['hull-close','deck-rake','sail-by','bow']:air||helo?['tracking','trail']:['orbit','wide'];
+  else if(reason==='station'&&ship)choices=['wake','deck-rake','wide'];
+  else if(reason==='impact'&&ship)choices=['hull-close','deck-rake','wide'];
+  else if(reason==='landing'&&partner)choices=['pair'];
+  else if(reason==='buoy'||reason==='takeoff'||reason==='landing'){
+    if(helo)choices=['wide','tracking'];else if(ship)choices=['deck-rake','wide'];
+  }
+  if(ship&&wallKnots!==undefined&&wallKnots<4)choices=choices.filter(m=>m!=='wake'&&m!=='sail-by');
+  if(air&&wallKnots!==undefined&&(wallKnots<40||wallKnots>1800))choices=choices.filter(m=>m!=='fly-by');
+  if(!choices.length)return 'wide';
+  const score=(m:Move,i:number)=>i+history.reduce((n,seen,j)=>n+(m===seen?12:family(m)===family(seen)?3:0)/(j+1),0);
+  return choices.reduce((best,m,i)=>score(m,i)<score(best,choices.indexOf(best))?m:best);
+}
