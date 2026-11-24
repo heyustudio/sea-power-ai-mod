@@ -13,6 +13,7 @@ internal sealed class CinemaCamera
     private readonly CinemaLink link;private readonly NativePlayerObservationSource source;private readonly NativeBattlefieldTelemetry telemetry;private readonly CinemaCameraInput input=new CinemaCameraInput();
     private readonly CinemaNativeCues native;
     private int epoch=-1,consumed=-1,yielded=-1;private bool held;private ObjectBase? saved,subject,partner;private Mode savedMode;private bool savedAttached;
+    private int acquired;private bool reportedLost;
     private GeoPosition savedPosition,lastFix;private float savedDistance,savedPitch,savedYaw,cut,baseDistance,nextCheck;private int direction;private string move="",target="";
     private BattlefieldEvent? cue;
     private readonly Queue<(string Reason,string Subject,string Other,double At)> detail=new Queue<(string,string,string,double)>();
@@ -60,9 +61,11 @@ internal sealed class CinemaCamera
             // The editor is the single cut authority; acknowledge only the view actually acquired.
             if(!Frame(scene,shot,now))link.Report("shot",epoch,"Subject unavailable",subject:shot.Subject,reason:"unavailable",id:shot.Id,at:GameTime.missionElapsedTime);}
         if(move=="aftermath"){if(now-cut<1&&cam.CurrentMode==Mode.Free)AimAtFix(cam,lastFix);return;}
-        if(subject==null||subject.IsDestroyed||subject.IsDespawned){move="";return;}
-        if(now>=nextCheck){nextCheck=now+.5f;if(target.StartsWith("track-",StringComparison.Ordinal)&&source.CameraSubject(scene,target)==null){rp.deselectObjectAndDetachCamera();subject=null;move="";return;}}
-        if(rp.getSelectedObject()!=subject){move="";return;}
+        if(reportedLost)return;
+        if(subject==null||subject.IsDestroyed||subject.IsDespawned||rp.getSelectedObject()!=subject){SubjectLost();return;}
+        if(now>=nextCheck){nextCheck=now+.5f;
+            if(target.StartsWith("track-",StringComparison.Ordinal)&&source.CameraSubject(scene,target)==null){rp.deselectObjectAndDetachCamera();SubjectLost();return;}
+            if(target.StartsWith("shot-",StringComparison.Ordinal)&&telemetry.CinemaWeapon(target)==null){SubjectLost();return;}}
         var t=Mathf.Clamp(now-cut,0,18);var ease=Mathf.SmoothStep(0,1,t/1.4f)*(1-Mathf.SmoothStep(0,1,(t-14)/4));var dt=Mathf.Min(Time.unscaledDeltaTime,.06f);
         bool planting=move=="wide"&&cam.CurrentMode==Mode.Follow&&t>.12f;
         if(planting)cam.setCurrentMode(Mode.Free,true,false);
@@ -85,7 +88,7 @@ internal sealed class CinemaCamera
             if(rp.getSelectedObject()==null||rp.getSelectedObject().GetMapVehicle(Globals._playerTaskforce)!=v)return false;}
         else return false;
         var actual=rp.getSelectedObject();if(actual==null||(s is ObjectBase own&&actual!=own))return false;
-        subject=actual;partner=recipe=="pair"&&shot.Other is string other?source.CameraSubject(scene,other) as ObjectBase:null;target=id;cut=now;direction=shot.Direction<0?-1:1;move=recipe;baseDistance=Mathf.Max(actual.getDefaultCameraDistanceToTarget(),.002f);
+        subject=actual;partner=recipe=="pair"&&shot.Other is string other?source.CameraSubject(scene,other) as ObjectBase:null;target=id;acquired=shot.Id;reportedLost=false;cut=now;direction=shot.Direction<0?-1:1;move=recipe;baseDistance=Mathf.Max(actual.getDefaultCameraDistanceToTarget(),.002f);
         cam.setCurrentMode(Mode.Follow,true,false);cam.setDistanceToPivot(baseDistance*(recipe=="wide"?2.8f:recipe=="pair"?2.15f:recipe=="push"?1.55f:1.25f));cam.getCurrentCamera().setPivotAngles(recipe=="wide"?17:recipe=="waterline"?3:9,actual.getHeading()+direction*(recipe=="wide"?105:recipe=="pair"?90:62));
         if(recipe=="pass")cam.setCurrentMode(Mode.Flyby,true,false);else if(recipe=="trail")cam.setCurrentMode(Mode.FollowBehind,true,false);
         // Let Follow render the new pose once before Free captures the pivot (especially for distant cuts).
@@ -97,10 +100,15 @@ internal sealed class CinemaCamera
         var point=new GeoPosition(fix.Lat,fix.Lon,Utils.heightInFeetToUnity((float)Math.Max(0,fix.HeightM)*3.28084f));
         var vantage=point.GeoOffsetByDistanceOnHeading(.3f,135);vantage.SetHeightUnity(point.y+Utils.heightInFeetToUnity(260));var rp=RenderPosition.Instance;var cam=CameraManager.Instance;
         rp.deselectObjectAndDetachCamera();cam.setCurrentMode(Mode.Free,true,false);rp.setGlobalPosition(vantage,false);lastFix=point;AimAtFix(cam,lastFix);
-        subject=null;target=shot.Subject;move="aftermath";cut=Time.unscaledTime;link.Report("shot",epoch,fix.Label+" · last position",subject:target,reason:"last_position",id:shot.Id,at:GameTime.missionElapsedTime);return true;
+        subject=null;target=shot.Subject;acquired=shot.Id;reportedLost=false;move="aftermath";cut=Time.unscaledTime;link.Report("shot",epoch,fix.Label+" · last position",subject:target,reason:"last_position",id:shot.Id,at:GameTime.missionElapsedTime);return true;
+    }
+    private void SubjectLost(){
+        if(acquired==0||reportedLost)return;
+        reportedLost=true;subject=null;partner=null;move="";
+        link.Report("shot",epoch,"Subject lost · reframing",subject:target,reason:"subject_lost",id:acquired,at:GameTime.missionElapsedTime);
     }
     private static void AimAtFix(CameraManager cam,GeoPosition point){var look=point.ToUnity()-cam.getCameraUnityPosition();if(look.sqrMagnitude<.000001f)return;var rot=Quaternion.LookRotation(look).eulerAngles;cam.getCurrentCamera().setPivotAngles(Mathf.DeltaAngle(0,rot.x),rot.y);}
-    private void Release(bool restore){input.Release();consumed=-1;if(!held)return;held=false;cue=null;detail.Clear();recentDetail.Clear();subs.Clear();partner=null;move="";
+    private void Release(bool restore){input.Release();consumed=-1;acquired=0;reportedLost=false;if(!held)return;held=false;cue=null;detail.Clear();recentDetail.Clear();subs.Clear();partner=null;move="";
         if(restore&&CameraManager.InstanceExists(false)&&RenderPosition.InstanceExists(false)){var cam=CameraManager.Instance;var rp=RenderPosition.Instance;
             if(saved!=null&&!saved.IsDestroyed&&!saved.IsDespawned)rp.switchToObject(saved,false,false,false);else rp.deselectObjectAndDetachCamera();
             cam.setCurrentMode(savedMode,true,false);if(!savedAttached){rp.detachCameraFromTarget();rp.setGlobalPosition(savedPosition,false);}if(savedDistance>0)cam.setDistanceToPivot(savedDistance);cam.getCurrentCamera().setPivotAngles(savedPitch,savedYaw);}
