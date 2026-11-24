@@ -48,7 +48,9 @@ On a planted aircraft fly-by the lens zooms **in**, from 23° to 10° vertical f
 
 For an occasional change of elevation, **overhead** follows ships or planes from 73–79° above the horizon; **underside** looks up at airborne planes or submerged submarines at 72–78°. The bridge checks clearance at the intended camera position and returns to a side view when the terrain, sea surface, or seabed leaves too little room. The editor leaves at least two other acquired shots between these steep views.
 
-Two shake-free telephoto shots ride alongside the action: **bow-escort** looks back from ahead and off a surface ship’s bow at a fixed 10° lens; **wingman** follows a fixed-wing aircraft from the rear quarter at 12°. The viewpoint travels with the subject and slides gently outward over 16 seconds, panning back toward it. These are spectator viewpoints, so neither requires another unit to be in formation.
+Two shake-free telephoto shots ride alongside the action: **bow-escort** looks back from ahead and off a surface ship’s bow at a fixed 10° lens; **wingman** follows a fixed-wing aircraft from the rear quarter at 12°. The camera slides slowly in or out. A wingman rises and settles as it holds station; the escort lifts gently with an imagined swell. The horizon stays level. These are spectator viewpoints, so neither requires another unit to be in formation.
+
+Other following shots also make small, slow changes in elevation, side angle and range. The tighter waterline and two-subject shots move less; planted cameras keep their fixed vantage. The [recorded-scenario audit](research/CINEMATIC_CADENCE_AUDIT_2026-11-24.md) describes how the movement and editing cadence were checked.
 
 When the evidence supports it, the director can film a contact's observing platform before revealing the contact, frame a launch wide and then an owned missile side-on with room for its trail, stay with the ship that intercepted a reported inbound, or frame deck approach, a buoy drop line, surfacing or mast deployment, confirmed tanker transfer, and a unit settling into formation.
 

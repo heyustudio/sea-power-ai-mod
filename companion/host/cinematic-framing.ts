@@ -25,9 +25,13 @@ export function framing(reason:FilmBeat,profile:Profile|undefined,wallKnots:numb
   else if(reason==='reveal'||reason==='identification')choices=ship?['hull-close','deck-rake','sail-by','bow']:air||helo?['tracking','trail']:['orbit','wide'];
   else if(reason==='station'&&(ship||air))choices=ship?['bow-escort','wake','overhead','wide']:['wingman','tracking','wide'];
   else if(reason==='impact'&&ship)choices=['hull-close','deck-rake','wide'];
+  // Keep the launcher in context through repeated releases, but vary the viewpoint on the next unit.
+  else if(reason==='launch'&&history[0]==='launch-wide')choices=ship?['wake','wide']:air?['overhead','launch-wide']:['wide'];
   else if(reason==='landing'&&partner)choices=['pair'];
   else if(reason==='buoy'||reason==='takeoff'||reason==='landing'){
     if(helo)choices=['wide','tracking'];else if(ship)choices=['deck-rake','wide'];
+    else if(air&&reason==='takeoff'&&history[0]==='pass')choices=['tracking','trail'];
+    else if(air&&reason==='landing')choices=['trail','tracking'];
   }
   if(ship&&wallKnots!==undefined&&wallKnots<4)choices=choices.filter(m=>m!=='wake'&&m!=='sail-by');
   if(air&&wallKnots!==undefined&&(wallKnots<40||wallKnots>1800))choices=choices.filter(m=>m!=='fly-by');

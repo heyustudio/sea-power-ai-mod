@@ -39,10 +39,21 @@ internal static class CinemaFramingChecks
                 return (-r*Math.Cos(yaw),-r*Math.Sin(yaw),p.Distance*Math.Sin(pitch));}
             var start=Eye(CinemaFraming.Tracking(move,0,1));var mid=Eye(CinemaFraming.Tracking(move,8,1));var endEye=Eye(CinemaFraming.Tracking(move,16,1));var mirror=Eye(CinemaFraming.Tracking(move,16,-1));
             Check((move=="bow-escort"?start.Ahead>2:start.Ahead< -6)&&start.Across<0,"Forward bow and aft wingman stations both start off-axis");
-            Check(Math.Abs(start.Ahead-endEye.Ahead)<.00001&&Math.Abs(start.Up-endEye.Up)<.00001&&endEye.Across<mid.Across&&mid.Across<start.Across&&start.Across-endEye.Across>.8,"Track sideways with parallax, not a pivot-only pan, dolly or bob");
-            Check(Math.Abs(endEye.Across+mirror.Across)<.00001&&CinemaFraming.Tracking(move,16,1)==CinemaFraming.Tracking(move,30,1),"Slide is mirrored and settles at the end");
+            Check(Math.Abs(start.Ahead-endEye.Ahead)<.00001&&endEye.Across<mid.Across&&mid.Across<start.Across&&start.Across-endEye.Across>.8,"Lateral parallax preserves fore/aft spacing");
+            Check(Math.Abs(endEye.Across+mirror.Across)<.00001,"Slide is mirrored");
+            for(int take=0;take<CinemaFraming.MotionVariants;take++){
+                double lo=10,hi=-10,prev=0;var atSea=move=="bow-escort";
+                for(int frame=0;frame<=90*30;frame++){float seconds=frame/30f;var eye=Eye(CinemaFraming.Tracking(move,CinemaFraming.MotionTime(seconds),1,take));
+                    if(seconds>=30){lo=Math.Min(lo,eye.Up);hi=Math.Max(hi,eye.Up);}
+                    Check(eye.Up>0&&(frame==0||Math.Abs(eye.Up-prev)*30<(atSea?.004:.058)),"Vertical travel is slow, including at the long-hold wrap");prev=eye.Up;}
+                Check(hi-lo>(atSea?.008:.28)&&hi-lo<=(atSea?.0121:.441),"Gentle heave continues on a long hold, measured in subject lengths");
+            }
         }
         Check(!CinemaFraming.Lens.For("fly-by").Stabilized&&!CinemaFraming.Lens.For("tracking").Stabilized,"Shake suppression belongs only to the stable platform cuts");
+        foreach(string move in new[]{"trail","overhead","underside","waterline","pair","wake","tracking","bow","push","orbit","launch-wide","weapon-profile"}){
+            var a=CinemaFraming.Tracking(move,30,1,1);var b=CinemaFraming.Tracking(move,38,1,1);var alternate=CinemaFraming.Tracking(move,38,1,3);
+            Check(a.Pitch!=b.Pitch&&a.Distance!=b.Distance&&alternate!=b,"Following shots continue gently in elevation and position with deterministic take variation");}
+        Check(CinemaFraming.PairDistance(1,4,2.15f)*Math.Sin(29*Math.PI/180)>4.5,"Paired shot includes a nearby partner and margin in the 58-degree vertical view cone");
         var fastPass=CinemaFraming.Lens.For("fly-by",3);var slowPass=CinemaFraming.Lens.For("fly-by",9);
         Check(fastPass.At(0)>fastPass.At(1)&&fastPass.At(3)<slowPass.At(3)&&fastPass.At(3)==10&&slowPass.At(9)==slowPass.At(30)&&slowPass.At(30)==10,"Zoom in to maximum telephoto by the crossing, then hold through departure");
         var stock=CinemaFraming.Lens.For("pass");Check(stock.At(0)==25&&stock.At(1)>stock.At(3)&&stock.At(30)==10,"Stock Flyby also pulls into a long lens");
