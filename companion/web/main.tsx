@@ -126,8 +126,8 @@ function Workspace(props:{onStop:()=>void}){
   const [liveMotions,setLiveMotions]=createSignal<Record<string,DisplayMotion>>();
   const [chat,setChat]=createSignal<ChatLine[]>([]);
   const [film,setFilm]=createSignal<import('../shared/cinematic.ts').CinemaDisplay>(),[savingFilm,setSavingFilm]=createSignal(false),[filmError,setFilmError]=createSignal('');
-  async function filmPreference(key:'enabled'|'voices'|'captions',value:boolean){const f=film();if(!f)return;setSavingFilm(true);setFilmError('');
-    try{const r=await fetch('/api/cinematic',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:f.enabled,voices:f.voices,captions:f.captions,[key]:value})});if(!r.ok)throw Error();}
+  async function filmPreference(enabled:boolean){setSavingFilm(true);setFilmError('');
+    try{const r=await fetch('/api/cinematic',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});if(!r.ok)throw Error();}
     catch{setFilmError('Could not save cinematic mode.');}finally{setSavingFilm(false);}}
   const [playEnabled,setPlayEnabled]=createSignal<boolean>(),[savingPlay,setSavingPlay]=createSignal(false),[playError,setPlayError]=createSignal('');
   async function setPlay(enabled:boolean){setSavingPlay(true);setPlayError('');try{const r=await fetch('/api/play',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});if(!r.ok)throw Error();setPlayEnabled((await r.json()).enabled);}catch{setPlayError('Could not save play mode.');}finally{setSavingPlay(false);}}
@@ -270,7 +270,7 @@ function Workspace(props:{onStop:()=>void}){
           <Show when={!streamDown()&&!disconnected()&&(live().description||live().briefing)}><details class="briefing" ref={initBriefing}><summary>Mission briefing</summary><div class="briefing-body"><Show when={live().description}><p>{live().description}</p></Show><Show when={live().briefing}><pre>{live().briefing}</pre></Show></div></details></Show>
        </div>
         <Show when={showLaunch()}><button type="button" class="primary launch-game" disabled={launching()} onClick={()=>void launchGame()}>{launching()?'Requesting…':'Launch Sea Power'}</button></Show>
-        <Show when={film()}>{f=><div class="cinema-controls"><For each={(['enabled','voices','captions'] as const)}>{key=><Show when={key==='enabled'||f().enabled}><label class="play-switch"><input type="checkbox" checked={f()[key]} disabled={savingFilm()||streamDown()} onChange={e=>{const v=e.currentTarget.checked;e.currentTarget.checked=f()[key];void filmPreference(key,v);}}/>{key==='enabled'?'Cinematic mode':key==='voices'?'Commander voices (online)':'Captions'}</label></Show>}</For><Show when={f().enabled}><small>{f().connected?f().subject||'Director ready':native()?'Camera bridge unavailable':'Armed for live play'}{f().audio&&` · ${f().audio}`}</small></Show></div>}</Show>
+        <Show when={film()}>{f=><div class="cinema-controls"><label class="play-switch"><input type="checkbox" checked={f().enabled} disabled={savingFilm()||streamDown()} onChange={e=>{const v=e.currentTarget.checked;e.currentTarget.checked=f().enabled;void filmPreference(v);}}/>Cinematic mode</label><Show when={f().enabled}><small>{f().connected?f().subject||'Director ready':native()?'Camera bridge unavailable':'Armed for live play'}</small></Show></div>}</Show>
         <Show when={filmError()}><p class="inline-error" role="alert">{filmError()}</p></Show>
        <Show when={(native()?.simulation_rate??0)>10}><p class="inline-error" role="status">{native()!.simulation_rate>(live().commandRateLimit??10)
          ?`New AI orders are held above ${live().commandRateLimit??10}×. Live observations continue.`:'Experimental compression: Sea Power uses approximate physics and orders may expire faster.'}</p></Show>
@@ -302,7 +302,6 @@ function Workspace(props:{onStop:()=>void}){
       onChange={profile} onReload={()=>void loadSettings()} onRetry={()=>void autoSave.retry()}/></Show>
     <Show when={notice()}><p class="notice" role="status">{notice()}</p></Show>
     </div></Show></aside></section>
-    <Show when={page()==='live'&&!streamDown()&&film()?.caption}><div class="cinema-caption" role="status">{film()?.caption}</div></Show>
     <Show when={page()==='replays'&&match()}><footer class="replay-footer"><div class="transport">
       <div class="transport-buttons" role="group" aria-label="Playback">
         <IconButton label={stepLabel('Back')} disabled={time()<=start()} onClick={()=>movePlayhead(time()-speed())}><ChevronLeft/></IconButton>

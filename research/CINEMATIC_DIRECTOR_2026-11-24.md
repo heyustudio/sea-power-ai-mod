@@ -2,7 +2,11 @@
 
 Tracking: [cinematic mode #129](https://github.com/heyustudio/sea-power-ai-mod/issues/129).
 
-**Design:** let the companion choose the story and let the game make the shot. The camera runs in-game, commander audio plays on the host, and captions appear in the companion browser. No extra model turn is needed. The important editorial decision is often to *stay on the current shot*.
+**Current behavior (bridge 0.9.3):** camera only. After an opening view, native action competes with reported identification for the next shot. No automatic cut interrupts the first ten wall seconds of an acquired shot. Inactivity, commander messages and radio playback do not trigger cuts. Ordinary user input does not take the camera away from the director; use the explicit mode toggle to return it. See the [current controls](../README.md#watch-in-cinematic-mode).
+
+**Current verification:** the camera-only editor proposed 37 and 20 shots over two Guam recordings (1,529 and 837 snapshots, one wall-second tick per snapshot). Neither edit contained an interval shorter than 10 seconds. The second retained the loss of Halsey and its last admitted position through the hold. In an isolated live Guam probe with the director filming Texas in Free mode, native requests to switch to Andersen AFB and enter Flyby left both the subject and mode unchanged. After switching Cinematic mode off in the companion, both requests succeeded.
+
+The designs and measurements below document earlier iterations (through bridge 0.9.2), including the retired speech and caption experiment.
 
 ## What the research establishes
 

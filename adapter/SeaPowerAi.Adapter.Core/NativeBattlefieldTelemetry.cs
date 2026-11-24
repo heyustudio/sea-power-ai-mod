@@ -24,12 +24,10 @@ public sealed class NativeBattlefieldTelemetry
     private long sequence;
     private bool eventHookFault;
     public Action<BattlefieldEvent>? PresentationCue {private get;set;}
-    private readonly Type? missile;
 
     public NativeBattlefieldTelemetry(Assembly game,NativePlayerObservationSource source)
     {
         this.source=source;
-        missile=game.GetType("SeaPower.Missile");
         Type actor=game.GetType("SeaPower.ObjectBase",true)!,side=game.GetType("SeaPower.Taskforce",true)!,vehicle=game.GetType("SeaPower.Vehicle",true)!;
         weapon=game.GetType("SeaPower.WeaponBase",true)!;
         weapons=Bind(side,"_taskforceWeapons");launcher=Bind(weapon,"_launchPlatform");launched=Bind(weapon,"_isLaunched");destroyed=Bind(actor,"IsDestroyed");
@@ -172,7 +170,7 @@ public sealed class NativeBattlefieldTelemetry
         string? weaponName=shot!=null && ammo.Read(shot) is object data ? Display(name.Read(data)) : null;
         var value=new BattlefieldEvent {Kind=kindName,SimulationSeconds=source.CurrentSimulationSeconds,
             ShotId=shot!=null ? ShotId(shot) : null,WeaponName=weaponName,LauncherId=owner,ActorId=actor,TrackId=track,TaskId=taskId,Waypoint=waypoint,DeckActorId=deckActorId};Enqueue(value);
-        if(kindName=="own_unit_hit"||kindName=="own_unit_destroyed"||kindName=="weapon_launched"&&missile?.IsInstanceOfType(shot)==true)PresentationCue?.Invoke(value);
+        if(kindName is "own_unit_hit" or "own_unit_destroyed" or "weapon_launched" or "own_aircraft_took_off" or "own_aircraft_landed")PresentationCue?.Invoke(value);
     }
     private void Enqueue(BattlefieldEvent value)
     {

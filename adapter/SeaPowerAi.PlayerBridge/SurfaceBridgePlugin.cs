@@ -16,7 +16,7 @@ using SeaPowerAi.Contracts;
 namespace SeaPowerAi.PlayerBridge;
 
 /// <summary>Separately armed independent-surface bridge. No model, auto install/load/exit, AI gates or speed commands.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.9.2")]
+[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.9.3")]
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     private readonly Stopwatch lifetime=new Stopwatch();
@@ -176,7 +176,6 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 link.Radio?.ProjectCapabilities(capture.Observation!);
                 link.Hooks?.Capture(capture.Observation!);
                 link.Controls?.Companion?.Project(capture.Observation!);
-                link.Cinema?.Remember(capture.Observation!);
                 link.Mailbox.Publish(capture);
             }
             else if (link.Selected || capture.State==CaptureState.Fault) {link.CaptureFault=capture.Fault;StopMain(link,capture.ReasonCode);DrainStopping(link);}

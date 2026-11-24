@@ -12,16 +12,17 @@ namespace SeaPowerAi.PlayerBridge;
 // A presentation failure cannot invalidate the command transport. Only detached values cross threads.
 internal sealed class CinemaLink
 {
-    internal sealed class Shot { public int Id {get;set;} public string Subject {get;set;}="";public string Move {get;set;}="";public int Direction {get;set;} public int Priority {get;set;} public string Reason {get;set;}=""; }
+    internal sealed class Fix { public double Lat {get;set;} public double Lon {get;set;} public double HeightM {get;set;} public string Label {get;set;}=""; }
+    internal sealed class Shot { public int Id {get;set;} public string Subject {get;set;}="";public string Move {get;set;}="";public int Direction {get;set;} public string Reason {get;set;}="";public Fix? LossFix {get;set;} }
     internal sealed class State {public bool On {get;set;} public int Epoch {get;set;} public Shot? Shot {get;set;} }
-    private sealed class Feedback {public int epoch,id;public long sequence;public double? at;public string kind="",text="",subject="",reason="";public bool active;}
+    private sealed class Feedback {public int epoch,id;public long sequence;public double? at;public string kind="",text="",subject="",reason="";}
     private readonly string ticket;private volatile bool closed;private volatile State? state;
-    private Feedback? control,caption,shot,beat;
+    private Feedback? control,shot,beat;
     public State? Latest=>state;
     public CinemaLink(string directory,string session){ticket=Path.Combine(directory,"cinema-"+session);new Thread(Run){IsBackground=true,Name="SeaPower.Cinematic"}.Start();}
     public void Close(){closed=true;state=null;}
-    public void Report(string kind,int epoch,string text="",bool active=false,string subject="",string reason="",int id=0,long sequence=0,double? at=null){var f=new Feedback{kind=kind,epoch=epoch,text=text,active=active,subject=subject,reason=reason,id=id,sequence=sequence,at=at};
-        if(kind=="radio")Interlocked.Exchange(ref caption,f);else if(kind=="shot")Interlocked.Exchange(ref shot,f);else if(kind=="beat")Interlocked.Exchange(ref beat,f);else Interlocked.Exchange(ref control,f);}
+    public void Report(string kind,int epoch,string text="",string subject="",string reason="",int id=0,long sequence=0,double? at=null){var f=new Feedback{kind=kind,epoch=epoch,text=text,subject=subject,reason=reason,id=id,sequence=sequence,at=at};
+        if(kind=="shot")Interlocked.Exchange(ref shot,f);else if(kind=="beat")Interlocked.Exchange(ref beat,f);else Interlocked.Exchange(ref control,f);}
     private void Run(){while(!closed){try{if(File.Exists(ticket)&&new FileInfo(ticket).Length<=128){var t=File.ReadAllLines(ticket);if(t.Length==2&&int.TryParse(t[0],out int port)&&port>0&&port<=65535&&t[1].Length==64)Connect(port,t[1]);}}
         catch(Exception e) when(!(e is OutOfMemoryException)){/* An independent host or ticket can disappear at any time. */}
         finally{state=null;}if(!closed)Thread.Sleep(500);}}
@@ -33,7 +34,7 @@ internal sealed class CinemaLink
                 for(int i=0;i<used;i++)if(buf[i]==10){var next=JsonConvert.DeserializeObject<State>(Encoding.UTF8.GetString(buf,start,i-start));if(next==null||next.Shot?.Subject.Length>128)return;state=next;start=i+1;lease.Restart();}
                 if(start>0){Buffer.BlockCopy(buf,start,buf,0,used-start);used-=start;}if(used==buf.Length)return;
             }
-            Send(writer,Interlocked.Exchange(ref control,null));Send(writer,Interlocked.Exchange(ref caption,null));Send(writer,Interlocked.Exchange(ref beat,null));Send(writer,Interlocked.Exchange(ref shot,null));Thread.Sleep(state?.On==true?25:150);
+            Send(writer,Interlocked.Exchange(ref control,null));Send(writer,Interlocked.Exchange(ref beat,null));Send(writer,Interlocked.Exchange(ref shot,null));Thread.Sleep(state?.On==true?25:150);
         }}}}
     private static void Send(StreamWriter w,Feedback? f){if(f!=null)w.WriteLine(JsonConvert.SerializeObject(f));}
 }
