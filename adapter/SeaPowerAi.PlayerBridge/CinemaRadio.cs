@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using HarmonyLib;
 using SeaPower;
+using SeaPowerAi.Adapter.Core;
 using UnityEngine;
 
 namespace SeaPowerAi.PlayerBridge;
@@ -15,18 +16,25 @@ internal sealed class CinemaRadio
     private static readonly Type channel=AccessTools.Inner(typeof(VoiceMessage),"VoiceChannel"),tx=AccessTools.Inner(typeof(VoiceMessage),"VoiceTransmission");
     private static readonly FieldInfo channels=AccessTools.Field(typeof(VoiceMessage),"_channels"),audio=AccessTools.Field(channel,"Source"),transmission=AccessTools.Field(channel,"Transmission"),speaker=AccessTools.Field(tx,"Speaker"),key=AccessTools.Field(tx,"Key"),frame=AccessTools.Field(tx,"Frame");
     private readonly (int Frame,SeapowerUI.ViewModels.Alert? Alert)[] alerts=new (int,SeapowerUI.ViewModels.Alert?)[16];private int write;private SeapowerUI.ViewModels.Alert? lastAlert;private bool baseline;
-    private object? last;private string text="",sent="";private bool wasActive;
-    public void Reset(){last=null;text=sent="";wasActive=false;baseline=false;lastAlert=null;Array.Clear(alerts,0,alerts.Length);}
+    private object? last;private string text="",sent="",reason="",subject="";private bool wasActive;
+    public void Reset(){last=null;text=sent=reason=subject="";wasActive=false;baseline=false;lastAlert=null;Array.Clear(alerts,0,alerts.Length);}
     private static string Plain(string s)=>WebUtility.HtmlDecode(Regex.Replace(s.Length>2048?s.Substring(0,2048):s,"<[^>]+>","")).Trim();
-    public void Update(CinemaLink link,int epoch){var ui=Globals._mainGameViewModel;string current="";bool active=false;
+    public void Update(CinemaLink link,int epoch,NativePlayerObservationSource actors){var ui=Globals._mainGameViewModel;string current="",who="",why="";bool active=false,changed=false;
         var log=ui.EventLog?.Alerts;if(log!=null&&log.Count>0&&log[0]!=lastAlert){if(baseline)for(int i=0;i<Math.Min(4,log.Count)&&log[i]!=lastAlert;i++)alerts[write++%alerts.Length]=(Time.frameCount,log[i]);lastAlert=log[0];}baseline=true;
         if(RadioSequencePlayer.InstanceExists(false)&&ui.RadioSubtitle is {IsVisible:true} sub){current=Plain(sub.SpeakerName+": "+sub.Text);active=true;}
         else{object? foreground=null;float volume=-1;
             if(VoiceMessage.InstanceExists(false)&&channels.GetValue(VoiceMessage.Instance) is IList all)
                 for(int i=0;i<Math.Min(all.Count,2);i++){var c=all[i];if(audio.GetValue(c) is AudioSource a&&a.isPlaying&&!a.mute&&a.volume>volume&&transmission.GetValue(c) is object m){foreground=m;volume=a.volume;}}
-            if(foreground!=null){active=true;if(!ReferenceEquals(last,foreground)){last=foreground;text=Describe(foreground);}current=text;}else last=null;
+            if(foreground!=null){active=true;if(!ReferenceEquals(last,foreground)){last=foreground;changed=true;text=Describe(foreground);subject=actors.RadioSpeakerId(speaker.GetValue(foreground))??"";
+                    var k=key.GetValue(foreground) as string;reason=k switch{
+                        "SAMFired" or "ASHMFired" or "ARMFiredAir" or "AAM_SARH_Fired" or "AAM_IR_Fired" or "AAM_ARS_Fired"=>"launch",
+                        "WeHit"=>"impact","MissileIncoming_Surface" or "MissileIncoming_Sam" or "MissileIncoming"=>"alarm",_=>""};
+                    // Only an explicit localized track number in the released line may identify a camera target. Host rechecks platform/plot eligibility.
+                    if(k!=null&&(k.StartsWith("ClassifiedHostile",StringComparison.Ordinal)||k=="TrackClassified"||k=="TrackNumber")){
+                        var ids=Regex.Matches(text,@"\btrack\s+#?(\d+)\b",RegexOptions.IgnoreCase);if(ids.Count==1){subject="track-"+ids[0].Groups[1].Value;reason="identification";}}
+                }current=text;who=subject;why=reason;}else last=null;
         }
-        if(active!=wasActive||current!=sent){wasActive=active;sent=current;link.Report("radio",epoch,current.Length>550?current.Substring(0,550):current,active);}
+        if(changed||active!=wasActive||current!=sent){wasActive=active;sent=current;link.Report("radio",epoch,current.Length>550?current.Substring(0,550):current,active,who,why,at:GameTime.missionElapsedTime);}
     }
     private string Describe(object m){var id=key.GetValue(m) as string;var actor=speaker.GetValue(m) as ObjectBase;if(string.IsNullOrEmpty(id)||!LanguageResourceHandler.InstanceExists(false))return "[Crew radio]";
         var lang=LanguageResourceHandler.Instance;var name=actor!=null&&actor.IsPlayerObject?actor.Name.Value:"";

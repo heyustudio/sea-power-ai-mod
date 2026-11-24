@@ -171,9 +171,9 @@ listener.listen(port,'127.0.0.1',()=>{
 });
 async function shutdown(restartPort?:number){
   // Closing the wire lets the game's bridge clean up only its own work. Do not stop Sea Power.
-  cinema.close();const flushed=live.close(),old=agent;agent=undefined;
+  const filmSaved=cinema.close(),flushed=live.close(),old=agent;agent=undefined;
   const closed=new Promise<void>(ok=>listener.close(()=>ok()));listener.closeAllConnections();
-  await Promise.all([flushed,closed,previousClose.then(()=>old).then(x=>x?.close()).catch(()=>{})]);
+  await Promise.all([filmSaved,flushed,closed,previousClose.then(()=>old).then(x=>x?.close()).catch(()=>{})]);
   if(restartPort!==undefined){
     try{
       // Replace this host on the same port, without --open (the existing tab reloads itself).

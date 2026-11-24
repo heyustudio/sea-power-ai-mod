@@ -24,10 +24,12 @@ public sealed class NativeBattlefieldTelemetry
     private long sequence;
     private bool eventHookFault;
     public Action<BattlefieldEvent>? PresentationCue {private get;set;}
+    private readonly Type? missile;
 
     public NativeBattlefieldTelemetry(Assembly game,NativePlayerObservationSource source)
     {
         this.source=source;
+        missile=game.GetType("SeaPower.Missile");
         Type actor=game.GetType("SeaPower.ObjectBase",true)!,side=game.GetType("SeaPower.Taskforce",true)!,vehicle=game.GetType("SeaPower.Vehicle",true)!;
         weapon=game.GetType("SeaPower.WeaponBase",true)!;
         weapons=Bind(side,"_taskforceWeapons");launcher=Bind(weapon,"_launchPlatform");launched=Bind(weapon,"_isLaunched");destroyed=Bind(actor,"IsDestroyed");
@@ -168,13 +170,13 @@ public sealed class NativeBattlefieldTelemetry
     private void Add(string kindName,object? shot,string? owner,string? actor,string? track,string? taskId=null,GeoPoint? waypoint=null,string? deckActorId=null)
     {
         string? weaponName=shot!=null && ammo.Read(shot) is object data ? Display(name.Read(data)) : null;
-        Enqueue(new BattlefieldEvent {Kind=kindName,SimulationSeconds=source.CurrentSimulationSeconds,
-            ShotId=shot!=null ? ShotId(shot) : null,WeaponName=weaponName,LauncherId=owner,ActorId=actor,TrackId=track,TaskId=taskId,Waypoint=waypoint,DeckActorId=deckActorId});
+        var value=new BattlefieldEvent {Kind=kindName,SimulationSeconds=source.CurrentSimulationSeconds,
+            ShotId=shot!=null ? ShotId(shot) : null,WeaponName=weaponName,LauncherId=owner,ActorId=actor,TrackId=track,TaskId=taskId,Waypoint=waypoint,DeckActorId=deckActorId};Enqueue(value);
+        if(kindName=="own_unit_hit"||kindName=="own_unit_destroyed"||kindName=="weapon_launched"&&missile?.IsInstanceOfType(shot)==true)PresentationCue?.Invoke(value);
     }
     private void Enqueue(BattlefieldEvent value)
     {
         if(events.Count==64)events.Dequeue();value.Sequence=++sequence;events.Enqueue(value);
-        PresentationCue?.Invoke(value);
     }
 
     public void RecordLaunch(object side,object shot)

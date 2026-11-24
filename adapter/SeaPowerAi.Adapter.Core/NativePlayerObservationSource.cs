@@ -287,6 +287,8 @@ public sealed class NativePlayerObservationSource
     }
 
     internal object? ControlledSide => activeSide!=null && ReferenceEquals(activeSide,player.Read()) ? activeSide : null;
+    // IDs for matching an already-playing player radio line, never a foreign object's true identity.
+    public string? RadioSpeakerId(object? actor)=>OwnActorId(actor);
     // Presentation receives the map entry; only the game's normal selection handler resolves its 3D subject.
     public object? CameraSubject(long scene,string id)
     {

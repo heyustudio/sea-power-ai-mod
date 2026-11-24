@@ -4,15 +4,34 @@ import {watch} from 'node:fs';
 const frame=():Row=>({session_id:'a'.repeat(32),scene_generation:1,simulation_rate:1,own_units:[{actor_id:'actor-1',kind:1,identity:{display_name:'Escort One'}},{actor_id:'actor-2',kind:3}],contacts:[],battlefield_events:[]});
 test('arm from now, cut once for a salvo, reveal only a current identified hostile and hold on pause',()=>{
   const e=new FilmEditor(),s=frame();s.battlefield_events=[{sequence:7,kind:'own_unit_hit',actor_id:'actor-1'}];assert.equal(e.observe(s,0).caption,undefined);
-  s.battlefield_events.push({sequence:8,kind:'weapon_launched',launcher_id:'actor-2'});assert.equal(e.observe(s,4).shot?.subject,'actor-2');
-  s.battlefield_events.push({sequence:9,kind:'weapon_launched',launcher_id:'actor-2'});assert.equal(e.observe(s,5).shot,undefined);assert.equal(e.observe(s,6).caption,undefined);
-  const c={track_id:'track-9',affiliation:3,details:{track_state:1,identification:2},location_kind:2,position_estimate:{latitude_deg:2,longitude_deg:3}};s.contacts=[c];assert.equal(e.observe(s,9).caption,undefined);
-  c.details.identification=3;assert.equal(e.observe(s,10).caption,undefined);c.location_kind=1;assert.equal(e.observe(s,11).shot?.subject,'track-9');
-  c.details.track_state=3;s.simulation_rate=0;assert.equal(e.observe(s,45).shot,undefined);s.simulation_rate=1;assert.match(e.observe(s,46).shot!.subject,/actor-/);
+  s.own_weapons_in_flight=[{shot_id:'shot-1',weapon_type:'SAM/ASuW'}];s.battlefield_events.push({sequence:8,kind:'weapon_launched',launcher_id:'actor-2',shot_id:'shot-1'});assert.equal(e.observe(s,12).shot?.subject,'actor-2');
+  s.battlefield_events.push({sequence:9,kind:'weapon_launched',launcher_id:'actor-2',shot_id:'shot-1'});assert.equal(e.observe(s,13).shot,undefined);assert.equal(e.observe(s,14).caption,undefined);
+  const c={track_id:'track-9',affiliation:3,details:{track_state:1,identification:2,reported_type:'surface'},location_kind:2,position_estimate:{latitude_deg:2,longitude_deg:3}};s.contacts=[c];assert.equal(e.observe(s,30).caption,undefined);
+  c.details.identification=3;assert.equal(e.observe(s,31).caption,undefined);c.location_kind=1;assert.equal(e.observe(s,32).shot?.subject,'track-9');
+  c.details.track_state=3;s.simulation_rate=0;assert.equal(e.observe(s,100).shot,undefined);s.simulation_rate=1;assert.match(e.observe(s,101).shot!.subject,/actor-/);c.details.track_state=1;assert.equal(e.observe(s,120).caption,undefined);
+});
+test('a hit and destroyed damage band tell one loss story even with no destruction event and a busy radio',()=>{
+  const e=new FilmEditor(),s=frame();s.own_units[0].tactical_state={damage_state:'undamaged'};e.observe(s,0);
+  s.own_units[0]={...s.own_units[0],tactical_state:{damage_state:'destroyed'}};s.battlefield_events=[{sequence:1,kind:'own_unit_hit',actor_id:'actor-1'},{sequence:2,kind:'own_unit_hit',actor_id:'actor-1'}];
+  const result=e.observe(s,1,true);assert.equal(result.shot?.reason,'loss');assert.equal(result.shot?.subject,'actor-1');assert.match(result.caption!,/Escort One destroyed/);
+  s.own_units.shift();s.battlefield_events.push({sequence:3,kind:'own_unit_destroyed',actor_id:'actor-1'});assert.equal(e.observe(s,2).shot,undefined);
+  assert.equal(e.native('actor-2','launch',8),undefined);assert.equal(e.speaker(s,{}, {key:'j',from:'Theater',to:'Escort',body:'actor-2, report.'},10),undefined);assert.equal(e.observe(s,20).shot,undefined);
+});
+test('group chatter does not pick its first aircraft; real missile cues and playback use exact subjects',()=>{
+  const e=new FilmEditor(),s=frame();s.own_units.push({actor_id:'actor-21',identity:{display_name:'War Horse 2'},kind:3});e.observe(s,0);
+  const group={'actor-2':'Strike','actor-21':'Strike'},m={key:'j',from:'Strike',to:'Theater',body:'Checking timing.'};assert.equal(e.speaker(s,group,m,30),undefined);
+  assert.equal(e.speaker(s,group,{...m,body:'War Horse 2 is airborne.'},31)?.subject,'actor-21');assert.equal(e.observe(s,99,true).shot,undefined);
+  assert.equal(e.native('actor-1','launch',100,4,'Missile')?.subject,'actor-1');s.battlefield_events=[{sequence:4,kind:'weapon_launched',launcher_id:'actor-1',shot_id:'m'}];s.own_weapons_in_flight=[{shot_id:'m',weapon_type:'SAM'}];assert.equal(e.observe(s,101).shot,undefined);
+  assert.equal(e.native('actor-1','launch',102,4),undefined);assert.equal(e.native('actor-2','impact',103)?.subject,'actor-2');assert.equal(e.native('actor-2','impact',104),undefined);
+});
+test('all three preferences survive an immediate host restart, including changes not yet acknowledged by the UI',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'cinema-settings-')),live=new EventEmitter() as LiveSession;const host=()=>new Cinematic(live,dir);
+  try{const first=host();await first.start();const a=first.set({enabled:true,voices:true,captions:false}),b=first.set({enabled:true,voices:false,captions:false});await first.close();const second=host();await second.start();assert.deepEqual(second.prefs,{enabled:true,voices:false,captions:false});await Promise.all([a,b]);await second.close();}
+  finally{await rm(dir,{force:true,recursive:true});}
 });
 test('radio yields immediately to a native transmission; Off cancels queued and in-flight speech', {timeout:5000},async()=>{
-  const dir=await mkdtemp(join(tmpdir(),'cinema-test-')),s=frame(),events=new EventEmitter();const live=Object.assign(new EventEmitter(),{state:{session:'match'},presentationDirectory:dir,snapshot:s,owners:{}});
-  let paused=false,spoken=0,finish!:()=>void;const director=new Cinematic(live as LiveSession,dir,{pause:v=>{paused=v;},stop:()=>finish?.(),play:async(_b,_s,start)=>{spoken++;start();events.emit('play');await new Promise<void>(ok=>finish=ok);}},async()=>({source:'Test radio',bytes:Buffer.alloc(1),cues:[]}));
+  const dir=await mkdtemp(join(tmpdir(),'cinema-test-')),s=frame(),events=new EventEmitter(),trace:Row[]=[];const live=Object.assign(new EventEmitter(),{state:{session:'match'},presentationDirectory:dir,snapshot:s,owners:{},recordDirector:(r:Row)=>trace.push(r)});
+  let paused=false,spoken=0,finish!:()=>void;const director=new Cinematic(live as unknown as LiveSession,dir,{pause:v=>{paused=v;},stop:()=>finish?.(),play:async(_b,_s,start)=>{spoken++;start();events.emit('play');await new Promise<void>(ok=>finish=ok);}},async()=>({source:'Test radio',bytes:Buffer.alloc(1),cues:[]}));
   const watcher=watch(dir);const ready=new Promise<void>(ok=>watcher.on('change',(_,file)=>{if(file==='cinema-'+s.session_id)ok();}));const wait={signal:AbortSignal.timeout(2400)};
   try{await director.start();await director.set({enabled:true,voices:true,captions:true});live.emit('snapshot',s);await ready;
     const [port,key]=(await readFile(join(dir,'cinema-'+s.session_id),'utf8')).split('\n');const socket=connect(+port,'127.0.0.1');const lines=createInterface({input:socket})[Symbol.asyncIterator]();socket.write(key+'\n');const {epoch}=JSON.parse((await lines.next()).value!);
@@ -21,6 +40,10 @@ test('radio yields immediately to a native transmission; Off cancels queued and 
     assert.equal(director.display().enabled,true);assert.match(director.display().caption,/Escort, Theater/);assert.equal(JSON.parse(await readFile(join(dir,'cinematic.json'),'utf8')).enabled,true);
     const changed=once(director,'display',wait);socket.write(JSON.stringify({epoch,kind:'radio',active:true,text:'Vampire!'})+'\n');await changed;assert.equal(director.display().caption,'Vampire!');assert.equal(paused,true);
     const clear=once(director,'display',wait);socket.write(JSON.stringify({epoch,kind:'radio',active:false,text:''})+'\n');await clear;assert.match(director.display().caption,/Hold position/);assert.equal(paused,false);
+    // A major hit interrupts the dialogue. An unrelated/late camera receipt must not label the displayed shot.
+    socket.write(JSON.stringify({epoch,kind:'beat',sequence:3,subject:'actor-1',reason:'impact'})+'\n');let command;do{command=JSON.parse((await lines.next()).value!);}while(command.shot?.reason!=='impact');
+    assert.match(director.display().caption,/Hold position/);const accepted=once(director,'display',wait);socket.write([command.shot.id-1,command.shot.id].map(id=>JSON.stringify({epoch,kind:'shot',id,subject:'actor-1',reason:'applied',text:'Escort One · push'})).join('\n')+'\n');await accepted;assert.equal(director.display().caption,'Escort One hit.');assert.equal(paused,true);
+    assert.ok(trace.some(r=>r.stage==='proposed'&&r.source==='native_event'&&r.id===command.shot.id));assert.ok(trace.some(r=>r.stage==='camera'&&r.result==='applied'&&r.id===command.shot.id));
     await director.set({enabled:false,voices:true,captions:true});assert.equal(director.display().caption,'');assert.equal(spoken,1);socket.destroy();
   }finally{watcher.close();director.close();await rm(dir,{recursive:true,force:true});}
 });

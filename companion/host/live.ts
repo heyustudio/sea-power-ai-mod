@@ -284,6 +284,7 @@ export class LiveSession extends EventEmitter{
   }
   private record(row:Row){const out=this.trace;if(!out)return;if(out.writableNeedDrain){this.traceGap++;return;}
     if(this.traceGap){out.write(JSON.stringify({event:'recording_gap',omitted:this.traceGap,simulation_s:row.simulation_s})+'\n');this.traceGap=0;}out.write(JSON.stringify(row)+'\n');}
+  recordDirector(detail:Row){if(this.snapshot)this.record({...detail,event:'cinematic_director',wall_ms:Date.now(),simulation_s:this.snapshot.simulation_s,snapshot_sequence:this.snapshot.snapshot_sequence,scene_generation:this.snapshot.scene_generation});}
   reconnect(){return this.state.phase==='disconnected'&&this.state.reconnect==='available' ? this.scan(true) : Promise.resolve(false);}
   async scan(manual=false){if(this.working||this.ended)return false;this.working=true;
     try{
