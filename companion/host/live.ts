@@ -52,6 +52,7 @@ export class LiveSession extends EventEmitter{
   chat:ChatLine[]=[];
   owners:Ownership={};
   playEnabled=false;
+  get presentationDirectory(){return this.directory;}
   get commandRateLimit(){return this.state.commandRateLimit??10;}
   get compressionHeld(){return (this.snapshot?.simulation_rate??0)>this.commandRateLimit;}
   private journal?:PendingOrders;

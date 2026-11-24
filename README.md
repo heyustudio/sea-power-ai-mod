@@ -36,6 +36,14 @@ Start the companion first, then launch Sea Power from Steam or **Live → Launch
 
 The host keeps recording when you close the browser. Reopen the local URL to rejoin; use **Replays** to open saved matches from `.companion/matches/`. If Live shows **Reconnect**, the bridge is ready to reopen the link. If you launched the game before the companion, exit and relaunch it with the companion running.
 
+### Watch in cinematic mode
+
+With the current bridge installed, enable **Live → Cinematic mode** before or during play. The director selects camera subjects, follows launches and hits, reveals identified hostile contacts and mixes orbit, push-in, wide, flyby and trailing shots. **Ctrl+F11** toggles the director in a live scene (configurable in the bridge's BepInEx config). Clicking in the game or taking camera control yields the view to you. Camera direction also works with **Play with AI** off.
+
+**Captions** appear near the bottom center of the **companion browser**. **Commander voices (online)** sends addressed commander dialogue to Microsoft's speech service through [rany2/edge-tts](https://github.com/rany2/edge-tts). Each speaker keeps an English male voice for the match; the host plays one transmission at a time at 1.25×, giving native radio priority. Audio and camera cuts continue when the browser is closed. If speech or playback is unavailable, captions still work.
+
+For commander audio, install `mpv` and the Python `edge-tts` CLI on the companion host, e.g. `pipx install edge-tts==7.3.1`, and ensure both commands are on the host's `PATH`. A checkout-local Python environment also works: `python3 -m venv .tools/cinema-radio && .tools/cinema-radio/bin/pip install edge-tts==7.3.1`. Updating an older install requires rebuilding and reinstalling the bridge with the game closed.
+
 **Update or remove:** With the game closed, run `npm run bridge -- remove --live` from the same checkout and data directory you used to install. For an update, rebuild and reinstall; for removal, also remove the companion’s Steam launch option. Keep `.companion/install.json` until removal completes. If setup reports a file collision, it found an existing loader or mod file; inspect it before changing anything. **⋯ → Stop** stops the companion without closing Sea Power.
 
 **Optional GNOME shortcut:** Run `npm run build` and `npm run desktop:install`, then open **Sea Power Commander** from the app list.

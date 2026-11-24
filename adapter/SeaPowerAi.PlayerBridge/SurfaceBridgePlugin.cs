@@ -8,6 +8,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using BepInEx;
+using BepInEx.Configuration;
 using Newtonsoft.Json;
 using SeaPowerAi.Adapter.Core;
 using SeaPowerAi.Contracts;
@@ -15,7 +16,7 @@ using SeaPowerAi.Contracts;
 namespace SeaPowerAi.PlayerBridge;
 
 /// <summary>Separately armed independent-surface bridge. No model, auto install/load/exit, AI gates or speed commands.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.8.2")]
+[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.9.0")]
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     private readonly Stopwatch lifetime=new Stopwatch();
@@ -33,6 +34,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private volatile CompanionPreview? preview;
     private readonly CompanionMatchIdentity companionIdentity=new CompanionMatchIdentity();
     private readonly CaptureReattachBudget captureReattach=new CaptureReattachBudget();
+    private ConfigEntry<KeyboardShortcut>? cinemaShortcut;
     private enum Attach { Stop, Automatic, ManualRead, ManualEncoding }
 
     // Exactly one link. Unity owns all mutable native state; the worker requests
@@ -47,6 +49,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public NativeRadioIdentification? Radio;
         public NativePlatformControls? Controls;
         public NativeBattlefieldHooks? Hooks;
+        public CinemaCamera? Cinema;
         public NativeReferenceBook? Reference;
         public ReferenceRequest? ReferencePending;
         public Dictionary<string,object?>? ReferenceAnswer;
@@ -72,6 +75,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         if(backend.Length==0 && Environment.GetEnvironmentVariable("SPAI_PLAYER_OBSERVER")!="yes")
         {
             companionRoot=Path.Combine(Paths.ConfigPath,"SeaPowerCompanion");
+            cinemaShortcut=Config.Bind("Spectator","Toggle cinematic mode",new KeyboardShortcut(UnityEngine.KeyCode.F11,UnityEngine.KeyCode.LeftControl),"Take or release the live director's camera.");
             ownedPlatform=true;maximumSimulationRate=SurfaceCommandBroker.MaximumCompanionSimulationRate;engagementMode=NativeSurfaceEngagement.PlatformMode;radioEnabled=true;
             StartWorker();return;
         }
@@ -122,6 +126,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         else if (link.StopRequested) StopMain(link,"operator_stop");
         else if (now>=link.Deadline) StopMain(link,"watchdog_expired");
         if (link.StopReason!=null) {DrainStopping(link);return;}
+        if(link.Selected&&link.Cinema!=null&&cinemaShortcut!=null)link.Cinema.Tick(link.SelectedScene,cinemaShortcut.Value);
         if(link.Reference!=null && link.Selected && Interlocked.Exchange(ref link.ReferencePending,null) is ReferenceRequest request)
         {
             Dictionary<string,object?> answer;
@@ -183,6 +188,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     {
         if (link.StopReason!=null) return;
         link.StopReason=reason;link.StopDetail=detail;
+        link.Cinema?.Stop(reason!="scene_changed"&&reason!="game_destroyed");
         bool hooksStopped=true;
         try {link.CleanupConfirmed=link.Broker.TryStop(out _);}
         catch (Exception exception) when (!(exception is OutOfMemoryException))
@@ -315,7 +321,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         {
             bool objectives=companionRoot!=null || Environment.GetEnvironmentVariable("SPAI_SURFACE_OBJECTIVES")==PlayerMissionObjectivesReader.CapabilityCode;
             bool briefing=companionRoot!=null || Environment.GetEnvironmentVariable("SPAI_SURFACE_MISSION_BRIEFING")==NativeMissionBriefingReader.CapabilityCode;
-            link.Source=new NativePlayerObservationSource(game,Guid.NewGuid().ToString("N"),allowSurfaceCommands:true,capturePlayerObjectives:objectives,
+            string wireSession=Guid.NewGuid().ToString("N");
+            link.Source=new NativePlayerObservationSource(game,wireSession,allowSurfaceCommands:true,capturePlayerObjectives:objectives,
                 captureMissionBriefing:briefing,surfaceEngagementMode:engagementMode,enableRadioIdentification:radioEnabled,
                 companionIdentity:companionRoot!=null?companionIdentity:null,maximumCommandRate:maximumSimulationRate);
             link.Navigation=new NativeSurfaceNavigation(game,link.Source,requireExplicitSelection:true);
@@ -324,6 +331,9 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             link.Controls=ownedPlatform ? new NativePlatformControls(game,link.Source) : null;
             if (link.Controls!=null) link.Controls.Companion=new NativeCompanionOrders(game,link.Source);
             var battlefield=link.Controls==null ? null : new NativeBattlefieldTelemetry(game,link.Source);
+            if(companionRoot!=null&&linkDirectory!=null&&battlefield!=null){try{
+                link.Cinema=new CinemaCamera(new CinemaLink(linkDirectory,wireSession),link.Source);battlefield.PresentationCue=link.Cinema.Offer;
+            }catch(Exception e) when(!(e is OutOfMemoryException)){Logger.LogWarning("cinematic_bindings_unavailable");}}
             if (briefing || battlefield!=null) link.Hooks=new NativeBattlefieldHooks(game,battlefield,link.Navigation,
                 Environment.GetEnvironmentVariable("SPAI_SURFACE_DISMISS_MISSION_POPUPS")=="yes",companionRoot!=null?new NativeLandingObservation(game,link.Source):null,
                 companionRoot!=null?new NativeTakeoffObservation(game,link.Source):null);
@@ -373,7 +383,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         {
             Array.Clear(key,0,key.Length);
             publisher?.Dispose();
-            if (!published) link.Dispose();
+            if (!published) {link.Cinema?.Stop(false);link.Dispose();}
         }
         // Retain main-thread state if Unity has not confirmed the drain.
         if (!link.MainDrained.WaitOne(5000)) {Logger.LogWarning("surface_bridge_main_drain_unconfirmed");return Attach.Stop;}

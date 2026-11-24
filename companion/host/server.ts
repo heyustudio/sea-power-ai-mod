@@ -7,6 +7,7 @@ import { resolve, extname, sep } from 'node:path';
 import { copilotModels,provider } from './copilot.ts';
 import { defaults, validSettings, withReviewDefaults, type Settings } from '../shared/settings.ts';
 import {LiveSession,gamePath} from './live.ts';
+import {Cinematic,validCinema} from './cinematic.ts';
 import {catalog} from './catalog.ts';
 import {freezeProfiles} from './match-files.ts';
 import {openTheater,type ChatLine} from './theater.ts';
@@ -31,6 +32,7 @@ if(openDesktop&&!(await stat(resolve(root,'index.html')).catch(()=>undefined))?.
 }
 const data=resolve(process.env.COMPANION_DATA_DIR || '.companion');
 const game=gamePath(),live=new LiveSession(game,data);
+const cinema=new Cinematic(live,data);await cinema.start();
 const models=copilotModels();
 const choices=models.getModels('github-copilot').map(m=>({id:m.id,name:m.name,contextWindow:m.contextWindow,
   efforts:m.thinkingLevelMap ? Object.entries(m.thinkingLevelMap).filter(([,v])=>v!==null).map(([k])=>k) : ['default']}));
@@ -87,6 +89,12 @@ const listener=createServer(async(req,res)=>{
       res.writeHead(await live.reconnect()?202:409).end();return;
     }
     if(req.method==='GET'&&url.pathname==='/api/catalog'){json(catalog);return;}
+    if(req.method==='PUT'&&url.pathname==='/api/cinematic'){
+      if(req.headers.origin!==`http://${host}`||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403).end();return;}
+      let body='';for await(const chunk of req){body+=chunk;if(body.length>256){res.writeHead(413).end();return;}}
+      let p;try{p=JSON.parse(body);}catch{}if(!validCinema(p)){res.writeHead(400).end('Invalid cinematic preferences');return;}
+      await cinema.set(p);json(cinema.display());return;
+    }
     if(req.method==='GET' && url.pathname==='/api/status'){json({...live.state,liveBridge:!!live.profile,copilotConfigured:!!await models.checkAuth(provider),snapshotSequence:live.snapshot?.snapshot_sequence});return;}
     if(req.method==='GET' && url.pathname==='/api/events'){
       res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','Connection':'keep-alive'});
@@ -95,7 +103,8 @@ const listener=createServer(async(req,res)=>{
         if(snapshot)send('snapshot',{state:live.state,snapshot,motions:estimatedContactMotions(live.contactHistory.motion,snapshot)});};
       const chat=(line:ChatLine)=>send('chat',line),ownership=()=>send('ownership',live.owners);
       live.on('chat',chat);live.on('state',state);live.on('snapshot',frame);live.on('ownership',ownership);
-      res.on('close',()=>{live.off('chat',chat);live.off('state',state);live.off('snapshot',frame);live.off('ownership',ownership);});
+      const film=()=>send('cinematic',cinema.display());cinema.on('display',film);film();
+      res.on('close',()=>{cinema.off('display',film);live.off('chat',chat);live.off('state',state);live.off('snapshot',frame);live.off('ownership',ownership);});
       state();if(live.snapshot){frame();ownership();send('chat_history',live.chat);}return;
     }
     if(url.pathname==='/api/theater/prompt'&&req.method==='POST'){
@@ -162,7 +171,7 @@ listener.listen(port,'127.0.0.1',()=>{
 });
 async function shutdown(restartPort?:number){
   // Closing the wire lets the game's bridge clean up only its own work. Do not stop Sea Power.
-  const flushed=live.close(),old=agent;agent=undefined;
+  cinema.close();const flushed=live.close(),old=agent;agent=undefined;
   const closed=new Promise<void>(ok=>listener.close(()=>ok()));listener.closeAllConnections();
   await Promise.all([flushed,closed,previousClose.then(()=>old).then(x=>x?.close()).catch(()=>{})]);
   if(restartPort!==undefined){

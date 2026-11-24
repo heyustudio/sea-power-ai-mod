@@ -23,6 +23,7 @@ public sealed class NativeBattlefieldTelemetry
     private readonly Queue<BattlefieldEvent> events=new Queue<BattlefieldEvent>();
     private long sequence;
     private bool eventHookFault;
+    public Action<BattlefieldEvent>? PresentationCue {private get;set;}
 
     public NativeBattlefieldTelemetry(Assembly game,NativePlayerObservationSource source)
     {
@@ -173,6 +174,7 @@ public sealed class NativeBattlefieldTelemetry
     private void Enqueue(BattlefieldEvent value)
     {
         if(events.Count==64)events.Dequeue();value.Sequence=++sequence;events.Enqueue(value);
+        PresentationCue?.Invoke(value);
     }
 
     public void RecordLaunch(object side,object shot)
