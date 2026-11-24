@@ -2,6 +2,7 @@ import type {FilmBeat,Move} from '../shared/cinematic.ts';
 
 export type Profile='surface'|'air'|'helo'|'sub'|'fixed';
 type Seen=Move|'aftermath';
+export const departures=['departure-right','pass','trail'] as const;
 const roster:Record<Profile,Move[]>={surface:['hull-close','wake','bow-escort','deck-rake','overhead','sail-by','bow','wide'],air:['fly-by','wingman','overhead','tracking','underside','trail','pass'],helo:['tracking','wide','trail'],sub:['orbit','underside','wide'],fixed:['orbit','push']};
 export function elevationFits(move:'overhead'|'underside',profile:Profile|undefined,heightM?:number){
   if(move==='overhead')return profile==='surface'||profile==='air';
@@ -26,7 +27,7 @@ export function framing(reason:FilmBeat,profile:Profile|undefined,wallKnots:numb
   else if(reason==='station'&&(ship||air))choices=ship?['bow-escort','wake','overhead','wide']:['wingman','tracking','wide'];
   else if(reason==='gunfire')choices=['launch-wide','bow','wide'];
   else if(reason==='weapon-lock')choices=['weapon-chase','weapon-pass'];
-  else if(air&&reason==='takeoff')choices=['departure-right'];
+  else if(air&&reason==='takeoff'){const i=take%departures.length;choices=[...departures.slice(i),...departures.slice(0,i)];}
   else if(air&&(reason==='approach'||reason==='landing'))choices=['approach-left'];
   // Keep the launcher in context through repeated releases, but vary the viewpoint on the next unit.
   else if(reason==='launch'&&history[0]==='launch-wide')choices=ship?['wake','wide']:air?['overhead','launch-wide']:['wide'];

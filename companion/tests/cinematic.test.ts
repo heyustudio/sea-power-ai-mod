@@ -34,6 +34,24 @@ test('fresh takeoff uses the right rear bridge view; duplicate direct/snapshot o
   s.battlefield_events=[{sequence:4,kind:'own_aircraft_took_off',actor_id:'air'}];assert.equal(e.observe(s,72),undefined);assert.equal(e.native('air','takeoff',90,4),undefined);
   s.contacts=[contact()];const reveal=e.observe(s,91)!;assert.equal(reveal.reason,'identification');assert.equal(reveal.subject,'track-3');
 });
+test('distinct takeoffs rotate acquired bridge, Flyby and chase views across intervening cuts',()=>{
+  for(const hostKind of [1,5]){
+    const s=frame(),e=new FilmEditor();s.own_units[0].kind=hostKind;
+    for(let i=0;i<4;i++)s.own_units.push({actor_id:`plane-${i}`,kind:3});
+    e.applied(e.observe(s,0)!.id,0);
+    const moves=[];for(let i=0;i<4;i++){const now=5+10*i,id=`plane-${i}`;
+      const shot=e.detail(id,'roll','ship',now)!;moves.push(shot.move);assert.deepEqual([shot.subject,shot.other],[id,'ship']);
+      assert.ok(e.applied(shot.id,now));assert.ok(!e.applied(shot.id,now+.2));assert.equal(e.native(id,'takeoff',now+1,i+1,'ship'),undefined);
+      const gun=e.detail('ship','gunfire','',now+5)!;e.applied(gun.id,now+5);
+    }assert.deepEqual(moves,['departure-right','pass','trail','departure-right']);
+  }
+});
+test('a rejected departure does not spend a take and a native fallback does not pin later roll shots',()=>{
+  const s=frame(),e=new FilmEditor();for(const id of ['air-b','air-c'])s.own_units.push({actor_id:id,kind:3});e.applied(e.observe(s,0)!.id,0);
+  const a=e.detail('air','roll','ship',5)!;e.unavailable(a.id,'air',5.1,true);
+  const b=e.detail('air-b','roll','ship',11)!;assert.equal(b.move,'departure-right');e.applied(b.id,11,'tracking');
+  assert.equal(e.detail('air-c','roll','ship',17)?.move,'pass');
+});
 test('quiet shots rotate at 30 seconds from acquisition, deduping across own and hostile classes in plot order',()=>{
   const s=frame(),e=new FilmEditor();
   s.own_units[0].identity.class_label='Spruance';s.own_units[1].identity={class_label:'F-14'};

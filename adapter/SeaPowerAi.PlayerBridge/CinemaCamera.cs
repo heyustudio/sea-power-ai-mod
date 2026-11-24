@@ -25,7 +25,7 @@ internal sealed class CinemaCamera
     private readonly Queue<(string Reason,string Subject,string Other,double At,float Wall)> detail=new Queue<(string,string,string,double,float)>();
     private readonly Dictionary<string,float> recentDetail=new Dictionary<string,float>();
     private Dictionary<string,(bool Surface,bool Mast)> subs=new Dictionary<string,(bool,bool)>();
-    public CinemaCamera(CinemaLink link,NativePlayerObservationSource source,NativeBattlefieldTelemetry telemetry){this.link=link;this.source=source;this.telemetry=telemetry;native=new CinemaNativeCues(source,this);input=new CinemaCameraInput(()=>Release(true),lens);}
+    public CinemaCamera(CinemaLink link,NativePlayerObservationSource source,NativeBattlefieldTelemetry telemetry){this.link=link;this.source=source;this.telemetry=telemetry;native=new CinemaNativeCues(source,this);input=new CinemaCameraInput(()=>Release(true),lens,TrackDeckDeparture);}
     public bool AcceptsDetails=>held&&link.Latest?.On==true;
     public void Departure(string id,Aircraft plane,ObjectBase host,string hostId){
         if(!AcceptsDetails)return;if(departureEyes.Count>=64)departureEyes.Clear();
@@ -115,9 +115,8 @@ internal sealed class CinemaCamera
             if(move=="sail-by")rp.moveInDirection(Vector3.right*(direction*.09f*ease),true);
         }
         else if(move=="departure-right"&&cam.CurrentMode==Mode.Free){
-            if(partner is Vessel&&!partner.IsDestroyed&&!partner.IsDespawned){var eye=partner.transform.TransformPoint(deckEye);
-                rp.setGlobalPosition(Utils.worldPositionFromUnityToLongLat(eye,Globals._currentCenterTile),true);}
-            Aim(cam,subject.getUnityPosition()+Vector3.up*subject.getCameraPivotHeight(),dt,35,default);
+            // A runway is planted. The moving carrier's eye and pan are sampled together in camera late update.
+            if(partner is not Vessel)Aim(cam,subject.getUnityPosition()+Vector3.up*subject.getCameraPivotHeight(),dt,35,default);
         }
         else if(IsTracking(move)&&cam.CurrentMode==Mode.Follow){
             var pose=FollowingPose(motionT);var heading=TrackingBearing(subject);var c=cam.getCurrentCamera();
@@ -131,6 +130,23 @@ internal sealed class CinemaCamera
         var rangeToSubject=Vector3.Distance(subject.getUnityPosition()+Vector3.up*subject.getCameraPivotHeight(),cam.getCameraUnityPosition());
         var forward=CinemaFraming.HoldsBearing(move)?Quaternion.Euler(0,cutHeading,0)*Vector3.forward:subject.transform.forward;
         pan.Set(offset,offset.Along==0?Vector3.zero:forward*(panLength/Mathf.Max(.001f,rangeToSubject)));
+    }
+    private void TrackDeckDeparture(CameraManager cam){
+        if(move!="departure-right"||!held||reportedLost||cam!=framingOwner||cam.CurrentMode!=Mode.Free)return;
+        bool prior=CinemaCameraInput.DirectorWrite;
+        try{
+            if(cam.IsRenderingPaused||GameTime.IsPaused()||Globals._mainGameViewModel?.RollingReplayActive!=false||link.Latest?.On!=true)return;
+            if(subject==null||subject.IsDestroyed||subject.IsDespawned||partner is not Vessel||partner==null||partner.IsDestroyed||partner.IsDespawned)return;
+            var rp=RenderPosition.Instance;if(rp.getSelectedObject()!=subject)return;
+            CinemaCameraInput.DirectorWrite=true;
+            var eye=partner.transform.TransformPoint(deckEye);
+            // Keep native geographic bookkeeping for origin relocation, but place the render pivot
+            // at the exact deck point. This mirrors the X/Z correction in stock RenderPosition.OnUpdate's pivot branch.
+            rp.setGlobalPosition(Utils.worldPositionFromUnityToLongLat(eye,Globals._currentCenterTile),false);
+            rp.getTransform().position=eye;cam.updatePosition(eye);
+            Aim(cam,subject.getUnityPosition()+Vector3.up*subject.getCameraPivotHeight(),Mathf.Min(Time.unscaledDeltaTime,.1f),35,default);
+        }catch(Exception e) when(!(e is OutOfMemoryException)){yielded=epoch;Release(true);link.Report("shot",epoch,"Deck camera unavailable: "+e.GetType().Name);}
+        finally{CinemaCameraInput.DirectorWrite=prior;}
     }
     private static bool IsTracking(string recipe)=>CinemaFraming.IsFollowComposition(recipe);
     private static bool IsShipDetail(string recipe)=>recipe is "hull-close" or "deck-rake";
