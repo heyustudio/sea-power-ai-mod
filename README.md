@@ -40,7 +40,7 @@ The host keeps recording when you close the browser. Reopen the local URL to rej
 
 Enable **Live → Cinematic mode** before or during play. The companion remembers the switch across restarts. While it is on, the director owns the 3D view: clicks, drags, zoom and camera-mode keys do not take it over. Turn the switch off to return to manual camera control, or use its in-game toggle **Ctrl+F11** (configurable in BepInEx). Camera direction also works with the commander off.
 
-Event shots hold for at least **10 real seconds**; roster shots hold for at least **5**, independent of simulation speed. At **30 seconds**, the director cuts to a fresh event or rotates to another eligible subject. It uses own-unit list order, then identified hostile plot order, with duplicate classes grouped into one slot. Event cuts do not reset the rotation. If no different subject is available, the director holds the view. The game supplies its own sound. Match recordings contain `cinematic_director` rows for proposed shots and actual camera receipts.
+Shots normally hold for at least five real seconds. When an owned missile or torpedo acquires a target, the director can stay with that weapon until it loses lock or leaves play.
 
 For ships the Free camera can sit low alongside the hull (**hull-close**), look down and pan from fore to aft (**deck-rake**), or let the ship sail past. Both close-ups scale to the ship’s length and can frame a stationary hull. Wake, bow and wide shots give the viewer the whole ship again. The editor chooses among suitable angles using the last two acquired views, including native fallbacks. Related cuts retain the same side. Aircraft get planted fly-bys, tight side tracking, rear-quarter chases, and stock Flyby. A close, fast aircraft pass can buffet the camera when the game’s **Camera Shake** setting is on.
 
@@ -56,7 +56,7 @@ When the evidence supports it, the director can film a contact's observing platf
 
 During a lull, a confirmed waypoint arrival can move the camera to the arriving unit. Once an aircraft arrival is filmed, allow 30 wall seconds before another aircraft arrival. Repeated arrivals of the same known flight remain one passage until 75 seconds of quiet. Other events and the roster keep their usual timing.
 
-If the current subject disappears, the director waits out the hold, then looks for a confirmed outcome, a surviving launcher, or a wider view of your force. A deliberate last-position aftermath shot can stay on screen.
+If the current subject disappears, the director looks for a confirmed outcome, a surviving launcher, or a wider view of your force. A deliberate last-position aftermath shot can stay on screen.
 
 **Update or remove:** With the game closed, run `npm run bridge -- remove --live` from the same checkout and data directory you used to install. For an update, rebuild and reinstall; for removal, also remove the companion’s Steam launch option. Keep `.companion/install.json` until removal completes. If setup reports a file collision, it found an existing loader or mod file; inspect it before changing anything. **⋯ → Stop** stops the companion without closing Sea Power.
 

@@ -49,13 +49,13 @@ function draw(){const s=scene(),f=sample(s,time),c=f.cut;const list=f.actors.map
   if(!target){stage.clear();el('slate').textContent=`${id??'Subject'} · no positioned subject at this time`;}
   else{const initial=anchorAt(s,start,target),partner=f.actors.find(a=>a.id===sel('partner').value);
     const keys=(auto?c:at(s.cuts,manualStart))?.motion??defaultMotion;
-    const preview=stage.draw(s,f,target,initial.actor,move,auto?c?.direction??1:manualSide,age,initial.rate,initial.actor.knots??0,partner,trims(),keys);
+    const preview=stage.draw(s,f,target,initial.actor,move,auto?c?.direction??1:manualSide,age,initial.rate,initial.actor.knots??0,partner,initial.actors.find(a=>a.id===partner?.id),trims(),keys);
     el('slate').textContent=`${target.label}${target.estimated?' · estimated':''}   /   ${preview.move}${preview.move!==move?' (fallback)':''}   /   ${preview.fov.toFixed(1)}° vertical\n${auto?c?.reason??'director':'manual audition'}  ·  shot +${age.toFixed(1)} s  ·  ${preview.move==='aftermath'?'hold':['L→R','R→L','fore→aft','aft→fore'][keys.path]}  ·  ${preview.model}${target.height==null?' · height unknown':''}`;}
   input('timeline').value=String(time);el('clock').textContent=`Preview ${fmt(time)} / ${fmt(end())}   ·   sim ${fmt(f.sim)}   ·   recorded rate ${f.rate}×`;
 }
-let cache:{scene:ReturnType<typeof scene>;start:number;id:string;actor:Actor;rate:number}|undefined;
+let cache:{scene:ReturnType<typeof scene>;start:number;id:string;actor:Actor;actors:Actor[];rate:number}|undefined;
 function anchorAt(s:ReturnType<typeof scene>,start:number,actor:Actor){if(cache?.scene===s&&cache.start===start&&cache.id===actor.id)return cache;
-  const f=sample(s,start);return cache={scene:s,start,id:actor.id,actor:f.actors.find(a=>a.id===actor.id)??actor,rate:f.rate||1};}
+  const f=sample(s,start);return cache={scene:s,start,id:actor.id,actor:f.actors.find(a=>a.id===actor.id)??actor,actors:f.actors,rate:f.rate||1};}
 let previous=performance.now();function tick(now:number){if(reel&&(playing||dirty)){dirty=false;if(playing){const cut=cutAt(),start=manual()?manualStart:cut?.time??0;
       const next=manual()?Math.min(end(),start+30):scene().cuts[scene().cuts.indexOf(cut as Cut)+1]?.time??end();
       time+=Math.min(.15,(now-previous)/1000)*Number(sel('speed').value);if(input('loop').checked&&time>=next)time=start;else if(time>=end()){time=end();play(false);}}
