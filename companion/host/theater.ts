@@ -1,6 +1,6 @@
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {BACKGROUND_CONTEXT as ctx} from '@earendil-works/chord/context';
+import {BACKGROUND_CONTEXT as ctx,withCancel} from '@earendil-works/chord/context';
 import type {Models} from '@earendil-works/pi-ai/models';
 import {Harness,createRegistry,defineTool,defineExtension,hook,CompactionTask,AgentDoc,AssistantEntry,LiveDoc,configure,defineDoc,type ConversationId,type Conversation,type AgentChange,type Submission,type EntryId,type LiveState as PiLiveState} from '@earendil-works/pi-durable';
 import {openNodeSqliteStorage} from '@earendil-works/pi-durable/storage/sqlite/node';
@@ -93,7 +93,7 @@ export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined){
    recent_contact_events:snapshot.battlefield_events?.filter((e:Row)=>e.kind==='contact_destroyed'&&e.track_id)??null};}
 
 export async function openTheater(live:LiveSession,data:string,models:Models,provider:string,settings:Settings,session:string,wallSeconds=()=>performance.now()/1000){
-  const link=live.snapshot?.session_id;
+  const link=live.snapshot?.session_id,openingEpoch=live.playEpoch;
   const fresh=()=>{if(live.state.session!==session||!live.snapshot||live.snapshot.session_id!==link)throw Error('Match is no longer attached');return live.snapshot;};
   const record=(event:ChatLine['event'],text:string,data?:Row,thread='Theater')=>{if(live.state.session!==session)return;live.reportChat({event,text,data,session,thread,simulation_s:live.snapshot?.simulation_s??0});};
   const result=(data:unknown)=>({output:[{type:'text' as const,text:JSON.stringify(data)}]});
@@ -101,8 +101,14 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   let routes:WaypointPrograms;
   // Admission and roster transfer touch the same ownership boundary. Serialize only
   // these short operations, never the trip, native feedback or another model turn.
-  let leaseTail=Promise.resolve();function withLease<T>(fn:()=>Promise<T>){const op=leaseTail.then(fn);leaseTail=op.then(()=>{},()=>{});return op;}
+  let leaseTail=Promise.resolve();function withLease<T>(fn:(epoch:number)=>Promise<T>,epoch=live.playEpoch){
+    const op=leaseTail.then(()=>{requirePlay(epoch);return fn(epoch);});leaseTail=op.then(()=>{},()=>{});return op;
+  }
   const clock=new ReviewClock(),inFlight=new Map<ConversationId,number>(),missionEvents=new MissionEvents(),eventCursors=new Map<ConversationId,number>();let stopped=false,dispatching=false;
+  let playRun=withCancel(ctx),quiescing:Promise<void>|undefined,pauseFailed=false;
+  const admitting=new Set<Promise<Submission>>();
+  const playing=(epoch=live.playEpoch)=>!stopped&&!quiescing&&!pauseFailed&&live.playEnabled&&epoch===live.playEpoch&&live.state.session===session&&live.snapshot?.session_id===link;
+  function requirePlay(epoch:number){if(!playing(epoch))throw Error('AI Commander is off or changing mode');return playRun.context;}
   const modelWindow=(model:string)=>{const m=models.getModel(provider,model);if(!m)throw Error('Selected model unavailable');return m.contextWindow;};
   const role=(key:keyof Settings,instructions:string)=>roleAgent(settings,key,provider,modelWindow(settings[key].model),instructions);
   const current=async()=>((await harness.snapshot(assignments,root.id,ctx))?.items??[]);
@@ -113,20 +119,22 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const copyRoster=(items:Assignment[])=>items.map(({id,name,order,actors})=>({id,name,order,actors:[...actors]}));
   async function scope(id:ConversationId){const all=await current();const assignment=all.find(g=>g.id===id);if(!assignment&&id!==root.id)throw Error('Assignment ended');return {all,assignment,name:assignment?.name??'Theater'};}
   async function readScope(id:ConversationId){
+    const epoch=live.playEpoch;requirePlay(epoch);
     const requester=(await harness.snapshot(workerOwner,id,ctx))?.requester;
-    return {...await scope(requester??id),worker:requester!==undefined};
+    const result=await scope(requester??id);requirePlay(epoch);return {...result,worker:requester!==undefined};
   }
   const lastAnswer=new Map<ConversationId,EntryId>();
   function settleTurn(id:ConversationId){const n=inFlight.get(id)??0;if(n<=1)inFlight.delete(id);else inFlight.set(id,n-1);}
-  async function relayReply(c:Conversation,thread:string,submitted:Submission,model:string,placement:PromptPlacement){
+  async function relayReply(c:Conversation,thread:string,submitted:Submission,model:string,placement:PromptPlacement,epoch:number,placed?:()=>void){
     let primary=submitted.id,previous='';
     const meta=()=>({submission:primary,model});
     function finishPlacement(next:'placed'|'not placed'){
       if(placement!=='queued')return;placement=next;
+      if(next==='placed')placed?.();
       record('agent_prompt_status','',{submission:submitted.id,placement},thread);
     }
     function preview(state:Readonly<PiLiveState>){
-      if(stopped||!state.run?.inputs.includes(submitted.id))return;
+      if(!playing(epoch)||!state.run?.inputs.includes(submitted.id))return;
       finishPlacement('placed'); // Every input in Pi's run is placed, including coalesced follow-ups.
       // Pi can place several inputs in one run. Only its leading input publishes the draft.
       primary=state.run.inputs[0];if(primary!==submitted.id)return;
@@ -152,15 +160,19 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     }catch{if(!stopped)record('agent_failure','Turn interrupted',meta(),thread);}
     finally{settleTurn(c.id);}
   }
-  async function deliver(c:Conversation,thread:string,text:string,id:string,sender:string,triggers?:MissionEvent[],scheduled=false){fresh();if(stopped)throw Error('Theater stopped');
+  async function deliver(c:Conversation,thread:string,text:string,id:string,sender:string,epoch:number,details?:{triggers?:MissionEvent[];scheduled?:boolean;placed?:()=>void}){
+    const context=requirePlay(epoch);fresh();
     inFlight.set(c.id,(inFlight.get(c.id)??0)+1);
     try{
-      const submitted=await c.submit({type:'input',requestId:id,content:text,whenBusy:'followUp'},ctx);
+      const admissionPending=c.submit({type:'input',requestId:id,content:text,whenBusy:'followUp'},context);
+      admitting.add(admissionPending);
+      let submitted:Submission;try{submitted=await admissionPending;}finally{admitting.delete(admissionPending);}
       const admission=await submitted.status(ctx);
       const placement:PromptPlacement=admission.status==='queued'?'queued':admission.type==='input'&&admission.entry!=null?'placed':'not placed';
+      if(placement==='placed')details?.placed?.();
       const config=settings[c.id===root.id?'theater':'subagents'];record('agent_prompt',text,{sender,submission:submitted.id,placement,model:config.model,effort:config.effort,
-        ...(scheduled?{review_interval_wall_s:config.reviewIntervalSeconds}:{}),...(triggers?{triggering_events:triggers}:{})},thread);
-      void relayReply(c,thread,submitted,config.model,placement);return submitted.id;
+        ...(details?.scheduled?{review_interval_wall_s:config.reviewIntervalSeconds}:{}),...(details?.triggers?{triggering_events:details.triggers}:{})},thread);
+      void relayReply(c,thread,submitted,config.model,placement,epoch,details?.placed);return submitted.id;
     }catch(e){settleTurn(c.id);throw e;}
   }
   function sharedReport(s:Row,all:Assignment[]){
@@ -189,16 +201,19 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
        assignments:Object.fromEntries(all.map(({name,actors,order})=>[name,{actors,order}])),play_enabled:live.playEnabled,command_rate_limit:live.commandRateLimit,unconfirmed_orders:live.unconfirmedOrders()};
   }
   const inspect=defineTool({name:'read_player_report',description:'Full current picture, with own_units as rows. Resets your report cursor at snapshot_sequence. Use only to recover context or inspect the whole side.',parameters:obj({}),replay:'safe',
-    execute:(_,api)=>withLease(async()=>{const {all,name,worker}=await readScope(api.conversationId),s=fresh(),packet=sharedReport(s,all);
+    execute:(_,api)=>withLease(async epoch=>{const {all,name,worker}=await readScope(api.conversationId);requirePlay(epoch);const s=fresh(),packet=sharedReport(s,all);
       reportChanges(api.conversationId,s,all,undefined,packet);if(!worker)record('agent_tool','read_player_report',{result:packet},name);return result(packet);})});
   const cursors=new Map<ConversationId,ReportCursor>();
-  function reportChanges(id:ConversationId,s:Row,all:Assignment[],since?:number,report=sharedReport(s,all)){
+  function prepareReport(id:ConversationId,s:Row,all:Assignment[],since?:number,report=sharedReport(s,all)){
     const {own_units,snapshot_sequence,simulation_s,...shared}=report;
-    let c=cursors.get(id);if(!c)cursors.set(id,c=new ReportCursor());
-    return c.next(JSON.stringify([s.session_id,s.scene_generation,s.execution_profile_id]),snapshot_sequence,simulation_s,{...shared,units:Object.fromEntries(own_units.map((u:Row)=>[u.id,u]))},since);
+    const previous=cursors.get(id),c=previous?.fork()??new ReportCursor();
+    const packet=c.next(JSON.stringify([s.session_id,s.scene_generation,s.execution_profile_id]),snapshot_sequence,simulation_s,{...shared,units:Object.fromEntries(own_units.map((u:Row)=>[u.id,u]))},since);
+    // A withdrawn follow-up never became part of the recipient's picture.
+    return {packet,placed:()=>{if(cursors.get(id)===previous)cursors.set(id,c);}};
   }
+  function reportChanges(...args:Parameters<typeof prepareReport>){const update=prepareReport(...args);update.placed();return update.packet;}
   const changes=defineTool({name:'read_player_changes',description:'Use the last battlefield report’s snapshot_sequence as since. Omit since (or supply a missing base) for a baseline. Baselines and deltas key units by id.',parameters:obj({since:opt(num())}),replay:'safe',
-    execute:({since},api)=>withLease(async()=>{const {all,name,worker}=await readScope(api.conversationId);const packet=reportChanges(api.conversationId,fresh(),all,since);
+    execute:({since},api)=>withLease(async epoch=>{const {all,name,worker}=await readScope(api.conversationId);requirePlay(epoch);const packet=reportChanges(api.conversationId,fresh(),all,since);
       if(!worker)record('agent_tool','read_player_changes',{result:packet},name);return result(packet);})});
   const inspectContact=defineTool({name:'contact_info',description:'Inspect one current player-side track by track_id: detected signatures, sensor reports and ages, uncertainty, and history. Signatures are accumulated evidence.',parameters:obj({track_id:str()}),replay:'safe',
     execute:async({track_id},api)=>{const {name,worker}=await readScope(api.conversationId),s=fresh();
@@ -207,15 +222,15 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
         ...(c?{status:'ok',contact:contactInfo(c,live.contactHistory.read(s,c))}:{status:'track_unavailable'})};
       if(!worker)record('agent_tool','contact_info',{result:card},name);return result(card);}});
   const lookupReference=defineTool({name:'lookup_reference',description:'Read one definition from Sea Power’s resolved in-game encyclopedia. Pass reference_id or an exact game name (optionally kind). Omit section for all available sections. For ambiguous names, choose a returned reference_id.',parameters:referenceQuery,replay:'safe',
-    execute:async(args,api)=>{const {name,worker}=await readScope(api.conversationId);fresh();const card=await live.referenceLookup(session,args)??{status:'reference_unavailable'};fresh();
+    execute:async(args,api)=>{const epoch=live.playEpoch,{name,worker}=await readScope(api.conversationId);requirePlay(epoch);const card=await live.referenceLookup(session,args)??{status:'reference_unavailable'};requirePlay(epoch);
       if(!worker)record('agent_tool','lookup_reference',{args,result:card},name);return result(card);}});
   const speed=defineTool({name:'set_unit_speed',description:'Set commanded speed in knots. Use the reported speed_scope; a native leader requires movement_scope: formation and sets leader pace. Compare commanded with later measured speed.',parameters:obj({actor_id:str(),speed_knots:num(),link_id:str(),movement_scope:opt(oneOf(movementScopes))}),replay:'unsafe',
     execute:(a,api)=>assignedOrder(api.conversationId,'set_unit_speed',a,name=>live.setUnitSpeed(session,a.actor_id,a.speed_knots,name,a.link_id,a.movement_scope))});
   const station=defineTool({name:'return_to_station',description:'Replace an eligible follower’s waypoint queue with its stock return to formation station. formation.on_station records arrival.',parameters:obj({actor_id:str(),link_id:str()}),replay:'unsafe',
     execute:async(args,api)=>{
-      const {name,reply}=await withLease(async()=>{const {all,assignment,name}=await scope(api.conversationId);
+      const {name,reply}=await withLease(async epoch=>{const {all,assignment,name}=await scope(api.conversationId);requirePlay(epoch);
         assertControl(all,assignment?.id,args.actor_id);
-        if(stopped||args.link_id!==fresh().session_id)throw Error('Stale connection; read the current player report');
+        if(args.link_id!==fresh().session_id)throw Error('Stale connection; read the current player report');
         return {name,reply:live.returnToStation(session,args.actor_id,name,args.link_id)};
       });
       const response={requested:args,native_receipt:await reply};record('agent_tool','return_to_station',response,name);return result(response);
@@ -223,24 +238,24 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const vertical=defineTool({name:'set_vertical_preset',description:'Use a preset_id under the matching action in vertical_presets. Actual altitude or depth is reported in feet.',parameters:obj({actor_id:str(),link_id:str(),action:oneOf(['set_height','set_depth']),preset_id:str()}),replay:'unsafe',
     execute:(a,api)=>assignedOrder(api.conversationId,'set_vertical_preset',a,name=>live.setVerticalPreset(session,a.actor_id,a.action,a.preset_id,name,a.link_id))});
   const recover=defineTool({name:'return_to_base',description:'Request stock recovery to the aircraft’s assigned deck or virtual point. recent_observed_landings confirms physical landing.',parameters:obj({actor_id:str(),link_id:str()}),replay:'unsafe',
-    execute:async(args,api)=>{const {name,reply}=await withLease(async()=>{const {all,assignment,name}=await scope(api.conversationId);
+    execute:async(args,api)=>{const {name,reply}=await withLease(async epoch=>{const {all,assignment,name}=await scope(api.conversationId);requirePlay(epoch);
         assertControl(all,assignment?.id,args.actor_id);
-      if(stopped||args.link_id!==fresh().session_id)throw Error('Stale connection; read the current player report');
+      if(args.link_id!==fresh().session_id)throw Error('Stale connection; read the current player report');
       return {name,reply:live.returnToBase(session,args.actor_id,name,args.link_id)};
     });const response={requested:args,native_receipt:await reply};record('agent_tool','return_to_base',response,name);return result(response);}});
   async function assignedOrder(conversation:ConversationId,tool:string,args:{actor_id:string;link_id:string;leader_id?:string},send:(thread:string)=>Promise<Row>,describe?:(receipt:Row)=>Row,authority:'unit'|'deck'='unit'){
-    const expires=Date.now()+4000;
+    const expires=Date.now()+4000,epoch=live.playEpoch;
     for(;;){
-      const dispatch=await withLease(async()=>{const {all,assignment,name}=await scope(conversation);
+      const dispatch=await withLease(async()=>{const {all,assignment,name}=await scope(conversation);requirePlay(epoch);
         const unit=fresh().own_units.find((u:Row)=>u.actor_id===args.actor_id);
         if(authority==='deck'){
           if(conversation!==root.id)throw Error('Theater commands all flight decks');
         }else assertControl(all,assignment?.id,args.actor_id);
         if(args.leader_id)assertControl(all,assignment?.id,args.leader_id);
-        if(stopped||args.link_id!==fresh().session_id)throw Error('Stale connection; read the current player report');
+        if(args.link_id!==fresh().session_id)throw Error('Stale connection; read the current player report');
         if(!live.movementCredit())return;
         return {name,actorName:unit?.identity?.display_name,reply:send(name)};
-      });
+      },epoch);
       // Wait outside the ownership lease; resolve fresh ownership and operands on admission.
       if(!dispatch){await live.waitForCommandCredit(expires-Date.now());continue;}
       const native_receipt=await dispatch.reply,response={requested:args,native_receipt,...describe?.(native_receipt)};
@@ -291,14 +306,14 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const cancelLaunch=defineTool({name:'cancel_pending_launch',description:'Cancel an exact flight_deck.owned_pending launch_id on a deck you command with cancel_requested false.',parameters:obj({actor_id:str(),link_id:str(),launch_id:str()}),replay:'unsafe',
     execute:(a,api)=>assignedOrder(api.conversationId,'cancel_pending_launch',a,name=>live.cancelPendingLaunch(session,a.actor_id,a.launch_id,name,a.link_id),undefined,'deck')});
   const message=defineTool({name:'send_message',description:'Wake a named commander only for a needed action, decision, or changed commitment. Do not send shared plot summaries, unchanged status, or acknowledgments.',parameters:obj({to:str(),text:str()}),replay:'unsafe',execute:async({to,text},api)=>{
-    const {name,all}=await scope(api.conversationId);const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;if(!target||target===api.conversationId)throw Error('Unknown or self recipient');const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');const ticket=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name);record('agent_tool','send_message',{to,submission:ticket,message:text},name);return result({submitted_to:to,submission:ticket});}});
-  const route=defineTool({name:'submit_waypoint_program',description:'Start a background step sequence; use a new program_id and the exact replace_program_id to revise one. For navigate use the reported navigation_scope; a native leader requires program-level movement_scope: formation for either absolute or relative waypoints. Reference a navigate result in wait_arrival and release. Relative arrival needs radius_nmi; a final relative hold may stay active. An observation wait watches the reported picture until its condition is met.',parameters:waypointSubmission,replay:'unsafe',execute:({replace_program_id,...args},api)=>withLease(async()=>{
-    const {all,assignment,name}=await scope(api.conversationId);if(stopped||args.link_id!==fresh().session_id)throw Error('Waypoint outside current connection');assertControl(all,assignment?.id,args.actor_id);
+    const epoch=live.playEpoch;requirePlay(epoch);const {name,all}=await scope(api.conversationId);const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;if(!target||target===api.conversationId)throw Error('Unknown or self recipient');const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');const ticket=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name,epoch);record('agent_tool','send_message',{to,submission:ticket,message:text},name);return result({submitted_to:to,submission:ticket});}});
+  const route=defineTool({name:'submit_waypoint_program',description:'Start a background step sequence; use a new program_id and the exact replace_program_id to revise one. For navigate use the reported navigation_scope; a native leader requires program-level movement_scope: formation for either absolute or relative waypoints. Reference a navigate result in wait_arrival and release. Relative arrival needs radius_nmi; a final relative hold may stay active. An observation wait watches the reported picture until its condition is met.',parameters:waypointSubmission,replay:'unsafe',execute:({replace_program_id,...args},api)=>withLease(async epoch=>{
+    const {all,assignment,name}=await scope(api.conversationId);requirePlay(epoch);if(args.link_id!==fresh().session_id)throw Error('Waypoint outside current connection');assertControl(all,assignment?.id,args.actor_id);
     const outcome=routes.submit(api.conversationId,name,args,replace_program_id);record('agent_tool','submit_waypoint_program',{args:{...args,replace_program_id},result:outcome},name);return result(outcome);})});
   const routeStatus=defineTool({name:'waypoint_program_status',description:'Inspect a legacy saved waypoint program. For a native waypoint plan use the unit report and its active_tasks handle.',parameters:obj({actor_id:str(),program_id:str()}),replay:'safe',execute:({actor_id,program_id},api)=>withLease(async()=>{const {name,worker}=await readScope(api.conversationId);if(!fresh().own_units.some((u:Row)=>u.actor_id===actor_id))throw Error('Unit not currently owned');const r=routes.inspect(actor_id,program_id)??{reason:'unknown_program'};if(!worker)record('agent_tool','waypoint_program_status',{result:r},name);return result(r);})});
   const routeControl={...unitArgs,program_id:str()};
-  const stopRoute=defineTool({name:'stop_waypoint_program',description:'Stop future steps of the exact program. A pure wait stops immediately; any retained native waypoint needs exact cleanup.',parameters:obj(routeControl),replay:'unsafe',execute:(a,api)=>withLease(async()=>{const {all,assignment,name}=await scope(api.conversationId);if(stopped||a.link_id!==fresh().session_id||all.find(g=>g.actors.includes(a.actor_id))?.id!==assignment?.id)throw Error('Waypoint outside current assignment or connection');const r=routes.stop(api.conversationId,a.actor_id,a.program_id,a.link_id);record('agent_tool','stop_waypoint_program',{args:a,result:r},name);return result(r);})});
-  const endStation=defineTool({name:'release_held_station',description:'End this unit’s final relative hold using the program’s exact retained waypoint.',parameters:obj(routeControl),replay:'unsafe',execute:(a,api)=>withLease(async()=>{const {name}=await scope(api.conversationId);fresh();const r=routes.releaseStation(api.conversationId,a.actor_id,a.program_id,a.link_id);record('agent_tool','release_held_station',{args:a,result:r},name);return result(r);})});
+  const stopRoute=defineTool({name:'stop_waypoint_program',description:'Stop future steps of the exact program. A pure wait stops immediately; any retained native waypoint needs exact cleanup.',parameters:obj(routeControl),replay:'unsafe',execute:(a,api)=>withLease(async epoch=>{const {all,assignment,name}=await scope(api.conversationId);requirePlay(epoch);if(a.link_id!==fresh().session_id||all.find(g=>g.actors.includes(a.actor_id))?.id!==assignment?.id)throw Error('Waypoint outside current assignment or connection');const r=routes.stop(api.conversationId,a.actor_id,a.program_id,a.link_id);record('agent_tool','stop_waypoint_program',{args:a,result:r},name);return result(r);})});
+  const endStation=defineTool({name:'release_held_station',description:'End this unit’s final relative hold using the program’s exact retained waypoint.',parameters:obj(routeControl),replay:'unsafe',execute:(a,api)=>withLease(async epoch=>{const {name}=await scope(api.conversationId);requirePlay(epoch);const r=routes.releaseStation(api.conversationId,a.actor_id,a.program_id,a.link_id);record('agent_tool','release_held_station',{args:a,result:r},name);return result(r);})});
   const submitRoute=defineTool({name:'plan_waypoints',description:'Queue up to eight native legs. A sonobuoy_line uses a fitted buoy on a unit-scope aircraft; its approach and individual drops count toward the eight legs. On a surface or submarine route, native_route_crosses_land rejects the plan without changing the queue. Use native_receipt.route_land_intersection (one-based leg_number and approximate first land point) to plan a detour. Use formation scope on a leader. replace_route_id changes unstarted legs. loop repeats a navigation-only circuit. Use a final finish: refuel with tanker_id, or op: refuel to start now. Other immediate movement ops: return_to_base, return_to_station, or release_route with route_id. Waypoint events notify automatically.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>assignedOrder(api.conversationId,'plan_waypoints',a,name=>{
     if(!nativeRoutesAvailable(live.profile))throw Error('Native waypoint planning requires the current bridge');
     const s=fresh();
@@ -329,21 +344,22 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     publishOwnership(after);
   }
   function publishOwnership(roster:Assignment[]){live.reportOwnership(session,Object.fromEntries(roster.flatMap(g=>g.actors.map(id=>[id,g.name]))));}
-  async function notify(group:Assignment,text:string,key:string){
-    try{const c=await harness.conversation(group.id,ctx);if(c)await deliver(c,group.name,text,key,'Theater');}
-    catch{if(!stopped)record('agent_failure','Assignment was transferred, but the prompt could not be delivered',undefined,group.name);}
+  async function notify(group:Assignment,text:string,key:string,epoch:number,placed?:()=>void){
+    try{if(!playing(epoch))return;const c=await harness.conversation(group.id,ctx);if(c)await deliver(c,group.name,text,key,'Theater',epoch,{placed});}
+    catch{if(playing(epoch))record('agent_failure','Assignment was transferred, but the prompt could not be delivered',undefined,group.name);}
   }
   const giveBack=defineTool({name:'release_units',description:'Return specified units and ongoing work to Theater; returning the last unit ends your assignment. Include the handoff here; Theater is notified.',parameters:obj({actors:arr(str(),{minItems:1}),handoff:str()}),replay:'unsafe',execute:async({actors,handoff},api)=>{
+    const epoch=live.playEpoch;
     const {name,remaining}=await withLease(async()=>{
       const snap=fresh();const {before,after,name,remaining}=await root.commit(async tx=>{const state=await tx.doc(assignments,root.id);const before=copyRoster(state.items);const group=before.find(g=>g.id===api.conversationId);
         if(!group||!actors.every(a=>group.actors.includes(a)))throw Error('Release only units in your current assignment');
-        const remaining=group.actors.filter(a=>!actors.includes(a));const after=before.flatMap(g=>g!==group?[g]:remaining.length?[{...g,actors:remaining}]:[]);requireWholeFormations(snap,after);state.items=after;
-        return {before,after,name:group.name,remaining};},ctx);
+        const remaining=group.actors.filter(a=>!actors.includes(a));const after=before.flatMap(g=>g!==group?[g]:remaining.length?[{...g,actors:remaining}]:[]);requireWholeFormations(snap,after);requirePlay(epoch);state.items=after;
+        return {before,after,name:group.name,remaining};},requirePlay(epoch));
       syncHandoffs(before,after);return {name,remaining};
-    });
+    },epoch);
     const r={actors:[...new Set(actors)],remaining,to:'Theater',handoff};record('agent_tool','release_units',r,name);
-    try{await deliver(root,'Theater',`Handoff from ${name}: You now command ${r.actors.join(', ')}. Existing orders continue. ${handoff}`,`release-${api.taskId}`,name);}
-    catch{if(!stopped)record('agent_failure','Units were returned, but the handoff prompt could not be delivered',undefined,name);}
+    try{await deliver(root,'Theater',`Handoff from ${name}: You now command ${r.actors.join(', ')}. Existing orders continue. ${handoff}`,`release-${api.taskId}`,name,epoch);}
+    catch{if(playing(epoch))record('agent_failure','Units were returned, but the handoff prompt could not be delivered',undefined,name);}
     return result(r);
   }});
   const registry=createRegistry();
@@ -398,8 +414,9 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const sandbox=new CodemodeSandbox({timeoutMs:5000,memoryLimitBytes:32*1024*1024});
   const code=createCodemodeExtension({sandbox,models:false});registry.install(code);
   const requester=async(id:ConversationId)=>{
-    if(stopped||live.state.session!==session||!live.snapshot||live.snapshot.session_id!==link)return;
-    return id===root.id?'Theater':(await current()).find(g=>g.id===id)?.name;
+    const epoch=live.playEpoch;if(!playing(epoch))return;
+    const name=id===root.id?'Theater':(await current()).find(g=>g.id===id)?.name;
+    return playing(epoch)?name:undefined;
   };
   const contextRecovery=defineExtension({name:'commander-context-recovery',hooks:[hook(CompactionTask,{
     beforeCompact:async({reason},api,context)=>{
@@ -421,16 +438,19 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     active:async id=>(await requester(id))!==undefined,
     finished:id=>cursors.delete(id),
     launched:async(id,jobId,question)=>{const name=await requester(id);if(name)record('agent_tool','delegate_analysis',{job_id:jobId,question},name);},
-    report:(id,jobId,text)=>withLease(async()=>{
-      const name=await requester(id);if(!name)return;
-      const c=await harness.conversation(id,ctx);if(c)await deliver(c,name,text,`analysis-report:${jobId}`,'Analysis worker');
-    })
+    report:async(id,jobId,text)=>{
+      const epoch=live.playEpoch;if(!playing(epoch))return;
+      try{await withLease(async()=>{
+        const name=await requester(id);if(!name)return;
+        const c=await harness.conversation(id,ctx);if(c)await deliver(c,name,text,`analysis-report:${jobId}`,'Analysis worker',epoch);
+      },epoch);}catch(e){if(playing(epoch))throw e;}
+    }
   });registry.install(delegation);
   const taskTools=defineExtension({name:'task-control',tools:[giveBack]});registry.install(taskTools);
   const taskExtensions=[readTools,groupTools,taskTools,delegation,contextRecovery];
   const assign=defineTool({name:'assign_group',description:'Create with the full actors roster and one short order. For an existing group, actors replaces the full roster; order replaces the objective and limits. Omitted fields stay as they are. Added units transfer; removed units return to Theater. An empty roster ends the group. Existing native orders continue.',parameters:obj({name:str(),actors:opt(arr(str())),order:opt(str())}),replay:'unsafe',execute:async(args,api)=>{
     if(api.conversationId!==root.id||args.name==='Theater'||!args.name.trim())throw Error('Invalid assignment');
-    const roster=args.actors===undefined?undefined:[...new Set(args.actors)],directive=args.order?.trim();
+    const epoch=live.playEpoch,roster=args.actors===undefined?undefined:[...new Set(args.actors)],directive=args.order?.trim();
     if((roster===undefined&&directive===undefined)||directive==='')throw Error('Supply a roster or a nonblank order');
     const {before,after,target,opening,rosterChanged,orderChanged}=await withLease(async()=>{
       const snap=fresh();if(roster?.some(id=>!snap.own_units.some((u:Row)=>u.actor_id===id)))throw Error('Only currently owned units can be assigned');
@@ -445,22 +465,22 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
         const id=actors.length?(prev?.id??(await tx.createConversation({ownership:{kind:'ownerless'}})).id):undefined;
         const target=id===undefined?undefined:{id,name:args.name,actors,order};
         if(target&&!prev)await configure(tx,target.id,{...role('subagents',taskPolicy(target.name)+missionOpening),extensions:taskExtensions,modelTools});
-        if(target)after.push(target);state.items=after;
-        return {before,after,target,first:!prev,rosterChanged,orderChanged};},ctx);
+        requirePlay(epoch);if(target)after.push(target);state.items=after;
+        return {before,after,target,first:!prev,rosterChanged,orderChanged};},requirePlay(epoch));
       if(change.rosterChanged)syncHandoffs(change.before,change.after);
-      const g=change.target;if(!g||!change.first)return {...change,opening:undefined};
+      const g=change.target;if(!g||!change.first||!playing(epoch))return {...change,opening:undefined};
       const s=fresh();clock.schedule(g.id,wallSeconds(),settings.subagents.reviewIntervalSeconds);eventCursors.set(g.id,missionEvents.cursor);
-      return {...change,opening:reportChanges(g.id,s,change.after)};
-    });
+      return {...change,opening:prepareReport(g.id,s,change.after)};
+    },epoch);
     const r={name:args.name,actors:target?.actors??[],order:target?.order,active:!!target,changed:rosterChanged||orderChanged};record('agent_tool','assign_group',r);
     if(target&&r.changed)await notify(target,JSON.stringify({from:'Theater',assignment:{name:target.name,
-      ...(rosterChanged?{actors:target.actors}:{}),...(orderChanged?{order:target.order}:{})},...opening}),`assign-${api.taskId}`);
-    await Promise.all(after.filter(g=>g.id!==target?.id&&g.actors.length!==before.find(b=>b.id===g.id)?.actors.length).map(g=>notify(g,JSON.stringify({from:'Theater',assignment:{name:g.name,actors:g.actors}}),`transfer-${api.taskId}-${g.id}`)));
+      ...(rosterChanged?{actors:target.actors}:{}),...(orderChanged?{order:target.order}:{})},...opening?.packet}),`assign-${api.taskId}`,epoch,opening?.placed);
+    await Promise.all(after.filter(g=>g.id!==target?.id&&g.actors.length!==before.find(b=>b.id===g.id)?.actors.length).map(g=>notify(g,JSON.stringify({from:'Theater',assignment:{name:g.name,actors:g.actors}}),`transfer-${api.taskId}-${g.id}`,epoch)));
     return result(r);
   }});
   const theaterTools=defineExtension({name:'theater-control',tools:[assign]});registry.install(theaterTools);
   const theaterExtensions=[readTools,groupTools,theaterTools,delegation,contextRecovery];
-  async function reconcileFormations(s:Row){
+  async function reconcileFormations(s:Row,epoch:number,sendNotices:boolean){
     const change=await withLease(async()=>{
       const before=copyRoster(await current()),splits=formationConflicts(fresh(),before);
       if(!splits.length)return;
@@ -471,14 +491,14 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
         if(target)for(const member of members)if(!target.actors.includes(member))target.actors.push(member);
       }
       const remaining=after.filter(g=>g.actors.length);
-      await root.commit(async tx=>{(await tx.doc(assignments,root.id)).items=remaining;},ctx);
+      await root.commit(async tx=>{const state=await tx.doc(assignments,root.id);requirePlay(epoch);state.items=remaining;},requirePlay(epoch));
       syncHandoffs(before,remaining);return {before,after:remaining,splits};
-    });
-    if(!change)return;
+    },epoch);
+    if(!change||!sendNotices||!playing(epoch))return;
     const changed=change.after.filter(g=>{const old=change.before.find(b=>b.id===g.id)!;return old.actors.length!==g.actors.length||g.actors.some(id=>!old.actors.includes(id));});
     const key=`native-formation-${s.session_id}-${s.snapshot_sequence}`;
-    for(const g of changed)await notify(g,JSON.stringify({from:'Theater',assignment:{name:g.name,actors:g.actors}}),`${key}-${g.id}`);
-    await deliver(root,'Theater',`Native formation membership changed. Each formation follows its current leader's commander. Reconciled: ${JSON.stringify(change.splits.map(x=>x.members))}.`,key,'Game events');
+    for(const g of changed)await notify(g,JSON.stringify({from:'Theater',assignment:{name:g.name,actors:g.actors}}),`${key}-${g.id}`,epoch);
+    await deliver(root,'Theater',`Native formation membership changed. Each formation follows its current leader's commander. Reconciled: ${JSON.stringify(change.splits.map(x=>x.members))}.`,key,'Game events',epoch);
   }
   const snapshot=fresh();
   let missionOpening=`${openingMarker}${live.state.title}\n${live.state.description}\n${live.state.briefing}\nInitial orders: ${snapshot.mission_briefing?.initial_orders_chunks?.join('')??snapshot.mission_briefing?.text_chunks?.join('')??''}`;
@@ -498,15 +518,45 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     },ctx);
     publishOwnership(await current());
     missionEvents.observe(fresh(),live.playEnabled,modern);
+    let resumeReview=false;
+    function quiesce(){
+      clock.reset();resumeReview=true;
+      if(quiescing)return;
+      // Fence new work immediately. Let admissions already crossing the Pi boundary settle
+      // before withdrawing queued inputs, including those for retired ownerless groups.
+      quiescing=(async()=>{
+        await Promise.allSettled([leaseTail,...admitting]);if(stopped)return;
+        const ids=await root.commit(async tx=>{
+          const owners:ConversationId[]=[];
+          for(let page=await tx.scanConversations({},32);;page=await tx.scanConversations({},32,page.next)){
+            for(const conversation of page.items)if(!conversation.owner)owners.push(conversation.id);
+            if(!page.next)return owners;
+          }
+        },ctx);
+        const settled=await Promise.allSettled(ids.map(async id=>{
+          const conversation=id===root.id?root:await harness.conversation(id,ctx);
+          await conversation?.abort(ctx,{background:true});
+        }));
+        if(settled.some(result=>result.status==='rejected'))throw Error('Commander abort failed');
+      })().then(()=>{pauseFailed=false;},()=>{
+        pauseFailed=true;if(!stopped)record('agent_failure','Could not stop every turn; switch AI Commander off and on to retry.');
+      }).finally(()=>{quiescing=undefined;});
+    }
+    const onPlayMode=()=>{
+      if(live.playEnabled)playRun=withCancel(ctx);
+      else {playRun.cancel();quiesce();}
+    };
     async function tick(){
-      if(stopped||dispatching||!live.playEnabled||live.compressionHeld||live.state.session!==session)return;
+      const epoch=live.playEpoch;
+      if(dispatching||!playing(epoch)||live.compressionHeld)return;
       const snap=live.snapshot;if(!snap||snap.simulation_rate<=0)return;dispatching=true;
-      try{if(modern)await reconcileFormations(snap);
+      try{if(modern)await reconcileFormations(snap,epoch,!resumeReview);
+        if(!playing(epoch))return;resumeReview=false;
         const roster=await current(),delegated=new Set(roster.flatMap(g=>g.actors));
         for(const group of [undefined,...roster]){
           const id=group?.id??root.id,isTheater=!group;if(inFlight.has(id))continue;
           const name=group?.name??'Theater',interval=settings[isTheater?'theater':'subagents'].reviewIntervalSeconds;
-          if(stopped||!live.playEnabled||live.compressionHeld||live.state.session!==session)break;
+          if(!playing(epoch)||live.compressionHeld)break;
           const s=fresh();if(s.simulation_rate<=0)break;
           // Keep collecting events during the opening; neither clock nor events can wake Theater early.
           if(isTheater&&s.simulation_s<theaterOpeningSimS)continue;
@@ -517,26 +567,30 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
           const {immediate:triggers,deferred}=missionEvents.pending(eventCursors.get(id)??0,owns,isTheater,watch);
           const routine=clock.due(id,wallSeconds());
           if(!triggers.length&&!routine){if(!deferred.length)eventCursors.set(id,latest);continue;}
-          const c=isTheater?root:await harness.conversation(id,ctx);if(!c||inFlight.has(id)||stopped||!live.playEnabled||live.compressionHeld||!(live.snapshot?.simulation_rate>0))continue;
+          const c=isTheater?root:await harness.conversation(id,ctx);if(!c||inFlight.has(id)||!playing(epoch)||live.compressionHeld||!(live.snapshot?.simulation_rate>0))continue;
           try{
             // Theater can triage event-only notices without pulling the whole plot or moving its report cursor.
             const includeReport=routine||!isTheater;
-            const update=includeReport?reportChanges(id,s,roster,cursors.get(id)?.sequence):undefined;
-            await deliver(c,name,reviewPrompt(isTheater,routine,triggers,update,deferred),triggers.length?`event-${id}-${s.snapshot_sequence}-${latest}`:`review-${id}-${s.snapshot_sequence}`,
-              triggers.length?'Game events':'Review clock',triggers.length?triggers:undefined,routine);
+            const update=includeReport?prepareReport(id,s,roster,cursors.get(id)?.sequence):undefined;
+            await deliver(c,name,reviewPrompt(isTheater,routine,triggers,update?.packet,deferred),triggers.length?`event-${id}-${s.snapshot_sequence}-${latest}`:`review-${id}-${s.snapshot_sequence}`,
+              triggers.length?'Game events':'Review clock',epoch,{triggers:triggers.length?triggers:undefined,scheduled:routine,placed:update?.placed});
+            if(!playing(epoch))break;
             eventCursors.set(id,latest);
             if(routine)clock.schedule(id,wallSeconds(),interval);
-          }catch{cursors.delete(id);if(!stopped)record('agent_failure','Mission review deferred',undefined,name);}
+          }catch{if(playing(epoch))record('agent_failure','Mission review deferred',undefined,name);}
         }
       }finally{dispatching=false;}
     }
-    const onSnapshot=(s:Row)=>{if(stopped||live.state.session!==session)return;missionEvents.observe(s,live.playEnabled,modern);
+    const onSnapshot=(s:Row)=>{if(stopped||live.state.session!==session||s.session_id!==link)return;const epoch=live.playEpoch;missionEvents.observe(s,live.playEnabled,modern);
+      if(!playing(epoch))return;
       if(live.compressionHeld){clock.reset();return;} // Review once with a fresh report when the rate is lowered, not once per missed interval.
-      void tick().catch(()=>{if(!stopped)record('agent_failure','Mission review unavailable');});};live.on('snapshot',onSnapshot);
+      void tick().catch(()=>{if(playing(epoch))record('agent_failure','Mission review unavailable');});};live.on('snapshot',onSnapshot);
     const onReceipt=(f:Row)=>{if(modern&&!stopped&&live.playEnabled&&f.session_id===link&&f.task_id?.startsWith('route-')&&
       (f.stage===7||f.reason_code==='native_route_finished_not_effect_proof'))missionEvents.routeOutcome(f,f.simulation_s??live.snapshot?.simulation_s??0);};
     live.on('receipt',onReceipt);
-    harness.resume();
-    return {close:async()=>{stopped=true;live.off('snapshot',onSnapshot);live.off('receipt',onReceipt);routes.close();try{await harness.close(ctx);}finally{await sandbox.close();}},send:(text:string,id:string)=>deliver(root,'Theater',text,id,'Operator')};
+    live.on('play_mode',onPlayMode);
+    if(openingEpoch!==live.playEpoch)quiesce();else if(live.playEnabled)harness.resume();
+    return {close:async()=>{stopped=true;playRun.cancel();live.off('play_mode',onPlayMode);live.off('snapshot',onSnapshot);live.off('receipt',onReceipt);routes.close();try{await harness.close(ctx);}finally{await sandbox.close();}},
+      send:(text:string,id:string)=>deliver(root,'Theater',text,id,'Operator',live.playEpoch)};
   }catch(e){routes!?.close();await harness.close(ctx);await sandbox.close();throw e;}
 }

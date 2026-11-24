@@ -21,7 +21,7 @@ test('commander receives same-count track updates and never retains a position f
     const frame=(seq:number,contacts:Row[])=>({session_id:'plot-link',scene_generation:1,execution_profile_id:'fixture-profile',
       simulation_s:seq,snapshot_sequence:seq,simulation_rate:1,contacts,own_units:[{actor_id:observer,position:origin}]});
     await bridge.observation(frame(1,[plot,bearing]));
-    await bridge.observation(frame(11,[{...plot,position_estimate:{...estimate,longitude_deg:2.102}},bearing]));
+    await bridge.observation(frame(11,[{...plot,position_estimate:{...estimate,longitude_deg:2.102}},bearing]));live.playEnabled=true;
 
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});

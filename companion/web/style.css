@@ -23,10 +23,10 @@
 .live-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}.session-bar .live-options{margin-top:.55rem}
 .live-option{display:flex;align-items:center;justify-content:space-between;gap:.55rem;padding:.45rem .6rem;background:var(--control);border-radius:4px;min-width:0}
 .live-option strong{display:block;font-size:.85rem}.live-option span{min-width:0}.live-option small{overflow-wrap:anywhere}.live-options .inline-error{grid-column:1/-1}
-.live-option input,.live-cinema input{appearance:none;flex:none;width:2.1rem;height:1.2rem;background:var(--edge);border-radius:1rem;margin:0;padding:2px;transition:background .12s}
-.live-option input::before,.live-cinema input::before{content:'';display:block;width:calc(1.2rem - 4px);height:calc(1.2rem - 4px);background:#fff;border-radius:50%;transition:transform .12s}
-.live-option input:checked,.live-cinema input:checked{background:var(--accent);filter:saturate(.8)}.live-option input:checked::before,.live-cinema input:checked::before{transform:translateX(.9rem)}.live-option input:disabled,.live-cinema input:disabled{opacity:.55;cursor:default}
-.live-cinema{display:inline-flex;align-items:center;gap:.4rem;color:var(--muted);font-size:.8rem;white-space:nowrap;cursor:pointer}.live-cinema input{transform:scale(.8);margin-inline:-.15rem}
+.live-option input,.live-switch input{appearance:none;flex:none;width:2.1rem;height:1.2rem;background:var(--edge);border-radius:1rem;margin:0;padding:2px;transition:background .12s}
+.live-option input::before,.live-switch input::before{content:'';display:block;width:calc(1.2rem - 4px);height:calc(1.2rem - 4px);background:#fff;border-radius:50%;transition:transform .12s}
+.live-option input:checked,.live-switch input:checked{background:var(--accent);filter:saturate(.8)}.live-option input:checked::before,.live-switch input:checked::before{transform:translateX(.9rem)}.live-option input:disabled,.live-switch input:disabled{opacity:.55;cursor:default}
+.live-switch{display:inline-flex;align-items:center;gap:.4rem;color:var(--muted);font-size:.8rem;white-space:nowrap;cursor:pointer}.live-switch input{transform:scale(.8);margin-inline:-.15rem}
 .setup-actions{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.85rem}.setup-actions .primary{background:var(--accent);color:#101114;font-weight:650}.setup-actions .primary:hover:not(:disabled){background:color-mix(in srgb,var(--accent),white 16%)}
 .setup-card .inline-error{color:var(--amber)}
 @media(max-width:670px){.setup-grid,.setup-controls .live-options{grid-template-columns:1fr}}

@@ -45,7 +45,14 @@ export class LiveSession extends EventEmitter{
   private referenceQueued=0;
   chat:ChatLine[]=[];
   owners:Ownership={};
-  playEnabled=false;
+  private enabled=false;
+  private playRevision=0;
+  get playEnabled(){return this.enabled;}
+  set playEnabled(enabled:boolean){
+    if(enabled===this.enabled)return;
+    this.enabled=enabled;this.playRevision++;this.emit('play_mode');
+  }
+  get playEpoch(){return this.playRevision;}
   get presentationDirectory(){return this.directory;}
   get commandRateLimit(){return this.state.commandRateLimit??10;}
   get compressionHeld(){return (this.snapshot?.simulation_rate??0)>this.commandRateLimit;}
@@ -285,6 +292,8 @@ export class LiveSession extends EventEmitter{
       let dirs;try{dirs=await readdir(this.root,{withFileTypes:true});}catch{dirs=[] as import('node:fs').Dirent<string>[];}
       let best='',newest=Date.now()-12000;
       for(const d of dirs){if(!d.isDirectory()||!/^\w{32}$/.test(d.name))continue;const dir=join(this.root,d.name);try{const m=(await stat(join(dir,'preview'))).mtimeMs;if(m>newest){best=dir;newest=m;}}catch{}}
+      // The preview heartbeat locates offers; it is not a timeout for an authenticated wire.
+      if(!best&&this.wire?.authenticated)return false;
       if(!best){if(this.directory){this.drop();this.directory='';this.preview='';const reason=this.state.phase==='disconnected'?this.state.error:undefined;
         this.disconnected(reason??'disconnected',{bridgeDetected:false,title:'',description:'',briefing:'',scenarioToken:undefined,scenarioStage:undefined});}return false;}
       if(best!==this.directory){this.drop();this.nonce='';this.preview=this.previewFile='';this.directory=best;this.setState({phase:'menu',title:'',description:'',briefing:'',side:undefined,session:undefined,error:undefined,capturedAt:undefined,
@@ -317,6 +326,7 @@ export class LiveSession extends EventEmitter{
       this.nonce=ready;this.offerAt=Date.now();const dest=join(best,'request-'+ready),tmp=join(best,'.offer-'+randomUUID());
       if(manual)this.setState({reconnect:'connecting'});
       try{
+        // "off" disables the bridge watchdog, not the AI. A companion link can observe indefinitely without orders.
         await writeFile(tmp,`${wire.port}\n${wire.key.toString('base64')}\noff\n`,{mode:0o600,flag:'wx'});
         if(this.wire!==wire)return false;
         await link(tmp,dest);if(this.wire===wire&&!this.profile)this.offerPath=dest;

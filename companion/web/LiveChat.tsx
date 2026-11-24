@@ -58,7 +58,7 @@ function ChatRow(props:{line:ChatLine;color?:string;onExpand:()=>void;peerText?:
   </article>;
 }
 
-export function LiveChat(props:{session:string;lines:ChatLine[];thread:string;onThread:(name:string)=>void;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel}){
+export function LiveChat(props:{session:string;enabled:boolean;lines:ChatLine[];thread:string;onThread:(name:string)=>void;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel}){
   const [draft,setDraft]=createSignal(''),[sending,setSending]=createSignal(false),[error,setError]=createSignal('');
   const thread=()=>props.thread,[following,setFollowing]=createSignal(true);
   const prompts=createMemo(()=>{
@@ -117,7 +117,7 @@ export function LiveChat(props:{session:string;lines:ChatLine[];thread:string;on
   onCleanup(()=>cancelAnimationFrame(frame));
 
   async function send(e:SubmitEvent){
-    e.preventDefault();const original=draft(),text=original.trim();if(!text||sending())return;setSending(true);setError('');
+    e.preventDefault();const original=draft(),text=original.trim();if(!props.enabled||!text||sending())return;setSending(true);setError('');
     try {const response=await fetch('/api/theater/prompt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session:props.session,text})});
       if(!response.ok)throw Error(await response.text()||'Could not deliver message');if(draft()===original)setDraft('');}
     catch(reason){setError(reason instanceof Error?reason.message:'Could not deliver message');}finally{setSending(false);}
@@ -143,12 +143,12 @@ export function LiveChat(props:{session:string;lines:ChatLine[];thread:string;on
     <form class="composer" onSubmit={send}>
       <label for="theater-message">Message Theater</label>
       <div class="composer-input">
-        <textarea id="theater-message" rows="2" value={draft()} onInput={e=>setDraft(e.currentTarget.value)} aria-describedby="send-help" placeholder="Ask about the mission…" onKeyDown={e=>{
+        <textarea id="theater-message" rows="2" value={draft()} disabled={!props.enabled} onInput={e=>setDraft(e.currentTarget.value)} aria-describedby="send-help" placeholder="Ask about the mission…" onKeyDown={e=>{
           if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();if(!e.repeat)e.currentTarget.form?.requestSubmit();}
         }}/>
-        <button class="primary" type="submit" disabled={sending()||!draft().trim()}>{sending()?'Sending…':'Send'}</button>
+        <button class="primary" type="submit" disabled={!props.enabled||sending()||!draft().trim()}>{sending()?'Sending…':'Send'}</button>
       </div>
-      <small id="send-help">Enter to send · Shift+Enter for a new line</small>
+      <small id="send-help">{props.enabled?'Enter to send · Shift+Enter for a new line':'Turn on AI Commander to send messages.'}</small>
       <Show when={error()}><p class="inline-error" role="alert">{error()}</p></Show>
     </form>
   </section>;

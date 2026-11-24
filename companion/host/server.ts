@@ -47,24 +47,40 @@ try {const saved=withReviewDefaults(JSON.parse(await readFile(profilePath,'utf8'
 catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')console.warn('Could not read saved profiles; using defaults.');}
 const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.geojson':'application/geo+json','.json':'application/json','.svg':'image/svg+xml','.woff2':'font/woff2'};
 const settingsWrites=()=>({profiles,choices,provider:'github-copilot',providerContextMode:'model-managed',playEnabled:live.playEnabled,canLaunchGame:process.platform==='linux'});
+const playMode=()=>({enabled:live.playEnabled,epoch:live.playEpoch});
+let playWrites=Promise.resolve();
 let matchProfiles:Settings=profiles,matchId:string|undefined,agent:ReturnType<typeof openTheater>|undefined;
-let previousClose=Promise.resolve();
+let previousClose=Promise.resolve(),retryOpenAfter=0,startup:AbortController|undefined;
 live.on('state',()=>{if(stopping||matchId===live.state.session)return;matchId=live.state.session;matchProfiles=matchId?freezeProfiles(resolve(data,'matches'),matchId,profiles):structuredClone(profiles);const old=agent;agent=undefined;
+  startup?.abort();retryOpenAfter=0;
   if(old)previousClose=previousClose.then(()=>old).then(x=>x.close()).catch(()=>{});});
-let retryOpenAfter=0;
-// First advancing observation starts the commander when Play with AI is enabled, even with no web client.
-live.on('snapshot',()=>{if(stopping||!live.playEnabled||!matchId||agent||!live.snapshot?.simulation_rate||live.compressionHeld||Date.now()<retryOpenAfter)return;
-  const session=matchId,selected=matchProfiles,link=live.snapshot.session_id,closing=previousClose;
-  const current=()=>!stopping&&live.state.session===session&&live.snapshot?.session_id===link&&live.playEnabled&&!live.compressionHeld;
+live.on('play_mode',()=>{startup?.abort();retryOpenAfter=0;});
+class SignInRequired extends Error{}
+function startAgent(automatic:boolean){
+  const session=matchId,snapshot=live.snapshot,epoch=live.playEpoch;
+  if(stopping||!live.playEnabled||!session||!snapshot)return;
+  if(automatic&&(agent||snapshot.simulation_rate<=0||live.compressionHeld||Date.now()<retryOpenAfter))return;
+  if(agent)return agent;
+  const selected=matchProfiles,closing=previousClose,link=snapshot.session_id;
+  const auth=new AbortController();startup=auth;
+  const current=()=>!stopping&&live.state.session===session&&live.snapshot?.session_id===link&&live.playEnabled&&live.playEpoch===epoch&&
+    (!automatic||live.snapshot!.simulation_rate>0&&!live.compressionHeld);
   const opening=(async()=>{
-    await closing; // A quick reattach can reopen the same match database.
-    if(!current())throw Error('Match changed');
-    if(!await models.checkAuth(provider))throw Error('Copilot sign-in required');
-    if(!current())throw Error('Match changed');
+    try{
+      await closing; // A quick reattach can reopen the same match database.
+      if(!current())throw Error('Commander mode or match changed');
+      const signedIn=await models.checkAuth(provider,{signal:auth.signal});
+      if(!current())throw Error('Commander mode or match changed');
+      if(!signedIn)throw new SignInRequired();
+    }finally{if(startup===auth)startup=undefined;}
     return openTheater(live,data,models,provider,selected,session);
   })();agent=opening;
-  void opening.catch(()=>{if(agent===opening){agent=undefined;retryOpenAfter=Date.now()+15000;live.reportChat({event:'agent_failure',text:'Commander could not start; check sign-in and selected model.',session,thread:'Theater',simulation_s:live.snapshot?.simulation_s??0});}});
-});
+  void opening.catch(()=>{if(agent!==opening)return;agent=undefined;
+    if(current()){retryOpenAfter=Date.now()+15000;live.reportChat({event:'agent_failure',text:'Commander could not start; check sign-in and selected model.',session,thread:'Theater',simulation_s:live.snapshot?.simulation_s??0});}});
+  return opening;
+}
+// First eligible observation starts the commander even with no browser, including after a late enable.
+live.on('snapshot',()=>{startAgent(true);});
 const listener=createServer(async(req,res)=>{
   try{
     const addr=listener.address(),activePort=typeof addr==='object'&&addr?addr.port:port,host=`127.0.0.1:${activePort}`;
@@ -117,8 +133,9 @@ const listener=createServer(async(req,res)=>{
       const chat=(line:ChatLine)=>send('chat',line),ownership=()=>send('ownership',live.owners);
       live.on('chat',chat);live.on('state',state);live.on('snapshot',frame);live.on('ownership',ownership);
       const film=()=>send('cinematic',cinema.display());cinema.on('display',film);film();
+      const play=()=>send('play_mode',playMode());live.on('play_mode',play);play();
       const scenario=()=>send('scenario_launch',launch.state??null);launch.on('state',scenario);scenario();
-      res.on('close',()=>{launch.off('state',scenario);cinema.off('display',film);live.off('chat',chat);live.off('state',state);live.off('snapshot',frame);live.off('ownership',ownership);});
+      res.on('close',()=>{launch.off('state',scenario);cinema.off('display',film);live.off('play_mode',play);live.off('chat',chat);live.off('state',state);live.off('snapshot',frame);live.off('ownership',ownership);});
       state();if(live.snapshot){frame();ownership();send('chat_history',live.chat);}return;
     }
     if(url.pathname==='/api/theater/prompt'&&req.method==='POST'){
@@ -126,17 +143,26 @@ const listener=createServer(async(req,res)=>{
       let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>32768){res.writeHead(413).end();return;}}
       let prompt;try{prompt=JSON.parse(raw);}catch{res.writeHead(400).end();return;}
       if(typeof prompt?.text!=='string'||!prompt.text.trim()){res.writeHead(400).end('Empty prompt');return;}
+      if(!live.playEnabled){res.writeHead(409).end('AI Commander is off');return;}
       if(!matchId||prompt.session!==matchId||!live.snapshot){res.writeHead(409).end('Match changed or not live');return;}
-      const session=matchId;if(!await models.checkAuth(provider)){res.writeHead(401).end('Sign in with npm run copilot:login');return;}
-      if(stopping||session!==matchId){res.writeHead(409).end('Match changed');return;}
-      const opening=agent??=openTheater(live,data,models,provider,matchProfiles,session);
-      try{const id=await (await opening).send(prompt.text,crypto.randomUUID());res.statusCode=202;json({submission:id});}catch{if(opening===agent)agent=undefined;res.writeHead(503).end('Theater unavailable');}return;
+      const epoch=live.playEpoch,opening=startAgent(false);
+      const current=()=>!stopping&&live.playEnabled&&live.playEpoch===epoch&&prompt.session===matchId&&opening===agent;
+      try{
+        const commander=await opening;
+        if(!commander||!current()){res.writeHead(409).end('AI Commander mode or match changed');return;}
+        const id=await commander.send(prompt.text,crypto.randomUUID());res.statusCode=202;json({submission:id});
+      }catch(e){if(!live.playEnabled||live.playEpoch!==epoch||prompt.session!==matchId)res.writeHead(409).end('AI Commander mode or match changed');
+        else if(e instanceof SignInRequired)res.writeHead(401).end('Sign in with npm run copilot:login');
+        else res.writeHead(503).end('Theater unavailable');}return;
     }
     if(url.pathname==='/api/play'&&req.method==='PUT'){
       if((req.headers.origin&&req.headers.origin!==`http://${host}`)||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403).end();return;}
       let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>128){res.writeHead(413).end();return;}}
       let value;try{value=JSON.parse(raw);}catch{res.writeHead(400).end();return;}if(typeof value?.enabled!=='boolean'){res.writeHead(400).end();return;}
-      await mkdir(data,{recursive:true,mode:0o700});const tmp=playPath+'.'+crypto.randomUUID();await writeFile(tmp,JSON.stringify({enabled:value.enabled}),{mode:0o600});await rename(tmp,playPath);live.playEnabled=value.enabled;json({enabled:live.playEnabled});return;
+      const save=playWrites.then(async()=>{
+        await mkdir(data,{recursive:true,mode:0o700});const tmp=playPath+'.'+crypto.randomUUID();await writeFile(tmp,JSON.stringify({enabled:value.enabled}),{mode:0o600});await rename(tmp,playPath);
+        live.playEnabled=value.enabled;return playMode();
+      });playWrites=save.then(()=>{},()=>{});json(await save);return;
     }
     if(req.method==='GET'&&url.pathname==='/api/matches'){let files:string[]=[];try{files=await readdir(resolve(data,'matches'));}catch{}json(await Promise.all(files.filter(x=>/^[\da-f-]{36}\.jsonl$/.test(x)).map(async file=>({id:file.slice(0,-6),created:(await stat(resolve(data,'matches',file))).birthtimeMs}))));return;}
     const replay=/^\/api\/matches\/([\da-f-]{36})(?:\/(tacview|chat))?$/.exec(url.pathname);
@@ -185,9 +211,9 @@ listener.listen(port,'127.0.0.1',()=>{
 });
 async function shutdown(restartPort?:number){
   // Closing the wire lets the game's bridge clean up only its own work. Do not stop Sea Power.
-  launch.close();const filmSaved=cinema.close(),flushed=live.close(),old=agent;agent=undefined;
+  startup?.abort();launch.close();const filmSaved=cinema.close(),flushed=live.close(),old=agent;agent=undefined;
   const closed=new Promise<void>(ok=>listener.close(()=>ok()));listener.closeAllConnections();
-  await Promise.all([filmSaved,flushed,closed,previousClose.then(()=>old).then(x=>x?.close()).catch(()=>{})]);
+  await Promise.all([filmSaved,flushed,closed,playWrites,previousClose.then(()=>old).then(x=>x?.close()).catch(()=>{})]);
   if(restartPort!==undefined){
     try{
       // Replace this host on the same port, without --open (the existing tab reloads itself).
