@@ -14,7 +14,7 @@ test('a later published order reaches the theater once per changed report list a
       {kind:'message',text_chunks:['Proceed to the ','survey area.']}];
     const frame=(seq:number)=>({session_id:'reports-link',scene_generation:1,execution_profile_id:'fixture-profile',simulation_s:seq,
       snapshot_sequence:seq,simulation_rate:1,contacts:[],own_units:[],mission_briefing:{initial_orders_chunks:[initial]},mission_reports:seq===1?[]:released});
-    await bridge.observation(frame(1));
+    await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     const packets:Row[]=[],instructions:string[]=[];let step=0;

@@ -28,13 +28,15 @@ Open the local URL printed in the terminal (normally <http://127.0.0.1:34731/>).
    ```
 
 3. **Set the Steam launch option.** Copy the line printed by `steam-options` into **Steam → Sea Power → Properties → General → Launch Options**. Replace any earlier companion loader option; keep unrelated options. If you use a custom `COMPANION_PORT`, use the same value for `steam-options` and the host.
-4. **For AI play**, run `npm run copilot:login` in your own terminal and complete GitHub Copilot device sign-in. To observe without AI, turn **Enable commander for my side** off in Live before starting the mission. It defaults to on.
+4. **For AI play**, run `npm run copilot:login` in your own terminal and complete GitHub Copilot device sign-in. AI Commander defaults to on. To start without AI, turn **Enable commander for my side** off in Live before launching.
 
 ## Play and review
 
 With Sea Power closed, open **Live**, choose a stock scenario, and select **Launch selected scenario**. Use **Open game menu** if you prefer to choose the mission in-game. For a custom Steam library, start the companion with `SEA_POWER_GAME_DIR` set.
 
-During play, use **Message Theater** to send instructions to the lead commander. To switch scenarios, exit the mission and start another in Sea Power; the companion reconnects automatically. **Settings** saves role and model preferences for the next mission.
+During play, use the **AI Commander** switch in Live at any time. With AI off, the live map and recording continue, but commanders stop taking turns and **Message Theater** is unavailable. Turning AI off does not cancel orders already sent to Sea Power. Turn it back on to review the current situation without restarting the mission.
+
+When AI is on, use **Message Theater** to send instructions to the lead commander. To switch scenarios, exit the mission and start another in Sea Power; the companion reconnects automatically. **Settings** saves role and model preferences for the next mission.
 
 The host keeps recording when you close the browser. Reopen the local URL to rejoin; use **Replays** to open saved matches from `.companion/matches/`. If Live shows **Reconnect**, the bridge is ready to reopen the link. If you launched the game before the companion, exit and relaunch it with the companion running.
 

@@ -14,7 +14,7 @@ test('a later order resolves to a published area whose moving center does not es
       mission_reports:seq===1?[]:[{kind:'message',text_chunks:['Proceed to Glass Cove.']}],mission_areas:{known:true,reason_code:'native_side_area_centers',entries:[
         {area_id:'area-2',label:'Harbor',center:stationary,moving:false,completed:true},
          {area_id:'area-7',label:'Glass Cove',center:seq<3?before:stationary,radius_nmi:3.5,moving:true,completed:false}]}});
-    await bridge.observation(frame(1));
+    await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     let step=0,resolved:string|undefined;const received:Row[]=[];

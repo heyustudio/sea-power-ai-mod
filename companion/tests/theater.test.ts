@@ -76,7 +76,7 @@ test('a delegated Pi group inherits a waiting program and sees all units without
 test('roster handoffs and order revisions update independently',{timeout:10000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-assign-')),session='assignment-fixture';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'',description:'',session};
-  live.snapshot={session_id:'link',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],own_units:['A','B','C'].map(actor_id=>({actor_id}))};
+  live.snapshot={session_id:'link',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],own_units:['A','B','C'].map(actor_id=>({actor_id}))};live.playEnabled=true;
   const ownership:Row[]=[];live.on('ownership',owners=>ownership.push(owners));
   const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
   const commands=[
@@ -369,7 +369,7 @@ test('an early-warning contact batch wakes the assigned unit commander with plot
 test('a two-part group reply streams to its own panel row and settles once',{timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-chat-')),session='stream-fixture';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'',description:'',session};
-  live.snapshot={session_id:'fixture-link',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],own_units:[{actor_id:'A'}]};
+  live.snapshot={session_id:'fixture-link',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],own_units:[{actor_id:'A'}]};live.playEnabled=true;
   const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true})),
     tokenSize:{min:4,max:4},tokensPerSecond:16});models.setProvider(fake.provider);
   const first='Survey standing.',answer=first+' Orders checked.';let root=0;
@@ -397,7 +397,7 @@ test('a two-part group reply streams to its own panel row and settles once',{tim
 test('a follow-up to busy Theater moves from queued to placed on its existing prompt row',{timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-placement-')),session='placement-fixture';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'',description:'',session};
-  live.snapshot={session_id:'fixture-link',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],own_units:[]};
+  live.snapshot={session_id:'fixture-link',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],own_units:[]};live.playEnabled=true;
   const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
   let releaseFirst!:()=>void,releaseSecond!:()=>void,started!:()=>void;
   const first=new Promise<void>(ok=>releaseFirst=ok),second=new Promise<void>(ok=>releaseSecond=ok),running=new Promise<void>(ok=>started=ok);

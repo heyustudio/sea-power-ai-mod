@@ -16,7 +16,7 @@ test('a resolved encyclopedia lookup crosses its own wire path and leaves comman
   const bridge=await fixtureBridge(live,dir,{native_settings:[{code:'reference_lookup',known:true,value:'resolved-v1'}]});
   let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
   try{
-    await bridge.observation({execution_profile_id:'fixture-profile',session_id:'link',scene_generation:1,simulation_s:12,simulation_rate:1,snapshot_sequence:12,own_units:[{actor_id:'A'}],contacts:[]});
+    await bridge.observation({execution_profile_id:'fixture-profile',session_id:'link',scene_generation:1,simulation_s:12,simulation_rate:1,snapshot_sequence:12,own_units:[{actor_id:'A'}],contacts:[]});live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     let parent=0,child=0;
