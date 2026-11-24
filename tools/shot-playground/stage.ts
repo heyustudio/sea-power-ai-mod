@@ -2,6 +2,7 @@ import * as T from 'three';
 import {OBJLoader} from 'three/addons/loaders/OBJLoader.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {wrap,type Actor,type Scene,sample} from './recording.ts';
+import {elevationFits,type Profile} from '../../companion/host/cinematic-framing.ts';
 import type {Domain} from '../../companion/shared/ntds.ts';
 import type {CinemaShot} from '../../companion/shared/cinematic.ts';
 
@@ -12,6 +13,7 @@ export type Curves={step:number;poses:Partial<Record<Move,number[][]>>;lenses:Re
 export type Tuning={side:number;distance:number;zoom:number;elevation:number;shake:boolean};
 const size:Record<Domain,number>={surface:126,aircraft:15,helicopter:20,submarine:74,land:68,missile:4.5,torpedo:5,unknown:8};
 const meshes:Partial<Record<Domain,string>>={surface:'Watercraft.Frigate',aircraft:'FixedWing.A-7',helicopter:'Rotorcraft.UH-60',submarine:'Watercraft.Project 877',missile:'Core.Missile',torpedo:'Core.Torpedo'};
+const profiles:Partial<Record<Domain,Profile>>={surface:'surface',aircraft:'air',submarine:'sub',helicopter:'helo',land:'fixed'};
 const rad=Math.PI/180,NM=1852;
 const local=(a:Actor,b:Actor)=>new T.Vector3(wrap(a.lon-b.lon)*111195*Math.cos(b.lat*rad),a.height??0,-(a.lat-b.lat)*111195);
 const forward=(degrees:number)=>new T.Vector3(Math.sin(degrees*rad),0,-Math.cos(degrees*rad));
@@ -32,7 +34,9 @@ export class Stage{
     this.world.add(new T.HemisphereLight(0xf2f6fc,0x507076,2));const sun=new T.DirectionalLight(0xffe7c3,2.2);sun.position.set(-2,3,-1);this.world.add(sun);
     this.sea=new T.Mesh(new T.PlaneGeometry(300000,300000),new T.ShaderMaterial({side:T.DoubleSide,transparent:true,uniforms:{phase:{value:new T.Vector2()},time:{value:0}},
       vertexShader:`varying vec3 p;void main(){vec4 w=modelMatrix*vec4(position,1.);p=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`,
-      fragmentShader:`varying vec3 p;uniform vec2 phase;uniform float time;void main(){vec2 v=p.xz+phase;float dist=length(p-cameraPosition);float ripple=sin(v.x*.19+v.y*.23+time)*.5+sin(v.x*.13-v.y*.07+time*.6)*.5;float fade=exp(-dist*.0007);vec3 c=mix(vec3(.55,.68,.74),vec3(.10,.30,.37)+ripple*.027*exp(-dist*.002),fade);gl_FragColor=vec4(c,1.);}`}));this.sea.rotation.x=-Math.PI/2;this.world.add(this.sea);
+      fragmentShader:`varying vec3 p;uniform vec2 phase;uniform float time;void main(){vec2 v=p.xz+phase;float dist=length(p-cameraPosition);float ripple=sin(v.x*.19+v.y*.23+time)*.5+sin(v.x*.13-v.y*.07+time*.6)*.5;
+        if(cameraPosition.y<0.){float up=clamp(-cameraPosition.y/max(dist,.01),0.,1.);gl_FragColor=vec4(mix(vec3(.14,.25,.30),vec3(.42,.65,.68),up*up)+ripple*.018*exp(-dist*.001),1.);return;}
+        float fade=exp(-dist*.0007);vec3 c=mix(vec3(.55,.68,.74),vec3(.10,.30,.37)+ripple*.027*exp(-dist*.002),fade);gl_FragColor=vec4(c,1.);}`}));this.sea.rotation.x=-Math.PI/2;this.world.add(this.sea);
     const history=new T.BufferGeometry().setAttribute('position',new T.Float32BufferAttribute(new Float32Array(40*6),3).setUsage(T.DynamicDrawUsage));history.setDrawRange(0,0);
     this.paths=new T.LineSegments(history,new T.LineBasicMaterial({color:0xd0e9e8,transparent:true,opacity:.65}));this.paths.frustumCulled=false;this.world.add(this.paths);
     for(const d of Object.keys(size) as Domain[])this.geo.set(d,fallback(d));
@@ -55,6 +59,11 @@ export class Stage{
     const len=size[target.domain],base=len*1.28,pivot=target.domain==='surface'?len*.05:target.domain==='land'?len*.09:0;
     const focus=new T.Vector3(0,(target.height??0)+pivot,0);const sign=side*knobs.side;
     const sampleCurve=(values:number[])=>{const at=T.MathUtils.clamp(t/this.curve.step,0,values.length-1),i=Math.floor(at);return T.MathUtils.lerp(values[i],values[Math.min(i+1,values.length-1)],at-i);};
+    if(move==='overhead'||move==='underside'){
+      const pose=this.curve.poses[move]!;const eye=focus.y+base*sampleCurve(pose[2])*knobs.distance*Math.sin(sampleCurve(pose[1])*rad)+knobs.elevation;
+      if(!elevationFits(move,profiles[target.domain],target.height)||(move==='underside'&&(eye>=focus.y||(target.domain==='aircraft'&&eye<5))))
+        move=target.domain==='aircraft'?'tracking':target.domain==='surface'?'bow':'orbit';
+    }
     let pass=this.curve.passes[move],placement=pass?.placement[Math.round(Math.abs(startKnots)*rate)];
     if(pass&&!placement){move=move==='fly-by'?'trail':'wide';pass=undefined;}
     const head=target.heading??0;let detail=this.curve.details[move];
@@ -88,7 +97,7 @@ export class Stage{
       const gain=T.MathUtils.lerp(this.curve.shakeGain[Math.floor(angle)],this.curve.shakeGain[Math.ceil(angle)],angle%1);
       const weight=gain*ease((.45-this.camera.position.distanceTo(focus)/NM)/.29)*ease((startKnots-100)/300)*ease(t/.45)*ease((10-t)/1.5);
       this.camera.rotateX(rad*weight*(.26*Math.sin(21*t)+.12*Math.sin(33*t)));this.camera.rotateY(rad*weight*(.2*Math.sin(16*t)+.08*Math.sin(30*t)));}
-    const sub=this.camera.position.y<0;this.sea.visible=!sub;const material=this.sea.material as T.ShaderMaterial;material.uniforms.time.value=frame.sim%1000;
+    const sub=this.camera.position.y<0;const material=this.sea.material as T.ShaderMaterial;material.uniforms.time.value=frame.sim%1000;
     material.uniforms.phase.value.set(target.lon*111195*Math.cos(target.lat*rad),-target.lat*111195);
     (this.world.background as T.Color).setHex(sub?0x24424f:0x99b9ce);
     // Trail is a plot of past fixes, not a generated wake or a predicted path.
