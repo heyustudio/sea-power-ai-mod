@@ -4,7 +4,7 @@ import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {wrap,type Actor,type Scene,sample} from './recording.ts';
 import {elevationFits,type Profile} from '../../companion/host/cinematic-framing.ts';
 import type {Domain} from '../../companion/shared/ntds.ts';
-import type {CinemaShot} from '../../companion/shared/cinematic.ts';
+import type {CinemaShot,MotionKeys} from '../../companion/shared/cinematic.ts';
 
 export type Move=CinemaShot['move']|'aftermath';
 type Pass={placement:Record<string,number[]>;lenses:number[][]};
@@ -52,15 +52,16 @@ export class Stage{
     g.translate(-(box.min.x+box.max.x)/2,0,-(box.max.z+box.min.z)/2);g.scale(k,k,k);g.computeVertexNormals();this.geo.set(d,g);this.loaded.add(d);for(const p of parts)p.dispose();this.redraw();
   }catch{/* The procedural proxy remains available offline. */}}
   clear(){for(const mesh of this.fleet.values())this.world.remove(mesh);this.fleet.clear();this.paths.visible=false;this.renderer.render(this.world,this.camera);}
-  draw(scene:Scene,frame:ReturnType<typeof sample>,target:Actor,anchor:Actor,move:Move,side:number,t:number,rate:number,startKnots:number,partner:Actor|undefined,knobs:Tuning,take:number){
+  draw(scene:Scene,frame:ReturnType<typeof sample>,target:Actor,anchor:Actor,move:Move,side:number,t:number,rate:number,startKnots:number,partner:Actor|undefined,knobs:Tuning,keys:MotionKeys){
     const seen=new Set<string>();for(const a of frame.actors){const p=local(a,target);if(p.length()>90000)continue;seen.add(a.id);let mesh=this.fleet.get(a.id);
       if(!mesh){mesh=new T.Mesh();this.world.add(mesh);this.fleet.set(a.id,mesh);}mesh.geometry=this.geo.get(a.domain)!;mesh.material=a.estimated?this.estimate:this.actors;mesh.position.copy(p);mesh.rotation.y=-(a.heading??0)*rad;}
     for(const [id,mesh] of this.fleet)if(!seen.has(id)){this.world.remove(mesh);this.fleet.delete(id);}
     const len=size[target.domain],base=len*1.28,pivot=target.domain==='surface'?len*.05:target.domain==='land'?len*.09:0;
     const focus=new T.Vector3(0,(target.height??0)+pivot,0);const sign=side*knobs.side;
     const sampleCurve=(values:number[])=>{const at=T.MathUtils.clamp(t/this.curve.step,0,values.length-1),i=Math.floor(at);return T.MathUtils.lerp(values[i],values[Math.min(i+1,values.length-1)],at-i);};
-    const poseAt=(m:Move)=>{const takes=this.curve.poses[m];if(!takes)return;const rows=takes[take%takes.length],{motionLead,motionPeriod,step}=this.curve;
-      const x=(t<motionLead?t:motionLead+(t-motionLead)%motionPeriod)/step,i=Math.floor(x);return rows[i].map((v,k)=>T.MathUtils.lerp(v,rows[Math.min(rows.length-1,i+1)][k],x-i));};
+    const motionT=t*keys.pace,take=keys.path;
+    const poseAt=(m:Move)=>{const takes=this.curve.poses[m];if(!takes)return;const rows=takes[take],{motionLead,motionPeriod,step}=this.curve;
+      const x=(motionT<motionLead?motionT:motionLead+(motionT-motionLead)%motionPeriod)/step,i=Math.floor(x),p=rows[i].map((v,k)=>T.MathUtils.lerp(v,rows[Math.min(rows.length-1,i+1)][k],x-i));p[1]+=keys.lift;p[2]*=keys.range;return p;};
     if((move==='bow-escort'&&target.domain!=='surface')||(move==='wingman'&&(target.domain!=='aircraft'||!(target.height!=null&&target.height>0))))
       move=target.domain==='aircraft'?'tracking':target.domain==='surface'?'bow':'orbit';
     if(move==='overhead'||move==='underside'){
@@ -95,8 +96,9 @@ export class Stage{
       if(target.domain!=='submarine'&&target.domain!=='torpedo')this.camera.position.y=Math.max(1,this.camera.position.y);
     }
     this.camera.fov=T.MathUtils.clamp(fov+knobs.zoom,10,105);this.camera.updateProjectionMatrix();this.camera.lookAt(focus);
-    const panTakes=this.curve.pans[move];if(panTakes){const rows=panTakes[take%panTakes.length][sign<0?1:0],x=Math.min(rows.length-1,t/this.curve.step),i=Math.floor(x);
-      const [sx,sy,along,cant]=rows[i].map((n,j)=>T.MathUtils.lerp(n,rows[Math.min(i+1,rows.length-1)][j],x-i));
+    const panTakes=this.curve.pans[move];if(panTakes){const rows=panTakes[take][sign<0?1:0],x=Math.min(rows.length-1,motionT/this.curve.step),i=Math.floor(x);
+      let [sx,sy,along,cant]=rows[i].map((n,j)=>T.MathUtils.lerp(n,rows[Math.min(i+1,rows.length-1)][j],x-i));
+      sx*=sx<0?keys.left:keys.right;along*=along<0?keys.left:keys.right;sy*=keys.headroom;cant*=keys.cant;
       const tan=Math.tan(this.camera.fov*rad/2),aspect=this.camera.aspect;
       const axis=forward(head).applyQuaternion(this.camera.quaternion.clone().invert()).multiplyScalar(len*along/Math.max(.01,focus.distanceTo(this.camera.position))),z=Math.max(.1,1-axis.z);
       const ray=new T.Vector3(T.MathUtils.clamp(axis.x/z-2*sx*aspect*tan,-.48*aspect*tan,.48*aspect*tan),T.MathUtils.clamp(axis.y/z-2*sy*tan,-.34*tan,.34*tan),-1);
