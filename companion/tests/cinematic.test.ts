@@ -22,12 +22,13 @@ test('radio yields immediately to a native transmission; Off cancels queued and 
     await director.set({enabled:false,voices:true,captions:true});assert.equal(director.display().caption,'');assert.equal(spoken,1);socket.destroy();
   }finally{watcher.close();director.close();await rm(dir,{recursive:true,force:true});}
 });
-test('addressed radio uses one representation, extracts Intel response only and keeps numbers intact',()=>{
+test('addressed radio speaks peer traffic once, skips both sides of analysis jobs and keeps numbers intact',()=>{
   const s=frame(),p={event:'agent_tool',text:'send_message',thread:'Theater',data:{to:'Escort',submission:18,message:'Hold actor-1 at 2.5 knots.'}};
   const m=transmission(p)!;assert.equal(speechText(m,s),'Escort, Theater, Hold Escort One at 2.5 knots.');assert.equal(transmission({event:'agent_prompt',thread:'Escort',data:{sender:'Theater',submission:18},text:'From Theater: '+m.body}),undefined);
-  assert.equal(transmission({event:'agent_tool',text:'delegate_analysis',thread:'Theater',data:{question:'Check timing.',job_id:'j'}})?.to,'Intel');
-  const intel=transmission({event:'agent_prompt',thread:'Theater',data:{sender:'Analysis worker'},text:JSON.stringify({job_id:'j',question:'private duplicate',result:'Ready in 6.2 minutes.'})})!;assert.equal(speechText(intel,s),'Theater, Intel, Ready in 6.2 minutes.');
-  assert.equal(transmission({event:'agent_partial',thread:'Escort',text:'draft'}),undefined);assert.equal(speechPages('Hold 2.5 knots. ETA 10:30.',15).join(' '),'Hold 2.5 knots. ETA 10:30.');const v=new VoiceCast('match');assert.notEqual(v.get('Escort'),v.get('Intel'));assert.equal(v.get('Escort'),v.get('Escort'));
+  assert.equal(transmission({event:'agent_tool',text:'delegate_analysis',thread:'Theater',data:{question:'Check timing.',job_id:'j'}}),undefined);
+  assert.equal(transmission({event:'agent_prompt',thread:'Theater',data:{sender:'Analysis worker'},text:JSON.stringify({job_id:'j',question:'Check timing.',result:'Ready in 6.2 minutes.'})}),undefined);
+  assert.equal(transmission({event:'agent_partial',thread:'Escort',text:'draft'}),undefined);assert.equal(speechPages('Hold 2.5 knots. ETA 10:30.',15).join(' '),'Hold 2.5 knots. ETA 10:30.');
+  const cast=new VoiceCast('match'),lead=cast.get('Theater');assert.notEqual(cast.get('Escort'),lead);for(let i=0;i<16;i++)assert.match(cast.get(`Task ${i}`),/^en-US-/);assert.equal(cast.get('Theater'),lead);
 });
 test('independent camera wire rejects unauthenticated and previous-generation native cues',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'cinema-test-')),id='1'.repeat(32),events=new EventEmitter(),feedback:Row[]=[];

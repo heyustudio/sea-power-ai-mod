@@ -4,8 +4,8 @@ import {mkdtemp,writeFile,readFile,access,rm} from 'node:fs/promises';import {fi
 import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {createHash} from 'node:crypto';import {createInterface} from 'node:readline';import type {Duplex} from 'node:stream';
 
-// Known English male ShortNames. Shuffle once per match, not per line or per browser tab.
-const voices=['en-US-GuyNeural','en-GB-RyanNeural','en-AU-WilliamMultilingualNeural','en-CA-LiamNeural','en-IE-ConnorNeural','en-US-ChristopherNeural','en-NZ-MitchellNeural','en-US-EricNeural','en-GB-ThomasNeural','en-US-RogerNeural','en-ZA-LukeNeural','en-IN-PrabhatNeural'];
+// Distinct US English male speakers. Shuffle once per match, not per line or per browser tab.
+const voices=['en-US-AndrewNeural','en-US-BrianNeural','en-US-ChristopherNeural','en-US-EricNeural','en-US-GuyNeural','en-US-RogerNeural','en-US-SteffanNeural'];
 export class VoiceCast{
   private voices:string[];private names=new Map<string,number>();
   constructor(seed:string){const hash=(s:string)=>createHash('sha256').update(seed+s).digest('hex');this.voices=voices.slice().sort((a,b)=>hash(a).localeCompare(hash(b)));}
@@ -21,7 +21,7 @@ export async function synthesize(text:string,voice:string,signal:AbortSignal){
   const dir=await mkdtemp(join(tmpdir(),'sea-power-radio-'));
   try{signal.throwIfAborted();await writeFile(join(dir,'line.txt'),text,{mode:0o600});
       const local=fileURLToPath(new URL('../../.tools/cinema-radio/bin/edge-tts',import.meta.url));
-      const cli=await access(local).then(()=>local,()=>'edge-tts');await promisify(execFile)(cli,['--voice',voice,'--rate=+25%','--file','line.txt','--write-media','clip.mp3','--write-subtitles','line.srt'],{cwd:dir,signal,timeout:18000,maxBuffer:8192});
+      const cli=await access(local).then(()=>local,()=>'edge-tts');await promisify(execFile)(cli,['--voice',voice,'--file','line.txt','--write-media','clip.mp3','--write-subtitles','line.srt'],{cwd:dir,signal,timeout:18000,maxBuffer:8192});
       const bytes=await readFile(join(dir,'clip.mp3'));if(!bytes.length||bytes.length>1048576)throw Error('Invalid clip');return {bytes,cues:subtitles(await readFile(join(dir,'line.srt'),'utf8')),source:'Edge radio'};
   }finally{await rm(dir,{recursive:true,force:true});}
 }

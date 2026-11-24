@@ -10,11 +10,9 @@ export function transmission(r:Row):Transmission|undefined{
   const d=r.data??{},thread=r.thread;if(typeof thread!=='string')return;
   let body='',to='',from=thread,key='';
   if(r.event==='agent_tool'&&r.text==='send_message'){body=clean(d.message);to=d.to;key=JSON.stringify([from,to,d.submission]);}
-  else if(r.event==='agent_tool'&&r.text==='delegate_analysis'){body=clean(d.question);to='Intel';key=`ask:${d.job_id}`;}
   else if(r.event==='agent_prompt'&&d.placement!=='not placed'){
     to=thread;from=d.sender;
-    if(from==='Analysis worker'){try{const v=JSON.parse(r.text);body=clean(v.result);key=`answer:${v.job_id}`;from='Intel';}catch{return;}}
-    else if(from==='Theater'&&r.text?.startsWith('{')){try{body=clean(JSON.parse(r.text).assignment?.order);}catch{return;}}
+    if(from==='Theater'&&r.text?.startsWith('{')){try{body=clean(JSON.parse(r.text).assignment?.order);}catch{return;}}
     else if(typeof from==='string'&&r.text?.startsWith(`Handoff from ${from}: `)){body=clean(r.text.split('Existing orders continue. ').slice(1).join('Existing orders continue. '));}
   }
   if(body&&typeof from==='string'&&typeof to==='string'&&to)return {from,to,body,key:key||JSON.stringify([from,to,d.submission])};
