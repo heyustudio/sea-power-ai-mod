@@ -9,6 +9,7 @@ For first-time setup and bridge installation, see the [user guide](../README.md)
 | How do observations reach a commander? | [Architecture](ARCHITECTURE.md), [player-side contact catalog](NATIVE_CONTACT_INFO.md) |
 | How do I change a role or tool? | [Role prompts](../companion/host/commander-prompts.ts), [tool declarations](../companion/host/theater.ts), [tool reference](COMMANDER_TOOL_REVIEW.md) |
 | What native operations have evidence? | [Action catalog](NATIVE_ACTIONS.md), [managed adapter](../adapter/README.md), [research](../research/README.md) |
+| How do I audition cinematic shots without starting the game? | [Standalone 3D shot playground](../tools/shot-playground/README.md) — `npm run playground` |
 | Where are the earlier experiments? | [MVP archive and historical documentation](../archive/mvp-python/README.md) |
 
 Use a scoped [issue](https://github.com/heyustudio/sea-power-ai-mod/issues) for plans, findings and blockers. The [v2 companion epic](https://github.com/heyustudio/sea-power-ai-mod/issues/98) is closed; its comments record the implementation history.

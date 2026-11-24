@@ -8,7 +8,8 @@ public static class CinemaFraming
     private static float Clamp(float v,float min,float max)=>Math.Max(min,Math.Min(max,v));
     private static float Ease(float t){t=Clamp(t,0,1);return t*t*(3-2*t);}
 
-    public static bool Pass(bool air,float knots,double rate,int side,out (float Ahead,float Across,float LookAhead) frame)
+    public const float TelephotoFov=10, AirPanResponse=.035f, AirPanSpeed=90, AirPitchSpeed=65;
+    public static bool Pass(bool air,float knots,double rate,int side,out (float Ahead,float Across,float LookAhead) frame,float aircraftLengthM=0)
     {
         frame=default;
         var speed=Math.Abs(knots)*rate;
@@ -16,8 +17,12 @@ public static class CinemaFraming
         if(!(speed>=(air?40:4)&&speed<=(air?1800:260)))return false;
         float travel=(float)(speed/3600);
         var ahead=Clamp(travel*(air?3.5f:6f),air?.14f:.018f,air?1.6f:.40f);
-        var across=Clamp(travel*(air?2.3f:1.75f),air?.16f:.065f,air?1.1f:.22f);
-        frame=(ahead,(side<0?-1:1)*across,Math.Min(across*.18f,travel*.65f));return true;
+        var across=air?Clamp(travel*1.3f,.12f,.72f):Clamp(travel*1.75f,.065f,.22f);
+        // A long lens makes lead room expensive. Back the tripod away for larger airframes,
+        // and aim near the fuselage rather than at the open sky ahead of it.
+        if(air&&aircraftLengthM>0&&aircraftLengthM<=150)across=Math.Max(across,10*aircraftLengthM/1852);
+        var lead=air?Math.Min(across*.022f,travel*.07f):Math.Min(across*.18f,travel*.65f);
+        frame=(ahead,(side<0?-1:1)*across,lead);return true;
     }
 
     public static (float Yaw,float Pitch,float Distance) Chase(float seconds,int side)
@@ -25,5 +30,127 @@ public static class CinemaFraming
         // Ease outward from the aft quarter rather than pinning the camera to the flight axis.
         float drift=Ease(seconds/11);
         return ((side<0?-1:1)*(32+16*drift),9+4*drift,1.52f+.42f*drift);
+    }
+
+    // Ship-local offsets in hull lengths, camera planted once; only the point of interest moves.
+    // Positive direction means looking to starboard (observer on the port side), like Follow yaw.
+    public static (float Ahead,float Across,float Height,float LookAhead,float LookHeight) ShipDetail(bool deck,float t,int side){
+        var e=Ease(t/9);return deck?(.27f,-side*.63f,.19f,.24f-.42f*e,.075f):(.31f,-side*.83f,.045f,.17f-.14f*e,.06f);
+    }
+    public const float DetailMinLength=12, DetailMaxLength=550, DetailTravelPerSecond=.19f, DetailClearance=.54f;
+    public static bool CanPlantDetail(float lengthM,float wallKnots)=>lengthM>=DetailMinLength&&lengthM<=DetailMaxLength&&Math.Abs(wallKnots)*.514444f<=lengthM*DetailTravelPerSecond;
+
+    public static bool IsStablePlatform(string move)=>move is "bow-escort" or "wingman";
+    public static bool IsFollowComposition(string move)=>IsStablePlatform(move)||move is "trail" or "wake" or "bow" or "tracking" or "weapon-profile" or "launch-wide" or "overhead" or "underside" or "orbit" or "push" or "waterline" or "pair";
+    // X/Y place the pivot in the frame. Along moves the point of interest in subject lengths
+    // (+ = bow/nose). A take traverses once, then holds its destination through any long hold.
+    public static (float X,float Y,float Along,float Cant) ScreenPan(string move,float t,int side,int take){
+        if(!IsFollowComposition(move)&&move is not ("wide" or "sail-by" or "fly-by" or "pass" or "hull-close" or "deck-rake"))return default;
+        int path=take&3;float sweep=2*Ease(t/(12+2*path))-1,sign=side<0?-1:1;
+        float scale=move switch{"pair"=>.28f,"fly-by" or "pass"=>.20f,"hull-close" or "deck-rake"=>.31f,"sail-by" or "wide"=>.42f,"bow-escort"=>.53f,"waterline" or "push"=>.70f,_=>1f};
+        // Keep a little headroom even while crossing screen centre. Tilt the track diagonally
+        // and give the horizon a small, slowly changing cant (degrees), not a roll oscillation.
+        float arc=1-sweep*sweep; // Secondary axis bows through the interior of the sweep.
+        float y=scale*(-.048f+sign*.031f*sweep+.017f*arc);
+        float cant=sign*(move is "wingman" or "tracking" or "trail"?1.55f:.65f)*scale*(.70f+.30f*sweep);
+        return path<2?((path==0?-1:1)*.19f*scale*sweep,y,0,cant):
+            (sign*(.063f+.040f*sweep+.024f*arc)*scale,y,(path==2?-1:1)*.42f*scale*sweep,cant);
+    }
+    // One lateral correction; height continues slowly even when there is no next subject.
+    // The two harmonics meet seamlessly after 48 spectator seconds. Never roll the horizon.
+    public const int MotionPeriod=48, MotionLead=30, MotionVariants=4;
+    public static float MotionTime(float t)=>t<MotionLead?t:MotionLead+(t-MotionLead)%MotionPeriod;
+    public const float PairReach=12, PairStandoff=2.6f;
+    public static float PairDistance(float baseline,float span,float multiplier)=>Math.Max(baseline*multiplier,span<baseline*PairReach?PairStandoff*span:0);
+    private static double Swell(float t,int take,bool ship){
+        double phase=(t%MotionPeriod)*2*Math.PI/MotionPeriod,offset=(take&3)*1.7;
+        return ship?.70*Math.Sin(4*phase+offset)+.30*Math.Sin(3*phase-offset):.74*Math.Sin(2*phase+offset)+.26*Math.Sin(phase-offset);
+    }
+    private static (float Yaw,float Pitch,float Distance) Platform(bool ship,float t,int sign,int take){
+        float ahead=ship?2.45f:-8f,up=(ship?.035f:.35f)+(float)Swell(t,take,ship)*(ship?.006f:.22f);
+        float slide=Ease(t/(14+2*(take&3)));if((take&2)!=0)slide=1-slide;
+        float across=(ship?1.1f:2.8f)+(ship?.9f:1.5f)*slide;
+        var horizontal=Math.Sqrt(ahead*ahead+across*across);
+        return (sign*(float)(Math.Atan2(across,-ahead)*180/Math.PI),(float)(Math.Atan2(up,horizontal)*180/Math.PI),(float)Math.Sqrt(horizontal*horizontal+up*up));
+    }
+
+    // Follow yaw is the direction of the lens: zero looks up the wake, 180 looks at the bow.
+    public static (float Yaw,float Pitch,float Distance) Tracking(string move,float seconds,int side,int take=0)
+    {
+        if(IsStablePlatform(move))return Platform(move=="bow-escort",seconds,side<0?-1:1,take);
+        var drift=Ease(seconds/(move switch{"wake"=>14,"overhead"=>12,"tracking"=>10,"weapon-profile"=>6,_=>9}));var sign=side<0?-1:1;
+        // Exact integral of the old orbit's ease-in, cruise and ease-out rates.
+        float Sweep(){float u=Clamp(seconds/1.4f,0,1),v=Clamp((seconds-14)/4,0,1);return 1.4f*u*u*u*(1-.5f*u)+Clamp(seconds-1.4f,0,12.6f)+4*(v-v*v*v*(1-.5f*v));}
+        (float yaw,float pitch,float dist) pose=move switch {
+            "trail"=>Chase(seconds,side), "orbit"=>(sign*(62+3.5f*Sweep()),9f,1.25f),
+            "waterline"=>(sign*(62+1.5f*Sweep()),3f,1.25f), "push"=>(sign*62f,9f,1.55f), "pair"=>(sign*90f,9f,2.15f),
+            "overhead"=>(sign*(32+6*drift),73+6*drift,2.05f),
+            "underside"=>(sign*(36-7*drift),-72-6*drift,1.55f),
+            "wake"=>(sign*(139-8*drift),43+4*drift,2.9f),
+            "bow"=>(sign*(154-9*drift),3.5f,1.85f),
+            "tracking"=>(sign*(114-42*drift),5+3*drift,1.65f),
+            "weapon-profile"=>(sign*(72+10*drift),12f,2.9f),
+            "launch-wide"=>(sign*99f,7f,2.2f),
+            _=>throw new ArgumentOutOfRangeException(nameof(move))
+        };
+        var offset=FollowOffset(move,seconds,side,take);
+        return (pose.yaw+offset.Yaw,pose.pitch+offset.Pitch,pose.dist*offset.Range);
+    }
+
+    // Translation through the native Follow pivot, not an additive rotation on the lens.
+    // Air can gently change station; sea-level, steep, and two-subject views need less travel.
+    public static (float Yaw,float Pitch,float Range) FollowOffset(string move,float t,int side,int take){
+        bool sea=move is "waterline" or "bow" or "wake" or "launch-wide";
+        float scale=move switch{"waterline"=>.31f,"pair"=>.38f,"underside"=>.48f,"overhead"=>.62f,"weapon-profile"=>.50f,_=>1f};
+        float fade=Ease(t/2.5f)*scale;double phase=(t%MotionPeriod)*2*Math.PI/MotionPeriod,k=(take&3)*1.7;
+        return ((side<0?-1:1)*fade*(float)(1.1*Math.Sin(phase+k)+.35*Math.Sin(2*phase-k)),
+            fade*(sea?.40f:.85f)*(float)Swell(t,take,sea),1+fade*.014f*(float)Math.Sin(phase-k+.8));
+    }
+
+    // All heights in the same vertical datum. Check the intended camera footprint, not
+    // just the water depth or the height of the aircraft above sea level.
+    public static bool UnderClear(bool submarine,float subjectM,float cameraM,float terrainM)=>
+        !float.IsInfinity(terrainM)&&!float.IsInfinity(cameraM)&&cameraM<subjectM&&
+        (submarine?subjectM<0&&cameraM>=terrainM+5:cameraM>=Math.Max(terrainM,0)+5);
+
+    // Vertical angles, eased in focal length (proportional to cotangent of half FOV).
+    // One optical move, then hold. Constant lenses let the subject supply the change in scale.
+    public readonly struct Lens
+    {
+        private readonly float start,end,delay,duration;
+        private readonly double from,to;
+        public bool Stabilized {get;}
+        private Lens(float start,float end,float delay=0,float duration=0,bool stabilized=false){this.start=start;this.end=end;this.delay=delay;this.duration=duration;Stabilized=stabilized;
+            from=1/Math.Tan(start*Math.PI/360);to=1/Math.Tan(end*Math.PI/360);}
+        public static Lens For(string move,float passSeconds=4)=>move switch {
+            "bow-escort"=>new Lens(10,10,stabilized:true), "wingman"=>new Lens(12,12,stabilized:true),
+            "overhead"=>new Lens(40,44,2,7), "underside"=>new Lens(36,36),
+            "hull-close"=>new Lens(42,25,.8f,5), "deck-rake"=>new Lens(28,28),
+            "wake"=>new Lens(46,66,1,8), "wide"=>new Lens(60,60), "pair"=>new Lens(58,58),
+            "bow"=>new Lens(50,35,1,7),
+            "fly-by"=>new Lens(23,TelephotoFov,0,Clamp(passSeconds,.5f,16)), "sail-by"=>new Lens(48,58,.5f,Clamp(passSeconds-.5f,2,16)), "pass"=>new Lens(25,TelephotoFov,0,2.5f),
+            "tracking"=>new Lens(34,34), "trail"=>new Lens(38,46,2,7), "weapon-profile"=>new Lens(36,36),
+            "launch-wide"=>new Lens(53,61,.5f,4), "push"=>new Lens(52,34,1,7),
+            "aftermath"=>new Lens(48,58,2,7), "waterline"=>new Lens(42,42), _=>new Lens(46,46)
+        };
+        public float At(float t){if(t<=delay||start==end)return start;if(t>=delay+duration)return end;
+            return (float)(Math.Atan(1/(from+(to-from)*Ease((t-delay)/duration)))*360/Math.PI);}
+    }
+
+    public static float PanStep(float errorDegrees,float dt,float response,float speed){
+        float step=errorDegrees*(1-(float)Math.Exp(-dt/response));return Clamp(step,-speed*dt,speed*dt);
+    }
+
+    // Keep apparent shake near its 40-degree screen displacement as the lens zooms in.
+    public static float ShakeGain(float verticalFov)=>verticalFov>=40?1f:
+        (float)(Math.Tan(Math.Max(0,verticalFov)*Math.PI/360)/Math.Tan(40*Math.PI/360));
+
+    // Short angular buffeting for the actual near field of a planted air pass. Absolute offsets in
+    // degrees: never integrate a tremor, and never feed the simulation random-number generator.
+    public static (float Pitch,float Yaw) FlybyShake(float distanceNm,float knots,float t,float gain)
+    {
+        if(!(distanceNm>=0&&distanceNm<.45f&&knots>100&&t>0&&t<10))return default;
+        float strength=gain*Ease((.45f-distanceNm)/.29f)*Ease((knots-100)/300)*Ease(t/.45f)*Ease((10-t)/1.5f);
+        return (strength*(float)(.26*Math.Sin(21*t)+.12*Math.Sin(33*t)),strength*(float)(.20*Math.Sin(16*t)+.08*Math.Sin(30*t)));
     }
 }
