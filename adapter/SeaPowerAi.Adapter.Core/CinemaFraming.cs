@@ -80,12 +80,16 @@ public static class CinemaFraming
         float step=errorDegrees*(1-(float)Math.Exp(-dt/response));return Clamp(step,-speed*dt,speed*dt);
     }
 
+    // Keep apparent shake near its 40-degree screen displacement as the lens zooms in.
+    public static float ShakeGain(float verticalFov)=>verticalFov>=40?1f:
+        (float)(Math.Tan(Math.Max(0,verticalFov)*Math.PI/360)/Math.Tan(40*Math.PI/360));
+
     // Short angular buffeting for the actual near field of a planted air pass. Absolute offsets in
     // degrees: never integrate a tremor, and never feed the simulation random-number generator.
-    public static (float Pitch,float Yaw) FlybyShake(float distanceNm,float knots,float t)
+    public static (float Pitch,float Yaw) FlybyShake(float distanceNm,float knots,float t,float gain)
     {
         if(!(distanceNm>=0&&distanceNm<.45f&&knots>100&&t>0&&t<10))return default;
-        float strength=Ease((.45f-distanceNm)/.29f)*Ease((knots-100)/300)*Ease(t/.45f)*Ease((10-t)/1.5f);
+        float strength=gain*Ease((.45f-distanceNm)/.29f)*Ease((knots-100)/300)*Ease(t/.45f)*Ease((10-t)/1.5f);
         return (strength*(float)(.26*Math.Sin(21*t)+.12*Math.Sin(33*t)),strength*(float)(.20*Math.Sin(16*t)+.08*Math.Sin(30*t)));
     }
 }

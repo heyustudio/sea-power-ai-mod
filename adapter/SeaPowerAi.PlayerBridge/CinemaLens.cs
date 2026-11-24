@@ -11,6 +11,7 @@ internal sealed class CinemaLens
     private bool savedOverride,written;
     private float savedFov,last;
     private CinemaFraming.Lens profile;
+    public float ShakeGain {get;private set;}=1;
     public void Capture(CameraManager cam){
         if(owner==cam)return;
         owner=cam;savedOverride=cam.OverrideFOV;savedFov=cam.CameraFOV;written=false;
@@ -19,10 +20,10 @@ internal sealed class CinemaLens
     public void Apply(CameraManager cam,float t){
         Capture(cam);var fov=profile.At(t);
         if(written&&last==fov&&cam.OverrideFOV)return;
-        written=true;cam.OverrideFOV=true;cam.CameraFOV=fov;last=fov;
+        written=true;cam.OverrideFOV=true;cam.CameraFOV=fov;last=fov;ShakeGain=CinemaFraming.ShakeGain(fov);
     }
     public void Release(){
-        var cam=owner;owner=null;
+        var cam=owner;owner=null;ShakeGain=1;
         if(written&&cam!=null&&CameraManager.InstanceExists(false)&&CameraManager.Instance==cam){
             cam.OverrideFOV=true;cam.CameraFOV=savedFov;cam.OverrideFOV=savedOverride;}
         written=false;

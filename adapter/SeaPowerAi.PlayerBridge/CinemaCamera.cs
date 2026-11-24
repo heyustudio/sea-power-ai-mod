@@ -21,7 +21,7 @@ internal sealed class CinemaCamera
     private readonly Queue<(string Reason,string Subject,string Other,double At)> detail=new Queue<(string,string,string,double)>();
     private readonly Dictionary<string,float> recentDetail=new Dictionary<string,float>();
     private Dictionary<string,(bool Surface,bool Mast)> subs=new Dictionary<string,(bool,bool)>();
-    public CinemaCamera(CinemaLink link,NativePlayerObservationSource source,NativeBattlefieldTelemetry telemetry){this.link=link;this.source=source;this.telemetry=telemetry;native=new CinemaNativeCues(source,this);input=new CinemaCameraInput(()=>Release(true));}
+    public CinemaCamera(CinemaLink link,NativePlayerObservationSource source,NativeBattlefieldTelemetry telemetry){this.link=link;this.source=source;this.telemetry=telemetry;native=new CinemaNativeCues(source,this);input=new CinemaCameraInput(()=>Release(true),lens);}
     public bool AcceptsDetails=>held&&link.Latest?.On==true;
     public void Detail(string reason,string actor,string other=""){
         if(!AcceptsDetails||detail.Count>=16)return;var key=reason+":"+actor+":"+other;float now=Time.unscaledTime;
@@ -91,7 +91,7 @@ internal sealed class CinemaCamera
             var origin=subject.getGeoPosition();var point=origin.GeoOffsetByDistanceOnHeading(passLead,Utils.UnityYawToTrueHeading(TravelYaw(subject),origin));
             var shake=(Pitch:0f,Yaw:0f);
             if(move=="fly-by"&&OptionsManager.Instance.CameraShakeEnabled){var range=(subject.getUnityPosition()-cam.getCameraUnityPosition()).magnitude;
-                shake=CinemaFraming.FlybyShake(Utils.unityHeightToNauticalMiles(range),Math.Abs(subject.getVelocityInKnots()),t);}
+                shake=CinemaFraming.FlybyShake(Utils.unityHeightToNauticalMiles(range),Math.Abs(subject.getVelocityInKnots()),t,lens.ShakeGain);}
             Aim(cam,point.ToUnity()+Vector3.up*subject.getCameraPivotHeight(),dt,move=="fly-by"?CinemaFraming.AirPanSpeed:14,shake,move=="fly-by");
             if(move=="sail-by")rp.moveInDirection(Vector3.right*(direction*.09f*ease),true);
         }
