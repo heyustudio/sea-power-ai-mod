@@ -14,6 +14,8 @@ Tracking: [cinematic mode #129](https://github.com/heyustudio/sea-power-ai-mod/i
 
 Compositions rotate separately for aircraft and ships, so an alternating roster does not pin each domain to one angle. The 5/10/30-second editorial policy, admission boundary, and unit orders are unchanged.
 
+In an isolated Grenada composition probe, the bridge acquired Caron in Free sail-by, then an A-7E in Free fly-by and finally in Follow rear-quarter chase. The fly-by camera stayed planted while its yaw relative to the aircraft changed from roughly -137° to -27° and the sampled subject stayed on screen. The follow shot began off-axis; graphics and timings under other conditions remain unverified. Installed-assembly inspection also verified that the game returns **Unity grid yaw** for a unit's heading, so the final implementation converts it to true bearing only when calculating geographic placement, not when aiming the camera.
+
 **Earlier camera-only verification (0.9.3):** the editor proposed 37 and 20 shots over two Guam recordings (1,529 and 837 snapshots, one wall-second tick per snapshot). Neither edit contained an interval shorter than 10 seconds. The second retained the loss of Halsey and its last admitted position through the hold. In an isolated live Guam probe with the director filming Texas in Free mode, native requests to switch to Andersen AFB and enter Flyby left both the subject and mode unchanged. After switching Cinematic mode off in the companion, both requests succeeded.
 
 ### Subject-loss recovery (bridge 0.9.6)
