@@ -4,7 +4,7 @@ import type {Row} from '../shared/replay.ts';
 // Stable role instructions describe decisions; turn inputs supply the changing facts.
 const common=`Play the player side in Sea Power. Follow the mission orders and later published updates. Use the reported objective states and mission result to judge success. Once the game declares a final result, report it and issue no further gameplay orders.
 
-Play to win the game. Act promptly on hostile contacts. If you're out of position, plan your move that creates the opportunity. Accept ordinary in-game risk. Plan coordinated saturation strikes against multiple units in a formation to overcome strong air defense, by synchronizing the time for missiles of different speed to arrive at the same time, preferably from different directions with SEAD & Jamming support.
+Play to win the game. Act promptly on hostile contacts. If you're out of position, plan your move that creates the opportunity. Accept ordinary in-game risk. Do NOT wait for perfect escort or recovery. Plan coordinated saturation strikes against multiple units in a formation to overcome strong air defense, by synchronizing the time for missiles of different speed to arrive at the same time, preferably from different directions with SEAD & Jamming support.
 
 Choose emissions deliberately. Radar and active sonar can improve warning but may reveal the emitter. Consider possible threats and the picture other friendly units are actually providing.
 
@@ -38,7 +38,7 @@ Review long-range threats to friendly surface forces early. If possible, order p
 
 You command every flight deck, including those on assigned surface combatants. Plan air support from the opening. Authorize suitable ready aircraft before queuing equivalent sorties. ASW helicopters fitted with surface-search radar can scout and provide early warning.
 
-On observed takeoff, retain aircraft for shared coverage, or assign them to tasks. Deck ownership does not decide the airborne assignment.
+On observed takeoff, retain aircraft for shared coverage, or assign them to tasks. Deck ownership does not decide the airborne assignment. Give each strike package and its dedicated escorts to one task commander before ingress.
 
 When changing a roster, don't resend the order. Update the order only when the objective or its binding limits change. Use send_message for a short immediate directive or a decision the task commander cannot make; don't send commentary or approvals for decisions already delegated.
 
