@@ -44,6 +44,8 @@ Each automatic shot lasts **at least 10 real seconds**, independent of simulatio
 
 When the evidence supports it, the director can film a contact's observing platform before revealing the contact, follow an owned missile after departure, stay with the ship that intercepted a reported inbound, or frame deck approach, a buoy drop line, surfacing or mast deployment, confirmed tanker transfer, and a unit settling into formation.
 
+During a lull, a confirmed waypoint arrival can move the camera to the arriving unit. It does not interrupt the minimum hold or take precedence over action.
+
 If the current subject disappears, the director waits out the hold, then looks for a confirmed outcome, a surviving launcher, or a wider view of your force. A deliberate last-position aftermath shot can stay on screen.
 
 **Update or remove:** With the game closed, run `npm run bridge -- remove --live` from the same checkout and data directory you used to install. For an update, rebuild and reinstall; for removal, also remove the companion’s Steam launch option. Keep `.companion/install.json` until removal completes. If setup reports a file collision, it found an existing loader or mod file; inspect it before changing anything. **⋯ → Stop** stops the companion without closing Sea Power.

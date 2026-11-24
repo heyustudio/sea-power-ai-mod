@@ -5,8 +5,8 @@ import {reportedContactPoint} from './contacts.ts';
 const platform=(c:Row)=>c.affiliation===3&&c.details?.identification===3&&c.details?.track_state===1&&!!reportedContactPoint(c)&&['surface','submarine','aircraft','helicopter','land'].includes(c.details.reported_type);
 const lost=(u:Row)=>u.tactical_state?.damage_state==='destroyed';
 const sinking=(u:Row)=>u.tactical_state?.critical_effects?.includes('sinking');
-const rank:Record<FilmBeat,number>={opening:0,reframe:0,station:1,reveal:2,identification:3,mast:4,surface:5,refuel:6,buoy:7,approach:8,landing:8,takeoff:9,'weapon-follow':10,launch:11,intercept:12,impact:13,loss:14};
-const move:Record<FilmBeat,CinemaShot['move']>={opening:'wide',reframe:'wide',identification:'orbit',reveal:'orbit',station:'wide',mast:'waterline',surface:'waterline',refuel:'pair',buoy:'trail',approach:'pair',landing:'trail',takeoff:'pass','weapon-follow':'trail',launch:'orbit',intercept:'wide',impact:'push',loss:'wide'};
+const rank:Record<FilmBeat,number>={opening:0,reframe:0,arrival:1,station:2,reveal:3,identification:4,mast:5,surface:6,refuel:7,buoy:8,approach:9,landing:9,takeoff:10,'weapon-follow':11,launch:12,intercept:13,impact:14,loss:15};
+const move:Record<FilmBeat,CinemaShot['move']>={opening:'wide',reframe:'wide',arrival:'wide',identification:'orbit',reveal:'orbit',station:'wide',mast:'waterline',surface:'waterline',refuel:'pair',buoy:'trail',approach:'pair',landing:'trail',takeoff:'pass','weapon-follow':'trail',launch:'orbit',intercept:'wide',impact:'push',loss:'wide'};
 const holdSeconds=10;
 type Beat=Pick<CinemaShot,'subject'|'reason'|'lossFix'|'other'>&{at:number};
 const missile=(w:Row)=>/missile|(?:^|[ /-])(?:SAM|ASM|AShM|AAM|ARM|SSM|ASuW|SLCM|ALCM)(?:$|[ /-])/i.test(w.weapon_type??'');
@@ -29,6 +29,7 @@ export class FilmEditor{
   }
   private offer(subject:string|undefined,reason:FilmBeat,now:number,plot?:Row,other?:string){
     if(!subject||this.shownLoss.has(subject))return;
+    if(reason==='arrival'&&subject===this.shot?.subject)return;
     if(reason==='buoy'){
       const last=this.buoyLines.get(subject);this.buoyLines.set(subject,now);if(this.buoyLines.size>128)this.buoyLines.delete(this.buoyLines.keys().next().value!);
       // Repeated releases from the same aircraft are one beat until there has been a quiet gap.
@@ -55,7 +56,7 @@ export class FilmEditor{
     if(!best)return;
     this.candidates.clear();this.missing=false;this.cutAt=now;this.recent.set(`${best.reason}:${best.subject}`,now);
     if(this.recent.size>256)this.recent.delete(this.recent.keys().next().value!);if(best.reason==='loss')this.shownLoss.add(best.subject);
-    const angle=best.reason==='opening'&&[3,4].includes(this.units.get(best.subject)?.kind)?'trail':best.reason==='landing'&&best.other?'pair':move[best.reason];
+    const angle=(best.reason==='opening'||best.reason==='arrival')&&[3,4].includes(this.units.get(best.subject)?.kind)?'trail':best.reason==='landing'&&best.other?'pair':move[best.reason];
     return this.shot={id:++this.seq,subject:best.subject,reason:best.reason,move:angle,direction:this.seq%2?1:-1,...(best.other?{other:best.other}:{}),...(best.lossFix?{lossFix:best.lossFix}:{})};
   }
   native(subject:string,reason:string,now:number,sequence:number,other?:string){
@@ -117,6 +118,7 @@ export class FilmEditor{
       else if(e.kind==='sonobuoy_deployed')this.offer(e.launcher_id,'buoy',now);
       else if(e.kind==='own_aircraft_took_off')this.offer(units.has(e.actor_id)?e.actor_id:e.deck_actor_id,'takeoff',now);
       else if(e.kind==='own_aircraft_landed'&&typeof e.actor_id==='string')this.landing(e.actor_id,now,e.deck_actor_id);
+      else if((e.kind==='waypoint_arrived'||e.kind==='final_waypoint_reached')&&units.has(e.actor_id))this.offer(e.actor_id,'arrival',now);
     }
     this.units=units;this.tracks=tracks;this.weapons=new Map((s.own_weapons_in_flight??[]).filter(missile).map((w:Row)=>[w.shot_id,w]));
     if(!s.simulation_rate){this.candidates.clear();this.stations.clear();this.attribution.clear();return;}
