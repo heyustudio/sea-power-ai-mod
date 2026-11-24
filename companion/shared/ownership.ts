@@ -31,8 +31,10 @@ function counts(rows:Plot[]){
 }
 
 export function focusPlots(rows:Plot[],thread:string,owners?:Ownership,playerRows?:Plot[]):Plot[]{
-  if(!owners||!thread||thread==='Theater')return rows;
-  if(!playerRows)return rows.map(p=>({...p,dimmed:p.kind==='Owned'&&owners[p.id]!==thread}));
+  if(!owners||!thread)return rows;
+  // The ownership map stores delegations; units without an assignment remain with Theater.
+  const outsideRoster=(id:string)=>(owners[id]??'Theater')!==thread;
+  if(!playerRows)return rows.map(p=>({...p,dimmed:p.kind==='Owned'&&outsideRoster(p.id)}));
   const ownUnits=playerRows.filter(p=>p.kind==='Owned');
   const snapshotNames=counts(ownUnits),tacviewNames=counts(rows);
   // Tacview IDs and actor IDs are unrelated, and the player can be on either side.
@@ -41,6 +43,6 @@ export function focusPlots(rows:Plot[],thread:string,owners?:Ownership,playerRow
     .map(p=>[p.identity!.toLowerCase(),p]));
   return rows.map(p=>{
     const name=p.identity?.toLowerCase(),unit=name&&tacviewNames.get(name)===1?playerUnits.get(name):undefined;
-    return {...p,dimmed:!!unit&&(p.domain===unit.domain||p.domain==='unknown'||unit.domain==='unknown')&&owners[unit.id]!==thread};
+    return {...p,dimmed:!!unit&&(p.domain===unit.domain||p.domain==='unknown'||unit.domain==='unknown')&&outsideRoster(unit.id)};
   });
 }

@@ -2,9 +2,21 @@
 
 Tracking: [cinematic mode #129](https://github.com/heyustudio/sea-power-ai-mod/issues/129).
 
-**Current behavior (bridge 0.9.3):** camera only. After an opening view, native action competes with reported identification for the next shot. No automatic cut interrupts the first ten wall seconds of an acquired shot. Inactivity, commander messages and radio playback do not trigger cuts. Ordinary user input does not take the camera away from the director; use the explicit mode toggle to return it. See the [current controls](../README.md#watch-in-cinematic-mode).
+**Current behavior (bridge 0.9.7):** camera only. Native action competes with reported identification for the next shot. Event shots have a ten-wall-second minimum; fallback roster shots have a five-second minimum in both the editor and bridge. At 30 seconds from native acquisition the host considers its best fresh cue or advances a class-deduplicated roster (own units in native list order, then identified hostile contacts in plot order). Only an acquired roster shot advances that cursor. If no different eligible subject exists, hold the view. Commander messages and radio do not trigger cuts. Ordinary user input does not take the camera away from the director; use the explicit mode toggle to return it. See the [current controls](../README.md#watch-in-cinematic-mode).
 
-**Current verification:** the camera-only editor proposed 37 and 20 shots over two Guam recordings (1,529 and 837 snapshots, one wall-second tick per snapshot). Neither edit contained an interval shorter than 10 seconds. The second retained the loss of Halsey and its last admitted position through the hold. In an isolated live Guam probe with the director filming Texas in Free mode, native requests to switch to Andersen AFB and enter Flyby left both the subject and mode unchanged. After switching Cinematic mode off in the companion, both requests succeeded.
+**Roster verification:** offline re-editing 1,058 Guam and 1,246 Grenada snapshots proposed 23 and 21 roster shots, respectively. At one wall tick per snapshot, the longest measured interval in both edits was 30 seconds; the shortest event interval was 10 seconds, and a Grenada roster shot yielded at five seconds. The host timer and bridge build were checked offline; the new timing has not been filmed live.
+
+### Free-camera passes and rear-quarter chase
+
+- **Sail-by:** plant stock Free camera ahead and to one side of the hull at a low, terrain-cleared position, then pan with the ship and add a small lateral drift. If the hull is moving too slowly (or too fast under compression) for a useful pass, use the existing wide shot.
+- **Fly-by:** place a separate native Free-camera position near the altitude of the aircraft, offset from its course. Lead scales with distance travelled in spectator wall time. Pan with some room ahead of the aircraft. If a planted shot cannot be composed, use rear-quarter chase. The roster also retains ordinary stock Flyby.
+- **Chase:** keep native Follow attached, but start 32° to one side of the aircraft or missile's course and ease toward 48° while increasing elevation and distance. This keeps the silhouette and nearby space visible. It replaces the director's use of the straight-behind preset without changing the player's native camera options.
+
+Compositions rotate separately for aircraft and ships, so an alternating roster does not pin each domain to one angle. The 5/10/30-second editorial policy, admission boundary, and unit orders are unchanged.
+
+In an isolated Grenada composition probe, the bridge acquired Caron in Free sail-by, then an A-7E in Free fly-by and finally in Follow rear-quarter chase. The fly-by camera stayed planted while its yaw relative to the aircraft changed from roughly -137° to -27° and the sampled subject stayed on screen. The follow shot began off-axis; graphics and timings under other conditions remain unverified. Installed-assembly inspection also verified that the game returns **Unity grid yaw** for a unit's heading, so the final implementation converts it to true bearing only when calculating geographic placement, not when aiming the camera.
+
+**Earlier camera-only verification (0.9.3):** the editor proposed 37 and 20 shots over two Guam recordings (1,529 and 837 snapshots, one wall-second tick per snapshot). Neither edit contained an interval shorter than 10 seconds. The second retained the loss of Halsey and its last admitted position through the hold. In an isolated live Guam probe with the director filming Texas in Free mode, native requests to switch to Andersen AFB and enter Flyby left both the subject and mode unchanged. After switching Cinematic mode off in the companion, both requests succeeded.
 
 ### Subject-loss recovery (bridge 0.9.6)
 
