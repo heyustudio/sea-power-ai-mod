@@ -20,6 +20,7 @@ public sealed class NativeBattlefieldTelemetry
     private readonly PlayerPlotSignalReader signals;
     private readonly NativeAlignmentActivity alignmentActivity;
     private readonly NativeOwnDamage damage;
+    private readonly NativeOwnAircraftRange aircraftRange;
     private readonly Queue<BattlefieldEvent> events=new Queue<BattlefieldEvent>();
     private long sequence;
     private bool eventHookFault;
@@ -56,6 +57,7 @@ public sealed class NativeBattlefieldTelemetry
         signals=new PlayerPlotSignalReader(game,true);
         alignmentActivity=new NativeAlignmentActivity(game);
         damage=new NativeOwnDamage(game);
+        aircraftRange=new NativeOwnAircraftRange(game);
     }
 
     private static Member Bind(Type type,string field)=>NativePlayerObservationSource.Bind(type,field);
@@ -75,6 +77,7 @@ public sealed class NativeBattlefieldTelemetry
             object? actor=source.ResolveControlledActor(observation.SceneGeneration,unit.ActorId);if (actor==null) continue;
             var state=new UnitTacticalState {HeightMetres=Number(height.Invoke(actor,null)),HeadingDegrees=Heading(actor)};
             damage.Read(actor,state);
+            if (unit.Kind is UnitKind.Aircraft or UnitKind.Helicopter) state.FuelRange=aircraftRange.Read(actor);
             state.CanTanker=navigation?.CanTanker(actor)==true;state.CanReceiveFuel=navigation?.CanReceiveFuel(actor)==true;
             if (unit.PlatformControls?.Activity==null && machine.Read(actor) is object controller) state.Activity=Display(stateName.Read(controller));
             if (unit.PlatformControls?.Waypoints==null && unit.Kind is UnitKind.Aircraft or UnitKind.Helicopter or UnitKind.Submarine &&

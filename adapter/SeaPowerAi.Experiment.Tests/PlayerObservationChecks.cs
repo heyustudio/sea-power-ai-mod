@@ -535,7 +535,7 @@ namespace SeaPower
     }
     public class Aircraft : ObjectBase {public bool _isInFlight=true;}
     public sealed class Helicopter : Aircraft {}
-    public sealed class VirtualAircraftRecovery {public bool Available {get;set;}}
+    public sealed class VirtualAircraftRecovery {public bool Available {get;set;} public bool HasDestination {get;set;}}
     public sealed class Station
     {
         public ObjectBase? UnitObject;

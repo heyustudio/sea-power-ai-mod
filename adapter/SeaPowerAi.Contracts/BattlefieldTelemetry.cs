@@ -32,6 +32,7 @@ public sealed class UnitTacticalState : StrictMessage
     [DataMember(Name="formation_mode",EmitDefaultValue=false)] public string? FormationMode {get;set;}
     [DataMember(Name="can_tanker",EmitDefaultValue=false)] public bool CanTanker {get;set;}
     [DataMember(Name="can_receive_fuel",EmitDefaultValue=false)] public bool CanReceiveFuel {get;set;}
+    [DataMember(Name="fuel_range",EmitDefaultValue=false)] public AircraftFuelRange? FuelRange {get;set;}
     [DataMember(Name="is_leader",EmitDefaultValue=false)] public bool? IsLeader {get;set;}
     [DataMember(Name="on_station",EmitDefaultValue=false)] public bool? OnStation {get;set;}
     [DataMember(Name="following_formation",EmitDefaultValue=false)] public bool? FollowingFormation {get;set;}
@@ -46,6 +47,13 @@ public sealed class UnitTacticalState : StrictMessage
     [DataMember(Name="waypoints",EmitDefaultValue=false)] public GeoPoint[]? Waypoints {get;set;}
     [DataMember(Name="vertical_presets",EmitDefaultValue=false)] public VerticalPreset[]? VerticalPresets {get;set;}
     [DataMember(Name="flight_deck",EmitDefaultValue=false)] public FlightDeckStatus? FlightDeck {get;set;}
+}
+
+[DataContract]
+public sealed class AircraftFuelRange : StrictMessage
+{
+    [DataMember(Name="basis",IsRequired=true)] public string Basis {get;set;}="";
+    [DataMember(Name="estimate_nmi",EmitDefaultValue=false)] public double? EstimateNauticalMiles {get;set;}
 }
 
 [DataContract]

@@ -9,7 +9,8 @@ test('a delegated Pi group inherits a waiting program and sees all units without
   const dir=await mkdtemp(join(tmpdir(),'sp-theater-')),session='authored';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'Survey briefing: North pier.',description:'',session};
   const point={latitude_deg:50,longitude_deg:5},stock={latitude_deg:49,longitude_deg:6};
-  live.snapshot={session_id:'wire-current',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],mission_briefing:{initial_orders_chunks:['Record the water level.']},own_units:[{actor_id:'A',position:stock,speed:{availability:2},platform_controls:{waypoints:[stock]}},{actor_id:'B'}]};
+  const fuelRange={basis:'recovery_margin',estimate_nmi:43};
+  live.snapshot={session_id:'wire-current',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],mission_briefing:{initial_orders_chunks:['Record the water level.']},own_units:[{actor_id:'A',position:stock,speed:{availability:2},platform_controls:{waypoints:[stock]}},{actor_id:'B',kind:4,tactical_state:{fuel_range:fuelRange}}]};
   live.playEnabled=true;
   const writes:string[]=[];live.setUnitSpeed=async(_,actor)=>{writes.push(actor);return {stage:8};};live.issueMovement=async()=>{writes.push('route-order');return {stage:8};};
   const models=createModels(),faux=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(faux.provider);
@@ -69,6 +70,8 @@ test('a delegated Pi group inherits a waiting program and sees all units without
     assert.ok(units[0].available_actions.includes('set_unit_speed'));
     const opening=JSON.parse(live.chat.find(x=>x.thread==='Survey'&&x.event==='agent_prompt')!.text).battlefield_baseline.state.units;
     assert.deepEqual(Object.keys(opening),['A','B']);assert.equal(opening.A.waypoint_program.phase,'waiting');
+    assert.deepEqual(opening.B.fuel_range,fuelRange);assert.deepEqual(units[1].fuel_range,fuelRange);
+    assert.equal(units[0].fuel_range,undefined);
     assert.equal(live.chat.find(x=>x.text==='stop_waypoint_program')?.data?.result.reason,'program_stopped');
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
