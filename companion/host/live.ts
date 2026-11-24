@@ -1,6 +1,7 @@
 import {EventEmitter} from 'node:events';import {createWriteStream,type WriteStream} from 'node:fs';
 import {finished} from 'node:stream/promises';
-import {readdir,readFile,link,rm,writeFile,stat,mkdir,realpath} from 'node:fs/promises';import {join,resolve,sep} from 'node:path';import {homedir} from 'node:os';import {randomUUID} from 'node:crypto';
+import {readdir,readFile,link,rm,writeFile,stat,mkdir} from 'node:fs/promises';import {join,resolve} from 'node:path';import {homedir} from 'node:os';import {randomUUID} from 'node:crypto';
+import {briefingPane} from './scenarios.ts';
 import {receiveBridge} from './wire.ts';import type {Row} from '../shared/replay.ts';
 import {updateChat,type ChatLine} from '../shared/chat.ts';
 import {PendingOrders,matchIdForProfile,reconnectTrace} from './match-files.ts';
@@ -25,24 +26,17 @@ import type {NativeRouteBody} from './native-route.ts';
 import type {Ownership} from '../shared/ownership.ts';
 
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(homedir(),'.local/share/Steam/steamapps/common/Sea Power'));
-export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting'};
+export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Sea Power publishes valid player units at t=0 while the pre-play briefing is still on screen.
 // Once the native clock has advanced, a subsequent pause is an ordinary live pause.
 export function missionStarted(row:Row,previous:Row|undefined){return row.simulation_s>0 ||
   (!!previous && previous.session_id===row.session_id && previous.scene_generation===row.scene_generation);}
-async function pane(game:string,raw:string){
-  const original=join(game,'Sea Power_Data/StreamingAssets/original');const rel=raw.replaceAll('\\','/').replace(/^.*\/StreamingAssets\/original\//i,'');
-  if(!/^(?:missions|campaigns)\/.+\.ini$/i.test(rel))return '';
-  try{const base=await realpath(original);const path=await realpath(resolve(base,rel.slice(0,-4)+'_briefing','BriefingText_en.xml'));if(!path.startsWith(base+sep)||(await stat(path)).size>131072)return '';
-    const xml=await readFile(path,'utf8');const blocks=[...xml.matchAll(/<TextBlock\b([^>]*?)(?:\/>|>([\s\S]*?)<\/TextBlock>)/g)].map(m=>{const attr=m[1].match(/\bText="([^"]*)"/);return (attr?.[1]??m[2]??'').replace(/<Run\b[^>]*?\bText="([^"]*)"[^>]*\/>/g,'$1').replace(/<LineBreak\s*\/>/g,'\n').replace(/<[^>]*>/g,'').trim();});return blocks.filter(Boolean).join('\n\n').replace(/&(?:amp|lt|gt|quot|apos|#10|#xA);/g,x=>({'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&apos;':"'",'&#10;':'\n','&#xA;':'\n'})[x]!).slice(0,8192);
-  }catch{return '';}
-}
 
 export class LiveSession extends EventEmitter{
   state:LiveState={phase:'waiting',title:'',description:'',briefing:''};snapshot:Row|undefined;profile:Row|undefined;
   readonly contactHistory=new ContactHistory();
-  private game:string;private root:string;private data:string;private timer?:NodeJS.Timeout;private working=false;private ended=false;private directory='';private preview='';private nonce='';private offerAt=0;
+  private game:string;private root:string;private data:string;private timer?:NodeJS.Timeout;private working=false;private ended=false;private directory='';private preview='';private previewFile='';private nonce='';private offerAt=0;
   private wire?:Awaited<ReturnType<typeof receiveBridge>>;private trace?:WriteStream;private traceGap=0;
   private offerPath?:string;
   private invalidationReason?:string;
@@ -292,14 +286,19 @@ export class LiveSession extends EventEmitter{
       let best='',newest=Date.now()-12000;
       for(const d of dirs){if(!d.isDirectory()||!/^\w{32}$/.test(d.name))continue;const dir=join(this.root,d.name);try{const m=(await stat(join(dir,'preview'))).mtimeMs;if(m>newest){best=dir;newest=m;}}catch{}}
       if(!best){if(this.directory){this.drop();this.directory='';this.preview='';const reason=this.state.phase==='disconnected'?this.state.error:undefined;
-        this.disconnected(reason??'disconnected',{bridgeDetected:false,title:'',description:'',briefing:''});}return false;}
-      if(best!==this.directory){this.drop();this.nonce='';this.preview='';this.directory=best;this.setState({phase:'menu',title:'',description:'',briefing:'',side:undefined,session:undefined,error:undefined,capturedAt:undefined,
-        commandRateLimit:undefined,bridgeDetected:true,reconnect:undefined});}
-      const text=await readFile(join(best,'preview'),'utf8');if(text!==this.preview){const [phase,title='',description='',file='']=text.split('\n').map(s=>decodeURIComponent(s));const briefing=await pane(this.game,file);
-        this.preview=text;this.setState({phase:this.snapshot||this.state.phase==='disconnected'?this.state.phase:phase==='selected'||phase==='briefing'?phase:'menu',title,description,briefing});}
+        this.disconnected(reason??'disconnected',{bridgeDetected:false,title:'',description:'',briefing:'',scenarioToken:undefined,scenarioStage:undefined});}return false;}
+      if(best!==this.directory){this.drop();this.nonce='';this.preview=this.previewFile='';this.directory=best;this.setState({phase:'menu',title:'',description:'',briefing:'',side:undefined,session:undefined,error:undefined,capturedAt:undefined,
+        commandRateLimit:undefined,bridgeDetected:true,reconnect:undefined,scenarioToken:undefined,scenarioStage:undefined});}
+      const text=await readFile(join(best,'preview'),'utf8');if(text!==this.preview){const [phase,title='',description='',file='',token='']=text.split('\n').map(s=>decodeURIComponent(s));const briefing=file===this.previewFile?this.state.briefing:await briefingPane(this.game,file);
+        const transition=phase==='mission-ended'||phase==='selected'||phase==='briefing';
+        const normalExit=this.state.error==='scene_changed'||this.state.error==='mission_unavailable';
+        this.preview=text;this.previewFile=file;this.setState({phase:this.snapshot||this.state.phase==='disconnected'&&!(transition&&normalExit)?this.state.phase:phase==='selected'||phase==='briefing'?phase:'menu',title,description,briefing,
+          ...(transition&&normalExit?{error:undefined}:{}),
+          scenarioToken:/^[a-f0-9]{32}$/.test(token)?token:undefined,scenarioStage:token?phase:undefined});}
       let textReady='';try{textReady=(await readFile(join(best,'ready'),'utf8')).trim();}catch{}if(this.ended)return false;
       const [ready,mode,...extra]=textReady.split(/\r?\n/),manualReason=mode==='observation_encoding_failed'||mode==='native_capture_failed'?mode:undefined;
-      if(this.wire&&!this.profile&&Date.now()-this.offerAt>15000){this.drop();this.disconnected('bridge_connection_timed_out');}
+      // An authenticated bridge at the menu legitimately has no execution profile yet.
+      if(this.wire&&!this.wire.authenticated&&!this.profile&&Date.now()-this.offerAt>15000){this.drop();this.disconnected('bridge_connection_timed_out');}
       if(this.wire)return false;
       if(!(/^[a-f0-9]{32}$/.test(ready))||ready===this.nonce||extra.length||(mode!==undefined&&!manualReason)){
         if(this.state.reconnect==='available')this.setState({reconnect:undefined});return false;

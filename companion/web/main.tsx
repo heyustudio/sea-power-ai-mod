@@ -14,6 +14,8 @@ import {focusPlots,type Ownership} from '../shared/ownership.ts';
 import type {LiveState} from '../host/live.ts';
 import {mergeChatHistory,updateChat,type ChatLine} from '../shared/chat.ts';
 import {LiveChat} from './LiveChat.tsx';
+import {LiveSetup} from './LiveSetup.tsx';
+import type {ScenarioLaunchState} from '../shared/scenarios.ts';
 import {ReplayFeed} from './ReplayFeed.tsx';
 import {ActionCatalog} from './ActionCatalog.tsx';
 import {defaultAccent,SettingsPage} from './SettingsPage.tsx';
@@ -85,7 +87,7 @@ function Workspace(props:{onStop:()=>void}){
   const replayMode=createMemo(()=>replayModes().includes(clockMode())?clockMode():'elapsed');
   const replayTime=(t:number,sceneId=scene())=>formatMissionTime(t,replayMode(),replayMode()==='elapsed'?undefined:replayClockAt(t,sceneId));
   const referencePage=()=>page()==='settings'||page()==='catalog';
-  const showMap=()=>mapShown()&&!referencePage();
+  const showMap=()=>mapShown()&&!referencePage()&&!showSetup();
   const [marks,setMarks]=createSignal<Mark[]>([]),[thread,setThread]=createSignal(''),[liveThread,setLiveThread]=createSignal(''),[selected,setSelected]=createSignal<Mark>(),[detail,setDetail]=createSignal<Row>(),[object,setObject]=createSignal('');
   const [orderRecords,setOrderRecords]=createSignal<Row[]>([]);
   const [replayFrame,setReplayFrame]=createSignal<{rows:Plot[];playerRows?:Plot[];owners?:Ownership;snapshotTime?:number;inventory?:UnitInventory;object?:string}>({rows:[]}),[liveOwners,setLiveOwners]=createSignal<Ownership>({});
@@ -104,6 +106,7 @@ function Workspace(props:{onStop:()=>void}){
   const [live,setLive]=createSignal<LiveState>({phase:'waiting',title:'',description:'',briefing:''}),[native,setNative]=createSignal<Row>(),[recordings,setRecordings]=createSignal<{id:string;created:number}[]>([]);
   const [streamDown,setStreamDown]=createSignal(false),[requestingReconnect,setRequestingReconnect]=createSignal(false),[reconnectError,setReconnectError]=createSignal('');
   const disconnected=()=>live().phase==='disconnected',reconnectAvailable=()=>!streamDown()&&disconnected()&&live().reconnect==='available';
+  const missionEnded=()=>live().error==='scene_changed'||live().error==='mission_unavailable';
   const reconnecting=()=>requestingReconnect()||live().reconnect==='connecting';
   async function reconnect(){
     if(!reconnectAvailable()||reconnecting())return;
@@ -133,14 +136,18 @@ function Workspace(props:{onStop:()=>void}){
   async function setPlay(enabled:boolean){setSavingPlay(true);setPlayError('');try{const r=await fetch('/api/play',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});if(!r.ok)throw Error();setPlayEnabled((await r.json()).enabled);}catch{setPlayError('Could not save play mode.');}finally{setSavingPlay(false);}}
   const [canLaunchGame,setCanLaunchGame]=createSignal(false),[launching,setLaunching]=createSignal(false);
   const [launchResult,setLaunchResult]=createSignal<{text:string;error?:boolean}>();
-  const showLaunch=()=>!streamDown()&&canLaunchGame()&&(live().phase==='waiting'||(disconnected()&&!live().bridgeDetected));
-  async function launchGame(){
+  const [scenarioLaunch,setScenarioLaunch]=createSignal<ScenarioLaunchState>();
+  const [browsingScenarios,setBrowsingScenarios]=createSignal(false);
+  const pendingLaunch=()=>scenarioLaunch()?.phase==='starting'||scenarioLaunch()?.phase==='loading';
+  const chooseBeforeGame=()=>!native()&&(live().phase==='waiting'||disconnected()&&!live().bridgeDetected);
+  const showSetup=()=>page()==='live'&&!streamDown()&&(browsingScenarios()||!native()&&(pendingLaunch()||chooseBeforeGame()));
+  async function launchGame(scenario?:string){
     setLaunching(true);setLaunchResult();
     try{
-      const r=await fetch('/api/game/launch',{method:'POST'});
-      if(r.status===409)setLaunchResult({text:await r.text(),error:true});
+      const r=await fetch(scenario?`/api/scenarios/${scenario}/launch`:'/api/game/launch',{method:'POST'});
+      if(r.status===409||r.status===404)setLaunchResult({text:await r.text(),error:true});
       else if(!r.ok)throw Error();
-      else if(showLaunch())setLaunchResult({text:'Steam launch requested. If the bridge does not connect, check Sea Power’s Steam launch options.'});
+      else if(!scenario&&showSetup())setLaunchResult({text:'Steam launch requested. If the bridge does not connect, check Sea Power’s Steam launch options.'});
     }catch{setLaunchResult({text:'Could not request the launch.',error:true});}
     finally{setLaunching(false);}
   }
@@ -188,7 +195,7 @@ function Workspace(props:{onStop:()=>void}){
     if(state.session!==live().session){historyWorker?.terminate();historyWorker=undefined;historySession=undefined;setLiveThread('');setLiveOwners({});setChat([]);}
     if(state.phase!=='disconnected'||state.reconnect==='connecting'||state.error!==live().error)setReconnectError('');
     setStreamDown(false);setLive(state);
-    if(!showLaunch())setLaunchResult();
+    if(!showSetup())setLaunchResult();
   }
   function loadLiveHistory(session:string){
     historyWorker?.terminate();historySession=session;
@@ -211,6 +218,7 @@ function Workspace(props:{onStop:()=>void}){
     });events.addEventListener('chat',e=>setChat(lines=>updateChat(lines,JSON.parse(e.data),Infinity)));
     events.addEventListener('ownership',e=>setLiveOwners(JSON.parse(e.data)));
     events.addEventListener('cinematic',e=>setFilm(JSON.parse(e.data)));
+    events.addEventListener('scenario_launch',e=>setScenarioLaunch(JSON.parse(e.data)??undefined));
     events.onerror=()=>{historySession=undefined;batch(()=>{setStreamDown(true);clearLivePicture();});};
     void loadSettings();
     try{setLibrary(await listMatches());}catch{setNotice('Could not load local replay library.');}
@@ -242,9 +250,14 @@ function Workspace(props:{onStop:()=>void}){
     if(Object.keys(change).every(key=>next[key as keyof typeof next]===current[role][key as keyof typeof next]))return;
     const updated={...current,[role]:next};setSettings(updated);void autoSave.update(updated);
   }
+  const liveOptions=()=><div class="live-options">
+    <label class="live-option"><span><strong>Enable commander for my side</strong><small>{native()?'Set before the next scenario.':'Let the AI issue orders for your side.'}</small></span><input type="checkbox" role="switch" aria-label="Enable commander for my side" checked={playEnabled()===true} disabled={!!native()||pendingLaunch()||launching()||streamDown()||playEnabled()===undefined||savingPlay()} onChange={e=>{const enabled=e.currentTarget.checked;e.currentTarget.checked=playEnabled()===true;void setPlay(enabled);}}/></label>
+    <label class="live-option"><span><strong>Cinematic mode</strong><small>Let the director frame game events.</small></span><input type="checkbox" role="switch" aria-label="Cinematic mode" checked={film()?.enabled===true} disabled={!film()||savingFilm()||streamDown()} onChange={e=>{const enabled=e.currentTarget.checked;e.currentTarget.checked=film()?.enabled===true;void filmPreference(enabled);}}/></label>
+    <Show when={playError()||filmError()}><p class="inline-error" role="alert">{playError()||filmError()}</p></Show>
+  </div>;
   return <main style={{'--accent':accent()}} classList={{'map-fullscreen':mapFull()}}><header class="topbar"><strong class="app-brand"><i class="app-icon" aria-hidden="true"/><span>SEA POWER COMMANDER</span></strong>
     <nav aria-label="Workspace"><For each={pages}>{([key,label])=><button aria-current={page()===key?'page':undefined} classList={{active:page()===key}} onClick={()=>navigate(key)}>{label}</button>}</For></nav>
-    <div class="topbar-actions"><Show when={!referencePage()}><IconButton class="map-toggle" controls="mission-map" label="Show map" pressed={mapShown()} onClick={toggleMap}><MapIcon/></IconButton></Show>
+    <div class="topbar-actions"><Show when={!referencePage()&&!showSetup()}><IconButton class="map-toggle" controls="mission-map" label="Show map" pressed={mapShown()} onClick={toggleMap}><MapIcon/></IconButton></Show>
       <CompanionMenu onStop={props.onStop}/></div>
   </header>
    <section class="desk" classList={{'chat-only':!showMap()}}><div class="ocean" id="mission-map" hidden={!showMap()}>
@@ -260,34 +273,32 @@ function Workspace(props:{onStop:()=>void}){
       <Show when={selectedTrack()}>{p=><TrackCard track={p()} inventory={inventory()} commander={commander(p())} truth={truth()} timeLabel={trackTime()} onClose={()=>setObject('')}/>}</Show>
     </Show></Show>
   </div>
-   <aside class="workspace-pane">
+    <aside class="workspace-pane" classList={{'setup-pane':showSetup()}}>
   <Show when={page()==='live'}>
+    <Show when={showSetup()} fallback={<>
      <section class="session-bar" aria-label="Game session">
-      <div class="session-title"><h1>{live().title||'Live commander'}</h1>
-          <label class="play-switch" title="Allow the commander to issue native orders"><input type="checkbox" checked={playEnabled()===true} disabled={streamDown()||playEnabled()===undefined||savingPlay()} onChange={e=>{const enabled=e.currentTarget.checked;e.currentTarget.checked=playEnabled()===true;void setPlay(enabled);}}/> Play with AI</label>
-       </div>
+       <div class="session-title"><div class="live-title"><IconButton label="Back to scenario selection" onClick={()=>{setMapFull(false);setBrowsingScenarios(true);}}><ChevronLeft/></IconButton><h1>{live().title||'Live commander'}</h1></div><label class="live-cinema" title={film()?.subject||'Let the director frame game events'}><input type="checkbox" role="switch" aria-label="Cinematic mode" checked={film()?.enabled===true} disabled={!film()||savingFilm()||streamDown()} onChange={e=>{const enabled=e.currentTarget.checked;e.currentTarget.checked=film()?.enabled===true;void filmPreference(enabled);}}/>Cinematic mode</label></div>
           <div class="session-meta"><span class="phase" classList={{'phase-live':!streamDown()&&live().phase==='live','phase-held':streamDown()||['paused','disconnected'].includes(live().phase)}}>{streamDown()?'Companion offline':reconnecting()&&disconnected()?'Reconnecting':phaseLabel[live().phase]}</span><Show when={native()}>{n=><span><ClockButton text={liveTime(n().simulation_s)} mode={liveMode()} modes={liveModes()} onChange={changeClock}/> · {Number(n().simulation_rate.toFixed(2))}×</span>}</Show>
           <Show when={!streamDown()&&!disconnected()&&(live().description||live().briefing)}><details class="briefing" ref={initBriefing}><summary>Mission briefing</summary><div class="briefing-body"><Show when={live().description}><p>{live().description}</p></Show><Show when={live().briefing}><pre>{live().briefing}</pre></Show></div></details></Show>
        </div>
-        <Show when={showLaunch()}><button type="button" class="primary launch-game" disabled={launching()} onClick={()=>void launchGame()}>{launching()?'Requesting…':'Launch Sea Power'}</button></Show>
-        <Show when={film()}>{f=><div class="cinema-controls"><label class="play-switch"><input type="checkbox" checked={f().enabled} disabled={savingFilm()||streamDown()} onChange={e=>{const v=e.currentTarget.checked;e.currentTarget.checked=f().enabled;void filmPreference(v);}}/>Cinematic mode</label><Show when={f().enabled}><small>{f().connected?f().subject||'Director ready':native()?'Camera bridge unavailable':'Armed for live play'}</small></Show></div>}</Show>
         <Show when={filmError()}><p class="inline-error" role="alert">{filmError()}</p></Show>
+        <Show when={scenarioLaunch()?.error&&!native()}><p class="inline-error" role="alert">{scenarioLaunch()?.error}</p></Show>
        <Show when={(native()?.simulation_rate??0)>10}><p class="inline-error" role="status">{native()!.simulation_rate>(live().commandRateLimit??10)
          ?`New AI orders are held above ${live().commandRateLimit??10}×. Live observations continue.`:'Experimental compression: Sea Power uses approximate physics and orders may expire faster.'}</p></Show>
-        <Show when={playError()||(!disconnected()&&!streamDown()&&live().error)}><p class="inline-error" role="alert">{playError()||live().error}</p></Show>
-       <Show when={showLaunch()&&launchResult()}>{result=><p class={result().error?'inline-error':'launch-status'} role={result().error?'alert':'status'}>{result().text}</p>}</Show>
+         <Show when={!disconnected()&&!streamDown()&&live().error}><p class="inline-error" role="alert">{live().error}</p></Show>
     </section>
      <Show when={native()&&live().session} keyed fallback={<div class="scroll">
        <Show when={!streamDown()} fallback={<p class="empty" role="status">The browser lost its connection to the companion. It retries automatically.</p>}>
          <Show when={disconnected()} fallback={<p class="empty">Commander feeds and messaging are available when a mission is attached.</p>}>
-           <p class="empty" role="status">{disconnectReason(live().error)} {reconnecting()?'Waiting for a fresh game snapshot.':reconnectAvailable()?'Sea Power is ready to reconnect.':live().error==='game_destroyed'?'Launch Sea Power to attach again.':live().bridgeDetected?'Waiting for a new bridge connection.':'If Sea Power is still open, restart it with the bridge enabled.'}</p>
+            <p class="empty" role="status">{missionEnded()?'Mission ended. Start another scenario in Sea Power to reconnect.':<>{disconnectReason(live().error)} {reconnecting()?'Waiting for a fresh game snapshot.':reconnectAvailable()?'Sea Power is ready to reconnect.':live().error==='game_destroyed'?'Launch Sea Power to attach again.':live().bridgeDetected?'Waiting for a new bridge connection.':'If Sea Power is still open, restart it with the bridge enabled.'}</>}</p>
            <Show when={reconnectAvailable()||reconnecting()}><button class="primary" type="button" disabled={reconnecting()} onClick={()=>void reconnect()}>{reconnecting()?'Reconnecting…':'Reconnect'}</button></Show>
            <Show when={reconnectError()}><p class="inline-error" role="alert">{reconnectError()}</p></Show>
          </Show>
        </Show>
      </div>}>
-       {session=><LiveChat session={session} lines={chat()} thread={liveThread()} onThread={setLiveThread} actorNames={liveActorNames()} timeLabel={liveTime}/>}
-    </Show>
+        {session=><LiveChat session={session} lines={chat()} thread={liveThread()} onThread={setLiveThread} actorNames={liveActorNames()} timeLabel={liveTime}/>}
+     </Show>
+    </>}><LiveSetup options={liveOptions()} canLaunch={canLaunchGame()&&chooseBeforeGame()} busy={launching()||savingPlay()||savingFilm()||playEnabled()===undefined||!film()} inGame={!chooseBeforeGame()} onLive={browsingScenarios()&&!chooseBeforeGame()?()=>setBrowsingScenarios(false):undefined} launch={scenarioLaunch()} feedback={launchResult()} onLaunch={s=>{setBrowsingScenarios(false);void launchGame(s);}}/></Show>
   </Show>
    <Show when={page()==='replays'&&match()}><ReplayFeed marks={marks()} time={time()} scene={scene()} multiScene={scenes().length>1} thread={thread()} timeLabel={replayTime}
       onThread={name=>{inspect();setThread(name);}} selected={selected()} detail={detail()} orderRecords={orderRecords()} onExpand={inspect}

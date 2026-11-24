@@ -13,6 +13,7 @@
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(GameDir)/Sea Power_Data/Managed/UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Seapower-Scripts"><HintPath>$(GameDir)/Sea Power_Data/Managed/Seapower-Scripts.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UniRx"><HintPath>$(GameDir)/Sea Power_Data/Managed/UniRx.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Noesis.NoesisGUI"><HintPath>$(GameDir)/Sea Power_Data/Managed/Noesis.NoesisGUI.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.InputLegacyModule"><HintPath>$(GameDir)/Sea Power_Data/Managed/UnityEngine.InputLegacyModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Newtonsoft.Json"><HintPath>$(GameDir)/Sea Power_Data/Managed/Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>

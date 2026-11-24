@@ -8,12 +8,14 @@ import { copilotModels,provider } from './copilot.ts';
 import { defaults, validSettings, withReviewDefaults, type Settings } from '../shared/settings.ts';
 import {LiveSession,gamePath} from './live.ts';
 import {Cinematic,validCinema} from './cinematic.ts';
+import {ScenarioCatalog} from './scenarios.ts';
+import {ScenarioLauncher} from './scenario-launch.ts';
 import {catalog} from './catalog.ts';
 import {freezeProfiles} from './match-files.ts';
 import {openTheater,type ChatLine} from './theater.ts';
 import {matchingTacview,recordedChat} from './replay-files.ts';
 import {estimatedContactMotions} from '../shared/contact-motion.ts';
-import {companionAppId,companionHealth,companionHealthPath,defaultCompanionPort,dispatchDesktop,hasBridge,launchSeaPower} from './desktop-launch.ts';
+import {companionAppId,companionHealth,companionHealthPath,defaultCompanionPort,dispatchDesktop,hasBridge} from './desktop-launch.ts';
 
 const root=fileURLToPath(new URL('../../dist/companion/',import.meta.url));
 const port=Number(process.env.COMPANION_PORT??defaultCompanionPort),openDesktop=process.argv.includes('--open');
@@ -32,6 +34,7 @@ if(openDesktop&&!(await stat(resolve(root,'index.html')).catch(()=>undefined))?.
 }
 const data=resolve(process.env.COMPANION_DATA_DIR || '.companion');
 const game=gamePath(),live=new LiveSession(game,data);
+const scenarios=new ScenarioCatalog(game),launch=new ScenarioLauncher(game,live);
 const cinema=new Cinematic(live,data);await cinema.start();
 const models=copilotModels();
 const choices=models.getModels('github-copilot').map(m=>({id:m.id,name:m.name,contextWindow:m.contextWindow,
@@ -80,8 +83,18 @@ const listener=createServer(async(req,res)=>{
     }
     if(req.method==='POST'&&url.pathname==='/api/game/launch'){
       if(req.headers.origin!==`http://${host}`){res.writeHead(403).end();return;}
-      const error=await launchSeaPower(game);
+      const error=await launch.menu();
       if(error){res.writeHead(409,{'Content-Type':'text/plain; charset=utf-8'}).end(error);return;}
+      res.writeHead(202).end();return;
+    }
+    if(req.method==='GET'&&url.pathname==='/api/scenarios'){json(await scenarios.list());return;}
+    const scenario=/^\/api\/scenarios\/([a-f0-9]{24})(\/launch)?$/.exec(url.pathname);
+    if(scenario&&req.method==='GET'&&!scenario[2]){const card=await scenarios.brief(scenario[1]);if(!card){res.writeHead(404).end();return;}json(card);return;}
+    if(scenario&&req.method==='POST'&&scenario[2]){
+      if(req.headers.origin!==`http://${host}`){res.writeHead(403).end();return;}
+      const selected=await scenarios.get(scenario[1]);if(!selected){res.writeHead(404).end('Scenario not found');return;}
+      if(stopping){res.writeHead(503).end('Companion is shutting down');return;}
+      const error=await launch.start(selected);if(error){res.writeHead(409,{'Content-Type':'text/plain; charset=utf-8'}).end(error);return;}
       res.writeHead(202).end();return;
     }
     if(req.method==='POST'&&url.pathname==='/api/game/reconnect'){
@@ -104,7 +117,8 @@ const listener=createServer(async(req,res)=>{
       const chat=(line:ChatLine)=>send('chat',line),ownership=()=>send('ownership',live.owners);
       live.on('chat',chat);live.on('state',state);live.on('snapshot',frame);live.on('ownership',ownership);
       const film=()=>send('cinematic',cinema.display());cinema.on('display',film);film();
-      res.on('close',()=>{cinema.off('display',film);live.off('chat',chat);live.off('state',state);live.off('snapshot',frame);live.off('ownership',ownership);});
+      const scenario=()=>send('scenario_launch',launch.state??null);launch.on('state',scenario);scenario();
+      res.on('close',()=>{launch.off('state',scenario);cinema.off('display',film);live.off('chat',chat);live.off('state',state);live.off('snapshot',frame);live.off('ownership',ownership);});
       state();if(live.snapshot){frame();ownership();send('chat_history',live.chat);}return;
     }
     if(url.pathname==='/api/theater/prompt'&&req.method==='POST'){
@@ -171,7 +185,7 @@ listener.listen(port,'127.0.0.1',()=>{
 });
 async function shutdown(restartPort?:number){
   // Closing the wire lets the game's bridge clean up only its own work. Do not stop Sea Power.
-  const filmSaved=cinema.close(),flushed=live.close(),old=agent;agent=undefined;
+  launch.close();const filmSaved=cinema.close(),flushed=live.close(),old=agent;agent=undefined;
   const closed=new Promise<void>(ok=>listener.close(()=>ok()));listener.closeAllConnections();
   await Promise.all([filmSaved,flushed,closed,previousClose.then(()=>old).then(x=>x?.close()).catch(()=>{})]);
   if(restartPort!==undefined){

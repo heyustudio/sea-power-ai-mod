@@ -16,7 +16,7 @@ using SeaPowerAi.Contracts;
 namespace SeaPowerAi.PlayerBridge;
 
 /// <summary>Separately armed independent-surface bridge. No model, auto install/load/exit, AI gates or speed commands.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.9.3")]
+[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.9.4")]
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     private readonly Stopwatch lifetime=new Stopwatch();
@@ -32,10 +32,13 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private bool radioEnabled,ownedPlatform;
     private string? companionRoot;
     private volatile CompanionPreview? preview;
+    private volatile CompanionScenario? scenario;
     private readonly CompanionMatchIdentity companionIdentity=new CompanionMatchIdentity();
     private readonly CaptureReattachBudget captureReattach=new CaptureReattachBudget();
     private ConfigEntry<KeyboardShortcut>? cinemaShortcut;
-    private enum Attach { Stop, Automatic, ManualRead, ManualEncoding }
+    private enum Attach { Stop, Automatic, ManualRead, ManualEncoding, NextMission }
+    private volatile int missionUnloads;
+    private int previousMissionUnloads;
 
     // Exactly one link. Unity owns all mutable native state; the worker requests
     // stop, then waits for main-thread cleanup before accepting another ticket.
@@ -119,7 +122,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     }
     private void Update()
     {
-        preview?.Start();
+        if(preview is { } menu){menu.Start();scenario?.Tick(menu);}
         var link=active;if (link==null || link.Drained) return;
         double now=lifetime.Elapsed.TotalSeconds;
         if (link.WorkerStopReason is string workerReason) StopMain(link,workerReason);
@@ -201,6 +204,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         catch (Exception exception) when (!(exception is OutOfMemoryException))
         {link.CleanupConfirmed=false;link.CleanupException??=exception.GetType().Name;}
     }
+    private void BeforeMissionUnload(){var link=active;if(link!=null&&link.Selected&&!link.Drained)StopMain(link,"scene_changed");}
+    private void AfterMissionUnload(){companionIdentity.Invalidate();missionUnloads++;}
     private void DrainStopping(Link link,bool force=false)
     {
         if (link.Drained) return;
@@ -247,7 +252,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 hash=BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","").ToLowerInvariant();
             if (hash!=NativePlayerObservationSource.SupportedAssemblySha256 || game.ManifestModule.ModuleVersionId.ToString("D")!=NativePlayerObservationSource.SupportedModuleVersionId)
                 throw new InvalidDataException("unsupported_surface_assembly");
-            if(companionRoot!=null){linkDirectory=Path.Combine(companionRoot,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(linkDirectory);preview=new CompanionPreview(game,linkDirectory);}
+            if(companionRoot!=null){linkDirectory=Path.Combine(companionRoot,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(linkDirectory);preview=new CompanionPreview(game,linkDirectory,BeforeMissionUnload,AfterMissionUnload);
+                try{scenario=CompanionScenario.Read(companionRoot,Paths.GameRootPath);}catch(Exception e) when(!(e is OutOfMemoryException)){Logger.LogWarning("companion_scenario_ticket_unavailable");}}
             phase="initial_ticket";
             var mode=Attach.Automatic;
             if (portText.Length!=0 || secret.Length!=0)
@@ -282,6 +288,9 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 
     private (int port,byte[] key,string stop,double seconds)? WaitForOffer(string directory,Attach mode)
     {
+        // Don't reopen on the debriefing scene. The native unload callback retires the old mission's entire object universe.
+        if(mode==Attach.NextMission)
+            while(missionUnloads==previousMissionUnloads){if(gameClosing.WaitOne(CommandTickMilliseconds))return null;preview?.Publish(lifetime.ElapsedMilliseconds);}
         string nonce=Guid.NewGuid().ToString("N"),ready=Path.Combine(directory,"ready");
         string request=Path.Combine(directory,"request-"+nonce);
         // A second line requires an explicit request; older hosts won't consume it.
@@ -313,6 +322,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 
     private Attach RunLink(Assembly game,int port,byte[] key,string stop,double seconds,Attach mode)
     {
+        int unloadsAtAttach=missionUnloads;
         var link=new Link {StopFile=stop,Deadline=lifetime.Elapsed.TotalSeconds+seconds};
         SurfaceBridgePublisher? publisher=null;
         string phase="native_bindings";
@@ -402,7 +412,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         Attach next=Attach.Stop;
         if(transportClosed)
         {
-            if(link.CanReattach||retryCapture) next=Attach.Automatic;
+            if(companionRoot!=null&&link.StopReason is ("scene_changed" or "mission_unavailable")){previousMissionUnloads=unloadsAtAttach;next=Attach.NextMission;}
+            else if(link.CanReattach||retryCapture) next=Attach.Automatic;
             else if(companionRoot!=null&&CaptureReattachBudget.AllowsManual(link.StopReason,link.CaptureFault,link.CleanupConfirmed))
                 next=link.StopReason=="observation_encoding_failed" ? Attach.ManualEncoding : Attach.ManualRead;
         }

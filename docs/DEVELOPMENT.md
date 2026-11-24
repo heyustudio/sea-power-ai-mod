@@ -13,6 +13,10 @@ For first-time setup and bridge installation, see the [user guide](../README.md)
 
 Use a scoped [issue](https://github.com/heyustudio/sea-power-ai-mod/issues) for plans, findings and blockers. The [v2 companion epic](https://github.com/heyustudio/sea-power-ai-mod/issues/98) is closed; its comments record the implementation history.
 
+## Starting an authorized live smoke test
+
+With Sea Power closed, `GET /api/scenarios` lists stock scenario IDs and titles; `GET /api/scenarios/<id>` returns the opening briefing. Set `/api/play` and `/api/cinematic` with `PUT` and a JSON `{"enabled":false}` as appropriate, then send a same-origin `POST /api/scenarios/<id>/launch`. Use the companion's loopback address in the `Origin` header. HTTP `202` means Steam was asked to launch, not that the scenario loaded. Wait for a matching title and advancing observations on `/api/events` (or check `/api/status`). Do not reuse the game's private launch tickets or bypass the installed game's normal launch options. The companion never quits a running game to launch another mission.
+
 ## Checks and CI
 
 From the repository root, install host dependencies with `npm ci`. For an individual host change run the affected test module, e.g. `node --experimental-strip-types --test companion/tests/contact-reports.test.ts`. At a companion checkpoint:
