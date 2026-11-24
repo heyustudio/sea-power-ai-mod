@@ -17,6 +17,7 @@ internal sealed class CinemaCamera
     private GeoPosition savedPosition,lastFix;private float savedDistance,savedPitch,savedYaw,cut,baseDistance,nextCheck,minimumHold=10f;private int direction;private string move="",target="";
     private readonly CinemaLens lens=new CinemaLens();private float passLead,passSeconds,shotTime,hullMetres,platformScale,panLength;
     private readonly CinemaPan pan=new CinemaPan();
+    private CinemaLink.Keys keys=new CinemaLink.Keys();private float motionClock;
     private CameraManager? framingOwner;private bool savedSmooth,savedLock;
     private BattlefieldEvent? cue;
     private readonly Queue<(string Reason,string Subject,string Other,double At)> detail=new Queue<(string,string,string,double)>();
@@ -67,6 +68,7 @@ internal sealed class CinemaCamera
             // The editor is the single cut authority; acknowledge only the view actually acquired.
             if(!Frame(scene,shot,now))link.Report("shot",epoch,"Subject unavailable",subject:shot.Subject,reason:"unavailable",id:shot.Id,at:GameTime.missionElapsedTime);}
         var t=shotTime;shotTime=CinemaFraming.MotionTime(t+Time.unscaledDeltaTime);
+        float motionT=motionClock;motionClock=CinemaFraming.MotionTime(motionClock+Time.unscaledDeltaTime*keys.Pace);
         pan.Set(default,Vector3.zero);
         if(move=="aftermath"){lens.Apply(cam,t);if(t<1&&cam.CurrentMode==Mode.Free)AimAtFix(cam,lastFix);return;}
         if(reportedLost)return;
@@ -74,8 +76,8 @@ internal sealed class CinemaCamera
         if(now>=nextCheck){nextCheck=now+.5f;
             if(target.StartsWith("track-",StringComparison.Ordinal)&&source.CameraSubject(scene,target)==null){rp.deselectObjectAndDetachCamera();SubjectLost();return;}
             if(target.StartsWith("shot-",StringComparison.Ordinal)&&telemetry.CinemaWeapon(target)==null){SubjectLost();return;}
-            if(move=="underside"&&!CanShootUnder(subject,shotTime,cam.getDistanceToPivot())){
-                move=ElevationFallback(subject);BeginFollow(cam,subject);lens.Cut(move);shotTime=0;
+            if(move=="underside"&&!CanShootUnder(subject,motionT,cam.getDistanceToPivot())){
+                move=ElevationFallback(subject);BeginFollow(cam,subject);lens.Cut(move);shotTime=motionClock=motionT=t=0;
                 link.Report("shot",epoch,"Underside clearance · "+move,subject:target,reason:"reframed",id:acquired,at:GameTime.missionElapsedTime,actualMove:move);
             }}
         lens.Apply(cam,t);var ease=Mathf.SmoothStep(0,1,t/1.4f)*(1-Mathf.SmoothStep(0,1,(t-14)/4));var dt=Mathf.Min(Time.unscaledDeltaTime,.1f);
@@ -88,7 +90,7 @@ internal sealed class CinemaCamera
         else if(IsShipDetail(move)&&cam.CurrentMode==Mode.Free){
             var look=DetailAim(subject,t);var delta=subject.getUnityPosition()-cam.getCameraUnityPosition();delta.y=0;
             if(delta.sqrMagnitude<Mathf.Pow(Utils.heightInMeterToUnity(hullMetres*CinemaFraming.DetailClearance),2)){
-                move="bow";cam.setCurrentMode(Mode.Follow,true,false);SetTracking(cam,subject,0);lens.Cut(move);shotTime=0;
+                move="bow";cam.setCurrentMode(Mode.Follow,true,false);SetTracking(cam,subject,0);lens.Cut(move);shotTime=motionClock=motionT=0;
                 link.Report("shot",epoch,"Bow · close camera clearance",subject:target,reason:"reframed",id:acquired,at:GameTime.missionElapsedTime,actualMove:move);
             }else Aim(cam,look,dt,32,default);
         }
@@ -102,11 +104,12 @@ internal sealed class CinemaCamera
             if(move=="sail-by")rp.moveInDirection(Vector3.right*(direction*.09f*ease),true);
         }
         else if(IsTracking(move)&&cam.CurrentMode==Mode.Follow){
-            var pose=CinemaFraming.Tracking(move,t,direction,acquired);var heading=TravelYaw(subject);var c=cam.getCurrentCamera();
+            var pose=FollowingPose(motionT);var heading=TravelYaw(subject);var c=cam.getCurrentCamera();
             c.rotateXY(CinemaFraming.PanStep(Mathf.DeltaAngle(-c.getCameraPitch(),pose.Pitch),dt,.25f,6),CinemaFraming.PanStep(Mathf.DeltaAngle(c.getCameraHeading(),heading+pose.Yaw),dt,.22f,24));
             ((FollowCamera)c).setWantedDistanceToPivot(TrackingDistance(subject,pose.Distance));
         }
-        var offset=CinemaFraming.ScreenPan(move,t,direction,acquired);
+        var offset=CinemaFraming.ScreenPan(move,motionT,direction,keys.Path);
+        offset.X*=offset.X<0?keys.Left:keys.Right;offset.Along*=offset.Along<0?keys.Left:keys.Right;offset.Y*=keys.Headroom;offset.Cant*=keys.Cant;
         var rangeToSubject=Vector3.Distance(subject.getUnityPosition()+Vector3.up*subject.getCameraPivotHeight(),cam.getCameraUnityPosition());
         pan.Set(offset,offset.Along==0?Vector3.zero:subject.transform.forward*(panLength/Mathf.Max(.001f,rangeToSubject)));
     }
@@ -116,12 +119,13 @@ internal sealed class CinemaCamera
         if(move=="pair"&&partner!=null&&!partner.IsDestroyed&&!partner.IsDespawned){var span=(partner.getUnityPosition()-actor.getUnityPosition()).magnitude;
             return CinemaFraming.PairDistance(baseDistance,span,multiplier);}
         return (CinemaFraming.IsStablePlatform(move)?platformScale:baseDistance)*multiplier;}
-    private void SetTracking(CameraManager cam,ObjectBase actor,float t){var pose=CinemaFraming.Tracking(move,t,direction,acquired);
+    private (float Yaw,float Pitch,float Distance) FollowingPose(float t){var pose=CinemaFraming.Tracking(move,t,direction,keys.Path);pose.Pitch+=keys.Lift;pose.Distance*=keys.Range;return pose;}
+    private void SetTracking(CameraManager cam,ObjectBase actor,float t){var pose=FollowingPose(t);
         cam.setDistanceToPivot(TrackingDistance(actor,pose.Distance));cam.getCurrentCamera().setPivotAngles(pose.Pitch,TravelYaw(actor)+pose.Yaw);}
     private static string ElevationFallback(ObjectBase actor)=>actor is Aircraft?"tracking":actor is Vessel&&actor is not Submarine?"bow":"orbit";
     private bool CanShootUnder(ObjectBase actor,float t,float distance){
         bool sub=actor is Submarine;if(!sub&&!(actor is Aircraft plane&&plane._isInFlight))return false;
-        var pose=CinemaFraming.Tracking("underside",t,direction,acquired);var centre=actor.getUnityPosition();
+        var pose=FollowingPose(t);var centre=actor.getUnityPosition();
         var eye=centre+Vector3.up*actor.getCameraPivotHeight()-Quaternion.Euler(pose.Pitch,TravelYaw(actor)+pose.Yaw,0)*Vector3.forward*distance;
         var geo=Utils.worldPositionFromUnityToLongLat(eye,Globals._currentCenterTile);if(geo.IsInvalid())return false;
         var floor=TerrainUtils.GetHeightAt(geo,false,false,false); // native missing-terrain sentinel, in Unity units
@@ -136,7 +140,7 @@ internal sealed class CinemaCamera
         }
         if(move=="overhead"&&!(actor is Aircraft||actor is Vessel&&actor is not Submarine))move=ElevationFallback(actor);
         if(move=="underside"){
-            cam.setDistanceToPivot(baseDistance*CinemaFraming.Tracking(move,0,direction,acquired).Distance);
+            cam.setDistanceToPivot(baseDistance*FollowingPose(0).Distance);
             if(!CanShootUnder(actor,0,cam.getDistanceToPivot()))move=ElevationFallback(actor);
         }
         if(IsTracking(move))SetTracking(cam,actor,0);
@@ -153,6 +157,7 @@ internal sealed class CinemaCamera
         var actual=rp.getSelectedObject();if(actual==null||(s is ObjectBase own&&actual!=own))return false;
         subject=actual;partner=recipe=="pair"&&shot.Other is string other?source.CameraSubject(scene,other) as ObjectBase:null;target=id;acquired=shot.Id;reportedLost=false;cut=now;minimumHold=shot.Reason=="roster"?5f:10f;direction=shot.Direction<0?-1:1;move=recipe;baseDistance=Mathf.Max(actual.getDefaultCameraDistanceToTarget(),.002f);
         var length=actual._obp?._length??0;panLength=length>0&&length<=550?Utils.heightInMeterToUnity(length):baseDistance;
+        keys=shot.Motion is {Valid:true} k?k:new CinemaLink.Keys{Path=shot.Id&3};motionClock=0;
         bool wantsPass=move=="sail-by"||move=="fly-by";
         bool wantsDetail=IsShipDetail(move);
         if(!(wantsPass&&PlantPass(cam,rp,actual,move=="fly-by")||wantsDetail&&PlantDetail(cam,rp,actual))){

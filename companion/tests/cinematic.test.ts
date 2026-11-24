@@ -1,8 +1,17 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {EventEmitter,once} from 'node:events';import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';import {connect} from 'node:net';import {createInterface} from 'node:readline';
 import {FilmEditor} from '../host/cinematic-editor.ts';import {cameraLink} from '../host/cinematic-link.ts';import {Cinematic} from '../host/cinematic.ts';import type {LiveSession} from '../host/live.ts';import type {Row} from '../shared/replay.ts';
 import {framing,type Profile} from '../host/cinematic-framing.ts';
+import {motionKeys,motionSalt} from '../shared/cinematic.ts';
 const frame=():Row=>({session_id:'a'.repeat(32),scene_generation:1,simulation_rate:1,own_units:[{actor_id:'ship',kind:1,position:{latitude_deg:1,longitude_deg:2},identity:{display_name:'Escort One'}},{actor_id:'air',kind:3}],contacts:[],battlefield_events:[]});
 const contact=()=>({track_id:'track-3',affiliation:3,details:{track_state:1,identification:3,reported_type:'surface'},location_kind:1,position_estimate:{latitude_deg:2,longitude_deg:3}});
+
+test('shot keys are distinct within an edit, reproducible on replay and bounded for native framing',()=>{
+  const salt=motionSalt('recording:1:100'),draws=Array.from({length:2048},(_,i)=>motionKeys(salt,i+1));
+  assert.equal(new Set(draws.map(x=>x.seed)).size,draws.length);assert.equal(new Set(draws.map(x=>x.path)).size,4);
+  assert.ok(draws.every(x=>x.pace>=.86&&x.pace<=1.14&&Math.abs(x.lift)<=.28&&x.left>=.78&&x.right<=1.12));
+  assert.deepEqual(motionKeys(salt,123),draws[122]);assert.notDeepEqual(motionKeys(motionSalt('other:1:100'),123),draws[122]);
+  const s=frame(),a=new FilmEditor(),b=new FilmEditor();assert.deepEqual(a.observe(s,0)?.motion,b.observe(s,0)?.motion);
+});
 
 test('ten real seconds from acquisition even under compression; a loss beats hits, releases, takeoffs and identification',()=>{
   const e=new FilmEditor(),s=frame();s.simulation_rate=50;s.battlefield_events=[{sequence:1,kind:'own_unit_hit',actor_id:'ship'}];

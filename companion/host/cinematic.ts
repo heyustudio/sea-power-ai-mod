@@ -20,7 +20,7 @@ export class Cinematic extends EventEmitter{
   }
   private send(){this.link?.send({on:this.prefs.enabled,epoch:this.epoch,shot:this.prefs.enabled?this.editor.shot:null});}
   private log(stage:string,details:Row={}){this.live.recordDirector?.({stage,epoch:this.epoch,...details});}
-  private issue(shot:CinemaShot|undefined,source:string,at?:number){if(shot){this.clearExpiry();this.log('proposed',{id:shot.id,reason:shot.reason,subject:shot.subject,other:shot.other,move:shot.move,source,native_simulation_s:at});this.send();}}
+  private issue(shot:CinemaShot|undefined,source:string,at?:number){if(shot){this.clearExpiry();this.log('proposed',{id:shot.id,reason:shot.reason,subject:shot.subject,other:shot.other,move:shot.move,motion:shot.motion,direction:shot.direction,source,native_simulation_s:at});this.send();}}
   private clearExpiry(){clearTimeout(this.expiry);this.expiry=undefined;}
   private armExpiry(){
     const deadline=this.editor.sceneDeadline,now=performance.now()/1000;

@@ -2,5 +2,14 @@ export type CinemaPreferences={enabled:boolean};
 export type FilmBeat='opening'|'reframe'|'roster'|'arrival'|'identification'|'reveal'|'station'|'mast'|'surface'|'refuel'|'buoy'|'approach'|'landing'|'takeoff'|'launch'|'weapon-follow'|'intercept'|'impact'|'loss';
 export const cameraMoves=['orbit','push','pass','trail','wide','pair','waterline','sail-by','fly-by','wake','bow','tracking','launch-wide','weapon-profile','hull-close','deck-rake','overhead','underside','bow-escort','wingman'] as const;
 export type Move=typeof cameraMoves[number];
-export type CinemaShot={id:number;subject:string;other?:string;move:Move;direction:number;reason:FilmBeat;lossFix?:{lat:number;lon:number;heightM:number;label:string}};
+// Seed each edit from the recorded scene/session. The bijective uint32 mixer gives
+// distinct shot seeds within an edit; all draws happen once when proposing the cut.
+export function motionSalt(scene:string){let h=2166136261;for(const c of scene)h=Math.imul(h^c.charCodeAt(0),16777619);return h>>>0;}
+function mix(v:number){v=Math.imul(v^(v>>>16),0x7feb352d);v=Math.imul(v^(v>>>15),0x846ca68b);return (v^(v>>>16))>>>0;}
+export function motionKeys(salt:number,id:number){
+  const seed=mix(salt+id);let state=seed;const draw=()=>mix(state=(state+0x9e3779b9)>>>0)/4294967296;
+  return {seed,path:Math.floor(draw()*4),pace:.86+.28*draw(),left:.78+.34*draw(),right:.78+.34*draw(),headroom:.80+.32*draw(),cant:.72+.40*draw(),lift:-.28+.56*draw(),range:.975+.05*draw()};
+}
+export type MotionKeys=ReturnType<typeof motionKeys>;
+export type CinemaShot={id:number;subject:string;other?:string;move:Move;direction:number;reason:FilmBeat;motion?:MotionKeys;lossFix?:{lat:number;lon:number;heightM:number;label:string}};
 export type CinemaDisplay=CinemaPreferences & {connected:boolean;subject:string};
