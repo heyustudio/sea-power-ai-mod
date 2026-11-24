@@ -96,7 +96,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
         const next=ownershipUpdate(owners,row);
         if(next){owners=next;ownership.push({time,scene,owners});}
       }
-      if(row.event==='commander_ownership')continue; // Display assignment tool/message rows, not duplicate map metadata.
+      if(row.event==='commander_ownership'||row.event==='cinematic_director')continue; // Spectator diagnostics do not belong in the commander feed.
       const text=typeof row.text==='string'&&['agent_prompt','agent_reply','agent_failure'].includes(kind)?row.text:undefined;
       const preview=text?.startsWith('{"from":"Theater","assignment":')?'Assignment update':text?.split('\n',1)[0].slice(0,200);
       const mark:Mark={time,scene,offset,length,kind,label,thread,preview};

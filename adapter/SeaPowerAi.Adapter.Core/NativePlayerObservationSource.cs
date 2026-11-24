@@ -287,6 +287,13 @@ public sealed class NativePlayerObservationSource
     }
 
     internal object? ControlledSide => activeSide!=null && ReferenceEquals(activeSide,player.Read()) ? activeSide : null;
+    // Presentation receives the map entry; only the game's normal selection handler resolves its 3D subject.
+    public object? CameraSubject(long scene,string id)
+    {
+        if(!id.StartsWith("track-",StringComparison.Ordinal))return ResolveControlledActor(scene,id);
+        return TryResolveReportedContact(scene,id,out var vehicle,out _,out var relation)&&relation==ContactAffiliation.Hostile&&
+            reportedClassKnowledge.Read(vehicle)!=null&&(bool)liveTrack.Read(vehicle)!&&!(bool)dormantValue.Read(dormant.Read(vehicle))! ? vehicle : null;
+    }
     internal double CurrentSimulationSeconds => Number(sim.Read());
     public double CurrentSimulationRate => (bool)paused.Invoke(null,null)! ? 0 : Number(compression.Read());
     internal string? OwnActorId(object? actor)=>actor!=null && actorIds.TryGetValue(actor,out string id) ? id : null;

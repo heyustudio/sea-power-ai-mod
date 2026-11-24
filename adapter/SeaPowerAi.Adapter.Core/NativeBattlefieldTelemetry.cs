@@ -23,6 +23,7 @@ public sealed class NativeBattlefieldTelemetry
     private readonly Queue<BattlefieldEvent> events=new Queue<BattlefieldEvent>();
     private long sequence;
     private bool eventHookFault;
+    public Action<BattlefieldEvent>? PresentationCue {private get;set;}
 
     public NativeBattlefieldTelemetry(Assembly game,NativePlayerObservationSource source)
     {
@@ -167,8 +168,9 @@ public sealed class NativeBattlefieldTelemetry
     private void Add(string kindName,object? shot,string? owner,string? actor,string? track,string? taskId=null,GeoPoint? waypoint=null,string? deckActorId=null)
     {
         string? weaponName=shot!=null && ammo.Read(shot) is object data ? Display(name.Read(data)) : null;
-        Enqueue(new BattlefieldEvent {Kind=kindName,SimulationSeconds=source.CurrentSimulationSeconds,
-            ShotId=shot!=null ? ShotId(shot) : null,WeaponName=weaponName,LauncherId=owner,ActorId=actor,TrackId=track,TaskId=taskId,Waypoint=waypoint,DeckActorId=deckActorId});
+        var value=new BattlefieldEvent {Kind=kindName,SimulationSeconds=source.CurrentSimulationSeconds,
+            ShotId=shot!=null ? ShotId(shot) : null,WeaponName=weaponName,LauncherId=owner,ActorId=actor,TrackId=track,TaskId=taskId,Waypoint=waypoint,DeckActorId=deckActorId};Enqueue(value);
+        if(kindName is "own_unit_hit" or "own_unit_destroyed" or "weapon_launched" or "own_aircraft_took_off" or "own_aircraft_landed")PresentationCue?.Invoke(value);
     }
     private void Enqueue(BattlefieldEvent value)
     {

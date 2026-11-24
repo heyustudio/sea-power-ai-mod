@@ -125,6 +125,10 @@ function Workspace(props:{onStop:()=>void}){
   }
   const [liveMotions,setLiveMotions]=createSignal<Record<string,DisplayMotion>>();
   const [chat,setChat]=createSignal<ChatLine[]>([]);
+  const [film,setFilm]=createSignal<import('../shared/cinematic.ts').CinemaDisplay>(),[savingFilm,setSavingFilm]=createSignal(false),[filmError,setFilmError]=createSignal('');
+  async function filmPreference(enabled:boolean){setSavingFilm(true);setFilmError('');
+    try{const r=await fetch('/api/cinematic',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});if(!r.ok)throw Error();}
+    catch{setFilmError('Could not save cinematic mode.');}finally{setSavingFilm(false);}}
   const [playEnabled,setPlayEnabled]=createSignal<boolean>(),[savingPlay,setSavingPlay]=createSignal(false),[playError,setPlayError]=createSignal('');
   async function setPlay(enabled:boolean){setSavingPlay(true);setPlayError('');try{const r=await fetch('/api/play',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});if(!r.ok)throw Error();setPlayEnabled((await r.json()).enabled);}catch{setPlayError('Could not save play mode.');}finally{setSavingPlay(false);}}
   const [canLaunchGame,setCanLaunchGame]=createSignal(false),[launching,setLaunching]=createSignal(false);
@@ -206,6 +210,7 @@ function Workspace(props:{onStop:()=>void}){
       setChat(lines=>mergeChatHistory(lines,JSON.parse(e.data)));
     });events.addEventListener('chat',e=>setChat(lines=>updateChat(lines,JSON.parse(e.data),Infinity)));
     events.addEventListener('ownership',e=>setLiveOwners(JSON.parse(e.data)));
+    events.addEventListener('cinematic',e=>setFilm(JSON.parse(e.data)));
     events.onerror=()=>{historySession=undefined;batch(()=>{setStreamDown(true);clearLivePicture();});};
     void loadSettings();
     try{setLibrary(await listMatches());}catch{setNotice('Could not load local replay library.');}
@@ -264,7 +269,9 @@ function Workspace(props:{onStop:()=>void}){
           <div class="session-meta"><span class="phase" classList={{'phase-live':!streamDown()&&live().phase==='live','phase-held':streamDown()||['paused','disconnected'].includes(live().phase)}}>{streamDown()?'Companion offline':reconnecting()&&disconnected()?'Reconnecting':phaseLabel[live().phase]}</span><Show when={native()}>{n=><span><ClockButton text={liveTime(n().simulation_s)} mode={liveMode()} modes={liveModes()} onChange={changeClock}/> · {Number(n().simulation_rate.toFixed(2))}×</span>}</Show>
           <Show when={!streamDown()&&!disconnected()&&(live().description||live().briefing)}><details class="briefing" ref={initBriefing}><summary>Mission briefing</summary><div class="briefing-body"><Show when={live().description}><p>{live().description}</p></Show><Show when={live().briefing}><pre>{live().briefing}</pre></Show></div></details></Show>
        </div>
-       <Show when={showLaunch()}><button type="button" class="primary launch-game" disabled={launching()} onClick={()=>void launchGame()}>{launching()?'Requesting…':'Launch Sea Power'}</button></Show>
+        <Show when={showLaunch()}><button type="button" class="primary launch-game" disabled={launching()} onClick={()=>void launchGame()}>{launching()?'Requesting…':'Launch Sea Power'}</button></Show>
+        <Show when={film()}>{f=><div class="cinema-controls"><label class="play-switch"><input type="checkbox" checked={f().enabled} disabled={savingFilm()||streamDown()} onChange={e=>{const v=e.currentTarget.checked;e.currentTarget.checked=f().enabled;void filmPreference(v);}}/>Cinematic mode</label><Show when={f().enabled}><small>{f().connected?f().subject||'Director ready':native()?'Camera bridge unavailable':'Armed for live play'}</small></Show></div>}</Show>
+        <Show when={filmError()}><p class="inline-error" role="alert">{filmError()}</p></Show>
        <Show when={(native()?.simulation_rate??0)>10}><p class="inline-error" role="status">{native()!.simulation_rate>(live().commandRateLimit??10)
          ?`New AI orders are held above ${live().commandRateLimit??10}×. Live observations continue.`:'Experimental compression: Sea Power uses approximate physics and orders may expire faster.'}</p></Show>
         <Show when={playError()||(!disconnected()&&!streamDown()&&live().error)}><p class="inline-error" role="alert">{playError()||live().error}</p></Show>
@@ -294,7 +301,7 @@ function Workspace(props:{onStop:()=>void}){
     <Show when={page()==='settings'}><SettingsPage accent={accent()} onAccent={changeAccent} settings={settings()} choices={choices()} loadError={profileLoadError()} status={profileSaveStatus()}
       onChange={profile} onReload={()=>void loadSettings()} onRetry={()=>void autoSave.retry()}/></Show>
     <Show when={notice()}><p class="notice" role="status">{notice()}</p></Show>
-   </div></Show></aside></section>
+    </div></Show></aside></section>
     <Show when={page()==='replays'&&match()}><footer class="replay-footer"><div class="transport">
       <div class="transport-buttons" role="group" aria-label="Playback">
         <IconButton label={stepLabel('Back')} disabled={time()<=start()} onClick={()=>movePlayhead(time()-speed())}><ChevronLeft/></IconButton>

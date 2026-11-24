@@ -36,6 +36,12 @@ Start the companion first, then launch Sea Power from Steam or **Live → Launch
 
 The host keeps recording when you close the browser. Reopen the local URL to rejoin; use **Replays** to open saved matches from `.companion/matches/`. If Live shows **Reconnect**, the bridge is ready to reopen the link. If you launched the game before the companion, exit and relaunch it with the companion running.
 
+### Watch in cinematic mode
+
+Enable **Live → Cinematic mode** before or during play. The companion remembers the switch across restarts. While it is on, the director owns the 3D view: clicks, drags, zoom and camera-mode keys do not take it over. Turn the switch off to return to manual camera control, or use its in-game toggle **Ctrl+F11** (configurable in BepInEx). Camera direction also works with **Play with AI** off.
+
+Each automatic shot lasts **at least 10 real seconds**, independent of simulation speed. After the opening view, only native events motivate cuts. When several events compete, losses and hits take precedence, followed by weapon releases, takeoffs, landings and hostile platform identifications. The director keeps the best recent opportunity and holds the current view during quiet periods. The game supplies its own sound. Match recordings contain `cinematic_director` rows for proposed shots and actual camera receipts.
+
 **Update or remove:** With the game closed, run `npm run bridge -- remove --live` from the same checkout and data directory you used to install. For an update, rebuild and reinstall; for removal, also remove the companion’s Steam launch option. Keep `.companion/install.json` until removal completes. If setup reports a file collision, it found an existing loader or mod file; inspect it before changing anything. **⋯ → Stop** stops the companion without closing Sea Power.
 
 **Optional GNOME shortcut:** Run `npm run build` and `npm run desktop:install`, then open **Sea Power Commander** from the app list.
