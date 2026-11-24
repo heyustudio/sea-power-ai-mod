@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using SeaPower;
 using SeaPowerAi.Adapter.Core;
 using SeaPowerAi.Contracts;
@@ -9,15 +10,33 @@ namespace SeaPowerAi.PlayerBridge;
 
 internal sealed class CinemaCamera
 {
-    private readonly CinemaLink link;private readonly NativePlayerObservationSource source;private readonly CinemaCameraInput input=new CinemaCameraInput();
-    private int epoch=-1,consumed=-1,yielded=-1;private bool held;private ObjectBase? saved,subject;private Mode savedMode;private bool savedAttached;
+    private readonly CinemaLink link;private readonly NativePlayerObservationSource source;private readonly NativeBattlefieldTelemetry telemetry;private readonly CinemaCameraInput input=new CinemaCameraInput();
+    private readonly CinemaNativeCues native;
+    private int epoch=-1,consumed=-1,yielded=-1;private bool held;private ObjectBase? saved,subject,partner;private Mode savedMode;private bool savedAttached;
     private GeoPosition savedPosition,lastFix;private float savedDistance,savedPitch,savedYaw,cut,baseDistance,nextCheck;private int direction;private string move="",target="";
     private BattlefieldEvent? cue;
-    public CinemaCamera(CinemaLink link,NativePlayerObservationSource source){this.link=link;this.source=source;}
-    private static int Rank(string kind)=>kind switch{"own_unit_destroyed"=>6,"own_unit_hit"=>5,"weapon_launched"=>4,"own_aircraft_took_off"=>3,"own_aircraft_landed"=>2,_=>0};
+    private readonly Queue<(string Reason,string Subject,string Other,double At)> detail=new Queue<(string,string,string,double)>();
+    private readonly Dictionary<string,float> recentDetail=new Dictionary<string,float>();
+    private Dictionary<string,(bool Surface,bool Mast)> subs=new Dictionary<string,(bool,bool)>();
+    public CinemaCamera(CinemaLink link,NativePlayerObservationSource source,NativeBattlefieldTelemetry telemetry){this.link=link;this.source=source;this.telemetry=telemetry;native=new CinemaNativeCues(source,this);}
+    public bool AcceptsDetails=>held&&link.Latest?.On==true;
+    public void Detail(string reason,string actor,string other=""){
+        if(!AcceptsDetails||detail.Count>=16)return;var key=reason+":"+actor+":"+other;float now=Time.unscaledTime;
+        bool repeated=recentDetail.TryGetValue(key,out float last)&&now-last<(reason=="refuel"?12:4);
+        if(recentDetail.Count>=256)recentDetail.Clear();recentDetail[key]=now;if(!repeated)detail.Enqueue((reason,actor,other,GameTime.missionElapsedTime));
+    }
+    public void Observe(ObservationEnvelope snapshot){
+        if(!AcceptsDetails){subs.Clear();return;}var next=new Dictionary<string,(bool,bool)>();
+        try{foreach(var unit in snapshot.OwnUnits){if(unit.Kind!=UnitKind.Submarine||source.CameraSubject(snapshot.SceneGeneration,unit.ActorId) is not Submarine s||s==null||s.IsDestroyed)continue;
+            bool surface=s.IsFullySurfaced&&unit.TacticalState?.HeightMetres is double h&&h>-10;
+            bool mast=(s.isSnorkelMastOut()||s.isPeriscopeMastOut()||s.isRadarMastOut()||s.isESMMastOut())&&unit.TacticalState?.HeightMetres is double depth&&depth>-22;
+            if(subs.TryGetValue(unit.ActorId,out var prior)){if(surface&&!prior.Surface)Detail("surface",unit.ActorId);else if(mast&&!prior.Mast&&!surface)Detail("mast",unit.ActorId);}next[unit.ActorId]=(surface,mast);
+        }}catch(Exception e) when(!(e is OutOfMemoryException)){}subs=next;
+    }
+    private static int Rank(string kind)=>kind switch{"own_unit_destroyed"=>7,"own_unit_hit"=>6,"weapon_launched"=>5,"own_aircraft_took_off"=>4,"sonobuoy_deployed"=>3,"own_aircraft_landed"=>2,_=>0};
     // Called on the game thread. No native calls or selection from inside the event producer.
     public void Offer(BattlefieldEvent e){if(held&&Rank(e.Kind)>0&&(cue==null||Rank(cue.Kind)<Rank(e.Kind)))cue=e;}
-    public void Stop(bool restore){try{Release(restore);input.Stop();}catch(Exception e) when(!(e is OutOfMemoryException)){}link.Close();}
+    public void Stop(bool restore){try{Release(restore);input.Stop();}catch(Exception e) when(!(e is OutOfMemoryException)){}try{native.Stop();}catch(Exception e) when(!(e is OutOfMemoryException)){}link.Close();}
     public void Tick(long scene,BepInEx.Configuration.KeyboardShortcut shortcut){try{CinemaCameraInput.DirectorWrite=true;Update(scene,shortcut);}catch(Exception e) when(!(e is OutOfMemoryException)){
         yielded=epoch;Release(false);link.Report("shot",epoch,"Camera unavailable: "+e.GetType().Name);}finally{CinemaCameraInput.DirectorWrite=false;}}
     private void Update(long scene,BepInEx.Configuration.KeyboardShortcut shortcut){var state=link.Latest;
@@ -28,13 +47,14 @@ internal sealed class CinemaCamera
         var ui=Globals._mainGameViewModel;if(ui==null||!CameraManager.InstanceExists(false)||!RenderPosition.InstanceExists(false)){Release(false);return;}
         if(ui.RollingReplayActive)return;
         var cam=CameraManager.Instance;var rp=RenderPosition.Instance;
-        if(cam.IsRenderingPaused||GameTime.IsPaused()){cue=null;return;}
+        if(cam.IsRenderingPaused||GameTime.IsPaused()){cue=null;detail.Clear();return;}
         var now=Time.unscaledTime;
         if(!held){if(state.Shot==null||state.Shot.Id==consumed)return;
-            saved=rp.getSelectedObject();savedMode=cam.CurrentMode;savedAttached=rp.IsCameraAttachedToTarget;savedPosition=rp.CurrentGeoPosition;savedDistance=cam.getDistanceToPivot();savedPitch=-cam.getCurrentCamera().getCameraPitch();savedYaw=cam.getCameraHeading();input.Acquire();held=true;cut=-100;}
+            saved=rp.getSelectedObject();savedMode=cam.CurrentMode;savedAttached=rp.IsCameraAttachedToTarget;savedPosition=rp.CurrentGeoPosition;savedDistance=cam.getDistanceToPivot();savedPitch=-cam.getCurrentCamera().getCameraPitch();savedYaw=cam.getCameraHeading();input.Acquire();native.Start();held=true;cut=-100;}
+        if(detail.Count>0){var d=detail.Dequeue();link.Report("detail",epoch,subject:d.Subject,reason:d.Reason,at:d.At,other:d.Other);}
         var ev=cue;cue=null;
-        if(ev!=null){var id=ev.ActorId??ev.LauncherId;var reason=ev.Kind switch{"own_unit_destroyed"=>"loss","own_unit_hit"=>"impact","own_aircraft_took_off"=>"takeoff","own_aircraft_landed"=>"landing",_=>"launch"};
-            if(id!=null)link.Report("beat",epoch,subject:id,reason:reason,sequence:ev.Sequence,at:ev.SimulationSeconds);}
+        if(ev!=null){var id=ev.ActorId??ev.LauncherId;var reason=ev.Kind switch{"own_unit_destroyed"=>"loss","own_unit_hit"=>"impact","own_aircraft_took_off"=>"takeoff","own_aircraft_landed"=>"landing","sonobuoy_deployed"=>"buoy",_=>"launch"};
+            if(id!=null)link.Report("beat",epoch,subject:id,reason:reason,sequence:ev.Sequence,at:ev.SimulationSeconds,other:ev.ShotId??"");}
         // Network/Unity stalls may compress host proposals into adjacent frames. Hold from the actual native cut.
         if(state.Shot is CinemaLink.Shot shot&&shot.Id!=consumed&&now-cut>=10f){consumed=shot.Id;
             // The editor is the single cut authority; acknowledge only the view actually acquired.
@@ -50,18 +70,23 @@ internal sealed class CinemaCamera
             var aim=subject.getUnityPosition()+Vector3.up*subject.getCameraPivotHeight()-cam.getCameraUnityPosition();
             if(aim.sqrMagnitude>.000001f){var rotation=Quaternion.LookRotation(aim).eulerAngles;var pitch=Mathf.DeltaAngle(0,rotation.x);var yaw=rotation.y+direction*3;
                 if(planting)c.setPivotAngles(pitch,yaw);else c.rotateXY(Mathf.Clamp(Mathf.DeltaAngle(-c.getCameraPitch(),pitch),-8*dt,8*dt),Mathf.Clamp(Mathf.DeltaAngle(c.getCameraHeading(),yaw),-12*dt,12*dt));}}
-        else if(cam.CurrentMode==Mode.Follow&&(move=="orbit"||move=="push")){cam.getCurrentCamera().rotateXY(0,dt*ease*direction*(move=="push"?1.5f:3.5f));
+        else if(move=="pair"&&cam.CurrentMode==Mode.Follow&&partner!=null&&!partner.IsDestroyed&&!partner.IsDespawned){
+            var delta=partner.getUnityPosition()-subject.getUnityPosition();if(delta.magnitude<baseDistance*12){var c=cam.getCurrentCamera();var aim=subject.getUnityPosition()+delta*.42f+Vector3.up*subject.getCameraPivotHeight()-cam.getCameraUnityPosition();
+                if(aim.sqrMagnitude>.000001f){var angles=Quaternion.LookRotation(aim).eulerAngles;c.rotateXY(Mathf.Clamp(Mathf.DeltaAngle(-c.getCameraPitch(),Mathf.DeltaAngle(0,angles.x)),-5*dt,5*dt),Mathf.Clamp(Mathf.DeltaAngle(c.getCameraHeading(),angles.y),-8*dt,8*dt));}
+                ((FollowCamera)c).setWantedDistanceToPivot(Mathf.Max(baseDistance*2.15f,1.9f*delta.magnitude));}
+        }
+        else if(cam.CurrentMode==Mode.Follow&&(move=="orbit"||move=="push"||move=="waterline")){cam.getCurrentCamera().rotateXY(0,dt*ease*direction*(move=="orbit"?3.5f:1.5f));
             if(move=="push")((FollowCamera)cam.getCurrentCamera()).setWantedDistanceToPivot(baseDistance*Mathf.Lerp(1.55f,1.02f,Mathf.SmoothStep(0,1,t/8)));}
     }
-    private bool Frame(long scene,CinemaLink.Shot shot,float now){var id=shot.Subject;var recipe=shot.Move;var s=source.CameraSubject(scene,id);var rp=RenderPosition.Instance;var cam=CameraManager.Instance;
+    private bool Frame(long scene,CinemaLink.Shot shot,float now){var id=shot.Subject;var recipe=shot.Move;var s=shot.Reason=="weapon-follow"?telemetry.CinemaWeapon(id):source.CameraSubject(scene,id);var rp=RenderPosition.Instance;var cam=CameraManager.Instance;
         if(shot.Reason=="loss"&&(s is not ObjectBase survivor||survivor==null||survivor.IsDestroyed||survivor.IsDespawned))return Aftermath(shot);
         if(s is ObjectBase actor&&actor!=null&&!actor.IsDestroyed&&!actor.IsDespawned)rp.switchToObject(actor,false,false,false);
         else if(s is Vehicle v&&v.Side.HasValue&&v.Class.HasValue){Globals._mainGameViewModel.Map.SelectedObject.Value=v;
             if(rp.getSelectedObject()==null||rp.getSelectedObject().GetMapVehicle(Globals._playerTaskforce)!=v)return false;}
         else return false;
         var actual=rp.getSelectedObject();if(actual==null||(s is ObjectBase own&&actual!=own))return false;
-        subject=actual;target=id;cut=now;direction=shot.Direction<0?-1:1;move=recipe;baseDistance=Mathf.Max(actual.getDefaultCameraDistanceToTarget(),.002f);
-        cam.setCurrentMode(Mode.Follow,true,false);cam.setDistanceToPivot(baseDistance*(recipe=="wide"?2.8f:recipe=="push"?1.55f:1.25f));cam.getCurrentCamera().setPivotAngles(recipe=="wide"?17:9,actual.getHeading()+direction*(recipe=="wide"?105:62));
+        subject=actual;partner=recipe=="pair"&&shot.Other is string other?source.CameraSubject(scene,other) as ObjectBase:null;target=id;cut=now;direction=shot.Direction<0?-1:1;move=recipe;baseDistance=Mathf.Max(actual.getDefaultCameraDistanceToTarget(),.002f);
+        cam.setCurrentMode(Mode.Follow,true,false);cam.setDistanceToPivot(baseDistance*(recipe=="wide"?2.8f:recipe=="pair"?2.15f:recipe=="push"?1.55f:1.25f));cam.getCurrentCamera().setPivotAngles(recipe=="wide"?17:recipe=="waterline"?3:9,actual.getHeading()+direction*(recipe=="wide"?105:recipe=="pair"?90:62));
         if(recipe=="pass")cam.setCurrentMode(Mode.Flyby,true,false);else if(recipe=="trail")cam.setCurrentMode(Mode.FollowBehind,true,false);
         // Let Follow render the new pose once before Free captures the pivot (especially for distant cuts).
         link.Report("shot",epoch,(s is Vehicle?"Identified contact":actual.Name.Value)+" · "+recipe,subject:id,reason:"applied",id:shot.Id,at:GameTime.missionElapsedTime);return true;
@@ -75,7 +100,7 @@ internal sealed class CinemaCamera
         subject=null;target=shot.Subject;move="aftermath";cut=Time.unscaledTime;link.Report("shot",epoch,fix.Label+" · last position",subject:target,reason:"last_position",id:shot.Id,at:GameTime.missionElapsedTime);return true;
     }
     private static void AimAtFix(CameraManager cam,GeoPosition point){var look=point.ToUnity()-cam.getCameraUnityPosition();if(look.sqrMagnitude<.000001f)return;var rot=Quaternion.LookRotation(look).eulerAngles;cam.getCurrentCamera().setPivotAngles(Mathf.DeltaAngle(0,rot.x),rot.y);}
-    private void Release(bool restore){input.Release();consumed=-1;if(!held)return;held=false;cue=null;move="";
+    private void Release(bool restore){input.Release();consumed=-1;if(!held)return;held=false;cue=null;detail.Clear();recentDetail.Clear();subs.Clear();partner=null;move="";
         if(restore&&CameraManager.InstanceExists(false)&&RenderPosition.InstanceExists(false)){var cam=CameraManager.Instance;var rp=RenderPosition.Instance;
             if(saved!=null&&!saved.IsDestroyed&&!saved.IsDespawned)rp.switchToObject(saved,false,false,false);else rp.deselectObjectAndDetachCamera();
             cam.setCurrentMode(savedMode,true,false);if(!savedAttached){rp.detachCameraFromTarget();rp.setGlobalPosition(savedPosition,false);}if(savedDistance>0)cam.setDistanceToPivot(savedDistance);cam.getCurrentCamera().setPivotAngles(savedPitch,savedYaw);}

@@ -16,7 +16,7 @@ using SeaPowerAi.Contracts;
 namespace SeaPowerAi.PlayerBridge;
 
 /// <summary>Separately armed independent-surface bridge. No model, auto install/load/exit, AI gates or speed commands.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.9.4")]
+[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.9.5")]
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     private readonly Stopwatch lifetime=new Stopwatch();
@@ -179,6 +179,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 link.Radio?.ProjectCapabilities(capture.Observation!);
                 link.Hooks?.Capture(capture.Observation!);
                 link.Controls?.Companion?.Project(capture.Observation!);
+                link.Cinema?.Observe(capture.Observation!);
                 link.Mailbox.Publish(capture);
             }
             else if (link.Selected || capture.State==CaptureState.Fault) {link.CaptureFault=capture.Fault;StopMain(link,capture.ReasonCode);DrainStopping(link);}
@@ -342,7 +343,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             if (link.Controls!=null) link.Controls.Companion=new NativeCompanionOrders(game,link.Source);
             var battlefield=link.Controls==null ? null : new NativeBattlefieldTelemetry(game,link.Source);
             if(companionRoot!=null&&linkDirectory!=null&&battlefield!=null){try{
-                link.Cinema=new CinemaCamera(new CinemaLink(linkDirectory,wireSession),link.Source);battlefield.PresentationCue=link.Cinema.Offer;
+                link.Cinema=new CinemaCamera(new CinemaLink(linkDirectory,wireSession),link.Source,battlefield);battlefield.PresentationCue=link.Cinema.Offer;
+                battlefield.PresentationIntercept=(actor,track)=>link.Cinema.Detail("intercept",actor,track);
             }catch(Exception e) when(!(e is OutOfMemoryException)){Logger.LogWarning("cinematic_bindings_unavailable");}}
             if (briefing || battlefield!=null) link.Hooks=new NativeBattlefieldHooks(game,battlefield,link.Navigation,
                 Environment.GetEnvironmentVariable("SPAI_SURFACE_DISMISS_MISSION_POPUPS")=="yes",companionRoot!=null?new NativeLandingObservation(game,link.Source):null,

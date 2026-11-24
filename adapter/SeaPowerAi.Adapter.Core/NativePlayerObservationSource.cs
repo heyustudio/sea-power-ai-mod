@@ -287,6 +287,8 @@ public sealed class NativePlayerObservationSource
     }
 
     internal object? ControlledSide => activeSide!=null && ReferenceEquals(activeSide,player.Read()) ? activeSide : null;
+    public string? CinemaActorId(object actor)=>CurrentOwnActorId(actor);
+    public string? CinemaTrackId(object? vehicle)=>AdmittedTrackId(vehicle);
     // Presentation receives the map entry; only the game's normal selection handler resolves its 3D subject.
     public object? CameraSubject(long scene,string id)
     {

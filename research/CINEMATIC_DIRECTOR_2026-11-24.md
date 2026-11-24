@@ -6,7 +6,21 @@ Tracking: [cinematic mode #129](https://github.com/heyustudio/sea-power-ai-mod/i
 
 **Current verification:** the camera-only editor proposed 37 and 20 shots over two Guam recordings (1,529 and 837 snapshots, one wall-second tick per snapshot). Neither edit contained an interval shorter than 10 seconds. The second retained the loss of Halsey and its last admitted position through the hold. In an isolated live Guam probe with the director filming Texas in Free mode, native requests to switch to Andersen AFB and enter Flyby left both the subject and mode unchanged. After switching Cinematic mode off in the companion, both requests succeeded.
 
-The designs and measurements below document earlier iterations (through bridge 0.9.2), including the retired speech and caption experiment.
+### Native shot expansion (bridge 0.9.5)
+
+| Shot | Evidence and limits |
+|---|---|
+| Observer, then contact | `SensorUtils.CheckClassificationOrIdentification` writes `ClassInformation` through `ForceID` or the explicit no-metadata override. A successful insert from an owned observer is a spectator-only cue for an already admitted track; the host waits for a new hostile identification on the player plot. The disguise-only writer is excluded. Without an unambiguous exact cue, choose a single recent local owned observer only when detections were not truncated; otherwise film the contact. Reveal only if still admitted after the hold. |
+| Deck approach and landing | `Approach.onEnter` enters the deck approach state; the helicopter and VTOL landing states have their own entry paths. Record the exact owned receiver and host from the flight deck task. Frame the deck and include the aircraft if close enough. A corresponding rollout doesn't cut away from a deck shot already in place. |
+| Buoy line | The existing `sonobuoy_deployed` event records actual deployment, not a waypoint or requested launch. Repeated drops by one aircraft are grouped until a 75-wall-second quiet gap; this is editorial, not inferred task identity. |
+| Missile and defender | A departure can lead to trailing the exact owned missile only while it is still in flight. The bridge checks its live side registry, launch status, and launcher ownership. `Blastzone.OnHitWeapon` plus a new destruction indication ties an intercepted track to the launcher of the owned shot; the host also requires a reported hostile missile track. This does not claim coverage of every CIWS interception or infer a defender from the nearest ship. |
+| Waterline | Stock `Submarine.IsFullySurfaced` checks completion of the surfacing sequence. Actual mast-out flags come from the native sensor/snorkel update in its deployed state. Require a near-surface reported height and a transition from a previous observation; an admitted depth or sensor order is not a camera cue. |
+| Tanker | `SupplySystem.TransferAerialFuel` returns the amount accepted by the receiver and consumed by the supply system; stock `RefuelTask.OnUpdate` calls it only when tightly at station. Require a positive result and both exact owned actors. Group continuous transfer, not every positive update. |
+| Formation | Require `on_station: false` → `true` in the same known native formation, sustained for three wall seconds on fresh observations. This quiet beat loses to visible action. |
+
+New hooks only emit camera cues on the presentation connection; the commander report and order boundary are unchanged. The ten-second hold applies to both an observer reveal and a missile follow-up. Checked against installed-build IL and offline fixtures; the long-lived replay snapshots exercise buoy grouping, follow-up, and station shots, but do not validate native hooks or live framing.
+
+The remaining designs and measurements below document earlier iterations (through bridge 0.9.2), including the retired speech and caption experiment.
 
 ## What the research establishes
 

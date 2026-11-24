@@ -24,6 +24,7 @@ public sealed class NativeBattlefieldTelemetry
     private long sequence;
     private bool eventHookFault;
     public Action<BattlefieldEvent>? PresentationCue {private get;set;}
+    public Action<string,string>? PresentationIntercept {private get;set;}
 
     public NativeBattlefieldTelemetry(Assembly game,NativePlayerObservationSource source)
     {
@@ -170,7 +171,7 @@ public sealed class NativeBattlefieldTelemetry
         string? weaponName=shot!=null && ammo.Read(shot) is object data ? Display(name.Read(data)) : null;
         var value=new BattlefieldEvent {Kind=kindName,SimulationSeconds=source.CurrentSimulationSeconds,
             ShotId=shot!=null ? ShotId(shot) : null,WeaponName=weaponName,LauncherId=owner,ActorId=actor,TrackId=track,TaskId=taskId,Waypoint=waypoint,DeckActorId=deckActorId};Enqueue(value);
-        if(kindName is "own_unit_hit" or "own_unit_destroyed" or "weapon_launched" or "own_aircraft_took_off" or "own_aircraft_landed")PresentationCue?.Invoke(value);
+        if(kindName is "own_unit_hit" or "own_unit_destroyed" or "weapon_launched" or "own_aircraft_took_off" or "own_aircraft_landed" or "sonobuoy_deployed")PresentationCue?.Invoke(value);
     }
     private void Enqueue(BattlefieldEvent value)
     {
@@ -228,6 +229,14 @@ public sealed class NativeBattlefieldTelemetry
         string? track=Track(target,side);
         Add("weapon_hit",shot,owner,null,track);
         if (track!=null) RecordContactDestruction(track,shot,owner);
+        if(track!=null)PresentationIntercept?.Invoke(owner,track);
+    }
+
+    public object? CinemaWeapon(string id)
+    {
+        if(source.ControlledSide is not object side||weapons.Read(side) is not IList list)return null;
+        for(int i=0;i<Math.Min(256,list.Count);i++)if(list[i] is object shot&&weapon.IsInstanceOfType(shot)&&ShotId(shot)==id&&(bool)launched.Read(shot)!&&!DestructionReported(shot)&&launcher.Read(shot) is object actor&&source.CurrentOwnActorId(actor)!=null)return shot;
+        return null;
     }
 
     private void RecordContactDestruction(string track,object? shot=null,string? owner=null)

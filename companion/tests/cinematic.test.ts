@@ -29,6 +29,38 @@ test('paused and obsolete cues do not become a post-pause montage',()=>{
   s.simulation_rate=0;s.battlefield_events=[{sequence:2,kind:'own_unit_hit',actor_id:'ship'}];assert.equal(e.observe(s,30),undefined);
   s.simulation_rate=1;assert.equal(e.observe(s,50),undefined);
 });
+test('confirmed identification starts on the attributed observer, then reveals only a still-viewable track',()=>{
+  const s=frame(),e=new FilmEditor();e.observe(s,0);e.detail('air','identification','track-3',10);
+  const c=contact();s.contacts=[c];const detective=e.observe(s,11)!;assert.equal(detective.subject,'air');assert.equal(detective.other,'track-3');e.applied(detective.id,12);
+  assert.equal(e.observe(s,21.99),undefined);assert.equal(e.observe(s,22)?.subject,'track-3');
+  const ambiguous=new FilmEditor();s.contacts=[];ambiguous.observe(s,0);
+  ambiguous.detail('air','identification','track-3',10);ambiguous.detail('ship','identification','track-3',10.5);s.contacts=[c];assert.equal(ambiguous.observe(s,11)?.subject,'track-3');
+  const local=new FilmEditor();s.contacts=[];local.observe(s,0);s.contacts=[{...c,details:{...c.details,detections:[{observer_actor_id:'air',source:'local',age_sim_s:1}]}}];assert.equal(local.observe(s,12)?.subject,'air');
+  s.contacts=[];assert.equal(local.observe(s,22),undefined);
+});
+test('look through the deck or tanker to the exact owned aircraft and reject absent/unknown participants',()=>{
+  const s=frame(),e=new FilmEditor();e.observe(s,0);
+  assert.equal(e.detail('ship','approach','not-admitted',10),undefined);
+  const approach=e.detail('ship','approach','air',11)!;assert.equal(approach.move,'pair');assert.equal(approach.other,'air');
+  s.battlefield_events=[{sequence:1,kind:'own_aircraft_landed',actor_id:'air'}];assert.equal(e.observe(s,12),undefined);
+  assert.equal(e.detail('ship','refuel','air',13),undefined);const transfer=e.observe(s,21)!;assert.equal(transfer.reason,'refuel');assert.equal(transfer.other,'air');
+  assert.equal(e.detail('ship','intercept','track-20',31),undefined);s.contacts=[{...contact(),track_id:'track-20',details:{reported_type:'missile',track_state:1}}];e.observe(s,31);
+  assert.equal(e.detail('ship','intercept','track-20',32)?.subject,'ship');
+});
+test('one shot per buoy line, keep a launched missile only while still in flight, and let impacts win',()=>{
+  const s=frame(),e=new FilmEditor();e.observe(s,0);
+  assert.equal(e.native('air','buoy',10,1)?.reason,'buoy');assert.equal(e.native('air','buoy',30,2),undefined);assert.equal(e.native('air','buoy',70,3),undefined);
+  assert.equal(e.native('ship','launch',80,4,'shot-11')?.subject,'ship');s.own_weapons_in_flight=[{shot_id:'shot-11',launcher_id:'ship',weapon_type:'SAM'}];
+  assert.equal(e.observe(s,90)?.reason,'weapon-follow');
+  assert.equal(e.native('ship','launch',130,5,'shot-12')?.reason,'launch');s.own_weapons_in_flight=[{shot_id:'shot-12',launcher_id:'ship',weapon_type:'SAM'}];
+  assert.equal(e.native('air','impact',134,6),undefined);assert.equal(e.observe(s,140)?.reason,'impact');
+  const gone=new FilmEditor();gone.observe(s,0);gone.native('ship','launch',10,1,'shot-12');s.own_weapons_in_flight=[];assert.equal(gone.observe(s,20),undefined);
+});
+test('physical submarine cues and stable station arrival remain below immediate visible action',()=>{
+  const s=frame(),e=new FilmEditor();s.own_units.push({kind:2,actor_id:'sub'});s.own_units[0].tactical_state={on_station:false,formation_id:'formation-1'};e.observe(s,0);
+  s.own_units[0]={...s.own_units[0],tactical_state:{on_station:true,formation_id:'formation-1'}};assert.equal(e.observe(s,8),undefined);assert.equal(e.observe(s,10),undefined);assert.equal(e.observe(s,11)?.reason,'station');
+  assert.equal(e.detail('sub','mast','',21)?.move,'waterline');assert.equal(e.detail('sub','surface','',22),undefined);assert.equal(e.observe(s,31)?.reason,'surface');
+});
 test('legacy settings restore only the camera switch; chat has no director listener or output',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'cinema-settings-'));const live=new EventEmitter() as LiveSession;const host=()=>new Cinematic(live,dir);
   try{const f=join(dir,'cinematic.json');await writeFile(f,JSON.stringify({enabled:true,voices:true,captions:true}));const first=host();await first.start();assert.deepEqual(first.display(),{enabled:true,connected:false,subject:''});assert.equal(live.listenerCount('chat'),0);
