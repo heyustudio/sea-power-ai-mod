@@ -33,6 +33,16 @@ internal static class CinemaFramingChecks
         Check(close.At(0)>close.At(4)&&close.At(4)>close.At(10)&&close.At(10)==close.At(90),"Close on the bow once, then hold");
         Check(wide.At(0)<wide.At(4)&&wide.At(4)<wide.At(10)&&wide.At(10)==wide.At(90),"Let the wake open out and settle");
         Check(CinemaFraming.Lens.For("tracking").At(0)==CinemaFraming.Lens.For("tracking").At(9),"Tracking scale comes from the camera position");
+        foreach(var move in new[]{"bow-escort","wingman"}){
+            var lens=CinemaFraming.Lens.For(move);Check(lens.Stabilized&&lens.At(0)<=12&&lens.At(0)==lens.At(30),"Riding platform holds a long lens with all native shake suppressed");
+            static (double Ahead,double Across,double Up) Eye((float Yaw,float Pitch,float Distance) p){double yaw=p.Yaw*Math.PI/180,pitch=p.Pitch*Math.PI/180,r=p.Distance*Math.Cos(pitch);
+                return (-r*Math.Cos(yaw),-r*Math.Sin(yaw),p.Distance*Math.Sin(pitch));}
+            var start=Eye(CinemaFraming.Tracking(move,0,1));var mid=Eye(CinemaFraming.Tracking(move,8,1));var endEye=Eye(CinemaFraming.Tracking(move,16,1));var mirror=Eye(CinemaFraming.Tracking(move,16,-1));
+            Check((move=="bow-escort"?start.Ahead>2:start.Ahead< -6)&&start.Across<0,"Forward bow and aft wingman stations both start off-axis");
+            Check(Math.Abs(start.Ahead-endEye.Ahead)<.00001&&Math.Abs(start.Up-endEye.Up)<.00001&&endEye.Across<mid.Across&&mid.Across<start.Across&&start.Across-endEye.Across>.8,"Track sideways with parallax, not a pivot-only pan, dolly or bob");
+            Check(Math.Abs(endEye.Across+mirror.Across)<.00001&&CinemaFraming.Tracking(move,16,1)==CinemaFraming.Tracking(move,30,1),"Slide is mirrored and settles at the end");
+        }
+        Check(!CinemaFraming.Lens.For("fly-by").Stabilized&&!CinemaFraming.Lens.For("tracking").Stabilized,"Shake suppression belongs only to the stable platform cuts");
         var fastPass=CinemaFraming.Lens.For("fly-by",3);var slowPass=CinemaFraming.Lens.For("fly-by",9);
         Check(fastPass.At(0)>fastPass.At(1)&&fastPass.At(3)<slowPass.At(3)&&fastPass.At(3)==10&&slowPass.At(9)==slowPass.At(30)&&slowPass.At(30)==10,"Zoom in to maximum telephoto by the crossing, then hold through departure");
         var stock=CinemaFraming.Lens.For("pass");Check(stock.At(0)==25&&stock.At(1)>stock.At(3)&&stock.At(30)==10,"Stock Flyby also pulls into a long lens");

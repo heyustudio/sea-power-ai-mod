@@ -2,13 +2,14 @@ import type {FilmBeat,Move} from '../shared/cinematic.ts';
 
 export type Profile='surface'|'air'|'helo'|'sub'|'fixed';
 type Seen=Move|'aftermath';
-const roster:Record<Profile,Move[]>={surface:['hull-close','wake','deck-rake','overhead','sail-by','bow','wide'],air:['fly-by','overhead','tracking','underside','trail','pass'],helo:['tracking','wide','trail'],sub:['orbit','underside','wide'],fixed:['orbit','push']};
+const roster:Record<Profile,Move[]>={surface:['hull-close','wake','bow-escort','deck-rake','overhead','sail-by','bow','wide'],air:['fly-by','wingman','overhead','tracking','underside','trail','pass'],helo:['tracking','wide','trail'],sub:['orbit','underside','wide'],fixed:['orbit','push']};
 export function elevationFits(move:'overhead'|'underside',profile:Profile|undefined,heightM?:number){
   if(move==='overhead')return profile==='surface'||profile==='air';
   return Number.isFinite(heightM)&&(profile==='air'?heightM!>0:profile==='sub'&&heightM!<0);
 }
 const family=(m:Seen)=>{
   if(m==='overhead'||m==='underside')return 'vertical';
+  if(m==='bow-escort'||m==='wingman')return 'platform';
   if(['deck-rake','hull-close','tracking','bow','push'].includes(m))return 'close';
   if(['fly-by','sail-by','pass'].includes(m))return 'pass';
   if(['wide','wake','launch-wide','aftermath','pair'].includes(m))return 'context';return m;
@@ -22,7 +23,7 @@ export function framing(reason:FilmBeat,profile:Profile|undefined,wallKnots:numb
   else if(reason==='opening')choices=ship?['wake','wide']:air||helo?['tracking','trail']:['wide'];
   else if(reason==='arrival')choices=ship?['sail-by','deck-rake','overhead','wake','hull-close']:air?['tracking','fly-by','overhead','trail']:helo?['wide','tracking']:['wide'];
   else if(reason==='reveal'||reason==='identification')choices=ship?['hull-close','deck-rake','sail-by','bow']:air||helo?['tracking','trail']:['orbit','wide'];
-  else if(reason==='station'&&ship)choices=['wake','overhead','wide'];
+  else if(reason==='station'&&(ship||air))choices=ship?['bow-escort','wake','overhead','wide']:['wingman','tracking','wide'];
   else if(reason==='impact'&&ship)choices=['hull-close','deck-rake','wide'];
   else if(reason==='landing'&&partner)choices=['pair'];
   else if(reason==='buoy'||reason==='takeoff'||reason==='landing'){
@@ -30,6 +31,7 @@ export function framing(reason:FilmBeat,profile:Profile|undefined,wallKnots:numb
   }
   if(ship&&wallKnots!==undefined&&wallKnots<4)choices=choices.filter(m=>m!=='wake'&&m!=='sail-by');
   if(air&&wallKnots!==undefined&&(wallKnots<40||wallKnots>1800))choices=choices.filter(m=>m!=='fly-by');
+  if(air&&!(Number.isFinite(heightM)&&heightM!>0))choices=choices.filter(m=>m!=='wingman');
   choices=choices.filter(m=>(m!=='overhead'&&m!=='underside')||(elevationFits(m,profile,heightM)&&!history.some(h=>family(h)==='vertical')));
   if(!choices.length)return 'wide';
   const score=(m:Move,i:number)=>i+history.reduce((n,seen,j)=>n+(m===seen?12:family(m)===family(seen)?3:0)/(j+1),0);
