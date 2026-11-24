@@ -20,6 +20,8 @@ That form reads just the named recording and serves a compact projection in memo
 
 ## Try a comparison
 
+For a scale comparison, store **wake** on a surface ship, then try **hull-close** or **deck-rake** at the same instant. Both use a planted Free camera scaled to the proxy hull; `deck-rake` holds its lens and pans its aim aft. Start with neutral trims.
+
 1. In **Follow director edit**, select a cut and **Play**. The labels show its reason, applied preview profile, shot age, lens angle, simulation timestamp and recorded rate. **Recorded event** jumps to the snapshot where a native event was first observed, including events that didn't win a cut.
 2. Choose a subject and profile to switch to **Manual audition**. Scrub to plant the shot at another instant. Select the second subject for `pair`. Adjust lens offset, distance, camera height, side or near-pass shake. **Replay shot** returns to its start; **Loop shot** repeats the cut (up to 30 seconds in manual).
 3. Pause, **Store A**, adjust the framing, **Store B**. Recall either to compare with its stored subject, time, shot origin and trims. Takes stay in the current segment and browser tab; editing them doesn't change production settings.

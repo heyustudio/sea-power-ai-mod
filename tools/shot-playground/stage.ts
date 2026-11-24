@@ -7,7 +7,8 @@ import type {CinemaShot} from '../../companion/shared/cinematic.ts';
 
 export type Move=CinemaShot['move']|'aftermath';
 type Pass={placement:Record<string,number[]>;lenses:number[][]};
-export type Curves={step:number;poses:Partial<Record<Move,number[][]>>;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>};
+type Detail={Ahead:number;Across:number;Height:number;LookHeight:number;aim:number[]};
+export type Curves={step:number;poses:Partial<Record<Move,number[][]>>;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;detailTravel:number;detailClearance:number};
 export type Tuning={side:number;distance:number;zoom:number;elevation:number;shake:boolean};
 const size:Record<Domain,number>={surface:126,aircraft:15,helicopter:20,submarine:74,land:68,missile:4.5,torpedo:5,unknown:8};
 const meshes:Partial<Record<Domain,string>>={surface:'Watercraft.Frigate',aircraft:'FixedWing.A-7',helicopter:'Rotorcraft.UH-60',submarine:'Watercraft.Project 877',missile:'Core.Missile',torpedo:'Core.Torpedo'};
@@ -56,9 +57,16 @@ export class Stage{
     const sampleCurve=(values:number[])=>{const at=T.MathUtils.clamp(t/this.curve.step,0,values.length-1),i=Math.floor(at);return T.MathUtils.lerp(values[i],values[Math.min(i+1,values.length-1)],at-i);};
     let pass=this.curve.passes[move],placement=pass?.placement[Math.round(Math.abs(startKnots)*rate)];
     if(pass&&!placement){move=move==='fly-by'?'trail':'wide';pass=undefined;}
-    let fov=sampleCurve(this.curve.lenses[move]);const head=target.heading??0;
-    if(pass&&placement){const [ahead,across,lead]=placement,h=anchor.heading??head;
-      this.camera.position.copy(local(anchor,target)).addScaledVector(forward(h),ahead*NM).addScaledVector(forward(h+90),sign*across*NM*knobs.distance);
+    const head=target.heading??0;let detail=this.curve.details[move];
+    if(detail){const h=anchor.heading??head;
+      this.camera.position.copy(local(anchor,target)).addScaledVector(forward(h),len*detail.Ahead).addScaledVector(forward(h+90),len*detail.Across*sign*knobs.distance);
+      if(target.domain!=='surface'||Math.abs(startKnots)*rate*.514444>len*this.curve.detailTravel||Math.hypot(this.camera.position.x,this.camera.position.z)<len*this.curve.detailClearance){move='bow';detail=undefined;}
+    }
+    let fov=sampleCurve(this.curve.lenses[move]);
+    if(detail){this.camera.position.y=Math.max(4,(anchor.height??0)+len*detail.Height+knobs.elevation);
+      focus.y=(target.height??0)+len*detail.LookHeight;focus.addScaledVector(forward(head),len*sampleCurve(detail.aim));
+    }else if(pass&&placement){const [ahead,across,lead]=placement,h=anchor.heading??head;
+      this.camera.position.copy(local(anchor,target)).addScaledVector(forward(h),ahead*NM).addScaledVector(forward(h+90),-sign*across*NM*knobs.distance);
       this.camera.position.y=Math.max(move==='fly-by'?45.7:8.5,(anchor.height??0)+(move==='fly-by'?-19.8:8.2))+knobs.elevation;
       focus.addScaledVector(forward(head),lead*NM);
       const crossing=T.MathUtils.clamp(2*ahead*3600/Math.max(1,Math.abs(startKnots)*rate),0,40),i=Math.floor(crossing);
