@@ -29,6 +29,21 @@ test('paused and obsolete cues do not become a post-pause montage',()=>{
   s.simulation_rate=0;s.battlefield_events=[{sequence:2,kind:'own_unit_hit',actor_id:'ship'}];assert.equal(e.observe(s,30),undefined);
   s.simulation_rate=1;assert.equal(e.observe(s,50),undefined);
 });
+test('confirmed waypoint and final-waypoint arrivals can end a quiet shot after its hold',()=>{
+  for(const kind of ['waypoint_arrived','final_waypoint_reached']){
+    const s=frame(),e=new FilmEditor(),opening=e.observe(s,0)!;e.applied(opening.id,0.5);
+    s.battlefield_events=[{sequence:1,kind,actor_id:'air'}];assert.equal(e.observe(s,7),undefined);assert.equal(e.observe(s,10.49),undefined);
+    const arrival=e.observe(s,10.5);assert.equal(arrival?.subject,'air');assert.equal(arrival?.reason,'arrival');assert.equal(arrival?.move,'trail');
+    s.battlefield_events.push({sequence:2,kind,actor_id:'air'});assert.equal(e.observe(s,60),undefined);
+  }
+});
+test('arrival never interrupts higher-priority action or substitutes an unconfirmed route finish for arrival',()=>{
+  const s=frame(),e=new FilmEditor();e.observe(s,0);
+  s.battlefield_events=[{sequence:1,kind:'waypoint_finished_unconfirmed',actor_id:'air'},{sequence:2,kind:'attack_waypoint_triggered',actor_id:'air'}];
+  assert.equal(e.observe(s,10),undefined);
+  s.battlefield_events.push({sequence:3,kind:'waypoint_arrived',actor_id:'air'},{sequence:4,kind:'weapon_launched',launcher_id:'ship'});
+  assert.equal(e.observe(s,12)?.reason,'launch');assert.equal(e.observe(s,30),undefined);
+});
 test('confirmed identification starts on the attributed observer, then reveals only a still-viewable track',()=>{
   const s=frame(),e=new FilmEditor();e.observe(s,0);e.detail('air','identification','track-3',10);
   const c=contact();s.contacts=[c];const detective=e.observe(s,11)!;assert.equal(detective.subject,'air');assert.equal(detective.other,'track-3');e.applied(detective.id,12);
