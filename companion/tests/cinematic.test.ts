@@ -28,13 +28,13 @@ test('visible action wins regardless of event order, including a release no long
   for(const rows of [batch,[...batch].reverse()]){const s=frame(),e=new FilmEditor();e.observe(s,0);s.contacts=[contact()];s.battlefield_events=rows.map((v,i)=>({...v,sequence:i+1}));
     assert.equal(e.observe(s,3.2),undefined);const shot=e.observe(s,5)!;assert.equal(shot.subject,'ship');assert.equal(shot.move,'launch-wide');assert.equal(shot.reason,'launch');assert.equal(e.observe(s,25),undefined);}
 });
-test('fresh takeoff uses the right rear bridge view; duplicate direct/snapshot observations do not recut',()=>{
+test('fresh takeoff uses the right-rear follow; duplicate direct/snapshot observations do not recut',()=>{
   const s=frame(),e=new FilmEditor();e.observe(s,0);assert.equal(e.observe(s,70),undefined);
   const pass=e.native('air','takeoff',71,4,'ship')!;assert.deepEqual([pass.subject,pass.other,pass.move,pass.direction],['air','ship','departure-right',-1]);
   s.battlefield_events=[{sequence:4,kind:'own_aircraft_took_off',actor_id:'air'}];assert.equal(e.observe(s,72),undefined);assert.equal(e.native('air','takeoff',90,4),undefined);
   s.contacts=[contact()];const reveal=e.observe(s,91)!;assert.equal(reveal.reason,'identification');assert.equal(reveal.subject,'track-3');
 });
-test('distinct takeoffs rotate acquired bridge, Flyby and chase views across intervening cuts',()=>{
+test('distinct takeoffs rotate acquired deck-style follow, Flyby and chase views across intervening cuts',()=>{
   for(const hostKind of [1,5]){
     const s=frame(),e=new FilmEditor();s.own_units[0].kind=hostKind;
     for(let i=0;i<4;i++)s.own_units.push({actor_id:`plane-${i}`,kind:3});

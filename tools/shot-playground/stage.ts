@@ -9,7 +9,7 @@ import type {CinemaShot,MotionKeys} from '../../companion/shared/cinematic.ts';
 export type Move=CinemaShot['move']|'aftermath';
 type Pass={placement:Record<string,number[]>;lenses:number[][]};
 type Detail={Ahead:number;Across:number;Height:number;LookHeight:number;aim:number[]};
-export type Curves={step:number;poses:Partial<Record<Move,number[][][]>>;pans:Partial<Record<Move,number[][][][]>>;departure:number[];holdBearing:Move[];cantLimit:Record<Move,number>;motionLead:number;motionPeriod:number;pairReach:number;pairStandoff:number;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;shakeGain:number[];platforms:Move[];detailTravel:number;detailClearance:number};
+export type Curves={step:number;poses:Partial<Record<Move,number[][][]>>;pans:Partial<Record<Move,number[][][][]>>;holdBearing:Move[];cantLimit:Record<Move,number>;motionLead:number;motionPeriod:number;pairReach:number;pairStandoff:number;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;shakeGain:number[];lengthScaled:Move[];detailTravel:number;detailClearance:number};
 export type Tuning={side:number;distance:number;zoom:number;elevation:number;shake:boolean};
 const size:Record<Domain,number>={surface:126,aircraft:15,helicopter:20,submarine:74,land:68,missile:4.5,torpedo:5,unknown:8};
 const meshes:Partial<Record<Domain,string>>={surface:'Watercraft.Frigate',aircraft:'FixedWing.A-7',helicopter:'Rotorcraft.UH-60',submarine:'Watercraft.Project 877',missile:'Core.Missile',torpedo:'Core.Torpedo'};
@@ -52,13 +52,13 @@ export class Stage{
     g.translate(-(box.min.x+box.max.x)/2,0,-(box.max.z+box.min.z)/2);g.scale(k,k,k);g.computeVertexNormals();this.geo.set(d,g);this.loaded.add(d);for(const p of parts)p.dispose();this.redraw();
   }catch{/* The procedural proxy remains available offline. */}}
   clear(){for(const mesh of this.fleet.values())this.world.remove(mesh);this.fleet.clear();this.paths.visible=false;this.renderer.render(this.world,this.camera);}
-  draw(scene:Scene,frame:ReturnType<typeof sample>,target:Actor,anchor:Actor,move:Move,side:number,t:number,rate:number,startKnots:number,partner:Actor|undefined,partnerAtCut:Actor|undefined,knobs:Tuning,keys:MotionKeys){
+  draw(scene:Scene,frame:ReturnType<typeof sample>,target:Actor,anchor:Actor,move:Move,side:number,t:number,rate:number,startKnots:number,partner:Actor|undefined,knobs:Tuning,keys:MotionKeys){
     const seen=new Set<string>();for(const a of frame.actors){const p=local(a,target);if(p.length()>90000)continue;seen.add(a.id);let mesh=this.fleet.get(a.id);
       if(!mesh){mesh=new T.Mesh();this.world.add(mesh);this.fleet.set(a.id,mesh);}mesh.geometry=this.geo.get(a.domain)!;mesh.material=a.estimated?this.estimate:this.actors;mesh.position.copy(p);mesh.rotation.set((a.climb??0)*rad,-(a.heading??0)*rad,0,'YXZ');}
     for(const [id,mesh] of this.fleet)if(!seen.has(id)){this.world.remove(mesh);this.fleet.delete(id);}
     const len=size[target.domain],base=len*1.28,pivot=target.domain==='surface'?len*.05:target.domain==='land'?len*.09:0;
-    if(move==='landing-deck'&&partner?.domain!=='surface')move='approach-left';
-    const focus=new T.Vector3(0,(target.height??0)+pivot,0);const sign=(move==='approach-left'?1:move==='departure-right'?-1:side)*knobs.side;
+    if((move==='departure-right'||move==='landing-deck')&&target.domain!=='aircraft')move='tracking';
+    const focus=new T.Vector3(0,(target.height??0)+pivot,0);const sign=(move==='approach-left'?1:move==='departure-right'||move==='landing-deck'?-1:side)*knobs.side;
     const sampleCurve=(values:number[])=>{const at=T.MathUtils.clamp(t/this.curve.step,0,values.length-1),i=Math.floor(at);return T.MathUtils.lerp(values[i],values[Math.min(i+1,values.length-1)],at-i);};
     const motionT=t*keys.pace,take=keys.path;
     const poseAt=(m:Move)=>{const takes=this.curve.poses[m];if(!takes)return;const rows=takes[take],{motionLead,motionPeriod,step}=this.curve;
@@ -79,16 +79,7 @@ export class Stage{
     }
     const fixedBearing=this.curve.holdBearing.includes(move),bearing=fixedBearing?(anchor.heading??0):head;
     let fov=sampleCurve(this.curve.lenses[move]);
-    if(move==='landing-deck'&&partner){const h=partner.heading??0;
-      this.camera.position.copy(local(partner,target)).addScaledVector(forward(h),.10*size.surface).addScaledVector(forward(h+90),.10*size.surface);
-      this.camera.position.y+=.11*size.surface+knobs.elevation;
-    }else if(move==='departure-right'){const [aft,right,up]=this.curve.departure,h=anchor.heading??head;
-      const eye=forward(h).multiplyScalar(-aft*len*knobs.distance).addScaledVector(forward(h+90),-sign*right*len);eye.y=up*len+knobs.elevation;
-      if(partner&&partnerAtCut){const rel=local(anchor,partnerAtCut);rel.y-=(partnerAtCut.height??0);
-        if(partner.domain==='surface'){const hull=size.surface;eye.copy(forward(h)).multiplyScalar(Math.min(-.12*hull,rel.dot(forward(h))-2*len)*knobs.distance).addScaledVector(forward(h+90),-sign*.12*hull);eye.y=.11*hull+knobs.elevation;}
-        else eye.add(rel);eye.applyAxisAngle(new T.Vector3(0,1,0),-wrap((partner.heading??0)-(partnerAtCut.heading??0))*rad).add(local(partner,target));}
-      else eye.add(local(anchor,target));this.camera.position.copy(eye);this.camera.position.y=Math.max(6,eye.y);
-    }else if(detail){this.camera.position.y=Math.max(4,(anchor.height??0)+len*detail.Height+knobs.elevation);
+    if(detail){this.camera.position.y=Math.max(4,(anchor.height??0)+len*detail.Height+knobs.elevation);
       focus.y=(target.height??0)+len*detail.LookHeight;focus.addScaledVector(forward(head),len*sampleCurve(detail.aim));
     }else if(pass&&placement){const [ahead,across,lead]=placement,h=anchor.heading??head;
       this.camera.position.copy(local(anchor,target)).addScaledVector(forward(h),ahead*NM).addScaledVector(forward(h+90),-sign*across*NM*knobs.distance);
@@ -98,7 +89,7 @@ export class Stage{
       fov=T.MathUtils.lerp(sampleCurve(pass.lenses[i]),sampleCurve(pass.lenses[Math.min(40,i+1)]),crossing-i);
     }else{
       let yaw=head+sign*62,pitch=9,distance=base*1.25;const pose=poseAt(move);
-      if(pose){yaw=bearing+sign*pose[0];pitch=pose[1];distance=(this.curve.platforms.includes(move)?len:base)*pose[2];
+      if(pose){yaw=bearing+sign*pose[0];pitch=pose[1];distance=(this.curve.lengthScaled.includes(move)?len:base)*pose[2];
         if(move==='weapon-pass'||move==='weapon-chase')pitch=T.MathUtils.clamp(pitch-(target.climb??0),-70,70);
         if(move==='pair'&&partner){const delta=local(partner,target);delta.y-=target.height??0;const span=delta.length();if(span<base*this.curve.pairReach)distance=Math.max(distance,this.curve.pairStandoff*span);}}
       else if(move==='wide'||move==='aftermath'||move==='pass'){pitch=move==='pass'?5:17;yaw=(anchor.heading??0)+sign*105;distance=base*(move==='pass'?5:2.8);}

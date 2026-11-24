@@ -41,11 +41,12 @@ public static class CinemaFraming
     public static bool CanPlantDetail(float lengthM,float wallKnots)=>lengthM>=DetailMinLength&&lengthM<=DetailMaxLength&&Math.Abs(wallKnots)*.514444f<=lengthM*DetailTravelPerSecond;
 
     public static bool IsStablePlatform(string move)=>move is "bow-escort" or "wingman";
-    public static bool HoldsBearing(string move)=>move is "overhead" or "underside";
+    public static bool IsDeckFollow(string move)=>move is "departure-right" or "landing-deck";
+    public static bool UsesSubjectLength(string move)=>IsStablePlatform(move)||IsDeckFollow(move);
+    public static bool HoldsBearing(string move)=>IsDeckFollow(move)||move is "overhead" or "underside";
     public static float Bearing(string move,float atCut,float current)=>HoldsBearing(move)?atCut:current;
     public static float CantLimit(string move)=>HoldsBearing(move)?0:move is "wingman" or "tracking" or "trail"?.60f:.25f;
-    public static bool IsFollowComposition(string move)=>IsStablePlatform(move)||move is "trail" or "wake" or "bow" or "tracking" or "weapon-profile" or "weapon-chase" or "weapon-pass" or "approach-left" or "launch-wide" or "overhead" or "underside" or "orbit" or "push" or "waterline" or "pair";
-    public const float DepartureAft=9,DepartureRight=1.8f,DepartureUp=.9f;
+    public static bool IsFollowComposition(string move)=>UsesSubjectLength(move)||move is "trail" or "wake" or "bow" or "tracking" or "weapon-profile" or "weapon-chase" or "weapon-pass" or "approach-left" or "launch-wide" or "overhead" or "underside" or "orbit" or "push" or "waterline" or "pair";
     // About three simulation seconds of travel before wheels-down. Require positive clearance:
     // a parked aircraft at the recovery point is not a short-final cue.
     public static bool ShortFinal(float horizontalM,float clearanceM,float knots,bool vertical=false){
@@ -58,14 +59,15 @@ public static class CinemaFraming
     // X/Y place the pivot in the frame. Along moves the point of interest in subject lengths
     // (+ = bow/nose). A take traverses once, then holds its destination through any long hold.
     public static (float X,float Y,float Along,float Cant) ScreenPan(string move,float t,int side,int take){
-        if(!IsFollowComposition(move)&&move is not ("wide" or "sail-by" or "fly-by" or "pass" or "hull-close" or "deck-rake" or "departure-right"))return default;
+        if(!IsFollowComposition(move)&&move is not ("wide" or "sail-by" or "fly-by" or "pass" or "hull-close" or "deck-rake"))return default;
         int path=take&3;float sweep=2*Ease(t/(12+2*path))-1,sign=side<0?-1:1;
-        float scale=move switch{"departure-right" or "weapon-pass" or "weapon-chase"=>.27f,"approach-left"=>.45f,"overhead" or "underside"=>.15f,"pair"=>.28f,"fly-by" or "pass"=>.20f,"hull-close" or "deck-rake"=>.31f,"sail-by" or "wide"=>.42f,"bow-escort"=>.53f,"waterline" or "push"=>.70f,_=>1f};
+        float scale=move switch{"weapon-pass" or "weapon-chase"=>.27f,"approach-left"=>.45f,"overhead" or "underside"=>.15f,"pair"=>.28f,"fly-by" or "pass"=>.20f,"hull-close" or "deck-rake"=>.31f,"sail-by" or "wide"=>.42f,"bow-escort"=>.53f,"waterline" or "push"=>.70f,_=>1f};
         // Keep a little headroom even while crossing screen centre. Tilt the track diagonally
         // and give the horizon a small, slowly changing cant (degrees), not a roll oscillation.
         float arc=1-sweep*sweep; // Secondary axis bows through the interior of the sweep.
         if(move=="approach-left")return (.11f+.03f*sweep,-.07f+.018f*arc,0,0); // leave the landing surface visible beside the aircraft
         if(move=="departure-right")return (.035f+.025f*sweep,.025f+.02f*arc,0,0);
+        if(move=="landing-deck")return (-.045f+.02f*sweep,-.055f+.012f*arc,0,0);
         float y=scale*(-.048f+sign*.031f*sweep+.017f*arc);
         float cant=sign*CantLimit(move)*scale*(.70f+.30f*sweep);
         return path<2?((path==0?-1:1)*.19f*scale*sweep,y,0,cant):
@@ -92,6 +94,9 @@ public static class CinemaFraming
     // Follow yaw is the direction of the lens: zero looks up the wake, 180 looks at the bow.
     public static (float Yaw,float Pitch,float Distance) Tracking(string move,float seconds,int side,int take=0)
     {
+        // Compose once on the aircraft's cut bearing. The stock Follow pivot carries the shot
+        // through the roll or flare; no deck transform, flight-axis rotation or distance pull.
+        if(IsDeckFollow(move))return ((side<0?-1:1)*(move=="departure-right"?20f:145f),move=="departure-right"?5f:4f,9f);
         if(IsStablePlatform(move))return Platform(move=="bow-escort",seconds,side<0?-1:1,take);
         var drift=Ease(seconds/(move switch{"wake"=>14,"overhead"=>12,"tracking"=>10,"weapon-profile"=>6,_=>9}));var sign=side<0?-1:1;
         // Exact integral of the old orbit's ease-in, cruise and ease-out rates.
@@ -150,7 +155,7 @@ public static class CinemaFraming
             "fly-by" or "pass"=>new Lens(TelephotoFov,TelephotoFov), "sail-by"=>new Lens(48,58,.5f,Clamp(passSeconds-.5f,2,16)),
             "tracking"=>new Lens(34,34), "trail"=>new Lens(38,46,2,7), "weapon-profile"=>new Lens(36,36),
             "weapon-chase"=>new Lens(32,30,1,4), "weapon-pass"=>new Lens(42,32,2,5),
-            "departure-right"=>new Lens(16,10,1,5,stabilized:true), "approach-left"=>new Lens(18,18,stabilized:true), "landing-deck"=>new Lens(32,32,stabilized:true),
+            "departure-right" or "landing-deck"=>new Lens(TelephotoFov,TelephotoFov,stabilized:true), "approach-left"=>new Lens(18,18,stabilized:true),
             "launch-wide"=>new Lens(53,61,.5f,4), "push"=>new Lens(52,34,1,7),
             "aftermath"=>new Lens(48,58,2,7), "waterline"=>new Lens(42,42), _=>new Lens(46,46)
         };
