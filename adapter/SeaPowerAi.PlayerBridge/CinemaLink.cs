@@ -18,6 +18,10 @@ internal sealed class CinemaLink
         public bool Valid=>Path>=0&&Path<4&&Pace>=.85f&&Pace<=1.15f&&Left>=.77f&&Left<=1.13f&&Right>=.77f&&Right<=1.13f&&Headroom>=.79f&&Headroom<=1.13f&&Cant>=.71f&&Cant<=1.13f&&Math.Abs(Lift)<=.29f&&Range>=.97f&&Range<=1.03f;}
     internal sealed class Shot { public int Id {get;set;} public string Subject {get;set;}="";public string? Other {get;set;} public string Move {get;set;}="";public int Direction {get;set;} public string Reason {get;set;}="";public Fix? LossFix {get;set;}public Keys? Motion {get;set;} }
     internal sealed class State {public bool On {get;set;} public int Epoch {get;set;} public Shot? Shot {get;set;} }
+    internal sealed class Lock {public string shot="",launcher="";}
+    private sealed class LockSet {public string kind="locks";public int epoch;public Lock[] locks=Array.Empty<Lock>();}
+    private LockSet? lockState;
+    public void Locks(int epoch,Lock[] locks)=>Interlocked.Exchange(ref lockState,new LockSet{epoch=epoch,locks=locks});
     private sealed class Feedback {public int epoch,id;public long sequence;public double? at;public string kind="",text="",subject="",reason="";public string other="";public string? move;}
     private readonly string ticket;private volatile bool closed;private volatile State? state;
     private Feedback? control,shot,beat;
@@ -42,6 +46,7 @@ internal sealed class CinemaLink
                 if(start>0){Buffer.BlockCopy(buf,start,buf,0,used-start);used-=start;}if(used==buf.Length)return;
             }
             Send(writer,Interlocked.Exchange(ref control,null));for(int i=0;i<8&&details.TryDequeue(out var detail);i++){Interlocked.Decrement(ref detailCount);Send(writer,detail);}
+            var locks=Interlocked.Exchange(ref lockState,null);if(locks!=null)writer.WriteLine(JsonConvert.SerializeObject(locks));
             Send(writer,Interlocked.Exchange(ref beat,null));Send(writer,Interlocked.Exchange(ref shot,null));Thread.Sleep(state?.On==true?25:150);
         }}}}
     private static void Send(StreamWriter w,Feedback? f){if(f!=null)w.WriteLine(JsonConvert.SerializeObject(f));}

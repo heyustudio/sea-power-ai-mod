@@ -3,7 +3,7 @@ import {at,snapshotPlot,type Row} from '../../companion/shared/replay.ts';
 import type {CinemaShot} from '../../companion/shared/cinematic.ts';
 import type {Domain} from '../../companion/shared/ntds.ts';
 
-export type Actor={id:string;label:string;domain:Domain;estimated:boolean;lat:number;lon:number;height?:number;heading?:number;knots?:number};
+export type Actor={id:string;label:string;domain:Domain;estimated:boolean;lat:number;lon:number;height?:number;heading?:number;knots?:number;climb?:number};
 export type Frame={time:number;sim:number;rate:number;actors:Actor[]};
 export type Cut=CinemaShot&{time:number};
 export type Mark={time:number;sim:number;kind:string;subject?:string};
@@ -15,11 +15,21 @@ export const wrap=(angle:number)=>((angle+180)%360+360)%360-180;
 /** Stream the file once; retain geometry and preview cuts only. Reattachments, clock resets
  * and gaps start new segments. A clip limit is in inferred spectator seconds, not sim seconds. */
 export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promise<Reel>{
-  const reel:Reel={scenes:[],samples:0,skipped:0,limited:false};let key='',scene:Scene|undefined,editor=new FilmEditor(),points=0,total=0,sequence=0;
+  const reel:Reel={scenes:[],samples:0,skipped:0,limited:false};let key='',scene:Scene|undefined,editor=new FilmEditor(),points=0,total=0,sequence=0,lastSeq=-1;
   for await(const line of lines){
-    if(!line.includes('"own_units"')&&!line.includes('"recording_gap"')&&!line.includes('"companion_reattach"'))continue;
+    if(!line.includes('"own_units"')&&!line.includes('"cinematic_director"')&&!line.includes('"recording_gap"')&&!line.includes('"companion_reattach"'))continue;
     let s:Row;try{s=JSON.parse(line);}catch{reel.skipped++;scene=undefined;continue;}
     if(s?.event==='recording_gap'||s?.event==='companion_reattach'){scene=undefined;continue;}
+    if(s?.event==='cinematic_director'){
+      const f=scene?.frames.at(-1);if(!scene||!f||!f.rate||s.snapshot_sequence!==lastSeq)continue;
+      const sim=finite(s.native_simulation_s)??f.sim,now=f.time;
+      if(s.stage==='cue'&&['gunfire','roll','approach'].includes(s.reason)&&typeof s.subject==='string'){
+        scene.events.push({time:now,sim,kind:s.reason,subject:s.subject});const cut=editor.detail(s.subject,s.reason,s.other??'',now);if(cut){scene.cuts.push({...cut,time:now});editor.applied(cut.id,now);}}
+      if(s.stage==='lock_state'&&Array.isArray(s.locks)){
+        const locks=s.locks.filter((l:Row)=>l&&typeof l.shot==='string'&&typeof l.launcher==='string').slice(0,64);
+        const cut=editor.weaponLocks(locks,now);if(cut){scene.cuts.push({...cut,time:now});editor.applied(cut.id,now);}}
+      continue;
+    }
     if(!s||!Number.isSafeInteger(s.snapshot_sequence)||!Array.isArray(s.own_units)||!Array.isArray(s.contacts)||finite(s.simulation_s)===undefined)continue;
     const nextKey=`${s.session_id}:${s.scene_generation}`,previous=scene?.frames.at(-1),rate=finite(s.simulation_rate)??1;
     const dt=previous?(s.simulation_s-previous.sim)/Math.max(1,previous.rate||rate):0;
@@ -35,6 +45,7 @@ export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promi
         height:h===undefined?undefined:h*.3048,heading:finite(p.heading)??finite(p.details?.courseDeg),knots:finite(p.details?.speedKnots)});
     }
     const frame={actors,time,sim:s.simulation_s,rate};if(scene.frames.at(-1)?.time===time)scene.frames.pop();scene.frames.push(frame);
+    lastSeq=s.snapshot_sequence;
     for(const e of s.battlefield_events??[]){if(!Number.isSafeInteger(e.sequence)||e.sequence<=sequence)continue;sequence=e.sequence;
       if(typeof e.kind!=='string'||(e.simulation_s??s.simulation_s)<scene.frames[0].sim)continue;
       scene.events.push({time,sim:e.simulation_s??s.simulation_s,kind:e.kind,subject:[e.actor_id,e.launcher_id,e.track_id,e.deck_actor_id].find(id=>actors.some(a=>a.id===id))});}
@@ -52,7 +63,9 @@ export function sample(scene:Scene,t:number){
     const y=next.get(x.id);if(!y)return x;
     const dlon=wrap(y.lon-x.lon),dlat=y.lat-x.lat;
     const heading=x.heading??(Math.abs(dlat)+Math.abs(dlon)>1e-8?Math.atan2(dlon*Math.cos(x.lat*Math.PI/180),dlat)*180/Math.PI:undefined);
+    const horizontal=111195*Math.hypot(dlat,dlon*Math.cos(x.lat*Math.PI/180));
     return {...x,lat:x.lat+f*dlat,lon:wrap(x.lon+f*dlon),height:x.height!=null&&y.height!=null?x.height+f*(y.height-x.height):x.height,
+      climb:(x.domain==='missile'||x.domain==='torpedo')&&x.height!=null&&y.height!=null?Math.atan2(y.height-x.height,horizontal)*180/Math.PI:undefined,
       heading:heading!=null&&y.heading!=null?heading+f*wrap(y.heading-heading):heading};});
   return {actors,index:i,sim:a.sim+(b?f*(b.sim-a.sim):0),rate:a.rate,cut:at(scene.cuts,t)};
 }

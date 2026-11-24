@@ -35,6 +35,11 @@ internal static class CinemaFramingChecks
         Check(CinemaFraming.CanPlantDetail(126,20)&&CinemaFraming.CanPlantDetail(40,0)&&!CinemaFraming.CanPlantDetail(40,100)&&!CinemaFraming.CanPlantDetail(float.NaN,4),"Allow a stationary close-up, reject unknown hull dimensions and unframeable travel");
         Check(bow.Pitch<5&&wake.Pitch>35&&bow.Distance<wake.Distance,"Bow and wake show different elevations and scales");
         var profile=CinemaFraming.Tracking("weapon-profile",5,-1);Check(Math.Abs(profile.Yaw)>65&&profile.Distance>end.Distance,"See the weapon from the side with space behind it");
+        var rear=CinemaFraming.Tracking("weapon-chase",5,1);var passIn=CinemaFraming.Tracking("weapon-pass",0,1);var passOut=CinemaFraming.Tracking("weapon-pass",10,1);
+        Check(rear.Yaw>0&&rear.Yaw<20&&passIn.Yaw>90&&passOut.Yaw<20&&passOut.Distance>0,"Locked subject stays framed through a moving pass that finishes astern");
+        Check(CinemaFraming.WeaponPitch(5,40)<0&&CinemaFraming.WeaponPitch(5,-40)>40,"Chase tracks climb and descent rather than the horizontal heading alone");
+        foreach(var m in new[]{"weapon-chase","weapon-pass"}){var vibration=CinemaFraming.LockBuffet(m,3.7f);Check(vibration!=default&&Math.Abs(vibration.X)<.004&&Math.Abs(vibration.Y)<.004,"Lock shot vibration is nonzero and bounded in screen space");}
+        Check(CinemaFraming.DepartureAft>0&&CinemaFraming.DepartureRight>0&&CinemaFraming.Tracking("approach-left",7,1).Yaw>0&&CinemaFraming.Lens.For("approach-left").Stabilized&&CinemaFraming.Lens.For("departure-right").Stabilized,"Opposite departure and approach stations are stabilized");
         var close=CinemaFraming.Lens.For("bow");var wide=CinemaFraming.Lens.For("wake");
         Check(close.At(0)>close.At(4)&&close.At(4)>close.At(10)&&close.At(10)==close.At(90),"Close on the bow once, then hold");
         Check(wide.At(0)<wide.At(4)&&wide.At(4)<wide.At(10)&&wide.At(10)==wide.At(90),"Let the wake open out and settle");

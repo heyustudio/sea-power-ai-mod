@@ -15,3 +15,11 @@ test('manual preview never shows a newly appearing subject before its first fix;
   const r=await loadReel(rows([first,second,frame(3,104,4,0)]),1);assert.equal(r.samples,2);assert.equal(r.limited,true);
   assert.equal(sample(r.scenes[0],.99).actors[0].id,'ship');assert.equal(sample(r.scenes[0],1).actors[0].id,'air');
 });
+test('re-edit uses recorded spectator lock state, never the weapon’s assigned track',async()=>{
+  const w={shot_id:'shot-7',launcher_id:'ship',weapon_type:'Torpedo',target_track_id:'estimated',position:{latitude_deg:4,longitude_deg:2},height_m:-40};
+  const samples=Array.from({length:43},(_,i)=>({...frame(i+1,100+i,2,45),simulation_rate:1,own_weapons_in_flight:[w]}));
+  const old=await loadReel(rows(samples));assert.ok(old.scenes[0].cuts.every(c=>c.reason!=='weapon-lock'));
+  const cue=(snapshot_sequence:number,locks:unknown[])=>({event:'cinematic_director',stage:'lock_state',snapshot_sequence,locks});const r=await loadReel(rows([...samples.slice(0,2),cue(2,[{shot:w.shot_id,launcher:'ship'}]),...samples.slice(2,40),cue(40,[]),...samples.slice(40)]));
+  const cuts=r.scenes[0].cuts;const chase=cuts.find(c=>c.reason==='weapon-lock')!;assert.equal(chase.time,5);assert.equal(chase.subject,w.shot_id);
+  assert.ok(!cuts.some(c=>c.time>5&&c.time<39));
+});
