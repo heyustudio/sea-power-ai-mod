@@ -16,7 +16,8 @@ var details=new[]{"hull-close","deck-rake"}.ToDictionary(m=>m,m=>{bool deck=m=="
 var passes=new Dictionary<string,object>();
 foreach(bool air in new[]{false,true}){
     var placement=new SortedDictionary<int,float[]>();
-    for(int k=1;k<=2000;k++)if(CinemaFraming.Pass(air,k,1,1,out var p))placement[k]=new[]{p.Ahead,p.Across,p.LookAhead};
+    // Use the length of the playground aircraft proxy (metres) where the live bridge uses its native airframe length.
+    for(int k=1;k<=2000;k++)if(CinemaFraming.Pass(air,k,1,1,out var p,air?15:0))placement[k]=new[]{p.Ahead,p.Across,p.LookAhead};
     string m=air?"fly-by":"sail-by";
     passes[m]=new {placement,lenses=Enumerable.Range(0,41).Select(i=>Sample(CinemaFraming.Lens.For(m,i*.5f).At)).ToArray()};
 }
