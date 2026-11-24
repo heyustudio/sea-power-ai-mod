@@ -1,0 +1,40 @@
+# 3D shot playground
+
+A standalone, local development view for the live director. Play a real match edit, stop on a cut, and compare framings of the same recorded movement. Runs without Sea Power, Steam, the companion host, or model access.
+
+From the repository root with Node and .NET 10 installed:
+
+```sh
+npm ci
+npm run playground:models   # optional; fetch once, then work offline
+npm run playground
+```
+
+Open <http://127.0.0.1:4178> and choose a match `.jsonl` from `.companion/matches/`. The browser reads the selected file locally in a worker. Alternatively, start with a clip ready to play:
+
+```sh
+npm run playground -- .companion/matches/<recording>.jsonl 240
+```
+
+That form reads just the named recording and serves a compact projection in memory; the second argument limits the clip in spectator seconds (default 240). The static server exposes the built playground and this projection, not the matches directory. `SHOT_PLAYGROUND_PORT` changes the port. Ctrl+C stops it. `npm run playground:build` rebuilds the preview and its camera tables without starting a server.
+
+## Try a comparison
+
+For a scale comparison, store **wake** on a surface ship, then try **hull-close** or **deck-rake** at the same instant. Both use a planted Free camera scaled to the proxy hull; `deck-rake` holds its lens and pans its aim aft. Start with neutral trims.
+
+To see the telephoto pass, choose an aircraft **fly-by** cut, reset trims, and replay it. The tripod stays planted, the field of view tightens from 23° to 10° at the expected crossing, and the aircraft recedes on the same long lens. Stock **pass** reaches 10° in 2.5 seconds. Use a positive lens offset to compare a wider take at the same instant.
+
+Choose **overhead** for a ship or plane, or **underside** for an airborne plane or submerged submarine. Both ease toward the vertical without crossing it. The underwater preview shows the keel against the sea surface. Recordings do not carry a seabed mesh: the preview assumes clear water below the subject; the live bridge checks the actual camera footprint and can fall back to a side view.
+
+For the stable moving-platform shots, compare **bow-escort** with **bow** on a ship, or **wingman** with **trail** on an aircraft. The camera slides sideways while slowly varying elevation: a vertical station adjustment in the air, a shallow swell at sea. The lens stays fixed and the shot has no shake. Watch the subject within the frame as well: the operator pans L→R, R→L, fore→aft or aft→fore along a shallow arc with changing cant. The slate shows which path the editor drew. Direction, endpoint reaches, pace, headroom, cant, eye elevation and range are seeded per shot. Replaying a cut or recalling A/B reproduces the same take. **Mirror side** swaps the observer to the opposite quarter.
+
+1. In **Follow director edit**, select a cut and **Play**. The labels show its reason, applied preview profile, shot age, lens angle, simulation timestamp and recorded rate. **Recorded event** jumps to the snapshot where a native event was first observed, including events that didn't win a cut.
+2. Choose a subject and profile to switch to **Manual audition**. Scrub to plant the shot at another instant. Select the second subject for `pair`. Adjust lens offset, distance, camera height, side or near-pass shake. **Replay shot** returns to its start; **Loop shot** repeats the cut (up to 30 seconds in manual).
+3. Pause, **Store A**, adjust the framing, **Store B**. Recall either to compare with its stored subject, time, shot origin and trims. Takes stay in the current segment and browser tab; editing them doesn't change production settings.
+
+## What the preview reproduces
+
+- Uses the production `FilmEditor` to re-edit actual snapshot events and roster changes. Cuts assume immediate acquisition. They are distinct from historical native camera receipts. Pauses collapse on the timeline; spectator time is inferred from successive simulation timestamps and recorded rates. Segments split on scene/session change, reattach, gap, reversed time or a sample gap over five inferred seconds. Imports stop at a bounded number of retained positions.
+- Reads the player plot: located own units and weapons, plus currently tracked, identified hostile contacts with reported positions. Bearings have no 3D location. The thin line shows the selected subject's previous fixes; it ends where the subject disappears. Heights/speeds come from the trace when available; a missing height is displayed as a sea-level proxy. Positions and headings interpolate only between adjacent fixes of the same subject. No flight, weapon or sensor simulation.
+- The build samples the actual C# `CinemaFraming` functions for lens curves, tracking poses and pass placements. The browser interpolates these tables. Relative camera distance, pivots and terrain clearance depend on native assets; here they use proxy dimensions and a sea plane. Stock Flyby, Free-camera pan/drift, native shake, roll and effects are not exact Unity playback. Use the playground for composition and rhythm; judge final clearance, damping and feel in-game.
+- **Models:** `playground:models` fetches original OBJ files plus the upstream license from [Vyrtuoz/Tacview, pinned revision](https://github.com/Vyrtuoz/Tacview/tree/721e362bf1568b7eeebe076bf8b7b5208cdffce5/3D%20Models/Data/Meshes). Frigate, A-7, UH-60, Project 877, missile and torpedo meshes stand in for their respective domains. The slate names the proxy; it does not assert a class match. No OBJs or recordings are committed or included in the companion build. Simple meshes work without downloads.
