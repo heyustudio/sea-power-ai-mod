@@ -1,0 +1,64 @@
+import {Stage,type Curves,type Move} from './stage.ts';
+import {sample,type Actor,type Reel,type Cut} from './recording.ts';
+import {at} from '../../companion/shared/replay.ts';
+const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
+const sel=(id:string)=>el<HTMLSelectElement>(id),input=(id:string)=>el<HTMLInputElement>(id),button=(id:string)=>el<HTMLButtonElement>(id);
+const options=(s:HTMLSelectElement,rows:[string,string][])=>s.replaceChildren(...rows.map(([v,n])=>new Option(n,v)));
+const fmt=(s:number)=>`${Math.floor(s/60)}:${(s%60).toFixed(1).padStart(4,'0')}`;
+let reel:Reel,stage:Stage,time=0,playing=false,manualStart=0,dirty=true,actorList='',job:Worker|undefined,loadId=0,manualSide=1;
+const scene=()=>reel?.scenes[Number(sel('scene').value)||0],manual=()=>sel('mode').value==='manual';
+const cutAt=()=>at(scene().cuts,time),end=()=>scene().frames.at(-1)!.time;
+function play(on:boolean){playing=on;button('play').textContent=on?'Pause':'Play';dirty=true;}
+function seek(t:number){time=Math.max(0,Math.min(end(),t));dirty=true;}
+function load(data:Reel,name:string){reel=data;el('status').textContent=`${name} · ${data.samples.toLocaleString()} snapshots${data.limited?' · bounded clip':''}${data.skipped?` · ${data.skipped} malformed lines`:''}`;
+  options(sel('scene'),data.scenes.map((s,i)=>[String(i),s.label]));el<HTMLFieldSetElement>('controls').disabled=false;el<HTMLFieldSetElement>('transport').disabled=false;openScene();}
+function openScene(){play(false);time=manualStart=0;actorList='';manualSide=1;takes.clear();for(const k of ['A','B'])button('load'+k).disabled=true;sel('mode').value='director';const s=scene();input('timeline').max=String(end());
+  options(sel('event'),s.cuts.map((c,i)=>[String(i),`${fmt(c.time)} · ${c.reason} / ${c.move}`]));
+  options(sel('mark'),[['','Choose an event'],...s.events.map((e,i):[string,string]=>[String(i),`${fmt(e.time)} · ${e.kind.replaceAll('_',' ')}${e.subject?' / '+e.subject:''}`])]);
+  if(!s.cuts.length)sel('mode').value='manual';dirty=true;}
+function audition(){if(!manual()){const cut=cutAt();manualStart=cut?.time??time;manualSide=cut?.direction??1;sel('mode').value='manual';}dirty=true;}
+sel('mode').onchange=()=>{manualStart=cutAt()?.time??time;manualSide=cutAt()?.direction??1;dirty=true;};sel('scene').onchange=openScene;
+sel('event').onchange=()=>{sel('mode').value='director';seek(scene().cuts[+sel('event').value].time);};
+sel('mark').onchange=()=>{if(!sel('mark').value)return;const mark=scene().events[+sel('mark').value];play(false);seek(mark.time);sel('mode').value='director';draw();
+  if(mark.subject){audition();manualStart=time;sel('actor').value=mark.subject;}dirty=true;};
+sel('actor').onchange=()=>{audition();manualStart=time;};sel('move').onchange=audition;sel('partner').onchange=audition;
+input('timeline').oninput=()=>{seek(+input('timeline').value);if(manual())manualStart=time;};
+button('play').onclick=()=>{if(time>=end())seek(0);play(!playing);};button('restart').onclick=()=>{seek(manual()?manualStart:cutAt()?.time??0);play(true);};
+const trims=()=>({side:input('mirror').checked?-1:1,distance:+input('distance').value,zoom:+input('zoom').value,elevation:+input('elevation').value,shake:input('shake').checked});
+function updateTrims(){const k=trims();el('distanceValue').textContent=k.distance.toFixed(2)+'×';el('zoomValue').textContent=k.zoom+'°';el('elevationValue').textContent=k.elevation+' m';dirty=true;}
+for(const id of ['mirror','distance','zoom','elevation','shake'])input(id).oninput=updateTrims;
+button('reset').onclick=()=>{for(const id of ['zoom','elevation'])input(id).value='0';input('distance').value='1';input('mirror').checked=false;input('shake').checked=true;updateTrims();};
+type Take={time:number;start:number;side:number;auto:boolean;actor:string;partner:string;move:string;knobs:ReturnType<typeof trims>};const takes=new Map<string,Take>();
+for(const k of ['A','B']){button('save'+k).onclick=()=>{const cut=cutAt();takes.set(k,{time,start:manual()?manualStart:cut?.time??time,side:manual()?manualSide:cut?.direction??1,auto:!manual(),
+  actor:sel('actor').value,partner:sel('partner').value,move:sel('move').value,knobs:trims()});button('load'+k).disabled=false;button('load'+k).title=`${sel('move').value} at ${fmt(time)}`;};
+  button('load'+k).onclick=()=>{const v=takes.get(k)!;play(false);seek(v.time);sel('mode').value=v.auto?'director':'manual';manualStart=v.start;manualSide=v.side;draw();
+    for(const id of ['actor','partner','move'] as const)sel(id).value=v[id];for(const id of ['distance','elevation','zoom'] as const)input(id).value=String(v.knobs[id]);
+    input('mirror').checked=v.knobs.side===-1;input('shake').checked=v.knobs.shake;updateTrims();};}
+input('file').onchange=()=>{const file=input('file').files?.[0];if(!file)return;loadId++;job?.terminate();play(false);el('status').textContent=`Reading ${file.name}…`;
+  const worker=new Worker(new URL('./load.worker.ts',import.meta.url),{type:'module'});job=worker;worker.onmessage=({data})=>{worker.terminate();if(data.error)el('status').textContent=data.error;else load(data.reel,file.name);};worker.onerror=()=>{worker.terminate();el('status').textContent='Could not read this recording.';};worker.postMessage(file);};
+function draw(){const s=scene(),f=sample(s,time),c=f.cut;const list=f.actors.map(a=>a.id).join('|');if(list!==actorList||!sel('actor').options.length){actorList=list;
+    for(const id of ['actor','partner']){const pick=sel(id),was=pick.value,rows=f.actors.map(a=>[a.id,`${a.label} · ${a.domain}${a.estimated?' (est.)':''}`] as [string,string]);if(id==='partner')rows.unshift(['','None']);
+      options(pick,rows);if(rows.some(([v])=>v===was))pick.value=was;else if(id==='actor'&&manual()&&was){pick.add(new Option(`${was} · unavailable`,was));pick.value=was;}}}
+  const auto=!manual(),id=auto?c?.subject:sel('actor').value;
+  let move:Move=auto?c?.move??'wide':sel('move').value as Move,target=f.actors.find(a=>a.id===id);
+  if(auto&&c?.reason==='loss'&&c.lossFix&&!target){const fix=c.lossFix;target={id:c.subject,label:fix.label+' · last position',lat:fix.lat,lon:fix.lon,height:fix.heightM,domain:'unknown',estimated:true};move='aftermath';}
+  if(auto&&c){sel('actor').value=c.subject;sel('move').value=move;sel('partner').value=c.other??'';sel('event').value=String(s.cuts.indexOf(c));}
+  const start=auto?c?.time??0:manualStart;const age=Math.max(0,time-start);
+  if(!target){stage.clear();el('slate').textContent=`${id??'Subject'} · no positioned subject at this time`;}
+  else{const initial=anchorAt(s,start,target),partner=f.actors.find(a=>a.id===sel('partner').value);
+    const preview=stage.draw(s,f,target,initial.actor,move,auto?c?.direction??1:manualSide,age,initial.rate,initial.actor.knots??0,partner,trims());
+    el('slate').textContent=`${target.label}${target.estimated?' · estimated':''}   /   ${preview.move}${preview.move!==move?' (fallback)':''}   /   ${preview.fov.toFixed(1)}° vertical\n${auto?c?.reason??'director':'manual audition'}  ·  shot +${age.toFixed(1)} s  ·  ${preview.model}${target.height==null?' · height unknown':''}`;}
+  input('timeline').value=String(time);el('clock').textContent=`Preview ${fmt(time)} / ${fmt(end())}   ·   sim ${fmt(f.sim)}   ·   recorded rate ${f.rate}×`;
+}
+let cache:{scene:ReturnType<typeof scene>;start:number;id:string;actor:Actor;rate:number}|undefined;
+function anchorAt(s:ReturnType<typeof scene>,start:number,actor:Actor){if(cache?.scene===s&&cache.start===start&&cache.id===actor.id)return cache;
+  const f=sample(s,start);return cache={scene:s,start,id:actor.id,actor:f.actors.find(a=>a.id===actor.id)??actor,rate:f.rate||1};}
+let previous=performance.now();function tick(now:number){if(reel&&(playing||dirty)){dirty=false;if(playing){const cut=cutAt(),start=manual()?manualStart:cut?.time??0;
+      const next=manual()?Math.min(end(),start+30):scene().cuts[scene().cuts.indexOf(cut as Cut)+1]?.time??end();
+      time+=Math.min(.15,(now-previous)/1000)*Number(sel('speed').value);if(input('loop').checked&&time>=next)time=start;else if(time>=end()){time=end();play(false);}}
+    draw();}previous=now;requestAnimationFrame(tick);}
+async function init(){try{const curves:Curves=await (await fetch('/curves.json')).json();stage=new Stage(el<HTMLCanvasElement>('stage'),curves,()=>dirty=true);
+    options(sel('move'),Object.keys(curves.lenses).map(k=>[k,k]));new ResizeObserver(()=>dirty=true).observe(el('stage'));requestAnimationFrame(tick);
+    const initial=await (await fetch('/clip.json')).json();if(initial&&!loadId)load(initial.reel,initial.name);
+  }catch(e){el('status').textContent=`Playground unavailable: ${e}`;}}
+void init();

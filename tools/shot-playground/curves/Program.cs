@@ -1,0 +1,22 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using SeaPowerAi.Adapter.Core;
+
+// Bake the pure production functions at build time. No copy of the lens/pivot curves in JS.
+var moves="wide wake bow tracking trail orbit push waterline pair pass launch-wide weapon-profile sail-by fly-by aftermath".Split(' ');
+var tracking="wake bow tracking trail launch-wide weapon-profile".Split(' ');
+float[] Sample(Func<float,float> f)=>Enumerable.Range(0,151).Select(i=>MathF.Round(f(i*.2f),4)).ToArray();
+var lenses=moves.ToDictionary(m=>m,m=>Sample(CinemaFraming.Lens.For(m).At));
+var poses=tracking.ToDictionary(m=>m,m=>new[]{Sample(t=>CinemaFraming.Tracking(m,t,1).Yaw),Sample(t=>CinemaFraming.Tracking(m,t,1).Pitch),Sample(t=>CinemaFraming.Tracking(m,t,1).Distance)});
+var passes=new Dictionary<string,object>();
+foreach(bool air in new[]{false,true}){
+    var placement=new SortedDictionary<int,float[]>();
+    for(int k=1;k<=2000;k++)if(CinemaFraming.Pass(air,k,1,1,out var p))placement[k]=new[]{p.Ahead,p.Across,p.LookAhead};
+    string m=air?"fly-by":"sail-by";
+    passes[m]=new {placement,lenses=Enumerable.Range(0,41).Select(i=>Sample(CinemaFraming.Lens.For(m,i*.5f).At)).ToArray()};
+}
+Directory.CreateDirectory(Path.GetDirectoryName(args[0])!);
+File.WriteAllText(args[0],JsonSerializer.Serialize(new {step=.2,poses,lenses,passes}));
