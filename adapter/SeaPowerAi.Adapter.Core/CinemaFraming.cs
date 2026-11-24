@@ -26,4 +26,52 @@ public static class CinemaFraming
         float drift=Ease(seconds/11);
         return ((side<0?-1:1)*(32+16*drift),9+4*drift,1.52f+.42f*drift);
     }
+
+    // Follow yaw is the direction of the lens: zero looks up the wake, 180 looks at the bow.
+    public static (float Yaw,float Pitch,float Distance) Tracking(string move,float seconds,int side)
+    {
+        if(move=="trail")return Chase(seconds,side);
+        var drift=Ease(seconds/9);var sign=side<0?-1:1;
+        return move switch {
+            "wake"=>(sign*(139-8*drift),43+4*drift,2.9f),
+            "bow"=>(sign*(154-9*drift),3.5f,1.85f),
+            "tracking"=>(sign*(114-42*drift),5+3*drift,1.65f),
+            "weapon-profile"=>(sign*(72+10*drift),12f,2.9f),
+            "launch-wide"=>(sign*99f,7f,2.2f),
+            _=>throw new ArgumentOutOfRangeException(nameof(move))
+        };
+    }
+
+    // Vertical angles, eased in focal length (proportional to cotangent of half FOV).
+    // One optical move, then hold. Constant lenses let the subject supply the change in scale.
+    public readonly struct Lens
+    {
+        private readonly float start,end,delay,duration;
+        private readonly double from,to;
+        private Lens(float start,float end,float delay=0,float duration=0){this.start=start;this.end=end;this.delay=delay;this.duration=duration;
+            from=1/Math.Tan(start*Math.PI/360);to=1/Math.Tan(end*Math.PI/360);}
+        public static Lens For(string move,float passSeconds=4)=>move switch {
+            "wake"=>new Lens(46,59,1,8), "wide"=>new Lens(60,60), "pair"=>new Lens(58,58),
+            "bow"=>new Lens(50,35,1,7),
+            "fly-by"=>new Lens(29,48,.25f,Clamp(passSeconds-.25f,1,12)), "sail-by"=>new Lens(48,58,.5f,Clamp(passSeconds-.5f,2,16)), "pass"=>new Lens(50,50),
+            "tracking"=>new Lens(34,34), "trail"=>new Lens(38,46,2,7), "weapon-profile"=>new Lens(36,36),
+            "launch-wide"=>new Lens(53,61,.5f,4), "push"=>new Lens(52,34,1,7),
+            "aftermath"=>new Lens(48,58,2,7), "waterline"=>new Lens(42,42), _=>new Lens(46,46)
+        };
+        public float At(float t){if(t<=delay||start==end)return start;if(t>=delay+duration)return end;
+            return (float)(Math.Atan(1/(from+(to-from)*Ease((t-delay)/duration)))*360/Math.PI);}
+    }
+
+    public static float PanStep(float errorDegrees,float dt,float response,float speed){
+        float step=errorDegrees*(1-(float)Math.Exp(-dt/response));return Clamp(step,-speed*dt,speed*dt);
+    }
+
+    // Short angular buffeting for the actual near field of a planted air pass. Absolute offsets in
+    // degrees: never integrate a tremor, and never feed the simulation random-number generator.
+    public static (float Pitch,float Yaw) FlybyShake(float distanceNm,float knots,float t)
+    {
+        if(!(distanceNm>=0&&distanceNm<.45f&&knots>100&&t>0&&t<10))return default;
+        float strength=Ease((.45f-distanceNm)/.29f)*Ease((knots-100)/300)*Ease(t/.45f)*Ease((10-t)/1.5f);
+        return (strength*(float)(.26*Math.Sin(21*t)+.12*Math.Sin(33*t)),strength*(float)(.20*Math.Sin(16*t)+.08*Math.Sin(30*t)));
+    }
 }

@@ -16,6 +16,31 @@ internal static class CinemaFramingChecks
         var cut=CinemaFraming.Chase(0,1);var end=CinemaFraming.Chase(11,1);var other=CinemaFraming.Chase(4,-1);
         Check(cut.Yaw>20&&end.Yaw>cut.Yaw&&end.Distance>cut.Distance&&end.Pitch>cut.Pitch&&other.Yaw<0,"Chase moves out from the rear quarter and mirrors side");
         Check(CinemaFraming.Chase(-1,1)==cut&&CinemaFraming.Chase(30,1)==end,"Time is clamped at both ends of a chase");
-        Console.WriteLine("Cinema framing checks passed: planted-pass lead, mirrored clearance offset, compression bounds and eased rear-quarter chase (offline).");
+        var bow=CinemaFraming.Tracking("bow",10,1);var wake=CinemaFraming.Tracking("wake",10,-1);
+        Check(bow.Pitch<5&&wake.Pitch>35&&bow.Distance<wake.Distance,"Bow and wake show different elevations and scales");
+        var profile=CinemaFraming.Tracking("weapon-profile",5,-1);Check(Math.Abs(profile.Yaw)>65&&profile.Distance>end.Distance,"See the weapon from the side with space behind it");
+        var close=CinemaFraming.Lens.For("bow");var wide=CinemaFraming.Lens.For("wake");
+        Check(close.At(0)>close.At(4)&&close.At(4)>close.At(10)&&close.At(10)==close.At(90),"Close on the bow once, then hold");
+        Check(wide.At(0)<wide.At(4)&&wide.At(4)<wide.At(10)&&wide.At(10)==wide.At(90),"Let the wake open out and settle");
+        Check(CinemaFraming.Lens.For("tracking").At(0)==CinemaFraming.Lens.For("tracking").At(9),"Tracking scale comes from the camera position");
+        var fastPass=CinemaFraming.Lens.For("fly-by",3);var slowPass=CinemaFraming.Lens.For("fly-by",9);
+        Check(fastPass.At(3)>slowPass.At(3)&&fastPass.At(3)==slowPass.At(9),"Reach the wider angle at the expected crossing, not on a fixed timer");
+        Check(CinemaFraming.FlybyShake(.5f,500,3)==default&&CinemaFraming.FlybyShake(.2f,50,3)==default&&CinemaFraming.FlybyShake(.2f,500,20)==default,"No flyby tremor on distant, slow or expired passes");
+        var shake=CinemaFraming.FlybyShake(.16f,500,3);Check(Math.Abs(shake.Pitch)+Math.Abs(shake.Yaw)>.02f&&Math.Abs(shake.Pitch)<.4f&&Math.Abs(shake.Yaw)<.3f,"A nearby fast pass gives a bounded angular disturbance");
+        // Project a level fly-by through the pan and lens curves. Include aircraft half-span and
+        // both screen edges on a 4:3 display, the slowest admitted crossing, and a compressed pass.
+        foreach(var fps in new[]{20,60})foreach(var knots in new[]{40,350,750})foreach(var rate in new[]{1,2}){
+            CinemaFraming.Pass(true,knots,rate,1,out var pass);double speed=knots*rate/3600.0,dt=1.0/fps;
+            var lens=CinemaFraming.Lens.For("fly-by",(float)(pass.Ahead/speed));
+            double Angle(double along)=>Math.Atan2(along,pass.Across)*180/Math.PI;
+            double pan=Angle(pass.LookAhead-pass.Ahead);
+            for(int i=0;i<18*fps;i++){var t=(float)(i*dt);double along=speed*t-pass.Ahead;
+                pan+=CinemaFraming.PanStep((float)(Angle(along+pass.LookAhead)-pan),(float)dt,.09f,48);
+                double limit=Math.Atan(4/3.0*Math.Tan(lens.At(t)*Math.PI/360))*180/Math.PI;
+                var radius=Math.Atan2(.009,Math.Sqrt(along*along+pass.Across*pass.Across))*180/Math.PI;
+                Check(Math.Abs(Angle(along)-pan)+radius+.4<limit,"Whole aircraft fits through approach, crossing and departure");
+            }
+        }
+        Console.WriteLine("Cinema framing checks passed: pass geometry and projected framing, bounded shake, lens pulls and subject-specific tracking (offline).");
     }
 }

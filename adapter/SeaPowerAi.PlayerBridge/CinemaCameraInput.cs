@@ -10,6 +10,8 @@ internal sealed class CinemaCameraInput
     private readonly Harmony hooks=new Harmony("studio.heyu.seapower.cinema.camera-input");
     private static CinemaCameraInput? owner;
     private bool installed;
+    private readonly Action beforeReplay;
+    internal CinemaCameraInput(Action beforeReplay){this.beforeReplay=beforeReplay;}
     [ThreadStatic] internal static bool DirectorWrite;
     private static bool AllowCameraWrite()=>owner==null||DirectorWrite;
 
@@ -19,6 +21,8 @@ internal sealed class CinemaCameraInput
             Guard(typeof(CameraManager),"setCurrentMode","UpdateOpticalViewRequest","SetFollowCamSmoothRotation","ToggleFollowCamRotationLock","setFlybyCamPosition","zoomIn","zoomOut","panLeft","panRight","panUp","panDown","set_OverrideFOV","set_CameraFOV","resetCinematicCamPosition");
             Guard(typeof(CameraBase),"handleRotation","handleFOVZoomOverride");
             Guard(typeof(FollowCamera),"handleSecondaryRotation","handleSecondaryTranslation","handleCinematic");
+            // Replay snapshots the live lens/pose at the start of Enter and restores it on Exit.
+            hooks.Patch(AccessTools.DeclaredMethod(AccessTools.TypeByName("SeaPower.RollingReplay.RollingReplayCamera"),"Enter"),prefix:Patch(nameof(BeforeReplay)));
             // Native zoom also damps distance and applies FOV. Mask just its wheel input while it runs.
             foreach(var type in new[]{typeof(FollowCamera),typeof(FollowBehindCamera),typeof(FreeCamera),typeof(FlybyCamera)})
                 hooks.Patch(AccessTools.DeclaredMethod(type,"handleZoom"),prefix:Patch(nameof(BeforeZoom)),postfix:Patch(nameof(AfterZoom)));
@@ -30,6 +34,7 @@ internal sealed class CinemaCameraInput
     internal void Stop(){Release();if(installed){installed=false;hooks.UnpatchSelf();}}
     private void Guard(Type type,params string[] methods){foreach(var name in methods)hooks.Patch(AccessTools.DeclaredMethod(type,name),prefix:Patch(nameof(AllowCameraWrite)));}
     private static HarmonyMethod Patch(string name)=>new HarmonyMethod(typeof(CinemaCameraInput),name);
+    private static void BeforeReplay(){try{owner?.beforeReplay();}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     private static void BeforeZoom(CameraBase __instance,out bool __state){__state=!AllowCameraWrite()&&__instance.IsMouseInteractionPossible;if(__state)__instance.IsMouseInteractionPossible=false;}
     private static void AfterZoom(CameraBase __instance,bool __state){if(__state)__instance.IsMouseInteractionPossible=true;}
 }

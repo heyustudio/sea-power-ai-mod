@@ -16,7 +16,7 @@ test('ten real seconds from acquisition even under compression; a loss beats hit
 test('visible action wins regardless of event order, including a release no longer in flight',()=>{
   const batch=[{kind:'own_aircraft_took_off',actor_id:'air',deck_actor_id:'ship'},{kind:'weapon_launched',launcher_id:'ship',weapon_name:'Bomb'}];
   for(const rows of [batch,[...batch].reverse()]){const s=frame(),e=new FilmEditor();e.observe(s,0);s.contacts=[contact()];s.battlefield_events=rows.map((v,i)=>({...v,sequence:i+1}));
-    assert.equal(e.observe(s,2),undefined);const shot=e.observe(s,10)!;assert.equal(shot.subject,'ship');assert.equal(shot.reason,'launch');assert.equal(e.observe(s,25),undefined);}
+    assert.equal(e.observe(s,2),undefined);const shot=e.observe(s,10)!;assert.equal(shot.subject,'ship');assert.equal(shot.move,'launch-wide');assert.equal(shot.reason,'launch');assert.equal(e.observe(s,25),undefined);}
 });
 test('fresh takeoff uses Flyby; duplicate direct/snapshot observations do not recut',()=>{
   const s=frame(),e=new FilmEditor();e.observe(s,0);assert.equal(e.observe(s,70),undefined);
@@ -29,9 +29,9 @@ test('quiet shots rotate at 30 seconds from acquisition, deduping across own and
   s.own_units[0].identity.class_label='Spruance';s.own_units[1].identity={class_label:'F-14'};
   s.own_units.push({actor_id:'air-2',kind:3,identity:{class_label:'F‑14'}},{actor_id:'air-3',kind:3,identity:{class_label:'A-7'}});
   s.contacts=[{...contact(),track_id:'track-1',classification:{label:'F-14'}},{...contact(),track_id:'track-2',classification:{label:'Kashin'}},{...contact(),track_id:'track-3',classification:{label:'Udaloy'}}];
-  const opening=e.observe(s,0)!;assert.equal(e.observe(s,45),undefined); // not acquired yet
+  const opening=e.observe(s,0)!;assert.equal(opening.move,'wake');assert.equal(e.observe(s,45),undefined); // not acquired yet
   e.applied(opening.id,46);assert.equal(e.sceneDeadline,76);assert.equal(e.observe(s,75.99),undefined);
-  const expected=[['air','fly-by'],['air-3','pass'],['track-2','sail-by'],['track-3','wide'],['ship','orbit'],['air','trail']];
+  const expected=[['air','fly-by'],['air-3','tracking'],['track-2','sail-by'],['track-3','wake'],['ship','bow'],['air','trail'],['air-3','pass'],['track-2','wide'],['track-3','orbit']];
   for(let i=0;i<expected.length;i++){
     const now=76+30*i,shot=e.expire(now)!;assert.equal(shot.reason,'roster');assert.deepEqual([shot.subject,shot.move],expected[i]);e.applied(shot.id,now);
   }
@@ -107,7 +107,7 @@ test('one shot per buoy line, keep a launched missile only while still in flight
   const s=frame(),e=new FilmEditor();e.observe(s,0);
   assert.equal(e.native('air','buoy',10,1)?.reason,'buoy');assert.equal(e.native('air','buoy',30,2),undefined);assert.equal(e.native('air','buoy',70,3),undefined);
   assert.equal(e.native('ship','launch',80,4,'shot-11')?.subject,'ship');s.own_weapons_in_flight=[{shot_id:'shot-11',launcher_id:'ship',weapon_type:'SAM'}];
-  assert.equal(e.observe(s,90)?.reason,'weapon-follow');
+  const profile=e.observe(s,90)!;assert.deepEqual([profile.reason,profile.subject,profile.move],['weapon-follow','shot-11','weapon-profile']);
   assert.equal(e.native('ship','launch',130,5,'shot-12')?.reason,'launch');s.own_weapons_in_flight=[{shot_id:'shot-12',launcher_id:'ship',weapon_type:'SAM'}];
   assert.equal(e.native('air','impact',134,6),undefined);assert.equal(e.observe(s,140)?.reason,'impact');
   const gone=new FilmEditor();gone.observe(s,0);gone.native('ship','launch',10,1,'shot-12');s.own_weapons_in_flight=[];assert.equal(gone.observe(s,20),undefined);

@@ -6,7 +6,7 @@ const platform=(c:Row)=>c.affiliation===3&&c.details?.identification===3&&c.deta
 const lost=(u:Row)=>u.tactical_state?.damage_state==='destroyed';
 const sinking=(u:Row)=>u.tactical_state?.critical_effects?.includes('sinking');
 const rank:Record<FilmBeat,number>={opening:0,reframe:0,roster:0,arrival:1,station:2,reveal:3,identification:4,mast:5,surface:6,refuel:7,buoy:8,approach:9,landing:9,takeoff:10,'weapon-follow':11,launch:12,intercept:13,impact:14,loss:15};
-const move:Record<FilmBeat,CinemaShot['move']>={opening:'wide',reframe:'wide',roster:'wide',arrival:'wide',identification:'orbit',reveal:'orbit',station:'wide',mast:'waterline',surface:'waterline',refuel:'pair',buoy:'trail',approach:'pair',landing:'trail',takeoff:'pass','weapon-follow':'trail',launch:'orbit',intercept:'wide',impact:'push',loss:'wide'};
+const move:Record<FilmBeat,CinemaShot['move']>={opening:'wide',reframe:'wide',roster:'wide',arrival:'wide',identification:'orbit',reveal:'orbit',station:'wide',mast:'waterline',surface:'waterline',refuel:'pair',buoy:'trail',approach:'pair',landing:'trail',takeoff:'pass','weapon-follow':'weapon-profile',launch:'launch-wide',intercept:'wide',impact:'push',loss:'wide'};
 const holdSeconds=10,rosterHold=5,sceneLimit=30;
 type Beat=Pick<CinemaShot,'subject'|'reason'|'lossFix'|'other'>&{at:number};
 const missile=(w:Row)=>/missile|(?:^|[ /-])(?:SAM|ASM|AShM|AAM|ARM|SSM|ASuW|SLCM|ALCM)(?:$|[ /-])/i.test(w.weapon_type??'');
@@ -20,7 +20,7 @@ const unitKey=(id:string,u:Row)=>classKey(u.identity?.class_label)??`unit:${id}`
 const trackKey=(id:string,c:Row)=>classKey(c.classification?.label)??classKey(c.classification?.detail_label)??`track:${id}`;
 type Profile='air'|'surface'|'sub'|'fixed';
 type RosterMark={key:string;order:string[];profile:Profile};
-const rosterAngles:Record<Profile,CinemaShot['move'][]>= {air:['fly-by','pass','trail'],surface:['sail-by','wide','orbit'],sub:['orbit','wide'],fixed:['orbit','push']};
+const rosterAngles:Record<Profile,CinemaShot['move'][]>= {air:['fly-by','tracking','trail','pass'],surface:['sail-by','wake','bow','wide','orbit'],sub:['orbit','wide'],fixed:['orbit','push']};
 const ownProfile=(u:Row):Profile=>u.kind===1?'surface':u.kind===2?'sub':[3,4].includes(u.kind)?'air':'fixed';
 const contactProfile=(c:Row):Profile=>c.details?.reported_type==='surface'?'surface':c.details?.reported_type==='submarine'?'sub':c.details?.reported_type==='land'?'fixed':'air';
 
@@ -79,7 +79,7 @@ export class FilmEditor{
     if(this.recent.size>256)this.recent.delete(this.recent.keys().next().value!);if(best.reason==='loss')this.shownLoss.add(best.subject);
     const u=this.units.get(best.subject),contact=this.tracks.get(best.subject);
     const profile=u?ownProfile(u):contact?contactProfile(contact):undefined;
-    const angle=roster?.angle??(best.reason==='arrival'&&profile==='surface'?'sail-by':best.reason==='reveal'&&profile==='surface'?'sail-by':
+    const angle=roster?.angle??(best.reason==='opening'&&profile==='surface'?'wake':(best.reason==='arrival'||best.reason==='reveal')&&profile==='surface'?'sail-by':
       (best.reason==='opening'||best.reason==='arrival')&&profile==='air'?'trail':best.reason==='landing'&&best.other?'pair':move[best.reason]);
     return this.shot={id:++this.seq,subject:best.subject,reason:best.reason,move:angle,direction:this.seq%2?1:-1,...(best.other?{other:best.other}:{}),...(best.lossFix?{lossFix:best.lossFix}:{})};
   }
