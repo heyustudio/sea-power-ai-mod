@@ -21,6 +21,7 @@ The goal is one adaptable AI commander that can eventually play **against a huma
 
 ## Working agreements
 
+- Keep the root README focused on setup and everyday use. Update it when a change affects what a player needs to know or do. Keep tuning values, implementation details and test results out of it. For other docs, revise the existing passage that serves the reader rather than appending a change summary or repeating it elsewhere.
 - Optimize for playable progress in a private hobby project. Prefer the smallest coherent change, one check at the real boundary, and a focused regression for a real failure. Use [development checks](docs/DEVELOPMENT.md#checks-and-ci) proportionately. Review links, commands and diffs for docs-only work.
 - Launching or modifying the game, deploying the bridge, changing Steam/Proton or saves, and calling live models require applicable authorization. Builds are not installs. Preserve user changes, saves, unrelated mods and frozen recordings. A launcher failure does not authorize closing the game. Keep credentials, game assets and private traces out of Git and model inputs; see [SECURITY.md](SECURITY.md).
 - Use issues for open work and PRs for concrete changes. Merge or close only when requested. Separate model decisions, harness behavior and native execution in findings: an accepted order, observed effect and mission outcome are different evidence. Report what you verified offline versus in-game, and whether the user needs to install or restart anything.
