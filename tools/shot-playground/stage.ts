@@ -57,6 +57,7 @@ export class Stage{
       if(!mesh){mesh=new T.Mesh();this.world.add(mesh);this.fleet.set(a.id,mesh);}mesh.geometry=this.geo.get(a.domain)!;mesh.material=a.estimated?this.estimate:this.actors;mesh.position.copy(p);mesh.rotation.set((a.climb??0)*rad,-(a.heading??0)*rad,0,'YXZ');}
     for(const [id,mesh] of this.fleet)if(!seen.has(id)){this.world.remove(mesh);this.fleet.delete(id);}
     const len=size[target.domain],base=len*1.28,pivot=target.domain==='surface'?len*.05:target.domain==='land'?len*.09:0;
+    if(move==='landing-deck'&&partner?.domain!=='surface')move='approach-left';
     const focus=new T.Vector3(0,(target.height??0)+pivot,0);const sign=(move==='approach-left'?1:move==='departure-right'?-1:side)*knobs.side;
     const sampleCurve=(values:number[])=>{const at=T.MathUtils.clamp(t/this.curve.step,0,values.length-1),i=Math.floor(at);return T.MathUtils.lerp(values[i],values[Math.min(i+1,values.length-1)],at-i);};
     const motionT=t*keys.pace,take=keys.path;
@@ -78,7 +79,10 @@ export class Stage{
     }
     const fixedBearing=this.curve.holdBearing.includes(move),bearing=fixedBearing?(anchor.heading??0):head;
     let fov=sampleCurve(this.curve.lenses[move]);
-    if(move==='departure-right'){const [aft,right,up]=this.curve.departure,h=anchor.heading??head;
+    if(move==='landing-deck'&&partner){const h=partner.heading??0;
+      this.camera.position.copy(local(partner,target)).addScaledVector(forward(h),.10*size.surface).addScaledVector(forward(h+90),.10*size.surface);
+      this.camera.position.y+=.11*size.surface+knobs.elevation;
+    }else if(move==='departure-right'){const [aft,right,up]=this.curve.departure,h=anchor.heading??head;
       const eye=forward(h).multiplyScalar(-aft*len*knobs.distance).addScaledVector(forward(h+90),-sign*right*len);eye.y=up*len+knobs.elevation;
       if(partner&&partnerAtCut){const rel=local(anchor,partnerAtCut);rel.y-=(partnerAtCut.height??0);
         if(partner.domain==='surface'){const hull=size.surface;eye.copy(forward(h)).multiplyScalar(Math.min(-.12*hull,rel.dot(forward(h))-2*len)*knobs.distance).addScaledVector(forward(h+90),-sign*.12*hull);eye.y=.11*hull+knobs.elevation;}
