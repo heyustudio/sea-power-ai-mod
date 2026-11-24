@@ -15,7 +15,8 @@ internal sealed class CinemaCamera
     private int epoch=-1,consumed=-1,yielded=-1;private bool held;private ObjectBase? saved,subject,partner;private Mode savedMode;private bool savedAttached;
     private int acquired;private bool reportedLost;
     private GeoPosition savedPosition,lastFix;private float savedDistance,savedPitch,savedYaw,cut,baseDistance,nextCheck,minimumHold=10f;private int direction;private string move="",target="";
-    private readonly CinemaLens lens=new CinemaLens();private float passLead,passSeconds,shotTime,hullMetres,platformScale;
+    private readonly CinemaLens lens=new CinemaLens();private float passLead,passSeconds,shotTime,hullMetres,platformScale,panLength;
+    private readonly CinemaPan pan=new CinemaPan();
     private CameraManager? framingOwner;private bool savedSmooth,savedLock;
     private BattlefieldEvent? cue;
     private readonly Queue<(string Reason,string Subject,string Other,double At)> detail=new Queue<(string,string,string,double)>();
@@ -40,7 +41,7 @@ internal sealed class CinemaCamera
     // Called on the game thread. No native calls or selection from inside the event producer.
     public void Offer(BattlefieldEvent e){if(held&&Rank(e.Kind)>0&&(cue==null||Rank(cue.Kind)<Rank(e.Kind)))cue=e;}
     public void Stop(bool restore){try{Release(restore);input.Stop();}catch(Exception e) when(!(e is OutOfMemoryException)){}try{native.Stop();}catch(Exception e) when(!(e is OutOfMemoryException)){}link.Close();}
-    public void Tick(long scene,BepInEx.Configuration.KeyboardShortcut shortcut){try{CinemaCameraInput.DirectorWrite=true;Update(scene,shortcut);}catch(Exception e) when(!(e is OutOfMemoryException)){
+    public void Tick(long scene,BepInEx.Configuration.KeyboardShortcut shortcut){try{CinemaCameraInput.DirectorWrite=true;pan.Restore();Update(scene,shortcut);}catch(Exception e) when(!(e is OutOfMemoryException)){
         yielded=epoch;Release(false);link.Report("shot",epoch,"Camera unavailable: "+e.GetType().Name);}finally{CinemaCameraInput.DirectorWrite=false;}}
     private void Update(long scene,BepInEx.Configuration.KeyboardShortcut shortcut){var state=link.Latest;
         if(state==null){Release(true);epoch=-1;return;}
@@ -54,7 +55,7 @@ internal sealed class CinemaCamera
         var now=Time.unscaledTime;
         if(!held){if(state.Shot==null||state.Shot.Id==consumed||cam.IsOpticalViewActive)return;
             saved=rp.getSelectedObject();savedMode=cam.CurrentMode;savedAttached=rp.IsCameraAttachedToTarget;savedPosition=rp.CurrentGeoPosition;savedDistance=cam.getDistanceToPivot();savedPitch=-cam.getCurrentCamera().getCameraPitch();savedYaw=cam.getCameraHeading();
-            framingOwner=cam;savedSmooth=cam.FollowCamSmoothRotate;savedLock=cam.FollowCamRotationLock;lens.Capture(cam);input.Acquire();held=true;native.Start();cut=-100;
+            framingOwner=cam;savedSmooth=cam.FollowCamSmoothRotate;savedLock=cam.FollowCamRotationLock;lens.Capture(cam);input.Acquire();held=true;pan.Acquire(cam);native.Start();cut=-100;
             // Our pivots already follow the subject's yaw. Don't add the player's smoothed roll/yaw a second time.
             if(savedSmooth)cam.SetFollowCamSmoothRotation(false);}
         if(detail.Count>0){var d=detail.Dequeue();link.Report("detail",epoch,subject:d.Subject,reason:d.Reason,at:d.At,other:d.Other);}
@@ -66,6 +67,7 @@ internal sealed class CinemaCamera
             // The editor is the single cut authority; acknowledge only the view actually acquired.
             if(!Frame(scene,shot,now))link.Report("shot",epoch,"Subject unavailable",subject:shot.Subject,reason:"unavailable",id:shot.Id,at:GameTime.missionElapsedTime);}
         var t=shotTime;shotTime=CinemaFraming.MotionTime(t+Time.unscaledDeltaTime);
+        pan.Set(default,Vector3.zero);
         if(move=="aftermath"){lens.Apply(cam,t);if(t<1&&cam.CurrentMode==Mode.Free)AimAtFix(cam,lastFix);return;}
         if(reportedLost)return;
         if(subject==null||subject.IsDestroyed||subject.IsDespawned||rp.getSelectedObject()!=subject){SubjectLost();return;}
@@ -104,8 +106,11 @@ internal sealed class CinemaCamera
             c.rotateXY(CinemaFraming.PanStep(Mathf.DeltaAngle(-c.getCameraPitch(),pose.Pitch),dt,.25f,6),CinemaFraming.PanStep(Mathf.DeltaAngle(c.getCameraHeading(),heading+pose.Yaw),dt,.22f,24));
             ((FollowCamera)c).setWantedDistanceToPivot(TrackingDistance(subject,pose.Distance));
         }
+        var offset=CinemaFraming.ScreenPan(move,t,direction,acquired);
+        var rangeToSubject=Vector3.Distance(subject.getUnityPosition()+Vector3.up*subject.getCameraPivotHeight(),cam.getCameraUnityPosition());
+        pan.Set(offset,offset.Along==0?Vector3.zero:subject.transform.forward*(panLength/Mathf.Max(.001f,rangeToSubject)));
     }
-    private static bool IsTracking(string recipe)=>CinemaFraming.IsStablePlatform(recipe)||recipe is "trail" or "wake" or "bow" or "tracking" or "weapon-profile" or "launch-wide" or "overhead" or "underside" or "orbit" or "push" or "waterline" or "pair";
+    private static bool IsTracking(string recipe)=>CinemaFraming.IsFollowComposition(recipe);
     private static bool IsShipDetail(string recipe)=>recipe is "hull-close" or "deck-rake";
     private float TrackingDistance(ObjectBase actor,float multiplier){
         if(move=="pair"&&partner!=null&&!partner.IsDestroyed&&!partner.IsDespawned){var span=(partner.getUnityPosition()-actor.getUnityPosition()).magnitude;
@@ -127,7 +132,7 @@ internal sealed class CinemaCamera
         if(CinemaFraming.IsStablePlatform(move)){
             bool suitable=move=="bow-escort"?actor is Vessel&&actor is not Submarine:actor is Aircraft plane&&plane._isInFlight;
             if(!suitable)move=ElevationFallback(actor);
-            else{var length=actor._obp?._length??0;platformScale=length>0&&length<=550?Utils.heightInMeterToUnity(length):baseDistance;}
+            else platformScale=panLength;
         }
         if(move=="overhead"&&!(actor is Aircraft||actor is Vessel&&actor is not Submarine))move=ElevationFallback(actor);
         if(move=="underside"){
@@ -147,6 +152,7 @@ internal sealed class CinemaCamera
         else return false;
         var actual=rp.getSelectedObject();if(actual==null||(s is ObjectBase own&&actual!=own))return false;
         subject=actual;partner=recipe=="pair"&&shot.Other is string other?source.CameraSubject(scene,other) as ObjectBase:null;target=id;acquired=shot.Id;reportedLost=false;cut=now;minimumHold=shot.Reason=="roster"?5f:10f;direction=shot.Direction<0?-1:1;move=recipe;baseDistance=Mathf.Max(actual.getDefaultCameraDistanceToTarget(),.002f);
+        var length=actual._obp?._length??0;panLength=length>0&&length<=550?Utils.heightInMeterToUnity(length):baseDistance;
         bool wantsPass=move=="sail-by"||move=="fly-by";
         bool wantsDetail=IsShipDetail(move);
         if(!(wantsPass&&PlantPass(cam,rp,actual,move=="fly-by")||wantsDetail&&PlantDetail(cam,rp,actual))){
@@ -199,12 +205,12 @@ internal sealed class CinemaCamera
     }
     private void SubjectLost(){
         if(acquired==0||reportedLost)return;
-        reportedLost=true;subject=null;partner=null;move="";
+        reportedLost=true;subject=null;partner=null;move="";pan.Set(default,Vector3.zero);
         link.Report("shot",epoch,"Subject lost · reframing",subject:target,reason:"subject_lost",id:acquired,at:GameTime.missionElapsedTime);
     }
     private static void AimAtFix(CameraManager cam,GeoPosition point)=>AimAt(cam,point.ToUnity());
     private void Release(bool restore){
-        input.Release();consumed=-1;acquired=0;reportedLost=false;if(!held){lens.Release();return;}
+        pan.Release();input.Release();consumed=-1;acquired=0;reportedLost=false;if(!held){lens.Release();return;}
         held=false;cue=null;detail.Clear();recentDetail.Clear();subs.Clear();partner=null;move="";
         var cam=framingOwner;framingOwner=null;
         try{
