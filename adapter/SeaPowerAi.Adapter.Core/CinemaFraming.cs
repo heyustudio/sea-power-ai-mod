@@ -41,6 +41,7 @@ public static class CinemaFraming
     public static bool CanPlantDetail(float lengthM,float wallKnots)=>lengthM>=DetailMinLength&&lengthM<=DetailMaxLength&&Math.Abs(wallKnots)*.514444f<=lengthM*DetailTravelPerSecond;
 
     public static bool IsStablePlatform(string move)=>move is "bow-escort" or "wingman";
+    public static float CantLimit(string move)=>move is "wingman" or "tracking" or "trail"?.60f:.25f;
     public static bool IsFollowComposition(string move)=>IsStablePlatform(move)||move is "trail" or "wake" or "bow" or "tracking" or "weapon-profile" or "launch-wide" or "overhead" or "underside" or "orbit" or "push" or "waterline" or "pair";
     // X/Y place the pivot in the frame. Along moves the point of interest in subject lengths
     // (+ = bow/nose). A take traverses once, then holds its destination through any long hold.
@@ -52,7 +53,7 @@ public static class CinemaFraming
         // and give the horizon a small, slowly changing cant (degrees), not a roll oscillation.
         float arc=1-sweep*sweep; // Secondary axis bows through the interior of the sweep.
         float y=scale*(-.048f+sign*.031f*sweep+.017f*arc);
-        float cant=sign*(move is "wingman" or "tracking" or "trail"?1.55f:.65f)*scale*(.70f+.30f*sweep);
+        float cant=sign*CantLimit(move)*scale*(.70f+.30f*sweep);
         return path<2?((path==0?-1:1)*.19f*scale*sweep,y,0,cant):
             (sign*(.063f+.040f*sweep+.024f*arc)*scale,y,(path==2?-1:1)*.42f*scale*sweep,cant);
     }

@@ -109,7 +109,8 @@ internal sealed class CinemaCamera
             ((FollowCamera)c).setWantedDistanceToPivot(TrackingDistance(subject,pose.Distance));
         }
         var offset=CinemaFraming.ScreenPan(move,motionT,direction,keys.Path);
-        offset.X*=offset.X<0?keys.Left:keys.Right;offset.Along*=offset.Along<0?keys.Left:keys.Right;offset.Y*=keys.Headroom;offset.Cant*=keys.Cant;
+        offset.X*=offset.X<0?keys.Left:keys.Right;offset.Along*=offset.Along<0?keys.Left:keys.Right;offset.Y*=keys.Headroom;
+        var limit=CinemaFraming.CantLimit(move);offset.Cant=Mathf.Clamp(offset.Cant*keys.Cant,-limit,limit);
         var rangeToSubject=Vector3.Distance(subject.getUnityPosition()+Vector3.up*subject.getCameraPivotHeight(),cam.getCameraUnityPosition());
         pan.Set(offset,offset.Along==0?Vector3.zero:subject.transform.forward*(panLength/Mathf.Max(.001f,rangeToSubject)));
     }

@@ -9,7 +9,7 @@ import type {CinemaShot,MotionKeys} from '../../companion/shared/cinematic.ts';
 export type Move=CinemaShot['move']|'aftermath';
 type Pass={placement:Record<string,number[]>;lenses:number[][]};
 type Detail={Ahead:number;Across:number;Height:number;LookHeight:number;aim:number[]};
-export type Curves={step:number;poses:Partial<Record<Move,number[][][]>>;pans:Partial<Record<Move,number[][][][]>>;motionLead:number;motionPeriod:number;pairReach:number;pairStandoff:number;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;shakeGain:number[];platforms:Move[];detailTravel:number;detailClearance:number};
+export type Curves={step:number;poses:Partial<Record<Move,number[][][]>>;pans:Partial<Record<Move,number[][][][]>>;cantLimit:Record<Move,number>;motionLead:number;motionPeriod:number;pairReach:number;pairStandoff:number;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;shakeGain:number[];platforms:Move[];detailTravel:number;detailClearance:number};
 export type Tuning={side:number;distance:number;zoom:number;elevation:number;shake:boolean};
 const size:Record<Domain,number>={surface:126,aircraft:15,helicopter:20,submarine:74,land:68,missile:4.5,torpedo:5,unknown:8};
 const meshes:Partial<Record<Domain,string>>={surface:'Watercraft.Frigate',aircraft:'FixedWing.A-7',helicopter:'Rotorcraft.UH-60',submarine:'Watercraft.Project 877',missile:'Core.Missile',torpedo:'Core.Torpedo'};
@@ -98,7 +98,7 @@ export class Stage{
     this.camera.fov=T.MathUtils.clamp(fov+knobs.zoom,10,105);this.camera.updateProjectionMatrix();this.camera.lookAt(focus);
     const panTakes=this.curve.pans[move];if(panTakes){const rows=panTakes[take][sign<0?1:0],x=Math.min(rows.length-1,motionT/this.curve.step),i=Math.floor(x);
       let [sx,sy,along,cant]=rows[i].map((n,j)=>T.MathUtils.lerp(n,rows[Math.min(i+1,rows.length-1)][j],x-i));
-      sx*=sx<0?keys.left:keys.right;along*=along<0?keys.left:keys.right;sy*=keys.headroom;cant*=keys.cant;
+      sx*=sx<0?keys.left:keys.right;along*=along<0?keys.left:keys.right;sy*=keys.headroom;cant=T.MathUtils.clamp(cant*keys.cant,-this.curve.cantLimit[move],this.curve.cantLimit[move]);
       const tan=Math.tan(this.camera.fov*rad/2),aspect=this.camera.aspect;
       const axis=forward(head).applyQuaternion(this.camera.quaternion.clone().invert()).multiplyScalar(len*along/Math.max(.01,focus.distanceTo(this.camera.position))),z=Math.max(.1,1-axis.z);
       const ray=new T.Vector3(T.MathUtils.clamp(axis.x/z-2*sx*aspect*tan,-.48*aspect*tan,.48*aspect*tan),T.MathUtils.clamp(axis.y/z-2*sy*tan,-.34*tan,.34*tan),-1);
