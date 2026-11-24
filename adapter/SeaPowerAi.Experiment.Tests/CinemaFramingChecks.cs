@@ -21,6 +21,12 @@ internal static class CinemaFramingChecks
             var high=CinemaFraming.Tracking("overhead",t,1);var low=CinemaFraming.Tracking("underside",t,-1);
             Check(high.Pitch>=70&&high.Pitch<80&&low.Pitch<=-70&&low.Pitch>-80,"Steep tracking frames remain off the vertical singularity and within stock pitch limits");
         }
+        foreach(var move in new[]{"overhead","underside"})foreach(var side in new[]{-1,1})for(int take=0;take<4;take++){
+            const float entry=224.05f;var cutYaw=entry+CinemaFraming.Tracking(move,0,side,take).Yaw;
+            for(int i=0;i<1200;i++){float t=i/20f,current=(entry+5*t)%360;var pose=CinemaFraming.Tracking(move,CinemaFraming.MotionTime(t),side,take);
+                var yaw=CinemaFraming.Bearing(move,entry,current)+pose.Yaw;var pan=CinemaFraming.ScreenPan(move,t,side,take);
+                Check(yaw==cutYaw&&pan.Cant==0&&Math.Abs(pan.X)<.03&&Math.Abs(pan.Along)<.065,"Steep shots retain their cut bearing and only a small optical pan through a turn and heading wrap");}}
+        Check(CinemaFraming.Bearing("trail",224,119)==119,"Rear-quarter chase still tracks the live course");
         Check(CinemaFraming.UnderClear(false,150,80,50)&&!CinemaFraming.UnderClear(false,150,52,50)&&!CinemaFraming.UnderClear(false,20,-2,-500),"Aircraft underside needs both terrain and sea clearance at the eye");
         Check(CinemaFraming.UnderClear(true,-25,-150,-700)&&!CinemaFraming.UnderClear(true,-25,-150,-145)&&!CinemaFraming.UnderClear(true,-25,-150,float.NaN),"Accept deep water, not a shallow or unknown seabed");
         var hull=CinemaFraming.ShipDetail(false,0,1);var deck=CinemaFraming.ShipDetail(true,0,-1);var finish=CinemaFraming.ShipDetail(true,20,-1);
@@ -59,7 +65,7 @@ internal static class CinemaFramingChecks
                 Check(Math.Abs(p.X)<=.20&&p.Y<0&&p.Y>-.09&&Math.Abs(p.Cant)<=CinemaFraming.CantLimit(move),"Keep a little headroom and restrained cant at all points of the pan");
                 Check(i==0||(take%2==0?v<=last+.00001:v>=last-.00001),"Pan traverses monotonically, without retracing");last=v;}
             var middle=CinemaFraming.ScreenPan(move,6+take,1,take);
-            Check((take<2?first.X*panEnd.X:first.Along*panEnd.Along)<0&&Math.Abs(middle.Y-(first.Y+panEnd.Y)/2)>.002&&first.Cant!=panEnd.Cant&&panEnd==CinemaFraming.ScreenPan(move,65,1,take),"Pan goes end to end on a shallow arc and holds the destination");}
+            Check((take<2?first.X*panEnd.X:first.Along*panEnd.Along)<0&&Math.Abs(middle.Y-(first.Y+panEnd.Y)/2)>.002&&(CinemaFraming.HoldsBearing(move)||first.Cant!=panEnd.Cant)&&panEnd==CinemaFraming.ScreenPan(move,65,1,take),"Pan goes end to end on a shallow arc and holds the destination");}
         Check(CinemaFraming.PairDistance(1,4,2.15f)*Math.Sin(29*Math.PI/180)>4.5,"Paired shot includes a nearby partner and margin in the 58-degree vertical view cone");
         var fastPass=CinemaFraming.Lens.For("fly-by",3);var slowPass=CinemaFraming.Lens.For("fly-by",9);
         Check(fastPass.At(0)>fastPass.At(1)&&fastPass.At(3)<slowPass.At(3)&&fastPass.At(3)==10&&slowPass.At(9)==slowPass.At(30)&&slowPass.At(30)==10,"Zoom in to maximum telephoto by the crossing, then hold through departure");

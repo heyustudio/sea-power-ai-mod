@@ -41,14 +41,16 @@ public static class CinemaFraming
     public static bool CanPlantDetail(float lengthM,float wallKnots)=>lengthM>=DetailMinLength&&lengthM<=DetailMaxLength&&Math.Abs(wallKnots)*.514444f<=lengthM*DetailTravelPerSecond;
 
     public static bool IsStablePlatform(string move)=>move is "bow-escort" or "wingman";
-    public static float CantLimit(string move)=>move is "wingman" or "tracking" or "trail"?.60f:.25f;
+    public static bool HoldsBearing(string move)=>move is "overhead" or "underside";
+    public static float Bearing(string move,float atCut,float current)=>HoldsBearing(move)?atCut:current;
+    public static float CantLimit(string move)=>HoldsBearing(move)?0:move is "wingman" or "tracking" or "trail"?.60f:.25f;
     public static bool IsFollowComposition(string move)=>IsStablePlatform(move)||move is "trail" or "wake" or "bow" or "tracking" or "weapon-profile" or "launch-wide" or "overhead" or "underside" or "orbit" or "push" or "waterline" or "pair";
     // X/Y place the pivot in the frame. Along moves the point of interest in subject lengths
     // (+ = bow/nose). A take traverses once, then holds its destination through any long hold.
     public static (float X,float Y,float Along,float Cant) ScreenPan(string move,float t,int side,int take){
         if(!IsFollowComposition(move)&&move is not ("wide" or "sail-by" or "fly-by" or "pass" or "hull-close" or "deck-rake"))return default;
         int path=take&3;float sweep=2*Ease(t/(12+2*path))-1,sign=side<0?-1:1;
-        float scale=move switch{"pair"=>.28f,"fly-by" or "pass"=>.20f,"hull-close" or "deck-rake"=>.31f,"sail-by" or "wide"=>.42f,"bow-escort"=>.53f,"waterline" or "push"=>.70f,_=>1f};
+        float scale=move switch{"overhead" or "underside"=>.15f,"pair"=>.28f,"fly-by" or "pass"=>.20f,"hull-close" or "deck-rake"=>.31f,"sail-by" or "wide"=>.42f,"bow-escort"=>.53f,"waterline" or "push"=>.70f,_=>1f};
         // Keep a little headroom even while crossing screen centre. Tilt the track diagonally
         // and give the horizon a small, slowly changing cant (degrees), not a roll oscillation.
         float arc=1-sweep*sweep; // Secondary axis bows through the interior of the sweep.
@@ -85,8 +87,8 @@ public static class CinemaFraming
         (float yaw,float pitch,float dist) pose=move switch {
             "trail"=>Chase(seconds,side), "orbit"=>(sign*(62+3.5f*Sweep()),9f,1.25f),
             "waterline"=>(sign*(62+1.5f*Sweep()),3f,1.25f), "push"=>(sign*62f,9f,1.55f), "pair"=>(sign*90f,9f,2.15f),
-            "overhead"=>(sign*(32+6*drift),73+6*drift,2.05f),
-            "underside"=>(sign*(36-7*drift),-72-6*drift,1.55f),
+            "overhead"=>(sign*32,75+2*drift,2.05f),
+            "underside"=>(sign*36,-74-2*drift,1.55f),
             "wake"=>(sign*(139-8*drift),43+4*drift,2.9f),
             "bow"=>(sign*(154-9*drift),3.5f,1.85f),
             "tracking"=>(sign*(114-42*drift),5+3*drift,1.65f),
@@ -95,7 +97,7 @@ public static class CinemaFraming
             _=>throw new ArgumentOutOfRangeException(nameof(move))
         };
         var offset=FollowOffset(move,seconds,side,take);
-        return (pose.yaw+offset.Yaw,pose.pitch+offset.Pitch,pose.dist*offset.Range);
+        return (pose.yaw+(HoldsBearing(move)?0:offset.Yaw),pose.pitch+offset.Pitch,pose.dist*offset.Range);
     }
 
     // Translation through the native Follow pivot, not an additive rotation on the lens.
