@@ -53,6 +53,13 @@ internal static class CinemaFramingChecks
         foreach(string move in new[]{"trail","overhead","underside","waterline","pair","wake","tracking","bow","push","orbit","launch-wide","weapon-profile"}){
             var a=CinemaFraming.Tracking(move,30,1,1);var b=CinemaFraming.Tracking(move,38,1,1);var alternate=CinemaFraming.Tracking(move,38,1,3);
             Check(a.Pitch!=b.Pitch&&a.Distance!=b.Distance&&alternate!=b,"Following shots continue gently in elevation and position with deterministic take variation");}
+        foreach(string move in new[]{"wingman","bow-escort","tracking","trail","pair","waterline","overhead","weapon-profile","wide","fly-by","sail-by","deck-rake"})for(int take=0;take<4;take++){
+            var first=CinemaFraming.ScreenPan(move,0,1,take);var panEnd=CinemaFraming.ScreenPan(move,22,1,take);
+            float last=0;for(int i=0;i<=84*20;i++){var t=CinemaFraming.MotionTime(i/20f);var p=CinemaFraming.ScreenPan(move,t,1,take);float v=take<2?p.X:p.Along;
+                Check(Math.Abs(p.X)<=.20&&p.Y<0&&p.Y>-.09&&Math.Abs(p.Cant)<=1.56,"Keep a little headroom and cant at all points of the pan");
+                Check(i==0||(take%2==0?v<=last+.00001:v>=last-.00001),"Pan traverses monotonically, without retracing");last=v;}
+            var middle=CinemaFraming.ScreenPan(move,6+take,1,take);
+            Check((take<2?first.X*panEnd.X:first.Along*panEnd.Along)<0&&Math.Abs(middle.Y-(first.Y+panEnd.Y)/2)>.002&&first.Cant!=panEnd.Cant&&panEnd==CinemaFraming.ScreenPan(move,65,1,take),"Pan goes end to end on a shallow arc and holds the destination");}
         Check(CinemaFraming.PairDistance(1,4,2.15f)*Math.Sin(29*Math.PI/180)>4.5,"Paired shot includes a nearby partner and margin in the 58-degree vertical view cone");
         var fastPass=CinemaFraming.Lens.For("fly-by",3);var slowPass=CinemaFraming.Lens.For("fly-by",9);
         Check(fastPass.At(0)>fastPass.At(1)&&fastPass.At(3)<slowPass.At(3)&&fastPass.At(3)==10&&slowPass.At(9)==slowPass.At(30)&&slowPass.At(30)==10,"Zoom in to maximum telephoto by the crossing, then hold through departure");

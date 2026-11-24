@@ -41,6 +41,21 @@ public static class CinemaFraming
     public static bool CanPlantDetail(float lengthM,float wallKnots)=>lengthM>=DetailMinLength&&lengthM<=DetailMaxLength&&Math.Abs(wallKnots)*.514444f<=lengthM*DetailTravelPerSecond;
 
     public static bool IsStablePlatform(string move)=>move is "bow-escort" or "wingman";
+    public static bool IsFollowComposition(string move)=>IsStablePlatform(move)||move is "trail" or "wake" or "bow" or "tracking" or "weapon-profile" or "launch-wide" or "overhead" or "underside" or "orbit" or "push" or "waterline" or "pair";
+    // X/Y place the pivot in the frame. Along moves the point of interest in subject lengths
+    // (+ = bow/nose). A take traverses once, then holds its destination through any long hold.
+    public static (float X,float Y,float Along,float Cant) ScreenPan(string move,float t,int side,int take){
+        if(!IsFollowComposition(move)&&move is not ("wide" or "sail-by" or "fly-by" or "pass" or "hull-close" or "deck-rake"))return default;
+        int path=take&3;float sweep=2*Ease(t/(12+2*path))-1,sign=side<0?-1:1;
+        float scale=move switch{"pair"=>.28f,"fly-by" or "pass"=>.20f,"hull-close" or "deck-rake"=>.31f,"sail-by" or "wide"=>.42f,"bow-escort"=>.53f,"waterline" or "push"=>.70f,_=>1f};
+        // Keep a little headroom even while crossing screen centre. Tilt the track diagonally
+        // and give the horizon a small, slowly changing cant (degrees), not a roll oscillation.
+        float arc=1-sweep*sweep; // Secondary axis bows through the interior of the sweep.
+        float y=scale*(-.048f+sign*.031f*sweep+.017f*arc);
+        float cant=sign*(move is "wingman" or "tracking" or "trail"?1.55f:.65f)*scale*(.70f+.30f*sweep);
+        return path<2?((path==0?-1:1)*.19f*scale*sweep,y,0,cant):
+            (sign*(.063f+.040f*sweep+.024f*arc)*scale,y,(path==2?-1:1)*.42f*scale*sweep,cant);
+    }
     // One lateral correction; height continues slowly even when there is no next subject.
     // The two harmonics meet seamlessly after 48 spectator seconds. Never roll the horizon.
     public const int MotionPeriod=48, MotionLead=30, MotionVariants=4;
