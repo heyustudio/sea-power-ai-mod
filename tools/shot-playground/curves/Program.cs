@@ -16,6 +16,9 @@ var poses=tracking.ToDictionary(m=>m,m=>Enumerable.Range(0,CinemaFraming.MotionV
 var details=new[]{"hull-close","deck-rake"}.ToDictionary(m=>m,m=>{bool deck=m=="deck-rake";var p=CinemaFraming.ShipDetail(deck,0,1);
     return new {p.Ahead,p.Across,p.Height,p.LookHeight,aim=Sample(t=>CinemaFraming.ShipDetail(deck,t,1).LookAhead)};});
 var passes=new Dictionary<string,object>();
+var pans=moves.Where(m=>m!="aftermath").ToDictionary(m=>m,m=>Enumerable.Range(0,CinemaFraming.MotionVariants).Select(take=>
+    new[]{1,-1}.Select(side=>Enumerable.Range(0,91).Select(i=>{var p=CinemaFraming.ScreenPan(m,i*.2f,side,take);
+        return new[]{MathF.Round(p.X,5),MathF.Round(p.Y,5),MathF.Round(p.Along,5),MathF.Round(p.Cant,4)};}).ToArray()).ToArray()).ToArray());
 foreach(bool air in new[]{false,true}){
     var placement=new SortedDictionary<int,float[]>();
     // Use the length of the playground aircraft proxy (metres) where the live bridge uses its native airframe length.
@@ -25,4 +28,4 @@ foreach(bool air in new[]{false,true}){
 }
 Directory.CreateDirectory(Path.GetDirectoryName(args[0])!);
 var shakeGain=Enumerable.Range(0,106).Select(f=>CinemaFraming.ShakeGain(f)).ToArray();
-File.WriteAllText(args[0],JsonSerializer.Serialize(new {step=.2,poses,motionLead=CinemaFraming.MotionLead,motionPeriod=CinemaFraming.MotionPeriod,pairReach=CinemaFraming.PairReach,pairStandoff=CinemaFraming.PairStandoff,lenses,passes,details,shakeGain,platforms=moves.Where(CinemaFraming.IsStablePlatform),detailTravel=CinemaFraming.DetailTravelPerSecond,detailClearance=CinemaFraming.DetailClearance}));
+File.WriteAllText(args[0],JsonSerializer.Serialize(new {step=.2,poses,pans,motionLead=CinemaFraming.MotionLead,motionPeriod=CinemaFraming.MotionPeriod,pairReach=CinemaFraming.PairReach,pairStandoff=CinemaFraming.PairStandoff,lenses,passes,details,shakeGain,platforms=moves.Where(CinemaFraming.IsStablePlatform),detailTravel=CinemaFraming.DetailTravelPerSecond,detailClearance=CinemaFraming.DetailClearance}));

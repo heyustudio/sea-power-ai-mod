@@ -9,7 +9,7 @@ import type {CinemaShot} from '../../companion/shared/cinematic.ts';
 export type Move=CinemaShot['move']|'aftermath';
 type Pass={placement:Record<string,number[]>;lenses:number[][]};
 type Detail={Ahead:number;Across:number;Height:number;LookHeight:number;aim:number[]};
-export type Curves={step:number;poses:Partial<Record<Move,number[][][]>>;motionLead:number;motionPeriod:number;pairReach:number;pairStandoff:number;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;shakeGain:number[];platforms:Move[];detailTravel:number;detailClearance:number};
+export type Curves={step:number;poses:Partial<Record<Move,number[][][]>>;pans:Partial<Record<Move,number[][][][]>>;motionLead:number;motionPeriod:number;pairReach:number;pairStandoff:number;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;shakeGain:number[];platforms:Move[];detailTravel:number;detailClearance:number};
 export type Tuning={side:number;distance:number;zoom:number;elevation:number;shake:boolean};
 const size:Record<Domain,number>={surface:126,aircraft:15,helicopter:20,submarine:74,land:68,missile:4.5,torpedo:5,unknown:8};
 const meshes:Partial<Record<Domain,string>>={surface:'Watercraft.Frigate',aircraft:'FixedWing.A-7',helicopter:'Rotorcraft.UH-60',submarine:'Watercraft.Project 877',missile:'Core.Missile',torpedo:'Core.Torpedo'};
@@ -95,6 +95,12 @@ export class Stage{
       if(target.domain!=='submarine'&&target.domain!=='torpedo')this.camera.position.y=Math.max(1,this.camera.position.y);
     }
     this.camera.fov=T.MathUtils.clamp(fov+knobs.zoom,10,105);this.camera.updateProjectionMatrix();this.camera.lookAt(focus);
+    const panTakes=this.curve.pans[move];if(panTakes){const rows=panTakes[take%panTakes.length][sign<0?1:0],x=Math.min(rows.length-1,t/this.curve.step),i=Math.floor(x);
+      const [sx,sy,along,cant]=rows[i].map((n,j)=>T.MathUtils.lerp(n,rows[Math.min(i+1,rows.length-1)][j],x-i));
+      const tan=Math.tan(this.camera.fov*rad/2),aspect=this.camera.aspect;
+      const axis=forward(head).applyQuaternion(this.camera.quaternion.clone().invert()).multiplyScalar(len*along/Math.max(.01,focus.distanceTo(this.camera.position))),z=Math.max(.1,1-axis.z);
+      const ray=new T.Vector3(T.MathUtils.clamp(axis.x/z-2*sx*aspect*tan,-.48*aspect*tan,.48*aspect*tan),T.MathUtils.clamp(axis.y/z-2*sy*tan,-.34*tan,.34*tan),-1);
+      this.camera.lookAt(this.camera.position.clone().add(ray.applyQuaternion(this.camera.quaternion)));this.camera.rotateZ(-cant*rad);}
     if(knobs.shake&&move==='fly-by'&&t>0&&t<10){const ease=(x:number)=>T.MathUtils.smoothstep(x,0,1),angle=this.camera.fov;
       const gain=T.MathUtils.lerp(this.curve.shakeGain[Math.floor(angle)],this.curve.shakeGain[Math.ceil(angle)],angle%1);
       const weight=gain*ease((.45-this.camera.position.distanceTo(focus)/NM)/.29)*ease((startKnots-100)/300)*ease(t/.45)*ease((10-t)/1.5);
