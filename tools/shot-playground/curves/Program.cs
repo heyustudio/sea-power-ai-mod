@@ -22,4 +22,5 @@ foreach(bool air in new[]{false,true}){
     passes[m]=new {placement,lenses=Enumerable.Range(0,41).Select(i=>Sample(CinemaFraming.Lens.For(m,i*.5f).At)).ToArray()};
 }
 Directory.CreateDirectory(Path.GetDirectoryName(args[0])!);
-File.WriteAllText(args[0],JsonSerializer.Serialize(new {step=.2,poses,lenses,passes,details,detailTravel=CinemaFraming.DetailTravelPerSecond,detailClearance=CinemaFraming.DetailClearance}));
+var shakeGain=Enumerable.Range(0,106).Select(f=>CinemaFraming.ShakeGain(f)).ToArray();
+File.WriteAllText(args[0],JsonSerializer.Serialize(new {step=.2,poses,lenses,passes,details,shakeGain,detailTravel=CinemaFraming.DetailTravelPerSecond,detailClearance=CinemaFraming.DetailClearance}));

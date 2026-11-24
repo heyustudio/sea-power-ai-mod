@@ -8,7 +8,7 @@ import type {CinemaShot} from '../../companion/shared/cinematic.ts';
 export type Move=CinemaShot['move']|'aftermath';
 type Pass={placement:Record<string,number[]>;lenses:number[][]};
 type Detail={Ahead:number;Across:number;Height:number;LookHeight:number;aim:number[]};
-export type Curves={step:number;poses:Partial<Record<Move,number[][]>>;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;detailTravel:number;detailClearance:number};
+export type Curves={step:number;poses:Partial<Record<Move,number[][]>>;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;shakeGain:number[];detailTravel:number;detailClearance:number};
 export type Tuning={side:number;distance:number;zoom:number;elevation:number;shake:boolean};
 const size:Record<Domain,number>={surface:126,aircraft:15,helicopter:20,submarine:74,land:68,missile:4.5,torpedo:5,unknown:8};
 const meshes:Partial<Record<Domain,string>>={surface:'Watercraft.Frigate',aircraft:'FixedWing.A-7',helicopter:'Rotorcraft.UH-60',submarine:'Watercraft.Project 877',missile:'Core.Missile',torpedo:'Core.Torpedo'};
@@ -84,7 +84,9 @@ export class Stage{
       if(target.domain!=='submarine'&&target.domain!=='torpedo')this.camera.position.y=Math.max(1,this.camera.position.y);
     }
     this.camera.fov=T.MathUtils.clamp(fov+knobs.zoom,10,105);this.camera.updateProjectionMatrix();this.camera.lookAt(focus);
-    if(knobs.shake&&move==='fly-by'&&t>0&&t<10){const ease=(x:number)=>T.MathUtils.smoothstep(x,0,1);const weight=ease((.45-this.camera.position.distanceTo(focus)/NM)/.29)*ease((startKnots-100)/300)*ease(t/.45)*ease((10-t)/1.5);
+    if(knobs.shake&&move==='fly-by'&&t>0&&t<10){const ease=(x:number)=>T.MathUtils.smoothstep(x,0,1),angle=this.camera.fov;
+      const gain=T.MathUtils.lerp(this.curve.shakeGain[Math.floor(angle)],this.curve.shakeGain[Math.ceil(angle)],angle%1);
+      const weight=gain*ease((.45-this.camera.position.distanceTo(focus)/NM)/.29)*ease((startKnots-100)/300)*ease(t/.45)*ease((10-t)/1.5);
       this.camera.rotateX(rad*weight*(.26*Math.sin(21*t)+.12*Math.sin(33*t)));this.camera.rotateY(rad*weight*(.2*Math.sin(16*t)+.08*Math.sin(30*t)));}
     const sub=this.camera.position.y<0;this.sea.visible=!sub;const material=this.sea.material as T.ShaderMaterial;material.uniforms.time.value=frame.sim%1000;
     material.uniforms.phase.value.set(target.lon*111195*Math.cos(target.lat*rad),-target.lat*111195);
