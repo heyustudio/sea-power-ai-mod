@@ -36,6 +36,7 @@ export class Cinematic extends EventEmitter{
     if(r.kind==='detail'&&this.live.snapshot?.simulation_rate&&typeof r.subject==='string'&&typeof r.other==='string'){this.issue(this.editor.detail(r.subject,r.reason,r.other,now),'native_effect',at);return;}
     if(r.kind==='shot'){this.log('camera',{id:r.id??null,subject:r.subject??null,result:r.reason||'status',description:String(r.text??'').slice(0,120),native_simulation_s:at});
       if(r.id&&r.id!==this.editor.shot?.id)return;if(r.reason==='applied'||r.reason==='last_position')this.editor.applied(r.id,now);
+      if(r.reason==='subject_lost'||r.reason==='unavailable')this.editor.unavailable(r.id,r.subject,now,r.reason==='unavailable');
       this.subject=String(r.text??'').slice(0,120);this.notify();}
   }
   close(){this.closed=true;clearImmediate(this.nextFrame);this.live.off('snapshot',this.onFrame);this.live.off('state',this.state);this.drop();return this.saveTail;}

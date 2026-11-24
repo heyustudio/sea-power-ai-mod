@@ -6,6 +6,12 @@ Tracking: [cinematic mode #129](https://github.com/heyustudio/sea-power-ai-mod/i
 
 **Current verification:** the camera-only editor proposed 37 and 20 shots over two Guam recordings (1,529 and 837 snapshots, one wall-second tick per snapshot). Neither edit contained an interval shorter than 10 seconds. The second retained the loss of Halsey and its last admitted position through the hold. In an isolated live Guam probe with the director filming Texas in Free mode, native requests to switch to Andersen AFB and enter Flyby left both the subject and mode unchanged. After switching Cinematic mode off in the companion, both requests succeeded.
 
+### Subject-loss recovery (bridge 0.9.6)
+
+In the Guam recording on 0.9.5, the director acquired a Harpoon, the native hit was reported at 2,223.44 simulated seconds, and the next cut did not arrive until 2,713.35. When its target disappears, the bridge now emits one `subject_lost` receipt for the acquired shot ID. The editor also detects disappearance from the player plot (a full 64-weapon list is inconclusive). Once the ten-second hold clears, it considers observed effects from the next frame before falling back to the exact launcher or a surviving owned unit. An intentional last-position aftermath is not a broken target lock.
+
+Re-editing the first 4,481 snapshots of that Guam recording (one wall-second tick per snapshot) picked up a replacement on the first frame reporting disappearance in all six tracked-weapon cases. The shortest proposed cut interval remained ten seconds. This is replay evidence, not a live check of the new bridge callback or final framing.
+
 ### Native shot expansion (bridge 0.9.5)
 
 | Shot | Evidence and limits |

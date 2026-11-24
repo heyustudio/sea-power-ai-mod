@@ -56,6 +56,30 @@ test('one shot per buoy line, keep a launched missile only while still in flight
   assert.equal(e.native('air','impact',134,6),undefined);assert.equal(e.observe(s,140)?.reason,'impact');
   const gone=new FilmEditor();gone.observe(s,0);gone.native('ship','launch',10,1,'shot-12');s.own_weapons_in_flight=[];assert.equal(gone.observe(s,20),undefined);
 });
+test('a destroyed followed missile recovers to its exact launcher without an unrelated event',()=>{
+  const s=frame(),e=new FilmEditor();e.observe(s,0);
+  e.native('air','launch',10,1,'shot-11');s.own_weapons_in_flight=[{shot_id:'shot-11',launcher_id:'air',weapon_type:'ASM'}];
+  const follow=e.observe(s,20)!;assert.equal(follow.subject,'shot-11');assert.equal(follow.other,'air');e.applied(follow.id,21);
+  s.own_weapons_in_flight=[];assert.equal(e.observe(s,24),undefined);assert.equal(e.observe(s,30.99),undefined);
+  const reframe=e.observe(s,31)!;assert.equal(reframe.reason,'reframe');assert.equal(reframe.subject,'air');assert.equal(reframe.move,'wide');assert.equal(e.observe(s,90),undefined);
+});
+test('subject-lost receipt is scoped to the current shot; a confirmed impact beats the launcher fallback',()=>{
+  const s=frame(),e=new FilmEditor();e.observe(s,0);s.contacts=[contact()];e.observe(s,8);
+  e.native('ship','launch',9,1,'shot-11'); // event beats the reveal when the opening hold clears
+  assert.equal(e.observe(s,10)?.reason,'launch');s.own_weapons_in_flight=[{shot_id:'shot-11',launcher_id:'ship',weapon_type:'SAM'}];
+  const follow=e.observe(s,20)!;e.applied(follow.id,20);e.unavailable(follow.id-1,'shot-11',21,false);
+  assert.equal(e.observe(s,31),undefined); // a stale receipt must not tear down the new shot
+  e.unavailable(follow.id,'shot-11',32,false);s.own_weapons_in_flight=[];
+  s.battlefield_events=[{sequence:2,kind:'weapon_hit',shot_id:'shot-11',track_id:'track-3'}];
+  const impact=e.observe(s,33)!;assert.equal(impact.reason,'impact');assert.equal(impact.subject,'track-3');
+});
+test('unavailable shots pick a different owned unit and an intentional aftermath can stay in place',()=>{
+  const s=frame(),e=new FilmEditor(),opening=e.observe(s,0)!;e.unavailable(opening.id,'ship',1,true);
+  const reframe=e.observe(s,10)!;assert.equal(reframe.subject,'air');assert.equal(reframe.reason,'reframe');
+  const aftermath=new FilmEditor(),plot=frame();aftermath.observe(plot,0);plot.battlefield_events=[{sequence:1,kind:'own_unit_destroyed',actor_id:'ship'}];
+  plot.own_units=plot.own_units.slice(1);const final=aftermath.observe(plot,10)!;assert.equal(final.reason,'loss');assert.ok(final.lossFix);
+  assert.equal(aftermath.observe(plot,80),undefined);
+});
 test('physical submarine cues and stable station arrival remain below immediate visible action',()=>{
   const s=frame(),e=new FilmEditor();s.own_units.push({kind:2,actor_id:'sub'});s.own_units[0].tactical_state={on_station:false,formation_id:'formation-1'};e.observe(s,0);
   s.own_units[0]={...s.own_units[0],tactical_state:{on_station:true,formation_id:'formation-1'}};assert.equal(e.observe(s,8),undefined);assert.equal(e.observe(s,10),undefined);assert.equal(e.observe(s,11)?.reason,'station');
