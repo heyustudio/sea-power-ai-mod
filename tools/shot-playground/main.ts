@@ -46,7 +46,8 @@ function draw(){const s=scene(),f=sample(s,time),c=f.cut;const list=f.actors.map
   const start=auto?c?.time??0:manualStart;const age=Math.max(0,time-start);
   if(!target){stage.clear();el('slate').textContent=`${id??'Subject'} · no positioned subject at this time`;}
   else{const initial=anchorAt(s,start,target),partner=f.actors.find(a=>a.id===sel('partner').value);
-    const preview=stage.draw(s,f,target,initial.actor,move,auto?c?.direction??1:manualSide,age,initial.rate,initial.actor.knots??0,partner,trims());
+    const take=(auto?c:at(s.cuts,manualStart))?.id??0;
+    const preview=stage.draw(s,f,target,initial.actor,move,auto?c?.direction??1:manualSide,age,initial.rate,initial.actor.knots??0,partner,trims(),take);
     el('slate').textContent=`${target.label}${target.estimated?' · estimated':''}   /   ${preview.move}${preview.move!==move?' (fallback)':''}   /   ${preview.fov.toFixed(1)}° vertical\n${auto?c?.reason??'director':'manual audition'}  ·  shot +${age.toFixed(1)} s  ·  ${preview.model}${target.height==null?' · height unknown':''}`;}
   input('timeline').value=String(time);el('clock').textContent=`Preview ${fmt(time)} / ${fmt(end())}   ·   sim ${fmt(f.sim)}   ·   recorded rate ${f.rate}×`;
 }

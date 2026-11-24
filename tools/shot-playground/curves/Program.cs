@@ -7,10 +7,12 @@ using SeaPowerAi.Adapter.Core;
 
 // Bake the pure production functions at build time. No copy of the lens/pivot curves in JS.
 var moves="wide wake bow tracking trail orbit push waterline pair pass launch-wide weapon-profile sail-by fly-by hull-close deck-rake overhead underside bow-escort wingman aftermath".Split(' ');
-var tracking="wake bow tracking trail launch-wide weapon-profile overhead underside bow-escort wingman".Split(' ');
+var tracking="wake bow tracking trail launch-wide weapon-profile overhead underside bow-escort wingman orbit waterline push pair".Split(' ');
 float[] Sample(Func<float,float> f)=>Enumerable.Range(0,151).Select(i=>MathF.Round(f(i*.2f),4)).ToArray();
 var lenses=moves.ToDictionary(m=>m,m=>Sample(CinemaFraming.Lens.For(m).At));
-var poses=tracking.ToDictionary(m=>m,m=>new[]{Sample(t=>CinemaFraming.Tracking(m,t,1).Yaw),Sample(t=>CinemaFraming.Tracking(m,t,1).Pitch),Sample(t=>CinemaFraming.Tracking(m,t,1).Distance)});
+var poses=tracking.ToDictionary(m=>m,m=>Enumerable.Range(0,CinemaFraming.MotionVariants).Select(take=>
+    Enumerable.Range(0,5*(CinemaFraming.MotionLead+CinemaFraming.MotionPeriod)+1).Select(i=>{
+        var p=CinemaFraming.Tracking(m,i*.2f,1,take);return new[]{MathF.Round(p.Yaw,4),MathF.Round(p.Pitch,4),MathF.Round(p.Distance,5)};}).ToArray()).ToArray());
 var details=new[]{"hull-close","deck-rake"}.ToDictionary(m=>m,m=>{bool deck=m=="deck-rake";var p=CinemaFraming.ShipDetail(deck,0,1);
     return new {p.Ahead,p.Across,p.Height,p.LookHeight,aim=Sample(t=>CinemaFraming.ShipDetail(deck,t,1).LookAhead)};});
 var passes=new Dictionary<string,object>();
@@ -23,4 +25,4 @@ foreach(bool air in new[]{false,true}){
 }
 Directory.CreateDirectory(Path.GetDirectoryName(args[0])!);
 var shakeGain=Enumerable.Range(0,106).Select(f=>CinemaFraming.ShakeGain(f)).ToArray();
-File.WriteAllText(args[0],JsonSerializer.Serialize(new {step=.2,poses,lenses,passes,details,shakeGain,platforms=moves.Where(CinemaFraming.IsStablePlatform),detailTravel=CinemaFraming.DetailTravelPerSecond,detailClearance=CinemaFraming.DetailClearance}));
+File.WriteAllText(args[0],JsonSerializer.Serialize(new {step=.2,poses,motionLead=CinemaFraming.MotionLead,motionPeriod=CinemaFraming.MotionPeriod,pairReach=CinemaFraming.PairReach,pairStandoff=CinemaFraming.PairStandoff,lenses,passes,details,shakeGain,platforms=moves.Where(CinemaFraming.IsStablePlatform),detailTravel=CinemaFraming.DetailTravelPerSecond,detailClearance=CinemaFraming.DetailClearance}));

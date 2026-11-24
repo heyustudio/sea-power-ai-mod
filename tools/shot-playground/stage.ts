@@ -9,7 +9,7 @@ import type {CinemaShot} from '../../companion/shared/cinematic.ts';
 export type Move=CinemaShot['move']|'aftermath';
 type Pass={placement:Record<string,number[]>;lenses:number[][]};
 type Detail={Ahead:number;Across:number;Height:number;LookHeight:number;aim:number[]};
-export type Curves={step:number;poses:Partial<Record<Move,number[][]>>;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;shakeGain:number[];platforms:Move[];detailTravel:number;detailClearance:number};
+export type Curves={step:number;poses:Partial<Record<Move,number[][][]>>;motionLead:number;motionPeriod:number;pairReach:number;pairStandoff:number;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;shakeGain:number[];platforms:Move[];detailTravel:number;detailClearance:number};
 export type Tuning={side:number;distance:number;zoom:number;elevation:number;shake:boolean};
 const size:Record<Domain,number>={surface:126,aircraft:15,helicopter:20,submarine:74,land:68,missile:4.5,torpedo:5,unknown:8};
 const meshes:Partial<Record<Domain,string>>={surface:'Watercraft.Frigate',aircraft:'FixedWing.A-7',helicopter:'Rotorcraft.UH-60',submarine:'Watercraft.Project 877',missile:'Core.Missile',torpedo:'Core.Torpedo'};
@@ -52,17 +52,19 @@ export class Stage{
     g.translate(-(box.min.x+box.max.x)/2,0,-(box.max.z+box.min.z)/2);g.scale(k,k,k);g.computeVertexNormals();this.geo.set(d,g);this.loaded.add(d);for(const p of parts)p.dispose();this.redraw();
   }catch{/* The procedural proxy remains available offline. */}}
   clear(){for(const mesh of this.fleet.values())this.world.remove(mesh);this.fleet.clear();this.paths.visible=false;this.renderer.render(this.world,this.camera);}
-  draw(scene:Scene,frame:ReturnType<typeof sample>,target:Actor,anchor:Actor,move:Move,side:number,t:number,rate:number,startKnots:number,partner:Actor|undefined,knobs:Tuning){
+  draw(scene:Scene,frame:ReturnType<typeof sample>,target:Actor,anchor:Actor,move:Move,side:number,t:number,rate:number,startKnots:number,partner:Actor|undefined,knobs:Tuning,take:number){
     const seen=new Set<string>();for(const a of frame.actors){const p=local(a,target);if(p.length()>90000)continue;seen.add(a.id);let mesh=this.fleet.get(a.id);
       if(!mesh){mesh=new T.Mesh();this.world.add(mesh);this.fleet.set(a.id,mesh);}mesh.geometry=this.geo.get(a.domain)!;mesh.material=a.estimated?this.estimate:this.actors;mesh.position.copy(p);mesh.rotation.y=-(a.heading??0)*rad;}
     for(const [id,mesh] of this.fleet)if(!seen.has(id)){this.world.remove(mesh);this.fleet.delete(id);}
     const len=size[target.domain],base=len*1.28,pivot=target.domain==='surface'?len*.05:target.domain==='land'?len*.09:0;
     const focus=new T.Vector3(0,(target.height??0)+pivot,0);const sign=side*knobs.side;
     const sampleCurve=(values:number[])=>{const at=T.MathUtils.clamp(t/this.curve.step,0,values.length-1),i=Math.floor(at);return T.MathUtils.lerp(values[i],values[Math.min(i+1,values.length-1)],at-i);};
+    const poseAt=(m:Move)=>{const takes=this.curve.poses[m];if(!takes)return;const rows=takes[take%takes.length],{motionLead,motionPeriod,step}=this.curve;
+      const x=(t<motionLead?t:motionLead+(t-motionLead)%motionPeriod)/step,i=Math.floor(x);return rows[i].map((v,k)=>T.MathUtils.lerp(v,rows[Math.min(rows.length-1,i+1)][k],x-i));};
     if((move==='bow-escort'&&target.domain!=='surface')||(move==='wingman'&&(target.domain!=='aircraft'||!(target.height!=null&&target.height>0))))
       move=target.domain==='aircraft'?'tracking':target.domain==='surface'?'bow':'orbit';
     if(move==='overhead'||move==='underside'){
-      const pose=this.curve.poses[move]!;const eye=focus.y+base*sampleCurve(pose[2])*knobs.distance*Math.sin(sampleCurve(pose[1])*rad)+knobs.elevation;
+      const pose=poseAt(move)!;const eye=focus.y+base*pose[2]*knobs.distance*Math.sin(pose[1]*rad)+knobs.elevation;
       if(!elevationFits(move,profiles[target.domain],target.height)||(move==='underside'&&(eye>=focus.y||(target.domain==='aircraft'&&eye<5))))
         move=target.domain==='aircraft'?'tracking':target.domain==='surface'?'bow':'orbit';
     }
@@ -83,12 +85,10 @@ export class Stage{
       const crossing=T.MathUtils.clamp(2*ahead*3600/Math.max(1,Math.abs(startKnots)*rate),0,40),i=Math.floor(crossing);
       fov=T.MathUtils.lerp(sampleCurve(pass.lenses[i]),sampleCurve(pass.lenses[Math.min(40,i+1)]),crossing-i);
     }else{
-      let yaw=head+sign*62,pitch=9,distance=base*1.25;const pose=this.curve.poses[move];
-      if(pose){yaw=head+sign*sampleCurve(pose[0]);pitch=sampleCurve(pose[1]);distance=(this.curve.platforms.includes(move)?len:base)*sampleCurve(pose[2]);}
+      let yaw=head+sign*62,pitch=9,distance=base*1.25;const pose=poseAt(move);
+      if(pose){yaw=head+sign*pose[0];pitch=pose[1];distance=(this.curve.platforms.includes(move)?len:base)*pose[2];
+        if(move==='pair'&&partner){const delta=local(partner,target);delta.y-=target.height??0;const span=delta.length();if(span<base*this.curve.pairReach)distance=Math.max(distance,this.curve.pairStandoff*span);}}
       else if(move==='wide'||move==='aftermath'||move==='pass'){pitch=move==='pass'?5:17;yaw=(anchor.heading??0)+sign*105;distance=base*(move==='pass'?5:2.8);}
-      else if(move==='pair'){pitch=9;yaw=head+sign*90;distance=base*2.15;if(partner){const delta=local(partner,target);delta.y-=target.height??0;if(delta.length()<12*base){distance=Math.max(distance,delta.length()*1.9);focus.addScaledVector(delta,.42);}}}
-      else if(move==='push')distance=base*1.55;
-      else{if(move==='waterline')pitch=3;yaw+=sign*Math.min(t,16)*(move==='orbit'?3.5:1.5);}
       distance*=knobs.distance;const planted=['wide','pass','aftermath'].includes(move);
       const origin=planted?local(anchor,target).add(new T.Vector3(0,pivot,0)):focus;
       this.camera.position.copy(origin).addScaledVector(forward(yaw),-distance*Math.cos(pitch*rad));this.camera.position.y+=distance*Math.sin(pitch*rad)+knobs.elevation;
