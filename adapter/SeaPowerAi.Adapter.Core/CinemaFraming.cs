@@ -41,22 +41,34 @@ public static class CinemaFraming
     public static bool CanPlantDetail(float lengthM,float wallKnots)=>lengthM>=DetailMinLength&&lengthM<=DetailMaxLength&&Math.Abs(wallKnots)*.514444f<=lengthM*DetailTravelPerSecond;
 
     public static bool IsStablePlatform(string move)=>move is "bow-escort" or "wingman";
-    // Native Follow carries the pivot. Keep fore/aft station and eye height fixed in subject
-    // lengths while the observer slides sideways; point the lens back at the moving pivot.
-    private static (float Yaw,float Pitch,float Distance) Platform(bool ship,float t,int sign){
-        float ahead=ship?2.45f:-8f,up=ship?.035f:.3f;
-        float across=(ship?1.1f:2.8f)+(ship?.9f:1.5f)*Ease(t/16);
+    // One lateral correction; height continues slowly even when there is no next subject.
+    // The two harmonics meet seamlessly after 48 spectator seconds. Never roll the horizon.
+    public const int MotionPeriod=48, MotionLead=30, MotionVariants=4;
+    public static float MotionTime(float t)=>t<MotionLead?t:MotionLead+(t-MotionLead)%MotionPeriod;
+    public const float PairReach=12, PairStandoff=2.6f;
+    public static float PairDistance(float baseline,float span,float multiplier)=>Math.Max(baseline*multiplier,span<baseline*PairReach?PairStandoff*span:0);
+    private static double Swell(float t,int take,bool ship){
+        double phase=(t%MotionPeriod)*2*Math.PI/MotionPeriod,offset=(take&3)*1.7;
+        return ship?.70*Math.Sin(4*phase+offset)+.30*Math.Sin(3*phase-offset):.74*Math.Sin(2*phase+offset)+.26*Math.Sin(phase-offset);
+    }
+    private static (float Yaw,float Pitch,float Distance) Platform(bool ship,float t,int sign,int take){
+        float ahead=ship?2.45f:-8f,up=(ship?.035f:.35f)+(float)Swell(t,take,ship)*(ship?.006f:.22f);
+        float slide=Ease(t/(14+2*(take&3)));if((take&2)!=0)slide=1-slide;
+        float across=(ship?1.1f:2.8f)+(ship?.9f:1.5f)*slide;
         var horizontal=Math.Sqrt(ahead*ahead+across*across);
         return (sign*(float)(Math.Atan2(across,-ahead)*180/Math.PI),(float)(Math.Atan2(up,horizontal)*180/Math.PI),(float)Math.Sqrt(horizontal*horizontal+up*up));
     }
 
     // Follow yaw is the direction of the lens: zero looks up the wake, 180 looks at the bow.
-    public static (float Yaw,float Pitch,float Distance) Tracking(string move,float seconds,int side)
+    public static (float Yaw,float Pitch,float Distance) Tracking(string move,float seconds,int side,int take=0)
     {
-        if(move=="trail")return Chase(seconds,side);
-        if(IsStablePlatform(move))return Platform(move=="bow-escort",seconds,side<0?-1:1);
-        var drift=Ease(seconds/9);var sign=side<0?-1:1;
-        return move switch {
+        if(IsStablePlatform(move))return Platform(move=="bow-escort",seconds,side<0?-1:1,take);
+        var drift=Ease(seconds/(move switch{"wake"=>14,"overhead"=>12,"tracking"=>10,"weapon-profile"=>6,_=>9}));var sign=side<0?-1:1;
+        // Exact integral of the old orbit's ease-in, cruise and ease-out rates.
+        float Sweep(){float u=Clamp(seconds/1.4f,0,1),v=Clamp((seconds-14)/4,0,1);return 1.4f*u*u*u*(1-.5f*u)+Clamp(seconds-1.4f,0,12.6f)+4*(v-v*v*v*(1-.5f*v));}
+        (float yaw,float pitch,float dist) pose=move switch {
+            "trail"=>Chase(seconds,side), "orbit"=>(sign*(62+3.5f*Sweep()),9f,1.25f),
+            "waterline"=>(sign*(62+1.5f*Sweep()),3f,1.25f), "push"=>(sign*62f,9f,1.55f), "pair"=>(sign*90f,9f,2.15f),
             "overhead"=>(sign*(32+6*drift),73+6*drift,2.05f),
             "underside"=>(sign*(36-7*drift),-72-6*drift,1.55f),
             "wake"=>(sign*(139-8*drift),43+4*drift,2.9f),
@@ -66,6 +78,18 @@ public static class CinemaFraming
             "launch-wide"=>(sign*99f,7f,2.2f),
             _=>throw new ArgumentOutOfRangeException(nameof(move))
         };
+        var offset=FollowOffset(move,seconds,side,take);
+        return (pose.yaw+offset.Yaw,pose.pitch+offset.Pitch,pose.dist*offset.Range);
+    }
+
+    // Translation through the native Follow pivot, not an additive rotation on the lens.
+    // Air can gently change station; sea-level, steep, and two-subject views need less travel.
+    public static (float Yaw,float Pitch,float Range) FollowOffset(string move,float t,int side,int take){
+        bool sea=move is "waterline" or "bow" or "wake" or "launch-wide";
+        float scale=move switch{"waterline"=>.31f,"pair"=>.38f,"underside"=>.48f,"overhead"=>.62f,"weapon-profile"=>.50f,_=>1f};
+        float fade=Ease(t/2.5f)*scale;double phase=(t%MotionPeriod)*2*Math.PI/MotionPeriod,k=(take&3)*1.7;
+        return ((side<0?-1:1)*fade*(float)(1.1*Math.Sin(phase+k)+.35*Math.Sin(2*phase-k)),
+            fade*(sea?.40f:.85f)*(float)Swell(t,take,sea),1+fade*.014f*(float)Math.Sin(phase-k+.8));
     }
 
     // All heights in the same vertical datum. Check the intended camera footprint, not
