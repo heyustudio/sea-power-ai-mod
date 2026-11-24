@@ -20,6 +20,8 @@ Routine review intervals use wall time (defaults: **five minutes for Theater, tw
 | `lookup_reference` | Read a platform or weapon definition from the game’s loaded encyclopedia. The entry describes nominal equipment; `contact_info` supplies the observations for an actual track. |
 | `delegate_analysis` | Give a read-only worker one question. The caller continues its turn and receives the result later. The worker can read the side picture and calculate, but cannot issue orders. |
 
+Owned airborne aircraft and helicopters can report `fuel_range.estimate_nmi`, Sea Power’s current range-ring estimate. `basis: remaining_range` means no recovery destination is assigned; `recovery_margin` already budgets fuel for recovery and can be negative. `unlimited` has no numeric estimate. Omitted means unavailable. This is not a guarantee of route reachability or landing.
+
 ## `contact_info` — inspect one track
 
 Pass `{ "track_id": "track-7006" }` from the current player-side plot. Theater, task commanders and read-only analysis workers can use it. It returns `status`, `track_id`, `snapshot_sequence`, `simulation_s`, and the `contact` detail on success. A track absent from the current plot returns `track_unavailable`. The lookup reads the captured observation and issues no native request, changes no order, and leaves the report cursor untouched.

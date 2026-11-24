@@ -504,6 +504,12 @@ public static class ContractValidation
                     (e.Phase!="queued" && e.Phase!="mount" && e.Phase!="in_flight"))))) return "invalid_native_engagements";
             if (unit.TacticalState?.ActivityReason is string activityReason &&
                 (!Token(unit.TacticalState.ActivityTargetTrackId) || (activityReason!="target_too_far" && activityReason!="target_too_close"))) return "invalid_activity_reason";
+            if (unit.TacticalState?.FuelRange is AircraftFuelRange fuel &&
+                (unit.Kind is not (UnitKind.Aircraft or UnitKind.Helicopter) || fuel.ExtensionData!=null || (fuel.Basis switch {
+                    "unlimited"=>fuel.EstimateNauticalMiles!=null,
+                    "remaining_range" or "recovery_margin"=>fuel.EstimateNauticalMiles is not double estimate || !Finite(estimate) ||
+                        (fuel.Basis=="remaining_range" && estimate<0),
+                    _=>true}))) return "invalid_aircraft_fuel_range";
             if (unit.TacticalState?.DamageState is string damage && damage is not ("undamaged" or "light" or "moderate" or "severe" or "critical" or "destroyed" or "unknown")) return "invalid_damage_state";
             if (unit.TacticalState?.CriticalEffects is string[] effects && (effects.Length>3 ||
                 Array.Exists(effects,e=>e is not ("immobile" or "sinking" or "severe_fire")))) return "invalid_critical_effects";

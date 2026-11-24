@@ -78,8 +78,9 @@ export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined){
   mission_reports:snapshot.mission_reports?.map((r:Row)=>({kind:r.kind,text:r.text_chunks.join(''),time:r.time??null,truncated:r.truncated??false}))??null,
   mission_areas:missionAreas(snapshot.mission_areas),
   relative_reference_ids:snapshot.own_units.map((u:Row)=>u.actor_id),
-  own_units:snapshot.own_units.map((u:Row)=>{const r={id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...verticalReport(u),...deckReport(u),...silentRunningReport(u),...doctrineReport(u),...emconReport(u),...snorkelReport(u),...sensorPowerReport(u),...radarRoleReport(u),...sonarModeReport(u),...towedArrayReport(u),can_radio_identify:canRadioIdentify(u),can_mark_contact:canMarkContact(u),can_visual_identify:canVisualIdentify(u),can_cancel_action:canCancelAction(u),formation:formationReport(u),...(u.kind===3||u.kind===4?{can_return_to_base:canReturnToBase(u)}:{}),speed_knots:u.speed_knots,command_speed_knots:u.platform_controls?.command_speed_knots,position:u.position,
-      ...storeReport(u),...([3,4].includes(u.kind)?sonobuoyModeReport(u):{}),damage_state:u.tactical_state?.damage_state??'unknown',critical_effects:u.tactical_state?.critical_effects??null,
+  own_units:snapshot.own_units.map((u:Row)=>{const r={id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...verticalReport(u),...deckReport(u),...silentRunningReport(u),...doctrineReport(u),...emconReport(u),...snorkelReport(u),...sensorPowerReport(u),...radarRoleReport(u),...sonarModeReport(u),...towedArrayReport(u),can_radio_identify:canRadioIdentify(u),can_mark_contact:canMarkContact(u),can_visual_identify:canVisualIdentify(u),can_cancel_action:canCancelAction(u),formation:formationReport(u),speed_knots:u.speed_knots,command_speed_knots:u.platform_controls?.command_speed_knots,position:u.position,
+      ...storeReport(u),...(u.kind===3||u.kind===4?{can_return_to_base:canReturnToBase(u),fuel_range:u.tactical_state?.fuel_range,...sonobuoyModeReport(u)}:{}),
+      damage_state:u.tactical_state?.damage_state??'unknown',critical_effects:u.tactical_state?.critical_effects??null,
       air_defense_busy:u.air_defense_busy??null,resolved_auto_engagement:u.resolved_auto_engagement??null,
       native_engagements:u.native_engagements??null,native_engagements_truncated:u.native_engagements_truncated??false,
       can_jam:canJam(u),maximum_speed_knots:u.maximum_speed_knots,observed_heading_deg:u.tactical_state?.heading_deg,
@@ -200,7 +201,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       battlefield_events_degraded:s.battlefield_events_degraded??false,
        assignments:Object.fromEntries(all.map(({name,actors,order})=>[name,{actors,order}])),play_enabled:live.playEnabled,command_rate_limit:live.commandRateLimit,unconfirmed_orders:live.unconfirmedOrders()};
   }
-  const inspect=defineTool({name:'read_player_report',description:'Full current picture, with own_units as rows. Resets your report cursor at snapshot_sequence. Use only to recover context or inspect the whole side.',parameters:obj({}),replay:'safe',
+  const inspect=defineTool({name:'read_player_report',description:'Full current picture, with own_units as rows. Aircraft fuel_range is a stock estimate; recovery_margin already budgets fuel for recovery. Resets your report cursor at snapshot_sequence. Use only to recover context or inspect the whole side.',parameters:obj({}),replay:'safe',
     execute:(_,api)=>withLease(async epoch=>{const {all,name,worker}=await readScope(api.conversationId);requirePlay(epoch);const s=fresh(),packet=sharedReport(s,all);
       reportChanges(api.conversationId,s,all,undefined,packet);if(!worker)record('agent_tool','read_player_report',{result:packet},name);return result(packet);})});
   const cursors=new Map<ConversationId,ReportCursor>();
