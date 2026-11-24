@@ -46,6 +46,12 @@ public static class CinemaFraming
     public static float CantLimit(string move)=>HoldsBearing(move)?0:move is "wingman" or "tracking" or "trail"?.60f:.25f;
     public static bool IsFollowComposition(string move)=>IsStablePlatform(move)||move is "trail" or "wake" or "bow" or "tracking" or "weapon-profile" or "weapon-chase" or "weapon-pass" or "approach-left" or "launch-wide" or "overhead" or "underside" or "orbit" or "push" or "waterline" or "pair";
     public const float DepartureAft=9,DepartureRight=1.8f,DepartureUp=.9f;
+    // About three simulation seconds of travel before wheels-down. Require positive clearance:
+    // a parked aircraft at the recovery point is not a short-final cue.
+    public static bool ShortFinal(float horizontalM,float clearanceM,float knots,bool vertical=false){
+        var lead=Clamp(Math.Abs(knots)*.514444f*3,vertical?2:60,vertical?12:260);
+        return clearanceM>0&&clearanceM<=(vertical?lead:24)&&horizontalM>=0&&horizontalM<=lead;
+    }
     public static float WeaponPitch(float pitch,float climb)=>Clamp(pitch-climb,-70,70);
     public static (float X,float Y) LockBuffet(string move,float t){float w=Ease(t/.45f)*(move=="weapon-pass"?(float)Math.Exp(-Math.Pow((t-3.7f)/1.35,2))*.0035f:.0016f);
         return (w*(float)Math.Sin(15*t),w*(float)(.7*Math.Sin(19*t)+.3*Math.Sin(26*t)));}
@@ -141,10 +147,10 @@ public static class CinemaFraming
             "hull-close"=>new Lens(42,25,.8f,5), "deck-rake"=>new Lens(28,28),
             "wake"=>new Lens(46,66,1,8), "wide"=>new Lens(60,60), "pair"=>new Lens(58,58),
             "bow"=>new Lens(50,35,1,7),
-            "fly-by"=>new Lens(23,TelephotoFov,0,Clamp(passSeconds,.5f,16)), "sail-by"=>new Lens(48,58,.5f,Clamp(passSeconds-.5f,2,16)), "pass"=>new Lens(25,TelephotoFov,0,2.5f),
+            "fly-by" or "pass"=>new Lens(TelephotoFov,TelephotoFov), "sail-by"=>new Lens(48,58,.5f,Clamp(passSeconds-.5f,2,16)),
             "tracking"=>new Lens(34,34), "trail"=>new Lens(38,46,2,7), "weapon-profile"=>new Lens(36,36),
             "weapon-chase"=>new Lens(32,30,1,4), "weapon-pass"=>new Lens(42,32,2,5),
-            "departure-right"=>new Lens(16,10,1,5,stabilized:true), "approach-left"=>new Lens(18,18,stabilized:true),
+            "departure-right"=>new Lens(16,10,1,5,stabilized:true), "approach-left"=>new Lens(18,18,stabilized:true), "landing-deck"=>new Lens(32,32,stabilized:true),
             "launch-wide"=>new Lens(53,61,.5f,4), "push"=>new Lens(52,34,1,7),
             "aftermath"=>new Lens(48,58,2,7), "waterline"=>new Lens(42,42), _=>new Lens(46,46)
         };

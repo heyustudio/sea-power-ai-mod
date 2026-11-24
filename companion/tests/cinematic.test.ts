@@ -153,8 +153,9 @@ test('confirmed identification starts on the attributed observer, then reveals o
 });
 test('look through the deck or tanker to the exact owned aircraft and reject absent/unknown participants',()=>{
   const s=frame(),e=new FilmEditor();e.observe(s,0);
-  assert.equal(e.detail('ship','approach','not-admitted',10),undefined);
-  const approach=e.detail('ship','approach','air',11)!;assert.deepEqual([approach.subject,approach.other,approach.move,approach.direction],['air','ship','approach-left',1]);
+  assert.equal(e.detail('ship','short-final','not-admitted',10),undefined);
+  assert.equal(e.detail('ship','approach','air',10),undefined); // Legacy circuit entry is too early for a cut.
+  const approach=e.detail('ship','short-final','air',11)!;assert.deepEqual([approach.subject,approach.other,approach.move,approach.direction],['air','ship','approach-left',1]);
   s.battlefield_events=[{sequence:1,kind:'own_aircraft_landed',actor_id:'air'}];assert.equal(e.observe(s,12),undefined);
   assert.equal(e.detail('ship','refuel','air',14),undefined);const transfer=e.observe(s,16)!;assert.equal(transfer.reason,'refuel');assert.equal(transfer.other,'air');
   assert.equal(e.detail('ship','intercept','track-20',31),undefined);s.contacts=[{...contact(),track_id:'track-20',details:{reported_type:'missile',track_state:1}}];e.observe(s,31);
@@ -224,8 +225,18 @@ test('lost lock finishes the valid five-second shot; a vanished weapon can recov
 test('fixed-wing roll and approach keep the exact host and side, without recutting at liftoff or rollout',()=>{
   for(const kind of [1,5]){const s=frame();s.own_units[0].kind=kind;const e=new FilmEditor();e.observe(s,0);
     const dep=e.detail('air','roll','ship',5)!;assert.deepEqual([dep.subject,dep.other,dep.move,dep.direction],['air','ship','departure-right',-1]);e.applied(dep.id,5);
-    assert.equal(e.native('air','takeoff',12,1,'ship'),undefined);const final=e.detail('ship','approach','air',18)!;e.applied(final.id,18);
+    assert.equal(e.native('air','takeoff',12,1,'ship'),undefined);const final=e.detail('ship','short-final','air',18)!;e.applied(final.id,18);
     assert.deepEqual([final.subject,final.other,final.move,final.direction],['air','ship','approach-left',1]);assert.equal(e.native('air','landing',25,2),undefined);}
+});
+test('short finals rotate across acquired aircraft, keeping the deck camera on carriers and rollout in the same shot',()=>{
+  for(const kind of [1,5]){const s=frame(),e=new FilmEditor();s.own_units[0].kind=kind;
+    for(const id of ['b','c','d','rejected'])s.own_units.push({actor_id:id,kind:3});e.applied(e.observe(s,0)!.id,0);
+    const first=e.detail('ship','short-final','rejected',5)!;e.unavailable(first.id,'rejected',5,true);
+    const moves=[];for(const [i,id] of ['air','b','c','d'].entries()){
+      const t=10+10*i,shot=e.detail('ship','short-final',id,t)!;assert.deepEqual([shot.subject,shot.other],[id,'ship']);moves.push(shot.move);
+      e.applied(shot.id,t);assert.equal(e.native(id,'landing',t+2,i+1,'ship'),undefined);
+    }assert.deepEqual(moves,kind===1?['approach-left','pass','landing-deck','approach-left']:['approach-left','pass','approach-left','pass']);
+  }
 });
 test('legacy settings restore only the camera switch; chat has no director listener or output',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'cinema-settings-'));const live=new EventEmitter() as LiveSession;const host=()=>new Cinematic(live,dir);

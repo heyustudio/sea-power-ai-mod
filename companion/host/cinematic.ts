@@ -46,7 +46,7 @@ export class Cinematic extends EventEmitter{
       const locks:CinemaLock[]=r.locks.map((l:Row)=>({shot:l.shot,launcher:l.launcher}));this.log('lock_state',{locks});this.issue(this.editor.weaponLocks(locks,now),'native_lock');this.armExpiry();return;}
     if(r.kind==='beat'&&this.live.snapshot?.simulation_rate){this.issue(this.editor.native(r.subject,r.reason,now,r.sequence,r.other),'native_event',at);this.armExpiry();return;}
     if(r.kind==='detail'&&this.live.snapshot?.simulation_rate&&typeof r.subject==='string'&&typeof r.other==='string'){
-      if(['roll','approach','gunfire'].includes(r.reason))this.log('cue',{subject:r.subject,reason:r.reason,other:r.other,native_simulation_s:at});
+      if(['roll','approach','short-final','gunfire'].includes(r.reason))this.log('cue',{subject:r.subject,reason:r.reason,other:r.other,native_simulation_s:at});
       this.issue(this.editor.detail(r.subject,r.reason,r.other,now),'native_effect',at);this.armExpiry();return;}
     if(r.kind==='shot'){const actual=cameraMoves.find(m=>m===r.move);this.log('camera',{id:r.id??null,subject:r.subject??null,result:r.reason||'status',move:actual,description:String(r.text??'').slice(0,120),native_simulation_s:at});
       if(r.id&&r.id!==this.editor.shot?.id)return;
