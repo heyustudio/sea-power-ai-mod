@@ -14,7 +14,7 @@ internal sealed class CinemaCamera
     private readonly CinemaNativeCues native;
     private int epoch=-1,consumed=-1,yielded=-1;private bool held;private ObjectBase? saved,subject,partner;private Mode savedMode;private bool savedAttached;
     private int acquired;private bool reportedLost;
-    private GeoPosition savedPosition,lastFix;private float savedDistance,savedPitch,savedYaw,cut,baseDistance,nextCheck;private int direction;private string move="",target="";
+    private GeoPosition savedPosition,lastFix;private float savedDistance,savedPitch,savedYaw,cut,baseDistance,nextCheck,minimumHold=10f;private int direction;private string move="",target="";
     private BattlefieldEvent? cue;
     private readonly Queue<(string Reason,string Subject,string Other,double At)> detail=new Queue<(string,string,string,double)>();
     private readonly Dictionary<string,float> recentDetail=new Dictionary<string,float>();
@@ -57,7 +57,7 @@ internal sealed class CinemaCamera
         if(ev!=null){var id=ev.ActorId??ev.LauncherId;var reason=ev.Kind switch{"own_unit_destroyed"=>"loss","own_unit_hit"=>"impact","own_aircraft_took_off"=>"takeoff","own_aircraft_landed"=>"landing","sonobuoy_deployed"=>"buoy",_=>"launch"};
             if(id!=null)link.Report("beat",epoch,subject:id,reason:reason,sequence:ev.Sequence,at:ev.SimulationSeconds,other:ev.ShotId??"");}
         // Network/Unity stalls may compress host proposals into adjacent frames. Hold from the actual native cut.
-        if(state.Shot is CinemaLink.Shot shot&&shot.Id!=consumed&&now-cut>=10f){consumed=shot.Id;
+        if(state.Shot is CinemaLink.Shot shot&&shot.Id!=consumed&&now-cut>=minimumHold){consumed=shot.Id;
             // The editor is the single cut authority; acknowledge only the view actually acquired.
             if(!Frame(scene,shot,now))link.Report("shot",epoch,"Subject unavailable",subject:shot.Subject,reason:"unavailable",id:shot.Id,at:GameTime.missionElapsedTime);}
         if(move=="aftermath"){if(now-cut<1&&cam.CurrentMode==Mode.Free)AimAtFix(cam,lastFix);return;}
@@ -88,7 +88,7 @@ internal sealed class CinemaCamera
             if(rp.getSelectedObject()==null||rp.getSelectedObject().GetMapVehicle(Globals._playerTaskforce)!=v)return false;}
         else return false;
         var actual=rp.getSelectedObject();if(actual==null||(s is ObjectBase own&&actual!=own))return false;
-        subject=actual;partner=recipe=="pair"&&shot.Other is string other?source.CameraSubject(scene,other) as ObjectBase:null;target=id;acquired=shot.Id;reportedLost=false;cut=now;direction=shot.Direction<0?-1:1;move=recipe;baseDistance=Mathf.Max(actual.getDefaultCameraDistanceToTarget(),.002f);
+        subject=actual;partner=recipe=="pair"&&shot.Other is string other?source.CameraSubject(scene,other) as ObjectBase:null;target=id;acquired=shot.Id;reportedLost=false;cut=now;minimumHold=shot.Reason=="roster"?5f:10f;direction=shot.Direction<0?-1:1;move=recipe;baseDistance=Mathf.Max(actual.getDefaultCameraDistanceToTarget(),.002f);
         cam.setCurrentMode(Mode.Follow,true,false);cam.setDistanceToPivot(baseDistance*(recipe=="wide"?2.8f:recipe=="pair"?2.15f:recipe=="push"?1.55f:1.25f));cam.getCurrentCamera().setPivotAngles(recipe=="wide"?17:recipe=="waterline"?3:9,actual.getHeading()+direction*(recipe=="wide"?105:recipe=="pair"?90:62));
         if(recipe=="pass")cam.setCurrentMode(Mode.Flyby,true,false);else if(recipe=="trail")cam.setCurrentMode(Mode.FollowBehind,true,false);
         // Let Follow render the new pose once before Free captures the pivot (especially for distant cuts).
@@ -100,7 +100,7 @@ internal sealed class CinemaCamera
         var point=new GeoPosition(fix.Lat,fix.Lon,Utils.heightInFeetToUnity((float)Math.Max(0,fix.HeightM)*3.28084f));
         var vantage=point.GeoOffsetByDistanceOnHeading(.3f,135);vantage.SetHeightUnity(point.y+Utils.heightInFeetToUnity(260));var rp=RenderPosition.Instance;var cam=CameraManager.Instance;
         rp.deselectObjectAndDetachCamera();cam.setCurrentMode(Mode.Free,true,false);rp.setGlobalPosition(vantage,false);lastFix=point;AimAtFix(cam,lastFix);
-        subject=null;target=shot.Subject;acquired=shot.Id;reportedLost=false;move="aftermath";cut=Time.unscaledTime;link.Report("shot",epoch,fix.Label+" · last position",subject:target,reason:"last_position",id:shot.Id,at:GameTime.missionElapsedTime);return true;
+        subject=null;target=shot.Subject;acquired=shot.Id;reportedLost=false;move="aftermath";cut=Time.unscaledTime;minimumHold=10f;link.Report("shot",epoch,fix.Label+" · last position",subject:target,reason:"last_position",id:shot.Id,at:GameTime.missionElapsedTime);return true;
     }
     private void SubjectLost(){
         if(acquired==0||reportedLost)return;

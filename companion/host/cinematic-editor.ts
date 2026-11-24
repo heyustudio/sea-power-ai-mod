@@ -5,11 +5,20 @@ import {reportedContactPoint} from './contacts.ts';
 const platform=(c:Row)=>c.affiliation===3&&c.details?.identification===3&&c.details?.track_state===1&&!!reportedContactPoint(c)&&['surface','submarine','aircraft','helicopter','land'].includes(c.details.reported_type);
 const lost=(u:Row)=>u.tactical_state?.damage_state==='destroyed';
 const sinking=(u:Row)=>u.tactical_state?.critical_effects?.includes('sinking');
-const rank:Record<FilmBeat,number>={opening:0,reframe:0,arrival:1,station:2,reveal:3,identification:4,mast:5,surface:6,refuel:7,buoy:8,approach:9,landing:9,takeoff:10,'weapon-follow':11,launch:12,intercept:13,impact:14,loss:15};
-const move:Record<FilmBeat,CinemaShot['move']>={opening:'wide',reframe:'wide',arrival:'wide',identification:'orbit',reveal:'orbit',station:'wide',mast:'waterline',surface:'waterline',refuel:'pair',buoy:'trail',approach:'pair',landing:'trail',takeoff:'pass','weapon-follow':'trail',launch:'orbit',intercept:'wide',impact:'push',loss:'wide'};
-const holdSeconds=10;
+const rank:Record<FilmBeat,number>={opening:0,reframe:0,roster:0,arrival:1,station:2,reveal:3,identification:4,mast:5,surface:6,refuel:7,buoy:8,approach:9,landing:9,takeoff:10,'weapon-follow':11,launch:12,intercept:13,impact:14,loss:15};
+const move:Record<FilmBeat,CinemaShot['move']>={opening:'wide',reframe:'wide',roster:'wide',arrival:'wide',identification:'orbit',reveal:'orbit',station:'wide',mast:'waterline',surface:'waterline',refuel:'pair',buoy:'trail',approach:'pair',landing:'trail',takeoff:'pass','weapon-follow':'trail',launch:'orbit',intercept:'wide',impact:'push',loss:'wide'};
+const holdSeconds=10,rosterHold=5,sceneLimit=30;
 type Beat=Pick<CinemaShot,'subject'|'reason'|'lossFix'|'other'>&{at:number};
 const missile=(w:Row)=>/missile|(?:^|[ /-])(?:SAM|ASM|AShM|AAM|ARM|SSM|ASuW|SLCM|ALCM)(?:$|[ /-])/i.test(w.weapon_type??'');
+// Match released display classes across the two lists. A broad surface/air label is not a class.
+function classKey(label:unknown){
+  if(typeof label!=='string')return;
+  const key=label.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+  if(key&&!/^(?:unknown|air|aircraft|surface|ship|submarine|helicopter|land|airbase|truck|radiostation|(?:small|medium|large) aaa)$/.test(key))return `class:${key.replace(/ /g,'')}`;
+}
+const unitKey=(id:string,u:Row)=>classKey(u.identity?.class_label)??`unit:${id}`;
+const trackKey=(id:string,c:Row)=>classKey(c.classification?.label)??classKey(c.classification?.detail_label)??`track:${id}`;
+type RosterMark={key:string;order:string[]};
 
 /** One contest per cut, on a spectator wall clock. Events during the hold compete; they aren't a playback queue. */
 export class FilmEditor{
@@ -21,11 +30,16 @@ export class FilmEditor{
   private recoveries=new Map<string,{host:string;at:number}>();private inbound=new Set<string>();private priorInbound=new Set<string>();
   private lastFrame=-Infinity;
   private missing=false;private rejected=new Map<string,number>();
+  private rosterCursor?:RosterMark;private proposedRoster?:RosterMark;
 
-  applied(id:number,now:number){if(id===this.shot?.id&&this.confirmed!==id){this.confirmed=id;this.cutAt=now;}}
+  get sceneDeadline(){return this.shot?.id===this.confirmed?this.cutAt+sceneLimit:undefined;}
+  private get minimumHold(){return this.shot?.reason==='roster'?rosterHold:holdSeconds;}
+  applied(id:number,now:number){if(id===this.shot?.id&&this.confirmed!==id){
+    this.confirmed=id;this.cutAt=now;if(this.proposedRoster)this.rosterCursor=this.proposedRoster;return true;
+  }return false;}
   unavailable(id:number,subject:string,now:number,rejected:boolean){
     if(this.shot?.id!==id||this.shot.subject!==subject)return;
-    this.missing=true;if(rejected)this.rejected.set(subject,now+45);
+    this.missing=true;if(rejected){this.proposedRoster=undefined;this.rejected.set(subject,now+45);}
   }
   private offer(subject:string|undefined,reason:FilmBeat,now:number,plot?:Row,other?:string){
     if(!subject||this.shownLoss.has(subject))return;
@@ -48,16 +62,45 @@ export class FilmEditor{
     if(b.reason==='weapon-follow')return this.weapons.has(b.subject);
     if(b.reason==='refuel'&&(!b.other||!this.units.has(b.other)||lost(this.units.get(b.other)!)))return false;
     const unit=this.units.get(b.subject);return unit?!lost(unit):this.tracks.has(b.subject);}
-  private select(now:number){
-    if(now-this.cutAt<holdSeconds)return;
+  private select(now:number,allowRoster=false){
+    if(now-this.cutAt<this.minimumHold)return;
     let best:Beat|undefined;
     for(const [key,b] of this.candidates){if(now-b.at>holdSeconds+2||!this.available(b)||(this.rejected.get(b.subject)??0)>now){this.candidates.delete(key);continue;}
       if(!best||rank[b.reason]>rank[best.reason]||rank[b.reason]===rank[best.reason]&&b.at>best.at)best=b;}
+    const roster=!best&&!this.missing&&allowRoster&&this.sceneDeadline!==undefined&&now>=this.sceneDeadline?this.nextRoster(now):undefined;
+    if(!best&&roster)best={subject:roster.subject,reason:'roster',at:now};
     if(!best)return;
+    this.proposedRoster=roster?.mark;
     this.candidates.clear();this.missing=false;this.cutAt=now;this.recent.set(`${best.reason}:${best.subject}`,now);
     if(this.recent.size>256)this.recent.delete(this.recent.keys().next().value!);if(best.reason==='loss')this.shownLoss.add(best.subject);
-    const angle=(best.reason==='opening'||best.reason==='arrival')&&[3,4].includes(this.units.get(best.subject)?.kind)?'trail':best.reason==='landing'&&best.other?'pair':move[best.reason];
+    const angle=roster?.angle??((best.reason==='opening'||best.reason==='arrival')&&[3,4].includes(this.units.get(best.subject)?.kind)?'trail':best.reason==='landing'&&best.other?'pair':move[best.reason]);
     return this.shot={id:++this.seq,subject:best.subject,reason:best.reason,move:angle,direction:this.seq%2?1:-1,...(best.other?{other:best.other}:{}),...(best.lossFix?{lossFix:best.lossFix}:{})};
+  }
+  expire(now:number){return this.select(now,true);}
+  private nextRoster(now:number){
+    const slots=new Map<string,{subject:string;angle:CinemaShot['move']}>();
+    for(const [id,u] of this.units)if(!lost(u)&&!sinking(u)&&!this.shownLoss.has(id)&&(this.rejected.get(id)??0)<=now){
+      const key=unitKey(id,u);if(!slots.has(key))slots.set(key,{subject:id,angle:[3,4].includes(u.kind)?'pass':u.kind===2?'orbit':'wide'});
+    }
+    for(const [id,c] of this.tracks)if(!this.shownLoss.has(id)&&(this.rejected.get(id)??0)<=now){
+      const key=trackKey(id,c);if(!slots.has(key))slots.set(key,{subject:id,angle:'orbit'});
+    }
+    const order=[...slots.keys()];if(!order.length)return;
+    const visible=this.shot?.subject;
+    const visibleKey=visible&&this.units.has(visible)?unitKey(visible,this.units.get(visible)!):visible&&this.tracks.has(visible)?trackKey(visible,this.tracks.get(visible)!):undefined;
+    const cursor=this.rosterCursor;let start=0;
+    if(cursor){
+      const last=order.indexOf(cursor.key);
+      if(last>=0)start=(last+1)%order.length;
+      else{
+        // The last class disappeared. Resume with its next surviving neighbour, even after reordering.
+        const old=cursor.order.indexOf(cursor.key);
+        for(let i=1;i<cursor.order.length;i++){const next=order.indexOf(cursor.order[(old+i)%cursor.order.length]);if(next>=0){start=next;break;}}
+      }
+    }
+    for(let i=0;i<order.length;i++){const key=order[(start+i)%order.length],slot=slots.get(key)!;
+      if(key!==visibleKey&&slot.subject!==visible)return {...slot,mark:{key,order}};
+    }
   }
   native(subject:string,reason:string,now:number,sequence:number,other?:string){
     if(!['launch','impact','loss','takeoff','landing','buoy'].includes(reason)||!Number.isSafeInteger(sequence)||sequence<=this.cursor||this.direct.has(sequence))return;
@@ -97,7 +140,7 @@ export class FilmEditor{
   observe(s:Row,now:number){
     const scene=`${s.session_id}:${s.scene_generation}`,first=this.scene!==scene;
     const units=new Map<string,Row>(s.own_units.map((u:Row)=>[u.actor_id,u])),tracks=new Map<string,Row>((s.contacts as Row[]).filter(platform).map(c=>[c.track_id,c]));
-    if(first){this.scene=scene;this.cursor=0;this.cutAt=-Infinity;this.shot=undefined;this.identified.clear();this.recent.clear();this.direct.clear();this.shownLoss.clear();this.candidates.clear();this.attribution.clear();this.stations.clear();this.buoyLines.clear();this.recoveries.clear();this.inbound.clear();this.missing=false;this.rejected.clear();}
+    if(first){this.scene=scene;this.cursor=0;this.cutAt=-Infinity;this.shot=undefined;this.identified.clear();this.recent.clear();this.direct.clear();this.shownLoss.clear();this.candidates.clear();this.attribution.clear();this.stations.clear();this.buoyLines.clear();this.recoveries.clear();this.inbound.clear();this.missing=false;this.rejected.clear();this.rosterCursor=this.proposedRoster=undefined;}
     if(now-this.lastFrame>4)this.stations.clear();this.lastFrame=now;
     this.priorInbound=this.inbound;this.inbound=new Set(s.contacts.filter((c:Row)=>c.affiliation===3&&c.details?.reported_type==='missile'&&c.details?.track_state===1).map((c:Row)=>c.track_id));
     for(const [id,c] of tracks){if(!first&&!this.identified.has(id))this.identification(id,c,units,now);this.identified.add(id);}
@@ -135,11 +178,11 @@ export class FilmEditor{
       if(current.reason==='launch'&&this.weapons.get(current.other)?.launcher_id===current.subject)this.offer(current.other,'weapon-follow',now,undefined,current.subject);
     }
     if(!current)this.offer(this.establish(now)?.actor_id,'opening',now);
-    else if(this.missing&&age>=holdSeconds){
+    else if(this.missing&&age>=this.minimumHold){
       // Wait until this snapshot's real impacts and losses have been considered before offering the fallback.
       const launcher=current.reason==='weapon-follow'?current.other:undefined;
       this.offer(this.establish(now,current.subject,launcher)?.actor_id,'reframe',now);
     }
-    return this.select(now);
+    return this.expire(now);
   }
 }

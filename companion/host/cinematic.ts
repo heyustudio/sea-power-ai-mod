@@ -6,6 +6,7 @@ export function validCinema(p:unknown):p is CinemaPreferences{return !!p&&typeof
 export class Cinematic extends EventEmitter{
   prefs:CinemaPreferences={enabled:false};private live:LiveSession;private data:string;private editor=new FilmEditor();private link?:Awaited<ReturnType<typeof cameraLink>>;
   private session='';private match='';private epoch=0;private online=false;private closed=false;private subject='';private saveTail=Promise.resolve();private nextFrame?:NodeJS.Immediate;
+  private expiry?:NodeJS.Timeout;
   constructor(live:LiveSession,data:string){super();this.live=live;this.data=data;}
   async start(){try{const p=JSON.parse(await readFile(join(this.data,'cinematic.json'),'utf8'));if(validCinema(p))this.prefs={enabled:p.enabled};}catch{/* first launch */}
     this.live.on('snapshot',this.onFrame);this.live.on('state',this.state);}
@@ -19,8 +20,17 @@ export class Cinematic extends EventEmitter{
   }
   private send(){this.link?.send({on:this.prefs.enabled,epoch:this.epoch,shot:this.prefs.enabled?this.editor.shot:null});}
   private log(stage:string,details:Row={}){this.live.recordDirector?.({stage,epoch:this.epoch,...details});}
-  private issue(shot:CinemaShot|undefined,source:string,at?:number){if(shot){this.log('proposed',{id:shot.id,reason:shot.reason,subject:shot.subject,other:shot.other,move:shot.move,source,native_simulation_s:at});this.send();}}
-  private reset(){this.editor=new FilmEditor();this.subject='';}
+  private issue(shot:CinemaShot|undefined,source:string,at?:number){if(shot){this.clearExpiry();this.log('proposed',{id:shot.id,reason:shot.reason,subject:shot.subject,other:shot.other,move:shot.move,source,native_simulation_s:at});this.send();}}
+  private clearExpiry(){clearTimeout(this.expiry);this.expiry=undefined;}
+  private armExpiry(){
+    const deadline=this.editor.sceneDeadline,now=performance.now()/1000;
+    if(this.expiry||deadline===undefined||deadline<=now)return;
+    this.expiry=setTimeout(()=>{this.expiry=undefined;if(!this.prefs.enabled||!this.live.snapshot?.simulation_rate)return;
+      const now=performance.now()/1000;if(now<deadline){this.armExpiry();return;}
+      this.issue(this.editor.expire(now),'scene_deadline');
+    },Math.ceil((deadline-now)*1000));this.expiry.unref();
+  }
+  private reset(){this.clearExpiry();this.editor=new FilmEditor();this.subject='';}
   private drop(){this.link?.close();this.link=undefined;this.online=false;this.session='';this.epoch++;this.reset();this.notify();}
   private state=()=>{if(this.session&&(!this.live.state.session||this.live.state.session!==this.match))this.drop();};
   private onFrame=()=>{this.nextFrame??=setImmediate(()=>{this.nextFrame=undefined;try{this.observe();}catch{this.subject='Shot unavailable';this.notify();}});};
@@ -35,7 +45,8 @@ export class Cinematic extends EventEmitter{
     if(r.kind==='beat'&&this.live.snapshot?.simulation_rate){this.issue(this.editor.native(r.subject,r.reason,now,r.sequence,r.other),'native_event',at);return;}
     if(r.kind==='detail'&&this.live.snapshot?.simulation_rate&&typeof r.subject==='string'&&typeof r.other==='string'){this.issue(this.editor.detail(r.subject,r.reason,r.other,now),'native_effect',at);return;}
     if(r.kind==='shot'){this.log('camera',{id:r.id??null,subject:r.subject??null,result:r.reason||'status',description:String(r.text??'').slice(0,120),native_simulation_s:at});
-      if(r.id&&r.id!==this.editor.shot?.id)return;if(r.reason==='applied'||r.reason==='last_position')this.editor.applied(r.id,now);
+      if(r.id&&r.id!==this.editor.shot?.id)return;
+      if((r.reason==='applied'||r.reason==='last_position')&&this.editor.applied(r.id,now))this.armExpiry();
       if(r.reason==='subject_lost'||r.reason==='unavailable')this.editor.unavailable(r.id,r.subject,now,r.reason==='unavailable');
       this.subject=String(r.text??'').slice(0,120);this.notify();}
   }
