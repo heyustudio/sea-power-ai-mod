@@ -71,7 +71,11 @@ internal sealed class CinemaCamera
         if(subject==null||subject.IsDestroyed||subject.IsDespawned||rp.getSelectedObject()!=subject){SubjectLost();return;}
         if(now>=nextCheck){nextCheck=now+.5f;
             if(target.StartsWith("track-",StringComparison.Ordinal)&&source.CameraSubject(scene,target)==null){rp.deselectObjectAndDetachCamera();SubjectLost();return;}
-            if(target.StartsWith("shot-",StringComparison.Ordinal)&&telemetry.CinemaWeapon(target)==null){SubjectLost();return;}}
+            if(target.StartsWith("shot-",StringComparison.Ordinal)&&telemetry.CinemaWeapon(target)==null){SubjectLost();return;}
+            if(move=="underside"&&!CanShootUnder(subject,shotTime,cam.getDistanceToPivot())){
+                move=ElevationFallback(subject);BeginFollow(cam,subject);lens.Cut(move);shotTime=0;
+                link.Report("shot",epoch,"Underside clearance · "+move,subject:target,reason:"reframed",id:acquired,at:GameTime.missionElapsedTime,actualMove:move);
+            }}
         lens.Apply(cam,t);var ease=Mathf.SmoothStep(0,1,t/1.4f)*(1-Mathf.SmoothStep(0,1,(t-14)/4));var dt=Mathf.Min(Time.unscaledDeltaTime,.1f);
         bool planting=move=="wide"&&cam.CurrentMode==Mode.Follow&&t>.12f;
         if(planting)cam.setCurrentMode(Mode.Free,true,false);
@@ -107,10 +111,31 @@ internal sealed class CinemaCamera
         }
         else if(cam.CurrentMode==Mode.Follow&&(move=="orbit"||move=="waterline"))cam.getCurrentCamera().rotateXY(0,dt*ease*direction*(move=="orbit"?3.5f:1.5f));
     }
-    private static bool IsTracking(string recipe)=>recipe is "trail" or "wake" or "bow" or "tracking" or "weapon-profile" or "launch-wide";
+    private static bool IsTracking(string recipe)=>recipe is "trail" or "wake" or "bow" or "tracking" or "weapon-profile" or "launch-wide" or "overhead" or "underside";
     private static bool IsShipDetail(string recipe)=>recipe is "hull-close" or "deck-rake";
     private void SetTracking(CameraManager cam,ObjectBase actor,float t){var pose=CinemaFraming.Tracking(move,t,direction);
         cam.setDistanceToPivot(baseDistance*pose.Distance);cam.getCurrentCamera().setPivotAngles(pose.Pitch,TravelYaw(actor)+pose.Yaw);}
+    private static string ElevationFallback(ObjectBase actor)=>actor is Aircraft?"tracking":actor is Vessel&&actor is not Submarine?"bow":"orbit";
+    private bool CanShootUnder(ObjectBase actor,float t,float distance){
+        bool sub=actor is Submarine;if(!sub&&!(actor is Aircraft plane&&plane._isInFlight))return false;
+        var pose=CinemaFraming.Tracking("underside",t,direction);var centre=actor.getUnityPosition();
+        var eye=centre+Vector3.up*actor.getCameraPivotHeight()-Quaternion.Euler(pose.Pitch,TravelYaw(actor)+pose.Yaw,0)*Vector3.forward*distance;
+        var geo=Utils.worldPositionFromUnityToLongLat(eye,Globals._currentCenterTile);if(geo.IsInvalid())return false;
+        var floor=TerrainUtils.GetHeightAt(geo,false,false,false); // native missing-terrain sentinel, in Unity units
+        return floor!=-10000f&&CinemaFraming.UnderClear(sub,Utils.unityHeightToMeter(centre.y),Utils.unityHeightToMeter(eye.y),Utils.unityHeightToMeter(floor));
+    }
+    private void BeginFollow(CameraManager cam,ObjectBase actor){
+        cam.setCurrentMode(Mode.Follow,true,false);
+        if(move=="overhead"&&!(actor is Aircraft||actor is Vessel&&actor is not Submarine))move=ElevationFallback(actor);
+        if(move=="underside"){
+            cam.setDistanceToPivot(baseDistance*CinemaFraming.Tracking(move,0,direction).Distance);
+            if(!CanShootUnder(actor,0,cam.getDistanceToPivot()))move=ElevationFallback(actor);
+        }
+        if(IsTracking(move))SetTracking(cam,actor,0);
+        else{cam.setDistanceToPivot(baseDistance*(move=="wide"?2.8f:move=="pair"?2.15f:move=="push"?1.55f:1.25f));
+            cam.getCurrentCamera().setPivotAngles(move=="wide"?17:move=="waterline"?3:9,TravelYaw(actor)+direction*(move=="wide"?105:move=="pair"?90:62));}
+        if(move=="pass")cam.setCurrentMode(Mode.Flyby,true,false);
+    }
     private bool Frame(long scene,CinemaLink.Shot shot,float now){var id=shot.Subject;var recipe=shot.Move;var s=shot.Reason=="weapon-follow"?telemetry.CinemaWeapon(id):source.CameraSubject(scene,id);var rp=RenderPosition.Instance;var cam=CameraManager.Instance;
         if(shot.Reason=="loss"&&(s is not ObjectBase survivor||survivor==null||survivor.IsDestroyed||survivor.IsDespawned))return Aftermath(shot);
         if(s is ObjectBase actor&&actor!=null&&!actor.IsDestroyed&&!actor.IsDespawned)rp.switchToObject(actor,false,false,false);
@@ -124,12 +149,7 @@ internal sealed class CinemaCamera
         if(!(wantsPass&&PlantPass(cam,rp,actual,move=="fly-by")||wantsDetail&&PlantDetail(cam,rp,actual))){
             if(wantsPass)move=move=="fly-by"?"trail":"wide";
             if(wantsDetail)move="bow";
-            cam.setCurrentMode(Mode.Follow,true,false);
-            var heading=TravelYaw(actual);
-            if(IsTracking(move))SetTracking(cam,actual,0);
-            else{cam.setDistanceToPivot(baseDistance*(move=="wide"?2.8f:move=="pair"?2.15f:move=="push"?1.55f:1.25f));
-                cam.getCurrentCamera().setPivotAngles(move=="wide"?17:move=="waterline"?3:9,heading+direction*(move=="wide"?105:move=="pair"?90:62));}
-            if(move=="pass")cam.setCurrentMode(Mode.Flyby,true,false);
+            BeginFollow(cam,actual);
         }
         shotTime=0;lens.Cut(move,passSeconds);
         link.Report("shot",epoch,(s is Vehicle?"Identified contact":actual.Name.Value)+" · "+(move=="trail"?"rear-quarter chase":move),subject:id,reason:"applied",id:shot.Id,at:GameTime.missionElapsedTime,actualMove:move);return true;

@@ -46,6 +46,8 @@ For ships the Free camera can sit low alongside the hull (**hull-close**), look 
 
 On a planted aircraft fly-by the lens zooms **in**, from 23° to 10° vertical field of view at the expected crossing. It stays tight as the plane recedes. Stock Flyby also tightens to 10°. As the director zooms in, it reduces shake so the aircraft stays readable. These are the default lenses, with no playground trim needed.
 
+For an occasional change of elevation, **overhead** follows ships or planes from 73–79° above the horizon; **underside** looks up at airborne planes or submerged submarines at 72–78°. The bridge checks clearance at the intended camera position and returns to a side view when the terrain, sea surface, or seabed leaves too little room. The editor leaves at least two other acquired shots between these steep views.
+
 When the evidence supports it, the director can film a contact's observing platform before revealing the contact, frame a launch wide and then an owned missile side-on with room for its trail, stay with the ship that intercepted a reported inbound, or frame deck approach, a buoy drop line, surfacing or mast deployment, confirmed tanker transfer, and a unit settling into formation.
 
 During a lull, a confirmed waypoint arrival can move the camera to the arriving unit. Once an aircraft arrival is filmed, allow 30 wall seconds before another aircraft arrival. Repeated arrivals of the same known flight remain one passage until 75 seconds of quiet. Other events and the roster keep their usual timing.

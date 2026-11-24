@@ -46,6 +46,8 @@ public static class CinemaFraming
         if(move=="trail")return Chase(seconds,side);
         var drift=Ease(seconds/9);var sign=side<0?-1:1;
         return move switch {
+            "overhead"=>(sign*(32+6*drift),73+6*drift,2.05f),
+            "underside"=>(sign*(36-7*drift),-72-6*drift,1.55f),
             "wake"=>(sign*(139-8*drift),43+4*drift,2.9f),
             "bow"=>(sign*(154-9*drift),3.5f,1.85f),
             "tracking"=>(sign*(114-42*drift),5+3*drift,1.65f),
@@ -54,6 +56,12 @@ public static class CinemaFraming
             _=>throw new ArgumentOutOfRangeException(nameof(move))
         };
     }
+
+    // All heights in the same vertical datum. Check the intended camera footprint, not
+    // just the water depth or the height of the aircraft above sea level.
+    public static bool UnderClear(bool submarine,float subjectM,float cameraM,float terrainM)=>
+        !float.IsInfinity(terrainM)&&!float.IsInfinity(cameraM)&&cameraM<subjectM&&
+        (submarine?subjectM<0&&cameraM>=terrainM+5:cameraM>=Math.Max(terrainM,0)+5);
 
     // Vertical angles, eased in focal length (proportional to cotangent of half FOV).
     // One optical move, then hold. Constant lenses let the subject supply the change in scale.
@@ -64,6 +72,7 @@ public static class CinemaFraming
         private Lens(float start,float end,float delay=0,float duration=0){this.start=start;this.end=end;this.delay=delay;this.duration=duration;
             from=1/Math.Tan(start*Math.PI/360);to=1/Math.Tan(end*Math.PI/360);}
         public static Lens For(string move,float passSeconds=4)=>move switch {
+            "overhead"=>new Lens(40,44,2,7), "underside"=>new Lens(36,36),
             "hull-close"=>new Lens(42,25,.8f,5), "deck-rake"=>new Lens(28,28),
             "wake"=>new Lens(46,66,1,8), "wide"=>new Lens(60,60), "pair"=>new Lens(58,58),
             "bow"=>new Lens(50,35,1,7),

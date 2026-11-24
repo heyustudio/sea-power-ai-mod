@@ -90,7 +90,8 @@ export class FilmEditor{
     const u=this.units.get(best.subject),contact=this.tracks.get(best.subject);
     const profile=u?ownProfile(u):contact?contactProfile(contact):undefined;
     const speed=u?.speed_knots??contact?.reported_motion?.speed_knots;
-    const angle=framing(best.reason,profile,Number.isFinite(speed)?Math.abs(speed)*this.rate:undefined,!!best.other,profile?this.rosterTakes[profile]:0,this.shown.map(x=>x.move));
+    const height=u?.tactical_state?.height_m??(Number.isFinite(contact?.details?.reported_height_ft)?contact!.details.reported_height_ft*.3048:undefined);
+    const angle=framing(best.reason,profile,Number.isFinite(speed)?Math.abs(speed)*this.rate:undefined,!!best.other,profile?this.rosterTakes[profile]:0,this.shown.map(x=>x.move),height);
     const related=last&&(last.shot.subject===best.subject||last.shot.other===best.subject||last.shot.subject===best.other);
     const direction=last?(related?last.shot.direction:-last.shot.direction):1;
     return this.shot={id:++this.seq,subject:best.subject,reason:best.reason,move:angle,direction,...(best.other?{other:best.other}:{}),...(best.lossFix?{lossFix:best.lossFix}:{})};
