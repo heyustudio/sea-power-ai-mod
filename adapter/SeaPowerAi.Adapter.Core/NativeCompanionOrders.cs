@@ -62,12 +62,13 @@ public sealed class NativeCompanionOrders
     public bool CanBootstrap(long scene,string id)=>source.ResolveControlledActor(scene,id) is object actor && !(bool)destroyed.Read(actor)! &&
         (Deck(actor)!=null || (Ready(actor) && source.Kind(actor)!=UnitKind.Unknown && (!source.IsAircraft(actor) || InFlight(actor))));
 
-    public void Project(ObservationEnvelope row)
+    public void Project(ObservationEnvelope row,NativeSurfaceNavigation navigation)
     {
         foreach (var unit in row.OwnUnits)
         {
             object? actor=source.ResolveControlledActor(row.SceneGeneration,unit.ActorId);if (actor==null) continue;
             var state=unit.TacticalState??(unit.TacticalState=new UnitTacticalState());var operations=new List<string>();
+            if (navigation.CanOrderRefuel(row.SceneGeneration,actor)) operations.Add("refuel");
             if (parameters.Read(actor) is object p && deck.Read(p) is object flightDeck)
             {
                 state.Aircraft=deckQueue.Standby(flightDeck);

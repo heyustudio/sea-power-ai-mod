@@ -27,6 +27,7 @@ type ResolvedLeg=Omit<Static<typeof absolute>,'point'|'attack'>&{point:Point;att
 export type NativeRouteBody={kind:1;navigation_policy:1;route_legs:ResolvedLeg[];route_loop?:true;movement_scope?:1;formation_roster?:string[];target_task_id?:string};
 
 export const nativeRoutesAvailable=(profile?:Row)=>profile?.native_settings?.some((s:Row)=>s.code==='native_route'&&s.known&&s.value==='waypoint-v1')===true;
+export const canOrderRefuel=(unit:Row)=>unit.tactical_state?.native_actions?.includes('refuel')===true;
 
 export function nativeWaypointOptions(unit:Row,report:Row){
   const air=unit.kind===3||unit.kind===4,sub=unit.kind===2;

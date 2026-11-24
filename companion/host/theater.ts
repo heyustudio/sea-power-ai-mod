@@ -29,7 +29,7 @@ import {analysisJobs,workerOwner} from './analysis-worker.ts';
 import {ReviewClock} from './review-clock.ts';
 import {MissionEvents,type MissionEvent} from './mission-events.ts';
 import {WaypointPrograms,waypointSubmission,reportedObjectiveState} from './waypoint-program.ts';
-import {waypointToolArgs,nativeRoutesAvailable,nativeWaypointOptions,routeCommand} from './native-route.ts';
+import {canOrderRefuel,waypointToolArgs,nativeRoutesAvailable,nativeWaypointOptions,routeCommand} from './native-route.ts';
 import type {Settings} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
 import type {LiveSession} from './live.ts';
@@ -185,7 +185,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       if(modern&&(u.navigation_scope||raw?.native_route?.length))actions.push('plan_waypoints');
       if(modern&&u.formation.id)actions.push('detach_formation',...(u.formation.role==='leader'?['set_formation_mode','disband_formation','merge_formation']:[]));
       if(modern&&u.formation.role==='independent')actions.push('join_formation');
-      if(modern&&raw.tactical_state?.can_receive_fuel)actions.push('refuel');
+       if(modern&&canOrderRefuel(raw))actions.push('refuel');
       if(modern&&u.available_actions.includes('release_owned_task')){
         if(raw.owned_tasks?.some((t:Row)=>[4,5].includes(t.kind)))actions.push('release_engagement');
         if(raw.owned_tasks?.some((t:Row)=>t.kind===1)&&!program)actions.push('release_route');
@@ -314,7 +314,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const routeControl={...unitArgs,program_id:str()};
   const stopRoute=defineTool({name:'stop_waypoint_program',description:'Stop future steps of the exact program. A pure wait stops immediately; any retained native waypoint needs exact cleanup.',parameters:obj(routeControl),replay:'unsafe',execute:(a,api)=>withLease(async epoch=>{const {all,assignment,name}=await scope(api.conversationId);requirePlay(epoch);if(a.link_id!==fresh().session_id||all.find(g=>g.actors.includes(a.actor_id))?.id!==assignment?.id)throw Error('Waypoint outside current assignment or connection');const r=routes.stop(api.conversationId,a.actor_id,a.program_id,a.link_id);record('agent_tool','stop_waypoint_program',{args:a,result:r},name);return result(r);})});
   const endStation=defineTool({name:'release_held_station',description:'End this unit’s final relative hold using the program’s exact retained waypoint.',parameters:obj(routeControl),replay:'unsafe',execute:(a,api)=>withLease(async epoch=>{const {name}=await scope(api.conversationId);requirePlay(epoch);const r=routes.releaseStation(api.conversationId,a.actor_id,a.program_id,a.link_id);record('agent_tool','release_held_station',{args:a,result:r},name);return result(r);})});
-  const submitRoute=defineTool({name:'plan_waypoints',description:'Queue up to eight native legs. A sonobuoy_line uses a fitted buoy on a unit-scope aircraft; its approach and individual drops count toward the eight legs. On a surface or submarine route, native_route_crosses_land rejects the plan without changing the queue. Use native_receipt.route_land_intersection (one-based leg_number and approximate first land point) to plan a detour. Use formation scope on a leader. replace_route_id changes unstarted legs. loop repeats a navigation-only circuit. Use a final finish: refuel with tanker_id, or op: refuel to start now. Other immediate movement ops: return_to_base, return_to_station, or release_route with route_id. Waypoint events notify automatically.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>assignedOrder(api.conversationId,'plan_waypoints',a,name=>{
+  const submitRoute=defineTool({name:'plan_waypoints',description:'Queue up to eight native legs. A sonobuoy_line uses a fitted buoy on a unit-scope aircraft; its approach and individual drops count toward the eight legs. On a surface or submarine route, native_route_crosses_land rejects the plan without changing the queue. Use native_receipt.route_land_intersection (one-based leg_number and approximate first land point) to plan a detour. Use formation scope on a leader. replace_route_id changes unstarted legs. loop repeats a navigation-only circuit. Use finish: refuel on the final leg or op: refuel to request it now; both require tanker_id. The receiver must still accept orders when refuel starts; BingoFuel is too late. Other immediate movement ops: return_to_base, return_to_station, or release_route with route_id. Waypoint events notify automatically.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>assignedOrder(api.conversationId,'plan_waypoints',a,name=>{
     if(!nativeRoutesAvailable(live.profile))throw Error('Native waypoint planning requires the current bridge');
     const s=fresh();
     if(a.op){

@@ -114,6 +114,8 @@ public sealed class OwnWeaponInFlight : StrictMessage
     [DataMember(Name="launcher_id",IsRequired=true)] public string LauncherId {get;set;}="";
     [DataMember(Name="name",IsRequired=true)] public string Name {get;set;}="";
     [DataMember(Name="weapon_type",IsRequired=true)] public string WeaponType {get;set;}="";
+    // Chart symbol domain, independent of the localized weapon_type label.
+    [DataMember(Name="weapon_domain",EmitDefaultValue=false)] public string? WeaponDomain {get;set;}
     [DataMember(Name="target_track_id",EmitDefaultValue=false)] public string? TargetTrackId {get;set;}
     [DataMember(Name="position",EmitDefaultValue=false)] public GeoPoint? Position {get;set;}
     [DataMember(Name="speed_knots",EmitDefaultValue=false)] public double? SpeedKnots {get;set;}

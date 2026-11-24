@@ -214,6 +214,11 @@ public static class ContractChecks
         for (int i=0;i<maximumObservation.OwnUnits.Length;i++) maximumObservation.OwnUnits[i]=new OwnUnitObservation {ActorId="own-"+i};
         for (int i=0;i<maximumObservation.Contacts.Length;i++) maximumObservation.Contacts[i]=new ContactObservation {TrackId="track-"+i};
         Check(ContractValidation.Observation(Read<ObservationEnvelope>(Write(maximumObservation)),true)==null,"maximum bounded snapshot round trip");
+        var shot=new OwnWeaponInFlight {ShotId="shot-1",LauncherId="own-1",Name="AIM-54A",WeaponType="AR AAM"};
+        Check(Read<OwnWeaponInFlight>(Write(shot)).WeaponDomain==null,"legacy in-flight weapon has no native chart domain");
+        shot.WeaponDomain="missile";
+        var classified=Read<OwnWeaponInFlight>(Write(shot));
+        Check(classified.WeaponDomain=="missile"&&classified.WeaponType=="AR AAM","native chart domain preserves the weapon display label");
         Console.WriteLine("Candidate-v1 contract/arbitration invariants passed: " + assertions + " (offline, no game/model/credentials).");
     }
 }

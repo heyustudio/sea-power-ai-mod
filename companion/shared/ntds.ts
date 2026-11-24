@@ -10,9 +10,20 @@ export function ntdsGlyph(domain:Domain,affiliation:Affiliation,heading?:number,
 export function reportedDomain(value:unknown):Domain {
   return typeof value==='string' && Object.hasOwn(base,value)?value as Domain:'unknown';
 }
+export function weaponDomain(native:unknown,displayType:unknown):Domain {
+  if(native==='missile'||native==='torpedo'||native==='unknown')return native;
+  // Older bridges and recordings carry only a localized label, e.g. AR AAM or SAM/ASuW.
+  if(typeof displayType!=='string')return 'unknown';
+  if(/\btorpedo\b/i.test(displayType))return 'torpedo';
+  return /\b(?:missile|sam|asm|aam|ssm|ashm|arm|tbm|slcm|alcm|asroc|land\s+attack)\b/i.test(displayType)?'missile':'unknown';
+}
 export function recorderDomain(type:string|undefined):Domain {
-  const tags=new Set((type??'').toLowerCase().split('+'));
-  for(const [tag,domain] of [['torpedo','torpedo'],['missile','missile'],['rotorcraft','helicopter'],['submarine','submarine'],['air','aircraft'],['sea','surface'],['ground','land']] as const)
+  const tags=new Set((type??'').toLowerCase().split('+').map(tag=>tag.trim()));
+  if(tags.has('torpedo'))return 'torpedo';
+  if(tags.has('missile'))return 'missile';
+  // Sea+Sensor and Ground+Light+Human+Air+Parachutist are not platforms.
+  if(['weapon','projectile','sensor','human','parachutist','biologic','decoy'].some(tag=>tags.has(tag)))return 'unknown';
+  for(const [tag,domain] of [['rotorcraft','helicopter'],['submarine','submarine'],['air','aircraft'],['sea','surface'],['ground','land']] as const)
     if(tags.has(tag))return domain;
   return 'unknown';
 }

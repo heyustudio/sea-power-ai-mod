@@ -178,7 +178,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 link.Engagement?.ProjectCapabilities(capture.Observation!);
                 link.Radio?.ProjectCapabilities(capture.Observation!);
                 link.Hooks?.Capture(capture.Observation!);
-                link.Controls?.Companion?.Project(capture.Observation!);
+                link.Controls?.Companion?.Project(capture.Observation!,executor);
                 link.Cinema?.Observe(capture.Observation!);
                 link.Mailbox.Publish(capture);
             }

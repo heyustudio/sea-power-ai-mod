@@ -42,7 +42,7 @@ export function LiveSetup(props:{options:JSX.Element;canLaunch:boolean;busy:bool
       </section>
     </div>
     <dialog ref={briefingDialog} class="briefing-dialog" aria-labelledby="briefing-title"><header><div><span class="setup-eyebrow">Mission briefing</span><h2 id="briefing-title">{selected()?.title}</h2></div><form method="dialog"><button type="submit" autofocus>Close</button></form></header>
-      <div class="setup-briefing-text">{fullBriefing()}</div>
+      <div class="briefing-text">{fullBriefing()}</div>
     </dialog>
     <section class="setup-card setup-controls" aria-label="Launch options">{props.options}
       <div class="setup-actions"><button type="button" class="primary" disabled={!selected()||!props.canLaunch||props.busy||pending()} onClick={()=>props.onLaunch(selected()?.id)}>Launch selected scenario</button>

@@ -1,12 +1,14 @@
 import {createEffect,createMemo,createSignal,For,Show,onCleanup} from 'solid-js';
 import {nearest,promptPlacementAt,type Mark,type Row} from '../shared/replay.ts';
 import type {ChatLine} from '../shared/chat.ts';
+import type {MissionBriefing} from '../shared/mission-briefing.ts';
 import {activity,taskFeedColors} from './chat-display.ts';
 import {FeedStatus,ReviewDetails,SentMessage} from './LiveChat.tsx';
 import {ArrowLeft,LocateFixed,Paperclip} from 'lucide-solid';
 import {IconButton} from './IconButton.tsx';
+import {BriefingButton} from './BriefingButton.tsx';
 
-export function ReplayFeed(props:{marks:Mark[];time:number;scene:number;multiScene:boolean;thread:string;onThread:(name:string)=>void;timeLabel:(time:number,scene:number)=>string;
+export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:Mark[];time:number;scene:number;multiScene:boolean;thread:string;onThread:(name:string)=>void;timeLabel:(time:number,scene:number)=>string;
   selected?:Mark;detail?:Row;orderRecords:Row[];onExpand:(mark?:Mark)=>void;onBack:()=>void;notice:string;
   logs:{label:string;time:number|null}[];onAttach:()=>void;canAttach:boolean}){
   let viewport!:HTMLDivElement,frame=0,entrySeek:number|undefined;
@@ -38,7 +40,10 @@ export function ReplayFeed(props:{marks:Mark[];time:number;scene:number;multiSce
   }
   onCleanup(()=>cancelAnimationFrame(frame));
   return <section class="replay-feed" aria-label="Replay transcript">
-    <div class="feed-bar"><IconButton label="Back to library" onClick={props.onBack}><ArrowLeft/></IconButton>
+    <header class="session-bar"><div class="mission-title"><IconButton label="Back to library" onClick={props.onBack}><ArrowLeft/></IconButton>
+      <h1>{props.title}</h1><BriefingButton title={props.title} content={props.briefing}/>
+    </div></header>
+    <div class="feed-bar">
       <select id="replay-feed" aria-label="Commander feed" value={props.thread} style={{color:colors().get(props.thread)}} onChange={e=>props.onThread(e.currentTarget.value)}>
         <option value="" selected={!props.thread}>All feeds</option><For each={threads()}>{t=><option value={t} style={{color:colors().get(t)}} selected={t===props.thread}>{t}</option>}</For>
       </select>

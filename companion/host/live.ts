@@ -22,7 +22,7 @@ import {sonobuoyModeReport,type SonobuoyMode} from './sonobuoy.ts';
 import {isDeviceId,towedArrayReport,type ArrayAction,type DeviceId} from './towed-array.ts';
 import {cancellableOnDeck,checkStandbySelection,readyOnDeck} from './deck.ts';
 import type {ReferenceQuery} from './reference.ts';
-import type {NativeRouteBody} from './native-route.ts';
+import {canOrderRefuel,type NativeRouteBody} from './native-route.ts';
 import type {Ownership} from '../shared/ownership.ts';
 
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(homedir(),'.local/share/Steam/steamapps/common/Sea Power'));
@@ -214,7 +214,8 @@ export class LiveSession extends EventEmitter{
       }else if(body.setting_id==='join-formation'||body.setting_id==='merge-formation'){
         if(!('target_formation_roster' in body)||!body.target_formation_roster.includes(body.target_actor_id))throw Error('Current destination formation required');
       }else if(body.setting_id==='refuel-aircraft'){
-        if(!('target_actor_id' in body)||!unit.tactical_state?.can_receive_fuel||!row.own_units.some((u:Row)=>u.actor_id===body.target_actor_id&&u.tactical_state?.can_tanker))throw Error('Airborne receiver and owned tanker required');
+        if(!canOrderRefuel(unit))throw Error('Receiver cannot currently accept a refuel order');
+        if(!('target_actor_id' in body)||!row.own_units.some((u:Row)=>u.actor_id===body.target_actor_id&&u.tactical_state?.can_tanker))throw Error('Owned airborne tanker required');
       }else if('formation_roster' in body){
         if(!body.formation_roster?.includes(actor)||!unit.tactical_state?.formation_id)throw Error('Current native formation required');
       }else if(body.setting_id==='return-to-station'){
@@ -348,7 +349,8 @@ export class LiveSession extends EventEmitter{
         const out=createWriteStream(path,{flags:'a',mode:0o600,highWaterMark:1024*1024});this.trace=out;
         this.journal=new PendingOrders(dir,session);this.pendingRecovery=this.journal.uncertain();
         out.on('error',()=>{if(this.trace===out){this.trace=undefined;this.setState({error:'Recording unavailable; live view continues'});}});
-        this.record({terra_trace_format:1,event:resumed?'companion_reattach':'companion_session',title:this.state.title,side:this.profile.controlled_side_id,wire_session:row.session_id,command_rate_limit:this.commandRateLimit,uncertain_orders:this.pendingRecovery,simulation_s:row.simulation_s});
+        this.record({terra_trace_format:1,event:resumed?'companion_reattach':'companion_session',title:this.state.title,description:this.state.description||undefined,briefing:this.state.briefing||undefined,
+          side:this.profile.controlled_side_id,wire_session:row.session_id,command_rate_limit:this.commandRateLimit,uncertain_orders:this.pendingRecovery,simulation_s:row.simulation_s});
         // The server needs the match ID before snapshot dispatch. Publish a coherent first state.
         this.setState({session,error:undefined,reconnect:undefined,phase:row.simulation_rate===0?'paused':'live',side:this.profile.controlled_side_id});}
       for(const [key,req] of this.deckRequests){const unit=row.own_units.find((u:Row)=>u.actor_id===req.actor),entries=unit?.tactical_state?.flight_deck?.[req.list];

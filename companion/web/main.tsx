@@ -1,9 +1,9 @@
-import { batch, createEffect, createMemo, createSignal, For, Show, onCleanup, onMount, untrack } from 'solid-js';
+import { batch, createEffect, createMemo, createSignal, For, Show, onCleanup, onMount } from 'solid-js';
 import { render } from 'solid-js/web';
 import {Map as MapIcon, Maximize, Minimize, Focus, CircleHelp, Play, Pause, ChevronLeft, ChevronRight} from 'lucide-solid';
 import { chart } from './chart.ts';
 import { listMatches, saveMatch, type MatchFiles } from './library.ts';
-import type { Mark, Plot, Row } from '../shared/replay.ts';
+import type { Mark, Plot, Row, Trace } from '../shared/replay.ts';
 import type {Choice,Settings,Role} from '../shared/settings.ts';
 import './style.css';
 import './ntds.css';
@@ -15,6 +15,8 @@ import type {LiveState} from '../host/live.ts';
 import {mergeChatHistory,updateChat,type ChatLine} from '../shared/chat.ts';
 import {LiveChat} from './LiveChat.tsx';
 import {LiveSetup} from './LiveSetup.tsx';
+import {BriefingButton} from './BriefingButton.tsx';
+import {snapshotBriefing} from '../shared/mission-briefing.ts';
 import type {ScenarioLaunchState} from '../shared/scenarios.ts';
 import {ReplayFeed} from './ReplayFeed.tsx';
 import {ActionCatalog} from './ActionCatalog.tsx';
@@ -45,7 +47,7 @@ const disconnectReason=(code?:string)=>{
 };
 const speeds=[1,2,3,5,10];
 function SymbolKey(){
-  const examples=[['surface','friendly'],['aircraft','hostile'],['helicopter','friendly'],['submarine','unknown'],['land','neutral'],['unknown','unknown']] as const;
+  const examples=[['surface','friendly'],['aircraft','hostile'],['helicopter','friendly'],['submarine','unknown'],['land','neutral'],['missile','hostile'],['torpedo','friendly'],['unknown','unknown']] as const;
   return <details class="symbol-key"><summary class="icon-button" aria-label="NTDS symbols" title="NTDS symbols"><CircleHelp aria-hidden="true"/></summary>
     <div class="symbol-panel"><strong>NTDS symbols</strong><For each={examples}>{e=><div><i aria-hidden="true" style={{color:colors[e[1]]}}>{ntdsGlyph(e[0],e[1])}</i>{e[1]} · {e[0]==='unknown'?'class unknown':e[0]}</div>}</For>
       <div><i aria-hidden="true" style={{color:colors.friendly}}>{ntdsGlyph('surface','friendly',undefined,true)}</i>Own surface formation leader</div>
@@ -79,6 +81,8 @@ function Workspace(props:{onStop:()=>void}){
   const [clockMode,setClockMode]=createSignal<ClockMode>(savedClock==='zulu'||savedClock==='local'?savedClock:'elapsed');
   function changeClock(mode:ClockMode){setClockMode(mode);try{localStorage.setItem(clockKey,mode);}catch{/* Applies for this page. */}}
   const [replayClocks,setReplayClocks]=createSignal<Record<number,ClockChange[]>>({}),[tacviewClock,setTacviewClock]=createSignal<MissionClock>();
+  const [replayMissions,setReplayMissions]=createSignal<Trace['missions']>({});
+  const replayMission=()=>replayMissions()[scene()];
   function replayClockAt(t:number,sceneId:number){
     const changes=replayClocks()[sceneId];
     return (changes && (at(changes,t)??changes[0])?.clock)??(scenes().length<=1?tacviewClock():undefined);
@@ -121,11 +125,11 @@ function Workspace(props:{onStop:()=>void}){
   const liveModes=createMemo(()=>clockModes(liveClock()));
   const liveMode=createMemo(()=>liveModes().includes(clockMode())?clockMode():'elapsed');
   const liveTime=(t:number)=>formatMissionTime(t,liveMode(),liveMode()==='elapsed'?undefined:liveClock());
-  function initBriefing(el:HTMLDetailsElement){
-    // Set the initial state once; the browser owns the disclosure after that.
-    const phase=untrack(live).phase;
-    el.open=phase==='selected'||phase==='briefing';
-  }
+  const liveTitle=()=>live().title||'Live commander';
+  const liveBriefing=()=>{
+    const opening=snapshotBriefing(native());
+    return {...opening,description:live().description||opening.description,briefing:live().briefing||opening.briefing};
+  };
   const [liveMotions,setLiveMotions]=createSignal<Record<string,DisplayMotion>>();
   const [chat,setChat]=createSignal<ChatLine[]>([]);
   const [film,setFilm]=createSignal<import('../shared/cinematic.ts').CinemaDisplay>(),[savingFilm,setSavingFilm]=createSignal(false),[filmError,setFilmError]=createSignal('');
@@ -176,7 +180,7 @@ function Workspace(props:{onStop:()=>void}){
     const owners=match()?replayFrame().owners:liveOwners();
     return owners?(owners[plot.id]??'Theater'):undefined;
   }
-  function closeReplay(){if(!match())return;id++;worker?.terminate();worker=undefined;setIndexed(false);setPlaying(false);setSelected();setDetail();setCounts([0,0]);setScenes([]);setTime(0);setEnd(0);setSource('snapshot');setObject('');map?.reset();setMatch();}
+  function closeReplay(){if(!match())return;id++;worker?.terminate();worker=undefined;setIndexed(false);setPlaying(false);setSelected();setDetail();setCounts([0,0]);setScenes([]);setReplayMissions({});setTime(0);setEnd(0);setSource('snapshot');setObject('');map?.reset();setMatch();}
   function navigate(next:Page){if(page()===next)return;setNotice('');if(next==='live')closeReplay();if(next==='replays')void updateRecordings();else setPlaying(false);setPage(next);}
   function seek(){if(indexed())worker?.postMessage({type:'seek',id:++id,source:source(),scene:scene(),time:time(),object:object()});}
   createEffect(seek);
@@ -228,11 +232,11 @@ function Workspace(props:{onStop:()=>void}){
     try{setLibrary(await listMatches());}catch{setNotice('Could not load local replay library.');}
   });onCleanup(()=>{events?.close();clearInterval(playingTimer);worker?.terminate();historyWorker?.terminate();map?.destroy();narrow.removeEventListener('change',adaptLayout);window.removeEventListener('keydown',exitFull);});
   function load(m:MatchFiles){worker?.terminate();worker=new Worker(new URL('./replay.worker.ts',import.meta.url),{type:'module'});
-    batch(()=>{setIndexed(false);setPlaying(false);setSpeed(1);setSelected();setDetail();setObject('');setMarks([]);setLogs([]);setReplayFrame({rows:[]});setReplayClocks({});setTacviewClock();setCounts([0,0]);setScenes([]);setTime(0);setStart(0);setEnd(0);setThread('');setMatch(m);map?.reset();setNotice('Opening recording…');});
+    batch(()=>{setIndexed(false);setPlaying(false);setSpeed(1);setSelected();setDetail();setObject('');setMarks([]);setLogs([]);setReplayFrame({rows:[]});setReplayClocks({});setReplayMissions({});setTacviewClock();setCounts([0,0]);setScenes([]);setTime(0);setStart(0);setEnd(0);setThread('');setMatch(m);map?.reset();setNotice('Opening recording…');});
     worker.onerror=e=>setNotice('Replay worker: '+e.message);worker.onmessage=({data:d})=>{if(d.type==='opened'){
       batch(()=>{
         const {scene,source,start,time}=d.opening;
-        setScenes(d.scenes);setScene(scene);setReplayClocks(d.clocks);setTacviewClock(d.tacviewClock);setCounts([d.snapshotCount,d.acmiCount]);setSource(source);
+        setScenes(d.scenes);setScene(scene);setReplayClocks(d.clocks);setReplayMissions(d.missions);setTacviewClock(d.tacviewClock);setCounts([d.snapshotCount,d.acmiCount]);setSource(source);
         setMarks(d.marks);setLogs(d.logs);setStart(Number.isFinite(start)?start:0);setTime(time);setEnd(d.end);
         setNotice([d.skipped?`Skipped ${d.skipped} unreadable rows.`:'',d.warning].filter(Boolean).join(' '));setIndexed(true);
       });
@@ -256,14 +260,17 @@ function Workspace(props:{onStop:()=>void}){
   }
   const playSwitch=()=><input type="checkbox" role="switch" aria-label="Enable commander for my side" checked={playEnabled()===true}
     disabled={streamDown()||playEnabled()===undefined||savingPlay()} onChange={e=>{const enabled=e.currentTarget.checked;e.currentTarget.checked=playEnabled()===true;void setPlay(enabled);}}/>;
+  const cinemaSwitch=()=><input type="checkbox" role="switch" aria-label="Cinematic mode" checked={film()?.enabled===true} disabled={!film()||savingFilm()||streamDown()}
+    onChange={e=>{const enabled=e.currentTarget.checked;e.currentTarget.checked=film()?.enabled===true;void filmPreference(enabled);}}/>;
   const liveOptions=()=><div class="live-options">
     <label class="live-option"><span><strong>Enable commander for my side</strong><small>Live view and recording stay on either way.</small></span>{playSwitch()}</label>
-    <label class="live-option"><span><strong>Cinematic mode</strong><small>Let the director frame game events.</small></span><input type="checkbox" role="switch" aria-label="Cinematic mode" checked={film()?.enabled===true} disabled={!film()||savingFilm()||streamDown()} onChange={e=>{const enabled=e.currentTarget.checked;e.currentTarget.checked=film()?.enabled===true;void filmPreference(enabled);}}/></label>
+    <label class="live-option"><span><strong>Cinematic mode</strong><small>Let the director frame game events.</small></span>{cinemaSwitch()}</label>
     <Show when={playError()||filmError()}><p class="inline-error" role="alert">{playError()||filmError()}</p></Show>
   </div>;
   return <main style={{'--accent':accent()}} classList={{'map-fullscreen':mapFull()}}><header class="topbar"><strong class="app-brand"><i class="app-icon" aria-hidden="true"/><span>SEA POWER COMMANDER</span></strong>
     <nav aria-label="Workspace"><For each={pages}>{([key,label])=><button aria-current={page()===key?'page':undefined} classList={{active:page()===key}} onClick={()=>navigate(key)}>{label}</button>}</For></nav>
-    <div class="topbar-actions"><Show when={!referencePage()&&!showSetup()}><IconButton class="map-toggle" controls="mission-map" label="Show map" pressed={mapShown()} onClick={toggleMap}><MapIcon/></IconButton></Show>
+    <div class="topbar-actions"><Show when={page()==='live'}><span class="phase" role="status" classList={{'phase-live':!streamDown()&&live().phase==='live','phase-held':streamDown()||['paused','disconnected'].includes(live().phase)}}>{streamDown()?'Companion offline':reconnecting()&&disconnected()?'Reconnecting':phaseLabel[live().phase]}</span></Show>
+      <Show when={!referencePage()&&!showSetup()}><IconButton class="map-toggle" controls="mission-map" label="Show map" pressed={mapShown()} onClick={toggleMap}><MapIcon/></IconButton></Show>
       <CompanionMenu onStop={props.onStop}/></div>
   </header>
    <section class="desk" classList={{'chat-only':!showMap()}}><div class="ocean" id="mission-map" hidden={!showMap()}>
@@ -283,11 +290,12 @@ function Workspace(props:{onStop:()=>void}){
   <Show when={page()==='live'}>
     <Show when={showSetup()} fallback={<>
      <section class="session-bar" aria-label="Game session">
-        <div class="session-title"><div class="live-title"><IconButton label="Back to scenario selection" onClick={()=>{setMapFull(false);setBrowsingScenarios(true);}}><ChevronLeft/></IconButton><h1>{live().title||'Live commander'}</h1></div><label class="live-switch" title={film()?.subject||'Let the director frame game events'}><input type="checkbox" role="switch" aria-label="Cinematic mode" checked={film()?.enabled===true} disabled={!film()||savingFilm()||streamDown()} onChange={e=>{const enabled=e.currentTarget.checked;e.currentTarget.checked=film()?.enabled===true;void filmPreference(enabled);}}/>Cinematic mode</label></div>
-           <div class="session-meta"><span class="phase" classList={{'phase-live':!streamDown()&&live().phase==='live','phase-held':streamDown()||['paused','disconnected'].includes(live().phase)}}>{streamDown()?'Companion offline':reconnecting()&&disconnected()?'Reconnecting':phaseLabel[live().phase]}</span><Show when={native()}>{n=><span><ClockButton text={liveTime(n().simulation_s)} mode={liveMode()} modes={liveModes()} onChange={changeClock}/> · {Number(n().simulation_rate.toFixed(2))}×</span>}</Show>
-           <label class="live-switch" title="Live view and recording stay on either way">{playSwitch()}AI Commander</label>
-          <Show when={!streamDown()&&!disconnected()&&(live().description||live().briefing)}><details class="briefing" ref={initBriefing}><summary>Mission briefing</summary><div class="briefing-body"><Show when={live().description}><p>{live().description}</p></Show><Show when={live().briefing}><pre>{live().briefing}</pre></Show></div></details></Show>
-       </div>
+         <div class="mission-title"><IconButton label="Back to scenario selection" onClick={()=>{setMapFull(false);setBrowsingScenarios(true);}}><ChevronLeft/></IconButton><h1>{liveTitle()}</h1>
+           <Show when={!streamDown()&&!disconnected()}><BriefingButton title={liveTitle()} content={liveBriefing()}/></Show></div>
+         <div class="session-meta"><Show when={native()}>{n=><span><ClockButton text={liveTime(n().simulation_s)} mode={liveMode()} modes={liveModes()} onChange={changeClock}/> · {Number(n().simulation_rate.toFixed(2))}×</span>}</Show>
+           <div class="live-switches" role="group" aria-label="Live controls"><label class="live-switch" title="Live view and recording stay on either way">{playSwitch()}AI Commander</label>
+             <label class="live-switch" title={film()?.subject||'Let the director frame game events'}>{cinemaSwitch()}Cinematic mode</label></div>
+         </div>
          <Show when={playError()||filmError()}><p class="inline-error" role="alert">{playError()||filmError()}</p></Show>
         <Show when={scenarioLaunch()?.error&&!native()}><p class="inline-error" role="alert">{scenarioLaunch()?.error}</p></Show>
        <Show when={(native()?.simulation_rate??0)>10}><p class="inline-error" role="status">{native()!.simulation_rate>(live().commandRateLimit??10)
@@ -307,7 +315,7 @@ function Workspace(props:{onStop:()=>void}){
      </Show>
     </>}><LiveSetup options={liveOptions()} canLaunch={canLaunchGame()&&chooseBeforeGame()} busy={launching()||savingPlay()||savingFilm()||playEnabled()===undefined||!film()} inGame={!chooseBeforeGame()} onLive={browsingScenarios()&&!chooseBeforeGame()?()=>setBrowsingScenarios(false):undefined} launch={scenarioLaunch()} feedback={launchResult()} onLaunch={s=>{setBrowsingScenarios(false);void launchGame(s);}}/></Show>
   </Show>
-   <Show when={page()==='replays'&&match()}><ReplayFeed marks={marks()} time={time()} scene={scene()} multiScene={scenes().length>1} thread={thread()} timeLabel={replayTime}
+    <Show when={page()==='replays'&&match()}><ReplayFeed title={replayMission()?.title??match()!.title} briefing={replayMission()} marks={marks()} time={time()} scene={scene()} multiScene={scenes().length>1} thread={thread()} timeLabel={replayTime}
       onThread={name=>{inspect();setThread(name);}} selected={selected()} detail={detail()} orderRecords={orderRecords()} onExpand={inspect}
       onBack={()=>{closeReplay();setNotice('');void updateRecordings();}} notice={notice()} logs={logs()} canAttach={indexed()&&counts()[1]===0}
      onAttach={()=>tacviewInput.click()}/></Show>

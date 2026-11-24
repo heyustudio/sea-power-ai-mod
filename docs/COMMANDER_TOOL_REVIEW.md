@@ -60,7 +60,7 @@ For surface ships and submarines, the bridge samples fixed movement legs against
 | `replace_route_id` | For revisions | Exact native route task ID from `active_tasks`. Replace only unstarted owned legs, not the active leg or unrelated work. |
 | `loop` | Optional | `true` repeats two to eight absolute navigation legs after verified completion. No attacks, visual ID, relative hold, or terminal action inside a loop. |
 | `op` | Instead of `legs` | `return_to_base`, `return_to_station`, `refuel`, or `release_route`. These issue an order now. |
-| `tanker_id` | For immediate `refuel` | Owned compatible airborne tanker. |
+| `tanker_id` | For immediate `refuel` | Owned compatible airborne tanker. The receiver must advertise `refuel`; `can_receive_fuel` only describes an airborne receiver's fit. |
 | `route_id` | For `release_route` | Exact owned navigation task ID from `active_tasks`. |
 
 For example, `{ "op": "return_to_base", "actor_id": "actor-8", "link_id": "current-link" }` starts stock recovery now. A final leg with `finish: "return_to_base"` requests recovery after that leg instead. Immediate recovery and station return address one actor, not a formation. `return_to_station` replaces the addressed follower's route with a native station approach. Exact release does not recall launched weapons.
@@ -74,7 +74,7 @@ For example, `{ "op": "return_to_base", "actor_id": "actor-8", "link_id": "curre
 | Absolute leg start | One of `vertical`, `altitude_ft`, `depth_ft` | Aircraft presets: `very_low`, `low`, `medium`, `high`, `very_high`, `cruise`, `ceiling`. Submarine presets: `surface`, `periscope`, `shallow`, `above_layer`, `below_layer`, `deep`, `very_deep`. Numeric altitude: 0–100,000 ft; positive-down depth: 0–10,000 ft. These are input bounds, not a promise of platform performance. |
 | Leg completion | `air_radar`, `surface_radar`, `active_sonar`, `towed_sonar`, `emcon` | Optional booleans. The four fitted sensor fields explicitly switch on or off. `emcon: true` requests native silence; `false` does not automatically enable emitters. Use explicit sensor settings for that. `towed_duration_s` is optional when deploying towed sonar: greater than 0, at most 86,400 simulated seconds. |
 | Leg completion | `posture`, `visual_track_id` | Weapons `hold`, `tight`, or `free`; optional visual identification of a current positioned track. Put sensor/posture preparation on an earlier leg if it must precede the attack. |
-| Final leg only | `finish` | `return_to_base`, `return_to_station`, or `refuel` with `tanker_id`. A refuel order is not observed fuel transfer. |
+| Final leg only | `finish` | `return_to_base`, `return_to_station`, or `refuel` with `tanker_id`. Refuel must still be available at arrival; `BingoFuel` locks out new orders. An order is not observed fuel transfer. |
 | Native attack trigger | `attack` | Absolute legs only. Choose one form below. The game's attack trigger can differ from ordinary waypoint arrival. |
 
 **Point forms:** `{ "latitude_deg": 14.8, "longitude_deg": 142.3 }` (optional `kind: "coordinates"`); `{ "kind": "area_center", "area_id": "area-3" }`; `{ "kind": "contact_estimate", "track_id": "track-7006" }`. These resolve to fixed points at submission; a `track_id` inside `attack` instead binds a native target.
