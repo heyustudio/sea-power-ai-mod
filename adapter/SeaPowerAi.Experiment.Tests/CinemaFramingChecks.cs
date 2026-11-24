@@ -17,6 +17,12 @@ internal static class CinemaFramingChecks
         Check(cut.Yaw>20&&end.Yaw>cut.Yaw&&end.Distance>cut.Distance&&end.Pitch>cut.Pitch&&other.Yaw<0,"Chase moves out from the rear quarter and mirrors side");
         Check(CinemaFraming.Chase(-1,1)==cut&&CinemaFraming.Chase(30,1)==end,"Time is clamped at both ends of a chase");
         var bow=CinemaFraming.Tracking("bow",10,1);var wake=CinemaFraming.Tracking("wake",10,-1);
+        foreach(float t in new[]{0f,4f,12f,30f}){
+            var high=CinemaFraming.Tracking("overhead",t,1);var low=CinemaFraming.Tracking("underside",t,-1);
+            Check(high.Pitch>=70&&high.Pitch<80&&low.Pitch<=-70&&low.Pitch>-80,"Steep tracking frames remain off the vertical singularity and within stock pitch limits");
+        }
+        Check(CinemaFraming.UnderClear(false,150,80,50)&&!CinemaFraming.UnderClear(false,150,52,50)&&!CinemaFraming.UnderClear(false,20,-2,-500),"Aircraft underside needs both terrain and sea clearance at the eye");
+        Check(CinemaFraming.UnderClear(true,-25,-150,-700)&&!CinemaFraming.UnderClear(true,-25,-150,-145)&&!CinemaFraming.UnderClear(true,-25,-150,float.NaN),"Accept deep water, not a shallow or unknown seabed");
         var hull=CinemaFraming.ShipDetail(false,0,1);var deck=CinemaFraming.ShipDetail(true,0,-1);var finish=CinemaFraming.ShipDetail(true,20,-1);
         Check(hull.Across<-.54f&&deck.Across>.54f&&deck.Height>3*hull.Height,"Plant outside the hull on the requested side at distinct elevations");
         Check(deck.Across==finish.Across&&deck.Ahead==finish.Ahead&&deck.LookAhead>0&&finish.LookAhead<0,"The deck camera stays put as its aim travels from fore to aft");

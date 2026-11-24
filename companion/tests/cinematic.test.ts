@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {EventEmitter,once} from 'node:events';import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';import {connect} from 'node:net';import {createInterface} from 'node:readline';
 import {FilmEditor} from '../host/cinematic-editor.ts';import {cameraLink} from '../host/cinematic-link.ts';import {Cinematic} from '../host/cinematic.ts';import type {LiveSession} from '../host/live.ts';import type {Row} from '../shared/replay.ts';
+import {framing,type Profile} from '../host/cinematic-framing.ts';
 const frame=():Row=>({session_id:'a'.repeat(32),scene_generation:1,simulation_rate:1,own_units:[{actor_id:'ship',kind:1,position:{latitude_deg:1,longitude_deg:2},identity:{display_name:'Escort One'}},{actor_id:'air',kind:3}],contacts:[],battlefield_events:[]});
 const contact=()=>({track_id:'track-3',affiliation:3,details:{track_state:1,identification:3,reported_type:'surface'},location_kind:1,position_estimate:{latitude_deg:2,longitude_deg:3}});
 
@@ -36,6 +37,14 @@ test('quiet shots rotate at 30 seconds from acquisition, deduping across own and
     const now=76+30*i,shot=e.expire(now)!;assert.equal(shot.reason,'roster');assert.equal(shot.subject,expected[i]);angles.push(shot.move);e.applied(shot.id,now);
   }
   assert.ok(angles.some(a=>a==='deck-rake'||a==='hull-close'));assert.ok(angles.includes('fly-by'));
+});
+test('steep angles match the subject, require a height for underside, and have breathing room between cuts',()=>{
+  const choices=(p:Profile,h?:number,last:('overhead'|'underside')[]=[])=>new Set(Array.from({length:8},(_,i)=>framing('roster',p,20,false,i,last,h)));
+  assert.ok(choices('surface').has('overhead')&&!choices('surface').has('underside'));
+  assert.ok(choices('air',400).has('overhead')&&choices('air',400).has('underside')&&!choices('air',0).has('underside'));
+  assert.ok(choices('sub',-30).has('underside')&&!choices('sub').has('underside')&&!choices('sub',0).has('underside'));
+  for(const p of ['air','surface','sub'] as const)for(const last of ['underside','overhead'] as const){const set=choices(p,p==='sub'?-90:400,[last]);assert.ok(!set.has('overhead')&&!set.has('underside'));}
+  assert.equal(framing('mast','sub',2,false,1,[],-3),'waterline');assert.equal(framing('launch','surface',20,false,1,[]),'launch-wide');
 });
 test('real action wins at the deadline and can interrupt a roster view at five seconds without advancing its cursor',()=>{
   const s=frame(),e=new FilmEditor();s.own_units.push({actor_id:'air-2',kind:3,identity:{class_label:'A-7'}});
