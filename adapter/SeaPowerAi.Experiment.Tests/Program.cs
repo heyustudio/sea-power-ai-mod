@@ -78,3 +78,4 @@ SeaPowerAi.Experiment.Tests.PlatformControlChecks.Run();
 SeaPowerAi.Experiment.Tests.RadioIdentificationChecks.Run();
 SeaPowerAi.Experiment.Tests.LoopbackTransportChecks.Run();
 SeaPowerAi.Experiment.Tests.NativeReferenceChecks.Run();
+SeaPowerAi.Experiment.Tests.CinemaFramingChecks.Run();

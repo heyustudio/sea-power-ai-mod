@@ -42,6 +42,8 @@ Enable **Live → Cinematic mode** before or during play. The companion remember
 
 Event shots hold for at least **10 real seconds**; roster shots hold for at least **5**, independent of simulation speed. At **30 seconds**, the director cuts to a fresh event or rotates to another eligible subject. It uses own-unit list order, then identified hostile plot order, with duplicate classes grouped into one slot. Event cuts do not reset the rotation. If no different subject is available, the director holds the view. The game supplies its own sound. Match recordings contain `cinematic_director` rows for proposed shots and actual camera receipts.
 
+The roster alternates framing by subject: a low sail-by, a wide drifting view, or an orbit for ships; a planted Free-camera fly-by, a stock Flyby, or a moving rear-quarter chase for aircraft. If a pass can't be framed at the current speed or time compression, the director uses a steadier view instead.
+
 When the evidence supports it, the director can film a contact's observing platform before revealing the contact, follow an owned missile after departure, stay with the ship that intercepted a reported inbound, or frame deck approach, a buoy drop line, surfacing or mast deployment, confirmed tanker transfer, and a unit settling into formation.
 
 During a lull, a confirmed waypoint arrival can move the camera to the arriving unit. It does not interrupt the minimum hold or take precedence over action.

@@ -31,9 +31,9 @@ test('quiet shots rotate at 30 seconds from acquisition, deduping across own and
   s.contacts=[{...contact(),track_id:'track-1',classification:{label:'F-14'}},{...contact(),track_id:'track-2',classification:{label:'Kashin'}},{...contact(),track_id:'track-3',classification:{label:'Udaloy'}}];
   const opening=e.observe(s,0)!;assert.equal(e.observe(s,45),undefined); // not acquired yet
   e.applied(opening.id,46);assert.equal(e.sceneDeadline,76);assert.equal(e.observe(s,75.99),undefined);
-  const expected=['air','air-3','track-2','track-3','ship','air'];
+  const expected=[['air','fly-by'],['air-3','pass'],['track-2','sail-by'],['track-3','wide'],['ship','orbit'],['air','trail']];
   for(let i=0;i<expected.length;i++){
-    const now=76+30*i,shot=e.expire(now)!;assert.equal(shot.reason,'roster');assert.equal(shot.subject,expected[i]);e.applied(shot.id,now);
+    const now=76+30*i,shot=e.expire(now)!;assert.equal(shot.reason,'roster');assert.deepEqual([shot.subject,shot.move],expected[i]);e.applied(shot.id,now);
   }
 });
 test('real action wins at the deadline and can interrupt a roster view at five seconds without advancing its cursor',()=>{

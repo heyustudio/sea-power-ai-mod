@@ -6,6 +6,14 @@ Tracking: [cinematic mode #129](https://github.com/heyustudio/sea-power-ai-mod/i
 
 **Roster verification:** offline re-editing 1,058 Guam and 1,246 Grenada snapshots proposed 23 and 21 roster shots, respectively. At one wall tick per snapshot, the longest measured interval in both edits was 30 seconds; the shortest event interval was 10 seconds, and a Grenada roster shot yielded at five seconds. The host timer and bridge build were checked offline; the new timing has not been filmed live.
 
+### Free-camera passes and rear-quarter chase
+
+- **Sail-by:** plant stock Free camera ahead and to one side of the hull at a low, terrain-cleared position, then pan with the ship and add a small lateral drift. If the hull is moving too slowly (or too fast under compression) for a useful pass, use the existing wide shot.
+- **Fly-by:** place a separate native Free-camera position near the altitude of the aircraft, offset from its course. Lead scales with distance travelled in spectator wall time. Pan with some room ahead of the aircraft. If a planted shot cannot be composed, use rear-quarter chase. The roster also retains ordinary stock Flyby.
+- **Chase:** keep native Follow attached, but start 32° to one side of the aircraft or missile's course and ease toward 48° while increasing elevation and distance. This keeps the silhouette and nearby space visible. It replaces the director's use of the straight-behind preset without changing the player's native camera options.
+
+Compositions rotate separately for aircraft and ships, so an alternating roster does not pin each domain to one angle. The 5/10/30-second editorial policy, admission boundary, and unit orders are unchanged.
+
 **Earlier camera-only verification (0.9.3):** the editor proposed 37 and 20 shots over two Guam recordings (1,529 and 837 snapshots, one wall-second tick per snapshot). Neither edit contained an interval shorter than 10 seconds. The second retained the loss of Halsey and its last admitted position through the hold. In an isolated live Guam probe with the director filming Texas in Free mode, native requests to switch to Andersen AFB and enter Flyby left both the subject and mode unchanged. After switching Cinematic mode off in the companion, both requests succeeded.
 
 ### Subject-loss recovery (bridge 0.9.6)

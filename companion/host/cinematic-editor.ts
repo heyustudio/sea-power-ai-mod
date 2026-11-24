@@ -18,7 +18,11 @@ function classKey(label:unknown){
 }
 const unitKey=(id:string,u:Row)=>classKey(u.identity?.class_label)??`unit:${id}`;
 const trackKey=(id:string,c:Row)=>classKey(c.classification?.label)??classKey(c.classification?.detail_label)??`track:${id}`;
-type RosterMark={key:string;order:string[]};
+type Profile='air'|'surface'|'sub'|'fixed';
+type RosterMark={key:string;order:string[];profile:Profile};
+const rosterAngles:Record<Profile,CinemaShot['move'][]>= {air:['fly-by','pass','trail'],surface:['sail-by','wide','orbit'],sub:['orbit','wide'],fixed:['orbit','push']};
+const ownProfile=(u:Row):Profile=>u.kind===1?'surface':u.kind===2?'sub':[3,4].includes(u.kind)?'air':'fixed';
+const contactProfile=(c:Row):Profile=>c.details?.reported_type==='surface'?'surface':c.details?.reported_type==='submarine'?'sub':c.details?.reported_type==='land'?'fixed':'air';
 
 /** One contest per cut, on a spectator wall clock. Events during the hold compete; they aren't a playback queue. */
 export class FilmEditor{
@@ -30,12 +34,12 @@ export class FilmEditor{
   private recoveries=new Map<string,{host:string;at:number}>();private inbound=new Set<string>();private priorInbound=new Set<string>();
   private lastFrame=-Infinity;
   private missing=false;private rejected=new Map<string,number>();
-  private rosterCursor?:RosterMark;private proposedRoster?:RosterMark;
+  private rosterCursor?:RosterMark;private proposedRoster?:RosterMark;private rosterTakes:Record<Profile,number>={air:0,surface:0,sub:0,fixed:0};
 
   get sceneDeadline(){return this.shot?.id===this.confirmed?this.cutAt+sceneLimit:undefined;}
   private get minimumHold(){return this.shot?.reason==='roster'?rosterHold:holdSeconds;}
   applied(id:number,now:number){if(id===this.shot?.id&&this.confirmed!==id){
-    this.confirmed=id;this.cutAt=now;if(this.proposedRoster)this.rosterCursor=this.proposedRoster;return true;
+    this.confirmed=id;this.cutAt=now;if(this.proposedRoster){this.rosterCursor=this.proposedRoster;this.rosterTakes[this.proposedRoster.profile]++;}return true;
   }return false;}
   unavailable(id:number,subject:string,now:number,rejected:boolean){
     if(this.shot?.id!==id||this.shot.subject!==subject)return;
@@ -73,17 +77,20 @@ export class FilmEditor{
     this.proposedRoster=roster?.mark;
     this.candidates.clear();this.missing=false;this.cutAt=now;this.recent.set(`${best.reason}:${best.subject}`,now);
     if(this.recent.size>256)this.recent.delete(this.recent.keys().next().value!);if(best.reason==='loss')this.shownLoss.add(best.subject);
-    const angle=roster?.angle??((best.reason==='opening'||best.reason==='arrival')&&[3,4].includes(this.units.get(best.subject)?.kind)?'trail':best.reason==='landing'&&best.other?'pair':move[best.reason]);
+    const u=this.units.get(best.subject),contact=this.tracks.get(best.subject);
+    const profile=u?ownProfile(u):contact?contactProfile(contact):undefined;
+    const angle=roster?.angle??(best.reason==='arrival'&&profile==='surface'?'sail-by':best.reason==='reveal'&&profile==='surface'?'sail-by':
+      (best.reason==='opening'||best.reason==='arrival')&&profile==='air'?'trail':best.reason==='landing'&&best.other?'pair':move[best.reason]);
     return this.shot={id:++this.seq,subject:best.subject,reason:best.reason,move:angle,direction:this.seq%2?1:-1,...(best.other?{other:best.other}:{}),...(best.lossFix?{lossFix:best.lossFix}:{})};
   }
   expire(now:number){return this.select(now,true);}
   private nextRoster(now:number){
-    const slots=new Map<string,{subject:string;angle:CinemaShot['move']}>();
+    const slots=new Map<string,{subject:string;profile:Profile}>();
     for(const [id,u] of this.units)if(!lost(u)&&!sinking(u)&&!this.shownLoss.has(id)&&(this.rejected.get(id)??0)<=now){
-      const key=unitKey(id,u);if(!slots.has(key))slots.set(key,{subject:id,angle:[3,4].includes(u.kind)?'pass':u.kind===2?'orbit':'wide'});
+      const key=unitKey(id,u);if(!slots.has(key))slots.set(key,{subject:id,profile:ownProfile(u)});
     }
     for(const [id,c] of this.tracks)if(!this.shownLoss.has(id)&&(this.rejected.get(id)??0)<=now){
-      const key=trackKey(id,c);if(!slots.has(key))slots.set(key,{subject:id,angle:'orbit'});
+      const key=trackKey(id,c);if(!slots.has(key))slots.set(key,{subject:id,profile:contactProfile(c)});
     }
     const order=[...slots.keys()];if(!order.length)return;
     const visible=this.shot?.subject;
@@ -99,7 +106,7 @@ export class FilmEditor{
       }
     }
     for(let i=0;i<order.length;i++){const key=order[(start+i)%order.length],slot=slots.get(key)!;
-      if(key!==visibleKey&&slot.subject!==visible)return {...slot,mark:{key,order}};
+      if(key!==visibleKey&&slot.subject!==visible){const angles=rosterAngles[slot.profile];return {...slot,angle:angles[this.rosterTakes[slot.profile]%angles.length],mark:{key,order,profile:slot.profile}};}
     }
   }
   native(subject:string,reason:string,now:number,sequence:number,other?:string){
@@ -140,7 +147,7 @@ export class FilmEditor{
   observe(s:Row,now:number){
     const scene=`${s.session_id}:${s.scene_generation}`,first=this.scene!==scene;
     const units=new Map<string,Row>(s.own_units.map((u:Row)=>[u.actor_id,u])),tracks=new Map<string,Row>((s.contacts as Row[]).filter(platform).map(c=>[c.track_id,c]));
-    if(first){this.scene=scene;this.cursor=0;this.cutAt=-Infinity;this.shot=undefined;this.identified.clear();this.recent.clear();this.direct.clear();this.shownLoss.clear();this.candidates.clear();this.attribution.clear();this.stations.clear();this.buoyLines.clear();this.recoveries.clear();this.inbound.clear();this.missing=false;this.rejected.clear();this.rosterCursor=this.proposedRoster=undefined;}
+    if(first){this.scene=scene;this.cursor=0;this.cutAt=-Infinity;this.shot=undefined;this.identified.clear();this.recent.clear();this.direct.clear();this.shownLoss.clear();this.candidates.clear();this.attribution.clear();this.stations.clear();this.buoyLines.clear();this.recoveries.clear();this.inbound.clear();this.missing=false;this.rejected.clear();this.rosterCursor=this.proposedRoster=undefined;this.rosterTakes={air:0,surface:0,sub:0,fixed:0};}
     if(now-this.lastFrame>4)this.stations.clear();this.lastFrame=now;
     this.priorInbound=this.inbound;this.inbound=new Set(s.contacts.filter((c:Row)=>c.affiliation===3&&c.details?.reported_type==='missile'&&c.details?.track_state===1).map((c:Row)=>c.track_id));
     for(const [id,c] of tracks){if(!first&&!this.identified.has(id))this.identification(id,c,units,now);this.identified.add(id);}
