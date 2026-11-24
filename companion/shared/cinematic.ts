@@ -1,5 +1,5 @@
 export type CinemaPreferences={enabled:boolean};
-export type FilmBeat='opening'|'reframe'|'roster'|'arrival'|'identification'|'reveal'|'station'|'mast'|'surface'|'refuel'|'buoy'|'approach'|'landing'|'takeoff'|'launch'|'weapon-follow'|'intercept'|'gunfire'|'weapon-lock'|'loss';
+export type FilmBeat='opening'|'reframe'|'roster'|'arrival'|'identification'|'reveal'|'station'|'mast'|'surface'|'refuel'|'buoy'|'approach'|'takeoff'|'launch'|'weapon-follow'|'intercept'|'gunfire'|'weapon-lock'|'loss';
 export const cameraMoves=['orbit','push','pass','trail','wide','pair','waterline','sail-by','fly-by','wake','bow','tracking','launch-wide','weapon-profile','hull-close','deck-rake','overhead','underside','bow-escort','wingman','weapon-chase','weapon-pass','departure-right','approach-left','landing-deck'] as const;
 export type CinemaLock={shot:string;launcher:string};
 export type Move=typeof cameraMoves[number];

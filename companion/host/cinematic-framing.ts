@@ -16,7 +16,7 @@ const family=(m:Seen)=>{
   if(['fly-by','sail-by','pass'].includes(m))return 'pass';
   if(['wide','wake','launch-wide','aftermath','pair'].includes(m))return 'context';return m;
 };
-const primary:Record<FilmBeat,Move>={opening:'wide',reframe:'wide',roster:'wide',arrival:'wide',identification:'orbit',reveal:'orbit',station:'wide',mast:'waterline',surface:'waterline',refuel:'pair',buoy:'trail',approach:'pair',landing:'trail',takeoff:'pass','weapon-follow':'weapon-profile',launch:'launch-wide',intercept:'wide',gunfire:'launch-wide','weapon-lock':'weapon-chase',loss:'wide'};
+const primary:Record<FilmBeat,Move>={opening:'wide',reframe:'wide',roster:'wide',arrival:'wide',identification:'orbit',reveal:'orbit',station:'wide',mast:'waterline',surface:'waterline',refuel:'pair',buoy:'trail',approach:'pair',takeoff:'pass','weapon-follow':'weapon-profile',launch:'launch-wide',intercept:'wide',gunfire:'launch-wide','weapon-lock':'weapon-chase',loss:'wide'};
 
 /** Choose among suitable framings only after a beat wins. */
 export function framing(reason:FilmBeat,profile:Profile|undefined,wallKnots:number|undefined,partner:boolean,take:number,history:Seen[],heightM?:number):Move{
@@ -30,11 +30,9 @@ export function framing(reason:FilmBeat,profile:Profile|undefined,wallKnots:numb
   else if(reason==='weapon-lock')choices=['weapon-chase','weapon-pass'];
   else if(air&&reason==='takeoff'){const i=take%departures.length;choices=[...departures.slice(i),...departures.slice(0,i)];}
   else if(air&&reason==='approach'){const i=take%arrivals.length;choices=[...arrivals.slice(i),...arrivals.slice(0,i)].filter(m=>m!=='landing-deck'||partner);}
-  else if(air&&reason==='landing')choices=['approach-left'];
   // Keep the launcher in context through repeated releases, but vary the viewpoint on the next unit.
   else if(reason==='launch'&&history[0]==='launch-wide')choices=ship?['wake','wide']:air?['overhead','launch-wide']:['wide'];
-  else if(reason==='landing'&&partner)choices=['pair'];
-  else if(reason==='buoy'||reason==='takeoff'||reason==='landing'){
+  else if(reason==='buoy'||reason==='takeoff'){
     if(helo)choices=['wide','tracking'];else if(ship)choices=['deck-rake','wide'];
   }
   if(ship&&wallKnots!==undefined&&wallKnots<4)choices=choices.filter(m=>m!=='wake'&&m!=='sail-by');
