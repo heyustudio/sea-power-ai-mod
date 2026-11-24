@@ -43,7 +43,18 @@ internal static class CinemaFramingChecks
         Check(rear.Yaw>0&&rear.Yaw<20&&passIn.Yaw>90&&passOut.Yaw<20&&passOut.Distance>0,"Locked subject stays framed through a moving pass that finishes astern");
         Check(CinemaFraming.WeaponPitch(5,40)<0&&CinemaFraming.WeaponPitch(5,-40)>40,"Chase tracks climb and descent rather than the horizontal heading alone");
         foreach(var m in new[]{"weapon-chase","weapon-pass"}){var vibration=CinemaFraming.LockBuffet(m,3.7f);Check(vibration!=default&&Math.Abs(vibration.X)<.004&&Math.Abs(vibration.Y)<.004,"Lock shot vibration is nonzero and bounded in screen space");}
-        Check(CinemaFraming.DepartureAft>0&&CinemaFraming.DepartureRight>0&&CinemaFraming.Tracking("approach-left",7,1).Yaw>0&&CinemaFraming.Lens.For("approach-left").Stabilized&&CinemaFraming.Lens.For("departure-right").Stabilized,"Opposite departure and approach stations are stabilized");
+        foreach(var move in new[]{"departure-right","landing-deck"}){
+            var start=CinemaFraming.Tracking(move,0,-1);var lens=CinemaFraming.Lens.For(move);
+            Check(CinemaFraming.IsFollowComposition(move)&&CinemaFraming.UsesSubjectLength(move)&&start.Pitch>0&&start.Pitch<8&&start.Yaw<0&&
+                (move=="departure-right"?start.Yaw>-90:start.Yaw< -90),"Deck-style views follow the aircraft from distinct, low starboard quarters");
+            foreach(var t in new[]{0,2,5,30,90}){
+                var p=CinemaFraming.Tracking(move,t,-1);var pan=CinemaFraming.ScreenPan(move,t,-1,0);
+                Check(lens.Stabilized&&lens.At(t)==CinemaFraming.TelephotoFov&&p==start&&CinemaFraming.Bearing(move,350,12)==350&&pan.Cant==0,"A heading wrap or long hold must not drive the deck-style lens, pivot or horizon");
+                // Nearest edge of a 4:3 frame in airframe lengths, including the largest per-shot pan/range trims.
+                Check(p.Distance*.975*Math.Tan(lens.At(t)*Math.PI/360)*4/3*(1-2*Math.Abs(pan.X)*1.12)>.75,"Leave room for a span of 1.5 airframe lengths at the fixed zoom");
+            }
+        }
+        Check(CinemaFraming.Tracking("approach-left",7,1).Yaw>0&&CinemaFraming.Lens.For("approach-left").Stabilized,"The separate left-rear arrival remains available");
         var close=CinemaFraming.Lens.For("bow");var wide=CinemaFraming.Lens.For("wake");
         Check(close.At(0)>close.At(4)&&close.At(4)>close.At(10)&&close.At(10)==close.At(90),"Close on the bow once, then hold");
         Check(wide.At(0)<wide.At(4)&&wide.At(4)<wide.At(10)&&wide.At(10)==wide.At(90),"Let the wake open out and settle");

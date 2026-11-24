@@ -64,9 +64,9 @@ internal sealed class CinemaNativeCues
     }
 
     private static void DeckStateEntered(object __instance){try{if(Here() is {} p&&p.tasks.TryGetValue(__instance.GetType(),out var field)&&field.GetValue(__instance) is FlightDeckTask t&&
-        t.Vehicle is ObjectBase aircraft&&aircraft!=null&&!aircraft.IsDestroyed&&!aircraft.IsDespawned&&
+        t.Vehicle is Aircraft aircraft&&aircraft!=null&&!aircraft.IsDestroyed&&!aircraft.IsDespawned&&
         p.Owned(aircraft) is string receiver&&p.deck.GetValue(t) is object d&&p.owner.GetValue(d) is ObjectBase platform&&p.Owned(platform) is string host){
-            if(aircraft is Aircraft plane)p.camera.Departure(receiver,plane,platform,host);}
+            p.camera.Detail("roll",receiver,host);}
     }catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     // Stock Approach.onUpdate steers to the assigned recovery point on its final waypoint.
     // Compare the same transformed wheel pivot and deck point as Approach.IsFinished, while still airborne.

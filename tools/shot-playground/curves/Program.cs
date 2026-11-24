@@ -7,7 +7,7 @@ using SeaPowerAi.Adapter.Core;
 
 // Bake the pure production functions at build time. No copy of the lens/pivot curves in JS.
 var moves="wide wake bow tracking trail orbit push waterline pair pass launch-wide weapon-profile sail-by fly-by hull-close deck-rake overhead underside bow-escort wingman weapon-chase weapon-pass departure-right approach-left landing-deck aftermath".Split(' ');
-var tracking="wake bow tracking trail launch-wide weapon-profile overhead underside bow-escort wingman orbit waterline push pair weapon-chase weapon-pass approach-left".Split(' ');
+var tracking=moves.Where(CinemaFraming.IsFollowComposition);
 float[] Sample(Func<float,float> f)=>Enumerable.Range(0,151).Select(i=>MathF.Round(f(i*.2f),4)).ToArray();
 var lenses=moves.ToDictionary(m=>m,m=>Sample(CinemaFraming.Lens.For(m).At));
 var poses=tracking.ToDictionary(m=>m,m=>Enumerable.Range(0,CinemaFraming.MotionVariants).Select(take=>
@@ -28,5 +28,4 @@ foreach(bool air in new[]{false,true}){
 }
 Directory.CreateDirectory(Path.GetDirectoryName(args[0])!);
 var shakeGain=Enumerable.Range(0,106).Select(f=>CinemaFraming.ShakeGain(f)).ToArray();
-var departure=new[]{CinemaFraming.DepartureAft,CinemaFraming.DepartureRight,CinemaFraming.DepartureUp};
-File.WriteAllText(args[0],JsonSerializer.Serialize(new {step=.2,poses,pans,departure,holdBearing=moves.Where(CinemaFraming.HoldsBearing),cantLimit=moves.ToDictionary(m=>m,CinemaFraming.CantLimit),motionLead=CinemaFraming.MotionLead,motionPeriod=CinemaFraming.MotionPeriod,pairReach=CinemaFraming.PairReach,pairStandoff=CinemaFraming.PairStandoff,lenses,passes,details,shakeGain,platforms=moves.Where(CinemaFraming.IsStablePlatform),detailTravel=CinemaFraming.DetailTravelPerSecond,detailClearance=CinemaFraming.DetailClearance}));
+File.WriteAllText(args[0],JsonSerializer.Serialize(new {step=.2,poses,pans,holdBearing=moves.Where(CinemaFraming.HoldsBearing),cantLimit=moves.ToDictionary(m=>m,CinemaFraming.CantLimit),motionLead=CinemaFraming.MotionLead,motionPeriod=CinemaFraming.MotionPeriod,pairReach=CinemaFraming.PairReach,pairStandoff=CinemaFraming.PairStandoff,lenses,passes,details,shakeGain,lengthScaled=moves.Where(CinemaFraming.UsesSubjectLength),detailTravel=CinemaFraming.DetailTravelPerSecond,detailClearance=CinemaFraming.DetailClearance}));
