@@ -228,6 +228,16 @@ test('fixed-wing roll and approach keep the exact host and side, without recutti
     assert.equal(e.native('air','takeoff',12,1,'ship'),undefined);const final=e.detail('ship','short-final','air',18)!;e.applied(final.id,18);
     assert.deepEqual([final.subject,final.other,final.move,final.direction],['air','ship','approach-left',1]);assert.equal(e.native('air','landing',25,2),undefined);}
 });
+test('rollout completion never cuts back to the aircraft after the director has moved on',()=>{
+  for(const source of ['native','snapshot']){
+    const e=new FilmEditor(),s=frame();e.applied(e.observe(s,0)!.id,0);
+    const final=e.detail('ship','short-final','air',5)!;e.applied(final.id,5);
+    const next=e.detail('ship','gunfire','',10)!;e.applied(next.id,10);
+    if(source==='native')assert.equal(e.native('air','landing',16,1,'ship'),undefined);
+    else{s.battlefield_events=[{sequence:1,kind:'own_aircraft_landed',actor_id:'air',deck_actor_id:'ship'}];assert.equal(e.observe(s,16),undefined);}
+    assert.equal(e.shot?.id,next.id);
+  }
+});
 test('short finals rotate across acquired aircraft, keeping the deck camera on carriers and rollout in the same shot',()=>{
   for(const kind of [1,5]){const s=frame(),e=new FilmEditor();s.own_units[0].kind=kind;
     for(const id of ['b','c','d','rejected'])s.own_units.push({actor_id:id,kind:3});e.applied(e.observe(s,0)!.id,0);
