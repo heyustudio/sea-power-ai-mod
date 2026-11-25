@@ -49,12 +49,23 @@ export class LiveSession extends EventEmitter{
   private enabled=false;
   private opponentBrief='';
   private opponentStarted=false;
+  private opponentLaunch?:string;
   get opposing(){return this.playerDirectory!==undefined;}
-  private clearOpponent(){this.opponentBrief='';this.opponentStarted=false;this.playEnabled=false;}
+  private clearOpponent(){this.opponentBrief='';this.opponentStarted=false;this.opponentLaunch=undefined;this.playEnabled=false;}
+  armOpponentLaunch(token:string,brief:string){
+    if(this.opponentStarted||!this.configureOpponent(true,brief))return false;
+    this.opponentLaunch=token;return true;
+  }
+  cancelOpponentLaunch(token:string){
+    if(this.opponentLaunch!==token)return;
+    this.drop();this.clearOpponent();this.disconnected('scenario_launch_cancelled',{briefing:''});
+  }
+  private canOffer(){return !this.opposing||!!this.opponentBrief&&(!this.opponentLaunch||
+    this.state.scenarioToken===this.opponentLaunch&&this.state.scenarioStage!=='launch-failed');}
   configureOpponent(enabled:boolean,brief:string){
     if(!this.opposing)return false;
     const opening=brief.trim();
-    if(enabled&&(!opening||opening.length>4000||this.opponentStarted&&this.opponentBrief!==opening))return false;
+    if(enabled&&(!opening||opening.length>4000||(this.opponentStarted||this.opponentLaunch)&&this.opponentBrief!==opening))return false;
     if(enabled){this.opponentBrief=opening;this.setState({briefing:opening});}
     else if(!this.opponentStarted){this.drop();this.clearOpponent();this.setState({briefing:''});}
     this.playEnabled=enabled;return true;
@@ -333,7 +344,7 @@ export class LiveSession extends EventEmitter{
          this.preview=text;this.previewFile=file;this.setState({phase:this.snapshot||this.state.phase==='disconnected'&&!(transition&&normalExit)?this.state.phase:phase==='selected'||phase==='briefing'?phase:'menu',title:this.opposing?'Opposing side':title,description:this.opposing?'':description,briefing,
           ...(transition&&normalExit?{error:undefined}:{}),
            scenarioToken:/^[a-f0-9]{32}$/.test(token)?token:undefined,scenarioStage:token?phase:undefined});}
-       if(this.opposing&&!this.opponentBrief&&!this.wire)return false;
+       if(!this.wire&&!this.canOffer())return false;
       let textReady='';try{textReady=(await readFile(join(best,'ready'),'utf8')).trim();}catch{}if(this.ended)return false;
       const [ready,mode,...extra]=textReady.split(/\r?\n/),manualReason=mode==='observation_encoding_failed'||mode==='native_capture_failed'?mode:undefined;
       // An authenticated bridge at the menu legitimately has no execution profile yet.
@@ -352,7 +363,7 @@ export class LiveSession extends EventEmitter{
       this.invalidationReason=undefined;
       const wire=await receiveBridge((kind,row)=>this.frame(kind,row),reason=>{if(this.wire!==wire)return;this.drop();
         this.disconnected(reason==='disconnected'?(this.invalidationReason??manualReason??reason):reason);});
-       if(this.ended||this.opposing&&!this.opponentBrief){wire.close();return false;}this.wire=wire;
+       if(this.ended||!this.canOffer()){wire.close();return false;}this.wire=wire;
       this.nonce=ready;this.offerAt=Date.now();const dest=join(best,'request-'+ready),tmp=join(best,'.offer-'+randomUUID());
       if(manual)this.setState({reconnect:'connecting'});
       try{
@@ -393,7 +404,7 @@ export class LiveSession extends EventEmitter{
       this.emit('receipt',row);}
     if(kind===5){this.record(row);this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.trace?.end();this.trace=undefined;
       this.invalidationReason=typeof row.reason_code==='string'&&/^[a-z0-9_]{1,80}$/.test(row.reason_code)?row.reason_code:undefined;
-      if(this.opposing&&(this.invalidationReason==='scene_changed'||this.invalidationReason==='mission_unavailable'))this.clearOpponent();
+      if(this.opposing&&(this.invalidationReason==='scene_changed'||this.invalidationReason==='mission_unavailable'||this.invalidationReason==='game_destroyed'))this.clearOpponent();
       this.disconnected(this.invalidationReason??'disconnected',this.opposing?{briefing:this.opponentBrief}:{});}
   }
 }

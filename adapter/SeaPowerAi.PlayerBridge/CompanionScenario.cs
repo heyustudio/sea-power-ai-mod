@@ -15,10 +15,11 @@ internal sealed class CompanionScenario
     private const string Arg="--spai-scenario=";
     internal readonly string Token,Path,Title,Description;
     private readonly long expiry;
+    private readonly bool needsOpponent;
     private string? opened;
-    private bool started,finished;
-    private CompanionScenario(string token,string path,string title,string description,long expiry)
-    {Token=token;Path=path;Title=title;Description=description;this.expiry=expiry;}
+    private bool announced,started,finished;
+    private CompanionScenario(string token,string path,string title,string description,long expiry,bool needsOpponent)
+    {Token=token;Path=path;Title=title;Description=description;this.expiry=expiry;this.needsOpponent=needsOpponent;}
 
     internal static CompanionScenario? Read(string config,string game)
     {
@@ -28,7 +29,8 @@ internal sealed class CompanionScenario
         string file=System.IO.Path.Combine(config,"scenario-"+token);var info=new FileInfo(file);
         if(!info.Exists||info.Length>28000||(info.Attributes&FileAttributes.ReparsePoint)!=0)return null;
         string[] rows=File.ReadAllLines(file);File.Delete(file);
-        if(rows.Length!=4||!long.TryParse(Uri.UnescapeDataString(rows[0]),NumberStyles.None,CultureInfo.InvariantCulture,out long expiry))return null;
+        bool needsOpponent=rows.Length==5&&rows[4]=="opponent";
+        if((rows.Length!=4&&!needsOpponent)||!long.TryParse(Uri.UnescapeDataString(rows[0]),NumberStyles.None,CultureInfo.InvariantCulture,out long expiry))return null;
         long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();if(expiry<now||expiry>now+120000)return null;
         string rel=Uri.UnescapeDataString(rows[1]);string[] parts=rel.Split('/');
         if(parts.Length<2||parts.Length>6||parts[0]!="missions"||!rel.EndsWith(".ini",StringComparison.OrdinalIgnoreCase)||
@@ -36,10 +38,10 @@ internal sealed class CompanionScenario
         string path=System.IO.Path.Combine(game,"Sea Power_Data","StreamingAssets","original");
         foreach(string part in parts){path=System.IO.Path.Combine(path,part);if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)return null;}
         if(!File.Exists(path))return null;
-        return new CompanionScenario(token,path,Uri.UnescapeDataString(rows[2]),Uri.UnescapeDataString(rows[3]),expiry);
+        return new CompanionScenario(token,path,Uri.UnescapeDataString(rows[2]),Uri.UnescapeDataString(rows[3]),expiry,needsOpponent);
     }
 
-    internal void Tick(CompanionPreview preview)
+    internal void Tick(CompanionPreview preview,bool opponentAttached)
     {
         if(finished){if(started&&MenuSystemViewModel.InstanceExists(false)&&MenuSystemViewModel.Instance.CurrentWindow is MainMenuView){started=false;preview.ClearLaunch(this);}return;}
         try{
@@ -47,7 +49,10 @@ internal sealed class CompanionScenario
             if(!MenuSystemViewModel.InstanceExists(false))return;var menu=MenuSystemViewModel.Instance;
             if(opened==null){
                 if(menu.CurrentWindow is not MainMenuView)return;
-                preview.LaunchState("loading",this);opened=Globals.OpenMission(Path);MissionManager.DoLoad(null);return;
+                if(!announced){announced=true;preview.LaunchState("loading",this);}
+                // Publish this ticket from the menu so the side can attach before any mission trigger runs.
+                if(needsOpponent&&!opponentAttached)return;
+                opened=Globals.OpenMission(Path);MissionManager.DoLoad(null);return;
             }
             if(!string.Equals(opened,Globals.currentMissionFilePath,StringComparison.OrdinalIgnoreCase)){Fail(preview);return;}
             if(GameTime.missionElapsedTime>0){started=finished=true;preview.LaunchState("started",this);return;}

@@ -16,7 +16,7 @@ using SeaPowerAi.Contracts;
 namespace SeaPowerAi.PlayerBridge;
 
 /// <summary>Separately armed independent-surface bridge. No model, auto install/load/exit, AI gates or speed commands.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.11.0")]
+[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.11.1")]
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     private readonly Stopwatch lifetime=new Stopwatch();
@@ -131,9 +131,12 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         new Dictionary<string,object?>{{"request_id",request.RequestId},{"status",source+"_unavailable"}};
     private void Update()
     {
-        if(preview is { } menu){menu.Start();scenario?.Tick(menu);}
+        var menu=preview;var opposingLink=opponent.Active;
+        menu?.Start();
         TickLink(player.Active);
-        TickLink(opponent.Active);
+        TickLink(opposingLink);
+        // The first capture attempt installs the hooks even when the game is still at the menu.
+        if(menu!=null)scenario?.Tick(menu,opposingLink is {Drained:false,StopReason:null,WorkerStopReason:null,NextTick:>0});
     }
     private void TickLink(Link? link)
     {

@@ -15,6 +15,24 @@ test('a populated native observation at the stock briefing is not permission to 
   assert.equal(missionStarted({...firstLive,simulation_rate:0},firstLive),true);
 });
 
+test('a prepared opponent only takes a bridge offer from its own scenario ticket',{timeout:8000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-opponent-ticket-')),parent=fixtureRendezvous(dir),rendezvous=join(parent,'opponent');
+  const live=new LiveSession(dir,dir,()=>parent),ticket='c'.repeat(32),launch='d'.repeat(32);let bridge:Awaited<ReturnType<typeof connectFixtureOffer>>|undefined;
+  t.after(async()=>{await live.close();bridge?.socket.destroy();await rm(dir,{recursive:true,force:true});});
+  const preview=(phase:string,token:string)=>writeFile(join(parent,'preview'),[phase,'Fixture','Player-only opening','missions/Fixture.ini',token].join('\n'));
+  await mkdir(rendezvous,{recursive:true});await writeFile(join(rendezvous,'ready'),ticket);
+  assert.ok(live.armOpponentLaunch(launch,'Opposing orders.'));
+  await preview('loading','e'.repeat(32));assert.equal(await live.scan(),false);
+  await preview('launch-failed',launch);assert.equal(await live.scan(),false);
+  await preview('loading',launch);assert.equal(await live.scan(),true,'the native menu can attach before opening orders fire');
+  bridge=await connectFixtureOffer(live,rendezvous,ticket,{role:2,controlled_side_id:'opponent',profile_id:'opponent-profile'});
+  live.cancelOpponentLaunch('e'.repeat(32));assert.equal(live.playEnabled,true);
+  await bridge.observation({session_id:'red-wire',execution_profile_id:'opponent-profile',scene_generation:1,snapshot_sequence:1,
+    simulation_s:1,simulation_rate:1,contacts:[],own_units:[{actor_id:'A'}]});
+  assert.equal(live.state.briefing,'Opposing orders.');
+  live.cancelOpponentLaunch(launch);assert.equal(live.playEnabled,false);assert.equal(live.snapshot,undefined);
+});
+
 test('one game keeps player and opposing channels, briefs, orders and suspension independent',{timeout:8000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-sides-')),blue=new LiveSession(dir,dir),red=new LiveSession(dir,dir,()=>blue.presentationDirectory);
   const player=await fixtureBridge(blue,dir);

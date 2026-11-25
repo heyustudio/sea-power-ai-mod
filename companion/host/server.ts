@@ -109,14 +109,17 @@ const listener=createServer(async(req,res)=>{
       if(error){res.writeHead(409,{'Content-Type':'text/plain; charset=utf-8'}).end(error);return;}
       res.writeHead(202).end();return;
     }
-    if(req.method==='GET'&&url.pathname==='/api/scenarios'){json(await scenarios.list());return;}
+    const withOpponent=url.searchParams.get('opponent')==='1';
+    if(req.method==='GET'&&url.pathname==='/api/scenarios'){json(await scenarios.list(withOpponent));return;}
     const scenario=/^\/api\/scenarios\/([a-f0-9]{24})(\/launch)?$/.exec(url.pathname);
-    if(scenario&&req.method==='GET'&&!scenario[2]){const card=await scenarios.brief(scenario[1]);if(!card){res.writeHead(404).end();return;}json(card);return;}
+    if(scenario&&req.method==='GET'&&!scenario[2]){const card=await scenarios.brief(scenario[1],withOpponent);if(!card){res.writeHead(404).end();return;}json(card);return;}
     if(scenario&&req.method==='POST'&&scenario[2]){
       if(req.headers.origin!==`http://${host}`){res.writeHead(403).end();return;}
-      const selected=await scenarios.get(scenario[1]);if(!selected){res.writeHead(404).end('Scenario not found');return;}
+      const selected=await scenarios.get(scenario[1],withOpponent);
+      if(!selected||withOpponent&&!selected.opposingOrders){res.writeHead(404).end(withOpponent?'This installed scenario has no matching opposing brief.':'Scenario not found');return;}
       if(stopping){res.writeHead(503).end('Companion is shutting down');return;}
-      const error=await launch.start(selected);if(error){res.writeHead(409,{'Content-Type':'text/plain; charset=utf-8'}).end(error);return;}
+      const error=await launch.start(selected,withOpponent?{channel:opposing,orders:selected.opposingOrders!}:undefined);
+      if(error){res.writeHead(409,{'Content-Type':'text/plain; charset=utf-8'}).end(error);return;}
       res.writeHead(202).end();return;
     }
     if(req.method==='POST'&&url.pathname==='/api/game/reconnect'){

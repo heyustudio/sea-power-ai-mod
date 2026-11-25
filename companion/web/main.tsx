@@ -160,10 +160,10 @@ function Workspace(props:{onStop:()=>void}){
   const pendingLaunch=()=>scenarioLaunch()?.phase==='starting'||scenarioLaunch()?.phase==='loading';
   const chooseBeforeGame=()=>!native()&&(live().phase==='waiting'||disconnected()&&!live().bridgeDetected);
   const showSetup=()=>page()==='live'&&!streamDown()&&(browsingScenarios()||!native()&&(pendingLaunch()||chooseBeforeGame()));
-  async function launchGame(scenario?:string){
+  async function launchGame(scenario?:string,against=false){
     setLaunching(true);setLaunchResult();
     try{
-      const r=await fetch(scenario?`/api/scenarios/${scenario}/launch`:'/api/game/launch',{method:'POST'});
+      const r=await fetch(scenario?`/api/scenarios/${scenario}/launch${against?'?opponent=1':''}`:'/api/game/launch',{method:'POST'});
       if(r.status===409||r.status===404)setLaunchResult({text:await r.text(),error:true});
       else if(!r.ok)throw Error();
       else if(!scenario&&showSetup())setLaunchResult({text:'Steam launch requested. If the bridge does not connect, check Sea Power’s Steam launch options.'});
@@ -299,7 +299,6 @@ function Workspace(props:{onStop:()=>void}){
   const liveOptions=()=><div class="live-options">
     <label class="live-option"><span><strong>Enable commander for my side</strong><small>Live view and recording stay on either way.</small></span>{playSwitch()}</label>
     <label class="live-option"><span><strong>Cinematic mode</strong><small>Follow game events from the player side only.</small></span>{cinemaSwitch()}</label>
-    {opponentControls()}
     <Show when={playError()||filmError()}><p class="inline-error" role="alert">{playError()||filmError()}</p></Show>
   </div>;
   return <main style={{'--accent':accent()}} classList={{'map-fullscreen':mapFull()}}><header class="topbar"><strong class="app-brand"><i class="app-icon" aria-hidden="true"/><span>SEA POWER COMMANDER</span></strong>
@@ -358,7 +357,7 @@ function Workspace(props:{onStop:()=>void}){
       </div>}>
           {session=><LiveChat session={session} opposing={viewOpponent()} enabled={(viewOpponent()?opponentEnabled()&&!opponentBusy():playEnabled()===true&&!savingPlay())&&!streamDown()} lines={viewOpponent()?opponentChat():chat()} thread={liveThread()} onThread={setLiveThread} actorNames={liveActorNames()} timeLabel={liveTime}/>}
      </Show>
-    </>}><LiveSetup options={liveOptions()} canLaunch={canLaunchGame()&&chooseBeforeGame()} busy={launching()||savingPlay()||savingFilm()||playEnabled()===undefined||!film()} inGame={!chooseBeforeGame()} onLive={browsingScenarios()&&!chooseBeforeGame()?()=>setBrowsingScenarios(false):undefined} launch={scenarioLaunch()} feedback={launchResult()} onLaunch={s=>{setBrowsingScenarios(false);void launchGame(s);}}/></Show>
+     </>}><LiveSetup options={liveOptions()} canLaunch={canLaunchGame()&&chooseBeforeGame()} busy={launching()||savingPlay()||savingFilm()||playEnabled()===undefined||!film()} inGame={!chooseBeforeGame()} onLive={browsingScenarios()&&!chooseBeforeGame()?()=>setBrowsingScenarios(false):undefined} launch={scenarioLaunch()} feedback={launchResult()} onLaunch={(s,against)=>{setBrowsingScenarios(false);void launchGame(s,against);}}/></Show>
   </Show>
     <Show when={page()==='replays'&&match()}><ReplayFeed title={replayMission()?.title??match()!.title} briefing={replayMission()} marks={marks()} time={time()} scene={scene()} multiScene={scenes().length>1} thread={thread()} timeLabel={replayTime}
       onThread={name=>{inspect();setThread(name);}} selected={selected()} detail={detail()} orderRecords={orderRecords()} onExpand={inspect}
