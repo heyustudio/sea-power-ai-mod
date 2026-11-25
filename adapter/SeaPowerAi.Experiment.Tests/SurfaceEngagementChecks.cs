@@ -67,6 +67,7 @@ namespace SeaPowerAi.Experiment.Tests
             MainGunAndNavigation();
             NativeEngagementTelemetry();
             UnitLosses();
+            LostObserverReferences();
             HoverRange();
             Console.WriteLine("Surface engagement checks passed (authored native doubles; no game, firing or model claim).");
         }
@@ -93,6 +94,44 @@ namespace SeaPowerAi.Experiment.Tests
             side.PlottingTable.Vehicles.Add(newlySeen);
             after=source.Capture().Observation!;losses.Capture(after);
             Check(events.Count==3&&events[2].TrackId=="track-7003"&&after.Contacts.Length==1,"only report a previously unseen wreck once it appears on the side plot");
+        }
+
+        private static void LostObserverReferences()
+        {
+            var (observer,track,source,_,_,actor,_)=World(NativeSurfaceEngagement.PlatformMode);
+            track.AllowExecutionTargetRead=true;
+            var side=SeaPower.Globals._playerTaskforce!;
+            side._taskforceUnits.Add(new SeaPower.Vessel());
+            var losses=new NativeUnitLosses(Assembly.GetExecutingAssembly(),source,_=>{});
+            observer.IsDestroyed=true; // The native registry still contains this wreck.
+            var row=source.Capture().Observation!;
+            string survivor=row.OwnUnits[1].ActorId;
+            var contact=row.Contacts[0];
+            contact.Details!.DetectionsKnown=true;
+            contact.Details.Detections=new[] {
+                new ContactDetection {ObserverActorId=actor,ObserverLabel="Authored observer",SensorLabel="SearchRadar",AgeSimulationSeconds=2,Source="local"},
+                new ContactDetection {ObserverActorId=actor,SensorLabel="ESM",AgeSimulationSeconds=3,Source="shared"},
+                new ContactDetection {ObserverActorId=actor,SensorLabel="Visual",AgeSimulationSeconds=4},
+                new ContactDetection {ObserverActorId=survivor,SensorLabel="SearchRadar",AgeSimulationSeconds=1,Source="local"}
+            };
+            var bearing=new ContactObservation {TrackId="track-7002",LocationKind=ContactLocationKind.BearingOnly,BearingDegrees=90,BearingFromActorId=actor};
+            var sector=new ContactObservation {TrackId="track-7003",BearingSector=new ContactBearingSector {
+                OriginEstimate=new GeoPoint {LatitudeDegrees=30,LongitudeDegrees=40},BearingTrueDegrees=80,HalfWidthDegrees=6}};
+            row.Contacts=new[] {contact,bearing,sector};
+            Check(ContractValidation.Observation(row,true)==null,"the raw side picture links observer handles to its native roster");
+
+            losses.Capture(row);
+            row=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(row));
+            Check(ContractValidation.Observation(row,true)==null && row.OwnUnits.Length==1 && row.OwnUnits[0].ActorId==survivor,
+                "retiring an observer cannot invalidate the publishable side picture");
+            var reports=row.Contacts[0].Details!.Detections;
+            Check(row.Contacts[0].PositionEstimate!=null && reports.Length==3 &&
+                reports[0].ObserverActorId==null && reports[0].ObserverLabel=="Authored observer" && reports[0].SensorLabel=="SearchRadar" && reports[0].AgeSimulationSeconds==2 && reports[0].Source=="local" &&
+                reports[1].ObserverActorId==null && reports[1].Source=="shared" && reports[2].ObserverActorId==survivor,
+                "preserve fixes, historical provenance and surviving observer handles; omit only a report that loses all provenance");
+            Check(row.Contacts[1].LocationKind==ContactLocationKind.Unknown && row.Contacts[1].BearingDegrees==null && row.Contacts[1].BearingFromActorId==null &&
+                row.Contacts[2].BearingSector?.BearingTrueDegrees==80,
+                "do not invent an origin for a legacy bearing; keep sectors with an independent reported origin");
         }
 
         private static void HoverRange()

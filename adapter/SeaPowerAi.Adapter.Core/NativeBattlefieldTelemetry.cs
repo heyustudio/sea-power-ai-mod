@@ -98,12 +98,15 @@ public sealed class NativeBattlefieldTelemetry
             state.FormationMode=navigation?.FormationMode(group);
             if (group!=null && leaderStation.Read(group) is object station)
             {
-                state.FormationLeaderId=source.OwnActorId(stationUnit.Read(station));
+                if (stationUnit.Read(station) is object lead && !(bool)destroyed.Read(lead)!) state.FormationLeaderId=source.OwnActorId(lead);
                 state.IsLeader=(bool)leader.Read(actor)!;
                 if (state.IsLeader==false) state.FollowingFormation=(bool)following.Read(actor)!;
-                if (state.FollowingFormation==true && stationDistance.Invoke(group,new[]{actor}) is float distance && distance>=0)
-                    state.OnStation=distance<=(float)tolerance.Read(actor)!;
-                else if (state.IsLeader==false) state.OnStation=false;
+                if (state.FormationLeaderId!=null)
+                {
+                    if (state.FollowingFormation==true && stationDistance.Invoke(group,new[]{actor}) is float distance && distance>=0)
+                        state.OnStation=distance<=(float)tolerance.Read(actor)!;
+                    else if (state.IsLeader==false) state.OnStation=false;
+                }
             }
             if (!alignmentActivity.TryRead(actor,target=>Track(target,side),state))
             {

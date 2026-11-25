@@ -16,7 +16,7 @@ using SeaPowerAi.Contracts;
 namespace SeaPowerAi.PlayerBridge;
 
 /// <summary>Separately armed independent-surface bridge. No model, auto install/load/exit, AI gates or speed commands.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.11.3")]
+[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.11.4")]
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     private readonly Stopwatch lifetime=new Stopwatch();
@@ -435,9 +435,9 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             // Keep native/serialization text local. A compact code helps distinguish a
             // failed snapshot encoding from an invalid incoming frame without logging data.
             var cause=exception is ObservationEncodingException ? exception.InnerException! : exception;
-            string detail=cause is System.Runtime.Serialization.SerializationException &&
+            string detail=cause is SurfaceBridgeContractException contract ? ";code="+contract.Code : cause is System.Runtime.Serialization.SerializationException &&
                 System.Text.RegularExpressions.Regex.IsMatch(cause.Message,"^[a-z_]{1,64}$") ? ";code="+cause.Message : "";
-            Logger.LogWarning("surface_bridge_worker_failed_phase="+phase+";exception="+exception.GetType().Name+detail);
+            Logger.LogWarning("surface_bridge_worker_failed_phase="+phase+";opposing="+channel.Opposing+";exception="+exception.GetType().Name+detail);
             if (!published) return phase=="authenticated_transport_start" ? mode : Attach.Stop;
             link.WorkerStopReason=publisher?.LinkFailed==true ? "transport_disconnected" :
                 exception is ObservationEncodingException ? "observation_encoding_failed" : "bridge_worker_fault";
