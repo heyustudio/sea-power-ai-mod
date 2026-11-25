@@ -8,7 +8,23 @@ public static class CinemaFraming
     private static float Clamp(float v,float min,float max)=>Math.Max(min,Math.Min(max,v));
     private static float Ease(float t){t=Clamp(t,0,1);return t*t*(3-2*t);}
 
-    public const float TelephotoFov=10, AirPanResponse=.035f, AirPanSpeed=90, AirPitchSpeed=65;
+    public const float TelephotoFov=10, AirPanResponse=.035f, AirPanSpeed=90, AirPitchSpeed=65, AirPanAcceleration=450;
+    // The tripod carries angular velocity between render frames. Both catching up and
+    // braking use the same speed/acceleration budget; never snap to a departing aircraft.
+    public struct FlybyPan {
+        private float yawRate,pitchRate;
+        public (float Yaw,float Pitch) Step(float yawError,float pitchError,float dt){
+            if(!(dt>0))return default;
+            double d=Math.Sqrt(yawError*yawError+pitchError*pitchError);
+            // Allow a frame of braking distance: v²/(2a) + v*dt/2 <= remaining angle.
+            double brake=2*d/(Math.Sqrt(dt*dt/4+2*d/AirPanAcceleration)+dt/2);
+            double speed=Math.Min(AirPanSpeed,Math.Min(brake,d*(1-Math.Exp(-dt/AirPanResponse))/dt));
+            float y=d>0?(float)(speed*yawError/d):0,p=d>0?Clamp((float)(speed*pitchError/d),-AirPitchSpeed,AirPitchSpeed):0;
+            float dy=y-yawRate,dp=p-pitchRate;double change=Math.Sqrt(dy*dy+dp*dp);
+            float mix=change>0?(float)Math.Min(1,AirPanAcceleration*dt/change):1;
+            yawRate+=dy*mix;pitchRate+=dp*mix;return (yawRate*dt,pitchRate*dt);
+        }
+    }
     public static bool Pass(bool air,float knots,double rate,int side,out (float Ahead,float Across,float LookAhead) frame,float aircraftLengthM=0)
     {
         frame=default;

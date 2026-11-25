@@ -22,7 +22,7 @@ That form reads just the named recording and serves a compact projection in memo
 
 For a scale comparison, store **wake** on a surface ship, then try **hull-close** or **deck-rake** at the same instant. Both use a planted Free camera scaled to the proxy hull; `deck-rake` holds its lens and pans its aim aft. Start with neutral trims.
 
-To see the telephoto pass, choose an aircraft **fly-by** cut, reset trims, and replay it. The tripod stays planted; the aircraft approaches, crosses, and recedes at a constant 10° field of view. Stock **pass** uses the same fixed lens. Use a positive lens offset to compare a wider take at the same instant.
+To see the telephoto pass, choose an aircraft **fly-by** cut, reset trims, and replay it. The tripod stays planted at a constant 10° field of view. Its pan eases up to 90°/s: a close aircraft can outrun the frame, then come back into view as it recedes. Scrubbing or replaying the crossing reproduces the same lag. Stock **pass** uses its own tracking and the same fixed lens.
 
 On a missile or torpedo, compare **weapon-chase-tele** and **weapon-chase** at the same instant. The 10° telephoto view backs away and slides gently across the wake; toggle shake to compare its subtle vibration. The 32° action view keeps looking down the course as the projectile sweeps through the picture. Its path is seeded per shot and it has no shake. Neither view needs a target position.
 

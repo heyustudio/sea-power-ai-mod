@@ -18,6 +18,7 @@ internal sealed class CinemaCamera
     private bool lockShot,lockEnded;
     private readonly CinemaLens lens=new CinemaLens();private float passLead,passSeconds,shotTime,hullMetres,panLength,cutHeading;
     private readonly CinemaPan pan=new CinemaPan();
+    private CinemaFraming.FlybyPan flybyHead;
     private readonly CinemaMissileTail<Missile> missileTail=new CinemaMissileTail<Missile>();private GeoPosition tailEye,tailFix;
     private CinemaLink.Keys keys=new CinemaLink.Keys();private float motionClock;
     private CameraManager? framingOwner;private bool savedSmooth,savedLock;
@@ -113,7 +114,7 @@ internal sealed class CinemaCamera
             if(delta.sqrMagnitude<Mathf.Pow(Utils.heightInMeterToUnity(hullMetres*CinemaFraming.DetailClearance),2)){
                 move="bow";cam.setCurrentMode(Mode.Follow,true,false);SetTracking(cam,subject,0);lens.Cut(move);shotTime=motionClock=motionT=0;
                 link.Report("shot",epoch,"Bow · close camera clearance",subject:target,reason:"reframed",id:acquired,at:GameTime.missionElapsedTime,actualMove:move);
-            }else Aim(cam,look,dt,32,default);
+            }else Aim(cam,look,dt,32);
         }
         else if((move=="sail-by"||move=="fly-by")&&cam.CurrentMode==Mode.Free){
             // Pan from a planted camera, carrying a little lead room; the unit supplies most of the motion across frame.
@@ -121,8 +122,9 @@ internal sealed class CinemaCamera
             var shake=(Pitch:0f,Yaw:0f);
             if(move=="fly-by"&&OptionsManager.Instance.CameraShakeEnabled){var range=(subject.getUnityPosition()-cam.getCameraUnityPosition()).magnitude;
                 shake=CinemaFraming.FlybyShake(Utils.unityHeightToNauticalMiles(range),Math.Abs(subject.getVelocityInKnots()),t,lens.ShakeGain);}
-            Aim(cam,point.ToUnity()+Vector3.up*subject.getCameraPivotHeight(),dt,move=="fly-by"?CinemaFraming.AirPanSpeed:14,shake,move=="fly-by");
-            if(move=="sail-by")rp.moveInDirection(Vector3.right*(direction*.09f*ease),true);
+            var look=point.ToUnity()+Vector3.up*subject.getCameraPivotHeight();
+            if(move=="fly-by")AimFlyby(cam,look,dt,shake);
+            else{Aim(cam,look,dt,14);rp.moveInDirection(Vector3.right*(direction*.09f*ease),true);}
         }
         else if(IsTracking(move)&&!CinemaFraming.IsDeckFollow(move)&&cam.CurrentMode==Mode.Follow){
             var pose=FollowingPose(motionT);var heading=TrackingBearing(subject);var c=cam.getCurrentCamera();
@@ -225,12 +227,19 @@ internal sealed class CinemaCamera
         float sideHeight=air?point.y-Utils.heightInFeetToUnity(65):point.y+Utils.heightInFeetToUnity(27);
         vantage.SetHeightUnity(Math.Max(floor,sideHeight));passLead=frame.LookAhead;passSeconds=(float)(3600*frame.Ahead/(Math.Abs(knots)*rate));
         cam.setCurrentMode(Mode.Free,true,true);rp.setGlobalPosition(vantage,true);
+        if(air)flybyHead=default;
         AimAt(cam,point.GeoOffsetByDistanceOnHeading(passLead,heading).ToUnity()+Vector3.up*actor.getCameraPivotHeight());return true;
     }
     private static float TravelYaw(ObjectBase actor)=>actor.getHeading()+(actor.getVelocityInKnots()< -1?180:0);
-    private static void Aim(CameraManager cam,Vector3 position,float dt,float yawSpeed,(float Pitch,float Yaw) shake,bool telephoto=false){var look=position-cam.getCameraUnityPosition();if(look.sqrMagnitude<.000001f)return;
-        var e=Quaternion.LookRotation(look).eulerAngles;var c=cam.getCurrentCamera();float response=telephoto?CinemaFraming.AirPanResponse:yawSpeed>20?.09f:.28f;
-        c.rotateXY(CinemaFraming.PanStep(Mathf.DeltaAngle(-c.getCameraPitch(),e.x+shake.Pitch),dt,response,telephoto?CinemaFraming.AirPitchSpeed:16),CinemaFraming.PanStep(Mathf.DeltaAngle(c.getCameraHeading(),e.y+shake.Yaw),dt,response,yawSpeed));}
+    private static void Aim(CameraManager cam,Vector3 position,float dt,float yawSpeed){var look=position-cam.getCameraUnityPosition();if(look.sqrMagnitude<.000001f)return;
+        var e=Quaternion.LookRotation(look).eulerAngles;var c=cam.getCurrentCamera();float response=yawSpeed>20?.09f:.28f;
+        c.rotateXY(CinemaFraming.PanStep(Mathf.DeltaAngle(-c.getCameraPitch(),e.x),dt,response,16),CinemaFraming.PanStep(Mathf.DeltaAngle(c.getCameraHeading(),e.y),dt,response,yawSpeed));}
+    private void AimFlyby(CameraManager cam,Vector3 position,float dt,(float Pitch,float Yaw) shake){
+        var look=position-cam.getCameraUnityPosition();if(look.sqrMagnitude<.000001f)return;
+        var e=Quaternion.LookRotation(look).eulerAngles;var c=cam.getCurrentCamera();
+        var step=flybyHead.Step(Mathf.DeltaAngle(c.getCameraHeading(),e.y+shake.Yaw),Mathf.DeltaAngle(-c.getCameraPitch(),e.x+shake.Pitch),dt);
+        c.rotateXY(step.Pitch,step.Yaw);
+    }
     private static void AimAt(CameraManager cam,Vector3 position){var look=position-cam.getCameraUnityPosition();if(look.sqrMagnitude<.000001f)return;var rot=Quaternion.LookRotation(look).eulerAngles;cam.getCurrentCamera().setPivotAngles(Mathf.DeltaAngle(0,rot.x),rot.y);}
     // The render subject may already have despawned on the hit frame. Establish its last player-plot location, not an arbitrary surviving unit.
     private bool Aftermath(CinemaLink.Shot shot){var fix=shot.LossFix;
