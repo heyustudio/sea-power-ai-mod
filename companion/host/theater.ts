@@ -96,6 +96,7 @@ export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined){
 
 export async function openTheater(live:LiveSession,data:string,models:Models,provider:string,settings:Settings,session:string,wallSeconds=()=>performance.now()/1000){
   const link=live.snapshot?.session_id,openingEpoch=live.playEpoch;
+  const theaterInstructions=theaterPolicy(live.opposing),taskInstructions=(name:string)=>taskPolicy(name,live.opposing);
   const fresh=()=>{if(live.state.session!==session||!live.snapshot||live.snapshot.session_id!==link)throw Error('Match is no longer attached');return live.snapshot;};
   const record=(event:ChatLine['event'],text:string,data?:Row,thread='Theater')=>{if(live.state.session!==session)return;live.reportChat({event,text,data,session,thread,simulation_s:live.snapshot?.simulation_s??0});};
   const result=(data:unknown)=>({output:[{type:'text' as const,text:JSON.stringify(data)}]});
@@ -219,7 +220,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const changes=defineTool({name:'read_player_changes',description:'Use the last battlefield report’s snapshot_sequence as since. Omit since (or supply a missing base) for a baseline. Baselines and deltas key units by id.',parameters:obj({since:opt(num())}),replay:'safe',
     execute:({since},api)=>withLease(async epoch=>{const {all,name,worker}=await readScope(api.conversationId);requirePlay(epoch);const packet=reportChanges(api.conversationId,fresh(),all,since);
       if(!worker)record('agent_tool','read_player_changes',{result:packet},name);return result(packet);})});
-  const inspectContact=defineTool({name:'contact_info',description:'Inspect one current player-side track by track_id: detected signatures, sensor reports and ages, uncertainty, and history. Signatures are accumulated evidence.',parameters:obj({track_id:str()}),replay:'safe',
+  const inspectContact=defineTool({name:'contact_info',description:'Inspect one current track on your side by track_id: detected signatures, sensor reports and ages, uncertainty, and history. Signatures are accumulated evidence.',parameters:obj({track_id:str()}),replay:'safe',
     execute:async({track_id},api)=>{const {name,worker}=await readScope(api.conversationId),s=fresh();
       const c=s.contacts.find((c:Row)=>c.track_id===track_id);
       const card={track_id,snapshot_sequence:s.snapshot_sequence,simulation_s:s.simulation_s,
@@ -480,7 +481,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
         requireWholeFormations(snap,actors.length?[...after,{id:prev?.id??-1,actors}]:after);
         const id=actors.length?(prev?.id??(await tx.createConversation({ownership:{kind:'ownerless'}})).id):undefined;
         const target=id===undefined?undefined:{id,name:args.name,actors,order};
-        if(target&&!prev)await configure(tx,target.id,{...role('subagents',taskPolicy(target.name)+missionOpening),extensions:taskExtensions,modelTools});
+        if(target&&!prev)await configure(tx,target.id,{...role('subagents',taskInstructions(target.name)+missionOpening),extensions:taskExtensions,modelTools});
         requirePlay(epoch);if(target)after.push(target);state.items=after;
         return {before,after,target,first:!prev,rosterChanged,orderChanged};},requirePlay(epoch));
       if(change.rosterChanged)syncHandoffs(change.before,change.after);
@@ -522,15 +523,15 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   // still counts as in flight here, so the review clock can't wake the conversation.
   harness=await Harness.open(await openNodeSqliteStorage(join(data,'matches',session+'.sqlite')),{models,registry,settings:{afterFailedRun:'continue'}},ctx);
   try{
-    root=await harness.root(ctx,{agent:{...role('theater',theaterPolicy+missionOpening),extensions:theaterExtensions,modelTools}});
+    root=await harness.root(ctx,{agent:{...role('theater',theaterInstructions+missionOpening),extensions:theaterExtensions,modelTools}});
     routes=new WaypointPrograms(live,session,join(data,'matches',session+'.routes.sqlite'));
     // Keep the persisted model and effort on resume; refresh the policy and local compaction settings.
     await root.commit(async tx=>{
       const old=(await tx.doc(AgentDoc,root.id)).instructions,index=old?.indexOf(openingMarker)??-1;
       if(old&&index>=0)missionOpening=old.slice(index);
-      await configure(tx,root.id,{instructions:theaterPolicy+missionOpening,compaction:workingCompaction(settings.theater.context,modelWindow(settings.theater.model)),extensions:theaterExtensions,modelTools});
+      await configure(tx,root.id,{instructions:theaterInstructions+missionOpening,compaction:workingCompaction(settings.theater.context,modelWindow(settings.theater.model)),extensions:theaterExtensions,modelTools});
       for(const a of (await tx.doc(assignments,root.id)).items)
-        await configure(tx,a.id,{instructions:taskPolicy(a.name)+missionOpening,compaction:workingCompaction(settings.subagents.context,modelWindow(settings.subagents.model)),extensions:taskExtensions,modelTools});
+        await configure(tx,a.id,{instructions:taskInstructions(a.name)+missionOpening,compaction:workingCompaction(settings.subagents.context,modelWindow(settings.subagents.model)),extensions:taskExtensions,modelTools});
     },ctx);
     publishOwnership(await current());
     missionEvents.observe(fresh(),live.playEnabled,modern);

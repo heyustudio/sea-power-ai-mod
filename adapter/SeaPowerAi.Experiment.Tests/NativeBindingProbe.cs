@@ -43,6 +43,14 @@ public static class NativeBindingProbe
             phase="battlefield_metadata";_=new NativeBattlefieldTelemetry(game,platform);_=new NativeCompanionOrders(game,platform);
             phase="aircraft_landing_metadata";_=new NativeLandingObservation(game,platform);
             phase="aircraft_takeoff_metadata";_=new NativeTakeoffObservation(game,platform);
+            phase="opponent_metadata";
+            var opposing=new NativePlayerObservationSource(game,"opponent-metadata-audit",allowSurfaceCommands:true,
+                surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode,companionIdentity:new CompanionMatchIdentity(),opposing:true);
+            _=new NativeSurfaceNavigation(game,opposing,requireExplicitSelection:true);
+            foreach(var (type,method) in new[]{("Trigger","TryActionTrigger"),("RichMissionMessages","FormatPopupMessageText"),
+                ("Taskforce","CheckAI"),("UnitFormation","CheckAI"),("AI","HandleCarrierFunctions")})
+                _=game.GetType("SeaPower."+type,true)!.GetMethod(method,BindingFlags.DeclaredOnly|BindingFlags.Static|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)
+                    ?? throw new MissingMethodException(type,method);
             phase="resolved_reference_metadata";_=new NativeReferenceBook(game);
             phase="radio_identification_constructor";_=new NativeRadioIdentification(game,source);
             Console.WriteLine("native_metadata_bindings_ok; no_capture_tasks_or_unity_methods_invoked");return 0;

@@ -108,6 +108,13 @@ function Workspace(props:{onStop:()=>void}){
     catch{setProfileLoadError(true);}
   }
   const [live,setLive]=createSignal<LiveState>({phase:'waiting',title:'',description:'',briefing:''}),[native,setNative]=createSignal<Row>(),[recordings,setRecordings]=createSignal<{id:string;created:number}[]>([]);
+  const [opponent,setOpponent]=createSignal<LiveState>({phase:'waiting',title:'Opposing side',description:'',briefing:''}),[opponentSnapshot,setOpponentSnapshot]=createSignal<Row>();
+  const [opponentMotions,setOpponentMotions]=createSignal<Record<string,DisplayMotion>>(),[opponentOwners,setOpponentOwners]=createSignal<Ownership>({});
+  const [opponentChat,setOpponentChat]=createSignal<ChatLine[]>([]),[opponentEnabled,setOpponentEnabled]=createSignal(false),[opponentBrief,setOpponentBrief]=createSignal('');
+  const [opponentBusy,setOpponentBusy]=createSignal(false),[opponentError,setOpponentError]=createSignal(''),[viewOpponent,setViewOpponent]=createSignal(false);
+  const viewing=()=>viewOpponent()?opponent():live(),viewSnapshot=()=>viewOpponent()?opponentSnapshot():native();
+  const viewOwners=()=>viewOpponent()?opponentOwners():liveOwners();
+  function chooseSide(opposing:boolean){batch(()=>{setViewOpponent(opposing);setLiveThread('');setObject('');});}
   const [streamDown,setStreamDown]=createSignal(false),[requestingReconnect,setRequestingReconnect]=createSignal(false),[reconnectError,setReconnectError]=createSignal('');
   const disconnected=()=>live().phase==='disconnected',reconnectAvailable=()=>!streamDown()&&disconnected()&&live().reconnect==='available';
   const missionEnded=()=>live().error==='scene_changed'||live().error==='mission_unavailable';
@@ -121,14 +128,14 @@ function Workspace(props:{onStop:()=>void}){
     }catch{if(disconnected())setReconnectError('Could not reach the companion.');}
     finally{setRequestingReconnect(false);}
   }
-  const liveClock=createMemo(()=>readMissionClock(native()?.mission_clock),undefined,{equals:sameMissionClock});
+  const liveClock=createMemo(()=>readMissionClock(viewSnapshot()?.mission_clock),undefined,{equals:sameMissionClock});
   const liveModes=createMemo(()=>clockModes(liveClock()));
   const liveMode=createMemo(()=>liveModes().includes(clockMode())?clockMode():'elapsed');
   const liveTime=(t:number)=>formatMissionTime(t,liveMode(),liveMode()==='elapsed'?undefined:liveClock());
-  const liveTitle=()=>live().title||'Live commander';
+  const liveTitle=()=>viewing().title||'Live commander';
   const liveBriefing=()=>{
-    const opening=snapshotBriefing(native());
-    return {...opening,description:live().description||opening.description,briefing:live().briefing||opening.briefing};
+    const opening=snapshotBriefing(viewSnapshot());
+    return {...opening,description:viewing().description||opening.description,briefing:viewing().briefing||opening.briefing};
   };
   const [liveMotions,setLiveMotions]=createSignal<Record<string,DisplayMotion>>();
   const [chat,setChat]=createSignal<ChatLine[]>([]);
@@ -140,6 +147,12 @@ function Workspace(props:{onStop:()=>void}){
   let playEpoch=-1;
   function applyPlay({enabled,epoch}:{enabled:boolean;epoch:number}){if(epoch>=playEpoch){playEpoch=epoch;setPlayEnabled(enabled);}}
   async function setPlay(enabled:boolean){setSavingPlay(true);setPlayError('');try{const r=await fetch('/api/play',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});if(!r.ok)throw Error();applyPlay(await r.json());}catch{setPlayError('Could not change AI Commander mode.');}finally{setSavingPlay(false);}}
+  async function setOpponentPlay(enabled:boolean){
+    setOpponentBusy(true);setOpponentError('');
+    try{const r=await fetch('/api/play?side=opponent',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled,brief:opponent().briefing||opponentBrief()})});
+      if(!r.ok){setOpponentError(await r.text());return;}setOpponentEnabled((await r.json()).enabled);
+    }catch{setOpponentError('Could not change opposing commander mode.');}finally{setOpponentBusy(false);}
+  }
   const [canLaunchGame,setCanLaunchGame]=createSignal(false),[launching,setLaunching]=createSignal(false);
   const [launchResult,setLaunchResult]=createSignal<{text:string;error?:boolean}>();
   const [scenarioLaunch,setScenarioLaunch]=createSignal<ScenarioLaunchState>();
@@ -147,10 +160,10 @@ function Workspace(props:{onStop:()=>void}){
   const pendingLaunch=()=>scenarioLaunch()?.phase==='starting'||scenarioLaunch()?.phase==='loading';
   const chooseBeforeGame=()=>!native()&&(live().phase==='waiting'||disconnected()&&!live().bridgeDetected);
   const showSetup=()=>page()==='live'&&!streamDown()&&(browsingScenarios()||!native()&&(pendingLaunch()||chooseBeforeGame()));
-  async function launchGame(scenario?:string){
+  async function launchGame(scenario?:string,against=false){
     setLaunching(true);setLaunchResult();
     try{
-      const r=await fetch(scenario?`/api/scenarios/${scenario}/launch`:'/api/game/launch',{method:'POST'});
+      const r=await fetch(scenario?`/api/scenarios/${scenario}/launch${against?'?opponent=1':''}`:'/api/game/launch',{method:'POST'});
       if(r.status===409||r.status===404)setLaunchResult({text:await r.text(),error:true});
       else if(!r.ok)throw Error();
       else if(!scenario&&showSetup())setLaunchResult({text:'Steam launch requested. If the bridge does not connect, check Sea Power’s Steam launch options.'});
@@ -158,26 +171,26 @@ function Workspace(props:{onStop:()=>void}){
     finally{setLaunching(false);}
   }
   let events:EventSource|undefined;const updateRecordings=async()=>{const r=await fetch('/api/matches');if(r.ok)setRecordings((await r.json()).sort((a:{created:number},b:{created:number})=>b.created-a.created));};
-  const livePicture=createMemo(()=>native()?snapshotPlot(native()!,liveMotions()):[]);
-  const liveActorNames=createMemo(()=>new Map<string,string>(native()?.own_units?.filter((u:Row)=>u.identity?.display_name)
+  const livePicture=createMemo(()=>viewSnapshot()?snapshotPlot(viewSnapshot()!,viewOpponent()?opponentMotions():liveMotions()):[]);
+  const liveActorNames=createMemo(()=>new Map<string,string>(viewSnapshot()?.own_units?.filter((u:Row)=>u.identity?.display_name)
     .map((u:Row)=>[u.actor_id,u.identity.display_name])));
   const mapRows=createMemo(()=>{
     if(!showMap())return [];
     if(match()){const f=replayFrame();return focusPlots(f.rows,thread(),f.owners,f.playerRows);}
-    return focusPlots(livePicture(),liveThread(),liveOwners());
+    return focusPlots(livePicture(),liveThread(),viewOwners());
   });
   const selectedTrack=createMemo(()=>object()?mapRows().find(p=>p.id===object()):undefined);
   const truth=()=>!!match()&&source()==='tacview';
-  function trackTime(){const t=match()?(truth()?time():replayFrame().snapshotTime):native()?.simulation_s;
+  function trackTime(){const t=match()?(truth()?time():replayFrame().snapshotTime):viewSnapshot()?.simulation_s;
     return t==null?undefined:match()?replayTime(t):liveTime(t);}
   const inventory=createMemo(()=>{
     const p=selectedTrack();if(p?.kind!=='Owned'||truth())return;
     if(match()){const f=replayFrame();return f.object===p.id?f.inventory:undefined;}
-    const s=native();return s&&unitInventory(s,p.id);
+    const s=viewSnapshot();return s&&unitInventory(s,p.id);
   });
   function commander(plot:Plot){
     if(truth()||plot.kind!=='Owned')return;
-    const owners=match()?replayFrame().owners:liveOwners();
+    const owners=match()?replayFrame().owners:viewOwners();
     return owners?(owners[plot.id]??'Theater'):undefined;
   }
   function closeReplay(){if(!match())return;id++;worker?.terminate();worker=undefined;setIndexed(false);setPlaying(false);setSelected();setDetail();setCounts([0,0]);setScenes([]);setReplayMissions({});setTime(0);setEnd(0);setSource('snapshot');setObject('');map?.reset();setMatch();}
@@ -203,6 +216,13 @@ function Workspace(props:{onStop:()=>void}){
     setStreamDown(false);setLive(state);
     if(!showSetup())setLaunchResult();
   }
+  function opponentState(state:LiveState){
+    const previous=opponent();
+    if(previous.session!==state.session){setOpponentOwners({});setOpponentChat([]);if(viewOpponent()){setLiveThread('');setObject('');}}
+    if(state.phase!=='live'&&state.phase!=='paused'){setOpponentSnapshot();setOpponentMotions();}
+    if(previous.briefing&&!state.briefing){setOpponentBrief('');if(viewOpponent())chooseSide(false);}
+    setOpponent(state);
+  }
   function loadLiveHistory(session:string){
     historyWorker?.terminate();historySession=session;
     const worker=new Worker(new URL('./replay.worker.ts',import.meta.url),{type:'module'});historyWorker=worker;
@@ -226,8 +246,14 @@ function Workspace(props:{onStop:()=>void}){
     events.addEventListener('cinematic',e=>setFilm(JSON.parse(e.data)));
     events.onopen=()=>{playEpoch=-1;};
     events.addEventListener('play_mode',e=>applyPlay(JSON.parse(e.data)));
+    events.addEventListener('opponent_state',e=>batch(()=>opponentState(JSON.parse(e.data))));
+    events.addEventListener('opponent_snapshot',e=>{const {state,snapshot,motions}=JSON.parse(e.data);batch(()=>{opponentState(state);setOpponentSnapshot(snapshot);setOpponentMotions(motions);});});
+    events.addEventListener('opponent_chat_history',e=>setOpponentChat(lines=>mergeChatHistory(lines,JSON.parse(e.data))));
+    events.addEventListener('opponent_chat',e=>setOpponentChat(lines=>updateChat(lines,JSON.parse(e.data),Infinity)));
+    events.addEventListener('opponent_ownership',e=>setOpponentOwners(JSON.parse(e.data)));
+    events.addEventListener('opponent_play_mode',e=>setOpponentEnabled(JSON.parse(e.data).enabled===true));
     events.addEventListener('scenario_launch',e=>setScenarioLaunch(JSON.parse(e.data)??undefined));
-    events.onerror=()=>{historySession=undefined;batch(()=>{setStreamDown(true);clearLivePicture();});};
+    events.onerror=()=>{historySession=undefined;batch(()=>{setStreamDown(true);clearLivePicture();setOpponentSnapshot();setOpponentMotions();});};
     void loadSettings();
     try{setLibrary(await listMatches());}catch{setNotice('Could not load local replay library.');}
   });onCleanup(()=>{events?.close();clearInterval(playingTimer);worker?.terminate();historyWorker?.terminate();map?.destroy();narrow.removeEventListener('change',adaptLayout);window.removeEventListener('keydown',exitFull);});
@@ -262,9 +288,17 @@ function Workspace(props:{onStop:()=>void}){
     disabled={streamDown()||playEnabled()===undefined||savingPlay()} onChange={e=>{const enabled=e.currentTarget.checked;e.currentTarget.checked=playEnabled()===true;void setPlay(enabled);}}/>;
   const cinemaSwitch=()=><input type="checkbox" role="switch" aria-label="Cinematic mode" checked={film()?.enabled===true} disabled={!film()||savingFilm()||streamDown()}
     onChange={e=>{const enabled=e.currentTarget.checked;e.currentTarget.checked=film()?.enabled===true;void filmPreference(enabled);}}/>;
+  const opponentControls=()=><div class="opponent-controls">
+    <Show when={!opponent().briefing}><label><span>Opposing orders</span><textarea rows={2} maxLength={4000} value={opponentBrief()}
+      placeholder="Give the opposing commander its objective and any limits." onInput={e=>setOpponentBrief(e.currentTarget.value)}/></label></Show>
+    <label class="live-switch"><input type="checkbox" role="switch" checked={opponentEnabled()}
+      disabled={streamDown()||opponentBusy()||!opponentEnabled()&&!opponent().briefing&&!opponentBrief().trim()}
+      onChange={e=>{const enabled=e.currentTarget.checked;e.currentTarget.checked=opponentEnabled();void setOpponentPlay(enabled);}}/> AI opposing side</label>
+    <Show when={opponentError()}><p class="inline-error" role="alert">{opponentError()}</p></Show>
+  </div>;
   const liveOptions=()=><div class="live-options">
     <label class="live-option"><span><strong>Enable commander for my side</strong><small>Live view and recording stay on either way.</small></span>{playSwitch()}</label>
-    <label class="live-option"><span><strong>Cinematic mode</strong><small>Let the director frame game events.</small></span>{cinemaSwitch()}</label>
+    <label class="live-option"><span><strong>Cinematic mode</strong><small>Follow game events from the player side only.</small></span>{cinemaSwitch()}</label>
     <Show when={playError()||filmError()}><p class="inline-error" role="alert">{playError()||filmError()}</p></Show>
   </div>;
   return <main style={{'--accent':accent()}} classList={{'map-fullscreen':mapFull()}}><header class="topbar"><strong class="app-brand"><i class="app-icon" aria-hidden="true"/><span>SEA POWER COMMANDER</span></strong>
@@ -291,29 +325,39 @@ function Workspace(props:{onStop:()=>void}){
     <Show when={showSetup()} fallback={<>
      <section class="session-bar" aria-label="Game session">
          <div class="mission-title"><IconButton label="Back to scenario selection" onClick={()=>{setMapFull(false);setBrowsingScenarios(true);}}><ChevronLeft/></IconButton><h1>{liveTitle()}</h1>
-           <Show when={!streamDown()&&!disconnected()}><BriefingButton title={liveTitle()} content={liveBriefing()}/></Show></div>
-         <div class="session-meta"><Show when={native()}>{n=><span><ClockButton text={liveTime(n().simulation_s)} mode={liveMode()} modes={liveModes()} onChange={changeClock}/> · {Number(n().simulation_rate.toFixed(2))}×</span>}</Show>
-           <div class="live-switches" role="group" aria-label="Live controls"><label class="live-switch" title="Live view and recording stay on either way">{playSwitch()}AI Commander</label>
-             <label class="live-switch" title={film()?.subject||'Let the director frame game events'}>{cinemaSwitch()}Cinematic mode</label></div>
-         </div>
+            <Show when={!streamDown()&&(viewOpponent()?!!opponent().briefing:!disconnected())}><BriefingButton title={liveTitle()} content={liveBriefing()}/></Show></div>
+          <div class="session-meta"><Show when={viewSnapshot()}>{n=><span><ClockButton text={liveTime(n().simulation_s)} mode={liveMode()} modes={liveModes()} onChange={changeClock}/> · {Number(n().simulation_rate.toFixed(2))}×</span>}</Show>
+            <div class="live-switches" role="group" aria-label="Live controls"><label class="live-switch" title="Live view and recording stay on either way">{playSwitch()}AI player side</label>
+              <label class="live-switch" title="The director uses the player view only">{cinemaSwitch()}Cinematic mode</label></div>
+          </div>
+          {opponentControls()}
+          <Show when={viewOpponent()||opponent().briefing||opponentSnapshot()}><div class="map-sources" role="group" aria-label="Commander side">
+            <button type="button" aria-pressed={!viewOpponent()} classList={{active:!viewOpponent()}} onClick={()=>chooseSide(false)}>Player view</button>
+            <button type="button" aria-pressed={viewOpponent()} classList={{active:viewOpponent()}} onClick={()=>chooseSide(true)}>Opposing view</button>
+          </div></Show>
          <Show when={playError()||filmError()}><p class="inline-error" role="alert">{playError()||filmError()}</p></Show>
         <Show when={scenarioLaunch()?.error&&!native()}><p class="inline-error" role="alert">{scenarioLaunch()?.error}</p></Show>
        <Show when={(native()?.simulation_rate??0)>10}><p class="inline-error" role="status">{native()!.simulation_rate>(live().commandRateLimit??10)
          ?`New AI orders are held above ${live().commandRateLimit??10}×. Live observations continue.`:'Experimental compression: Sea Power uses approximate physics and orders may expire faster.'}</p></Show>
          <Show when={!disconnected()&&!streamDown()&&live().error}><p class="inline-error" role="alert">{live().error}</p></Show>
     </section>
-     <Show when={native()&&live().session} keyed fallback={<div class="scroll">
+      <Show when={viewSnapshot()&&viewing().session} keyed fallback={<div class="scroll">
+        <Show when={viewOpponent()}>
+          <p class="empty">{opponent().error?disconnectReason(opponent().error):'Waiting for the opposing side to attach.'}</p>
+          <Show when={opponent().reconnect==='available'}><button type="button" class="primary" onClick={()=>void fetch('/api/game/reconnect?side=opponent',{method:'POST'})}>Reconnect opposing side</button></Show>
+        </Show>
+        <Show when={!viewOpponent()}>
        <Show when={!streamDown()} fallback={<p class="empty" role="status">The browser lost its connection to the companion. It retries automatically.</p>}>
          <Show when={disconnected()} fallback={<p class="empty">Commander feeds and messaging are available when a mission is attached.</p>}>
             <p class="empty" role="status">{missionEnded()?'Mission ended. Start another scenario in Sea Power to reconnect.':<>{disconnectReason(live().error)} {reconnecting()?'Waiting for a fresh game snapshot.':reconnectAvailable()?'Sea Power is ready to reconnect.':live().error==='game_destroyed'?'Launch Sea Power to attach again.':live().bridgeDetected?'Waiting for a new bridge connection.':'If Sea Power is still open, restart it with the bridge enabled.'}</>}</p>
            <Show when={reconnectAvailable()||reconnecting()}><button class="primary" type="button" disabled={reconnecting()} onClick={()=>void reconnect()}>{reconnecting()?'Reconnecting…':'Reconnect'}</button></Show>
            <Show when={reconnectError()}><p class="inline-error" role="alert">{reconnectError()}</p></Show>
          </Show>
-       </Show>
-     </div>}>
-         {session=><LiveChat session={session} enabled={playEnabled()===true&&!savingPlay()&&!streamDown()} lines={chat()} thread={liveThread()} onThread={setLiveThread} actorNames={liveActorNames()} timeLabel={liveTime}/>}
+        </Show></Show>
+      </div>}>
+          {session=><LiveChat session={session} opposing={viewOpponent()} enabled={(viewOpponent()?opponentEnabled()&&!opponentBusy():playEnabled()===true&&!savingPlay())&&!streamDown()} lines={viewOpponent()?opponentChat():chat()} thread={liveThread()} onThread={setLiveThread} actorNames={liveActorNames()} timeLabel={liveTime}/>}
      </Show>
-    </>}><LiveSetup options={liveOptions()} canLaunch={canLaunchGame()&&chooseBeforeGame()} busy={launching()||savingPlay()||savingFilm()||playEnabled()===undefined||!film()} inGame={!chooseBeforeGame()} onLive={browsingScenarios()&&!chooseBeforeGame()?()=>setBrowsingScenarios(false):undefined} launch={scenarioLaunch()} feedback={launchResult()} onLaunch={s=>{setBrowsingScenarios(false);void launchGame(s);}}/></Show>
+     </>}><LiveSetup options={liveOptions()} canLaunch={canLaunchGame()&&chooseBeforeGame()} busy={launching()||savingPlay()||savingFilm()||playEnabled()===undefined||!film()} inGame={!chooseBeforeGame()} onLive={browsingScenarios()&&!chooseBeforeGame()?()=>setBrowsingScenarios(false):undefined} launch={scenarioLaunch()} feedback={launchResult()} onLaunch={(s,against)=>{setBrowsingScenarios(false);void launchGame(s,against);}}/></Show>
   </Show>
     <Show when={page()==='replays'&&match()}><ReplayFeed title={replayMission()?.title??match()!.title} briefing={replayMission()} marks={marks()} time={time()} scene={scene()} multiScene={scenes().length>1} thread={thread()} timeLabel={replayTime}
       onThread={name=>{inspect();setThread(name);}} selected={selected()} detail={detail()} orderRecords={orderRecords()} onExpand={inspect}

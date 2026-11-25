@@ -12,23 +12,26 @@ namespace SeaPowerAi.PlayerBridge;
 internal sealed class NativeBattlefieldHooks
 {
     private const string PatchId="SeaPowerAi.PlayerBridge.Battlefield";
-    private static NativeBattlefieldHooks? active;
-    private readonly Harmony harmony=new Harmony(PatchId);
+    private static readonly Harmony harmony=new Harmony(PatchId);
+    private static readonly List<NativeBattlefieldHooks> active=new List<NativeBattlefieldHooks>(2);
+    private static bool ownHitsFromBlast;
     private readonly NativeBattlefieldTelemetry? telemetry;
     private readonly NativeSurfaceNavigation navigation;
     private readonly NativeLandingObservation? landings;
     private readonly NativeTakeoffObservation? takeoffs;
-    private readonly bool dismiss;
+    private readonly bool dismiss,opposing;
     private readonly NativeMissionPopup popup;
     private readonly MethodInfo launch,hit,blastHit,intercept,destruction,samed,ciwsed,failure,sonobuoyDeployment,waypointFinish,waypointUpdate,relativeUpdate,relativeFinish,attackUpdate,waypointStart,relativeStart;
+    private readonly MethodInfo triggerAction,formatMessage;
+    private readonly PropertyInfo opposingMessage;
+    private readonly FieldInfo messageActor;
     private readonly Assembly game;
-    private bool ownHitsFromBlast;
     private readonly Queue<object> popupsToDismiss=new Queue<object>();
     private readonly Queue<MissionReport> published=new Queue<MissionReport>();
 
-    public NativeBattlefieldHooks(Assembly game,NativeBattlefieldTelemetry? telemetry,NativeSurfaceNavigation navigation,bool dismiss,NativeLandingObservation? landings=null,NativeTakeoffObservation? takeoffs=null)
+    public NativeBattlefieldHooks(Assembly game,NativeBattlefieldTelemetry? telemetry,NativeSurfaceNavigation navigation,bool dismiss,NativeLandingObservation? landings=null,NativeTakeoffObservation? takeoffs=null,bool opposing=false)
     {
-        this.game=game;this.telemetry=telemetry;this.navigation=navigation;this.dismiss=dismiss;this.landings=landings;this.takeoffs=takeoffs;
+        this.game=game;this.telemetry=telemetry;this.navigation=navigation;this.dismiss=dismiss;this.landings=landings;this.takeoffs=takeoffs;this.opposing=opposing;
         Type reports=game.GetType("SeaPower.TaskforceWeaponReportExtensions",true)!;
         launch=Require(reports,"RecordWeaponLaunch");hit=Require(reports,"RecordWeaponHitUnit");
         samed=Require(reports,"RecordWeaponSamed");ciwsed=Require(reports,"RecordWeaponCiwsed");failure=Require(reports,"RecordWeaponFailure");
@@ -42,6 +45,9 @@ internal sealed class NativeBattlefieldHooks
         waypointStart=Require(waypoint,"OnExecute");relativeStart=Require(relative,"OnExecute");
         attackUpdate=Require(game.GetType("SeaPower.AttackAtWaypoint",true)!,"OnUpdate");
         popup=new NativeMissionPopup(game);
+        var trigger=game.GetType("SeaPower.Trigger",true)!;
+        triggerAction=Require(trigger,"TryActionTrigger");opposingMessage=AccessTools.Property(trigger,"RedSideMessageText");
+        messageActor=AccessTools.Field(trigger,"_currentUnit");formatMessage=Require(popup.Factory.DeclaringType!,"FormatPopupMessageText");
     }
     private static MethodInfo Require(Type type,string name)=>type.GetMethod(name,BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance|BindingFlags.Static)
         ?? throw new MissingMethodException(type.FullName,name);
@@ -52,8 +58,9 @@ internal sealed class NativeBattlefieldHooks
     }
     public void Start()
     {
-        if (ReferenceEquals(active,this)) return;
-        active=this;
+        if (active.Contains(this)) return;
+        active.Add(this);
+        if(active.Count>1){if(!ownHitsFromBlast)telemetry?.NoteEventHookFault();return;}
         if (telemetry!=null)
         {
             ownHitsFromBlast=false;
@@ -77,6 +84,7 @@ internal sealed class NativeBattlefieldHooks
             if(takeoffs!=null)foreach(var exit in takeoffs.Exits){Hook(exit,nameof(BeforeTakeoffExit),true);Hook(exit,nameof(AfterTakeoffExit));}
         }
         Hook(popup.Factory,nameof(OnPopup));
+        Hook(triggerAction,nameof(OnTrigger));
     }
     private void HookPlayerThreatAlerts()
     {
@@ -95,8 +103,9 @@ internal sealed class NativeBattlefieldHooks
     }
     public void Stop()
     {
-        if (!ReferenceEquals(active,this)) return;
-        active=null;harmony.UnpatchSelf();popupsToDismiss.Clear();
+        if (!active.Remove(this)) return;
+        if(active.Count==0)harmony.UnpatchSelf();
+        popupsToDismiss.Clear();
     }
     public void Capture(ObservationEnvelope row)
     {
@@ -111,19 +120,22 @@ internal sealed class NativeBattlefieldHooks
         while (popupsToDismiss.Count>0)
             try {popup.Acknowledge(popupsToDismiss.Dequeue());}catch (TargetInvocationException) { }
     }
-    private static void Try(Action<NativeBattlefieldHooks> record,bool battlefieldEvent=true)
+    private static void TryOne(NativeBattlefieldHooks hooks,Action<NativeBattlefieldHooks> record,bool battlefieldEvent=true)
     {
-        if (active==null) return;
-        try {record(active);}
+        try {record(hooks);}
         catch (Exception error) when (!(error is OutOfMemoryException))
-        {if (battlefieldEvent) active?.telemetry?.NoteEventHookFault();}
+        {if (battlefieldEvent) hooks.telemetry?.NoteEventHookFault();}
+    }
+    private static void Try(Action<NativeBattlefieldHooks> record,bool battlefieldEvent=true,bool playerOnly=false)
+    {
+        foreach(var hooks in active)if(!playerOnly||!hooks.opposing)TryOne(hooks,record,battlefieldEvent);
     }
     private static void OnLaunch(object __0,object __1)=>Try(h=>h.telemetry?.RecordLaunch(__0,__1));
-    private static void OnHit(object __0,object __1,object __2)=>Try(h=>h.telemetry?.RecordHit(__0,__1,__2,includeOwnVictim:!h.ownHitsFromBlast));
-    private static void OnFirstBlastHit(object blast,object victim)=>Try(h=>{if(h.ownHitsFromBlast)h.telemetry?.RecordOwnBlastHit(blast,victim);});
+    private static void OnHit(object __0,object __1,object __2)=>Try(h=>h.telemetry?.RecordHit(__0,__1,__2,includeOwnVictim:!ownHitsFromBlast));
+    private static void OnFirstBlastHit(object blast,object victim)=>Try(h=>h.telemetry?.RecordOwnBlastHit(blast,victim));
     private static void OnUnderFireAlert(object __0,bool __result)
-    {if(__result)Try(h=>h.telemetry?.RecordOwnThreatAlert(__0,missileInbound:false));}
-    private static void OnMissileAlert(object __instance)=>Try(h=>h.telemetry?.RecordOwnThreatAlert(__instance,missileInbound:true));
+    {if(__result)Try(h=>h.telemetry?.RecordOwnThreatAlert(__0,missileInbound:false),playerOnly:true);}
+    private static void OnMissileAlert(object __instance)=>Try(h=>h.telemetry?.RecordOwnThreatAlert(__instance,missileInbound:true),playerOnly:true);
 
     private static IEnumerable<CodeInstruction> ObserveFirstBlastHit(IEnumerable<CodeInstruction> instructions,MethodBase __originalMethod)
     {
@@ -144,13 +156,13 @@ internal sealed class NativeBattlefieldHooks
         if(insertion<0||insertion>=code.Count)return code;
         code.InsertRange(insertion,new[]{new CodeInstruction(OpCodes.Ldarg_0),new CodeInstruction(OpCodes.Ldarg_1),
             new CodeInstruction(OpCodes.Call,typeof(NativeBattlefieldHooks).GetMethod(nameof(OnFirstBlastHit),BindingFlags.Static|BindingFlags.NonPublic))});
-        if(active!=null)active.ownHitsFromBlast=true;
+        ownHitsFromBlast=true;
         return code;
     }
     private static void BeforeIntercept(object __0,out bool __state)
     {
         bool alreadyReported=true;
-        Try(h=>alreadyReported=h.telemetry!.DestructionReported(__0));
+        Try(h=>{if(h.telemetry!=null)alreadyReported=h.telemetry.DestructionReported(__0);});
         __state=alreadyReported;
     }
     private static void OnIntercept(object __instance,object __0,bool __state)
@@ -160,23 +172,24 @@ internal sealed class NativeBattlefieldHooks
     private static void BeforeSonobuoyDeployment(object __instance,out bool __state)
     {
         bool alreadyDeployed=true;
-        Try(h=>alreadyDeployed=h.telemetry!.SonobuoyDeployed(__instance));
+        Try(h=>{if(h.telemetry!=null)alreadyDeployed=h.telemetry.SonobuoyDeployed(__instance);});
         __state=alreadyDeployed;
     }
     private static void OnSonobuoyDeployment(object __instance,bool __state)
     {if (!__state) Try(h=>h.telemetry?.RecordSonobuoyDeployment(__instance));}
-    private static void BeforeWaypointFinish(object __instance,out BattlefieldEvent? __state)
+    private static void BeforeWaypointFinish(object __instance,out (NativeBattlefieldHooks Hooks,BattlefieldEvent Value)? __state)
     {
-        BattlefieldEvent? value=null;Try(h=>value=h.telemetry?.ReadWaypointFinish(__instance,h.navigation));__state=value;
+        (NativeBattlefieldHooks,BattlefieldEvent)? result=null;
+        Try(h=>{if(h.telemetry?.ReadWaypointFinish(__instance,h.navigation) is { } value)result=(h,value);});__state=result;
     }
-    private static void BeforeRelativeFinish(object __instance,out BattlefieldEvent? __state)=>BeforeWaypointFinish(__instance,out __state);
-    private static void AfterWaypointFinish(object __instance,BattlefieldEvent? __state)
+    private static void BeforeRelativeFinish(object __instance,out (NativeBattlefieldHooks Hooks,BattlefieldEvent Value)? __state)=>BeforeWaypointFinish(__instance,out __state);
+    private static void AfterWaypointFinish(object __instance,(NativeBattlefieldHooks Hooks,BattlefieldEvent Value)? __state)
     {
-        if(__state==null)return;
-        Try(h=>{
+        if(__state is not { } entry)return;
+        TryOne(entry.Hooks,h=>{
             bool refuelOrdered=false;
             try {refuelOrdered=h.navigation.FinishPlannedRefuel(__instance);}
-            finally {h.telemetry?.RecordWaypointFinish(__state,__instance,h.navigation,refuelOrdered);}
+            finally {h.telemetry?.RecordWaypointFinish(entry.Value,__instance,h.navigation,refuelOrdered);}
         });
     }
     private static bool BeforeWaypointUpdate(object __instance)=>AllowWaypoint(__instance,false);
@@ -184,30 +197,46 @@ internal sealed class NativeBattlefieldHooks
     private static bool BeforeAttackWaypointUpdate(object __instance)=>AllowWaypoint(__instance,true);
     private static bool AllowWaypoint(object task,bool attack,bool starting=false)
     {
-        var hooks=active;if(hooks==null || !hooks.navigation.IsPlannedWaypoint(task))return true;
-        bool allowed=false;
-        Try(h=>allowed=attack?h.navigation.AllowPlannedWaypointAttack(task):h.navigation.AllowPlannedWaypointUpdate(task,starting));
-        return allowed;
+        foreach(var hooks in active)
+        {
+            if(!hooks.navigation.IsPlannedWaypoint(task))continue;
+            bool allowed=false;
+            TryOne(hooks,h=>allowed=attack?h.navigation.AllowPlannedWaypointAttack(task):h.navigation.AllowPlannedWaypointUpdate(task,starting));
+            return allowed;
+        }
+        return true;
     }
-    private static void BeforeLandingExit(object __instance,out string? __state)
+    private static void BeforeLandingExit(object __instance,out (NativeBattlefieldHooks Hooks,string Actor)? __state)
     {
-        string? actor=null;Try(h=>actor=h.landings?.FinishedOwnedActor(__instance));__state=actor;
+        (NativeBattlefieldHooks,string)? result=null;Try(h=>{if(h.landings?.FinishedOwnedActor(__instance) is string actor)result=(h,actor);});__state=result;
     }
-    private static void AfterLandingExit(string? __state){if(__state!=null)Try(h=>h.telemetry?.RecordAircraftLanded(__state));}
-    private static void BeforeTakeoffExit(object __instance,out NativeTakeoffObservation.Start? __state)
+    private static void AfterLandingExit((NativeBattlefieldHooks Hooks,string Actor)? __state){if(__state is { } entry)TryOne(entry.Hooks,h=>h.telemetry?.RecordAircraftLanded(entry.Actor));}
+    private static void BeforeTakeoffExit(object __instance,out (NativeBattlefieldHooks Hooks,NativeTakeoffObservation.Start Start)? __state)
     {
-        NativeTakeoffObservation.Start? start=null;Try(h=>start=h.takeoffs?.Before(__instance));__state=start;
+        (NativeBattlefieldHooks,NativeTakeoffObservation.Start)? result=null;Try(h=>{if(h.takeoffs?.Before(__instance) is { } start)result=(h,start);});__state=result;
     }
-    private static void AfterTakeoffExit(NativeTakeoffObservation.Start? __state)
-    {if(__state!=null)Try(h=>{if(h.takeoffs?.After(__state) is { } e)h.telemetry?.RecordAircraftTakeoff(e.Actor,e.Deck);});}
+    private static void AfterTakeoffExit((NativeBattlefieldHooks Hooks,NativeTakeoffObservation.Start Start)? __state)
+    {if(__state is { } entry)TryOne(entry.Hooks,h=>{if(h.takeoffs?.After(entry.Start) is { } e)h.telemetry?.RecordAircraftTakeoff(e.Actor,e.Deck);});}
     private static void OnDestruction(object __instance,object __2)=>Try(h=>{
         if (__2.ToString()=="Destroyed") h.telemetry?.RecordDestruction(__instance);
     });
     private static void OnPopup(object __0,object __result)=>Try(h=>{
         var report=h.popup.ReadReport(__0);
         if (report==null) return;
-        if (h.published.Count==8) h.published.Dequeue();
-        h.published.Enqueue(report);
+        h.Publish(report);
         if (h.dismiss && __result!=null && h.popupsToDismiss.Count<8) h.popupsToDismiss.Enqueue(__result);
-    },battlefieldEvent:false);
+    },battlefieldEvent:false,playerOnly:true);
+
+    // LoadTriggers maps EnemySideName into RedSideMessageText. A true return
+    // means the native action ran; merely loaded trigger text is not a report.
+    private static void OnTrigger(object __instance,bool __result)
+    {
+        if(!__result)return;
+        Try(h=>{
+            if(!h.opposing||h.opposingMessage.GetValue(__instance,null) is not string text||string.IsNullOrWhiteSpace(text))return;
+            var data=h.formatMessage.Invoke(null,new[]{text,h.messageActor.GetValue(__instance)});
+            if(data!=null&&h.popup.ReadReport(data) is { } report)h.Publish(report);
+        });
+    }
+    private void Publish(MissionReport report){if(published.Count==8)published.Dequeue();published.Enqueue(report);}
 }

@@ -5,6 +5,35 @@ import {openTheater,roleAgent,type ChatLine} from '../host/theater.ts';import {L
 import {updateChat} from '../shared/chat.ts';
 import type {Row} from '../shared/replay.ts';
 
+test('both Theaters can use identical actor handles without sharing orders, reports or memory',{timeout:8000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-two-theaters-'));await mkdir(join(dir,'matches'));
+  const blue=new LiveSession(dir,dir),red=new LiveSession(dir,dir,()=>blue.presentationDirectory);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  const calls:string[]=[];
+  fake.setResponses(Array.from({length:8},()=>context=>{
+    calls.push(JSON.stringify(context.messages.filter(m=>m.role==='system')));
+    return context.messages.at(-1)?.role==='user' ? fauxAssistantMessage(fauxToolCall('read_player_report',{}),{stopReason:'toolUse'}) : fauxAssistantMessage('Done');
+  }));
+  const configure=(live:LiveSession,label:string)=>{
+    live.state={phase:'live',title:label,briefing:`${label} opening`,description:'',session:label};live.playEnabled=true;
+    live.snapshot={session_id:`${label}-wire`,simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],own_units:[{actor_id:'A',identity:{display_name:`${label} ship`}}]};
+  };
+  configure(blue,'Blue');configure(red,'Red');
+  const a=await openTheater(blue,dir,models,'faux',defaults,'Blue'),b=await openTheater(red,dir,models,'faux',defaults,'Red');
+  try{
+    const review=async(live:LiveSession,agent:typeof a,label:string)=>{
+      const done=new Promise<void>(resolve=>{const listening=(line:ChatLine)=>{if(line.event==='agent_reply'){live.off('chat',listening);resolve();}};live.on('chat',listening);});
+      await agent.send(`Inspect ${label}`,`operator-${label}`);await done;
+      assert.equal(live.chat.find(l=>l.text==='read_player_report')?.data?.result.own_units[0].name,`${label} ship`);
+      assert.equal(live.chat.filter(l=>l.event==='agent_reply').length,1);
+    };
+    await Promise.all([review(blue,a,'Blue'),review(red,b,'Red')]);
+    assert.ok(calls.some(s=>s.includes('Blue opening')&&!s.includes('Red opening')&&s.includes('Play the player side')));
+    assert.ok(calls.some(s=>s.includes('Red opening')&&!s.includes('Blue opening')&&s.includes('Play the opposing side')));
+    red.playEnabled=false;assert.equal(blue.playEnabled,true);
+  }finally{await Promise.all([a.close(),b.close()]);await Promise.all([blue.close(),red.close()]);await rm(dir,{recursive:true,force:true});}
+});
+
 test('a delegated Pi group inherits a waiting program and sees all units without gaining authority over them',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-theater-')),session='authored';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'Survey briefing: North pier.',description:'',session};

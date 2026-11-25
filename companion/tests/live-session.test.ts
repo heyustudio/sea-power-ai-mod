@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {LiveSession,missionStarted} from '../host/live.ts';
-import {fixtureBridge} from './fixture-bridge.ts';
+import {connectFixtureOffer,fixtureBridge,fixtureRendezvous} from './fixture-bridge.ts';
 
 test('a populated native observation at the stock briefing is not permission to start the commander',()=>{
   const preview={session_id:'match-a',scene_generation:4,simulation_s:0,simulation_rate:0,own_units:[{actor_id:'A'}]};
@@ -13,6 +13,65 @@ test('a populated native observation at the stock briefing is not permission to 
   const firstLive={...preview,simulation_s:.63,simulation_rate:1};
   assert.equal(missionStarted(firstLive,undefined),true);
   assert.equal(missionStarted({...firstLive,simulation_rate:0},firstLive),true);
+});
+
+test('a prepared opponent only takes a bridge offer from its own scenario ticket',{timeout:8000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-opponent-ticket-')),parent=fixtureRendezvous(dir),rendezvous=join(parent,'opponent');
+  const live=new LiveSession(dir,dir,()=>parent),ticket='c'.repeat(32),launch='d'.repeat(32);let bridge:Awaited<ReturnType<typeof connectFixtureOffer>>|undefined;
+  t.after(async()=>{await live.close();bridge?.socket.destroy();await rm(dir,{recursive:true,force:true});});
+  const preview=(phase:string,token:string)=>writeFile(join(parent,'preview'),[phase,'Fixture','Player-only opening','missions/Fixture.ini',token].join('\n'));
+  await mkdir(rendezvous,{recursive:true});await writeFile(join(rendezvous,'ready'),ticket);
+  assert.ok(live.armOpponentLaunch(launch,'Opposing orders.'));
+  await preview('loading','e'.repeat(32));assert.equal(await live.scan(),false);
+  await preview('launch-failed',launch);assert.equal(await live.scan(),false);
+  await preview('loading',launch);assert.equal(await live.scan(),true,'the native menu can attach before opening orders fire');
+  bridge=await connectFixtureOffer(live,rendezvous,ticket,{role:2,controlled_side_id:'opponent',profile_id:'opponent-profile'});
+  live.cancelOpponentLaunch('e'.repeat(32));assert.equal(live.playEnabled,true);
+  await bridge.observation({session_id:'red-wire',execution_profile_id:'opponent-profile',scene_generation:1,snapshot_sequence:1,
+    simulation_s:1,simulation_rate:1,contacts:[],own_units:[{actor_id:'A'}]});
+  assert.equal(live.state.briefing,'Opposing orders.');
+  live.cancelOpponentLaunch(launch);assert.equal(live.playEnabled,false);assert.equal(live.snapshot,undefined);
+});
+
+test('one game keeps player and opposing channels, briefs, orders and suspension independent',{timeout:8000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-sides-')),blue=new LiveSession(dir,dir),red=new LiveSession(dir,dir,()=>blue.presentationDirectory);
+  const player=await fixtureBridge(blue,dir);
+  const parent=fixtureRendezvous(dir),rendezvous=join(parent,'opponent'),ticket='c'.repeat(32);
+  await writeFile(join(parent,'preview'),'briefing\nFixture\nPlayer orders only\n');
+  await mkdir(rendezvous);await writeFile(join(rendezvous,'ready'),ticket);
+  assert.equal(await red.scan(),false,'the default makes no offer for the opposing side');
+  assert.equal(red.configureOpponent(true,' '),false);
+  assert.equal(red.configureOpponent(true,'Opposing orders only'),true);
+  assert.equal(red.configureOpponent(false,''),true);
+  assert.equal(await red.scan(),false,'disarming before attachment does not claim the opposing side');
+  assert.equal(red.configureOpponent(true,'Opposing orders only'),true);
+  assert.equal(await red.scan(),true);
+  const opponent=await connectFixtureOffer(red,rendezvous,ticket,{role:2,controlled_side_id:'opponent',profile_id:'opponent-profile'});
+  try{
+    const snapshot=(wire:string,profile:string,lat:number,seq=1)=>({session_id:wire,execution_profile_id:profile,scene_generation:1,snapshot_sequence:seq,
+      simulation_s:seq*20,simulation_rate:1,contacts:[{track_id:'track-7009',position_estimate:{latitude_deg:lat,longitude_deg:2}}],
+      own_units:[{actor_id:'A',tactical_state:{native_actions:['set_doctrine']}}]});
+    const blueRow=snapshot('blue-wire','fixture-profile',1),redRow=snapshot('red-wire','opponent-profile',3);
+    await Promise.all([player.observation(blueRow),opponent.observation(redRow)]);
+    assert.equal(red.state.briefing,'Opposing orders only');assert.equal(red.state.description,'');
+    assert.notEqual(red.state.session,blue.state.session);
+    assert.equal(red.snapshot?.contacts[0].position_estimate.latitude_deg,3);assert.equal(blue.snapshot?.contacts[0].position_estimate.latitude_deg,1);
+    assert.equal(red.configureOpponent(true,'Overwrite the opening'),false);
+    blue.playEnabled=true;
+    await assert.rejects(blue.setDoctrine(red.state.session!,'A','tight','Theater','red-wire'),/session is not ready/);
+    await assert.rejects(red.setDoctrine(red.state.session!,'A','tight','Theater','blue-wire'),/session is not ready/);
+    const dispatch=async(live:LiveSession,bridge:typeof player,link:string,profile:string)=>{
+      const sent=live.setDoctrine(live.state.session!,'A','tight','Theater',link),command=await bridge.command();
+      assert.equal(command.session_id,link);assert.equal(command.execution_profile_id,profile);
+      await bridge.receipt({...command,stage:8,reason_code:'native_setting_order_returned_check_observation'});await sent;
+    };
+    await Promise.all([dispatch(blue,player,'blue-wire','fixture-profile'),dispatch(red,opponent,'red-wire','opponent-profile')]);
+    red.configureOpponent(false,'');assert.equal(red.playEnabled,false);assert.equal(blue.playEnabled,true);
+    await assert.rejects(red.setDoctrine(red.state.session!,'A','tight','Theater','red-wire'),/session is not ready/);
+    await dispatch(blue,player,'blue-wire','fixture-profile');
+    await opponent.invalidate({reason_code:'scene_changed'});
+    assert.equal(red.state.briefing,'');assert.equal(red.playEnabled,false);assert.ok(blue.snapshot);
+  }finally{await Promise.all([blue.close(),red.close()]);player.socket.destroy();opponent.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });
 
 test('the companion admits the highest stock speed and stays attached above a declared command limit',{timeout:8000},async()=>{

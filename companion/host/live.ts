@@ -1,6 +1,6 @@
 import {EventEmitter} from 'node:events';import {createWriteStream,type WriteStream} from 'node:fs';
 import {finished} from 'node:stream/promises';
-import {readdir,readFile,link,rm,writeFile,stat,mkdir} from 'node:fs/promises';import {join,resolve} from 'node:path';import {homedir} from 'node:os';import {randomUUID} from 'node:crypto';
+import {readdir,readFile,link,rm,writeFile,stat,mkdir} from 'node:fs/promises';import {dirname,join,resolve} from 'node:path';import {homedir} from 'node:os';import {randomUUID} from 'node:crypto';
 import {briefingPane} from './scenarios.ts';
 import {receiveBridge} from './wire.ts';import type {Row} from '../shared/replay.ts';
 import {updateChat,type ChatLine} from '../shared/chat.ts';
@@ -37,6 +37,7 @@ export class LiveSession extends EventEmitter{
   state:LiveState={phase:'waiting',title:'',description:'',briefing:''};snapshot:Row|undefined;profile:Row|undefined;
   readonly contactHistory=new ContactHistory();
   private game:string;private root:string;private data:string;private timer?:NodeJS.Timeout;private working=false;private ended=false;private directory='';private preview='';private previewFile='';private nonce='';private offerAt=0;
+  private readonly playerDirectory?:()=>string;
   private wire?:Awaited<ReturnType<typeof receiveBridge>>;private trace?:WriteStream;private traceGap=0;
   private offerPath?:string;
   private invalidationReason?:string;
@@ -46,6 +47,29 @@ export class LiveSession extends EventEmitter{
   chat:ChatLine[]=[];
   owners:Ownership={};
   private enabled=false;
+  private opponentBrief='';
+  private opponentStarted=false;
+  private opponentLaunch?:string;
+  get opposing(){return this.playerDirectory!==undefined;}
+  private clearOpponent(){this.opponentBrief='';this.opponentStarted=false;this.opponentLaunch=undefined;this.playEnabled=false;}
+  armOpponentLaunch(token:string,brief:string){
+    if(this.opponentStarted||!this.configureOpponent(true,brief))return false;
+    this.opponentLaunch=token;return true;
+  }
+  cancelOpponentLaunch(token:string){
+    if(this.opponentLaunch!==token)return;
+    this.drop();this.clearOpponent();this.disconnected('scenario_launch_cancelled',{briefing:''});
+  }
+  private canOffer(){return !this.opposing||!!this.opponentBrief&&(!this.opponentLaunch||
+    this.state.scenarioToken===this.opponentLaunch&&this.state.scenarioStage!=='launch-failed');}
+  configureOpponent(enabled:boolean,brief:string){
+    if(!this.opposing)return false;
+    const opening=brief.trim();
+    if(enabled&&(!opening||opening.length>4000||(this.opponentStarted||this.opponentLaunch)&&this.opponentBrief!==opening))return false;
+    if(enabled){this.opponentBrief=opening;this.setState({briefing:opening});}
+    else if(!this.opponentStarted){this.drop();this.clearOpponent();this.setState({briefing:''});}
+    this.playEnabled=enabled;return true;
+  }
   private playRevision=0;
   get playEnabled(){return this.enabled;}
   set playEnabled(enabled:boolean){
@@ -266,7 +290,7 @@ export class LiveSession extends EventEmitter{
     this.owners=owners;this.record({event:'commander_ownership',scene_generation:this.snapshot.scene_generation,simulation_s:this.snapshot.simulation_s,owners});
     this.emit('ownership',owners);
   }
-  constructor(game:string,data:string){super();this.game=game;this.root=join(game,'BepInEx/config/SeaPowerCompanion');this.data=data;}
+  constructor(game:string,data:string,playerDirectory?:()=>string){super();this.game=game;this.root=join(game,'BepInEx/config/SeaPowerCompanion');this.data=data;this.playerDirectory=playerDirectory;}
   start(){void this.scan();this.timer=setInterval(()=>void this.scan(),900);this.timer.unref();}
   close(){this.ended=true;clearInterval(this.timer);
     const flushed=this.trace?finished(this.trace,{cleanup:true}).catch(()=>{}):Promise.resolve();this.drop();return flushed;}
@@ -302,21 +326,25 @@ export class LiveSession extends EventEmitter{
   reconnect(){return this.state.phase==='disconnected'&&this.state.reconnect==='available' ? this.scan(true) : Promise.resolve(false);}
   async scan(manual=false){if(this.working||this.ended)return false;this.working=true;
     try{
-      let dirs;try{dirs=await readdir(this.root,{withFileTypes:true});}catch{dirs=[] as import('node:fs').Dirent<string>[];}
-      let best='',newest=Date.now()-12000;
-      for(const d of dirs){if(!d.isDirectory()||!/^\w{32}$/.test(d.name))continue;const dir=join(this.root,d.name);try{const m=(await stat(join(dir,'preview'))).mtimeMs;if(m>newest){best=dir;newest=m;}}catch{}}
+       let best='',newest=Date.now()-12000;
+       if(this.playerDirectory){const primary=this.playerDirectory();if(primary){const path=join(primary,'opponent');if((await stat(path).catch(()=>undefined))?.isDirectory())best=path;}}
+       else{
+         const dirs=await readdir(this.root,{withFileTypes:true}).catch(()=>[]);
+         for(const d of dirs){if(!d.isDirectory()||!/^\w{32}$/.test(d.name))continue;const dir=join(this.root,d.name);try{const m=(await stat(join(dir,'preview'))).mtimeMs;if(m>newest){best=dir;newest=m;}}catch{}}
+       }
       // The preview heartbeat locates offers; it is not a timeout for an authenticated wire.
-      if(!best&&this.wire?.authenticated)return false;
-      if(!best){if(this.directory){this.drop();this.directory='';this.preview='';const reason=this.state.phase==='disconnected'?this.state.error:undefined;
-        this.disconnected(reason??'disconnected',{bridgeDetected:false,title:'',description:'',briefing:'',scenarioToken:undefined,scenarioStage:undefined});}return false;}
-      if(best!==this.directory){this.drop();this.nonce='';this.preview=this.previewFile='';this.directory=best;this.setState({phase:'menu',title:'',description:'',briefing:'',side:undefined,session:undefined,error:undefined,capturedAt:undefined,
-        commandRateLimit:undefined,bridgeDetected:true,reconnect:undefined,scenarioToken:undefined,scenarioStage:undefined});}
-      const text=await readFile(join(best,'preview'),'utf8');if(text!==this.preview){const [phase,title='',description='',file='',token='']=text.split('\n').map(s=>decodeURIComponent(s));const briefing=file===this.previewFile?this.state.briefing:await briefingPane(this.game,file);
+       if(!best&&!this.opposing&&this.wire?.authenticated)return false;
+       if(!best){if(this.directory){this.drop();this.directory='';this.preview='';if(this.opponentStarted)this.clearOpponent();const reason=this.state.phase==='disconnected'?this.state.error:undefined;
+         this.disconnected(reason??'disconnected',{bridgeDetected:false,title:'',description:'',briefing:'',scenarioToken:undefined,scenarioStage:undefined});}return false;}
+       if(best!==this.directory){this.drop();this.nonce='';this.preview=this.previewFile='';this.directory=best;if(this.opponentStarted)this.clearOpponent();this.setState({phase:'menu',title:'',description:'',briefing:this.opponentBrief,side:undefined,session:undefined,error:undefined,capturedAt:undefined,
+         commandRateLimit:undefined,bridgeDetected:true,reconnect:undefined,scenarioToken:undefined,scenarioStage:undefined});}
+       const text=await readFile(join(this.opposing?dirname(best):best,'preview'),'utf8');if(text!==this.preview){const [phase,title='',description='',file='',token='']=text.split('\n').map(s=>decodeURIComponent(s));const briefing=this.opposing?this.opponentBrief:file===this.previewFile?this.state.briefing:await briefingPane(this.game,file);
         const transition=phase==='mission-ended'||phase==='selected'||phase==='briefing';
         const normalExit=this.state.error==='scene_changed'||this.state.error==='mission_unavailable';
-        this.preview=text;this.previewFile=file;this.setState({phase:this.snapshot||this.state.phase==='disconnected'&&!(transition&&normalExit)?this.state.phase:phase==='selected'||phase==='briefing'?phase:'menu',title,description,briefing,
+         this.preview=text;this.previewFile=file;this.setState({phase:this.snapshot||this.state.phase==='disconnected'&&!(transition&&normalExit)?this.state.phase:phase==='selected'||phase==='briefing'?phase:'menu',title:this.opposing?'Opposing side':title,description:this.opposing?'':description,briefing,
           ...(transition&&normalExit?{error:undefined}:{}),
-          scenarioToken:/^[a-f0-9]{32}$/.test(token)?token:undefined,scenarioStage:token?phase:undefined});}
+           scenarioToken:/^[a-f0-9]{32}$/.test(token)?token:undefined,scenarioStage:token?phase:undefined});}
+       if(!this.wire&&!this.canOffer())return false;
       let textReady='';try{textReady=(await readFile(join(best,'ready'),'utf8')).trim();}catch{}if(this.ended)return false;
       const [ready,mode,...extra]=textReady.split(/\r?\n/),manualReason=mode==='observation_encoding_failed'||mode==='native_capture_failed'?mode:undefined;
       // An authenticated bridge at the menu legitimately has no execution profile yet.
@@ -335,7 +363,7 @@ export class LiveSession extends EventEmitter{
       this.invalidationReason=undefined;
       const wire=await receiveBridge((kind,row)=>this.frame(kind,row),reason=>{if(this.wire!==wire)return;this.drop();
         this.disconnected(reason==='disconnected'?(this.invalidationReason??manualReason??reason):reason);});
-      if(this.ended){wire.close();return false;}this.wire=wire;
+       if(this.ended||!this.canOffer()){wire.close();return false;}this.wire=wire;
       this.nonce=ready;this.offerAt=Date.now();const dest=join(best,'request-'+ready),tmp=join(best,'.offer-'+randomUUID());
       if(manual)this.setState({reconnect:'connecting'});
       try{
@@ -350,11 +378,12 @@ export class LiveSession extends EventEmitter{
   }
   private frame(kind:number,row:Row){
     if(kind===7){if(this.referencePending&&row.request_id===this.referencePending.id){const {request_id,...card}=row;this.referencePending.finish(card);}return;}
-    if(kind===1){if(row.game_assembly_sha256!==stockHash||row.role!==1||!row.controlled_side_id)throw Error('unexpected game profile');this.profile=row;this.offerPath=undefined;
+    if(kind===1){if(row.game_assembly_sha256!==stockHash||row.role!==(this.opposing?2:1)||!row.controlled_side_id)throw Error('unexpected game profile');this.profile=row;this.offerPath=undefined;
       const rate=Number(row.native_settings?.find((s:Row)=>s.code==='command_max_simulation_rate'&&s.known===true)?.value);
       this.state={...this.state,commandRateLimit:Number.isSafeInteger(rate)&&rate>=1?rate:10};return;}
-    if(kind===2){if(!this.profile||row.execution_profile_id!==this.profile.profile_id||!Number.isFinite(row.simulation_s)||!Array.isArray(row.own_units)||!Array.isArray(row.contacts))throw Error('observation without current player profile');
+    if(kind===2){if(!this.profile||row.execution_profile_id!==this.profile.profile_id||!Number.isFinite(row.simulation_s)||!Array.isArray(row.own_units)||!Array.isArray(row.contacts))throw Error('observation without current side profile');
       if(!missionStarted(row,this.snapshot)){if(this.state.phase!=='briefing')this.setState({phase:'briefing',error:undefined,reconnect:undefined});return;}
+      if(this.opposing)this.opponentStarted=true;
       if(!this.trace&&!this.snapshot){this.chat=[];this.owners={};this.emit('ownership',this.owners);this.deckRequests.clear();const session=matchIdForProfile(this.profile),dir=join(this.data,'matches'),path=join(dir,session+'.jsonl');const resumed=reconnectTrace(path);
         // A single observation can exceed the stream default. Keep nearby command and
         // receipt rows between disk writes without allowing unbounded recording pressure.
@@ -362,7 +391,8 @@ export class LiveSession extends EventEmitter{
         this.journal=new PendingOrders(dir,session);this.pendingRecovery=this.journal.uncertain();
         out.on('error',()=>{if(this.trace===out){this.trace=undefined;this.setState({error:'Recording unavailable; live view continues'});}});
         this.record({terra_trace_format:1,event:resumed?'companion_reattach':'companion_session',title:this.state.title,description:this.state.description||undefined,briefing:this.state.briefing||undefined,
-          side:this.profile.controlled_side_id,wire_session:row.session_id,command_rate_limit:this.commandRateLimit,uncertain_orders:this.pendingRecovery,simulation_s:row.simulation_s});
+          side:this.profile.controlled_side_id,control_role:this.opposing?'opponent':'player',native_settings:this.profile.native_settings,
+          wire_session:row.session_id,command_rate_limit:this.commandRateLimit,uncertain_orders:this.pendingRecovery,simulation_s:row.simulation_s});
         // The server needs the match ID before snapshot dispatch. Publish a coherent first state.
         this.setState({session,error:undefined,reconnect:undefined,phase:row.simulation_rate===0?'paused':'live',side:this.profile.controlled_side_id});}
       for(const [key,req] of this.deckRequests){const unit=row.own_units.find((u:Row)=>u.actor_id===req.actor),entries=unit?.tactical_state?.flight_deck?.[req.list];
@@ -374,6 +404,7 @@ export class LiveSession extends EventEmitter{
       this.emit('receipt',row);}
     if(kind===5){this.record(row);this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.trace?.end();this.trace=undefined;
       this.invalidationReason=typeof row.reason_code==='string'&&/^[a-z0-9_]{1,80}$/.test(row.reason_code)?row.reason_code:undefined;
-      this.disconnected(this.invalidationReason??'disconnected');}
+      if(this.opposing&&(this.invalidationReason==='scene_changed'||this.invalidationReason==='mission_unavailable'||this.invalidationReason==='game_destroyed'))this.clearOpponent();
+      this.disconnected(this.invalidationReason??'disconnected',this.opposing?{briefing:this.opponentBrief}:{});}
   }
 }
