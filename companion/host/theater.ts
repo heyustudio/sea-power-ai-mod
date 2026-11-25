@@ -236,7 +236,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       const scene=fresh().scene_generation,card=await live.terrainMap(session,center,spacing_nmi);requirePlay(epoch);
       const map=fresh().scene_generation===scene&&card&&(card.status!=='ok'||card.scene_generation===scene)?card:{status:'terrain_unavailable'};
       if(!worker)record('agent_tool','terrain_map',{center,spacing_nmi,status:map.status},name);return result(map);}});
-  const engagementRange=defineTool({name:'engagement_range',description:'Read the stock weapon-hover minimum and maximum range in nautical miles against a current positioned track. Use an owned actor_id and that unit’s fitted weapon_id. Compare estimated_contact_distance_nmi to the envelope; this does not authorize or guarantee a launch.',
+  const engagementRange=defineTool({name:'engagement_range',description:'Get the min and max range in nautical miles of given weapon against a current positioned track. Use an owned actor_id and that unit’s fitted weapon_id. Compare estimated_contact_distance_nmi to the envelope.',
     parameters:obj({actor_id:str({maxLength:64}),weapon_id:str({maxLength:64}),track_id:str({maxLength:64})}),replay:'safe',
     execute:async(args,api)=>{const epoch=live.playEpoch,{name,worker}=await readScope(api.conversationId);requirePlay(epoch);
       const scene=fresh().scene_generation,card=await live.engagementRange(session,args.actor_id,args.weapon_id,args.track_id);requirePlay(epoch);
