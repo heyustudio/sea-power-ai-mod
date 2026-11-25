@@ -7,6 +7,12 @@ export type Domain=keyof typeof base;
 export type Affiliation=keyof typeof offset;
 export const sideColors={player:'#94c6e8',opponent:'#eb8883'};
 export const sideAffiliation=(side:CommanderSide):Affiliation=>side==='opponent'?'hostile':'friendly';
+export function snapshotAffiliation(value:number,side:CommanderSide='player'):Affiliation{
+  return (['unknown',sideAffiliation(side),'neutral',sideAffiliation(side==='player'?'opponent':'player')] as const)[value]??'unknown';
+}
+export function ownedDomain(kind:number):Domain{
+  return (['unknown','surface','submarine','aircraft','helicopter','land'] as const)[kind]??'unknown';
+}
 export function symbolLabel(affiliation:Affiliation,recordedColors=false){
   if(affiliation==='friendly')return recordedColors?'Recorded blue':'Player';
   if(affiliation==='hostile')return recordedColors?'Recorded red':'Opponent';

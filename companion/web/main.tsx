@@ -9,6 +9,7 @@ import './style.css';
 import './ntds.css';
 import {ntdsGlyph,sideAffiliation,sideColors,symbolLabel} from '../shared/ntds.ts';
 import {at,colors,snapshotPlot} from '../shared/replay.ts';
+import {destroyedColor,snapshotWithLosses,type SnapshotLoss} from '../shared/snapshot-losses.ts';
 import {focusPlots,type Ownership} from '../shared/ownership.ts';
 import type {LiveState} from '../host/live.ts';
 import {mergeChatHistory,updateChat,type ChatLine} from '../shared/chat.ts';
@@ -51,7 +52,8 @@ function SymbolKey(props:{side:CommanderSide;truth:boolean}){
   const own=()=>sideAffiliation(props.side);
   return <details class="symbol-key"><summary class="icon-button" aria-label="NTDS symbols" title="NTDS symbols"><CircleHelp aria-hidden="true"/></summary>
     <div class="symbol-panel"><strong>{props.truth?'NTDS symbols · Tacview':'NTDS symbols'}</strong><For each={examples}>{e=><div><i aria-hidden="true" style={{color:colors[e[1]]}}>{ntdsGlyph(e[0],e[1])}</i>{symbolLabel(e[1],props.truth)} · {e[0]==='unknown'?'class unknown':e[0]}</div>}</For>
-      <Show when={!props.truth}><div><i aria-hidden="true" style={{color:colors[own()]}}>{ntdsGlyph('surface',own(),undefined,true)}</i>Own surface formation leader</div></Show>
+      <Show when={!props.truth}><div><i aria-hidden="true" style={{color:colors[own()]}}>{ntdsGlyph('surface',own(),undefined,true)}</i>Own surface formation leader</div>
+        <div><i aria-hidden="true" style={{color:destroyedColor}}>{ntdsGlyph('surface',own())}</i>Confirmed destroyed</div></Show>
     </div></details>;
 }
 function ClockButton(props:{text:string;mode:ClockMode;modes:readonly ClockMode[];onChange:(mode:ClockMode)=>void}){
@@ -106,6 +108,7 @@ function Workspace(props:{onStop:()=>void}){
   const [live,setLive]=createSignal<LiveState>({phase:'waiting',title:'',description:'',briefing:''}),[native,setNative]=createSignal<Row>(),[recordings,setRecordings]=createSignal<SavedRecording[]>([]);
   const [opponent,setOpponent]=createSignal<LiveState>({phase:'waiting',title:'Opposing side',description:'',briefing:''}),[opponentSnapshot,setOpponentSnapshot]=createSignal<Row>();
   const [opponentMotions,setOpponentMotions]=createSignal<Record<string,DisplayMotion>>(),[opponentOwners,setOpponentOwners]=createSignal<Ownership>({});
+  const [liveLosses,setLiveLosses]=createSignal<SnapshotLoss[]>([]),[opponentLosses,setOpponentLosses]=createSignal<SnapshotLoss[]>([]);
   const [opponentChat,setOpponentChat]=createSignal<ChatLine[]>([]),[opponentEnabled,setOpponentEnabled]=createSignal(false),[opponentBrief,setOpponentBrief]=createSignal('');
   const [opponentBusy,setOpponentBusy]=createSignal(false),[opponentError,setOpponentError]=createSignal(''),[viewOpponent,setViewOpponent]=createSignal(false);
   const [editingOpponent,setEditingOpponent]=createSignal(false);
@@ -168,7 +171,11 @@ function Workspace(props:{onStop:()=>void}){
   let events:EventSource|undefined;const updateRecordings=async()=>{const r=await fetch('/api/matches');if(r.ok){
     const listed=await r.json() as SavedRecording[];
     setRecordings(listed.map(x=>x.player||x.opponent?x:x.title?.endsWith(' - opponent')?{...x,title:x.title.slice(0,-11),opponent:x.id}:{...x,title:x.title||'Untitled recording',player:x.id}).sort((a,b)=>b.created-a.created));}};
-  const livePicture=createMemo(()=>viewSnapshot()?snapshotPlot(viewSnapshot()!,viewOpponent()?opponentMotions():liveMotions(),liveSide()):[]);
+  const livePicture=createMemo(()=>{
+    const snapshot=viewSnapshot();if(!snapshot)return [];
+    const side=liveSide(),opposing=viewOpponent(),plots=snapshotPlot(snapshot,opposing?opponentMotions():liveMotions(),side);
+    return snapshotWithLosses(plots,opposing?opponentLosses():liveLosses(),snapshot.simulation_s,side);
+  });
   const liveActorNames=createMemo(()=>new Map<string,string>(viewSnapshot()?.own_units?.filter((u:Row)=>u.identity?.display_name)
     .map((u:Row)=>[u.actor_id,u.identity.display_name])));
   const mapRows=createMemo(()=>{
@@ -178,7 +185,7 @@ function Workspace(props:{onStop:()=>void}){
   });
   const selectedTrack=createMemo(()=>object()?mapRows().find(p=>p.id===object()):undefined);
   const truth=()=>!!match()&&source()==='tacview';
-  function trackTime(){const t=match()?(truth()?time():replayFrame().snapshotTime):viewSnapshot()?.simulation_s;
+  function trackTime(){const t=selectedTrack()?.destroyedAt??(match()?(truth()?time():replayFrame().snapshotTime):viewSnapshot()?.simulation_s);
     return t==null?undefined:match()?replayTime(t):liveTime(t);}
   const inventory=createMemo(()=>{
     const p=selectedTrack();if(p?.kind!=='Owned'||truth())return;
@@ -235,7 +242,7 @@ function Workspace(props:{onStop:()=>void}){
     narrow.addEventListener('change',adaptLayout);
     window.addEventListener('keydown',exitFull);
     events=new EventSource('/api/events');events.addEventListener('state',e=>{const state:LiveState=JSON.parse(e.data);batch(()=>{liveState(state);if(state.phase!=='paused'&&state.phase!=='live')clearLivePicture();});if(page()==='replays'&&!match())void updateRecordings();});
-    events.addEventListener('snapshot',e=>{const {state,snapshot,motions}=JSON.parse(e.data);batch(()=>{liveState(state);setNative(snapshot);setLiveMotions(motions);});if(state.session&&historySession!==state.session)loadLiveHistory(state.session);});
+    events.addEventListener('snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{liveState(state);setNative(snapshot);setLiveMotions(motions);setLiveLosses(losses??[]);});if(state.session&&historySession!==state.session)loadLiveHistory(state.session);});
     events.addEventListener('chat_history',e=>{
       setChat(lines=>mergeChatHistory(lines,JSON.parse(e.data)));
     });events.addEventListener('chat',e=>setChat(lines=>updateChat(lines,JSON.parse(e.data),Infinity)));
@@ -244,7 +251,7 @@ function Workspace(props:{onStop:()=>void}){
     events.onopen=()=>{playEpoch=-1;};
     events.addEventListener('play_mode',e=>applyPlay(JSON.parse(e.data)));
     events.addEventListener('opponent_state',e=>batch(()=>opponentState(JSON.parse(e.data))));
-    events.addEventListener('opponent_snapshot',e=>{const {state,snapshot,motions}=JSON.parse(e.data);batch(()=>{opponentState(state);setOpponentSnapshot(snapshot);setOpponentMotions(motions);});});
+    events.addEventListener('opponent_snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{opponentState(state);setOpponentSnapshot(snapshot);setOpponentMotions(motions);setOpponentLosses(losses??[]);});});
     events.addEventListener('opponent_chat_history',e=>setOpponentChat(lines=>mergeChatHistory(lines,JSON.parse(e.data))));
     events.addEventListener('opponent_chat',e=>setOpponentChat(lines=>updateChat(lines,JSON.parse(e.data),Infinity)));
     events.addEventListener('opponent_ownership',e=>setOpponentOwners(JSON.parse(e.data)));

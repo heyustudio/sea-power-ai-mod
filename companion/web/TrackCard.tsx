@@ -33,6 +33,10 @@ export function TrackCard(props:{track:Plot;inventory?:UnitInventory;commander?:
   const t=()=>props.track;
   const facts=createMemo(()=>{
     const {kind,domain,heading,position,bearing,details:d}=t();
+    const fix=position?`${coordinate(position[1],'N','S')}, ${coordinate(position[0],'E','W')}`:undefined;
+    if(t().destroyedAt!==undefined)return ([
+      ['Condition','Destroyed'],['Confirmed',props.timeLabel],['Last reported position',fix],
+    ] as const).filter(([,value])=>value!=null);
     const height=d?.heightFt,depth=domain==='submarine',airborne=domain==='aircraft'||domain==='helicopter'||domain==='missile';
     const guess=kind==='Contact'?'Reported ':'';
     return ([
@@ -41,7 +45,7 @@ export function TrackCard(props:{track:Plot;inventory?:UnitInventory;commander?:
       [props.truth?'Course over ground':'Est. course over ground',d?.courseDeg!=null?`${String(d.courseDeg).padStart(3,'0')}°`:undefined],
       ['Heading',Number.isFinite(heading)?`${Math.round((heading!%360+360)%360)%360}°`:undefined],
       [depth?'Depth':`${guess}Altitude`,depth?measure(height==null?undefined:Math.abs(height),'ft'):airborne?measure(height,'ft'):undefined],
-      [kind==='Contact'?'Estimated position':'Position',position?`${coordinate(position[1],'N','S')}, ${coordinate(position[0],'E','W')}`:undefined],
+      [kind==='Contact'?'Estimated position':'Position',fix],
       ['Bearing',bearing?`${Math.round(bearing.degrees)}°` : undefined],['Report age',measure(d?.ageS,'s')],
     ] as const).filter(([,value])=>value!=null);
   });
@@ -53,6 +57,6 @@ export function TrackCard(props:{track:Plot;inventory?:UnitInventory;commander?:
     <Show when={facts().length}><dl class="fact-list"><For each={facts()}>{([label,value])=><div><dt>{label}</dt><dd>{value}</dd></div>}</For></dl></Show>
     <Show when={t().details?.effects?.length}><p class="track-effects">{t().details!.effects!.map(humanize).join(' · ')}</p></Show>
     <Show when={props.inventory}>{inventory=><InventoryDetails inventory={inventory()}/>}</Show>
-    <footer class="track-source">{props.truth?'Tacview recording':props.side==='opponent'?'Opponent snapshot':'Player snapshot'}<Show when={props.timeLabel}> · <time>{props.timeLabel}</time></Show>{t().details?.courseSource?` · ${t().details!.courseSource}`:''}</footer>
+    <footer class="track-source">{props.truth?'Tacview recording':props.side==='opponent'?'Opponent snapshot':'Player snapshot'}<Show when={props.timeLabel&&t().destroyedAt===undefined}> · <time>{props.timeLabel}</time></Show>{t().details?.courseSource?` · ${t().details!.courseSource}`:''}</footer>
   </section>;
 }

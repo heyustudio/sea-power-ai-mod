@@ -15,6 +15,7 @@ import {freezeProfiles} from './match-files.ts';
 import {openTheater,type ChatLine} from './theater.ts';
 import {linkRecordingSides,listRecordings,matchingTacview,recordedChat} from './replay-files.ts';
 import {estimatedContactMotions} from '../shared/contact-motion.ts';
+import {SnapshotLossHistory} from '../shared/snapshot-losses.ts';
 import {companionAppId,companionHealth,companionHealthPath,defaultCompanionPort,dispatchDesktop,hasBridge} from './desktop-launch.ts';
 
 const root=fileURLToPath(new URL('../../dist/companion/',import.meta.url));
@@ -98,6 +99,16 @@ function linkReplayPair(){
   void linkRecordingSides(join(data,'matches'),player,opponent).catch(()=>{if(linkedOpponent===opponent)linkedOpponent=undefined;});
 }
 live.on('snapshot',linkReplayPair);opposing.on('snapshot',linkReplayPair);
+function displayLosses(side:LiveSession){
+  const history=new SnapshotLossHistory();let session:string|undefined;
+  // Keep the side's map evidence even when no browser is listening.
+  side.on('snapshot',snapshot=>{
+    if(side.state.session!==session){session=side.state.session;history.clear();}
+    history.observe(snapshot);
+  });
+  return history;
+}
+const playerLosses=displayLosses(live),opponentLosses=displayLosses(opposing);
 const listener=createServer(async(req,res)=>{
   try{
     const addr=listener.address(),activePort=typeof addr==='object'&&addr?addr.port:port,host=`127.0.0.1:${activePort}`;
@@ -149,16 +160,16 @@ const listener=createServer(async(req,res)=>{
     if(req.method==='GET' && url.pathname==='/api/events'){
       res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','Connection':'keep-alive'});
       const send=(kind:string,value:unknown)=>{if(res.writableEnded)return;if(res.writableLength>1024*1024){res.end();return;}res.write(`event: ${kind}\ndata: ${JSON.stringify(value)}\n\n`);};
-      function streamSide(side:LiveSession,prefix=''){
+      function streamSide(side:LiveSession,losses:SnapshotLossHistory,prefix=''){
         const state=()=>send(prefix+'state',side.state);const frame=()=>{const snapshot=side.snapshot;
-          if(snapshot)send(prefix+'snapshot',{state:side.state,snapshot,motions:estimatedContactMotions(side.contactHistory.motion,snapshot)});};
+          if(snapshot)send(prefix+'snapshot',{state:side.state,snapshot,motions:estimatedContactMotions(side.contactHistory.motion,snapshot),losses:losses.losses});};
         const chat=(line:ChatLine)=>send(prefix+'chat',line),ownership=()=>send(prefix+'ownership',side.owners);
         const play=()=>send(prefix+'play_mode',playMode(side));
         side.on('chat',chat);side.on('state',state);side.on('snapshot',frame);side.on('ownership',ownership);side.on('play_mode',play);
         res.on('close',()=>{side.off('play_mode',play);side.off('chat',chat);side.off('state',state);side.off('snapshot',frame);side.off('ownership',ownership);});
         play();state();if(side.snapshot){frame();ownership();send(prefix+'chat_history',side.chat);}
       }
-      streamSide(live);streamSide(opposing,'opponent_');
+      streamSide(live,playerLosses);streamSide(opposing,opponentLosses,'opponent_');
       const film=()=>send('cinematic',cinema.display());cinema.on('display',film);film();
       const scenario=()=>send('scenario_launch',launch.state??null);launch.on('state',scenario);scenario();
       res.on('close',()=>{launch.off('state',scenario);cinema.off('display',film);});return;

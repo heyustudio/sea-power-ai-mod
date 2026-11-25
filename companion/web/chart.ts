@@ -38,7 +38,7 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     const points:LabelPoint[]=captions.map(({plot:p,marker,text})=>{
       const r=marker.getElement().getBoundingClientRect(),rx=r.width/2,ry=r.height/2;
       return {id:p.id,text,x:r.left-view.left+rx,y:r.top-view.top+ry,rx,ry,
-        family:`${p.kind}/${p.domain}/${p.affiliation}/${!!p.dimmed}`,priority:p.dimmed?0:p.commandShip?2:1};
+        family:`${p.kind}/${p.domain}/${p.affiliation}/${!!p.dimmed}`,priority:p.dimmed||p.destroyedAt!==undefined?0:p.commandShip?2:1};
     });
     const obstacles=Array.from(container.parentElement!.querySelectorAll('.mapbar,.symbol-key summary,.symbol-key[open] .symbol-panel,.track-card,.maplibregl-ctrl'),el=>{
       const r=el.getBoundingClientRect();return {left:r.left-view.left,top:r.top-view.top,right:r.right-view.left,bottom:r.bottom-view.top};
@@ -57,7 +57,7 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     marker.setLngLat(pos);const el=marker.getElement();el.style.color=p.color;el.classList.toggle('track-dimmed',!!p.dimmed);
     const dot=p.marker==='dot',{glyph,label,motionLabel}=trackMarker(p,map.getBearing());
     el.classList.toggle('track-dot',dot);el.setAttribute('aria-pressed',String(p.id===selected));
-    const description=`${p.label} · ${symbolLabel(p.affiliation,recordedColors)} · ${p.domain}${motionLabel?` · ${motionLabel}`:''}`;
+    const description=`${p.label} · ${symbolLabel(p.affiliation,recordedColors)} · ${p.domain}${p.destroyedAt!==undefined?' · Destroyed · last reported position':motionLabel?` · ${motionLabel}`:''}`;
     el.title=dot?'':description;el.setAttribute('aria-label',description);
     el.firstElementChild!.textContent=glyph;const span=el.lastElementChild as HTMLElement;
     captions.push({plot:p,text:label,marker,span});
