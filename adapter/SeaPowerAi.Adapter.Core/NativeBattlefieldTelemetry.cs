@@ -59,7 +59,7 @@ public sealed class NativeBattlefieldTelemetry
         alignmentActivity=new NativeAlignmentActivity(game);
         damage=new NativeOwnDamage(game);
         aircraftRange=new NativeOwnAircraftRange(game);
-        losses=new NativeUnitLosses(game,source,value=>{
+        losses=source.TrackUnitLosses(game,value=>{
             Enqueue(value);
             if(value.ActorId!=null)PresentationCue?.Invoke(value);
         });
@@ -77,7 +77,6 @@ public sealed class NativeBattlefieldTelemetry
     public void Capture(ObservationEnvelope observation,NativeSurfaceNavigation? navigation=null)
     {
         object? side=source.ControlledSide;if (side==null) return;
-        losses.Capture(observation);
         foreach (var unit in observation.OwnUnits)
         {
             object? actor=source.ResolveControlledActor(observation.SceneGeneration,unit.ActorId);if (actor==null) continue;

@@ -67,7 +67,8 @@ namespace SeaPowerAi.Experiment.Tests
             MainGunAndNavigation();
             NativeEngagementTelemetry();
             UnitLosses();
-            LostObserverReferences();
+            LostObserverReferences(opposing:false);
+            LostObserverReferences(opposing:true);
             HoverRange();
             Console.WriteLine("Surface engagement checks passed (authored native doubles; no game, firing or model claim).");
         }
@@ -81,57 +82,60 @@ namespace SeaPowerAi.Experiment.Tests
             var missileTrack=new SeaPower.Vehicle {Id=7002,Table=side.PlottingTable,ReportingSide=side,ExecutionTarget=missile,AllowExecutionTargetRead=true};
             missile.PublishedVehicle=missileTrack;side.PlottingTable.Vehicles.Add(missileTrack);
             var lost=new SeaPower.Vessel {Owned=false,IsDestroyed=true};
-            var events=new System.Collections.Generic.List<BattlefieldEvent>();var losses=new NativeUnitLosses(Assembly.GetExecutingAssembly(),source,events.Add);
-            var first=source.Capture().Observation!;losses.Capture(first);
+            var events=new System.Collections.Generic.List<BattlefieldEvent>();var losses=source.TrackUnitLosses(Assembly.GetExecutingAssembly(),events.Add);
+            Check(source.Capture().State==CaptureState.Snapshot,"seed the active roster and plot before the native loss callback");
             own.IsDestroyed=enemy.IsDestroyed=missile.IsDestroyed=true;
             losses.Observe(own);losses.Observe(enemy);losses.Observe(missile);losses.Observe(lost);
             Check(events.Count==2&&events[0].ActorId==actor&&events[0].Label==own.IdentityName.Value&&events[1].TrackId=="track-7001"&&source.CinemaTrackId(contact)==null,
                 "the flag change reports an own loss and admitted contact before retirement, without a prior hit or weapon loss");
-            var after=source.Capture().Observation!;losses.Capture(after);
+            contact.ThrowOnEstimate=true;
+            var after=source.Capture().Observation!;
             Check(events.Count==2&&after.OwnUnits.Length==0&&after.Contacts.Length==1&&after.Contacts[0].TrackId=="track-7002",
                 "retained wrecks do not enter the next live roster or repeat terminal events");
-            var newlySeen=new SeaPower.Vehicle {Id=7003,Table=side.PlottingTable,ReportingSide=side,AllowExecutionTargetRead=true,ExecutionTarget=lost};
+            var newlySeen=new SeaPower.Vehicle {Id=7003,Table=side.PlottingTable,ReportingSide=side,Shown=false,ExecutionTarget=lost,ThrowOnEstimate=true};
             side.PlottingTable.Vehicles.Add(newlySeen);
-            after=source.Capture().Observation!;losses.Capture(after);
+            Check(source.Capture().State==CaptureState.Snapshot&&events.Count==2,"do not inspect or report a wreck outside the admitted plot");
+            newlySeen.Shown=newlySeen.AllowExecutionTargetRead=true;
+            after=source.Capture().Observation!;
             Check(events.Count==3&&events[2].TrackId=="track-7003"&&after.Contacts.Length==1,"only report a previously unseen wreck once it appears on the side plot");
         }
 
-        private static void LostObserverReferences()
+        private static void LostObserverReferences(bool opposing)
         {
-            var (observer,track,source,_,_,actor,_)=World(NativeSurfaceEngagement.PlatformMode);
+            var side=PlayerObservationChecks.World();
+            if(opposing){SeaPower.Globals._playerTaskforce=new SeaPower.Taskforce();SeaPower.Globals._enemyTaskforce=side;}
+            side._taskforceUnits.Clear();
+            var observer=new SeaPower.Aircraft {_taskforce=side,Owned=!opposing,AllowNonPlayerRead=opposing,Entity=new Unity.Entities.Entity(20)};
+            observer.IdentityName.Value="Authored observer";
+            var wing=new SeaPower.Aircraft {_taskforce=side,Owned=!opposing,AllowNonPlayerRead=opposing,Entity=new Unity.Entities.Entity(21)};
+            side._taskforceUnits.Add(observer);side._taskforceUnits.Add(wing);
+            var track=(SeaPower.Vehicle)side.PlottingTable.Vehicles[0]!;
             track.AllowExecutionTargetRead=true;
-            var side=SeaPower.Globals._playerTaskforce!;
-            side._taskforceUnits.Add(new SeaPower.Vessel());
-            var losses=new NativeUnitLosses(Assembly.GetExecutingAssembly(),source,_=>{});
-            observer.IsDestroyed=true; // The native registry still contains this wreck.
-            var row=source.Capture().Observation!;
-            string survivor=row.OwnUnits[1].ActorId;
-            var contact=row.Contacts[0];
-            contact.Details!.DetectionsKnown=true;
-            contact.Details.Detections=new[] {
-                new ContactDetection {ObserverActorId=actor,ObserverLabel="Authored observer",SensorLabel="SearchRadar",AgeSimulationSeconds=2,Source="local"},
-                new ContactDetection {ObserverActorId=actor,SensorLabel="ESM",AgeSimulationSeconds=3,Source="shared"},
-                new ContactDetection {ObserverActorId=actor,SensorLabel="Visual",AgeSimulationSeconds=4},
-                new ContactDetection {ObserverActorId=survivor,SensorLabel="SearchRadar",AgeSimulationSeconds=1,Source="local"}
-            };
-            var bearing=new ContactObservation {TrackId="track-7002",LocationKind=ContactLocationKind.BearingOnly,BearingDegrees=90,BearingFromActorId=actor};
-            var sector=new ContactObservation {TrackId="track-7003",BearingSector=new ContactBearingSector {
-                OriginEstimate=new GeoPoint {LatitudeDegrees=30,LongitudeDegrees=40},BearingTrueDegrees=80,HalfWidthDegrees=6}};
-            row.Contacts=new[] {contact,bearing,sector};
-            Check(ContractValidation.Observation(row,true)==null,"the raw side picture links observer handles to its native roster");
+            side.PlottingTable.Vehicles.Add(new SeaPower.Vehicle {Id=7002,Table=side.PlottingTable,ReportingSide=side,AllowExecutionTargetRead=true,
+                BearingFan=new SeaPower.FanDisplay {Heading=80,Width=12},ThrowOnEstimate=true});
+            var manager=PlayerReportedMotionChecks.Configure(side,track);
+            manager.Buffers[(typeof(SeaPower.TrackBufferElement),track.Entity.Id)]=new Unity.Entities.DynamicBuffer<SeaPower.TrackBufferElement>(
+                new SeaPower.TrackBufferElement {Track=new Unity.Entities.Entity(22)},new SeaPower.TrackBufferElement {Track=new Unity.Entities.Entity(23)});
+            manager.Components[(typeof(SeaPower.TrackComponent),22)]=new SeaPower.TrackComponent {Source=observer.Entity,SensorType="SearchRadar",Epoch=new SeaPower.Epoch {Value=28},MaxAge=10};
+            manager.Components[(typeof(SeaPower.TrackComponent),23)]=new SeaPower.TrackComponent {Source=wing.Entity,SensorType="Visual",Epoch=new SeaPower.Epoch {Value=29},MaxAge=10};
+            manager.Components[(typeof(SeaPower.SPObject),20)]=new SeaPower.SPObject {Object=observer};
+            var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"authored-observer-loss",opposing:opposing);
+            var events=new System.Collections.Generic.List<BattlefieldEvent>();source.TrackUnitLosses(Assembly.GetExecutingAssembly(),events.Add);
+            var before=source.Capture().Observation!;
+            string actor=before.OwnUnits[0].ActorId,survivor=before.OwnUnits[1].ActorId;
+            Check(Array.Exists(before.Contacts[0].Details!.Detections,d=>d.ObserverActorId==actor),"native sensor report has a live observer before the loss");
 
-            losses.Capture(row);
-            row=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(row));
+            observer.IsDestroyed=true; // Keep the wreck and its fresh sensor report in the native picture.
+            var row=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(source.Capture().Observation!));
             Check(ContractValidation.Observation(row,true)==null && row.OwnUnits.Length==1 && row.OwnUnits[0].ActorId==survivor,
                 "retiring an observer cannot invalidate the publishable side picture");
             var reports=row.Contacts[0].Details!.Detections;
-            Check(row.Contacts[0].PositionEstimate!=null && reports.Length==3 &&
-                reports[0].ObserverActorId==null && reports[0].ObserverLabel=="Authored observer" && reports[0].SensorLabel=="SearchRadar" && reports[0].AgeSimulationSeconds==2 && reports[0].Source=="local" &&
-                reports[1].ObserverActorId==null && reports[1].Source=="shared" && reports[2].ObserverActorId==survivor,
-                "preserve fixes, historical provenance and surviving observer handles; omit only a report that loses all provenance");
-            Check(row.Contacts[1].LocationKind==ContactLocationKind.Unknown && row.Contacts[1].BearingDegrees==null && row.Contacts[1].BearingFromActorId==null &&
-                row.Contacts[2].BearingSector?.BearingTrueDegrees==80,
-                "do not invent an origin for a legacy bearing; keep sectors with an independent reported origin");
+            Check(row.Contacts[0].PositionEstimate!=null && reports.Length==2 &&
+                Array.Exists(reports,d=>d.ObserverActorId==null&&d.ObserverLabel=="Authored observer"&&d.SensorLabel=="SearchRadar"&&d.AgeSimulationSeconds==2&&d.Source=="local") &&
+                Array.Exists(reports,d=>d.ObserverActorId==survivor&&d.SensorLabel=="Visual"),"preserve fixes, historical provenance and surviving observer handles");
+            Check(row.Contacts[1].PositionEstimate==null&&row.Contacts[1].BearingSector?.BearingTrueDegrees==80 &&
+                events.Count==1&&events[0].Kind=="own_unit_destroyed"&&events[0].ActorId==actor&&events[0].Label=="Authored observer",
+                "the native sector keeps its independent origin and the loss event keeps the former actor ID");
         }
 
         private static void HoverRange()

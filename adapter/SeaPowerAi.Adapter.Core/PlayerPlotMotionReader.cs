@@ -61,7 +61,7 @@ internal sealed class PlayerPlotMotionReader
         detections=new PlayerPlotDetectionReader(game,entityManager.ValueType,entity.ValueType);
         if(includeSignatures)signatures=new PlayerPlotSignatureReader(game,entityManager.ValueType,entity.ValueType);
     }
-    public Dictionary<object,string> OwnObservers(Dictionary<object,string> actors)=>detections.OwnObservers(actors);
+    public void AddOwnObserver(Dictionary<object,string> observers,object actor,string id)=>detections.AddOwnObserver(observers,actor,id);
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
     private MethodInfo ComponentMethod(string name,Type type)
     {
