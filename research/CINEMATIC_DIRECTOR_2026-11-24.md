@@ -14,7 +14,8 @@ The deck-style shots use the flyby’s fixed 10° lens and native Follow on the 
 
 - **Sail-by:** plant stock Free camera ahead and to one side of the hull at a low, terrain-cleared position, then pan with the ship and add a small lateral drift. If the hull is moving too slowly (or too fast under compression) for a useful pass, use the existing wide shot.
 - **Fly-by:** place a separate native Free-camera position near the altitude of the aircraft, offset from its course. Lead scales with distance travelled in spectator wall time. Pan with some room ahead of the aircraft. If a planted shot cannot be composed, use rear-quarter chase. The roster also retains ordinary stock Flyby.
-- **Chase:** keep native Follow attached, but start 32° to one side of the aircraft or missile's course and ease toward 48° while increasing elevation and distance. This keeps the silhouette and nearby space visible. It replaces the director's use of the straight-behind preset without changing the player's native camera options.
+- **Rear-quarter trail:** keep native Follow attached, starting 32° off the course and easing toward 48° while increasing elevation and distance.
+- **Missile and torpedo chase:** alternate the two acquired rear views. The 10° telephoto camera sits farther back and drifts gently across the wake, with a small vibration when camera shake is enabled. The 32° action camera moves around the projectile along a seeded curve while the lens faces down its course. The curve settles into its final composition without shake. Neither shot aims at a target; the moving pass remains a separate choice.
 
 Compositions rotate separately for aircraft and ships, so an alternating roster does not pin each domain to one angle. The 5/10/30-second editorial policy, admission boundary, and unit orders are unchanged.
 

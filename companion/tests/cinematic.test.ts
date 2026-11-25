@@ -208,9 +208,12 @@ test('gunfire uses the last two seconds of every hold, with no stale burst or hi
 test('continuing lock survives hold and deadline; neither other locks nor destruction elsewhere steal it',()=>{
   const e=new FilmEditor(),s=frame(),first=e.observe(s,0)!;e.applied(first.id,0);const a={shot:'shot--31',launcher:'ship'},b={shot:'shot-8',launcher:'air'};
   assert.equal(e.weaponLocks([a],1),undefined);const chase=e.expire(5)!;assert.deepEqual([chase.reason,chase.subject,chase.other],['weapon-lock',a.shot,'ship']);e.applied(chase.id,5.1);
-  assert.equal(chase.move,'weapon-chase');
+  assert.equal(chase.move,'weapon-chase-tele');
   assert.equal(e.sceneDeadline,undefined);assert.equal(e.weaponLocks([b,a],6),undefined);assert.equal(e.native('air','loss',30,1),undefined);assert.equal(e.expire(100),undefined);
   const pass=e.weaponLocks([b],101)!;assert.deepEqual([pass.subject,pass.move],[b.shot,'weapon-pass']);
+  e.applied(pass.id,101);const action=e.weaponLocks([a],107)!;assert.equal(action.move,'weapon-chase');e.applied(action.id,107);
+  const nextPass=e.weaponLocks([b],113)!;assert.equal(nextPass.move,'weapon-pass');e.applied(nextPass.id,113);
+  assert.equal(e.weaponLocks([a],119)?.move,'weapon-chase-tele');
 });
 test('lost lock finishes the valid five-second shot; a vanished weapon can recover immediately',()=>{
   const a={shot:'shot-2',launcher:'ship'};

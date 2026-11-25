@@ -42,7 +42,8 @@ public static class CinemaFraming
 
     public static bool IsStablePlatform(string move)=>move is "bow-escort" or "wingman";
     public static bool IsDeckFollow(string move)=>move is "departure-right" or "landing-deck";
-    public static bool UsesSubjectLength(string move)=>IsStablePlatform(move)||IsDeckFollow(move);
+    public static bool IsWeaponChase(string move)=>move is "weapon-chase" or "weapon-chase-tele";
+    public static bool UsesSubjectLength(string move)=>IsStablePlatform(move)||IsDeckFollow(move)||move=="weapon-chase-tele";
     public static bool HoldsBearing(string move)=>IsDeckFollow(move)||move is "overhead" or "underside";
     public static float Bearing(string move,float atCut,float current)=>HoldsBearing(move)?atCut:current;
     public static float CantLimit(string move)=>HoldsBearing(move)?0:move is "wingman" or "tracking" or "trail"?.60f:.25f;
@@ -54,14 +55,18 @@ public static class CinemaFraming
         return clearanceM>0&&clearanceM<=(vertical?lead:24)&&horizontalM>=0&&horizontalM<=lead;
     }
     public static float WeaponPitch(float pitch,float climb)=>Clamp(pitch-climb,-70,70);
-    public static (float X,float Y) LockBuffet(string move,float t){float w=Ease(t/.45f)*(move=="weapon-pass"?(float)Math.Exp(-Math.Pow((t-3.7f)/1.35,2))*.0035f:.0016f);
+    public static (float X,float Y) LockBuffet(string move,float t){if(move!="weapon-chase-tele"&&move!="weapon-pass")return default;
+        float w=Ease(t/.45f)*(move=="weapon-pass"?(float)Math.Exp(-Math.Pow((t-3.7f)/1.35,2))*.0035f:.0016f);
         return (w*(float)Math.Sin(15*t),w*(float)(.7*Math.Sin(19*t)+.3*Math.Sin(26*t)));}
     // X/Y place the pivot in the frame. Along moves the point of interest in subject lengths
     // (+ = bow/nose). A take traverses once, then holds its destination through any long hold.
     public static (float X,float Y,float Along,float Cant) ScreenPan(string move,float t,int side,int take){
         if(!IsFollowComposition(move)&&move is not ("wide" or "sail-by" or "fly-by" or "pass" or "hull-close" or "deck-rake"))return default;
         int path=take&3;float sweep=2*Ease(t/(12+2*path))-1,sign=side<0?-1:1;
-        float scale=move switch{"weapon-pass" or "weapon-chase"=>.27f,"approach-left"=>.45f,"overhead" or "underside"=>.15f,"pair"=>.28f,"fly-by" or "pass"=>.20f,"hull-close" or "deck-rake"=>.31f,"sail-by" or "wide"=>.42f,"bow-escort"=>.53f,"waterline" or "push"=>.70f,_=>1f};
+        if(move=="weapon-chase"){float u=Ease(t/8);if((path&2)!=0)u=1-u;
+            return (sign*((path&1)==0?1:-1)*Bezier(-.18f,-.04f,.21f,.18f,u),Bezier(-.10f,-.155f,-.10f,.14f,u),0,0);}
+        if(move=="weapon-chase-tele")return (sign*.025f,-.045f,0,0);
+        float scale=move switch{"weapon-pass"=>.27f,"approach-left"=>.45f,"overhead" or "underside"=>.15f,"pair"=>.28f,"fly-by" or "pass"=>.20f,"hull-close" or "deck-rake"=>.31f,"sail-by" or "wide"=>.42f,"bow-escort"=>.53f,"waterline" or "push"=>.70f,_=>1f};
         // Keep a little headroom even while crossing screen centre. Tilt the track diagonally
         // and give the horizon a small, slowly changing cant (degrees), not a roll oscillation.
         float arc=1-sweep*sweep; // Secondary axis bows through the interior of the sweep.
@@ -76,6 +81,16 @@ public static class CinemaFraming
     // One lateral correction; height continues slowly even when there is no next subject.
     // The two harmonics meet seamlessly after 48 spectator seconds. Never roll the horizon.
     public const int MotionPeriod=48, MotionLead=30, MotionVariants=4;
+    private static float Bezier(float a,float b,float c,float d,float u){float v=1-u;return v*v*v*a+3*v*u*(v*b+u*c)+u*u*u*d;}
+    public const float ActionChaseFov=32;
+    // Invert CinemaPan's local (-x,-y,1) viewing ray: slide the Follow eye so the
+    // rendered lens still points along the course while the projectile crosses the frame.
+    public static (float Yaw,float Pitch) ChaseEye(float screenX,float screenY,float aspect,float climb){
+        const double rad=Math.PI/180;double scale=2*Math.Tan(ActionChaseFov*.5*rad);
+        double x=screenX*aspect*scale,y=screenY*scale,vertical=Math.Sqrt(1+y*y);
+        double a=Math.Asin(Math.Max(-1,Math.Min(1,Math.Sin(Clamp(climb,-70,70)*rad)*Math.Sqrt(vertical*vertical+x*x)/vertical)));
+        return ((float)(Math.Atan2(x,vertical*Math.Cos(a))/rad),Clamp((float)((-a-Math.Atan(y))/rad),-70,70));
+    }
     public static float MotionTime(float t)=>t<MotionLead?t:MotionLead+(t-MotionLead)%MotionPeriod;
     public const float PairReach=12, PairStandoff=2.6f;
     public static float PairDistance(float baseline,float span,float multiplier)=>Math.Max(baseline*multiplier,span<baseline*PairReach?PairStandoff*span:0);
@@ -97,6 +112,8 @@ public static class CinemaFraming
         // Compose once on the aircraft's cut bearing. The stock Follow pivot carries the shot
         // through the roll or flare; no deck transform, flight-axis rotation or distance pull.
         if(IsDeckFollow(move))return ((side<0?-1:1)*(move=="departure-right"?20f:145f),move=="departure-right"?5f:4f,9f);
+        if(move=="weapon-chase-tele")return ((side<0?-1:1)*(1.8f-3.2f*Ease(seconds/7)),1.2f,10f);
+        if(move=="weapon-chase")return (0,0,2.35f); // ChaseEye sets angles from the actual viewport and take.
         if(IsStablePlatform(move))return Platform(move=="bow-escort",seconds,side<0?-1:1,take);
         var drift=Ease(seconds/(move switch{"wake"=>14,"overhead"=>12,"tracking"=>10,"weapon-profile"=>6,_=>9}));var sign=side<0?-1:1;
         // Exact integral of the old orbit's ease-in, cruise and ease-out rates.
@@ -110,7 +127,6 @@ public static class CinemaFraming
             "bow"=>(sign*(154-9*drift),3.5f,1.85f),
             "tracking"=>(sign*(114-42*drift),5+3*drift,1.65f),
             "weapon-profile"=>(sign*(72+10*drift),12f,2.9f),
-            "weapon-chase"=>(sign*(9+5*drift),4+2*drift,2.35f),
             // A moving pass: the subject overtakes the observation point; finish in a trailing station.
             "weapon-pass"=>(sign*(128-114*Ease(seconds/7)),5+2*drift,2.45f-.65f*(float)Math.Sin(Math.PI*Ease(seconds/7))),
             "approach-left"=>(17+4*drift,5.5f+drift,5.8f),
@@ -154,7 +170,7 @@ public static class CinemaFraming
             "bow"=>new Lens(50,35,1,7),
             "fly-by" or "pass"=>new Lens(TelephotoFov,TelephotoFov), "sail-by"=>new Lens(48,58,.5f,Clamp(passSeconds-.5f,2,16)),
             "tracking"=>new Lens(34,34), "trail"=>new Lens(38,46,2,7), "weapon-profile"=>new Lens(36,36),
-            "weapon-chase"=>new Lens(32,30,1,4), "weapon-pass"=>new Lens(42,32,2,5),
+            "weapon-chase-tele"=>new Lens(TelephotoFov,TelephotoFov,stabilized:true), "weapon-chase"=>new Lens(ActionChaseFov,ActionChaseFov,stabilized:true), "weapon-pass"=>new Lens(42,32,2,5),
             "departure-right" or "landing-deck"=>new Lens(TelephotoFov,TelephotoFov,stabilized:true), "approach-left"=>new Lens(18,18,stabilized:true),
             "launch-wide"=>new Lens(53,61,.5f,4), "push"=>new Lens(52,34,1,7),
             "aftermath"=>new Lens(48,58,2,7), "waterline"=>new Lens(42,42), _=>new Lens(46,46)

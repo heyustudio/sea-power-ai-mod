@@ -28,7 +28,7 @@ internal sealed class CinemaCamera
     public CinemaCamera(CinemaLink link,NativePlayerObservationSource source,NativeBattlefieldTelemetry telemetry){this.link=link;this.source=source;this.telemetry=telemetry;native=new CinemaNativeCues(source,this);input=new CinemaCameraInput(()=>Release(true),lens);}
     public bool AcceptsDetails=>held&&link.Latest?.On==true;
     public void MissileEnding(Missile missile){
-        if(framingOwner==null||!ReferenceEquals(subject,missile)||move!="weapon-chase"||missileTail.Active)return;
+        if(framingOwner==null||!ReferenceEquals(subject,missile)||!CinemaFraming.IsWeaponChase(move)||missileTail.Active)return;
         var fix=missile.getGeoPosition();var eye=Utils.worldPositionFromUnityToLongLat(framingOwner.getCameraUnityPosition(),Globals._currentCenterTile);
         if(fix.IsInvalid()||eye.IsInvalid()||!missileTail.Start(missile))return;
         tailEye=eye;tailFix=fix;
@@ -126,11 +126,11 @@ internal sealed class CinemaCamera
         }
         else if(IsTracking(move)&&!CinemaFraming.IsDeckFollow(move)&&cam.CurrentMode==Mode.Follow){
             var pose=FollowingPose(motionT);var heading=TrackingBearing(subject);var c=cam.getCurrentCamera();
-            c.rotateXY(CinemaFraming.PanStep(Mathf.DeltaAngle(-c.getCameraPitch(),pose.Pitch),dt,.25f,6),CinemaFraming.PanStep(Mathf.DeltaAngle(c.getCameraHeading(),heading+pose.Yaw),dt,.22f,24));
+            if(move=="weapon-chase")c.setPivotAngles(pose.Pitch,heading+pose.Yaw);
+            else c.rotateXY(CinemaFraming.PanStep(Mathf.DeltaAngle(-c.getCameraPitch(),pose.Pitch),dt,.25f,6),CinemaFraming.PanStep(Mathf.DeltaAngle(c.getCameraHeading(),heading+pose.Yaw),dt,.22f,24));
             ((FollowCamera)c).setWantedDistanceToPivot(TrackingDistance(subject,pose.Distance));
         }
-        var offset=CinemaFraming.ScreenPan(move,motionT,direction,keys.Path);
-        offset.X*=offset.X<0?keys.Left:keys.Right;offset.Along*=offset.Along<0?keys.Left:keys.Right;offset.Y*=keys.Headroom;
+        var offset=PanAt(motionT);
         if(lockShot&&OptionsManager.Instance.CameraShakeEnabled){var shake=CinemaFraming.LockBuffet(move,t);offset.X+=shake.X;offset.Y+=shake.Y;}
         var limit=CinemaFraming.CantLimit(move);offset.Cant=Mathf.Clamp(offset.Cant*keys.Cant,-limit,limit);
         var rangeToSubject=Vector3.Distance(subject.getUnityPosition()+Vector3.up*subject.getCameraPivotHeight(),cam.getCameraUnityPosition());
@@ -138,13 +138,18 @@ internal sealed class CinemaCamera
         pan.Set(offset,offset.Along==0?Vector3.zero:forward*(panLength/Mathf.Max(.001f,rangeToSubject)));
     }
     private static bool IsTracking(string recipe)=>CinemaFraming.IsFollowComposition(recipe);
+    private (float X,float Y,float Along,float Cant) PanAt(float t){var p=CinemaFraming.ScreenPan(move,t,direction,keys.Path);
+        p.X*=p.X<0?keys.Left:keys.Right;p.Along*=p.Along<0?keys.Left:keys.Right;p.Y*=keys.Headroom;return p;}
     private static bool IsShipDetail(string recipe)=>recipe is "hull-close" or "deck-rake";
     private float TrackingDistance(ObjectBase actor,float multiplier){
         if(move=="pair"&&partner!=null&&!partner.IsDestroyed&&!partner.IsDespawned){var span=(partner.getUnityPosition()-actor.getUnityPosition()).magnitude;
             return CinemaFraming.PairDistance(baseDistance,span,multiplier);}
         return (CinemaFraming.UsesSubjectLength(move)?panLength:baseDistance)*multiplier;}
     private (float Yaw,float Pitch,float Distance) FollowingPose(float t){var pose=CinemaFraming.Tracking(move,t,direction,keys.Path);pose.Pitch+=keys.Lift;pose.Distance*=keys.Range;
-        if(lockShot&&subject!=null)pose.Pitch=CinemaFraming.WeaponPitch(pose.Pitch,Mathf.Asin(Mathf.Clamp(subject.transform.forward.y,-1,1))*Mathf.Rad2Deg);return pose;}
+        if(lockShot&&subject!=null){float climb=Mathf.Asin(Mathf.Clamp(subject.transform.forward.y,-1,1))*Mathf.Rad2Deg;
+            if(move=="weapon-chase"){var p=PanAt(t);(pose.Yaw,pose.Pitch)=CinemaFraming.ChaseEye(p.X,p.Y,CameraManager.Main.aspect,climb);}
+            else pose.Pitch=CinemaFraming.WeaponPitch(pose.Pitch,climb);}
+        return pose;}
     private float TrackingBearing(ObjectBase actor)=>CinemaFraming.Bearing(move,cutHeading,TravelYaw(actor));
     private void SetTracking(CameraManager cam,ObjectBase actor,float t){var pose=FollowingPose(t);
         cam.setDistanceToPivot(TrackingDistance(actor,pose.Distance));cam.getCurrentCamera().setPivotAngles(pose.Pitch,TrackingBearing(actor)+pose.Yaw);}
@@ -192,7 +197,7 @@ internal sealed class CinemaCamera
             if((CinemaFraming.IsDeckFollow(move)||move=="approach-left")&&actual is not Aircraft)move="tracking";
             BeginFollow(cam,actual);
         }
-        missileTail.Follow(move=="weapon-chase"?actual as Missile:null);shotTime=0;lens.Cut(move,passSeconds);
+        missileTail.Follow(CinemaFraming.IsWeaponChase(move)?actual as Missile:null);shotTime=0;lens.Cut(move,passSeconds);
         link.Report("shot",epoch,(s is Vehicle?"Identified contact":actual.Name.Value)+" · "+(move=="trail"?"rear-quarter chase":move),subject:id,reason:"applied",id:shot.Id,at:GameTime.missionElapsedTime,actualMove:move);return true;
     }
     private Vector3 DetailAim(ObjectBase actor,float t){var frame=CinemaFraming.ShipDetail(move=="deck-rake",t,direction);
