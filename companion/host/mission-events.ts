@@ -60,6 +60,7 @@ export class MissionEvents {
     }
     if(same&&enabled){
       const tracks=new Map<string,Row>(before.contacts.map((c:Row)=>[c.track_id,c] as const));
+      const destroyed=new Set(s.battlefield_events?.filter((e:Row)=>e.kind==='contact_destroyed').map((e:Row)=>e.track_id));
       for(const c of s.contacts){
         const id=c.track_id,old=tracks.get(id),affiliation=reportedAffiliation(c),identification=reportedIdentification(c);
         const last=this.lastAffiliation.get(id);this.lastAffiliation.set(id,affiliation);
@@ -80,7 +81,7 @@ export class MissionEvents {
           add({kind:usableFix(c)?'target_fix_regained':'target_fix_lost',simulation_s:at,track_id:c.track_id},{plotWake:'task-watch'});
         tracks.delete(c.track_id);
       }
-      if(planned)for(const [id,c] of tracks)if(usableFix(c))add({kind:'target_fix_lost',simulation_s:at,track_id:id},{plotWake:'task-watch'});
+      if(planned)for(const [id,c] of tracks)if(usableFix(c)&&!destroyed.has(id))add({kind:'target_fix_lost',simulation_s:at,track_id:id},{plotWake:'task-watch'});
       const actors=new Map<string,Row>(before.own_units.map((u:Row)=>[u.actor_id,u]));
       for(const u of s.own_units){
         const id=u.actor_id,name=u.identity?.display_name,prior=actors.get(id);

@@ -21,6 +21,7 @@ public sealed class NativeBattlefieldTelemetry
     private readonly NativeAlignmentActivity alignmentActivity;
     private readonly NativeOwnDamage damage;
     private readonly NativeOwnAircraftRange aircraftRange;
+    private readonly NativeUnitLosses losses;
     private readonly Queue<BattlefieldEvent> events=new Queue<BattlefieldEvent>();
     private long sequence;
     private bool eventHookFault;
@@ -58,6 +59,10 @@ public sealed class NativeBattlefieldTelemetry
         alignmentActivity=new NativeAlignmentActivity(game);
         damage=new NativeOwnDamage(game);
         aircraftRange=new NativeOwnAircraftRange(game);
+        losses=new NativeUnitLosses(game,source,value=>{
+            Enqueue(value);
+            if(value.ActorId!=null)PresentationCue?.Invoke(value);
+        });
     }
 
     private static Member Bind(Type type,string field)=>NativePlayerObservationSource.Bind(type,field);
@@ -72,6 +77,7 @@ public sealed class NativeBattlefieldTelemetry
     public void Capture(ObservationEnvelope observation,NativeSurfaceNavigation? navigation=null)
     {
         object? side=source.ControlledSide;if (side==null) return;
+        losses.Capture(observation);
         foreach (var unit in observation.OwnUnits)
         {
             object? actor=source.ResolveControlledActor(observation.SceneGeneration,unit.ActorId);if (actor==null) continue;
@@ -238,7 +244,6 @@ public sealed class NativeBattlefieldTelemetry
         string? owner=source.OwnActorId(launcher.Read(shot));if (owner==null) return;
         string? track=Track(target,side);
         Add("weapon_hit",shot,owner,null,track);
-        if (track!=null) RecordContactDestruction(track,shot,owner);
         if(track!=null)PresentationIntercept?.Invoke(owner,track);
     }
 
@@ -249,18 +254,5 @@ public sealed class NativeBattlefieldTelemetry
         return null;
     }
 
-    private void RecordContactDestruction(string track,object? shot=null,string? owner=null)
-    {
-        foreach (var e in events) if (e.TrackId==track && e.Kind=="contact_destroyed") return;
-        Add("contact_destroyed",shot,owner,null,track);
-    }
-
-    public void RecordDestruction(object target)
-    {
-        object? side=source.ControlledSide;if (side==null) return;
-        string? actor=source.OwnActorId(target);if (actor!=null) {Add("own_unit_destroyed",null,null,actor,null);return;}
-        string? track=Track(target,side);if (track==null) return;
-        foreach (var e in events)
-            if (e.TrackId==track && e.Kind=="weapon_hit") {RecordContactDestruction(track);return;}
-    }
+    public void RecordDestruction(object target)=>losses.Observe(target);
 }

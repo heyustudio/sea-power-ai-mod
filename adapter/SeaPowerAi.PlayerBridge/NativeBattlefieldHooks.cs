@@ -37,7 +37,7 @@ internal sealed class NativeBattlefieldHooks
         samed=Require(reports,"RecordWeaponSamed");ciwsed=Require(reports,"RecordWeaponCiwsed");failure=Require(reports,"RecordWeaponFailure");
         var blast=game.GetType("SeaPower.Blastzone",true)!;
         blastHit=Require(blast,"OnHitUnit");intercept=Require(blast,"OnHitWeapon");
-        destruction=Require(game.GetType("SeaPower.ObjectBase",true)!,"destroyObject");
+        destruction=Require(game.GetType("SeaPower.ObjectBase",true)!,"set_IsDestroyed");
         sonobuoyDeployment=Require(game.GetType("SeaPower.Bomb",true)!,"DeploySonobuoy");
         var waypoint=game.GetType("SeaPower.GoToWaypointTask",true)!;var relative=game.GetType("SeaPower.GoToRelativePoint",true)!;
         waypointFinish=Require(waypoint,"OnFinished");waypointUpdate=Require(waypoint,"OnUpdate");
@@ -71,7 +71,7 @@ internal sealed class NativeBattlefieldHooks
             HookPlayerThreatAlerts();
             // Harmony shares __state only between prefix/postfix on the same declaring type.
             Hook(intercept,nameof(BeforeIntercept),true);Hook(intercept,nameof(OnIntercept));
-            Hook(destruction,nameof(OnDestruction),true);
+            Hook(destruction,nameof(OnDestruction));
             Hook(samed,nameof(OnOwnIntercepted));Hook(ciwsed,nameof(OnOwnIntercepted));Hook(failure,nameof(OnWeaponFailure));
             Hook(sonobuoyDeployment,nameof(BeforeSonobuoyDeployment),true);Hook(sonobuoyDeployment,nameof(OnSonobuoyDeployment));
             Hook(waypointFinish,nameof(BeforeWaypointFinish),true);
@@ -217,9 +217,8 @@ internal sealed class NativeBattlefieldHooks
     }
     private static void AfterTakeoffExit((NativeBattlefieldHooks Hooks,NativeTakeoffObservation.Start Start)? __state)
     {if(__state is { } entry)TryOne(entry.Hooks,h=>{if(h.takeoffs?.After(entry.Start) is { } e)h.telemetry?.RecordAircraftTakeoff(e.Actor,e.Deck);});}
-    private static void OnDestruction(object __instance,object __2)=>Try(h=>{
-        if (__2.ToString()=="Destroyed") h.telemetry?.RecordDestruction(__instance);
-    });
+    private static void OnDestruction(object __instance,bool __0)
+    {if(__0)Try(h=>h.telemetry?.RecordDestruction(__instance));}
     private static void OnPopup(object __0,object __result)=>Try(h=>{
         var report=h.popup.ReadReport(__0);
         if (report==null) return;

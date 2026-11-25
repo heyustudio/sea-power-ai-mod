@@ -514,6 +514,20 @@
   ],
   "native_events": [
     {
+      "id": "own_unit_destroyed", "title": "Own unit destroyed",
+      "trigger": "An owned unit has the stock Destroyed flag. The event names the unit and retires it from the active roster.",
+      "source": "ObjectBase.IsDestroyed on the controlled roster",
+      "routing": "Wakes the unit's task commander and Theater.",
+      "camera": "Can cue the stock unit loss in Cinematic mode."
+    },
+    {
+      "id": "contact_destroyed", "title": "Plotted unit destroyed",
+      "trigger": "A unit admitted to the side plot has the stock Destroyed flag. A dormant track, lost fix or hit alone is not destruction.",
+      "source": "MapContactVisuals.Classify uses ObjectBase.IsDestroyed",
+      "routing": "Wakes commanders using or watching the exact track; available in the next side report.",
+      "camera": "The loss can cue the player-side director if the subject is still available."
+    },
+    {
       "id": "own_unit_missile_inbound", "title": "Missile inbound",
       "trigger": "Sea Power raises its stock missile warning for a controlled unit, before any confirmed hit. The event names the threatened unit, not the launcher or missile track.",
       "source": "ObjectBase.RaiseMissileAlert and its Aircraft and Vessel overrides",

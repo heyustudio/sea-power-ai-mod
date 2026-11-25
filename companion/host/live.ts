@@ -308,6 +308,10 @@ export class LiveSession extends EventEmitter{
     if(!this.snapshot)return Promise.resolve(undefined);
     return this.readReference(session,{terrain_center:center,terrain_spacing_nmi:spacing_nmi,scene_generation:this.snapshot.scene_generation},'terrain_map','sampled-v1',5000);
   }
+  engagementRange(session:string,actor:string,weapon:string,track:string):Promise<Row|undefined>{
+    if(!this.snapshot)return Promise.resolve(undefined);
+    return this.readReference(session,{range_actor_id:actor,range_weapon_id:weapon,range_track_id:track,scene_generation:this.snapshot.scene_generation},'engagement_range','native-hover-v1',2000);
+  }
   private readReference(session:string,q:Row,code:string,version:string,timeout:number):Promise<Row|undefined>{
     const wire=this.wire;if(!wire||!this.profile?.native_settings?.some((s:Row)=>s.code===code&&s.known===true&&s.value===version))return Promise.resolve(undefined);
     if(this.referenceQueued>=8)return Promise.resolve({status:code==='terrain_map'?'terrain_busy':'reference_busy'});

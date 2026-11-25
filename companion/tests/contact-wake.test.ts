@@ -49,3 +49,19 @@ test('exact watched tracks still wake outside the bubble or with a bearing only'
     ['contact_changed','distant'],['contact_changed','bearing'],
   ]);
 });
+
+test('a confirmed loss wakes its task and goes into Theater’s next report without a duplicate lost-fix notice',()=>{
+  const events=new MissionEvents(),first={session_id:'link',scene_generation:1,simulation_s:1,
+    own_units:[{...unit('leader',0),tactical_state:{activity_target_track_id:'confirmed'}}],
+    contacts:[contact('confirmed',1,3,3),contact('unconfirmed',2,3,3)]};
+  events.observe(first,true,true);
+  const destroyed={sequence:1,kind:'contact_destroyed',simulation_s:1.9,track_id:'confirmed',label:'Osa'};
+  const after={...first,simulation_s:2,contacts:[],battlefield_events:[destroyed]};
+  events.observe(after,true,true);
+  assert.deepEqual(events.pending(0,()=>false,true),{immediate:[],deferred:[destroyed]});
+  assert.deepEqual(events.since(0,()=>true,false,new Set(['confirmed','unconfirmed'])).map(e=>[e.kind,e.track_id]),[
+    ['target_fix_lost','unconfirmed'],['contact_destroyed','confirmed'],
+  ]);
+  const cursor=events.cursor;events.observe({...after,simulation_s:3},true,true);
+  assert.deepEqual(events.since(cursor,()=>true,true),[]);
+});
