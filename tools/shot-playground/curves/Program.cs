@@ -17,7 +17,7 @@ var details=new[]{"hull-close","deck-rake"}.ToDictionary(m=>m,m=>{bool deck=m=="
     return new {p.Ahead,p.Across,p.Height,p.LookHeight,aim=Sample(t=>CinemaFraming.ShipDetail(deck,t,1).LookAhead)};});
 var passes=new Dictionary<string,object>();
 var pans=moves.Where(m=>m!="aftermath").ToDictionary(m=>m,m=>Enumerable.Range(0,CinemaFraming.MotionVariants).Select(take=>
-    new[]{1,-1}.Select(side=>Enumerable.Range(0,91).Select(i=>{var p=CinemaFraming.ScreenPan(m,i*.2f,side,take);
+    new[]{1,-1}.Select(side=>Enumerable.Range(0,5*(m=="weapon-chase"?CinemaFraming.MotionPeriod:18)+1).Select(i=>{var p=CinemaFraming.ScreenPan(m,i*.2f,side,take);
         return new[]{MathF.Round(p.X,5),MathF.Round(p.Y,5),MathF.Round(p.Along,5),MathF.Round(p.Cant,4)};}).ToArray()).ToArray()).ToArray());
 foreach(bool air in new[]{false,true}){
     var placement=new SortedDictionary<int,float[]>();
@@ -29,4 +29,5 @@ foreach(bool air in new[]{false,true}){
 Directory.CreateDirectory(Path.GetDirectoryName(args[0])!);
 var shakeGain=Enumerable.Range(0,106).Select(f=>CinemaFraming.ShakeGain(f)).ToArray();
 var flybyPan=new {yaw=CinemaFraming.AirPanSpeed,pitch=CinemaFraming.AirPitchSpeed,acceleration=CinemaFraming.AirPanAcceleration,response=CinemaFraming.AirPanResponse};
-File.WriteAllText(args[0],JsonSerializer.Serialize(new {step=.2,poses,pans,flybyPan,holdBearing=moves.Where(CinemaFraming.HoldsBearing),cantLimit=moves.ToDictionary(m=>m,CinemaFraming.CantLimit),motionLead=CinemaFraming.MotionLead,motionPeriod=CinemaFraming.MotionPeriod,pairReach=CinemaFraming.PairReach,pairStandoff=CinemaFraming.PairStandoff,lenses,passes,details,shakeGain,lengthScaled=moves.Where(CinemaFraming.UsesSubjectLength),detailTravel=CinemaFraming.DetailTravelPerSecond,detailClearance=CinemaFraming.DetailClearance}));
+var actionChase=new {maxLengths=CinemaFraming.ActionMaxLengths,x=CinemaFraming.ActionPanX,y=CinemaFraming.ActionPanY,waterClearance=CinemaFraming.ChaseWaterClearanceM};
+File.WriteAllText(args[0],JsonSerializer.Serialize(new {step=.2,poses,pans,flybyPan,actionChase,holdBearing=moves.Where(CinemaFraming.HoldsBearing),cantLimit=moves.ToDictionary(m=>m,CinemaFraming.CantLimit),motionLead=CinemaFraming.MotionLead,motionPeriod=CinemaFraming.MotionPeriod,pairReach=CinemaFraming.PairReach,pairStandoff=CinemaFraming.PairStandoff,lenses,passes,details,shakeGain,lengthScaled=moves.Where(CinemaFraming.UsesSubjectLength),detailTravel=CinemaFraming.DetailTravelPerSecond,detailClearance=CinemaFraming.DetailClearance}));
