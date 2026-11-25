@@ -1,7 +1,8 @@
 import {createMemo,For,Show} from 'solid-js';
 import {X} from 'lucide-solid';
-import {ntdsGlyph} from '../shared/ntds.ts';
+import {ntdsGlyph,symbolLabel} from '../shared/ntds.ts';
 import type {Plot} from '../shared/replay.ts';
+import type {CommanderSide} from '../shared/settings.ts';
 import type {UnitInventory} from '../shared/unit-inventory.ts';
 import {IconButton} from './IconButton.tsx';
 
@@ -28,7 +29,7 @@ function InventoryDetails(props:{inventory:UnitInventory}){
   </details>;
 }
 
-export function TrackCard(props:{track:Plot;inventory?:UnitInventory;commander?:string;timeLabel?:string;truth:boolean;onClose:()=>void}){
+export function TrackCard(props:{track:Plot;inventory?:UnitInventory;commander?:string;timeLabel?:string;side:CommanderSide;truth:boolean;onClose:()=>void}){
   const t=()=>props.track;
   const facts=createMemo(()=>{
     const {kind,domain,heading,position,bearing,details:d}=t();
@@ -46,12 +47,12 @@ export function TrackCard(props:{track:Plot;inventory?:UnitInventory;commander?:
   });
   return <section class="object track-card" aria-label="Selected track">
     <header><i class="track-card-glyph" aria-hidden="true" style={{color:t().color}}>{ntdsGlyph(t().domain,t().affiliation,undefined,t().commandShip)}</i>
-      <div><h2>{t().label}</h2><small>{[t().commandShip?'Surface formation leader':domains[t().domain],t().details?.classLabel,t().kind==='Contact'?humanize(t().affiliation):undefined].filter(Boolean).join(' · ')}</small></div>
+      <div><h2>{t().label}</h2><small>{[t().commandShip?'Surface formation leader':domains[t().domain],t().details?.classLabel,symbolLabel(t().affiliation,props.truth)].filter(Boolean).join(' · ')}</small></div>
       <IconButton label="Dismiss track details" onClick={props.onClose}><X/></IconButton>
     </header>
     <Show when={facts().length}><dl class="fact-list"><For each={facts()}>{([label,value])=><div><dt>{label}</dt><dd>{value}</dd></div>}</For></dl></Show>
     <Show when={t().details?.effects?.length}><p class="track-effects">{t().details!.effects!.map(humanize).join(' · ')}</p></Show>
     <Show when={props.inventory}>{inventory=><InventoryDetails inventory={inventory()}/>}</Show>
-    <footer class="track-source">{props.truth?'Tacview recording':'Player snapshot'}<Show when={props.timeLabel}> · <time>{props.timeLabel}</time></Show>{t().details?.courseSource?` · ${t().details!.courseSource}`:''}</footer>
+    <footer class="track-source">{props.truth?'Tacview recording':props.side==='opponent'?'Opponent snapshot':'Player snapshot'}<Show when={props.timeLabel}> · <time>{props.timeLabel}</time></Show>{t().details?.courseSource?` · ${t().details!.courseSource}`:''}</footer>
   </section>;
 }

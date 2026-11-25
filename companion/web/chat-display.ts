@@ -3,10 +3,12 @@ import type {Row} from '../shared/replay.ts';
 import {receiptLabel,toolTitle} from '../shared/feed-display.ts';
 
 const taskPalette=['#96bcff','#b9a0ed','#98dbea','#a6a7ff','#bacddd','#78b5de'];
-export function taskFeedColors(threads:Iterable<string>){
+const opponentPalette=['#ffaaa2','#df8baf','#e9a289','#f38c9a','#f0bab1','#e6a1a1'];
+export function taskFeedColors(threads:Iterable<string>,opposing=false){
+  const palette=opposing?opponentPalette:taskPalette;
   const colors=new Map<string,string>();
   for(const name of threads)if(name&&name!=='Theater'&&name!=='Unknown recipient'&&!colors.has(name))
-    colors.set(name,taskPalette[colors.size%taskPalette.length]);
+    colors.set(name,palette[colors.size%palette.length]);
   return colors;
 }
 
@@ -30,6 +32,14 @@ export function reviewText(text:string){
   const split=text.indexOf('\n');
   if(split>=0){try{const packet=JSON.parse(text.slice(split+1));if(packet&&typeof packet==='object'&&!Array.isArray(packet))return {heading:text.slice(0,split),packet:packet as Row};}catch{/* Display original as text. */}}
   return {heading:text};
+}
+
+export function messagePreview(text:string){
+  const excerpt=text.slice(0,480).split('\n',7).slice(0,6).join('\n');
+  if(excerpt.length===text.length)return {text,truncated:false};
+  // Avoid cutting through ordinary words, but still cap long unbroken strings.
+  const cut=excerpt.length===480&&/\S/.test(text[480])?excerpt.search(/\s+\S*$/):-1;
+  return {text:(cut>=416?excerpt.slice(0,cut):excerpt).trimEnd()+'…',truncated:true};
 }
 
 export function eventFact(event:Row){

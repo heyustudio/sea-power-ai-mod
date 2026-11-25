@@ -1,5 +1,7 @@
 @font-face{font-family:'NTDS Icons';src:url('/fonts/ntds/ntds_icons.woff2') format('woff2');font-style:normal;font-weight:400;font-display:swap}
-.track b,.symbol-key i,.track-card-glyph{font:normal 400 16px/1 'NTDS Icons';font-synthesis:none;letter-spacing:0}
+.track b,.symbol-key i,.track-card-glyph,.side-icon{font:normal 400 16px/1 'NTDS Icons';font-synthesis:none;letter-spacing:0}
+/* The surface glyphs sit 2px above the center of the font box at UI size. */
+.side-icon{display:inline-block;flex:none;color:var(--side-ink);text-align:center;transform:translateY(2px)}
 .track b{display:block;min-width:16px;pointer-events:none}
 .track-card-glyph{font-size:20px}
 .symbol-key{position:absolute;right:.7rem;top:.75rem;margin:0;z-index:1}

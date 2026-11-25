@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import type {ChatLine} from '../shared/chat.ts';
-import {activity,eventFact,reviewText} from '../web/chat-display.ts';
+import {structuredPrompt,type ChatLine} from '../shared/chat.ts';
+import {activity,eventFact,messagePreview,reviewText} from '../web/chat-display.ts';
+import {indexTrace} from '../shared/replay.ts';
 
 const prompt:ChatLine={event:'agent_prompt',thread:'Theater',session:'fixture',simulation_s:74,text:'Check the current report.\n{"scheduled_review_due":false}'};
 
@@ -22,4 +23,25 @@ test('event disclosures use recorded facts and keep unfamiliar input text intact
   assert.deepEqual(display?.events?.map(eventFact),[{title:'Objective changed',subject:'Survey harbor',change:'complete',at:74,body:undefined}]);
   assert.deepEqual(reviewText(prompt.text),{heading:'Check the current report.',packet:{scheduled_review_due:false}});
   assert.deepEqual(reviewText('An older input\nthat is not a packet'),{heading:'An older input\nthat is not a packet'});
+});
+
+test('known assignment and analysis packets have readable fields and replay previews',async()=>{
+  const assignment={...prompt,data:{sender:'Theater'},text:JSON.stringify({from:'Theater',assignment:{name:'Survey',order:'Log the next report.',actors:['a']},battlefield_baseline:{large:'packet'}})};
+  const analysis={...prompt,data:{sender:'Analysis worker'},text:JSON.stringify({job_id:'job',question:'Has the report arrived?',result:'Not yet.'})};
+  assert.deepEqual(structuredPrompt(assignment),{kind:'assignment',order:'Log the next report.',actors:['a']});
+  assert.deepEqual(structuredPrompt(analysis),{kind:'analysis',question:'Has the report arrived?',result:'Not yet.'});
+  assert.equal(structuredPrompt({...assignment,data:{sender:'Operator'}}),undefined);
+  assert.equal(structuredPrompt({...analysis,event:'agent_partial'}),undefined);
+  assert.equal(structuredPrompt({...analysis,text:'{"job_id":'}),undefined);
+  const trace=await indexTrace(new Blob([assignment,analysis].map(line=>JSON.stringify(line)+'\n')));
+  assert.deepEqual(trace.marks.map(m=>m.preview),['Assignment update','Analysis result']);
+});
+
+test('short and in-progress prose stays intact; large paragraphs and lists get bounded previews',()=>{
+  const short='A first paragraph.\n\n- One item\n- Another item';
+  assert.deepEqual(messagePreview(short),{text:short,truncated:false});
+  const long='Latest report: '.repeat(60),condensed=messagePreview(long);
+  assert.ok(condensed.truncated&&condensed.text.length<=481);
+  assert.match(condensed.text,/report:…$/);
+  assert.deepEqual(messagePreview('1\n2\n3\n4\n5\n6\n7'),{text:'1\n2\n3\n4\n5\n6…',truncated:true});
 });

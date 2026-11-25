@@ -1,10 +1,10 @@
-import type {Settings} from '../shared/settings.ts';
+import type {SideSettings} from '../shared/settings.ts';
 
 export type SaveStatus='saved'|'saving'|'error';
 
-/** The API replaces both profiles at once. Keep one write in flight and send only the latest pending edit. */
-export function profileAutoSave(write:(settings:Settings)=>Promise<void>,status:(status:SaveStatus)=>void){
-  let pending:Settings|undefined,running=false;
+/** Save both sides together. Keep one write in flight and send only the latest pending edit. */
+export function profileAutoSave(write:(settings:SideSettings)=>Promise<void>,status:(status:SaveStatus)=>void){
+  let pending:SideSettings|undefined,running=false;
   async function flush(){
     if(running||!pending)return;
     running=true;status('saving');
@@ -16,5 +16,5 @@ export function profileAutoSave(write:(settings:Settings)=>Promise<void>,status:
       status('saved');
     }finally{running=false;}
   }
-  return {update(settings:Settings){pending=settings;return flush();},retry:flush};
+  return {update(settings:SideSettings){pending=settings;return flush();},retry:flush};
 }

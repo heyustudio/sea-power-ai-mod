@@ -1,6 +1,7 @@
 // Recorded data is never a source of live agent knowledge. Keep archive formats at this boundary.
-import {reportedDomain,weaponDomain,type Domain,type Affiliation} from './ntds.ts';
-import {peerMessageKey,promptKey,receivedPeerText,replyTitle,type PromptPlacement} from './chat.ts';
+import {reportedDomain,sideAffiliation,sideColors,weaponDomain,type Domain,type Affiliation} from './ntds.ts';
+import type {CommanderSide} from './settings.ts';
+import {chatActorLabel,peerMessageKey,promptKey,receivedPeerText,replyTitle,structuredPrompt,type PromptPlacement} from './chat.ts';
 import {orderSummary,orderTitle,receiptLabel,toolTitle} from './feed-display.ts';
 import {ownershipUpdate,type Ownership} from './ownership.ts';
 import {ContactMotionHistory,displayContactMotion,estimatedContactMotions,type DisplayMotion} from './contact-motion.ts';
@@ -16,14 +17,17 @@ export type OrderUpdate={time:number;label:string;offset:number;length:number};
 export type Mark = { time: number; scene: number; label: string; kind: string; offset: number; length: number; thread: string; preview?:string; peerText?:string; placements?:PlacementChange[];updates?:OrderUpdate[] };
 export type Snapshot = Pick<Mark, 'time'|'scene'|'offset'|'length'> & {motions?:Record<string,DisplayMotion>};
 type RecordedMission=MissionBriefing & {title?:string};
-export type Trace = { snapshots: Snapshot[]; marks: Mark[]; ownership:{time:number;scene:number;owners:Ownership}[]; clocks:Record<number,ClockChange[]>; missions:Record<number,RecordedMission>; skipped: number; end: number; scenes: number[] };
+export type Trace = { snapshots: Snapshot[]; marks: Mark[]; ownership:{time:number;scene:number;owners:Ownership}[]; clocks:Record<number,ClockChange[]>; missions:Record<number,RecordedMission>; skipped: number; end: number; scenes: number[]; side?:CommanderSide };
+export type SavedRecording={id:string;created:number;title:string;player?:string;opponent?:string};
 
-export function replayOpening(trace?:Trace,tacviewStart?:number){
+export function replayOpening(trace?:Trace,tacviewStart?:number,resumeAt?:number){
   // Start on the first frame of the default map source, not the earliest timestamp across both sources.
   const snapshot=trace?.snapshots[0],mark=trace?.marks[0];
   const source=snapshot||tacviewStart===undefined?'snapshot':'tacview';
-  return {source,scene:snapshot?.scene??mark?.scene??0,
-    time:snapshot?.time??tacviewStart??mark?.time??0,
+  const first=snapshot?.time??tacviewStart??mark?.time??0;
+  const resume=resumeAt!==undefined&&Number.isFinite(resumeAt);
+  const time=snapshot&&resume?Math.max(first,Math.min(resumeAt,trace!.end)):first;
+  return {source,scene:(resume&&trace?at(trace.snapshots,time)?.scene:undefined)??snapshot?.scene??mark?.scene??0,time,
     start:Math.min(snapshot?.time??Infinity,mark?.time??Infinity,tacviewStart??Infinity)} as const;
 }
 
@@ -65,6 +69,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
   let actors=new Map<string,string>(),contacts=new Map<string,string>();
   const motion=new ContactMotionHistory();
   let scene = 0, clock = 0, end = 0, skipped = 0;
+  let side:CommanderSide|undefined;
   for await (const [line, offset, length] of lines(blob)) {
     if (!line.trim()) continue;
     let row: Row; try { row = JSON.parse(line); } catch { skipped++; motion.clear(); continue; }
@@ -96,6 +101,8 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
       clock = time; scenes.add(scene); snapshots.push({time, scene, offset, length,motions});
     } else {
       if(row.event==='companion_session'||row.event==='companion_reattach'){
+        if(row.control_role==='player'||row.control_role==='opponent')side??=row.control_role;
+        else if(row.title==='Opposing side')side??='opponent';
         nextMission={};for(const key of ['title','description','briefing'] as const)
           if(typeof row[key]==='string'&&row[key].trim())nextMission[key]=row[key].trim();
       }
@@ -106,7 +113,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
       const label = kind === 'receipt' ? `${actors.get(feedback.actor_id)??'Game bridge'} · ${receiptLabel(feedback)}` :
         kind === 'command' ? orderTitle(row.command,row.actor_name??actors.get(row.command.actor_id)) :
         kind === 'agent_tool' ? toolTitle(row,row.actor_name??actors.get(row.data?.requested?.actor_id??row.data?.actor_id))! :
-        kind === 'agent_prompt' ? `${typeof row.data?.sender==='string'&&row.data.sender.trim()?row.data.sender:'Unknown sender'} → ${thread}` : String(kind).replaceAll('_',' ');
+        kind === 'agent_prompt' ? `${typeof row.data?.sender==='string'&&row.data.sender.trim()?chatActorLabel(row.data.sender):'Unknown sender'} → ${thread}` : String(kind).replaceAll('_',' ');
       if(row.event==='commander_ownership')authoritative=true;
       if(!authoritative||row.event==='commander_ownership'){
         const next=ownershipUpdate(owners,row);
@@ -114,7 +121,8 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
       }
       if(row.event==='commander_ownership'||row.event==='cinematic_director')continue; // Spectator diagnostics do not belong in the commander feed.
       const text=typeof row.text==='string'&&['agent_prompt','agent_reply','agent_failure'].includes(kind)?row.text:undefined;
-      const preview=text?.startsWith('{"from":"Theater","assignment":')?'Assignment update':text?.split('\n',1)[0].slice(0,200);
+      const packet=structuredPrompt(row);
+      const preview=packet?.kind==='assignment'?'Assignment update':packet?.kind==='analysis'?'Analysis result':text?.split('\n',1)[0].slice(0,200);
       const mark:Mark={time,scene,offset,length,kind,label,thread,preview};
       if(kind==='command'){
         mark.preview=orderSummary(row.command,id=>contacts.get(id));
@@ -157,7 +165,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
   timeline.sort((a,b)=>a.time-b.time||a.offset-b.offset);
   // Assignment receipts may share the exact same timestamp; keep append order for ties.
   ownership.sort((a,b)=>a.time-b.time);
-  return {snapshots, marks:timeline, ownership, clocks, missions, scenes:[...scenes], skipped, end};
+  return {snapshots, marks:timeline, ownership, clocks, missions, scenes:[...scenes], skipped, end, side};
 }
 function commandKey(c:Row,scene:number){return JSON.stringify([c.session_id??'',c.scene_generation??scene,c.command_id]);}
 export async function original(blob: Blob, r: Pick<Snapshot, 'offset'|'length'>): Promise<Row> {
@@ -177,17 +185,19 @@ export function nearest<T extends {time:number}>(rows:T[],time:number):T|undefin
 }
 function coord(v?: Row): Coord|undefined { return v && Number.isFinite(v.longitude_deg) && Number.isFinite(v.latitude_deg) ? [v.longitude_deg,v.latitude_deg] : undefined; }
 const feet=(metres:unknown)=>typeof metres==='number'&&Number.isFinite(metres)?metres/0.3048:undefined;
-export const colors = {unknown:'#e9cd71', hostile:'#ff928d', neutral:'#89dbac', friendly:'#87c7f5'};
-export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>): Plot[] {
+export const colors = {unknown:'#e9cd71', hostile:sideColors.opponent, neutral:'#89dbac', friendly:sideColors.player};
+export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>,side:CommanderSide='player'): Plot[] {
+  // Snapshots report affiliation relative to their observer. The chart keeps colors fixed by side.
+  const own=sideAffiliation(side),other=sideAffiliation(side==='player'?'opponent':'player');
   const units: Plot[] = (row.own_units ?? []).map((u:Row) => ({id:u.actor_id,identity:u.identity?.display_name, label:u.identity?.display_name || u.actor_id,
-    color:colors.friendly, kind:'Owned', affiliation:'friendly',domain:(['unknown','surface','submarine','aircraft','helicopter','land'] as const)[u.kind]??'unknown',position:coord(u.position), heading:u.tactical_state?.heading_deg,
+    color:colors[own], kind:'Owned', affiliation:own,domain:(['unknown','surface','submarine','aircraft','helicopter','land'] as const)[u.kind]??'unknown',position:coord(u.position), heading:u.tactical_state?.heading_deg,
     commandShip:u.kind===1&&u.formation_control===2,
     details:{classLabel:u.identity?.class_label,speedKnots:u.speed_knots,heightFt:feet(u.tactical_state?.height_m),
       activity:u.platform_controls?.activity??u.tactical_state?.activity,damage:u.tactical_state?.damage_state,effects:u.tactical_state?.critical_effects},
     route:(u.platform_controls?.waypoints ?? []).map(coord).filter(Boolean)}));
   const owned = new Map(units.map(u => [u.id,u.position]));
   for (const c of row.contacts ?? []) {
-    const affiliation=(['unknown','friendly','neutral','hostile'] as const)[c.affiliation]??'unknown';
+    const affiliation=(['unknown',own,'neutral',other] as const)[c.affiliation]??'unknown';
     const p: Plot = {id:c.track_id,label:c.details?.class_label || c.classification?.label || c.track_id,kind:'Contact',affiliation,domain:reportedDomain(c.details?.reported_type),color:colors[affiliation],
       details:{classLabel:c.classification?.detail_label,...(motions&&Object.hasOwn(motions,c.track_id)?motions[c.track_id]:displayContactMotion(c)),heightFt:c.details?.reported_height_ft,ageS:c.age_sim_s}};
     if (c.location_kind===1) {
@@ -209,7 +219,7 @@ export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>): Pl
   for (const shot of row.own_weapons_in_flight ?? []) {
     const position=coord(shot.position);if(!position||!shot.shot_id)continue;
     const domain=weaponDomain(shot.weapon_domain,shot.weapon_type);
-    units.push({id:shot.shot_id,actorId:shot.launcher_id,label:shot.name||shot.shot_id,kind:'Owned weapon',domain,affiliation:'friendly',color:colors.friendly,position,heading:shot.heading_deg,
+    units.push({id:shot.shot_id,actorId:shot.launcher_id,label:shot.name||shot.shot_id,kind:'Owned weapon',domain,affiliation:own,color:colors[own],position,heading:shot.heading_deg,
       details:{speedKnots:shot.speed_knots,heightFt:feet(shot.height_m)}});
   }
   return units;

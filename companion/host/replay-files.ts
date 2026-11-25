@@ -1,10 +1,65 @@
-import {open,readdir,lstat} from 'node:fs/promises';
+import {open,readdir,lstat,writeFile,readFile} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {createInterface} from 'node:readline';
 import {join} from 'node:path';
+import type {SavedRecording} from '../shared/replay.ts';
 
 const stockName=/^\d{4}-\d{2}-\d{2}_tacview(?:_\d+)?\.acmi$/i;
 const maxOpeningDelayMs=180_000;
+const captureId=/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
+type CaptureOpening={id:string;created:number;title?:string;opponent:boolean;opened?:number;clock?:number;linkedPlayer?:string};
+
+/** Record an observed pairing without rewriting either capture. */
+export async function linkRecordingSides(dir:string,player:string,opponent:string){
+  if(player===opponent||!captureId.test(player)||!captureId.test(opponent))return;
+  await writeFile(join(dir,opponent+'.player'),player+'\n',{flag:'wx',mode:0o600}).catch(e=>{if(e.code!=='EEXIST')throw e;});
+}
+
+/** Index only the beginning of each capture; the full recording may be gigabytes. */
+export async function listRecordings(dir:string):Promise<SavedRecording[]>{
+  const entries=await readdir(dir,{withFileTypes:true}).catch(()=>[]);
+  const captures=(await Promise.all(entries.filter(e=>e.isFile()&&e.name.endsWith('.jsonl')&&captureId.test(e.name.slice(0,-6))).map(async e=>{
+    const file=join(dir,e.name);
+    try{
+      const info=await lstat(file);if(!info.isFile())return;
+      const fd=await open(file,'r');let prefix:string;
+      try{const buffer=Buffer.alloc(64*1024),{bytesRead}=await fd.read(buffer);prefix=buffer.toString('utf8',0,bytesRead);}finally{await fd.close();}
+      const capture:CaptureOpening={id:e.name.slice(0,-6),created:info.birthtimeMs||info.mtimeMs,opponent:false};
+      const lines=prefix.slice(0,prefix.lastIndexOf('\n')).split('\n',6);
+      for(const line of lines){
+        try{
+          const row=JSON.parse(line);
+          if(row.event==='companion_session'||row.event==='companion_reattach'){
+            capture.opponent=row.control_role==='opponent'||row.title==='Opposing side';
+            if(typeof row.title==='string'&&row.title.trim()&&row.title!=='Opposing side')capture.title=row.title.trim().slice(0,200);
+            if(Number.isFinite(row.simulation_s))capture.opened=row.simulation_s;
+          }
+          if(Number.isFinite(row.snapshot_sequence)){
+            if(Number.isFinite(row.mission_clock?.zulu_at_zero_s))capture.clock=row.mission_clock.zulu_at_zero_s;
+            break;
+          }
+        }catch{/* Skip a partial or older unrecognized opening. */}
+      }
+      if(capture.opponent){
+        const path=join(dir,capture.id+'.player'),link=await lstat(path).catch(()=>undefined);
+        if(link?.isFile()&&link.size<=40){const peer=await readFile(path,'utf8').catch(()=>undefined);if(peer&&captureId.test(peer.trim()))capture.linkedPlayer=peer.trim();}
+      }
+      return capture;
+    }catch{return undefined;}
+  }))).filter((r):r is CaptureOpening=>!!r);
+  const players=captures.filter(c=>!c.opponent),opponents=captures.filter(c=>c.opponent);
+  const groups=new Map(players.map(c=>[c.id,{id:c.id,created:c.created,title:c.title??'Untitled recording',player:c.id} as SavedRecording]));
+  const legacyMatch=(p:CaptureOpening,o:CaptureOpening)=>p.clock!==undefined&&p.opened!==undefined&&p.clock===o.clock&&p.opened===o.opened&&
+    Math.abs(p.created-o.created)<2000&&(!p.title||!o.title||p.title===o.title);
+  for(const c of [...opponents.filter(o=>o.linkedPlayer),...opponents.filter(o=>!o.linkedPlayer)]){
+    const candidates=c.linkedPlayer?[]:players.filter(p=>legacyMatch(p,c));
+    const legacy=candidates.length===1&&opponents.filter(o=>!o.linkedPlayer&&legacyMatch(candidates[0],o)).length===1?candidates[0].id:undefined;
+    const group=groups.get(c.linkedPlayer??legacy??'');
+    if(group&&!group.opponent){group.opponent=c.id;if(group.title==='Untitled recording'&&c.title)group.title=c.title;}
+    else groups.set(c.id,{id:c.id,created:c.created,title:c.title??'Untitled recording',opponent:c.id});
+  }
+  return [...groups.values()].sort((a,b)=>b.created-a.created);
+}
 
 /** Captures don't record an association. Only pair a unique stock recording whose
  * header and write window overlap the opening of this capture. Never use suffix order. */

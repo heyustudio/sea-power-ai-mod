@@ -3,8 +3,10 @@ import {readAcmi,acmiPlot,type Recording} from '../shared/acmi.ts';
 import type {ChatLine} from '../shared/chat.ts';
 import {unitInventory} from '../shared/unit-inventory.ts';
 import type {Row,Plot} from '../shared/replay.ts';
+import type {CommanderSide} from '../shared/settings.ts';
 
 let trace:Trace|undefined, blob:Blob|undefined, recording:Recording|undefined;
+let side:CommanderSide='player';
 const snapshots=new Map<number,Snapshot[]>(),owners=new Map<number,Trace['ownership']>();
 let cachedFrame:Snapshot|undefined,cachedRead:Promise<{row:Row;plots:Plot[]}>|undefined;
 async function captureFile(url:string,optional=false){
@@ -40,16 +42,17 @@ self.onmessage=async({data:d})=>{try{
       catch(e){if(!d.trace&&!d.capture)throw e;return 'Tacview could not be opened';}
     };
     const [,warning]=await Promise.all([loadTrace(),loadTacview()]);
+    side=d.side??trace?.side??'player';
     const logs=[];for(const f of d.logs??[])logs.push(...logEntries(await f.text()));
     self.postMessage({type:'opened',marks:trace?.marks??[],scenes:trace?.scenes??[],clocks:trace?.clocks??{},missions:trace?.missions??{},tacviewClock:recording?.clock,skipped:trace?.skipped??0,snapshotCount:trace?.snapshots.length??0,
-      acmiCount:recording?.tracks.size??0,opening:replayOpening(trace,recording?.start),
+       acmiCount:recording?.tracks.size??0,opening:replayOpening(trace,recording?.start,d.resumeAt),side,
       end:Math.max(trace?.end??0,recording?.end??0),logs,warning});
   }else if(d.type==='attach-tacview'){
     const next=await readAcmi(d.file);recording=next;
     self.postMessage({type:'attached-tacview',acmiCount:next.tracks.size,start:next.start,end:next.end,tacviewClock:next.clock});
   }else if(d.type==='seek'){
     const frame=at(snapshots.get(d.scene)??[],d.time);
-    if(frame!==cachedFrame){cachedFrame=frame;cachedRead=frame&&blob?original(blob,frame).then(row=>({row,plots:snapshotPlot(row,frame.motions)})):undefined;}
+    if(frame!==cachedFrame){cachedFrame=frame;cachedRead=frame&&blob?original(blob,frame).then(row=>({row,plots:snapshotPlot(row,frame.motions,side)})):undefined;}
     const picture=await cachedRead,playerRows=picture?.plots??[];
     const rows=d.source==='snapshot'?playerRows:recording?acmiPlot(recording,d.time):[];
     const roster=owners.get(d.scene);

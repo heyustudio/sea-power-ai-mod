@@ -38,6 +38,7 @@ export class LiveSession extends EventEmitter{
   readonly contactHistory=new ContactHistory();
   private game:string;private root:string;private data:string;private timer?:NodeJS.Timeout;private working=false;private ended=false;private directory='';private preview='';private previewFile='';private nonce='';private offerAt=0;
   private readonly playerDirectory?:()=>string;
+  private scenarioTitle='';
   private wire?:Awaited<ReturnType<typeof receiveBridge>>;private trace?:WriteStream;private traceGap=0;
   private offerPath?:string;
   private invalidationReason?:string;
@@ -336,12 +337,12 @@ export class LiveSession extends EventEmitter{
        if(!best&&!this.opposing&&this.wire?.authenticated)return false;
        if(!best){if(this.directory){this.drop();this.directory='';this.preview='';if(this.opponentStarted)this.clearOpponent();const reason=this.state.phase==='disconnected'?this.state.error:undefined;
          this.disconnected(reason??'disconnected',{bridgeDetected:false,title:'',description:'',briefing:'',scenarioToken:undefined,scenarioStage:undefined});}return false;}
-       if(best!==this.directory){this.drop();this.nonce='';this.preview=this.previewFile='';this.directory=best;if(this.opponentStarted)this.clearOpponent();this.setState({phase:'menu',title:'',description:'',briefing:this.opponentBrief,side:undefined,session:undefined,error:undefined,capturedAt:undefined,
+        if(best!==this.directory){this.drop();this.nonce='';this.preview=this.previewFile=this.scenarioTitle='';this.directory=best;if(this.opponentStarted)this.clearOpponent();this.setState({phase:'menu',title:'',description:'',briefing:this.opponentBrief,side:undefined,session:undefined,error:undefined,capturedAt:undefined,
          commandRateLimit:undefined,bridgeDetected:true,reconnect:undefined,scenarioToken:undefined,scenarioStage:undefined});}
        const text=await readFile(join(this.opposing?dirname(best):best,'preview'),'utf8');if(text!==this.preview){const [phase,title='',description='',file='',token='']=text.split('\n').map(s=>decodeURIComponent(s));const briefing=this.opposing?this.opponentBrief:file===this.previewFile?this.state.briefing:await briefingPane(this.game,file);
         const transition=phase==='mission-ended'||phase==='selected'||phase==='briefing';
         const normalExit=this.state.error==='scene_changed'||this.state.error==='mission_unavailable';
-         this.preview=text;this.previewFile=file;this.setState({phase:this.snapshot||this.state.phase==='disconnected'&&!(transition&&normalExit)?this.state.phase:phase==='selected'||phase==='briefing'?phase:'menu',title:this.opposing?'Opposing side':title,description:this.opposing?'':description,briefing,
+          this.preview=text;this.previewFile=file;this.scenarioTitle=title;this.setState({phase:this.snapshot||this.state.phase==='disconnected'&&!(transition&&normalExit)?this.state.phase:phase==='selected'||phase==='briefing'?phase:'menu',title:this.opposing?'Opposing side':title,description:this.opposing?'':description,briefing,
           ...(transition&&normalExit?{error:undefined}:{}),
            scenarioToken:/^[a-f0-9]{32}$/.test(token)?token:undefined,scenarioStage:token?phase:undefined});}
        if(!this.wire&&!this.canOffer())return false;
@@ -390,7 +391,7 @@ export class LiveSession extends EventEmitter{
         const out=createWriteStream(path,{flags:'a',mode:0o600,highWaterMark:1024*1024});this.trace=out;
         this.journal=new PendingOrders(dir,session);this.pendingRecovery=this.journal.uncertain();
         out.on('error',()=>{if(this.trace===out){this.trace=undefined;this.setState({error:'Recording unavailable; live view continues'});}});
-        this.record({terra_trace_format:1,event:resumed?'companion_reattach':'companion_session',title:this.state.title,description:this.state.description||undefined,briefing:this.state.briefing||undefined,
+        this.record({terra_trace_format:1,event:resumed?'companion_reattach':'companion_session',title:this.scenarioTitle||this.state.title,description:this.state.description||undefined,briefing:this.state.briefing||undefined,
           side:this.profile.controlled_side_id,control_role:this.opposing?'opponent':'player',native_settings:this.profile.native_settings,
           wire_session:row.session_id,command_rate_limit:this.commandRateLimit,uncertain_orders:this.pendingRecovery,simulation_s:row.simulation_s});
         // The server needs the match ID before snapshot dispatch. Publish a coherent first state.

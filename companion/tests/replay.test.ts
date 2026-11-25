@@ -7,7 +7,7 @@ import { gzipSync, strToU8, zipSync } from 'fflate';
 import { indexTrace, original, promptPlacementAt, snapshotPlot, at, nearest, logEntries, replayOpening } from '../shared/replay.ts';
 import { readAcmi, acmiPlot } from '../shared/acmi.ts';
 import {focusPlots} from '../shared/ownership.ts';
-import {matchingTacview,recordedChat} from '../host/replay-files.ts';
+import {linkRecordingSides,listRecordings,matchingTacview,recordedChat} from '../host/replay-files.ts';
 import {mergeChatHistory,type ChatLine} from '../shared/chat.ts';
 import {unitInventory} from '../shared/unit-inventory.ts';
 import {trackMarker,trackOverlays} from '../web/track-overlays.ts';
@@ -26,6 +26,9 @@ test('opening a combined replay seeks to the first frame of its default map sour
   const trace=await indexTrace(new Blob(rows.map(r=>JSON.stringify(r)+'\n')));
   assert.deepEqual(replayOpening(trace,0),{source:'snapshot',scene:4,time:12,start:0});
   assert.deepEqual(replayOpening(trace),{source:'snapshot',scene:4,time:12,start:2});
+  assert.deepEqual(replayOpening(trace,0,9),{source:'snapshot',scene:4,time:12,start:0});
+  assert.equal(replayOpening({...trace,end:18},0,13).time,13);
+  assert.equal(replayOpening(trace,0,20).time,trace.end);
   assert.deepEqual(replayOpening(undefined,5),{source:'tacview',scene:0,time:5,start:5});
 });
 test('recorded mission briefings belong to their scene and keep opening text rather than later reports',async()=>{
@@ -55,7 +58,7 @@ test('replay seeks prompt placement by session, thread and submission without ch
   assert.deepEqual(trace.marks.map(m=>m.kind),Array(4).fill('agent_prompt'));assert.equal(trace.end,18);
   assert.deepEqual([11,12,17,18,17].map(time=>promptPlacementAt(mark,time)),['not yet submitted','queued','queued','placed','queued']);
   assert.deepEqual(trace.marks.map(m=>promptPlacementAt(m,15)),['queued','placed','placed','placed']);
-  const theaterPrompts=[mark,trace.marks[3]],labels=['Operator → Theater','Survey → Theater'];
+  const theaterPrompts=[mark,trace.marks[3]],labels=['Player → Theater','Survey → Theater'];
   for(const [time,states] of [[12,['queued','queued']],[15,['queued','placed']],[18,['placed','placed']],[15,['queued','placed']],[12,['queued','queued']]] as const){
     assert.deepEqual(theaterPrompts.map(m=>[m.label,promptPlacementAt(m,time)]),labels.map((label,i)=>[label,states[i]]));
   }
@@ -133,6 +136,25 @@ test('Snapshot and Tacview use the same friendly palette and map glyphs',async()
     own_weapons_in_flight:[{shot_id:'b',name:'AIM-54A',position,weapon_type:'AR AAM',heading_deg:40}]});
   const truth=acmiPlot(await readAcmi(new Blob(['FileType=text/acmi/tacview\n#0\nA,T=1|2|0|0|0|40,Type=Sea,Color=Blue\nB,T=1|2|0|0|0|40,Type=Weapon+Missile,Color=Blue\n'])),0);
   assert.deepEqual(snapshot.map(p=>[p.color,trackMarker(p).glyph]),truth.map(p=>[p.color,trackMarker(p).glyph]));
+});
+
+test('opponent snapshots keep fixed side symbols without changing ownership or unknown contacts',async()=>{
+  const position={longitude_deg:1,latitude_deg:2};
+  const row={snapshot_sequence:1,simulation_s:3,own_units:[{actor_id:'a',kind:1,position}],
+    contacts:[0,1,2,3].map(affiliation=>({track_id:`track-${affiliation}`,affiliation,details:{reported_type:'surface'}})),
+    own_weapons_in_flight:[{shot_id:'b',position,weapon_domain:'missile'}]};
+  const trace=await indexTrace(new Blob([{event:'companion_session',control_role:'opponent'},row].map(r=>JSON.stringify(r)+'\n')));
+  assert.equal(trace.side,'opponent');
+  assert.equal((await indexTrace(new Blob(['{"event":"companion_session","title":"Opposing side"}\n',JSON.stringify(row)+'\n']))).side,'opponent');
+  const player=snapshotPlot(row),opponent=snapshotPlot(row,undefined,trace.side);
+  assert.deepEqual(opponent.map(p=>[p.kind,p.affiliation,trackMarker(p).glyph]),[
+    ['Owned','hostile','\ue009'],['Contact','unknown','\ue00a'],['Contact','hostile','\ue009'],
+    ['Contact','neutral','\ue00b'],['Contact','friendly','\ue008'],['Owned weapon','hostile','\ue019'],
+  ]);
+  assert.equal(opponent[0].color,player[4].color);
+  assert.equal(opponent[4].color,player[0].color);
+  assert.equal(opponent[1].color,player[1].color);
+  assert.equal(opponent[3].color,player[3].color);
 });
 
 test('owned weapon glyphs prefer native domains and recognize older stock labels without guessing contacts',()=>{
@@ -304,4 +326,28 @@ test('local capture pairs only with a unique overlapping stock Tacview and strea
     const reply:ChatLine={...prompt,event:'agent_reply',text:'Reply'};
     assert.deepEqual(mergeChatHistory([...lines,reply],[placed,partial]),[placed,reply]);
   }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test('recording library groups both sides without guessing ambiguous opening times',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-replay-names-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const capture=(seq:number)=>`00000000-0000-0000-0000-${String(seq).padStart(12,'0')}`;
+  async function write(seq:number,title:string,role:string,time:number,clock:number){
+    const header={event:'companion_session',title,control_role:role,simulation_s:time};
+    const row={snapshot_sequence:1,mission_clock:{zulu_at_zero_s:clock}};
+    await writeFile(join(dir,capture(seq)+'.jsonl'),[header,row].map(r=>JSON.stringify(r)+'\n').join(''));
+  }
+  await Promise.all([write(1,'Baltim','player',1,20),write(2,'Opposing side','opponent',1,20),write(3,'Denmark Strait','opponent',2,30),
+    write(4,'Opposing side','opponent',1,30),write(5,'','player',3,40)]);
+  const groups=async()=>Object.fromEntries((await listRecordings(dir)).map(({id,created,...r})=>[id,r]));
+  assert.deepEqual(await groups(),{[capture(1)]:{title:'Baltim',player:capture(1),opponent:capture(2)},
+    [capture(3)]:{title:'Denmark Strait',opponent:capture(3)},[capture(4)]:{title:'Untitled recording',opponent:capture(4)},
+    [capture(5)]:{title:'Untitled recording',player:capture(5)}});
+  await write(6,'Another mission','player',1,20);
+  assert.equal((await groups())[capture(2)].title,'Untitled recording');
+  await linkRecordingSides(dir,capture(1),capture(2));
+  await write(7,'Denmark Strait','player',1,30);
+  await linkRecordingSides(dir,capture(7),capture(3));
+  const linked=await groups();
+  assert.equal(linked[capture(1)].opponent,capture(2));assert.equal(linked[capture(2)],undefined);
+  assert.equal(linked[capture(7)].opponent,capture(3),'an explicit pair works for an opponent that joined later');
 });
