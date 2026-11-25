@@ -1,4 +1,4 @@
-import type {FilmBeat,Move} from '../shared/cinematic.ts';
+import {isWeaponChase,type FilmBeat,type Move} from '../shared/cinematic.ts';
 
 export type Profile='surface'|'air'|'helo'|'sub'|'fixed';
 type Seen=Move|'aftermath';
@@ -27,7 +27,10 @@ export function framing(reason:FilmBeat,profile:Profile|undefined,wallKnots:numb
   else if(reason==='reveal'||reason==='identification')choices=ship?['hull-close','deck-rake','sail-by','bow']:air||helo?['tracking','trail']:['orbit','wide'];
   else if(reason==='station'&&(ship||air))choices=ship?['bow-escort','wake','overhead','wide']:['wingman','tracking','wide'];
   else if(reason==='gunfire')choices=['launch-wide','bow','wide'];
-  else if(reason==='weapon-lock')choices=['weapon-chase','weapon-pass'];
+  else if(reason==='weapon-lock'){
+    const chase=take%2?'weapon-chase':'weapon-chase-tele';choices=[chase,'weapon-pass'];
+    history=history.map(m=>isWeaponChase(m)?chase:m); // Keep the separate pass in rotation.
+  }
   else if(air&&reason==='takeoff'){const i=take%departures.length;choices=[...departures.slice(i),...departures.slice(0,i)];}
   else if(air&&reason==='approach'){const i=take%arrivals.length;choices=[...arrivals.slice(i),...arrivals.slice(0,i)].filter(m=>m!=='landing-deck'||partner);}
   // Keep the launcher in context through repeated releases, but vary the viewpoint on the next unit.

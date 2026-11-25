@@ -79,6 +79,11 @@ export class Stage{
     }
     const fixedBearing=this.curve.holdBearing.includes(move),bearing=fixedBearing?(anchor.heading??0):head;
     let fov=sampleCurve(this.curve.lenses[move]);
+    const rows=this.curve.pans[move]?.[take][sign<0?1:0];
+    const samplePan=()=>{if(!rows)return;const x=Math.min(rows.length-1,motionT/this.curve.step),i=Math.floor(x);
+      const [sx,sy,along,cant]=rows[i].map((v,j)=>T.MathUtils.lerp(v,rows[Math.min(i+1,rows.length-1)][j],x-i));
+      return {sx:sx*(sx<0?keys.left:keys.right),sy:sy*keys.headroom,along:along*(along<0?keys.left:keys.right),cant:T.MathUtils.clamp(cant*keys.cant,-this.curve.cantLimit[move],this.curve.cantLimit[move])};};
+    const screen=samplePan();
     if(detail){this.camera.position.y=Math.max(4,(anchor.height??0)+len*detail.Height+knobs.elevation);
       focus.y=(target.height??0)+len*detail.LookHeight;focus.addScaledVector(forward(head),len*sampleCurve(detail.aim));
     }else if(pass&&placement){const [ahead,across,lead]=placement,h=anchor.heading??head;
@@ -90,7 +95,11 @@ export class Stage{
     }else{
       let yaw=head+sign*62,pitch=9,distance=base*1.25;const pose=poseAt(move);
       if(pose){yaw=bearing+sign*pose[0];pitch=pose[1];distance=(this.curve.lengthScaled.includes(move)?len:base)*pose[2];
-        if(move==='weapon-pass'||move==='weapon-chase')pitch=T.MathUtils.clamp(pitch-(target.climb??0),-70,70);
+        if(move==='weapon-chase'&&screen){ // Same inverse viewing ray as CinemaFraming.ChaseEye.
+          const scale=2*Math.tan(T.MathUtils.clamp(fov+knobs.zoom,10,105)*rad/2),x=screen.sx*this.camera.aspect*scale,y=screen.sy*scale,v=Math.hypot(1,y);
+          const a=Math.asin(T.MathUtils.clamp(Math.sin(T.MathUtils.clamp(target.climb??0,-70,70)*rad)*Math.hypot(v,x)/v,-1,1));
+          yaw=bearing+Math.atan2(x,v*Math.cos(a))/rad;pitch=T.MathUtils.clamp((-a-Math.atan(y))/rad,-70,70);
+        }else if(move==='weapon-pass'||move==='weapon-chase-tele')pitch=T.MathUtils.clamp(pitch-(target.climb??0),-70,70);
         if(move==='pair'&&partner){const delta=local(partner,target);delta.y-=target.height??0;const span=delta.length();if(span<base*this.curve.pairReach)distance=Math.max(distance,this.curve.pairStandoff*span);}}
       else if(move==='wide'||move==='aftermath'||move==='pass'){pitch=move==='pass'?5:17;yaw=(anchor.heading??0)+sign*105;distance=base*(move==='pass'?5:2.8);}
       distance*=knobs.distance;const planted=['wide','pass','aftermath'].includes(move);
@@ -99,10 +108,8 @@ export class Stage{
       if(target.domain!=='submarine'&&target.domain!=='torpedo')this.camera.position.y=Math.max(1,this.camera.position.y);
     }
     this.camera.fov=T.MathUtils.clamp(fov+knobs.zoom,10,105);this.camera.updateProjectionMatrix();this.camera.lookAt(focus);
-    const panTakes=this.curve.pans[move];if(panTakes){const rows=panTakes[take][sign<0?1:0],x=Math.min(rows.length-1,motionT/this.curve.step),i=Math.floor(x);
-      let [sx,sy,along,cant]=rows[i].map((n,j)=>T.MathUtils.lerp(n,rows[Math.min(i+1,rows.length-1)][j],x-i));
-      sx*=sx<0?keys.left:keys.right;along*=along<0?keys.left:keys.right;sy*=keys.headroom;cant=T.MathUtils.clamp(cant*keys.cant,-this.curve.cantLimit[move],this.curve.cantLimit[move]);
-      if(knobs.shake&&(move==='weapon-pass'||move==='weapon-chase')){const w=T.MathUtils.smoothstep(t,0,.45)*(move==='weapon-pass'?.0035*Math.exp(-(((t-3.7)/1.35)**2)):.0016);sx+=w*Math.sin(15*t);sy+=w*(.7*Math.sin(19*t)+.3*Math.sin(26*t));}
+    if(screen){let {sx,sy,along,cant}=screen;
+      if(knobs.shake&&(move==='weapon-pass'||move==='weapon-chase-tele')){const w=T.MathUtils.smoothstep(t,0,.45)*(move==='weapon-pass'?.0035*Math.exp(-(((t-3.7)/1.35)**2)):.0016);sx+=w*Math.sin(15*t);sy+=w*(.7*Math.sin(19*t)+.3*Math.sin(26*t));}
       const tan=Math.tan(this.camera.fov*rad/2),aspect=this.camera.aspect;
       const axis=forward(bearing).applyQuaternion(this.camera.quaternion.clone().invert()).multiplyScalar(len*along/Math.max(.01,focus.distanceTo(this.camera.position))),z=Math.max(.1,1-axis.z);
       const ray=new T.Vector3(T.MathUtils.clamp(axis.x/z-2*sx*aspect*tan,-.48*aspect*tan,.48*aspect*tan),T.MathUtils.clamp(axis.y/z-2*sy*tan,-.34*tan,.34*tan),-1);
