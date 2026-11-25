@@ -27,6 +27,7 @@ public sealed class UnitTacticalState : StrictMessage
     [DataMember(Name="critical_effects",EmitDefaultValue=false)] public string[]? CriticalEffects {get;set;}
     [DataMember(Name="height_m",EmitDefaultValue=false)] public double? HeightMetres {get;set;}
     [DataMember(Name="heading_deg",EmitDefaultValue=false)] public double? HeadingDegrees {get;set;}
+    [DataMember(Name="course_terrain",EmitDefaultValue=false)] public CourseTerrain? CourseTerrain {get;set;}
     [DataMember(Name="formation_leader_id",EmitDefaultValue=false)] public string? FormationLeaderId {get;set;}
     [DataMember(Name="formation_id",EmitDefaultValue=false)] public string? FormationId {get;set;}
     [DataMember(Name="formation_mode",EmitDefaultValue=false)] public string? FormationMode {get;set;}
@@ -47,6 +48,15 @@ public sealed class UnitTacticalState : StrictMessage
     [DataMember(Name="waypoints",EmitDefaultValue=false)] public GeoPoint[]? Waypoints {get;set;}
     [DataMember(Name="vertical_presets",EmitDefaultValue=false)] public VerticalPreset[]? VerticalPresets {get;set;}
     [DataMember(Name="flight_deck",EmitDefaultValue=false)] public FlightDeckStatus? FlightDeck {get;set;}
+}
+
+[DataContract]
+public sealed class CourseTerrain : StrictMessage
+{
+    [DataMember(Name="status",IsRequired=true)] public string Status {get;set;}="unknown";
+    [DataMember(Name="distance_to_land_on_course_nmi",EmitDefaultValue=false)] public double? DistanceNauticalMiles {get;set;}
+    [DataMember(Name="intersection",EmitDefaultValue=false)] public GeoPoint? Intersection {get;set;}
+    [DataMember(Name="observed_simulation_s",EmitDefaultValue=false)] public double? ObservedSimulationSeconds {get;set;}
 }
 
 [DataContract]

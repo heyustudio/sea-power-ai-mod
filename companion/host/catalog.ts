@@ -2,7 +2,8 @@ import {readFile} from 'node:fs/promises';
 
 type Entry={id:string;family:string;platforms:string[];effect:string;observe:string[];lifecycle:string;
   native:{evidence:string};bridge:{operations:string[];evidence:Record<string,string>;notes?:string}};
-type Source={game:{version:string;build:number};families:string[];actions:Entry[]};
+type NativeEvent={id:string;title:string;trigger:string;source:string;routing:string;camera:string};
+type Source={game:{version:string;build:number};families:string[];actions:Entry[];native_events:NativeEvent[]};
 const source:Source=JSON.parse(await readFile(new URL('../../docs/native_actions.json',import.meta.url),'utf8'));
 type ContactField={id:string;family:string;lane:string;evidence:string;bridge:string;report:string|null;source:string;notes:string};
 const contactBook:{fields:ContactField[]}=JSON.parse(await readFile(new URL('../../docs/native_contact_info.json',import.meta.url),'utf8'));
@@ -14,7 +15,7 @@ for(const id of ['change_formation_membership','disband_formation','set_formatio
 for(const id of ['return_to_station','return_to_base','release_waypoint'])tools.set(id,'plan_waypoints');
 tools.set('sonobuoy_line','plan_waypoints');
 tools.set('set_sonobuoy_mode','take_action');
-export const catalog={build:source.game.build,version:source.game.version,families:source.families,contactFields:contactBook.fields,
+export const catalog={build:source.game.build,version:source.game.version,families:source.families,contactFields:contactBook.fields,events:source.native_events,
   actions:source.actions.map(a=>({id:a.id,family:a.family,platforms:a.platforms,effect:a.effect,observe:a.observe,
     lifecycle:a.lifecycle,nativeEvidence:a.native.evidence,bridge:a.bridge,callable_tool:tools.get(a.id)??null}))};
 export type Catalog=typeof catalog;

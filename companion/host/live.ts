@@ -277,13 +277,20 @@ export class LiveSession extends EventEmitter{
     this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined,commandRateLimit:undefined,reconnect:undefined,error,...change});
   }
   referenceLookup(session:string,q:ReferenceQuery):Promise<Row|undefined>{
-    const wire=this.wire;if(!wire||!this.profile?.native_settings?.some((s:Row)=>s.code==='reference_lookup'&&s.known===true&&s.value==='resolved-v1'))return Promise.resolve(undefined);
-    if(this.referenceQueued>=8)return Promise.resolve({status:'reference_busy'});
+    return this.readReference(session,q,'reference_lookup','resolved-v1',2000);
+  }
+  terrainMap(session:string,center:{latitude_deg:number;longitude_deg:number},spacing_nmi:number):Promise<Row|undefined>{
+    if(!this.snapshot)return Promise.resolve(undefined);
+    return this.readReference(session,{terrain_center:center,terrain_spacing_nmi:spacing_nmi,scene_generation:this.snapshot.scene_generation},'terrain_map','sampled-v1',5000);
+  }
+  private readReference(session:string,q:Row,code:string,version:string,timeout:number):Promise<Row|undefined>{
+    const wire=this.wire;if(!wire||!this.profile?.native_settings?.some((s:Row)=>s.code===code&&s.known===true&&s.value===version))return Promise.resolve(undefined);
+    if(this.referenceQueued>=8)return Promise.resolve({status:code==='terrain_map'?'terrain_busy':'reference_busy'});
     const read=()=>new Promise<Row|undefined>(resolve=>{
-      if(this.state.session!==session||this.wire!==wire||!this.snapshot){resolve(undefined);return;}
+      if(this.state.session!==session||this.wire!==wire||!this.snapshot||q.scene_generation!==undefined&&q.scene_generation!==this.snapshot.scene_generation){resolve(undefined);return;}
       const id=randomUUID();
       const finish=(card?:Row)=>{clearTimeout(timer);this.referencePending=undefined;resolve(card);};
-      const timer=setTimeout(()=>finish(),2000);
+      const timer=setTimeout(()=>finish(),timeout);
       this.referencePending={id,finish};try{wire.sendReference({...q,request_id:id});}catch{finish();}
     });
     this.referenceQueued++;

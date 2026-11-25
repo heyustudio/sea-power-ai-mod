@@ -21,13 +21,14 @@ internal sealed class NativeBattlefieldHooks
     private readonly bool dismiss;
     private readonly NativeMissionPopup popup;
     private readonly MethodInfo launch,hit,blastHit,intercept,destruction,samed,ciwsed,failure,sonobuoyDeployment,waypointFinish,waypointUpdate,relativeUpdate,relativeFinish,attackUpdate,waypointStart,relativeStart;
+    private readonly Assembly game;
     private bool ownHitsFromBlast;
     private readonly Queue<object> popupsToDismiss=new Queue<object>();
     private readonly Queue<MissionReport> published=new Queue<MissionReport>();
 
     public NativeBattlefieldHooks(Assembly game,NativeBattlefieldTelemetry? telemetry,NativeSurfaceNavigation navigation,bool dismiss,NativeLandingObservation? landings=null,NativeTakeoffObservation? takeoffs=null)
     {
-        this.telemetry=telemetry;this.navigation=navigation;this.dismiss=dismiss;this.landings=landings;this.takeoffs=takeoffs;
+        this.game=game;this.telemetry=telemetry;this.navigation=navigation;this.dismiss=dismiss;this.landings=landings;this.takeoffs=takeoffs;
         Type reports=game.GetType("SeaPower.TaskforceWeaponReportExtensions",true)!;
         launch=Require(reports,"RecordWeaponLaunch");hit=Require(reports,"RecordWeaponHitUnit");
         samed=Require(reports,"RecordWeaponSamed");ciwsed=Require(reports,"RecordWeaponCiwsed");failure=Require(reports,"RecordWeaponFailure");
@@ -60,6 +61,7 @@ internal sealed class NativeBattlefieldHooks
             catch(Exception error) when (!(error is OutOfMemoryException)) {ownHitsFromBlast=false;}
             if(!ownHitsFromBlast)telemetry.NoteEventHookFault();
             Hook(launch,nameof(OnLaunch));Hook(hit,nameof(OnHit));
+            HookPlayerThreatAlerts();
             // Harmony shares __state only between prefix/postfix on the same declaring type.
             Hook(intercept,nameof(BeforeIntercept),true);Hook(intercept,nameof(OnIntercept));
             Hook(destruction,nameof(OnDestruction),true);
@@ -75,6 +77,21 @@ internal sealed class NativeBattlefieldHooks
             if(takeoffs!=null)foreach(var exit in takeoffs.Exits){Hook(exit,nameof(BeforeTakeoffExit),true);Hook(exit,nameof(AfterTakeoffExit));}
         }
         Hook(popup.Factory,nameof(OnPopup));
+    }
+    private void HookPlayerThreatAlerts()
+    {
+        void Bind(string type,string method,string callback)
+        {
+            try
+            {
+                Hook(AccessTools.DeclaredMethod(game.GetType(type,true)!,method) ?? throw new MissingMethodException(type,method),callback);
+            }
+            catch(Exception error) when (!(error is OutOfMemoryException)) {telemetry?.NoteEventHookFault();}
+        }
+        // These are the player alert paths, not all gun discharges or internal missile assignments.
+        Bind("SeapowerUI.ViewModels.MainGameViewModel","TryRaisePlayerUnderFireAlert",nameof(OnUnderFireAlert));
+        foreach(var type in new[]{"SeaPower.ObjectBase","SeaPower.Aircraft","SeaPower.Vessel"})
+            Bind(type,"RaiseMissileAlert",nameof(OnMissileAlert));
     }
     public void Stop()
     {
@@ -104,6 +121,9 @@ internal sealed class NativeBattlefieldHooks
     private static void OnLaunch(object __0,object __1)=>Try(h=>h.telemetry?.RecordLaunch(__0,__1));
     private static void OnHit(object __0,object __1,object __2)=>Try(h=>h.telemetry?.RecordHit(__0,__1,__2,includeOwnVictim:!h.ownHitsFromBlast));
     private static void OnFirstBlastHit(object blast,object victim)=>Try(h=>{if(h.ownHitsFromBlast)h.telemetry?.RecordOwnBlastHit(blast,victim);});
+    private static void OnUnderFireAlert(object __0,bool __result)
+    {if(__result)Try(h=>h.telemetry?.RecordOwnThreatAlert(__0,missileInbound:false));}
+    private static void OnMissileAlert(object __instance)=>Try(h=>h.telemetry?.RecordOwnThreatAlert(__instance,missileInbound:true));
 
     private static IEnumerable<CodeInstruction> ObserveFirstBlastHit(IEnumerable<CodeInstruction> instructions,MethodBase __originalMethod)
     {

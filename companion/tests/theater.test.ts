@@ -257,8 +257,11 @@ test('after a failed summarization, local compaction lets the commander recover 
 test('Theater gets event-only notices, both roles get scheduled updates, and notices leave the clock and report cursor alone',{timeout:10000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-event-wake-')),session='event-fixture';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Event fixture',briefing:'',description:'',session};
-  const hit={sequence:1,kind:'own_unit_hit',actor_id:'A',simulation_s:35};
-  const destroyed={sequence:2,kind:'contact_destroyed',track_id:'track-17',simulation_s:36};
+  const missile={sequence:1,kind:'own_unit_missile_inbound',actor_id:'A',simulation_s:35};
+  const gunfire={sequence:2,kind:'own_unit_under_fire',actor_id:'A',simulation_s:35};
+  const hit={sequence:3,kind:'own_unit_hit',actor_id:'A',simulation_s:36};
+  const attacked=[missile,gunfire,hit];
+  const destroyed={sequence:4,kind:'contact_destroyed',track_id:'track-17',simulation_s:36};
   const advance=(t:number,battlefield_events:Row[]=[],state=1)=>{
     live.snapshot={session_id:'link',scene_generation:1,simulation_s:t,simulation_rate:1,snapshot_sequence:t,contacts:[],own_units:[{actor_id:'A'}],battlefield_events,
       player_objectives:{known:true,entries:[{objective_id:'goal',state,text_chunks:['Survey']}]}};live.emit('snapshot',live.snapshot);
@@ -279,10 +282,10 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
   });
   let wall=0;const theater=await openTheater(live,dir,models,'faux',defaults,session,()=>wall);try{
     live.playEnabled=true;const opening=next('Theater','agent_reply');advance(30);await Promise.all([opening,started]);
-    advance(35,[hit]);
+    advance(35,[missile,gunfire]);
     // A second event arrives during the assignment turn. Use the next observation to flush the batched wake.
     await new Promise<void>(ok=>setImmediate(ok));
-    const strategic=next('Theater','agent_prompt'),theaterReply=next('Theater','agent_reply');advance(36,[hit,destroyed],2);
+    const strategic=next('Theater','agent_prompt'),theaterReply=next('Theater','agent_reply');advance(36,[...attacked,destroyed],2);
     const rootWake=await strategic;await theaterReply;
     assert.equal(rootWake.data?.sender,'Game events');assert.deepEqual(rootWake.data?.triggering_events.map((e:Row)=>e.kind),['objective_changed']);
     const [theaterHeading,theaterPacket]=rootWake.text.split('\n');assert.equal(theaterHeading,'Event notice');
@@ -290,12 +293,12 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
     assert.deepEqual(notice.deferred_events,[destroyed]);
     assert.equal(notice.scheduled_review_due,false);assert.equal(notice.battlefield_baseline,undefined);assert.equal(notice.battlefield_delta,undefined);
     const assignmentReply=next('Survey','agent_reply');release();await assignmentReply;
-    const taskWake=next('Survey','agent_prompt'),taskReply=next('Survey','agent_reply');advance(37,[hit,destroyed],2);
+    const taskWake=next('Survey','agent_prompt'),taskReply=next('Survey','agent_reply');advance(37,[...attacked,destroyed],2);
     const local=await taskWake;await taskReply;
-    assert.equal(local.data?.sender,'Game events');assert.deepEqual(local.data?.triggering_events.map((e:Row)=>e.kind),['own_unit_hit','objective_changed']);
+    assert.equal(local.data?.sender,'Game events');assert.deepEqual(local.data?.triggering_events.map((e:Row)=>e.kind),[missile.kind,gunfire.kind,'objective_changed',hit.kind]);
     const [taskHeading,taskPacket]=local.text.split('\n');assert.equal(taskHeading,'Event notice');
     const update=JSON.parse(taskPacket);assert.equal(update.scheduled_review_due,false);assert.equal(update.battlefield_delta.base_snapshot_sequence,30);
-    assert.deepEqual(update.deferred_events,[destroyed]);
+    assert.deepEqual(update.deferred_events,[destroyed]);assert.deepEqual(update.triggering_events.filter((e:Row)=>e.actor_id==='A'),attacked);
     assert.deepEqual(update.battlefield_delta.state_changes.set.recent_unit_events,[hit]);
     assert.deepEqual(update.battlefield_delta.state_changes.set.recent_contact_events,[destroyed]);
     assert.match(roleInputs.get(defaults.theater.model)??'',/On an event-only turn, intervene only if Theater needs to make a decision/);
@@ -304,7 +307,7 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
       assert.match(input,/prefer Weapons Free on the appropriate assigned ship or combat aircraft/);
       assert.match(input,/return units you switched to Tight when the aircraft threat passes/);
     }
-    const arrival={sequence:3,kind:'waypoint_arrived',actor_id:'A',task_id:'route-1',simulation_s:40};
+    const arrival={sequence:5,kind:'waypoint_arrived',actor_id:'A',task_id:'route-1',simulation_s:40};
     const promptCount=live.chat.filter(l=>l.event==='agent_prompt').length;
     advance(40,[hit,arrival],2);await new Promise<void>(ok=>setImmediate(ok));
     assert.equal(live.chat.filter(l=>l.event==='agent_prompt').length,promptCount);

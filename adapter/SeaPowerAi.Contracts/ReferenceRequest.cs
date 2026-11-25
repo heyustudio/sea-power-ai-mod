@@ -10,4 +10,7 @@ public sealed class ReferenceRequest : StrictMessage
     [DataMember(Name="name",EmitDefaultValue=false)] public string? Name {get;set;}
     [DataMember(Name="kind",EmitDefaultValue=false)] public string? Kind {get;set;}
     [DataMember(Name="section",EmitDefaultValue=false)] public string? Section {get;set;}
+    [DataMember(Name="terrain_center",EmitDefaultValue=false)] public GeoPoint? TerrainCenter {get;set;}
+    [DataMember(Name="terrain_spacing_nmi",EmitDefaultValue=false)] public double? TerrainSpacingNmi {get;set;}
+    [DataMember(Name="scene_generation",EmitDefaultValue=false)] public long? SceneGeneration {get;set;}
 }

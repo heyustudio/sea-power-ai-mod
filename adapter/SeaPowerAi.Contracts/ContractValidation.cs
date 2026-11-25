@@ -504,6 +504,12 @@ public static class ContractValidation
                     (e.Phase!="queued" && e.Phase!="mount" && e.Phase!="in_flight"))))) return "invalid_native_engagements";
             if (unit.TacticalState?.ActivityReason is string activityReason &&
                 (!Token(unit.TacticalState.ActivityTargetTrackId) || (activityReason!="target_too_far" && activityReason!="target_too_close"))) return "invalid_activity_reason";
+            if (unit.TacticalState?.CourseTerrain is CourseTerrain terrain &&
+                (unit.Kind!=UnitKind.Surface || terrain.ExtensionData!=null || (terrain.Status switch {
+                    "land_ahead"=>terrain.DistanceNauticalMiles is not double distance || !Finite(distance) || distance<0 || distance>10 ||
+                        !Point(terrain.Intersection) || terrain.ObservedSimulationSeconds is not double observed || !Finite(observed),
+                    "clear" or "unknown"=>terrain.DistanceNauticalMiles!=null || terrain.Intersection!=null || terrain.ObservedSimulationSeconds!=null,
+                    _=>true}))) return "invalid_course_terrain";
             if (unit.TacticalState?.FuelRange is AircraftFuelRange fuel &&
                 (unit.Kind is not (UnitKind.Aircraft or UnitKind.Helicopter) || fuel.ExtensionData!=null || (fuel.Basis switch {
                     "unlimited"=>fuel.EstimateNauticalMiles!=null,

@@ -6,7 +6,7 @@ import {reportedContactPoint} from './contacts.ts';
 const platform=(c:Row)=>c.affiliation===3&&c.details?.identification===3&&c.details?.track_state===1&&!!reportedContactPoint(c)&&['surface','submarine','aircraft','helicopter','land'].includes(c.details.reported_type);
 const lost=(u:Row)=>u.tactical_state?.damage_state==='destroyed';
 const sinking=(u:Row)=>u.tactical_state?.critical_effects?.includes('sinking');
-const rank:Record<FilmBeat,number>={opening:0,reframe:0,roster:0,arrival:1,station:2,reveal:3,identification:4,mast:5,surface:6,refuel:7,buoy:8,approach:9,takeoff:10,'weapon-follow':11,launch:12,gunfire:13,intercept:14,loss:15,'weapon-lock':16};
+const rank:Record<FilmBeat,number>={opening:0,reframe:0,roster:0,arrival:1,station:2,reveal:3,identification:4,mast:5,surface:6,refuel:7,buoy:8,approach:9,takeoff:10,'weapon-follow':11,launch:12,gunfire:13,'under-fire':13,intercept:14,loss:15,'weapon-lock':16};
 const holdSeconds=5,grace=2,sceneLimit=30;
 type Beat=Pick<CinemaShot,'subject'|'reason'|'lossFix'|'other'>&{at:number;passage?:string};
 const missile=(w:Row)=>/missile|(?:^|[ /-])(?:SAM|ASM|AShM|AAM|ARM|SSM|ASuW|SLCM|ALCM)(?:$|[ /-])/i.test(w.weapon_type??'');
@@ -71,7 +71,8 @@ export class FilmEditor{
   }
   private offer(subject:string|undefined,reason:FilmBeat,now:number,plot?:Row,other?:string,passage?:string){
     if(!subject||this.shownLoss.has(subject)||this.protected)return;
-    if(reason==='gunfire'&&this.shot?.subject===subject&&!this.missing&&this.shot.reason==='gunfire')return;
+    const gunfire=reason==='gunfire'||reason==='under-fire';
+    if(gunfire&&this.shot?.subject===subject&&!this.missing&&this.shot.reason===reason)return;
     if(passage&&this.passages.has(passage)){this.passages.set(passage,now);return;}
     // Even unrelated aircraft can report a continuous stream of arrivals. Leave a scene
     // between these routine beats; a discharge, launch or loss can still cut normally.
@@ -83,7 +84,7 @@ export class FilmEditor{
       if(last!==undefined&&now-last<75)return;
     }
     if(now+grace<this.holdEnd&&reason!=='reframe')return;
-    const key=`${reason}:${subject}`;if(reason!=='reframe'&&now-(this.recent.get(key)??-Infinity)<(reason==='gunfire'?holdSeconds:45))return;
+    const key=`${reason}:${subject}`;if(reason!=='reframe'&&now-(this.recent.get(key)??-Infinity)<(gunfire?holdSeconds:45))return;
     const beat:Beat={subject,reason,at:now,other,passage};
     if(reason==='loss'){
       const u=plot??this.units.get(subject)??this.tracks.get(subject),p=u?.position??(u&&reportedContactPoint(u));
@@ -149,8 +150,8 @@ export class FilmEditor{
     }
   }
   native(subject:string,reason:string,now:number,sequence:number,other?:string){
-    if(!['launch','loss','takeoff','buoy'].includes(reason)||!Number.isSafeInteger(sequence)||sequence<=this.cursor||this.direct.has(sequence))return;
-    if(!this.units.has(subject)&&!this.tracks.has(subject))return; // A new actor may first resolve in the next plot.
+    if(!['launch','loss','takeoff','buoy','under-fire'].includes(reason)||!Number.isSafeInteger(sequence)||sequence<=this.cursor||this.direct.has(sequence))return;
+    if(!this.units.has(subject)&&(reason==='under-fire'||!this.tracks.has(subject)))return; // A new actor may first resolve in the next plot.
     this.direct.add(sequence);if(this.direct.size>64)this.direct.delete(this.direct.values().next().value!);
     if(reason==='takeoff')this.takeoff(subject,other,now);else this.offer(subject,reason as FilmBeat,now,undefined,reason==='launch'&&other?.startsWith('shot-')?other:undefined);return this.select(now);
   }
@@ -205,6 +206,7 @@ export class FilmEditor{
       const own=units.has(e.actor_id)||this.units.has(e.actor_id),track=tracks.has(e.track_id)||this.tracks.has(e.track_id);
       if(e.kind==='own_unit_destroyed'&&own)this.offer(e.actor_id,'loss',now,units.get(e.actor_id)??this.units.get(e.actor_id));
       else if(e.kind==='contact_destroyed'&&track)this.offer(e.track_id,'loss',now,tracks.get(e.track_id)??this.tracks.get(e.track_id));
+      else if(e.kind==='own_unit_under_fire'&&units.has(e.actor_id))this.offer(e.actor_id,'under-fire',now);
       else if(e.kind==='weapon_launched')this.offer(e.launcher_id,'launch',now,undefined,e.shot_id);
       else if(e.kind==='sonobuoy_deployed')this.offer(e.launcher_id,'buoy',now);
       else if(e.kind==='own_aircraft_took_off'&&units.has(e.actor_id))this.takeoff(e.actor_id,e.deck_actor_id,now);

@@ -512,6 +512,22 @@
       "lifecycle": "Do not turn on the general carrier AI or leak the enemy targets considered by an internal controller.", "bridge": {"operations": [], "evidence": {}}
     }
   ],
+  "native_events": [
+    {
+      "id": "own_unit_missile_inbound", "title": "Missile inbound",
+      "trigger": "Sea Power raises its stock missile warning for a controlled unit, before any confirmed hit. The event names the threatened unit, not the launcher or missile track.",
+      "source": "ObjectBase.RaiseMissileAlert and its Aircraft and Vessel overrides",
+      "routing": "Wakes only the task commander that owns the threatened unit. If none owns it, there is no wake-up.",
+      "camera": "Not a camera cue."
+    },
+    {
+      "id": "own_unit_under_fire", "title": "Under fire",
+      "trigger": "Sea Power accepts its stock gunfire alert for a controlled unit. This is a warning on gun discharge, not a hit or shooter identification. The game's shared 30-second UI cooldown can suppress another unit's alert.",
+      "source": "ObjectBase.ReportUnderFireFrom → MainGameViewModel.TryRaisePlayerUnderFireAlert",
+      "routing": "Wakes only the task commander that owns the threatened unit. If none owns it, there is no wake-up.",
+      "camera": "Can cut to the threatened unit in Cinematic mode, subject to the normal shot hold and priority."
+    }
+  ],
   "native_behaviors": [
     {"id": "route_and_station_execution", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground"], "boundary": "Game steering, station keeping and local collision/grounding behavior; no per-tick host actuator. Native movement can temporarily override an intact order."},
     {"id": "contact_processing_and_sharing", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"], "boundary": "Observe the controlled side's plot and received reports, including bearing-only uncertainty. No hidden range, target truth or generic manual plot reset."},

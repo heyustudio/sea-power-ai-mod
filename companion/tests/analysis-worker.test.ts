@@ -13,7 +13,8 @@ import {fixtureBridge} from './fixture-bridge.ts';
 
 test('both commanders can launch read-only analysis and keep taking turns before results arrive',{timeout:15000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-analysis-')),live=new LiveSession(dir,dir);
-  const bridge=await fixtureBridge(live,dir,{native_settings:[{code:'reference_lookup',known:true,value:'resolved-v1'}]});
+  const bridge=await fixtureBridge(live,dir,{native_settings:[{code:'reference_lookup',known:true,value:'resolved-v1'},{code:'terrain_map',known:true,value:'sampled-v1'}]});
+  const center={latitude_deg:50,longitude_deg:5};
   let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
   let release!:()=>void;const hold=new Promise<void>(resolve=>{release=resolve;});
   let busy!:()=>void,finishBusy!:()=>void;
@@ -42,12 +43,13 @@ test('both commanders can launch read-only analysis and keep taking turns before
         const output=tool?.content.flatMap(b=>b.type==='text'?[b.text]:[]).join('')??'';
         if(text.startsWith('Worker question ')){
           assert.equal(model.id,defaults.subagents.model);
-          assert.deepEqual(tools,['codemode','contact_info','lookup_reference','read_player_changes','read_player_report','waypoint_program_status']);
+          assert.deepEqual(tools,['codemode','contact_info','lookup_reference','read_player_changes','read_player_report','terrain_map','waypoint_program_status']);
           await hold;
           if(!tool)return call('codemode',{code:"const r = JSON.parse(await tools.read_player_report({})); return r.snapshot_sequence * 7;"});
           assert.equal(tool.isError,false,output);
           (workerEvidence[text]??=[]).push(output);
           if(text.endsWith('C')&&tool.toolName==='codemode')return call('lookup_reference',{name:'Survey craft'});
+          if(text.endsWith('C')&&tool.toolName==='lookup_reference')return call('terrain_map',{center});
           return fauxAssistantMessage(`${text} finished using snapshot 2.`);
         }
         if(text.includes('job_id')&&text.includes('result'))return fauxAssistantMessage('Analysis received.');
@@ -77,12 +79,16 @@ test('both commanders can launch read-only analysis and keep taking turns before
     await bridge.observation(frame(2));release();
     const req=await bridge.referenceRequest();assert.equal(req.name,'Survey craft');
     bridge.referenceAnswer({request_id:req.request_id,status:'found',reference_id:'survey'});
+    const terrain=await bridge.referenceRequest();assert.deepEqual(terrain.terrain_center,center);assert.equal(terrain.terrain_spacing_nmi,1);assert.equal(terrain.scene_generation,1);
+    const map={status:'ok',scene_generation:1,rows:Array(15).fill('.......#???????')};
+    bridge.referenceAnswer({request_id:terrain.request_id,...map});
     const reports=await Promise.all(['A','B','C'].map(letter=>waitFor(l=>l.data?.sender==='Analysis worker'&&l.text.includes(`Worker question ${letter} finished`))));
     assert.deepEqual(reports.map(l=>l.thread),['Theater','Theater','Survey']);
     assert.deepEqual(reports.slice(0,2).map(l=>l.data?.placement),['queued','queued']);
     assert.equal(new Set(reports.map(l=>JSON.parse(l.text).job_id)).size,3);
     for(const evidence of Object.values(workerEvidence))assert.match(evidence[0],/14/);
     assert.equal(JSON.parse(workerEvidence['Worker question C'][1]).reference_id,'survey');
+    assert.deepEqual(JSON.parse(workerEvidence['Worker question C'][2]),map);
     finishBusy();
     await theater.send('Check cursor','analysis-cursor');
     await waitFor(l=>l.event==='agent_reply'&&l.text==='Theater cursor intact.');

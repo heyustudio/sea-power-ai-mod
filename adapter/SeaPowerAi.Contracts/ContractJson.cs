@@ -31,7 +31,7 @@ public static class ContractJson
             type != typeof(PlayerObjectives) && type != typeof(PlayerObjective) && type != typeof(MissionBriefing) && type != typeof(RadioIdentificationResult) && type != typeof(ContactReportedMotion) && type != typeof(SharedPositionReport) &&
             type != typeof(MissionAreas) && type != typeof(MissionArea) && type != typeof(OwnUnitIdentity) && type != typeof(SurfaceWeapons) && type != typeof(SurfaceWeapon) &&
             type != typeof(PlatformControls) && type != typeof(PlatformSetting) && type != typeof(MissionReport) &&
-            type != typeof(UnitTacticalState) && type != typeof(AircraftFuelRange) && type != typeof(OwnWeaponInFlight) && type != typeof(BattlefieldEvent) &&
+            type != typeof(UnitTacticalState) && type != typeof(CourseTerrain) && type != typeof(AircraftFuelRange) && type != typeof(OwnWeaponInFlight) && type != typeof(BattlefieldEvent) &&
             type != typeof(NativeEngagementObservation) && type != typeof(NativeAutoEngagementDoctrine) &&
             type != typeof(AircraftInventory) && type != typeof(AircraftLoadout) && type != typeof(VerticalPreset) &&
             type != typeof(FlightDeckStatus) && type != typeof(PendingAircraftLaunch) && type != typeof(PendingAircraftGroup) && type != typeof(ReferenceRequest))

@@ -455,6 +455,7 @@ namespace SeaPower
         public GeoPosition Position=new GeoPosition(30,40);
         public GeoPosition _geoPosition {get {if (!Owned) {ForeignPositionReads++;throw new Exception("foreign pose");}return Position;}}
         public float _velocityInKnots=12;
+        public UnityEngine.Vector3 _velocityVecInUnity;
         public float MaxForwardSpeedInKnots=>32;
         public SpeedState Speed {get;}=new SpeedState();
         public int _telegraph=2,_previousTelegraphSetting=2;

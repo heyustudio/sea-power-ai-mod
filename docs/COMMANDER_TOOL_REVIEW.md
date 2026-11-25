@@ -7,7 +7,7 @@ This is a readable summary of the companion’s role and tool behavior. Examples
 - **Theater** owns assignment rosters and assigns or releases whole native formations. It leaves maneuver plans and formation handling for assigned units to their task commanders.
 - **Task commanders** handle native detachments, maneuvering, and waypoint plans for assigned units. They use `release_units` to return units they no longer need, keeping native formations whole and reporting ongoing work in the handoff. Theater decides where returned units go next.
 
-Routine review intervals use wall time (defaults: **five minutes for Theater, two for tasks**). Plain intermediate arrivals batch into the next automatic review. Waypoint actions and route outcomes can wake the current owner while the native route continues.
+Routine review intervals use wall time (defaults: **five minutes for Theater, two for tasks**). Plain intermediate arrivals batch into the next automatic review. Waypoint actions and route outcomes can wake the current owner while the native route continues. Stock missile-inbound and under-fire warnings wake only the task commander assigned to the threatened unit; they do not imply a hit.
 
 **Source:** [role prompts](../companion/host/commander-prompts.ts), [scheduler defaults](../companion/shared/settings.ts#L5).
 
@@ -18,9 +18,12 @@ Routine review intervals use wall time (defaults: **five minutes for Theater, tw
 | `read_player_changes` | Refresh from the last battlefield report’s `snapshot_sequence`. Omit `since` to recover a baseline. Each conversation has its own cursor; an event-only notice is not a new baseline. |
 | `read_player_report` | Inspect the full current side picture, including owned units, assignments, mission reports and keyed contact summaries. This read resets that conversation’s cursor. |
 | `lookup_reference` | Read a platform or weapon definition from the game’s loaded encyclopedia. The entry describes nominal equipment; `contact_info` supplies the observations for an actual track. |
-| `delegate_analysis` | Give a read-only worker one question. The caller continues its turn and receives the result later. The worker can read the side picture and calculate, but cannot issue orders. |
+| `terrain_map` | Sample a 15×15 local grid of the game’s terrain at explicit `center` coordinates. Choose `spacing_nmi` from 0.25 to 5 (default 1). Rows run north to south, columns west to east: `.` water, `#` land, `?` unknown. Coordinates and step sizes come with the samples. |
+| `delegate_analysis` | Give a read-only worker one question. The caller continues its turn and receives the result later. The worker can use `terrain_map` and calculate detour waypoints, but cannot issue orders. |
 
 Owned airborne aircraft and helicopters can report `fuel_range.estimate_nmi`, Sea Power’s current range-ring estimate. `basis: remaining_range` means no recovery destination is assigned; `recovery_margin` already budgets fuel for recovery and can be negative. `unlimited` has no numeric estimate. Omitted means unavailable. This is not a guarantee of route reachability or landing.
+
+For moving surface ships, `course_terrain` samples 10 nmi ahead along current motion. `land_ahead` includes the approximate distance and position of detected land and the sample time. It wakes the current owner once until a clear sample or a stop. `unknown` is not a clear path; `clear` means only that the sampled points were water. Leave room for turns and followers when using a map or a course sample to choose waypoints.
 
 ## `contact_info` — inspect one track
 
