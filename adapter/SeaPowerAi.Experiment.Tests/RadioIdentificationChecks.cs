@@ -133,5 +133,5 @@ namespace SeaPower
 
 namespace UnityEngine
 {
-    public sealed class Transform {public Vector3 position {get;}=new Vector3();}
+    public sealed class Transform {public Vector3 position {get;set;}=new Vector3();}
 }

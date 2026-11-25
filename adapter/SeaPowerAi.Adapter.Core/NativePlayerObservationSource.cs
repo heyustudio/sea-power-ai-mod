@@ -316,6 +316,8 @@ public sealed class NativePlayerObservationSource
     internal bool HasCompanionIdentity=>companionIdentity!=null;
     internal string? CurrentOwnActorId(object actor)=>OwnActorId(actor) is string id && ReferenceEquals(ResolveControlledActor(generation,id),actor) ? id : null;
     internal object? AdmittedVehicle(string track)=>reportedContacts.TryGetValue(track,out object vehicle) ? vehicle : null;
+    internal void RetireReportedContact(string track)=>reportedContacts.Remove(track);
+    internal bool IsLivePlotRecord(object vehicle)=>(bool)liveTrack.Read(vehicle)!&&!(bool)dormantValue.Read(dormant.Read(vehicle))!;
     internal string? AdmittedTrackId(object? vehicle)
     {
         if (vehicle==null) return null;

@@ -19,7 +19,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
     private readonly SurfaceCommandBroker broker;
     private readonly Func<long> milliseconds;
     private readonly Action<ReferenceRequest>? onReference;
-    private readonly bool hasTerrainMap;
+    private readonly bool hasTerrainMap,hasEngagementRange;
     private WireMessage? blocked;
     private ObservationEnvelope? last;
     private string? profile;
@@ -28,9 +28,9 @@ public sealed class SurfaceBridgePublisher : IDisposable
     public bool TransportStopped=>disposed;
     // Blocking host/probe worker wait only; never call from Unity callbacks.
     public bool WaitForCommand(int milliseconds)=>client.WaitForCommand(milliseconds);
-    public SurfaceBridgePublisher(int port,byte[] key,SurfaceCommandBroker broker,Func<long> monotonicMilliseconds,Action<ReferenceRequest>? onReference=null,bool hasTerrainMap=false)
+    public SurfaceBridgePublisher(int port,byte[] key,SurfaceCommandBroker broker,Func<long> monotonicMilliseconds,Action<ReferenceRequest>? onReference=null,bool hasTerrainMap=false,bool hasEngagementRange=false)
     {
-        this.broker=broker;milliseconds=monotonicMilliseconds;this.onReference=onReference;this.hasTerrainMap=hasTerrainMap;
+        this.broker=broker;milliseconds=monotonicMilliseconds;this.onReference=onReference;this.hasTerrainMap=hasTerrainMap;this.hasEngagementRange=hasEngagementRange;
         client=new LoopbackClient(port,key);client.Start();
     }
     private void Check()
@@ -100,6 +100,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
                     // Advertise only to peers of the companion publisher; legacy profiles stay unchanged.
                     var settings=new System.Collections.Generic.List<NativeSetting>(declaration.NativeSettings) {new NativeSetting {Code="reference_lookup",Known=true,Value="resolved-v1"}};
                     if(hasTerrainMap)settings.Add(new NativeSetting{Code="terrain_map",Known=true,Value="sampled-v1"});
+                    if(hasEngagementRange)settings.Add(new NativeSetting{Code="engagement_range",Known=true,Value="native-hover-v1"});
                     declaration=new ExecutionProfileDeclaration {SchemaVersion=declaration.SchemaVersion,ProfileId=declaration.ProfileId,
                         ControlledSideId=declaration.ControlledSideId,GameAssemblySha256=declaration.GameAssemblySha256,Role=declaration.Role,Scope=declaration.Scope,
                         NativeSettings=settings.ToArray(),AutomaticBehaviors=declaration.AutomaticBehaviors};

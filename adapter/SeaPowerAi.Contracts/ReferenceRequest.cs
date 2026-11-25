@@ -13,4 +13,7 @@ public sealed class ReferenceRequest : StrictMessage
     [DataMember(Name="terrain_center",EmitDefaultValue=false)] public GeoPoint? TerrainCenter {get;set;}
     [DataMember(Name="terrain_spacing_nmi",EmitDefaultValue=false)] public double? TerrainSpacingNmi {get;set;}
     [DataMember(Name="scene_generation",EmitDefaultValue=false)] public long? SceneGeneration {get;set;}
+    [DataMember(Name="range_actor_id",EmitDefaultValue=false)] public string? RangeActorId {get;set;}
+    [DataMember(Name="range_weapon_id",EmitDefaultValue=false)] public string? RangeWeaponId {get;set;}
+    [DataMember(Name="range_track_id",EmitDefaultValue=false)] public string? RangeTrackId {get;set;}
 }

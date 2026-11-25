@@ -17,7 +17,8 @@ Routine review intervals use wall time (defaults: **five minutes for Theater, tw
 | --- | --- |
 | `read_player_changes` | Refresh from the last battlefield report’s `snapshot_sequence`. Omit `since` to recover a baseline. Each conversation has its own cursor; an event-only notice is not a new baseline. |
 | `read_player_report` | Inspect the full current side picture, including owned units, assignments, mission reports and keyed contact summaries. This read resets that conversation’s cursor. |
-| `lookup_reference` | Read a platform or weapon definition from the game’s loaded encyclopedia. The entry describes nominal equipment; `contact_info` supplies the observations for an actual track. |
+| `lookup_reference` | Read the game’s encyclopedia for nominal equipment capabilities. |
+| `engagement_range` | Read Sea Power’s stock weapon-hover envelope for an owned `actor_id`, its fitted `weapon_id`, and a live, positioned `track_id`. Compare `estimated_contact_distance_nmi` with `min_range_nmi` and `max_range_nmi`; check `limiting_factor` and `observed_simulation_s`. This is a preview, not launch authorization. |
 | `terrain_map` | Sample a 15×15 local grid of the game’s terrain at explicit `center` coordinates. Choose `spacing_nmi` from 0.25 to 5 (default 1). Rows run north to south, columns west to east: `.` water, `#` land, `?` unknown. Coordinates and step sizes come with the samples. |
 | `delegate_analysis` | Give a read-only worker one question. The caller continues its turn and receives the result later. The worker can use `terrain_map` and calculate detour waypoints, but cannot issue orders. |
 
@@ -27,7 +28,9 @@ For moving surface ships, `course_terrain` samples 10 nmi ahead along current mo
 
 ## `contact_info` — inspect one track
 
-Pass `{ "track_id": "track-7006" }` from the current player-side plot. Theater, task commanders and read-only analysis workers can use it. It returns `status`, `track_id`, `snapshot_sequence`, `simulation_s`, and the `contact` detail on success. A track absent from the current plot returns `track_unavailable`. The lookup reads the captured observation and issues no native request, changes no order, and leaves the report cursor untouched.
+Pass `{ "track_id": "track-7006" }` from your side’s current plot. On success, the tool returns the contact detail and observation stamp. A removed track returns `destroyed` with its confirmation event if the event is still in the report, or `track_unavailable` otherwise. The lookup changes no order and leaves the report cursor untouched.
+
+`own_unit_destroyed` and `contact_destroyed` confirm losses of units. The bridge observes the native Destroyed flag on owned units and on unit contacts in the side plot. It removes those wrecks from the active roster or contact list. A lost fix, dormant contact, or hit without destruction is not confirmation.
 
 - `detected_signatures` lists up to eight decoded keys, categories and available labels, e.g. `Radar_Weather_Radar` / `ESM` / `Airliner Weather Radar`. `null` means unavailable (including older bridges); `[]` means no decoded signatures in the available state. `detected_signatures_truncated` indicates additional resolved signatures were omitted. These are accumulated side-plot detections, with no per-signature age or observer. Candidate equipment, live emitter status and inferred affiliation are separate.
 - `detections` lists bounded local or received reports with observer and age when available. `detections_known: false` means unavailable, `detections_truncated` means more eligible rows than the eight-row cap, and `detections_scan_limited` means the native scan stopped short. Sonar dB and ESM watts are received readings separate from the signature list.

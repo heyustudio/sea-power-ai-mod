@@ -66,7 +66,67 @@ namespace SeaPowerAi.Experiment.Tests
             SurfaceSalvos();
             MainGunAndNavigation();
             NativeEngagementTelemetry();
+            UnitLosses();
+            HoverRange();
             Console.WriteLine("Surface engagement checks passed (authored native doubles; no game, firing or model claim).");
+        }
+        private static void UnitLosses()
+        {
+            var (own,contact,source,_,scene,actor,_)=World(NativeSurfaceEngagement.PlatformMode);
+            var side=SeaPower.Globals._playerTaskforce!;
+            var enemy=new SeaPower.Vessel {Owned=false,PublishedVehicle=contact};
+            contact.AllowExecutionTargetRead=true;contact.ExecutionTarget=enemy;
+            var missile=new SeaPower.Missile {Owned=false};
+            var missileTrack=new SeaPower.Vehicle {Id=7002,Table=side.PlottingTable,ReportingSide=side,ExecutionTarget=missile,AllowExecutionTargetRead=true};
+            missile.PublishedVehicle=missileTrack;side.PlottingTable.Vehicles.Add(missileTrack);
+            var lost=new SeaPower.Vessel {Owned=false,IsDestroyed=true};
+            var events=new System.Collections.Generic.List<BattlefieldEvent>();var losses=new NativeUnitLosses(Assembly.GetExecutingAssembly(),source,events.Add);
+            var first=source.Capture().Observation!;losses.Capture(first);
+            own.IsDestroyed=enemy.IsDestroyed=missile.IsDestroyed=true;
+            losses.Observe(own);losses.Observe(enemy);losses.Observe(missile);losses.Observe(lost);
+            Check(events.Count==2&&events[0].ActorId==actor&&events[0].Label==own.IdentityName.Value&&events[1].TrackId=="track-7001"&&source.CinemaTrackId(contact)==null,
+                "the flag change reports an own loss and admitted contact before retirement, without a prior hit or weapon loss");
+            var after=source.Capture().Observation!;losses.Capture(after);
+            Check(events.Count==2&&after.OwnUnits.Length==0&&after.Contacts.Length==1&&after.Contacts[0].TrackId=="track-7002",
+                "retained wrecks do not enter the next live roster or repeat terminal events");
+            var newlySeen=new SeaPower.Vehicle {Id=7003,Table=side.PlottingTable,ReportingSide=side,AllowExecutionTargetRead=true,ExecutionTarget=lost};
+            side.PlottingTable.Vehicles.Add(newlySeen);
+            after=source.Capture().Observation!;losses.Capture(after);
+            Check(events.Count==3&&events[2].TrackId=="track-7003"&&after.Contacts.Length==1,"only report a previously unseen wreck once it appears on the side plot");
+        }
+
+        private static void HoverRange()
+        {
+            var (ship,contact,source,native,scene,actor,_)=World(NativeSurfaceEngagement.PlatformMode);
+            var target=new SeaPower.Vessel {Owned=false};target.transform.position=new UnityEngine.Vector3 {x=500};
+            contact.AllowExecutionTargetRead=true;contact.ExecutionTarget=target;
+            contact.CachedPosition=(new SeaPower.GeoPosition(30,40.5),0,0);
+            const float units=27.559496f;
+            ship.HoverRange=new SeaPower.ObjectBase.EngagementRange {KinematicRange=30*units,SensorRange=12*units,TerrainRange=20*units,UnscreenedSensorRange=15*units};
+            var preview=new NativeEngagementRange(Assembly.GetExecutingAssembly(),source,native);
+            foreach(var type in new[]{SeaPower.Ammunition.Type.Missile,SeaPower.Ammunition.Type.Projectile,SeaPower.Ammunition.Type.Torpedo,SeaPower.Ammunition.Type.Bomb})
+            {
+                bool bomb=type==SeaPower.Ammunition.Type.Bomb;target.transform.position=new UnityEngine.Vector3 {x=500,y=bomb?3*units:0};
+                var store="hover-"+type;ship.AmmunitionNameToAmmunitionDictionary[store]=new SeaPower.Ammunition {_ap=new SeaPower.AmmunitionParameters {
+                    _type=type,NativeLabel=store,_launchRangesInUnity=new UnityEngine.Vector2{x=units}}};
+                var fitted=Array.Find(native.CaptureWeapons(scene,actor).Entries,e=>e.Label==store)!.WeaponId;
+                var request=ContractJson.Decode<ReferenceRequest>(ContractJson.Encode(new ReferenceRequest {RequestId="range",SceneGeneration=scene,RangeActorId=actor,RangeWeaponId=fitted,RangeTrackId="track-7001"}));
+                var read=preview.Preview(request);
+                Check((string?)read["status"]=="ok"&&(double)read["min_range_nmi"]! ==1&&(double)read["max_range_nmi"]! ==(bomb?14.70:15)&&
+                    (double)read["estimated_contact_distance_nmi"]!>25,"each fitted attack type uses the same native range and a distance to the reported point");
+                contact.Identified.Value=true;read=preview.Preview(request);
+                Check((double)read["max_range_nmi"]! ==(bomb?11.62:12)&&(string?)read["limiting_factor"]=="sensor_or_guidance",
+                    "an identified track uses the stock screened range, including the bomb horizontal conversion");
+                contact.Identified.Value=false;
+                target.RangeCompatible=false;
+                Check((string?)preview.Preview(request)["status"]=="incompatible_target","native compatibility rejects the pairing without a ring");
+                target.RangeCompatible=true;contact.IsDormant.Value=true;
+                Check((string?)preview.Preview(request)["status"]=="track_unavailable","do not query a dormant track's true range");
+                contact.IsDormant.Value=false;
+                request.RangeWeaponId="foreign-weapon";
+                Check((string?)preview.Preview(request)["status"]=="weapon_unavailable","a weapon handle has to belong to the requested actor");
+            }
+            Check(ship.EngagementAddCalls==0&&SeaPower.ObjectBase.ForeignPositionReads==0,"hover is not a weapon order or a foreign position read");
         }
         private static void NativeEngagementTelemetry()
         {
@@ -422,6 +482,9 @@ namespace SeaPower
     }
     public sealed class AmmunitionParameters
     {
+        public enum GuidanceType {None,AntiRadiationHoming}
+        public GuidanceType _guidanceType;
+        public UnityEngine.Vector2 _launchRangesInUnity;
         public Ammunition.Type _type=Ammunition.Type.Missile;
         public Ammunition.Type _subType;
         public Ammunition.Target _targetType=Ammunition.Target.ASuW;
@@ -434,6 +497,7 @@ namespace SeaPower
     }
     public static class Utils
     {
+        public static float SlantToHorizontalRange(float range,float height)=>MathF.Sqrt(MathF.Max(0,range*range-height*height));
         public static float heightInFeetToUnity(float feet)=>feet*0.01f;
         public static float unityHeightToNauticalMiles(float value)=>value/27.559496f;
         public static UnityEngine.Vector3 longLatToLocalV3(GeoPosition point,UnityEngine.Vector2 center)=>new UnityEngine.Vector3((float)point.Latitude,0,(float)point.Longitude);

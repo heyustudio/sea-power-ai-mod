@@ -505,7 +505,7 @@ namespace SeaPower
         public bool HasControl {get;set;}=true;
         public AI? _ai=new AI();
         public bool Submerged;
-        public bool isUnit()=>!(this is Biologic);
+        public bool isUnit()=>!(this is Biologic or WeaponBase);
         public bool isSubmerged()=>Submerged;
         public float VisibleAltitude=>10;
         public UnityEngine.Transform transform {get;}=new UnityEngine.Transform();
@@ -549,6 +549,16 @@ namespace SeaPower
         private bool AnySystemExecutingEngageTask(int uid)=>ExecutingEngagementUid==uid ||
             _obp._gunWeapons.Exists(mount=>mount._executingEngageTask && mount._alignmentUID==uid);
         public int getAmmunitionAmountByName(string name)=>AmmunitionAmountDictionary.TryGetValue(name,out int count) ? count : 0;
+        public Ammunition? getAmmunitionByName(string name)=>AmmunitionNameToAmmunitionDictionary.GetValueOrDefault(name);
+        public bool RangeCompatible=true;
+        public bool DoesAmmoMatchTarget(string name,ObjectBase target,bool allowEmitter)=>getAmmunitionByName(name)!=null&&target.RangeCompatible;
+        public struct EngagementRange {public float KinematicRange,SensorRange,TerrainRange,UnscreenedSensorRange;}
+        public EngagementRange HoverRange;
+        public EngagementRange GetMaxEngagementRanges(ObjectBase target,Ammunition ammo,bool openChannel,bool shortCircuit,bool precise,UnityEngine.Vector3? point)
+        {
+            if(openChannel||shortCircuit||!precise||point!=null)throw new Exception("not stock contact hover");
+            return HoverRange;
+        }
         public bool DoesEngageRequiresTarget(AmmunitionParameters data)=>data._targetRequired || data.GuidanceRequiresTarget;
         public string? GetDefaultAmmunitionForEngage(ObjectBase target,bool secondary)=>
             target is Aircraft && AmmunitionNameToAmmunitionDictionary.ContainsKey("authored-air") ? "authored-air" : null;
@@ -642,7 +652,7 @@ namespace SeaPower
         public bool AllowExecutionTargetRead;
         public ObjectBase? ExecutionTarget;
         public object? Object {get {if (!AllowExecutionTargetRead) return Forbidden();ExecutionTargetReads++;return ExecutionTarget;}}
-        public object BaseObject=>Forbidden();public object RealUnityPosition=>Forbidden();
+        public object? BaseObject=>AllowExecutionTargetRead?ExecutionTarget:Forbidden();public object RealUnityPosition=>Forbidden();
         public object Position=>Forbidden();public object Side=>Forbidden();public object UpdateEpoch=>Forbidden();
         public object UnityVelocityVector=>Forbidden();public object Velocity=>Forbidden();
     }

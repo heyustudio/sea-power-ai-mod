@@ -129,6 +129,12 @@ public sealed class NativeSurfaceEngagement
     public int MaximumRounds=>PlatformCommand ? ContractValidation.MaximumPlatformRounds : AllowsSalvos ? ContractValidation.MaximumSurfaceSalvoRounds : 1;
     private int RequestLimit=>PlatformCommand ? ContractValidation.MaximumPlatformRequests : AllowsSalvos ? ContractValidation.MaximumSurfaceSalvoRequests : MaximumRequests;
     public int RequestsIssued=>issued;
+    internal string? PreviewWeaponCode(long scene,string actorId,string weaponId)
+    {
+        if(cacheScene!=scene)return null;
+        foreach(var choice in weapons.Values)if(choice.ActorId==actorId&&choice.Id==weaponId)return choice.Code;
+        return null;
+    }
     private int Remaining(string actorId)=>RequestLimit-(PlatformCommand ? issuedByActor.TryGetValue(actorId,out int count) ? count : 0 : issued);
     private void CountRequest(string actorId)
     {

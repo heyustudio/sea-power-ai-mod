@@ -221,10 +221,11 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     execute:({since},api)=>withLease(async epoch=>{const {all,name,worker}=await readScope(api.conversationId);requirePlay(epoch);const packet=reportChanges(api.conversationId,fresh(),all,since);
       if(!worker)record('agent_tool','read_player_changes',{result:packet},name);return result(packet);})});
   const inspectContact=defineTool({name:'contact_info',description:'Inspect one current track on your side by track_id: detected signatures, sensor reports and ages, uncertainty, and history. Signatures are accumulated evidence.',parameters:obj({track_id:str()}),replay:'safe',
-    execute:async({track_id},api)=>{const {name,worker}=await readScope(api.conversationId),s=fresh();
-      const c=s.contacts.find((c:Row)=>c.track_id===track_id);
-      const card={track_id,snapshot_sequence:s.snapshot_sequence,simulation_s:s.simulation_s,
-        ...(c?{status:'ok',contact:contactInfo(c,live.contactHistory.read(s,c))}:{status:'track_unavailable'})};
+     execute:async({track_id},api)=>{const {name,worker}=await readScope(api.conversationId),s=fresh();
+       const c=s.contacts.find((c:Row)=>c.track_id===track_id);
+       const loss=c?undefined:s.battlefield_events?.findLast((e:Row)=>e.kind==='contact_destroyed'&&e.track_id===track_id);
+       const card={track_id,snapshot_sequence:s.snapshot_sequence,simulation_s:s.simulation_s,
+         ...(c?{status:'ok',contact:contactInfo(c,live.contactHistory.read(s,c))}:loss?{status:'destroyed',event:loss}:{status:'track_unavailable'})};
       if(!worker)record('agent_tool','contact_info',{result:card},name);return result(card);}});
   const lookupReference=defineTool({name:'lookup_reference',description:'Read one definition from Sea Power’s resolved in-game encyclopedia. Pass reference_id or an exact game name (optionally kind). Omit section for all available sections. For ambiguous names, choose a returned reference_id.',parameters:referenceQuery,replay:'safe',
     execute:async(args,api)=>{const epoch=live.playEpoch,{name,worker}=await readScope(api.conversationId);requirePlay(epoch);const card=await live.referenceLookup(session,args)??{status:'reference_unavailable'};requirePlay(epoch);
@@ -235,6 +236,12 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       const scene=fresh().scene_generation,card=await live.terrainMap(session,center,spacing_nmi);requirePlay(epoch);
       const map=fresh().scene_generation===scene&&card&&(card.status!=='ok'||card.scene_generation===scene)?card:{status:'terrain_unavailable'};
       if(!worker)record('agent_tool','terrain_map',{center,spacing_nmi,status:map.status},name);return result(map);}});
+  const engagementRange=defineTool({name:'engagement_range',description:'Read the stock weapon-hover minimum and maximum range in nautical miles against a current positioned track. Use an owned actor_id and that unit’s fitted weapon_id. Compare estimated_contact_distance_nmi to the envelope; this does not authorize or guarantee a launch.',
+    parameters:obj({actor_id:str({maxLength:64}),weapon_id:str({maxLength:64}),track_id:str({maxLength:64})}),replay:'safe',
+    execute:async(args,api)=>{const epoch=live.playEpoch,{name,worker}=await readScope(api.conversationId);requirePlay(epoch);
+      const scene=fresh().scene_generation,card=await live.engagementRange(session,args.actor_id,args.weapon_id,args.track_id);requirePlay(epoch);
+      const preview=fresh().scene_generation===scene&&card&&(card.status!=='ok'||card.scene_generation===scene)?card:{status:'engagement_range_unavailable'};
+      if(!worker)record('agent_tool','engagement_range',{args,result:preview},name);return result(preview);}});
   const speed=defineTool({name:'set_unit_speed',description:'Set commanded speed in knots. Use the reported speed_scope; a native leader requires movement_scope: formation and sets leader pace. Compare commanded with later measured speed.',parameters:obj({actor_id:str(),speed_knots:num(),link_id:str(),movement_scope:opt(oneOf(movementScopes))}),replay:'unsafe',
     execute:(a,api)=>assignedOrder(api.conversationId,'set_unit_speed',a,name=>live.setUnitSpeed(session,a.actor_id,a.speed_knots,name,a.link_id,a.movement_scope))});
   const station=defineTool({name:'return_to_station',description:'Replace an eligible follower’s waypoint queue with its stock return to formation station. formation.on_station records arrival.',parameters:obj({actor_id:str(),link_id:str()}),replay:'unsafe',
@@ -374,7 +381,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     return result(r);
   }});
   const registry=createRegistry();
-  const readTools=defineExtension({name:'player-read',tools:[inspect,changes,inspectContact,lookupReference,terrainMap,routeStatus]});registry.install(readTools);
+  const rangeAvailable=live.profile?.native_settings?.some((s:Row)=>s.code==='engagement_range'&&s.known===true&&s.value==='native-hover-v1');
+  const readTools=defineExtension({name:'player-read',tools:[inspect,changes,inspectContact,lookupReference,...(rangeAvailable?[engagementRange]:[]),terrainMap,routeStatus]});registry.install(readTools);
   const immediate=[radio,mark,visual,jam,cancelAction,speed,vertical,silent,doctrine,emcon,mast,sensorPower,radar,sonar,buoyMode,tow,standby,prepared,cancelLaunch,engage];
   const takeAction=defineTool({name:'take_action',description:'Apply one immediate native action. cease_fire clears the unit’s attack work, including attack waypoints, stops offensive jamming and laser guidance, and sets Weapons Tight. formation_cease_fire addresses the leader and stops the native formation attack without recall; independent members may continue. Neither orders recovery or a withdrawal course. Use release_engagement for one exact owned engagement. Use flight_deck.commander for launch orders and pending launch cancellation. Formation controls can change routes: detach a member (including the leader), join an independent unit to a leader, or merge two formations you command. Use current IDs and advertised choices.',parameters:obj({action:union([
     obj({op:lit('radio_identify'),...unitArgs,track_ids:arr(str(),{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),
