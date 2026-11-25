@@ -2,6 +2,7 @@ import type {Row} from './replay.ts';
 
 export type PromptPlacement='queued'|'placed'|'not placed';
 export type ChatLine={event:'agent_prompt'|'agent_prompt_status'|'agent_tool'|'agent_partial'|'agent_reply'|'agent_failure';thread:string;session:string;simulation_s:number;text:string;data?:Row;feed_id?:string};
+export const chatActorLabel=(name:string)=>name==='Operator'?'Player':name;
 
 export function sentMessageTitle(row:Row){
   if(row.event==='agent_tool'&&row.text==='send_message'&&typeof row.thread==='string'&&typeof row.data?.to==='string')
@@ -15,7 +16,7 @@ export function promptKey(row:Row){
 
 export function replyTitle(thread:string,sender?:string){
   // Review clocks and game events are inputs, not conversation participants.
-  if(sender&&!['Mission clock','Review clock','Game events'].includes(sender))return `${thread} → ${sender}`;
+  if(sender&&!['Mission clock','Review clock','Game events'].includes(sender))return `${thread} → ${chatActorLabel(sender)}`;
   return `${thread} · Reply`;
 }
 
@@ -31,6 +32,24 @@ export function peerMessageKey(row:Row){
 }
 
 export function receivedPeerText(row:Row){return row.text.slice(`From ${row.data?.sender}: `.length) as string;}
+
+type StructuredPrompt={kind:'assignment';order?:string;actors?:string[]}|{kind:'analysis';question:string;result:string};
+
+/** Recognize host-authored packets, not arbitrary JSON written by a player or commander. */
+export function structuredPrompt(row:Row):StructuredPrompt|undefined{
+  const sender=row.data?.sender;
+  if(row.event!=='agent_prompt'||(sender!=='Theater'&&sender!=='Analysis worker')||typeof row.text!=='string'||!row.text.trimStart().startsWith('{'))return;
+  let packet:Row;try{packet=JSON.parse(row.text);}catch{return;}
+  if(sender==='Theater'&&packet.from==='Theater'){
+    const assignment=packet.assignment;
+    if(typeof assignment?.name!=='string')return;
+    const order=typeof assignment.order==='string'?assignment.order:undefined;
+    const actors=Array.isArray(assignment.actors)&&assignment.actors.every((actor:unknown)=>typeof actor==='string')?assignment.actors:undefined;
+    if(order!==undefined||actors!==undefined)return {kind:'assignment',order,actors};
+  }
+  if(sender==='Analysis worker'&&typeof packet.job_id==='string'&&typeof packet.question==='string'&&typeof packet.result==='string')
+    return {kind:'analysis',question:packet.question,result:packet.result};
+}
 
 /** A partial is the latest public text for a submission, not another transcript entry. */
 export function updateChat(lines:ChatLine[],line:ChatLine,limit=100):ChatLine[]{

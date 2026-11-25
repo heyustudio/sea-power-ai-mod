@@ -2,6 +2,7 @@ import maplibregl,{type GeoJSONSource} from 'maplibre-gl';
 import type * as GeoJSON from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type {Plot} from '../shared/replay.ts';
+import {symbolLabel} from '../shared/ntds.ts';
 import {trackMarker,trackOverlays} from './track-overlays.ts';
 import {layoutTrackLabels,type LabelPoint} from './track-labels.ts';
 
@@ -22,7 +23,7 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     {id:'uncertainty',type:'line',source:'lines',filter:['==',['get','kind'],'uncertainty'],layout:{'line-cap':'round'},paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':0.5,'line-dasharray':[0,6]}}
   ]}});
   map.addControl(new maplibregl.NavigationControl({showCompass:false}),'bottom-left');map.addControl(new maplibregl.ScaleControl({unit:'nautical'}),'bottom-right');
-  let last:Plot[]=[],selected='';let needsFit=true;
+  let last:Plot[]=[],selected='',recordedColors=false;let needsFit=true;
   type CaptionNode={plot:Plot;text:string;marker:maplibregl.Marker;span:HTMLElement};
   const captions:CaptionNode[]=[],context=document.createElement('canvas').getContext('2d')!;
   let placement:ReturnType<typeof layoutTrackLabels>|undefined;
@@ -56,7 +57,7 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     marker.setLngLat(pos);const el=marker.getElement();el.style.color=p.color;el.classList.toggle('track-dimmed',!!p.dimmed);
     const dot=p.marker==='dot',{glyph,label,motionLabel}=trackMarker(p,map.getBearing());
     el.classList.toggle('track-dot',dot);el.setAttribute('aria-pressed',String(p.id===selected));
-    const description=`${p.label} · ${p.affiliation} · ${p.domain}${motionLabel?` · ${motionLabel}`:''}`;
+    const description=`${p.label} · ${symbolLabel(p.affiliation,recordedColors)} · ${p.domain}${motionLabel?` · ${motionLabel}`:''}`;
     el.title=dot?'':description;el.setAttribute('aria-label',description);
     el.firstElementChild!.textContent=glyph;const span=el.lastElementChild as HTMLElement;
     captions.push({plot:p,text:label,marker,span});
@@ -70,5 +71,5 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
   map.on('load',()=>draw(last));map.on('rotateend',()=>draw(last));map.on('move',queueLabels);
   map.on('zoom',resetPlacement);map.on('rotate',resetPlacement);map.on('pitch',resetPlacement);
   const pane=container.parentElement!;pane.addEventListener('toggle',queueLabels,true);
-  return {draw:(rows:Plot[],id:string)=>{selected=id;draw(rows);},reset:()=>{needsFit=true;resetPlacement();},fit:()=>draw(last,true),destroy:()=>{observer.disconnect();pane.removeEventListener('toggle',queueLabels,true);map.remove();cancelAnimationFrame(frame);}};
+  return {draw:(rows:Plot[],id:string,tacview:boolean)=>{selected=id;recordedColors=tacview;draw(rows);},reset:()=>{needsFit=true;resetPlacement();},fit:()=>draw(last,true),destroy:()=>{observer.disconnect();pane.removeEventListener('toggle',queueLabels,true);map.remove();cancelAnimationFrame(frame);}};
 }

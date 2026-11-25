@@ -1,11 +1,11 @@
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
-import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { resolve, extname, sep } from 'node:path';
+import { resolve, extname, sep, join } from 'node:path';
 import { copilotModels,provider } from './copilot.ts';
-import { defaults, validSettings, withReviewDefaults, type Settings } from '../shared/settings.ts';
+import { defaults, validSideSettings, withSideDefaults, type CommanderSide, type Settings, type SideSettings } from '../shared/settings.ts';
 import {LiveSession,gamePath} from './live.ts';
 import {Cinematic,validCinema} from './cinematic.ts';
 import {ScenarioCatalog} from './scenarios.ts';
@@ -13,7 +13,7 @@ import {ScenarioLauncher} from './scenario-launch.ts';
 import {catalog} from './catalog.ts';
 import {freezeProfiles} from './match-files.ts';
 import {openTheater,type ChatLine} from './theater.ts';
-import {matchingTacview,recordedChat} from './replay-files.ts';
+import {linkRecordingSides,listRecordings,matchingTacview,recordedChat} from './replay-files.ts';
 import {estimatedContactMotions} from '../shared/contact-motion.ts';
 import {companionAppId,companionHealth,companionHealthPath,defaultCompanionPort,dispatchDesktop,hasBridge} from './desktop-launch.ts';
 
@@ -40,21 +40,21 @@ const cinema=new Cinematic(live,data);await cinema.start();
 const models=copilotModels();
 const choices=models.getModels('github-copilot').map(m=>({id:m.id,name:m.name,contextWindow:m.contextWindow,
   efforts:m.thinkingLevelMap ? Object.entries(m.thinkingLevelMap).filter(([,v])=>v!==null).map(([k])=>k) : ['default']}));
-const profilePath=resolve(data,'profiles.json');let profiles:Settings=structuredClone(defaults);
+const profilePath=resolve(data,'profiles.json');let profiles:SideSettings=withSideDefaults(defaults);
 const playPath=resolve(data,'play-mode.json');
 try{live.playEnabled=JSON.parse(await readFile(playPath,'utf8'))?.enabled===true;}
 catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')live.playEnabled=true;else console.warn('Could not read saved play mode; live AI is disabled.');}
-try {const saved=withReviewDefaults(JSON.parse(await readFile(profilePath,'utf8')));if(validSettings(saved,choices))profiles=saved;}
+try {const saved=withSideDefaults(JSON.parse(await readFile(profilePath,'utf8')));if(validSideSettings(saved,choices))profiles=saved;}
 catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')console.warn('Could not read saved profiles; using defaults.');}
 const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.geojson':'application/geo+json','.json':'application/json','.svg':'image/svg+xml','.woff2':'font/woff2'};
 const settingsWrites=()=>({profiles,choices,provider:'github-copilot',providerContextMode:'model-managed',playEnabled:live.playEnabled,canLaunchGame:process.platform==='linux'});
 const playMode=(side=live)=>({enabled:side.playEnabled,epoch:side.playEpoch});
 let playWrites=Promise.resolve();
 class SignInRequired extends Error{}
-function commanderFor(live:LiveSession){
-let matchProfiles:Settings=profiles,matchId:string|undefined,agent:ReturnType<typeof openTheater>|undefined;
+function commanderFor(live:LiveSession,side:CommanderSide){
+let matchProfiles:Settings=profiles[side],matchId:string|undefined,agent:ReturnType<typeof openTheater>|undefined;
 let previousClose=Promise.resolve(),retryOpenAfter=0,startup:AbortController|undefined;
-live.on('state',()=>{if(stopping||matchId===live.state.session)return;matchId=live.state.session;matchProfiles=matchId?freezeProfiles(resolve(data,'matches'),matchId,profiles):structuredClone(profiles);const old=agent;agent=undefined;
+live.on('state',()=>{if(stopping||matchId===live.state.session)return;matchId=live.state.session;matchProfiles=matchId?freezeProfiles(resolve(data,'matches'),matchId,profiles[side]):structuredClone(profiles[side]);const old=agent;agent=undefined;
   startup?.abort();retryOpenAfter=0;
   if(old)previousClose=previousClose.then(()=>old).then(x=>x.close()).catch(()=>{});});
 live.on('play_mode',()=>{startup?.abort();retryOpenAfter=0;});
@@ -85,7 +85,19 @@ function startAgent(automatic:boolean){
 live.on('snapshot',()=>{startAgent(true);});
 return {startAgent,get matchId(){return matchId;},get agent(){return agent;},close(){startup?.abort();const old=agent;agent=undefined;return previousClose.then(()=>old).then(x=>x?.close()).catch(()=>{});}};
 }
-const playerCommander=commanderFor(live),opponentCommander=commanderFor(opposing);
+const playerCommander=commanderFor(live,'player'),opponentCommander=commanderFor(opposing,'opponent');
+let linkedOpponent:string|undefined;
+function linkReplayPair(){
+  const player=live.state.session,opponent=opposing.state.session,a=live.snapshot,b=opposing.snapshot;
+  if(!player||!opponent||opponent===linkedOpponent||!a||!b||!live.presentationDirectory||
+    join(live.presentationDirectory,'opponent')!==opposing.presentationDirectory||live.state.scenarioToken!==opposing.state.scenarioToken)return;
+  const clock=a.mission_clock?.zulu_at_zero_s,spread=Math.max(3,2*Math.max(a.simulation_rate,b.simulation_rate));
+  if(!Number.isFinite(clock)||clock!==b.mission_clock?.zulu_at_zero_s||Math.abs(a.simulation_s-b.simulation_s)>spread||
+    Math.abs((live.state.capturedAt??0)-(opposing.state.capturedAt??0))>2000)return;
+  linkedOpponent=opponent;
+  void linkRecordingSides(join(data,'matches'),player,opponent).catch(()=>{if(linkedOpponent===opponent)linkedOpponent=undefined;});
+}
+live.on('snapshot',linkReplayPair);opposing.on('snapshot',linkReplayPair);
 const listener=createServer(async(req,res)=>{
   try{
     const addr=listener.address(),activePort=typeof addr==='object'&&addr?addr.port:port,host=`127.0.0.1:${activePort}`;
@@ -181,7 +193,7 @@ const listener=createServer(async(req,res)=>{
         live.playEnabled=value.enabled;return playMode();
       });playWrites=save.then(()=>{},()=>{});json(await save);return;
     }
-    if(req.method==='GET'&&url.pathname==='/api/matches'){let files:string[]=[];try{files=await readdir(resolve(data,'matches'));}catch{}json(await Promise.all(files.filter(x=>/^[\da-f-]{36}\.jsonl$/.test(x)).map(async file=>({id:file.slice(0,-6),created:(await stat(resolve(data,'matches',file))).birthtimeMs}))));return;}
+    if(req.method==='GET'&&url.pathname==='/api/matches'){json(await listRecordings(resolve(data,'matches')));return;}
     const replay=/^\/api\/matches\/([\da-f-]{36})(?:\/(tacview|chat))?$/.exec(url.pathname);
     if(req.method==='GET'&&replay){
       const trace=resolve(data,'matches',replay[1]+'.jsonl');const info=await stat(trace).catch(()=>undefined);
@@ -201,7 +213,7 @@ const listener=createServer(async(req,res)=>{
       if(req.method==='GET'){json(settingsWrites());return;}
       if(req.method==='PUT' && (!req.headers.origin||req.headers.origin===`http://${host}`) && req.headers['content-type']?.startsWith('application/json')){
         let body='';for await(const part of req){body+=part;if(body.length>16384){res.writeHead(413).end();return;}}
-        let next;try{next=JSON.parse(body);}catch{res.writeHead(400).end();return;}if(!validSettings(next,choices)){res.writeHead(400).end('Unsupported role profile');return;}
+        let next;try{next=JSON.parse(body);}catch{res.writeHead(400).end();return;}if(!validSideSettings(next,choices)){res.writeHead(400).end('Unsupported commander profile');return;}
         await mkdir(data,{recursive:true,mode:0o700});const tmp=profilePath+'.'+crypto.randomUUID();await writeFile(tmp,JSON.stringify(next),{mode:0o600});await rename(tmp,profilePath);profiles=next;json(settingsWrites());return;
       }res.writeHead(405).end();return;
     }

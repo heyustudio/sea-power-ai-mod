@@ -1,21 +1,26 @@
-import {createEffect,createMemo,createSignal,For,Show,onCleanup} from 'solid-js';
+import {createEffect,createMemo,createSignal,For,Show,onCleanup,type JSX} from 'solid-js';
 import {nearest,promptPlacementAt,type Mark,type Row} from '../shared/replay.ts';
 import type {ChatLine} from '../shared/chat.ts';
 import type {MissionBriefing} from '../shared/mission-briefing.ts';
 import {activity,taskFeedColors} from './chat-display.ts';
 import {FeedStatus,ReviewDetails,SentMessage} from './LiveChat.tsx';
-import {ArrowLeft,LocateFixed,Paperclip} from 'lucide-solid';
+import {ArrowLeft} from 'lucide-solid';
 import {IconButton} from './IconButton.tsx';
-import {BriefingButton} from './BriefingButton.tsx';
+import {FeedTabs} from './FeedTabs.tsx';
+import {ReplayMenu} from './ReplayMenu.tsx';
+import {MessageBody} from './MessageBody.tsx';
 
 export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:Mark[];time:number;scene:number;multiScene:boolean;thread:string;onThread:(name:string)=>void;timeLabel:(time:number,scene:number)=>string;
   selected?:Mark;detail?:Row;orderRecords:Row[];onExpand:(mark?:Mark)=>void;onBack:()=>void;notice:string;
-  logs:{label:string;time:number|null}[];onAttach:()=>void;canAttach:boolean}){
+  logs:{label:string;time:number|null}[];onAttach:()=>void;canAttach:boolean;sideTabs?:JSX.Element;opposing:boolean}){
   let viewport!:HTMLDivElement,frame=0,entrySeek:number|undefined;
   const elements=new Map<number,HTMLElement>();
   const sceneMarks=createMemo(()=>props.marks.filter(m=>!props.multiScene||m.scene===props.scene||m.scene===0));
-  const threads=createMemo(()=>[...new Set(props.marks.map(m=>m.thread))]);
-  const colors=createMemo(()=>taskFeedColors(threads()));
+  const threads=createMemo(()=>{
+    const names=new Set(props.marks.map(m=>m.thread));
+    return names.delete('Theater')?['Theater',...names]:[...names];
+  });
+  const colors=createMemo(()=>taskFeedColors(threads(),props.opposing));
   const visible=createMemo(()=>props.thread?sceneMarks().filter(m=>m.thread===props.thread):sceneMarks());
   const messages=createMemo(()=>visible().filter(m=>m.kind==='agent_prompt'||m.kind==='agent_reply'||m.kind==='agent_failure'));
   const near=createMemo(()=>props.selected?.time===props.time?props.selected:nearest(messages().length?messages():visible(),props.time));
@@ -40,15 +45,12 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
   }
   onCleanup(()=>cancelAnimationFrame(frame));
   return <section class="replay-feed" aria-label="Replay transcript">
-    <header class="session-bar"><div class="mission-title"><IconButton label="Back to library" onClick={props.onBack}><ArrowLeft/></IconButton>
-      <h1>{props.title}</h1><BriefingButton title={props.title} content={props.briefing}/>
-    </div></header>
+    <header class="session-bar"><div class="session-heading"><div class="mission-title"><IconButton label="Back to library" onClick={props.onBack}><ArrowLeft/></IconButton>
+      <h1 title={props.title}>{props.title}</h1>
+    </div>{props.sideTabs}</div></header>
     <div class="feed-bar">
-      <select id="replay-feed" aria-label="Commander feed" value={props.thread} style={{color:colors().get(props.thread)}} onChange={e=>props.onThread(e.currentTarget.value)}>
-        <option value="" selected={!props.thread}>All feeds</option><For each={threads()}>{t=><option value={t} style={{color:colors().get(t)}} selected={t===props.thread}>{t}</option>}</For>
-      </select>
-      <IconButton label="Find playhead" onClick={locate} disabled={!near()}><LocateFixed/></IconButton>
-      <Show when={props.canAttach}><IconButton label="Attach Tacview…" onClick={props.onAttach}><Paperclip/></IconButton></Show>
+      <FeedTabs threads={threads()} active={props.thread} colors={colors()} onChoose={props.onThread}/>
+      <ReplayMenu title={props.title} briefing={props.briefing} canLocate={!!near()} onLocate={locate} canAttach={props.canAttach} onAttach={props.onAttach}/>
     </div>
     <div class="feed-scroll replay-scroll" ref={viewport} tabIndex={0} role="region" aria-label={`${props.thread||'All feeds'} timeline`}>
       <div class="feed-content" classList={{'all-feeds':!props.thread}}>
@@ -79,7 +81,7 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
                          </li>}</For></ul>
                        </Show>
                      </Show>
-                    <Show when={typeof r().text==='string'&&['agent_prompt','agent_reply','agent_failure'].includes(m.kind)}><p class="chat-text">{r().text}</p></Show>
+                    <Show when={typeof r().text==='string'&&['agent_prompt','agent_reply','agent_failure'].includes(m.kind)}><MessageBody line={r() as ChatLine} hideOriginal/></Show>
                      <Show when={m.kind==='agent_tool'&&r().data}>
                        <Show when={r().text==='send_message'&&typeof r().data?.to==='string'} fallback={<pre>{JSON.stringify(r().data,null,2)}</pre>}>
                          <SentMessage text={m.peerText}/>
