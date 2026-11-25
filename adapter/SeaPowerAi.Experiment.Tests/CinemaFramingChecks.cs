@@ -120,15 +120,22 @@ internal static class CinemaFramingChecks
             Check(CinemaFraming.Pass(true,knots,rate,1,out var pass,lengthM),"Admit a frameable test pass");double speed=knots*rate/3600.0,dt=1.0/fps;
             var lens=CinemaFraming.Lens.For("fly-by",(float)(pass.Ahead/speed));
             double Angle(double along)=>Math.Atan2(along,pass.Across)*180/Math.PI;
-            double pan=Angle(pass.LookAhead-pass.Ahead);
+            double pan=Angle(pass.LookAhead-pass.Ahead);var head=new CinemaFraming.FlybyPan();
             for(int i=0;i<18*fps;i++){var t=(float)(i*dt);double along=speed*t-pass.Ahead;
-                pan+=CinemaFraming.PanStep((float)(Angle(along+pass.LookAhead)-pan),(float)dt,CinemaFraming.AirPanResponse,CinemaFraming.AirPanSpeed);
+                pan+=head.Step((float)(Angle(along+pass.LookAhead)-pan),0,(float)dt).Yaw;
                 double limit=Math.Atan(4/3.0*Math.Tan(lens.At(t)*Math.PI/360))*180/Math.PI;
                 foreach(var x in new[]{along,along+speed*dt}){ // through the next rendered frame, not just at the aim sample
                     var radius=Math.Atan2(Math.Max(.009,lengthM*.5/1852),Math.Sqrt(x*x+pass.Across*pass.Across))*180/Math.PI;
                     Check(Math.Abs(Angle(x)-pan)+radius+.4<limit,"Whole aircraft fits through approach, crossing and departure");}
             }
         }
+        // A much closer crossing (like the turning Rook 1 pass) *should* leave the frame.
+        foreach(int fps in new[]{20,60,144}){float dt=1f/fps,pan=-85,pitch=0,vy=0,vp=0,maxLag=0,error=0;var head=new CinemaFraming.FlybyPan();
+            for(int i=0;i<=8*fps;i++){float t=i*dt,bearing=(float)(Math.Atan2((t-2)*220,32)*180/Math.PI);
+                var step=head.Step(bearing-pan,5*(float)Math.Sin(t)-pitch,dt);float y=step.Yaw/dt,p=step.Pitch/dt;
+                Check(Math.Sqrt(y*y+p*p)<=90.0001&&Math.Abs(p)<=65.0001&&Math.Sqrt((y-vy)*(y-vy)+(p-vp)*(p-vp))<=450*dt+.001,"Pan speed and acceleration remain bounded even during catch-up");
+                vy=y;vp=p;pan+=step.Yaw;pitch+=step.Pitch;error=Math.Abs(bearing-pan);maxLag=Math.Max(maxLag,error);}
+            Check(maxLag>10&&error<.2,"Close crossing falls behind and recovers smoothly on departure");}
         Console.WriteLine("Cinema framing checks passed: pass geometry and projected framing, bounded shake, lens pulls and subject-specific tracking (offline).");
     }
 }

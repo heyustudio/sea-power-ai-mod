@@ -56,16 +56,22 @@ export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promi
   return reel;
 }
 
-export function sample(scene:Scene,t:number){
+function interval(scene:Scene,t:number){
   const frames=scene.frames;let lo=0,hi=frames.length;while(lo<hi){const m=(lo+hi)>>>1;if(frames[m].time<=t)lo=m+1;else hi=m;}
   const i=Math.max(0,lo-1),a=frames[i],b=frames[i+1];const f=b?Math.max(0,Math.min(1,(t-a.time)/(b.time-a.time))):0;
-  const next=new Map(b?.actors.map(x=>[x.id,x]));const actors=a.actors.map(x=>{
-    const y=next.get(x.id);if(!y)return x;
+  return {i,a,b,f};
+}
+function interpolate(x:Actor,y:Actor|undefined,f:number){if(!y)return x;
     const dlon=wrap(y.lon-x.lon),dlat=y.lat-x.lat;
     const heading=x.heading??(Math.abs(dlat)+Math.abs(dlon)>1e-8?Math.atan2(dlon*Math.cos(x.lat*Math.PI/180),dlat)*180/Math.PI:undefined);
     const horizontal=111195*Math.hypot(dlat,dlon*Math.cos(x.lat*Math.PI/180));
     return {...x,lat:x.lat+f*dlat,lon:wrap(x.lon+f*dlon),height:x.height!=null&&y.height!=null?x.height+f*(y.height-x.height):x.height,
       climb:(x.domain==='missile'||x.domain==='torpedo')&&x.height!=null&&y.height!=null?Math.atan2(y.height-x.height,horizontal)*180/Math.PI:undefined,
-      heading:heading!=null&&y.heading!=null?heading+f*wrap(y.heading-heading):heading};});
+      heading:heading!=null&&y.heading!=null?heading+f*wrap(y.heading-heading):heading};
+}
+export function sampleActor(scene:Scene,t:number,id:string){const {a,b,f}=interval(scene,t),x=a.actors.find(v=>v.id===id);
+  return x&&interpolate(x,b?.actors.find(v=>v.id===id),f);}
+export function sample(scene:Scene,t:number){const {i,a,b,f}=interval(scene,t);
+  const next=new Map(b?.actors.map(x=>[x.id,x]));const actors=a.actors.map(x=>interpolate(x,next.get(x.id),f));
   return {actors,index:i,sim:a.sim+(b?f*(b.sim-a.sim):0),rate:a.rate,cut:at(scene.cuts,t)};
 }
