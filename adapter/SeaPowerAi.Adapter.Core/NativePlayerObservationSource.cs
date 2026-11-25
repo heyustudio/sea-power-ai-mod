@@ -72,6 +72,7 @@ public sealed class NativePlayerObservationSource
     private readonly PlayerPlotSignalReader signals;
     private readonly PlayerPlotMotionReader motion;
     private readonly NativeOwnUnitIdentityReader ownIdentity;
+    private NativeUnitLosses? unitLosses;
     private readonly Type vessel, submarine, aircraft, helicopter, landUnit;
     private Dictionary<object, string> actorIds = new Dictionary<object, string>(IdentityComparer.Instance);
     private Dictionary<string,object> reportedContacts=new Dictionary<string,object>(StringComparer.Ordinal);
@@ -86,8 +87,8 @@ public sealed class NativePlayerObservationSource
     internal string? SurfaceEngagementMode {get;}
     internal bool RadioIdentificationEnabled {get;}
 
-    // The complete native read allowlist is resolved once. In particular there is NO binding for
-    // Vehicle.Object/BaseObject/RealUnityPosition, Track.TrueTargetPosition, hidden targets or scripts.
+    // Resolve the native read allowlist once. The plot readers use reported data only.
+    // The optional loss tracker can read the stock Destroyed flag of already admitted units.
     public NativePlayerObservationSource(Assembly game, string sessionId,bool allowSurfaceCommands=false,bool capturePlayerObjectives=false,bool captureMissionBriefing=false,string? surfaceEngagementMode=null,bool enableRadioIdentification=false,CompanionMatchIdentity? companionIdentity=null,int maximumCommandRate=10,bool opposing=false)
     {
         session=sessionId;
@@ -137,6 +138,13 @@ public sealed class NativePlayerObservationSource
             // Legacy runners validate the older area shape strictly.
             areaReader=new NativeMissionAreasReader(game,includeRadius:companionIdentity!=null);
         }
+    }
+
+    // Wire the optional battlefield hooks during binding, before handing the source to Unity.
+    public NativeUnitLosses TrackUnitLosses(Assembly game,Action<BattlefieldEvent> publish)
+    {
+        if(unitLosses!=null)throw new InvalidOperationException("unit_losses_already_tracked");
+        return unitLosses=new NativeUnitLosses(game,this,publish);
     }
 
     private static Type Type(Assembly assembly, string name) => assembly.GetType("SeaPower."+name,true)!;
@@ -500,24 +508,29 @@ public sealed class NativePlayerObservationSource
         }
         var ownRecords=new List<OwnUnitObservation>(own.Count);
         var retained=new Dictionary<object,string>(IdentityComparer.Instance);
+        var observers=new Dictionary<object,string>();
+        unitLosses?.BeginPicture(generation);
         foreach (object? unit in own)
         {
             phase="own_identity";subject=null;
             if (unit==null || !BelongsTo(unit,current)) continue;
             string id;
             if (!actorIds.TryGetValue(unit,out id)) id=companionIdentity?.ActorId(unit)??("actor-"+(nextActor=checked(nextActor+1)).ToString(CultureInfo.InvariantCulture));
+            // Keep native identity for loss and launch attribution, not for live observer links.
             retained.Add(unit,id);
             phase="own_telemetry";subject=id;
+            var identity=ownIdentity.Read(unit);
+            if(unitLosses?.IsUnitWreck(unit)==true){unitLosses.RecordOwn(unit,id,identity?.DisplayName);continue;}
             // Native own-unit velocity is signed (e.g. astern or helicopter backing).
             // The public speed field is its magnitude, not an inferred course over ground.
             double? velocity=FiniteNumber(speed.Read(unit));
-            ownRecords.Add(new OwnUnitObservation {ActorId=id,Kind=Kind(unit),Identity=ownIdentity.Read(unit),Position=Point(ownPosition.Read(unit)),
+            ownRecords.Add(new OwnUnitObservation {ActorId=id,Kind=Kind(unit),Identity=identity,Position=Point(ownPosition.Read(unit)),
                 SpeedKnots=velocity is double knots ? Math.Abs(knots) : (double?)null,
                 MovementOwner=MovementOwner.Unknown,MovementOwnerReasonCode="controller_not_mapped",FormationControl=FormationControl.Unknown,
                 Navigation=Unsupported(),Speed=Unsupported(),CancelOwnTask=Unsupported(),ExclusiveNavigationHandoff=Unsupported(),OwnedTasksKnown=true});
+            phase="observers";
+            motion.AddOwnObserver(observers,unit,id);
         }
-        phase="observers";subject=null;
-        var observers=motion.OwnObservers(retained);
         var contacts=new List<ContactObservation>(Math.Min(plots.Count,ContractValidation.MaximumContacts));
         var retainedContacts=new Dictionary<string,object>(StringComparer.Ordinal);
         var diagnostics=new List<ClassificationDiagnostic>(contacts.Capacity);
@@ -530,10 +543,12 @@ public sealed class NativePlayerObservationSource
             // Use the same fixed native display-admission predicate as the UI. Its internal
             // object/type checks are not exported or reused as contact knowledge.
             if ((bool)self.Read(vehicle)! || !(bool)reactive.Read(vehicle)! || !(bool)visible.Invoke(vehicle,null)!) continue;
-            if (contacts.Count>=ContractValidation.MaximumContacts) throw new CaptureInvariant("contact_limit");
             int id=(int)trackId.Read(vehicle)!;if (id<=0 || !trackIds.Add(id)) throw new CaptureInvariant("invalid_plot_id");
-            string plotId="track-"+id.ToString(CultureInfo.InvariantCulture);
-            phase="contact_geometry";subject=plotId;
+            string plotId="track-"+id.ToString(CultureInfo.InvariantCulture);subject=plotId;
+            if(unitLosses?.ContactWreck(vehicle) is object wreck)
+            {unitLosses.RecordContact(wreck,plotId,classifications.Read(vehicle,out _)?.Label);continue;}
+            if (contacts.Count>=ContractValidation.MaximumContacts) throw new CaptureInvariant("contact_limit");
+            phase="contact_geometry";
             // PositionEstimate reads only cached detected/extrapolated plot estimates in this
             // fingerprint. NEVER use Position.Value, Known/RealUnityPosition or Vehicle.Object.
             // A bearing fan exports its UI origin/angles separately, without inventing a
@@ -587,6 +602,7 @@ public sealed class NativePlayerObservationSource
         actorIds=retained;reportedContacts=retainedContacts;
         phase="mission_reports";subject=null;
         CaptureMissionIntent(out var playerObjectives,out var missionBriefing);
+        unitLosses?.RememberPicture(ownRecords,contacts);
         var observation=new ObservationEnvelope {SchemaVersion=ProtocolVersion.CandidateV1,SessionId=session,SceneGeneration=generation,
             ObjectiveGeneration=objectiveGeneration,ExecutionProfileId=profile.ProfileId,SnapshotSequence=(sequence=companionIdentity?.NextSequence()??checked(sequence+1)),PlayerObjectives=playerObjectives,
              MissionBriefing=missionBriefing,MissionReports=briefingReader?.ReleasedIntelligence(),

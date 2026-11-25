@@ -51,11 +51,9 @@ internal sealed class PlayerPlotDetectionReader
     private static bool Has(object manager,MethodInfo operation,object? record)=>(bool)operation.Invoke(manager,new[]{record})!;
     private static object Read(object manager,MethodInfo get,object? record)=>get.Invoke(manager,new[]{record})!;
 
-    public Dictionary<object,string> OwnObservers(Dictionary<object,string> actors)
+    public void AddOwnObserver(Dictionary<object,string> observers,object actor,string id)
     {
-        var result=new Dictionary<object,string>();
-        foreach(var actor in actors)if(entity.Read(actor.Key) is object id&&!Equals(id,nullEntity))result[id]=actor.Value;
-        return result;
+        if(entity.Read(actor) is object handle&&!Equals(handle,nullEntity))observers[handle]=id;
     }
 
     public void Read(object manager,object record,object component,object? state,double now,Dictionary<object,string> own,ContactDetails details)
