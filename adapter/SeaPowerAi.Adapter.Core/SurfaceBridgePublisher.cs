@@ -12,6 +12,13 @@ public sealed class ObservationEncodingException : Exception
     internal ObservationEncodingException(SerializationException error):base("observation_encoding_failed",error) { }
 }
 
+/// <summary>Local invariant code only; never includes data from the rejected frame.</summary>
+public sealed class SurfaceBridgeContractException : Exception
+{
+    public string Code {get;}
+    internal SurfaceBridgeContractException(string code):base(code) {Code=code;}
+}
+
 /// <summary>Dedicated worker-only surface-command transport. Never used by the read-only publisher.</summary>
 public sealed class SurfaceBridgePublisher : IDisposable
 {
@@ -39,7 +46,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
     }
     private bool Send(CommandFeedback feedback)
     {
-        if (ContractValidation.Feedback(feedback)!=null) throw new InvalidDataException("invalid_surface_feedback");
+        if (ContractValidation.Feedback(feedback) is string error) throw new SurfaceBridgeContractException(error);
         var message=new WireMessage(WireKind.Feedback,ContractJson.Encode(feedback));
         if (client.TryPublish(message)) return true;
         blocked=message;return false;
@@ -87,8 +94,10 @@ public sealed class SurfaceBridgePublisher : IDisposable
                 if (setting.Code=="command_backend" && setting.Known && setting.Value==NativeSurfaceNavigation.OwnedPlatformBackendCode) ownedPlatform=true;
                 if ((setting.Code=="command_actor_id" || setting.Code=="command_actor_ids") && setting.Known && setting.Value!=null) actor=true;
             }
-            if (!(backend && actor || ownedPlatform) || capture.CapturedWallMilliseconds<0 || ContractValidation.Profile(declaration)!=null ||
-                ContractValidation.Observation(row,true)!=null || row.ExecutionProfileId!=declaration.ProfileId) throw new InvalidDataException("invalid_surface_capture");
+            if (!(backend && actor || ownedPlatform) || capture.CapturedWallMilliseconds<0 || row.ExecutionProfileId!=declaration.ProfileId)
+                throw new SurfaceBridgeContractException("invalid_surface_capture");
+            if ((ContractValidation.Profile(declaration)??ContractValidation.Observation(row,true)) is string contractError)
+                throw new SurfaceBridgeContractException(contractError);
             byte[] payload;
             try {payload=ContractJson.Encode(row);}
             catch(SerializationException error) {throw new ObservationEncodingException(error);}
@@ -115,7 +124,8 @@ public sealed class SurfaceBridgePublisher : IDisposable
         {
             var barrier=new ObservationInvalidation {SchemaVersion=last.SchemaVersion,SessionId=last.SessionId,SceneGeneration=Math.Max(capture.SceneGeneration,last.SceneGeneration+1),
                 ObjectiveGeneration=last.ObjectiveGeneration,ExecutionProfileId=last.ExecutionProfileId,LastSnapshotSequence=last.SnapshotSequence,ReasonCode=capture.ReasonCode};
-            if (ContractValidation.Invalidation(barrier)!=null || !client.TryPublish(new WireMessage(WireKind.Invalidate,ContractJson.Encode(barrier))))
+            if (ContractValidation.Invalidation(barrier) is string error) throw new SurfaceBridgeContractException(error);
+            if (!client.TryPublish(new WireMessage(WireKind.Invalidate,ContractJson.Encode(barrier))))
                 throw new InvalidDataException("surface_invalidation_backpressure");
             last=null;
         }

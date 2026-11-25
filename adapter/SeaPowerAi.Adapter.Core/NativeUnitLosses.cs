@@ -43,9 +43,11 @@ public sealed class NativeUnitLosses
     public void Capture(ObservationEnvelope row)
     {
         scene=row.SceneGeneration;
+        HashSet<string>? retiredActors=null;
         row.OwnUnits=Array.FindAll(row.OwnUnits,unit=>{
             var actor=source.ResolveControlledActor(scene,unit.ActorId);
             if(!IsUnitWreck(actor))return true;
+            (retiredActors??=new HashSet<string>(StringComparer.Ordinal)).Add(unit.ActorId);
             Record(actor!,unit.ActorId,null,unit.Identity?.DisplayName);return false;
         });
         row.Contacts=Array.FindAll(row.Contacts,contact=>{
@@ -54,10 +56,34 @@ public sealed class NativeUnitLosses
             if(!IsUnitWreck(actor))return true;
             Record(actor!,null,contact.TrackId,contact.Classification?.Label);return false;
         });
+        if(retiredActors!=null)foreach(var contact in row.Contacts) RetireObserverLinks(contact,retiredActors);
         // Keep labels for the last admitted picture, not for unbounded old track numbers.
         labels.Clear();
         foreach(var unit in row.OwnUnits)if(unit.Identity?.DisplayName is string name)labels[unit.ActorId]=name;
         foreach(var contact in row.Contacts)if(contact.Classification?.Label is string label)labels[contact.TrackId]=label;
+    }
+
+    private static void RetireObserverLinks(ContactObservation contact,HashSet<string> actors)
+    {
+        // A report can outlive its observer, but an actor handle refers to the current roster.
+        if(contact.Details is ContactDetails details)
+        {
+            bool unattributed=false;
+            foreach(var report in details.Detections)
+                if(report.ObserverActorId is string id&&actors.Contains(id))
+                {
+                    if(report.ObserverLabel==null&&report.Source==null)unattributed=true;
+                    else report.ObserverActorId=null;
+                }
+            if(unattributed)details.Detections=Array.FindAll(details.Detections,report=>
+                report.ObserverActorId is not string id||!actors.Contains(id));
+        }
+        // A legacy actor-relative bearing has no independent origin. Native sectors do.
+        if(contact.LocationKind==ContactLocationKind.BearingOnly&&contact.BearingFromActorId is string origin&&actors.Contains(origin))
+        {
+            contact.LocationKind=ContactLocationKind.Unknown;
+            contact.BearingFromActorId=null;contact.BearingDegrees=null;
+        }
     }
 
     private void Record(object nativeActor,string? actor,string? track,string? currentLabel=null)
