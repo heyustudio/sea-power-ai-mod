@@ -23,6 +23,8 @@ The native column uses `inspected` for a relevant body, caller, or bridge bindin
 
 Sources: installed assembly metadata and targeted body/caller inspection, stock UI/asset fit where useful, the [earlier native capability audit](../research/NATIVE_AI_CAPABILITIES.md), the [player-role audit](../research/PLAYER_SIDE_AUTOMATION_AUDIT_2026-11-16.md), and the [historical platform-command results](../archive/mvp-python/docs/PLATFORM_COMMANDS.md). No game or model was launched for the catalog.
 
+`native_events` lists player alerts exposed as observations rather than callable orders. `own_unit_missile_inbound` follows the stock missile alert path; `own_unit_under_fire` follows an accepted gunfire alert, including the stock shared 30-second cooldown. Both report only the threatened actor and event timing and wake only its task commander. Gunfire can also cue the cinematic camera independently of AI play. Native methods and offline routing are checked; live alert delivery and camera acquisition are not yet verified.
+
 ## Multiplayer mod cross-check (original audit)
 
 The bridge-consequence column below records the initial audit, before waypoint plans and formation controls shipped. The following companion sections and the linked tool reference describe current support.

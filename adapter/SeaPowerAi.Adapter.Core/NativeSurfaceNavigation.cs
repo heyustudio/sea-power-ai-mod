@@ -244,6 +244,9 @@ public sealed partial class NativeSurfaceNavigation
         connectionTarget=Bind(connection,"targetNode");
     }
     internal bool CheckCommandBoundary(CommandEnvelope command,out double simulation,out string reason)=>source.CheckCommandBoundary(command,out simulation,out reason);
+    public bool HasTerrainMap=>routeTerrain!=null;
+    public void ProjectCourseTerrain(ObservationEnvelope observation,long wallMilliseconds)=>routeTerrain?.ProjectCourses(observation,wallMilliseconds);
+    public NativeTerrainMap? ReadTerrainMap(ReferenceRequest request)=>routeTerrain?.ReadMap(request);
     internal bool TryReadOwnedClock(string actorId,out double simulation)
     {
         AssertThread();simulation=0;return owned.TryGetValue(actorId,out var item) ? source.TryReadOwnedClock(item.Authority,out simulation) :

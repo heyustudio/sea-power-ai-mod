@@ -13,7 +13,7 @@ import {canReturnToBase,landingReports} from './recovery.ts';
 import {silentRunningReport} from './silent-running.ts';
 import {doctrineReport,doctrineValues} from './doctrine.ts';
 import {canJam,emconReport,emconStates,snorkelReport,snorkelActions} from './platform-switches.ts';
-import {pointRef} from './point-ref.ts';
+import {point,pointRef} from './point-ref.ts';
 import {sensorPowerReport,radarRoleReport,radarRoles,powerStates} from './sensor-power.ts';
 import {sonarModeReport,sonarModes} from './sonar-mode.ts';
 import {sonobuoyModeReport,sonobuoyModes} from './sonobuoy.ts';
@@ -83,7 +83,8 @@ export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined){
       damage_state:u.tactical_state?.damage_state??'unknown',critical_effects:u.tactical_state?.critical_effects??null,
       air_defense_busy:u.air_defense_busy??null,resolved_auto_engagement:u.resolved_auto_engagement??null,
       native_engagements:u.native_engagements??null,native_engagements_truncated:u.native_engagements_truncated??false,
-      can_jam:canJam(u),maximum_speed_knots:u.maximum_speed_knots,observed_heading_deg:u.tactical_state?.heading_deg,
+       can_jam:canJam(u),maximum_speed_knots:u.maximum_speed_knots,observed_heading_deg:u.tactical_state?.heading_deg,
+       course_terrain:u.tactical_state?.course_terrain,
       observed_activity:u.platform_controls?.activity??u.tactical_state?.activity??null,activity_target_track_id:u.tactical_state?.activity_target_track_id,
       observed_activity_reason:u.tactical_state?.activity_reason??null,
      active_tasks:u.owned_tasks,active_tasks_known:u.owned_tasks_known,active_waypoint:u.platform_controls?.active_waypoint??null,
@@ -226,7 +227,13 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       if(!worker)record('agent_tool','contact_info',{result:card},name);return result(card);}});
   const lookupReference=defineTool({name:'lookup_reference',description:'Read one definition from Sea Power’s resolved in-game encyclopedia. Pass reference_id or an exact game name (optionally kind). Omit section for all available sections. For ambiguous names, choose a returned reference_id.',parameters:referenceQuery,replay:'safe',
     execute:async(args,api)=>{const epoch=live.playEpoch,{name,worker}=await readScope(api.conversationId);requirePlay(epoch);const card=await live.referenceLookup(session,args)??{status:'reference_unavailable'};requirePlay(epoch);
-      if(!worker)record('agent_tool','lookup_reference',{args,result:card},name);return result(card);}});
+       if(!worker)record('agent_tool','lookup_reference',{args,result:card},name);return result(card);}});
+  const terrainMap=defineTool({name:'terrain_map',description:'Sample Sea Power’s terrain around center for coastal route planning. Returns 15 north-to-south rows of west-to-east samples: . water, # land, ? unknown. Pixel centers: latitude = north_latitude_deg - row * latitude_step_deg; longitude = west_longitude_deg + column * longitude_step_deg (wrap to ±180). Zero-based indices. spacing_nmi defaults to 1. Water samples do not certify clearance between samples or depth.',
+    parameters:obj({center:point,spacing_nmi:opt(num({minimum:.25,maximum:5}))}),replay:'safe',
+    execute:async({center,spacing_nmi=1},api)=>{const epoch=live.playEpoch,{name,worker}=await readScope(api.conversationId);requirePlay(epoch);
+      const scene=fresh().scene_generation,card=await live.terrainMap(session,center,spacing_nmi);requirePlay(epoch);
+      const map=fresh().scene_generation===scene&&card&&(card.status!=='ok'||card.scene_generation===scene)?card:{status:'terrain_unavailable'};
+      if(!worker)record('agent_tool','terrain_map',{center,spacing_nmi,status:map.status},name);return result(map);}});
   const speed=defineTool({name:'set_unit_speed',description:'Set commanded speed in knots. Use the reported speed_scope; a native leader requires movement_scope: formation and sets leader pace. Compare commanded with later measured speed.',parameters:obj({actor_id:str(),speed_knots:num(),link_id:str(),movement_scope:opt(oneOf(movementScopes))}),replay:'unsafe',
     execute:(a,api)=>assignedOrder(api.conversationId,'set_unit_speed',a,name=>live.setUnitSpeed(session,a.actor_id,a.speed_knots,name,a.link_id,a.movement_scope))});
   const station=defineTool({name:'return_to_station',description:'Replace an eligible follower’s waypoint queue with its stock return to formation station. formation.on_station records arrival.',parameters:obj({actor_id:str(),link_id:str()}),replay:'unsafe',
@@ -366,7 +373,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     return result(r);
   }});
   const registry=createRegistry();
-  const readTools=defineExtension({name:'player-read',tools:[inspect,changes,inspectContact,lookupReference,routeStatus]});registry.install(readTools);
+  const readTools=defineExtension({name:'player-read',tools:[inspect,changes,inspectContact,lookupReference,terrainMap,routeStatus]});registry.install(readTools);
   const immediate=[radio,mark,visual,jam,cancelAction,speed,vertical,silent,doctrine,emcon,mast,sensorPower,radar,sonar,buoyMode,tow,standby,prepared,cancelLaunch,engage];
   const takeAction=defineTool({name:'take_action',description:'Apply one immediate native action. cease_fire clears the unit’s attack work, including attack waypoints, stops offensive jamming and laser guidance, and sets Weapons Tight. formation_cease_fire addresses the leader and stops the native formation attack without recall; independent members may continue. Neither orders recovery or a withdrawal course. Use release_engagement for one exact owned engagement. Use flight_deck.commander for launch orders and pending launch cancellation. Formation controls can change routes: detach a member (including the leader), join an independent unit to a leader, or merge two formations you command. Use current IDs and advertised choices.',parameters:obj({action:union([
     obj({op:lit('radio_identify'),...unitArgs,track_ids:arr(str(),{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),

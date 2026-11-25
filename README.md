@@ -36,6 +36,8 @@ With Sea Power closed, open **Live**, choose a stock scenario, and select **Laun
 
 During play, use the **AI Commander** switch in Live at any time. With AI off, the live map and recording continue, but commanders stop taking turns and **Message Theater** is unavailable. Turning AI off does not cancel orders already sent to Sea Power. Turn it back on to review the current situation without restarting the mission.
 
+The companion can warn a ship’s commander about land ahead and help plan coastal detours. It does not automatically steer or stop the ship. Keep watch when navigating close to shore, especially under time compression.
+
 When AI is on, use **Message Theater** to send instructions to the lead commander. You can ask commanders to break off an attack with Cease Fire and keep aircraft on cover instead of recalling them. To switch scenarios, exit the mission and start another in Sea Power; the companion reconnects automatically. **Settings** saves role and model preferences for the next mission.
 
 Open **Mission briefing** using the icon beside the title in Live or in a replay that contains a briefing. The Live feed follows new messages until you scroll up; scroll back to the bottom to resume.
@@ -44,7 +46,7 @@ The host keeps recording when you close the browser. Reopen the local URL to rej
 
 ### Watch in cinematic mode
 
-Turn on **Live → Cinematic mode** to let the camera follow the action. With the AI commander off, your unit selections take priority: the director waits 30 seconds after you select a unit before switching again. The companion remembers this setting. Turn it off for full manual camera control, or toggle it in-game with **Ctrl+F11** (configurable in BepInEx).
+Turn on **Live → Cinematic mode** to let the camera follow the action, including units that receive an **Under fire!** alert. With the AI commander off, your unit selections take priority: the director waits 30 seconds after you select a unit before switching again. The companion remembers this setting. Turn it off for full manual camera control, or toggle it in-game with **Ctrl+F11** (configurable in BepInEx).
 
 ## Manage the companion
 

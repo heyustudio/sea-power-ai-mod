@@ -2,7 +2,7 @@ import {createSignal,createResource,createMemo,For,Show,type JSX} from 'solid-js
 import {ChevronRight, Search} from 'lucide-solid';
 import type {Catalog} from '../host/catalog.ts';
 
-type View='actions'|'contacts';
+type View='actions'|'contacts'|'events';
 const readable=(text:string)=>text.replaceAll('_',' ');
 const title=(text:string)=>readable(text).replace(/^./,c=>c.toUpperCase());
 const sourceLabels:Record<string,string>={'player plot':'Player plot',derived:'Derived from reports',nominal:'Reference data','referee / cheat':'Referee only'};
@@ -36,11 +36,19 @@ export function ActionCatalog(){
     </header>
     <div class="catalog-switch" role="group" aria-label="Catalog section">
       <button type="button" classList={{active:actions()}} aria-pressed={actions()} onClick={()=>setView('actions')}>Actions</button>
-      <button type="button" classList={{active:!actions()}} aria-pressed={!actions()} onClick={()=>setView('contacts')}>Contact information</button>
+      <button type="button" classList={{active:view()==='contacts'}} aria-pressed={view()==='contacts'} onClick={()=>setView('contacts')}>Contact information</button>
+      <button type="button" classList={{active:view()==='events'}} aria-pressed={view()==='events'} onClick={()=>setView('events')}>Events</button>
     </div>
     <Show when={book.loading}><p class="reference-empty" role="status">Loading catalog…</p></Show>
     <Show when={book.error&&!book.loading}><p class="reference-empty" role="alert">Could not load the catalog. <button type="button" onClick={()=>void refetch()}>Try again</button></p></Show>
     <Show when={!book.error&&book()}>{b=><>
+      <Show when={view()!=='events'} fallback={
+        <div class="catalog-list"><For each={b().events}>{e=><CatalogRow title={e.title} category="Player alert" access="Task commander">
+          <p>{e.trigger}</p><dl class="fact-list"><div><dt>Event ID</dt><dd><code>{e.id}</code></dd></div>
+            <div><dt>Routing</dt><dd>{e.routing}</dd></div><div><dt>Camera</dt><dd>{e.camera}</dd></div>
+            <div><dt>Source</dt><dd>{e.source}</dd></div></dl>
+        </CatalogRow>}</For></div>
+      }>
       <div class="catalog-filters">
         <div class="catalog-search"><Search aria-hidden="true" size={16}/><input aria-label={actions()?'Search actions':'Search contact information'} type="search"
           placeholder={actions()?'Search actions or platforms…':'Search contact information…'} value={actions()?search():contactSearch()}
@@ -71,6 +79,7 @@ export function ActionCatalog(){
             </dl><Show when={a.bridge.notes}><p>{a.bridge.notes}</p></Show><p>{a.lifecycle}</p></details>
           </CatalogRow>}</For>
         </Show></div>
+      </Show>
       </Show>
     </>}</Show>
   </section>;

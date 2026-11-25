@@ -205,11 +205,25 @@ test('gunfire uses the last two seconds of every hold, with no stale burst or hi
   const e=new FilmEditor(),s=frame();s.contacts=[contact()];e.observe(s,0);s.battlefield_events=[{kind:'own_unit_hit',actor_id:'ship',sequence:1},{kind:'weapon_hit',track_id:'track-3',sequence:2}];
   assert.equal(e.observe(s,8),undefined);assert.equal(e.detail('ship','gunfire','',9)?.reason,'gunfire');
 });
+test('stock under-fire warning can frame the threatened unit via fast cue or snapshot, but not twice',()=>{
+  for(const direct of [false,true]){
+    const e=new FilmEditor(),s=frame(),warning={sequence:2,kind:'own_unit_under_fire',actor_id:'air'};
+    s.contacts=[contact()];e.applied(e.observe(s,0)!.id,0);
+    e.native('track-3','under-fire',3.5,1);
+    assert.equal(e.pendingDeadline,undefined,'a hostile contact is not the threatened own unit');
+    if(direct)assert.equal(e.native('air','under-fire',4,2),undefined,'the current shot holds');
+    else {s.battlefield_events=[warning];assert.equal(e.observe(s,4),undefined);}
+    const cut=e.expire(5)!;assert.deepEqual([cut.reason,cut.subject,cut.move,cut.other],['under-fire','air','tracking',undefined]);e.applied(cut.id,5);
+    s.battlefield_events=[warning];assert.equal(e.observe(s,9),undefined);
+    assert.equal(e.native('air','under-fire',10,2),undefined);assert.equal(e.expire(10),undefined);
+  }
+});
 test('continuing lock survives hold and deadline; neither other locks nor destruction elsewhere steal it',()=>{
   const e=new FilmEditor(),s=frame(),first=e.observe(s,0)!;e.applied(first.id,0);const a={shot:'shot--31',launcher:'ship'},b={shot:'shot-8',launcher:'air'};
   assert.equal(e.weaponLocks([a],1),undefined);const chase=e.expire(5)!;assert.deepEqual([chase.reason,chase.subject,chase.other],['weapon-lock',a.shot,'ship']);e.applied(chase.id,5.1);
   assert.equal(chase.move,'weapon-chase-tele');
-  assert.equal(e.sceneDeadline,undefined);assert.equal(e.weaponLocks([b,a],6),undefined);assert.equal(e.native('air','loss',30,1),undefined);assert.equal(e.expire(100),undefined);
+  assert.equal(e.sceneDeadline,undefined);assert.equal(e.weaponLocks([b,a],6),undefined);assert.equal(e.native('air','loss',30,1),undefined);
+  assert.equal(e.native('air','under-fire',31,2),undefined);assert.equal(e.expire(100),undefined);
   const pass=e.weaponLocks([b],101)!;assert.deepEqual([pass.subject,pass.move],[b.shot,'weapon-pass']);
   e.applied(pass.id,101);const action=e.weaponLocks([a],107)!;assert.equal(action.move,'weapon-chase');e.applied(action.id,107);
   const nextPass=e.weaponLocks([b],113)!;assert.equal(nextPass.move,'weapon-pass');e.applied(nextPass.id,113);

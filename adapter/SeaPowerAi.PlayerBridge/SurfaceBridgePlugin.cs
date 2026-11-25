@@ -16,7 +16,7 @@ using SeaPowerAi.Contracts;
 namespace SeaPowerAi.PlayerBridge;
 
 /// <summary>Separately armed independent-surface bridge. No model, auto install/load/exit, AI gates or speed commands.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.10.6")]
+[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.10.8")]
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     private readonly Stopwatch lifetime=new Stopwatch();
@@ -54,6 +54,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public NativeBattlefieldHooks? Hooks;
         public CinemaCamera? Cinema;
         public NativeReferenceBook? Reference;
+        public NativeTerrainMap? TerrainMap;
         public ReferenceRequest? ReferencePending;
         public Dictionary<string,object?>? ReferenceAnswer;
         public SurfaceCommandBroker Broker=null!;
@@ -120,6 +121,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         lifetime.Start();Assembly found=game;
         new Thread(()=>Run(found)) {IsBackground=true,Name="SeaPowerAi.SurfaceBridge.Worker"}.Start();
     }
+    private static Dictionary<string,object?> Unavailable(ReferenceRequest request,string source)=>
+        new Dictionary<string,object?>{{"request_id",request.RequestId},{"status",source+"_unavailable"}};
     private void Update()
     {
         if(preview is { } menu){menu.Start();scenario?.Tick(menu);}
@@ -130,13 +133,24 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         else if (now>=link.Deadline) StopMain(link,"watchdog_expired");
         if (link.StopReason!=null) {DrainStopping(link);return;}
         if(link.Selected&&link.Cinema!=null&&cinemaShortcut!=null)link.Cinema.Tick(link.SelectedScene,cinemaShortcut.Value);
-        if(link.Reference!=null && link.Selected && Interlocked.Exchange(ref link.ReferencePending,null) is ReferenceRequest request)
+        if(link.Selected && link.TerrainMap is NativeTerrainMap map)
         {
-            Dictionary<string,object?> answer;
-            try {answer=link.Reference.Lookup(request);}
-            catch(Exception e) when (!(e is OutOfMemoryException))
-            {answer=new Dictionary<string,object?> {{"request_id",request.RequestId},{"status","reference_unavailable"}};}
-            Interlocked.Exchange(ref link.ReferenceAnswer,answer);
+            if(map.ReadStep() is { } mapped){link.TerrainMap=null;Interlocked.Exchange(ref link.ReferenceAnswer,mapped);}
+        }
+        else if(link.Selected && Interlocked.Exchange(ref link.ReferencePending,null) is ReferenceRequest request)
+        {
+            if(request.TerrainCenter!=null || request.TerrainSpacingNmi!=null || request.SceneGeneration!=null)
+            {
+                link.TerrainMap=link.Navigation.ReadTerrainMap(request);
+                if(link.TerrainMap==null)Interlocked.Exchange(ref link.ReferenceAnswer,Unavailable(request,"terrain"));
+            }
+            else
+            {
+                Dictionary<string,object?> answer;
+                try {answer=link.Reference?.Lookup(request)??Unavailable(request,"reference");}
+                catch(Exception e) when (!(e is OutOfMemoryException)){answer=Unavailable(request,"reference");}
+                Interlocked.Exchange(ref link.ReferenceAnswer,answer);
+            }
         }
         bool captureDue=now>=link.NextTick,commandDue=link.Selected && now>=link.NextCommandTick;
         if (!captureDue && !commandDue) return;
@@ -178,6 +192,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 link.Engagement?.ProjectCapabilities(capture.Observation!);
                 link.Radio?.ProjectCapabilities(capture.Observation!);
                 link.Hooks?.Capture(capture.Observation!);
+                executor.ProjectCourseTerrain(capture.Observation!,capture.CapturedWallMilliseconds);
                 link.Controls?.Companion?.Project(capture.Observation!,executor);
                 link.Cinema?.Observe(capture.Observation!);
                 link.Mailbox.Publish(capture);
@@ -355,7 +370,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 catch(MissingMemberException) {Logger.LogWarning("resolved_reference_bindings_unavailable");}
             phase="authenticated_transport_start";
             try {publisher=new SurfaceBridgePublisher(port,key,link.Broker,()=>lifetime.ElapsedMilliseconds,
-                link.Reference==null?null:new Action<ReferenceRequest>(request=>Interlocked.CompareExchange(ref link.ReferencePending,request,null)));}
+                 link.Reference==null&&!link.Navigation.HasTerrainMap?null:new Action<ReferenceRequest>(request=>Interlocked.CompareExchange(ref link.ReferencePending,request,null)),link.Navigation.HasTerrainMap);}
             finally {Array.Clear(key,0,key.Length);}
             if (gameClosing.WaitOne(0)) return Attach.Stop;
             active=link;published=true;phase="capture_transport";

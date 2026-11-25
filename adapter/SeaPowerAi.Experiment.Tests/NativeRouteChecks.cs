@@ -226,6 +226,28 @@ internal static class NativeRouteChecks
         object ShipTask(int i)=>((NodeCanvas.BehaviourTrees.ActionNode)ship._userRoot.outConnections[i].targetNode).task;
         try
         {
+            ship._velocityVecInUnity=new UnityEngine.Vector3(1,0,0);
+            SeaPower.TerrainUtils.RouteHeight=p=>p.Longitude>=40.05 ? 2 : -1;
+            var course=source.Capture(wall).Observation!;nav.ProjectCourseTerrain(course,wall);
+            var ahead=course.OwnUnits[0].TacticalState?.CourseTerrain;
+            Check(ahead?.Status=="land_ahead"&&ahead.DistanceNauticalMiles is double nmi&&nmi>=2.8&&nmi<=3&&ahead.Intersection?.LongitudeDegrees>=40.05&&
+                course.OwnUnits[1].TacticalState?.CourseTerrain==null,"surface velocity projects the first land entry, not a waypoint, heading or sub track");
+            var decodedCourse=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(course));
+            Check(ContractValidation.Observation(decodedCourse,true)==null&&decodedCourse.OwnUnits[0].TacticalState?.CourseTerrain?.Status=="land_ahead","warning crosses the strict observation codec");
+            ship._velocityVecInUnity=new UnityEngine.Vector3(-1,0,0);
+            course=source.Capture().Observation!;nav.ProjectCourseTerrain(course,wall+1000);
+            Check(course.OwnUnits[0].TacticalState?.CourseTerrain?.Status=="clear","reversing course points away from land");
+            SeaPower.TerrainUtils.RouteHeight=p=>p.Longitude>40.01?2:p.Longitude<39.99?-10000:-1;
+            course=source.Capture().Observation!;nav.ProjectCourseTerrain(course,wall+2000);
+            Check(course.OwnUnits[0].TacticalState?.CourseTerrain?.Status=="unknown","a missing sample cannot establish a clear course");
+            var request=new ReferenceRequest {RequestId="map",SceneGeneration=course.SceneGeneration,TerrainCenter=Leg(40).Point,TerrainSpacingNmi=1};
+            var map=nav.ReadTerrainMap(ContractJson.Decode<ReferenceRequest>(ContractJson.Encode(request)))!;
+            for(int i=0;i<14;i++)Check(map.ReadStep()==null,"map work is split over updates");
+            var chart=map.ReadStep()!;
+            Check((string)chart["status"]! =="ok"&&((string[])chart["rows"]!)[7]=="???????.#######","map keeps water, land and missing terrain distinct");
+            request.SceneGeneration++;
+            Check((string)nav.ReadTerrainMap(request)!.ReadStep()!["status"]! =="terrain_unavailable","map cannot sample another scene");
+
             SeaPower.TerrainUtils.RouteHeight=p=>p.Longitude>=40.015&&p.Longitude<=40.028 ? 2 : -0.01f;
             var crossing=Plan("land-between-water-points",0,Leg(40.008),Leg(40.04));
             var rejected=Apply(crossing);var hit=rejected.RouteLandIntersection;

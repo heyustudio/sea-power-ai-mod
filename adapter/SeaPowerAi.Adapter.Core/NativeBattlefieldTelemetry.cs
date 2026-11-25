@@ -144,6 +144,11 @@ public sealed class NativeBattlefieldTelemetry
 
     public void RecordAircraftLanded(string actorId)=>Add("own_aircraft_landed",null,null,actorId,null);
     public void RecordAircraftTakeoff(string actorId,string deckId)=>Add("own_aircraft_took_off",null,null,actorId,null,deckActorId:deckId);
+    public void RecordOwnThreatAlert(object target,bool missileInbound)
+    {
+        if(source.CurrentOwnActorId(target) is string actor)
+            Add(missileInbound?"own_unit_missile_inbound":"own_unit_under_fire",null,null,actor,null);
+    }
 
     public BattlefieldEvent? ReadWaypointFinish(object task,NativeSurfaceNavigation navigation)
     {
@@ -176,7 +181,7 @@ public sealed class NativeBattlefieldTelemetry
         string? weaponName=shot!=null && ammo.Read(shot) is object data ? Display(name.Read(data)) : null;
         var value=new BattlefieldEvent {Kind=kindName,SimulationSeconds=source.CurrentSimulationSeconds,
             ShotId=shot!=null ? ShotId(shot) : null,WeaponName=weaponName,LauncherId=owner,ActorId=actor,TrackId=track,TaskId=taskId,Waypoint=waypoint,DeckActorId=deckActorId};Enqueue(value);
-        if(kindName is "own_unit_hit" or "own_unit_destroyed" or "weapon_launched" or "own_aircraft_took_off" or "own_aircraft_landed" or "sonobuoy_deployed")PresentationCue?.Invoke(value);
+        if(kindName is "own_unit_hit" or "own_unit_under_fire" or "own_unit_destroyed" or "weapon_launched" or "own_aircraft_took_off" or "own_aircraft_landed" or "sonobuoy_deployed")PresentationCue?.Invoke(value);
     }
     private void Enqueue(BattlefieldEvent value)
     {
