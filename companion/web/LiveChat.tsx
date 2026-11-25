@@ -58,7 +58,7 @@ function ChatRow(props:{line:ChatLine;color?:string;peerText?:string;promptSende
   </article>;
 }
 
-export function LiveChat(props:{session:string;enabled:boolean;lines:ChatLine[];thread:string;onThread:(name:string)=>void;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel}){
+export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean;lines:ChatLine[];thread:string;onThread:(name:string)=>void;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel}){
   const [draft,setDraft]=createSignal(''),[sending,setSending]=createSignal(false),[error,setError]=createSignal('');
   const thread=()=>props.thread,[following,setFollowing]=createSignal(true);
   const prompts=createMemo(()=>{
@@ -117,7 +117,7 @@ export function LiveChat(props:{session:string;enabled:boolean;lines:ChatLine[];
 
   async function send(e:SubmitEvent){
     e.preventDefault();const original=draft(),text=original.trim();if(!props.enabled||!text||sending())return;setSending(true);setError('');
-    try {const response=await fetch('/api/theater/prompt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session:props.session,text})});
+    try {const response=await fetch('/api/theater/prompt'+(props.opposing?'?side=opponent':''),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session:props.session,text})});
       if(!response.ok)throw Error(await response.text()||'Could not deliver message');if(draft()===original)setDraft('');}
     catch(reason){setError(reason instanceof Error?reason.message:'Could not deliver message');}finally{setSending(false);}
   }

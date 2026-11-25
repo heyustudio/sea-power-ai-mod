@@ -20,7 +20,7 @@ namespace SeaPowerAi.Experiment.Tests
             var side=new SeaPower.Taskforce();side.PlottingTable.ReportingSide=side;
             side._taskforceUnits.Add(new SeaPower.Submarine());
             side.PlottingTable.Vehicles.Add(new SeaPower.Vehicle {Table=side.PlottingTable,ReportingSide=side});
-            SeaPower.Globals._playerTaskforce=side;SeaPower.SaveLoadManager.IsSavingAllowed=true;
+            SeaPower.Globals._playerTaskforce=side;SeaPower.Globals._enemyTaskforce=null;SeaPower.SaveLoadManager.IsSavingAllowed=true;
             SeaPower.GameTime.missionElapsedTime=30;SeaPower.GameTime.simulationTick=300;SeaPower.GameTime.TimeCompression=1;SeaPower.GameTime.Paused=false;
             SeaPower.GameTime.missionSessionTime=30;
             SeaPower.Globals.AllowControlOfEnemyUnits.Value=false;SeaPower.Globals.useExperimentalAircraftAI=false;
@@ -68,6 +68,31 @@ namespace SeaPowerAi.Experiment.Tests
                     row.MissionClock.LocalOffsetHours==3,"scenario clock keeps its Zulu origin and native offset across midnight and on the wire");
             }
             finally {SeaPower.Singleton<SeaPower.Environment>._instance=null;}
+        }
+        private static void OpposingSide()
+        {
+            var human=World();var own=(SeaPower.ObjectBase)human._taskforceUnits[0]!;own._taskforce=human;
+            var enemy=new SeaPower.Taskforce {Side=3};enemy.PlottingTable.ReportingSide=enemy;
+            var ship=new SeaPower.Vessel {Owned=false,AllowNonPlayerRead=true,_taskforce=enemy,Position=new SeaPower.GeoPosition(31,41)};
+            enemy._taskforceUnits.Add(own); // Deliberately stale foreign entry must not grant authority.
+            enemy._taskforceUnits.Add(ship);human._taskforceUnits.Add(ship);
+            enemy.PlottingTable.Vehicles.Add(new SeaPower.Vehicle {Table=enemy.PlottingTable,ReportingSide=enemy,CachedPosition=(new SeaPower.GeoPosition(46,56),0,0)});
+            SeaPower.Globals._enemyTaskforce=enemy;
+            var red=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"opponent-link",allowSurfaceCommands:true,
+                capturePlayerObjectives:true,captureMissionBriefing:true,enableRadioIdentification:true,opposing:true);
+            var blue=Source();var r=red.Capture();var b=blue.Capture();
+            Check(r.Profile!.Role==ControlRole.Adversary&&b.Profile!.Role==ControlRole.PlayerBenchmark&&r.Profile.ControlledSideId!=b.Profile.ControlledSideId,
+                "running sides have distinct game-attested roles and profiles");
+            Check(r.Observation!.OwnUnits.Length==1&&b.Observation!.OwnUnits.Length==1&&r.Observation.OwnUnits[0].Position!.LatitudeDegrees==31&&
+                red.CinemaActorId(own)==null&&blue.CinemaActorId(ship)==null,"the enemy admits only its native roster and explicit taskforce membership");
+            Check(r.Observation.Contacts[0].TrackId==b.Observation!.Contacts[0].TrackId&&r.Observation.Contacts[0].PositionEstimate!.LatitudeDegrees==46&&
+                b.Observation.Contacts[0].PositionEstimate!.LatitudeDegrees==45,"identical track handles stay in their own plotting table");
+            Check(r.Observation.PlayerObjectives==null&&r.Observation.MissionBriefing==null&&r.Observation.MissionAreas==null&&r.Observation.MissionReports==null&&
+                Array.Find(r.Profile.NativeSettings,s=>s.Code=="radio_identification")==null,"opponent cannot inherit player mission caches or stock radio capability");
+            ship._taskforce=human;
+            Check(red.CinemaActorId(ship)==null&&red.Capture().Observation!.OwnUnits.Length==0,"opponent live admission rejects a transferred unit even before its old roster is repaired");
+            SeaPower.Globals._enemyTaskforce=human;
+            Check(red.Capture().State==CaptureState.Waiting&&blue.Capture().State==CaptureState.Snapshot,"an invalid enemy side cannot adopt the player plot or halt its capture");
         }
         private static void CaptureFailureDiagnostics()
         {
@@ -118,6 +143,7 @@ namespace SeaPowerAi.Experiment.Tests
         public static void Run()
         {
             CompanionReconnect();
+            OpposingSide();
             MissionClock();
             CaptureFailureDiagnostics();
             OwnSpeedDuringRecovery();
@@ -385,7 +411,7 @@ namespace SeaPower
     }
     public static class Globals
     {
-        public static Taskforce? _playerTaskforce=null;
+        public static Taskforce? _playerTaskforce=null,_enemyTaskforce=null;
         public static string currentMissionFilePath {get;set;}="";
         public static BoolValue AllowControlOfEnemyUnits {get;}=new BoolValue();
         public static bool useExperimentalAircraftAI=false,useAdvancedEvasion=true;
@@ -439,7 +465,8 @@ namespace SeaPower
     {
         public ObjectBase() {_userRoot=new UserRootNode {TargetObject=this};}
         public static int ForeignPositionReads=0,ForeignIdentityReads=0;
-        public bool Owned=true;
+        public bool Owned=true,AllowNonPlayerRead;
+        public Taskforce? _taskforce;
         public bool IsPlayerObject=>Owned;
         public StringValue IdentityName=new StringValue {Value="Authored own unit"};
         public Unity.Entities.Entity Entity;
@@ -450,10 +477,10 @@ namespace SeaPower
         public bool ThrowOnDisplayNameShort;
         public string? DisplayNameShort=>ThrowOnDisplayNameShort?throw new Exception("unreleased observer identity"):IdentityName.Value;
         public string? IdentityClass="Authored own class";
-        public StringValue Name {get {if (!Owned) {ForeignIdentityReads++;throw new Exception("foreign name");}return IdentityName;}}
-        public string? ClassNameShort {get {if (!Owned) {ForeignIdentityReads++;throw new Exception("foreign class");}return IdentityClass;}}
+        public StringValue Name {get {if (!Owned&&!AllowNonPlayerRead) {ForeignIdentityReads++;throw new Exception("foreign name");}return IdentityName;}}
+        public string? ClassNameShort {get {if (!Owned&&!AllowNonPlayerRead) {ForeignIdentityReads++;throw new Exception("foreign class");}return IdentityClass;}}
         public GeoPosition Position=new GeoPosition(30,40);
-        public GeoPosition _geoPosition {get {if (!Owned) {ForeignPositionReads++;throw new Exception("foreign pose");}return Position;}}
+        public GeoPosition _geoPosition {get {if (!Owned&&!AllowNonPlayerRead) {ForeignPositionReads++;throw new Exception("foreign pose");}return Position;}}
         public float _velocityInKnots=12;
         public UnityEngine.Vector3 _velocityVecInUnity;
         public float MaxForwardSpeedInKnots=>32;

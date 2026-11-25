@@ -59,6 +59,7 @@ public sealed class NativePlayerObservationSource
     private long objectiveRevision,briefingRevision,areaRevision;
     private MissionAreas? missionAreas;
     private readonly Member player, ready, side, units, plot, plotSide, vehicles, sim, tick, compression, enemyControl, reactiveBool;
+    private readonly Member? opponent, actorTaskforce;
     private readonly Member isOwn, ownPosition, speed, latitude, longitude;
     private readonly Member trackTable, trackSide, self, reactive, trackId, estimate, tuplePoint, bearingFan;
     private readonly Member subAi, aircraftAi, experimentalAir, advancedEvasion;
@@ -87,7 +88,7 @@ public sealed class NativePlayerObservationSource
 
     // The complete native read allowlist is resolved once. In particular there is NO binding for
     // Vehicle.Object/BaseObject/RealUnityPosition, Track.TrueTargetPosition, hidden targets or scripts.
-    public NativePlayerObservationSource(Assembly game, string sessionId,bool allowSurfaceCommands=false,bool capturePlayerObjectives=false,bool captureMissionBriefing=false,string? surfaceEngagementMode=null,bool enableRadioIdentification=false,CompanionMatchIdentity? companionIdentity=null,int maximumCommandRate=10)
+    public NativePlayerObservationSource(Assembly game, string sessionId,bool allowSurfaceCommands=false,bool capturePlayerObjectives=false,bool captureMissionBriefing=false,string? surfaceEngagementMode=null,bool enableRadioIdentification=false,CompanionMatchIdentity? companionIdentity=null,int maximumCommandRate=10,bool opposing=false)
     {
         session=sessionId;
         this.companionIdentity=companionIdentity;
@@ -95,13 +96,14 @@ public sealed class NativePlayerObservationSource
         if (companionIdentity!=null) clockReader=new NativeMissionClockReader(game);
         this.allowSurfaceCommands=allowSurfaceCommands;
         if (enableRadioIdentification && !allowSurfaceCommands) throw new ArgumentException("radio_requires_explicit_command_profile");
-        RadioIdentificationEnabled=enableRadioIdentification;
+        RadioIdentificationEnabled=enableRadioIdentification&&!opposing;
         if (surfaceEngagementMode!=null && (!allowSurfaceCommands || !NativeSurfaceEngagement.SupportsMode(surfaceEngagementMode))) throw new ArgumentException("unsupported_surface_engagement_mode");
         SurfaceEngagementMode=surfaceEngagementMode;
         profileNamespace=(allowSurfaceCommands ? "surface-command-" : "read-only-")+Guid.NewGuid().ToString("N"); // cold worker construction
         Type globals=Type(game,"Globals"), taskforce=Type(game,"Taskforce"), table=Type(game,"PlottingTable"),
             vehicle=Type(game,"Vehicle"), unit=Type(game,"ObjectBase"), geo=Type(game,"GeoPosition"), clock=Type(game,"GameTime");
         player=Bind(globals,"_playerTaskforce"); ready=Bind(Type(game,"SaveLoadManager"),"IsSavingAllowed");
+        if(opposing){opponent=Bind(globals,"_enemyTaskforce");actorTaskforce=Bind(unit,"_taskforce");}
         side=Bind(taskforce,"Side"); units=Bind(taskforce,"_taskforceUnits"); plot=Bind(taskforce,"PlottingTable");
         plotSide=Bind(table,"ReportingSide"); vehicles=Bind(table,"Vehicles");
         sim=Bind(clock,"missionElapsedTime");tick=Bind(clock,"simulationTick");compression=Bind(clock,"TimeCompression");
@@ -129,8 +131,8 @@ public sealed class NativePlayerObservationSource
         signals=new PlayerPlotSignalReader(game);
         motion=new PlayerPlotMotionReader(game,includeSignatures:companionIdentity!=null);
         ownIdentity=new NativeOwnUnitIdentityReader(game);
-        if (capturePlayerObjectives) objectiveReader=new PlayerMissionObjectivesReader(game);
-        if (captureMissionBriefing) {
+        if (capturePlayerObjectives&&!opposing) objectiveReader=new PlayerMissionObjectivesReader(game);
+        if (captureMissionBriefing&&!opposing) {
             briefingReader=new NativeMissionBriefingReader(game);
             // Legacy runners validate the older area shape strictly.
             areaReader=new NativeMissionAreasReader(game,includeRadius:companionIdentity!=null);
@@ -215,19 +217,28 @@ public sealed class NativePlayerObservationSource
     private static ActionCapability Unsupported() => new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
     private static NativeSetting Setting(string code, bool value) => new NativeSetting {Code=code,Known=true,Value=value ? "true" : "false"};
 
-    // Internal actuator lookup, never decoded from JSON or exported to a worker/model.
-    // Recheck the live player registry/lifecycle rather than trusting a retained DTO alone.
+    public bool IsOpposing=>opponent!=null;
+    private object? CurrentTaskforce()
+    {
+        var human=player.Read();
+        if(opponent==null)return human;
+        var enemy=opponent.Read();
+        return human==null||ReferenceEquals(enemy,human)?null:enemy;
+    }
+    private bool BelongsTo(object actor,object taskforce)=>actorTaskforce==null ? (bool)isOwn.Read(actor)! : ReferenceEquals(actorTaskforce.Read(actor),taskforce);
+
+    // Internal actuator lookup. Recheck live side authority rather than trusting a retained DTO.
     internal object? ResolveControlledActor(long sceneGeneration,string actorId)
     {
         AssertThread();
-        object? current=player.Read();
+        object? current=CurrentTaskforce();
         if (sceneGeneration!=generation || activeSide==null || !ReferenceEquals(current,activeSide) || !(bool)ready.Read()! ||
             !ReferenceEquals(plot.Read(current),activePlot) || !ReferenceEquals(plotSide.Read(activePlot),current) || Convert.ToInt32(side.Read(current),CultureInfo.InvariantCulture)!=lastSide ||
             (bool)reactiveBool.Read(enemyControl.Read())! || Number(sim.Read())<lastSimulation || (long)tick.Read()!<lastTick) return null;
         var registry=(IList)units.Read(current)!;
         if (registry.Count>ContractValidation.MaximumOwnUnits) return null;
         foreach (object? candidate in registry)
-            if (candidate!=null && actorIds.TryGetValue(candidate,out string id) && id==actorId && (bool)isOwn.Read(candidate)!) return candidate;
+            if (candidate!=null && actorIds.TryGetValue(candidate,out string id) && id==actorId && BelongsTo(candidate,current)) return candidate;
         return null;
     }
 
@@ -274,7 +285,7 @@ public sealed class NativePlayerObservationSource
     internal bool TryResolveCurrentReportedVehicle(long scene,string trackId,out object? reportedVehicle)
     {
         AssertThread();reportedVehicle=null;
-        if (scene!=generation || activeSide==null || !ReferenceEquals(player.Read(),activeSide) || !(bool)ready.Read()! ||
+        if (scene!=generation || activeSide==null || !ReferenceEquals(CurrentTaskforce(),activeSide) || !(bool)ready.Read()! ||
             !reportedContacts.TryGetValue(trackId,out object vehicle) || !ReferenceEquals(trackTable.Read(vehicle),activePlot) ||
             !ReferenceEquals(trackSide.Read(vehicle),activeSide) || (bool)self.Read(vehicle)! || !(bool)reactive.Read(vehicle)! || !(bool)visible.Invoke(vehicle,null)!) return false;
         if ("track-"+((int)this.trackId.Read(vehicle)!).ToString(CultureInfo.InvariantCulture)!=trackId) return false;
@@ -286,7 +297,7 @@ public sealed class NativePlayerObservationSource
         return true;
     }
 
-    internal object? ControlledSide => activeSide!=null && ReferenceEquals(activeSide,player.Read()) ? activeSide : null;
+    internal object? ControlledSide => activeSide!=null && ReferenceEquals(activeSide,CurrentTaskforce()) ? activeSide : null;
     internal bool IsCurrentTerrainScene(long scene)=>scene==generation && ControlledSide!=null && (bool)ready.Read()!;
     public string? CinemaActorId(object actor)=>CurrentOwnActorId(actor);
     public string? CinemaTrackId(object? vehicle)=>AdmittedTrackId(vehicle);
@@ -299,7 +310,8 @@ public sealed class NativePlayerObservationSource
     }
     internal double CurrentSimulationSeconds => Number(sim.Read());
     public double CurrentSimulationRate => (bool)paused.Invoke(null,null)! ? 0 : Number(compression.Read());
-    internal string? OwnActorId(object? actor)=>actor!=null && actorIds.TryGetValue(actor,out string id) ? id : null;
+    internal string? OwnActorId(object? actor)=>actor!=null && actorIds.TryGetValue(actor,out string id) &&
+        (!IsOpposing||ControlledSide is object taskforce&&BelongsTo(actor,taskforce)) ? id : null;
     internal string? FormationId(object group)=>companionIdentity?.FormationId(group);
     internal bool HasCompanionIdentity=>companionIdentity!=null;
     internal string? CurrentOwnActorId(object actor)=>OwnActorId(actor) is string id && ReferenceEquals(ResolveControlledActor(generation,id),actor) ? id : null;
@@ -319,7 +331,7 @@ public sealed class NativePlayerObservationSource
     internal bool CanCleanUpOwnedActor(ActorCleanupAuthority authority)
     {
         AssertThread();
-        object? current=player.Read();
+        object? current=CurrentTaskforce();
         // Observation faults may invalidate handles while accepted native work still exists.
         // Only this pre-retained exact resource can be cleaned up, and only while fresh native
         // player/side/registry authority still agrees. No stale commander admission is restored.
@@ -328,7 +340,7 @@ public sealed class NativePlayerObservationSource
         var registry=(IList)units.Read(current)!;
         if (registry.Count>ContractValidation.MaximumOwnUnits) return false;
         foreach (object? candidate in registry)
-            if (ReferenceEquals(candidate,authority.Actor)) return (bool)isOwn.Read(candidate)!;
+            if (ReferenceEquals(candidate,authority.Actor)) return BelongsTo(authority.Actor,authority.Side);
         return false;
     }
     internal bool TryReadOwnedClock(ActorCleanupAuthority authority,out double simulation)
@@ -399,7 +411,7 @@ public sealed class NativePlayerObservationSource
     }
     private PlayerCapture Read(ref string phase,ref string? subject)
     {
-        object? current=player.Read();
+        object? current=CurrentTaskforce();
         if (current==null || !(bool)ready.Read()!)
         {companionIdentity?.Invalidate();Clear();return new PlayerCapture(CaptureState.Waiting,"mission_unavailable",generation);}
         if ((bool)reactiveBool.Read(enemyControl.Read())!) throw new CaptureInvariant("enemy_control_enabled");
@@ -433,7 +445,7 @@ public sealed class NativePlayerObservationSource
             settingsMask=mask;metadataVersion=classifications.MetadataVersion;catalogVersion=classifications.CatalogVersion;profileRevision=checked(profileRevision+1);
             profile=new ExecutionProfileDeclaration {SchemaVersion=ProtocolVersion.CandidateV1,ProfileId=profileNamespace+"-"+profileRevision.ToString(CultureInfo.InvariantCulture),
                 GameAssemblySha256=SupportedAssemblySha256,ControlledSideId="side-"+sideValue.ToString(CultureInfo.InvariantCulture),
-                Role=ControlRole.PlayerBenchmark,Scope=ExecutionScope.ControlledUnits,
+                Role=IsOpposing ? ControlRole.Adversary : ControlRole.PlayerBenchmark,Scope=ExecutionScope.ControlledUnits,
                 NativeSettings=new[] {Setting("sub_ai_gate",(mask&1)!=0),Setting("aircraft_ai_player",(mask&2)!=0),
                     Setting("experimental_aircraft_ai",(mask&4)!=0),Setting("advanced_evasion",(mask&8)!=0),
                     Setting("enemy_control",false),new NativeSetting {Code="aircraft_missile_evasion",Known=false},
@@ -445,11 +457,12 @@ public sealed class NativePlayerObservationSource
             {
                 var settings=new List<NativeSetting>(profile.NativeSettings);
                 settings.Add(new NativeSetting{Code="companion_match_id",Known=true,Value=companionIdentity.MatchId});
-                 if (ownedPlatform)
-                 {
-                     settings.Add(new NativeSetting{Code="native_route",Known=true,Value="waypoint-v1"});
-                     settings.Add(new NativeSetting{Code="command_max_simulation_rate",Known=true,Value=maximumCommandRate.ToString(CultureInfo.InvariantCulture)});
-                 }
+                if (ownedPlatform)
+                {
+                    settings.Add(new NativeSetting{Code="native_route",Known=true,Value="waypoint-v1"});
+                    settings.Add(new NativeSetting{Code="command_max_simulation_rate",Known=true,Value=maximumCommandRate.ToString(CultureInfo.InvariantCulture)});
+                    if(IsOpposing)settings.Add(new NativeSetting{Code="opponent_assignment",Known=true,Value="companion-taskforce-formation-deck"});
+                }
                 profile.NativeSettings=settings.ToArray();
             }
             if (ownedPlatform || surfaceCommandActorIds.Length>0)
@@ -488,7 +501,7 @@ public sealed class NativePlayerObservationSource
         foreach (object? unit in own)
         {
             phase="own_identity";subject=null;
-            if (unit==null || !(bool)isOwn.Read(unit)!) continue;
+            if (unit==null || !BelongsTo(unit,current)) continue;
             string id;
             if (!actorIds.TryGetValue(unit,out id)) id=companionIdentity?.ActorId(unit)??("actor-"+(nextActor=checked(nextActor+1)).ToString(CultureInfo.InvariantCulture));
             retained.Add(unit,id);
@@ -578,6 +591,6 @@ public sealed class NativePlayerObservationSource
             MissionAreas=missionAreas,
              SimulationSeconds=seconds,SimulationRate=rate,MissionClock=clockReader?.Capture(seconds),Lane=ObservationLane.ControlledSideKnowledge,
             OwnUnits=ownRecords.ToArray(),Contacts=contacts.ToArray()};
-        return new PlayerCapture(CaptureState.Snapshot,"player_plot",generation,observation,profile,diagnostics.ToArray());
+        return new PlayerCapture(CaptureState.Snapshot,IsOpposing?"opponent_plot":"player_plot",generation,observation,profile,diagnostics.ToArray());
     }
 }

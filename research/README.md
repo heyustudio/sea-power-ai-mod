@@ -4,6 +4,7 @@ Use the [issue tracker](https://github.com/heyustudio/sea-power-ai-mod/issues) f
 
 ## Companion and stock missions
 
+- [Opposing-side controls and automation](OPPOSING_SIDE_SUPPORT.md): paired player/opponent capability and evidence for the three commander modes.
 - [Cinematic director research](CINEMATIC_DIRECTOR_2026-11-24.md): native camera findings, shot selection, Guam replay analysis and earlier presentation experiments. Implementation tracking: [#129](https://github.com/heyustudio/sea-power-ai-mod/issues/129).
 - [Companion delivery epic (closed)](https://github.com/heyustudio/sea-power-ai-mod/issues/98) and [live results in PR #99](https://github.com/heyustudio/sea-power-ai-mod/pull/99): separate task commanders issued owned orders in *The Better Part of Valor*; two *Red Sea Breakout* runs completed both objectives with operator prompts. These runs do not establish unattended adversary play.
 - [Stock commander study](STOCK_COMMANDER_STUDY_2026-11-23.md) and [scenario atlas](STOCK_SCENARIO_ATLAS_2026-11-23.md): how to interpret stock mission orders, objectives and results on 0.9.3. The [corpus summary](scenario_corpus_summary.json) contains authored counts, not mission copies.

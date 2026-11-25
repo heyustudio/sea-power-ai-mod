@@ -67,7 +67,7 @@ export function analysisJobs(options:{
     abort:(_job,run,context)=>run.commit(()=>({status:'terminal',outcome:{status:'aborted'}}),context)
   });
   const launch=defineTool({
-    name:'delegate_analysis',description:'Give a read-only background worker one Sea Power analysis question. It can fetch the player-side plot or stock references and calculate in JavaScript. Returns a job ID now. Continue your turn; the answer arrives later in your feed.',
+    name:'delegate_analysis',description:'Give a read-only background worker one Sea Power analysis question. It can fetch your side’s plot or stock references and calculate in JavaScript. Returns a job ID now. Continue your turn; the answer arrives later in your feed.',
     parameters:obj({question:str({minLength:1,maxLength:4000})}),replay:'safe',
     execute:async({question},api,context)=>{
       if(!question.trim())throw Error('An analysis question is required');

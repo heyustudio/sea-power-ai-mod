@@ -34,6 +34,7 @@ if(openDesktop&&!(await stat(resolve(root,'index.html')).catch(()=>undefined))?.
 }
 const data=resolve(process.env.COMPANION_DATA_DIR || '.companion');
 const game=gamePath(),live=new LiveSession(game,data);
+const opposing=new LiveSession(game,data,()=>live.presentationDirectory);
 const scenarios=new ScenarioCatalog(game),launch=new ScenarioLauncher(game,live);
 const cinema=new Cinematic(live,data);await cinema.start();
 const models=copilotModels();
@@ -47,15 +48,16 @@ try {const saved=withReviewDefaults(JSON.parse(await readFile(profilePath,'utf8'
 catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')console.warn('Could not read saved profiles; using defaults.');}
 const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.geojson':'application/geo+json','.json':'application/json','.svg':'image/svg+xml','.woff2':'font/woff2'};
 const settingsWrites=()=>({profiles,choices,provider:'github-copilot',providerContextMode:'model-managed',playEnabled:live.playEnabled,canLaunchGame:process.platform==='linux'});
-const playMode=()=>({enabled:live.playEnabled,epoch:live.playEpoch});
+const playMode=(side=live)=>({enabled:side.playEnabled,epoch:side.playEpoch});
 let playWrites=Promise.resolve();
+class SignInRequired extends Error{}
+function commanderFor(live:LiveSession){
 let matchProfiles:Settings=profiles,matchId:string|undefined,agent:ReturnType<typeof openTheater>|undefined;
 let previousClose=Promise.resolve(),retryOpenAfter=0,startup:AbortController|undefined;
 live.on('state',()=>{if(stopping||matchId===live.state.session)return;matchId=live.state.session;matchProfiles=matchId?freezeProfiles(resolve(data,'matches'),matchId,profiles):structuredClone(profiles);const old=agent;agent=undefined;
   startup?.abort();retryOpenAfter=0;
   if(old)previousClose=previousClose.then(()=>old).then(x=>x.close()).catch(()=>{});});
 live.on('play_mode',()=>{startup?.abort();retryOpenAfter=0;});
-class SignInRequired extends Error{}
 function startAgent(automatic:boolean){
   const session=matchId,snapshot=live.snapshot,epoch=live.playEpoch;
   if(stopping||!live.playEnabled||!session||!snapshot)return;
@@ -81,11 +83,15 @@ function startAgent(automatic:boolean){
 }
 // First eligible observation starts the commander even with no browser, including after a late enable.
 live.on('snapshot',()=>{startAgent(true);});
+return {startAgent,get matchId(){return matchId;},get agent(){return agent;},close(){startup?.abort();const old=agent;agent=undefined;return previousClose.then(()=>old).then(x=>x?.close()).catch(()=>{});}};
+}
+const playerCommander=commanderFor(live),opponentCommander=commanderFor(opposing);
 const listener=createServer(async(req,res)=>{
   try{
     const addr=listener.address(),activePort=typeof addr==='object'&&addr?addr.port:port,host=`127.0.0.1:${activePort}`;
     if(req.headers.host!==host){res.writeHead(403).end();return;}
     const url=new URL(req.url??'/',`http://${host}`);res.setHeader('X-Content-Type-Options','nosniff');
+    const side=url.searchParams.get('side')==='opponent'?opposing:live,runtime=side===opposing?opponentCommander:playerCommander;
     const json=(v:unknown)=>{res.setHeader('Content-Type','application/json');res.setHeader('Cache-Control','no-store');res.end(JSON.stringify(v));};
     if(stopping){res.writeHead(503).end('Companion is shutting down');return;}
     if(req.method==='GET'&&url.pathname===companionHealthPath){res.setHeader('X-Companion-Instance',instance);json(companionHealth(await hasBridge(game)));return;}
@@ -115,7 +121,7 @@ const listener=createServer(async(req,res)=>{
     }
     if(req.method==='POST'&&url.pathname==='/api/game/reconnect'){
       if(req.headers.origin!==`http://${host}`){res.writeHead(403).end();return;}
-      res.writeHead(await live.reconnect()?202:409).end();return;
+      res.writeHead(await side.reconnect()?202:409).end();return;
     }
     if(req.method==='GET'&&url.pathname==='/api/catalog'){json(catalog);return;}
     if(req.method==='PUT'&&url.pathname==='/api/cinematic'){
@@ -124,41 +130,49 @@ const listener=createServer(async(req,res)=>{
       let p;try{p=JSON.parse(body);}catch{}if(!validCinema(p)){res.writeHead(400).end('Invalid cinematic preferences');return;}
       await cinema.set(p);json(cinema.display());return;
     }
-    if(req.method==='GET' && url.pathname==='/api/status'){json({...live.state,liveBridge:!!live.profile,copilotConfigured:!!await models.checkAuth(provider),snapshotSequence:live.snapshot?.snapshot_sequence});return;}
+    if(req.method==='GET' && url.pathname==='/api/status'){json({...side.state,liveBridge:!!side.profile,copilotConfigured:!!await models.checkAuth(provider),snapshotSequence:side.snapshot?.snapshot_sequence});return;}
     if(req.method==='GET' && url.pathname==='/api/events'){
       res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','Connection':'keep-alive'});
       const send=(kind:string,value:unknown)=>{if(res.writableEnded)return;if(res.writableLength>1024*1024){res.end();return;}res.write(`event: ${kind}\ndata: ${JSON.stringify(value)}\n\n`);};
-      const state=()=>send('state',live.state);const frame=()=>{const snapshot=live.snapshot;
-        if(snapshot)send('snapshot',{state:live.state,snapshot,motions:estimatedContactMotions(live.contactHistory.motion,snapshot)});};
-      const chat=(line:ChatLine)=>send('chat',line),ownership=()=>send('ownership',live.owners);
-      live.on('chat',chat);live.on('state',state);live.on('snapshot',frame);live.on('ownership',ownership);
+      function streamSide(side:LiveSession,prefix=''){
+        const state=()=>send(prefix+'state',side.state);const frame=()=>{const snapshot=side.snapshot;
+          if(snapshot)send(prefix+'snapshot',{state:side.state,snapshot,motions:estimatedContactMotions(side.contactHistory.motion,snapshot)});};
+        const chat=(line:ChatLine)=>send(prefix+'chat',line),ownership=()=>send(prefix+'ownership',side.owners);
+        const play=()=>send(prefix+'play_mode',playMode(side));
+        side.on('chat',chat);side.on('state',state);side.on('snapshot',frame);side.on('ownership',ownership);side.on('play_mode',play);
+        res.on('close',()=>{side.off('play_mode',play);side.off('chat',chat);side.off('state',state);side.off('snapshot',frame);side.off('ownership',ownership);});
+        play();state();if(side.snapshot){frame();ownership();send(prefix+'chat_history',side.chat);}
+      }
+      streamSide(live);streamSide(opposing,'opponent_');
       const film=()=>send('cinematic',cinema.display());cinema.on('display',film);film();
-      const play=()=>send('play_mode',playMode());live.on('play_mode',play);play();
       const scenario=()=>send('scenario_launch',launch.state??null);launch.on('state',scenario);scenario();
-      res.on('close',()=>{launch.off('state',scenario);cinema.off('display',film);live.off('play_mode',play);live.off('chat',chat);live.off('state',state);live.off('snapshot',frame);live.off('ownership',ownership);});
-      state();if(live.snapshot){frame();ownership();send('chat_history',live.chat);}return;
+      res.on('close',()=>{launch.off('state',scenario);cinema.off('display',film);});return;
     }
     if(url.pathname==='/api/theater/prompt'&&req.method==='POST'){
       if((req.headers.origin&&req.headers.origin!==`http://${host}`)||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403).end();return;}
       let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>32768){res.writeHead(413).end();return;}}
       let prompt;try{prompt=JSON.parse(raw);}catch{res.writeHead(400).end();return;}
       if(typeof prompt?.text!=='string'||!prompt.text.trim()){res.writeHead(400).end('Empty prompt');return;}
-      if(!live.playEnabled){res.writeHead(409).end('AI Commander is off');return;}
-      if(!matchId||prompt.session!==matchId||!live.snapshot){res.writeHead(409).end('Match changed or not live');return;}
-      const epoch=live.playEpoch,opening=startAgent(false);
-      const current=()=>!stopping&&live.playEnabled&&live.playEpoch===epoch&&prompt.session===matchId&&opening===agent;
+      if(!side.playEnabled){res.writeHead(409).end('AI Commander is off');return;}
+      if(!runtime.matchId||prompt.session!==runtime.matchId||!side.snapshot){res.writeHead(409).end('Match changed or not live');return;}
+      const epoch=side.playEpoch,opening=runtime.startAgent(false);
+      const current=()=>!stopping&&side.playEnabled&&side.playEpoch===epoch&&prompt.session===runtime.matchId&&opening===runtime.agent;
       try{
         const commander=await opening;
         if(!commander||!current()){res.writeHead(409).end('AI Commander mode or match changed');return;}
         const id=await commander.send(prompt.text,crypto.randomUUID());res.statusCode=202;json({submission:id});
-      }catch(e){if(!live.playEnabled||live.playEpoch!==epoch||prompt.session!==matchId)res.writeHead(409).end('AI Commander mode or match changed');
+      }catch(e){if(!side.playEnabled||side.playEpoch!==epoch||prompt.session!==runtime.matchId)res.writeHead(409).end('AI Commander mode or match changed');
         else if(e instanceof SignInRequired)res.writeHead(401).end('Sign in with npm run copilot:login');
         else res.writeHead(503).end('Theater unavailable');}return;
     }
     if(url.pathname==='/api/play'&&req.method==='PUT'){
       if((req.headers.origin&&req.headers.origin!==`http://${host}`)||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403).end();return;}
-      let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>128){res.writeHead(413).end();return;}}
+      let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>(side===opposing?24576:128)){res.writeHead(413).end();return;}}
       let value;try{value=JSON.parse(raw);}catch{res.writeHead(400).end();return;}if(typeof value?.enabled!=='boolean'){res.writeHead(400).end();return;}
+      if(side===opposing){
+        if(!opposing.configureOpponent(value.enabled,typeof value.brief==='string'?value.brief:'')){res.writeHead(400).end('Enter opposing orders (1–4,000 characters); an attached mission keeps its opening orders.');return;}
+        json(playMode(opposing));return;
+      }
       const save=playWrites.then(async()=>{
         await mkdir(data,{recursive:true,mode:0o700});const tmp=playPath+'.'+crypto.randomUUID();await writeFile(tmp,JSON.stringify({enabled:value.enabled}),{mode:0o600});await rename(tmp,playPath);
         live.playEnabled=value.enabled;return playMode();
@@ -206,14 +220,14 @@ listener.on('error',async(e:NodeJS.ErrnoException)=>{
   process.exitCode=1;await desktopError(e.code==='EADDRINUSE'?`Port ${port} is already in use.`:`Companion could not listen: ${e.message}`);
 });
 listener.listen(port,'127.0.0.1',()=>{
-  live.start();const addr=listener.address(),url=`http://127.0.0.1:${typeof addr==='object'&&addr?.port}/`;
+  live.start();opposing.start();const addr=listener.address(),url=`http://127.0.0.1:${typeof addr==='object'&&addr?.port}/`;
   console.log(`Sea Power Commander: ${url}`);if(openDesktop)void openBrowser(url);
 });
 async function shutdown(restartPort?:number){
   // Closing the wire lets the game's bridge clean up only its own work. Do not stop Sea Power.
-  startup?.abort();launch.close();const filmSaved=cinema.close(),flushed=live.close(),old=agent;agent=undefined;
+  launch.close();const filmSaved=cinema.close(),flushed=live.close(),opponentFlushed=opposing.close();
   const closed=new Promise<void>(ok=>listener.close(()=>ok()));listener.closeAllConnections();
-  await Promise.all([filmSaved,flushed,closed,playWrites,previousClose.then(()=>old).then(x=>x?.close()).catch(()=>{})]);
+  await Promise.all([filmSaved,flushed,opponentFlushed,closed,playWrites,playerCommander.close(),opponentCommander.close()]);
   if(restartPort!==undefined){
     try{
       // Replace this host on the same port, without --open (the existing tab reloads itself).
