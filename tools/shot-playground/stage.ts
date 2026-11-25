@@ -10,7 +10,7 @@ import type {CinemaShot,MotionKeys} from '../../companion/shared/cinematic.ts';
 export type Move=CinemaShot['move']|'aftermath';
 type Pass={placement:Record<string,number[]>;lenses:number[][]};
 type Detail={Ahead:number;Across:number;Height:number;LookHeight:number;aim:number[]};
-export type Curves={step:number;flybyPan:PanLimits;poses:Partial<Record<Move,number[][][]>>;pans:Partial<Record<Move,number[][][][]>>;holdBearing:Move[];cantLimit:Record<Move,number>;motionLead:number;motionPeriod:number;pairReach:number;pairStandoff:number;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;shakeGain:number[];lengthScaled:Move[];detailTravel:number;detailClearance:number};
+export type Curves={step:number;flybyPan:PanLimits;poses:Partial<Record<Move,number[][][]>>;pans:Partial<Record<Move,number[][][][]>>;holdBearing:Move[];cantLimit:Record<Move,number>;motionLead:number;motionPeriod:number;actionChase:{maxLengths:number;x:number;y:number;waterClearance:number};pairReach:number;pairStandoff:number;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;shakeGain:number[];lengthScaled:Move[];detailTravel:number;detailClearance:number};
 export type Tuning={side:number;distance:number;zoom:number;elevation:number;shake:boolean};
 const size:Record<Domain,number>={surface:126,aircraft:15,helicopter:20,submarine:74,land:68,missile:4.5,torpedo:5,unknown:8};
 const meshes:Partial<Record<Domain,string>>={surface:'Watercraft.Frigate',aircraft:'FixedWing.A-7',helicopter:'Rotorcraft.UH-60',submarine:'Watercraft.Project 877',missile:'Core.Missile',torpedo:'Core.Torpedo'};
@@ -83,7 +83,8 @@ export class Stage{
     let fov=sampleCurve(this.curve.lenses[move]);
     let flybyAim:Angles|undefined;
     const rows=this.curve.pans[move]?.[take][sign<0?1:0];
-    const samplePan=()=>{if(!rows)return;const x=Math.min(rows.length-1,motionT/this.curve.step),i=Math.floor(x);
+    const samplePan=()=>{if(!rows)return;const time=move==='weapon-chase'?motionT%this.curve.motionPeriod:motionT;
+      const x=Math.min(rows.length-1,time/this.curve.step),i=Math.floor(x);
       const [sx,sy,along,cant]=rows[i].map((v,j)=>T.MathUtils.lerp(v,rows[Math.min(i+1,rows.length-1)][j],x-i));
       return {sx:sx*(sx<0?keys.left:keys.right),sy:sy*keys.headroom,along:along*(along<0?keys.left:keys.right),cant:T.MathUtils.clamp(cant*keys.cant,-this.curve.cantLimit[move],this.curve.cantLimit[move])};};
     const screen=samplePan();
@@ -114,17 +115,25 @@ export class Stage{
         flybyAim=this.flyby.track.at(t);
       }
     }else{
-      let yaw=head+sign*62,pitch=9,distance=base*1.25;const pose=poseAt(move);
+      let yaw=head+sign*62,pitch=9,distance=base*1.25,loopLowPitch:number|undefined;const pose=poseAt(move);
       if(pose){yaw=bearing+sign*pose[0];pitch=pose[1];distance=(this.curve.lengthScaled.includes(move)?len:base)*pose[2];
         if(move==='weapon-chase'&&screen){ // Same inverse viewing ray as CinemaFraming.ChaseEye.
           const scale=2*Math.tan(T.MathUtils.clamp(fov+knobs.zoom,10,105)*rad/2),x=screen.sx*this.camera.aspect*scale,y=screen.sy*scale,v=Math.hypot(1,y);
           const a=Math.asin(T.MathUtils.clamp(Math.sin(T.MathUtils.clamp(target.climb??0,-70,70)*rad)*Math.hypot(v,x)/v,-1,1));
           yaw=bearing+Math.atan2(x,v*Math.cos(a))/rad;pitch=T.MathUtils.clamp((-a-Math.atan(y))/rad,-70,70);
+          const chase=this.curve.actionChase,climb=T.MathUtils.clamp(target.climb??0,-70,70)*rad;
+          const lowX=climb>0?chase.x*1.13*this.camera.aspect*scale:0;
+          loopLowPitch=-Math.asin(T.MathUtils.clamp(Math.sin(climb)*Math.hypot(1,lowX),-1,1))/rad-Math.atan(chase.y*1.13*scale)/rad;
+          distance=Math.min(distance,chase.maxLengths*len*keys.range);
         }else if(move==='weapon-pass'||move==='weapon-chase-tele')pitch=T.MathUtils.clamp(pitch-(target.climb??0),-70,70);
         if(move==='pair'&&partner){const delta=local(partner,target);delta.y-=target.height??0;const span=delta.length();if(span<base*this.curve.pairReach)distance=Math.max(distance,this.curve.pairStandoff*span);}}
       else if(move==='wide'||move==='aftermath'||move==='pass'){pitch=move==='pass'?5:17;yaw=(anchor.heading??0)+sign*105;distance=base*(move==='pass'?5:2.8);}
       distance*=knobs.distance;const planted=['wide','pass','aftermath'].includes(move);
       const origin=planted?local(anchor,target).add(new T.Vector3(0,pivot,0)):focus;
+      if(target.domain==='missile'&&(move==='weapon-chase'||move==='weapon-chase-tele')){
+        const rise=this.curve.actionChase.waterClearance-origin.y-knobs.elevation;distance=Math.max(distance,Math.SQRT2*rise);
+        const minPitch=Math.asin(T.MathUtils.clamp(rise/distance,-1,1))/rad;
+        pitch=Math.min(70,pitch+Math.max(0,minPitch-Math.min(pitch,loopLowPitch??pitch)));}
       this.camera.position.copy(origin).addScaledVector(forward(yaw),-distance*Math.cos(pitch*rad));this.camera.position.y+=distance*Math.sin(pitch*rad)+knobs.elevation;
       if(target.domain!=='submarine'&&target.domain!=='torpedo')this.camera.position.y=Math.max(1,this.camera.position.y);
     }

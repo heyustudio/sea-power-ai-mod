@@ -141,9 +141,10 @@ internal sealed class CinemaCamera
         }
         else if(IsTracking(move)&&!CinemaFraming.IsDeckFollow(move)&&cam.CurrentMode==Mode.Follow){
             var pose=FollowingPose(motionT);var heading=TrackingBearing(subject);var c=cam.getCurrentCamera();
-            if(move=="weapon-chase")c.setPivotAngles(pose.Pitch,heading+pose.Yaw);
-            else c.rotateXY(CinemaFraming.PanStep(Mathf.DeltaAngle(-c.getCameraPitch(),pose.Pitch),dt,.25f,6),CinemaFraming.PanStep(Mathf.DeltaAngle(c.getCameraHeading(),heading+pose.Yaw),dt,.22f,24));
-            ((FollowCamera)c).setWantedDistanceToPivot(TrackingDistance(subject,pose.Distance));
+            var eye=TrackingEye(cam,subject,pose.Pitch,TrackingDistance(subject,pose.Distance));
+            if(CinemaFraming.IsWeaponChase(move))c.setPivotAngles(eye.Pitch,heading+pose.Yaw);
+            else c.rotateXY(CinemaFraming.PanStep(Mathf.DeltaAngle(-c.getCameraPitch(),eye.Pitch),dt,.25f,6),CinemaFraming.PanStep(Mathf.DeltaAngle(c.getCameraHeading(),heading+pose.Yaw),dt,.22f,24));
+            ((FollowCamera)c).setWantedDistanceToPivot(eye.Range);
         }
         var offset=PanAt(motionT);
         if(lockShot&&OptionsManager.Instance.CameraShakeEnabled){var shake=CinemaFraming.LockBuffet(move,t);offset.X+=shake.X;offset.Y+=shake.Y;}
@@ -159,15 +160,29 @@ internal sealed class CinemaCamera
     private float TrackingDistance(ObjectBase actor,float multiplier){
         if(move=="pair"&&partner!=null&&!partner.IsDestroyed&&!partner.IsDespawned){var span=(partner.getUnityPosition()-actor.getUnityPosition()).magnitude;
             return CinemaFraming.PairDistance(baseDistance,span,multiplier);}
-        return (CinemaFraming.UsesSubjectLength(move)?panLength:baseDistance)*multiplier;}
+        float distance=(CinemaFraming.UsesSubjectLength(move)?panLength:baseDistance)*multiplier;
+        return move=="weapon-chase"?Math.Min(distance,CinemaFraming.ActionMaxLengths*panLength*keys.Range):distance;}
     private (float Yaw,float Pitch,float Distance) FollowingPose(float t){var pose=CinemaFraming.Tracking(move,t,direction,keys.Path);pose.Pitch+=keys.Lift;pose.Distance*=keys.Range;
-        if(lockShot&&subject!=null){float climb=Mathf.Asin(Mathf.Clamp(subject.transform.forward.y,-1,1))*Mathf.Rad2Deg;
+        if(lockShot&&subject!=null){float climb=Climb(subject);
             if(move=="weapon-chase"){var p=PanAt(t);(pose.Yaw,pose.Pitch)=CinemaFraming.ChaseEye(p.X,p.Y,CameraManager.Main.aspect,climb);}
             else pose.Pitch=CinemaFraming.WeaponPitch(pose.Pitch,climb);}
         return pose;}
     private float TrackingBearing(ObjectBase actor)=>CinemaFraming.Bearing(move,cutHeading,TravelYaw(actor));
-    private void SetTracking(CameraManager cam,ObjectBase actor,float t){var pose=FollowingPose(t);
-        cam.setDistanceToPivot(TrackingDistance(actor,pose.Distance));cam.getCurrentCamera().setPivotAngles(pose.Pitch,TrackingBearing(actor)+pose.Yaw);}
+    private static float Climb(ObjectBase actor)=>Mathf.Asin(Mathf.Clamp(actor.transform.forward.y,-1,1))*Mathf.Rad2Deg;
+    private (float Pitch,float Range) TrackingEye(CameraManager cam,ObjectBase actor,float pitch,float range){
+        if(actor is not Missile||!CinemaFraming.IsWeaponChase(move))return (pitch,range);
+        // Same water datum and sea-state wave allowance as the stock optical camera.
+        var waves=Constants.WAVE_HEIGHTS;int state=SeaPower.Environment.InstanceExists(false)?SeaPower.Environment.Instance.SeaState:0;
+        float floor=waves[Mathf.Clamp(state,0,waves.Length-1)]+Utils.heightInMeterToUnity(CinemaFraming.ChaseWaterClearanceM);
+        float rise=floor-(actor.getUnityPosition().y+actor.getCameraPivotHeight()),nativeRange=cam.getDistanceToPivot();
+        if(rise<=-Math.Max(range,nativeRange))return (pitch,range);
+        float lowPitch=move=="weapon-chase"?CinemaFraming.ActionLowPitch(CameraManager.Main.aspect,Climb(actor)):pitch;
+        return CinemaFraming.ClearMissileEye(pitch,lowPitch,range,nativeRange,rise);
+    }
+    private void SetTracking(CameraManager cam,ObjectBase actor,float t){var pose=FollowingPose(t);float range=TrackingDistance(actor,pose.Distance);
+        cam.setDistanceToPivot(range); // read back this subject's native zoom limit, not the outgoing shot's arm
+        var eye=TrackingEye(cam,actor,pose.Pitch,range);if(eye.Range>range)cam.setDistanceToPivot(eye.Range);
+        cam.getCurrentCamera().setPivotAngles(eye.Pitch,TrackingBearing(actor)+pose.Yaw);}
     private static string ElevationFallback(ObjectBase actor)=>actor is Aircraft?"tracking":actor is Vessel&&actor is not Submarine?"bow":"orbit";
     private bool CanShootUnder(ObjectBase actor,float t,float distance){
         bool sub=actor is Submarine;if(!sub&&!(actor is Aircraft plane&&plane._isInFlight))return false;
@@ -202,7 +217,9 @@ internal sealed class CinemaCamera
         else return false;
         var actual=rp.getSelectedObject();if(actual==null||(s is ObjectBase own&&actual!=own))return false;
         subject=actual;partner=recipe=="pair"&&shot.Other is string other?source.CameraSubject(scene,other) as ObjectBase:null;target=id;acquired=shot.Id;reportedLost=false;cut=now;lockShot=locked;lockEnded=false;direction=recipe=="approach-left"?1:CinemaFraming.IsDeckFollow(recipe)?-1:shot.Direction<0?-1:1;move=recipe;baseDistance=Mathf.Max(actual.getDefaultCameraDistanceToTarget(),.002f);
-        cutHeading=TravelYaw(actual);var length=actual._obp?._length??0;panLength=length>0&&length<=550?Utils.heightInMeterToUnity(length):baseDistance;
+        cutHeading=TravelYaw(actual);var length=actual._obp?._length??0;
+        // Some projectile models supply only an authored camera distance, not a body length.
+        panLength=length>0&&length<=550?Utils.heightInMeterToUnity(length):CinemaFraming.IsWeaponChase(move)?baseDistance*.24f:baseDistance;
         keys=shot.Motion is {Valid:true} k?k:new CinemaLink.Keys{Path=shot.Id&3};motionClock=0;
         bool wantsPass=move=="sail-by"||move=="fly-by";
         bool wantsDetail=IsShipDetail(move);

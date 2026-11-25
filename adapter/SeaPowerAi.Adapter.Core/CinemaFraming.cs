@@ -75,12 +75,13 @@ public static class CinemaFraming
         float w=Ease(t/.45f)*(move=="weapon-pass"?(float)Math.Exp(-Math.Pow((t-3.7f)/1.35,2))*.0035f:.0016f);
         return (w*(float)Math.Sin(15*t),w*(float)(.7*Math.Sin(19*t)+.3*Math.Sin(26*t)));}
     // X/Y place the pivot in the frame. Along moves the point of interest in subject lengths
-    // (+ = bow/nose). A take traverses once, then holds its destination through any long hold.
+    // (+ = bow/nose). The wide chase keeps circling for the lifetime of the shot.
     public static (float X,float Y,float Along,float Cant) ScreenPan(string move,float t,int side,int take){
         if(!IsFollowComposition(move)&&move is not ("wide" or "sail-by" or "fly-by" or "pass" or "hull-close" or "deck-rake"))return default;
         int path=take&3;float sweep=2*Ease(t/(12+2*path))-1,sign=side<0?-1:1;
-        if(move=="weapon-chase"){float u=Ease(t/8);if((path&2)!=0)u=1-u;
-            return (sign*((path&1)==0?1:-1)*Bezier(-.18f,-.04f,.21f,.18f,u),Bezier(-.10f,-.155f,-.10f,.14f,u),0,0);}
+        if(move=="weapon-chase"){
+            double phase=(path+.5)*Math.PI/2+((path&2)==0?1:-1)*(t%MotionPeriod)*(2*Math.PI/MotionPeriod);
+            return (sign*ActionPanX*(float)Math.Cos(phase),ActionPanY*(float)Math.Sin(phase),0,0);}
         if(move=="weapon-chase-tele")return (sign*.025f,-.045f,0,0);
         float scale=move switch{"weapon-pass"=>.27f,"approach-left"=>.45f,"overhead" or "underside"=>.15f,"pair"=>.28f,"fly-by" or "pass"=>.20f,"hull-close" or "deck-rake"=>.31f,"sail-by" or "wide"=>.42f,"bow-escort"=>.53f,"waterline" or "push"=>.70f,_=>1f};
         // Keep a little headroom even while crossing screen centre. Tilt the track diagonally
@@ -97,8 +98,21 @@ public static class CinemaFraming
     // One lateral correction; height continues slowly even when there is no next subject.
     // The two harmonics meet seamlessly after 48 spectator seconds. Never roll the horizon.
     public const int MotionPeriod=48, MotionLead=30, MotionVariants=4;
-    private static float Bezier(float a,float b,float c,float d,float u){float v=1-u;return v*v*v*a+3*v*u*(v*b+u*c)+u*u*u*d;}
-    public const float ActionChaseFov=32;
+    public const float ActionChaseFov=32,ActionMaxLengths=2;
+    public const float ActionPanX=.17f,ActionPanY=.11f;
+    public const float ChaseWaterClearanceM=2;
+    // A lower bound across the whole ellipse, including the maximum allowed per-shot trims.
+    // Lifting the whole loop by the same angle keeps the low half moving over the waves.
+    public static float ActionLowPitch(float aspect,float climb)=>
+        ChaseEye(climb>0?ActionPanX*1.13f:0,0,aspect,climb).Pitch-(float)(Math.Atan(2*Math.Tan(ActionChaseFov*Math.PI/360)*ActionPanY*1.13)*180/Math.PI);
+    // All distances in the same units. Keep the Follow eye above the floor even when
+    // native zoom holds it farther out than requested. Trade range for height only if needed.
+    public static (float Pitch,float Range) ClearMissileEye(float pitch,float lowPitch,float range,float nativeRange,float rise){
+        range=Math.Max(range,rise*1.414214f); // enough room to clear a wave at 45 degrees
+        float arm=rise<0?Math.Max(nativeRange,range):range;
+        float minPitch=(float)(Math.Asin(Clamp(rise/Math.Max(.000001f,arm),-1,1))*180/Math.PI);
+        return (Math.Min(70,pitch+Math.Max(0,minPitch-Math.Min(pitch,lowPitch))),range);
+    }
     // Invert CinemaPan's local (-x,-y,1) viewing ray: slide the Follow eye so the
     // rendered lens still points along the course while the projectile crosses the frame.
     public static (float Yaw,float Pitch) ChaseEye(float screenX,float screenY,float aspect,float climb){
@@ -128,8 +142,8 @@ public static class CinemaFraming
         // Compose once on the aircraft's cut bearing. The stock Follow pivot carries the shot
         // through the roll or flare; no deck transform, flight-axis rotation or distance pull.
         if(IsDeckFollow(move))return ((side<0?-1:1)*(move=="departure-right"?20f:145f),move=="departure-right"?5f:4f,9f);
-        if(move=="weapon-chase-tele")return ((side<0?-1:1)*(1.8f-3.2f*Ease(seconds/7)),1.2f,10f);
-        if(move=="weapon-chase")return (0,0,2.35f); // ChaseEye sets angles from the actual viewport and take.
+        if(move=="weapon-chase-tele")return ((side<0?-1:1)*(18f+6f*Ease(seconds/9)),4f,3.6f);
+        if(move=="weapon-chase")return (0,0,1.35f); // ChaseEye sets angles from the actual viewport and take.
         if(IsStablePlatform(move))return Platform(move=="bow-escort",seconds,side<0?-1:1,take);
         var drift=Ease(seconds/(move switch{"wake"=>14,"overhead"=>12,"tracking"=>10,"weapon-profile"=>6,_=>9}));var sign=side<0?-1:1;
         // Exact integral of the old orbit's ease-in, cruise and ease-out rates.

@@ -50,19 +50,30 @@ internal static class CinemaFramingChecks
         Check(passIn.Yaw>90&&passOut.Yaw<20&&passOut.Distance>0,"Locked subject stays framed through a moving pass that finishes astern");
         Check(CinemaFraming.WeaponPitch(5,40)<0&&CinemaFraming.WeaponPitch(5,-40)>40,"Chase tracks climb and descent rather than the horizontal heading alone");
         foreach(var m in new[]{"weapon-chase-tele","weapon-pass"}){var vibration=CinemaFraming.LockBuffet(m,3.7f);Check(vibration!=default&&Math.Abs(vibration.X)<.004&&Math.Abs(vibration.Y)<.004,"Lock shot vibration is nonzero and bounded in screen space");}
-        var teleStart=CinemaFraming.Tracking("weapon-chase-tele",0,1);var teleEnd=CinemaFraming.Tracking("weapon-chase-tele",9,1);
-        Check(teleStart.Yaw>0&&teleEnd.Yaw<0&&teleStart.Distance==teleEnd.Distance&&CinemaFraming.UsesSubjectLength("weapon-chase-tele"),"Telephoto moves across the wake at a fixed, projectile-scaled distance");
+        foreach(int side in new[]{-1,1})for(int i=0;i<=90;i++){var rear=CinemaFraming.Tracking("weapon-chase-tele",i/5f,side);
+            double projectedBody=Math.Sin(Math.Abs(rear.Yaw)*Math.PI/180)/(2*rear.Distance*Math.Tan(5*Math.PI/180));
+            Check(side*rear.Yaw>=15&&side*rear.Yaw<30&&projectedBody>.45&&projectedBody<.80,"Telephoto holds one rear quarter and shows a readable lengthwise silhouette at 10 degrees");}
+        Check(CinemaFraming.Tracking("weapon-chase",0,1).Distance<1.5f,"Tighten the wide shot's pivot distance without changing its lens");
         var actionLens=CinemaFraming.Lens.For("weapon-chase");
-        for(int take=0;take<4;take++)foreach(float aspect in new[]{4/3f,16/9f,21/9f})foreach(float climb in new[]{-40f,0f,50f}){
-            var start=CinemaFraming.ScreenPan("weapon-chase",0,1,take);var lastPan=CinemaFraming.ScreenPan("weapon-chase",9,1,take);
-            Check(start.X*lastPan.X<0&&start.Y*lastPan.Y<0&&lastPan==CinemaFraming.ScreenPan("weapon-chase",60,1,take),"Each wide take traverses both axes then settles");
-            for(int i=0;i<=9*20;i++){float t=i/20f;var p=CinemaFraming.ScreenPan("weapon-chase",t,1,take);
+        for(int take=0;take<4;take++)foreach(int side in new[]{-1,1})foreach(float aspect in new[]{4/3f,16/9f,21/9f})foreach(float climb in new[]{-40f,0f,50f}){
+            var start=CinemaFraming.ScreenPan("weapon-chase",0,side,take);var previous=start;double winding=0;
+            for(int i=1;i<=2*CinemaFraming.MotionPeriod*20;i++){float t=CinemaFraming.MotionTime(i/20f);var p=CinemaFraming.ScreenPan("weapon-chase",t,side,take);
+                double turn=previous.X*p.Y-previous.Y*p.X,step=Math.Sqrt(Math.Pow(p.X-previous.X,2)+Math.Pow(p.Y-previous.Y,2));
+                Check(step>.0005&&step<.0015&&(winding==0||turn*winding>0),"The slow loop never stops, retraces or jumps, even at the bridge clock wrap");
+                winding+=Math.Atan2(turn,previous.X*p.X+previous.Y*p.Y);previous=p;
                 float sx=p.X*1.12f,sy=p.Y*1.12f;var eye=CinemaFraming.ChaseEye(sx,sy,aspect,climb);
                 const double rad=Math.PI/180;double scale=2*Math.Tan(actionLens.At(t)*rad/2),x=-sx*aspect*scale,y=-sy*scale,tilt=eye.Pitch*rad,yaw=eye.Yaw*rad;
                 double z=y*Math.Sin(tilt)+Math.Cos(tilt),forward=z*Math.Cos(yaw)-x*Math.Sin(yaw),right=z*Math.Sin(yaw)+x*Math.Cos(yaw),up=y*Math.Cos(tilt)-Math.Sin(tilt);
                 Check(Math.Abs(right)<.00001&&forward>0&&Math.Abs(Math.Atan2(up,forward)/rad-climb)<.001&&Math.Abs(sx)<.24&&Math.Abs(sy)<.17,"Wide chase pan preserves course and climb inside the render pan limits");
                 Check(actionLens.Stabilized&&actionLens.At(t)==32&&CinemaFraming.LockBuffet("weapon-chase",t)==default&&CinemaFraming.Lens.For("weapon-chase-tele").At(t)==10,"Two fixed lenses; no native or synthetic shake on the action shot");
+                // Check the eye itself, at both requested and stock-clamped ranges. Give the
+                // full loop enough lift over a wave and leave its motion intact near sea level.
+                float low=CinemaFraming.ActionLowPitch(aspect,climb);
+                foreach(float rise in new[]{-3f,1f,8f}){var clear=CinemaFraming.ClearMissileEye(eye.Pitch,low,4,7,rise);
+                    Check(Math.Min(clear.Range*Math.Sin(clear.Pitch*rad),Math.Max(7,clear.Range)*Math.Sin(clear.Pitch*rad))>=rise-.00001,"Low missile camera clears the water throughout the loop");}
+                var high=CinemaFraming.ClearMissileEye(eye.Pitch,low,4,7,-100);Check(high==(eye.Pitch,4f),"Water clearance leaves a high-altitude chase alone");
             }
+            Check(Math.Abs(Math.Abs(winding)-4*Math.PI)<.001,"Every take makes two complete orbits");
         }
         foreach(var move in new[]{"departure-right","landing-deck"}){
             var start=CinemaFraming.Tracking(move,0,-1);var lens=CinemaFraming.Lens.For(move);
