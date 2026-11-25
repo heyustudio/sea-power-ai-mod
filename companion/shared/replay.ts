@@ -1,5 +1,5 @@
 // Recorded data is never a source of live agent knowledge. Keep archive formats at this boundary.
-import {reportedDomain,sideAffiliation,sideColors,weaponDomain,type Domain,type Affiliation} from './ntds.ts';
+import {ownedDomain,reportedDomain,sideAffiliation,sideColors,snapshotAffiliation,weaponDomain,type Domain,type Affiliation} from './ntds.ts';
 import type {CommanderSide} from './settings.ts';
 import {chatActorLabel,peerMessageKey,promptKey,receivedPeerText,replyTitle,structuredPrompt,type PromptPlacement} from './chat.ts';
 import {orderSummary,orderTitle,receiptLabel,toolTitle} from './feed-display.ts';
@@ -7,17 +7,18 @@ import {ownershipUpdate,type Ownership} from './ownership.ts';
 import {ContactMotionHistory,displayContactMotion,estimatedContactMotions,type DisplayMotion} from './contact-motion.ts';
 import {readMissionClock,sameMissionClock,type ClockChange} from './mission-clock.ts';
 import {snapshotBriefing,type MissionBriefing} from './mission-briefing.ts';
+import {SnapshotLossHistory,type SnapshotLoss} from './snapshot-losses.ts';
 export type Row = Record<string, any>;
 export type Coord = [number, number];
 type TrackDetails=DisplayMotion & {classLabel?:string;heightFt?:number;activity?:string;damage?:string;effects?:string[];ageS?:number};
 export type Plot = { id: string; label: string; position?: Coord; color: string; kind: string; domain:Domain; affiliation:Affiliation; heading?: number; marker?:'dot'; commandShip?:boolean;
-  actorId?:string;identity?:string;dimmed?:boolean;details?:TrackDetails;route?: Coord[]; bearing?: { origin: Coord; degrees: number; halfWidthDeg?:number; displayRangeNmi?:number }; ellipse?: { major: number; minor: number; angle: number } };
+  actorId?:string;identity?:string;dimmed?:boolean;destroyedAt?:number;details?:TrackDetails;route?: Coord[]; bearing?: { origin: Coord; degrees: number; halfWidthDeg?:number; displayRangeNmi?:number }; ellipse?: { major: number; minor: number; angle: number } };
 type PlacementChange={time:number;placement:PromptPlacement};
 export type OrderUpdate={time:number;label:string;offset:number;length:number};
 export type Mark = { time: number; scene: number; label: string; kind: string; offset: number; length: number; thread: string; preview?:string; peerText?:string; placements?:PlacementChange[];updates?:OrderUpdate[] };
 export type Snapshot = Pick<Mark, 'time'|'scene'|'offset'|'length'> & {motions?:Record<string,DisplayMotion>};
 type RecordedMission=MissionBriefing & {title?:string};
-export type Trace = { snapshots: Snapshot[]; marks: Mark[]; ownership:{time:number;scene:number;owners:Ownership}[]; clocks:Record<number,ClockChange[]>; missions:Record<number,RecordedMission>; skipped: number; end: number; scenes: number[]; side?:CommanderSide };
+export type Trace = { snapshots: Snapshot[]; marks: Mark[]; ownership:{time:number;scene:number;owners:Ownership}[]; clocks:Record<number,ClockChange[]>; missions:Record<number,RecordedMission>; losses:Record<number,SnapshotLoss[]>; skipped: number; end: number; scenes: number[]; side?:CommanderSide };
 export type SavedRecording={id:string;created:number;title:string;player?:string;opponent?:string};
 
 export function replayOpening(trace?:Trace,tacviewStart?:number,resumeAt?:number){
@@ -68,6 +69,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
   const orders=new Map<string,Mark>(),receipts=new Map<Mark,{key:string;label:string}>();
   let actors=new Map<string,string>(),contacts=new Map<string,string>();
   const motion=new ContactMotionHistory();
+  const lossHistory=new SnapshotLossHistory(),losses:Trace['losses']={};
   let scene = 0, clock = 0, end = 0, skipped = 0;
   let side:CommanderSide|undefined;
   for await (const [line, offset, length] of lines(blob)) {
@@ -97,6 +99,8 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
       contacts=new Map((row.contacts??[]).filter((c:Row)=>c.classification?.label||c.details?.class_label)
         .map((c:Row)=>[c.track_id,c.classification?.label??c.details.class_label]));
       motion.observe(row);
+      const confirmed=lossHistory.observe(row);
+      if(confirmed.length)(losses[scene]??=[]).push(...confirmed);
       const motions=estimatedContactMotions(motion,row);
       clock = time; scenes.add(scene); snapshots.push({time, scene, offset, length,motions});
     } else {
@@ -165,7 +169,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
   timeline.sort((a,b)=>a.time-b.time||a.offset-b.offset);
   // Assignment receipts may share the exact same timestamp; keep append order for ties.
   ownership.sort((a,b)=>a.time-b.time);
-  return {snapshots, marks:timeline, ownership, clocks, missions, scenes:[...scenes], skipped, end, side};
+  return {snapshots, marks:timeline, ownership, clocks, missions, losses, scenes:[...scenes], skipped, end, side};
 }
 function commandKey(c:Row,scene:number){return JSON.stringify([c.session_id??'',c.scene_generation??scene,c.command_id]);}
 export async function original(blob: Blob, r: Pick<Snapshot, 'offset'|'length'>): Promise<Row> {
@@ -188,16 +192,16 @@ const feet=(metres:unknown)=>typeof metres==='number'&&Number.isFinite(metres)?m
 export const colors = {unknown:'#e9cd71', hostile:sideColors.opponent, neutral:'#89dbac', friendly:sideColors.player};
 export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>,side:CommanderSide='player'): Plot[] {
   // Snapshots report affiliation relative to their observer. The chart keeps colors fixed by side.
-  const own=sideAffiliation(side),other=sideAffiliation(side==='player'?'opponent':'player');
+  const own=sideAffiliation(side);
   const units: Plot[] = (row.own_units ?? []).map((u:Row) => ({id:u.actor_id,identity:u.identity?.display_name, label:u.identity?.display_name || u.actor_id,
-    color:colors[own], kind:'Owned', affiliation:own,domain:(['unknown','surface','submarine','aircraft','helicopter','land'] as const)[u.kind]??'unknown',position:coord(u.position), heading:u.tactical_state?.heading_deg,
+    color:colors[own], kind:'Owned', affiliation:own,domain:ownedDomain(u.kind),position:coord(u.position), heading:u.tactical_state?.heading_deg,
     commandShip:u.kind===1&&u.formation_control===2,
     details:{classLabel:u.identity?.class_label,speedKnots:u.speed_knots,heightFt:feet(u.tactical_state?.height_m),
       activity:u.platform_controls?.activity??u.tactical_state?.activity,damage:u.tactical_state?.damage_state,effects:u.tactical_state?.critical_effects},
     route:(u.platform_controls?.waypoints ?? []).map(coord).filter(Boolean)}));
   const owned = new Map(units.map(u => [u.id,u.position]));
   for (const c of row.contacts ?? []) {
-    const affiliation=(['unknown',own,'neutral',other] as const)[c.affiliation]??'unknown';
+    const affiliation=snapshotAffiliation(c.affiliation,side);
     const p: Plot = {id:c.track_id,label:c.details?.class_label || c.classification?.label || c.track_id,kind:'Contact',affiliation,domain:reportedDomain(c.details?.reported_type),color:colors[affiliation],
       details:{classLabel:c.classification?.detail_label,...(motions&&Object.hasOwn(motions,c.track_id)?motions[c.track_id]:displayContactMotion(c)),heightFt:c.details?.reported_height_ft,ageS:c.age_sim_s}};
     if (c.location_kind===1) {

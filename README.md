@@ -48,6 +48,8 @@ The Live feed follows new messages until you scroll up; scroll back to the botto
 
 The host keeps recording when you close the browser. Reopen the local URL to rejoin; use **Replays** to open saved matches from `.companion/matches/`. When both sides were recorded, they appear as one match. Switch between **Player** (blue) and **Opponent** (red) without losing your place in the battle. In Live and Replays, drag the divider to resize the map and feed. If Live shows **Reconnect**, the bridge is ready to reopen the link. If you launched the game before the companion, exit and relaunch it with the companion running.
 
+On Live and Snapshot replay maps, confirmed destroyed units appear grey at their last reported position. Select a marker to see when the loss was confirmed. Tacview maps keep their recorded presentation.
+
 ### Watch in cinematic mode
 
 Turn on **Live → Cinematic** to follow the player-side action. Switching the companion to **Opponent** does not change the in-game camera's perspective. With **Player AI** off, your unit selections take priority. Turn **Cinematic** off for full manual camera control, or toggle it in-game with **Ctrl+F11** (configurable in BepInEx).

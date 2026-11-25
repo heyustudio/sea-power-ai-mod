@@ -4,6 +4,7 @@ import type {ChatLine} from '../shared/chat.ts';
 import {unitInventory} from '../shared/unit-inventory.ts';
 import type {Row,Plot} from '../shared/replay.ts';
 import type {CommanderSide} from '../shared/settings.ts';
+import {snapshotWithLosses} from '../shared/snapshot-losses.ts';
 
 let trace:Trace|undefined, blob:Blob|undefined, recording:Recording|undefined;
 let side:CommanderSide='player';
@@ -54,7 +55,7 @@ self.onmessage=async({data:d})=>{try{
     const frame=at(snapshots.get(d.scene)??[],d.time);
     if(frame!==cachedFrame){cachedFrame=frame;cachedRead=frame&&blob?original(blob,frame).then(row=>({row,plots:snapshotPlot(row,frame.motions,side)})):undefined;}
     const picture=await cachedRead,playerRows=picture?.plots??[];
-    const rows=d.source==='snapshot'?playerRows:recording?acmiPlot(recording,d.time):[];
+    const rows=d.source==='snapshot'?snapshotWithLosses(playerRows,trace?.losses[d.scene]??[],d.time,side):recording?acmiPlot(recording,d.time):[];
     const roster=owners.get(d.scene);
     const inventory=picture&&d.source==='snapshot'&&d.object?unitInventory(picture.row,d.object):undefined;
     self.postMessage({type:'frame',id:d.id,rows,playerRows:d.source==='tacview'?playerRows:undefined,snapshotTime:frame?.time,inventory,object:d.object,
