@@ -9,7 +9,7 @@ export class Cinematic extends EventEmitter{
   private expiry?:NodeJS.Timeout;private due?:number;
   constructor(live:LiveSession,data:string){super();this.live=live;this.data=data;}
   async start(){try{const p=JSON.parse(await readFile(join(this.data,'cinematic.json'),'utf8'));if(validCinema(p))this.prefs={enabled:p.enabled};}catch{/* first launch */}
-    this.live.on('snapshot',this.onFrame);this.live.on('state',this.state);}
+    this.live.on('snapshot',this.onFrame);this.live.on('state',this.state);this.live.on('play_mode',this.playMode);}
   display():CinemaDisplay{return {...this.prefs,connected:this.online,subject:this.subject};}
   private notify(){this.emit('display',this.display());}
   async set(p:CinemaPreferences){const changed=this.prefs.enabled!==p.enabled;this.prefs={enabled:p.enabled};
@@ -18,7 +18,8 @@ export class Cinematic extends EventEmitter{
     if(shot)this.issue(shot,'enable');else this.send();this.notify();this.log('settings',{...this.prefs});
     const text=JSON.stringify(this.prefs);const save=this.saveTail.then(async()=>{await mkdir(this.data,{recursive:true,mode:0o700});const name=join(this.data,'cinematic.json'),tmp=name+'.'+randomUUID();await writeFile(tmp,text,{mode:0o600});await rename(tmp,name);});this.saveTail=save.catch(()=>{});await save;
   }
-  private send(){this.link?.send({on:this.prefs.enabled,epoch:this.epoch,shot:this.prefs.enabled?this.editor.shot:null});}
+  private playMode=()=>this.send();
+  private send(){this.link?.send({on:this.prefs.enabled,playEnabled:this.live.playEnabled,epoch:this.epoch,shot:this.prefs.enabled?this.editor.shot:null});}
   private log(stage:string,details:Row={}){this.live.recordDirector?.({stage,epoch:this.epoch,...details});}
   private issue(shot:CinemaShot|undefined,source:string,at?:number){if(shot){this.clearExpiry();this.log('proposed',{id:shot.id,reason:shot.reason,subject:shot.subject,other:shot.other,move:shot.move,motion:shot.motion,direction:shot.direction,source,native_simulation_s:at});this.send();}}
   private clearExpiry(){clearTimeout(this.expiry);this.expiry=undefined;this.due=undefined;}
@@ -56,5 +57,5 @@ export class Cinematic extends EventEmitter{
       else if(r.reason==='subject_lost'||r.reason==='unavailable')this.editor.unavailable(r.id,r.subject,now,r.reason==='unavailable');
       this.subject=String(r.text??'').slice(0,120);this.notify();}
   }
-  close(){this.closed=true;clearImmediate(this.nextFrame);this.live.off('snapshot',this.onFrame);this.live.off('state',this.state);this.drop();return this.saveTail;}
+  close(){this.closed=true;clearImmediate(this.nextFrame);this.live.off('snapshot',this.onFrame);this.live.off('state',this.state);this.live.off('play_mode',this.playMode);this.drop();return this.saveTail;}
 }

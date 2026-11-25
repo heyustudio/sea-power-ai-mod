@@ -44,7 +44,7 @@ The host keeps recording when you close the browser. Reopen the local URL to rej
 
 ### Watch in cinematic mode
 
-Turn on **Live → Cinematic mode** to let the camera follow the action, even with the AI commander off. The companion remembers this setting. Turn it off to regain manual camera control, or toggle it in-game with **Ctrl+F11** (configurable in BepInEx).
+Turn on **Live → Cinematic mode** to let the camera follow the action. With the AI commander off, your unit selections take priority: the director waits 30 seconds after you select a unit before switching again. The companion remembers this setting. Turn it off for full manual camera control, or toggle it in-game with **Ctrl+F11** (configurable in BepInEx).
 
 ## Manage the companion
 
