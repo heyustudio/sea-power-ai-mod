@@ -12,6 +12,7 @@ internal sealed class CinemaCamera
 {
     private readonly CinemaLink link;private readonly NativePlayerObservationSource source;private readonly NativeBattlefieldTelemetry telemetry;private readonly CinemaCameraInput input;
     private readonly CinemaNativeCues native;
+    private readonly CinemaSelectionIdle selectionIdle=new CinemaSelectionIdle();
     private int epoch=-1,consumed=-1,yielded=-1;private bool held;private ObjectBase? saved,subject,partner;private Mode savedMode;private bool savedAttached;
     private int acquired;private bool reportedLost;
     private GeoPosition savedPosition,lastFix;private float savedDistance,savedPitch,savedYaw,cut,baseDistance,nextCheck;private const float MinimumHold=5f;private int direction;private string move="",target="";
@@ -26,7 +27,7 @@ internal sealed class CinemaCamera
     private readonly Queue<(string Reason,string Subject,string Other,double At,float Wall)> detail=new Queue<(string,string,string,double,float)>();
     private readonly Dictionary<string,float> recentDetail=new Dictionary<string,float>();
     private Dictionary<string,(bool Surface,bool Mast)> subs=new Dictionary<string,(bool,bool)>();
-    public CinemaCamera(CinemaLink link,NativePlayerObservationSource source,NativeBattlefieldTelemetry telemetry){this.link=link;this.source=source;this.telemetry=telemetry;native=new CinemaNativeCues(source,this);input=new CinemaCameraInput(()=>Release(true),lens);}
+    public CinemaCamera(CinemaLink link,NativePlayerObservationSource source,NativeBattlefieldTelemetry telemetry){this.link=link;this.source=source;this.telemetry=telemetry;native=new CinemaNativeCues(source,this);input=new CinemaCameraInput(()=>Release(true),PlayerSelection,lens);}
     public bool AcceptsDetails=>held&&link.Latest?.On==true;
     public void MissileEnding(Missile missile){
         if(framingOwner==null||!ReferenceEquals(subject,missile)||!CinemaFraming.IsWeaponChase(move)||missileTail.Active)return;
@@ -50,14 +51,26 @@ internal sealed class CinemaCamera
     private static int Rank(string kind)=>kind switch{"own_unit_destroyed"=>7,"weapon_launched"=>5,"own_aircraft_took_off"=>4,"sonobuoy_deployed"=>3,_=>0};
     // Called on the game thread. No native calls or selection from inside the event producer.
     public void Offer(BattlefieldEvent e){if(held&&Rank(e.Kind)>0&&(cue==null||Rank(cue.Kind)<Rank(e.Kind)))cue=e;}
-    public void Stop(bool restore){try{Release(restore);input.Stop();}catch(Exception e) when(!(e is OutOfMemoryException)){}try{native.Stop();}catch(Exception e) when(!(e is OutOfMemoryException)){}link.Close();}
+    public void Stop(bool restore){
+        try{Release(restore);}catch(Exception e) when(!(e is OutOfMemoryException)){}
+        try{input.Stop();}catch(Exception e) when(!(e is OutOfMemoryException)){}
+        try{native.Stop();}catch(Exception e) when(!(e is OutOfMemoryException)){}link.Close();
+    }
     public void Tick(long scene,BepInEx.Configuration.KeyboardShortcut shortcut){try{CinemaCameraInput.DirectorWrite=true;pan.Restore();Update(scene,shortcut);}catch(Exception e) when(!(e is OutOfMemoryException)){
         yielded=epoch;Release(false);link.Report("shot",epoch,"Camera unavailable: "+e.GetType().Name);}finally{CinemaCameraInput.DirectorWrite=false;}}
     private void Update(long scene,BepInEx.Configuration.KeyboardShortcut shortcut){var state=link.Latest;
-        if(state==null){Release(true);epoch=-1;return;}
-        if(state.Epoch!=epoch){Release(true);epoch=state.Epoch;consumed=-1;yielded=-1;}
+        bool watch=state is {On:true,PlayEnabled:false}&&(state.Epoch!=epoch||yielded!=epoch);
+        var wall=Time.realtimeSinceStartupAsDouble;
+        bool enteringPlayerControl=selectionIdle.SetActive(watch,wall);
+        if(state==null){input.WatchSelection(false);Release(true);epoch=-1;return;}
+        if(state.Epoch!=epoch){Release(!enteringPlayerControl);epoch=state.Epoch;consumed=-1;yielded=-1;}
+        input.WatchSelection(watch);
         if(shortcut.IsDown()){link.Report("toggle",epoch);if(held){Release(true);yielded=epoch;}return;}
         if(!state.On||yielded==epoch){Release(false);return;}
+        if(!selectionIdle.CanCut(wall)){
+            if(enteringPlayerControl||held)YieldToPlayer();
+            return;
+        }
         var ui=Globals._mainGameViewModel;if(ui==null||!CameraManager.InstanceExists(false)||!RenderPosition.InstanceExists(false)){Release(false);return;}
         if(ui.RollingReplayActive)return;
         var cam=CameraManager.Instance;var rp=RenderPosition.Instance;
@@ -255,10 +268,20 @@ internal sealed class CinemaCamera
         link.Report("shot",epoch,"Subject lost · reframing",subject:target,reason:"subject_lost",id:acquired,at:GameTime.missionElapsedTime);
     }
     private static void AimAtFix(CameraManager cam,GeoPosition point)=>AimAt(cam,point.ToUnity());
+    private void PlayerSelection(){
+        if(selectionIdle.RecordSelection(Time.realtimeSinceStartupAsDouble,CinemaCameraInput.DirectorWrite)&&held)YieldToPlayer();
+    }
+    private void YieldToPlayer(){
+        // Run before the stock selection, and leave the current selection/pose alone on release.
+        try{if(held)Release(false);}catch(Exception e) when(!(e is OutOfMemoryException)){}
+        link.Locks(epoch,Array.Empty<CinemaLink.Lock>());
+        link.Report("shot",epoch,"Player control · waiting for selection to idle",reason:"player_control");
+    }
     private void Release(bool restore){
-        missileTail.Follow(null);pan.Release();input.Release();consumed=-1;acquired=0;reportedLost=false;if(!held){lens.Release();return;}
+        input.Release();missileTail.Follow(null);pan.Release();consumed=-1;acquired=0;reportedLost=false;if(!held){lens.Release();return;}
         held=false;lockShot=lockEnded=false;native.ResetLocks();cue=null;detail.Clear();recentDetail.Clear();subs.Clear();partner=null;move="";
         var cam=framingOwner;framingOwner=null;
+        bool wasDirectorWrite=CinemaCameraInput.DirectorWrite;CinemaCameraInput.DirectorWrite=true;
         try{
             if(cam==null||!CameraManager.InstanceExists(false)||CameraManager.Instance!=cam)return;
             if(restore&&RenderPosition.InstanceExists(false)){var rp=RenderPosition.Instance;
@@ -268,6 +291,6 @@ internal sealed class CinemaCamera
             }
             if(savedSmooth)cam.SetFollowCamSmoothRotation(true);
             if(restore&&savedLock&&!cam.FollowCamRotationLock)cam.ToggleFollowCamRotationLock();
-        }finally{lens.Release();subject=null;saved=null;}
+        }finally{CinemaCameraInput.DirectorWrite=wasDirectorWrite;lens.Release();subject=null;saved=null;}
     }
 }

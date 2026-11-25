@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {EventEmitter,once} from 'node:events';import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';import {connect} from 'node:net';import {createInterface} from 'node:readline';
+import test from 'node:test';import assert from 'node:assert/strict';import {EventEmitter,once} from 'node:events';import {mkdtemp,readFile,rm,watch,writeFile} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';import {connect,type Socket} from 'node:net';import {createInterface} from 'node:readline';
 import {FilmEditor} from '../host/cinematic-editor.ts';import {cameraLink} from '../host/cinematic-link.ts';import {Cinematic} from '../host/cinematic.ts';import type {LiveSession} from '../host/live.ts';import type {Row} from '../shared/replay.ts';
 import {framing,type Profile} from '../host/cinematic-framing.ts';
 import {motionKeys,motionSalt} from '../shared/cinematic.ts';
@@ -256,6 +256,27 @@ test('legacy settings restore only the camera switch; chat has no director liste
   try{const f=join(dir,'cinematic.json');await writeFile(f,JSON.stringify({enabled:true,voices:true,captions:true}));const first=host();await first.start();assert.deepEqual(first.display(),{enabled:true,connected:false,subject:''});assert.equal(live.listenerCount('chat'),0);
     const saved=first.set({enabled:false});await first.close();await saved;assert.deepEqual(JSON.parse(await readFile(f,'utf8')),{enabled:false});const second=host();await second.start();assert.equal(second.display().enabled,false);await second.close();}
   finally{await rm(dir,{force:true,recursive:true});}
+});
+test('AI commander toggles reach the bridge without a new snapshot or camera epoch',{timeout:5000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'cinema-play-mode-')),snapshot=frame(),ticket='cinema-'+snapshot.session_id;
+  const live=Object.assign(new EventEmitter(),{state:{session:'match'},snapshot,presentationDirectory:dir,playEnabled:true});
+  const cinema=new Cinematic(live as unknown as LiveSession,dir);let socket:Socket|undefined;
+  try{
+    await cinema.start();await cinema.set({enabled:true});
+    const files=watch(dir,{signal:t.signal});const first=files.next();live.emit('snapshot');
+    for(let event=await first;!event.done&&event.value.filename!==ticket;event=await files.next()){}
+    await files.return?.();
+    const [port,key]=(await readFile(join(dir,ticket),'utf8')).split('\n');
+    socket=connect(+port,'127.0.0.1');socket.setTimeout(3000,()=>socket?.destroy());
+    const lines=createInterface({input:socket})[Symbol.asyncIterator]();socket.write(key+'\n');
+    const initial=JSON.parse((await lines.next()).value!);assert.equal(initial.on,true);assert.equal(initial.playEnabled,true);assert.equal(initial.shot.subject,'ship');
+    for(const enabled of [false,true]){
+      live.playEnabled=enabled;live.emit('play_mode');
+      for(;;){const updated=JSON.parse((await lines.next()).value!);if(updated.playEnabled!==enabled)continue;
+        assert.deepEqual(updated,{...initial,playEnabled:enabled});break;}
+    }
+  }finally{socket?.destroy();await cinema.close();await rm(dir,{recursive:true,force:true});}
+  assert.equal(live.listenerCount('play_mode'),0);
 });
 test('independent camera wire rejects unauthenticated and previous-generation cues',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'cinema-test-')),id='1'.repeat(32),events=new EventEmitter(),feedback:Row[]=[];

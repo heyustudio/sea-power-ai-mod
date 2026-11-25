@@ -8,6 +8,13 @@ internal static class CinemaFramingChecks
     internal static void Run()
     {
         static void Check(bool test,string reason){if(!test)throw new Exception(reason);}
+        var idle=new CinemaSelectionIdle();
+        Check(idle.CanCut(0)&&idle.SetActive(true,10)&&!idle.CanCut(39.999)&&idle.CanCut(40),"Entering manual play gives the player a full 30-second grace period");
+        Check(idle.RecordSelection(41,false)&&!idle.CanCut(70.999),"A player selection takes priority immediately, even after the director resumes");
+        Check(!idle.SetActive(true,50)&&idle.RecordSelection(55,false)&&!idle.CanCut(84.999)&&idle.CanCut(85),"Only another selection extends a running grace period");
+        Check(!idle.RecordSelection(86,true)&&idle.CanCut(87),"Director cuts must not start their own inactivity window");
+        idle.RecordSelection(90,false);idle.SetActive(false,91);
+        Check(idle.CanCut(91)&&!idle.RecordSelection(92,false)&&idle.CanCut(92),"AI play bypasses the cooldown");
         var tail=new CinemaMissileTail<object>();var chased=new object();tail.Follow(chased);
         Check(!tail.Start(new object())&&!tail.Active&&tail.Start(chased)&&tail.NeedsFreeCamera,"Only destruction of the acquired missile arms an effect hold");
         tail.Planted(80);tail.Planted(80.5f);Check(!tail.Start(chased)&&!tail.NeedsFreeCamera&&tail.Holding(80.999f)&&!tail.Holding(81),"A queued cut waits one spectator second from Free-camera placement; duplicate ends do not extend it");
