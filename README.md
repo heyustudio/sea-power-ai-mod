@@ -36,7 +36,7 @@ With Sea Power closed, open **Live**, choose a stock scenario, and select **Laun
 
 In Live, **AI player side** controls your side. For human vs. AI, turn it off, enter **Opposing orders**, and turn **AI opposing side** on. Enable both to watch two commanders. Select **Player view** or **Opposing view** to see that side's map and message its Theater. The opposing commander uses its own orders; it does not inherit the player's objectives or warnings. Sea Power still decides the result. Try [Northlight Passage](scenarios/README.md) for a mission written for both sides.
 
-Turn either commander off to suspend its turns without canceling orders already sent. Its attached map and recording continue, and re-enabling it reviews the current picture. Suspending the opponent does not hand its assignments back to the stock commander. Opposing orders are set per mission. If you have an older bridge, rebuild and reinstall it before using the opposing mode.
+Turn either commander off to suspend its turns without canceling orders already sent. Its attached map and recording continue, and re-enabling it reviews the current picture. Suspending the opponent does not hand its assignments back to the stock commander. Opposing orders are set per mission; enable the opponent before starting if it needs the opening trigger messages. If you have an older bridge, rebuild and reinstall it before using the opposing mode.
 
 The companion can warn a ship’s commander about land ahead and help plan coastal detours. It does not automatically steer or stop the ship. Keep watch when navigating close to shore, especially under time compression.
 
