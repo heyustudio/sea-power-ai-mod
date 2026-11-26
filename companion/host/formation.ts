@@ -1,7 +1,25 @@
+import {lit,num,obj,oneOf,opt,str,union,type Static} from '@earendil-works/pi-schema';
 import type {Row} from '../shared/replay.ts';
 
 export const movementScopes=['unit','formation'] as const;
 export type MovementScope=typeof movementScopes[number];
+
+const flightPatterns=['circle','vic','echelon','line_abreast','line_astern','box'] as const;
+const flightSpacings=['parade','tight','spread','loose'] as const;
+const stationOffset=obj({bearing_deg:num({minimum:0,exclusiveMaximum:360}),distance_nmi:num({exclusiveMinimum:0,maximum:100}),
+  bearing_frame:oneOf(['heading','chart'])});
+export type FormationStationOffset=Static<typeof stationOffset>;
+export type FlightPattern=typeof flightPatterns[number];
+export type FlightSpacing=typeof flightSpacings[number];
+const formationEdit={actor_id:str(),link_id:str()};
+export const formationToolArgs=union([
+  obj({op:lit('inspect'),actor_id:str()}),
+  obj({op:lit('change_station'),...formationEdit,station:stationOffset}),
+  obj({op:lit('reform'),...formationEdit,pattern:opt(oneOf(flightPatterns)),spacing:opt(oneOf(flightSpacings))}),
+  obj({op:lit('set_formation_mode'),...formationEdit,mode:oneOf(['local','follow_leader','synchronized'])}),
+  obj({op:oneOf(['detach_formation','disband_formation']),...formationEdit}),
+  obj({op:oneOf(['join_formation','merge_formation']),...formationEdit,leader_id:str()}),
+]);
 
 /** Native leaders command the formation; no unit order is ever silently widened. */
 export function movementScope(unit:Row):MovementScope|null {
@@ -37,6 +55,27 @@ export const formationKey=(u:Row):string|undefined=>u.tactical_state?.formation_
 export function formationMembers(s:Row,actor:string):string[]|undefined{
   const unit=s.own_units.find((u:Row)=>u.actor_id===actor),id=unit&&formationKey(unit);
   return id?s.own_units.filter((u:Row)=>formationKey(u)===id).map((u:Row)=>u.actor_id):undefined;
+}
+
+export function inspectFormation(snapshot:Row,actor:string){
+  const {snapshot_sequence,simulation_s}=snapshot;
+  const unit=snapshot.own_units.find((u:Row)=>u.actor_id===actor);
+  if(!unit)throw Error('Use an actor from your current side report');
+  const observed=formationReport(unit);
+  const stamp={snapshot_sequence,simulation_s};
+  if(!observed.id)return {...stamp,status:observed.role==='independent'?'not_in_formation':'formation_unavailable',actor_id:actor};
+  const member=(u:Row)=>{
+    const form=formationReport(u),detail=u.formation_details;
+    return {actor_id:u.actor_id,name:u.identity?.display_name,role:form.role,station:detail?.station??null,
+      station_height_offset_ft:detail?.station_height_offset_ft??null,following_formation:form.following_formation,
+      on_station:form.on_station,can_change_station:detail?.can_change_station===true};
+  };
+  const header={...stamp,status:'ok',formation_id:observed.id,leader_id:observed.leader_id,control_mode:observed.mode};
+  if(observed.role!=='leader')return {...header,member:member(unit)};
+  const detail=unit.formation_details;
+  return {...header,pattern:detail?.pattern??null,spacing_nmi:detail?.spacing_nmi??null,
+    reform_choices:detail?.can_reform?{patterns:flightPatterns,spacing:flightSpacings}:null,
+    members:snapshot.own_units.filter((u:Row)=>formationKey(u)===formationKey(unit)).map(member)};
 }
 type Roster={actors:string[];id:number};
 export const ownerOf=(groups:readonly Roster[],actor:string)=>groups.find(g=>g.actors.includes(actor))?.id;

@@ -18,7 +18,8 @@ public sealed partial class NativeSurfaceNavigation
     private QueuedWaypoint[]? WaypointQueue(object actor)
     {
         var nativeRoot=root.Read(actor);if(nativeRoot==null||!ReferenceEquals(rootActor.Read(nativeRoot),actor)||(bool)graphDestroyed.Read(nativeRoot)!)return null;
-        var links=RootConnections(nativeRoot);var queue=new QueuedWaypoint[links.Count];
+        if(connections.Read(nativeRoot) is not IList links || links.Count>MaximumRootConnections)return null;
+        var queue=new QueuedWaypoint[links.Count];
         for(int i=0;i<links.Count;i++){
             var task=TaskAt(links,i);if(task==null||!baseObject.DeclaringType!.IsInstanceOfType(task)||!ReferenceEquals(baseObject.GetValue(task),actor))return null;
             bool relative=platformMovement!.IsRelative(task),attack=routeBinding!.IsAttack(task);
@@ -81,7 +82,25 @@ public sealed partial class NativeSurfaceNavigation
         if(command.SettingId is "join-formation" or "merge-formation")return CombineFormations(command,authority,out reason);
         if(formation.Read(authority.Actor) is not object group) return false;
         var route=new QueuedRoute {Authority=authority,Formation=group,Scene=command.SceneGeneration};
-        if(!BindFormationRoster(route,command.FormationRoster,command.SettingId!="detach-formation")) {reason="formation_changed";return false;}
+        if(!BindFormationRoster(route,command.FormationRoster,command.SettingId is not ("detach-formation" or "formation-station"))) {reason="formation_changed";return false;}
+        if(command.SettingId=="formation-station")
+        {
+            var binding=MovementRole(authority.Actor,group,command.SceneGeneration);
+            reason="native_formation_station_unavailable";
+            if(binding.Role!=FormationControl.Follower || !source.IsSurfaceShip(authority.Actor) || !FormationGeometryReady(authority.Actor) ||
+               command.FormationStation is not { } offset)return false;
+            if(routeBinding.StationFrame(group,binding.Station!)!=offset.BearingFrame){reason="formation_station_frame_changed";return false;}
+            if(!routeBinding.ChangeStation(group,binding.Station!,offset)){reason="native_formation_edit_unconfirmed";return false;}
+            reason="native_setting_order_returned_check_observation";return true;
+        }
+        if(command.SettingId=="formation-reform")
+        {
+            reason="native_formation_reform_unavailable";
+            if(!CanReformFlight(authority.Actor,group) ||
+               !ContractValidation.FlightFormationPattern(command.FormationPattern??routeBinding.Pattern(group)))return false;
+            if(!routeBinding.ReformFlight(group,command.FormationPattern,command.FormationSpacing)){reason="native_formation_edit_unconfirmed";return false;}
+            reason="native_setting_order_returned_check_observation";return true;
+        }
         if(command.SettingId=="formation-mode")
         {
             routeBinding.SetMode(group,command.SettingValue!);
@@ -96,6 +115,36 @@ public sealed partial class NativeSurfaceNavigation
     }
 
     public string? FormationMode(object? group)=>routeBinding?.Mode(group);
+
+    private bool FormationGeometryReady(object actor)=>CeaseFireReady(actor) && RouteController(actor,true) &&
+        courseValue.Read(course.Read(actor))==null;
+
+    private bool CanReformFlight(object leader,object group)
+    {
+        if(routeBinding==null || !source.IsAircraft(leader) || !FormationGeometryReady(leader) ||
+           !ReferenceEquals(leader,routeBinding.Leader(group)))return false;
+        int count=0;
+        var frame=routeBinding.GroupFrame(group);
+        foreach(var station in routeBinding.Stations(group))
+        {
+            if(routeBinding.StationUnit(station) is not object member || ReferenceEquals(member,leader))continue;
+            // Stock Reform touches every occupied follower, including ones acting independently.
+            if(++count>=ContractValidation.MaximumOwnUnits || !source.IsAircraft(member) || source.OwnActorId(member)==null ||
+               !ReferenceEquals(formation.Read(member),group) || !FormationGeometryReady(member) ||
+               routeBinding.StationFrame(group,station)!=frame)return false;
+        }
+        return true;
+    }
+
+    private FormationDetails? DescribeFormation(object actor,object? group,
+        (FormationControl Role,object? Station,object? Leader) binding)
+    {
+        if(routeBinding==null || group==null)return null;
+        if(binding.Role==FormationControl.Leader)return new FormationDetails {
+            Pattern=routeBinding.Pattern(group),SpacingNauticalMiles=routeBinding.Spacing(group),CanReform=CanReformFlight(actor,group)};
+        return binding.Role==FormationControl.Follower?routeBinding.DescribeStation(group,binding.Station!,
+            source.IsSurfaceShip(actor)&&FormationGeometryReady(actor)):null;
+    }
 
     private bool CeaseFireReady(object actor)=>platformMovement!.Ready(actor) && (bool)controllable.Read(actor)! && (bool)hasControl.Read(actor)! &&
         !(bool)manual.Read(actor)! && !routeBinding!.Refueling(actor) &&

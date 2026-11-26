@@ -549,6 +549,7 @@ namespace SeaPower
     {
         public static float SlantToHorizontalRange(float range,float height)=>MathF.Sqrt(MathF.Max(0,range*range-height*height));
         public static float heightInFeetToUnity(float feet)=>feet*0.01f;
+        public static float unityHeightToFeet(float value)=>value*100f;
         public static float unityHeightToNauticalMiles(float value)=>value/27.559496f;
         public static UnityEngine.Vector3 longLatToLocalV3(GeoPosition point,UnityEngine.Vector2 center)=>new UnityEngine.Vector3((float)point.Latitude,0,(float)point.Longitude);
         public static float TerrainAltForHorizon(ObjectBase a,ObjectBase b)=>0;

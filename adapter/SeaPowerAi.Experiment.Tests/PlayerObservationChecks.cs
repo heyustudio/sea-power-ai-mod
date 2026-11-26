@@ -592,11 +592,17 @@ namespace SeaPower
     {
         public ObjectBase? UnitObject;
         public BoolValue UnitActsIndependently {get;}=new BoolValue();
+        public UnityEngine.Vector3 StationPosition {get;set;}
+        public (bool enabled,bool rotates) rotationOverride;
     }
     public sealed class UnitFormation
     {
         public enum ControlMode {Local,FollowLeader,Synchronized}
+        public enum FormationPattern {None,Loose,Circle,Vic,Echelon,LineAbreast,LineAstern,Box,Convoy,Battlegroup}
         public ControlMode SelectedControlMode=ControlMode.FollowLeader;
+        public FormationPattern Pattern {get;private set;}=FormationPattern.LineAbreast;
+        public float Spacing {get;private set;}=.1f;
+        public bool RotateStationsAroundLeader {get;set;}=true;
         public Station? LeaderStation;
         public System.Collections.Generic.List<Station> Stations {get;}=new System.Collections.Generic.List<Station>();
         public Station? GetStationForUnit(ObjectBase actor)=>Stations.Find(s=>ReferenceEquals(s.UnitObject,actor));
@@ -617,6 +623,25 @@ namespace SeaPower
                     station.UnitObject.CeaseFire(false,true,true,true,true,true);
         }
         public void MakeUnitActIndependently(ObjectBase actor)=>GetStationForUnit(actor)!.UnitActsIndependently.Value=true;
+        public void ChangeStationPosition(Station station,UnityEngine.Vector3 position,bool setHeight=false)
+        {
+            station.StationPosition=position;
+            if(station.UnitObject is not ObjectBase actor)return;
+            actor._userRoot.outConnections.Clear();
+            var task=new GoToRelativePoint {_baseObject=actor};task.target.value=LeaderStation!.UnitObject!;
+            task.relativePosition.value=position;task.setHeight.value=setHeight;
+            task.rotatesWithTarget.value=station.rotationOverride.enabled?station.rotationOverride.rotates:RotateStationsAroundLeader;
+            actor._userRoot.AddTaskNow(task);
+        }
+        public void Reform(FormationPattern pattern,float spacing,bool teleportToPositions=false)
+        {
+            if(teleportToPositions)throw new Exception("must not teleport a flight");
+            if(pattern!=FormationPattern.LineAbreast)throw new Exception("fixture only implements line abreast");
+            // Stock LineAbreast reads the current Spacing before storing the requested spacing.
+            foreach(var station in Stations)
+                if(station.UnitObject!=null && station!=LeaderStation)ChangeStationPosition(station,new UnityEngine.Vector3(Spacing*27.559496f,0,0));
+            Pattern=pattern;Spacing=spacing;
+        }
         public void ReturnToFormation(ObjectBase actor,bool display)
         {
             if (display) throw new Exception("must not display native order");

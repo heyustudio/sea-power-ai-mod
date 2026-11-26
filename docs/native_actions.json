@@ -121,6 +121,13 @@
       "bridge": {"operations": ["return_to_station"], "evidence": {"surface": "offline", "submarine": "offline", "fixed_wing": "offline", "helicopter": "offline"}}
     },
     {
+      "id": "inspect_formation", "family": "formation", "platforms": ["surface", "submarine", "fixed_wing", "helicopter"],
+      "arguments": {"actor_id": "own_formation_member_or_leader"},
+      "native": {"evidence": "inspected", "members": ["SeaPower.UnitFormation.Pattern", "SeaPower.UnitFormation.Spacing", "SeaPower.Station.StationPosition", "SeaPower.Station.rotationOverride"], "notes": "Use the assigned station offset and its effective rotation frame. A unit's current position is separate."},
+      "effect": "Read one follower's station or the leader's roster and layout from the current side snapshot.", "observe": ["snapshot sequence", "assigned station", "following and on station", "pattern and spacing"],
+      "lifecycle": "Read-only, with details omitted from scheduled commander reports.", "bridge": {"operations": ["inspect"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "offline", "helicopter": "bound"}}
+    },
+    {
       "id": "change_formation_membership", "family": "formation", "platforms": ["surface", "submarine", "fixed_wing", "helicopter"],
       "arguments": {"actor_id": "owned_actor", "change": "join|detach|merge", "leader_id?": "owned_destination_leader"},
       "native": {"evidence": "inspected", "members": ["SeaPower.UnitFormation.CheckFormationJoin", "SeaPower.UnitFormation.AddUnitFromMenu", "SeaPower.UnitFormation.AddUnit", "SeaPower.UnitFormation.DetachUnit", "SeaPower.UnitFormation.CleanUpStation"], "notes": "The menu path checks join eligibility before calling AddUnit, which can create a station. The menu may also propose a separate formation merge. Detaching a leader may choose a new leader; cleanup can clear waypoints. Do not use the UI helper or assume an isolated unit move."},
@@ -136,10 +143,10 @@
     },
     {
       "id": "change_station", "family": "formation", "platforms": ["surface", "submarine", "fixed_wing", "helicopter"],
-      "arguments": {"station_id": "owned_station", "position": "native_relative_offset"},
-      "native": {"evidence": "inspected", "members": ["SeaPower.UnitFormation.GetStationForUnit", "SeaPower.UnitFormation.ChangeStationPosition", "SeaPower.UnitFormation.GetDistanceToStation"], "notes": "The actor/GeoPosition overload transforms to leader-relative station coordinates and delegates to the Station/Vector3 overload. Changing assigned geometry can clear the follower's route and add a new relative waypoint."},
-      "effect": "Change one desired station geometry, not the actual hull position.", "observe": ["assigned geometry", "relative motion", "on station"],
-      "lifecycle": "Do not promise to retain the addressed follower's route. Confirm the affected actor and any displaced owned route; do not overwrite other station assignments.", "bridge": {"operations": [], "evidence": {}}
+      "arguments": {"actor_id": "owned_ship_follower", "station": "bearing_deg, distance_nmi, bearing_frame: heading|chart"},
+      "native": {"evidence": "inspected", "members": ["SeaPower.UnitFormation.GetStationForUnit", "SeaPower.UnitFormation.ChangeStationPosition", "SeaPower.Station.StationPosition"], "notes": "Use the Station/Vector3 overload and retain the station's effective rotation frame and height offset. The stock setter replaces the follower's route with a relative approach."},
+      "effect": "Change one assigned station without detaching the ship or changing its following flag.", "observe": ["assigned geometry", "formation_route_effects", "on station"],
+      "lifecycle": "A station edit can displace the addressed follower's work. Acceptance does not show arrival.", "bridge": {"operations": ["change_station"], "evidence": {"surface": "offline"}, "notes": "Commander editing is exposed for surface ship followers."}
     },
     {
       "id": "swap_formation_leader", "family": "formation", "platforms": ["surface", "submarine", "fixed_wing", "helicopter"],
@@ -157,10 +164,10 @@
     },
     {
       "id": "set_formation_pattern", "family": "formation", "platforms": ["surface", "submarine", "fixed_wing", "helicopter"],
-      "arguments": {"actor_id": "owned_formation_leader", "pattern": "circle|vic|echelon|line_abreast|line_astern|box"},
-      "native": {"evidence": "inspected", "members": ["SeaPower.UnitFormation.Reform", "SeaPower.UnitFormation.ChangeStationPosition"], "notes": "The stock in-mission context menu uses the non-teleport path. The companion does not expose a pattern setter or spacing change."},
+      "arguments": {"actor_id": "owned_flight_leader", "pattern?": "circle|vic|echelon|line_abreast|line_astern|box", "spacing?": "parade|tight|spread|loose"},
+      "native": {"evidence": "inspected", "members": ["SeaPower.UnitFormation.Reform", "SeaPower.UnitFormation.Spacing", "SeaPower.UnitFormation.ChangeStationPosition"], "notes": "The stock context menu uses the non-teleport path. Preload the requested Spacing before Reform so patterns that read current Spacing use the intended value."},
       "effect": "Change native station layout; the engine can rebuild follower approaches. Does not change leadership, control mode or membership.", "observe": ["native pattern", "following_formation", "on_station", "follower route"],
-      "lifecycle": "Catalog only. A native request is not arrival on station.", "bridge": {"operations": [], "evidence": {}}
+      "lifecycle": "A reform can replace every occupied follower's route. A native request is not arrival on station.", "bridge": {"operations": ["reform"], "evidence": {"fixed_wing": "offline", "helicopter": "bound"}, "notes": "Commander reform is exposed for flights. The whole roster must be eligible; incompatible individual rotation overrides are refused."}
     },
     {
       "id": "offset_formation_station_route", "family": "formation", "platforms": ["surface", "submarine", "fixed_wing", "helicopter"],

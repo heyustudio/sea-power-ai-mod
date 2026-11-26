@@ -11,7 +11,7 @@ import {createCodemodeExtension} from '@earendil-works/pi-durable/codemode';
 import {CodemodeSandbox} from '@earendil-works/pi-codemode';
 import {obj,str,num,int,arr,opt,oneOf,lit,union} from '@earendil-works/pi-schema';
 import {verticalReport} from './vertical.ts';
-import {formationReport,movementScope,movementScopes,ownerOf,formationMembers,requireWholeFormations,formationConflicts} from './formation.ts';
+import {formationReport,movementScope,movementScopes,ownerOf,formationMembers,requireWholeFormations,formationConflicts,formationToolArgs,inspectFormation} from './formation.ts';
 import {canCancelRtb,canReturnToBase,landingReports} from './recovery.ts';
 import {silentRunningReport} from './silent-running.ts';
 import {doctrineReport,doctrineValues} from './doctrine.ts';
@@ -320,7 +320,38 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const registry=createRegistry();
   const rangeAvailable=live.profile?.native_settings?.some((s:Row)=>s.code==='engagement_range'&&s.known===true&&s.value==='native-hover-v1');
   const readTools=defineExtension({name:'player-read',tools:[inspect,changes,inspectContact,lookupReference,...(rangeAvailable?[engagementRange]:[]),terrainMap]});registry.install(readTools);
-  const act=defineTool({name:'act',description:'Issue one native order now. Check native_engagements before adding an engagement; a track order needs position_estimate. An engagement request can take time to align and release. Use release_engagement for one exact owned engagement. For set_doctrine, use doctrine_choices. Verify observed_doctrine and resolved_auto_engagement.auto_attack_surface. cease_fire clears the unit’s attack work, including attack waypoints, stops offensive jamming and laser guidance, and sets Weapons Tight. formation_cease_fire addresses the leader and stops the native formation attack without recall; independent members may continue. Neither orders recovery or a withdrawal course. radio_results reports the hail outcome; check the player plot for identification. Use flight_deck.commander for launch orders and pending launch cancellation. Formation controls can change routes: detach a member (including the leader), join an independent unit to a leader, or merge two formations you command. Use current IDs and advertised choices.',parameters:obj({action:union([
+  const editFormation=defineTool({name:'formation',description:'Inspect or edit one native formation. inspect reads one member’s assigned station, or the leader’s whole formation, without changing orders or the report cursor. change_station edits an eligible ship follower using its reported bearing_frame: heading rotates with the leader; chart stays fixed on the map. reform uses the flight leader’s advertised pattern and spacing choices. Layout and membership edits may replace routes; native_receipt.formation_route_effects identifies observed removals. Check inspect for the new assignment and on_station. Use plan to maneuver temporarily or return to an assigned station.',parameters:formationToolArgs,replay:'unsafe',execute:async(a,api)=>{
+    if(a.op==='inspect')return withLease(async()=>{
+      const {name}=await readScope(api.conversationId),view=inspectFormation(fresh(),a.actor_id);
+      record('agent_tool','formation',{requested:a,result:view},name);return result(view);
+    });
+    return assignedOrder(api.conversationId,'formation',a,name=>{
+      const s=fresh(),roster=formationMembers(s,a.actor_id),commandId=randomUUID();
+      if('leader_id' in a){
+        const target=formationMembers(s,a.leader_id);
+        if(!target||target.includes(a.actor_id)||(a.op==='merge_formation'?!roster:!!roster))
+          throw Error('Join an independent unit or merge an entire formation into another native formation');
+        return live.issueMovement(session,a.actor_id,name,a.link_id,commandId,{kind:7,
+          setting_id:a.op==='join_formation'?'join-formation':'merge-formation',setting_value:'start',
+          target_actor_id:a.leader_id,target_formation_roster:target,...(roster?{formation_roster:roster}:{})});
+      }
+      if(!roster)throw Error('Current native formation required');
+      const detail=s.own_units.find((u:Row)=>u.actor_id===a.actor_id)?.formation_details;
+      if(a.op==='change_station'){
+        if(!detail?.can_change_station||detail.station?.bearing_frame!==a.station.bearing_frame)throw Error('Inspect the ship’s current station and bearing_frame before editing it');
+        return live.issueMovement(session,a.actor_id,name,a.link_id,commandId,{kind:7,setting_id:'formation-station',setting_value:'start',
+          formation_roster:roster,formation_station:a.station});
+      }
+      if(a.op==='reform'){
+        if(!detail?.can_reform||(!a.pattern&&!a.spacing))throw Error('Use an eligible flight leader and choose a pattern or spacing from inspect');
+        return live.issueMovement(session,a.actor_id,name,a.link_id,commandId,{kind:7,setting_id:'formation-reform',setting_value:'start',
+          formation_roster:roster,formation_pattern:a.pattern,formation_spacing:a.spacing});
+      }
+      return live.issueMovement(session,a.actor_id,name,a.link_id,commandId,{kind:7,formation_roster:roster,
+        setting_id:a.op==='set_formation_mode'?'formation-mode':a.op==='detach_formation'?'detach-formation':'disband-formation',setting_value:'mode' in a?a.mode:'start'});
+    });
+  }});
+  const act=defineTool({name:'act',description:'Issue one native order now. Check native_engagements before adding an engagement; a track order needs position_estimate. An engagement request can take time to align and release. Use release_engagement for one exact owned engagement. For set_doctrine, use doctrine_choices. Verify observed_doctrine and resolved_auto_engagement.auto_attack_surface. cease_fire clears the unit’s attack work, including attack waypoints, stops offensive jamming and laser guidance, and sets Weapons Tight. formation_cease_fire addresses the leader and stops the native formation attack without recall; independent members may continue. Neither orders recovery or a withdrawal course. radio_results reports the hail outcome; check the player plot for identification. Use flight_deck.commander for launch orders and pending launch cancellation. Use current IDs and advertised choices.',parameters:obj({action:union([
     obj({op:lit('radio_identify'),...unitArgs,track_ids:arr(str(),{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),
     obj({op:lit('mark_contact'),...unitArgs,track_id:str(),affiliation:oneOf(knownAffiliations)}),obj({op:lit('visual_identify'),...unitArgs,track_id:str()}),
     obj({op:lit('jam_point'),...unitArgs,destination:pointRef}),obj({op:lit('cancel_action'),...unitArgs,action:oneOf(['visual_identify','jam'])}),
@@ -336,29 +367,12 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     obj({op:lit('engage_target'),...unitArgs,order:targetOrder}),obj({op:lit('launch_weapon'),...unitArgs,weapon_id:str()}),
     obj({op:lit('release_engagement'),...unitArgs,task_id:str()}),
     obj({op:oneOf(['cease_fire','formation_cease_fire']),...unitArgs}),
-    obj({op:lit('set_formation_mode'),...unitArgs,mode:oneOf(['local','follow_leader','synchronized'])}),
-    obj({op:oneOf(['detach_formation','disband_formation']),...unitArgs}),
-    obj({op:oneOf(['join_formation','merge_formation']),...unitArgs,leader_id:str()}),
   ])}),replay:'unsafe',execute:async({action},api)=>{
     if(action.op==='cease_fire'||action.op==='formation_cease_fire')return assignedOrder(api.conversationId,'act',action,name=>{
       if(action.op==='cease_fire')return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,setting_id:'cease-fire',setting_value:'start'});
       const roster=formationMembers(fresh(),action.actor_id);if(!roster)throw Error('Current native formation required');
       return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,setting_id:'formation-cease-fire',setting_value:'start',formation_roster:roster});
     });
-    if('leader_id' in action)return assignedOrder(api.conversationId,'act',action,name=>{
-      const s=fresh(),target=formationMembers(s,action.leader_id),origin=formationMembers(s,action.actor_id);
-      if(!target||target.includes(action.actor_id)||
-         (action.op==='merge_formation'?!origin:!!origin))throw Error('Join an independent unit or merge an entire formation into another native formation');
-      return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,
-        setting_id:action.op==='join_formation'?'join-formation':'merge-formation',setting_value:'start',
-        target_actor_id:action.leader_id,target_formation_roster:target,...(origin?{formation_roster:origin}:{})});
-    });
-    if(action.op==='set_formation_mode'||action.op==='detach_formation'||action.op==='disband_formation')
-      return assignedOrder(api.conversationId,'act',action,name=>{
-        const roster=formationMembers(fresh(),action.actor_id);if(!roster)throw Error('Current native formation required');
-        return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,formation_roster:roster,
-          setting_id:action.op==='set_formation_mode'?'formation-mode':action.op==='detach_formation'?'detach-formation':'disband-formation',setting_value:'mode' in action?action.mode:'start'});
-      });
     if(action.op==='release_engagement')return assignedOrder(api.conversationId,'act',action,name=>{
       const unit=fresh().own_units.find((u:Row)=>u.actor_id===action.actor_id);
       if(!unit?.owned_tasks?.some((t:Row)=>t.kind===5&&t.task_id===action.task_id))throw Error('Use an exact owned engagement ID');
@@ -393,7 +407,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       throw Error('Unsupported immediate action');
     },op==='radio_identify'?radioResult:undefined,deck?'deck':'unit');
   }});
-  const groupTools=defineExtension({name:'player-group',tools:[act,plan,message]});registry.install(groupTools);
+  const groupTools=defineExtension({name:'player-group',tools:[act,plan,editFormation,message]});registry.install(groupTools);
   const sandbox=new CodemodeSandbox({timeoutMs:5000,memoryLimitBytes:32*1024*1024});
   const code=createCodemodeExtension({sandbox,models:false});registry.install(code);
   const requester=async(id:ConversationId)=>{
