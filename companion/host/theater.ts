@@ -103,7 +103,8 @@ export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined){
 const defaultTiming={deadlineMs:requestDeadlineMs,delayedMs:30_000,backoffMs:2000};
 export async function openTheater(live:LiveSession,data:string,models:Models,provider:string,settings:Settings,session:string,wallSeconds=()=>performance.now()/1000,timing=defaultTiming){
   const link=live.snapshot?.session_id,openingEpoch=live.playEpoch;
-  const theaterInstructions=theaterPolicy(live.opposing),taskInstructions=(name:string)=>taskPolicy(name,live.opposing);
+  const modern=nativeRoutesAvailable(live.profile);
+  const theaterInstructions=theaterPolicy(live.opposing),taskInstructions=(name:string)=>taskPolicy(name,live.opposing,modern);
   const fresh=()=>{if(live.state.session!==session||!live.snapshot||live.snapshot.session_id!==link)throw Error('Match is no longer attached');return live.snapshot;};
   const record=(event:ChatLine['event'],text:string,data?:Row,thread='Theater')=>{if(live.state.session!==session)return;live.reportChat({event,text,data,session,thread,simulation_s:live.snapshot?.simulation_s??0});};
   const result=(data:unknown)=>({output:[{type:'text' as const,text:JSON.stringify(data)}]});
@@ -189,10 +190,10 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     const report=playerReport(s,c=>live.contactHistory.motion.read(s,c)),owners=new Map(all.flatMap(g=>g.actors.map(actor=>[actor,g.name] as const)));
     return {...report,own_units:report.own_units.map((u:Row,i:number)=>{
       const program=routes.activeReport(u.id);
-      const raw=s.own_units[i],modern=nativeRoutesAvailable(live.profile);
+      const raw=s.own_units[i];
       const actions=modern?u.available_actions.filter((a:string)=>!['submit_waypoint_program','deploy_store','release_owned_task'].includes(a)):u.available_actions;
       if(modern&&u.available_actions.includes('deploy_store'))actions.push('launch_weapon');
-      if(modern&&(u.navigation_scope||raw?.native_route?.length))actions.push('plan_waypoints');
+      if(modern&&(u.navigation_scope||raw?.native_route?.length))actions.push('plan');
       if(modern&&u.formation.id)actions.push('detach_formation',...(u.formation.role==='leader'?['set_formation_mode','disband_formation','merge_formation']:[]));
       if(modern&&u.formation.role==='independent')actions.push('join_formation');
       if(modern&&raw.tactical_state?.native_actions?.includes('cease_fire'))actions.push('cease_fire');
@@ -346,7 +347,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const endStation=defineTool({name:'release_held_station',description:'End this unit’s final relative hold using the program’s exact retained waypoint.',parameters:obj(routeControl),replay:'unsafe',execute:(a,api)=>withLease(async epoch=>{const {name}=await scope(api.conversationId);requirePlay(epoch);const r=routes.releaseStation(api.conversationId,a.actor_id,a.program_id,a.link_id);record('agent_tool','release_held_station',{args:a,result:r},name);return result(r);})});
   const queueEdits=live.profile?.native_settings?.some((s:Row)=>s.code==='waypoint_queue_edit'&&s.known&&s.value==='leg-id-v1');
   const queuePlacement=queueEdits?'Use edit with a waypoint_queue leg_id and placement before, after, or replace. A new unanchored attack-first plan replaces scenario waypoints.':'A leading attack appends after existing waypoints.';
-  const submitRoute=defineTool({name:'plan_waypoints',description:`Queue up to eight native legs. Use formation scope on a leader. ${queuePlacement} replace_route_id revises unstarted owned legs; release_route clears the owned route. loop repeats a navigation circuit. A sonobuoy_line includes its approach and individual drops in the leg limit. For a land refusal, native_receipt.route_land_intersection gives the leg number and first land point. Use finish: refuel on the final leg or op: refuel now with tanker_id before BingoFuel. Other movement ops: return_to_base or return_to_station.`,parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>assignedOrder(api.conversationId,'plan_waypoints',a,name=>{
+  const plan=defineTool({name:'plan',description:`Queue or revise a native route for Sea Power to execute. A route has up to eight legs. Use formation scope on a leader. ${queuePlacement} replace_route_id revises unstarted owned legs; release_route clears the owned route. loop repeats a navigation circuit. A sonobuoy_line includes its approach and individual drops in the leg limit. For a land refusal, native_receipt.route_land_intersection gives the leg number and first land point. Use finish: refuel on the final leg or op: refuel now with tanker_id before BingoFuel. Other movement ops: return_to_base or return_to_station.`,parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>assignedOrder(api.conversationId,'plan',a,name=>{
     if(!nativeRoutesAvailable(live.profile))throw Error('Native waypoint planning requires the current bridge');
     if(a.edit&&!queueEdits)throw Error('This bridge does not support waypoint queue edits');
     const s=fresh();
@@ -407,7 +408,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const rangeAvailable=live.profile?.native_settings?.some((s:Row)=>s.code==='engagement_range'&&s.known===true&&s.value==='native-hover-v1');
   const readTools=defineExtension({name:'player-read',tools:[inspect,changes,inspectContact,lookupReference,...(rangeAvailable?[engagementRange]:[]),terrainMap,routeStatus]});registry.install(readTools);
   const immediate=[radio,mark,visual,jam,cancelAction,speed,vertical,silent,doctrine,emcon,mast,sensorPower,radar,sonar,buoyMode,tow,standby,prepared,cancelLaunch,engage];
-  const takeAction=defineTool({name:'take_action',description:'Apply one immediate native action. cease_fire clears the unit’s attack work, including attack waypoints, stops offensive jamming and laser guidance, and sets Weapons Tight. formation_cease_fire addresses the leader and stops the native formation attack without recall; independent members may continue. Neither orders recovery or a withdrawal course. Use release_engagement for one exact owned engagement. Use flight_deck.commander for launch orders and pending launch cancellation. Formation controls can change routes: detach a member (including the leader), join an independent unit to a leader, or merge two formations you command. Use current IDs and advertised choices.',parameters:obj({action:union([
+  const act=defineTool({name:'act',description:'Issue one native order now. An engagement request can take time to align and release. cease_fire clears the unit’s attack work, including attack waypoints, stops offensive jamming and laser guidance, and sets Weapons Tight. formation_cease_fire addresses the leader and stops the native formation attack without recall; independent members may continue. Neither orders recovery or a withdrawal course. Use release_engagement for one exact owned engagement. Use flight_deck.commander for launch orders and pending launch cancellation. Formation controls can change routes: detach a member (including the leader), join an independent unit to a leader, or merge two formations you command. Use current IDs and advertised choices.',parameters:obj({action:union([
     obj({op:lit('radio_identify'),...unitArgs,track_ids:arr(str(),{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),
     obj({op:lit('mark_contact'),...unitArgs,track_id:str(),affiliation:oneOf(knownAffiliations)}),obj({op:lit('visual_identify'),...unitArgs,track_id:str()}),
     obj({op:lit('jam_point'),...unitArgs,destination:pointRef}),obj({op:lit('cancel_action'),...unitArgs,action:oneOf(['visual_identify','jam'])}),
@@ -427,12 +428,12 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     obj({op:oneOf(['detach_formation','disband_formation']),...unitArgs}),
     obj({op:oneOf(['join_formation','merge_formation']),...unitArgs,leader_id:str()}),
   ])}),replay:'unsafe',execute:async({action},api,context)=>{
-    if(action.op==='cease_fire'||action.op==='formation_cease_fire')return assignedOrder(api.conversationId,'take_action',action,name=>{
+    if(action.op==='cease_fire'||action.op==='formation_cease_fire')return assignedOrder(api.conversationId,'act',action,name=>{
       if(action.op==='cease_fire')return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,setting_id:'cease-fire',setting_value:'start'});
       const roster=formationMembers(fresh(),action.actor_id);if(!roster)throw Error('Current native formation required');
       return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,setting_id:'formation-cease-fire',setting_value:'start',formation_roster:roster});
     });
-    if('leader_id' in action)return assignedOrder(api.conversationId,'take_action',action,name=>{
+    if('leader_id' in action)return assignedOrder(api.conversationId,'act',action,name=>{
       const s=fresh(),target=formationMembers(s,action.leader_id),origin=formationMembers(s,action.actor_id);
       if(!nativeRoutesAvailable(live.profile)||!target||target.includes(action.actor_id)||
          (action.op==='merge_formation'?!origin:!!origin))throw Error('Join an independent unit or merge an entire formation into another native formation');
@@ -441,13 +442,13 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
         target_actor_id:action.leader_id,target_formation_roster:target,...(origin?{formation_roster:origin}:{})});
     });
     if(action.op==='set_formation_mode'||action.op==='detach_formation'||action.op==='disband_formation')
-      return assignedOrder(api.conversationId,'take_action',action,name=>{
+      return assignedOrder(api.conversationId,'act',action,name=>{
         const roster=formationMembers(fresh(),action.actor_id);if(!nativeRoutesAvailable(live.profile)||!roster)throw Error('Current native formation required');
         return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,formation_roster:roster,
           setting_id:action.op==='set_formation_mode'?'formation-mode':action.op==='detach_formation'?'detach-formation':'disband-formation',setting_value:'mode' in action?action.mode:'start'});
       });
     const {op,...a}=action;
-    if(action.op==='release_engagement')return assignedOrder(api.conversationId,'take_action',action,name=>{
+    if(action.op==='release_engagement')return assignedOrder(api.conversationId,'act',action,name=>{
       const unit=fresh().own_units.find((u:Row)=>u.actor_id===action.actor_id);
       if(!unit?.owned_tasks?.some((t:Row)=>[4,5].includes(t.kind)&&t.task_id===action.task_id))throw Error('Use an exact owned engagement ID');
       return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:3,target_task_id:action.task_id});
@@ -457,8 +458,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     // same typed operation to the existing one-order authority and receipt path.
     return immediate.find(tool=>tool.name===op)!.execute(a as never,api,context);
   }});
-  const groupTools=defineExtension({name:'player-group',tools:[...immediate,takeAction,station,recover,deploy,releaseTask,message,route,submitRoute,stopRoute,endStation]});registry.install(groupTools);
-  const modern=nativeRoutesAvailable(live.profile),modelTools={remove:modern?[...immediate,deploy,route,station,recover,releaseTask]:[takeAction,submitRoute]};
+  const groupTools=defineExtension({name:'player-group',tools:[...immediate,act,station,recover,deploy,releaseTask,message,route,plan,stopRoute,endStation]});registry.install(groupTools);
+  const modelTools={remove:modern?[...immediate,deploy,route,station,recover,releaseTask]:[act,plan]};
   const sandbox=new CodemodeSandbox({timeoutMs:5000,memoryLimitBytes:32*1024*1024});
   const code=createCodemodeExtension({sandbox,models:false});registry.install(code);
   const requester=async(id:ConversationId)=>{
