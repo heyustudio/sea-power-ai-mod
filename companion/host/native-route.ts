@@ -17,6 +17,7 @@ const relativeLeg=obj({relative,...options});
 const line=obj({sonobuoy_line:obj({start:pointRef,end:pointRef,weapon_id:str(),spacing_nmi:union([lit(1),lit(2),lit(4),lit(5),lit(8),lit(10)])})});
 const leg=union([absolute,relativeLeg,line]);
 export const waypointToolArgs=obj({actor_id:str(),link_id:str(),movement_scope:opt(oneOf(movementScopes)),replace_route_id:opt(str()),
+  edit:opt(obj({placement:oneOf(['before','after','replace']),leg_id:str({minLength:1,maxLength:64})})),
   legs:opt(arr(leg,{maxItems:8})),loop:opt(bool()),op:opt(oneOf(['return_to_base','return_to_station','release_route','refuel'])),route_id:opt(str()),tanker_id:opt(str())});
 type RoutePlan=Static<typeof waypointToolArgs>&{legs:Leg[]};
 type Leg=Static<typeof leg>;
@@ -24,7 +25,7 @@ type SingleLeg=Exclude<Leg,{sonobuoy_line:unknown}>;
 type Attack=Static<typeof attack>;
 type WireAttack=Exclude<Attack,{area:unknown}|{point:unknown}>|{point:Point;radius_nmi:number}|{point:Point;weapon_id:string;rounds:number;salvo?:'per_launcher'|'per_target'|'total'};
 type ResolvedLeg=Omit<Static<typeof absolute>,'point'|'attack'>&{point:Point;attack?:WireAttack}|Static<typeof relativeLeg>;
-export type NativeRouteBody={kind:1;navigation_policy:1;route_legs:ResolvedLeg[];route_loop?:true;movement_scope?:1;formation_roster?:string[];target_task_id?:string};
+export type NativeRouteBody={kind:1;navigation_policy:1;route_legs:ResolvedLeg[];route_loop?:true;movement_scope?:1;formation_roster?:string[];target_task_id?:string;anchor_leg_id?:string;placement?:'before'|'after'|'replace'};
 
 export const nativeRoutesAvailable=(profile?:Row)=>profile?.native_settings?.some((s:Row)=>s.code==='native_route'&&s.known&&s.value==='waypoint-v1')===true;
 export const canOrderRefuel=(unit:Row)=>unit.tactical_state?.native_actions?.includes('refuel')===true;
@@ -41,6 +42,13 @@ export function nativeWaypointOptions(unit:Row,report:Row){
 
 export function routeCommand(s:Row,a:RoutePlan,roster?:string[]):NativeRouteBody{
   const unit=s.own_units.find((u:Row)=>u.actor_id===a.actor_id);if(!unit)throw Error('Unit not currently owned');
+  let routeId=a.replace_route_id;
+  if(a.edit){
+    if(routeId||a.loop||!a.legs.length)throw Error('Use edit with new legs, or replace_route_id to revise the route');
+    const anchor=unit.waypoint_queue?.find((w:Row)=>w.leg_id===a.edit!.leg_id);if(!anchor)throw Error('Waypoint no longer in reported queue');
+    if(a.edit.placement==='replace'&&anchor.source==='native')throw Error('Use native waypoints as insertion anchors');
+    routeId=unit.owned_tasks?.find((t:Row)=>t.kind===1)?.task_id;
+  }
   if(!a.replace_route_id&&!a.legs.length)throw Error('Provide legs, or an exact route ID to clear future legs');
   if(a.loop&&(a.legs.length<2||a.legs.some(l=>!('point' in l)||l.attack||l.finish||l.visual_track_id)))throw Error('A loop needs at least two absolute navigation legs, with no attack, identification or terminal order');
   const fix=(ref:Parameters<typeof resolvePoint>[1])=>{const p=resolvePoint(s,ref);if(!p)throw Error('Waypoint requires a current published point');return p;};
@@ -82,5 +90,5 @@ export function routeCommand(s:Row,a:RoutePlan,roster?:string[]):NativeRouteBody
     return {...rest,point:fix(leg.point),...(payload?{attack:payload}:{})};
   });
   return {kind:1,navigation_policy:1,route_legs:legs,...(a.loop?{route_loop:true as const}:{}),...wireMovementScope(a.movement_scope),
-    ...(roster?{formation_roster:roster}:{}),...(a.replace_route_id?{target_task_id:a.replace_route_id}:{})};
+    ...(roster?{formation_roster:roster}:{}),...(routeId?{target_task_id:routeId}:{}),...(a.edit?{anchor_leg_id:a.edit.leg_id,placement:a.edit.placement}:{})};
 }

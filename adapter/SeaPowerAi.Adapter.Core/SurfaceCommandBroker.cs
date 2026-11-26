@@ -94,7 +94,9 @@ public sealed class SurfaceCommandBroker
         SceneGeneration=value.SceneGeneration,ObjectiveGeneration=value.ObjectiveGeneration,ExecutionProfileId=value.ExecutionProfileId,
         CommandId=value.CommandId,ActorId=value.ActorId,TaskId=value.TaskId,Stage=value.Stage,ReasonCode=value.ReasonCode,
         RadioIdentification=value.RadioIdentification==null ? null : new RadioIdentificationResult {TrackId=value.RadioIdentification.TrackId,Outcome=value.RadioIdentification.Outcome},
-        RadioIdentifications=value.RadioIdentifications==null ? null : Array.ConvertAll(value.RadioIdentifications,r=>new RadioIdentificationResult {TrackId=r.TrackId,Outcome=r.Outcome}),
+         RadioIdentifications=value.RadioIdentifications==null ? null : Array.ConvertAll(value.RadioIdentifications,r=>new RadioIdentificationResult {TrackId=r.TrackId,Outcome=r.Outcome}),
+         WaypointQueue=value.WaypointQueue==null?null:Array.ConvertAll(value.WaypointQueue,w=>new QueuedWaypoint {LegId=w.LegId,Kind=w.Kind,Source=w.Source,Started=w.Started,
+             Point=w.Point==null?null:new GeoPoint{LatitudeDegrees=w.Point.LatitudeDegrees,LongitudeDegrees=w.Point.LongitudeDegrees}}),
         RouteLandIntersection=value.RouteLandIntersection is RouteLandIntersection land ? new RouteLandIntersection {LegNumber=land.LegNumber,
             Point=new GeoPoint {LatitudeDegrees=land.Point.LatitudeDegrees,LongitudeDegrees=land.Point.LongitudeDegrees}} : null,
          SimulationSeconds=value.SimulationSeconds,MovementOwner=value.MovementOwner,InterruptionCheck=value.InterruptionCheck};
@@ -299,9 +301,10 @@ public sealed class SurfaceCommandBroker
                         if (view.TaskId.Length==0) activeNavigations.Remove(command.ActorId);
                         else if (route.Length>0) activeNavigations[command.ActorId]=entry;
                     }
-                    result=Outcome(command,ok?(view.TaskId.Length==0?FeedbackStage.Completed:FeedbackStage.TaskAdmitted):route.Length>0?FeedbackStage.Interrupted:FeedbackStage.Rejected,
+                     result=Outcome(command,ok?(view.TaskId.Length==0?FeedbackStage.Completed:FeedbackStage.TaskAdmitted):route.Length>0||routeReason=="native_route_partially_replaced"?FeedbackStage.Interrupted:FeedbackStage.Rejected,
                          routeReason,simulation,route.Length==0?null:route);
-                    result.RouteLandIntersection=land;
+                     result.RouteLandIntersection=land;
+                     if(ok||routeReason=="native_route_partially_replaced")result.WaypointQueue=native.CurrentWaypointQueue(command.SceneGeneration,command.ActorId);
                 }
                 else
                 {

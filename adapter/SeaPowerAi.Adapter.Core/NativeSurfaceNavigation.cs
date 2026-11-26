@@ -332,14 +332,14 @@ public sealed partial class NativeSurfaceNavigation
             object? task=nodeTask.Read(node);
             if (task==null) return false;
             bool absolute=task.GetType()==waypointType;
-            if ((!absolute && (!platform || !platformMovement!.IsRelative(task))) || !ReferenceEquals(baseObject.GetValue(task),actor)) return false;
+            if ((!absolute && (!platform || !platformMovement!.IsRelative(task) && !(routeBinding?.IsAttack(task)==true&&IsScenarioWaypoint(task)))) || !ReferenceEquals(baseObject.GetValue(task),actor)) return false;
             if (absolute && ((bool)setCourse.Read(task)! || (bool)setTurn.Read(task)! || (bool)toCurrent.Read(task)!)) return false;
             string taskState=Convert.ToString(status.Read(task),CultureInfo.InvariantCulture) ?? "";
             if (i==0 ? taskState!="Resting" && taskState!="Running" : taskState!="Resting") return false;
             savedLinks[i]=link;savedTasks[i]=task;
         }
         object? current=commandPosition.Read(actor);
-        if (current!=null && (savedTasks.Length==0 || (savedTasks[0].GetType()==waypointType && !PointMatches(current,point.Read(savedTasks[0]))))) return false;
+        if (current!=null && (savedTasks.Length==0 || ((savedTasks[0].GetType()==waypointType || routeBinding?.IsAttack(savedTasks[0])==true) && !PointMatches(current,point.Read(savedTasks[0]))))) return false;
         links=savedLinks;tasks=savedTasks;return true;
     }
     private bool RetainedRouteMatches(Owned item,bool containsOwned)
@@ -506,6 +506,7 @@ public sealed partial class NativeSurfaceNavigation
             actor.MaximumWaypoints=eligible ? 1 : 0;
             var inspection=Inspect(actor.ActorId);
             if (routeBinding!=null&&(eligible||nativeRoutes.ContainsKey(actor.ActorId))) actor.NativeWaypointSensors=routeBinding.Sensors(nativeActor);
+            if(routeBinding!=null && (eligible||nativeRoutes.ContainsKey(actor.ActorId)))actor.WaypointQueue=WaypointQueue(nativeActor);
             if (nativeRoutes.TryGetValue(actor.ActorId,out var running)) {actor.NativeRoute=PendingLegs(running);actor.NativeRouteLoop=running.Loop!=null;}
             if (actor.PlatformControls is PlatformControls controls && inspection.ActiveRelativeTarget!=null)
             {controls.ActiveWaypoint=inspection.ActiveRelativeTarget;if (route) controls.Activity="Following relative waypoint";}

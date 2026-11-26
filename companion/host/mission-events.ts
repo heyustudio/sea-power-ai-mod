@@ -2,6 +2,7 @@ import type {Row} from '../shared/replay.ts';
 import {reportedAffiliation,reportedAffiliationBasis,reportedIdentification,reportedContactPoint} from './contacts.ts';
 import {reportedObjectiveState} from './waypoint-program.ts';
 import {within} from './point-ref.ts';
+import {reportedReceipt} from '../shared/feed-display.ts';
 
 export type MissionEvent=Row & {kind:string;simulation_s:number};
 type Routing={actors?:string[];theater?:boolean;taskOnly?:boolean;plotWake?:'watched'|'task-watch'|'theater-only';nearby?:string[]};
@@ -136,7 +137,7 @@ export class MissionEvents {
 
   routeOutcome(f:Row,at:number){
     const kind=f.stage===8?'native_route_completed':'native_route_interrupted';
-    this.alerts.push({id:++this.serial,event:{kind,simulation_s:at,actor_id:f.actor_id,task_id:f.task_id,reason:f.reason_code},actors:[f.actor_id]});
+    this.alerts.push({id:++this.serial,event:{kind,simulation_s:at,actor_id:f.actor_id,task_id:f.task_id,reason:reportedReceipt(f).event??f.reason_code},actors:[f.actor_id]});
     if(this.alerts.length>bufferSize)this.alerts.shift();
   }
 

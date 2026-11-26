@@ -3,8 +3,16 @@ import {test} from 'node:test';
 import {structuredPrompt,type ChatLine} from '../shared/chat.ts';
 import {activity,eventFact,messagePreview,reviewText} from '../web/chat-display.ts';
 import {indexTrace} from '../shared/replay.ts';
+import {receiptLabel,reportedReceipt} from '../shared/feed-display.ts';
 
 const prompt:ChatLine={event:'agent_prompt',thread:'Theater',session:'fixture',simulation_s:74,text:'Check the current report.\n{"scheduled_review_due":false}'};
+
+test('routine receipts give the same factual event to the commander and replay; a refusal retains its reason',()=>{
+  for(const [reason_code,event] of [['native_recovery_ordered_not_landed','Recovery ordered'],['native_contact_request_admitted_not_launch','Engagement accepted'],['native_prepared_launch_authorized_not_airborne','Launch authorized']]){
+    const row={stage:8,task_id:'task-1',reason_code};assert.equal(receiptLabel(row),event);assert.deepEqual(reportedReceipt(row),{stage:8,task_id:'task-1',event});
+  }
+  const refusal={stage:10,reason_code:'waypoint_anchor_changed'};assert.equal(reportedReceipt(refusal),refusal);
+});
 
 test('only automatic inputs and tools are collapsed; operator and peer messages stay readable',()=>{
   assert.equal(activity({...prompt,data:{sender:'Operator'}}),undefined);
@@ -13,7 +21,7 @@ test('only automatic inputs and tools are collapsed; operator and peer messages 
   assert.deepEqual(activity({...prompt,event:'agent_tool',text:'read_player_report'}),{title:'Theater · Read player report',context:undefined});
   assert.deepEqual(activity({...prompt,event:'agent_tool',text:'take_action',data:{actor_name:'Lockwood',requested:{actor_id:'ship-1',op:'visual_identify'},
     native_receipt:{stage:8,reason_code:'native_setting_order_returned_check_observation'}}}),
-  {title:'Lockwood · Request visual identification',context:'Setting sent; check the next observation'});
+  {title:'Lockwood · Request visual identification',context:'Setting sent'});
 });
 
 test('event disclosures use recorded facts and keep unfamiliar input text intact',()=>{

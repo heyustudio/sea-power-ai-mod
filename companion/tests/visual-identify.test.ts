@@ -59,14 +59,15 @@ test('assigned visual identification rechecks the plot fix, observes identificat
     assert.equal(refused.length,6);assert.match(refused[0],/different commander/);for(const r of refused.slice(1,3))assert.match(r,/current position estimate/);assert.match(refused[3],/unavailable/);
     assert.match(refused[4],/different commander/);assert.match(refused[5],/No cancellable platform action/);
     const [opening,result,atReceipt,next,changed,stopResult,,activityChange,latest,card]=received;assert.equal(opening.own_units[0].can_visual_identify,true);assert.ok(opening.contacts[gone].position_estimate);
-    assert.deepEqual(result,{requested:{actor_id:actor,link_id:link,track_id:current},native_receipt:receipt});
+    const {reason_code,...stamp}=receipt;
+    assert.deepEqual(result,{requested:{actor_id:actor,link_id:link,track_id:current},native_receipt:{...stamp,event:'Setting sent'}});
     assert.equal(atReceipt.battlefield_baseline.state.contacts[current].identification,'detected');assert.equal(next.contacts[current].identification,'detected');
     assert.equal(next.own_units[0].can_visual_identify,false);
     const contactChange=changed.battlefield_delta.state_changes.patch.contacts.patch[current];
     assert.deepEqual(contactChange.set,{identification:'identified'});
     assert.deepEqual(card.contact.history.recent_changes.at(-1),{snapshot_sequence:6,simulation_s:6,
       changes:{identification:{previous:'detected',current:'identified'}}});
-    assert.equal(next.own_units[0].can_cancel_action,true);assert.deepEqual(stopResult,{requested:{actor_id:actor,link_id:link,action:'visual_identify'},native_receipt:stopped});
+    assert.equal(next.own_units[0].can_cancel_action,true);assert.deepEqual(stopResult,{requested:{actor_id:actor,link_id:link,action:'visual_identify'},native_receipt:{...stamp,command_id:stopped.command_id,simulation_s:stopped.simulation_s,event:'Setting sent'}});
     for(const [report,activity] of [[opening,null],[next,'Aligning'],[latest,'Heading to waypoint']] as const){
       assert.equal(report.own_units[0].observed_activity,activity);assert.deepEqual(report.own_units[0].queued_waypoints,queue);
     }

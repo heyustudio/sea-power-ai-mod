@@ -106,3 +106,19 @@ test('the companion admits the highest stock speed and stays attached above a de
     live.close();await bridge.assertNoMoreCommandsAfterClose();
   }finally{live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });
+
+for(const outcome of ['victory','defeat'] as const)test(`bridge keeps the match through ${outcome}, Continue and a new order until exit`,{timeout:5000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-continue-')),live=new LiveSession(dir,dir);
+  const bridge=await fixtureBridge(live,dir);live.playEnabled=true;
+  const snapshot=(seq:number,rate:number,state:number)=>bridge.observation({session_id:'wire',execution_profile_id:'fixture-profile',scene_generation:1,
+    snapshot_sequence:seq,simulation_s:seq===2?1:seq,simulation_rate:rate,contacts:[],own_units:[{actor_id:'A',tactical_state:{native_actions:['set_doctrine']}}],
+    player_objectives:{known:true,entries:[{objective_id:'objective-1',state,text_chunks:['Survey complete.']}]}});
+  try{
+    await snapshot(1,1,1);const match=live.state.session!;const result=outcome==='victory'?2:3;
+    await snapshot(2,0,result);assert.equal(live.state.session,match);assert.equal(live.state.phase,'paused');
+    await snapshot(3,1,result);assert.equal(live.state.session,match);assert.equal(live.state.phase,'live');
+    const sent=live.setDoctrine(match,'A','tight','Theater','wire'),order=await bridge.command();assert.equal(order.source_snapshot_sequence,3);
+    await bridge.receipt({...order,stage:8,reason_code:'native_setting_order_returned_check_observation'});await sent;
+    await bridge.invalidate({reason_code:'scene_changed'});assert.equal(live.state.session,undefined);assert.equal(live.snapshot,undefined);
+  }finally{await live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+});

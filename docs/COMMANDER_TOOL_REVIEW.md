@@ -68,6 +68,7 @@ For surface ships and submarines, the bridge samples fixed movement legs against
 | `movement_scope` | On a leader | `formation` for a leader; `unit` is the default otherwise. The host supplies the formation roster; it is not a model operand. |
 | `legs` | When planning a route | One to eight for a new route. A revision can supply `[]` to clear only unstarted legs. A running leg retained by a revision counts toward the eight-leg limit. |
 | `replace_route_id` | For revisions | Exact native route task ID from `active_tasks`. Replace only unstarted owned legs, not the active leg or unrelated work. |
+| `edit` | For a change at one waypoint | Supply `legs` and `{ "placement": "before", "leg_id": "leg-3" }`. Use `before` or `after` to insert, or `replace` to substitute legs for the named waypoint. `waypoint_queue` gives execution order, IDs, source and started state. Scenario and commander legs can be replaced; other native legs can serve as anchors. For a loop, revise the circuit with `replace_route_id`. |
 | `loop` | Optional | `true` repeats two to eight absolute navigation legs after verified completion. No attacks, visual ID, relative hold, or terminal action inside a loop. |
 | `op` | Instead of `legs` | `return_to_base`, `return_to_station`, `refuel`, or `release_route`. These issue an order now. |
 | `tanker_id` | For immediate `refuel` | Owned compatible airborne tanker. The receiver must advertise `refuel`; `can_receive_fuel` only describes an airborne receiver's fit. |

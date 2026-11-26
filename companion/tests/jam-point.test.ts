@@ -51,8 +51,9 @@ test('assigned jam_point rechecks can_jam and cancels the bridge-owned jam on th
     assert.equal(refused.length,5);assert.match(refused[0],/different commander/);assert.match(refused[1],/Point jamming unavailable/);assert.match(refused[2],/current published point/);
     assert.match(refused[3],/different commander/);assert.match(refused[4],/No cancellable platform action/);
     const [opening,withdrawn,result,cancellable,cancelResult]=received;assert.equal(opening.own_units[0].can_jam,true);assert.equal(withdrawn.own_units[0].can_jam,false);
-    assert.deepEqual(result,{requested:{actor_id:actor,link_id:link,destination:area},native_receipt:receipt});
-    assert.equal(cancellable.own_units[0].can_cancel_action,true);assert.deepEqual(cancelResult,{requested:{actor_id:actor,link_id:link,action:'jam'},native_receipt:stopped});
+    const {reason_code,...stamp}=receipt;
+    assert.deepEqual(result,{requested:{actor_id:actor,link_id:link,destination:area},native_receipt:{...stamp,event:'Setting sent'}});
+    assert.equal(cancellable.own_units[0].can_cancel_action,true);assert.deepEqual(cancelResult,{requested:{actor_id:actor,link_id:link,action:'jam'},native_receipt:{...stamp,command_id:stopped.command_id,simulation_s:stopped.simulation_s,event:'Setting sent'}});
     live.close();await bridge.assertNoMoreCommandsAfterClose();
     t.diagnostic('Withdrawn can_jam: 0 commands. Restored at snapshot 3: 1 jam-point order with the current area center; exact native receipt delivered to Survey.');
     t.diagnostic('Survey: 1 cancel-action=jam for the assigned unit; 0 cancels for its peer or after the cancellation flag cleared.');

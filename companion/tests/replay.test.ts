@@ -88,7 +88,7 @@ test('native feedback stays with its named order and tool calls use the acting u
   const {marks}=await indexTrace(blob);
   assert.deepEqual(marks.map(m=>[m.kind,m.label]),[['command','Bodø · Set speed'],['agent_tool','Bodø · Set speed'],['receipt','Bodø · Queued for game']]);
   assert.equal(marks[0].preview,'18 kt');
-  assert.deepEqual(marks[0].updates?.map(u=>[u.time,u.label]),[[11,'Queued for game'],[12,'Speed ordered; movement not confirmed']]);
+  assert.deepEqual(marks[0].updates?.map(u=>[u.time,u.label]),[[11,'Queued for game'],[12,'Speed ordered']]);
   assert.deepEqual(await original(blob,marks[0].updates![1]),completed);
 });
 

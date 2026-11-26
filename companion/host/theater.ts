@@ -26,6 +26,7 @@ import {canCancelAction,canMarkContact,canVisualIdentify,contactInfo,contactsByT
 import {canRadioIdentify,radioBatchLimit,radioResult} from './radio.ts';
 import {targetOrder,storeDeployment,storeReport,storeObservations,type NativeOrder} from './native-orders.ts';
 import {ReportCursor} from '../shared/report-delta.ts';
+import {reportedReceipt} from '../shared/feed-display.ts';
 import {ReportReads,reportSections,scopedReport} from './report-reads.ts';
 import {requestDeadlineMs,withModelDeadline} from './model-deadline.ts';
 import {referenceQuery} from './reference.ts';
@@ -92,7 +93,7 @@ export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined){
        course_terrain:u.tactical_state?.course_terrain,
       observed_activity:u.platform_controls?.activity??u.tactical_state?.activity??null,activity_target_track_id:u.tactical_state?.activity_target_track_id,
       observed_activity_reason:u.tactical_state?.activity_reason??null,
-     active_tasks:u.owned_tasks,active_tasks_known:u.owned_tasks_known,active_waypoint:u.platform_controls?.active_waypoint??null,
+      active_tasks:u.owned_tasks?.map(reportedReceipt),active_tasks_known:u.owned_tasks_known,active_waypoint:u.platform_controls?.active_waypoint??null,
       queued_waypoints:u.platform_controls?.waypoints??u.tactical_state?.waypoints,navigation:u.navigation,cancel_own_task:u.cancel_own_task,
       navigation_scope:u.navigation?.availability===2&&u.maximum_waypoints>=1?movementScope(u):null,
       speed_scope:u.speed?.availability===2?movementScope(u):null};return {...r,available_actions:availableActions(u,r)};}),
@@ -203,7 +204,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       }
       const commander=owners.get(u.id)??'Theater';
        return {...u,commander,...(u.flight_deck?{flight_deck:{...u.flight_deck,commander:'Theater'}}:{}),waypoint_program:program,
-         ...(modern?{native_route:raw.native_route??null,native_route_loop:raw.native_route_loop===true,can_tanker:raw.tactical_state?.can_tanker===true,
+          ...(modern?{native_route:raw.native_route??null,waypoint_queue:raw.waypoint_queue,native_route_loop:raw.native_route_loop===true,can_tanker:raw.tactical_state?.can_tanker===true,
            can_receive_fuel:raw.tactical_state?.can_receive_fuel===true,native_waypoint_options:u.navigation_scope||raw.native_route?.length?nativeWaypointOptions(raw,u):null}:{}),
         available_actions:program?[...actions,'stop_waypoint_program',...(program.phase==='holding'?['release_held_station']:[])]:actions};
     }),...storeObservations(s),recent_observed_takeoffs:takeoffReports(s),recent_observed_landings:landingReports(s),
@@ -262,7 +263,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
         if(args.link_id!==fresh().session_id)throw Error('Stale connection; read the current player report');
         return {name,reply:live.returnToStation(session,args.actor_id,name,args.link_id)};
       });
-      const response={requested:args,native_receipt:await reply};record('agent_tool','return_to_station',response,name);return result(response);
+      const response={requested:args,native_receipt:await reply};record('agent_tool','return_to_station',response,name);return result({...response,native_receipt:reportedReceipt(response.native_receipt)});
     }});
   const vertical=defineTool({name:'set_vertical_preset',description:'Use a preset_id under the matching action in vertical_presets. Actual altitude or depth is reported in feet.',parameters:obj({actor_id:str(),link_id:str(),action:oneOf(['set_height','set_depth']),preset_id:str()}),replay:'unsafe',
     execute:(a,api)=>assignedOrder(api.conversationId,'set_vertical_preset',a,name=>live.setVerticalPreset(session,a.actor_id,a.action,a.preset_id,name,a.link_id))});
@@ -271,7 +272,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
         assertControl(all,assignment?.id,args.actor_id);
       if(args.link_id!==fresh().session_id)throw Error('Stale connection; read the current player report');
       return {name,reply:live.returnToBase(session,args.actor_id,name,args.link_id)};
-    });const response={requested:args,native_receipt:await reply};record('agent_tool','return_to_base',response,name);return result(response);}});
+    });const response={requested:args,native_receipt:await reply};record('agent_tool','return_to_base',response,name);return result({...response,native_receipt:reportedReceipt(response.native_receipt)});}});
   async function assignedOrder(conversation:ConversationId,tool:string,args:{actor_id:string;link_id:string;leader_id?:string},send:(thread:string)=>Promise<Row>,describe?:(receipt:Row)=>Row,authority:'unit'|'deck'='unit'){
     const expires=Date.now()+4000,epoch=live.playEpoch;
     for(;;){
@@ -288,7 +289,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       // Wait outside the ownership lease; resolve fresh ownership and operands on admission.
       if(!dispatch){await live.waitForCommandCredit(expires-Date.now());continue;}
       const native_receipt=await dispatch.reply,response={requested:args,native_receipt,...describe?.(native_receipt)};
-      record('agent_tool',tool,{...response,actor_name:dispatch.actorName},dispatch.name);return result(response);
+      record('agent_tool',tool,{...response,actor_name:dispatch.actorName},dispatch.name);return result({...response,native_receipt:reportedReceipt(native_receipt)});
     }
   }
   const radio=defineTool({name:'radio_identify',description:'Hail 1–8 distinct current tracks, including bearing-only tracks. May disclose the caller. radio_results reports the hail outcome. Check the player plot for identification.',parameters:obj({actor_id:str(),link_id:str(),track_ids:arr(str(),{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),replay:'unsafe',
@@ -343,11 +344,14 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const routeControl={...unitArgs,program_id:str()};
   const stopRoute=defineTool({name:'stop_waypoint_program',description:'Stop future steps of the exact program. A pure wait stops immediately; any retained native waypoint needs exact cleanup.',parameters:obj(routeControl),replay:'unsafe',execute:(a,api)=>withLease(async epoch=>{const {all,assignment,name}=await scope(api.conversationId);requirePlay(epoch);if(a.link_id!==fresh().session_id||all.find(g=>g.actors.includes(a.actor_id))?.id!==assignment?.id)throw Error('Waypoint outside current assignment or connection');const r=routes.stop(api.conversationId,a.actor_id,a.program_id,a.link_id);record('agent_tool','stop_waypoint_program',{args:a,result:r},name);return result(r);})});
   const endStation=defineTool({name:'release_held_station',description:'End this unit’s final relative hold using the program’s exact retained waypoint.',parameters:obj(routeControl),replay:'unsafe',execute:(a,api)=>withLease(async epoch=>{const {name}=await scope(api.conversationId);requirePlay(epoch);const r=routes.releaseStation(api.conversationId,a.actor_id,a.program_id,a.link_id);record('agent_tool','release_held_station',{args:a,result:r},name);return result(r);})});
-  const submitRoute=defineTool({name:'plan_waypoints',description:'Queue up to eight native legs. A sonobuoy_line uses a fitted buoy on a unit-scope aircraft; its approach and individual drops count toward the eight legs. On a surface or submarine route, native_route_crosses_land rejects the plan without changing the queue. Use native_receipt.route_land_intersection (one-based leg_number and approximate first land point) to plan a detour. Use formation scope on a leader. replace_route_id changes unstarted legs. loop repeats a navigation-only circuit. Use finish: refuel on the final leg or op: refuel to request it now; both require tanker_id. The receiver must still accept orders when refuel starts; BingoFuel is too late. Other immediate movement ops: return_to_base, return_to_station, or release_route with route_id. Waypoint events notify automatically.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>assignedOrder(api.conversationId,'plan_waypoints',a,name=>{
+  const queueEdits=live.profile?.native_settings?.some((s:Row)=>s.code==='waypoint_queue_edit'&&s.known&&s.value==='leg-id-v1');
+  const queuePlacement=queueEdits?'Use edit with a waypoint_queue leg_id and placement before, after, or replace. A new unanchored attack-first plan replaces scenario waypoints.':'A leading attack appends after existing waypoints.';
+  const submitRoute=defineTool({name:'plan_waypoints',description:`Queue up to eight native legs. Use formation scope on a leader. ${queuePlacement} replace_route_id revises unstarted owned legs; release_route clears the owned route. loop repeats a navigation circuit. A sonobuoy_line includes its approach and individual drops in the leg limit. For a land refusal, native_receipt.route_land_intersection gives the leg number and first land point. Use finish: refuel on the final leg or op: refuel now with tanker_id before BingoFuel. Other movement ops: return_to_base or return_to_station.`,parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>assignedOrder(api.conversationId,'plan_waypoints',a,name=>{
     if(!nativeRoutesAvailable(live.profile))throw Error('Native waypoint planning requires the current bridge');
+    if(a.edit&&!queueEdits)throw Error('This bridge does not support waypoint queue edits');
     const s=fresh();
     if(a.op){
-      if(a.legs!==undefined||a.replace_route_id!==undefined||a.loop!==undefined||a.tanker_id!==undefined&&a.op!=='refuel')throw Error('Use a movement op or route legs, not both');
+      if(a.legs!==undefined||a.edit||a.replace_route_id!==undefined||a.loop!==undefined||a.tanker_id!==undefined&&a.op!=='refuel')throw Error('Use a movement op or route legs, not both');
       if(a.op==='release_route'){
         const unit=s.own_units.find((u:Row)=>u.actor_id===a.actor_id);
         if(!a.route_id||routes.ownsTask(a.actor_id,a.route_id)||!unit?.owned_tasks?.some((t:Row)=>t.kind===1&&t.task_id===a.route_id))throw Error('Use an exact owned route ID');
