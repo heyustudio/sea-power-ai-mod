@@ -72,11 +72,11 @@ For surface ships and submarines, the bridge samples fixed movement legs against
 | `replace_route_id` | For revisions | Exact native route task ID from `active_tasks`. Replace only unstarted owned legs, not the active leg or unrelated work. |
 | `edit` | For a change at one waypoint | Supply `legs` and `{ "placement": "before", "leg_id": "leg-3" }`. Use `before` or `after` to insert, or `replace` to substitute legs for the named waypoint. `waypoint_queue` gives execution order, IDs, source and started state. Scenario and commander legs can be replaced; other native legs can serve as anchors. For a loop, revise the circuit with `replace_route_id`. |
 | `loop` | Optional | `true` repeats two to eight absolute navigation legs after verified completion. No attacks, visual ID, relative hold, or terminal action inside a loop. |
-| `op` | Instead of `legs` | `return_to_base`, `return_to_station`, `refuel`, or `release_route`. These issue an order now. |
+| `op` | Instead of `legs` | `return_to_base`, `cancel_rtb`, `return_to_station`, `refuel`, or `release_route`. These issue an order now. |
 | `tanker_id` | For immediate `refuel` | Owned compatible airborne tanker. The receiver must advertise `refuel`; `can_receive_fuel` only describes an airborne receiver's fit. |
 | `route_id` | For `release_route` | Exact owned navigation task ID from `active_tasks`. |
 
-For example, `{ "op": "return_to_base", "actor_id": "actor-8", "link_id": "current-link" }` starts stock recovery now. A final leg with `finish: "return_to_base"` requests recovery after that leg instead. Immediate recovery and station return address one actor, not a formation. `return_to_station` replaces the addressed follower's route with a native station approach. Exact release does not recall launched weapons.
+For example, `{ "op": "return_to_base", "actor_id": "actor-8", "link_id": "current-link" }` starts stock recovery now. A final leg with `finish: "return_to_base"` requests recovery after that leg instead. Recovery blocks new routes, can reset weapons posture, and can prevent attack alignment. Use `cancel_rtb` on an aircraft advertising `can_cancel_rtb` to clear en-route recovery before the landing circuit. Check a fresh `navigation_scope` and `waypoint_queue` before replanning; cancellation itself gives no new course. `BingoFuel` is locked out. `return_to_station` replaces the addressed follower's route with a native station approach. Exact release does not recall launched weapons.
 
 ### Fields on each leg
 
@@ -86,7 +86,7 @@ For example, `{ "op": "return_to_base", "actor_id": "actor-8", "link_id": "curre
 | Leg start | `speed` | `stop`, `slow`, `half`, `standard`, `full`, `flank`, `reverse`. |
 | Absolute leg start | One of `vertical`, `altitude_ft`, `depth_ft` | Aircraft presets: `very_low`, `low`, `medium`, `high`, `very_high`, `cruise`, `ceiling`. Submarine presets: `surface`, `periscope`, `shallow`, `above_layer`, `below_layer`, `deep`, `very_deep`. Numeric altitude: 0–100,000 ft; positive-down depth: 0–10,000 ft. These are input bounds, not a promise of platform performance. |
 | Leg completion | `air_radar`, `surface_radar`, `active_sonar`, `towed_sonar`, `emcon` | Optional booleans. The four fitted sensor fields explicitly switch on or off. `emcon: true` requests native silence; `false` does not automatically enable emitters. Use explicit sensor settings for that. `towed_duration_s` is optional when deploying towed sonar: greater than 0, at most 86,400 simulated seconds. |
-| Leg completion | `posture`, `visual_track_id` | Weapons `hold`, `tight`, or `free`; optional visual identification of a current positioned track. Put sensor/posture preparation on an earlier leg if it must precede the attack. |
+| Leg completion | `posture`, `visual_track_id` | Stock weapons posture `hold`, `tight`, or `free`, without changing the surface auto-attack override; optional visual identification of a current positioned track. Put sensor/posture preparation on an earlier leg if it must precede the attack. |
 | Final leg only | `finish` | `return_to_base`, `return_to_station`, or `refuel` with `tanker_id`. Refuel must still be available at arrival; `BingoFuel` locks out new orders. An order is not observed fuel transfer. |
 | Native attack trigger | `attack` | Absolute legs only. Choose one form below. The game's attack trigger can differ from ordinary waypoint arrival. |
 
@@ -130,7 +130,7 @@ Every action uses `action.op`, `action.actor_id`, and `action.link_id`. The othe
     "op": "set_doctrine",
     "actor_id": "actor-3",
     "link_id": "current-link",
-    "value": "free"
+    "value": "free_air"
   }
 }
 ```
@@ -141,7 +141,7 @@ Every action uses `action.op`, `action.actor_id`, and `action.link_id`. The othe
 | `launch_weapon` | `weapon_id` for a supported untargeted store. |
 | `set_unit_speed` | `speed_knots`; `movement_scope: "formation"` on a leader. |
 | `set_vertical_preset` | `action`: `set_height` or `set_depth`; `preset_id`. |
-| `set_doctrine` | `value`: `hold`, `tight`, or `free`. This is weapons posture, not the inherited doctrine editor. |
+| `set_doctrine` | `value` from `doctrine_choices`: `hold`, `tight`, `free_air` (Weapons Free vs Air), or `free_air_surface` (Weapons Free vs Air and Surface). Both Free choices set native posture to Free and write a unit-level surface auto-attack override. Land units bypass that filter and do not offer `free_air`. Check `observed_doctrine` and `resolved_auto_engagement.auto_attack_surface`. |
 | `set_emcon`, `silent_running` | `state`: `on` or `off`. |
 | `set_submarine_mast` | `action`: `raise` or `lower`. |
 | `set_sensor_power` | `setting_id`; `state`: `on` or `off`. |

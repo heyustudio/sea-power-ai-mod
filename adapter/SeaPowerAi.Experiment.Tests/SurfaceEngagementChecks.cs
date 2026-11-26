@@ -222,6 +222,13 @@ namespace SeaPowerAi.Experiment.Tests
             contact.ExecutionTarget=plane;
             shot._launchPlatform=new SeaPower.Vessel();
             Check(native.TryStart(scene,actor,"track-7001",weapon,2,out var air,out _) && native.TryRelease(air,out _),"another platform's interceptor does not block this platform");
+            var ownAircraft=new SeaPower.Aircraft();
+            ownAircraft.TacticalDoctrine.AutoAttackSurface.ResolvedValue=true;
+            side._taskforceUnits.Add(ownAircraft);
+            var withAircraft=source.Capture().Observation!;native.ProjectCapabilities(withAircraft);
+            var airDoctrine=Array.Find(withAircraft.OwnUnits,u=>u.Kind==UnitKind.Aircraft)?.ResolvedAutoEngagement;
+            Check(airDoctrine?.AutoAttackSurface==true && airDoctrine.AutoUseSamsAgainstSurface==null,
+                "an owned aircraft reports its resolved surface override without ship-only settings");
         }
         private static void MainGunAndNavigation()
         {

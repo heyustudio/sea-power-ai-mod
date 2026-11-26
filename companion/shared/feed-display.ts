@@ -9,7 +9,7 @@ const actions:Record<string,string>={
   set_speed:'Set speed',set_height:'Set altitude',set_height_preset:'Set altitude',height_preset:'Set altitude',set_depth:'Set depth',depth_preset:'Set depth',
   emcon:'Set emissions control',set_emcon:'Set emissions control',release_route:'Release route',release_owned_task:'Release task',
   jam_point:'Jam area',launch_prepared_aircraft:'Authorize prepared launch',set_doctrine:'Set doctrine',
-  cease_fire:'Cease Fire',formation_cease_fire:'Formation Cease Fire',
+   cease_fire:'Cease Fire',formation_cease_fire:'Formation Cease Fire',cancel_rtb:'Cancel RTB',
 };
 export function actionLabel(id:string){const key=id.replaceAll('-','_');return actions[key]??key.replaceAll('_',' ').replace(/^./,letter=>letter.toUpperCase());}
 
@@ -40,7 +40,7 @@ const stages=['Status unknown','Received by bridge','Queued for game','Accepted 
 const outcomes:Record<string,string>={
   native_setting_order_returned_check_observation:'Setting sent',native_speed_order_returned_not_motion_proof:'Speed ordered',
   native_prepared_launch_authorized_not_airborne:'Launch authorized',native_aircraft_launch_queued_not_airborne:'Launch queued',
-  native_recovery_ordered_not_landed:'Recovery ordered',native_station_ordered_not_on_station:'Return to station ordered',
+   native_recovery_ordered_not_landed:'Recovery ordered',native_rtb_cancel_requested_check_observation:'RTB cancellation requested',native_station_ordered_not_on_station:'Return to station ordered',
   native_cease_fire_order_returned_check_observation:'Cease Fire ordered',native_chaff_order_returned_check_observation:'Chaff ordered',
   native_contact_request_admitted_not_launch:'Engagement accepted',native_contact_request_pending_not_launch:'Engagement pending',
   native_point_request_admitted_not_launch:'Engagement accepted',native_point_request_pending_not_launch:'Engagement pending',

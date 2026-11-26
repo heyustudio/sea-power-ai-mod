@@ -25,6 +25,7 @@ test('intact formation receives native waypoint plans and separate immediate act
   const bridge=await fixtureBridge(live,dir);
   const members=['leader','wing'],point={latitude_deg:4,longitude_deg:5},area={latitude_deg:4,longitude_deg:6};
   const unit=(actor_id:string,index:number)=>({actor_id,kind:1,formation_control:index===0?2:3,navigation:{availability:2},maximum_waypoints:1,speed:{availability:index===0?2:1},
+    resolved_auto_engagement:{auto_attack_surface:false},
     tactical_state:{formation_id:'formation-1',formation_leader_id:'leader',following_formation:false,
       native_actions:['set_doctrine','return_to_station','cease_fire',...(index===0?['formation_cease_fire']:[])]},
     surface_weapons:{known:true,remaining_request_budget:4,entries:[{weapon_id:'weapon-1',available_rounds:4}]}});
@@ -54,7 +55,7 @@ test('intact formation receives native waypoint plans and separate immediate act
          if(text)landReceipt=JSON.parse(text.text).native_receipt;
          return tool('plan',{actor_id:'leader',link_id:'link',movement_scope:'formation',legs:[{point},{point:area}]});
        }
-       case 2:return tool('act',{action:{op:'set_doctrine',actor_id:'wing',link_id:'link',value:'free'}});
+       case 2:return tool('act',{action:{op:'set_doctrine',actor_id:'wing',link_id:'link',value:'free_air'}});
        case 3:return tool('plan',{op:'return_to_station',actor_id:'wing',link_id:'link'});
        case 4:return tool('act',{action:{op:'set_formation_mode',actor_id:'leader',link_id:'link',mode:'synchronized'}});
        case 5:return tool('plan',{op:'release_route',actor_id:'leader',link_id:'link',route_id:'route-1'});
@@ -86,7 +87,7 @@ test('intact formation receives native waypoint plans and separate immediate act
     const detour=await nextCommand();
     assert.equal(landReceipt?.reason_code,'native_route_crosses_land');assert.deepEqual(landReceipt?.route_land_intersection,intersection);
     await bridge.receipt({...detour,stage:3,task_id:'route-1',reason_code:'native_route_queued'});
-    const action=await nextCommand();assert.equal(action.actor_id,'wing');assert.equal(action.setting_id,'set-doctrine');assert.equal(action.route_legs,undefined);
+    const action=await nextCommand();assert.equal(action.actor_id,'wing');assert.equal(action.setting_id,'set-doctrine');assert.equal(action.setting_value,'free_air');assert.equal(action.route_legs,undefined);
     await bridge.receipt({...action,stage:8,reason_code:'native_setting_order_returned_check_observation'});
     const station=await nextCommand();assert.equal(station.actor_id,'wing');assert.equal(station.setting_id,'return-to-station');
     await bridge.receipt({...station,stage:8,reason_code:'native_station_ordered_not_on_station'});

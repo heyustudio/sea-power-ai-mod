@@ -22,7 +22,7 @@ test('only the current bridge revision gets an offer, before either side attache
   await mkdir(opponent,{recursive:true});await writeFile(join(parent,'preview'),'briefing\nFixture\n\n');
   const ticket='b'.repeat(32);
   assert.ok(opposing.configureOpponent(true,'Opposing orders.'));
-  for(const [live,dir,ready] of [[player,parent,ticket],[opposing,opponent,`${ticket}\ncompanion-0`]] as const){
+  for(const [live,dir,ready] of [[player,parent,ticket],[opposing,opponent,`${ticket}\ncompanion-1`]] as const){
     await writeFile(join(dir,'ready'),ready);
     assert.equal(await live.scan(),false);
     assert.equal(live.state.error,'bridge_revision_mismatch');assert.equal(live.state.session,undefined);assert.equal(live.snapshot,undefined);

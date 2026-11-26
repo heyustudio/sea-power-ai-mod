@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';
+import type {Message} from '@earendil-works/pi-ai';
 import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';
 import {defaults} from '../shared/settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
@@ -46,4 +47,40 @@ test('delegated aircraft requests stock recovery once and observes its own landi
     assert.deepEqual(reports.map(r=>[r.snapshot_sequence,r.recent_observed_landings.map((e:Row)=>e.actor_id)]),[[1,[]],[3,[]],[4,[sibling]],[5,[sibling,plane]]]);
     t.diagnostic('Unavailable destination: 0 commands. Eligible aircraft: 1 RTB receipt at snapshot 3. Absent aircraft at 4: no landing. Actor-specific landing observed at 5.');
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+});
+
+test('cancel RTB requires an advertised recovery and waits for navigation to reopen',{timeout:10000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-cancel-rtb-')),live=new LiveSession(dir,dir);
+  const bridge=await fixtureBridge(live,dir);let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
+  t.after(async()=>{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});});
+  const actor_id='plane',link_id='recovery-link',point={latitude_deg:50,longitude_deg:3};
+  const frame=(seq:number,activity:string,canCancel=false,canNavigate=false)=>({session_id:link_id,scene_generation:1,
+    execution_profile_id:'fixture-profile',snapshot_sequence:seq,simulation_s:seq,simulation_rate:1,contacts:[],own_units:[
+      {actor_id,kind:3,navigation:{availability:canNavigate?2:1},maximum_waypoints:canNavigate?1:0,
+        tactical_state:{activity,native_actions:canCancel?['cancel_rtb']:[]}}]});
+  await bridge.observation(frame(1,'BingoFuel'));live.playEnabled=true;
+  const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+  const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
+  const cancel=()=>call('plan',{op:'cancel_rtb',actor_id,link_id}),route=()=>call('plan',{actor_id,link_id,legs:[{point}]});
+  const errors:unknown[]=[];
+  const refused=(result:Message|undefined)=>{
+    if(result?.role==='toolResult'&&result.isError)errors.push(result.content);
+  };
+  fake.setResponses([
+    cancel,
+    async context=>{refused(context.messages.at(-1));await bridge.observation(frame(2,'ReturnToBase',true));return call('read_player_report',{actor_ids:[actor_id],section:'movement'});},
+    cancel,
+    route, // The cancel receipt doesn't reopen navigation on the still-current observation.
+    async context=>{refused(context.messages.at(-1));await bridge.observation(frame(3,'Default',false,true));return route();},
+    fauxAssistantMessage('New route queued.'),
+  ]);
+  const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
+  theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Cancel recovery and resume navigation.','cancel-rtb-fixture');
+  const cancelOrder=await bridge.command();assert.deepEqual([cancelOrder.setting_id,cancelOrder.setting_value,cancelOrder.source_snapshot_sequence],['cancel-rtb','start',2]);
+  await bridge.receipt({...cancelOrder,stage:8,reason_code:'native_rtb_cancel_requested_check_observation'});
+  const newRoute=await bridge.command();assert.deepEqual([newRoute.route_legs,newRoute.source_snapshot_sequence],[[{point}],3]);
+  await bridge.receipt({...newRoute,stage:3,task_id:'route-1',reason_code:'native_route_queued'});await done;
+  assert.equal(errors.length,2);assert.match(JSON.stringify(errors[0]),/cannot currently cancel RTB/);assert.match(JSON.stringify(errors[1]),/Waypoint unavailable/);
+  const returning=live.chat.find(l=>l.text==='read_player_report')?.data?.result.own_units[0];
+  assert.equal(returning?.can_cancel_rtb,true);assert.equal(returning?.navigation_scope,null);
 });

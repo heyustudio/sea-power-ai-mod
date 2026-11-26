@@ -74,6 +74,7 @@ test('a delegated Pi group inherits a native route and sees all units without ga
       assert.ok(!instructions.includes('A later preview.')&&!instructions.includes('Changed preview.'));
       assert.match(instructions,/Use delegate_analysis for route planning and timing estimates that benefit from calculation\./);
       assert.match(instructions,/Use contact_info when identification matters\./);
+      assert.match(instructions,/Order close visual identification only when the risk is acceptable\. Otherwise rely on attack force's own sensors to identify and engage in the same run\./);
       assert.match(instructions,/clearly fast \(>500 kts\) alone or moving in formation at any speed/);
     }
     const theaterInstructions=roleInputs.get(defaults.theater.model)!,taskInstructions=roleInputs.get(defaults.subagents.model)!;
@@ -334,8 +335,8 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
     assert.match(roleInputs.get(defaults.theater.model)??'',/On an event-only turn, intervene only if Theater needs to make a decision/);
     assert.match(roleInputs.get(defaults.subagents.model)??'',/On an event-only turn, keep your current plan unless the new facts warrant a change/);
     for(const input of roleInputs.values()){
-      assert.match(input,/prefer Weapons Free on the appropriate assigned ship or combat aircraft/);
-      assert.match(input,/return units you switched to Tight when the aircraft threat passes/);
+      assert.match(input,/prefer Weapons Free vs Air \(free_air\) where advertised/);
+      assert.match(input,/Let the game auto-engage the threat, then return units to Tight when the threat passes/);
     }
     const arrival={sequence:5,kind:'waypoint_arrived',actor_id:'A',task_id:'route-1',simulation_s:40};
     const promptCount=live.chat.filter(l=>l.event==='agent_prompt').length;
