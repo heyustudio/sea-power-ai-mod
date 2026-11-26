@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using SeaPowerAi.Contracts;
 
 namespace SeaPowerAi.Adapter.Core;
@@ -10,6 +11,26 @@ public sealed partial class NativeSurfaceNavigation
 {
     private readonly NativeRouteBinding? routeBinding;
     private readonly NativeRouteTerrain? routeTerrain;
+    public Func<object,bool> IsScenarioWaypoint {private get;set;}=_=>false;
+    private readonly ConditionalWeakTable<object,string> waypointIds=new ConditionalWeakTable<object,string>();
+    private long nextWaypoint;
+    private string LegId(object task)=>waypointIds.GetValue(task,_=>"leg-"+(++nextWaypoint).ToString(CultureInfo.InvariantCulture));
+    private QueuedWaypoint[]? WaypointQueue(object actor)
+    {
+        var nativeRoot=root.Read(actor);if(nativeRoot==null||!ReferenceEquals(rootActor.Read(nativeRoot),actor)||(bool)graphDestroyed.Read(nativeRoot)!)return null;
+        var links=RootConnections(nativeRoot);var queue=new QueuedWaypoint[links.Count];
+        for(int i=0;i<links.Count;i++){
+            var task=TaskAt(links,i);if(task==null||!baseObject.DeclaringType!.IsInstanceOfType(task)||!ReferenceEquals(baseObject.GetValue(task),actor))return null;
+            bool relative=platformMovement!.IsRelative(task),attack=routeBinding!.IsAttack(task);
+            if(!relative&&!attack&&task.GetType()!=waypointType)return null;
+            bool ours=plannedTasks.TryGetValue(task,out var work);
+            queue[i]=new QueuedWaypoint {LegId=LegId(task),Source=ours?"commander":IsScenarioWaypoint(task)?"scenario":"native",
+                Kind=relative?"relative":attack?"attack":"navigate",Started=Status(task)=="Running"||ours&&work.Leg.Started,
+                Point=!relative&&point.Read(task) is object p?source.Point(p):null};
+        }
+        return queue;
+    }
+    internal QueuedWaypoint[]? CurrentWaypointQueue(long scene,string actorId)=>source.ResolveControlledActor(scene,actorId) is object actor?WaypointQueue(actor):null;
     private readonly Dictionary<string,QueuedRoute> nativeRoutes=new Dictionary<string,QueuedRoute>(StringComparer.Ordinal);
     private readonly Dictionary<object,(QueuedRoute Route,QueuedLeg Leg)> plannedTasks=new Dictionary<object,(QueuedRoute,QueuedLeg)>(NativePlayerObservationSource.IdentityComparer.Instance);
     private sealed class QueuedRoute
@@ -233,13 +254,46 @@ public sealed partial class NativeSurfaceNavigation
         item.Root=nativeRoot!;
         var links=RootConnections(item.Root);
         var pending=previous==null ? new List<QueuedLeg>() : PresentLegs(previous);
-        // Keep a running leg. Replace only our not-yet-started suffix by exact task identity.
-        var replaceable=pending.FindAll(x=>!x.Started && Status(x.Task)=="Resting");
-        foreach (var leg in pending) if (!replaceable.Contains(leg)) item.Legs.Add(leg);
+        bool edit=command.AnchorLegId!=null;
+        bool replaceScenario=!edit&&previous==null&&legs.Length>0&&legs[0].Attack!=null;
+        var remove=new List<object>();int insertion=0;
+        if(edit){
+            if(previous?.Loop!=null){reason="revise_loop_as_route";return false;}
+            if(previous!=null && ((bool)manual.Read(actor)! || !(bool)controllable.Read(actor)! || !(bool)hasControl.Read(actor)! || !platformMovement!.Ready(actor)))
+            {reason="native_route_not_editable";return false;}
+            int anchor=-1;
+            for(int i=0;i<links.Count;i++)if(TaskAt(links,i) is object task && waypointIds.TryGetValue(task,out var id)&&id==command.AnchorLegId){anchor=i;break;}
+            if(anchor<0){reason="waypoint_anchor_changed";return false;}
+            var selected=TaskAt(links,anchor)!;insertion=anchor+(command.Placement=="after"?1:0);
+            if(command.Placement=="before" && Status(selected)=="Running" && !IsScenarioWaypoint(selected) && !plannedTasks.ContainsKey(selected))
+            {reason="native_active_leg_not_editable";return false;}
+            if(insertion==0 && Preflight(actor,out _,true)!=null){reason="native_active_leg_not_editable";return false;}
+            if(command.Placement=="replace"){
+                if(!pending.Exists(l=>ReferenceEquals(l.Task,selected))&&!IsScenarioWaypoint(selected)){reason="waypoint_not_editable";return false;}
+                if(routeBinding.IsAttack(selected)&&routeBinding.Triggered(selected)){reason="waypoint_already_triggered";return false;}
+                remove.Add(selected);
+            }
+        }else if(replaceScenario){
+            for(int i=0;i<links.Count;i++){
+                var task=TaskAt(links,i)!;
+                if(!IsScenarioWaypoint(task)){reason="existing_route_requires_anchor";return false;}
+                remove.Add(task);
+            }
+            // Stage after the old route; delete its exact tasks only once every new leg exists.
+            insertion=links.Count;
+        }else{
+            foreach(var leg in pending){
+                if(!leg.Started&&Status(leg.Task)=="Resting")remove.Add(leg.Task);
+                else insertion=IndexOf(links,leg.Task)+1;
+            }
+        }
+        foreach(var leg in pending)if(!remove.Contains(leg.Task))item.Legs.Add(leg);
+        int split=item.Legs.FindIndex(l=>IndexOf(links,l.Task)>=insertion);if(split<0)split=item.Legs.Count;
+        var suffix=item.Legs.GetRange(split,item.Legs.Count-split);item.Legs.RemoveRange(split,suffix.Count);
         bool keepHold=item.Legs.Exists(x=>!x.Finished&&(x.Order.Relative?.HoldStation==true || x.Order.Finish!=null));
-        if (legs.Length+item.Legs.Count>ContractValidation.MaximumWaypoints || links.Count-replaceable.Count+legs.Length>MaximumRootConnections ||
-            (keepHold && legs.Length>0)) {reason="native_route_capacity_or_terminal_leg";return false;}
-        if (previous!=null && legs.Length>0 && item.Legs.Count>0 &&
+        if (legs.Length+item.Legs.Count+suffix.Count>ContractValidation.MaximumWaypoints || links.Count+legs.Length>MaximumRootConnections ||
+            (keepHold&&legs.Length>0) || (suffix.Count>0&&(legs[legs.Length-1].Finish!=null||legs[legs.Length-1].Relative?.HoldStation==true))) {reason="native_route_capacity_or_terminal_leg";return false;}
+        if (previous!=null && legs.Length>0 && (item.Legs.Count>0||suffix.Count>0) &&
             (!ReferenceEquals(previous.Formation,item.Formation) || previous.FormationScope!=item.FormationScope ||
              !(previous.Roster==null ? item.Roster==null : item.Roster!=null && previous.Roster.SetEquals(item.Roster))))
         {reason="native_running_leg_scope_changed";return false;}
@@ -283,7 +337,7 @@ public sealed partial class NativeSurfaceNavigation
                         {
                             remaining=onBoard;
                             for (int j=0;j<links.Count;j++)
-                                if (TaskAt(links,j) is object existing && !replaceable.Exists(x=>ReferenceEquals(x.Task,existing)))
+                                if (TaskAt(links,j) is object existing && !remove.Contains(existing))
                                     remaining-=routeBinding.PendingDrops(existing,ammo!);
                         }
                         remaining-=attack.Rounds.Value;
@@ -300,15 +354,7 @@ public sealed partial class NativeSurfaceNavigation
         {
             object? FixedDestination(object? task)=>task!=null && (task.GetType()==waypointType || routeBinding.IsAttack(task))
                 ? routeBinding.WaypointPosition(task) : null;
-            object? origin=item.Legs.Count>0 ? FixedDestination(item.Legs[item.Legs.Count-1].Task) : routeTerrain.Position(actor);
-            // A leading attack appends after retained stock work, unlike an ordinary first leg.
-            if (item.Legs.Count==0 && legs[0].Attack!=null)
-                for (int i=links.Count-1;i>=0;i--)
-                {
-                    var task=TaskAt(links,i);
-                    if (replaceable.Exists(leg=>ReferenceEquals(leg.Task,task))) continue;
-                    origin=FixedDestination(task);break;
-                }
+            object? origin=insertion>0&&!replaceScenario?FixedDestination(TaskAt(links,insertion-1)):routeTerrain.Position(actor);
             for (int i=0;i<prepared.Count;i++)
             {
                 var destination=prepared[i].Absolute;
@@ -318,32 +364,30 @@ public sealed partial class NativeSurfaceNavigation
             }
             if (command.RouteLoop && routeTerrain.FirstLand(origin,prepared[0].Absolute!) is GeoPoint closure)
             {land=new RouteLandIntersection {LegNumber=1,Point=closure};reason="native_route_crosses_land";return false;}
+            if(edit){
+                int next=insertion+(command.Placement=="replace"?1:0);
+                if(next<links.Count && FixedDestination(TaskAt(links,next)) is object end && routeTerrain.FirstLand(origin,end)!=null)
+                {reason="waypoint_edit_exit_crosses_land";return false;}
+            }
         }
 
         item.Id=previous?.Id??"route-"+(++nextTask).ToString(CultureInfo.InvariantCulture);
-        if (previous!=null && !RemoveLegs(previous,replaceable,out reason)) return false;
-        if (previous!=null) ForgetRoute(previous);
-        if (legs.Length==0 && item.Legs.Count==0) {taskId=item.Id;reason="native_route_future_cleared";return true;}
-        nativeRoutes[command.ActorId]=item;taskId=item.Id;
-        foreach (var leg in item.Legs) plannedTasks[leg.Task]=(item,leg);
+        object? after=insertion==0?null:TaskAt(links,insertion-1);
+        var staged=new List<QueuedLeg>();
         foreach (var p in prepared)
         {
-            object? task=null;int index=0,countBefore=links.Count;
-            object? after=item.Legs.Count==0?null:item.Legs[item.Legs.Count-1].Task;
-            // Insert the plan before unrelated queued work, leaving a running owned leg alone on revision.
+            object? task=null;int index=after==null?0:IndexOf(links,after)+1,countBefore=links.Count;
             try
             {
                 if (p.Leg.Attack!=null)
                 {
-                    if (after==null && links.Count>0)
-                    {
-                        // Native attack insertion can only append or insert after an anchor. A new
-                        // route starting with attack must not jump ahead of existing scenario orders.
-                        after=TaskAt(links,links.Count-1);index=links.Count;
-                    }
-                    else if (after!=null) index=IndexOf(links,after)+1;
                     task=routeBinding.Attack(actor,after,p.Absolute!,p.TargetPoint!,p.Target,p.Ammo!,p.Leg.Attack,item.FormationScope);
                     if (task==null) throw new InvalidOperationException("native_attack_waypoint_refused");
+                    if(after==null&&countBefore>0){
+                        if(IndexOf(links,task)!=countBefore)throw new InvalidOperationException("native_attack_waypoint_position");
+                        delete.Invoke(item.Root,new[]{task});if(IndexOf(links,task)>=0)throw new InvalidOperationException("native_attack_waypoint_move");
+                        add.Invoke(item.Root,new[]{task});
+                    }
                 }
                 else
                 {
@@ -363,25 +407,37 @@ public sealed partial class NativeSurfaceNavigation
                     InitializeLeg(task,actor,p.Leg,p.Visual);
                 }
                 if (!ReferenceEquals(TaskAt(links,index),task)) throw new InvalidOperationException("native_route_insertion_unconfirmed");
-                TrackLeg(item,new QueuedLeg {Task=task,Order=p.Leg,Anchor=p.Anchor,Target=p.Target});
+                staged.Add(new QueuedLeg {Task=task,Order=p.Leg,Anchor=p.Anchor,Target=p.Target});after=task;
             }
             catch (Exception ex) when (!(ex is OutOfMemoryException))
             {
                 // Stock insertion may succeed before a view-model notification throws.
-                if (links.Count==countBefore+1 && index>=0 && index<links.Count && TaskAt(links,index) is object candidate &&
-                    (ReferenceEquals(candidate,task) || (task==null && routeBinding.IsAttack(candidate) && !KnownTask(item,candidate) &&
-                        ReferenceEquals(baseObject.GetValue(candidate),actor))))
-                    TrackLeg(item,new QueuedLeg {Task=candidate,Order=p.Leg,Anchor=p.Anchor,Target=p.Target});
-                item.Interrupted=true;reason="native_route_partial_admission";
-                if (StopRoute(item,out _)) taskId="";
+                if(task==null&&p.Leg.Attack!=null&&links.Count==countBefore+1){
+                    var candidate=TaskAt(links,after==null?countBefore:index);
+                    if(candidate!=null&&routeBinding.IsAttack(candidate)&&ReferenceEquals(baseObject.GetValue(candidate),actor))task=candidate;
+                }
+                if(task!=null&&IndexOf(links,task)>=0)staged.Add(new QueuedLeg{Task=task,Order=p.Leg});
+                reason="native_route_partial_admission";RollbackStaged(item,previous,staged,ref taskId);
                 return false;
             }
         }
+        var retiring=remove.ConvertAll(t=>pending.Find(l=>ReferenceEquals(l.Task,t))??new QueuedLeg {Task=t});
+        if(!RemoveLegs(item,retiring,out _)){
+            bool changed=remove.Exists(t=>IndexOf(links,t)<0);
+            RollbackStaged(item,previous,staged,ref taskId);
+            reason=changed?"native_route_partially_replaced":"native_route_edit_failed";
+            if(changed&&previous!=null){previous.Interrupted=true;taskId=previous.Id;}
+            return false;
+        }
+        if(previous!=null)ForgetRoute(previous);
+        item.Legs.AddRange(staged);item.Legs.AddRange(suffix);taskId=item.Id;
+        if(item.Legs.Count==0){reason="native_route_future_cleared";return true;}
+        nativeRoutes[item.ActorId]=item;foreach(var leg in item.Legs)plannedTasks[leg.Task]=(item,leg);
         try
         {
             // Stock move-to publishes CommandPosition after inserting the first leg. The
             // aircraft's exact Loitering -> Default predicate needs it to leave orbit.
-            if(previous==null && AircraftLoitering(actor) && commandPosition.Read(actor)==null &&
+            if((previous==null||edit) && AircraftLoitering(actor) && commandPosition.Read(actor)==null &&
                 item.Legs.Count>0 && ReferenceEquals(TaskAt(links,0),item.Legs[0].Task) &&
                 routeBinding.WaypointPosition(item.Legs[0].Task) is object destination)
                 commandPosition.Write(actor,destination);
@@ -393,7 +449,17 @@ public sealed partial class NativeSurfaceNavigation
         }
         catch (Exception ex) when (!(ex is OutOfMemoryException))
         {item.Interrupted=true;reason="native_independent_maneuver_unconfirmed";if (StopRoute(item,out _)) taskId="";return false;}
-        reason=previous==null?"native_route_queued":"native_route_future_revised";return true;
+        reason=edit?"native_waypoint_edited":previous==null?"native_route_queued":"native_route_future_revised";return true;
+    }
+
+    private void RollbackStaged(QueuedRoute item,QueuedRoute? previous,List<QueuedLeg> staged,ref string taskId)
+    {
+        // Keep the original registry until all insertions succeed. A native notification can throw after insertion.
+        item.Unconfirmed=false;
+        if(RemoveLegs(item,staged,out _))return;
+        var retained=previous??item;retained.Interrupted=true;
+        foreach(var leg in staged)if(IndexOf(RootConnections(item.Root),leg.Task)>=0)TrackLeg(retained,leg);
+        nativeRoutes[item.ActorId]=retained;taskId=retained.Id;
     }
 
     private object MakePoint(GeoPoint p,double feet=0)=>makePoint.Invoke(new object[]{p.LatitudeDegrees,p.LongitudeDegrees,feet==0?0d:routeBinding!.Height(feet)});
@@ -455,7 +521,6 @@ public sealed partial class NativeSurfaceNavigation
     private int IndexOf(IList links,object task)
     {for(int i=0;i<links.Count;i++) if(ReferenceEquals(TaskAt(links,i),task))return i;return -1;}
     private string Status(object task)=>Convert.ToString(status.Read(task),CultureInfo.InvariantCulture)??"";
-    private static bool KnownTask(QueuedRoute r,object task)=>r.Legs.Exists(l=>ReferenceEquals(l.Task,task));
     private List<QueuedLeg> PresentLegs(QueuedRoute r)
     {
         if(!SameRoot(r))return new List<QueuedLeg>();
@@ -472,7 +537,7 @@ public sealed partial class NativeSurfaceNavigation
     {
         if (Status(leg.Task)!="Running") return true;
         object? current=commandPosition.Read(r.Authority.Actor);
-        return current==null || PointMatches(current,leg.Anchor!=null?platformMovement!.LastRelativePosition.Read(leg.Task):point.Read(leg.Task));
+        return current==null || PointMatches(current,platformMovement!.IsRelative(leg.Task)?platformMovement.LastRelativePosition.Read(leg.Task):point.Read(leg.Task));
     }
     private bool RemoveLegs(QueuedRoute r,List<QueuedLeg> legs,out string reason)
     {

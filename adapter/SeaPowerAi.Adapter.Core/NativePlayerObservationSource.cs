@@ -235,12 +235,18 @@ public sealed class NativePlayerObservationSource
     }
     private bool BelongsTo(object actor,object taskforce)=>actorTaskforce==null ? (bool)isOwn.Read(actor)! : ReferenceEquals(actorTaskforce.Read(actor),taskforce);
 
+    // Saving is a loading gate, not the lifetime of an attached companion. Exit/unload
+    // stops the link before graph teardown. Never extend this latch across a side/plot change.
+    private bool SceneReady(object? current)=>current!=null && ((bool)ready.Read()! ||
+        companionIdentity!=null && ReferenceEquals(current,activeSide) && activePlot!=null && ReferenceEquals(plot.Read(current),activePlot) &&
+        Convert.ToInt32(side.Read(current),CultureInfo.InvariantCulture)==lastSide && Number(sim.Read())>=lastSimulation && (long)tick.Read()!>=lastTick);
+
     // Internal actuator lookup. Recheck live side authority rather than trusting a retained DTO.
     internal object? ResolveControlledActor(long sceneGeneration,string actorId)
     {
         AssertThread();
         object? current=CurrentTaskforce();
-        if (sceneGeneration!=generation || activeSide==null || !ReferenceEquals(current,activeSide) || !(bool)ready.Read()! ||
+        if (sceneGeneration!=generation || activeSide==null || !ReferenceEquals(current,activeSide) || !SceneReady(current) ||
             !ReferenceEquals(plot.Read(current),activePlot) || !ReferenceEquals(plotSide.Read(activePlot),current) || Convert.ToInt32(side.Read(current),CultureInfo.InvariantCulture)!=lastSide ||
             (bool)reactiveBool.Read(enemyControl.Read())! || Number(sim.Read())<lastSimulation || (long)tick.Read()!<lastTick) return null;
         var registry=(IList)units.Read(current)!;
@@ -293,7 +299,7 @@ public sealed class NativePlayerObservationSource
     internal bool TryResolveCurrentReportedVehicle(long scene,string trackId,out object? reportedVehicle)
     {
         AssertThread();reportedVehicle=null;
-        if (scene!=generation || activeSide==null || !ReferenceEquals(CurrentTaskforce(),activeSide) || !(bool)ready.Read()! ||
+        if (scene!=generation || activeSide==null || !ReferenceEquals(CurrentTaskforce(),activeSide) || !SceneReady(activeSide) ||
             !reportedContacts.TryGetValue(trackId,out object vehicle) || !ReferenceEquals(trackTable.Read(vehicle),activePlot) ||
             !ReferenceEquals(trackSide.Read(vehicle),activeSide) || (bool)self.Read(vehicle)! || !(bool)reactive.Read(vehicle)! || !(bool)visible.Invoke(vehicle,null)!) return false;
         if ("track-"+((int)this.trackId.Read(vehicle)!).ToString(CultureInfo.InvariantCulture)!=trackId) return false;
@@ -306,7 +312,7 @@ public sealed class NativePlayerObservationSource
     }
 
     internal object? ControlledSide => activeSide!=null && ReferenceEquals(activeSide,CurrentTaskforce()) ? activeSide : null;
-    internal bool IsCurrentTerrainScene(long scene)=>scene==generation && ControlledSide!=null && (bool)ready.Read()!;
+    internal bool IsCurrentTerrainScene(long scene)=>scene==generation && SceneReady(ControlledSide);
     public string? CinemaActorId(object actor)=>CurrentOwnActorId(actor);
     public string? CinemaTrackId(object? vehicle)=>AdmittedTrackId(vehicle);
     // Presentation receives the map entry; only the game's normal selection handler resolves its 3D subject.
@@ -323,7 +329,7 @@ public sealed class NativePlayerObservationSource
     public bool SamePausedPicture()
     {
         AssertThread();var current=CurrentTaskforce();
-        return current!=null && ReferenceEquals(current,activeSide) && (bool)ready.Read()! &&
+        return current!=null && ReferenceEquals(current,activeSide) && SceneReady(current) &&
             ReferenceEquals(plot.Read(current),activePlot) && ReferenceEquals(plotSide.Read(activePlot),current) &&
             Convert.ToInt32(side.Read(current),CultureInfo.InvariantCulture)==lastSide && !(bool)reactiveBool.Read(enemyControl.Read())! &&
             CurrentSimulationRate==0 && Number(sim.Read())==lastSimulation && (long)tick.Read()! == lastTick;
@@ -355,7 +361,7 @@ public sealed class NativePlayerObservationSource
         // Observation faults may invalidate handles while accepted native work still exists.
         // Only this pre-retained exact resource can be cleaned up, and only while fresh native
         // player/side/registry authority still agrees. No stale commander admission is restored.
-        if (!ReferenceEquals(current,authority.Side) || !(bool)ready.Read()! ||
+        if (!ReferenceEquals(current,authority.Side) || !SceneReady(current) ||
             Convert.ToInt32(side.Read(current),CultureInfo.InvariantCulture)!=authority.SideValue || (bool)reactiveBool.Read(enemyControl.Read())!) return false;
         var registry=(IList)units.Read(current)!;
         if (registry.Count>ContractValidation.MaximumOwnUnits) return false;
@@ -432,7 +438,7 @@ public sealed class NativePlayerObservationSource
     private PlayerCapture Read(ref string phase,ref string? subject)
     {
         object? current=CurrentTaskforce();
-        if (current==null || !(bool)ready.Read()!)
+        if (current==null || !SceneReady(current))
         {companionIdentity?.Invalidate();Clear();return new PlayerCapture(CaptureState.Waiting,"mission_unavailable",generation);}
         if ((bool)reactiveBool.Read(enemyControl.Read())!) throw new CaptureInvariant("enemy_control_enabled");
         object currentPlot=plot.Read(current) ?? throw new CaptureInvariant("missing_player_plot");
@@ -480,6 +486,7 @@ public sealed class NativePlayerObservationSource
                 if (ownedPlatform)
                 {
                     settings.Add(new NativeSetting{Code="native_route",Known=true,Value="waypoint-v1"});
+                    settings.Add(new NativeSetting{Code="waypoint_queue_edit",Known=true,Value="leg-id-v1"});
                     settings.Add(new NativeSetting{Code="command_max_simulation_rate",Known=true,Value=maximumCommandRate.ToString(CultureInfo.InvariantCulture)});
                     if(IsOpposing)settings.Add(new NativeSetting{Code="opponent_assignment",Known=true,Value="companion-taskforce-formation-deck"});
                 }

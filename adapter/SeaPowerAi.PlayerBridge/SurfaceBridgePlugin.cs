@@ -16,7 +16,7 @@ using SeaPowerAi.Contracts;
 namespace SeaPowerAi.PlayerBridge;
 
 /// <summary>Separately armed independent-surface bridge. No model, auto install/load/exit, AI gates or speed commands.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.12.0")]
+[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.12.1")]
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     private readonly Stopwatch lifetime=new Stopwatch();
@@ -397,6 +397,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 captureMissionBriefing:briefing,surfaceEngagementMode:engagementMode,enableRadioIdentification:radioEnabled,
                  companionIdentity:companionRoot!=null?channel.Identity:null,maximumCommandRate:maximumSimulationRate,opposing:channel.Opposing);
             link.Navigation=new NativeSurfaceNavigation(game,link.Source,requireExplicitSelection:true);
+            link.Navigation.IsScenarioWaypoint=ScenarioWaypoints.Contains;
             link.Engagement=engagementMode==null ? null : new NativeSurfaceEngagement(game,link.Source,observeNativeEngagements:companionRoot!=null);
             link.Radio=radioEnabled&&!channel.Opposing ? new NativeRadioIdentification(game,link.Source) : null;
             link.Controls=ownedPlatform ? new NativePlatformControls(game,link.Source) : null;

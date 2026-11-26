@@ -10,7 +10,15 @@ import {LiveSession} from '../host/live.ts';
 import {openTheater,type ChatLine} from '../host/theater.ts';
 import {defaults} from '../shared/settings.ts';
 import {MissionEvents} from '../host/mission-events.ts';
+import {routeCommand} from '../host/native-route.ts';
 import type {Row} from '../shared/replay.ts';
+
+test('an anchored edit cites the reported leg and current owned route; a retired ID cannot fall back to append',()=>{
+  const point={latitude_deg:4,longitude_deg:5},unit={actor_id:'A',owned_tasks:[{kind:1,task_id:'route-1'}],waypoint_queue:[{leg_id:'leg-3',source:'scenario'}]};
+  const request={actor_id:'A',link_id:'wire',edit:{placement:'before' as const,leg_id:'leg-3'},legs:[{point}]};
+  const s={own_units:[unit]};assert.deepEqual(routeCommand(s,request),{kind:1,navigation_policy:1,anchor_leg_id:'leg-3',placement:'before',target_task_id:'route-1',route_legs:[{point}]});
+  unit.waypoint_queue=[];assert.throws(()=>routeCommand(s,request),/no longer in reported queue/);
+});
 
 test('intact formation receives native waypoint plans and separate immediate actions',{timeout:8000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-native-route-')),live=new LiveSession(dir,dir);

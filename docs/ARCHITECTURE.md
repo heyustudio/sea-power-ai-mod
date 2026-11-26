@@ -14,6 +14,8 @@ Sea Power under Proton  ↔  C# bridge  ↔  local TypeScript host  ↔  browser
 
 ## Pauses and mission messages
 
+A scored victory or defeat keeps the recording and side links open. On **Continue**, the existing commanders receive the resumed picture. `IsSavingAllowed` gates initial attachment; once attached, the same side, plot and monotonic clock retain the session. `BeginAcceptedExit` and `DoUnload` stop command processing before teardown. A replaced scene or side still invalidates the link.
+
 The bridge publishes the pause edge on each attached side. While the clock and scene are unchanged, it skips the full observation and serialization. A new report, native event, applied command, local input or changed clock can refresh the picture. The transport worker continues to handle disconnects, stop requests and reference answers without new snapshots.
 
 The player link supplies the current **Player AI** toggle as soon as it authenticates, before the first live observation. On build 261116 the relevant UI paths are:

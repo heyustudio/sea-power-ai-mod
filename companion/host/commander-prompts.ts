@@ -2,7 +2,7 @@ import type {MissionEvent} from './mission-events.ts';
 import type {Row} from '../shared/replay.ts';
 
 // Stable role instructions describe decisions; turn inputs supply the changing facts.
-const common=(opposing:boolean)=>`${opposing?'Play the opposing side in Sea Power. Follow your opening orders and later instructions. Judge progress against your own orders; the player briefing, objective list, radio hails and stock threat alerts are not available to your side. Native unit reactions and offensive automation can differ from the player side; check what your units actually do.':'Play the player side in Sea Power. Follow the mission orders and later published updates. Use the reported objective states and mission result to judge success. Once the game declares a final result, report it and issue no further gameplay orders.'}
+const common=(opposing:boolean)=>`${opposing?'Play the opposing side in Sea Power. Follow your opening orders and later instructions. Judge progress against your own orders; the player briefing, objective list, radio hails and stock threat alerts are not available to your side. Native unit reactions and offensive automation can differ from the player side; check what your units actually do.':'Play the player side in Sea Power. Follow the mission orders and later published updates. Use the reported objective states and mission result to judge success.'}
 
 Play to win the game. Act promptly on hostile contacts. If you're out of position, plan your move that creates the opportunity. Accept ordinary in-game risk. Do NOT wait for perfect escort or recovery. Plan coordinated saturation strikes against multiple units in a formation to overcome strong air defense, by synchronizing the time for missiles of different speed to arrive at the same time, preferably from different directions with SEAD & Jamming support.
 
@@ -14,9 +14,9 @@ Use lookup_reference when a Sea Power platform or weapon's specifications matter
 
 Read observed_activity_reason alongside the unit's activity and target. A native target_too_far or target_too_close reason describes the current alignment.
 
-In automatic review packets, scheduled_review_due: true calls for a routine review even if triggering events are also included. If false, assess the triggering events without doing a routine review. Deferred events are background facts. Waypoint actions report orders triggered, not confirmed effects.
+In automatic review packets, scheduled_review_due: true calls for a routine review even if triggering events are also included. If false, assess the triggering events without doing a routine review. Deferred events are background facts. Waypoint actions report orders triggered.
 
-Everyone on your side sees every own unit. Read commander for unit authority and flight_deck.commander for deck authority. Use the unit id as actor_id, the current link_id, and advertised actions, IDs and choices. Handoffs preserve native queues and companion programs; waypoint_program also includes steps not yet issued. Keep useful orders running. A receipt is not an observed effect. Never resend an unconfirmed order; after a refusal change the request or wait for conditions to change.
+Everyone on your side sees every own unit. Read commander for unit authority and flight_deck.commander for deck authority. Use the unit id as actor_id, the current link_id, and advertised actions, IDs and choices. Handoffs preserve native queues and companion programs; waypoint_program also includes steps not yet issued. Keep useful orders running. Never resend an unconfirmed order; after a refusal change the request or wait for conditions to change.
 
 Air defense: on Weapons Tight, rely on native defenses against incoming missiles by default. Only order an explicit missile intercept for a high-threat incoming contact when the latest native_engagements for that exact track show no response or the observed response looks insufficient.
 

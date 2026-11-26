@@ -88,6 +88,20 @@ namespace SeaPowerAi.Experiment.Tests
             broker.Retain(latest,1004);command.ObjectiveGeneration=latest.ObjectiveGeneration;command.SourceSnapshotSequence=latest.SnapshotSequence;
             Check(broker.Submit(ContractJson.Encode(command),1005).ReasonCode=="command_id_conflict" && !broker.ApplyNext(1006),
                 "objective revisions preserve idempotency history rather than permitting old-ID reissue");
+            foreach(bool victory in new[]{true,false}){
+                SeaPower.SaveLoadManager.IsSavingAllowed=true;liveGoal.Completed=false;liveGoal.Failed=false;
+                var companion=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"continue",allowSurfaceCommands:true,capturePlayerObjectives:true,
+                    companionIdentity:new CompanionMatchIdentity(),surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode);
+                var opening=companion.Capture().Observation!;var nav=new NativeSurfaceNavigation(Assembly.GetExecutingAssembly(),companion,true);
+                Check(nav.TrySelectOwnedPlatform(opening,(_,_)=>true),"attached to loaded scenario");
+                liveGoal.Completed=victory;liveGoal.Failed=!victory;SeaPower.GameTime.Paused=true;SeaPower.SaveLoadManager.IsSavingAllowed=false;
+                var scored=companion.Capture().Observation!;Check(scored.SimulationRate==0 && scored.SceneGeneration==opening.SceneGeneration &&
+                    scored.PlayerObjectives!.Entries[0].State==(victory?PlayerObjectiveState.Completed:PlayerObjectiveState.Failed),"result dialog stays on the same scene");
+                SeaPower.GameTime.Paused=false;var continued=companion.Capture().Observation!;nav.ProjectCapabilities(continued);
+                Check(continued.SessionId==opening.SessionId&&continued.OwnUnits[0].ActorId==opening.OwnUnits[0].ActorId&&continued.OwnUnits[0].Navigation.Availability==Availability.Eligible,"Continue retains identities and command authority");
+                Check(companion.Invalidate("scene_changed").SceneGeneration>opening.SceneGeneration&&companion.Capture().State==CaptureState.Waiting,"unload clears the attached session");
+            }
+            SeaPower.SaveLoadManager.IsSavingAllowed=true;
             Console.WriteLine("Player-objective invariants passed: "+assertions+" (authored hidden-text/default-status poison; no game/model).");
         }
         private sealed class CountOnly : IList

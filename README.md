@@ -34,7 +34,7 @@ Open the local URL printed in the terminal (normally <http://127.0.0.1:34731/>).
 
 With Sea Power closed, open **Live**, choose a stock scenario, and select **Launch scenario**. Use **Open game menu** if you prefer to choose the mission in-game. For a custom Steam library, start the companion with `SEA_POWER_GAME_DIR` set.
 
-With **Player AI** on, the companion gives you 30 seconds to read the opening briefing or an informational mission popup, then acknowledges it and continues play. You can dismiss it sooner. Manual pauses, menus and mission-end choices stay under your control. With **Player AI** off, press **Play** on the opening briefing yourself.
+With **Player AI** on, the companion gives you 30 seconds to read the opening briefing or an informational mission popup, then acknowledges it and continues play. You can dismiss it sooner. Manual pauses, menus and mission-end choices stay under your control. Choose **Continue** after victory or defeat to keep playing and recording the same match; exiting the scenario ends the link. With **Player AI** off, press **Play** on the opening briefing yourself.
 
 Turn on **Opponent AI** in the scenario picker to see stock missions with prepared opposing orders. Turn off **Player AI** to play against the AI, or leave it on to watch both commanders. No opposing orders need to be typed for these missions. The normal stock list is unchanged when the filter is off, and Sea Power still decides the result.
 

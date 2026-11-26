@@ -107,6 +107,16 @@ public sealed class NativeWaypointAttack : StrictMessage
 }
 
 [DataContract]
+public sealed class QueuedWaypoint : StrictMessage
+{
+    [DataMember(Name="leg_id",IsRequired=true)] public string LegId {get;set;}="";
+    [DataMember(Name="source",IsRequired=true)] public string Source {get;set;}="";
+    [DataMember(Name="started",EmitDefaultValue=false)] public bool Started {get;set;}
+    [DataMember(Name="point",EmitDefaultValue=false)] public GeoPoint? Point {get;set;}
+    [DataMember(Name="kind",IsRequired=true)] public string Kind {get;set;}="";
+}
+
+[DataContract]
 public sealed class CommandEnvelope : StampedMessage
 {
     [DataMember(Name = "command_id", IsRequired = true)] public string CommandId { get; set; } = "";
@@ -122,6 +132,8 @@ public sealed class CommandEnvelope : StampedMessage
     [DataMember(Name = "waypoints", EmitDefaultValue = false)] public GeoPoint[]? Waypoints { get; set; }
     [DataMember(Name="route_legs",EmitDefaultValue=false)] public NativeRouteLeg[]? RouteLegs {get;set;}
     [DataMember(Name="route_loop",EmitDefaultValue=false)] public bool RouteLoop {get;set;}
+    [DataMember(Name="anchor_leg_id",EmitDefaultValue=false)] public string? AnchorLegId {get;set;}
+    [DataMember(Name="placement",EmitDefaultValue=false)] public string? Placement {get;set;}
     [DataMember(Name="formation_roster",EmitDefaultValue=false)] public string[]? FormationRoster {get;set;}
     [DataMember(Name="target_formation_roster",EmitDefaultValue=false)] public string[]? TargetFormationRoster {get;set;}
     [DataMember(Name="target_actor_id",EmitDefaultValue=false)] public string? TargetActorId {get;set;}
@@ -176,6 +188,7 @@ public sealed class OwnUnitObservation : StrictMessage
     [DataMember(Name="tactical_state",EmitDefaultValue=false)] public UnitTacticalState? TacticalState {get;set;}
     [DataMember(Name="native_route",EmitDefaultValue=false)] public NativeRouteLeg[]? NativeRoute {get;set;}
     [DataMember(Name="native_route_loop",EmitDefaultValue=false)] public bool NativeRouteLoop {get;set;}
+    [DataMember(Name="waypoint_queue",EmitDefaultValue=false)] public QueuedWaypoint[]? WaypointQueue {get;set;}
     [DataMember(Name="native_waypoint_sensors",EmitDefaultValue=false)] public string[]? NativeWaypointSensors {get;set;}
     [DataMember(Name = "position", EmitDefaultValue = false)] public GeoPoint? Position { get; set; }
     // Magnitude of the signed native unit velocity; absent if unavailable.
@@ -390,6 +403,7 @@ public sealed class CommandFeedback : StampedMessage
     [DataMember(Name="radio_identification",EmitDefaultValue=false)] public RadioIdentificationResult? RadioIdentification {get;set;}
     [DataMember(Name="radio_identifications",EmitDefaultValue=false)] public RadioIdentificationResult[]? RadioIdentifications {get;set;}
     [DataMember(Name="route_land_intersection",EmitDefaultValue=false)] public RouteLandIntersection? RouteLandIntersection {get;set;}
+    [DataMember(Name="waypoint_queue",EmitDefaultValue=false)] public QueuedWaypoint[]? WaypointQueue {get;set;}
     [DataMember(Name = "stage", IsRequired = true)] public FeedbackStage Stage { get; set; }
     [DataMember(Name = "movement_owner", IsRequired = true)] public MovementOwner MovementOwner { get; set; }
     [DataMember(Name = "simulation_s", IsRequired = true)] public double SimulationSeconds { get; set; }

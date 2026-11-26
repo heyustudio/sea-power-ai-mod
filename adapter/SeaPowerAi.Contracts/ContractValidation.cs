@@ -99,6 +99,14 @@ public static class ContractValidation
             (a.TrackId!=null ? Token(a.TrackId) && a.Point==null : Point(a.Point));
     }
 
+    private static bool ValidQueue(QueuedWaypoint[]? queue)
+    {
+        if(queue==null)return true;
+        var ids=new HashSet<string>(StringComparer.Ordinal);
+        return queue.Length<=64&&Array.TrueForAll(queue,w=>w!=null&&w.ExtensionData==null&&Token(w.LegId)&&ids.Add(w.LegId)&&
+            w.Source is ("scenario" or "native" or "commander") && w.Kind is ("navigate" or "relative" or "attack") && (w.Point==null||Point(w.Point)));
+    }
+
     public static bool Capability(Availability availability, CapabilityReason reason)
     {
         switch (availability)
@@ -282,6 +290,8 @@ public static class ContractValidation
         if(command.RouteLoop&&command.RouteLegs==null || command.TargetFormationRoster!=null&&!combineFormation ||
             (combineFormation||refuel ? !Token(command.TargetActorId)||command.TargetActorId==command.ActorId||!context.ControlledActorIds.Contains(command.TargetActorId!) : command.TargetActorId!=null))return "unexpected_body";
         if (command.RouteLegs==null && command.FormationRoster!=null && !formationOrder || command.RouteLegs!=null && command.Kind!=CommandKind.Navigate) return "unexpected_body";
+        if ((command.AnchorLegId!=null || command.Placement!=null) && (command.RouteLegs==null || command.RouteLegs.Length==0 || command.RouteLoop ||
+            !Token(command.AnchorLegId) || command.Placement is not ("before" or "after" or "replace"))) return "invalid_waypoint_edit";
         if (command.FormationRoster is string[] roster)
         {
             var ids=new HashSet<string>(StringComparer.Ordinal);
@@ -432,6 +442,7 @@ public static class ContractValidation
         if (error != null) return error;
         if (!Token(feedback.CommandId) || !Token(feedback.ActorId) || !Token(feedback.ReasonCode)) return "invalid_identity";
         if (feedback.TaskId != null && !Token(feedback.TaskId)) return "invalid_task_identity";
+        if(!ValidQueue(feedback.WaypointQueue))return "invalid_waypoint_queue";
         if (!Finite(feedback.SimulationSeconds) || feedback.SimulationSeconds < 0 || feedback.Stage == FeedbackStage.Unknown ||
             !Enum.IsDefined(typeof(FeedbackStage), feedback.Stage) || !Enum.IsDefined(typeof(MovementOwner), feedback.MovementOwner)) return "invalid_feedback_state";
         if (feedback.RouteLandIntersection!=null || feedback.ReasonCode=="native_route_crosses_land")
@@ -545,6 +556,7 @@ public static class ContractValidation
                         (s.MinimumDeployKnots is double low && s.MaximumDeployKnots is double high && low>high)) return "invalid_platform_setting";
             }
             if(unit.NativeRoute is NativeRouteLeg[] route && (route.Length>MaximumWaypoints || Array.Exists(route,leg=>!RouteLeg(leg,unit.ActorId)))) return "invalid_native_route";
+            if(!ValidQueue(unit.WaypointQueue))return "invalid_waypoint_queue";
             if (unit.EngageEstimate!=null && Eligible(unit.EngageEstimate) && (unit.SurfaceWeapons==null || !unit.SurfaceWeapons.Known || unit.SurfaceWeapons.RemainingRequestBudget==0)) return "unavailable_engagement_inventory";
             if (unit.EngageContact!=null && Eligible(unit.EngageContact) && (unit.SurfaceWeapons==null || !unit.SurfaceWeapons.Known || unit.SurfaceWeapons.RemainingRequestBudget==0)) return "unavailable_engagement_inventory";
             if (unit.Position != null && !Point(unit.Position)) return "invalid_own_position";

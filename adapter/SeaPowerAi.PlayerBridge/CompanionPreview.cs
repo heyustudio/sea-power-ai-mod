@@ -42,6 +42,7 @@ internal sealed class CompanionPreview
         harmony.Patch(unload,prefix:new HarmonyMethod(typeof(CompanionPreview),nameof(BeforeUnload)));
         harmony.Patch(unloaded,postfix:new HarmonyMethod(typeof(CompanionPreview),nameof(AfterUnload)));
         Briefings.Start(harmony);
+        ScenarioWaypoints.Start(harmony);
     }
     internal void Stop(){if(started){Briefings.Stop();current=null;harmony.UnpatchSelf();}}
     private static void Selection(object? __0)=>current?.Read(__0,"selected");

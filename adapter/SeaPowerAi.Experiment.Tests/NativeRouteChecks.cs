@@ -22,6 +22,7 @@ internal static class NativeRouteChecks
             surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode,companionIdentity:new CompanionMatchIdentity());
         var nav=new NativeSurfaceNavigation(game,source,true);var stores=new NativeSurfaceEngagement(game,source);var controls=new NativePlatformControls(game,source);
         Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,(_,_)=>true),"formation profile armed");
+        nav.IsScenarioWaypoint=task=>ReferenceEquals(task,old);
         var broker=new SurfaceCommandBroker(nav,stores,controls:controls);long wall=1000;
         ObservationEnvelope Capture()
         {
@@ -54,9 +55,19 @@ internal static class NativeRouteChecks
         var revise=SurfaceCommandBrokerChecks.Command(s,"route-revise");revise.Waypoints=null;revise.MovementScope=MovementScope.Formation;
         revise.FormationRoster=new[]{leader,member};revise.TargetTaskId=accepted.TaskId;revise.RouteLegs=new[]{new NativeRouteLeg {Point=next,Attack=attack}};
         Check(Apply(revise).Stage==FeedbackStage.TaskAdmitted && ReferenceEquals(Task(0),approach) && ReferenceEquals(Task(2),old) &&
-            nav.AllowPlannedWaypointAttack(Task(1)),"revision retains running approach and replaces only the owned suffix");
+             nav.AllowPlannedWaypointAttack(Task(1)),"revision retains running approach and replaces only the owned suffix");
+        var priorAttack=Task(1);s=Capture();var queue=s.OwnUnits[0].WaypointQueue!;
+        Check(queue.Length==3&&queue[0].Started&&queue[2].Source=="scenario"&&queue[1].Kind=="attack","combined queue identifies exact native and owned legs");
+        revise.CommandId="insert-before-middle";revise.SourceSnapshotSequence=s.SnapshotSequence;revise.Placement="before";revise.AnchorLegId=queue[1].LegId;
+        revise.RouteLegs=new[]{new NativeRouteLeg{Point=next}};var edited=Apply(revise);var inserted=Task(1);
+        Check(edited.WaypointQueue?.Length==4 && ReferenceEquals(Task(0),approach)&&ReferenceEquals(Task(2),priorAttack)&&ReferenceEquals(Task(3),old),"insert in the middle preserves running prefix and suffix identity");
+        revise.CommandId="replace-middle";revise.Placement="replace";revise.AnchorLegId=edited.WaypointQueue![1].LegId;
+        Check(Apply(revise).Stage==FeedbackStage.TaskAdmitted&&!ReferenceEquals(Task(1),inserted)&&ReferenceEquals(Task(2),priorAttack),"replace just the named leg");
+        revise.CommandId="stale-middle";Check(Apply(revise).ReasonCode=="waypoint_anchor_changed"&&ReferenceEquals(Task(2),priorAttack),"retired leg ID cannot silently retarget");
+        revise.CommandId="insert-after";revise.Placement="after";revise.AnchorLegId=queue[0].LegId;
+        Check(Apply(revise).WaypointQueue?.Length==5 && ReferenceEquals(Task(0),approach)&&ReferenceEquals(Task(3),priorAttack),"insert after active waypoint");
         var newcomer=new SeaPower.Vessel{Formation=group};group.Stations.Add(new SeaPower.Station{UnitObject=newcomer});
-        Check(!nav.AllowPlannedWaypointAttack(Task(1)),"pending formation attack cannot enlist an unadmitted new member");
+        Check(!nav.AllowPlannedWaypointAttack(priorAttack),"pending formation attack cannot enlist an unadmitted new member");
         Check(broker.PollNative() && broker.TryTakeFeedback(out var stopped) && stopped!.Stage==FeedbackStage.Interrupted &&
             ship._userRoot.outConnections.Count==1 && ReferenceEquals(Task(0),old),"interruption cancels only the exact owned legs");
 
@@ -72,14 +83,21 @@ internal static class NativeRouteChecks
 
         s=Capture();var finish=SurfaceCommandBrokerChecks.Command(s,"route-finish");finish.Waypoints=null;
         finish.RouteLegs=new[]{new NativeRouteLeg{Point=point,Attack=new NativeWaypointAttack{Point=next,Radius=5}},new NativeRouteLeg{Point=next}};
-        var queuedFinish=Apply(finish);var auto=(SeaPower.AttackAtWaypoint)Task(1);var continuation=Task(2);
+        nav.IsScenarioWaypoint=_=>false;
+        Check(Apply(finish).ReasonCode=="existing_route_requires_anchor"&&ReferenceEquals(Task(0),old),"unanchored replacement cannot remove an unrelated manual route");
+        nav.IsScenarioWaypoint=t=>ReferenceEquals(t,old);finish.CommandId="replace-scenario";
+        var previousQueue=Capture().OwnUnits[0].WaypointQueue!;
+        ship._userRoot.ThrowAfterAdd=true;Check(Apply(finish).Stage==FeedbackStage.Rejected&&ship._userRoot.outConnections.Count==1&&ReferenceEquals(Task(0),old),"failed native factory preserves the inherited route");
+        ship._userRoot.ThrowAfterAdd=false;finish.CommandId="replace-scenario-retry";
+        var queuedFinish=Apply(finish);var auto=(SeaPower.AttackAtWaypoint)Task(0);var continuation=Task(1);
+        Check(queuedFinish.WaypointQueue?.Length==2&&queuedFinish.WaypointQueue[0].Source=="commander"&&previousQueue[0].Source=="scenario","attack-first plan replaces the scenario route");
         auto._isEngageTriggered=true;
         Check(nav.ObservePlannedWaypointFinish(auto,false)==queuedFinish.TaskId && !auto.FormationAttack,"single unit supports native attack; the native trigger is not ordinary arrival");
-        ship._userRoot.outConnections.RemoveAt(1);
+        ship._userRoot.outConnections.RemoveAt(0);
         Check(nav.ObservePlannedWaypointFinish(continuation,true)==queuedFinish.TaskId,"ordinary arrivals identify their exact route");
-        ship._userRoot.outConnections.RemoveAt(1);
+        ship._userRoot.outConnections.RemoveAt(0);
         Check(broker.PollNative()&&broker.TryTakeFeedback(out var completed)&&completed!.Stage==FeedbackStage.Completed &&
-            completed.ReasonCode=="native_route_finished_not_effect_proof"&&ReferenceEquals(Task(0),old),"completed native route leaves external work and does not assert a shot");
+            completed.ReasonCode=="native_route_finished_not_effect_proof"&&ship._userRoot.outConnections.Count==0,"superseded scenario route does not resume");
         var combined=Capture();var unit=combined.OwnUnits[0];
         unit.PlatformControls!.Waypoints=new GeoPoint[9];Array.Fill(unit.PlatformControls.Waypoints,point);
         Check(ContractValidation.Observation(combined,true)==null &&

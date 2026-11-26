@@ -37,14 +37,25 @@ export function orderSummary(c:Row,contactName?:(id:string)=>string|undefined){
 
 const stages=['Status unknown','Received by bridge','Queued for game','Accepted by game','Native task running','Applied','Effect observed','Interrupted','Order completed','Cancelled','Rejected','Expired'];
 const outcomes:Record<string,string>={
-  native_setting_order_returned_check_observation:'Setting sent; check the next observation',native_speed_order_returned_not_motion_proof:'Speed ordered; movement not confirmed',
-  native_prepared_launch_authorized_not_airborne:'Launch authorized; not yet airborne',native_aircraft_launch_queued_not_airborne:'Launch queued; not yet airborne',
-  native_recovery_ordered_not_landed:'Recovery ordered; landing not confirmed',native_station_ordered_not_on_station:'Return to station ordered; arrival not confirmed',
-  native_cease_fire_order_returned_check_observation:'Cease Fire ordered; check the next observation',
-  native_contact_request_admitted_not_launch:'Engagement accepted; launch not confirmed',native_contact_request_pending_not_launch:'Engagement pending; launch not confirmed',
-  native_request_handed_off_not_launch_proof:'Handed off to game; launch not confirmed',native_route_absent_unconfirmed:'Route ended; completion not confirmed',
-  native_route_finished_not_effect_proof:'Route finished; waypoint effects not confirmed',exact_native_route_absence_confirmed:'Route cleared',
+  native_setting_order_returned_check_observation:'Setting sent',native_speed_order_returned_not_motion_proof:'Speed ordered',
+  native_prepared_launch_authorized_not_airborne:'Launch authorized',native_aircraft_launch_queued_not_airborne:'Launch queued',
+  native_recovery_ordered_not_landed:'Recovery ordered',native_station_ordered_not_on_station:'Return to station ordered',
+  native_cease_fire_order_returned_check_observation:'Cease Fire ordered',native_chaff_order_returned_check_observation:'Chaff ordered',
+  native_contact_request_admitted_not_launch:'Engagement accepted',native_contact_request_pending_not_launch:'Engagement pending',
+  native_point_request_admitted_not_launch:'Engagement accepted',native_point_request_pending_not_launch:'Engagement pending',
+  native_gun_request_pending_not_fire_proof:'Gun order pending',native_gun_mount_active_not_effect_proof:'Gun mount active',
+  native_salvo_processed_not_launch_proof:'Salvo processed',native_salvo_processed_request_released_not_launch_proof:'Salvo processed',
+  native_point_request_absent_not_launch_proof:'Engagement left queue',exact_point_request_absent_handoff_may_continue:'Engagement released',
+  native_request_handed_off_not_launch_proof:'Handed off to game',native_route_absent_unconfirmed:'Route left queue',
+  native_route_finished_not_effect_proof:'Route finished',exact_native_route_absence_confirmed:'Route cleared',native_sonobuoy_route_finished_not_deployment_proof:'Route finished',
+  native_waypoint_edited:'Waypoint queue updated',native_route_future_revised:'Future legs revised',native_route_queued:'Route queued',
+  native_route_future_cleared:'Future legs cleared',native_running_not_actuator_proof:'Task running',owned_task_absent_not_completion_proof:'Task left queue',
   worker_checked_not_applied:'Queued for game',
-  unsupported_time_compression:'Not applied; time compression exceeded the bridge limit',
+  unsupported_time_compression:'Time compression exceeded bridge limit',
 };
 export function receiptLabel(row:Row){return outcomes[row.reason_code]??stages[row.stage]??'Bridge update';}
+// Keep native diagnostics in the recording. Present routine outcomes as events to commanders.
+export function reportedReceipt(row:Row){
+  if(!Object.hasOwn(outcomes,row.reason_code))return row;
+  const {reason_code,...rest}=row;return {...rest,event:outcomes[reason_code]};
+}
