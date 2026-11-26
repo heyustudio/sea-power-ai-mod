@@ -1,8 +1,11 @@
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {once} from 'node:events';
+import {setTimeout as delay} from 'node:timers/promises';
 import {BACKGROUND_CONTEXT as ctx,withCancel} from '@earendil-works/chord/context';
 import type {Models} from '@earendil-works/pi-ai/models';
-import {Harness,createRegistry,defineTool,defineExtension,hook,CompactionTask,AgentDoc,AssistantEntry,LiveDoc,configure,defineDoc,type ConversationId,type Conversation,type AgentChange,type Submission,type EntryId,type LiveState as PiLiveState} from '@earendil-works/pi-durable';
+import {isRetryableAssistantError} from '@earendil-works/pi-ai/utils/retry';
+import {Harness,createRegistry,defineTool,defineExtension,hook,GenerationTask,CompactionTask,AgentDoc,AssistantEntry,LiveDoc,configure,defineDoc,type ConversationId,type Conversation,type AgentChange,type Submission,type EntryId,type LiveState as PiLiveState} from '@earendil-works/pi-durable';
 import {openNodeSqliteStorage} from '@earendil-works/pi-durable/storage/sqlite/node';
 import {createCodemodeExtension} from '@earendil-works/pi-durable/codemode';
 import {CodemodeSandbox} from '@earendil-works/pi-codemode';
@@ -23,6 +26,8 @@ import {canCancelAction,canMarkContact,canVisualIdentify,contactInfo,contactsByT
 import {canRadioIdentify,radioBatchLimit,radioResult} from './radio.ts';
 import {targetOrder,storeDeployment,storeReport,storeObservations,type NativeOrder} from './native-orders.ts';
 import {ReportCursor} from '../shared/report-delta.ts';
+import {ReportReads,reportSections,scopedReport} from './report-reads.ts';
+import {requestDeadlineMs,withModelDeadline} from './model-deadline.ts';
 import {referenceQuery} from './reference.ts';
 import {analysisPolicy,openingMarker,reviewPrompt,taskPolicy,theaterPolicy} from './commander-prompts.ts';
 import {analysisJobs,workerOwner} from './analysis-worker.ts';
@@ -94,7 +99,8 @@ export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined){
     reported_contacts:snapshot.contacts.length,contacts:contactsByTrack(snapshot.contacts,motion),
    recent_contact_events:snapshot.battlefield_events?.filter((e:Row)=>e.kind==='contact_destroyed'&&e.track_id)??null};}
 
-export async function openTheater(live:LiveSession,data:string,models:Models,provider:string,settings:Settings,session:string,wallSeconds=()=>performance.now()/1000){
+const defaultTiming={deadlineMs:requestDeadlineMs,delayedMs:30_000,backoffMs:2000};
+export async function openTheater(live:LiveSession,data:string,models:Models,provider:string,settings:Settings,session:string,wallSeconds=()=>performance.now()/1000,timing=defaultTiming){
   const link=live.snapshot?.session_id,openingEpoch=live.playEpoch;
   const theaterInstructions=theaterPolicy(live.opposing),taskInstructions=(name:string)=>taskPolicy(name,live.opposing);
   const fresh=()=>{if(live.state.session!==session||!live.snapshot||live.snapshot.session_id!==link)throw Error('Match is no longer attached');return live.snapshot;};
@@ -154,7 +160,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       if(stopped)return;
       // A fast settlement can outrun the live-doc watch. A terminal input with an entry was placed.
       if(final.type==='input')finishPlacement(final.entry!=null?'placed':'not placed');
-      if(final.status!=='done'||final.type!=='input'){record('agent_failure',`Turn ended: ${final.status}`,meta(),thread);return;}
+      if(final.status!=='done'||final.type!=='input'){record('agent_failure',`Turn ended: ${final.status==='unanswered'?final.reason:final.status}`,meta(),thread);return;}
       const answer=await c.commit(tx=>tx.entry(AssistantEntry,final.answer),ctx);
       if(stopped||lastAnswer.get(c.id)===final.answer)return;
       lastAnswer.set(c.id,final.answer);
@@ -163,11 +169,11 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     }catch{if(!stopped)record('agent_failure','Turn interrupted',meta(),thread);}
     finally{settleTurn(c.id);}
   }
-  async function deliver(c:Conversation,thread:string,text:string,id:string,sender:string,epoch:number,details?:{triggers?:MissionEvent[];scheduled?:boolean;placed?:()=>void}){
+  async function deliver(c:Conversation,thread:string,text:string,id:string,sender:string,epoch:number,details?:{triggers?:MissionEvent[];scheduled?:boolean;placed?:()=>void;recover?:boolean}){
     const context=requirePlay(epoch);fresh();
     inFlight.set(c.id,(inFlight.get(c.id)??0)+1);
     try{
-      const admissionPending=c.submit({type:'input',requestId:id,content:text,whenBusy:'followUp'},context);
+      const admissionPending=c.submit({type:'input',requestId:id,content:text,whenBusy:details?.recover?'steer':'followUp'},context);
       admitting.add(admissionPending);
       let submitted:Submission;try{submitted=await admissionPending;}finally{admitting.delete(admissionPending);}
       const admission=await submitted.status(ctx);
@@ -205,20 +211,25 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       battlefield_events_degraded:s.battlefield_events_degraded??false,
        assignments:Object.fromEntries(all.map(({name,actors,order})=>[name,{actors,order}])),play_enabled:live.playEnabled,command_rate_limit:live.commandRateLimit,unconfirmed_orders:live.unconfirmedOrders()};
   }
-  const inspect=defineTool({name:'read_player_report',description:'Full current picture, with own_units as rows. Aircraft fuel_range is a stock estimate; recovery_margin already budgets fuel for recovery. Resets your report cursor at snapshot_sequence. Use only to recover context or inspect the whole side.',parameters:obj({}),replay:'safe',
-    execute:(_,api)=>withLease(async epoch=>{const {all,name,worker}=await readScope(api.conversationId);requirePlay(epoch);const s=fresh(),packet=sharedReport(s,all);
-      reportChanges(api.conversationId,s,all,undefined,packet);if(!worker)record('agent_tool','read_player_report',{result:packet},name);return result(packet);})});
+  const reads=new ReportReads<ConversationId>();
+  const readScopeKey=(s:Row)=>JSON.stringify([s.session_id,s.scene_generation,s.execution_profile_id]);
+  const inspect=defineTool({name:'read_player_report',description:'Inspect your side. Select actor_ids and/or a section for a scoped read without moving your report cursor. With no arguments a complete read resets your cursor. For report_page, call with page_token: next_page until null; concatenate json_fragment strings before parsing. Pages share one observation. Aircraft recovery_margin already budgets fuel for recovery.',parameters:obj({actor_ids:opt(arr(str({maxLength:64}),{minItems:1,maxItems:16,uniqueItems:true})),section:opt(oneOf(reportSections)),page_token:opt(str({maxLength:64}))}),replay:'safe',
+    execute:({actor_ids,section,page_token},api)=>withLease(async epoch=>{const id=api.conversationId,{all,name,worker}=await readScope(id);requirePlay(epoch);const s=fresh(),key=readScopeKey(s);
+      let packet:Row;
+      if(page_token){if(actor_ids||section)throw Error('Use page_token alone');packet=reads.next(id,key,page_token);}
+      else{const shared=sharedReport(s,all);packet=actor_ids||section?reads.start(id,key,s,scopedReport(shared,actor_ids,section)):
+        reads.start(id,key,s,shared,prepareReport(id,s,all,undefined,shared).placed);}
+      if(!worker)record('agent_tool','read_player_report',{result:packet},name);return result(packet);})});
   const cursors=new Map<ConversationId,ReportCursor>();
   function prepareReport(id:ConversationId,s:Row,all:Assignment[],since?:number,report=sharedReport(s,all)){
     const {own_units,snapshot_sequence,simulation_s,...shared}=report;
     const previous=cursors.get(id),c=previous?.fork()??new ReportCursor();
-    const packet=c.next(JSON.stringify([s.session_id,s.scene_generation,s.execution_profile_id]),snapshot_sequence,simulation_s,{...shared,units:Object.fromEntries(own_units.map((u:Row)=>[u.id,u]))},since);
+    const packet=c.next(readScopeKey(s),snapshot_sequence,simulation_s,{...shared,units:Object.fromEntries(own_units.map((u:Row)=>[u.id,u]))},since);
     // A withdrawn follow-up never became part of the recipient's picture.
     return {packet,placed:()=>{if(cursors.get(id)===previous)cursors.set(id,c);}};
   }
-  function reportChanges(...args:Parameters<typeof prepareReport>){const update=prepareReport(...args);update.placed();return update.packet;}
-  const changes=defineTool({name:'read_player_changes',description:'Use the last battlefield report’s snapshot_sequence as since. Omit since (or supply a missing base) for a baseline. Baselines and deltas key units by id.',parameters:obj({since:opt(num())}),replay:'safe',
-    execute:({since},api)=>withLease(async epoch=>{const {all,name,worker}=await readScope(api.conversationId);requirePlay(epoch);const packet=reportChanges(api.conversationId,fresh(),all,since);
+  const changes=defineTool({name:'read_player_changes',description:'Use the last battlefield report’s snapshot_sequence as since. Omit since (or supply a missing base) for a baseline. Baselines and deltas key units by id. Continue report_page results with read_player_report(page_token: next_page).',parameters:obj({since:opt(num())}),replay:'safe',
+    execute:({since},api)=>withLease(async epoch=>{const id=api.conversationId,{all,name,worker}=await readScope(id);requirePlay(epoch);const s=fresh(),update=prepareReport(id,s,all,since),packet=reads.start(id,readScopeKey(s),s,update.packet,update.placed);
       if(!worker)record('agent_tool','read_player_changes',{result:packet},name);return result(packet);})});
   const inspectContact=defineTool({name:'contact_info',description:'Inspect one current track on your side by track_id: detected signatures, sensor reports and ages, uncertainty, and history. Signatures are accumulated evidence.',parameters:obj({track_id:str()}),replay:'safe',
      execute:async({track_id},api)=>{const {name,worker}=await readScope(api.conversationId),s=fresh();
@@ -355,13 +366,21 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),routeCommand(s,{...a,legs:a.legs},formationMembers(s,a.actor_id)));
   })});
   function syncHandoffs(before:Assignment[],after:Assignment[]){
-    for(const group of before)if(!after.some(g=>g.id===group.id)){clock.forget(group.id);cursors.delete(group.id);eventCursors.delete(group.id);}
+    for(const group of before)if(!after.some(g=>g.id===group.id)){clock.forget(group.id);cursors.delete(group.id);eventCursors.delete(group.id);reads.forget(group.id);forgetRequest(group.id);}
     for(const actor of new Set([...before,...after].flatMap(g=>g.actors))){
       const next=after.find(g=>g.actors.includes(actor));routes.handoff(actor,next?.id??root.id,next?.name??'Theater');
     }
     publishOwnership(after);
   }
   function publishOwnership(roster:Assignment[]){live.reportOwnership(session,Object.fromEntries(roster.flatMap(g=>g.actors.map(id=>[id,g.name]))));}
+  function pendingAlerts(s:Row,roster:Assignment[],group?:Assignment){
+    const actors=new Set(group?group.actors:roster.flatMap(g=>g.actors));
+    const owns=(id:string)=>group?actors.has(id):!actors.has(id);
+    const watch=modern&&group?new Set<string>(s.own_units.filter((u:Row)=>owns(u.actor_id)).flatMap((u:Row)=>
+      (u.native_route??[]).flatMap((l:Row)=>[l.attack?.track_id,l.visual_track_id].filter(Boolean)))):undefined;
+    const cursor=eventCursors.get(group?.id??root.id)??0;
+    return {cursor,...missionEvents.pending(cursor,owns,!group,watch)};
+  }
   async function notify(group:Assignment,text:string,key:string,epoch:number,placed?:()=>void){
     try{if(!playing(epoch))return;const c=await harness.conversation(group.id,ctx);if(c)await deliver(c,group.name,text,key,'Theater',epoch,{placed});}
     catch{if(playing(epoch))record('agent_failure','Assignment was transferred, but the prompt could not be delivered',undefined,group.name);}
@@ -455,13 +474,65 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       return {summary:'Local context recovery: older history could not be summarized. On the first turn after recovery, call read_player_changes without since before issuing orders. Use that fresh baseline for the current assignment, objectives, plot and active work, then resume normal delta updates. Keep valid native orders and programs running; never resend an uncertain order. Confirm any missing operator or peer commitment before relying on it.'};
     }
   })]});registry.install(contextRecovery);
+  type RequestWatch={name:string;epoch:number;scene:number;simulation_s:number;started:number;late:ReturnType<typeof setTimeout>;stop:AbortController};
+  const watches=new Map<ConversationId,RequestWatch>();
+  const episodes=new Map<ConversationId,{failures:number;delayed:boolean}>();
+  function forgetRequest(id:ConversationId){const w=watches.get(id);if(w){clearTimeout(w.late);w.stop.abort();watches.delete(id);}episodes.delete(id);}
+  function clearRequests(){for(const id of watches.keys())forgetRequest(id);episodes.clear();}
+  const requestHealth=defineExtension({name:'commander-request-health',hooks:[hook(GenerationTask,{
+    beforeRequest:async(_,api)=>{
+      const id=api.conversationId,epoch=live.playEpoch,name=await requester(id);if(!name||!playing(epoch))return;
+      const s=fresh(),episode=episodes.get(id)??{failures:0,delayed:false};episodes.set(id,episode);
+      const w:RequestWatch={name,epoch,scene:s.scene_generation,simulation_s:s.simulation_s,started:performance.now(),stop:new AbortController(),late:setTimeout(()=>{
+        if(watches.get(id)!==w||!playing(epoch)||episode.delayed)return;episode.delayed=true;
+        record('agent_status','Waiting for model response',{state:'delayed',attempt:episode.failures+1,source_simulation_s:w.simulation_s,wall_elapsed_ms:Math.round(performance.now()-w.started)},name);
+      },timing.delayedMs)};watches.set(id,w);return undefined;
+    },
+    afterResponse:async(message,api,context)=>{
+      const id=api.conversationId,w=watches.get(id),episode=episodes.get(id);if(!w||!episode)return;clearTimeout(w.late);
+      const active=()=>playing(w.epoch)&&live.snapshot?.scene_generation===w.scene&&!w.stop.signal.aborted;
+      if(!active()){forgetRequest(id);return;}
+      const meta={attempt:episode.failures+1,source_simulation_s:w.simulation_s,wall_elapsed_ms:Math.round(performance.now()-w.started)};
+      if(message.stopReason!=='error'||!isRetryableAssistantError(message)){
+        if((episode.delayed||episode.failures)&&['toolUse','stop','length'].includes(message.stopReason))record('agent_status','Model response resumed',{state:'recovered',...meta},w.name);
+        forgetRequest(id);return;
+      }
+      const timeout=/timeout|timed out/i.test(message.errorMessage??'');
+      if(!episode.failures)record('agent_status',timeout?'Model request timed out':'Model temporarily unavailable',{state:timeout?'timed_out':'unavailable',...meta},w.name);
+      episode.failures++;
+      const signal=AbortSignal.any([w.stop.signal,...[context.abortSignal,playRun.context.abortSignal].filter((s):s is AbortSignal=>!!s)]);
+      try{
+        await delay(Math.min(60_000,timing.backoffMs*2**Math.min(episode.failures-1,8)),undefined,{signal});
+        const c=await harness.conversation(id,context);if(!c)return;
+        while(active()&&!signal.aborted){
+          if(!(live.snapshot!.simulation_rate>0)||live.compressionHeld){await once(live,'snapshot',{signal});continue;}
+          const settled=await withLease(async()=>{
+            const all=await current();if(!active()||signal.aborted||id!==root.id&&!all.some(g=>g.id===id))return true;
+            const s=fresh();if(!(s.simulation_rate>0)||live.compressionHeld)return false;
+            const latest=missionEvents.cursor,update=prepareReport(id,s,all);
+            const {cursor,immediate,deferred}=pendingAlerts(s,all,all.find(g=>g.id===id));
+            const facts={...missionEvents.recoveryFacts(cursor),triggering_events:immediate,deferred_events:deferred};
+            // A steer and the oldest queued follow-up are placed together at Pi's failed-run
+            // boundary. This is a durable new input; no retry can run against the old cutoff.
+            await deliver(c,w.name,`Recovery review\n${JSON.stringify({reason:'model_request_interrupted',...facts,...update.packet})}`,
+              `recover-${api.taskId}`,'Recovery',w.epoch,{recover:true,placed:()=>{
+                if(!active())return;update.placed();eventCursors.set(id,latest);clock.schedule(id,wallSeconds(),settings[id===root.id?'theater':'subagents'].reviewIntervalSeconds);
+              }});
+            return true;
+          },w.epoch);
+          if(settled)break;
+        }
+      }catch{if(active()&&!signal.aborted)record('agent_failure','Could not deliver the recovery review',undefined,w.name);}
+      finally{if(watches.get(id)===w)watches.delete(id);}
+    }
+  })]});registry.install(requestHealth);
   const delegation=analysisJobs({
     agent:()=>{
       const profile=role('subagents',analysisPolicy+missionOpening);
       return {...profile,thinkingLevel:profile.thinkingLevel??null,extensions:[readTools,code],tools:null,modelTools:null};
     },
     active:async id=>(await requester(id))!==undefined,
-    finished:id=>cursors.delete(id),
+    finished:id=>{cursors.delete(id);reads.forget(id);},
     launched:async(id,jobId,question)=>{const name=await requester(id);if(name)record('agent_tool','delegate_analysis',{job_id:jobId,question},name);},
     report:async(id,jobId,text)=>{
       const epoch=live.playEpoch;if(!playing(epoch))return;
@@ -472,7 +543,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     }
   });registry.install(delegation);
   const taskTools=defineExtension({name:'task-control',tools:[giveBack]});registry.install(taskTools);
-  const taskExtensions=[readTools,groupTools,taskTools,delegation,contextRecovery];
+  const taskExtensions=[readTools,groupTools,taskTools,delegation,contextRecovery,requestHealth];
   const assign=defineTool({name:'assign_group',description:'Create with the full actors roster and one short order. For an existing group, actors replaces the full roster; order replaces the objective and limits. Omitted fields stay as they are. Added units transfer; removed units return to Theater. An empty roster ends the group. Existing native orders continue.',parameters:obj({name:str(),actors:opt(arr(str())),order:opt(str())}),replay:'unsafe',execute:async(args,api)=>{
     if(api.conversationId!==root.id||args.name==='Theater'||!args.name.trim())throw Error('Invalid assignment');
     const epoch=live.playEpoch,roster=args.actors===undefined?undefined:[...new Set(args.actors)],directive=args.order?.trim();
@@ -504,7 +575,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     return result(r);
   }});
   const theaterTools=defineExtension({name:'theater-control',tools:[assign]});registry.install(theaterTools);
-  const theaterExtensions=[readTools,groupTools,theaterTools,delegation,contextRecovery];
+  const theaterExtensions=[readTools,groupTools,theaterTools,delegation,contextRecovery,requestHealth];
   async function reconcileFormations(s:Row,epoch:number,sendNotices:boolean){
     const change=await withLease(async()=>{
       const before=copyRoster(await current()),splits=formationConflicts(fresh(),before);
@@ -529,7 +600,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   let missionOpening=`${openingMarker}${live.state.title}\n${live.state.description}\n${live.state.briefing}\nInitial orders: ${snapshot.mission_briefing?.initial_orders_chunks?.join('')??snapshot.mission_briefing?.text_chunks?.join('')??''}`;
   // Pi's default parks queued follow-ups after a failed run. A parked submission
   // still counts as in flight here, so the review clock can't wake the conversation.
-  harness=await Harness.open(await openNodeSqliteStorage(join(data,'matches',session+'.sqlite')),{models,registry,settings:{afterFailedRun:'continue'}},ctx);
+  harness=await Harness.open(await openNodeSqliteStorage(join(data,'matches',session+'.sqlite')),{models:withModelDeadline(models,timing.deadlineMs),registry,
+    settings:{afterFailedRun:'continue',retry:{enabled:false},stream:{maxRetries:0}}},ctx);
   try{
     root=await harness.root(ctx,{agent:{...role('theater',theaterInstructions+missionOpening),extensions:theaterExtensions,modelTools}});
     routes=new WaypointPrograms(live,session,join(data,'matches',session+'.routes.sqlite'));
@@ -545,7 +617,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     missionEvents.observe(fresh(),live.playEnabled,modern);
     let resumeReview=false;
     function quiesce(){
-      clock.reset();resumeReview=true;
+      clock.reset();clearRequests();reads.clear();resumeReview=true;
       if(quiescing)return;
       // Fence new work immediately. Let admissions already crossing the Pi boundary settle
       // before withdrawing queued inputs, including those for retired ownerless groups.
@@ -577,7 +649,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       const snap=live.snapshot;if(!snap||snap.simulation_rate<=0)return;dispatching=true;
       try{if(modern)await reconcileFormations(snap,epoch,!resumeReview);
         if(!playing(epoch))return;resumeReview=false;
-        const roster=await current(),delegated=new Set(roster.flatMap(g=>g.actors));
+        const roster=await current();
         for(const group of [undefined,...roster]){
           const id=group?.id??root.id,isTheater=!group;if(inFlight.has(id))continue;
           const name=group?.name??'Theater',interval=settings[isTheater?'theater':'subagents'].reviewIntervalSeconds;
@@ -586,18 +658,16 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
           // Keep collecting events during the opening; neither clock nor events can wake Theater early.
           if(isTheater&&s.simulation_s<theaterOpeningSimS)continue;
           const latest=missionEvents.cursor;
-          const owns=(actor:string)=>group?group.actors.includes(actor):!delegated.has(actor);
-          const watch=modern&&!isTheater?new Set<string>(s.own_units.filter((u:Row)=>owns(u.actor_id)).flatMap((u:Row)=>
-            (u.native_route??[]).flatMap((l:Row)=>[l.attack?.track_id,l.visual_track_id].filter(Boolean)))):undefined;
-          const {immediate:triggers,deferred}=missionEvents.pending(eventCursors.get(id)??0,owns,isTheater,watch);
+          const {cursor,immediate:triggers,deferred}=pendingAlerts(s,roster,group),gap=missionEvents.hasGap(cursor);
           const routine=clock.due(id,wallSeconds());
-          if(!triggers.length&&!routine){if(!deferred.length)eventCursors.set(id,latest);continue;}
+          if(!triggers.length&&!routine&&!gap){if(!deferred.length)eventCursors.set(id,latest);continue;}
           const c=isTheater?root:await harness.conversation(id,ctx);if(!c||inFlight.has(id)||!playing(epoch)||live.compressionHeld||!(live.snapshot?.simulation_rate>0))continue;
           try{
             // Theater can triage event-only notices without pulling the whole plot or moving its report cursor.
-            const includeReport=routine||!isTheater;
-            const update=includeReport?prepareReport(id,s,roster,cursors.get(id)?.sequence):undefined;
-            await deliver(c,name,reviewPrompt(isTheater,routine,triggers,update?.packet,deferred,live.opposing),triggers.length?`event-${id}-${s.snapshot_sequence}-${latest}`:`review-${id}-${s.snapshot_sequence}`,
+            const includeReport=routine||!isTheater||gap;
+            const update=includeReport?prepareReport(id,s,roster,gap?undefined:cursors.get(id)?.sequence):undefined;
+            const packet=gap?{...missionEvents.recoveryFacts(cursor),...update?.packet}:update?.packet;
+            await deliver(c,name,reviewPrompt(isTheater,routine,triggers,packet,deferred,live.opposing),triggers.length?`event-${id}-${s.snapshot_sequence}-${latest}`:`review-${id}-${s.snapshot_sequence}`,
               triggers.length?'Game events':'Review clock',epoch,{triggers:triggers.length?triggers:undefined,scheduled:routine,placed:update?.placed});
             if(!playing(epoch))break;
             eventCursors.set(id,latest);
@@ -615,7 +685,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     live.on('receipt',onReceipt);
     live.on('play_mode',onPlayMode);
     if(openingEpoch!==live.playEpoch)quiesce();else if(live.playEnabled)harness.resume();
-    return {close:async()=>{stopped=true;playRun.cancel();live.off('play_mode',onPlayMode);live.off('snapshot',onSnapshot);live.off('receipt',onReceipt);routes.close();try{await harness.close(ctx);}finally{await sandbox.close();}},
+    return {close:async()=>{stopped=true;clearRequests();playRun.cancel();live.off('play_mode',onPlayMode);live.off('snapshot',onSnapshot);live.off('receipt',onReceipt);routes.close();try{await harness.close(ctx);}finally{await sandbox.close();}},
       send:(text:string,id:string)=>deliver(root,'Theater',text,id,'Operator',live.playEpoch)};
   }catch(e){routes!?.close();await harness.close(ctx);await sandbox.close();throw e;}
 }

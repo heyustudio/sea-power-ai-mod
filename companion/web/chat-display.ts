@@ -20,6 +20,7 @@ export function activity(line:ChatLine,actorName?:string){
     return {title:toolTitle(line,actorName),context:line.data?.native_receipt&&receiptLabel(line.data.native_receipt)};
   }
   if(line.event!=='agent_prompt')return;
+  if(line.data?.sender==='Recovery')return {title:'Recovery review'};
   const events=Array.isArray(line.data?.triggering_events)?line.data.triggering_events as Row[]:[];
   const scheduled=line.data?.review_interval_wall_s!=null||line.data?.review_interval_sim_s!=null||['Mission clock','Review clock'].includes(line.data?.sender);
   if(!events.length&&!scheduled&&line.data?.sender!=='Game events')return;

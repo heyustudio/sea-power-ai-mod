@@ -1,7 +1,7 @@
 import type {Row} from './replay.ts';
 
 export type PromptPlacement='queued'|'placed'|'not placed';
-export type ChatLine={event:'agent_prompt'|'agent_prompt_status'|'agent_tool'|'agent_partial'|'agent_reply'|'agent_failure';thread:string;session:string;simulation_s:number;text:string;data?:Row;feed_id?:string};
+export type ChatLine={event:'agent_prompt'|'agent_prompt_status'|'agent_tool'|'agent_partial'|'agent_reply'|'agent_failure'|'agent_status';thread:string;session:string;simulation_s:number;text:string;data?:Row;feed_id?:string};
 export const chatActorLabel=(name:string)=>name==='Operator'?'Player':name;
 
 export function sentMessageTitle(row:Row){
@@ -16,7 +16,7 @@ export function promptKey(row:Row){
 
 export function replyTitle(thread:string,sender?:string){
   // Review clocks and game events are inputs, not conversation participants.
-  if(sender&&!['Mission clock','Review clock','Game events'].includes(sender))return `${thread} → ${chatActorLabel(sender)}`;
+  if(sender&&!['Mission clock','Review clock','Game events','Recovery'].includes(sender))return `${thread} → ${chatActorLabel(sender)}`;
   return `${thread} · Reply`;
 }
 
