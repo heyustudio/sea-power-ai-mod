@@ -1,0 +1,28 @@
+using System;
+
+namespace SeaPowerAi.Adapter.Core;
+
+// Render time only: a pause doesn't spend the crossing or the aftermath. A fly-through
+// can finish the picture without the game reporting a hit (or destroying the round).
+public sealed class CinemaOutcomeHold
+{
+    public const float AfterSeconds=3.2f, WaitSeconds=2.8f;
+    private float elapsed,after,best;
+    private bool resolved;
+    public bool Active {get;private set;}
+    public bool Resolved=>resolved;
+    public void Start(float gap,bool alreadyEnded){Active=true;elapsed=after=0;best=gap;resolved=alreadyEnded;}
+    public void End(){resolved=true;}
+    public void Clear(){Active=false;}
+    public bool Advance(float dt,float gap){
+        if(!Active)return false;
+        elapsed+=dt;
+        if(!resolved){
+            if(gap>best+Math.Max(8,best*.16f))resolved=true;
+            best=Math.Min(best,gap);
+        }else after+=dt;
+        if(resolved?after>=AfterSeconds:elapsed>=WaitSeconds)Clear();
+        return Active;
+    }
+    public static bool Near(float gap,float closingPerWallSecond,float lead)=>gap>=0&&closingPerWallSecond>0&&gap<=Math.Min(2500,Math.Max(100,closingPerWallSecond*lead));
+}

@@ -1,6 +1,15 @@
 export type CinemaPreferences={enabled:boolean};
-export type FilmBeat='opening'|'reframe'|'roster'|'arrival'|'identification'|'reveal'|'station'|'mast'|'surface'|'refuel'|'buoy'|'approach'|'takeoff'|'launch'|'weapon-follow'|'intercept'|'gunfire'|'under-fire'|'weapon-lock'|'loss'|'sinking'|'damage'|'impact'|'reaction'|'warning'|'jettison'|'ingress'|'deck';
-export const cameraMoves=['orbit','push','pass','trail','wide','pair','refuel-quarter','refuel-aft','backlit','sub-silhouette','wreck','waterline','sail-by','fly-by','wake','bow','tracking','launch-wide','launch-close','weapon-profile','weapon-lookback','helo-lift','hull-close','deck-rake','overhead','underside','bow-escort','wingman','weapon-chase','weapon-chase-tele','weapon-pass','departure-right','approach-left','landing-deck'] as const;
+export type FilmBeat='opening'|'reframe'|'roster'|'arrival'|'identification'|'reveal'|'station'|'mast'|'surface'|'refuel'|'buoy'|'approach'|'takeoff'|'run-in'|'launch'|'weapon-follow'|'weapon-outcome'|'intercept'|'gunfire'|'under-fire'|'weapon-lock'|'loss'|'sinking'|'damage'|'impact'|'reaction'|'warning'|'jettison'|'ingress'|'deck';
+export const cameraMoves=['orbit','push','pass','trail','wide','pair','refuel-quarter','refuel-aft','backlit','sub-silhouette','wreck','waterline','sail-by','fly-by','wake','bow','tracking','launch-wide','launch-close','firing-quarter','release-oblique','bomb-glide','outcome-wide','weapon-profile','weapon-lookback','helo-lift','hull-close','deck-rake','overhead','underside','bow-escort','wingman','weapon-chase','weapon-chase-tele','weapon-pass','departure-right','approach-left','landing-deck'] as const;
+// Old recordings use the native display type even for bombs whose chart symbol was unknown.
+export function filmStore(domain:unknown,label:unknown){
+  if(domain==='bomb'||domain==='rocket'||domain==='missile'||domain==='torpedo')return domain;
+  if(typeof label!=='string')return;
+  if(/^(?:(?:guided|unguided|dumb|cluster|glide|general purpose|free[ -]fall|retarded) )?bombs?$/i.test(label))return 'bomb';
+  if(/^(?:aerial |unguided )?rockets?$/i.test(label))return 'rocket';
+  if(/torpedo/i.test(label))return 'torpedo';
+  if(/\b(?:missile|sam|asm|ashm|aam|arm|ssm|asuw|slcm|alcm)\b/i.test(label))return 'missile';
+}
 export const isWeaponChase=(move:string)=>move==='weapon-chase'||move==='weapon-chase-tele';
 export type CinemaLock={shot:string;launcher:string};
 export type Move=typeof cameraMoves[number];

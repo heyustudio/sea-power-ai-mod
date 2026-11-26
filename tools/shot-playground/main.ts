@@ -44,6 +44,7 @@ function draw(){const s=scene(),f=sample(s,time),c=f.cut;const list=f.actors.map
       options(pick,rows);if(rows.some(([v])=>v===was))pick.value=was;else if(id==='actor'&&manual()&&was){pick.add(new Option(`${was} · unavailable`,was));pick.value=was;}}}
   const auto=!manual(),id=auto?c?.subject:sel('actor').value;
   let move:Move=auto?c?.move??'wide':sel('move').value as Move,target=f.actors.find(a=>a.id===id);
+  if(auto&&move==='outcome-wide'&&!target)target=c?.lastFix;
   if(auto&&c?.lossFix&&!target){const fix=c.lossFix;target={id:c.subject,label:fix.label+' · last position',lat:fix.lat,lon:fix.lon,height:fix.heightM,domain:move==='wreck'?'surface':'unknown',estimated:true};if(move!=='wreck')move='aftermath';}
   if(auto&&c){sel('actor').value=c.subject;sel('move').value=move;sel('partner').value=c.secondary??c.other??'';sel('event').value=String(s.cuts.indexOf(c));}
   const desk=at(s.desk,time);el('program').textContent=c?`${c.narrative}  /  ${c.reason}  /  ${f.actors.find(a=>a.id===c.subject)?.label??c.lossFix?.label??c.subject}`:'No on-air subject';

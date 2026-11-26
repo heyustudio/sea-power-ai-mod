@@ -56,10 +56,13 @@ export class Cinematic extends EventEmitter{
       this.cue(()=>this.editor.detail(r.subject,r.reason,r.other,now));return;}
     if(r.kind==='shot'){const actual=cameraMoves.find(m=>m===r.move);this.log('camera',{id:r.id??null,subject:r.subject??null,result:r.reason||'status',move:actual,description:String(r.text??'').slice(0,120),native_simulation_s:at});
       if(r.id&&r.id!==this.editor.shot?.id)return;
+      if(r.reason==='witness'||r.reason==='witness-end'){
+        // The native latest-receipt slot may coalesce applied + planted in one Unity tick.
+        this.editor.applied(r.id,now,actual);this.issue(this.editor.witness(r.id,r.subject,now,r.reason==='witness-end'),'crossing',at);this.armExpiry();}
       if(r.reason==='reframed'&&actual)this.editor.reframed(r.id,actual);
       if((r.reason==='applied'||r.reason==='last_position')&&this.editor.applied(r.id,now,r.reason==='last_position'?'aftermath':actual))this.armExpiry();
       if(r.reason==='subject_lost'&&this.editor.shot?.reason==='weapon-lock')this.issue(this.editor.lostWeapon(r.id,r.subject,now),'weapon_gone',at);
-      else if(r.reason==='subject_lost'||r.reason==='unavailable')this.cue(()=>this.editor.unavailable(r.id,r.subject,now,r.reason==='unavailable'));
+      else if(r.reason==='subject_lost'||r.reason==='unavailable'||r.reason==='expired')this.cue(()=>this.editor.unavailable(r.id,r.subject,now,r.reason==='unavailable'));
       this.subject=String(r.text??'').slice(0,120);this.notify();}
   }
   close(){this.closed=true;clearImmediate(this.nextFrame);this.live.off('snapshot',this.onFrame);this.live.off('state',this.state);this.live.off('play_mode',this.playMode);this.drop();return this.saveTail;}
