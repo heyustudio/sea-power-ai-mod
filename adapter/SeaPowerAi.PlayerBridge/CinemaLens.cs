@@ -18,8 +18,9 @@ internal sealed class CinemaLens
         owner=cam;savedOverride=cam.OverrideFOV;savedFov=cam.CameraFOV;written=false;
     }
     public void Cut(string move,float passSeconds=4)=>profile=CinemaFraming.Lens.For(move,passSeconds);
-    public void Apply(CameraManager cam,float t){
-        Capture(cam);var fov=profile.At(t);
+    public void Apply(CameraManager cam,float t)=>Set(cam,profile.At(t));
+    public void Set(CameraManager cam,float fov){
+        Capture(cam);
         if(written&&last==fov&&cam.OverrideFOV)return;
         written=true;cam.OverrideFOV=true;cam.CameraFOV=fov;last=fov;shakeGain=CinemaFraming.ShakeGain(fov);
     }

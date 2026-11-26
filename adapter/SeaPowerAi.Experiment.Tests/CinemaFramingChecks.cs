@@ -15,10 +15,10 @@ internal static class CinemaFramingChecks
         Check(!idle.RecordSelection(86,true)&&idle.CanCut(87),"Director cuts must not start their own inactivity window");
         idle.RecordSelection(90,false);idle.SetActive(false,91);
         Check(idle.CanCut(91)&&!idle.RecordSelection(92,false)&&idle.CanCut(92),"AI play bypasses the cooldown");
-        var tail=new CinemaMissileTail<object>();var chased=new object();tail.Follow(chased);
-        Check(!tail.Start(new object())&&!tail.Active&&tail.Start(chased)&&tail.NeedsFreeCamera,"Only destruction of the acquired missile arms an effect hold");
-        tail.Planted(80);tail.Planted(80.5f);Check(!tail.Start(chased)&&!tail.NeedsFreeCamera&&tail.Holding(80.999f)&&!tail.Holding(81),"A queued cut waits one spectator second from Free-camera placement; duplicate ends do not extend it");
-        tail.Follow(null);Check(!tail.Active&&!tail.Start(chased),"Releasing the camera clears the tail and its subject");
+        var tail=new CinemaOutcomeHold();tail.Start(120,false);Check(tail.Advance(.4f,30)&&tail.Advance(.3f,45),"Witness the crossing, including a round that passes without a hit");
+        Check(tail.Advance(3f,80)&&!tail.Advance(.3f,120),"Hold more than three spectator seconds after the pass");
+        tail.Start(150,false);tail.Advance(.9f,100);tail.End();tail.End();Check(tail.Advance(3,0)&&!tail.Advance(.3f,0),"Destruction starts one aftermath, not a timer from detachment");
+        tail.Start(150,false);Check(!tail.Advance(3,149),"An encounter that doesn't develop cannot pin the camera");
         Check(CinemaFraming.Pass(false,20,1,1,out var ship)&&ship.Ahead>0&&ship.Across>0,"A ship sails past a camera placed ahead on one side");
         Check(CinemaFraming.Pass(true,350,1,1,out var air)&&air.Ahead>ship.Ahead&&air.Across>ship.Across,"An aircraft needs a wider angle with more lead");
         Check(CinemaFraming.Pass(true,350,1,-1,out var port)&&port.Across==-air.Across&&port.Ahead==air.Ahead,"Mirrored passes preserve their timing");

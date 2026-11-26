@@ -28,29 +28,31 @@ internal sealed class CinemaCamera
     private readonly Dictionary<string,Vessel> wrecks=new Dictionary<string,Vessel>();
     private float nextListCheck;private readonly HashSet<string> listed=new HashSet<string>();private readonly List<string> goneHulls=new List<string>();
     private CinemaFraming.FlybyPan flybyHead;
-    private readonly CinemaMissileTail<Missile> missileTail=new CinemaMissileTail<Missile>();private GeoPosition tailEye,tailFix;
+    private readonly CinemaOutcomeCamera outcome=new CinemaOutcomeCamera();private readonly Action<string,string,string> outcomeCue;private readonly Action<bool> witnessReceipt;
+    private readonly Dictionary<ObjectBase,(Vector3 Local,float At)> firing=new Dictionary<ObjectBase,(Vector3,float)>();
+    private int deferredId;private float deferredAge;
+    private WeaponBase? separating;private float firingFov;
     private CinemaLink.Keys keys=new CinemaLink.Keys();private float motionClock;
     private CameraManager? framingOwner;private bool savedSmooth,savedLock;
     private BattlefieldEvent? cue;
     private readonly Queue<(string Reason,string Subject,string Other,double At,float Wall)> detail=new Queue<(string,string,string,double,float)>();
     private readonly Dictionary<string,float> recentDetail=new Dictionary<string,float>();
     private Dictionary<string,(bool Surface,bool Mast)> subs=new Dictionary<string,(bool,bool)>();
-    public CinemaCamera(CinemaLink link,NativePlayerObservationSource source,NativeBattlefieldTelemetry telemetry){this.link=link;this.source=source;this.telemetry=telemetry;native=new CinemaNativeCues(source,this);input=new CinemaCameraInput(()=>Release(true),PlayerSelection,lens,FinishFlyby);}
+    public CinemaCamera(CinemaLink link,NativePlayerObservationSource source,NativeBattlefieldTelemetry telemetry){this.link=link;this.source=source;this.telemetry=telemetry;native=new CinemaNativeCues(source,this);input=new CinemaCameraInput(()=>Release(true),PlayerSelection,lens,FinishFlyby);outcomeCue=Detail;witnessReceipt=ReportWitness;}
     private bool FinishFlyby(){if(!held||move!="pass"||reportedLost)return false;flybyPassed=true;return true;}
     public bool AcceptsDetails=>held&&link.Latest?.On==true;
-    public string RecordDeparture(WeaponBase shot,ObjectBase launcher,string actor){
+    public string RecordDeparture(WeaponBase shot,ObjectBase launcher,string actor,string kind){
+        outcome.Released(shot);
         var id="shot-"+shot.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture);
         if(!departures.ContainsKey(id)&&departures.Count>=128){string? oldest=null;float at=float.PositiveInfinity;
             foreach(var item in departures)if(item.Value.At<at){at=item.Value.At;oldest=item.Key;}if(oldest!=null)departures.Remove(oldest);}
         var local=launcher.transform.InverseTransformPoint(launchFix(shot).ToUnity());
-        departures[id]=(shot,launcher,local,Time.unscaledTime,GameTime.missionElapsedTime);Detail(shot is Missile?"missile-release":"torpedo-release",actor,id);return id;
+        departures[id]=(shot,launcher,local,Time.unscaledTime,GameTime.missionElapsedTime);Detail(kind+"-release",actor,id);
+        if(kind=="rocket")FiringDirection(launcher,shot.transform.forward);return id;
     }
-    public void MissileEnding(Missile missile){
-        if(framingOwner==null||!ReferenceEquals(subject,missile)||!CinemaFraming.IsWeaponChase(move)||missileTail.Active)return;
-        var fix=missile.getGeoPosition();var eye=Utils.worldPositionFromUnityToLongLat(framingOwner.getCameraUnityPosition(),Globals._currentCenterTile);
-        if(fix.IsInvalid()||eye.IsInvalid()||!missileTail.Start(missile))return;
-        tailEye=eye;tailFix=fix;
-    }
+    public void WeaponEnding(WeaponBase w){if(framingOwner!=null)outcome.Ending(w,framingOwner);}
+    public void FiringDirection(ObjectBase actor,Vector3 dir){if(actor is not (Aircraft or Helicopter)||dir.sqrMagnitude<.0001f)return;
+        if(firing.Count>=64&&!firing.ContainsKey(actor))firing.Clear();firing[actor]=(actor.transform.InverseTransformDirection(dir.normalized),Time.unscaledTime);}
     public void Detail(string reason,string actor,string other=""){
         if(!AcceptsDetails||detail.Count>=16)return;var key=reason+":"+actor+":"+other;float now=Time.unscaledTime;
         bool repeated=recentDetail.TryGetValue(key,out float last)&&now-last<(reason=="gunfire"?2.5f:reason=="refuel"?12:4);
@@ -75,7 +77,7 @@ internal sealed class CinemaCamera
     public void Tick(long scene,BepInEx.Configuration.KeyboardShortcut shortcut){try{CinemaCameraInput.DirectorWrite=true;pan.Restore();Update(scene,shortcut);}catch(Exception e) when(!(e is OutOfMemoryException)){
         yielded=epoch;Release(false);link.Report("shot",epoch,"Camera unavailable: "+e.GetType().Name);}finally{CinemaCameraInput.DirectorWrite=false;}}
     private void Update(long scene,BepInEx.Configuration.KeyboardShortcut shortcut){var state=link.Latest;
-        if(scene!=sceneId){wrecks.Clear();listed.Clear();departures.Clear();nextBacklight=0;sceneId=scene;}
+        if(scene!=sceneId){wrecks.Clear();listed.Clear();departures.Clear();outcome.Reset();firing.Clear();nextBacklight=0;sceneId=scene;}
         bool watch=state is {On:true,PlayEnabled:false}&&(state.Epoch!=epoch||yielded!=epoch);
         var wall=Time.realtimeSinceStartupAsDouble;
         bool enteringPlayerControl=selectionIdle.SetActive(watch,wall);
@@ -103,19 +105,18 @@ internal sealed class CinemaCamera
         var ev=cue;cue=null;
         if(ev!=null){var id=ev.ActorId??ev.LauncherId;var store=(ev.WeaponName??"").Replace(" ","").ToLowerInvariant();var reason=ev.Kind switch{"own_unit_destroyed"=>"loss","own_unit_hit"=>"impact","own_unit_under_fire"=>"under-fire","own_unit_missile_inbound"=>"warning","own_aircraft_took_off"=>"takeoff","sonobuoy_deployed"=>"buoy",_=>store.Contains("droptank")||store.Contains("chaff")||store.Contains("flare")?"jettison":"launch"};
             if(id!=null)link.Report("beat",epoch,subject:id,reason:reason,sequence:ev.Sequence,at:ev.SimulationSeconds,other:ev.ShotId??ev.DeckActorId??"");}
-        // No target or impact result is needed. Keep the eye in world space while particles animate,
-        // even when lock loss, an empty snapshot or another cue has already queued the next shot.
-        if(missileTail.Active){
-            if(missileTail.NeedsFreeCamera){rp.deselectObjectAndDetachCamera();rp.setGlobalPosition(tailEye,true);AimAtFix(cam,tailFix);missileTail.Planted(now);
-                // Let the editor prepare a replacement; gate its application here, without network latency in the timer.
-                SubjectLost();}
-            if(missileTail.Holding(now))return;
-            missileTail.Follow(null);
-        }
+        outcome.Review(Time.unscaledDeltaTime,cam,outcomeCue);
+        if(outcome.Shooting){if(target.StartsWith("track-",StringComparison.Ordinal)&&now>=nextCheck){nextCheck=now+.25f;if(source.CameraSubject(scene,target)==null)outcome.LostAdmission();}
+            var pending=state.Shot;if(pending?.Id!=deferredId){deferredId=pending?.Id??0;deferredAge=0;}else deferredAge+=Time.unscaledDeltaTime;
+            pan.Set(default,Vector3.zero);outcome.Render(cam,rp,lens,Time.unscaledDeltaTime,witnessReceipt);
+            if(!outcome.Shooting&&pending!=null&&pending.Id!=consumed&&deferredAge>1.5f&&pending.Reason is not ("loss" or "sinking" or "damage")){
+                consumed=pending.Id;link.Report("shot",epoch,"Cut window passed",subject:pending.Subject,reason:"expired",id:pending.Id,at:GameTime.missionElapsedTime);}
+            return;}
         // Network/Unity stalls may compress host proposals into adjacent frames. Hold from the actual native cut.
         if(state.Shot is CinemaLink.Shot shot&&shot.Id!=consumed&&(now-cut>=1.25f||shot.Reason=="loss"&&shot.Subject==target)){consumed=shot.Id;
             // The editor is the single cut authority; acknowledge only the view actually acquired.
             if(!Frame(scene,shot,now))link.Report("shot",epoch,"Subject unavailable",subject:shot.Subject,reason:"unavailable",id:shot.Id,at:GameTime.missionElapsedTime);}
+        if(outcome.Shooting){pan.Set(default,Vector3.zero);outcome.Render(cam,rp,lens,0,witnessReceipt);return;}
         var t=shotTime;shotTime=CinemaFraming.MotionTime(t+Time.unscaledDeltaTime);
         float motionT=motionClock;motionClock=CinemaFraming.MotionTime(motionClock+Time.unscaledDeltaTime*keys.Pace);
         pan.Set(default,Vector3.zero);
@@ -138,7 +139,7 @@ internal sealed class CinemaCamera
             bool unsafeEye=(move=="underside"||move=="sub-silhouette")&&!CanShootUnder(subject,motionT,cam.getDistanceToPivot());
             bool lostLight=CinemaFraming.IsLightShot(move)&&!TryLight(subject,move=="sub-silhouette",out _);
             if(unsafeEye||lostLight){if(move=="backlit")RestoreBacklit(cam,subject,"Light changed");else Repair(cam,subject,ElevationFallback(subject),unsafeEye?"Eye clearance":"Light changed");t=motionT=0;}}
-        lens.Apply(cam,t);var ease=Mathf.SmoothStep(0,1,t/1.4f)*(1-Mathf.SmoothStep(0,1,(t-14)/4));var dt=Mathf.Min(Time.unscaledDeltaTime,.1f);
+        if(move!="firing-quarter")lens.Apply(cam,t);var ease=Mathf.SmoothStep(0,1,t/1.4f)*(1-Mathf.SmoothStep(0,1,(t-14)/4));var dt=Mathf.Min(Time.unscaledDeltaTime,.1f);
         bool planting=move=="wide"&&cam.CurrentMode==Mode.Follow&&t>.12f;
         if(planting)cam.setCurrentMode(Mode.Free,true,false);
         if(move=="launch-close"&&cam.CurrentMode==Mode.Free){var mount=subject.transform.TransformPoint(mountOffset);
@@ -169,6 +170,8 @@ internal sealed class CinemaCamera
         else if(IsTracking(move)&&!CinemaFraming.IsDeckFollow(move)&&cam.CurrentMode==Mode.Follow){
             var pose=FollowingPose(motionT);var heading=TrackingBearing(subject);var c=cam.getCurrentCamera();
             var eye=TrackingEye(cam,subject,pose.Pitch,TrackingDistance(subject,pose.Distance));
+            if(move=="firing-quarter"){var lag=Mathf.Abs(Mathf.DeltaAngle(c.getCameraHeading(),heading+pose.Yaw));
+                firingFov=Mathf.MoveTowards(firingFov,Mathf.Lerp(18,28,Mathf.InverseLerp(6,23,lag)),dt*9);lens.Set(cam,firingFov);}
             if(move=="backlit"&&eye.Pitch>7){RestoreBacklit(cam,subject,"Horizon clearance");t=motionT=0;}
             else{
                 if(CinemaFraming.IsWeaponChase(move)||move=="weapon-lookback"||move=="backlit")c.setPivotAngles(eye.Pitch,heading+pose.Yaw);
@@ -182,6 +185,8 @@ internal sealed class CinemaCamera
         var rangeToSubject=Vector3.Distance(subject.getUnityPosition()+Vector3.up*subject.getCameraPivotHeight(),cam.getCameraUnityPosition());
         var forward=CinemaFraming.HoldsBearing(move)?Quaternion.Euler(0,cutHeading,0)*Vector3.forward:subject.transform.forward;
         var pairFocus=CinemaFraming.IsRefuel(move)&&partner!=null?(partner.getUnityPosition()-subject.getUnityPosition())*(.38f/Mathf.Max(.00001f,rangeToSubject)):Vector3.zero;
+        if(move=="release-oblique"&&separating!=null&&!separating.IsDestroyed&&!separating.IsDespawned){var diff=separating.getUnityPosition()-subject.getUnityPosition();
+            pairFocus=Vector3.ClampMagnitude(diff*.32f,panLength*.8f)/Mathf.Max(.00001f,rangeToSubject);}
         pan.Set(offset,offset.Along==0?Vector3.zero:forward*(panLength/Mathf.Max(.001f,rangeToSubject)),pairFocus);
     }
     private static bool IsTracking(string recipe)=>CinemaFraming.IsFollowComposition(recipe);
@@ -197,6 +202,8 @@ internal sealed class CinemaCamera
         return move=="weapon-chase"?Math.Min(distance,CinemaFraming.ActionMaxLengths*panLength*keys.Range):distance;}
     private (float Yaw,float Pitch,float Distance) FollowingPose(float t){var pose=CinemaFraming.Tracking(move,t,direction,keys.Path);pose.Pitch+=keys.Lift;pose.Distance*=keys.Range;
         if(wingPair&&move=="tracking")return (wingBearing,3f,1f);
+        if(move=="firing-quarter"&&subject!=null)pose.Pitch=Mathf.Clamp(pose.Pitch-Mathf.Asin(Mathf.Clamp(DischargeRay(subject).y,-1,1))*Mathf.Rad2Deg,-65,65);
+        if(move=="bomb-glide"&&subject!=null)pose.Pitch=CinemaFraming.WeaponPitch(pose.Pitch,Climb(subject));
         if(move=="weapon-lookback"&&subject!=null&&partner!=null){var ray=partner.getUnityPosition()+Vector3.up*partner.getCameraPivotHeight()-subject.getUnityPosition();
             var slope=Mathf.Atan2(ray.y,Mathf.Sqrt(ray.x*ray.x+ray.z*ray.z))*Mathf.Rad2Deg;
             pose.Pitch=Mathf.Clamp(-slope+keys.Lift,-84,84);}
@@ -205,16 +212,18 @@ internal sealed class CinemaCamera
             else pose.Pitch=CinemaFraming.WeaponPitch(pose.Pitch,climb);}
         return pose;}
     private float TrackingBearing(ObjectBase actor){
+        if(move=="firing-quarter"){var ray=DischargeRay(actor);return Mathf.Atan2(ray.x,ray.z)*Mathf.Rad2Deg;}
         if(move=="weapon-lookback"&&partner!=null){var ray=partner.getUnityPosition()-actor.getUnityPosition();
             return ray.x*ray.x+ray.z*ray.z>panLength*panLength?Mathf.Atan2(ray.x,ray.z)*Mathf.Rad2Deg:cutHeading+180;}
         if(move=="helo-lift"&&partner!=null)return TravelYaw(partner);
         return CinemaFraming.IsLightShot(move)?lightBearing:CinemaFraming.Bearing(move,cutHeading,TravelYaw(actor));}
     private static float Climb(ObjectBase actor)=>Mathf.Asin(Mathf.Clamp(actor.transform.forward.y,-1,1))*Mathf.Rad2Deg;
+    private Vector3 DischargeRay(ObjectBase actor)=>firing.TryGetValue(actor,out var bore)&&Time.unscaledTime-bore.At<3?actor.transform.TransformDirection(bore.Local):actor.transform.forward;
     private static float WaveFloor(){
         var waves=Constants.WAVE_HEIGHTS;int state=SeaPower.Environment.InstanceExists(false)?SeaPower.Environment.Instance.SeaState:0;
         return waves[Mathf.Clamp(state,0,waves.Length-1)]+Utils.heightInMeterToUnity(CinemaFraming.ChaseWaterClearanceM);}
     private (float Pitch,float Range) TrackingEye(CameraManager cam,ObjectBase actor,float pitch,float range){
-        if(move!="backlit"&&(actor is not Missile||!CinemaFraming.IsWeaponChase(move)&&move!="weapon-lookback"))return (pitch,range);
+        if(move!="backlit"&&move!="firing-quarter"&&(actor is not Missile||!CinemaFraming.IsWeaponChase(move)&&move!="weapon-lookback"))return (pitch,range);
         float rise=WaveFloor()-(actor.getUnityPosition().y+actor.getCameraPivotHeight()),nativeRange=cam.getDistanceToPivot();
         if(move=="backlit"){bool fits=CinemaFraming.BacklitEye(pitch,Math.Min(nativeRange,range),rise,out float safe);return (fits?safe:90,range);}
         if(rise<=-Math.Max(range,nativeRange))return (pitch,range);
@@ -268,6 +277,8 @@ internal sealed class CinemaCamera
         return floor!=-10000f&&CinemaFraming.UnderClear(sub,Utils.unityHeightToMeter(centre.y),Utils.unityHeightToMeter(eye.y),Utils.unityHeightToMeter(floor));
     }
     private void BeginFollow(CameraManager cam,ObjectBase actor){
+        var rp=RenderPosition.Instance;
+        if(!rp.IsCameraAttachedToTarget&&rp.getSelectedObject()==actor){rp.switchToObject(actor,false,false,false);moving(rp)=false;rp.setGlobalPosition(actor.getGeoPosition(),true);}
         cam.setCurrentMode(Mode.Follow,true,false);
         if(CinemaFraming.IsStablePlatform(move)){
             bool suitable=move=="bow-escort"?actor is Vessel&&actor is not Submarine:actor is Aircraft plane&&plane._isInFlight;
@@ -291,17 +302,23 @@ internal sealed class CinemaCamera
         if((CinemaFraming.IsDeckFollow(move)||move=="approach-left")&&actor is not Aircraft)move="tracking";
         BeginFollow(cam,actor);
     }
-    private bool Frame(long scene,CinemaLink.Shot shot,float now){var id=shot.Subject;var recipe=shot.Move;bool locked=shot.Reason=="weapon-lock";var s=locked||shot.Reason=="weapon-follow"&&id.StartsWith("shot-",StringComparison.Ordinal)?telemetry.CinemaWeapon(id):source.CameraSubject(scene,id);var rp=RenderPosition.Instance;var cam=CameraManager.Instance;
+    private bool Frame(long scene,CinemaLink.Shot shot,float now){var id=shot.Subject;var recipe=shot.Move;bool locked=shot.Reason=="weapon-lock",filmRound=shot.Reason is "weapon-follow" or "weapon-outcome";var s=locked||filmRound&&id.StartsWith("shot-",StringComparison.Ordinal)?telemetry.CinemaWeapon(id):source.CameraSubject(scene,id);var rp=RenderPosition.Instance;var cam=CameraManager.Instance;
         if(recipe=="wreck")return FrameWreck(shot,now);
         if(locked&&(s is not WeaponBase w||w==null||!CinemaNativeCues.Locked(w)||source.CinemaActorId(w._launchPlatform)!=shot.Other))return false;
-        if(shot.Reason=="weapon-follow"&&s is not Vehicle&&(s is not WeaponBase projectile||projectile==null||projectile is not (Missile or Torpedo)||!MatchesPartner(shot.Other,projectile._launchPlatform)))return false;
+        if(filmRound&&s is not Vehicle&&(s is not WeaponBase projectile||projectile==null||!CanFilmRound(projectile,shot.Other)))return false;
+        if(recipe=="outcome-wide"&&s is WeaponBase returning&&!CinemaOutcomeCamera.StillNear(returning,source.CurrentSimulationRate))return false;
+        // If a platform view already contains the crossing, keep that picture. No round
+        // selection (and thus no incidental native camera jump) is necessary for this hold.
+        if(recipe=="outcome-wide"&&s is WeaponBase visible&&subject!=null&&!reportedLost&&outcome.TryKeepView(visible)){
+            outcome.Leave();outcome.Remember(visible,id,shot.Other!,true);outcome.PlantReturn(cam,true,shot.Direction);
+            if(outcome.Shooting){acquired=shot.Id;target=id;cut=now;move=recipe;link.Report("shot",epoch,"Hold visible crossing",subject:id,reason:"applied",id:acquired,at:GameTime.missionElapsedTime,actualMove:recipe);return true;}}
         if(shot.Reason=="loss"&&(s is not ObjectBase survivor||survivor==null||survivor.IsDestroyed||survivor.IsDespawned))return Aftermath(shot);
         if(s is ObjectBase actor&&actor!=null&&!actor.IsDestroyed&&!actor.IsDespawned)rp.switchToObject(actor,false,false,false);
         else if(s is Vehicle v&&v.Side.HasValue&&v.Class.HasValue){Globals._mainGameViewModel.Map.SelectedObject.Value=v;
             if(rp.getSelectedObject()==null||rp.getSelectedObject().GetMapVehicle(Globals._playerTaskforce)!=v)return false;}
         else return false;
         var actual=rp.getSelectedObject();if(actual==null||(s is ObjectBase own&&actual!=own))return false;
-        if(shot.Reason=="weapon-follow"&&s is Vehicle&&(actual is not WeaponBase contactWeapon||actual is not (Missile or Torpedo)||!MatchesPartner(shot.Other,contactWeapon._launchPlatform)))return false;
+        if(filmRound&&s is Vehicle&&(actual is not WeaponBase contactWeapon||!CanFilmRound(contactWeapon,shot.Other)||recipe=="outcome-wide"&&!CinemaOutcomeCamera.StillNear(contactWeapon,source.CurrentSimulationRate)))return false;
         // switchToObject changes SelectedObject immediately but normally leaves the pivot's
         // move pending for OnUpdate. Finish just that camera move before composing this cut.
         moving(rp)=false;rp.setGlobalPosition(actual.getGeoPosition(),true);
@@ -312,10 +329,13 @@ internal sealed class CinemaCamera
             if(span>=15&&span<=650){partner=peer;wingPair=true;wingBearing=Mathf.DeltaAngle(TravelYaw(actual),Mathf.Atan2(delta.x,delta.z)*Mathf.Rad2Deg)+direction*12;}}
         cutHeading=TravelYaw(actual);var length=actual._obp?._length??0;
         // Some projectile models supply only an authored camera distance, not a body length.
-        panLength=length>0&&length<=550?Utils.heightInMeterToUnity(length):CinemaFraming.IsWeaponChase(move)||move=="weapon-lookback"?baseDistance*.24f:baseDistance;
+        panLength=length>0&&length<=550?Utils.heightInMeterToUnity(length):CinemaFraming.IsWeaponChase(move)||move is "weapon-lookback" or "bomb-glide"?baseDistance*.24f:baseDistance;
         keys=shot.Motion is {Valid:true} k?k:new CinemaLink.Keys{Path=shot.Id&3};motionClock=0;
         launchPartnerId=shot.Other??"";if(move=="weapon-lookback"&&actual is WeaponBase filmed)partner=filmed._launchPlatform;
-        flybyPassed=false;
+        flybyPassed=false;separating=null;outcome.Leave();
+        if(shot.Reason=="launch"&&shot.Other!=null&&departures.TryGetValue(shot.Other,out var released)&&ReferenceEquals(released.Launcher,actual)&&released.Shot!=null){
+            separating=released.Shot;if(actual._taskforce==Globals._playerTaskforce&&CinemaNativeCues.Store(separating)!="rocket")outcome.Remember(separating,shot.Other,id,false);}
+        if((locked||filmRound)&&actual is WeaponBase onAir)outcome.Remember(onAir,id,shot.Other!,true);
         if(CinemaFraming.IsRefuel(move))ComposeRefuel(actual);
         if(move=="weapon-lookback"&&!ValidLauncher(actual))move="weapon-profile";
         if(move=="helo-lift"&&(actual is not Helicopter||partner is not Vessel||partner==null||partner.IsDestroyed||partner.IsDespawned||
@@ -325,7 +345,8 @@ internal sealed class CinemaCamera
             (actual is Aircraft||actual is Vessel&&actual is not Submarine)&&TryLight(actual,false,out lightBearing)){backlitFallback=recipe;move="backlit";}
         if(move=="launch-close"){if(!PlantLaunch(cam,rp,actual,shot.Other,now))BeginPlanned(cam,actual,"launch-wide");}
         else BeginPlanned(cam,actual,move);
-        missileTail.Follow(CinemaFraming.IsWeaponChase(move)?actual as Missile:null);shotTime=0;lens.Cut(move,passSeconds);
+        shotTime=0;lens.Cut(move,passSeconds);firingFov=18;
+        if(move=="outcome-wide"){lens.Apply(cam,0);outcome.PlantReturn(cam,false,direction);}
         if(CinemaFraming.IsLightShot(move))nextBacklight=now+120;
         link.Report("shot",epoch,(s is Vehicle?"Identified contact":actual.Name.Value)+" · "+(move=="trail"?"rear-quarter chase":move),subject:id,reason:"applied",id:shot.Id,at:GameTime.missionElapsedTime,actualMove:move);return true;
     }
@@ -411,7 +432,7 @@ internal sealed class CinemaCamera
         if(eye.IsInvalid())return false;eye.SetHeightUnity(Mathf.Max(0,TerrainUtils.GetHeightAt(eye,false,false,false))+Utils.heightInMeterToUnity(5+len*(.06f+.025f*keys.Path)));
         rp.deselectObjectAndDetachCamera();cam.setCurrentMode(Mode.Free,true,false);rp.setGlobalPosition(eye,true);panLength=Utils.heightInMeterToUnity(len);AimAt(cam,WreckAim(hull));
         subject=hull;partner=null;target=shot.Subject;acquired=shot.Id;cut=now;move="wreck";shotTime=motionClock=0;lockShot=wingPair=flybyPassed=reportedLost=false;
-        pan.ResetSample();lens.Cut(move);missileTail.Follow(null);link.Report("shot",epoch,"Ship aftermath · wreck",subject:target,reason:"applied",id:acquired,at:GameTime.missionElapsedTime,actualMove:move);return true;
+        pan.ResetSample();lens.Cut(move);outcome.Leave();link.Report("shot",epoch,"Ship aftermath · wreck",subject:target,reason:"applied",id:acquired,at:GameTime.missionElapsedTime,actualMove:move);return true;
     }
     // The render subject may already have despawned on the hit frame. Establish its last player-plot location, not an arbitrary surviving unit.
     private bool Aftermath(CinemaLink.Shot shot){var fix=shot.LossFix;
@@ -421,11 +442,14 @@ internal sealed class CinemaCamera
         bool continuing=airEyeSubject==shot.Subject&&!airEye.IsInvalid();
         rp.deselectObjectAndDetachCamera();cam.setCurrentMode(Mode.Free,true,false);rp.setGlobalPosition(continuing?airEye:vantage,true);lastFix=point;
         if(continuing)AimAt(cam,cam.getCameraUnityPosition()+airAim);else AimAtFix(cam,lastFix);airEyeSubject="";
-        missileTail.Follow(null);subject=null;target=shot.Subject;acquired=shot.Id;reportedLost=false;lockShot=false;move="aftermath";shotTime=0;lens.Cut(move);cut=Time.unscaledTime;link.Report("shot",epoch,fix.Label+" · last position",subject:target,reason:"last_position",id:shot.Id,at:GameTime.missionElapsedTime);return true;
+        outcome.Leave();subject=null;target=shot.Subject;acquired=shot.Id;reportedLost=false;lockShot=false;move="aftermath";shotTime=0;lens.Cut(move);cut=Time.unscaledTime;link.Report("shot",epoch,fix.Label+" · last position",subject:target,reason:"last_position",id:shot.Id,at:GameTime.missionElapsedTime);return true;
     }
+    private bool CanFilmRound(WeaponBase w,string? launcher)=>CinemaNativeCues.Store(w) is "bomb" or "missile" or "torpedo"&&MatchesPartner(launcher,w._launchPlatform);
+    private void ReportWitness(bool finished){if(finished){reportedLost=true;subject=partner=null;move="";}else{deferredId=acquired;deferredAge=0;}
+        link.Report("shot",epoch,finished?"Crossing complete":"Free · witnessing crossing",subject:target,reason:finished?"witness-end":"witness",id:acquired,at:GameTime.missionElapsedTime,actualMove:"outcome-wide");}
     private void SubjectLost(){
         if(acquired==0||reportedLost)return;
-        reportedLost=true;subject=null;partner=null;move="";pan.Set(default,Vector3.zero);
+        outcome.Leave();reportedLost=true;subject=null;partner=null;move="";pan.Set(default,Vector3.zero);
         link.Report("shot",epoch,"Subject lost · reframing",subject:target,reason:"subject_lost",id:acquired,at:GameTime.missionElapsedTime);
     }
     private static void AimAtFix(CameraManager cam,GeoPosition point)=>AimAt(cam,point.ToUnity());
@@ -439,7 +463,7 @@ internal sealed class CinemaCamera
         link.Report("shot",epoch,"Player control · waiting for selection to idle",reason:"player_control");
     }
     private void Release(bool restore){
-        input.Release();missileTail.Follow(null);pan.Release();consumed=-1;acquired=0;reportedLost=false;if(!held){lens.Release();return;}
+        input.Release();outcome.Reset();firing.Clear();separating=null;pan.Release();consumed=-1;acquired=0;reportedLost=false;if(!held){lens.Release();return;}
         held=false;lockShot=wingPair=flybyPassed=false;airEyeSubject="";native.ResetLocks();cue=null;detail.Clear();recentDetail.Clear();subs.Clear();wrecks.Clear();listed.Clear();departures.Clear();partner=null;move="";
         var cam=framingOwner;framingOwner=null;
         bool wasDirectorWrite=CinemaCameraInput.DirectorWrite;CinemaCameraInput.DirectorWrite=true;

@@ -24,6 +24,8 @@ internal sealed class CinemaNativeCues
     private readonly Dictionary<WeaponBase,CinemaLink.Lock> locks=new Dictionary<WeaponBase,CinemaLink.Lock>();
     private readonly List<(WeaponBase Shot,string Id,float At)> awaitingPlot=new List<(WeaponBase,string,float)>();
     private readonly List<WeaponBase> expired=new List<WeaponBase>();
+    private sealed class Burst { internal float RayAt, CueAt; }
+    private readonly ConditionalWeakTable<ObjectBase,Burst> bursts=new ConditionalWeakTable<ObjectBase,Burst>();
     private sealed class Focus { public ObjectBase? Target; }
     private readonly ConditionalWeakTable<WeaponBase,Focus> incoming=new ConditionalWeakTable<WeaponBase,Focus>();
     private bool locksChanged;private float nextLockCheck;
@@ -48,10 +50,13 @@ internal sealed class CinemaNativeCues
         foreach(var type in new[]{typeof(Approach),typeof(HelicopterLanding),typeof(VTOL_Landing)})Patch(type,"onExit",nameof(EndFinal));
         Patch(typeof(Projectile),"fire",nameof(GunDischarged));
         Patch(typeof(TaskforceWeaponReportExtensions),"RecordWeaponLaunch",nameof(WeaponReleased));
+        Patch(typeof(TaskforceWeaponReportExtensions),"RecordWeaponHitUnit",nameof(WeaponHit));
         Patch(typeof(CIWS),"CtrateTraces",nameof(TracerEmitted));
         Patch(typeof(SeekerBase),"update",nameof(SeekerUpdated));
-        // Capture the final fix before stock WeaponBase cleanup deselects and pools the missile.
-        try{harmony.Patch(AccessTools.DeclaredMethod(typeof(Missile),"destroyObject"),prefix:new HarmonyMethod(typeof(CinemaNativeCues),nameof(MissileEnding)));}
+        foreach(var type in new[]{typeof(Missile),typeof(Torpedo),typeof(WeaponBase)})try{
+            harmony.Patch(AccessTools.DeclaredMethod(type,"destroyObject"),prefix:new HarmonyMethod(typeof(CinemaNativeCues),nameof(WeaponEnding)));
+        }catch(Exception e) when(!(e is OutOfMemoryException)){}
+        try{harmony.Patch(AccessTools.DeclaredMethod(typeof(WeaponBase),"Destruction"),prefix:new HarmonyMethod(typeof(CinemaNativeCues),nameof(WeaponEnding)));}
         catch(Exception e) when(!(e is OutOfMemoryException)){}
         try{
             harmony.Patch(AccessTools.DeclaredMethod(typeof(ObjectBase),"setDestroyedFlag"),prefix:new HarmonyMethod(typeof(CinemaNativeCues),nameof(HullDestroyed)));
@@ -62,7 +67,17 @@ internal sealed class CinemaNativeCues
     }
     internal void Stop(){if(!installed)return;if(ReferenceEquals(active,this))active=null;installed=false;harmony.UnpatchSelf();}
     private static CinemaNativeCues? Here()=>active is {} p&&p.thread==Thread.CurrentThread.ManagedThreadId&&p.camera.AcceptsDetails?p:null;
-    private static void MissileEnding(Missile __instance){try{Here()?.camera.MissileEnding(__instance);}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
+    private static void WeaponEnding(WeaponBase __instance){try{Here()?.camera.WeaponEnding(__instance);}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
+    private static void WeaponHit(object __1){try{if(__1 is WeaponBase w&&w!=null)Here()?.camera.WeaponEnding(w);}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
+    internal static string? Store(WeaponBase w){
+        var ammo=w._ap;if(ammo==null)return null;
+        if(NonFilmStore(ammo._type)||NonFilmStore(ammo._subType))return null;
+        if(w._type==ObjectBase.ObjectType.AerialRocket||ammo._type==Ammunition.Type.AerialRocket)return "rocket";
+        if(w is Torpedo)return "torpedo";
+        if(ammo._type is Ammunition.Type.Bomb or Ammunition.Type.Cluster)return "bomb";
+        return w is Missile?"missile":null;
+    }
+    private static bool NonFilmStore(Ammunition.Type type)=>type is Ammunition.Type.Sonobuoy or Ammunition.Type.Fueltank or Ammunition.Type.Paratrooper or Ammunition.Type.Chaff or Ammunition.Type.Noisemaker or Ammunition.Type.MOSS;
     private static void HullDestroyed(ObjectBase __instance,bool __0){try{if(__0&&__instance is Vessel v&&!v.IsDestroyed)Here()?.camera.HullEvent(v,"hull-loss");}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     private static void HullSinking(ObjectBase ____baseObject,bool ____isSinking){try{if(!____isSinking&&____baseObject is Vessel v)Here()?.camera.HullEvent(v,"sinking");}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     private string? Owned(object? candidate)=>candidate is ObjectBase o&&o!=null?source.CinemaActorId(o):null;
@@ -106,11 +121,16 @@ internal sealed class CinemaNativeCues
         bool own=platform._taskforce==Globals._playerTaskforce;
         if(!own&&w.CurrentIntendedTargetObject is ObjectBase victim&&victim._taskforce==Globals._playerTaskforce&&p.Owned(victim) is string receiver)p.camera.Detail("pressure",receiver);
         if(p.Filmable(platform) is not string id)return;
-        if(w is Missile||w is Torpedo){var release=p.camera.RecordDeparture(w,platform,id);
+        if(Store(w) is string kind){var release=p.camera.RecordDeparture(w,platform,id,kind);
             if(!own&&p.awaitingPlot.Count<32)p.awaitingPlot.Add((w,release,Time.unscaledTime));}
         else if(!own)p.camera.Detail("release",id);
     }catch(Exception e) when(!(e is OutOfMemoryException)) {}}
-    private static void GunDischarged(ObjectBase ____launchPlatform){try{if(Here() is {} p&&p.Filmable(____launchPlatform) is string actor)p.camera.Detail("gunfire",actor);}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
+    private static void GunDischarged(ObjectBase ____launchPlatform,Vector3 __1){try{
+        if(Here() is not {} p||____launchPlatform==null)return;float now=Time.unscaledTime;var burst=p.bursts.GetOrCreateValue(____launchPlatform);
+        if(now>=burst.RayAt){burst.RayAt=now+.12f;p.camera.FiringDirection(____launchPlatform,__1);}
+        if(now<burst.CueAt)return;burst.CueAt=now+2.5f;
+        if(p.Filmable(____launchPlatform) is string actor)p.camera.Detail("gunfire",actor);
+    }catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     private static void TracerEmitted(ObjectBase ____baseObject){try{if(Here() is {} p&&p.Owned(____baseObject) is string actor)p.camera.Detail("gunfire",actor);}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     internal static bool Locked(WeaponBase w){var seeker=w.getSeeker();return (w is Missile||w is Torpedo)&&launched(w)&&!w.IsDestroyed&&!w.IsDespawned&&w._taskforce!=null&&w._taskforce==Globals._playerTaskforce&&
         seeker!=null&&seeker.isActive()&&lockTarget(seeker)!=null&&seeker.getLockedOnCountermeasure()==null;}

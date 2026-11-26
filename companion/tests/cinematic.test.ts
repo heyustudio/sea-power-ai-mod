@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {EventEmitter,once} from 'node:events';import {mkdtemp,readFile,rm,watch,writeFile} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';import {connect,type Socket} from 'node:net';import {createInterface} from 'node:readline';
 import {FilmEditor} from '../host/cinematic-editor.ts';import {cameraLink} from '../host/cinematic-link.ts';import {Cinematic} from '../host/cinematic.ts';import type {LiveSession} from '../host/live.ts';import type {Row} from '../shared/replay.ts';
 import {framing,type Profile} from '../host/cinematic-framing.ts';
-import {motionKeys,motionSalt} from '../shared/cinematic.ts';
+import {filmStore,motionKeys,motionSalt} from '../shared/cinematic.ts';
 const frame=():Row=>({session_id:'a'.repeat(32),scene_generation:1,simulation_rate:1,own_units:[{actor_id:'ship',kind:1,position:{latitude_deg:1,longitude_deg:2},identity:{display_name:'Escort One'}},{actor_id:'air',kind:3}],contacts:[],battlefield_events:[]});
 const contact=()=>({track_id:'track-3',affiliation:3,details:{track_state:1,identification:3,reported_type:'surface'},location_kind:1,position_estimate:{latitude_deg:2,longitude_deg:3}});
 
@@ -206,6 +206,25 @@ test('seeded launch inserts vary, share a cooldown, and an opposing projectile n
     c.details.identification=2;assert.notEqual(e.observe(s,17)?.subject,'track-4');
   }
   assert.ok(['launch-wide','launch-close','weapon-profile','weapon-lookback'].every(m=>moves.has(m)));
+});
+test('a legacy guided bomb can return once for its crossing after the flight insert was spent',()=>{
+  const e=new FilmEditor(),s=frame();s.contacts=[contact()];e.applied(e.observe(s,0)!.id,0);
+  const w={shot_id:'shot-62',launcher_id:'air',name:'AGM-62',weapon_type:'Guided Bomb',weapon_domain:'unknown',target_track_id:'track-3',position:{latitude_deg:2,longitude_deg:3.1},height_m:50};
+  const release=e.native('air','launch',6,1,w.shot_id)!;e.applied(release.id,6);s.own_weapons_in_flight=[w];
+  const glide=e.observe(s,9)!;assert.equal(glide.move,'bomb-glide');e.applied(glide.id,9);
+  const other=e.detail('ship','gunfire','',15)!;e.applied(other.id,15);
+  w.position.longitude_deg=3.012;e.observe(s,25);w.position.longitude_deg=3.005;
+  const crossing=e.observe(s,26)!;assert.deepEqual([crossing.reason,crossing.action,crossing.other],['weapon-outcome',w.shot_id,'air']);
+  e.applied(crossing.id,26);e.witness(crossing.id,w.shot_id,26,false);
+  s.own_weapons_in_flight=[];s.battlefield_events=[{sequence:2,kind:'contact_destroyed',track_id:'track-3'}];assert.equal(e.observe(s,27),undefined);
+  assert.equal(e.witness(crossing.id,w.shot_id,30.3,true)?.move,'wreck');
+  assert.equal(filmStore('unknown','Bomb'),'bomb');for(const label of ['Sonobuoy','Fuel Tank','Flare','Paratrooper'])assert.equal(filmStore('unknown',label),undefined);
+});
+test('an aircraft run-in can plant a pass before release; an airborne gun burst uses a trailing quadrant',()=>{
+  const e=new FilmEditor(),s=frame();s.own_units[1]={...s.own_units[1],speed_knots:320,platform_controls:{activity:'MoveToEngage'}};e.applied(e.observe(s,0)!.id,0);
+  s.own_units[1]={...s.own_units[1],platform_controls:{activity:'EngageSurfaceContact'}};const pass=e.observe(s,10)!;assert.equal(pass.move,'fly-by');e.applied(pass.id,10);
+  assert.equal(e.detail('air','bomb-release','shot-21',12),undefined);s.own_weapons_in_flight=[{shot_id:'shot-21',launcher_id:'air',weapon_type:'Bomb'}];assert.equal(e.observe(s,15)?.move,'bomb-glide');
+  assert.equal(e.detail('air','gunfire','',30)?.move,'firing-quarter');
 });
 test('a destroyed followed missile recovers to its exact launcher without an unrelated event',()=>{
   const s=frame(),e=new FilmEditor();e.observe(s,0);
