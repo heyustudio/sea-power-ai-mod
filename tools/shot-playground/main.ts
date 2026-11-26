@@ -55,7 +55,9 @@ function draw(){const s=scene(),f=sample(s,time),c=f.cut;const list=f.actors.map
   if(!target){stage.clear();el('slate').textContent=`${id??'Subject'} · no positioned subject at this time`;}
   else{const initial=anchorAt(s,start,target),partner=f.actors.find(a=>a.id===(auto&&move==='tracking'?c?.secondary:sel('partner').value));
     const keys=(auto?c:at(s.cuts,manualStart))?.motion??defaultMotion;
-    const preview=stage.draw(s,f,target,initial.actor,move,auto?c?.direction??1:manualSide,age,start,initial.rate,initial.actor.knots??0,partner,trims(),keys);
+    const prior=auto&&c?.reason==='weapon-outcome'?s.cuts[s.cuts.indexOf(c)-1]:undefined;
+    const flight=prior&&prior.subject===id&&prior.move!=='weapon-lookback'&&(prior.reason==='weapon-follow'||prior.reason==='weapon-lock')?prior:undefined;
+    const preview=stage.draw(s,f,target,initial.actor,move,auto?c?.direction??1:manualSide,age,start,initial.rate,initial.actor.knots??0,partner,trims(),keys,flight);
     const path=preview.move==='weapon-chase'?`action loop ${keys.path+1}`:preview.move==='weapon-chase-tele'?'rear-quarter drift':preview.move==='aftermath'?'hold':['L→R','R→L','fore→aft','aft→fore'][keys.path];
     el('slate').textContent=`${target.label}${target.estimated?' · estimated':''}   /   ${preview.move}${preview.move!==move?' (fallback)':''}   /   ${preview.fov.toFixed(1)}° vertical\n${auto?c?.reason??'director':'manual audition'}  ·  shot +${age.toFixed(1)} s  ·  ${path}  ·  ${preview.model}${target.height==null?' · height unknown':''}`;}
   input('timeline').value=String(time);el('clock').textContent=`Preview ${fmt(time)} / ${fmt(end())}   ·   sim ${fmt(f.sim)}   ·   recorded rate ${f.rate}×`;

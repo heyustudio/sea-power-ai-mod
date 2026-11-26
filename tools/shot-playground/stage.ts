@@ -1,11 +1,12 @@
 import * as T from 'three';
 import {OBJLoader} from 'three/addons/loaders/OBJLoader.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {wrap,type Actor,type Scene,sample,sampleActor} from './recording.ts';
+import {wrap,type Actor,type Cut,type Scene,sample,sampleActor} from './recording.ts';
 import {FlybyTrack,type Angles,type PanLimits} from './flyby-pan.ts';
 import {elevationFits,type Profile} from '../../companion/host/cinematic-framing.ts';
 type Domain=Actor['domain'];
 import type {CinemaShot,MotionKeys} from '../../companion/shared/cinematic.ts';
+import {trackFromPlantedEye} from './planted-eye.ts';
 
 export type Move=CinemaShot['move']|'aftermath';
 type Pass={placement:Record<string,number[]>;lenses:number[][]};
@@ -54,10 +55,16 @@ export class Stage{
     g.translate(-(box.min.x+box.max.x)/2,0,-(box.max.z+box.min.z)/2);g.scale(k,k,k);g.computeVertexNormals();this.geo.set(d,g);this.loaded.add(d);for(const p of parts)p.dispose();this.redraw();
   }catch{/* The procedural proxy remains available offline. */}}
   clear(){for(const mesh of this.fleet.values())this.world.remove(mesh);this.fleet.clear();this.paths.visible=false;this.renderer.render(this.world,this.camera);}
-  draw(scene:Scene,frame:ReturnType<typeof sample>,target:Actor,anchor:Actor,move:Move,side:number,t:number,start:number,rate:number,startKnots:number,partner:Actor|undefined,knobs:Tuning,keys:MotionKeys){
+  draw(scene:Scene,frame:ReturnType<typeof sample>,target:Actor,anchor:Actor,move:Move,side:number,t:number,start:number,rate:number,startKnots:number,partner:Actor|undefined,knobs:Tuning,keys:MotionKeys,flight?:Cut){
     const seen=new Set<string>();for(const a of frame.actors){const p=local(a,target);if(p.length()>90000)continue;seen.add(a.id);let mesh=this.fleet.get(a.id);
       if(!mesh){mesh=new T.Mesh();this.world.add(mesh);this.fleet.set(a.id,mesh);}mesh.geometry=this.geo.get(a.domain)!;mesh.material=a.estimated?this.estimate:this.actors;mesh.position.copy(p);mesh.rotation.set((a.climb??0)*rad,-(a.heading??0)*rad,0,'YXZ');}
     for(const [id,mesh] of this.fleet)if(!seen.has(id)){this.world.remove(mesh);this.fleet.delete(id);}
+    // Reconstruct the outgoing flight frame at detachment, including when scrubbing
+    // directly to aftermath. The eye is world-fixed; mesh positions remain at the playhead.
+    const pictured=target;
+    if(flight){target=anchor;partner=flight.other?sampleActor(scene,start,flight.other):undefined;
+      anchor=sampleActor(scene,flight.time,flight.subject)??target;t=start-flight.time;start=flight.time;
+      keys=flight.motion??keys;side=flight.direction;move=flight.move;}
     const len=size[target.domain],base=len*1.28,pivot=target.domain==='surface'?len*.05:target.domain==='land'?len*.09:0;
     if((move==='departure-right'||move==='landing-deck')&&target.domain!=='aircraft')move='tracking';
     const focus=new T.Vector3(0,(target.height??0)+pivot,0);let sign=(move==='approach-left'?1:move==='departure-right'||move==='landing-deck'?-1:side)*knobs.side;
@@ -176,6 +183,10 @@ export class Stage{
       if(fixedBearing){const rotation=new T.Matrix4().lookAt(new T.Vector3(),ray,this.camera.up);this.camera.quaternion.multiply(new T.Quaternion().setFromRotationMatrix(rotation));}
       else this.camera.lookAt(this.camera.position.clone().add(ray.applyQuaternion(this.camera.quaternion)));
       this.camera.rotateZ(-cant*rad);}
+    if(flight){const shift=local(target,pictured);shift.y=0;this.camera.position.add(shift);focus.add(shift);
+      const mark=frame.cut?.settledAt!==undefined&&frame.time>=frame.cut.settledAt?frame.cut.lastFix??pictured:pictured;
+      trackFromPlantedEye(this.camera,focus,local(mark,pictured));
+      target=pictured;move='outcome-wide';}
     const sub=this.camera.position.y<0;const material=this.sea.material as T.ShaderMaterial;material.uniforms.time.value=frame.sim%1000;
     material.uniforms.phase.value.set(target.lon*111195*Math.cos(target.lat*rad),-target.lat*111195);
     (this.world.background as T.Color).setHex(sub?0x24424f:0x99b9ce);

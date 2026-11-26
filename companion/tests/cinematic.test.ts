@@ -207,6 +207,13 @@ test('seeded launch inserts vary, share a cooldown, and an opposing projectile n
   }
   assert.ok(['launch-wide','launch-close','weapon-profile','weapon-lookback'].every(m=>moves.has(m)));
 });
+test('a second missile cannot take the crossing away from a live chase',()=>{
+  const e=new FilmEditor(),s=frame();e.applied(e.observe(s,0)!.id,0);
+  const salvo=['shot-71','shot-72'].map(shot_id=>({shot_id,launcher_id:'ship',weapon_type:'SAM'}));s.own_weapons_in_flight=salvo;e.observe(s,1);
+  const chase=e.weaponLocks([{shot:'shot-71',launcher:'ship'}],5)!;assert.equal(chase.reason,'weapon-lock');e.applied(chase.id,5);
+  assert.equal(e.detail('shot-72','outcome-ready','ship',7),undefined);
+  const crossing=e.detail('shot-71','outcome-ready','ship',7.1)!;assert.deepEqual([crossing.subject,crossing.reason],['shot-71','weapon-outcome']);
+});
 test('a legacy guided bomb can return once for its crossing after the flight insert was spent',()=>{
   const e=new FilmEditor(),s=frame();s.contacts=[contact()];e.applied(e.observe(s,0)!.id,0);
   const w={shot_id:'shot-62',launcher_id:'air',name:'AGM-62',weapon_type:'Guided Bomb',weapon_domain:'unknown',target_track_id:'track-3',position:{latitude_deg:2,longitude_deg:3.1},height_m:50};

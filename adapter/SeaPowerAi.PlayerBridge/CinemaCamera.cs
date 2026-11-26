@@ -19,7 +19,7 @@ internal sealed class CinemaCamera
     private GeoPosition savedPosition,lastFix;private float savedDistance,savedPitch,savedYaw,cut,baseDistance,nextCheck;private int direction;private string move="",target="";
     private bool lockShot,wingPair,tightSingle;private float wingBearing;private GeoPosition airEye;private Vector3 airAim;private string airEyeSubject="";
     private readonly CinemaLens lens=new CinemaLens();private float passLead,passSeconds,shotTime,hullMetres,panLength,cutHeading;
-    private readonly CinemaPan pan=new CinemaPan();
+    private readonly CinemaPan pan;
     private static readonly AccessTools.FieldRef<RenderPosition,bool> moving=AccessTools.FieldRefAccess<RenderPosition,bool>("_isMovingToTarget");
     private static readonly AccessTools.FieldRef<WeaponBase,GeoPosition> launchFix=AccessTools.FieldRefAccess<WeaponBase,GeoPosition>("_launchPosition");
     private readonly Dictionary<string,(WeaponBase Shot,ObjectBase Launcher,Vector3 Local,float At,double Sim)> departures=new Dictionary<string,(WeaponBase,ObjectBase,Vector3,float,double)>();
@@ -38,7 +38,7 @@ internal sealed class CinemaCamera
     private readonly Queue<(string Reason,string Subject,string Other,double At,float Wall)> detail=new Queue<(string,string,string,double,float)>();
     private readonly Dictionary<string,float> recentDetail=new Dictionary<string,float>();
     private Dictionary<string,(bool Surface,bool Mast)> subs=new Dictionary<string,(bool,bool)>();
-    public CinemaCamera(CinemaLink link,NativePlayerObservationSource source,NativeBattlefieldTelemetry telemetry){this.link=link;this.source=source;this.telemetry=telemetry;native=new CinemaNativeCues(source,this);input=new CinemaCameraInput(()=>Release(true),PlayerSelection,lens,FinishFlyby);outcomeCue=Detail;witnessReceipt=ReportWitness;}
+    public CinemaCamera(CinemaLink link,NativePlayerObservationSource source,NativeBattlefieldTelemetry telemetry){this.link=link;this.source=source;this.telemetry=telemetry;native=new CinemaNativeCues(source,this);input=new CinemaCameraInput(()=>Release(true),PlayerSelection,lens,FinishFlyby);pan=new CinemaPan(outcome.Rendered);outcomeCue=Detail;witnessReceipt=ReportWitness;}
     private bool FinishFlyby(){if(!held||move!="pass"||reportedLost)return false;flybyPassed=true;return true;}
     public bool AcceptsDetails=>held&&link.Latest?.On==true;
     public string RecordDeparture(WeaponBase shot,ObjectBase launcher,string actor,string kind){
@@ -108,7 +108,7 @@ internal sealed class CinemaCamera
         outcome.Review(Time.unscaledDeltaTime,cam,outcomeCue);
         if(outcome.Shooting){if(target.StartsWith("track-",StringComparison.Ordinal)&&now>=nextCheck){nextCheck=now+.25f;if(source.CameraSubject(scene,target)==null)outcome.LostAdmission();}
             var pending=state.Shot;if(pending?.Id!=deferredId){deferredId=pending?.Id??0;deferredAge=0;}else deferredAge+=Time.unscaledDeltaTime;
-            pan.Set(default,Vector3.zero);outcome.Render(cam,rp,lens,Time.unscaledDeltaTime,witnessReceipt);
+            pan.Set(default,Vector3.zero);outcome.Render(cam,rp,lens,pan,Time.unscaledDeltaTime,witnessReceipt);
             if(!outcome.Shooting&&pending!=null&&pending.Id!=consumed&&deferredAge>1.5f&&pending.Reason is not ("loss" or "sinking" or "damage")){
                 consumed=pending.Id;link.Report("shot",epoch,"Cut window passed",subject:pending.Subject,reason:"expired",id:pending.Id,at:GameTime.missionElapsedTime);}
             return;}
@@ -116,7 +116,7 @@ internal sealed class CinemaCamera
         if(state.Shot is CinemaLink.Shot shot&&shot.Id!=consumed&&(now-cut>=1.25f||shot.Reason=="loss"&&shot.Subject==target)){consumed=shot.Id;
             // The editor is the single cut authority; acknowledge only the view actually acquired.
             if(!Frame(scene,shot,now))link.Report("shot",epoch,"Subject unavailable",subject:shot.Subject,reason:"unavailable",id:shot.Id,at:GameTime.missionElapsedTime);}
-        if(outcome.Shooting){pan.Set(default,Vector3.zero);outcome.Render(cam,rp,lens,0,witnessReceipt);return;}
+        if(outcome.Shooting){pan.Set(default,Vector3.zero);outcome.Render(cam,rp,lens,pan,0,witnessReceipt);return;}
         var t=shotTime;shotTime=CinemaFraming.MotionTime(t+Time.unscaledDeltaTime);
         float motionT=motionClock;motionClock=CinemaFraming.MotionTime(motionClock+Time.unscaledDeltaTime*keys.Pace);
         pan.Set(default,Vector3.zero);
@@ -306,6 +306,11 @@ internal sealed class CinemaCamera
         if(recipe=="wreck")return FrameWreck(shot,now);
         if(locked&&(s is not WeaponBase w||w==null||!CinemaNativeCues.Locked(w)||source.CinemaActorId(w._launchPlatform)!=shot.Other))return false;
         if(filmRound&&s is not Vehicle&&(s is not WeaponBase projectile||projectile==null||!CanFilmRound(projectile,shot.Other)))return false;
+        // A snapshot can ready the ending before the frame-level detach cue. Acknowledge
+        // the new editorial ID without reselecting, reframing or resetting the native chase.
+        if(recipe=="outcome-wide"&&!reportedLost&&target==id&&subject is WeaponBase chased&&chased!=null&&outcome.Following(chased)&&
+            rp.getSelectedObject()==chased&&(ReferenceEquals(s,chased)||s is Vehicle track&&ReferenceEquals(track,chased.GetMapVehicle(Globals._playerTaskforce)))&&CanFilmRound(chased,shot.Other)){
+            acquired=shot.Id;link.Report("shot",epoch,"Continue flight into crossing",subject:id,reason:"applied",id:acquired,at:GameTime.missionElapsedTime,actualMove:move);return true;}
         if(recipe=="outcome-wide"&&s is WeaponBase returning&&!CinemaOutcomeCamera.StillNear(returning,source.CurrentSimulationRate))return false;
         // If a platform view already contains the crossing, keep that picture. No round
         // selection (and thus no incidental native camera jump) is necessary for this hold.
@@ -335,7 +340,7 @@ internal sealed class CinemaCamera
         flybyPassed=false;separating=null;outcome.Leave();
         if(shot.Reason=="launch"&&shot.Other!=null&&departures.TryGetValue(shot.Other,out var released)&&ReferenceEquals(released.Launcher,actual)&&released.Shot!=null){
             separating=released.Shot;if(actual._taskforce==Globals._playerTaskforce&&CinemaNativeCues.Store(separating)!="rocket")outcome.Remember(separating,shot.Other,id,false);}
-        if((locked||filmRound)&&actual is WeaponBase onAir)outcome.Remember(onAir,id,shot.Other!,true);
+        if((locked||filmRound)&&actual is WeaponBase onAir)outcome.Remember(onAir,id,shot.Other!,move!="weapon-lookback");
         if(CinemaFraming.IsRefuel(move))ComposeRefuel(actual);
         if(move=="weapon-lookback"&&!ValidLauncher(actual))move="weapon-profile";
         if(move=="helo-lift"&&(actual is not Helicopter||partner is not Vessel||partner==null||partner.IsDestroyed||partner.IsDespawned||
@@ -446,7 +451,7 @@ internal sealed class CinemaCamera
     }
     private bool CanFilmRound(WeaponBase w,string? launcher)=>CinemaNativeCues.Store(w) is "bomb" or "missile" or "torpedo"&&MatchesPartner(launcher,w._launchPlatform);
     private void ReportWitness(bool finished){if(finished){reportedLost=true;subject=partner=null;move="";}else{deferredId=acquired;deferredAge=0;}
-        link.Report("shot",epoch,finished?"Crossing complete":"Free · witnessing crossing",subject:target,reason:finished?"witness-end":"witness",id:acquired,at:GameTime.missionElapsedTime,actualMove:"outcome-wide");}
+        link.Report("shot",epoch,finished?"Crossing complete":outcome.Description,subject:target,reason:finished?"witness-end":"witness",id:acquired,at:GameTime.missionElapsedTime,actualMove:"outcome-wide");}
     private void SubjectLost(){
         if(acquired==0||reportedLost)return;
         outcome.Leave();reportedLost=true;subject=null;partner=null;move="";pan.Set(default,Vector3.zero);
