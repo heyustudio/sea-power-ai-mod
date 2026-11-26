@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';import test from 'node:test';
-import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';
 import {defaults} from '../shared/settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
@@ -39,4 +39,35 @@ test('a later published order reaches the theater once per changed report list a
     assert.ok(instructions[0].includes(pane)&&instructions[0].includes(initial));assert.ok(!instructions[0].includes(later));assert.equal(new Set(instructions).size,1);
     t.diagnostic('Snapshot 2: later order in the delta and full report. Snapshot 3: empty delta. The model received identical opening instructions on all five calls.');
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+});
+
+test('a popup is recorded while paused and its body reaches player Theater on the next eligible turn',{timeout:10000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-paused-popup-')),live=new LiveSession(dir,dir),bridge=await fixtureBridge(live,dir);
+  t.after(async()=>{await live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});});
+  const popup={kind:'message',text_chunks:['Harbor update\n\n','The east pier is closed.',' Use the west pier.']};
+  const frame=(seq:number,sim:number,rate:number,reports:Row[])=>bridge.observation({session_id:'popup-link',scene_generation:1,execution_profile_id:'fixture-profile',
+    snapshot_sequence:seq,simulation_s:sim,simulation_rate:rate,contacts:[],own_units:[],mission_reports:reports});
+  await frame(1,30,1,[]);live.playEnabled=true;
+  const session=live.state.session!,models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+  const received:string[]=[];
+  fake.setResponses(Array.from({length:3},()=>async context=>{
+    const last=context.messages.filter(m=>m.role==='user').at(-1)?.content;
+    received.push(typeof last==='string'?last:(last??[]).flatMap(b=>b.type==='text'?[b.text]:[]).join(''));
+    return fauxAssistantMessage('Read.');
+  }));
+  const theater=await openTheater(live,dir,models,'faux',defaults,session,()=>0);
+  const nextReply=()=>new Promise<void>(ok=>{function finished(l:ChatLine){if(l.thread==='Theater'&&l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
+  try{
+    let reply=nextReply();await frame(2,31,1,[]);await reply;
+    await frame(3,32,0,[popup]);await frame(4,32,0,[popup]);assert.equal(received.length,1);
+    reply=nextReply();await frame(5,33,1,[popup]);await reply;
+    const packet=JSON.parse(received[1].split('\n')[1]);
+    assert.equal(packet.scheduled_review_due,false);assert.equal(packet.battlefield_delta,undefined);
+    assert.deepEqual(packet.triggering_events,[{kind:'mission_report',simulation_s:32,report_kind:'message',time:null,text:popup.text_chunks.join(''),truncated:false}]);
+    const newer={kind:'briefing',text_chunks:['Dock notice\n\n','Wait for daylight.']};
+    reply=nextReply();await frame(6,34,1,[popup,newer]);await reply;
+    assert.deepEqual(JSON.parse(received[2].split('\n')[1]).triggering_events.map((e:Row)=>e.text),[newer.text_chunks.join('')]);
+  }finally{await theater.close();}
+  await live.close();const recording=(await readFile(join(dir,'matches',session+'.jsonl'),'utf8')).trimEnd().split('\n').map(l=>JSON.parse(l));
+  assert.deepEqual(recording.find(r=>r.snapshot_sequence===3&&r.simulation_rate===0)?.mission_reports,[popup]);
 });
