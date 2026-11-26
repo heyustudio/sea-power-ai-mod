@@ -14,7 +14,7 @@ public sealed class NativeCompanionOrders
     private readonly Type airplane,helicopter,submarine;
     private readonly Member controllable,hasControl,destroyed,airborne,helicopterAirborne,parameters,deck,unitRoles,
         cavitationForbidden,cavitationValue,weaponStatus,airParams,helicopterParams,airHeights,helicopterHeights,
-        initialLoadout,hasSonobuoys,sonobuoyState,sonobuoyValue;
+        initialLoadout,hasSonobuoys,sonobuoyState,sonobuoyValue,tacticalDoctrine,autoAttackSurface,surfaceOverride,surfaceValue;
     private readonly object airfieldRole,carrierRole,cvsRole,cvlRole;
     private readonly MethodInfo setDepth,airHeight,helicopterHeight,setPosture,toFeet;
     private readonly NativeAircraftRecovery recovery;
@@ -42,6 +42,8 @@ public sealed class NativeCompanionOrders
         toFeet=game.GetType("SeaPower.Utils",true)!.GetMethod("unityHeightToFeet",new[]{typeof(float)}) ?? throw new MissingMethodException("native_height_conversion");
         cavitationForbidden=Bind(actor,"CavitationForbidden");cavitationValue=Bind(cavitationForbidden.ValueType,"Value");
         weaponStatus=Bind(actor,"_weaponStatus");setPosture=Method(actor,"SetWeaponStatus",weaponStatus.ValueType,typeof(bool));
+        tacticalDoctrine=Bind(actor,"TacticalDoctrine");autoAttackSurface=Bind(tacticalDoctrine.ValueType,"AutoAttackSurface");
+        surfaceOverride=Bind(autoAttackSurface.ValueType,"IsSet");surfaceValue=Bind(autoAttackSurface.ValueType,"Value");
         initialLoadout=Bind(actor,"_initialLoadoutCapabilities");hasSonobuoys=Bind(initialLoadout.ValueType,"_hasSonobuoys");
         sonobuoyState=Bind(actor,"SonoDeployState");sonobuoyValue=Bind(sonobuoyState.ValueType,"Value");
         recovery=new NativeAircraftRecovery(actor);
@@ -96,6 +98,7 @@ public sealed class NativeCompanionOrders
                         operations.Add("set_sonobuoy_mode");
                     }
                     if (TryRecoveryDestination(row.SceneGeneration,actor,out _)) operations.Add("return_to_base");
+                    if (recovery.CanCancel(actor)) operations.Add("cancel_rtb");
                     float[]? heights=Heights(actor);
                     if (heights!=null && heights.Length>0)
                     {
@@ -118,7 +121,7 @@ public sealed class NativeCompanionOrders
         }
     }
     public static bool Handles(string? id)=>id=="launch-aircraft" || id=="launch-prepared-aircraft" || id=="height-preset" || id=="depth-preset" || id=="silent-running" ||
-        id=="return-to-station" || id=="return-to-base" || id=="set-doctrine" || id=="cancel-launch" || id=="sonobuoy-mode";
+        id=="return-to-station" || id=="return-to-base" || id=="cancel-rtb" || id=="set-doctrine" || id=="cancel-launch" || id=="sonobuoy-mode";
     public bool Apply(CommandEnvelope command,out string reason)
     {
         reason="native_unit_order_unavailable";
@@ -157,16 +160,35 @@ public sealed class NativeCompanionOrders
                 sonobuoyValue.Write(sonobuoyState.Read(actor),Enum.Parse(sonobuoyValue.ValueType,mode));
                 break;
             case "set-doctrine":
-                if (command.SettingValue!="hold" && command.SettingValue!="tight" && command.SettingValue!="free") return false;
-                setPosture.Invoke(actor,new[]{Enum.Parse(weaponStatus.ValueType,command.SettingValue,true),(object)false});
+                if (!TrySetDoctrine(actor,command.SettingValue)) {reason="native_doctrine_choice_unavailable";return false;}
                 break;
             case "return-to-base":
                 reason="native_recovery_unavailable";
                 if (!InFlight(actor) || !TryRecoveryDestination(command.SceneGeneration,actor,out var destination) || !recovery.TryRequest(actor,destination)) return false;
                 reason="native_recovery_ordered_not_landed";return true;
+            case "cancel-rtb":
+                reason="native_rtb_cancel_unavailable";
+                if (command.SettingValue!="start" || !InFlight(actor) || !recovery.TryCancel(actor)) return false;
+                reason="native_rtb_cancel_requested_check_observation";return true;
             default:return false;
         }
         reason="native_setting_order_returned_check_observation";return true;
+    }
+    private bool TrySetDoctrine(object actor,string? value)
+    {
+        string? posture=value switch {"hold"=>"Hold","tight"=>"Tight","free_air" or "free_air_surface"=>"Free",_=>null};
+        if(posture==null)return false;
+        if(posture=="Free")
+        {
+            var kind=source.Kind(actor);
+            // The stock target picker bypasses AutoAttackSurface for land units.
+            if(kind==UnitKind.Unknown || (kind==UnitKind.Land && value=="free_air") ||
+               tacticalDoctrine.Read(actor) is not object doctrine || autoAttackSurface.Read(doctrine) is not object setting)return false;
+            surfaceOverride.Write(setting,true);
+            surfaceValue.Write(setting,value=="free_air_surface");
+        }
+        setPosture.Invoke(actor,new[]{Enum.Parse(weaponStatus.ValueType,posture),(object)false});
+        return true;
     }
     private bool TryRecoveryDestination(long scene,object actor,out object? destination)=>recovery.TryDestination(actor,
         candidate=>source.OwnActorId(candidate) is string id && ReferenceEquals(source.ResolveControlledActor(scene,id),candidate) &&

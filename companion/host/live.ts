@@ -7,13 +7,13 @@ import {updateChat,type ChatLine} from '../shared/chat.ts';
 import {PendingOrders,matchIdForProfile,reconnectTrace} from './match-files.ts';
 import {presetsFor,verticalSetting,type VerticalAction} from './vertical.ts';
 import {canReturnToStation,requireMovementScope,wireMovementScope,type MovementScope} from './formation.ts';
-import {canReturnToBase} from './recovery.ts';
+import {canCancelRtb,canReturnToBase} from './recovery.ts';
 import {storeCommand,type NativeOrder,type StoreBody} from './native-orders.ts';
 import {canRadioIdentify,radioBatchLimit} from './radio.ts';
 import {canCancelAction,canMarkContact,canVisualIdentify,reportedContactPoint,type MarkAffiliation} from './contacts.ts';
 import {ContactHistory} from './contact-history.ts';
 import {canSetSilentRunning} from './silent-running.ts';
-import {canSetDoctrine,type Doctrine} from './doctrine.ts';
+import {doctrineChoices,type Doctrine} from './doctrine.ts';
 import {canJam,emconReport,snorkelReport,type EmconState,type SnorkelAction} from './platform-switches.ts';
 import {resolvePoint,type Point,type PointRef} from './point-ref.ts';
 import {isRadarRole,isSensorPowerId,radarRoleReport,sensorPowerReport,type PowerState,type RadarRole} from './sensor-power.ts';
@@ -29,7 +29,7 @@ export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(homedir()
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Keep in sync with SeaPowerAi.PlayerBridge/SurfaceBridgePlugin.cs.
-export const bridgeRevision='companion-1';
+export const bridgeRevision='companion-2';
 // Sea Power publishes valid player units at t=0 while the pre-play briefing is still on screen.
 // Once the native clock has advanced, a subsequent pause is an ordinary live pause.
 export function missionStarted(row:Row,previous:Row|undefined){return row.simulation_s>0 ||
@@ -168,6 +168,9 @@ export class LiveSession extends EventEmitter{
   returnToBase(session:string,actor:string,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'return-to-base',setting_value:'start'});
   }
+  cancelRtb(session:string,actor:string,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'cancel-rtb',setting_value:'start'});
+  }
   launchAircraft(session:string,actor:string,aircraftId:string,loadoutId:string,count:number,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'launch-aircraft',setting_value:'start',aircraft_id:aircraftId,loadout_id:loadoutId,aircraft_count:count});
   }
@@ -196,7 +199,7 @@ export class LiveSession extends EventEmitter{
      {kind:7;setting_id:'sonobuoy-mode';setting_value:SonobuoyMode}|
     {kind:7;setting_id:DeviceId;setting_value:ArrayAction}|
     {kind:7;setting_id:'cease-fire';setting_value:'start'}|{kind:7;setting_id:'formation-cease-fire';setting_value:'start';formation_roster:string[]}|
-    {kind:7;setting_id:'height-preset'|'depth-preset'|'launch-prepared-aircraft'|'cancel-launch';setting_value:string}|{kind:7;setting_id:'return-to-station'|'return-to-base';setting_value:'start'}|
+     {kind:7;setting_id:'height-preset'|'depth-preset'|'launch-prepared-aircraft'|'cancel-launch';setting_value:string}|{kind:7;setting_id:'return-to-station'|'return-to-base'|'cancel-rtb';setting_value:'start'}|
     {kind:7;setting_id:'formation-mode'|'detach-formation'|'disband-formation';setting_value:string;formation_roster:string[]}|
     {kind:7;setting_id:'join-formation'|'merge-formation';setting_value:'start';formation_roster?:string[];target_formation_roster:string[];target_actor_id:string}|
     {kind:7;setting_id:'refuel-aircraft';setting_value:'start';target_actor_id:string}):Promise<Row>{
@@ -226,7 +229,7 @@ export class LiveSession extends EventEmitter{
       }else if(body.setting_id==='cancel-action'){
         if(!canCancelAction(unit))throw Error('No cancellable platform action advertised for this unit');
       }else if(body.setting_id==='set-doctrine'){
-        if(!canSetDoctrine(unit))throw Error('Doctrine setting unavailable for this unit');
+        if(!doctrineChoices(unit).includes(body.setting_value))throw Error('Doctrine choice unavailable for this unit');
       }else if(body.setting_id==='cease-fire'||body.setting_id==='formation-cease-fire'){
         const op=body.setting_id==='cease-fire'?'cease_fire':'formation_cease_fire';
         if(!unit.tactical_state?.native_actions?.includes(op))throw Error('Cease Fire is not currently advertised for this scope');
@@ -256,6 +259,8 @@ export class LiveSession extends EventEmitter{
         if(!canReturnToStation(unit))throw Error('Return to station requires a current follower advertising return_to_station');
       }else if(body.setting_id==='return-to-base'){
         if(!canReturnToBase(unit))throw Error('Stock recovery destination unavailable for this aircraft');
+      }else if(body.setting_id==='cancel-rtb'){
+        if(!canCancelRtb(unit))throw Error('This aircraft cannot currently cancel RTB');
       }else if(body.setting_id==='launch-aircraft'){
         checkStandbySelection(unit,body.aircraft_id,body.loadout_id,body.aircraft_count);
       }else if(body.setting_id==='launch-prepared-aircraft'||body.setting_id==='cancel-launch'){

@@ -18,7 +18,7 @@ const line=obj({sonobuoy_line:obj({start:pointRef,end:pointRef,weapon_id:str(),s
 const leg=union([absolute,relativeLeg,line]);
 export const waypointToolArgs=obj({actor_id:str(),link_id:str(),movement_scope:opt(oneOf(movementScopes)),replace_route_id:opt(str()),
   edit:opt(obj({placement:oneOf(['before','after','replace']),leg_id:str({minLength:1,maxLength:64})})),
-  legs:opt(arr(leg,{maxItems:8})),loop:opt(bool()),op:opt(oneOf(['return_to_base','return_to_station','release_route','refuel'])),route_id:opt(str()),tanker_id:opt(str())});
+  legs:opt(arr(leg,{maxItems:8})),loop:opt(bool()),op:opt(oneOf(['return_to_base','cancel_rtb','return_to_station','release_route','refuel'])),route_id:opt(str()),tanker_id:opt(str())});
 type RoutePlan=Static<typeof waypointToolArgs>&{legs:Leg[]};
 type Leg=Static<typeof leg>;
 type SingleLeg=Exclude<Leg,{sonobuoy_line:unknown}>;

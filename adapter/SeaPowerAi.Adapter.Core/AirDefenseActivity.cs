@@ -7,7 +7,7 @@ using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
 
 namespace SeaPowerAi.Adapter.Core;
 
-/// <summary>Observes the owned platform's native engagement queue, mounts, flight and resolved ship doctrine.</summary>
+/// <summary>Observes the owned platform's native engagement queue, mounts, flight and resolved doctrine.</summary>
 internal sealed class AirDefenseActivity
 {
     private readonly NativePlayerObservationSource source;
@@ -45,12 +45,18 @@ internal sealed class AirDefenseActivity
     private bool IsAirTarget(object target)=>(bool)isAirTarget.Invoke(target,null)!;
     private bool LiveTarget(object? target)=>target!=null && !(bool)destroyed.Read(target)!;
 
-    internal NativeAutoEngagementDoctrine? ShipDoctrine(object actor)
+    private NativeAutoEngagementDoctrine? ResolvedDoctrine(object actor)
     {
-        if(source.Kind(actor)!=UnitKind.Surface||doctrine.Read(actor) is not object d)return null;
+        if(doctrine.Read(actor) is not object d)return null;
         bool? Value(Member setting)=>setting.Read(d) is object item ? resolved.Read(item) as bool? : null;
-        return new NativeAutoEngagementDoctrine {WeaponsTightHostileAircraft=Value(tightAircraft),AutoAttackSurface=Value(autoSurface),
-            AutoUseSamsAgainstSurface=Value(samSurface),AutoUseAntiShipMissilesAgainstSurface=Value(asmSurface)};
+        var result=new NativeAutoEngagementDoctrine {AutoAttackSurface=Value(autoSurface)};
+        if(source.Kind(actor)==UnitKind.Surface)
+        {
+            result.WeaponsTightHostileAircraft=Value(tightAircraft);
+            result.AutoUseSamsAgainstSurface=Value(samSurface);
+            result.AutoUseAntiShipMissilesAgainstSurface=Value(asmSurface);
+        }
+        return result;
     }
 
     private IEnumerable<Work> LocalWork(object actor)
@@ -86,7 +92,7 @@ internal sealed class AirDefenseActivity
 
     internal void Project(object actor,IReadOnlyList<Work>? shotsInFlight,OwnUnitObservation unit)
     {
-        unit.ResolvedAutoEngagement=ShipDoctrine(actor);
+        unit.ResolvedAutoEngagement=ResolvedDoctrine(actor);
         bool busy=false,truncated=false;
         var rows=new List<NativeEngagementObservation>();
         var seen=new HashSet<(string Track,string Phase)>();

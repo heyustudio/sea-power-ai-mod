@@ -9,12 +9,13 @@ internal sealed class NativeAircraftRecovery
 {
     private readonly Member currentOrder,orderValue,orderType,landing,flightDeckState,virtualRecovery,virtualAvailable;
     private readonly MethodInfo homeBase,setOrder;
-    private readonly object returnToBase;
+    private readonly object returnToBase,noOrder;
 
     public NativeAircraftRecovery(Type actor)
     {
         currentOrder=Bind(actor,"CurrentOrder");orderValue=Bind(currentOrder.ValueType,"Value");orderType=Bind(orderValue.ValueType,"OrderType");
         returnToBase=Enum.Parse(orderType.ValueType,"ReturnToBase");
+        noOrder=Enum.Parse(orderType.ValueType,"None");
         landing=Bind(actor,"IsLanding");flightDeckState=Bind(actor,"_flightDeckState");
         virtualRecovery=Bind(actor,"VirtualRecovery");virtualAvailable=Bind(virtualRecovery.ValueType,"Available");
         homeBase=actor.GetMethod("getHomeBase",Type.EmptyTypes) ?? throw new MissingMethodException("native_home_base");
@@ -24,6 +25,17 @@ internal sealed class NativeAircraftRecovery
     private static Member Bind(Type type,string field)=>NativePlayerObservationSource.Bind(type,field);
     public bool Returning(object actor)=>currentOrder.Read(actor) is object current && orderValue.Read(current) is object order &&
         Equals(orderType.Read(order),returnToBase);
+
+    public bool CanCancel(object actor)=>Returning(actor) && !(bool)landing.Read(actor)! &&
+        flightDeckState.Read(actor) is null or "" or "ReturnToBase";
+
+    public bool TryCancel(object actor)
+    {
+        if(!CanCancel(actor))return false;
+        // Stock order clearing cancels virtual recovery; an en-route deck task exits on its own tick.
+        setOrder.Invoke(actor,new[]{noOrder,null,(object)false});
+        return !Returning(actor);
+    }
 
     public bool TryDestination(object actor,Func<object,bool> ownedDeck,out object? destination)
     {

@@ -289,11 +289,11 @@
     },
     {
       "id": "set_weapon_posture", "family": "weapons", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],
-      "arguments": {"actor_id": "owned_actor", "value": "hold|tight|free"},
-      "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.SetWeaponStatus"], "notes": "A shared setter does not mean every auto-use family has the same player-role doctrine gates."},
-      "effect": "Set the owned unit's native weapons posture without a host-written reaction controller.", "observe": ["native posture", "later native defense/engagement events"],
+      "arguments": {"actor_id": "owned_actor", "value": "hold|tight|free_air|free_air_surface"},
+      "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.SetWeaponStatus", "SeaPower.TacticalDoctrine.AutoAttackSurface", "SeaPower.AI.GetPossibleTargetsList"], "notes": "Land units bypass the surface auto-attack filter."},
+      "effect": "Set native weapons posture and, for the two Free presets, the unit's surface auto-attack override.", "observe": ["native posture", "resolved surface auto-attack", "later native defense/engagement events"],
       "lifecycle": "Persistent setting. Acknowledgement does not prove an automatic launch.",
-      "bridge": {"operations": ["set_setting", "set_doctrine"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound", "installation": "bound"}, "notes": "Unit only, with native mode-driven propagation disabled. This changes Weapons Hold/Tight/Free, not inherited tactical doctrine overrides."}
+      "bridge": {"operations": ["set_setting", "set_doctrine"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "offline", "helicopter": "bound", "mobile_ground": "bound", "installation": "bound"}, "notes": "Unit only. Land units offer Hold, Tight and Free vs Air and Surface. The separate SAM and anti-ship auto-use overrides are unchanged."}
     },
     {
       "id": "engage_contact", "family": "weapons", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],
@@ -427,8 +427,16 @@
       "arguments": {"actor_id": "owned_airborne_actor"},
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.setOrder", "SeaPower.ObjectBase.getHomeBase", "SeaPower.FlightDeck.createReturnTask", "SeaPower.VirtualAircraftRecovery.Begin"], "notes": "Specific stock RTB branch with explicit parameters and no UI text/voice. Current adapter admits an assigned owned deck or a configured virtual point; no alternate deck search or override."},
       "effect": "Request native recovery; physical approach/landing or virtual recovery is delegated to the game.", "observe": ["native recovery order/state", "deck queue or virtual point", "actual landing/recovery evidence"],
-      "lifecycle": "Native recovery may detach a wingman. Acknowledgement or disappearance is not proof of landing.",
+      "lifecycle": "Native recovery may detach a wingman, reset weapons posture and prevent attack alignment. Acknowledgement or disappearance is not proof of landing.",
       "bridge": {"operations": ["return_to_base"], "evidence": {"fixed_wing": "offline", "helicopter": "offline"}}
+    },
+    {
+      "id": "cancel_rtb", "family": "flight_deck", "platforms": ["fixed_wing", "helicopter"],
+      "arguments": {"actor_id": "owned_airborne_actor"},
+      "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.setOrder", "SeaPower.VirtualAircraftRecovery.Cancel", "SeaPower.ReturnToBase.onFixedUpdate"], "notes": "Clearing the order cancels virtual recovery. An en-route deck return task exits on its own update."},
+      "effect": "Clear the addressed controllable aircraft's en-route RTB order before the landing circuit.", "observe": ["native activity", "navigation_scope", "remaining waypoints"],
+      "lifecycle": "BingoFuel is locked out. Cancellation gives no new course and may leave the recovery waypoint in the queue.",
+      "bridge": {"operations": ["cancel_rtb"], "evidence": {"fixed_wing": "offline", "helicopter": "bound"}}
     },
     {
       "id": "recover_at_selected_deck", "family": "flight_deck", "platforms": ["fixed_wing", "helicopter"],
