@@ -22,13 +22,13 @@ test('Theater cancels only the exact bridge-owned pending launch on the addresse
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'}),read=()=>call('read_player_report',{});
-    const cancel=(id:string)=>call('cancel_pending_launch',{actor_id:deck,launch_id:id,link_id:link});
+    const cancel=(id:string)=>call('act',{action:{op:'cancel_pending_launch',actor_id:deck,launch_id:id,link_id:link}});
     let step=0;const refused:string[]=[];
     fake.setResponses(Array.from({length:24},()=>async context=>{
       const last=context.messages.filter(m=>m.role==='toolResult').at(-1);if(last?.isError)refused.push(JSON.stringify(last.content));
       switch(step++){
         case 0:return read();
-        case 1:return call('launch_prepared_aircraft',{actor_id:deck,link_id:link,launch_id:prepared});
+        case 1:return call('act',{action:{op:'launch_prepared_aircraft',actor_id:deck,link_id:link,launch_id:prepared}});
         case 2:await bridge.observation(frame(2));return cancel(prepared); // Successfully authorizing it did not confer ownership.
         case 3:return cancel('other-deck-id');
         case 4:await bridge.observation(frame(3));return cancel(owned); // Same owned row, action withdrawn.

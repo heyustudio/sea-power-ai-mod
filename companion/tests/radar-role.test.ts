@@ -17,7 +17,7 @@ test('assigned radar roles recheck the selected choice and observe role power se
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const set=(role:string,state:string,actor_id=actor)=>call('set_radar_role',{actor_id,link_id:link,role,state});
+    const set=(role:string,state:string,actor_id=actor)=>call('act',{action:{op:'set_radar_role',actor_id,link_id:link,role,state}});
     let parents=0,child=0;const refused:string[]=[];
     fake.setResponses(Array.from({length:18},()=>async(context,_,__,model)=>{
       if(model.id===defaults.theater.model)return parents++===0?call('assign_group',{name:'Survey',actors:[actor],order:'Check the search radar roles.'}):fauxAssistantMessage('Delegated');

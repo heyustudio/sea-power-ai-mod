@@ -10,6 +10,7 @@ The goal is one adaptable AI commander that can eventually play **against a huma
 - Share one side’s picture. Preserve what is estimated, stale or unknown. A native report can be useful without appearing on screen. Other sides’ private state, future scenario events, Tacview truth and evaluation labels belong outside model input unless an authored scenario explicitly grants the information.
 - Keep one writer per unit, whole native formations under one commander, and deck launch authority with Theater. A handoff changes who may issue the next order. Let valid native work continue through handoffs and reviews, release only exact owned work, and reconcile uncertain receipts against a fresh observation before acting.
 - Expose what a unit can actually do. Enforce side, ownership, fit, reference and native argument constraints at the execution boundary. Leave choices among valid operations to the commander under the mission’s rules. Keep inference and I/O outside Unity’s main thread; see [performance guidance](docs/PERFORMANCE.md) for runtime changes.
+- Support one live companion–bridge revision. Bump it on both ends when the live contract changes incompatibly. Check it at connection and tell the player how to update a mismatch. Keep unit and runtime capability checks on the current bridge. Keep replay readers independent of the live revision: show recorded maps, timelines and transcripts where the data permits, and leave missing details unknown.
 
 ## Writing system prompts and tools
 
@@ -17,7 +18,7 @@ The goal is one adaptable AI commander that can eventually play **against a huma
 - **Give the model an action.** Use short, positive instructions and exact field names: “Use the last battlefield report’s `snapshot_sequence` as `since`.” When a distinction matters, say where to verify it: “`radio_results` reports the hail outcome. Check the player plot for identification.” Drop a negative sentence if the rest already makes the boundary clear. Keep a prohibition when it prevents a consequential mistake.
 - **Give each role its own job.** Share instructions only when they apply to both roles. Give a task commander one short objective and its binding limits; let it choose how to carry it out. Use peer messages for a needed decision or changed commitment rather than restating the shared plot.
 - **Keep routine input small.** Show decision-relevant changes, preserve observation time, and make supporting evidence available on demand (for example, `contact_info`). An event can wake a commander without advancing its report cursor. Coalesce wakes; a review is not an order expiry.
-- **Edit at the requested scale.** Preserve the owner’s wording and thresholds when asked for a surgical change. A request to review language calls for quoted findings and suggested edits; apply the choices the owner accepts. Avoid turning a wording change into a new host rule. Check the effective role/tool registration, including legacy or worker paths when relevant.
+- **Edit at the requested scale.** Preserve the owner’s wording and thresholds when asked for a surgical change. A request to review language calls for quoted findings and suggested edits; apply the choices the owner accepts. Avoid turning a wording change into a new host rule. Check the effective role/tool registration, including worker paths when relevant.
 
 ## Working agreements
 

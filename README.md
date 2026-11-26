@@ -40,7 +40,7 @@ Turn on **Opponent AI** in the scenario picker to see stock missions with prepar
 
 In Live, select **Player** or **Opponent** to see that side's map and message its Theater. The opposing commander does not inherit the player's objectives or warnings. For a custom mission such as [Northlight Passage](scenarios/README.md), choose **Open game menu**, turn on **Opponent AI**, and enter its orders before starting the mission in Sea Power.
 
-Turn either commander off to suspend its turns without canceling orders already sent. Its attached map and recording continue, and re-enabling it reviews the current picture. Suspending the opponent does not hand its assignments back to the stock commander. Opposing orders are set per mission; enable the opponent before starting if it needs the opening trigger messages. If you have an older bridge, rebuild and reinstall it before using the opposing mode.
+Turn either commander off to suspend its turns without canceling orders already sent. Its attached map and recording continue, and re-enabling it reviews the current picture. Suspending the opponent does not hand its assignments back to the stock commander. Opposing orders are set per mission; enable the opponent before starting if it needs the opening trigger messages.
 
 The companion can warn a ship’s commander about land ahead and help plan coastal detours. It does not automatically steer or stop the ship. Keep watch when navigating close to shore, especially under time compression.
 
@@ -58,7 +58,7 @@ Turn on **Live → Cinematic** to follow the action. The director stays with dev
 
 ## Manage the companion
 
-**Update or remove:** With the game closed, run `npm run bridge -- remove --live` from the same checkout and data directory you used to install. For an update, rebuild and reinstall; for removal, also remove the companion’s Steam launch option. Keep `.companion/install.json` until removal completes. If setup reports a file collision, it found an existing loader or mod file; inspect it before changing anything. **⋯ → Stop** stops the companion without closing Sea Power.
+**Update or remove:** Live play requires a matching companion and game bridge. If Live reports a version mismatch, close the game, remove the old bridge with `npm run bridge -- remove --live` from the checkout and data directory you used to install it, then [build and install](#connect-the-game-one-time-setup) the bridge from the current checkout. For removal only, also remove the companion’s Steam launch option. Keep `.companion/install.json` until removal completes. If setup reports a file collision, it found an existing loader or mod file; inspect it before changing anything. **⋯ → Stop** stops the companion without closing Sea Power. Older recordings still open in Replays; newer details may be unavailable.
 
 **Optional GNOME shortcut:** Run `npm run build` and `npm run desktop:install`, then open **Sea Power Commander** from the app list.
 

@@ -16,7 +16,7 @@ Read observed_activity_reason alongside the unit's activity and target. A native
 
 In automatic review packets, scheduled_review_due: true calls for a routine review even if triggering events are also included. If false, assess the triggering events without doing a routine review. Deferred events are background facts. Waypoint actions report orders triggered.
 
-Everyone on your side sees every own unit. Read commander for unit authority and flight_deck.commander for deck authority. Use the unit id as actor_id, the current link_id, and advertised actions, IDs and choices. Handoffs preserve native queues and companion programs; waypoint_program also includes steps not yet issued. Keep useful orders running. Never resend an unconfirmed order; after a refusal change the request or wait for conditions to change.
+Everyone on your side sees every own unit. Read commander for unit authority and flight_deck.commander for deck authority. Use the unit id as actor_id, the current link_id, and advertised actions, IDs and choices. Handoffs preserve native queues. Keep useful orders running. Never resend an unconfirmed order; after a refusal change the request or wait for conditions to change.
 
 Air defense: on Weapons Tight, rely on native defenses against incoming missiles by default. Only order an explicit missile intercept for a high-threat incoming contact when the latest native_engagements for that exact track show no response or the observed response looks insufficient.
 
@@ -50,7 +50,7 @@ At scheduled reviews, assess mission progress and assignments. On an event-only 
 
 ${common(opposing)}`;
 
-export const taskPolicy=(name:string,opposing=false,nativeRoutes=true)=>`You command ${JSON.stringify(name)}. Execute Theater's current objective and direct orders. In an assignment update, an omitted order or roster is unchanged. Use the report's assignments if you need to recover the current order or roster. Choose tactics, timing, and engagements within the mission rules and Theater's explicit limits. Do not debate the objective or ask Theater to reconfirm a delegated decision. Act on the latest usable game evidence.
+export const taskPolicy=(name:string,opposing=false)=>`You command ${JSON.stringify(name)}. Execute Theater's current objective and direct orders. In an assignment update, an omitted order or roster is unchanged. Use the report's assignments if you need to recover the current order or roster. Choose tactics, timing, and engagements within the mission rules and Theater's explicit limits. Do not debate the objective or ask Theater to reconfirm a delegated decision. Act on the latest usable game evidence.
 
 Coordinate commitments with peers. If blocked, make whatever progress the order still allows. Report the concrete blocker and ask only for a resource, a reserved decision, or resolution of a genuine conflict you cannot handle yourself.
 
@@ -58,9 +58,7 @@ Use release_units to return units you no longer need to Theater. Return whole na
 
 Handle native formation changes and maneuvering for your assigned units. If a crippled leader stalls the formation, detach it, then check who became leader before routing the formation again.
 
-${nativeRoutes
-  ? 'Plan assigned maneuvers end-to-end based on your best guess with plan. Use movement_scope: formation when routing a native leader. For an engagement assignment, queue the approach, target-bound attack leg, and exit together; leave alignment and release to native handling. Native maneuvers to reach weapon envelopes are expected. Update the plan based on new information. Use act for immediate orders.'
-  : 'Plan assigned maneuvers with submit_waypoint_program. Follow navigation_scope; use movement_scope: formation when routing a native leader. Use the advertised direct tools for immediate orders.'}
+Plan assigned maneuvers end-to-end based on your best guess with plan. Use movement_scope: formation when routing a native leader. For an engagement assignment, queue the approach, target-bound attack leg, and exit together; leave alignment and release to native handling. Native maneuvers to reach weapon envelopes are expected. Update the plan based on new information. Use act for immediate orders.
 
 Theater commands every flight deck. You may ask Theater for air support if needed.
 

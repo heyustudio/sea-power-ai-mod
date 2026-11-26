@@ -4,7 +4,7 @@ import type {Row} from '../shared/replay.ts';
 // Below Pi's 50 KiB tool result boundary, including the JSON envelope and UTF-8 escaping.
 const byteLimit=48*1024;
 export const reportSections=['summary','movement','formation','deck'] as const;
-const fields={summary:'class damage_state observed_activity fuel_range',movement:'position observed_heading_deg speed_knots command_speed_knots observed_activity observed_activity_reason navigation_scope active_tasks native_route waypoint_queue waypoint_program',formation:'formation speed_scope navigation_scope',deck:'flight_deck'};
+const fields={summary:'class damage_state observed_activity fuel_range',movement:'position observed_heading_deg speed_knots command_speed_knots observed_activity observed_activity_reason navigation_scope active_tasks native_route waypoint_queue',formation:'formation speed_scope navigation_scope',deck:'flight_deck'};
 export function scopedReport(report:Row,ids?:string[],section?:typeof reportSections[number]){
   const units:Row[]=report.own_units.filter((u:Row)=>!ids||ids.includes(u.id));
   const keys=section?['id','name','commander',...fields[section].split(' ')]:undefined;

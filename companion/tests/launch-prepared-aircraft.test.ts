@@ -20,7 +20,7 @@ test('Theater authorizes one exact ready group; a later takeoff names the deck a
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     let step=0;const refused:string[]=[];
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const authorize=(actor_id=deck,launch_id=id)=>call('launch_prepared_aircraft',{actor_id,launch_id,link_id:link});const read=()=>call('read_player_report',{});
+    const authorize=(actor_id=deck,launch_id=id)=>call('act',{action:{op:'launch_prepared_aircraft',actor_id,launch_id,link_id:link}});const read=()=>call('read_player_report',{});
     fake.setResponses(Array.from({length:20},()=>async request=>{
       const last=request.messages.filter(m=>m.role==='toolResult').at(-1);if(last?.isError)refused.push(JSON.stringify(last.content));
       switch(step++){

@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {LiveSession,missionStarted} from '../host/live.ts';
-import {connectFixtureOffer,fixtureBridge,fixtureRendezvous} from './fixture-bridge.ts';
+import {connectFixtureOffer,fixtureBridge,fixtureReady,fixtureRendezvous} from './fixture-bridge.ts';
 
 test('a populated native observation at the stock briefing is not permission to start the commander',()=>{
   const preview={session_id:'match-a',scene_generation:4,simulation_s:0,simulation_rate:0,own_units:[{actor_id:'A'}]};
@@ -15,12 +15,28 @@ test('a populated native observation at the stock briefing is not permission to 
   assert.equal(missionStarted({...firstLive,simulation_rate:0},firstLive),true);
 });
 
+test('only the current bridge revision gets an offer, before either side attaches',{timeout:5000},async t=>{
+  const game=await mkdtemp(join(tmpdir(),'sp-bridge-revision-')),parent=fixtureRendezvous(game),opponent=join(parent,'opponent');
+  const player=new LiveSession(game,game),opposing=new LiveSession(game,game,()=>player.presentationDirectory);
+  t.after(async()=>{await Promise.all([player.close(),opposing.close()]);await rm(game,{recursive:true,force:true});});
+  await mkdir(opponent,{recursive:true});await writeFile(join(parent,'preview'),'briefing\nFixture\n\n');
+  const ticket='b'.repeat(32);
+  assert.ok(opposing.configureOpponent(true,'Opposing orders.'));
+  for(const [live,dir,ready] of [[player,parent,ticket],[opposing,opponent,`${ticket}\ncompanion-0`]] as const){
+    await writeFile(join(dir,'ready'),ready);
+    assert.equal(await live.scan(),false);
+    assert.equal(live.state.error,'bridge_revision_mismatch');assert.equal(live.state.session,undefined);assert.equal(live.snapshot,undefined);
+    await assert.rejects(readFile(join(dir,'request-'+ticket)),{code:'ENOENT'});
+    assert.equal(await live.reconnect(),false);
+  }
+});
+
 test('a prepared opponent only takes a bridge offer from its own scenario ticket',{timeout:8000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-opponent-ticket-')),parent=fixtureRendezvous(dir),rendezvous=join(parent,'opponent');
   const live=new LiveSession(dir,dir,()=>parent),ticket='c'.repeat(32),launch='d'.repeat(32);let bridge:Awaited<ReturnType<typeof connectFixtureOffer>>|undefined;
   t.after(async()=>{await live.close();bridge?.socket.destroy();await rm(dir,{recursive:true,force:true});});
   const preview=(phase:string,token:string)=>writeFile(join(parent,'preview'),[phase,'Fixture','Player-only opening','missions/Fixture.ini',token].join('\n'));
-  await mkdir(rendezvous,{recursive:true});await writeFile(join(rendezvous,'ready'),ticket);
+  await mkdir(rendezvous,{recursive:true});await fixtureReady(rendezvous,ticket);
   assert.ok(live.armOpponentLaunch(launch,'Opposing orders.'));
   await preview('loading','e'.repeat(32));assert.equal(await live.scan(),false);
   await preview('launch-failed',launch);assert.equal(await live.scan(),false);
@@ -34,9 +50,9 @@ test('a prepared opponent only takes a bridge offer from its own scenario ticket
 });
 
 test('the player briefing controller receives the current toggle before the first live snapshot and while paused',{timeout:5000},async t=>{
-  const game=await mkdtemp(join(tmpdir(),'sp-briefing-mode-')),live=new LiveSession(game,game),dir=fixtureRendezvous(game);
+  const game=await mkdtemp(join(tmpdir(),'sp-briefing-mode-')),live=new LiveSession(game,game);
   t.after(async()=>{await live.close();await rm(game,{recursive:true,force:true});});
-  await mkdir(dir,{recursive:true});await writeFile(join(dir,'player-mode-v1'),'');live.playEnabled=true;
+  live.playEnabled=true;
   const bridge=await fixtureBridge(live,game);t.after(()=>bridge.socket.destroy());
   assert.equal(await bridge.playerMode(),1);assert.equal(live.state.session,undefined);
   await bridge.observation({session_id:'a',execution_profile_id:'fixture-profile',snapshot_sequence:1,scene_generation:1,simulation_s:100,simulation_rate:0,own_units:[],contacts:[]});
@@ -48,7 +64,7 @@ test('one game keeps player and opposing channels, briefs, orders and suspension
   const player=await fixtureBridge(blue,dir);
   const parent=fixtureRendezvous(dir),rendezvous=join(parent,'opponent'),ticket='c'.repeat(32);
   await writeFile(join(parent,'preview'),'briefing\nFixture\nPlayer orders only\n');
-  await mkdir(rendezvous);await writeFile(join(rendezvous,'ready'),ticket);
+  await mkdir(rendezvous);await fixtureReady(rendezvous,ticket);
   assert.equal(await red.scan(),false,'the default makes no offer for the opposing side');
   assert.equal(red.configureOpponent(true,' '),false);
   assert.equal(red.configureOpponent(true,'Opposing orders only'),true);

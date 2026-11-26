@@ -18,7 +18,7 @@ A scored victory or defeat keeps the recording and side links open. On **Continu
 
 The bridge publishes the pause edge on each attached side. While the clock and scene are unchanged, it skips the full observation and serialization. A new report, native event, applied command, local input or changed clock can refresh the picture. The transport worker continues to handle disconnects, stop requests and reference answers without new snapshots.
 
-The player link supplies the current **Player AI** toggle as soon as it authenticates, before the first live observation. On build 261116 the relevant UI paths are:
+The host and bridge check the live revision in the discovery ticket before either side attaches. The player link supplies the current **Player AI** toggle as soon as it authenticates, before the first live observation. On build 261116 the relevant UI paths are:
 
 | Native path | What the bridge does |
 |---|---|

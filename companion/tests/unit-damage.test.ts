@@ -8,15 +8,15 @@ import type {Row} from '../shared/replay.ts';
 test('pre-impact alerts are task-only and routed by the exact actor at review time',()=>{
   const events=new MissionEvents(),first={session_id:'link',scene_generation:1,simulation_s:1,contacts:[],
     own_units:[{actor_id:'ship'},{actor_id:'air'}]};
-  events.observe(first,true,true);
+  events.observe(first,true);
   const cursor=events.cursor,missile={sequence:1,kind:'own_unit_missile_inbound',actor_id:'air',simulation_s:2};
   const gunfire={sequence:2,kind:'own_unit_under_fire',actor_id:'ship',simulation_s:2};
-  const next={...first,simulation_s:2,battlefield_events:[missile,gunfire]};events.observe(next,true,true);
+  const next={...first,simulation_s:2,battlefield_events:[missile,gunfire]};events.observe(next,true);
   assert.deepEqual(events.since(cursor,id=>id==='ship',false),[gunfire]);
   assert.deepEqual(events.since(cursor,id=>id==='air',false),[missile]);
   assert.deepEqual(events.since(cursor,()=>false,false),[]);
   assert.deepEqual(events.since(cursor,()=>true,true),[], 'no Theater wake even when neither unit is delegated');
-  const settled=events.cursor;events.observe({...next,simulation_s:3},true,true);
+  const settled=events.cursor;events.observe({...next,simulation_s:3},true);
   assert.deepEqual(events.since(settled,()=>true,false),[], 'retained native events do not wake twice');
 });
 

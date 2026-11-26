@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {once} from 'node:events';
-import {mkdtemp,readFile,rm,utimes,writeFile} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,utimes} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {LiveSession} from '../host/live.ts';
-import {connectFixtureOffer,fixtureBridge,fixtureRendezvous} from './fixture-bridge.ts';
+import {connectFixtureOffer,fixtureBridge,fixtureReady,fixtureRendezvous} from './fixture-bridge.ts';
 
 test('capture invalidation clears the live picture and its cause survives socket EOF',{timeout:10000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-capture-fault-')),live=new LiveSession(dir,dir);
@@ -24,7 +24,7 @@ test('capture invalidation clears the live picture and its cause survives socket
 
 test('a bridge advertises manual recovery after cleanup; only an explicit request attaches a fresh link',{timeout:10000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-reconnect-')),live=new LiveSession(dir,dir),rendezvous=fixtureRendezvous(dir);
-  const match='00000000-0000-0000-0000-000000000001',ticket='c'.repeat(32),ready=join(rendezvous,'ready');
+  const match='00000000-0000-0000-0000-000000000001',ticket='c'.repeat(32);
   const profile={native_settings:[{code:'companion_match_id',known:true,value:match}]};
   const initial=await fixtureBridge(live,dir,profile);let repaired:Awaited<ReturnType<typeof connectFixtureOffer>>|undefined;
   const frame=(session_id:string,seq:number,simulation_rate:number)=>({session_id,scene_generation:1,execution_profile_id:'fixture-profile',
@@ -33,7 +33,7 @@ test('a bridge advertises manual recovery after cleanup; only an explicit reques
     await initial.observation(frame('before',1,1));assert.equal(live.state.session,match);
     const closed=once(live,'state');initial.socket.end();await closed;
     assert.equal(await live.reconnect(),false);assert.equal(Boolean(live.snapshot),false);
-    await writeFile(ready,ticket+'\nobservation_encoding_failed');await live.scan();await live.scan();
+    await fixtureReady(rendezvous,ticket,'observation_encoding_failed');await live.scan();await live.scan();
     assert.deepEqual([live.state.phase,live.state.reconnect,live.state.error],['disconnected','available','observation_encoding_failed']);
     await assert.rejects(readFile(join(rendezvous,'request-'+ticket)),{code:'ENOENT'});
     assert.equal(await live.reconnect(),true);assert.equal(live.state.reconnect,'connecting');assert.equal(await live.reconnect(),false);
@@ -42,7 +42,7 @@ test('a bridge advertises manual recovery after cleanup; only an explicit reques
     assert.deepEqual([live.state.phase,live.state.reconnect,live.state.session,live.snapshot?.session_id],['paused',undefined,match,'after']);
     assert.equal(await live.reconnect(),false);
     const observed=once(live,'state');repaired.socket.end();await observed;
-    const next='d'.repeat(32);await writeFile(ready,next+'\nnative_capture_failed');await live.scan();assert.equal(live.state.reconnect,'available');
+    const next='d'.repeat(32);await fixtureReady(rendezvous,next,'native_capture_failed');await live.scan();assert.equal(live.state.reconnect,'available');
     const stale=new Date(Date.now()-20000);await utimes(join(rendezvous,'preview'),stale,stale);
     assert.equal(await live.reconnect(),false);
     assert.deepEqual([live.state.phase,live.state.reconnect,live.state.bridgeDetected,live.state.title],['disconnected',undefined,false,'']);

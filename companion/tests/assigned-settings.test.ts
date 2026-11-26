@@ -10,7 +10,8 @@ for(const spec of [
 ] as const){
 test(`assigned ${spec.tool}: capability rechecked, receipt and observed setting reported separately`,{timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-setting-')),live=new LiveSession(dir,dir);
-  const bridge=await fixtureBridge(live,dir);let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
+  const bridge=await fixtureBridge(live,dir);
+  let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
   try{
     const actor='survey-unit',other='other-unit',link='setting-link',canSet=`can_set_${spec.field}`,observed=`observed_${spec.field}`;
     const frame=(seq:number)=>({schema_version:1,session_id:link,scene_generation:1,objective_generation:1,execution_profile_id:'fixture-profile',
@@ -20,7 +21,7 @@ test(`assigned ${spec.tool}: capability rechecked, receipt and observed setting 
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const select=(value:string,actor_id=actor)=>call(spec.tool,{actor_id,link_id:link,[spec.arg]:value});
+    const select=(value:string,actor_id=actor)=>call('act',{action:{op:spec.tool,actor_id,link_id:link,[spec.arg]:value}});
     const refusals:string[]=[];let parent=0,child=0;
     fake.setResponses(Array.from({length:18},()=>async(context,_,__,model)=>{
       if(model.id===defaults.theater.model)return parent++===0?call('assign_group',{name:'Survey',actors:[actor],order:'Check the setting.'}):fauxAssistantMessage('Delegated');

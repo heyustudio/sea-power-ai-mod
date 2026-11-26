@@ -22,9 +22,9 @@ test('an anchored edit cites the reported leg and current owned route; a retired
 
 test('intact formation receives native waypoint plans and separate immediate actions',{timeout:8000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-native-route-')),live=new LiveSession(dir,dir);
-  const bridge=await fixtureBridge(live,dir,{native_settings:[{code:'native_route',known:true,value:'waypoint-v1'}]});
+  const bridge=await fixtureBridge(live,dir);
   const members=['leader','wing'],point={latitude_deg:4,longitude_deg:5},area={latitude_deg:4,longitude_deg:6};
-  const unit=(actor_id:string,index:number)=>({actor_id,kind:1,formation_control:index===0?2:3,navigation:{availability:2},maximum_waypoints:1,
+  const unit=(actor_id:string,index:number)=>({actor_id,kind:1,formation_control:index===0?2:3,navigation:{availability:2},maximum_waypoints:1,speed:{availability:index===0?2:1},
     tactical_state:{formation_id:'formation-1',formation_leader_id:'leader',following_formation:false,
       native_actions:['set_doctrine','return_to_station','cease_fire',...(index===0?['formation_cease_fire']:[])]},
     surface_weapons:{known:true,remaining_request_budget:4,entries:[{weapon_id:'weapon-1',available_rounds:4}]}});
@@ -68,7 +68,14 @@ test('intact formation receives native waypoint plans and separate immediate act
   const commander=await openTheater(live,dir,models,'faux',defaults,live.state.session!);
   try{
     const done=new Promise<void>(ok=>{const listener=(r:ChatLine)=>{if(r.event==='agent_reply'&&r.thread==='Surface'){live.off('chat',listener);ok();}};live.on('chat',listener);});
-    live.playEnabled=true;await commander.send('Assign the formation.','fixture');
+    live.playEnabled=true;
+    const session=live.state.session!,relative={reference_actor_id:'wing',bearing_deg:90,distance_nmi:3,rotate_with_reference:false,hold_station:true};
+    for(const leg of [{point},{relative}]){
+      const body=routeCommand(snapshot,{actor_id:'leader',link_id:'link',legs:[leg]},members);
+      await assert.rejects(live.issueMovement(session,'leader','Theater','link','scope-check',body),/requires movement_scope: formation/);
+    }
+    await assert.rejects(live.setUnitSpeed(session,'leader',12,'Theater','link'),/requires movement_scope: formation/);
+    await commander.send('Assign the formation.','fixture');
     const nextCommand=()=>Promise.race([bridge.command(),new Promise<never>((_,fail)=>{
       const timer=setTimeout(()=>fail(Error(`No command: ${JSON.stringify(live.chat.map(x=>[x.thread,x.event,x.text.slice(0,55)]))}`)),2000);timer.unref();
     })]);
@@ -111,7 +118,7 @@ test('intact formation receives native waypoint plans and separate immediate act
 
 test('refuel uses current receiver order availability, not equipment fit',{timeout:8000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-refuel-')),live=new LiveSession(dir,dir);
-  const bridge=await fixtureBridge(live,dir,{native_settings:[{code:'native_route',known:true,value:'waypoint-v1'}]});
+  const bridge=await fixtureBridge(live,dir);
   let commander:Awaited<ReturnType<typeof openTheater>>|undefined;
   try{
     const link='link',receiver='receiver',tanker='tanker';
@@ -143,20 +150,20 @@ test('refuel uses current receiver order availability, not equipment fit',{timeo
 
 test('plain arrivals batch, while waypoint actions and route interruptions wake the owner',()=>{
   const events=new MissionEvents();const snapshot={session_id:'link',scene_generation:1,simulation_s:1,contacts:[],own_units:[{actor_id:'leader'}]};
-  events.observe(snapshot,true,true);const before=events.cursor;
+  events.observe(snapshot,true);const before=events.cursor;
   const step={sequence:1,kind:'waypoint_arrived',actor_id:'leader',task_id:'route-1',simulation_s:2};
-  events.observe({...snapshot,simulation_s:2,battlefield_events:[step]},true,true);
+  events.observe({...snapshot,simulation_s:2,battlefield_events:[step]},true);
   assert.deepEqual(events.pending(before,()=>true,false),{immediate:[],deferred:[step]});
   const sensor={...step,sequence:2,simulation_s:3,waypoint_actions:['surface_radar','posture']};
   const attack={...step,kind:'attack_waypoint_triggered',sequence:3,simulation_s:3};
-  events.observe({...snapshot,simulation_s:3,battlefield_events:[step,sensor,attack]},true,true);
+  events.observe({...snapshot,simulation_s:3,battlefield_events:[step,sensor,attack]},true);
   assert.deepEqual(events.pending(before,id=>id==='leader',false),{immediate:[sensor,attack],deferred:[step]});
   assert.deepEqual(events.since(before,()=>false,false),[]);
   events.routeOutcome({stage:7,actor_id:'leader',task_id:'route-1',reason_code:'native_route_interrupted_exact_tasks_released'},4);
   assert.deepEqual(events.since(before,()=>true,false).map((e:Row)=>e.kind),['waypoint_arrived','attack_waypoint_triggered','native_route_interrupted']);
   const contact={track_id:'target',location_kind:1,position_estimate:{latitude_deg:4,longitude_deg:5},details:{track_state:1}};
-  events.observe({...snapshot,simulation_s:5,contacts:[contact]},true,true);const prior=events.cursor;
-  events.observe({...snapshot,simulation_s:6,contacts:[{...contact,details:{track_state:2}}]},true,true);
+  events.observe({...snapshot,simulation_s:5,contacts:[contact]},true);const prior=events.cursor;
+  events.observe({...snapshot,simulation_s:6,contacts:[{...contact,details:{track_state:2}}]},true);
   assert.deepEqual(events.since(prior,()=>true,false,new Set(['target'])).map(e=>e.kind),['target_fix_lost']);
   assert.deepEqual(events.since(prior,()=>true,false,new Set(['another-target'])),[]);
 });
@@ -166,9 +173,9 @@ test('destruction wakes only commanders with exact active target references, inc
     {actor_id:'leader',native_route:[{attack:{track_id:'track-1'}}]},
     {actor_id:'escort',native_engagements:[{track_id:'track-2'}]},
     {actor_id:'scout',tactical_state:{activity_target_track_id:'track-3'}}]};
-  events.observe(snapshot,true,true);
+  events.observe(snapshot,true);
   const eventsAt2=['track-1','track-2','track-3','track-4'].map((track_id,i)=>({kind:'contact_destroyed',track_id,sequence:i+1,simulation_s:2}));
-  events.observe({...snapshot,simulation_s:2,own_units:snapshot.own_units.map(u=>({actor_id:u.actor_id})),battlefield_events:eventsAt2},true,true);
+  events.observe({...snapshot,simulation_s:2,own_units:snapshot.own_units.map(u=>({actor_id:u.actor_id})),battlefield_events:eventsAt2},true);
   for(const [actor,track] of [['leader','track-1'],['escort','track-2'],['scout','track-3']]){
     const {immediate,deferred}=events.pending(0,id=>id===actor,false);
     assert.deepEqual(immediate.map(e=>e.track_id),[track]);

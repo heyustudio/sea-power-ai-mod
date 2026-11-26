@@ -8,7 +8,7 @@ import {defaults} from '../shared/settings.ts';
 test('a fresh host keeps the verified match profile, marks a lost receipt unknown and appends after a torn trace line',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-recover-'));try{
     const id=randomUUID(),order=randomUUID(),profile={native_settings:[{code:'companion_match_id',known:true,value:id}]};
-    assert.equal(matchIdForProfile(profile),id);assert.notEqual(matchIdForProfile({}),matchIdForProfile({}));
+    assert.equal(matchIdForProfile(profile),id);assert.throws(()=>matchIdForProfile({}),/invalid companion match ID/);
     const settings=structuredClone(defaults);settings.theater.reviewIntervalSeconds=45;settings.subagents.reviewIntervalSeconds=20;
     const first=freezeProfiles(dir,id,settings);assert.equal(first.subagents.context,'long');
     const altered=structuredClone(defaults);altered.theater.model=altered.subagents.model;altered.subagents.context='standard';

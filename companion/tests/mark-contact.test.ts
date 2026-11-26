@@ -17,7 +17,7 @@ test('assigned contact mark rejects a vanished track and keeps the receipt separ
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const mark=(track_id:string,actor_id=actor)=>call('mark_contact',{actor_id,link_id:link,track_id,affiliation:'neutral'});
+    const mark=(track_id:string,actor_id=actor)=>call('act',{action:{op:'mark_contact',actor_id,link_id:link,track_id,affiliation:'neutral'}});
     const inspect=()=>call('contact_info',{track_id:current});
     let parents=0,child=0;const refused:string[]=[],received:Row[]=[];
     fake.setResponses(Array.from({length:16},()=>async(context,_,__,model)=>{
