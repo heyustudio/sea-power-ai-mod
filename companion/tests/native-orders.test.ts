@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';import test from 'node:test';
 import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';import {defaults} from '../shared/settings.ts';
-import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';import {storeCommand,type NativeOrder} from '../host/native-orders.ts';
+import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';import type {NativeOrder} from '../host/native-orders.ts';
 
-test('direct delegated order tools carry the platform MVP operands, receipts and shared observations',{timeout:10000},async t=>{
+test('delegated actions carry native orders, receipts and shared observations',{timeout:10000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-native-orders-')),live=new LiveSession(dir,dir),bridge=await fixtureBridge(live,dir);
   let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
   try{
@@ -19,19 +19,18 @@ test('direct delegated order tools carry the platform MVP operands, receipts and
       battlefield_events:[{kind:'sonobuoy_deployed',actor_id:peer}],own_weapons_in_flight:[]});
     await bridge.observation(frame(1));live.playEnabled=true;
     // Independent stock request shapes in one wire session. Only the game peer assigns handles.
-    const cases:{order:NativeOrder;body:Row;handle?:string}[]=[
+    type Order=NativeOrder|{op:'release_engagement';task_id:string};
+    const cases:{order:Order;body:Row;handle?:string}[]=[
       {order:{op:'attack',track_id:track},body:{kind:5,track_id:track,rounds:1},handle:'admitted-1'},
-      {order:{op:'release_owned_task',task_id:'admitted-1'},body:{kind:3,target_task_id:'admitted-1'}},
+      {order:{op:'release_engagement',task_id:'admitted-1'},body:{kind:3,target_task_id:'admitted-1'}},
       {order:{op:'engage_contact',track_id:track,weapon_id:fixtureStore,rounds:2},body:{kind:5,track_id:track,weapon_id:fixtureStore,rounds:2},handle:'admitted-2'},
       {order:{op:'engage_point',destination:{kind:'contact_estimate',track_id:track},weapon_id:fixtureStore,rounds:1},body:{kind:5,weapon_id:fixtureStore,rounds:1,waypoints:[point]},handle:'admitted-3'},
       {order:{op:'launch_weapon',weapon_id:buoy},body:{kind:5,weapon_id:buoy,rounds:1},handle:'admitted-4'},
-      {order:{op:'drop_sonobuoy_at_waypoint',destination:point,weapon_id:buoy},body:{kind:1,sonobuoy_weapon_id:buoy,navigation_policy:1,waypoints:[point]},handle:'route-5'},
-      {order:{op:'release_owned_task',task_id:'route-5'},body:{kind:3,target_task_id:'route-5'}},
     ];
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const order=(o:NativeOrder,a=actor)=>o.op==='release_owned_task'?call('release_owned_task',{actor_id:a,link_id:link,task_id:o.task_id}):
-      call(o.op==='launch_weapon'||o.op==='drop_sonobuoy_at_waypoint'?'deploy_store':'engage_target',{actor_id:a,link_id:link,order:o});
+    const order=(o:Order,actor_id=actor)=>call('act',{action:{actor_id,link_id:link,
+      ...(o.op==='release_engagement'||o.op==='launch_weapon'?o:{op:'engage_target',order:o})}});
     let parents=0,child=0;const refused:string[]=[];
     fake.setResponses(Array.from({length:24},()=>async(context,_,__,model)=>{
       if(model.id===defaults.theater.model)return parents++===0?call('assign_group',{name:'Survey',actors:[actor],order:'Check the available stock order forms.'}):fauxAssistantMessage('Delegated');
@@ -40,7 +39,7 @@ test('direct delegated order tools carry the platform MVP operands, receipts and
       if(n===0)return call('read_player_report',{});
       if(n===1)return order(cases[0].order,peer);
       if(n===2){await bridge.observation(frame(2));return order(cases[0].order);}
-      if(n===3)return order({op:'release_owned_task',task_id:'peer-task'});
+      if(n===3)return order({op:'release_engagement',task_id:'peer-task'});
       if(n===4)return order({op:'launch_weapon',weapon_id:'not-fitted'});
       const c=cases[n-5];if(!c)return fauxAssistantMessage('Receipts received.');
       // Previous standalone requests may have handed off before the next observation.
@@ -55,16 +54,11 @@ test('direct delegated order tools carry the platform MVP operands, receipts and
       await bridge.receipt({session_id:link,scene_generation:1,actor_id:actor,command_id,simulation_s:i+5,stage:c.handle?3:9,
         task_id:c.handle??cmd.target_task_id,reason_code:c.handle?'fixture_task_admitted':'exact_release_confirmed'});
     }
-    await done;assert.equal(refused.length,4);assert.match(refused[0],/different commander/);assert.match(refused[1],/position estimate/);assert.match(refused[2],/Exact owned task/);assert.match(refused[3],/Selection unavailable/);
+    await done;assert.equal(refused.length,4);assert.match(refused[0],/different commander/);assert.match(refused[1],/position estimate/);assert.match(refused[2],/exact owned engagement ID/);assert.match(refused[3],/Selection unavailable/);
     const reports=live.chat.filter(l=>l.thread==='Survey'),initial=reports.find(l=>l.text==='read_player_report')!.data!.result;
     assert.deepEqual(initial.own_units.map((u:Row)=>u.id),[actor,peer]);assert.deepEqual(initial.own_units[0].weapons,inventory.entries);assert.deepEqual(initial.recent_store_events,[{kind:'sonobuoy_deployed',actor_id:peer}]);
-    assert.ok(initial.own_units[0].available_actions.includes('engage_target')&&initial.own_units[0].available_actions.includes('deploy_store'));
-    assert.deepEqual(reports.filter(l=>['engage_target','deploy_store','release_owned_task'].includes(l.text)).map(l=>l.data?.native_receipt.task_id),cases.map(c=>c.handle??c.body.target_task_id));
-    // Historical point profile publishes a different capability. Do not silently substitute kind 5.
-    const legacy={op:'engage_estimate',track_id:track,weapon_id:fixtureStore,rounds:1} as const;
-    assert.throws(()=>storeCommand(frame(15),actor,legacy),/unavailable/);
-    const old=frame(16);Object.assign(old.own_units[0],{kind:1,engage_contact:undefined,engage_estimate:eligible});
-    assert.deepEqual(storeCommand(old,actor,legacy),{kind:4,track_id:track,weapon_id:fixtureStore,rounds:1});
-    live.close();await bridge.assertNoMoreCommandsAfterClose();t.diagnostic('Stock order paths crossed the Pi/loopback boundary; exact releases, shared reports and the separate legacy kind-4 encoder passed.');
+    assert.ok(initial.own_units[0].available_actions.includes('engage_target')&&initial.own_units[0].available_actions.includes('launch_weapon'));
+    assert.deepEqual(reports.filter(l=>['engage_target','launch_weapon','act'].includes(l.text)).map(l=>l.data?.native_receipt.task_id),cases.map(c=>c.handle??c.body.target_task_id));
+    live.close();await bridge.assertNoMoreCommandsAfterClose();
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });

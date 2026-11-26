@@ -19,6 +19,8 @@ namespace SeaPowerAi.PlayerBridge;
 [BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.12.4")]
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
+    // Keep in sync with companion/host/live.ts when changing the live bridge contract.
+    private const string CompanionBridgeRevision="companion-1";
     private readonly Stopwatch lifetime=new Stopwatch();
     private readonly ManualResetEvent gameClosing=new ManualResetEvent(false);
     private int commandActors=1;
@@ -304,7 +306,6 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             if (hash!=NativePlayerObservationSource.SupportedAssemblySha256 || game.ManifestModule.ModuleVersionId.ToString("D")!=NativePlayerObservationSource.SupportedModuleVersionId)
                 throw new InvalidDataException("unsupported_surface_assembly");
             if(companionRoot!=null){linkDirectory=Path.Combine(companionRoot,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(linkDirectory);
-                File.WriteAllText(Path.Combine(linkDirectory,"player-mode-v1"),"");
                 preview=new CompanionPreview(game,linkDirectory,BeforeMissionUnload,AfterMissionUnload,()=>player.Active is {PlayerMode:true,Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null});
                 string opponentDirectory=Path.Combine(linkDirectory,"opponent");Directory.CreateDirectory(opponentDirectory);
                 new Thread(()=>RunOffers(game,opponent,opponentDirectory,Attach.Automatic)) {IsBackground=true,Name="SeaPowerAi.OpponentBridge.Worker"}.Start();
@@ -354,8 +355,9 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             while(missionUnloads==channel.PreviousMissionUnloads){if(gameClosing.WaitOne(CommandTickMilliseconds))return null;if(!channel.Opposing)preview?.Publish(lifetime.ElapsedMilliseconds);}
         string nonce=Guid.NewGuid().ToString("N"),ready=Path.Combine(directory,"ready");
         string request=Path.Combine(directory,"request-"+nonce);
-        // A second line requires an explicit request; older hosts won't consume it.
-        string readyText=mode==Attach.ManualRead ? nonce+"\nnative_capture_failed" : mode==Attach.ManualEncoding ? nonce+"\nobservation_encoding_failed" : nonce;
+        string readyText=nonce+"\n"+CompanionBridgeRevision;
+        if(mode==Attach.ManualRead)readyText+="\nnative_capture_failed";
+        if(mode==Attach.ManualEncoding)readyText+="\nobservation_encoding_failed";
         File.WriteAllText(ready+".tmp",readyText);File.Move(ready+".tmp",ready);
         try
         {
@@ -369,7 +371,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 File.Delete(request); // Remove the one-time key before connecting.
                 try
                 {
-                    if (lines.Length!=3) throw new InvalidDataException("invalid_surface_attach_ticket");
+                    if (lines.Length!=4 || lines[3]!=CompanionBridgeRevision) throw new InvalidDataException("invalid_surface_attach_ticket");
                     var (port,key)=DecodeTicket(lines[0],lines[1]);
                     return (port,key,Path.Combine(directory,"stop-"+nonce),Duration(lines[2]));
                 }

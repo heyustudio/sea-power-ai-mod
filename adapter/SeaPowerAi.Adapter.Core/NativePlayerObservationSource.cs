@@ -485,8 +485,6 @@ public sealed class NativePlayerObservationSource
                 settings.Add(new NativeSetting{Code="companion_match_id",Known=true,Value=companionIdentity.MatchId});
                 if (ownedPlatform)
                 {
-                    settings.Add(new NativeSetting{Code="native_route",Known=true,Value="waypoint-v1"});
-                    settings.Add(new NativeSetting{Code="waypoint_queue_edit",Known=true,Value="leg-id-v1"});
                     settings.Add(new NativeSetting{Code="command_max_simulation_rate",Known=true,Value=maximumCommandRate.ToString(CultureInfo.InvariantCulture)});
                     if(IsOpposing)settings.Add(new NativeSetting{Code="opponent_assignment",Known=true,Value="companion-taskforce-formation-deck"});
                 }

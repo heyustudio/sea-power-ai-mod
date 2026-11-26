@@ -28,6 +28,8 @@ import type {Ownership} from '../shared/ownership.ts';
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(homedir(),'.local/share/Steam/steamapps/common/Sea Power'));
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
+// Keep in sync with SeaPowerAi.PlayerBridge/SurfaceBridgePlugin.cs.
+export const bridgeRevision='companion-1';
 // Sea Power publishes valid player units at t=0 while the pre-play briefing is still on screen.
 // Once the native clock has advanced, a subsequent pause is an ordinary live pause.
 export function missionStarted(row:Row,previous:Row|undefined){return row.simulation_s>0 ||
@@ -48,8 +50,7 @@ export class LiveSession extends EventEmitter{
   chat:ChatLine[]=[];
   owners:Ownership={};
   private enabled=false;
-  private supportsPlayerMode=false;
-  private syncPlayerMode(){if(!this.opposing&&this.supportsPlayerMode&&this.wire?.authenticated){
+  private syncPlayerMode(){if(!this.opposing&&this.wire?.authenticated){
     try{this.wire.sendPlayerMode(this.enabled);}catch{this.drop();this.disconnected('disconnected');}
   }}
   private opponentBrief='';
@@ -180,8 +181,7 @@ export class LiveSession extends EventEmitter{
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'cancel-launch',setting_value:launchId});
   }
   async issueMovement(session:string,actor:string,thread:string,linkId:string,id:string,
-    body:NativeRouteBody|StoreBody|{kind:6;track_ids:string[]}|{kind:2;speed_knots:number;movement_scope?:1}|{kind:1;navigation_policy:1;waypoints:[{latitude_deg:number;longitude_deg:number}];movement_scope?:1}|
-    {kind:1;navigation_policy:1;relative_waypoint:{reference_actor_id:string;bearing_deg:number;distance_nmi:number;rotate_with_reference:boolean;hold_station:boolean};movement_scope?:1}|{kind:3;target_task_id:string}|
+    body:NativeRouteBody|StoreBody|{kind:6;track_ids:string[]}|{kind:2;speed_knots:number;movement_scope?:1}|{kind:3;target_task_id:string}|
     {kind:7;setting_id:'launch-aircraft';setting_value:'start';aircraft_id:string;loadout_id:string;aircraft_count:number}|
     {kind:7;setting_id:'silent-running';setting_value:'on'|'off'}|
     {kind:7;setting_id:'set-doctrine';setting_value:Doctrine}|
@@ -204,7 +204,7 @@ export class LiveSession extends EventEmitter{
     if(!this.playEnabled||!this.wire||!row||this.state.session!==session||linkId!==row.session_id||row.simulation_rate===0||Date.now()-(this.state.capturedAt??0)>10000)throw Error('Live command session is not ready; read a fresh report');
     if(this.compressionHeld)throw Error(`New AI orders are held above ${this.commandRateLimit}× time compression`);
     if(!unit)throw Error('Unit not currently owned');
-    if(body.kind===2||body.kind===1&&(!('route_legs' in body)||body.route_legs.length))requireMovementScope(unit,'movement_scope' in body&&body.movement_scope===1?'formation':'unit');
+    if(body.kind===2||body.kind===1&&body.route_legs.length)requireMovementScope(unit,body.movement_scope===1?'formation':'unit');
     if(body.kind===6){
       if(!canRadioIdentify(unit))throw Error('Radio identification unavailable for this caller');
       const tracks=body.track_ids;
@@ -268,12 +268,11 @@ export class LiveSession extends EventEmitter{
     }
     if(body.kind===2&&(unit.speed?.availability!==2||!Number.isFinite(body.speed_knots)))throw Error('Speed control unavailable for this unit');
     if(body.kind===1){
-      if('route_legs' in body&&body.target_task_id){
+      if(body.target_task_id){
         if(!unit.owned_tasks?.some((t:Row)=>t.task_id===body.target_task_id&&t.kind===1))throw Error('Native route no longer present');
       }else if(unit.navigation?.availability!==2||!(unit.maximum_waypoints>=1))throw Error('Waypoint unavailable for this unit');
     }
-    if('relative_waypoint' in body&&(body.relative_waypoint.reference_actor_id===actor||!row.own_units.some((u:Row)=>u.actor_id===body.relative_waypoint.reference_actor_id)))throw Error('Relative reference no longer available');
-    if(body.kind===3&&(unit.cancel_own_task?.availability!==2||!unit.owned_tasks_known||!unit.owned_tasks?.some((t:Row)=>[1,4,5].includes(t.kind)&&t.task_id===body.target_task_id)))throw Error('Exact owned task is not currently releasable');
+    if(body.kind===3&&(unit.cancel_own_task?.availability!==2||!unit.owned_tasks_known||!unit.owned_tasks?.some((t:Row)=>[1,5].includes(t.kind)&&t.task_id===body.target_task_id)))throw Error('Exact owned task is not currently releasable');
     if(this.outstanding.size>=4)throw Error('Native command queue busy');
     const command:Row={...body,command_id:id,actor_id:actor,max_snapshot_wall_age_ms:10000,source_snapshot_sequence:row.snapshot_sequence,valid_until_sim_s:row.simulation_s+30};
     for(const k of ['schema_version','session_id','scene_generation','objective_generation','execution_profile_id'])command[k]=row[k];
@@ -354,12 +353,17 @@ export class LiveSession extends EventEmitter{
           ...(transition&&normalExit?{error:undefined}:{}),
            scenarioToken:/^[a-f0-9]{32}$/.test(token)?token:undefined,scenarioStage:token?phase:undefined});}
        if(!this.wire&&!this.canOffer())return false;
-      let textReady='';try{textReady=(await readFile(join(best,'ready'),'utf8')).trim();}catch{}if(this.ended)return false;
-      const [ready,mode,...extra]=textReady.split(/\r?\n/),manualReason=mode==='observation_encoding_failed'||mode==='native_capture_failed'?mode:undefined;
+       let textReady='';try{textReady=(await readFile(join(best,'ready'),'utf8')).trim();}catch{}if(this.ended)return false;
+       const [ready,revision,mode,...extra]=textReady.split(/\r?\n/),manualReason=mode==='observation_encoding_failed'||mode==='native_capture_failed'?mode:undefined;
+       const validTicket=/^[a-f0-9]{32}$/.test(ready);
       // An authenticated bridge at the menu legitimately has no execution profile yet.
       if(this.wire&&!this.wire.authenticated&&!this.profile&&Date.now()-this.offerAt>15000){this.drop();this.disconnected('bridge_connection_timed_out');}
       if(this.wire)return false;
-      if(!(/^[a-f0-9]{32}$/.test(ready))||ready===this.nonce||extra.length||(mode!==undefined&&!manualReason)){
+       if(validTicket&&revision!==bridgeRevision){
+         if(this.state.error!=='bridge_revision_mismatch')this.disconnected('bridge_revision_mismatch');
+         return false;
+       }
+       if(!validTicket||ready===this.nonce||extra.length||(mode!==undefined&&!manualReason)){
         if(this.state.reconnect==='available')this.setState({reconnect:undefined});return false;
       }
       if(manualReason&&!manual){
@@ -370,8 +374,6 @@ export class LiveSession extends EventEmitter{
       if(manual&&(!manualReason||this.state.reconnect!=='available'))return false;
       await mkdir(join(this.data,'matches'),{recursive:true,mode:0o700});
       this.invalidationReason=undefined;
-      // Negotiate before the opening briefing: there need not be a roster or profile yet.
-      this.supportsPlayerMode=!this.opposing&&(await stat(join(best,'player-mode-v1')).catch(()=>undefined))?.isFile()===true;
       const wire=await receiveBridge((kind,row)=>this.frame(kind,row),reason=>{if(this.wire!==wire)return;this.drop();
         this.disconnected(reason==='disconnected'?(this.invalidationReason??manualReason??reason):reason);},()=>this.syncPlayerMode());
        if(this.ended||!this.canOffer()){wire.close();return false;}this.wire=wire;
@@ -379,7 +381,7 @@ export class LiveSession extends EventEmitter{
       if(manual)this.setState({reconnect:'connecting'});
       try{
         // "off" disables the bridge watchdog, not the AI. A companion link can observe indefinitely without orders.
-        await writeFile(tmp,`${wire.port}\n${wire.key.toString('base64')}\noff\n`,{mode:0o600,flag:'wx'});
+         await writeFile(tmp,`${wire.port}\n${wire.key.toString('base64')}\noff\n${bridgeRevision}\n`,{mode:0o600,flag:'wx'});
         if(this.wire!==wire)return false;
         await link(tmp,dest);if(this.wire===wire&&!this.profile)this.offerPath=dest;
         else if(this.ended)await rm(dest,{force:true});
@@ -389,9 +391,10 @@ export class LiveSession extends EventEmitter{
   }
   private frame(kind:number,row:Row){
     if(kind===7){if(this.referencePending&&row.request_id===this.referencePending.id){const {request_id,...card}=row;this.referencePending.finish(card);}return;}
-    if(kind===1){if(row.game_assembly_sha256!==stockHash||row.role!==(this.opposing?2:1)||!row.controlled_side_id)throw Error('unexpected game profile');this.profile=row;this.offerPath=undefined;
+    if(kind===1){if(row.game_assembly_sha256!==stockHash||row.role!==(this.opposing?2:1)||!row.controlled_side_id)throw Error('unexpected game profile');
       const rate=Number(row.native_settings?.find((s:Row)=>s.code==='command_max_simulation_rate'&&s.known===true)?.value);
-      this.state={...this.state,commandRateLimit:Number.isSafeInteger(rate)&&rate>=1?rate:10};return;}
+      if(!Number.isSafeInteger(rate)||rate<1)throw Error('invalid bridge command rate');
+      this.profile=row;this.offerPath=undefined;this.state={...this.state,commandRateLimit:rate};return;}
     if(kind===2){if(!this.profile||row.execution_profile_id!==this.profile.profile_id||!Number.isFinite(row.simulation_s)||!Array.isArray(row.own_units)||!Array.isArray(row.contacts))throw Error('observation without current side profile');
       if(!missionStarted(row,this.snapshot)){if(this.state.phase!=='briefing')this.setState({phase:'briefing',error:undefined,reconnect:undefined});return;}
       if(this.opposing)this.opponentStarted=true;

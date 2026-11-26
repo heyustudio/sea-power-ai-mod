@@ -27,7 +27,6 @@ type WireAttack=Exclude<Attack,{area:unknown}|{point:unknown}>|{point:Point;radi
 type ResolvedLeg=Omit<Static<typeof absolute>,'point'|'attack'>&{point:Point;attack?:WireAttack}|Static<typeof relativeLeg>;
 export type NativeRouteBody={kind:1;navigation_policy:1;route_legs:ResolvedLeg[];route_loop?:true;movement_scope?:1;formation_roster?:string[];target_task_id?:string;anchor_leg_id?:string;placement?:'before'|'after'|'replace'};
 
-export const nativeRoutesAvailable=(profile?:Row)=>profile?.native_settings?.some((s:Row)=>s.code==='native_route'&&s.known&&s.value==='waypoint-v1')===true;
 export const canOrderRefuel=(unit:Row)=>unit.tactical_state?.native_actions?.includes('refuel')===true;
 
 export function nativeWaypointOptions(unit:Row,report:Row){

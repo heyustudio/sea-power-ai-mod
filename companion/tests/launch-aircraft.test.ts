@@ -22,7 +22,7 @@ test('Theater creates a standby request from stock and cancels its observed ID',
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'}),read=()=>call('read_player_report',{});
-    const launch=(count:number,actor_id=deck)=>call('launch_aircraft',{actor_id,link_id:link,aircraft_id:aircraft,loadout_id:fit,count});
+    const launch=(count:number,actor_id=deck)=>call('act',{action:{op:'launch_aircraft',actor_id,link_id:link,aircraft_id:aircraft,loadout_id:fit,count}});
     let step=0;const refused:string[]=[];
     fake.setResponses(Array.from({length:18},()=>async context=>{
       const last=context.messages.filter(m=>m.role==='toolResult').at(-1);if(last?.isError)refused.push(JSON.stringify(last.content));
@@ -36,7 +36,7 @@ test('Theater creates a standby request from stock and cancels its observed ID',
         case 6:await bridge.observation(frame(4));return read();
         case 7:{const text=last?.content.find(b=>b.type==='text');assert.ok(text);
           const [request]=JSON.parse(text.text).own_units[0].flight_deck.owned_pending;
-          return call('cancel_pending_launch',{actor_id:deck,link_id:link,launch_id:request.launch_id});}
+           return call('act',{action:{op:'cancel_pending_launch',actor_id:deck,link_id:link,launch_id:request.launch_id}});}
         case 8:await bridge.observation(frame(5));return read();
         default:return fauxAssistantMessage('Queue checked.');
       }
@@ -67,7 +67,7 @@ test('Theater creates a standby request from stock and cancels its observed ID',
 
 test('Theater controls all decks, including a delegated escort without a deck kind',{timeout:10000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-deck-authority-')),live=new LiveSession(dir,dir);
-  const bridge=await fixtureBridge(live,dir,{native_settings:[{code:'native_route',known:true,value:'waypoint-v1'}]});
+  const bridge=await fixtureBridge(live,dir);
   let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
   const link='flight-link',carrier='carrier',base='base',escort='escort',aircraft='aircraft';
   const deck=(actor_id:string,deck_kind?:string)=>({actor_id,kind:deck_kind==='airfield'?5:1,speed:{availability:2},tactical_state:{

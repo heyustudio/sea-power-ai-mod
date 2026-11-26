@@ -27,7 +27,7 @@ test('sonobuoy line uses the stock endpoint rule and is bounded as one waypoint 
 
 test('the commander observes deployment mode separately from planning individual native drops',{timeout:10000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-buoy-line-')),live=new LiveSession(dir,dir);
-  const bridge=await fixtureBridge(live,dir,{native_settings:[{code:'native_route',known:true,value:'waypoint-v1'}]});
+  const bridge=await fixtureBridge(live,dir);
   const frame=(n:number,mode:string)=>({schema_version:1,session_id:link,scene_generation:1,objective_generation:1,execution_profile_id:'fixture-profile',
     simulation_s:n,snapshot_sequence:n,simulation_rate:1,contacts:[],own_units:[unit(4,2,mode)]});
   let theater:Awaited<ReturnType<typeof openTheater>>|undefined;

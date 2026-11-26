@@ -20,7 +20,7 @@ test('delegated aircraft requests stock recovery once and observes its own landi
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     let parents=0,child=0;const refused:string[]=[];
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const recover=(id:string)=>call('return_to_base',{actor_id:id,link_id:link});const read=()=>call('read_player_report',{});
+    const recover=(id:string)=>call('plan',{op:'return_to_base',actor_id:id,link_id:link});const read=()=>call('read_player_report',{});
     const landed=(id:string,seq:number)=>({kind:'own_aircraft_landed',actor_id:id,simulation_s:seq,sequence:seq});
     fake.setResponses(Array.from({length:18},()=>async(request,_,__,model)=>{
       if(model.id===defaults.theater.model)return parents++===0?call('assign_group',{name:'Survey',actors:[plane],order:'Recover the survey aircraft.'}):fauxAssistantMessage('Delegated');
@@ -41,7 +41,7 @@ test('delegated aircraft requests stock recovery once and observes its own landi
     const cmd=await bridge.command();assert.equal(refused.length,2);assert.match(refused[0],/different commander/);assert.match(refused[1],/destination unavailable/);
     assert.equal(cmd.source_snapshot_sequence,3);assert.equal(cmd.actor_id,plane);assert.equal(cmd.kind,7);assert.equal(cmd.setting_id,'return-to-base');assert.equal(cmd.setting_value,'start');
     await bridge.receipt({session_id:link,scene_generation:1,actor_id:plane,command_id:cmd.command_id,simulation_s:3,stage:8,reason_code:'native_recovery_ordered_not_landed'});await done;
-    const logs=live.chat.filter(l=>l.thread==='Survey');const receipts=logs.filter(l=>l.text==='return_to_base');assert.equal(receipts.length,1);assert.equal(receipts[0].data?.native_receipt.reason_code,'native_recovery_ordered_not_landed');
+    const logs=live.chat.filter(l=>l.thread==='Survey');const receipts=logs.filter(l=>l.text==='plan'&&l.data?.requested.op==='return_to_base');assert.equal(receipts.length,1);assert.equal(receipts[0].data?.native_receipt.reason_code,'native_recovery_ordered_not_landed');
     const reports=logs.filter(l=>l.text==='read_player_report').map(l=>l.data!.result);assert.equal(reports[0].own_units[0].can_return_to_base,true);
     assert.deepEqual(reports.map(r=>[r.snapshot_sequence,r.recent_observed_landings.map((e:Row)=>e.actor_id)]),[[1,[]],[3,[]],[4,[sibling]],[5,[sibling,plane]]]);
     t.diagnostic('Unavailable destination: 0 commands. Eligible aircraft: 1 RTB receipt at snapshot 3. Absent aircraft at 4: no landing. Actor-specific landing observed at 5.');

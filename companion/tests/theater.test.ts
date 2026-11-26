@@ -34,34 +34,33 @@ test('both Theaters can use identical actor handles without sharing orders, repo
   }finally{await Promise.all([a.close(),b.close()]);await Promise.all([blue.close(),red.close()]);await rm(dir,{recursive:true,force:true});}
 });
 
-test('a delegated Pi group inherits a waiting program and sees all units without gaining authority over them',async()=>{
+test('a delegated Pi group inherits a native route and sees all units without gaining authority over them',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-theater-')),session='authored';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'Survey briefing: North pier.',description:'',session};
   const point={latitude_deg:50,longitude_deg:5},stock={latitude_deg:49,longitude_deg:6};
   const fuelRange={basis:'recovery_margin',estimate_nmi:43};
-  live.snapshot={session_id:'wire-current',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],mission_briefing:{initial_orders_chunks:['Record the water level.']},own_units:[{actor_id:'A',position:stock,speed:{availability:2},platform_controls:{waypoints:[stock]}},{actor_id:'B',kind:4,tactical_state:{fuel_range:fuelRange}}]};
+  const nativeRoute=[{point}];
+  live.snapshot={session_id:'wire-current',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],mission_briefing:{initial_orders_chunks:['Record the water level.']},own_units:[{actor_id:'A',position:stock,speed:{availability:2},platform_controls:{waypoints:[stock]},native_route:nativeRoute,owned_tasks:[{kind:1,task_id:'route-1'}]},{actor_id:'B',kind:4,tactical_state:{fuel_range:fuelRange}}]};
   live.playEnabled=true;
   const writes:string[]=[];live.setUnitSpeed=async(_,actor)=>{writes.push(actor);return {stage:8};};live.issueMovement=async()=>{writes.push('route-order');return {stage:8};};
   const models=createModels(),faux=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(faux.provider);
   const calls=(name:string,args:Parameters<typeof fauxToolCall>[1])=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-  const unit={actor_id:'A',link_id:'wire-current'},plan={...unit,program_id:'original',steps:[{op:'wait',until:{kind:'distance_within',actor_id:'A',destination:point,radius_nmi:.5}}]};
+  const unit={actor_id:'A',link_id:'wire-current'};
+  const speed=(args:Row)=>calls('act',{action:{op:'set_unit_speed',...unit,...args}});
   const roleInputs=new Map<string,string>();
   let step=0,parent=0;faux.setResponses(Array.from({length:16},()=> (context,_,__,model)=>{
     roleInputs.set(model.id,JSON.stringify(context.messages.filter(m=>m.role==='system')));
     if(model.id===defaults.theater.model)switch(parent++){
-      case 0:return calls('submit_waypoint_program',plan);
-      case 1:return calls('assign_group',{name:'Survey',actors:['A'],order:'Check own speed'});
-      case 2:return calls('assign_group',{name:'Survey',actors:['A'],order:'Check own speed'});
-      case 3:return calls('set_unit_speed',{...unit,speed_knots:11});
+       case 0:return calls('assign_group',{name:'Survey',actors:['A'],order:'Check own speed'});
+       case 1:return calls('assign_group',{name:'Survey',actors:['A'],order:'Check own speed'});
+       case 2:return speed({speed_knots:11});
       default:return fauxAssistantMessage('Assignment issued');
     }
     switch(step++){
       case 0:return calls('read_player_report',{});
-      case 1:return calls('set_unit_speed',{...unit,actor_id:'B',speed_knots:7});
-      case 2:return calls('set_unit_speed',{...unit,link_id:'wire-old',speed_knots:9});
-      case 3:return calls('set_unit_speed',{...unit,speed_knots:9});
-      case 4:return calls('submit_waypoint_program',{...plan,program_id:'revision',replace_program_id:plan.program_id});
-      case 5:return calls('stop_waypoint_program',{...unit,program_id:'revision'});
+       case 1:return speed({actor_id:'B',speed_knots:7});
+       case 2:return speed({link_id:'wire-old',speed_knots:9});
+       case 3:return speed({speed_knots:9});
       default:return fauxAssistantMessage('Finished');
     }
   }));
@@ -80,8 +79,11 @@ test('a delegated Pi group inherits a waiting program and sees all units without
     const theaterInstructions=roleInputs.get(defaults.theater.model)!,taskInstructions=roleInputs.get(defaults.subagents.model)!;
     assert.match(theaterInstructions,/Assign and release whole native formations/);
     assert.doesNotMatch(taskInstructions,/Assign and release whole native formations/);
-    assert.match(taskInstructions,/Plan assigned maneuvers with submit_waypoint_program\./);
-    assert.doesNotMatch(taskInstructions,/with plan\.|Use act for immediate orders/);
+     assert.match(taskInstructions,/with plan\./);assert.match(taskInstructions,/Use act for immediate orders/);
+     for(const instructions of roleInputs.values()){
+       assert.match(instructions,/"name":"act"/);assert.match(instructions,/"name":"plan"/);
+       assert.doesNotMatch(instructions,/"name":"(submit_waypoint_program|set_doctrine|set_unit_speed)"/);
+     }
     for (const instructions of [taskInstructions,theaterInstructions]) {
       assert.match(instructions,/Use cease_fire \+ waypoints to force disengage but keep the unit ready for tasking\./);
       assert.match(instructions,/Use return_to_base only when recovery is needed\./);
@@ -97,13 +99,12 @@ test('a delegated Pi group inherits a waiting program and sees all units without
     assert.equal(live.chat.filter(l=>l.thread==='Survey'&&l.event==='agent_prompt').length,1);
     assert.deepEqual(writes,['A']);const inspected=live.chat.find(x=>x.thread==='Survey'&&x.text==='read_player_report'),units=inspected?.data?.result.own_units;
     assert.deepEqual(units.map((u:{id:string;commander:string})=>[u.id,u.commander]),[['A','Survey'],['B','Theater']]);
-    assert.deepEqual(units[0].queued_waypoints,[stock]);assert.equal(units[0].waypoint_program.program_id,'original');assert.deepEqual(units[0].waypoint_program.remaining_steps,plan.steps);
+     assert.deepEqual(units[0].queued_waypoints,[stock]);assert.deepEqual(units[0].native_route,nativeRoute);
     assert.ok(units[0].available_actions.includes('set_unit_speed'));
     const opening=JSON.parse(live.chat.find(x=>x.thread==='Survey'&&x.event==='agent_prompt')!.text).battlefield_baseline.state.units;
-    assert.deepEqual(Object.keys(opening),['A','B']);assert.equal(opening.A.waypoint_program.phase,'waiting');
+     assert.deepEqual(Object.keys(opening),['A','B']);assert.deepEqual(opening.A.native_route,nativeRoute);
     assert.deepEqual(opening.B.fuel_range,fuelRange);assert.deepEqual(units[1].fuel_range,fuelRange);
     assert.equal(units[0].fuel_range,undefined);
-    assert.equal(live.chat.find(x=>x.text==='stop_waypoint_program')?.data?.result.reason,'program_stopped');
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 

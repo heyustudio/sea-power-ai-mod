@@ -42,6 +42,7 @@ const disconnectReason=(code?:string)=>{
     case 'scene_changed':return 'The game changed scenes.';
     case 'game_destroyed':return 'Sea Power closed.';
     case 'bridge_connection_timed_out':return 'The game bridge did not respond in time.';
+    case 'bridge_revision_mismatch':return 'The game bridge and companion versions differ. Close Sea Power, remove the old bridge, then rebuild and reinstall it from this checkout.';
     case 'invalid bridge message':return 'The companion rejected an invalid bridge message.';
     default:return 'The connection to the game bridge ended.';
   }
@@ -358,7 +359,7 @@ function Workspace(props:{onStop:()=>void}){
         <Show when={!viewOpponent()}>
        <Show when={!streamDown()} fallback={<p class="empty" role="status">The browser lost its connection to the companion. It retries automatically.</p>}>
          <Show when={disconnected()} fallback={<p class="empty">Commander feeds and messaging are available when a mission is attached.</p>}>
-            <p class="empty" role="status">{missionEnded()?'Mission ended. Start another scenario in Sea Power to reconnect.':<>{disconnectReason(live().error)} {reconnecting()?'Waiting for a fresh game snapshot.':reconnectAvailable()?'Sea Power is ready to reconnect.':live().error==='game_destroyed'?'Launch Sea Power to attach again.':live().bridgeDetected?'Waiting for a new bridge connection.':'If Sea Power is still open, restart it with the bridge enabled.'}</>}</p>
+             <p class="empty" role="status">{live().error==='bridge_revision_mismatch'?disconnectReason(live().error):missionEnded()?'Mission ended. Start another scenario in Sea Power to reconnect.':<>{disconnectReason(live().error)} {reconnecting()?'Waiting for a fresh game snapshot.':reconnectAvailable()?'Sea Power is ready to reconnect.':live().error==='game_destroyed'?'Launch Sea Power to attach again.':live().bridgeDetected?'Waiting for a new bridge connection.':'If Sea Power is still open, restart it with the bridge enabled.'}</>}</p>
            <Show when={reconnectAvailable()||reconnecting()}><button class="primary" type="button" disabled={reconnecting()} onClick={()=>void reconnect()}>{reconnecting()?'Reconnecting…':'Reconnect'}</button></Show>
            <Show when={reconnectError()}><p class="inline-error" role="alert">{reconnectError()}</p></Show>
          </Show>

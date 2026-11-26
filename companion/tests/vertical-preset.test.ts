@@ -22,7 +22,7 @@ for(const spec of [
       await bridge.observation(frame(1,spec.before));live.playEnabled=true;
       const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
       const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-      const preset=(id:string)=>call('set_vertical_preset',{action:spec.action,actor_id:actor,link_id:link,preset_id:id});
+      const preset=(id:string)=>call('act',{action:{op:'set_vertical_preset',action:spec.action,actor_id:actor,link_id:link,preset_id:id}});
       let child=0,root=0;let rejected=false;
       fake.setResponses(Array.from({length:12},()=>async(request,_,__,model)=>{
         if(model.id===defaults.theater.model)return root++===0?call('assign_group',{name:'Survey',actors:[actor],order:'Select a reported vertical preset.'}):fauxAssistantMessage('Delegated');

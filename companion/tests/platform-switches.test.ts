@@ -22,7 +22,7 @@ test(`assigned ${spec.id} rechecks the fitted choice and observes both changes a
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const set=(state:string,actor_id=actor)=>call(spec.tool,{actor_id,link_id:link,state,...(spec.id==='snorkel'?{mast_id:'snorkel'}:{})});
+    const set=(state:string,actor_id=actor)=>call('act',{action:{op:spec.tool,actor_id,link_id:link,...(spec.id==='snorkel'?{action:state}:{state})}});
     let parents=0,child=0;const refused:string[]=[];
     fake.setResponses(Array.from({length:20},()=>async(context,_,__,model)=>{
       if(model.id===defaults.theater.model)return parents++===0?call('assign_group',{name:'Survey',actors:[actor],order:`Check the ${spec.label} setting.`}):fauxAssistantMessage('Delegated');
@@ -52,7 +52,7 @@ test(`assigned ${spec.id} rechecks the fitted choice and observes both changes a
       await bridge.receipt({session_id:link,scene_generation:1,actor_id:actor,command_id:cmd.command_id,simulation_s:seq,stage:8,reason_code:reason});
     }
     await done;assert.equal(refused.length,3);assert.match(refused[0],/different commander/);for(const r of refused.slice(1))assert.match(r,new RegExp(spec.id+' choice unavailable','i'));
-    const logs=live.chat.filter(l=>l.thread==='Survey');assert.deepEqual(logs.filter(l=>l.text===spec.tool).map(l=>[l.data?.requested.state,l.data?.native_receipt.reason_code]),[[first,reason],[second,reason]]);
+    const logs=live.chat.filter(l=>l.thread==='Survey');assert.deepEqual(logs.filter(l=>l.text===spec.tool).map(l=>[l.data?.requested[spec.id==='snorkel'?'action':'state'],l.data?.native_receipt.reason_code]),[[first,reason],[second,reason]]);
     const reports=logs.filter(l=>l.text==='read_player_report').map(l=>l.data!.result);
     const observed=`observed_${spec.id}`;
     assert.deepEqual(reports.map(r=>[r.snapshot_sequence,r.own_units[0][spec.id+'_choices'],r.own_units[0][observed]]),[[1,spec.choices,spec.before],[2,[],null],[3,[second],spec.before],[4,spec.choices,spec.before],[6,spec.choices,spec.after],[7,spec.choices,spec.before]]);

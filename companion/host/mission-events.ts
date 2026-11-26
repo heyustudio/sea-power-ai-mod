@@ -1,10 +1,11 @@
 import type {Row} from '../shared/replay.ts';
 import {reportedAffiliation,reportedAffiliationBasis,reportedIdentification,reportedContactPoint} from './contacts.ts';
-import {reportedObjectiveState} from './waypoint-program.ts';
 import {within} from './point-ref.ts';
 import {reportedReceipt} from '../shared/feed-display.ts';
 
 export type MissionEvent=Row & {kind:string;simulation_s:number};
+const objectiveStates=['active','completed','failed','cancelled'] as const;
+export const reportedObjectiveState=(code:number):typeof objectiveStates[number]|'unknown'=>objectiveStates[code-1]??'unknown';
 type Routing={actors?:string[];theater?:boolean;taskOnly?:boolean;plotWake?:'watched'|'task-watch'|'theater-only';nearby?:string[]};
 type Alert=Routing & {event:MissionEvent};
 const localEvents=new Set(['own_unit_hit','own_unit_destroyed','own_aircraft_took_off','own_aircraft_landed','final_waypoint_reached','waypoint_finished_unconfirmed']);
@@ -39,7 +40,7 @@ export class MissionEvents {
   private serial=0;
   get cursor(){return this.serial;}
 
-  observe(s:Row,enabled:boolean,planned=false){
+  observe(s:Row,enabled:boolean){
     const before=this.previous;this.previous=s;
     const same=!!before&&before.session_id===s.session_id&&before.scene_generation===s.scene_generation;
     if(!same){this.objectives.clear();this.objectivesKnown=false;this.reports.clear();this.lastAffiliation.clear();this.nativeSequence=0;this.alerts=[];this.losses=[];this.landWarnings.clear();}
@@ -78,14 +79,14 @@ export class MissionEvents {
           const nearby=point?s.own_units.filter((u:Row)=>within(u.position,point,contactBubbleNmi)).map((u:Row)=>u.actor_id):undefined;
           add({kind:isNew?'contact_new':'contact_changed',simulation_s:at,track_id:id,affiliation,affiliation_basis:reportedAffiliationBasis(c),
             identification,label:c.classification?.label??c.details?.reported_type,reported_type:c.details?.reported_type},
-            {plotWake:changed?(planned?'watched':undefined):'theater-only',nearby});
+            {plotWake:changed?'watched':'theater-only',nearby});
         }
         // A first fix on a brand-new hostile track is already covered by its contact notice.
-        if(planned&&!(isNew&&changed)&&usableFix(c)!==(old?usableFix(old):false))
+        if(!(isNew&&changed)&&usableFix(c)!==(old?usableFix(old):false))
           add({kind:usableFix(c)?'target_fix_regained':'target_fix_lost',simulation_s:at,track_id:c.track_id},{plotWake:'task-watch'});
         tracks.delete(c.track_id);
       }
-      if(planned)for(const [id,c] of tracks)if(usableFix(c)&&!destroyed.has(id))add({kind:'target_fix_lost',simulation_s:at,track_id:id},{plotWake:'task-watch'});
+      for(const [id,c] of tracks)if(usableFix(c)&&!destroyed.has(id))add({kind:'target_fix_lost',simulation_s:at,track_id:id},{plotWake:'task-watch'});
       const actors=new Map<string,Row>(before.own_units.map((u:Row)=>[u.actor_id,u]));
       for(const u of s.own_units){
         const id=u.actor_id,name=u.identity?.display_name,prior=actors.get(id);

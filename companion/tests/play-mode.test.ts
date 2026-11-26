@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { bridgeMarker } from '../host/desktop-launch.ts';
 import type { Row } from '../shared/replay.ts';
-import { connectFixtureOffer, fixtureRendezvous } from './fixture-bridge.ts';
+import { connectFixtureOffer, fixtureReady, fixtureRendezvous } from './fixture-bridge.ts';
 
 async function withHost(dir:string,check:(origin:string)=>Promise<void>){
     const script=fileURLToPath(new URL('../host/server.ts',import.meta.url));
@@ -57,7 +57,7 @@ test('a saved-off host offers an indefinite bridge, records a running match, and
   const game=join(dir,'game'),rendezvous=fixtureRendezvous(game),ticket='b'.repeat(32),offer=join(rendezvous,'request-'+ticket);
   const match='00000000-0000-0000-0000-000000000001';
   await mkdir(rendezvous,{recursive:true});await writeFile(join(game,bridgeMarker),'');await writeFile(join(dir,'play-mode.json'),'{"enabled":false}');
-  await writeFile(join(rendezvous,'preview'),'briefing\nFixture\n\n');await writeFile(join(rendezvous,'ready'),ticket);
+  await writeFile(join(rendezvous,'preview'),'briefing\nFixture\n\n');await fixtureReady(rendezvous,ticket);
   await withHost(dir,async origin=>{
     assert.deepEqual(await (await fetch(origin+'/api/health')).json(),{app:'sea-power-companion',bridgeInstalled:true});
     async function readOffer(){for(let i=0;i<100;i++){

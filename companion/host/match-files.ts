@@ -1,14 +1,13 @@
 import {closeSync,existsSync,mkdirSync,openSync,readFileSync,readSync,readdirSync,renameSync,rmSync,statSync,writeFileSync,writeSync} from 'node:fs';
 import {join} from 'node:path';
-import {randomUUID} from 'node:crypto';
 import {withReviewDefaults,type Settings} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
 
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
-/** Old bridges cannot attest to continuity. Keep those captures separate. */
 export function matchIdForProfile(profile:Row){
   const key=profile.native_settings?.find((s:Row)=>s.code==='companion_match_id'&&s.known===true)?.value;
-  return typeof key==='string'&&uuid.test(key)?key:randomUUID();
+  if(typeof key!=='string'||!uuid.test(key))throw Error('invalid companion match ID');
+  return key;
 }
 export function freezeProfiles(dir:string,id:string,defaults:Settings):Settings{
   const path=join(dir,id+'.profiles.json');if(existsSync(path))return withReviewDefaults(JSON.parse(readFileSync(path,'utf8')));
