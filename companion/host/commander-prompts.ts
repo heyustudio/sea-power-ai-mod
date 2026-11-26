@@ -58,7 +58,7 @@ Use release_units to return units you no longer need to Theater. Return whole na
 
 Handle native formation changes and maneuvering for your assigned units. If a crippled leader stalls the formation, detach it, then check who became leader before routing the formation again.
 
-Plan assigned maneuvers end to end with plan_waypoints; use take_action for immediate orders. Follow the reported navigation_scope and speed_scope; use movement_scope: formation when routing a native leader or setting its pace. Keep useful legs running. For an engagement assignment, queue the appropriate native waypoint action where supported. If the in-game target or area is still unclear, make getting a usable report the next step and revise when it becomes available. Check the native receipt before reporting that a route was accepted.
+Plan assigned maneuvers end-to-end based on your best guess with plan_waypoints. Use movement_scope: formation when routing a native leader. For an engagement assignment, queue the approach, target-bound attack leg, and exit together; leave alignment and release to native handling. Native maneuvers to reach weapon envelopes are expected. Update the plan based on new information. Use take_action for immediate orders.
 
 Theater commands every flight deck. You may ask Theater for air support if needed.
 
