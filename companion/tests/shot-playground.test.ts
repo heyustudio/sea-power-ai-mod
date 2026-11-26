@@ -32,6 +32,6 @@ test('re-edit uses recorded spectator lock state, never the weapon’s assigned 
   const samples=Array.from({length:43},(_,i)=>({...frame(i+1,100+i,2,45),simulation_rate:1,own_weapons_in_flight:[w]}));
   const old=await loadReel(rows(samples));assert.ok(old.scenes[0].cuts.every(c=>c.reason!=='weapon-lock'));
   const cue=(snapshot_sequence:number,locks:unknown[])=>({event:'cinematic_director',stage:'lock_state',snapshot_sequence,locks});const r=await loadReel(rows([...samples.slice(0,2),cue(2,[{shot:w.shot_id,launcher:'ship'}]),...samples.slice(2,40),cue(40,[]),...samples.slice(40)]));
-  const cuts=r.scenes[0].cuts;const chase=cuts.find(c=>c.reason==='weapon-lock')!;assert.equal(chase.time,5);assert.equal(chase.subject,w.shot_id);
-  assert.ok(!cuts.some(c=>c.time>5&&c.time<39));
+  const cuts=r.scenes[0].cuts;const chase=cuts.find(c=>c.reason==='weapon-lock')!;assert.ok(chase.time>=2&&chase.time<3);assert.equal(chase.subject,w.shot_id);
+  assert.equal(cuts.filter(c=>c.subject===w.shot_id).length,1);assert.ok(cuts.find(c=>c.time>chase.time)!.time<=chase.time+12.01);
 });

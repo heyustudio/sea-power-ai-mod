@@ -23,6 +23,8 @@ internal sealed class CinemaNativeCues
     private readonly ConditionalWeakTable<object,object> filmedFinals=new ConditionalWeakTable<object,object>();
     private readonly Dictionary<WeaponBase,CinemaLink.Lock> locks=new Dictionary<WeaponBase,CinemaLink.Lock>();
     private readonly List<WeaponBase> expired=new List<WeaponBase>();
+    private sealed class Focus { public ObjectBase? Target; }
+    private readonly ConditionalWeakTable<WeaponBase,Focus> incoming=new ConditionalWeakTable<WeaponBase,Focus>();
     private bool locksChanged;private float nextLockCheck;
     private static readonly AccessTools.FieldRef<SeekerBase,ObjectBase> lockTarget=AccessTools.FieldRefAccess<SeekerBase,ObjectBase>("_lockedOnTarget");
     private static readonly AccessTools.FieldRef<WeaponBase,bool> launched=AccessTools.FieldRefAccess<WeaponBase,bool>("_isLaunched");
@@ -43,6 +45,7 @@ internal sealed class CinemaNativeCues
         foreach(var type in new[]{typeof(HelicopterLanding),typeof(VTOL_Landing)})Patch(type,"onFixedUpdate",nameof(VerticalFinal));
         foreach(var type in new[]{typeof(Approach),typeof(HelicopterLanding),typeof(VTOL_Landing)})Patch(type,"onExit",nameof(EndFinal));
         Patch(typeof(Projectile),"fire",nameof(GunDischarged));
+        Patch(typeof(TaskforceWeaponReportExtensions),"RecordWeaponLaunch",nameof(OtherRelease));
         Patch(typeof(CIWS),"CtrateTraces",nameof(TracerEmitted));
         Patch(typeof(SeekerBase),"update",nameof(SeekerUpdated));
         // Capture the final fix before stock WeaponBase cleanup deselects and pools the missile.
@@ -87,13 +90,23 @@ internal sealed class CinemaNativeCues
     }
     private static void EndFinal(object __instance)=>active?.filmedFinals.Remove(__instance);
     // Projectile.fire is called after the barrel creates the round; CtrateTraces appends an emitted CIWS tracer.
-    private static void GunDischarged(ObjectBase ____launchPlatform){try{if(Here() is {} p&&p.Owned(____launchPlatform) is string actor)p.camera.Detail("gunfire",actor);}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
+    private string? Filmable(ObjectBase o)=>o==null?null:o._taskforce==Globals._playerTaskforce?Owned(o):source.CinemaTrackId(o.GetMapVehicle(Globals._playerTaskforce));
+    private static void OtherRelease(object __1){try{if(Here() is not {} p||__1 is not WeaponBase w||w==null||!launched(w)||w._launchPlatform is not ObjectBase platform||platform==null||platform._taskforce==Globals._playerTaskforce)return;
+        if(w.CurrentIntendedTargetObject is ObjectBase victim&&victim._taskforce==Globals._playerTaskforce&&p.Owned(victim) is string receiver)p.camera.Detail("pressure",receiver);
+        if(p.Filmable(platform) is string id)p.camera.Detail("release",id);
+    }catch(Exception e) when(!(e is OutOfMemoryException)) {}}
+    private static void GunDischarged(ObjectBase ____launchPlatform){try{if(Here() is {} p&&p.Filmable(____launchPlatform) is string actor)p.camera.Detail("gunfire",actor);}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     private static void TracerEmitted(ObjectBase ____baseObject){try{if(Here() is {} p&&p.Owned(____baseObject) is string actor)p.camera.Detail("gunfire",actor);}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     internal static bool Locked(WeaponBase w){var seeker=w.getSeeker();return (w is Missile||w is Torpedo)&&launched(w)&&!w.IsDestroyed&&!w.IsDespawned&&w._taskforce!=null&&w._taskforce==Globals._playerTaskforce&&
         seeker!=null&&seeker.isActive()&&lockTarget(seeker)!=null&&seeker.getLockedOnCountermeasure()==null;}
     // Both missile and torpedo fixed updates dispatch their seeker search through this method.
     // Retain only the player weapon and launcher; never publish the object held by the seeker.
-    private static void SeekerUpdated(WeaponBase ____ammoObject){try{if(Here() is not {} p||____ammoObject is not WeaponBase w||w==null||(w is not Missile&&w is not Torpedo)||w._taskforce!=Globals._playerTaskforce)return;
+    private static void SeekerUpdated(WeaponBase ____ammoObject){try{if(Here() is not {} p||____ammoObject is not WeaponBase w||w==null||(w is not Missile&&w is not Torpedo))return;
+        // Producer-only: an opposing seeker's actual acquisition can ready a camera on the
+        // recipient before its player alert. No hidden shooter/weapon handle leaves the bridge.
+        if(w._taskforce!=Globals._playerTaskforce){var seeker=w.getSeeker();var victim=seeker!=null&&launched(w)&&seeker.isActive()&&seeker.getLockedOnCountermeasure()==null?lockTarget(seeker):null;
+            var focus=p.incoming.GetOrCreateValue(w);if(ReferenceEquals(victim,focus.Target))return;focus.Target=victim;
+            if(victim!=null&&victim._taskforce==Globals._playerTaskforce&&p.Owned(victim) is string id)p.camera.Detail("pressure",id);return;}
         if(!Locked(w)){p.locksChanged|=p.locks.Remove(w);return;}
         if(p.locks.Count<64&&!p.locks.ContainsKey(w)&&p.Owned(w._launchPlatform) is string owner&&w._taskforce._taskforceWeapons.Contains(w)){
             p.locks[w]=new CinemaLink.Lock{shot="shot-"+w.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture),launcher=owner};p.locksChanged=true;}
