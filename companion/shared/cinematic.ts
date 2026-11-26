@@ -1,5 +1,5 @@
 export type CinemaPreferences={enabled:boolean};
-export type FilmBeat='opening'|'reframe'|'roster'|'arrival'|'identification'|'reveal'|'station'|'mast'|'surface'|'refuel'|'buoy'|'approach'|'takeoff'|'launch'|'weapon-follow'|'intercept'|'gunfire'|'under-fire'|'weapon-lock'|'loss';
+export type FilmBeat='opening'|'reframe'|'roster'|'arrival'|'identification'|'reveal'|'station'|'mast'|'surface'|'refuel'|'buoy'|'approach'|'takeoff'|'launch'|'weapon-follow'|'intercept'|'gunfire'|'under-fire'|'weapon-lock'|'loss'|'damage'|'impact'|'reaction'|'warning'|'jettison'|'ingress'|'deck';
 export const cameraMoves=['orbit','push','pass','trail','wide','pair','waterline','sail-by','fly-by','wake','bow','tracking','launch-wide','weapon-profile','hull-close','deck-rake','overhead','underside','bow-escort','wingman','weapon-chase','weapon-chase-tele','weapon-pass','departure-right','approach-left','landing-deck'] as const;
 export const isWeaponChase=(move:string)=>move==='weapon-chase'||move==='weapon-chase-tele';
 export type CinemaLock={shot:string;launcher:string};
@@ -13,5 +13,6 @@ export function motionKeys(salt:number,id:number){
   return {seed,path:Math.floor(draw()*4),pace:.86+.28*draw(),left:.78+.34*draw(),right:.78+.34*draw(),headroom:.80+.32*draw(),cant:.72+.40*draw(),lift:-.28+.56*draw(),range:.975+.05*draw()};
 }
 export type MotionKeys=ReturnType<typeof motionKeys>;
-export type CinemaShot={id:number;subject:string;other?:string;move:Move;direction:number;reason:FilmBeat;motion?:MotionKeys;lossFix?:{lat:number;lon:number;heightM:number;label:string}};
+export type Standby={subject:string;move:Move;reason:FilmBeat;score:number;narrative:string;action:string;secondary?:string};
+export type CinemaShot={id:number;subject:string;other?:string;secondary?:string;move:Move;direction:number;reason:FilmBeat;motion?:MotionKeys;lossFix?:{lat:number;lon:number;heightM:number;label:string};narrative?:string;action?:string};
 export type CinemaDisplay=CinemaPreferences & {connected:boolean;subject:string};

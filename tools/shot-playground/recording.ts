@@ -1,14 +1,15 @@
 import {FilmEditor} from '../../companion/host/cinematic-editor.ts';
 import {at,snapshotPlot,type Row} from '../../companion/shared/replay.ts';
-import type {CinemaShot} from '../../companion/shared/cinematic.ts';
+import type {CinemaShot,Standby} from '../../companion/shared/cinematic.ts';
 import type {Domain} from '../../companion/shared/ntds.ts';
 
 export type Actor={id:string;label:string;domain:Domain;estimated:boolean;lat:number;lon:number;height?:number;heading?:number;knots?:number;climb?:number};
 export type Frame={time:number;sim:number;rate:number;actors:Actor[]};
 export type Cut=CinemaShot&{time:number};
 export type Mark={time:number;sim:number;kind:string;subject?:string};
-export type Scene={label:string;frames:Frame[];cuts:Cut[];events:Mark[]};
-export type Reel={scenes:Scene[];samples:number;skipped:number;limited:boolean};
+export type Desk={time:number;decision:string;standby:Standby[]};
+export type Scene={label:string;frames:Frame[];cuts:Cut[];events:Mark[];desk:Desk[]};
+export type Reel={scenes:Scene[];samples:number;skipped:number;limited:boolean;title?:string};
 const finite=(x:unknown):number|undefined=>typeof x==='number'&&Number.isFinite(x)?x:undefined;
 export const wrap=(angle:number)=>((angle+180)%360+360)%360-180;
 
@@ -16,24 +17,33 @@ export const wrap=(angle:number)=>((angle+180)%360+360)%360-180;
  * and gaps start new segments. A clip limit is in inferred spectator seconds, not sim seconds. */
 export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promise<Reel>{
   const reel:Reel={scenes:[],samples:0,skipped:0,limited:false};let key='',scene:Scene|undefined,editor=new FilmEditor(),points=0,total=0,sequence=0,lastSeq=-1;
+  let clock=-Infinity,switchAt=Infinity,deskKey='';
+  function record(c:CinemaShot|undefined,time:number){if(!scene)return;clock=time;
+    const desk={decision:editor.decision,standby:editor.preview};const signature=JSON.stringify(desk);
+    if(signature!==deskKey){deskKey=signature;scene.desk.push({...desk,time});}
+    if(c){scene.cuts.push({...c,time});editor.applied(c.id,time);}}
+  function advance(time:number){for(;;){const due=Math.min(...[editor.pendingDeadline,editor.sceneDeadline,switchAt].filter((d):d is number=>d!==undefined&&d>clock));
+    if(due>=time||!Number.isFinite(due))return;if(due===switchAt)switchAt=Infinity;record(editor.expire(due),due);}}
   for await(const line of lines){
-    if(!line.includes('"own_units"')&&!line.includes('"cinematic_director"')&&!line.includes('"recording_gap"')&&!line.includes('"companion_reattach"'))continue;
+    if(!line.includes('"own_units"')&&!line.includes('"cinematic_director"')&&!line.includes('"recording_gap"')&&!line.includes('"companion_reattach"')&&!line.includes('"companion_session"'))continue;
     let s:Row;try{s=JSON.parse(line);}catch{reel.skipped++;scene=undefined;continue;}
     if(s?.event==='recording_gap'||s?.event==='companion_reattach'){scene=undefined;continue;}
+    if(s?.event==='companion_session'){reel.title=s.title;continue;}
     if(s?.event==='cinematic_director'){
       const f=scene?.frames.at(-1);if(!scene||!f||!f.rate||s.snapshot_sequence!==lastSeq)continue;
-      const sim=finite(s.native_simulation_s)??f.sim,now=f.time;
-      if(s.stage==='cue'&&['gunfire','roll','approach','short-final'].includes(s.reason)&&typeof s.subject==='string'){
-        scene.events.push({time:now,sim,kind:s.reason,subject:s.subject});const cut=editor.detail(s.subject,s.reason,s.other??'',now);if(cut){scene.cuts.push({...cut,time:now});editor.applied(cut.id,now);}}
+      if(!['cue','beat','lock_state'].includes(s.stage))continue;
+      const sim=finite(s.native_simulation_s)??f.sim,now=Math.max(clock,f.time+Math.max(0,sim-f.sim)/f.rate);advance(now);clock=now;switchAt=Math.min(switchAt,now+.035);
+      if((s.stage==='cue'||s.stage==='beat')&&typeof s.subject==='string'){
+        scene.events.push({time:now,sim,kind:s.reason,subject:s.subject});editor.collect(()=>s.stage==='cue'?editor.detail(s.subject,s.reason,s.other??'',now):editor.native(s.subject,s.reason,now,s.sequence,s.other));}
       if(s.stage==='lock_state'&&Array.isArray(s.locks)){
         const locks=s.locks.filter((l:Row)=>l&&typeof l.shot==='string'&&typeof l.launcher==='string').slice(0,64);
-        const cut=editor.weaponLocks(locks,now);if(cut){scene.cuts.push({...cut,time:now});editor.applied(cut.id,now);}}
+        editor.collect(()=>editor.weaponLocks(locks,now));}
       continue;
     }
     if(!s||!Number.isSafeInteger(s.snapshot_sequence)||!Array.isArray(s.own_units)||!Array.isArray(s.contacts)||finite(s.simulation_s)===undefined)continue;
     const nextKey=`${s.session_id}:${s.scene_generation}`,previous=scene?.frames.at(-1),rate=finite(s.simulation_rate)??1;
     const dt=previous?(s.simulation_s-previous.sim)/Math.max(1,previous.rate||rate):0;
-    if(!scene||nextKey!==key||dt<0||dt>5){key=nextKey;editor=new FilmEditor();sequence=0;scene={label:`Segment ${reel.scenes.length+1} · scene ${s.scene_generation}`,frames:[],cuts:[],events:[]};reel.scenes.push(scene);}
+    if(!scene||nextKey!==key||dt<0||dt>5){key=nextKey;editor=new FilmEditor();sequence=0;clock=-Infinity;switchAt=Infinity;deskKey='';scene={label:`Segment ${reel.scenes.length+1} · scene ${s.scene_generation}`,frames:[],cuts:[],events:[],desk:[]};reel.scenes.push(scene);}
     const delta=scene.frames.length?dt:0,time=(scene.frames.at(-1)?.time??0)+delta;
     if(total+delta>limit||points>750_000){reel.limited=true;break;}total+=delta;
     const eligible=new Set(s.contacts.filter((c:Row)=>c.affiliation===3&&c.details?.identification===3&&c.details?.track_state===1).map((c:Row)=>c.track_id));
@@ -49,7 +59,7 @@ export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promi
     for(const e of s.battlefield_events??[]){if(!Number.isSafeInteger(e.sequence)||e.sequence<=sequence)continue;sequence=e.sequence;
       if(typeof e.kind!=='string'||(e.simulation_s??s.simulation_s)<scene.frames[0].sim)continue;
       scene.events.push({time,sim:e.simulation_s??s.simulation_s,kind:e.kind,subject:[e.actor_id,e.launcher_id,e.track_id,e.deck_actor_id].find(id=>actors.some(a=>a.id===id))});}
-    const shot=editor.observe(s,time);if(shot){scene.cuts.push({...shot,time});editor.applied(shot.id,time);}
+    if(previous?.rate)advance(time);switchAt=Infinity;const now=Math.max(time,clock);record(editor.observe(s,now),now);
     points+=actors.length;reel.samples++;
   }
   if(!reel.scenes.some(s=>s.frames.some(f=>f.actors.length)))throw Error('No positioned subjects in companion snapshots. Choose a match .jsonl file.');

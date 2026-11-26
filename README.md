@@ -54,7 +54,7 @@ On Live and Snapshot replay maps, confirmed destroyed units appear grey at their
 
 ### Watch in cinematic mode
 
-Turn on **Live → Cinematic** to follow the player-side action. Switching the companion to **Opponent** does not change the in-game camera's perspective. With **Player AI** off, your unit selections take priority. Turn **Cinematic** off for full manual camera control, or toggle it in-game with **Ctrl+F11** (configurable in BepInEx).
+Turn on **Live → Cinematic** to follow the action. The director stays with developing encounters and can cut faster during an exchange. It can anticipate action from native game activity, but selects your units, their weapons, and identified contacts. Switching the companion to **Opponent** does not change the in-game camera's perspective. With **Player AI** off, your unit selections take priority. Turn **Cinematic** off for full manual camera control, or toggle it in-game with **Ctrl+F11** (configurable in BepInEx).
 
 ## Manage the companion
 

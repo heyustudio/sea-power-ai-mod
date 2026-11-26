@@ -7,6 +7,9 @@ export class Cinematic extends EventEmitter{
   prefs:CinemaPreferences={enabled:false};private live:LiveSession;private data:string;private editor=new FilmEditor();private link?:Awaited<ReturnType<typeof cameraLink>>;
   private session='';private match='';private epoch=0;private online=false;private closed=false;private subject='';private saveTail=Promise.resolve();private nextFrame?:NodeJS.Immediate;
   private expiry?:NodeJS.Timeout;private due?:number;
+  private switcher?:NodeJS.Timeout;private pausedAt?:number;private pausedTotal=0;
+  private now(){return (this.pausedAt??performance.now()/1000)-this.pausedTotal;}
+  private clock(running:boolean){const t=performance.now()/1000;if(!running)this.pausedAt??=t;else if(this.pausedAt!==undefined){this.pausedTotal+=t-this.pausedAt;this.pausedAt=undefined;}}
   constructor(live:LiveSession,data:string){super();this.live=live;this.data=data;}
   async start(){try{const p=JSON.parse(await readFile(join(this.data,'cinematic.json'),'utf8'));if(validCinema(p))this.prefs={enabled:p.enabled};}catch{/* first launch */}
     this.live.on('snapshot',this.onFrame);this.live.on('state',this.state);this.live.on('play_mode',this.playMode);}
@@ -14,47 +17,49 @@ export class Cinematic extends EventEmitter{
   private notify(){this.emit('display',this.display());}
   async set(p:CinemaPreferences){const changed=this.prefs.enabled!==p.enabled;this.prefs={enabled:p.enabled};
     if(changed){this.reset();this.epoch++;}
-    const shot=changed&&p.enabled&&this.live.snapshot?this.editor.observe(this.live.snapshot,performance.now()/1000):undefined;
+    const shot=changed&&p.enabled&&this.live.snapshot?this.editor.observe(this.live.snapshot,this.now()):undefined;
     if(shot)this.issue(shot,'enable');else this.send();this.notify();this.log('settings',{...this.prefs});
     const text=JSON.stringify(this.prefs);const save=this.saveTail.then(async()=>{await mkdir(this.data,{recursive:true,mode:0o700});const name=join(this.data,'cinematic.json'),tmp=name+'.'+randomUUID();await writeFile(tmp,text,{mode:0o600});await rename(tmp,name);});this.saveTail=save.catch(()=>{});await save;
   }
   private playMode=()=>this.send();
   private send(){this.link?.send({on:this.prefs.enabled,playEnabled:this.live.playEnabled,epoch:this.epoch,shot:this.prefs.enabled?this.editor.shot:null});}
   private log(stage:string,details:Row={}){this.live.recordDirector?.({stage,epoch:this.epoch,...details});}
-  private issue(shot:CinemaShot|undefined,source:string,at?:number){if(shot){this.clearExpiry();this.log('proposed',{id:shot.id,reason:shot.reason,subject:shot.subject,other:shot.other,move:shot.move,motion:shot.motion,direction:shot.direction,source,native_simulation_s:at});this.send();}}
+  private issue(shot:CinemaShot|undefined,source:string,at?:number){if(shot){this.clearExpiry();this.log('proposed',{...shot,decision:this.editor.decision,standby:this.editor.preview.slice(0,4),source,native_simulation_s:at});this.send();}}
+  private cue(work:()=>void){this.editor.collect(work);this.switcher??=setTimeout(()=>{this.switcher=undefined;if(!this.prefs.enabled||!this.live.snapshot?.simulation_rate)return;
+    this.issue(this.editor.expire(this.now()),'switcher');this.armExpiry();},35);}
   private clearExpiry(){clearTimeout(this.expiry);this.expiry=undefined;this.due=undefined;}
   private armExpiry(){
-    const now=performance.now()/1000,deadline=Math.min(...[this.editor.sceneDeadline,this.editor.pendingDeadline].filter((d):d is number=>d!==undefined&&d>now));
+    const now=this.now(),deadline=Math.min(...[this.editor.sceneDeadline,this.editor.pendingDeadline].filter((d):d is number=>d!==undefined&&d>now));
     if(deadline===this.due)return;this.clearExpiry();if(!Number.isFinite(deadline))return;this.due=deadline;
     this.expiry=setTimeout(()=>{this.expiry=undefined;this.due=undefined;if(!this.prefs.enabled||!this.live.snapshot?.simulation_rate)return;
-      const now=performance.now()/1000;if(now<deadline){this.armExpiry();return;}
+      const now=this.now();if(now<deadline){this.armExpiry();return;}
       this.issue(this.editor.expire(now),'editor_deadline');this.armExpiry();
     },Math.ceil((deadline-now)*1000));this.expiry.unref();
   }
-  private reset(){this.clearExpiry();this.editor=new FilmEditor();this.subject='';}
+  private reset(){this.clearExpiry();clearTimeout(this.switcher);this.switcher=undefined;this.pausedTotal=0;this.pausedAt=undefined;this.editor=new FilmEditor();this.subject='';}
   private drop(){this.link?.close();this.link=undefined;this.online=false;this.session='';this.epoch++;this.reset();this.notify();}
   private state=()=>{if(this.session&&(!this.live.state.session||this.live.state.session!==this.match))this.drop();};
   private onFrame=()=>{this.nextFrame??=setImmediate(()=>{this.nextFrame=undefined;try{this.observe();}catch{this.subject='Shot unavailable';this.notify();}});};
   private observe=()=>{const s=this.live.snapshot;if(!s||this.closed)return;
     if(s.session_id!==this.session){this.drop();this.session=s.session_id;this.match=this.live.state.session??'';const id=this.session;
       void cameraLink(this.live.presentationDirectory,id,online=>{if(this.session!==id)return;this.online=online;if(!online){this.epoch++;this.reset();}this.send();this.notify();},r=>{if(this.session===id)this.nativeEvent(r);}).then(link=>{if(this.session!==id||this.closed)link.close();else{this.link=link;this.send();}}).catch(()=>{});}
-    if(this.prefs.enabled){this.issue(this.editor.observe(s,performance.now()/1000),'snapshot');this.armExpiry();}
+    if(this.prefs.enabled){this.clock(!!s.simulation_rate);this.issue(this.editor.observe(s,this.now()),'snapshot');if(s.simulation_rate)this.armExpiry();else this.clearExpiry();}
   };
   private nativeEvent(r:Row){if(r.kind==='toggle'){void this.set({enabled:!this.prefs.enabled}).catch(()=>{});return;}
     if(!this.prefs.enabled)return;
-    const now=performance.now()/1000,at=Number.isFinite(r.at)?r.at:undefined;
+    const now=this.now(),at=Number.isFinite(r.at)?r.at:undefined;
     if(r.kind==='locks'&&Array.isArray(r.locks)&&r.locks.length<=64&&r.locks.every((l:Row)=>l&&typeof l.shot==='string'&&typeof l.launcher==='string'&&/^shot--?\d+$/.test(l.shot)&&/^actor-\d+$/.test(l.launcher))){
-      const locks:CinemaLock[]=r.locks.map((l:Row)=>({shot:l.shot,launcher:l.launcher}));this.log('lock_state',{locks});this.issue(this.editor.weaponLocks(locks,now),'native_lock');this.armExpiry();return;}
-    if(r.kind==='beat'&&this.live.snapshot?.simulation_rate){this.issue(this.editor.native(r.subject,r.reason,now,r.sequence,r.other),'native_event',at);this.armExpiry();return;}
+      const locks:CinemaLock[]=r.locks.map((l:Row)=>({shot:l.shot,launcher:l.launcher}));this.log('lock_state',{locks});this.cue(()=>this.editor.weaponLocks(locks,now));return;}
+    if(r.kind==='beat'&&this.live.snapshot?.simulation_rate){this.log('beat',{subject:r.subject,reason:r.reason,sequence:r.sequence,other:r.other,native_simulation_s:at});this.cue(()=>this.editor.native(r.subject,r.reason,now,r.sequence,r.other));return;}
     if(r.kind==='detail'&&this.live.snapshot?.simulation_rate&&typeof r.subject==='string'&&typeof r.other==='string'){
-      if(['roll','approach','short-final','gunfire'].includes(r.reason))this.log('cue',{subject:r.subject,reason:r.reason,other:r.other,native_simulation_s:at});
-      this.issue(this.editor.detail(r.subject,r.reason,r.other,now),'native_effect',at);this.armExpiry();return;}
+      this.log('cue',{subject:r.subject,reason:r.reason,other:r.other,native_simulation_s:at});
+      this.cue(()=>this.editor.detail(r.subject,r.reason,r.other,now));return;}
     if(r.kind==='shot'){const actual=cameraMoves.find(m=>m===r.move);this.log('camera',{id:r.id??null,subject:r.subject??null,result:r.reason||'status',move:actual,description:String(r.text??'').slice(0,120),native_simulation_s:at});
       if(r.id&&r.id!==this.editor.shot?.id)return;
       if(r.reason==='reframed'&&actual)this.editor.reframed(r.id,actual);
       if((r.reason==='applied'||r.reason==='last_position')&&this.editor.applied(r.id,now,r.reason==='last_position'?'aftermath':actual))this.armExpiry();
       if(r.reason==='subject_lost'&&this.editor.shot?.reason==='weapon-lock')this.issue(this.editor.lostWeapon(r.id,r.subject,now),'weapon_gone',at);
-      else if(r.reason==='subject_lost'||r.reason==='unavailable')this.editor.unavailable(r.id,r.subject,now,r.reason==='unavailable');
+      else if(r.reason==='subject_lost'||r.reason==='unavailable')this.cue(()=>this.editor.unavailable(r.id,r.subject,now,r.reason==='unavailable'));
       this.subject=String(r.text??'').slice(0,120);this.notify();}
   }
   close(){this.closed=true;clearImmediate(this.nextFrame);this.live.off('snapshot',this.onFrame);this.live.off('state',this.state);this.live.off('play_mode',this.playMode);this.drop();return this.saveTail;}
