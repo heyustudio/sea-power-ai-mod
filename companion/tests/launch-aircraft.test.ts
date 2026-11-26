@@ -81,7 +81,7 @@ test('Theater controls all decks, including a delegated escort without a deck ki
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(p=>({id:p.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const act=(op:string,actor_id:string,args:Row={})=>call('take_action',{action:{op,actor_id,link_id:link,...args}});
+    const act=(op:string,actor_id:string,args:Row={})=>call('act',{action:{op,actor_id,link_id:link,...args}});
     const standby=(id:string)=>act('launch_aircraft',id,{aircraft_id:aircraft,loadout_id:'fit',count:1});
     const ready=(id=carrier)=>act('launch_prepared_aircraft',id,{launch_id:'ready'}),cancel=()=>act('cancel_pending_launch',escort,{launch_id:'pending'});
     const move=()=>act('set_unit_speed',carrier,{speed_knots:12});

@@ -80,8 +80,8 @@ test('a delegated Pi group inherits a waiting program and sees all units without
     const theaterInstructions=roleInputs.get(defaults.theater.model)!,taskInstructions=roleInputs.get(defaults.subagents.model)!;
     assert.match(theaterInstructions,/Assign and release whole native formations/);
     assert.doesNotMatch(taskInstructions,/Assign and release whole native formations/);
-    assert.match(taskInstructions,/queue the approach, target-bound attack leg, and exit together/);
-    assert.doesNotMatch(theaterInstructions,/queue the approach, target-bound attack leg, and exit together/);
+    assert.match(taskInstructions,/Plan assigned maneuvers with submit_waypoint_program\./);
+    assert.doesNotMatch(taskInstructions,/with plan\.|Use act for immediate orders/);
     for (const instructions of [taskInstructions,theaterInstructions]) {
       assert.match(instructions,/Use cease_fire \+ waypoints to force disengage but keep the unit ready for tasking\./);
       assert.match(instructions,/Use return_to_base only when recovery is needed\./);

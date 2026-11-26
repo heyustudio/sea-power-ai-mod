@@ -322,21 +322,21 @@
       "arguments": {"actor_id": "eligible_owned_mobile_actor", "destination": "owned_route_point", "target": "admitted_track_or_supported_point", "weapon_id": "owned_fitted_weapon", "salvo?": "per_launcher|per_target|total"},
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.SetAttackAtWaypointTask", "SeaPower.AttackAtWaypoint.OnUpdate", "SeaPower.AttackAtWaypoint.AttackCalculations", "SeaPower.UserRootNode.AddTask", "SeaPower.UserRootNode.DeleteTask"], "notes": "The installed 12-argument overload adds attackTargetRoles and attackTargetFilters beyond the 10-argument external patch. It returns an AttackAtWaypoint, appends or inserts it after an exact native task, and uses native trigger/weapon checks. Ordinary attack and sonobuoy-line UI callers reach this overload. A non-player branch explicitly enables attack of undetected targets; do not inherit that behavior for commander orders."},
       "effect": "Queue a fitted weapon or sonobuoy on a native attack leg. Formation scope uses stock attack on eligible following members in non-Local mode, not individual bridge-issued engagements.", "observe": ["exact route task insertion", "route finish is not weapon launch", "separate owned weapon or drop evidence"],
-      "lifecycle": "Exact route cleanup never recalls a weapon. Target must resolve from the current side plot at admission. Native timing can differ from normal waypoint arrival.", "bridge": {"operations": ["plan_waypoints"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound"}}
+      "lifecycle": "Exact route cleanup never recalls a weapon. Target must resolve from the current side plot at admission. Native timing can differ from normal waypoint arrival.", "bridge": {"operations": ["plan"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound"}}
     },
     {
       "id": "auto_attack_area_at_waypoint", "family": "weapons", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground"],
       "arguments": {"actor_id": "eligible_owned_mobile_actor", "destination": "owned_route_point", "area": "point_ref", "radius_nmi": "positive_number"},
       "native": {"evidence": "inspected", "members": ["SeaPower.AttackAtWaypoint.OnUpdate", "SeaPower.AI.AutoAttackArea", "SeaPower.AI.GetAutoAttackWaypointMembers", "SeaPower.PlottingTable.VehicleForObject"], "notes": "Stock in-mission Auto, detected-only, no class or role filter. Detected-only requires a native side plot entry, not a fresh reported fix. Native radius uses actual positions; no actual position or candidate list is exported to the model."},
       "effect": "Select and allocate targets once using the game's native area attack and fitted weapons.", "observe": ["admitted attack leg", "native engagement and launch events where observed"],
-      "lifecycle": "No continuous area patrol, no host retargeting or salvo fan-out. Never expose the undetected-target option in this profile.", "bridge": {"operations": ["plan_waypoints"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound"}}
+      "lifecycle": "No continuous area patrol, no host retargeting or salvo fan-out. Never expose the undetected-target option in this profile.", "bridge": {"operations": ["plan"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound"}}
     },
     {
       "id": "configure_waypoint", "family": "movement", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground"],
       "arguments": {"route_leg": "stock pace, vertical, sensors, posture, visual identification, recovery or station return"},
       "native": {"evidence": "inspected", "members": ["SeaPower.GoToWaypointTask.OnExecute", "SeaPower.GoToWaypointTask.OnFinished", "SeaPower.GoToRelativePoint.CompleteWaypoint", "SeaPower.VisualActionTask.ExecuteCompletionOrder"], "notes": "Pace and applicable height state take effect on leg start; completion settings are distinct and may propagate under native formation behavior."},
       "effect": "Attach fitted settings and completion orders to an owned native route instead of waking the model for each leg.", "observe": ["owned route legs", "waypoint finish", "later observed platform settings"],
-      "lifecycle": "A plan edit replaces only unstarted owned legs, not the current leg or external queue. Route-changing completion orders use stock semantics.", "bridge": {"operations": ["plan_waypoints"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound"}}
+      "lifecycle": "A plan edit replaces only unstarted owned legs, not the current leg or external queue. Route-changing completion orders use stock semantics.", "bridge": {"operations": ["plan"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound"}}
     },
     {
       "id": "drop_sonobuoy_at_waypoint", "family": "weapons", "platforms": ["fixed_wing", "helicopter"],
@@ -351,7 +351,7 @@
       "arguments": {"start": "point_ref", "end": "point_ref", "weapon_id": "owned_fitted_sonobuoy", "spacing_nmi": "stock spacing choice"},
       "native": {"evidence": "inspected", "members": ["SeapowerUI.ViewModels.SonobuoyLineState.MouseAction", "SeaPower.ObjectBase.SetAttackAtWaypointTask"], "notes": "The stock line consists of individual drop tasks. The companion reproduces the spacing rule and queues the tasks without invoking the selection-dependent UI path."},
       "effect": "Expand the line into an approach and individual drop tasks on one aircraft.", "observe": ["expanded native_route", "sonobuoy_deployed events"],
-      "lifecycle": "Approach and drops count against the existing route limit; stock is checked before modifying the queue. Drop depth follows the aircraft's native mode.", "bridge": {"operations": ["plan_waypoints"], "evidence": {"fixed_wing": "offline", "helicopter": "offline"}}
+      "lifecycle": "Approach and drops count against the existing route limit; stock is checked before modifying the queue. Drop depth follows the aircraft's native mode.", "bridge": {"operations": ["plan"], "evidence": {"fixed_wing": "offline", "helicopter": "offline"}}
     },
     {
       "id": "attack", "family": "weapons", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],

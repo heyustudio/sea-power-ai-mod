@@ -39,9 +39,9 @@ test('the commander observes deployment mode separately from planning individual
     fake.setResponses(Array.from({length:6},()=>async()=>{
       switch(turns++){
       case 0:case 2:return call('read_player_report',{});
-      case 1:return call('take_action',{action:{op:'set_sonobuoy_mode',actor_id:actor,link_id:link,mode:'intermittent'}});
+      case 1:return call('act',{action:{op:'set_sonobuoy_mode',actor_id:actor,link_id:link,mode:'intermittent'}});
       case 3:await bridge.observation(frame(2,'intermittent'));return call('read_player_report',{});
-      case 4:return call('plan_waypoints',{actor_id:actor,link_id:link,legs:[line]});
+      case 4:return call('plan',{actor_id:actor,link_id:link,legs:[line]});
       default:return fauxAssistantMessage('Plan queued.');
       }
     }));

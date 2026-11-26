@@ -9,12 +9,12 @@ type ContactField={id:string;family:string;lane:string;evidence:string;bridge:st
 const contactBook:{fields:ContactField[]}=JSON.parse(await readFile(new URL('../../docs/native_contact_info.json',import.meta.url),'utf8'));
 // Binding a mechanism in C# does not by itself make it callable from the Pi runtime.
 const tools=new Map<string,string>();
-for(const id of ['set_speed','set_height','set_depth','silent_running','set_weapon_posture','set_emcon','set_submarine_mast','set_sensor_power','set_radar_role','set_sonar_mode','set_towed_array','radio_identify','mark_contact','visual_identify','cancel_platform_action','jam_point','launch_aircraft','launch_prepared_aircraft','cancel_pending_launch','attack','engage_contact','engage_estimate','engage_point','launch_weapon'])tools.set(id,'take_action');
-for(const id of ['navigate','relative_route','configure_waypoint','attack_at_waypoint','auto_attack_area_at_waypoint','drop_sonobuoy_at_waypoint','aerial_refuel','route_loop'])tools.set(id,'plan_waypoints');
-for(const id of ['change_formation_membership','disband_formation','set_formation_control_mode','release_engagement','cease_fire','formation_cease_fire'])tools.set(id,'take_action');
-for(const id of ['return_to_station','return_to_base','release_waypoint'])tools.set(id,'plan_waypoints');
-tools.set('sonobuoy_line','plan_waypoints');
-tools.set('set_sonobuoy_mode','take_action');
+for(const id of ['set_speed','set_height','set_depth','silent_running','set_weapon_posture','set_emcon','set_submarine_mast','set_sensor_power','set_radar_role','set_sonar_mode','set_towed_array','radio_identify','mark_contact','visual_identify','cancel_platform_action','jam_point','launch_aircraft','launch_prepared_aircraft','cancel_pending_launch','attack','engage_contact','engage_estimate','engage_point','launch_weapon'])tools.set(id,'act');
+for(const id of ['navigate','relative_route','configure_waypoint','attack_at_waypoint','auto_attack_area_at_waypoint','drop_sonobuoy_at_waypoint','aerial_refuel','route_loop'])tools.set(id,'plan');
+for(const id of ['change_formation_membership','disband_formation','set_formation_control_mode','release_engagement','cease_fire','formation_cease_fire'])tools.set(id,'act');
+for(const id of ['return_to_station','return_to_base','release_waypoint'])tools.set(id,'plan');
+tools.set('sonobuoy_line','plan');
+tools.set('set_sonobuoy_mode','act');
 export const catalog={build:source.game.build,version:source.game.version,families:source.families,contactFields:contactBook.fields,events:source.native_events,
   actions:source.actions.map(a=>({id:a.id,family:a.family,platforms:a.platforms,effect:a.effect,observe:a.observe,
     lifecycle:a.lifecycle,nativeEvidence:a.native.evidence,bridge:a.bridge,callable_tool:tools.get(a.id)??null}))};

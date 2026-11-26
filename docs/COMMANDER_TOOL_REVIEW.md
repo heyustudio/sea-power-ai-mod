@@ -38,7 +38,9 @@ Pass `{ "track_id": "track-7006" }` from your side’s current plot. On success,
 - `detections` lists bounded local or received reports with observer and age when available. `detections_known: false` means unavailable, `detections_truncated` means more eligible rows than the eight-row cap, and `detections_scan_limited` means the native scan stopped short. Sonar dB and ESM watts are received readings separate from the signature list.
 - `history` separates material plot changes, mark/hail receipts and the last fix from current evidence. A receipt is an acknowledgement or outcome, and a past fix is not a current position. Motion detail retains the estimate source, source ages and sampling window where reported.
 
-## `plan_waypoints` — queue future work
+## `plan` — queue or revise a native route
+
+`plan` writes to Sea Power’s native route queue. Use it to sequence approach, waypoint actions, and exit. On older bridges without native waypoint planning, commanders use `submit_waypoint_program` and the individual order tools instead of `plan` and `act`.
 
 For surface ships and submarines, the bridge samples fixed movement legs against native terrain before changing the queue. A land rejection (`native_route_crosses_land`) leaves the previous route intact and returns `native_receipt.route_land_intersection` with the one-based `leg_number` from the submitted `legs` and `point` (`latitude_deg`, `longitude_deg`) near the first sampled intersection in travel order. For a loop's closing leg, the number is `1` (the return to the first waypoint). Use that point to plan a detour. Only land blocks a route, not shallow water or the submarine's requested depth. Unavailable terrain or an unknown leg origin does not block a route; a fixed destination can still be checked on its own. Admission is not a clearance guarantee: sampling can miss small obstacles, and doesn't cover turns or formation width.
 
@@ -116,11 +118,11 @@ Fitted-weapon forms accept 1–32 `rounds` and optional `salvo`: `per_launcher` 
 
 **Sonobuoy line.** When `native_waypoint_options.sonobuoy_line` is true on a unit-scope aircraft, provide a leg with `sonobuoy_line: { start, end, weapon_id, spacing_nmi }`. Start and end are point references; spacing takes a stock choice (1, 2, 4, 5, 8, or 10 nmi). The companion queues an approach to the start, then individual native point drops, using the stock interval and endpoint rule. The approach and each drop count as legs in the eight-leg limit; a line cannot be part of a navigation loop. `native_route` lists the expanded legs. Watch `sonobuoy_deployed` for actual drops. The aircraft's mode at release determines depth.
 
-**Source:** [waypoint schema and operand resolution](../companion/host/native-route.ts), [`plan_waypoints` declaration](../companion/host/theater.ts), [native audit](NATIVE_ACTIONS.md#native-waypoint-planning).
+**Source:** [waypoint schema and operand resolution](../companion/host/native-route.ts), [`plan` declaration](../companion/host/theater.ts), [native audit](NATIVE_ACTIONS.md#native-waypoint-planning).
 
-## `take_action` — one immediate order
+## `act` — issue one native order now
 
-Every action uses `action.op`, `action.actor_id`, and `action.link_id`. The other arguments depend on `op`. Ordinary actions do not edit the waypoint plan; the game can still temporarily take over movement for alignment or reactions. Explicit formation changes can affect native routes.
+Every action uses `action.op`, `action.actor_id`, and `action.link_id`. The other arguments depend on `op`. An engagement request can take time to align and release. Ordinary actions leave the waypoint queue in place while the game can temporarily take over movement for alignment or reactions. Explicit formation changes can affect native routes.
 
 ```json
 {
@@ -163,7 +165,7 @@ Every action uses `action.op`, `action.actor_id`, and `action.link_id`. The othe
 
 Launch and pending-launch orders are Theater-only, regardless of deck kind or platform assignment. `flight_deck.commander` shows that authority separately from the platform's `commander`. `return_to_base` remains with the aircraft commander.
 
-`engage_target.order` is one of:
+When `action.op` is `engage_target`, `action.order` is one of:
 
 | `order.op` | Additional fields |
 | --- | --- |
@@ -174,7 +176,7 @@ Launch and pending-launch orders are Theater-only, regardless of deck kind or pl
 
 All operations use the unit’s advertised fit and current IDs. A cease-fire order does not direct a withdrawal course or request recovery; check the resulting activity and route before retasking. A receipt is not a launch, landing, arrival, or observed setting change.
 
-**Source:** [`take_action` schema](../companion/host/theater.ts), [engagement variants](../companion/host/native-orders.ts).
+**Source:** [`act` schema](../companion/host/theater.ts), [engagement variants](../companion/host/native-orders.ts).
 
 ## Assignment tools
 
