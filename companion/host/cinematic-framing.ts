@@ -4,10 +4,10 @@ export type Profile='surface'|'air'|'helo'|'sub'|'fixed';
 type Seen=Move|'aftermath';
 export const departures=['departure-right','pass','trail'] as const;
 export const arrivals=['approach-left','pass','landing-deck'] as const;
-const roster:Record<Profile,Move[]>={surface:['hull-close','wake','bow-escort','deck-rake','overhead','sail-by','bow','wide'],air:['fly-by','wingman','overhead','tracking','underside','trail','pass'],helo:['tracking','wide','trail'],sub:['orbit','underside','wide'],fixed:['orbit','push']};
+const roster:Record<Profile,Move[]>={surface:['hull-close','wake','bow-escort','deck-rake','overhead','sail-by','bow','wide'],air:['fly-by','wingman','overhead','tracking','underside','trail','pass'],helo:['tracking','wide','trail'],sub:['orbit','sub-silhouette','wide'],fixed:['orbit','push']};
 export function elevationFits(move:'overhead'|'underside',profile:Profile|undefined,heightM?:number){
   if(move==='overhead')return profile==='surface'||profile==='air';
-  return Number.isFinite(heightM)&&(profile==='air'?heightM!>0:profile==='sub'&&heightM!<0);
+  return Number.isFinite(heightM)&&profile==='air'&&heightM!>0;
 }
 const family=(m:Seen)=>{
   if(m==='overhead'||m==='underside')return 'vertical';
@@ -16,12 +16,13 @@ const family=(m:Seen)=>{
   if(['fly-by','sail-by','pass'].includes(m))return 'pass';
   if(['wide','wake','launch-wide','aftermath','pair'].includes(m))return 'context';return m;
 };
-const primary:Record<FilmBeat,Move>={opening:'wide',reframe:'wide',roster:'wide',arrival:'wide',identification:'orbit',reveal:'orbit',station:'wide',mast:'waterline',surface:'waterline',refuel:'pair',buoy:'trail',approach:'pair',takeoff:'pass','weapon-follow':'weapon-profile',launch:'launch-wide',intercept:'wide',gunfire:'launch-wide','under-fire':'wide','weapon-lock':'weapon-chase',loss:'wide',damage:'wide',impact:'wide',reaction:'tracking',warning:'wide',jettison:'tracking',ingress:'tracking',deck:'wide'};
+const primary:Record<FilmBeat,Move>={opening:'wide',reframe:'wide',roster:'wide',arrival:'wide',identification:'orbit',reveal:'orbit',station:'wide',mast:'waterline',surface:'waterline',refuel:'refuel-quarter',buoy:'trail',approach:'pair',takeoff:'pass','weapon-follow':'weapon-profile',launch:'launch-wide',intercept:'wide',gunfire:'launch-wide','under-fire':'wide','weapon-lock':'weapon-chase',loss:'wide',sinking:'wreck',damage:'wide',impact:'wide',reaction:'tracking',warning:'wide',jettison:'tracking',ingress:'tracking',deck:'wide'};
 
 /** Choose among suitable framings only after a beat wins. */
 export function framing(reason:FilmBeat,profile:Profile|undefined,wallKnots:number|undefined,partner:boolean,take:number,history:Seen[],heightM?:number):Move{
   const air=profile==='air',helo=profile==='helo',ship=profile==='surface';let choices:Move[]=[primary[reason]];
   if(reason==='roster'&&profile){const all=roster[profile],i=take%all.length;choices=[...all.slice(i),...all.slice(0,i)];}
+  else if(reason==='refuel')choices=take%2?['refuel-aft','refuel-quarter']:['refuel-quarter','refuel-aft'];
   else if(reason==='opening')choices=ship?['wake','wide']:air||helo?['tracking','trail']:['wide'];
   else if(reason==='reframe'&&(air||helo))choices=['tracking','trail'];
   else if(reason==='arrival')choices=ship?['sail-by','deck-rake','overhead','wake','hull-close']:air?['tracking','fly-by','overhead','trail']:helo?['wide','tracking']:['wide'];
@@ -44,6 +45,7 @@ export function framing(reason:FilmBeat,profile:Profile|undefined,wallKnots:numb
   if(air&&wallKnots!==undefined&&(wallKnots<40||wallKnots>1800))choices=choices.filter(m=>m!=='fly-by');
   if(air&&!(Number.isFinite(heightM)&&heightM!>0))choices=choices.filter(m=>m!=='wingman');
   choices=choices.filter(m=>(m!=='overhead'&&m!=='underside')||(elevationFits(m,profile,heightM)&&!history.some(h=>family(h)==='vertical')));
+  choices=choices.filter(m=>m!=='sub-silhouette'||(heightM!==undefined&&heightM>=-60&&heightM<0));
   if(!choices.length)return 'wide';
   const score=(m:Move,i:number)=>i+history.reduce((n,seen,j)=>n+(m===seen?12:family(m)===family(seen)?3:0)/(j+1),0);
   return choices.reduce((best,m,i)=>score(m,i)<score(best,choices.indexOf(best))?m:best);

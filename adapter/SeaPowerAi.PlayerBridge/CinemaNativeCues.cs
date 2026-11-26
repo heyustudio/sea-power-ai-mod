@@ -51,12 +51,18 @@ internal sealed class CinemaNativeCues
         // Capture the final fix before stock WeaponBase cleanup deselects and pools the missile.
         try{harmony.Patch(AccessTools.DeclaredMethod(typeof(Missile),"destroyObject"),prefix:new HarmonyMethod(typeof(CinemaNativeCues),nameof(MissileEnding)));}
         catch(Exception e) when(!(e is OutOfMemoryException)){}
+        try{
+            harmony.Patch(AccessTools.DeclaredMethod(typeof(ObjectBase),"setDestroyedFlag"),prefix:new HarmonyMethod(typeof(CinemaNativeCues),nameof(HullDestroyed)));
+            harmony.Patch(AccessTools.DeclaredMethod(typeof(Compartments),"Sink"),prefix:new HarmonyMethod(typeof(CinemaNativeCues),nameof(HullSinking)));
+        }catch(Exception e) when(!(e is OutOfMemoryException)){}
         Patch(typeof(SupplySystem),"TransferAerialFuel",nameof(FuelTransferred));
         Patch(typeof(SensorUtils),"CheckClassificationOrIdentification",nameof(IdentifyWritten),true);
     }
     internal void Stop(){if(!installed)return;if(ReferenceEquals(active,this))active=null;installed=false;harmony.UnpatchSelf();}
     private static CinemaNativeCues? Here()=>active is {} p&&p.thread==Thread.CurrentThread.ManagedThreadId&&p.camera.AcceptsDetails?p:null;
     private static void MissileEnding(Missile __instance){try{Here()?.camera.MissileEnding(__instance);}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
+    private static void HullDestroyed(ObjectBase __instance,bool __0){try{if(__0&&__instance is Vessel v&&!v.IsDestroyed)Here()?.camera.HullEvent(v,"hull-loss");}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
+    private static void HullSinking(ObjectBase ____baseObject,bool ____isSinking){try{if(!____isSinking&&____baseObject is Vessel v)Here()?.camera.HullEvent(v,"sinking");}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     private string? Owned(object? candidate)=>candidate is ObjectBase o&&o!=null?source.CinemaActorId(o):null;
 
     // onEnter actually sets velocity to zero. The fixed update starts the stroke/roll once.

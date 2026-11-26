@@ -1,6 +1,6 @@
 export type CinemaPreferences={enabled:boolean};
-export type FilmBeat='opening'|'reframe'|'roster'|'arrival'|'identification'|'reveal'|'station'|'mast'|'surface'|'refuel'|'buoy'|'approach'|'takeoff'|'launch'|'weapon-follow'|'intercept'|'gunfire'|'under-fire'|'weapon-lock'|'loss'|'damage'|'impact'|'reaction'|'warning'|'jettison'|'ingress'|'deck';
-export const cameraMoves=['orbit','push','pass','trail','wide','pair','waterline','sail-by','fly-by','wake','bow','tracking','launch-wide','weapon-profile','hull-close','deck-rake','overhead','underside','bow-escort','wingman','weapon-chase','weapon-chase-tele','weapon-pass','departure-right','approach-left','landing-deck'] as const;
+export type FilmBeat='opening'|'reframe'|'roster'|'arrival'|'identification'|'reveal'|'station'|'mast'|'surface'|'refuel'|'buoy'|'approach'|'takeoff'|'launch'|'weapon-follow'|'intercept'|'gunfire'|'under-fire'|'weapon-lock'|'loss'|'sinking'|'damage'|'impact'|'reaction'|'warning'|'jettison'|'ingress'|'deck';
+export const cameraMoves=['orbit','push','pass','trail','wide','pair','refuel-quarter','refuel-aft','backlit','sub-silhouette','wreck','waterline','sail-by','fly-by','wake','bow','tracking','launch-wide','weapon-profile','hull-close','deck-rake','overhead','underside','bow-escort','wingman','weapon-chase','weapon-chase-tele','weapon-pass','departure-right','approach-left','landing-deck'] as const;
 export const isWeaponChase=(move:string)=>move==='weapon-chase'||move==='weapon-chase-tele';
 export type CinemaLock={shot:string;launcher:string};
 export type Move=typeof cameraMoves[number];

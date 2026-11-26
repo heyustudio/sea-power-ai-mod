@@ -1,6 +1,6 @@
 # Choosing a story before choosing a shot
 
-**Story editor, bridge 0.12.0.** The deterministic editor asks: **which developing activity is worth watching, and what would the viewer learn by cutting now?** A narrative connects related actions; an action is an event on one unit or formation and can supply several shots. A launcher view and a chase of its exact missile share an action ID. Standby pictures compete across narratives while one [native camera](CINEMATIC_DIRECTOR_2026-11-24.md) is on air. No LLM or mission scripts participate.
+**Story editor, bridge 0.12.2.** The deterministic editor asks: **which developing activity is worth watching, and what would the viewer learn by cutting now?** A narrative connects related actions; an action is an event on one unit or formation and can supply several shots. A launcher view and a chase of its exact missile share an action ID. Standby pictures compete across narratives while one [native camera](CINEMATIC_DIRECTOR_2026-11-24.md) is on air. No LLM or mission scripts participate.
 
 ## The editorial problem
 
@@ -61,7 +61,9 @@ Invalid pictures are a separate case: repair or replace immediately rather than 
 
 ## Implementation and offline review
 
-The [switcher](../companion/host/cinematic-editor.ts) compares ready shots from fresh actions with the value of holding. Brief native bursts collect for 35 ms; snapshots and cut-window timers also trigger decisions. A native acquisition receipt starts the shot clock. The [bridge](../adapter/SeaPowerAi.PlayerBridge/CinemaCamera.cs) keeps a short back-to-back apply floor and the existing missile-tail effect. It no longer enforces the five-second minimum or vetoes cuts during a seeker lock. A secondary tracking subject sets the camera’s bearing past the foreground aircraft. Two poor samples of actual viewport position/span after optical pan can repair an aircraft portrait to tighter tracking; a flyby gets to complete its crossing first.
+The [switcher](../companion/host/cinematic-editor.ts) compares ready shots from fresh actions with the value of holding. Brief native bursts collect for 35 ms; snapshots and cut-window timers also trigger decisions. A native acquisition receipt starts the shot clock. The [bridge](../adapter/SeaPowerAi.PlayerBridge/CinemaCamera.cs) snaps the selected pivot before applying distance, angles and lens. It intercepts a native Flyby’s first repeat placement and continues on the same subject. Two poor samples of viewport position/span can repair an aircraft portrait or planted wide to tighter tracking; a planted pass gets to complete its crossing first.
+
+In the November 26 Argentina recording the final carrier hit coincided with a pause. The offline edit retained the loss and proposed an 8.35-second wreck view on resume. The same edit covered the four tanker/receiver hookups in four 16-second takes; repeated transfer samples no longer extend them. These are proposals: old recordings cannot show the wreck mesh, a native flyby reset, the first rendered frame of a cut, or native sunlight/weather. In game the wreck shot requires the previously admitted hull to remain present above the waterline; the director can return on an actual sinking transition or visible list.
 
 The [playground](../tools/shot-playground/README.md) re-edited four private recordings using immediate simulated acquisitions. The old baseline used its original importer; the new importer also visits sub-snapshot cut windows. Historical receipts were not used to approve counterfactual shots. The new producer-only signals and Unity framing repairs cannot be recovered from old traces.
 

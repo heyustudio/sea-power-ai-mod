@@ -63,7 +63,9 @@ public static class CinemaFraming
     public static bool HoldsBearing(string move)=>IsDeckFollow(move)||move is "overhead" or "underside";
     public static float Bearing(string move,float atCut,float current)=>HoldsBearing(move)?atCut:current;
     public static float CantLimit(string move)=>HoldsBearing(move)?0:move is "wingman" or "tracking" or "trail"?.60f:.25f;
-    public static bool IsFollowComposition(string move)=>UsesSubjectLength(move)||move is "trail" or "wake" or "bow" or "tracking" or "weapon-profile" or "weapon-chase" or "weapon-pass" or "approach-left" or "launch-wide" or "overhead" or "underside" or "orbit" or "push" or "waterline" or "pair";
+    public static bool IsRefuel(string move)=>move is "refuel-quarter" or "refuel-aft";
+    public static bool IsLightShot(string move)=>move is "sub-silhouette" or "backlit";
+    public static bool IsFollowComposition(string move)=>UsesSubjectLength(move)||IsRefuel(move)||IsLightShot(move)||move is "trail" or "wake" or "bow" or "tracking" or "weapon-profile" or "weapon-chase" or "weapon-pass" or "approach-left" or "launch-wide" or "overhead" or "underside" or "orbit" or "push" or "waterline" or "pair";
     // About three simulation seconds of travel before wheels-down. Require positive clearance:
     // a parked aircraft at the recovery point is not a short-final cue.
     public static bool ShortFinal(float horizontalM,float clearanceM,float knots,bool vertical=false){
@@ -83,6 +85,8 @@ public static class CinemaFraming
             double phase=(path+.5)*Math.PI/2+((path&2)==0?1:-1)*(t%MotionPeriod)*(2*Math.PI/MotionPeriod);
             return (sign*ActionPanX*(float)Math.Cos(phase),ActionPanY*(float)Math.Sin(phase),0,0);}
         if(move=="weapon-chase-tele")return (sign*.025f,-.045f,0,0);
+        if(IsRefuel(move))return (sign*.02f*sweep,-.018f,0,0);
+        if(IsLightShot(move))return (sign*.055f,-.025f,0,0);
         float scale=move switch{"weapon-pass"=>.27f,"approach-left"=>.45f,"overhead" or "underside"=>.15f,"pair"=>.28f,"fly-by" or "pass"=>.20f,"hull-close" or "deck-rake"=>.31f,"sail-by" or "wide"=>.42f,"bow-escort"=>.53f,"waterline" or "push"=>.70f,_=>1f};
         // Keep a little headroom even while crossing screen centre. Tilt the track diagonally
         // and give the horizon a small, slowly changing cant (degrees), not a roll oscillation.
@@ -145,6 +149,9 @@ public static class CinemaFraming
         if(move=="weapon-chase-tele")return ((side<0?-1:1)*(18f+6f*Ease(seconds/9)),4f,3.6f);
         if(move=="weapon-chase")return (0,0,1.35f); // ChaseEye sets angles from the actual viewport and take.
         if(IsStablePlatform(move))return Platform(move=="bow-escort",seconds,side<0?-1:1,take);
+        if(IsRefuel(move)){bool aft=move=="refuel-aft";float slide=Ease(seconds/15);
+            return (side*((aft?25:78)+4*(take&3)+5*slide),(aft?12:8)+2*(take&3)+slide,aft?2.7f:2.1f);}
+        if(IsLightShot(move))return (side*(8+2*(take&3)),move=="sub-silhouette"?-19f:-3f,move=="backlit"?2.4f:1.8f);
         var drift=Ease(seconds/(move switch{"wake"=>14,"overhead"=>12,"tracking"=>10,"weapon-profile"=>6,_=>9}));var sign=side<0?-1:1;
         // Exact integral of the old orbit's ease-in, cruise and ease-out rates.
         float Sweep(){float u=Clamp(seconds/1.4f,0,1),v=Clamp((seconds-14)/4,0,1);return 1.4f*u*u*u*(1-.5f*u)+Clamp(seconds-1.4f,0,12.6f)+4*(v-v*v*v*(1-.5f*v));}
@@ -197,6 +204,8 @@ public static class CinemaFraming
             "overhead"=>new Lens(40,44,2,7), "underside"=>new Lens(36,36),
             "hull-close"=>new Lens(42,25,.8f,5), "deck-rake"=>new Lens(28,28),
             "wake"=>new Lens(46,66,1,8), "wide"=>new Lens(60,60), "pair"=>new Lens(58,58),
+            "refuel-quarter"=>new Lens(32,32,stabilized:true),"refuel-aft"=>new Lens(39,39,stabilized:true),
+            "backlit"=>new Lens(29,29),"sub-silhouette"=>new Lens(44,44),"wreck"=>new Lens(38,38),
             "bow"=>new Lens(50,35,1,7),
             "fly-by" or "pass"=>new Lens(TelephotoFov,TelephotoFov), "sail-by"=>new Lens(48,58,.5f,Clamp(passSeconds-.5f,2,16)),
             "tracking"=>new Lens(34,34), "trail"=>new Lens(38,46,2,7), "weapon-profile"=>new Lens(36,36),

@@ -16,8 +16,9 @@ internal sealed class CinemaCameraInput
     private bool installed;
     private readonly Action beforeReplay;
     private readonly Action selection;
+    private readonly Func<bool> finishFlyby;
     private readonly CinemaLens lens;
-    internal CinemaCameraInput(Action beforeReplay,Action selection,CinemaLens lens){this.beforeReplay=beforeReplay;this.selection=selection;this.lens=lens;}
+    internal CinemaCameraInput(Action beforeReplay,Action selection,CinemaLens lens,Func<bool> finishFlyby){this.beforeReplay=beforeReplay;this.selection=selection;this.lens=lens;this.finishFlyby=finishFlyby;}
     [ThreadStatic] internal static bool DirectorWrite;
     private static bool AllowCameraWrite()=>owner==null||DirectorWrite;
 
@@ -32,6 +33,7 @@ internal sealed class CinemaCameraInput
             Guard(typeof(CameraManager),"UpdateOpticalViewRequest","SetFollowCamSmoothRotation","ToggleFollowCamRotationLock","setFlybyCamPosition","zoomIn","zoomOut","panLeft","panRight","panUp","panDown","set_OverrideFOV","set_CameraFOV","resetCinematicCamPosition");
             hooks.Patch(AccessTools.DeclaredMethod(typeof(RenderPosition),"switchToObject"),prefix:Patch(nameof(BeforeUnitSwitch)));
             hooks.Patch(AccessTools.DeclaredMethod(typeof(CameraManager),"setCurrentMode"),prefix:Patch(nameof(BeforeModeSwitch)));
+            hooks.Patch(AccessTools.DeclaredMethod(typeof(FlybyCamera),"setInitialPositionAndRotation"),prefix:Patch(nameof(BeforeFlybyPlacement)));
             // Map-only contacts and reselecting a map symbol need not call switchToObject.
             foreach(var type in new[]{typeof(MapUnitViewModel),typeof(MapFormationViewModel)})
                 hooks.Patch(AccessTools.DeclaredPropertySetter(type,"Selected"),prefix:Patch(nameof(BeforeMapSelection)));
@@ -53,7 +55,10 @@ internal sealed class CinemaCameraInput
     private void Guard(Type type,params string[] methods){foreach(var name in methods)hooks.Patch(AccessTools.DeclaredMethod(type,name),prefix:Patch(nameof(AllowCameraWrite)));}
     private static HarmonyMethod Patch(string name)=>new HarmonyMethod(typeof(CinemaCameraInput),name);
     private static void BeforeMapSelection(){if(selectionObserver is {} observer&&Globals._mainGameViewModel?.RollingReplayActive==false)observer.selection();}
-    private static bool BeforeUnitSwitch(ObjectBase __0){if(selectionObserver!=null&&__0!=null)BeforeMapSelection();return AllowCameraWrite();}
+    private static bool BeforeUnitSwitch(ObjectBase __0,ref bool __1){if(selectionObserver!=null&&__0!=null)BeforeMapSelection();
+        if(owner!=null&&DirectorWrite)__1=false; // The map selection path otherwise requests an interpolated pivot move.
+        return AllowCameraWrite();}
+    private static bool BeforeFlybyPlacement()=>DirectorWrite||owner==null||!owner.finishFlyby();
     private static bool BeforeModeSwitch(CameraManager __instance,CameraManager.Mode __0,bool __1,bool __2){
         // Stock Follow / FollowBehind shortcuts can cycle to a different unit on mode entry.
         if(owner!=null&&selectionObserver!=null&&!DirectorWrite&&!__1&&(__2||__instance.CurrentMode!=__0)&&
