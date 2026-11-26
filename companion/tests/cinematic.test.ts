@@ -70,7 +70,7 @@ test('steep angles match the subject, require a height for underside, and have b
   const choices=(p:Profile,h?:number,last:('overhead'|'underside')[]=[])=>new Set(Array.from({length:8},(_,i)=>framing('roster',p,20,false,i,last,h)));
   assert.ok(choices('surface').has('overhead')&&!choices('surface').has('underside'));
   assert.ok(choices('air',400).has('overhead')&&choices('air',400).has('underside')&&!choices('air',0).has('underside'));
-  assert.ok(choices('sub',-30).has('underside')&&!choices('sub').has('underside')&&!choices('sub',0).has('underside'));
+  assert.ok(choices('sub',-30).has('sub-silhouette')&&!choices('sub',-30).has('underside')&&!choices('sub').has('sub-silhouette')&&!choices('sub',-120).has('sub-silhouette'));
   for(const p of ['air','surface','sub'] as const)for(const last of ['underside','overhead'] as const){const set=choices(p,p==='sub'?-90:400,[last]);assert.ok(!set.has('overhead')&&!set.has('underside'));}
   assert.equal(framing('mast','sub',2,false,1,[],-3),'waterline');assert.equal(framing('launch','surface',20,false,1,[]),'launch-wide');
 });
@@ -164,6 +164,26 @@ test('look through the deck or tanker to the exact owned aircraft and reject abs
   const transfer=e.detail('ship','refuel','air',35)!;assert.equal(transfer.reason,'refuel');assert.equal(transfer.other,'air');
   assert.equal(e.detail('ship','intercept','track-20',41),undefined);s.contacts=[{...contact(),track_id:'track-20',details:{reported_type:'missile',track_state:1}}];e.observe(s,41);
   assert.equal(e.detail('ship','intercept','track-20',42)?.subject,'ship');
+});
+test('a receiver change earns a new refueling take; refreshes of the same hookup do not buy screen time',()=>{
+  const s=frame(),e=new FilmEditor();s.own_units.push({actor_id:'tanker',kind:3},{actor_id:'wing',kind:3});e.applied(e.observe(s,0)!.id,0);
+  const a=e.detail('tanker','refuel','air',10)!;assert.ok(a.move.startsWith('refuel-'));e.applied(a.id,10);
+  assert.equal(e.detail('tanker','refuel','air',22),undefined);
+  const b=e.detail('tanker','refuel','wing',23)!;assert.equal(b.other,'wing');assert.notEqual(b.move,a.move);e.applied(b.id,23);
+  assert.equal(e.detail('tanker','refuel','air',34),undefined);assert.equal(e.detail('tanker','refuel','wing',35),undefined);
+  assert.equal(e.expire(39)?.subject,'wing');
+});
+test('an identified ship lost on the pause edge gets an aftermath on resume and can be revisited when sinking',()=>{
+  const s=frame(),e=new FilmEditor();s.contacts=[contact()];e.applied(e.observe(s,0)!.id,0);
+  s.contacts=[];s.simulation_rate=0;s.battlefield_events=[{sequence:1,kind:'contact_destroyed',track_id:'track-3'}];
+  assert.equal(e.observe(s,30),undefined);assert.equal(e.observe(s,30),undefined);s.simulation_rate=1;
+  const cut=e.observe(s,30.1)!;assert.equal(cut.move,'wreck');assert.equal(cut.lossFix?.lon,3);e.applied(cut.id,30.1);
+  e.applied(e.expire(42.2)!.id,42.2);assert.equal(e.detail('unidentified','sinking','',60),undefined);
+  const list=e.detail('track-3','sinking','',60)!;assert.equal(list.move,'wreck');assert.equal(list.subject,'track-3');
+});
+test('one shot lost to plot churn does not make a subsecond unrelated cut',()=>{
+  const s=frame(),e=new FilmEditor();e.observe(s,0);s.contacts=[contact()];const c=e.observe(s,10)!;e.applied(c.id,10);
+  s.contacts=[];assert.equal(e.observe(s,10.4),undefined);assert.equal(e.expire(11.24),undefined);assert.equal(e.expire(11.25)?.reason,'reframe');
 });
 test('one shot per buoy line, follow a still-live release, then film the consequence',()=>{
   const s=frame(),e=new FilmEditor();e.observe(s,0);

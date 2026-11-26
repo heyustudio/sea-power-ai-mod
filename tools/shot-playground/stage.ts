@@ -60,7 +60,12 @@ export class Stage{
     for(const [id,mesh] of this.fleet)if(!seen.has(id)){this.world.remove(mesh);this.fleet.delete(id);}
     const len=size[target.domain],base=len*1.28,pivot=target.domain==='surface'?len*.05:target.domain==='land'?len*.09:0;
     if((move==='departure-right'||move==='landing-deck')&&target.domain!=='aircraft')move='tracking';
-    const focus=new T.Vector3(0,(target.height??0)+pivot,0);const sign=(move==='approach-left'?1:move==='departure-right'||move==='landing-deck'?-1:side)*knobs.side;
+    const focus=new T.Vector3(0,(target.height??0)+pivot,0);let sign=(move==='approach-left'?1:move==='departure-right'||move==='landing-deck'?-1:side)*knobs.side;
+    const refuel=move==='refuel-quarter'||move==='refuel-aft';let receiverOffset:T.Vector3|undefined;
+    if(refuel&&partner){receiverOffset=local(partner,target);receiverOffset.y-=target.height??0;
+      const across=receiverOffset.dot(forward((target.heading??0)+90));if(Math.abs(across)>.12*len)sign=-Math.sign(across)*knobs.side;}
+    if(refuel&&(!receiverOffset||receiverOffset.length()>5*len))move='tracking';
+    if(move==='sub-silhouette'&&(target.domain!=='submarine'||(target.height??0)>=0||(target.height??0)<-60))move='orbit';
     const sampleCurve=(values:number[])=>{const at=T.MathUtils.clamp(t/this.curve.step,0,values.length-1),i=Math.floor(at);return T.MathUtils.lerp(values[i],values[Math.min(i+1,values.length-1)],at-i);};
     const motionT=t*keys.pace,take=keys.path;
     const poseAt=(m:Move)=>{const takes=this.curve.poses[m];if(!takes)return;const rows=takes[take],{motionLead,motionPeriod,step}=this.curve;
@@ -129,7 +134,14 @@ export class Stage{
         if(move==='tracking'&&partner?.domain==='aircraft'&&target.domain==='aircraft'){
           const other=sampleActor(scene,start,partner.id);if(other){const d=local(other,anchor);d.y-=anchor.height??0;
             if(d.length()>=15&&d.length()<=650){yaw=head+wrap(Math.atan2(d.x,-d.z)/rad-(anchor.heading??0))+sign*12;pitch=3;distance=len*3.5;}}}
+        if(refuel&&receiverOffset&&move!=='tracking'){
+          const horizontal=receiverOffset.dot(forward(yaw+90)),along=receiverOffset.dot(forward(yaw));
+          const up=receiverOffset.y*Math.cos(pitch*rad)+along*Math.sin(pitch*rad),depth=along*Math.cos(pitch*rad)-receiverOffset.y*Math.sin(pitch*rad);
+          const tan=Math.tan(fov*rad/2);distance=Math.max(len*pose[2],Math.max((.7*Math.abs(horizontal)+len*.6)/(Math.max(1,this.camera.aspect)*tan),(.7*Math.abs(up)+len*.24)/tan)+.6*Math.abs(depth));}
+        // The preview scene has a fixed directional light; recorded plots contain no weather.
+        if(move==='sub-silhouette'||move==='backlit')yaw=Math.atan2(-2,-3)/rad+sign*pose[0];
         if(move==='pair'&&partner){const delta=local(partner,target);delta.y-=target.height??0;const span=delta.length();if(span<base*this.curve.pairReach)distance=Math.max(distance,this.curve.pairStandoff*span);}}
+      else if(move==='wreck'){yaw=(anchor.heading??0)+180+sign*(62+7*take);pitch=5+take;distance=len*(1.55+.15*take)*keys.range;}
       else if(move==='wide'||move==='aftermath'||move==='pass'){pitch=move==='pass'?5:17;yaw=(anchor.heading??0)+sign*105;distance=base*(move==='pass'?5:2.8);}
       distance*=knobs.distance;const planted=['wide','pass','aftermath'].includes(move);
       const origin=planted?local(anchor,target).add(new T.Vector3(0,pivot,0)):focus;
@@ -139,6 +151,7 @@ export class Stage{
         pitch=Math.min(70,pitch+Math.max(0,minPitch-Math.min(pitch,loopLowPitch??pitch)));}
       this.camera.position.copy(origin).addScaledVector(forward(yaw),-distance*Math.cos(pitch*rad));this.camera.position.y+=distance*Math.sin(pitch*rad)+knobs.elevation;
       if(target.domain!=='submarine'&&target.domain!=='torpedo')this.camera.position.y=Math.max(1,this.camera.position.y);
+      if(refuel&&receiverOffset&&move!=='tracking')focus.addScaledVector(receiverOffset,.38);
     }
     this.camera.fov=T.MathUtils.clamp(fov+knobs.zoom,10,105);this.camera.updateProjectionMatrix();
     if(flybyAim)this.camera.rotation.set(-flybyAim.pitch*rad,-flybyAim.yaw*rad,0,'YXZ');else this.camera.lookAt(focus);

@@ -12,7 +12,7 @@ internal sealed class CinemaPan
     private Quaternion original,written;
     private bool active;
     private (float X,float Y,float Along,float Cant) offset;
-    private Vector3 forwardOverRange;
+    private Vector3 forwardOverRange,focusOverRange;
     private bool sample;private int misses;private Vector3 centre,extent,span;private Vector3? second;
     public bool Missed=>misses>=2;
     public void ResetSample(){sample=false;misses=0;}
@@ -22,12 +22,12 @@ internal sealed class CinemaPan
         world=CameraManager.Main;particles=AccessTools.Field(typeof(CameraManager),"_particleCamera")?.GetValue(cam) as Camera;
         offset=default;Camera.onPreCull+=Before;Camera.onPostRender+=After;active=true;
     }
-    public void Set((float X,float Y,float Along,float Cant) point,Vector3 unitForwardOverRange){offset=point;forwardOverRange=unitForwardOverRange;}
+    public void Set((float X,float Y,float Along,float Cant) point,Vector3 unitForwardOverRange,Vector3 pairFocus=default){offset=point;forwardOverRange=unitForwardOverRange;focusOverRange=pairFocus;}
     private void Before(Camera c){
         if((c!=world&&c!=particles)||writing!=null)return;
         if(offset!=default){
         float tangent=Mathf.Tan(c.fieldOfView*Mathf.Deg2Rad*.5f);
-        var tr=c.transform;var aim=tr.InverseTransformDirection(forwardOverRange)*offset.Along;float z=Mathf.Max(.1f,1+aim.z);
+        var tr=c.transform;var aim=tr.InverseTransformDirection(forwardOverRange*offset.Along+focusOverRange);float z=Mathf.Max(.1f,1+aim.z);
         float x=Mathf.Clamp(aim.x/z-2*offset.X*c.aspect*tangent,-.48f*c.aspect*tangent,.48f*c.aspect*tangent);
         float y=Mathf.Clamp(aim.y/z-2*offset.Y*tangent,-.34f*tangent,.34f*tangent);
         original=tr.localRotation;written=original*Quaternion.LookRotation(new Vector3(x,y,1),Vector3.up)*Quaternion.AngleAxis(offset.Cant,Vector3.forward);

@@ -6,7 +6,7 @@ using System.Text.Json;
 using SeaPowerAi.Adapter.Core;
 
 // Bake the pure production functions at build time. No copy of the lens/pivot curves in JS.
-var moves="wide wake bow tracking trail orbit push waterline pair pass launch-wide weapon-profile sail-by fly-by hull-close deck-rake overhead underside bow-escort wingman weapon-chase weapon-chase-tele weapon-pass departure-right approach-left landing-deck aftermath".Split(' ');
+var moves="wide wake bow tracking trail orbit push waterline pair refuel-quarter refuel-aft sub-silhouette backlit wreck pass launch-wide weapon-profile sail-by fly-by hull-close deck-rake overhead underside bow-escort wingman weapon-chase weapon-chase-tele weapon-pass departure-right approach-left landing-deck aftermath".Split(' ');
 var tracking=moves.Where(CinemaFraming.IsFollowComposition);
 float[] Sample(Func<float,float> f)=>Enumerable.Range(0,151).Select(i=>MathF.Round(f(i*.2f),4)).ToArray();
 var lenses=moves.ToDictionary(m=>m,m=>Sample(CinemaFraming.Lens.For(m).At));
