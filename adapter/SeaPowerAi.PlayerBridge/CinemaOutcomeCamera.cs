@@ -16,8 +16,16 @@ internal sealed class CinemaOutcomeCamera
     private readonly Round?[] slots=new Round?[16];private int next;
     private Round? following,planted;
     private readonly CinemaOutcomeHold hold=new CinemaOutcomeHold();
-    private GeoPosition eye,aim;private Vector3 sight;private bool needsPlant,keepSight;private float nextReview,clock,panAge,entryFov;
+    private GeoPosition eye,aim;private Vector3 sight;private Quaternion composition;private bool needsPlant,keepSight;private float nextReview,clock,entryFov;
+    private Round? renderedRound;private Vector3 renderedEye,renderedRay;private Quaternion renderedRotation;private Vector2 renderedTile;private float renderedFov;
+    internal string Description {get;private set;}="";
     internal bool Shooting=>hold.Active;
+    internal bool Following(WeaponBase w)=>following!=null&&ReferenceEquals(following.Weapon,w);
+    // Capture after the optical pan and before its render-only transform is restored.
+    // Retain the tile with the eye: the world can relocate before the next Update.
+    internal void Rendered(Camera camera){if(following==null||hold.Active||following.Weapon==null)return;
+        renderedRound=following;var t=camera.transform;renderedEye=t.position;renderedRotation=t.rotation;renderedTile=Globals._currentCenterTile;renderedFov=camera.fieldOfView;
+        renderedRay=following.Weapon.getUnityPosition()-renderedEye;}
     internal void Released(WeaponBase w){for(int i=0;i<slots.Length;i++)if(slots[i]!=null&&ReferenceEquals(slots[i]!.Weapon,w)){
         if(slots[i]==following)following=null;if(slots[i]==planted)hold.End();slots[i]=null;}}
     internal void Remember(WeaponBase w,string id,string launcher,bool onAir){
@@ -25,7 +33,7 @@ internal sealed class CinemaOutcomeCamera
         if(r==null){r=new Round{Weapon=w,Id=id,Launcher=launcher};if(following!=null&&slots[next]==following)next=(next+1)%slots.Length;slots[next]=r;next=(next+1)%slots.Length;}
         if(onAir)following=r;
     }
-    internal void Leave(){following=planted=null;hold.Clear();needsPlant=false;}
+    internal void Leave(){following=planted=renderedRound=null;hold.Clear();needsPlant=false;}
     internal void Reset(){Leave();Array.Clear(slots,0,slots.Length);next=0;nextReview=clock=0;}
     private static bool Valid(WeaponBase w)=>w!=null&&!w.IsDespawned&&!w.IsDestroyed;
     private static float Gap(WeaponBase w,ObjectBase? partner){
@@ -60,9 +68,17 @@ internal sealed class CinemaOutcomeCamera
     }
     internal void LostAdmission(){if(planted!=null)hold.End();following=null;}
     private void Start(Round r,CameraManager cam,bool ended){
-        var fix=r.Weapon.getGeoPosition();var pos=Utils.worldPositionFromUnityToLongLat(cam.getCameraUnityPosition(),Globals._currentCenterTile);
+        bool rendered=ReferenceEquals(renderedRound,r);
+        var fix=r.Weapon.getGeoPosition();var origin=rendered?renderedEye:cam.getCameraUnityPosition();
+        var pos=Utils.worldPositionFromUnityToLongLat(origin,rendered?renderedTile:Globals._currentCenterTile);
         if(fix.IsInvalid()||pos.IsInvalid())return;
-        eye=pos;aim=fix;sight=CameraManager.Main.transform.forward;entryFov=cam.CameraFOV;panAge=0;keepSight=false;planted=r;r.Offered=true;needsPlant=true;hold.Start(r.Gap,ended);
+        var rotation=rendered?renderedRotation:CameraManager.Main.transform.rotation;
+        var ray=rendered?renderedRay:r.Weapon.getUnityPosition()-origin;
+        // Preserve the angular offset between the subject ray and the rendered lens.
+        // Looking along each new ray with this same offset keeps the round on its screen mark.
+        composition=ray.sqrMagnitude>1e-12f?Quaternion.Inverse(Quaternion.LookRotation(ray))*rotation:Quaternion.identity;
+        eye=pos;aim=fix;sight=rotation*Vector3.forward;entryFov=rendered?renderedFov:cam.CameraFOV;
+        Description="Free · tracking from flight eye";keepSight=false;planted=r;r.Offered=true;needsPlant=true;hold.Start(r.Gap,ended);
     }
     internal bool TryKeepView(WeaponBase w){
         if(!Valid(w)||w.CurrentIntendedTargetObject is not ObjectBase other||other==null)return false;
@@ -74,28 +90,28 @@ internal sealed class CinemaOutcomeCamera
     internal static bool StillNear(WeaponBase w,double rate){var gap=Gap(w,w.CurrentIntendedTargetObject);
         return gap<=Math.Min(3000,Math.Max(120,Math.Abs(w.getVelocityInKnots())*.514444*rate*3.5));}
     internal void PlantReturn(CameraManager cam,bool keep,int side){var r=following;if(r==null)return;Sample(r);Start(r,cam,false);
-        keepSight=keep;if(!hold.Active||keep)return;
+        keepSight=keep;composition=Quaternion.identity;Description="Free · held existing frame";if(!hold.Active||keep)return;
         var w=r.Weapon;var fix=w.getGeoPosition();float span=Mathf.Clamp(r.Gap*.45f,65,420);
         var station=fix.GeoOffsetByDistanceOnHeading(span/1852,Utils.UnityYawToTrueHeading(w.getHeading()+side*105,fix));
         if(station.IsInvalid())return;var floor=TerrainUtils.GetHeightAt(station,false,false,false);if(float.IsNaN(floor)||float.IsInfinity(floor)||floor==-10000f)return;
         float rise=Utils.heightInMeterToUnity(span*.33f),clear=Utils.heightInMeterToUnity(4);
         if(w is Torpedo&&fix.y<0)station.SetHeightUnity(Mathf.Max(floor+clear,Mathf.Min(-clear,fix.y+rise*.2f)));
-        else station.SetHeightUnity(Mathf.Max(Mathf.Max(0,floor)+clear,fix.y+rise));eye=station;panAge=1;
+        else station.SetHeightUnity(Mathf.Max(Mathf.Max(0,floor)+clear,fix.y+rise));eye=station;Description="Free · side return";
     }
-    internal void Render(CameraManager cam,RenderPosition rp,CinemaLens lens,float dt,Action<bool> report){
+    internal void Render(CameraManager cam,RenderPosition rp,CinemaLens lens,CinemaPan pan,float dt,Action<bool> report){
         if(!hold.Active||planted==null)return;
         if(needsPlant){rp.deselectObjectAndDetachCamera();cam.setCurrentMode(CameraManager.Mode.Free,true,false);rp.setGlobalPosition(eye,true);
-            needsPlant=false;report(false);}
+            lens.Set(cam,entryFov);needsPlant=false;report(false);}
         var w=planted.Weapon;float gap=planted.Gap;
-        if(!hold.Resolved){if(Valid(w))gap=Gap(w,planted.Partner);else hold.End();}
-        // Pan from the fixed eye for the crossing. Once it passes, hold the last, closest
-        // picture instead of chasing a departing round or a pooled transform.
-        if(!hold.Resolved&&Valid(w)&&gap<=planted.Gap){aim=w.getGeoPosition();planted.Gap=gap;}
-        var delta=aim.ToUnity()-cam.getCameraUnityPosition();if(delta.sqrMagnitude>.000001f){
-            var ray=keepSight?sight:Vector3.Slerp(sight,delta.normalized,Mathf.SmoothStep(0,1,panAge/.28f));panAge+=dt;
-            if(!keepSight)lens.Set(cam,Mathf.SmoothStep(entryFov,Mathf.Max(entryFov,46),panAge/.45f));
+        if(!hold.Resolved){if(Valid(w)){
+            gap=Gap(w,planted.Partner);var fix=w.getGeoPosition();if(!fix.IsInvalid())aim=fix;
+        }else hold.End();}
+        // Track through closest approach until the pass is established. Freeze that frame
+        // (or the exact native ending fix), rather than rewinding to a previous minimum.
+        var ray=keepSight?sight:aim.ToUnity()-cam.getCameraUnityPosition();if(ray.sqrMagnitude>1e-12f){
             var angles=Quaternion.LookRotation(ray).eulerAngles;
             cam.getCurrentCamera().setPivotAngles(Mathf.DeltaAngle(0,angles.x),angles.y);}
+        pan.HoldComposition(composition);
         if(hold.Advance(dt,gap))return;
         Leave();report(true);
     }

@@ -183,7 +183,9 @@ export class FilmEditor{
       const sameActor=current?.subject===b.subject,exact=weapon&&current?.reason==='launch'&&current.other===b.action;
       // Avoid implying that a missile from a different launcher came from the release just shown.
       if(weapon&&current?.reason==='launch'&&current.other&&!exact&&(!outcome||age<4))continue;
-      if(weapon&&current&&projectileBeat(current.reason)&&current.subject!==b.subject&&!outcome)continue;
+      // Don't splice one round's flight onto another round's ending. A side return can
+      // still win from a platform view or after the pictured round has gone away.
+      if(weapon&&current&&projectileBeat(current.reason)&&!sameActor&&(!outcome||!this.missing))continue;
       if(!resolving&&current?.reason==='weapon-outcome'&&age<5)continue;
       if(!resolving&&current?.reason==='run-in'&&sameActor&&r==='launch'&&b.other&&this.shown[0]?.move==='fly-by'&&age<6){
         // The release is already in this pass. Retain its exact ID for the later flight insert.

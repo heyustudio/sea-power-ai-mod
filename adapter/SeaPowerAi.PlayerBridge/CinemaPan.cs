@@ -11,8 +11,11 @@ internal sealed class CinemaPan
     private Camera? world,particles,writing;
     private Quaternion original,written;
     private bool active;
+    private readonly System.Action<Camera> rendered;
+    public CinemaPan(System.Action<Camera> rendered){this.rendered=rendered;}
     private (float X,float Y,float Along,float Cant) offset;
     private Vector3 forwardOverRange,focusOverRange;
+    private Quaternion heldComposition=Quaternion.identity;
     private bool sample;private int misses;private Vector3 centre,extent,span;private Vector3? second;
     public bool Missed=>misses>=2;
     public void ResetSample(){sample=false;misses=0;}
@@ -22,10 +25,12 @@ internal sealed class CinemaPan
         world=CameraManager.Main;particles=AccessTools.Field(typeof(CameraManager),"_particleCamera")?.GetValue(cam) as Camera;
         offset=default;Camera.onPreCull+=Before;Camera.onPostRender+=After;active=true;
     }
-    public void Set((float X,float Y,float Along,float Cant) point,Vector3 unitForwardOverRange,Vector3 pairFocus=default){offset=point;forwardOverRange=unitForwardOverRange;focusOverRange=pairFocus;}
+    public void Set((float X,float Y,float Along,float Cant) point,Vector3 unitForwardOverRange,Vector3 pairFocus=default){offset=point;forwardOverRange=unitForwardOverRange;focusOverRange=pairFocus;heldComposition=Quaternion.identity;}
+    public void HoldComposition(Quaternion rotation){heldComposition=rotation;}
     private void Before(Camera c){
         if((c!=world&&c!=particles)||writing!=null)return;
-        if(offset!=default){
+        if(heldComposition!=Quaternion.identity){var tr=c.transform;original=tr.localRotation;written=original*heldComposition;writing=c;tr.localRotation=written;}
+        else if(offset!=default){
         float tangent=Mathf.Tan(c.fieldOfView*Mathf.Deg2Rad*.5f);
         var tr=c.transform;var aim=tr.InverseTransformDirection(forwardOverRange*offset.Along+focusOverRange);float z=Mathf.Max(.1f,1+aim.z);
         float x=Mathf.Clamp(aim.x/z-2*offset.X*c.aspect*tangent,-.48f*c.aspect*tangent,.48f*c.aspect*tangent);
@@ -37,7 +42,7 @@ internal sealed class CinemaPan
             var readable=Inside(p)&&Mathf.Max(Mathf.Abs(a.x),Mathf.Abs(a.y),Mathf.Abs(b.x),Mathf.Abs(b.y))>.035f;
             misses=readable&&(!second.HasValue||Inside(c.WorldToViewportPoint(second.Value)))?0:misses+1;}
     }
-    private void After(Camera c){if(writing==c)Restore();}
+    private void After(Camera c){if(c==world)rendered(c);if(writing==c)Restore();}
     public void Restore(){var c=writing;writing=null;if(c!=null&&c.transform.localRotation==written)c.transform.localRotation=original;}
-    public void Release(){if(!active)return;active=false;Camera.onPreCull-=Before;Camera.onPostRender-=After;Restore();world=particles=null;offset=default;}
+    public void Release(){if(!active)return;active=false;Camera.onPreCull-=Before;Camera.onPostRender-=After;Restore();world=particles=null;offset=default;heldComposition=Quaternion.identity;}
 }

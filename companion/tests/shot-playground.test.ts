@@ -1,6 +1,19 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {loadReel,sample} from '../../tools/shot-playground/recording.ts';
 import {FlybyTrack} from '../../tools/shot-playground/flyby-pan.ts';
+import {PerspectiveCamera,Vector3} from 'three';
+import {trackFromPlantedEye} from '../../tools/shot-playground/planted-eye.ts';
+test('detachment keeps the off-centre projectile on its screen mark while it recedes and turns',()=>{
+  for(const lens of [10,32]){
+    const camera=new PerspectiveCamera(lens,16/9,.1,10000),eye=new Vector3(17,35,91);
+    camera.position.copy(eye);let point=new Vector3(20,36,80);camera.lookAt(point);camera.rotateY(.03);camera.rotateX(-.018);camera.updateMatrixWorld();
+    const mark=point.clone().project(camera);assert.ok(Math.abs(mark.x)>.05&&Math.abs(mark.y)>.05);
+    for(const next of [point,new Vector3(100,20,-300),new Vector3(-40,-150,-800)]){
+      trackFromPlantedEye(camera,point,next);camera.updateMatrixWorld();const p=next.clone().project(camera);
+      assert.ok(Math.hypot(p.x-mark.x,p.y-mark.y)<1e-9);assert.deepEqual(camera.position,eye);assert.equal(camera.fov,lens);point=next;
+    }
+  }
+});
 async function* rows(values:unknown[]){for(const v of values)yield JSON.stringify(v);}
 test('close flyby lags through a heading wrap, recovers, and seeks to the same pan regardless of browser FPS',()=>{
   const wrap=(x:number)=>((x+180)%360+360)%360-180;
