@@ -16,11 +16,13 @@ Routine review intervals use wall time (defaults: **five minutes for Theater, tw
 | Tool | When to use it |
 | --- | --- |
 | `read_player_changes` | Refresh from the last battlefield report’s `snapshot_sequence`. Omit `since` to recover a baseline. Each conversation has its own cursor; an event-only notice is not a new baseline. |
-| `read_player_report` | Inspect the full current side picture, including owned units, assignments, mission reports and keyed contact summaries. This read resets that conversation’s cursor. |
+| `read_player_report` | Inspect the full current side picture, or select `actor_ids` and/or a `section` (`summary`, `movement`, `formation`, `deck`). Scoped reads leave the conversation’s full-report cursor alone. |
 | `lookup_reference` | Read the game’s encyclopedia for nominal equipment capabilities. |
 | `engagement_range` | Read Sea Power’s stock weapon-hover envelope for an owned `actor_id`, its fitted `weapon_id`, and a live, positioned `track_id`. Compare `estimated_contact_distance_nmi` with `min_range_nmi` and `max_range_nmi`; check `limiting_factor` and `observed_simulation_s`. This is a preview, not launch authorization. |
 | `terrain_map` | Sample a 15×15 local grid of the game’s terrain at explicit `center` coordinates. Choose `spacing_nmi` from 0.25 to 5 (default 1). Rows run north to south, columns west to east: `.` water, `#` land, `?` unknown. Coordinates and step sizes come with the samples. |
 | `delegate_analysis` | Give a read-only worker one question. The caller continues its turn and receives the result later. The worker can use `terrain_map` and calculate detour waypoints, but cannot issue orders. |
+
+Large results from either report tool return `report_page`. Pass `next_page` as `page_token` to `read_player_report` until `next_page` is null, concatenate the `json_fragment` strings in order, then parse. The pages describe one snapshot; starting another explicit report read replaces the unfinished read. An incomplete read never becomes the base for a delta.
 
 Owned airborne aircraft and helicopters can report `fuel_range.estimate_nmi`, Sea Power’s current range-ring estimate. `basis: remaining_range` means no recovery destination is assigned; `recovery_margin` already budgets fuel for recovery and can be negative. `unlimited` has no numeric estimate. Omitted means unavailable. This is not a guarantee of route reachability or landing.
 

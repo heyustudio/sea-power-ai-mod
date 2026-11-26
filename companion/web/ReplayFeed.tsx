@@ -22,7 +22,7 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
   });
   const colors=createMemo(()=>taskFeedColors(threads(),props.opposing));
   const visible=createMemo(()=>props.thread?sceneMarks().filter(m=>m.thread===props.thread):sceneMarks());
-  const messages=createMemo(()=>visible().filter(m=>m.kind==='agent_prompt'||m.kind==='agent_reply'||m.kind==='agent_failure'));
+  const messages=createMemo(()=>visible().filter(m=>['agent_prompt','agent_reply','agent_failure','agent_status'].includes(m.kind)));
   const near=createMemo(()=>props.selected?.time===props.time?props.selected:nearest(messages().length?messages():visible(),props.time));
   const [showLogs,setShowLogs]=createSignal(false);
   function locate(){
@@ -81,7 +81,7 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
                          </li>}</For></ul>
                        </Show>
                      </Show>
-                    <Show when={typeof r().text==='string'&&['agent_prompt','agent_reply','agent_failure'].includes(m.kind)}><MessageBody line={r() as ChatLine} hideOriginal/></Show>
+                     <Show when={typeof r().text==='string'&&['agent_prompt','agent_reply','agent_failure','agent_status'].includes(m.kind)}><MessageBody line={r() as ChatLine} hideOriginal/></Show>
                      <Show when={m.kind==='agent_tool'&&r().data}>
                        <Show when={r().text==='send_message'&&typeof r().data?.to==='string'} fallback={<pre>{JSON.stringify(r().data,null,2)}</pre>}>
                          <SentMessage text={m.peerText}/>

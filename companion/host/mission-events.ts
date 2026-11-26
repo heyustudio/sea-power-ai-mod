@@ -32,13 +32,16 @@ export class MissionEvents {
   private lastAffiliation=new Map<string,ReturnType<typeof reportedAffiliation>>();
   private nativeSequence=0;
   private alerts:(Alert & {id:number})[]=[];
+  private losses:MissionEvent[]=[];
+  recoveryFacts(cursor:number){return {alert_history_incomplete:this.hasGap(cursor),recent_confirmed_losses:[...this.losses]};}
+  hasGap(cursor:number){return !!this.alerts.length&&cursor<this.alerts[0].id-1;}
   private serial=0;
   get cursor(){return this.serial;}
 
   observe(s:Row,enabled:boolean,planned=false){
     const before=this.previous;this.previous=s;
     const same=!!before&&before.session_id===s.session_id&&before.scene_generation===s.scene_generation;
-    if(!same){this.objectives.clear();this.objectivesKnown=false;this.reports.clear();this.lastAffiliation.clear();this.nativeSequence=0;this.alerts=[];this.landWarnings.clear();}
+    if(!same){this.objectives.clear();this.objectivesKnown=false;this.reports.clear();this.lastAffiliation.clear();this.nativeSequence=0;this.alerts=[];this.losses=[];this.landWarnings.clear();}
     if(!enabled){this.alerts=[];this.landWarnings.clear();}
     const add=(event:MissionEvent,routing:Routing={})=>{
       if(same&&enabled)this.alerts.push({id:++this.serial,event,...routing});
@@ -111,6 +114,9 @@ export class MissionEvents {
     for(const event of s.battlefield_events??[]){
       if(event.sequence<=last||!Number.isSafeInteger(event.sequence))continue;
       this.nativeSequence=Math.max(this.nativeSequence,event.sequence);
+      if(event.kind==='contact_destroyed'||event.kind==='own_unit_destroyed'){
+        this.losses.push(event);if(this.losses.length>bufferSize)this.losses.shift();
+      }
       if(event.kind==='contact_destroyed'&&event.track_id){
         // The tracker/engagement can vanish in the same snapshot as the kill.
         // Retain only exact actor/track associations, not class or position guesses.

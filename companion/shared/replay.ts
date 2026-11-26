@@ -124,10 +124,11 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
         if(next){owners=next;ownership.push({time,scene,owners});}
       }
       if(row.event==='commander_ownership'||row.event==='cinematic_director')continue; // Spectator diagnostics do not belong in the commander feed.
-      const text=typeof row.text==='string'&&['agent_prompt','agent_reply','agent_failure'].includes(kind)?row.text:undefined;
+      const text=typeof row.text==='string'&&['agent_prompt','agent_reply','agent_failure','agent_status'].includes(kind)?row.text:undefined;
       const packet=structuredPrompt(row);
       const preview=packet?.kind==='assignment'?'Assignment update':packet?.kind==='analysis'?'Analysis result':text?.split('\n',1)[0].slice(0,200);
       const mark:Mark={time,scene,offset,length,kind,label,thread,preview};
+      if(kind==='agent_status')mark.label=`${thread} · Model status`;
       if(kind==='command'){
         mark.preview=orderSummary(row.command,id=>contacts.get(id));
         if(typeof row.command.command_id==='string')orders.set(commandKey(row.command,scene),mark);
