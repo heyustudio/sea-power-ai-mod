@@ -97,8 +97,10 @@ namespace SeaPowerAi.Experiment.Tests
             string priorProfile=observation.ExecutionProfileId;
             Check(native.TrySelectActor(observation.SceneGeneration,observation.OwnUnits[0].ActorId,out _),"one current independent surface actor selected without native mutation");
             var modeCapture=source.Capture(1234);observation=modeCapture.Observation!;native.ProjectCapabilities(observation);
-            Check(observation.ExecutionProfileId!=priorProfile && modeCapture.Profile!.NativeSettings.Length==11 &&
-                modeCapture.Profile.NativeSettings[9].Value==NativeSurfaceNavigation.BackendCode && modeCapture.CapturedWallMilliseconds==1234,
+            var settings=modeCapture.Profile!.NativeSettings;
+            Check(observation.ExecutionProfileId!=priorProfile && modeCapture.CapturedWallMilliseconds==1234 &&
+                Array.Exists(settings,s=>s.Code=="command_backend" && s.Known && s.Value==NativeSurfaceNavigation.BackendCode) &&
+                Array.Exists(settings,s=>s.Code=="command_actor_id" && s.Known && s.Value==observation.OwnUnits[0].ActorId),
                 "new immutable profile explicitly records command mode/actor and retains main-thread monotonic capture time");
             Check(observation.OwnUnits[0].Navigation.Availability==Availability.Eligible && observation.OwnUnits[0].MaximumWaypoints==1 &&
                 observation.OwnUnits[0].MovementOwner==MovementOwner.NativeRoute && ContractValidation.Observation(observation,true)==null,

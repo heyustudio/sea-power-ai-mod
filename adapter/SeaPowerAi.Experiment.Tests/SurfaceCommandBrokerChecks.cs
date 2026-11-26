@@ -97,12 +97,39 @@ public static class SurfaceCommandBrokerChecks
             Submit(queue,Command(frame,"fresh-100x"),1501).Stage==FeedbackStage.Queued &&
             queue.ApplyNext(1750,SurfaceCommandBroker.AllowsCompanionCommandRate(reader.CurrentSimulationRate)) &&
             queue.TryTakeFeedback(out var applied) && applied!.Stage==FeedbackStage.TaskAdmitted && escort._userRoot.AddCalls==1,
-            "a still-fresh order can apply at high compression, without replaying the rejected command");
+             "a still-fresh order can apply at high compression, without replaying the rejected command");
+    }
+
+    private static void DisplayMetadataDoesNotInvalidateQueuedOrders()
+    {
+        foreach (bool publishRefresh in new[]{false,true})
+        {
+            var (ship,source,broker,snapshot)=World();
+            Check(Submit(broker,Command(snapshot)).Stage==FeedbackStage.Queued,"order queued under the original display metadata");
+            SeaPower.OptionsManager.UseNatoNames=false;
+            SeaPower.IniHandler.CacheVersion++;
+            SeaPower.UnitMetadataProvider.Fixture._dataCacheVersion++;
+
+            if (publishRefresh)
+            {
+                var refreshed=source.Capture().Observation!;
+                Check(refreshed.ExecutionProfileId==snapshot.ExecutionProfileId,"display metadata refresh keeps the command profile unchanged");
+                var actor=refreshed.OwnUnits[0];var previous=snapshot.OwnUnits[0];
+                actor.MovementOwner=previous.MovementOwner;actor.FormationControl=previous.FormationControl;
+                actor.Navigation=previous.Navigation;actor.MaximumWaypoints=previous.MaximumWaypoints;
+                broker.Retain(refreshed,1002);
+            }
+
+            Check(broker.ApplyNext(1003) && broker.TryTakeFeedback(out var update) &&
+                update!.Stage==FeedbackStage.TaskAdmitted && ship._userRoot.AddCalls==1,
+                "display metadata churn cannot reject an otherwise valid native order before or after a refreshed snapshot");
+        }
     }
 
     public static void Run()
     {
         AcceleratedQueueKeepsNativeExpiry();
+        DisplayMetadataDoesNotInvalidateQueuedOrders();
         ControllerInterruptionReleasesOnlyOwnedWaypoint();
         var (ship,source,broker,snapshot)=World();var command=Command(snapshot);
         var receipt=Submit(broker,command);
@@ -136,7 +163,7 @@ public static class SurfaceCommandBrokerChecks
         foreach (Action<SeaPower.Vessel,NativePlayerObservationSource> change in new Action<SeaPower.Vessel,NativePlayerObservationSource>[] {
             (_,s)=>s.Invalidate(),(s,_)=>s.Owned=false,(s,_)=>s.StateMachine.CurrentState=new object(),(s,_)=>s._playerCommandOverride=true,
             (s,_)=>s.Formation=new SeaPower.UnitFormation(),(_,s)=>SeaPower.GameTime.missionElapsedTime=41,(_,s)=>SeaPower.Globals.useAdvancedEvasion=false,
-            (_,s)=>SeaPower.OptionsManager.UseNatoNames=false,(_,s)=>SeaPower.IniHandler.CacheVersion++})
+            (_,s)=>SeaPower.Globals.AllowControlOfEnemyUnits.Value=true})
         {
             (ship,source,broker,snapshot)=World();command=Command(snapshot);Submit(broker,command);change(ship,source);
             Check(broker.ApplyNext(1003) && broker.TryTakeFeedback(out var rejected) && rejected!.Stage==FeedbackStage.Rejected && ship._userRoot.AddCalls==0,

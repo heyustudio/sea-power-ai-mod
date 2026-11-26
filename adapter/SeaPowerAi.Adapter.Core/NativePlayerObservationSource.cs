@@ -375,6 +375,9 @@ public sealed class NativePlayerObservationSource
         simulation=Number(sim.Read());return simulation>=0;
     }
 
+    private int BehaviorSettingsMask()=>((bool)subAi.Read()! ? 1 : 0)|((bool)aircraftAi.Read()! ? 2 : 0)|
+        ((bool)experimentalAir.Read()! ? 4 : 0)|((bool)advancedEvasion.Read()! ? 8 : 0);
+
     internal bool CheckCommandBoundary(CommandEnvelope command,out double simulation,out string reason)
     {
         AssertThread();reason="stale_session_or_profile";simulation=lastSimulation;
@@ -392,11 +395,8 @@ public sealed class NativePlayerObservationSource
             if (candidate==null || (!companion && (!(command.Kind is CommandKind.EngageContact or CommandKind.CancelOwnTask) || !IsAircraft(candidate))))
             {reason="actor_outside_command_profile";return false;}
         }
-        int flags=((bool)subAi.Read()! ? 1 : 0)|((bool)aircraftAi.Read()! ? 2 : 0)|((bool)experimentalAir.Read()! ? 4 : 0)|((bool)advancedEvasion.Read()! ? 8 : 0);
-        classifications.BeginCapture();
-        int names=classifications.NatoNamesEnabled==null ? 0 : classifications.NatoNamesEnabled==true ? 32 : 16;
-        if ((flags|names)!=settingsMask || metadataVersion!=classifications.MetadataVersion || catalogVersion!=classifications.CatalogVersion ||
-            (bool)reactiveBool.Read(enemyControl.Read())!) {reason="native_settings_changed";return false;}
+        if (BehaviorSettingsMask()!=settingsMask || (bool)reactiveBool.Read(enemyControl.Read())!)
+        {reason="native_settings_changed";return false;}
         double now=Number(sim.Read());
         if (now<lastSimulation || (long)tick.Read()!<lastTick) {reason="unmarked_clock_rewind";return false;}
         simulation=now;
@@ -463,22 +463,32 @@ public sealed class NativePlayerObservationSource
         classifications.BeginCapture();
         signals.BeginCapture();
         motion.BeginCapture(current,currentPlot);
-        int mask=((bool)subAi.Read()! ? 1 : 0)|((bool)aircraftAi.Read()! ? 2 : 0)|
-            ((bool)experimentalAir.Read()! ? 4 : 0)|((bool)advancedEvasion.Read()! ? 8 : 0)|
-            (classifications.NatoNamesEnabled==null ? 0 : classifications.NatoNamesEnabled==true ? 32 : 16);
-        if (profile==null || mask!=settingsMask || metadataVersion!=classifications.MetadataVersion || catalogVersion!=classifications.CatalogVersion)
+        // The read-only observer records display provenance. Command profiles must stay
+        // stable when only labels change; BeginCapture still refreshes the label cache.
+        bool recordDisplayMetadata=!allowSurfaceCommands;
+        int mask=BehaviorSettingsMask();
+        if (recordDisplayMetadata && classifications.NatoNamesEnabled is bool natoNames) mask|=natoNames ? 32 : 16;
+        bool displayMetadataChanged=recordDisplayMetadata &&
+            (metadataVersion!=classifications.MetadataVersion || catalogVersion!=classifications.CatalogVersion);
+        if (profile==null || mask!=settingsMask || displayMetadataChanged)
         {
-            settingsMask=mask;metadataVersion=classifications.MetadataVersion;catalogVersion=classifications.CatalogVersion;profileRevision=checked(profileRevision+1);
+            settingsMask=mask;profileRevision=checked(profileRevision+1);
             profile=new ExecutionProfileDeclaration {SchemaVersion=ProtocolVersion.CandidateV1,ProfileId=profileNamespace+"-"+profileRevision.ToString(CultureInfo.InvariantCulture),
                 GameAssemblySha256=SupportedAssemblySha256,ControlledSideId="side-"+sideValue.ToString(CultureInfo.InvariantCulture),
                 Role=IsOpposing ? ControlRole.Adversary : ControlRole.PlayerBenchmark,Scope=ExecutionScope.ControlledUnits,
                 NativeSettings=new[] {Setting("sub_ai_gate",(mask&1)!=0),Setting("aircraft_ai_player",(mask&2)!=0),
                     Setting("experimental_aircraft_ai",(mask&4)!=0),Setting("advanced_evasion",(mask&8)!=0),
-                    Setting("enemy_control",false),new NativeSetting {Code="aircraft_missile_evasion",Known=false},
+                    Setting("enemy_control",false),new NativeSetting {Code="aircraft_missile_evasion",Known=false}}};
+            if (recordDisplayMetadata)
+            {
+                metadataVersion=classifications.MetadataVersion;catalogVersion=classifications.CatalogVersion;
+                var settings=new List<NativeSetting>(profile.NativeSettings) {
                     new NativeSetting {Code="nato_unit_names",Known=classifications.NatoNamesEnabled!=null,
                         Value=classifications.NatoNamesEnabled==null ? null : classifications.NatoNamesEnabled==true ? "true" : "false"},
                     new NativeSetting {Code="unit_metadata_cache_version",Known=true,Value=metadataVersion.ToString(CultureInfo.InvariantCulture)},
-                     new NativeSetting {Code="unit_catalog_revision",Known=catalogVersion!=null,Value=catalogVersion?.ToString(CultureInfo.InvariantCulture)}}};
+                    new NativeSetting {Code="unit_catalog_revision",Known=catalogVersion!=null,Value=catalogVersion?.ToString(CultureInfo.InvariantCulture)}};
+                profile.NativeSettings=settings.ToArray();
+            }
             if(companionIdentity!=null)
             {
                 var settings=new List<NativeSetting>(profile.NativeSettings);
