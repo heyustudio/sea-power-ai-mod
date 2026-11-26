@@ -59,7 +59,7 @@ public static class CinemaFraming
     public static bool IsStablePlatform(string move)=>move is "bow-escort" or "wingman";
     public static bool IsDeckFollow(string move)=>move is "departure-right" or "landing-deck";
     public static bool IsWeaponChase(string move)=>move is "weapon-chase" or "weapon-chase-tele";
-    public static bool UsesSubjectLength(string move)=>IsStablePlatform(move)||IsDeckFollow(move)||move=="weapon-chase-tele";
+    public static bool UsesSubjectLength(string move)=>IsStablePlatform(move)||IsDeckFollow(move)||move is "weapon-chase-tele" or "weapon-lookback" or "helo-lift";
     public static bool HoldsBearing(string move)=>IsDeckFollow(move)||move is "overhead" or "underside";
     public static float Bearing(string move,float atCut,float current)=>HoldsBearing(move)?atCut:current;
     public static float CantLimit(string move)=>HoldsBearing(move)?0:move is "wingman" or "tracking" or "trail"?.60f:.25f;
@@ -85,6 +85,8 @@ public static class CinemaFraming
             double phase=(path+.5)*Math.PI/2+((path&2)==0?1:-1)*(t%MotionPeriod)*(2*Math.PI/MotionPeriod);
             return (sign*ActionPanX*(float)Math.Cos(phase),ActionPanY*(float)Math.Sin(phase),0,0);}
         if(move=="weapon-chase-tele")return (sign*.025f,-.045f,0,0);
+        if(move=="weapon-lookback")return (sign*.09f,-.075f,0,0);
+        if(move=="helo-lift")return (sign*.04f,.075f,0,0);
         if(IsRefuel(move))return (sign*.02f*sweep,-.018f,0,0);
         if(IsLightShot(move))return (sign*.055f,-.025f,0,0);
         float scale=move switch{"weapon-pass"=>.27f,"approach-left"=>.45f,"overhead" or "underside"=>.15f,"pair"=>.28f,"fly-by" or "pass"=>.20f,"hull-close" or "deck-rake"=>.31f,"sail-by" or "wide"=>.42f,"bow-escort"=>.53f,"waterline" or "push"=>.70f,_=>1f};
@@ -105,6 +107,13 @@ public static class CinemaFraming
     public const float ActionChaseFov=32,ActionMaxLengths=2;
     public const float ActionPanX=.17f,ActionPanY=.11f;
     public const float ChaseWaterClearanceM=2;
+    // Keep the horizon well within the fixed 29-degree lens. A short native zoom arm
+    // may not clear a crest within that composition; use the planned establishing shot then.
+    public static bool BacklitEye(float pitch,float range,float rise,out float clear){
+        clear=pitch;if(!(range>0))return false;
+        if(rise>range*Math.Sin(7*Math.PI/180))return false;
+        clear=Math.Max(pitch,(float)(Math.Asin(Clamp(rise/range,-1,1))*180/Math.PI));return true;
+    }
     // A lower bound across the whole ellipse, including the maximum allowed per-shot trims.
     // Lifting the whole loop by the same angle keeps the low half moving over the waves.
     public static float ActionLowPitch(float aspect,float climb)=>
@@ -151,7 +160,10 @@ public static class CinemaFraming
         if(IsStablePlatform(move))return Platform(move=="bow-escort",seconds,side<0?-1:1,take);
         if(IsRefuel(move)){bool aft=move=="refuel-aft";float slide=Ease(seconds/15);
             return (side*((aft?25:78)+4*(take&3)+5*slide),(aft?12:8)+2*(take&3)+slide,aft?2.7f:2.1f);}
-        if(IsLightShot(move))return (side*(8+2*(take&3)),move=="sub-silhouette"?-19f:-3f,move=="backlit"?2.4f:1.8f);
+        if(move=="sub-silhouette")return (side*(8+2*(take&3)),-19f,1.8f);
+        if(move=="backlit")return (side*(27+6*(take&3)),2.3f+.5f*(take&3),2.4f);
+        if(move=="weapon-lookback")return (side*(9+2*(take&3)+2*Ease(seconds/4)),0,2.6f+.18f*(take&3));
+        if(move=="helo-lift")return (side*(165-4*(take&3)-3*Ease(seconds/6)),8+1.2f*(take&3),3.25f+.12f*(take&3));
         var drift=Ease(seconds/(move switch{"wake"=>14,"overhead"=>12,"tracking"=>10,"weapon-profile"=>6,_=>9}));var sign=side<0?-1:1;
         // Exact integral of the old orbit's ease-in, cruise and ease-out rates.
         float Sweep(){float u=Clamp(seconds/1.4f,0,1),v=Clamp((seconds-14)/4,0,1);return 1.4f*u*u*u*(1-.5f*u)+Clamp(seconds-1.4f,0,12.6f)+4*(v-v*v*v*(1-.5f*v));}
@@ -206,6 +218,7 @@ public static class CinemaFraming
             "wake"=>new Lens(46,66,1,8), "wide"=>new Lens(60,60), "pair"=>new Lens(58,58),
             "refuel-quarter"=>new Lens(32,32,stabilized:true),"refuel-aft"=>new Lens(39,39,stabilized:true),
             "backlit"=>new Lens(29,29),"sub-silhouette"=>new Lens(44,44),"wreck"=>new Lens(38,38),
+            "launch-close"=>new Lens(44,44),"weapon-lookback"=>new Lens(37,37,stabilized:true),"helo-lift"=>new Lens(22,22,stabilized:true),
             "bow"=>new Lens(50,35,1,7),
             "fly-by" or "pass"=>new Lens(TelephotoFov,TelephotoFov), "sail-by"=>new Lens(48,58,.5f,Clamp(passSeconds-.5f,2,16)),
             "tracking"=>new Lens(34,34), "trail"=>new Lens(38,46,2,7), "weapon-profile"=>new Lens(36,36),

@@ -61,6 +61,9 @@ export class Stage{
     const len=size[target.domain],base=len*1.28,pivot=target.domain==='surface'?len*.05:target.domain==='land'?len*.09:0;
     if((move==='departure-right'||move==='landing-deck')&&target.domain!=='aircraft')move='tracking';
     const focus=new T.Vector3(0,(target.height??0)+pivot,0);let sign=(move==='approach-left'?1:move==='departure-right'||move==='landing-deck'?-1:side)*knobs.side;
+    if(move==='weapon-lookback'&&(!partner||!['torpedo','missile'].includes(target.domain)))move='weapon-profile';
+    if(move==='helo-lift'&&(target.domain!=='helicopter'||partner?.domain!=='surface'))move='tracking';
+    if(move==='launch-close'&&target.domain!=='surface')move='launch-wide';
     const refuel=move==='refuel-quarter'||move==='refuel-aft';let receiverOffset:T.Vector3|undefined;
     if(refuel&&partner){receiverOffset=local(partner,target);receiverOffset.y-=target.height??0;
       const across=receiverOffset.dot(forward((target.heading??0)+90));if(Math.abs(across)>.12*len)sign=-Math.sign(across)*knobs.side;}
@@ -93,7 +96,11 @@ export class Stage{
       const [sx,sy,along,cant]=rows[i].map((v,j)=>T.MathUtils.lerp(v,rows[Math.min(i+1,rows.length-1)][j],x-i));
       return {sx:sx*(sx<0?keys.left:keys.right),sy:sy*keys.headroom,along:along*(along<0?keys.left:keys.right),cant:T.MathUtils.clamp(cant*keys.cant,-this.curve.cantLimit[move],this.curve.cantLimit[move])};};
     const screen=samplePan();
-    if(detail){this.camera.position.y=Math.max(4,(anchor.height??0)+len*detail.Height+knobs.elevation);
+    if(move==='launch-close'){
+      // Archives have no mount transform. Plant beside the proxy deck and give the plume headroom.
+      const heading=anchor.heading??head;this.camera.position.copy(local(anchor,target)).addScaledVector(forward(heading+90),sign*len*(.56+.04*take)*knobs.distance).addScaledVector(forward(heading),.12*len*keys.left);
+      this.camera.position.y=Math.max(2,(anchor.height??0)+len*.05+knobs.elevation);focus.y+=len*(.06+.06*T.MathUtils.smoothstep(t,0,3));
+    }else if(detail){this.camera.position.y=Math.max(4,(anchor.height??0)+len*detail.Height+knobs.elevation);
       focus.y=(target.height??0)+len*detail.LookHeight;focus.addScaledVector(forward(head),len*sampleCurve(detail.aim));
     }else if(pass&&placement){const [ahead,across,lead]=placement,h=anchor.heading??head;
       this.camera.position.copy(local(anchor,target)).addScaledVector(forward(h),ahead*NM).addScaledVector(forward(h+90),-sign*across*NM*knobs.distance);
@@ -139,7 +146,11 @@ export class Stage{
           const up=receiverOffset.y*Math.cos(pitch*rad)+along*Math.sin(pitch*rad),depth=along*Math.cos(pitch*rad)-receiverOffset.y*Math.sin(pitch*rad);
           const tan=Math.tan(fov*rad/2);distance=Math.max(len*pose[2],Math.max((.7*Math.abs(horizontal)+len*.6)/(Math.max(1,this.camera.aspect)*tan),(.7*Math.abs(up)+len*.24)/tan)+.6*Math.abs(depth));}
         // The preview scene has a fixed directional light; recorded plots contain no weather.
-        if(move==='sub-silhouette'||move==='backlit')yaw=Math.atan2(-2,-3)/rad+sign*pose[0];
+        if(move==='sub-silhouette'||move==='backlit')yaw=Math.atan2(-2,1)/rad+sign*pose[0];
+        if(move==='helo-lift'&&partner)yaw=(partner.heading??head)+sign*pose[0];
+        if(move==='weapon-lookback'&&partner){const ray=local(partner,target);ray.y+=size[partner.domain]*(partner.domain==='surface'?.05:0)-focus.y;
+          const flat=Math.hypot(ray.x,ray.z);yaw=(flat>len?Math.atan2(ray.x,-ray.z)/rad:(anchor.heading??head)+180)+sign*pose[0];
+          pitch=T.MathUtils.clamp(-Math.atan2(ray.y,flat)/rad+pose[1],-84,84);}
         if(move==='pair'&&partner){const delta=local(partner,target);delta.y-=target.height??0;const span=delta.length();if(span<base*this.curve.pairReach)distance=Math.max(distance,this.curve.pairStandoff*span);}}
       else if(move==='wreck'){yaw=(anchor.heading??0)+180+sign*(62+7*take);pitch=5+take;distance=len*(1.55+.15*take)*keys.range;}
       else if(move==='wide'||move==='aftermath'||move==='pass'){pitch=move==='pass'?5:17;yaw=(anchor.heading??0)+sign*105;distance=base*(move==='pass'?5:2.8);}

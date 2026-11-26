@@ -45,6 +45,12 @@ internal static class CinemaFramingChecks
         Check(deck.Across==finish.Across&&deck.Ahead==finish.Ahead&&deck.LookAhead>0&&finish.LookAhead<0,"The deck camera stays put as its aim travels from fore to aft");
         Check(CinemaFraming.CanPlantDetail(126,20)&&CinemaFraming.CanPlantDetail(40,0)&&!CinemaFraming.CanPlantDetail(40,100)&&!CinemaFraming.CanPlantDetail(float.NaN,4),"Allow a stationary close-up, reject unknown hull dimensions and unframeable travel");
         Check(bow.Pitch<5&&wake.Pitch>35&&bow.Distance<wake.Distance,"Bow and wake show different elevations and scales");
+        for(int take=0;take<4;take++){
+            var sun=CinemaFraming.Tracking("backlit",0,1,take);Check(sun.Yaw>=25&&sun.Yaw<=50&&sun.Pitch>0,"Frame across the low sun with the horizon visible");
+            Check(CinemaFraming.BacklitEye(sun.Pitch,100,9,out var pitch)&&100*Math.Sin(pitch*Math.PI/180)>=8.9999&&pitch<=7,"Raise the native camera eye above the crest");
+            Check(!CinemaFraming.BacklitEye(sun.Pitch,40,9,out _),"Fall back instead of tilting the horizon out of shot at short native arm lengths");
+            var deckLift=CinemaFraming.Tracking("helo-lift",0,1,take);Check(deckLift.Yaw>145&&deckLift.Pitch>0&&deckLift.Distance>3,"Keep rotor span and the deck in an aft-facing flight-deck shot");
+        }
         var profile=CinemaFraming.Tracking("weapon-profile",5,-1);Check(Math.Abs(profile.Yaw)>65&&profile.Distance>end.Distance,"See the weapon from the side with space behind it");
         var passIn=CinemaFraming.Tracking("weapon-pass",0,1);var passOut=CinemaFraming.Tracking("weapon-pass",10,1);
         Check(passIn.Yaw>90&&passOut.Yaw<20&&passOut.Distance>0,"Locked subject stays framed through a moving pass that finishes astern");
