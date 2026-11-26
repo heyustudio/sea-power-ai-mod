@@ -194,6 +194,19 @@ test('one shot per buoy line, follow a still-live release, then film the consequ
   assert.equal(e.native('air','impact',134,6)?.subject,'air');assert.equal(e.observe(s,140),undefined);
   const gone=new FilmEditor();gone.observe(s,0);gone.native('ship','launch',10,1,'shot-12');s.own_weapons_in_flight=[];assert.equal(gone.observe(s,20),undefined);
 });
+test('seeded launch inserts vary, share a cooldown, and an opposing projectile needs its own identified track',()=>{
+  const moves=new Set<string>();
+  for(let i=0;i<64;i++){
+    const e=new FilmEditor(),s=frame();s.session_id=`filmed-${i}`;s.contacts=[contact()];e.applied(e.observe(s,0)!.id,0);
+    const launch=e.detail('track-3','missile-release','shot-44',10)!;e.applied(launch.id,10);moves.add(launch.move);
+    e.detail('shot-44','release-track','track-4',11);const c=contact();c.track_id='track-4';c.details.reported_type='missile';c.details.identification=2;
+    s.contacts.push(c);assert.equal(e.observe(s,13),undefined);c.details.identification=3;
+    const follow=e.observe(s,14)!;assert.deepEqual([follow.subject,follow.other,follow.action],['track-4','track-3','shot-44']);moves.add(follow.move);
+    if(launch.move==='launch-close')assert.notEqual(follow.move,'weapon-lookback');e.applied(follow.id,14);
+    c.details.identification=2;assert.notEqual(e.observe(s,17)?.subject,'track-4');
+  }
+  assert.ok(['launch-wide','launch-close','weapon-profile','weapon-lookback'].every(m=>moves.has(m)));
+});
 test('a destroyed followed missile recovers to its exact launcher without an unrelated event',()=>{
   const s=frame(),e=new FilmEditor();e.observe(s,0);
   e.native('air','launch',10,1,'shot-11');s.own_weapons_in_flight=[{shot_id:'shot-11',launcher_id:'air',weapon_type:'ASM'}];
