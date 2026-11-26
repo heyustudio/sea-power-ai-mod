@@ -237,6 +237,10 @@ namespace SeaPowerAi.Experiment.Tests
             Check(SeaPower.DM._subAIAppliesToPlayer,"reader preserves externally enabled setting");
             SeaPower.GameTime.Paused=true;SeaPower.GameTime.TimeCompression=10;
             Check(source.Capture().Observation!.SimulationRate==0,"native pause overrides selected compression in reported rate");
+            Check(source.SamePausedPicture(),"unchanged paused clock can skip the full capture");
+            SeaPower.GameTime.Paused=false;Check(!source.SamePausedPicture(),"resume needs a fresh running snapshot before the next simulation tick");
+            SeaPower.GameTime.Paused=true;SeaPower.GameTime.simulationTick++;Check(!source.SamePausedPicture(),"a changed paused tick needs a fresh picture");
+            source.Capture();side.PlottingTable=new SeaPower.PlottingTable {ReportingSide=side};Check(!source.SamePausedPicture(),"paused scene replacement must still reach invalidation");
 
             Fault(s=>SeaPower.Globals.AllowControlOfEnemyUnits.Value=true,"enemy-control debug mode refuses fair capture");
             Fault(s=>s.PlottingTable.ReportingSide=new SeaPower.Taskforce(),"foreign plotting table fails closed");

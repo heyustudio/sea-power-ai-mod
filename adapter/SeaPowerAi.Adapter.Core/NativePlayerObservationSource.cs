@@ -318,6 +318,16 @@ public sealed class NativePlayerObservationSource
     }
     internal double CurrentSimulationSeconds => Number(sim.Read());
     public double CurrentSimulationRate => (bool)paused.Invoke(null,null)! ? 0 : Number(compression.Read());
+    // Called only after publishing the pause edge. A replaced scene/side or an advanced
+    // clock still goes through ordinary capture/invalidation, even if it is paused again.
+    public bool SamePausedPicture()
+    {
+        AssertThread();var current=CurrentTaskforce();
+        return current!=null && ReferenceEquals(current,activeSide) && (bool)ready.Read()! &&
+            ReferenceEquals(plot.Read(current),activePlot) && ReferenceEquals(plotSide.Read(activePlot),current) &&
+            Convert.ToInt32(side.Read(current),CultureInfo.InvariantCulture)==lastSide && !(bool)reactiveBool.Read(enemyControl.Read())! &&
+            CurrentSimulationRate==0 && Number(sim.Read())==lastSimulation && (long)tick.Read()! == lastTick;
+    }
     internal string? OwnActorId(object? actor)=>actor!=null && actorIds.TryGetValue(actor,out string id) &&
         (!IsOpposing||ControlledSide is object taskforce&&BelongsTo(actor,taskforce)) ? id : null;
     internal string? FormationId(object group)=>companionIdentity?.FormationId(group);

@@ -33,6 +33,16 @@ test('a prepared opponent only takes a bridge offer from its own scenario ticket
   live.cancelOpponentLaunch(launch);assert.equal(live.playEnabled,false);assert.equal(live.snapshot,undefined);
 });
 
+test('the player briefing controller receives the current toggle before the first live snapshot and while paused',{timeout:5000},async t=>{
+  const game=await mkdtemp(join(tmpdir(),'sp-briefing-mode-')),live=new LiveSession(game,game),dir=fixtureRendezvous(game);
+  t.after(async()=>{await live.close();await rm(game,{recursive:true,force:true});});
+  await mkdir(dir,{recursive:true});await writeFile(join(dir,'player-mode-v1'),'');live.playEnabled=true;
+  const bridge=await fixtureBridge(live,game);t.after(()=>bridge.socket.destroy());
+  assert.equal(await bridge.playerMode(),1);assert.equal(live.state.session,undefined);
+  await bridge.observation({session_id:'a',execution_profile_id:'fixture-profile',snapshot_sequence:1,scene_generation:1,simulation_s:100,simulation_rate:0,own_units:[],contacts:[]});
+  live.playEnabled=false;assert.equal(await bridge.playerMode(),0);assert.equal(live.state.phase,'paused');
+});
+
 test('one game keeps player and opposing channels, briefs, orders and suspension independent',{timeout:8000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-sides-')),blue=new LiveSession(dir,dir),red=new LiveSession(dir,dir,()=>blue.presentationDirectory);
   const player=await fixtureBridge(blue,dir);

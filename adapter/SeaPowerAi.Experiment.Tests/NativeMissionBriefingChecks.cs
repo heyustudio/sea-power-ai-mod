@@ -88,6 +88,13 @@ namespace SeaPowerAi.Experiment.Tests
             Check(command.Acknowledgements==1,"native primary command works on a modal with no Window close method");
             data.PopupStyle="Outro";
             Check(popup.ReadReport(data)==null,"outro is not an informational popup");
+            var readTime=new MissionBriefingPolicy();var a=new object();var b=new object();
+            readTime.Pausing(true,true,false);Check(!readTime.OwnsPause,"a loaded popup cannot inherit a player's pre-existing pause");
+            readTime.Pausing(true,false,false);readTime.Pausing(true,true,true);Check(readTime.OwnsPause,"stacked native message pauses retain ownership");
+            readTime.Pausing(false,true,true);Check(!readTime.OwnsPause,"a subsequent menu, replay or player pause revokes permission despite the message flag");
+            Check(!readTime.Elapsed(a,0)&&!readTime.Elapsed(a,29.9),"give the player the full reading interval");
+            Check(!readTime.Elapsed(b,30)&&!readTime.Elapsed(b,59),"a replaced dialog never inherits its predecessor's timeout");
+            readTime.Reset();Check(!readTime.Elapsed(b,65)&&readTime.Elapsed(b,95)&&!readTime.Elapsed(b,130),"re-enable starts a new interval and the native action runs only once");
             Console.WriteLine("Native mission briefing checks passed (authored native cache; no UI/game/model).");
         }
     }

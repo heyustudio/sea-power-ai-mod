@@ -62,6 +62,8 @@ test('launch hands Steam an opaque token, keeps the ticket private and waits for
   live.state={scenarioToken:'different',session:'wrong'};live.emit('state');assert.equal(launcher.state?.phase,'starting');
   live.state={scenarioToken:token,scenarioStage:'loading'};live.emit('state');assert.equal(launcher.state?.phase,'loading');
   live.state={scenarioToken:token,scenarioStage:'started',session:'correct'};live.emit('state');assert.equal(launcher.state,undefined);assert.equal(launcher.active,false);
+  assert.equal(await launcher.start(s),undefined);
+  live.state={scenarioToken:token,scenarioStage:'briefing-ready'};live.emit('state');assert.equal(launcher.active,false,'a human can stay on the loaded briefing past the launch watchdog');
 });
 
 test('opponent launches arm the exact scenario before Steam and cancel the arm only on failure', {skip:process.platform!=='linux'},async t=>{

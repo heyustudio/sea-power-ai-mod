@@ -9,7 +9,7 @@ using System.Threading;
 
 namespace SeaPowerAi.Transport;
 
-public enum WireKind : byte { Profile=1, Observation=2, Command=3, Feedback=4, Invalidate=5, ReferenceRequest=6, ReferenceResult=7 }
+public enum WireKind : byte { Profile=1, Observation=2, Command=3, Feedback=4, Invalidate=5, ReferenceRequest=6, ReferenceResult=7, PlayerMode=8 }
 
 /// <summary>Immutable opaque bytes. This is NOT contract decoding, information filtering or command admission.</summary>
 public sealed class WireMessage
@@ -26,7 +26,7 @@ public sealed class WireMessage
     public byte[] CopyPayload()=>(byte[])Data.Clone();
     public static int Limit(WireKind kind) => kind==WireKind.Profile ? 65536 : kind==WireKind.Observation ? 1048576 :
         kind==WireKind.Command || kind==WireKind.Feedback ? 16384 : kind==WireKind.Invalidate || kind==WireKind.ReferenceRequest ? 1024 :
-        kind==WireKind.ReferenceResult ? 131072 : throw new ArgumentException("unknown_message_kind");
+        kind==WireKind.ReferenceResult ? 131072 : kind==WireKind.PlayerMode ? 1 : throw new ArgumentException("unknown_message_kind");
 }
 
 /// <summary>
@@ -73,7 +73,7 @@ public sealed class LoopbackClient : IDisposable
     public bool TryPublish(WireMessage message)
     {
         if (message==null) throw new ArgumentNullException(nameof(message));
-        if (message.Kind is WireKind.Command or WireKind.ReferenceRequest) throw new ArgumentException("wrong_message_direction");
+        if (message.Kind is WireKind.Command or WireKind.ReferenceRequest or WireKind.PlayerMode) throw new ArgumentException("wrong_message_direction");
         lock (gate)
         {
             if (closed || disposed) return false;
@@ -209,7 +209,7 @@ public sealed class LoopbackClient : IDisposable
                 long length=((long)first<<24)|((long)rest[0]<<16)|((long)rest[1]<<8)|rest[2];
                 if (length<2 || length>16385) throw new IOException("command_frame_limit");
                 var kind=(WireKind)Read(client,stream,1,deadline)[0];
-                if (kind is not (WireKind.Command or WireKind.ReferenceRequest)) throw new IOException("wrong_message_direction");
+                if (kind is not (WireKind.Command or WireKind.ReferenceRequest or WireKind.PlayerMode)) throw new IOException("wrong_message_direction");
                 if (length-1>WireMessage.Limit(kind)) throw new IOException("request_frame_limit");
                 var command=new WireMessage(kind,Read(client,stream,(int)length-1,deadline));
                 if (rate.ElapsedMilliseconds>=1000) {rate.Restart();messages=0;}

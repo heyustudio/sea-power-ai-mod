@@ -12,4 +12,19 @@ Sea Power under Proton  ↔  C# bridge  ↔  local TypeScript host  ↔  browser
 
 **The browser** displays either live side and messages its Theater. Cinematic mode stays bound to the player bridge, irrespective of the selected companion view. A game-attested side recording ID lets a fresh link reopen that side's recording and durable conversations. Commands with uncertain outcomes are not replayed. Snapshot replay uses recorded side information; Tacview is a separate recorder perspective, never a source for live decisions.
 
+## Pauses and mission messages
+
+The bridge publishes the pause edge on each attached side. While the clock and scene are unchanged, it skips the full observation and serialization. A new report, native event, applied command, local input or changed clock can refresh the picture. The transport worker continues to handle disconnects, stop requests and reference answers without new snapshots.
+
+The player link supplies the current **Player AI** toggle as soon as it authenticates, before the first live observation. On build 261116 the relevant UI paths are:
+
+| Native path | What the bridge does |
+|---|---|
+| Loaded opening `MissionBriefView` | After the reading interval on the same view, run its `PlayCommand`. The game clears the briefing hold, restores the HUD and starts the clock. This applies to launches from either menu. |
+| `Trigger.TryActionTrigger` opens a plain, intro, notification or naval-message modal | Track the exact factory result in the main game’s `WindowHost`. Its native Loaded handler takes the clock; the primary command clears message-pause and normally restores 1×. Early closure retires the instance, so reopening it from alert history never starts another timer. |
+| On-mission-start deck-preparation notice | The same one-button factory sets `stopTimeOnClose=false`. Only after that exact dialog closes, if it owned the pause and the game HUD is clear, resume at native normal speed. |
+| Player hotkey/toolbar, Escape, replay, scene loading/unloading, exit or debrief | These have separate pause owners. A stopped clock alone authorizes no action. The outro has a continue/exit choice; free-content windows can execute authored triggers. Neither is an informational acknowledgement. |
+
+Radio sequences can reduce compression to normal while preserving a pause. They do not create an acknowledgement timer. The older `SPAI_SURFACE_DISMISS_MISSION_POPUPS` experiment switch applies only to the standalone runner.
+
 For the evidence behind individual bindings, see the [native action catalog](NATIVE_ACTIONS.md), [contact information catalog](NATIVE_CONTACT_INFO.md) and [research index](../research/README.md). The [Python MVP](../archive/mvp-python/README.md) is historical and is not on the active runtime path.

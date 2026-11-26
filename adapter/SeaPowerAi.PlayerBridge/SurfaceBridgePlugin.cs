@@ -16,7 +16,7 @@ using SeaPowerAi.Contracts;
 namespace SeaPowerAi.PlayerBridge;
 
 /// <summary>Separately armed independent-surface bridge. No model, auto install/load/exit, AI gates or speed commands.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.11.5")]
+[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.11.6")]
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     private readonly Stopwatch lifetime=new Stopwatch();
@@ -68,6 +68,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public string StopFile="";
         public double Deadline,NextTick,NextCommandTick,NextDrain;
         public volatile bool StopRequested;
+        public volatile bool PlayerMode;
+        public bool PublishedPause;
         public volatile string? WorkerStopReason;
         public bool Selected,Drained,CleanupConfirmed;
         public long SelectedScene;
@@ -134,8 +136,14 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     {
         var menu=preview;var opposingLink=opponent.Active;
         menu?.Start();
-        TickLink(player.Active);
+        var playerLink=player.Active;
+        // A player can still edit orders on the paused plot. Coalesce input edges into the next observation.
+        if((playerLink?.PublishedPause==true || opposingLink?.PublishedPause==true) &&
+            (UnityEngine.Input.anyKeyDown || UnityEngine.Input.GetMouseButtonUp(0) || UnityEngine.Input.GetMouseButtonUp(1))){
+            if(playerLink!=null)playerLink.PublishedPause=false;if(opposingLink!=null)opposingLink.PublishedPause=false;}
+        TickLink(playerLink);
         TickLink(opposingLink);
+        menu?.Briefings.Tick(lifetime.Elapsed.TotalSeconds);
         // The first capture attempt installs the hooks even when the game is still at the menu.
         if(menu!=null)scenario?.Tick(menu,opposingLink is {Drained:false,StopReason:null,WorkerStopReason:null,NextTick:>0});
     }
@@ -186,11 +194,12 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 link.NextCommandTick=now+(rate==0 ? 1 : CommandTickMilliseconds/1000.0);
                 bool allowed=companionRoot!=null ? SurfaceCommandBroker.AllowsCompanionCommandRate(rate) : SurfaceCommandBroker.AllowsCommandRate(rate,maximumSimulationRate);
                 // Refuse a command if compression rose after the host's last observation; don't apply it later.
-                if (allowed || companionRoot!=null) commands.ApplyNext(lifetime.ElapsedMilliseconds,allowed);
+                if ((allowed || companionRoot!=null) && commands.ApplyNext(lifetime.ElapsedMilliseconds,allowed))link.PublishedPause=false;
             }
             if (!captureDue) return;
             phase="native_capture";link.NextTick=now+1; // Full observations remain at 1 Hz.
             link.Hooks?.Start();
+            if(link.PublishedPause && link.Hooks?.PictureChanged!=true && reader.SamePausedPicture())return;
             if (link.Selected) commands.PollNative();
             var capture=reader.Capture(lifetime.ElapsedMilliseconds);
             if (capture.State==CaptureState.Snapshot)
@@ -218,6 +227,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 link.Controls?.Companion?.Project(capture.Observation!,executor);
                 link.Cinema?.Observe(capture.Observation!);
                 link.Mailbox.Publish(capture);
+                link.PublishedPause=companionRoot!=null && capture.Observation!.SimulationRate==0;
             }
             else if (link.Selected || capture.State==CaptureState.Fault) {link.CaptureFault=capture.Fault;StopMain(link,capture.ReasonCode);DrainStopping(link);}
             else link.Mailbox.Publish(capture);
@@ -293,7 +303,9 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 hash=BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","").ToLowerInvariant();
             if (hash!=NativePlayerObservationSource.SupportedAssemblySha256 || game.ManifestModule.ModuleVersionId.ToString("D")!=NativePlayerObservationSource.SupportedModuleVersionId)
                 throw new InvalidDataException("unsupported_surface_assembly");
-            if(companionRoot!=null){linkDirectory=Path.Combine(companionRoot,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(linkDirectory);preview=new CompanionPreview(game,linkDirectory,BeforeMissionUnload,AfterMissionUnload);
+            if(companionRoot!=null){linkDirectory=Path.Combine(companionRoot,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(linkDirectory);
+                File.WriteAllText(Path.Combine(linkDirectory,"player-mode-v1"),"");
+                preview=new CompanionPreview(game,linkDirectory,BeforeMissionUnload,AfterMissionUnload,()=>player.Active is {PlayerMode:true,Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null});
                 string opponentDirectory=Path.Combine(linkDirectory,"opponent");Directory.CreateDirectory(opponentDirectory);
                 new Thread(()=>RunOffers(game,opponent,opponentDirectory,Attach.Automatic)) {IsBackground=true,Name="SeaPowerAi.OpponentBridge.Worker"}.Start();
                 try{scenario=CompanionScenario.Read(companionRoot,Paths.GameRootPath);}catch(Exception e) when(!(e is OutOfMemoryException)){Logger.LogWarning("companion_scenario_ticket_unavailable");}}
@@ -395,7 +407,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 battlefield.PresentationIntercept=(actor,track)=>link.Cinema.Detail("intercept",actor,track);
             }catch(Exception e) when(!(e is OutOfMemoryException)){Logger.LogWarning("cinematic_bindings_unavailable");}}
             if (briefing || battlefield!=null) link.Hooks=new NativeBattlefieldHooks(game,battlefield,link.Navigation,
-                Environment.GetEnvironmentVariable("SPAI_SURFACE_DISMISS_MISSION_POPUPS")=="yes",companionRoot!=null?new NativeLandingObservation(game,link.Source):null,
+                 companionRoot==null&&Environment.GetEnvironmentVariable("SPAI_SURFACE_DISMISS_MISSION_POPUPS")=="yes",companionRoot!=null?new NativeLandingObservation(game,link.Source):null,
                  companionRoot!=null?new NativeTakeoffObservation(game,link.Source):null,opposing:channel.Opposing);
             if(channel.Opposing)link.OpponentLease=new OpponentAssignmentLease();
             link.Broker=new SurfaceCommandBroker(link.Navigation,link.Engagement,link.Radio,link.Controls);
@@ -406,12 +418,16 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 link.EngagementRange=new NativeEngagementRange(game,link.Source,engagement);
             phase="authenticated_transport_start";
             try {publisher=new SurfaceBridgePublisher(port,key,link.Broker,()=>lifetime.ElapsedMilliseconds,
-                 link.Reference==null&&link.EngagementRange==null&&!link.Navigation.HasTerrainMap?null:new Action<ReferenceRequest>(request=>Interlocked.CompareExchange(ref link.ReferencePending,request,null)),link.Navigation.HasTerrainMap,link.EngagementRange!=null);}
+                 link.Reference==null&&link.EngagementRange==null&&!link.Navigation.HasTerrainMap?null:new Action<ReferenceRequest>(request=>Interlocked.CompareExchange(ref link.ReferencePending,request,null)),link.Navigation.HasTerrainMap,link.EngagementRange!=null,
+                 companionRoot!=null&&!channel.Opposing?new Action<bool>(enabled=>link.PlayerMode=enabled):null);}
             finally {Array.Clear(key,0,key.Length);}
             if (gameClosing.WaitOne(0)) return Attach.Stop;
             channel.Active=link;published=true;phase="capture_transport";
+            long nextStopCheck=0;
             while (link.Mailbox.Take(out var capture,CommandTickMilliseconds))
             {
+                long ms=lifetime.ElapsedMilliseconds;
+                if(ms>=nextStopCheck){nextStopCheck=ms+1000;if(File.Exists(link.StopFile))link.StopRequested=true;}
                 if(!channel.Opposing)preview?.Publish(lifetime.ElapsedMilliseconds);
                 if(Interlocked.Exchange(ref link.ReferenceAnswer,null) is Dictionary<string,object?> answer)
                 {
@@ -426,7 +442,6 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                     publisher.Pump();continue;
                 }
                 publisher.Publish(capture);
-                if (File.Exists(link.StopFile)) link.StopRequested=true;
             }
             phase="terminal_drain";publisher.Complete();
         }

@@ -24,6 +24,7 @@ public sealed class NativeBattlefieldTelemetry
     private readonly NativeUnitLosses losses;
     private readonly Queue<BattlefieldEvent> events=new Queue<BattlefieldEvent>();
     private long sequence;
+    public long EventSequence=>sequence;
     private bool eventHookFault;
     public Action<BattlefieldEvent>? PresentationCue {private get;set;}
     public Action<string,string>? PresentationIntercept {private get;set;}

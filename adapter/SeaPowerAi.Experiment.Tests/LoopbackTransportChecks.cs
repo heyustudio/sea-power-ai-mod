@@ -16,7 +16,7 @@ public static class LoopbackTransportChecks
     {
         foreach (WireKind kind in Enum.GetValues(typeof(WireKind)))
         {
-            var input=new byte[] {1,2,3};var message=new WireMessage(kind,input);input[0]=255;
+            var input=new byte[] {1};var message=new WireMessage(kind,input);input[0]=255;
             Check(message.CopyPayload()[0]==1,"immutable caller buffer "+kind);
             var copy=message.CopyPayload();copy[0]=99;Check(message.CopyPayload()[0]==1,"immutable returned buffer "+kind);
             try {new WireMessage(kind,new byte[WireMessage.Limit(kind)+1]);throw new Exception("Expected size refusal");}
