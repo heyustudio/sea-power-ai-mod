@@ -17,7 +17,7 @@ internal sealed class CompanionScenario
     private readonly long expiry;
     private readonly bool needsOpponent;
     private string? opened;
-    private bool announced,started,finished;
+    private bool announced,started,finished,briefingReady;
     private CompanionScenario(string token,string path,string title,string description,long expiry,bool needsOpponent)
     {Token=token;Path=path;Title=title;Description=description;this.expiry=expiry;this.needsOpponent=needsOpponent;}
 
@@ -45,7 +45,7 @@ internal sealed class CompanionScenario
     {
         if(finished){if(started&&MenuSystemViewModel.InstanceExists(false)&&MenuSystemViewModel.Instance.CurrentWindow is MainMenuView){started=false;preview.ClearLaunch(this);}return;}
         try{
-            if(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()>expiry){Fail(preview);return;}
+            if(!briefingReady&&DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()>expiry){Fail(preview);return;}
             if(!MenuSystemViewModel.InstanceExists(false))return;var menu=MenuSystemViewModel.Instance;
             if(opened==null){
                 if(menu.CurrentWindow is not MainMenuView)return;
@@ -58,8 +58,7 @@ internal sealed class CompanionScenario
             if(GameTime.missionElapsedTime>0){started=finished=true;preview.LaunchState("started",this);return;}
             if(!SaveLoadManager.IsSavingAllowed||!SceneCreator.InstanceExists(false)||!SceneCreator.Instance.IsLoadingDone)return;
             if(menu.CurrentWindow is MissionBriefView view&&view.DataContext is MissionBriefViewModel briefing&&briefing.PlayCommand.CanExecute(null)){
-                // The exact command the initial briefing's Play button executes. Never bypass later mission popups.
-                finished=true;briefing.PlayCommand.Execute(null);started=true;preview.LaunchState("started",this);
+                if(!briefingReady){briefingReady=true;preview.LaunchState("briefing-ready",this);}
             }
         }catch(Exception e) when(!(e is OutOfMemoryException)){Fail(preview);}
     }

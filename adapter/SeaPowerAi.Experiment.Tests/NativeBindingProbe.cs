@@ -33,6 +33,11 @@ public static class NativeBindingProbe
             phase="objective_constructor";_=new PlayerMissionObjectivesReader(game);
             phase="mission_briefing_constructor";_=new NativeMissionBriefingReader(game);
             phase="mission_popup_constructor";_=new NativeMissionPopup(game);
+            phase="briefing_pause_hooks";
+            foreach(var (type,method) in new[]{("SeaPower.RichMissionMessages+<>c","<CreateMissionPopupModal>b__3_0"),("SeaPower.GameTime","Pause"),
+                ("SeapowerUI.WindowHost","OpenNewWindow"),("SeapowerUI.WindowHost","CloseWindow")})
+                _=game.GetType(type,true)!.GetMethod(method,BindingFlags.DeclaredOnly|BindingFlags.Static|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)
+                    ?? throw new MissingMethodException(type,method);
             phase="mission_area_constructor";_=new NativeMissionAreasReader(game);
             phase="surface_constructor";_=new NativeSurfaceNavigation(game,source,requireExplicitSelection:true);
             phase="point_engagement_constructor";_=new NativeSurfaceEngagement(game,source);

@@ -48,6 +48,10 @@ export class LiveSession extends EventEmitter{
   chat:ChatLine[]=[];
   owners:Ownership={};
   private enabled=false;
+  private supportsPlayerMode=false;
+  private syncPlayerMode(){if(!this.opposing&&this.supportsPlayerMode&&this.wire?.authenticated){
+    try{this.wire.sendPlayerMode(this.enabled);}catch{this.drop();this.disconnected('disconnected');}
+  }}
   private opponentBrief='';
   private opponentStarted=false;
   private opponentLaunch?:string;
@@ -75,7 +79,7 @@ export class LiveSession extends EventEmitter{
   get playEnabled(){return this.enabled;}
   set playEnabled(enabled:boolean){
     if(enabled===this.enabled)return;
-    this.enabled=enabled;this.playRevision++;this.emit('play_mode');
+    this.enabled=enabled;this.playRevision++;this.syncPlayerMode();this.emit('play_mode');
   }
   get playEpoch(){return this.playRevision;}
   get presentationDirectory(){return this.directory;}
@@ -344,9 +348,9 @@ export class LiveSession extends EventEmitter{
         if(best!==this.directory){this.drop();this.nonce='';this.preview=this.previewFile=this.scenarioTitle='';this.directory=best;if(this.opponentStarted)this.clearOpponent();this.setState({phase:'menu',title:'',description:'',briefing:this.opponentBrief,side:undefined,session:undefined,error:undefined,capturedAt:undefined,
          commandRateLimit:undefined,bridgeDetected:true,reconnect:undefined,scenarioToken:undefined,scenarioStage:undefined});}
        const text=await readFile(join(this.opposing?dirname(best):best,'preview'),'utf8');if(text!==this.preview){const [phase,title='',description='',file='',token='']=text.split('\n').map(s=>decodeURIComponent(s));const briefing=this.opposing?this.opponentBrief:file===this.previewFile?this.state.briefing:await briefingPane(this.game,file);
-        const transition=phase==='mission-ended'||phase==='selected'||phase==='briefing';
+        const briefingOpen=phase==='briefing'||phase==='briefing-ready',transition=phase==='mission-ended'||phase==='selected'||briefingOpen;
         const normalExit=this.state.error==='scene_changed'||this.state.error==='mission_unavailable';
-          this.preview=text;this.previewFile=file;this.scenarioTitle=title;this.setState({phase:this.snapshot||this.state.phase==='disconnected'&&!(transition&&normalExit)?this.state.phase:phase==='selected'||phase==='briefing'?phase:'menu',title:this.opposing?'Opposing side':title,description:this.opposing?'':description,briefing,
+          this.preview=text;this.previewFile=file;this.scenarioTitle=title;this.setState({phase:this.snapshot||this.state.phase==='disconnected'&&!(transition&&normalExit)?this.state.phase:briefingOpen?'briefing':phase==='selected'?'selected':'menu',title:this.opposing?'Opposing side':title,description:this.opposing?'':description,briefing,
           ...(transition&&normalExit?{error:undefined}:{}),
            scenarioToken:/^[a-f0-9]{32}$/.test(token)?token:undefined,scenarioStage:token?phase:undefined});}
        if(!this.wire&&!this.canOffer())return false;
@@ -366,8 +370,10 @@ export class LiveSession extends EventEmitter{
       if(manual&&(!manualReason||this.state.reconnect!=='available'))return false;
       await mkdir(join(this.data,'matches'),{recursive:true,mode:0o700});
       this.invalidationReason=undefined;
+      // Negotiate before the opening briefing: there need not be a roster or profile yet.
+      this.supportsPlayerMode=!this.opposing&&(await stat(join(best,'player-mode-v1')).catch(()=>undefined))?.isFile()===true;
       const wire=await receiveBridge((kind,row)=>this.frame(kind,row),reason=>{if(this.wire!==wire)return;this.drop();
-        this.disconnected(reason==='disconnected'?(this.invalidationReason??manualReason??reason):reason);});
+        this.disconnected(reason==='disconnected'?(this.invalidationReason??manualReason??reason):reason);},()=>this.syncPlayerMode());
        if(this.ended||!this.canOffer()){wire.close();return false;}this.wire=wire;
       this.nonce=ready;this.offerAt=Date.now();const dest=join(best,'request-'+ready),tmp=join(best,'.offer-'+randomUUID());
       if(manual)this.setState({reconnect:'connecting'});

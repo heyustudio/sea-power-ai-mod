@@ -28,6 +28,9 @@ internal sealed class NativeBattlefieldHooks
     private readonly Assembly game;
     private readonly Queue<object> popupsToDismiss=new Queue<object>();
     private readonly Queue<MissionReport> published=new Queue<MissionReport>();
+    private bool reportChanged;
+    private long capturedEvent;
+    public bool PictureChanged=>reportChanged || (telemetry?.EventSequence??0)!=capturedEvent;
 
     public NativeBattlefieldHooks(Assembly game,NativeBattlefieldTelemetry? telemetry,NativeSurfaceNavigation navigation,bool dismiss,NativeLandingObservation? landings=null,NativeTakeoffObservation? takeoffs=null,bool opposing=false)
     {
@@ -115,6 +118,7 @@ internal sealed class NativeBattlefieldHooks
             var reports=new List<MissionReport>(row.MissionReports ?? Array.Empty<MissionReport>());reports.AddRange(published);
             row.MissionReports=reports.ToArray();
         }
+        reportChanged=false;capturedEvent=telemetry?.EventSequence??0;
         // The game has opened these popups by now. Invoke their primary action rather
         // than changing the clock or injecting input into whichever window has focus.
         while (popupsToDismiss.Count>0)
@@ -237,5 +241,5 @@ internal sealed class NativeBattlefieldHooks
             if(data!=null&&h.popup.ReadReport(data) is { } report)h.Publish(report);
         });
     }
-    private void Publish(MissionReport report){if(published.Count==8)published.Dequeue();published.Enqueue(report);}
+    private void Publish(MissionReport report){if(published.Count==8)published.Dequeue();published.Enqueue(report);reportChanged=true;}
 }

@@ -16,7 +16,7 @@ export class ScenarioLauncher extends EventEmitter{
     this.publish(error&&this.state?{title:this.state.title,phase:'failed',error}:undefined);}
   private advance=()=>{const p=this.pending,s=this.live.state;if(!p||s.scenarioToken!==p.token)return;
     if(s.scenarioStage==='launch-failed')this.finish('Sea Power could not start the selected scenario. Check the game window.');
-    else if(s.session)this.finish();else if(this.state?.phase==='starting')this.publish({...this.state,phase:'loading'});};
+    else if(s.session||s.scenarioStage==='briefing-ready')this.finish();else if(this.state?.phase==='starting')this.publish({...this.state,phase:'loading'});};
   async start(s:{relative:string;title:string;description:string},opponent?:OpponentLaunch){
     if(this.closed||this.active)return 'A scenario launch is already pending.';
     this.busy=true;
