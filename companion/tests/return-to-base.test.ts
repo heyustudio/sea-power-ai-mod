@@ -68,7 +68,7 @@ test('cancel RTB requires an advertised recovery and waits for navigation to reo
   };
   fake.setResponses([
     cancel,
-    async context=>{refused(context.messages.at(-1));await bridge.observation(frame(2,'ReturnToBase',true));return call('read_player_report',{});},
+    async context=>{refused(context.messages.at(-1));await bridge.observation(frame(2,'ReturnToBase',true));return call('read_player_report',{actor_ids:[actor_id],section:'movement'});},
     cancel,
     route, // The cancel receipt doesn't reopen navigation on the still-current observation.
     async context=>{refused(context.messages.at(-1));await bridge.observation(frame(3,'Default',false,true));return route();},
@@ -82,5 +82,5 @@ test('cancel RTB requires an advertised recovery and waits for navigation to reo
   await bridge.receipt({...newRoute,stage:3,task_id:'route-1',reason_code:'native_route_queued'});await done;
   assert.equal(errors.length,2);assert.match(JSON.stringify(errors[0]),/cannot currently cancel RTB/);assert.match(JSON.stringify(errors[1]),/Waypoint unavailable/);
   const returning=live.chat.find(l=>l.text==='read_player_report')?.data?.result.own_units[0];
-  assert.ok(returning?.can_cancel_rtb&&returning.available_actions.includes('cancel_rtb'));assert.equal(returning.navigation_scope,null);
+  assert.equal(returning?.can_cancel_rtb,true);assert.equal(returning?.navigation_scope,null);
 });

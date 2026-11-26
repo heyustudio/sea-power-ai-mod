@@ -55,7 +55,7 @@ test('intact formation receives native waypoint plans and separate immediate act
          if(text)landReceipt=JSON.parse(text.text).native_receipt;
          return tool('plan',{actor_id:'leader',link_id:'link',movement_scope:'formation',legs:[{point},{point:area}]});
        }
-        case 2:return tool('act',{action:{op:'set_doctrine',actor_id:'wing',link_id:'link',value:'free_air'}});
+       case 2:return tool('act',{action:{op:'set_doctrine',actor_id:'wing',link_id:'link',value:'free_air'}});
        case 3:return tool('plan',{op:'return_to_station',actor_id:'wing',link_id:'link'});
        case 4:return tool('act',{action:{op:'set_formation_mode',actor_id:'leader',link_id:'link',mode:'synchronized'}});
        case 5:return tool('plan',{op:'release_route',actor_id:'leader',link_id:'link',route_id:'route-1'});

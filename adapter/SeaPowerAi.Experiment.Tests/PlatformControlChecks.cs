@@ -349,7 +349,7 @@ public static class PlatformControlChecks
         }
         var row=Capture();string wingId=row.OwnUnits[1].ActorId;
         string[] roster={row.OwnUnits[0].ActorId,wingId,row.OwnUnits[2].ActorId};
-        foreach (var (id,value) in new[]{("set-doctrine","free"),("emcon","on"),("radar-air-search","on"),("sensor-group-esm","on"),("sensor-group-active-sonar","on")})
+        foreach (var (id,value) in new[]{("set-doctrine","free_air"),("emcon","on"),("radar-air-search","on"),("sensor-group-esm","on"),("sensor-group-active-sonar","on")})
         {
             var old=SurfaceCommandBrokerChecks.Command(row,"retired-"+id);old.Kind=CommandKind.SetPlatformSetting;
             old.Waypoints=null;old.NavigationPolicy=NavigationPolicy.Unspecified;old.SettingId=id;old.SettingValue=value;old.FormationMemberIds=roster;

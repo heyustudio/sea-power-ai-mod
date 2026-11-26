@@ -199,7 +199,7 @@ export class LiveSession extends EventEmitter{
      {kind:7;setting_id:'sonobuoy-mode';setting_value:SonobuoyMode}|
     {kind:7;setting_id:DeviceId;setting_value:ArrayAction}|
     {kind:7;setting_id:'cease-fire';setting_value:'start'}|{kind:7;setting_id:'formation-cease-fire';setting_value:'start';formation_roster:string[]}|
-     {kind:7;setting_id:'height-preset'|'depth-preset'|'launch-prepared-aircraft'|'cancel-launch';setting_value:string}|{kind:7;setting_id:'return-to-station'|'return-to-base'|'cancel-rtb';setting_value:'start'}|
+    {kind:7;setting_id:'height-preset'|'depth-preset'|'launch-prepared-aircraft'|'cancel-launch';setting_value:string}|{kind:7;setting_id:'return-to-station'|'return-to-base'|'cancel-rtb';setting_value:'start'}|
     {kind:7;setting_id:'formation-mode'|'detach-formation'|'disband-formation';setting_value:string;formation_roster:string[]}|
     {kind:7;setting_id:'join-formation'|'merge-formation';setting_value:'start';formation_roster?:string[];target_formation_roster:string[];target_actor_id:string}|
     {kind:7;setting_id:'refuel-aircraft';setting_value:'start';target_actor_id:string}):Promise<Row>{
