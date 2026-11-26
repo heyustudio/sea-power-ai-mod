@@ -23,8 +23,9 @@ public static class SurfaceGroupChecks
         Check(native.TrySelectActors(first.SceneGeneration,ids,out _),"exactly two current independent actors frozen together");
         Check(!native.TrySelectActor(first.SceneGeneration,first.Observation.OwnUnits[2].ActorId,out _),"membership cannot expand after selection");
         var capture=source.Capture(1000);native.ProjectCapabilities(capture.Observation!);
-        Check(capture.Profile!.NativeSettings[9].Value==NativeSurfaceNavigation.GroupBackendCode &&
-            capture.Profile.NativeSettings[10].Code=="command_actor_ids" && capture.Profile.NativeSettings[10].Value==string.Join(",",ids),"group profile explicitly names bounded members");
+        var settings=capture.Profile!.NativeSettings;
+        Check(Array.Exists(settings,s=>s.Code=="command_backend" && s.Known && s.Value==NativeSurfaceNavigation.GroupBackendCode) &&
+            Array.Exists(settings,s=>s.Code=="command_actor_ids" && s.Known && s.Value==string.Join(",",ids)),"group profile explicitly names bounded members");
         Check(capture.Observation!.OwnUnits[0].Navigation.Availability==Availability.Eligible &&
             capture.Observation.OwnUnits[1].Navigation.Availability==Availability.Eligible &&
             capture.Observation.OwnUnits[2].Navigation.Availability==Availability.Unavailable,"unselected third actor remains read-only");

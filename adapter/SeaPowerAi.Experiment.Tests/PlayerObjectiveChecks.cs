@@ -70,7 +70,8 @@ namespace SeaPowerAi.Experiment.Tests
             var capture=nativeSource.Capture(1000);var navigator=new NativeSurfaceNavigation(Assembly.GetExecutingAssembly(),nativeSource,requireExplicitSelection:true);
             navigator.TrySelectActor(capture.SceneGeneration,capture.Observation!.OwnUnits[0].ActorId,out _);capture=nativeSource.Capture(1001);navigator.ProjectCapabilities(capture.Observation!);
             var initial=capture.Observation!;
-            Check(initial.ObjectiveGeneration==1 && initial.PlayerObjectives!.Known && capture.Profile!.NativeSettings.Length==12 &&
+            Check(initial.ObjectiveGeneration==1 && initial.PlayerObjectives!.Known &&
+                Array.Exists(capture.Profile!.NativeSettings,s=>s.Code=="player_objectives_ui" && s.Known && s.Value==PlayerMissionObjectivesReader.CapabilityCode) &&
                 ContractValidation.Observation(ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(initial)),true)==null,"explicit objective feature integrates fixed DTO/profile/positive objective generation");
             var broker=new SurfaceCommandBroker(navigator);broker.Retain(initial,1001);
             var command=new CommandEnvelope {SchemaVersion=1,SessionId=initial.SessionId,SceneGeneration=initial.SceneGeneration,ObjectiveGeneration=initial.ObjectiveGeneration,
