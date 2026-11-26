@@ -263,7 +263,12 @@ function Workspace(props:{onStop:()=>void}){
   });onCleanup(()=>{events?.close();clearInterval(playingTimer);worker?.terminate();historyWorker?.terminate();map?.destroy();narrow.removeEventListener('change',adaptLayout);window.removeEventListener('keydown',exitFull);});
   function load(m:MatchFiles,group?:SavedRecording,resumeAt?:number){worker?.terminate();const next=new Worker(new URL('./replay.worker.ts',import.meta.url),{type:'module'});worker=next;
     const side=group?(m.id===group.opponent?'opponent':'player'):undefined;
-    batch(()=>{setIndexed(false);setPlaying(false);if(resumeAt===undefined)setSpeed(1);setSelected();setDetail();setObject('');setMarks([]);setLogs([]);setReplayFrame({rows:[]});setReplayClocks({});setReplayMissions({});setTacviewClock();setCounts([0,0]);setScenes([]);setTime(resumeAt??0);setStart(0);setEnd(0);setThread('');setMatch(m);setRecordingGroup(group);setReplaySide(side??'player');map?.reset();setNotice('Opening recording…');});
+    batch(()=>{
+      setIndexed(false);setPlaying(false);
+      // Collapsing the range would clamp the slider even when the resumed time hasn't changed.
+      if(resumeAt===undefined){setSpeed(1);setStart(0);setEnd(0);}
+      setSelected();setDetail();setObject('');setMarks([]);setLogs([]);setReplayFrame({rows:[]});setReplayClocks({});setReplayMissions({});setTacviewClock();setCounts([0,0]);setScenes([]);setTime(resumeAt??0);setThread('');setMatch(m);setRecordingGroup(group);setReplaySide(side??'player');map?.reset();setNotice('Opening recording…');
+    });
     next.onerror=e=>{if(worker===next)setNotice('Replay worker: '+e.message);};next.onmessage=({data:d})=>{if(worker!==next)return;if(d.type==='opened'){
       batch(()=>{
         const {scene,source,start,time}=d.opening;
@@ -285,6 +290,7 @@ function Workspace(props:{onStop:()=>void}){
   function inspect(m?:Mark){batch(()=>{setPlaying(false);setSelected(m);setDetail();if(m)setTime(m.time);});if(m)worker?.postMessage({type:'detail',mark:m});}
   function movePlayhead(t:number){setPlaying(false);setTime(Math.max(start(),Math.min(end(),t)));}
   function togglePlaying(){if(!playing()&&time()>=end())setTime(start());setPlaying(!playing());}
+  const playbackReady=()=>indexed()&&end()>start();
   const stepLabel=(dir:string)=>`${dir} ${speed()} ${speed()===1?'second':'seconds'}`;
   function profile(side:CommanderSide,role:Role,change:Partial<Profile>){
     const current=settings();if(!current)return;
@@ -382,13 +388,13 @@ function Workspace(props:{onStop:()=>void}){
     </div></Show></aside></section>
     <Show when={page()==='replays'&&match()}><footer class="replay-footer"><div class="transport">
       <div class="transport-buttons" role="group" aria-label="Playback">
-        <IconButton label={stepLabel('Back')} disabled={time()<=start()} onClick={()=>movePlayhead(time()-speed())}><ChevronLeft/></IconButton>
-        <IconButton class="playback-main" label={playing()?'Pause':'Play'} disabled={end()<=start()} onClick={togglePlaying}><Show when={playing()} fallback={<Play/>}><Pause/></Show></IconButton>
-        <IconButton label={stepLabel('Forward')} disabled={time()>=end()} onClick={()=>movePlayhead(time()+speed())}><ChevronRight/></IconButton>
+        <IconButton label={stepLabel('Back')} disabled={!playbackReady()||time()<=start()} onClick={()=>movePlayhead(time()-speed())}><ChevronLeft/></IconButton>
+        <IconButton class="playback-main" label={playing()?'Pause':'Play'} disabled={!playbackReady()} onClick={togglePlaying}><Show when={playing()} fallback={<Play/>}><Pause/></Show></IconButton>
+        <IconButton label={stepLabel('Forward')} disabled={!playbackReady()||time()>=end()} onClick={()=>movePlayhead(time()+speed())}><ChevronRight/></IconButton>
       </div>
       <select aria-label="Playback speed" title="Playback speed" value={speed()} onChange={e=>setSpeed(+e.currentTarget.value)}><For each={speeds}>{s=><option value={s} selected={s===speed()}>{s}×</option>}</For></select>
        <div class="transport-timeline"><ClockButton text={replayTime(time())} mode={replayMode()} modes={replayModes()} onChange={changeClock}/><input type="range" aria-label="Playhead" aria-valuetext={replayTime(time())}
-         disabled={end()<=start()} min={start()} max={end()} step="any" value={time()} onInput={e=>movePlayhead(+e.currentTarget.value)}/><time>{replayTime(end())}</time></div>
+         disabled={!playbackReady()} min={start()} max={end()} step="any" value={time()} onInput={e=>movePlayhead(+e.currentTarget.value)}/><time>{replayTime(end())}</time></div>
       <Show when={scenes().length>1}><select aria-label="Replay scene" title="Replay scene" value={scene()} onChange={e=>{inspect();setObject('');setScene(+e.currentTarget.value);}}><For each={scenes()}>{s=><option value={s} selected={s===scene()}>Scene {s}</option>}</For></select></Show>
     </div></footer></Show>
    <input hidden ref={fileInput} type="file" multiple accept=".jsonl,.acmi,.gz,.zip,.html,.htm" onChange={e=>void importFiles(e.currentTarget.files)}/>
