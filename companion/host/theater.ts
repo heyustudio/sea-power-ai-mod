@@ -597,7 +597,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
             // Theater can triage event-only notices without pulling the whole plot or moving its report cursor.
             const includeReport=routine||!isTheater;
             const update=includeReport?prepareReport(id,s,roster,cursors.get(id)?.sequence):undefined;
-            await deliver(c,name,reviewPrompt(isTheater,routine,triggers,update?.packet,deferred),triggers.length?`event-${id}-${s.snapshot_sequence}-${latest}`:`review-${id}-${s.snapshot_sequence}`,
+            await deliver(c,name,reviewPrompt(isTheater,routine,triggers,update?.packet,deferred,live.opposing),triggers.length?`event-${id}-${s.snapshot_sequence}-${latest}`:`review-${id}-${s.snapshot_sequence}`,
               triggers.length?'Game events':'Review clock',epoch,{triggers:triggers.length?triggers:undefined,scheduled:routine,placed:update?.placed});
             if(!playing(epoch))break;
             eventCursors.set(id,latest);
