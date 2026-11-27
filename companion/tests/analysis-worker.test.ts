@@ -11,7 +11,7 @@ import {defaults} from './fixture-settings.ts';
 import type {Row} from '../shared/replay.ts';
 import {fixtureBridge} from './fixture-bridge.ts';
 
-test('both commanders can launch read-only analysis and keep taking turns before results arrive',{timeout:15000},async()=>{
+test('both commanders can keep taking turns while read-only analysis runs past two minutes',{timeout:15000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-analysis-')),live=new LiveSession(dir,dir);
   const bridge=await fixtureBridge(live,dir,{native_settings:[{code:'reference_lookup',known:true,value:'resolved-v1'},{code:'terrain_map',known:true,value:'sampled-v1'}]});
   const center={latitude_deg:50,longitude_deg:5};
@@ -69,15 +69,23 @@ test('both commanders can launch read-only analysis and keep taking turns before
         return fauxAssistantMessage('No action.');
       }catch(e){problems.push(e);return fauxAssistantMessage('Fixture assertion failed.');}
     }));
-    theater=await openTheater(live,dir,models,defaults,live.state.session!);
+    // Keep individual model requests alive while testing the former whole-job limit.
+    t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()});
+    theater=await openTheater(live,dir,models,defaults,live.state.session!,undefined,{deadlineMs:180_000,delayedMs:30_000,backoffMs:2000});
     await theater.send('Begin analysis fixture','analysis-test');
     await Promise.all(['Theater','Survey'].map(thread=>waitFor(l=>l.thread===thread&&l.event==='agent_reply'&&l.text===`${thread} kept working.`)));
     const starts=lines.filter(l=>l.event==='agent_tool'&&l.text==='delegate_analysis');
     assert.equal(new Set(starts.map(l=>l.data?.job_id)).size,3);
     assert.equal(lines.some(l=>l.data?.sender==='Analysis worker'),false);
     await theater.send('New operator turn','analysis-busy');await busyStarted;
+    t.mock.timers.tick(121_000);
     await bridge.observation(frame(2));release();
-    const req=await bridge.referenceRequest();assert.equal(req.name,'Survey craft');
+    const first=await Promise.race([
+      bridge.referenceRequest().then(request=>({request})),
+      waitFor(l=>l.thread==='Survey'&&l.data?.sender==='Analysis worker').then(line=>({line})),
+    ]);
+    if('line' in first)assert.fail(`Analysis ended before the reference lookup: ${first.line.text}`);
+    const req=first.request;assert.equal(req.name,'Survey craft');
     bridge.referenceAnswer({request_id:req.request_id,status:'found',reference_id:'survey'});
     const terrain=await bridge.referenceRequest();assert.deepEqual(terrain.terrain_center,center);assert.equal(terrain.terrain_spacing_nmi,1);assert.equal(terrain.scene_generation,1);
     const map={status:'ok',scene_generation:1,rows:Array(15).fill('.......#???????')};
