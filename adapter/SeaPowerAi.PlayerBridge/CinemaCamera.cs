@@ -65,7 +65,8 @@ internal sealed class CinemaCamera
             if(subs.TryGetValue(unit.ActorId,out var prior)){if(surface&&!prior.Surface)Detail("surface",unit.ActorId);else if(mast&&!prior.Mast&&!surface)Detail("mast",unit.ActorId);}next[unit.ActorId]=(surface,mast);
         }}catch(Exception e) when(!(e is OutOfMemoryException)){}subs=next;
     }
-    private static int Rank(string kind)=>kind switch{"own_unit_destroyed"=>8,"own_unit_hit"=>7,"own_unit_under_fire"=>6,"own_unit_missile_inbound"=>6,"weapon_launched"=>5,"own_aircraft_took_off"=>4,"sonobuoy_deployed"=>3,_=>0};
+    private static int Rank(string kind)=>kind switch{"own_unit_destroyed"=>8,"own_unit_hit"=>7,"own_unit_under_fire"=>6,"own_unit_missile_inbound"=>6,"weapon_launched"=>5,
+        "own_aircraft_took_off"=>4,"sonobuoy_deployed"=>3,"fuel_tank_jettisoned" or "countermeasure_released"=>2,_=>0};
     // Called on the game thread. No native calls or selection from inside the event producer.
     public void Offer(BattlefieldEvent e){if(held&&Rank(e.Kind)>0&&(cue==null||Rank(cue.Kind)<Rank(e.Kind)))cue=e;}
     public void Stop(bool restore){
@@ -96,7 +97,8 @@ internal sealed class CinemaCamera
         native.PublishLocks(link,epoch,now);if(now>=nextListCheck){nextListCheck=now+1;ObserveWrecks();}
         while(detail.Count>0){var d=detail.Dequeue();if(now-d.Wall<=2||d.Reason is "sinking" or "hull-loss")link.Report("detail",epoch,subject:d.Subject,reason:d.Reason,at:d.At,other:d.Other);}
         var ev=cue;cue=null;
-        if(ev!=null){var id=ev.ActorId??ev.LauncherId;var store=(ev.WeaponName??"").Replace(" ","").ToLowerInvariant();var reason=ev.Kind switch{"own_unit_destroyed"=>"loss","own_unit_hit"=>"impact","own_unit_under_fire"=>"under-fire","own_unit_missile_inbound"=>"warning","own_aircraft_took_off"=>"takeoff","sonobuoy_deployed"=>"buoy",_=>store.Contains("droptank")||store.Contains("chaff")||store.Contains("flare")?"jettison":"launch"};
+        if(ev!=null){var id=ev.ActorId??ev.LauncherId;var reason=ev.Kind switch{"own_unit_destroyed"=>"loss","own_unit_hit"=>"impact","own_unit_under_fire"=>"under-fire","own_unit_missile_inbound"=>"warning",
+            "own_aircraft_took_off"=>"takeoff","sonobuoy_deployed"=>"buoy","fuel_tank_jettisoned" or "countermeasure_released"=>"jettison",_=>"launch"};
             if(id!=null)link.Report("beat",epoch,subject:id,reason:reason,sequence:ev.Sequence,at:ev.SimulationSeconds,other:ev.ShotId??ev.DeckActorId??"");}
         outcome.Review(Time.unscaledDeltaTime,cam,outcomeCue);
         if(outcome.Shooting){if(target.StartsWith("track-",StringComparison.Ordinal)&&now>=nextCheck){nextCheck=now+.25f;if(source.CameraSubject(scene,target)==null)outcome.LostAdmission();}

@@ -238,6 +238,7 @@ namespace SeaPower
         public ObjectBase TargetObject {set {_target=value;}}
         public bool IsGraphDestroyed {get;set;}
         public bool ThrowAfterAdd,DeleteNoop;
+        public VisualActionTask? ThrowAfterDeleting;
         public int AddCalls,DeleteCalls;
         public void AddTaskNow(NodeCanvas.Framework.ActionTask task)
         {
@@ -258,6 +259,7 @@ namespace SeaPower
             if (index<0) return;
             if (task.status==NodeCanvas.Framework.Status.Running) task._baseObject.CommandPosition=null;
             outConnections.RemoveAt(index);
+            if (ReferenceEquals(task,ThrowAfterDeleting)) throw new InvalidOperationException("authored native partial deletion");
         }
     }
 }

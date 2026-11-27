@@ -178,6 +178,10 @@ public static class ContractChecks
         feedback.ReasonCode="native_rtb_cancel_requested_check_observation";
         Check(ContractValidation.Feedback(Read<CommandFeedback>(Write(feedback)))==null,
             "publisher feedback validation accepts a taskless RTB cancellation receipt");
+        feedback.ReasonCode="native_route_partially_replaced";
+        Check(ContractValidation.Feedback(feedback)=="missing_task_identity","taskless partial replacement cannot report completion");
+        feedback.Stage=FeedbackStage.Interrupted;feedback.MovementOwner=MovementOwner.NativeRoute;
+        Check(ContractValidation.Feedback(feedback)=="missing_task_identity","taskless partial replacement cannot claim movement ownership");
 
         var profile=new ExecutionProfileDeclaration {SchemaVersion=1,ProfileId="native-ai-execution-v0",GameAssemblySha256=new string('a',64),
             ControlledSideId="side-1",Role=ControlRole.PlayerBenchmark,Scope=ExecutionScope.WholeControlledSideExperiment,

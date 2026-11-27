@@ -178,8 +178,10 @@ export class MissionEvents {
         add(event,{actors:[...relevant]});
       }
       else if(event.kind==='own_unit_missile_inbound'||event.kind==='own_unit_under_fire'){
-        if(typeof event.actor_id==='string'&&event.actor_id)add(event,{actors:[event.actor_id],taskOnly:true});
+        if(typeof event.actor_id==='string'&&event.actor_id&&!this.losses.some(loss=>loss.actor_id===event.actor_id))
+          add(event,{actors:[event.actor_id],taskOnly:true});
       }
+      else if(event.kind==='own_unit_hit'&&event.actor_id&&event.launcher_id)add(event,{actors:[event.actor_id,event.launcher_id]});
       else if(event.task_id?.startsWith('route-')&&event.actor_id&&routeEvents.has(event.kind))add(event,{actors:[event.actor_id]});
       else if(localEvents.has(event.kind))add(event,{actors:[event.actor_id,event.deck_actor_id].filter(Boolean),theater:strategicEvents.has(event.kind)});
     }

@@ -372,7 +372,8 @@ export class FilmEditor{
       else if(e.kind==='weapon_hit'&&track)this.offer(e.track_id,'impact',now,undefined,e.shot_id);
       else if(e.kind==='own_unit_under_fire'&&units.has(e.actor_id))this.offer(e.actor_id,'under-fire',now);
       else if(e.kind==='own_unit_missile_inbound'&&units.has(e.actor_id))this.offer(e.actor_id,'warning',now);
-      else if(release){this.offer(e.launcher_id,/drop\s*tank|chaff|flare/i.test(e.weapon_name??'')?'jettison':'launch',now,undefined,e.shot_id);if(tracks.has(e.track_id))this.desk.linkShot(e.shot_id,e.track_id);}
+      else if(release){this.offer(e.launcher_id,/drop\s*tank|fuel\s*tank|chaff|flare/i.test(e.weapon_name??'')?'jettison':'launch',now,undefined,e.shot_id);if(tracks.has(e.track_id))this.desk.linkShot(e.shot_id,e.track_id);}
+      else if(e.kind==='fuel_tank_jettisoned'||e.kind==='countermeasure_released')this.offer(e.launcher_id,'jettison',now,undefined,e.shot_id);
       else if(e.kind==='sonobuoy_deployed')this.offer(e.launcher_id,'buoy',now);
       else if(e.kind==='own_aircraft_took_off'&&units.has(e.actor_id))this.takeoff(e.actor_id,e.deck_actor_id,now);
       else if((e.kind==='waypoint_arrived'||e.kind==='final_waypoint_reached')&&units.has(e.actor_id)){

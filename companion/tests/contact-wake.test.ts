@@ -8,6 +8,19 @@ const unit=(actor_id:string,longitude:number)=>({actor_id,position:point(longitu
 const contact=(track_id:string,longitude:number,affiliation=0,identification=1)=>({track_id,affiliation,location_kind:1,
   position_estimate:point(longitude),details:{identification,track_state:1,reported_type:'aircraft',detections:[{observer_actor_id:'hawkeye'}]}});
 
+test('friendly hits notify both owners and post-loss alerts do not wake the victim owner',()=>{
+  const events=new MissionEvents(),first={session_id:'link',scene_generation:1,simulation_s:1,
+    own_units:[unit('shooter',0),unit('victim',0.1),unit('other',0.2)],contacts:[]};
+  events.observe(first,true);
+  const kinds=['own_unit_missile_inbound','own_unit_hit','own_unit_destroyed','own_unit_missile_inbound'];
+  const battlefield_events=kinds.map((kind,i)=>({kind,sequence:i+1,simulation_s:2,actor_id:'victim',...(i===1?{launcher_id:'shooter'}:{})}));
+  events.observe({...first,simulation_s:2,battlefield_events},true);
+  const relevant=(id:string)=>events.since(0,a=>a===id,false);
+  assert.deepEqual(relevant('victim'),battlefield_events.slice(0,3));
+  assert.deepEqual(relevant('shooter'),[battlefield_events[1]]);
+  assert.deepEqual(relevant('other'),[]);
+});
+
 test('only Theater wakes for generic contact arrivals; a shared missile plot is not a task warning',()=>{
   const events=new MissionEvents(),first={session_id:'link',scene_generation:1,simulation_s:1,
     own_units:[unit('leader',0),unit('wing',0.4),unit('other',3),unit('hawkeye',10)],
