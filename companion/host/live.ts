@@ -1,6 +1,6 @@
 import {EventEmitter} from 'node:events';import {createWriteStream,type WriteStream} from 'node:fs';
 import {finished} from 'node:stream/promises';
-import {readdir,readFile,link,rm,writeFile,stat,mkdir} from 'node:fs/promises';import {dirname,join,resolve} from 'node:path';import {homedir} from 'node:os';import {randomUUID} from 'node:crypto';
+import {readdir,readFile,link,rm,writeFile,stat,lstat,mkdir} from 'node:fs/promises';import {dirname,join,resolve} from 'node:path';import {homedir} from 'node:os';import {randomUUID} from 'node:crypto';
 import {briefingPane} from './scenarios.ts';
 import {receiveBridge} from './wire.ts';import type {Row} from '../shared/replay.ts';
 import {updateChat,type ChatLine} from '../shared/chat.ts';
@@ -35,10 +35,13 @@ export const bridgeRevision='companion-6';
 export function missionStarted(row:Row,previous:Row|undefined){return row.simulation_s>0 ||
   (!!previous && previous.session_id===row.session_id && previous.scene_generation===row.scene_generation);}
 
+const previewPhase=(stage:string)=>stage==='briefing'||stage==='briefing-ready'?'briefing':stage==='selected'?'selected':'menu';
+
 export class LiveSession extends EventEmitter{
   state:LiveState={phase:'waiting',title:'',description:'',briefing:''};snapshot:Row|undefined;profile:Row|undefined;
   readonly contactHistory=new ContactHistory();
-  private game:string;private root:string;private data:string;private timer?:NodeJS.Timeout;private working=false;private ended=false;private directory='';private preview='';private previewFile='';private nonce='';private offerAt=0;
+  private game:string;private root:string;private data:string;private timer?:NodeJS.Timeout;private scanning?:Promise<boolean>;private ended=false;private directory='';private preview='';private previewFile='';private nonce='';private offerAt=0;
+  private availableTicket='';
   private readonly playerDirectory?:()=>string;
   private scenarioTitle='';
   private wire?:Awaited<ReturnType<typeof receiveBridge>>;private trace?:WriteStream;private traceGap=0;
@@ -313,7 +316,7 @@ export class LiveSession extends EventEmitter{
     const flushed=this.trace?finished(this.trace,{cleanup:true}).catch(()=>{}):Promise.resolve();this.drop();return flushed;}
   private setState(change:Partial<LiveState>){this.state={...this.state,...change};this.emit('state',this.state);}
   private drop(){this.wire?.close();this.wire=undefined;this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.trace?.end();this.trace=undefined;this.traceGap=0;this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();this.wakeCommandWaiters();
-    const offer=this.offerPath;this.offerPath=undefined;if(offer)void rm(offer,{force:true}).catch(()=>{});}
+    const offer=this.offerPath;this.offerPath=undefined;if(offer)return rm(offer,{force:true}).catch(()=>{});}
   private disconnected(error:string,change:Partial<LiveState>={}){
     this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined,commandRateLimit:undefined,reconnect:undefined,error,...change});
   }
@@ -344,8 +347,17 @@ export class LiveSession extends EventEmitter{
   private record(row:Row){const out=this.trace;if(!out)return;if(out.writableNeedDrain){this.traceGap++;return;}
     if(this.traceGap){out.write(JSON.stringify({event:'recording_gap',omitted:this.traceGap,simulation_s:row.simulation_s})+'\n');this.traceGap=0;}out.write(JSON.stringify(row)+'\n');}
   recordDirector(detail:Row){if(this.snapshot)this.record({...detail,event:'cinematic_director',wall_ms:Date.now(),simulation_s:this.snapshot.simulation_s,snapshot_sequence:this.snapshot.snapshot_sequence,scene_generation:this.snapshot.scene_generation});}
-  reconnect(){return this.state.phase==='disconnected'&&this.state.reconnect==='available' ? this.scan(true) : Promise.resolve(false);}
-  async scan(manual=false){if(this.working||this.ended)return false;this.working=true;
+  async reconnect(){
+    if(this.state.reconnect!=='available')return false;
+    const ticket=this.availableTicket;
+    if(this.scanning)await this.scanning;
+    return this.state.reconnect==='available' && this.scan(ticket);
+  }
+  scan(ticket?:string):Promise<boolean>{
+    if(this.scanning||this.ended)return Promise.resolve(false);
+    this.scanning=this.scanOffer(ticket).finally(()=>{this.scanning=undefined;});return this.scanning;
+  }
+  private async scanOffer(ticket?:string){
     try{
        let best='',newest=Date.now()-12000;
        if(this.playerDirectory){const primary=this.playerDirectory();if(primary){const path=join(primary,'opponent');if((await stat(path).catch(()=>undefined))?.isDirectory())best=path;}}
@@ -360,9 +372,9 @@ export class LiveSession extends EventEmitter{
         if(best!==this.directory){this.drop();this.nonce='';this.preview=this.previewFile=this.scenarioTitle='';this.directory=best;if(this.opponentStarted)this.clearOpponent();this.setState({phase:'menu',title:'',description:'',briefing:this.opponentBrief,side:undefined,session:undefined,error:undefined,capturedAt:undefined,
          commandRateLimit:undefined,bridgeDetected:true,reconnect:undefined,scenarioToken:undefined,scenarioStage:undefined});}
        const text=await readFile(join(this.opposing?dirname(best):best,'preview'),'utf8');if(text!==this.preview){const [phase,title='',description='',file='',token='']=text.split('\n').map(s=>decodeURIComponent(s));const briefing=this.opposing?this.opponentBrief:file===this.previewFile?this.state.briefing:await briefingPane(this.game,file);
-        const briefingOpen=phase==='briefing'||phase==='briefing-ready',transition=phase==='mission-ended'||phase==='selected'||briefingOpen;
+        const phaseBeforePlay=previewPhase(phase),transition=phase==='mission-ended'||phaseBeforePlay!=='menu';
         const normalExit=this.state.error==='scene_changed'||this.state.error==='mission_unavailable';
-          this.preview=text;this.previewFile=file;this.scenarioTitle=title;this.setState({phase:this.snapshot||this.state.phase==='disconnected'&&!(transition&&normalExit)?this.state.phase:briefingOpen?'briefing':phase==='selected'?'selected':'menu',title:this.opposing?'Opposing side':title,description:this.opposing?'':description,briefing,
+          this.preview=text;this.previewFile=file;this.scenarioTitle=title;this.setState({phase:this.snapshot||this.state.phase==='disconnected'&&!(transition&&normalExit)?this.state.phase:phaseBeforePlay,title:this.opposing?'Opposing side':title,description:this.opposing?'':description,briefing,
           ...(transition&&normalExit?{error:undefined}:{}),
            scenarioToken:/^[a-f0-9]{32}$/.test(token)?token:undefined,scenarioStage:token?phase:undefined});}
        if(!this.wire&&!this.canOffer())return false;
@@ -370,28 +382,38 @@ export class LiveSession extends EventEmitter{
        const [ready,revision,mode,...extra]=textReady.split(/\r?\n/),manualReason=mode==='observation_encoding_failed'||mode==='native_capture_failed'?mode:undefined;
        const validTicket=/^[a-f0-9]{32}$/.test(ready);
       // An authenticated bridge at the menu legitimately has no execution profile yet.
-      if(this.wire&&!this.wire.authenticated&&!this.profile&&Date.now()-this.offerAt>15000){this.drop();this.disconnected('bridge_connection_timed_out');}
+       if(this.wire&&!this.wire.authenticated&&!this.profile&&Date.now()-this.offerAt>15000){await this.drop();this.disconnected('bridge_connection_timed_out');}
       if(this.wire)return false;
        if(validTicket&&revision!==bridgeRevision){
          if(this.state.error!=='bridge_revision_mismatch')this.disconnected('bridge_revision_mismatch');
          return false;
        }
-       if(!validTicket||ready===this.nonce||extra.length||(mode!==undefined&&!manualReason)){
-        if(this.state.reconnect==='available')this.setState({reconnect:undefined});return false;
-      }
-      if(manualReason&&!manual){
-        if(this.state.reconnect!=='available'||this.state.error!==manualReason)this.disconnected(manualReason,{reconnect:'available'});
-        return false;
-      }
-      // The scan rechecks readiness: a stale click cannot act on an automatic offer or another game.
-      if(manual&&(!manualReason||this.state.reconnect!=='available'))return false;
+       // A timed-out first attach can leave the game's original ready ticket unconsumed.
+       // Offer an explicit retry only after the request slot is free; never replace another host's request.
+       const lastError=ready===this.nonce?this.state.error:undefined;
+       const unclaimed=lastError==='bridge_connection_timed_out'||lastError==='bridge_connection_unavailable';
+       const connectReason=unclaimed?lastError:manualReason;
+       const dest=join(best,'request-'+ready);
+       if(!validTicket||extra.length||(mode!==undefined&&!manualReason)||ready===this.nonce&&!unclaimed||
+          connectReason&&await lstat(dest).then(()=>true,e=>e.code!=='ENOENT')){
+         if(this.state.reconnect==='available')this.setState({reconnect:undefined});return false;
+       }
+       if(connectReason && !ticket){
+         this.availableTicket=ready;
+         if(this.state.reconnect!=='available'||this.state.error!==connectReason)this.disconnected(connectReason,{reconnect:'available'});
+         return false;
+       }
+       if(ticket&&(ready!==ticket||!connectReason||this.state.reconnect!=='available'))return false;
       await mkdir(join(this.data,'matches'),{recursive:true,mode:0o700});
       this.invalidationReason=undefined;
       const wire=await receiveBridge((kind,row)=>this.frame(kind,row),reason=>{if(this.wire!==wire)return;this.drop();
-        this.disconnected(reason==='disconnected'?(this.invalidationReason??manualReason??reason):reason);},()=>this.syncPlayerMode());
+         this.disconnected(reason==='disconnected'?(this.invalidationReason??manualReason??reason):reason);},()=>{
+           this.syncPlayerMode();
+           if(this.wire?.authenticated&&this.state.reconnect==='connecting')this.setState({phase:previewPhase(this.preview.split('\n',1)[0]),reconnect:undefined,error:undefined});
+         });
        if(this.ended||!this.canOffer()){wire.close();return false;}this.wire=wire;
-      this.nonce=ready;this.offerAt=Date.now();const dest=join(best,'request-'+ready),tmp=join(best,'.offer-'+randomUUID());
-      if(manual)this.setState({reconnect:'connecting'});
+       this.nonce=ready;this.offerAt=Date.now();const tmp=join(best,'.offer-'+randomUUID());
+       if(ticket||this.state.reconnect==='available')this.setState({reconnect:'connecting'});
       try{
         // "off" disables the bridge watchdog, not the AI. A companion link can observe indefinitely without orders.
          await writeFile(tmp,`${wire.port}\n${wire.key.toString('base64')}\noff\n${bridgeRevision}\n`,{mode:0o600,flag:'wx'});
@@ -399,8 +421,8 @@ export class LiveSession extends EventEmitter{
         await link(tmp,dest);if(this.wire===wire&&!this.profile)this.offerPath=dest;
         else if(this.ended)await rm(dest,{force:true});
         return true;
-      }catch{this.drop();this.disconnected(manualReason??'bridge_connection_unavailable');return false;}finally{await rm(tmp,{force:true});}
-    }catch{if(!this.state.error)this.setState({error:'Companion discovery unavailable'});return false;}finally{this.working=false;}
+       }catch{this.drop();this.disconnected('bridge_connection_unavailable');return false;}finally{await rm(tmp,{force:true});}
+    }catch{if(!this.state.error)this.setState({error:'Companion discovery unavailable'});return false;}
   }
   private frame(kind:number,row:Row){
     if(kind===7){if(this.referencePending&&row.request_id===this.referencePending.id){const {request_id,...card}=row;this.referencePending.finish(card);}return;}
