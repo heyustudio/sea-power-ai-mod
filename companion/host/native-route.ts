@@ -1,24 +1,56 @@
-import {arr,bool,int,lit,num,obj,oneOf,opt,str,union,type Static} from '@earendil-works/pi-schema';
+import {arr,bool,int,lit,num,obj,oneOf,opt,union,type Static} from '@earendil-works/pi-schema';
 import {pointRef,resolvePoint,type Point} from './point-ref.ts';
 import {reportedContactPoint} from './contacts.ts';
 import {movementScope,movementScopes,wireMovementScope} from './formation.ts';
 import {sonobuoyDropPoints} from './sonobuoy.ts';
+import {actorId,reportedId,trackId,unitArgs,withInputChecks,withoutFields} from './tool-inputs.ts';
 import type {Row} from '../shared/replay.ts';
 
-const relative=obj({reference_actor_id:str(),bearing_deg:num({minimum:0,exclusiveMaximum:360}),distance_nmi:num({exclusiveMinimum:0,maximum:100}),
-  rotate_with_reference:bool(),hold_station:bool()});
-const salvo={weapon_id:str(),rounds:int({minimum:1,maximum:32}),salvo:opt(oneOf(['per_launcher','per_target','total']))};
-const attack=union([obj({track_id:str(),...salvo}),obj({point:pointRef,...salvo}),obj({area:pointRef,radius_nmi:num({exclusiveMinimum:0,maximum:200})})]);
-const options={speed:opt(oneOf(['stop','slow','half','standard','full','flank','reverse'])),vertical:opt(oneOf(['surface','periscope','shallow','above_layer','below_layer','deep','very_deep','very_low','low','medium','high','very_high','cruise','ceiling'])),
-  emcon:opt(bool()),air_radar:opt(bool()),surface_radar:opt(bool()),active_sonar:opt(bool()),towed_sonar:opt(bool()),towed_duration_s:opt(num({exclusiveMinimum:0,maximum:86400})),
-  posture:opt(oneOf(['hold','tight','free'])),visual_track_id:opt(str()),finish:opt(oneOf(['return_to_base','return_to_station','refuel'])),tanker_id:opt(str())};
-const absolute=obj({point:pointRef,attack:opt(attack),altitude_ft:opt(num({minimum:0,maximum:100000})),depth_ft:opt(num({minimum:0,maximum:10000})),...options});
-const relativeLeg=obj({relative,...options});
-const line=obj({sonobuoy_line:obj({start:pointRef,end:pointRef,weapon_id:str(),spacing_nmi:union([lit(1),lit(2),lit(4),lit(5),lit(8),lit(10)])})});
+const tankerId=reportedId('Actor id of a compatible owned airborne tanker with can_tanker.');
+const weaponId=reportedId('Fitted weapon_id from this unit’s weapons.');
+const relative=obj({reference_actor_id:actorId,bearing_deg:num({minimum:0,exclusiveMaximum:360}),distance_nmi:num({exclusiveMinimum:0,maximum:100}),
+  rotate_with_reference:bool({description:'Rotate the offset with the reference unit’s heading.'}),
+  hold_station:bool({description:'Hold the offset indefinitely on the final leg. Put arrival actions on an earlier leg.'})});
+const salvo={weapon_id:weaponId,rounds:int({minimum:1,maximum:32}),salvo:opt(oneOf(['per_launcher','per_target','total']))};
+const attack=union([obj({track_id:trackId,...salvo}),obj({point:pointRef,...salvo}),obj({area:pointRef,radius_nmi:num({exclusiveMinimum:0,maximum:200})})]);
+const arrival={emcon:opt(bool()),air_radar:opt(bool()),surface_radar:opt(bool()),active_sonar:opt(bool()),towed_sonar:opt(bool()),
+  towed_duration_s:opt(num({exclusiveMinimum:0,maximum:86400,description:'Simulated seconds; only with towed_sonar: true.'})),
+  posture:opt(oneOf(['hold','tight','free'],{description:'Stock posture only; preserves the unit’s surface auto-attack override.'})),
+  visual_track_id:opt(trackId),finish:opt(oneOf(['return_to_base','return_to_station','refuel'],{description:'Final-leg arrival order.'})),tanker_id:opt(tankerId)};
+const options={speed:opt(oneOf(['stop','slow','half','standard','full','flank','reverse'])),...arrival};
+const arrivalChecks=[
+  {if:{required:['towed_duration_s']},then:{required:['towed_sonar'],properties:{towed_sonar:{const:true}}}},
+  {if:{required:['finish'],properties:{finish:{const:'refuel'}}},then:{required:['tanker_id']},else:withoutFields('tanker_id')},
+];
+const absolute=withInputChecks(obj({point:pointRef,attack:opt(attack),
+  vertical:opt(oneOf(['surface','periscope','shallow','above_layer','below_layer','deep','very_deep','very_low','low','medium','high','very_high','cruise','ceiling'])),
+  altitude_ft:opt(num({minimum:0,maximum:100000})),depth_ft:opt(num({minimum:0,maximum:10000})),...options}),...arrivalChecks,
+  {not:{anyOf:[{required:['vertical','altitude_ft']},{required:['vertical','depth_ft']},{required:['altitude_ft','depth_ft']}]}});
+const relativeLeg=withInputChecks(obj({relative,...options}),...arrivalChecks,
+  {if:{properties:{relative:{properties:{hold_station:{const:true}}}}},then:withoutFields(...Object.keys(arrival))});
+const line=obj({sonobuoy_line:obj({start:pointRef,end:pointRef,weapon_id:weaponId,spacing_nmi:union([lit(1),lit(2),lit(4),lit(5),lit(8),lit(10)])})});
 const leg=union([absolute,relativeLeg,line]);
-export const waypointToolArgs=obj({actor_id:str(),link_id:str(),movement_scope:opt(oneOf(movementScopes)),replace_route_id:opt(str()),
-  edit:opt(obj({placement:oneOf(['before','after','replace']),leg_id:str({minLength:1,maxLength:64})})),
-  legs:opt(arr(leg,{maxItems:8})),loop:opt(bool()),op:opt(oneOf(['return_to_base','cancel_rtb','return_to_station','release_route','refuel'])),route_id:opt(str()),tanker_id:opt(str())});
+const routeId=reportedId('Exact owned navigation task ID from active_tasks.');
+const immediateRequirements={allOf:[
+  withoutFields('legs','replace_route_id','edit','loop'),
+  {properties:{movement_scope:{const:'unit'}}},
+  {if:{properties:{op:{const:'release_route'}}},then:{required:['route_id']},else:withoutFields('route_id')},
+  {if:{properties:{op:{const:'refuel'}}},then:{required:['tanker_id']},else:withoutFields('tanker_id')},
+]};
+const routeRequirements={required:['legs'],allOf:[
+  withoutFields('route_id','tanker_id'),
+  {if:{not:{required:['replace_route_id']}},then:{properties:{legs:{minItems:1}}}},
+  {if:{required:['edit']},then:{allOf:[withoutFields('replace_route_id'),{properties:{loop:{const:false}}}]}},
+  {if:{required:['loop'],properties:{loop:{const:true}}},then:{properties:{legs:{minItems:2,
+    items:{required:['point'],...withoutFields('attack','visual_track_id','finish')}}}}},
+]};
+export const waypointToolArgs=withInputChecks(obj({...unitArgs,movement_scope:opt(oneOf(movementScopes,{description:'Use formation on a leader; otherwise use the reported navigation_scope.'})),
+  replace_route_id:opt(routeId),edit:opt(obj({placement:oneOf(['before','after','replace']),leg_id:reportedId('Leg ID from waypoint_queue.',64)})),
+  legs:opt(arr(leg,{maxItems:8,description:'Route legs instead of op. An empty list requires replace_route_id.'})),loop:opt(bool()),
+  op:opt(oneOf(['return_to_base','cancel_rtb','return_to_station','release_route','refuel'],{description:'Immediate operation instead of legs.'})),
+  route_id:opt(routeId),tanker_id:opt(tankerId)}),
+  {if:{required:['op']},then:immediateRequirements,else:routeRequirements},
+);
 type RoutePlan=Static<typeof waypointToolArgs>&{legs:Leg[]};
 type Leg=Static<typeof leg>;
 type SingleLeg=Exclude<Leg,{sonobuoy_line:unknown}>;
@@ -69,8 +101,10 @@ export function routeCommand(s:Row,a:RoutePlan,roster?:string[]):NativeRouteBody
     if(i<expanded.length-1&&(leg.finish||'relative' in leg&&leg.relative.hold_station))throw Error('A recovery, station return or relative hold must be the final leg');
     if(leg.visual_track_id)track(leg.visual_track_id);
     if(leg.finish==='refuel'?!leg.tanker_id:leg.tanker_id!==undefined)throw Error('A planned refuel requires a tanker_id');
-    if('relative' in leg){if(leg.vertical)throw Error('This native relative waypoint does not set altitude or depth');
-      if(leg.relative.hold_station&&leg.finish)throw Error('A continuous hold has no arrival completion');return leg;}
+    if('relative' in leg){
+      if(leg.relative.hold_station&&Object.keys(arrival).some(field=>Object.hasOwn(leg,field)))throw Error('A continuous hold has no arrival completion');
+      return leg;
+    }
     const {attack,...rest}=leg;let payload:WireAttack|undefined;
     if(attack){
       if('area' in attack)payload={point:fix(attack.area),radius_nmi:attack.radius_nmi};

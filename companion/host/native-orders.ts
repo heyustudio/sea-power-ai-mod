@@ -1,11 +1,14 @@
-import {int,lit,obj,str,union,type Static} from '@earendil-works/pi-schema';
+import {int,lit,obj,union,type Static} from '@earendil-works/pi-schema';
 import {reportedContactPoint} from './contacts.ts';
 import {pointRef,resolvePoint,type Point} from './point-ref.ts';
+import {reportedId} from './tool-inputs.ts';
 import type {Row} from '../shared/replay.ts';
 
-const track=str(),weapon=str(),rounds=int({minimum:1,maximum:32});
+const track=reportedId('Track id with a current position_estimate.');
+const weapon=reportedId('Fitted weapon_id from this unit’s weapons.');
+const rounds=int({minimum:1,maximum:32,description:'Use 1 for one native gun firing window.'});
 export const targetOrder=union([
-  obj({op:lit('attack'),track_id:track}),
+  obj({op:lit('attack',{description:'Let Sea Power choose the weapon.'}),track_id:track}),
   obj({op:lit('engage_contact'),track_id:track,weapon_id:weapon,rounds}),
   obj({op:lit('engage_point'),destination:pointRef,weapon_id:weapon,rounds}),
 ]);

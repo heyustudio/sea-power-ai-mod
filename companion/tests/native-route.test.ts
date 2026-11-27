@@ -34,10 +34,10 @@ test('formation inspection reads current geometry without sending an order or ad
   const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
   fake.setResponses([
     ()=>call('read_player_changes',{}),
-    async()=>{await bridge.observation(frame(2,3));return call('formation',{op:'inspect',actor_id:'wing'});},
+    async()=>{await bridge.observation(frame(2,3));return call('formation',{action:{op:'inspect',actor_id:'wing'}});},
     ()=>call('read_player_changes',{since:1}),
-    ()=>call('formation',{op:'change_station',actor_id:'wing',link_id:'link',station}),
-    async()=>{await bridge.observation(frame(3,4));return call('formation',{op:'inspect',actor_id:'leader'});},
+    ()=>call('formation',{action:{op:'change_station',actor_id:'wing',link_id:'link',station}}),
+    async()=>{await bridge.observation(frame(3,4));return call('formation',{action:{op:'inspect',actor_id:'leader'}});},
     fauxAssistantMessage('Station inspected.'),
   ]);
   const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
@@ -93,7 +93,7 @@ test('intact formation receives native waypoint plans and separate immediate act
        }
        case 2:return tool('act',{action:{op:'set_doctrine',actor_id:'wing',link_id:'link',value:'free_air'}});
        case 3:return tool('plan',{op:'return_to_station',actor_id:'wing',link_id:'link'});
-       case 4:return tool('formation',{op:'set_formation_mode',actor_id:'leader',link_id:'link',mode:'synchronized'});
+       case 4:return tool('formation',{action:{op:'set_formation_mode',actor_id:'leader',link_id:'link',mode:'synchronized'}});
        case 5:return tool('plan',{op:'release_route',actor_id:'leader',link_id:'link',route_id:'route-1'});
        case 6:return tool('act',{action:{op:'formation_cease_fire',actor_id:'wing',link_id:'link'}});
        case 7:followerCeaseFireRejected=last?.role==='toolResult'&&last.isError;return tool('act',{action:{op:'cease_fire',actor_id:'wing',link_id:'link'}});
