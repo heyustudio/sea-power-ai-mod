@@ -18,21 +18,46 @@ const actions:Record<string,string>={
 };
 export function actionLabel(id:string){const key=id.replaceAll('-','_');return actions[key]??key.replaceAll('_',' ').replace(/^./,letter=>letter.toUpperCase());}
 
-export function toolTitle(row:Row,actorName?:string){
-  if(row.event!=='agent_tool')return;
-  const args=row.data?.requested,op=args?.op;
+function toolAction(row:Row){
+  const op=row.data?.requested?.op;
   const action=row.text==='formation'&&op==='inspect'?'inspect_formation':typeof op==='string'?op:row.text;
-  const who=actorName??row.actor_name??row.data?.actor_name??(args?.actor_id?'Unnamed unit':row.thread);
-  return sentMessageTitle(row)??`${who||'Unknown commander'} · ${typeof action==='string'&&action.trim()?actionLabel(action):'Unrecorded action'}`;
+  return typeof action==='string'&&action.trim()?actionLabel(action):'Unrecorded action';
 }
 
-export function orderTitle(c:Row,actorName?:string){
+export function toolTitle(row:Row,actorName?:string){
+  if(row.event!=='agent_tool')return;
+  const who=actorName??row.actor_name??row.data?.actor_name??(row.data?.requested?.actor_id?'Unnamed unit':row.thread);
+  return sentMessageTitle(row)??`${who||'Unknown commander'} · ${toolAction(row)}`;
+}
+
+export function reviewActivity(row:Row):{title:string;context?:string;events?:Row[]}|undefined{
+  if(row.event!=='agent_prompt')return;
+  const sender=row.data?.sender;
+  if(sender==='Recovery')return {title:'Recovery review'};
+  const events=Array.isArray(row.data?.triggering_events)?row.data.triggering_events as Row[]:[];
+  const scheduled=row.data?.review_interval_wall_s!=null||row.data?.review_interval_sim_s!=null||['Mission clock','Review clock'].includes(sender);
+  if(!events.length&&!scheduled&&sender!=='Game events')return;
+  return {title:scheduled?'Scheduled review':'Game events',context:events.length?`${events.length} ${events.length===1?'event':'events'}`:undefined,events};
+}
+
+export type ActivityCount={label:string;count:number;orderKey?:string};
+export function activityCounts(row:Row):ActivityCount[]|undefined{
+  if(row.event==='agent_tool'&&row.text!=='send_message')return [{label:toolAction(row),count:1}];
+  const review=reviewActivity(row);
+  if(!review)return;
+  const events=review.events?.length??0;
+  if(review.title==='Game events')return [{label:review.title,count:events||1}];
+  return [{label:review.title,count:1},...(events?[{label:'Game events',count:events}]:[])];
+}
+
+export function orderAction(c:Row){
   const setting=typeof c.setting_id==='string'?c.setting_id:undefined;
-  const action=c.kind===1?(c.route_loop?'Loop waypoints':Array.isArray(c.route_legs)?'Plan waypoints':c.relative_waypoint?'Set relative waypoint':'Set waypoint'):
+  return c.kind===1?(c.route_loop?'Loop waypoints':Array.isArray(c.route_legs)?'Plan waypoints':c.relative_waypoint?'Set relative waypoint':'Set waypoint'):
     c.kind===2?'Set speed':c.kind===3?'Release task':c.kind===4?c.track_id?'Engage estimated position':'Engage point':
       c.kind===5?contactOrderLabel(c):c.kind===6?'Hail contact':setting?actionLabel(setting):'Native order';
-  return `${actorName??'Unnamed unit'} · ${action}`;
 }
+
+export function orderTitle(c:Row,actorName?:string){return `${actorName??'Unnamed unit'} · ${orderAction(c)}`;}
 
 function contactOrderLabel(c:Row){
   if(c.track_id)return actionLabel(c.weapon_id?'engage_track':'attack_track');

@@ -1,69 +1,41 @@
 import {createEffect,createMemo,createSignal,For,Show,onCleanup,onMount} from 'solid-js';
 import type {ChatLine} from '../shared/chat.ts';
-import {chatActorLabel,peerMessageKey,promptKey,receivedPeerText,replyTitle,sentMessageTitle} from '../shared/chat.ts';
-import {activity,eventFact,reviewText,taskFeedColors} from './chat-display.ts';
+import {chatActorLabel,chatMessage,peerMessageKey,promptKey,receivedPeerText,replyTitle,sentMessageTitle,withoutPeerEchoes} from '../shared/chat.ts';
+import {activityCounts} from '../shared/feed-display.ts';
+import {activity,collapseActivity,taskFeedColors,type ChatItem} from './chat-display.ts';
 import type {TimeLabel} from '../shared/mission-clock.ts';
-import {ArrowUp,Check,Clock} from 'lucide-solid';
+import {ArrowUp} from 'lucide-solid';
 import {FeedTabs} from './FeedTabs.tsx';
-import {MessageBody,MessageText} from './MessageBody.tsx';
+import {MessageBody} from './MessageBody.tsx';
+import {ActivityRow,ChatRow,ReviewDetails,SentMessage} from './ChatFeed.tsx';
 
-export function FeedStatus(props:{value?:string}){
-  return <Show when={props.value&&props.value!=='not yet submitted'}><small class="feed-status">
-    <Show when={props.value==='queued'||props.value==='placed'} fallback={props.value}>
-      <span role="img" aria-label={props.value==='queued'?'Queued':'Placed'} title={props.value==='queued'?'Queued for delivery':'Placed in conversation'}>
-        <Show when={props.value==='queued'} fallback={<Check size={15} aria-hidden="true"/>}><Clock size={15} aria-hidden="true"/></Show>
-      </span>
-    </Show>
-  </small></Show>;
-}
+type FeedRowKey=string|ChatLine;
+type FeedRows={thread:string;items:Map<FeedRowKey,ChatItem<ChatLine>>;latestActivity?:FeedRowKey;incoming:Set<FeedRowKey>};
 
-export function ReviewDetails(props:{line:ChatLine;events:NonNullable<ReturnType<typeof activity>>['events'];timeLabel:TimeLabel}){
-  const message=createMemo(()=>reviewText(props.line.text));
-  const events=createMemo(()=>props.events?.map(eventFact)??[]);
-  return <>
-    <MessageText text={message().heading}/>
-    <Show when={events().length}><ul class="event-list"><For each={events()}>{event=><li>
-      <strong>{event.title}</strong>{event.subject?` · ${event.subject}`:''}{event.change?` · ${event.change}`:''}
-       <Show when={event.at!==undefined}><time title="Event time">{props.timeLabel(event.at!)}</time></Show>
-      <Show when={event.body}><p class="chat-text">{event.body}</p></Show>
-    </li>}</For></ul></Show>
-    <Show when={message().packet}>{packet=><details><summary>Formatted input</summary><pre>{JSON.stringify(packet(),null,2)}</pre></details>}</Show>
-    <details><summary>Original record</summary><pre>{JSON.stringify(props.line,null,2)}</pre></details>
-  </>;
-}
-
-export function SentMessage(props:{text?:string}){
-  return <div class="sent-message">
-    <Show when={props.text!==undefined} fallback={<p class="empty">Message text was not recorded.</p>}><MessageText text={props.text!}/></Show>
-  </div>;
-}
-
-function ChatRow(props:{line:ChatLine;color?:string;peerText?:string;promptSender?:string;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel}){
+function LiveRow(props:{line:ChatLine;color?:string;peerText?:string;promptSender?:string;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel}){
   const actorName=()=>props.line.data?.actor_name??props.actorNames.get(props.line.data?.requested?.actor_id??props.line.data?.actor_id);
-  const [open,setOpen]=createSignal(false),entry=createMemo(()=>activity(props.line,actorName()));
-  const label=()=>props.line.event==='agent_prompt'&&!entry()?`${chatActorLabel(props.line.data?.sender??'Unknown sender')} → ${props.line.thread}`:
+  const sent=()=>props.line.event==='agent_tool'&&props.line.text==='send_message';
+  const [open,setOpen]=createSignal(false),entry=createMemo(()=>sent()?undefined:activity(props.line,actorName()));
+  const label=()=>sent()?sentMessageTitle(props.line)??props.line.thread:props.line.event==='agent_prompt'&&!entry()?`${chatActorLabel(props.line.data?.sender??'Unknown sender')} → ${props.line.thread}`:
     props.line.event==='agent_reply'||props.line.event==='agent_partial'?replyTitle(props.line.thread,props.promptSender):props.line.thread;
   const status=()=>props.line.event==='agent_prompt'?props.line.data?.placement:
-    props.line.event==='agent_partial'?'Replying…':props.line.event==='agent_failure'?'Issue':undefined;
-  return <article class="chat-line" style={{'--task-ink':props.color}} classList={{'chat-activity':!!entry(),'chat-issue':props.line.event==='agent_failure','chat-input':props.line.event==='agent_prompt'&&!entry()}}>
-    <div class="chat-meta"><strong>{label()}</strong><FeedStatus value={status()}/><time>{props.timeLabel(props.line.simulation_s)}</time></div>
-    <Show when={entry()} fallback={<MessageBody line={props.line} actorNames={props.actorNames}/>}>{item=><details onToggle={e=>setOpen(e.currentTarget.open)}>
-      <summary>{sentMessageTitle(props.line)??item().title}<Show when={item().context}>{context=><small>{context()}</small>}</Show></summary>
-      <Show when={open()}>
-        <Show when={props.line.event==='agent_tool'} fallback={<ReviewDetails line={props.line} events={item().events} timeLabel={props.timeLabel}/>}>
-          <Show when={props.line.text==='send_message'&&typeof props.line.data?.to==='string'} fallback={
-            <Show when={props.line.data} fallback={<p class="empty">No details recorded.</p>}><pre>{JSON.stringify(props.line.data,null,2)}</pre></Show>}>
-            <SentMessage text={props.peerText}/>
-          </Show>
-        </Show>
-      </Show>
-    </details>}</Show>
-  </article>;
+    props.line.event==='agent_failure'?'Issue':undefined;
+  const toggle=()=>setOpen(value=>!value);
+  return <ChatRow label={label()} time={props.timeLabel(props.line.simulation_s)} color={props.color} status={status()}
+    issue={props.line.event==='agent_failure'} input={props.line.event==='agent_prompt'&&!entry()}
+    disclosure={entry()&&{title:entry()?.title,context:entry()?.context,open:open(),onToggle:toggle}}>
+    <Show when={entry()} fallback={<Show when={sent()} fallback={<MessageBody message={chatMessage(props.line,props.actorNames)} original={props.line.text}/>}>
+      <SentMessage text={props.peerText}/>
+    </Show>}>{item=><Show when={props.line.event==='agent_tool'} fallback={<ReviewDetails line={props.line} events={item().events} timeLabel={props.timeLabel}/>}>
+      <Show when={props.line.data} fallback={<p class="empty">No details recorded.</p>}><pre>{JSON.stringify(props.line.data,null,2)}</pre></Show>
+    </Show>}</Show>
+  </ChatRow>;
 }
 
 export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean;lines:ChatLine[];thread:string;onThread:(name:string)=>void;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel}){
   const [draft,setDraft]=createSignal(''),[sending,setSending]=createSignal(false),[error,setError]=createSignal('');
   const thread=()=>props.thread,[following,setFollowing]=createSignal(true);
+  let expandNewActivity=false;
   const prompts=createMemo(()=>{
     const peers=new Map<string,string>(),senders=new Map<string,string>();
     for(const line of props.lines)if(line.event==='agent_prompt'){
@@ -91,13 +63,25 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
   });
   const names=createMemo(()=>[...threads().keys()]);
   const colors=createMemo(()=>taskFeedColors(names(),props.opposing));
-  const lines=createMemo(()=>!thread()?props.lines.filter(line=>line.session===props.session):threads().get(thread())??[]);
+  const lines=createMemo(()=>thread()?threads().get(thread())??[]:
+    withoutPeerEchoes(props.lines.filter(line=>line.session===props.session),line=>line.event,peerMessageKey));
   const replying=()=>lines().some(line=>line.event==='agent_partial');
-  const rows=createMemo(()=>new Map(lines().map(line=>{
-    const id=line.data?.submission;
-    const role=line.event==='agent_prompt'?'prompt':['agent_partial','agent_reply','agent_failure'].includes(line.event)?'reply':undefined;
-    return [id!=null&&role?JSON.stringify([line.thread,role,id]):line.feed_id??line,line] as const;
-  })));
+  const rows=createMemo<FeedRows>(previous=>{
+    const tab=thread(),entries=collapseActivity(lines(),activityCounts).map(item=>{
+      const line=item.first,id=line.data?.submission;
+      const role=line.event==='agent_prompt'?'prompt':['agent_partial','agent_reply','agent_failure'].includes(line.event)?'reply':undefined;
+      return [id!=null&&role?JSON.stringify([line.thread,role,id]):line.feed_id??line,item] as const;
+    });
+    const prior=previous?.thread===tab?previous.items:undefined;
+    const latestActivity=entries.findLast(([,item])=>item.group)?.[0];
+    // History catch-up can append multiple summaries at once; a prefixed backfill is not live activity.
+    const newTail=prior?entries.slice(entries.findLastIndex(([key])=>prior.has(key))+1):[];
+    return {thread:tab,items:new Map(entries),latestActivity,incoming:new Set(newTail.map(([key])=>key))};
+  });
+  function row(line:()=>ChatLine){
+    return <LiveRow line={line()} timeLabel={props.timeLabel} color={colors().get(line().thread)} peerText={sentText(line())}
+      promptSender={promptSender(line())} actorNames={props.actorNames}/>;
+  }
   function pin(){if(!following())return;viewport.scrollTop=viewport.scrollHeight;pinnedTop=viewport.scrollTop;}
   function toLatest(){setFollowing(true);pin();}
   function trackScroll(){
@@ -142,14 +126,21 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
   return <section class="live-chat" aria-label="Commander messages">
     <div class="feed-bar">
       <FeedTabs threads={names()} active={thread()} colors={colors()} onChoose={showFeed}/>
-      <Show when={replying()}><small class="reply-state" role="status">Replying…</small></Show>
     </div>
     <div class="feed-body">
       <div class="feed-scroll" ref={viewport} classList={{following:following()}} onScroll={trackScroll} tabIndex={0} role="region" aria-label={`${thread()||'All'} feed`}>
         <div class="feed-content" ref={content} classList={{'all-feeds':!thread()}}><Show when={lines().length} fallback={<p class="empty">No messages in this feed yet.</p>}>
-           <For each={[...rows().keys()]}>{key=>{const line=()=>rows().get(key)!;return <ChatRow line={line()} timeLabel={props.timeLabel} color={colors().get(line().thread)} peerText={sentText(line())} promptSender={promptSender(line())}
-              actorNames={props.actorNames}/>;}}</For>
-        </Show></div>
+           <For each={[...rows().items.keys()]}>{key=>{
+             const item=()=>rows().items.get(key)!;
+             return <Show when={item().group} fallback={row(()=>item().first)}>{group=><ActivityRow group={group()} time={props.timeLabel(item().first.simulation_s)} colors={colors()}
+                initialOpen={expandNewActivity&&(key===rows().latestActivity||rows().incoming.has(key))}
+                onUserToggle={open=>{if(key===rows().latestActivity)expandNewActivity=open;}}>
+               <For each={group().records}>{line=>row(()=>line)}</For>
+             </ActivityRow>}</Show>;
+           }}</For>
+         </Show>
+          <Show when={replying()}><small class="reply-state" role="status">Replying…</small></Show>
+        </div>
       </div>
       <Show when={!following()}><button class="latest" type="button" onClick={()=>{viewport.focus({preventScroll:true});toLatest();}}>↓ Latest</button></Show>
     </div>

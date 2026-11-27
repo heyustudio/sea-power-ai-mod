@@ -1,6 +1,6 @@
 import type {ChatLine} from '../shared/chat.ts';
 import type {Row} from '../shared/replay.ts';
-import {receiptLabel,toolTitle} from '../shared/feed-display.ts';
+import {receiptLabel,reviewActivity,toolTitle,type ActivityCount} from '../shared/feed-display.ts';
 
 const taskPalette=['#96bcff','#b9a0ed','#98dbea','#a6a7ff','#bacddd','#78b5de'];
 const opponentPalette=['#ffaaa2','#df8baf','#e9a289','#f38c9a','#f0bab1','#e6a1a1'];
@@ -15,16 +15,36 @@ export function taskFeedColors(threads:Iterable<string>,opposing=false){
 function fact(...values:unknown[]){return values.find(v=>typeof v==='string'&&v.trim()) as string|undefined;}
 function words(key:string){return key.replaceAll('_',' ');}
 
-export function activity(line:ChatLine,actorName?:string){
+export function activity(line:ChatLine,actorName?:string):{title?:string;context?:string;events?:Row[]}|undefined{
   if(line.event==='agent_tool'){
     return {title:toolTitle(line,actorName),context:line.data?.native_receipt&&receiptLabel(line.data.native_receipt)};
   }
-  if(line.event!=='agent_prompt')return;
-  if(line.data?.sender==='Recovery')return {title:'Recovery review'};
-  const events=Array.isArray(line.data?.triggering_events)?line.data.triggering_events as Row[]:[];
-  const scheduled=line.data?.review_interval_wall_s!=null||line.data?.review_interval_sim_s!=null||['Mission clock','Review clock'].includes(line.data?.sender);
-  if(!events.length&&!scheduled&&line.data?.sender!=='Game events')return;
-  return {title:scheduled?'Scheduled review':'Game events',context:events.length?`${events.length} ${events.length===1?'event':'events'}`:undefined,events};
+  return reviewActivity(line);
+}
+
+export type ChatItem<T>={first:T;group?:{records:T[];names:Set<string>;counts:Map<string,number>}};
+export function collapseActivity<T extends {thread:string}>(records:readonly T[],counts:(record:T)=>ActivityCount[]|undefined,scene?:(record:T)=>number){
+  const items:ChatItem<T>[]=[];
+  const countedOrders=new Set<string>();
+  for(const record of records){
+    const labels=counts(record);
+    if(!labels?.length){items.push({first:record});continue;}
+    let tail=items.at(-1);
+    if(!tail?.group||scene?.(tail.first)!==scene?.(record)){
+      tail={first:record,group:{records:[],names:new Set(),counts:new Map()}};items.push(tail);
+      countedOrders.clear();
+    }
+    const group=tail.group!;
+    group.records.push(record);group.names.add(record.thread);
+    for(const {label,count,orderKey} of labels){
+      if(orderKey!==undefined){
+        if(countedOrders.has(orderKey))continue;
+        countedOrders.add(orderKey);
+      }
+      group.counts.set(label,(group.counts.get(label)??0)+count);
+    }
+  }
+  return items;
 }
 
 export function reviewText(text:string){

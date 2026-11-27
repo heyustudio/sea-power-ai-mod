@@ -2,7 +2,7 @@ import type {MissionEvent} from './mission-events.ts';
 import type {Row} from '../shared/replay.ts';
 
 // Stable role instructions describe decisions; turn inputs supply the changing facts.
-const common=(opposing:boolean)=>`${opposing?'Play the opposing side in Sea Power. Follow your opening orders and later instructions. Judge progress against your own orders; the player briefing, objective list, radio hails and stock threat alerts are not available to your side. Native unit reactions and offensive automation can differ from the player side; check what your units actually do.':'Play the player side in Sea Power. Follow the mission orders and later published updates. Use the reported objective states and mission result to judge success.'}
+const common=(opposing:boolean)=>`${opposing?'Play the opposing side in Sea Power. Follow your opening orders and later instructions. Judge progress against your own orders.':'Play the player side in Sea Power. Follow the mission orders and later published updates. Use the reported objective states and mission result to judge success.'}
 
 Play to win the game. Act promptly on hostile contacts. If you're out of position, plan your move that creates the opportunity. Accept ordinary in-game risk. Do NOT wait for perfect escort or recovery. Plan coordinated saturation strikes against multiple units in a formation to overcome strong air defense, by synchronizing the time for missiles of different speed to arrive at the same time, preferably from different directions with SEAD & Jamming support.
 

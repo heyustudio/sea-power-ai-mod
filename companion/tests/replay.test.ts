@@ -8,7 +8,7 @@ import { indexTrace, original, promptPlacementAt, snapshotPlot, at, nearest, log
 import { readAcmi, acmiPlot } from '../shared/acmi.ts';
 import {focusPlots} from '../shared/ownership.ts';
 import {linkRecordingSides,listRecordings,matchingTacview,recordedChat} from '../host/replay-files.ts';
-import {mergeChatHistory,type ChatLine} from '../shared/chat.ts';
+import {mergeChatHistory,peerMessageKey,withoutPeerEchoes,type ChatLine} from '../shared/chat.ts';
 import {unitInventory} from '../shared/unit-inventory.ts';
 import {trackMarker,trackOverlays} from '../web/track-overlays.ts';
 import type {Coord,Row} from '../shared/replay.ts';
@@ -48,6 +48,22 @@ test('recorded mission briefings belong to their scene and keep opening text rat
     8:{title:'Harbor survey',description:'Survey the harbor.',briefing:'Recorded side briefing.'},
   });
 });
+
+test('assignment messages use the unit names recorded in their own scene',async()=>{
+  const frame=(scene:number,sequence:number,name:string)=>({scene_generation:scene,snapshot_sequence:sequence,simulation_s:sequence,
+    own_units:[{actor_id:'actor-11',identity:{display_name:name}}]});
+  const assignment=(time:number)=>({event:'agent_prompt',thread:'Screen',simulation_s:time,data:{sender:'Theater'},
+    text:JSON.stringify({from:'Theater',assignment:{name:'Screen',actors:['actor-11','unrecorded']}})});
+  const rows=[frame(1,1,'Tarbox 1-1'),assignment(2),frame(1,3,'Tarbox 2-1'),frame(2,4,'Patrol 1'),assignment(5)];
+  const blob=new Blob(rows.map(row=>JSON.stringify(row)+'\n')),{marks}=await indexTrace(blob);
+  assert.deepEqual(marks.map(mark=>mark.message?.assignmentUnits),[['Tarbox 1-1','unrecorded'],['Patrol 1','unrecorded']]);
+  assert.deepEqual(await original(blob,marks[0]),rows[1]);
+  const packet=JSON.parse(assignment(2).text);
+  packet.battlefield_baseline={state:{units:{'actor-11':{name:'Tarbox 3-1'}}}};
+  const cropped=await indexTrace(new Blob([JSON.stringify({...rows[1],text:JSON.stringify(packet)})]));
+  assert.deepEqual(cropped.marks[0].message?.assignmentUnits,['Tarbox 3-1','unrecorded']);
+});
+
 test('replay seeks prompt placement by session, thread and submission without changing the original row',async t=>{
   const prompt={event:'agent_prompt',session:'match-a',thread:'Theater',text:'Inspect the harbor.',simulation_s:12,data:{submission:7,sender:'Operator',placement:'queued'}};
   const update={...prompt,event:'agent_prompt_status',text:'',data:{submission:7,placement:'placed'}};
@@ -92,7 +108,7 @@ test('native feedback stays with its named order and tool calls use the acting u
   assert.deepEqual(await original(blob,marks[0].updates![1]),completed);
 });
 
-test('sender receipts display their message or recover it from the exact recipient prompt in older replays',async()=>{
+test('only the exact sender echo is hidden in the combined feed; both records remain available',async()=>{
   const receipt={event:'agent_tool',session:'s',thread:'Theater',text:'send_message',simulation_s:2,data:{to:'Survey',submission:4}};
   const incoming={event:'agent_prompt',session:'s',thread:'Survey',text:'From Theater: Check the harbor.\nReport back.',simulation_s:3,data:{sender:'Theater',submission:4}};
   const rows=[receipt,{...receipt,data:{...receipt.data,submission:5,message:'New recording'}},{...receipt,session:'other'},
@@ -100,6 +116,9 @@ test('sender receipts display their message or recover it from the exact recipie
   const blob=new Blob(rows.map(r=>JSON.stringify(r)+'\n')),{marks}=await indexTrace(blob);
   const receipts=marks.filter(m=>m.kind==='agent_tool');
   assert.deepEqual(receipts.map(m=>m.peerText),['Check the harbor.\nReport back.','New recording',undefined]);
+  assert.deepEqual(withoutPeerEchoes(rows,row=>row.event,peerMessageKey),rows.slice(1));
+  assert.deepEqual(withoutPeerEchoes(marks,mark=>mark.kind,mark=>mark.peerKey),marks.slice(1));
+  assert.equal(marks.at(-1)?.message?.text,'Check the harbor.\nReport back.');
   assert.deepEqual(await original(blob,receipts[0]),receipt);
   assert.deepEqual(await original(blob,marks.at(-1)!),incoming);
 });
