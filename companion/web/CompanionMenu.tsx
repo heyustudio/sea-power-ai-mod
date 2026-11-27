@@ -1,6 +1,6 @@
 import {createSignal,Show} from 'solid-js';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
-import {MoreHorizontalIcon, ReloadIcon, StopIcon} from '@hugeicons/core-free-icons';
+import {CheckmarkSquare02Icon, MoreHorizontalIcon, ReloadIcon, SquareIcon, StopIcon} from '@hugeicons/core-free-icons';
 
 async function waitForReplacement(instance:string){
   const deadline=performance.now()+20000;
@@ -15,9 +15,18 @@ async function waitForReplacement(instance:string){
   throw Error('The companion did not come back in time. Reopen it from the launcher if needed.');
 }
 
-export function CompanionMenu(props:{onStop:()=>void}){
+export function CompanionMenu(props:{autoExit?:boolean;onStop:()=>void}){
   let menu!:HTMLDivElement;
   const [busy,setBusy]=createSignal(false),[notice,setNotice]=createSignal(''),[error,setError]=createSignal(false);
+  const [saving,setSaving]=createSignal(false);
+  async function toggleAutoExit(){
+    if(props.autoExit===undefined||saving())return;
+    setSaving(true);setNotice('');
+    try{
+      const r=await fetch('/api/auto-exit',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:!props.autoExit})});
+      if(!r.ok)throw Error();
+    }catch{setError(true);setNotice('Could not save auto-exit on completion.');}finally{setSaving(false);}
+  }
   async function act(action:'restart'|'stop'){
     setBusy(true);setError(false);setNotice(action==='restart'?'Restarting companion…':'Stopping companion…');menu.hidePopover();
     try{
@@ -32,6 +41,8 @@ export function CompanionMenu(props:{onStop:()=>void}){
   return <>
     <button class="icon-button menu-toggle" type="button" title="Companion menu" aria-label="Companion menu" popovertarget="companion-menu" disabled={busy()}><HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true"/></button>
     <div id="companion-menu" class="companion-menu" popover="auto" ref={menu}>
+      <button type="button" aria-pressed={props.autoExit===true} disabled={props.autoExit===undefined||saving()} onClick={()=>void toggleAutoExit()}
+        title="Quit Sea Power after victory or defeat and leave the companion running"><HugeiconsIcon icon={props.autoExit?CheckmarkSquare02Icon:SquareIcon} aria-hidden="true"/>Auto-exit on completion</button>
       <button type="button" onClick={()=>void act('restart')}><HugeiconsIcon icon={ReloadIcon} aria-hidden="true"/>Restart</button>
       <button type="button" onClick={()=>void act('stop')}><HugeiconsIcon icon={StopIcon} aria-hidden="true"/>Stop</button>
     </div>

@@ -137,6 +137,7 @@ function Workspace(props:{onStop:()=>void}){
     try{const r=await fetch('/api/cinematic',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});if(!r.ok)throw Error();}
     catch{setFilmError('Could not save cinematic mode.');}finally{setSavingFilm(false);}}
   const [playEnabled,setPlayEnabled]=createSignal<boolean>(),[savingPlay,setSavingPlay]=createSignal(false),[playError,setPlayError]=createSignal('');
+  const [autoExit,setAutoExit]=createSignal<boolean>();
   let playEpoch=-1;
   function applyPlay({enabled,epoch}:{enabled:boolean;epoch:number}){if(epoch>=playEpoch){playEpoch=epoch;setPlayEnabled(enabled);}}
   async function setPlay(enabled:boolean){setSavingPlay(true);setPlayError('');try{const r=await fetch('/api/play',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});if(!r.ok)throw Error();applyPlay(await r.json());}catch{setPlayError('Could not change AI Commander mode.');}finally{setSavingPlay(false);}}
@@ -245,6 +246,7 @@ function Workspace(props:{onStop:()=>void}){
     events.addEventListener('cinematic',e=>setFilm(JSON.parse(e.data)));
     events.onopen=()=>{playEpoch=-1;};
     events.addEventListener('play_mode',e=>applyPlay(JSON.parse(e.data)));
+    events.addEventListener('auto_exit',e=>setAutoExit(JSON.parse(e.data).enabled===true));
     events.addEventListener('opponent_state',e=>batch(()=>opponentState(JSON.parse(e.data))));
     events.addEventListener('opponent_snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{opponentState(state);setOpponentSnapshot(snapshot);setOpponentMotions(motions);setOpponentLosses(losses??[]);});});
     events.addEventListener('opponent_chat_history',e=>setOpponentChat(lines=>mergeChatHistory(lines,JSON.parse(e.data))));
@@ -300,7 +302,7 @@ function Workspace(props:{onStop:()=>void}){
       <Show when={viewSnapshot()}>{n=><div class="session-clock"><ClockButton text={liveTime(n().simulation_s)} mode={liveMode()} modes={liveModes()} onChange={changeClock}/><span>{Number(n().simulation_rate.toFixed(2))}×</span></div>}</Show>
       <span class="phase" role="status" classList={{'phase-live':!streamDown()&&live().phase==='live','phase-held':streamDown()||['paused','disconnected'].includes(live().phase)}}>{streamDown()?'Companion offline':reconnecting()&&disconnected()?'Reconnecting':phaseLabel[live().phase]}</span></Show>
       <Show when={!referencePage()&&!showSetup()}><IconButton class="map-toggle" controls="mission-map" label="Show map" pressed={mapShown()} onClick={toggleMap}><HugeiconsIcon icon={MapIcon} aria-hidden="true"/></IconButton></Show>
-      <CompanionMenu onStop={props.onStop}/></div>
+      <CompanionMenu autoExit={streamDown()?undefined:autoExit()} onStop={props.onStop}/></div>
   </header>
    <section class="desk" classList={{'chat-only':!showMap()}} style={{'--feed-width':feedWidth()===undefined?undefined:`${feedWidth()}%`}}><div class="ocean" id="mission-map" hidden={!showMap()}>
     <div ref={node} class="chart"/>

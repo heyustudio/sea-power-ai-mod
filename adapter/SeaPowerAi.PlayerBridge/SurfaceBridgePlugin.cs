@@ -15,12 +15,12 @@ using SeaPowerAi.Contracts;
 
 namespace SeaPowerAi.PlayerBridge;
 
-/// <summary>Separately armed independent-surface bridge. No model, auto install/load/exit, AI gates or speed commands.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.13.0")]
+/// <summary>Player and opposing-side bridge, with opt-in companion controls.</summary>
+[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.13.1")]
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     // Keep in sync with companion/host/live.ts when changing the live bridge contract.
-    private const string CompanionBridgeRevision="companion-5";
+    private const string CompanionBridgeRevision="companion-6";
     private readonly Stopwatch lifetime=new Stopwatch();
     private readonly ManualResetEvent gameClosing=new ManualResetEvent(false);
     private int commandActors=1;
@@ -72,6 +72,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public double Deadline,NextTick,NextCommandTick,NextDrain;
         public volatile bool StopRequested;
         public volatile bool PlayerMode;
+        public volatile bool AutoExitOnCompletion;
         public bool PublishedPause;
         public volatile string? WorkerStopReason;
         public bool Selected,Drained,CleanupConfirmed;
@@ -146,9 +147,12 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             if(playerLink!=null)playerLink.PublishedPause=false;if(opposingLink!=null)opposingLink.PublishedPause=false;}
         TickLink(playerLink);
         TickLink(opposingLink);
-        menu?.Briefings.Tick(lifetime.Elapsed.TotalSeconds);
-        // The first capture attempt installs the hooks even when the game is still at the menu.
-        if(menu!=null)scenario?.Tick(menu,opposingLink is {Drained:false,StopReason:null,WorkerStopReason:null,NextTick:>0});
+        if(menu!=null){
+            double now=lifetime.Elapsed.TotalSeconds;
+            menu.Briefings.Tick(now);menu.AutoExit.Tick(now);
+            // The first capture attempt installs the hooks even when the game is still at the menu.
+            scenario?.Tick(menu,opposingLink is {Drained:false,StopReason:null,WorkerStopReason:null,NextTick:>0});
+        }
     }
     private void TickLink(Link? link)
     {
@@ -313,7 +317,9 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             if (hash!=NativePlayerObservationSource.SupportedAssemblySha256 || game.ManifestModule.ModuleVersionId.ToString("D")!=NativePlayerObservationSource.SupportedModuleVersionId)
                 throw new InvalidDataException("unsupported_surface_assembly");
             if(companionRoot!=null){linkDirectory=Path.Combine(companionRoot,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(linkDirectory);
-                preview=new CompanionPreview(game,linkDirectory,BeforeMissionUnload,AfterMissionUnload,()=>player.Active is {PlayerMode:true,Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null});
+                preview=new CompanionPreview(game,linkDirectory,BeforeMissionUnload,AfterMissionUnload,
+                    ()=>player.Active is {PlayerMode:true,Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null},
+                    ()=>player.Active is {AutoExitOnCompletion:true,Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null});
                 string opponentDirectory=Path.Combine(linkDirectory,"opponent");Directory.CreateDirectory(opponentDirectory);
                 new Thread(()=>RunOffers(game,opponent,opponentDirectory,Attach.Automatic)) {IsBackground=true,Name="SeaPowerAi.OpponentBridge.Worker"}.Start();
                 try{scenario=CompanionScenario.Read(companionRoot,Paths.GameRootPath);}catch(Exception e) when(!(e is OutOfMemoryException)){Logger.LogWarning("companion_scenario_ticket_unavailable");}}
@@ -429,7 +435,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             phase="authenticated_transport_start";
             try {publisher=new SurfaceBridgePublisher(port,key,link.Broker,()=>lifetime.ElapsedMilliseconds,
                  link.Reference==null&&link.EngagementRange==null&&!link.Navigation.HasTerrainMap?null:new Action<ReferenceRequest>(request=>Interlocked.CompareExchange(ref link.ReferencePending,request,null)),link.Navigation.HasTerrainMap,link.EngagementRange!=null,
-                 companionRoot!=null&&!channel.Opposing?new Action<bool>(enabled=>link.PlayerMode=enabled):null);}
+                  companionRoot!=null&&!channel.Opposing?new Action<bool,bool>((commander,autoExit)=>{link.PlayerMode=commander;link.AutoExitOnCompletion=autoExit;}):null);}
             finally {Array.Clear(key,0,key.Length);}
             if (gameClosing.WaitOne(0)) return Attach.Stop;
             channel.Active=link;published=true;phase="capture_transport";

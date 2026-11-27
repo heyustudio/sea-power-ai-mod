@@ -73,6 +73,28 @@ async function liveEvents(origin:string){
   }};
 }
 
+test('auto-exit is opt-in, shared across tabs, and persists independently of the player commander', {timeout:15000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'companion-auto-exit-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  await writeFile(join(dir,'play-mode.json'),'{"enabled":false}'); // Existing installation.
+  const putExit=(origin:string,enabled:unknown,from=origin)=>fetch(origin+'/api/auto-exit',{method:'PUT',headers:{Origin:from,'Content-Type':'application/json'},body:JSON.stringify({enabled})});
+  await withHost(dir,async origin=>{
+    const tabs=await Promise.all([liveEvents(origin),liveEvents(origin)]);
+    try{
+      for(const tab of tabs)assert.deepEqual(await tab.take('auto_exit'),{enabled:false});
+      assert.equal((await putExit(origin,true,'https://unrelated.invalid')).status,403);
+      assert.equal((await putExit(origin,'false')).status,400);
+      const saved=await Promise.all([putExit(origin,true),putMode(origin,true)]);
+      assert.ok(saved.every(r=>r.ok));
+      for(const tab of tabs)assert.deepEqual(await tab.take('auto_exit'),{enabled:true});
+    }finally{await Promise.all(tabs.map(tab=>tab.close()));}
+  });
+  await withHost(dir,async origin=>{
+    const settings=async()=>(await (await fetch(origin+'/api/settings')).json());
+    const before=await settings();assert.equal(before.autoExitOnCompletion,true);assert.equal(before.playEnabled,true);
+    assert.ok((await putExit(origin,false)).ok);assert.deepEqual(await settings(),{...before,autoExitOnCompletion:false});
+  });
+});
+
 test('a saved-off host offers an indefinite bridge, records a running match, and publishes live toggles', {timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'companion-play-live-'));t.after(()=>rm(dir,{recursive:true,force:true}));
   const game=join(dir,'game'),rendezvous=fixtureRendezvous(game),ticket='b'.repeat(32),offer=join(rendezvous,'request-'+ticket);
