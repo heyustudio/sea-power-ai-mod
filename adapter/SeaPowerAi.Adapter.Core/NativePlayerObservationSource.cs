@@ -315,7 +315,7 @@ public sealed class NativePlayerObservationSource
     internal bool IsCurrentTerrainScene(long scene)=>scene==generation && SceneReady(ControlledSide);
     public string? CinemaActorId(object actor)=>CurrentOwnActorId(actor);
     public string? CinemaTrackId(object? vehicle)=>AdmittedTrackId(vehicle);
-    // Presentation receives the map entry; only the game's normal selection handler resolves its 3D subject.
+    // Presentation receives the admitted map entry; only the camera resolves its native 3D subject.
     public object? CameraSubject(long scene,string id)
     {
         if(!id.StartsWith("track-",StringComparison.Ordinal))return ResolveControlledActor(scene,id);
