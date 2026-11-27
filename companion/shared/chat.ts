@@ -43,7 +43,7 @@ export function withoutPeerEchoes<T>(records:readonly T[],kind:(record:T)=>strin
   return records.filter(record=>kind(record)!=='agent_tool'||!received.has(keyFor(record)??''));
 }
 
-type StructuredPrompt={kind:'assignment';order?:string;actors?:string[]}|{kind:'analysis';question:string;result:string};
+type StructuredPrompt={kind:'assignment';order?:string;actors?:string[];reportedNames?:Map<string,string>}|{kind:'analysis';question:string;result:string};
 
 /** Recognize host-authored packets, not arbitrary JSON written by a player or commander. */
 export function structuredPrompt(row:Row):StructuredPrompt|undefined{
@@ -55,7 +55,14 @@ export function structuredPrompt(row:Row):StructuredPrompt|undefined{
     if(typeof assignment?.name!=='string')return;
     const order=typeof assignment.order==='string'?assignment.order:undefined;
     const actors=Array.isArray(assignment.actors)&&assignment.actors.every((actor:unknown)=>typeof actor==='string')?assignment.actors:undefined;
-    if(order!==undefined||actors!==undefined)return {kind:'assignment',order,actors};
+    if(order!==undefined||actors!==undefined){
+      const reportedNames=new Map<string,string>();
+      for(const id of actors??[]){
+        const name=packet.battlefield_baseline?.state?.units?.[id]?.name;
+        if(typeof name==='string'&&name.trim())reportedNames.set(id,name);
+      }
+      return {kind:'assignment',order,actors,...(reportedNames.size?{reportedNames}:{})};
+    }
   }
   if(sender==='Analysis worker'&&(typeof packet.job_id==='string'||Number.isSafeInteger(packet.job_id))&&typeof packet.question==='string'&&typeof packet.result==='string')
     return {kind:'analysis',question:packet.question,result:packet.result};
@@ -63,7 +70,7 @@ export function structuredPrompt(row:Row):StructuredPrompt|undefined{
 
 export type ChatMessage={text?:string;packet?:StructuredPrompt;assignmentUnits?:string[];modelStatus?:string};
 export function chatMessage(row:Row,actorNames?:ReadonlyMap<string,string>,packet=structuredPrompt(row)):ChatMessage{
-  if(packet)return {packet,assignmentUnits:packet.kind==='assignment'?packet.actors?.map(id=>actorNames?.get(id)??id):undefined};
+  if(packet)return {packet,assignmentUnits:packet.kind==='assignment'?packet.actors?.map(id=>packet.reportedNames?.get(id)??actorNames?.get(id)??id):undefined};
   const text=row.event==='agent_prompt'&&peerMessageKey(row)?receivedPeerText(row):row.text;
   return {text:typeof text==='string'?text:undefined,
     modelStatus:row.event==='agent_status'&&row.data?`Attempt ${row.data.attempt} · ${Math.round(row.data.wall_elapsed_ms/1000)} s elapsed · simulation ${Number(row.data.source_simulation_s).toFixed(1)} s at request`:undefined};

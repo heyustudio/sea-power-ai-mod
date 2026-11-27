@@ -58,6 +58,10 @@ test('assignment messages use the unit names recorded in their own scene',async(
   const blob=new Blob(rows.map(row=>JSON.stringify(row)+'\n')),{marks}=await indexTrace(blob);
   assert.deepEqual(marks.map(mark=>mark.message?.assignmentUnits),[['Tarbox 1-1','unrecorded'],['Patrol 1','unrecorded']]);
   assert.deepEqual(await original(blob,marks[0]),rows[1]);
+  const packet=JSON.parse(assignment(2).text);
+  packet.battlefield_baseline={state:{units:{'actor-11':{name:'Tarbox 3-1'}}}};
+  const cropped=await indexTrace(new Blob([JSON.stringify({...rows[1],text:JSON.stringify(packet)})]));
+  assert.deepEqual(cropped.marks[0].message?.assignmentUnits,['Tarbox 3-1','unrecorded']);
 });
 
 test('replay seeks prompt placement by session, thread and submission without changing the original row',async t=>{

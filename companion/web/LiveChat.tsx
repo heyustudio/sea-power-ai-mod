@@ -2,12 +2,15 @@ import {createEffect,createMemo,createSignal,For,Show,onCleanup,onMount} from 's
 import type {ChatLine} from '../shared/chat.ts';
 import {chatActorLabel,chatMessage,peerMessageKey,promptKey,receivedPeerText,replyTitle,sentMessageTitle,withoutPeerEchoes} from '../shared/chat.ts';
 import {activityCounts} from '../shared/feed-display.ts';
-import {activity,collapseActivity,taskFeedColors} from './chat-display.ts';
+import {activity,collapseActivity,taskFeedColors,type ChatItem} from './chat-display.ts';
 import type {TimeLabel} from '../shared/mission-clock.ts';
 import {ArrowUp} from 'lucide-solid';
 import {FeedTabs} from './FeedTabs.tsx';
 import {MessageBody} from './MessageBody.tsx';
 import {ActivityRow,ChatRow,ReviewDetails,SentMessage} from './ChatFeed.tsx';
+
+type FeedRowKey=string|ChatLine;
+type FeedRows={thread:string;items:Map<FeedRowKey,ChatItem<ChatLine>>;latestActivity?:FeedRowKey;incoming:Set<FeedRowKey>};
 
 function LiveRow(props:{line:ChatLine;color?:string;peerText?:string;promptSender?:string;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel}){
   const actorName=()=>props.line.data?.actor_name??props.actorNames.get(props.line.data?.requested?.actor_id??props.line.data?.actor_id);
@@ -63,13 +66,18 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
   const lines=createMemo(()=>thread()?threads().get(thread())??[]:
     withoutPeerEchoes(props.lines.filter(line=>line.session===props.session),line=>line.event,peerMessageKey));
   const replying=()=>lines().some(line=>line.event==='agent_partial');
-  const rows=createMemo(()=>new Map(collapseActivity(lines(),activityCounts).map(item=>{
-    const line=item.first;
-    const id=line.data?.submission;
-    const role=line.event==='agent_prompt'?'prompt':['agent_partial','agent_reply','agent_failure'].includes(line.event)?'reply':undefined;
-    return [id!=null&&role?JSON.stringify([line.thread,role,id]):line.feed_id??line,item] as const;
-  })));
-  const latestActivity=createMemo(()=>[...rows()].findLast(([,item])=>item.group)?.[0]);
+  const rows=createMemo<FeedRows>(previous=>{
+    const tab=thread(),entries=collapseActivity(lines(),activityCounts).map(item=>{
+      const line=item.first,id=line.data?.submission;
+      const role=line.event==='agent_prompt'?'prompt':['agent_partial','agent_reply','agent_failure'].includes(line.event)?'reply':undefined;
+      return [id!=null&&role?JSON.stringify([line.thread,role,id]):line.feed_id??line,item] as const;
+    });
+    const prior=previous?.thread===tab?previous.items:undefined;
+    const latestActivity=entries.findLast(([,item])=>item.group)?.[0];
+    // History catch-up can append multiple summaries at once; a prefixed backfill is not live activity.
+    const newTail=prior?entries.slice(entries.findLastIndex(([key])=>prior.has(key))+1):[];
+    return {thread:tab,items:new Map(entries),latestActivity,incoming:new Set(newTail.map(([key])=>key))};
+  });
   function row(line:()=>ChatLine){
     return <LiveRow line={line()} timeLabel={props.timeLabel} color={colors().get(line().thread)} peerText={sentText(line())}
       promptSender={promptSender(line())} actorNames={props.actorNames}/>;
@@ -122,10 +130,11 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
     <div class="feed-body">
       <div class="feed-scroll" ref={viewport} classList={{following:following()}} onScroll={trackScroll} tabIndex={0} role="region" aria-label={`${thread()||'All'} feed`}>
         <div class="feed-content" ref={content} classList={{'all-feeds':!thread()}}><Show when={lines().length} fallback={<p class="empty">No messages in this feed yet.</p>}>
-           <For each={[...rows().keys()]}>{key=>{
-             const item=()=>rows().get(key)!;
+           <For each={[...rows().items.keys()]}>{key=>{
+             const item=()=>rows().items.get(key)!;
              return <Show when={item().group} fallback={row(()=>item().first)}>{group=><ActivityRow group={group()} time={props.timeLabel(item().first.simulation_s)} colors={colors()}
-               initialOpen={expandNewActivity&&key===latestActivity()} onUserToggle={open=>{if(key===latestActivity())expandNewActivity=open;}}>
+                initialOpen={expandNewActivity&&(key===rows().latestActivity||rows().incoming.has(key))}
+                onUserToggle={open=>{if(key===rows().latestActivity)expandNewActivity=open;}}>
                <For each={group().records}>{line=>row(()=>line)}</For>
              </ActivityRow>}</Show>;
            }}</For>
