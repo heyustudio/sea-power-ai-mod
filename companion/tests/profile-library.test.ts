@@ -31,3 +31,18 @@ test('migrate single-team and per-side files; preserve unavailable choices, assi
   assert.deepEqual(freezeProfiles(dir,'next',assignedProfile(store.value,'player').settings),defaults);
   assert.equal(JSON.parse(await readFile(path,'utf8')).assigned.opponent,profile.id);
 });
+
+test('apply a custom profile to both sides atomically; deleting it replaces only its assignments',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'commander-apply-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const store=await profileLibrary(dir),profile={id:crypto.randomUUID(),name:'Both teams',settings:defaults};
+  await store.change({revision:0,profile,sides:['player','opponent']});
+  assert.equal(store.value.revision,1);
+  assert.deepEqual(store.value.assigned,{player:profile.id,opponent:profile.id});
+  await assert.rejects(store.change({revision:0,deleteId:profile.id}),/Reload/);
+  await assert.rejects(store.change({revision:1,deleteId:'balanced'}),/custom profile/);
+  await store.change({revision:1,id:'economy',sides:['opponent']});
+  await store.change({revision:2,deleteId:profile.id});
+  const persisted=(await profileLibrary(dir)).value;
+  assert.deepEqual(persisted.assigned,{player:'balanced',opponent:'economy'});
+  assert.equal(findProfile(persisted,profile.id),undefined);
+});

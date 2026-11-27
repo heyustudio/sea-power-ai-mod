@@ -1,6 +1,7 @@
 import { batch, createEffect, createMemo, createSignal, For, Show, onCleanup, onMount } from 'solid-js';
 import { render } from 'solid-js/web';
-import {Map as MapIcon, Maximize, Minimize, Focus, CircleHelp, Play, Pause, ChevronLeft, ChevronRight, ArrowLeft, FileUp} from 'lucide-solid';
+import {HugeiconsIcon} from '@hugeicons/solid-js';
+import {MapIcon, FullScreenIcon, SquareArrowShrink01Icon, FocusIcon, HelpCircleIcon, PlayIcon, PauseIcon, ArrowLeft01Icon, ArrowRight01Icon, ArrowLeft02Icon, FileUploadIcon} from '@hugeicons/core-free-icons';
 import { chart } from './chart.ts';
 import { listMatches, saveMatch, type MatchFiles } from './library.ts';
 import type { Mark, Plot, Row, SavedRecording, Trace } from '../shared/replay.ts';
@@ -30,7 +31,7 @@ import {TrackCard} from './TrackCard.tsx';
 import type {DisplayMotion} from '../shared/contact-motion.ts';
 import {unitInventory,type UnitInventory} from '../shared/unit-inventory.ts';
 
-const pages=[['live','Live'],['replays','Replays'],['commanders','Commanders'],['catalog','Catalog']] as const;
+const pages=[['live','Play'],['replays','Replays'],['commanders','Commanders'],['catalog','Catalog']] as const;
 const clockKey='sea-power.clock-mode';
 type Page=typeof pages[number][0];
 const phaseLabel={waiting:'Waiting for game',menu:'Game menu',selected:'Scenario selected',briefing:'Briefing',live:'Live',paused:'Paused',disconnected:'Disconnected'};
@@ -50,7 +51,7 @@ const speeds=[1,2,3,5,10];
 function SymbolKey(props:{side:CommanderSide;truth:boolean}){
   const examples=[['surface','friendly'],['surface','hostile'],['aircraft','hostile'],['helicopter','friendly'],['submarine','unknown'],['land','neutral'],['missile','hostile'],['torpedo','friendly'],['unknown','unknown']] as const;
   const own=()=>sideAffiliation(props.side);
-  return <details class="symbol-key"><summary class="icon-button" aria-label="NTDS symbols" title="NTDS symbols"><CircleHelp aria-hidden="true"/></summary>
+  return <details class="symbol-key"><summary class="icon-button" aria-label="NTDS symbols" title="NTDS symbols"><HugeiconsIcon icon={HelpCircleIcon} aria-hidden="true"/></summary>
     <div class="symbol-panel"><strong>{props.truth?'NTDS symbols · Tacview':'NTDS symbols'}</strong><For each={examples}>{e=><div><i aria-hidden="true" style={{color:colors[e[1]]}}>{ntdsGlyph(e[0],e[1])}</i>{symbolLabel(e[1],props.truth)} · {e[0]==='unknown'?'class unknown':e[0]}</div>}</For>
       <Show when={!props.truth}><div><i aria-hidden="true" style={{color:colors[own()]}}>{ntdsGlyph('surface',own(),undefined,true)}</i>Own surface formation leader</div>
         <div><i aria-hidden="true" style={{color:destroyedColor}}>{ntdsGlyph('surface',own())}</i>Confirmed destroyed</div></Show>
@@ -294,11 +295,11 @@ function Workspace(props:{onStop:()=>void}){
     <nav aria-label="Workspace"><For each={pages}>{([key,label])=><button aria-current={page()===key?'page':undefined} classList={{active:page()===key}} onClick={()=>navigate(key)}>{label}</button>}</For></nav>
     <div class="topbar-actions">
       <Show when={showSetup()&&browsingScenarios()&&!chooseBeforeGame()}><button type="button" class="label-button live-return"
-        aria-label="Return to live feed" title="Return to live feed" onClick={()=>setBrowsingScenarios(false)}><ArrowLeft aria-hidden="true"/><span>Return to live feed</span></button></Show>
+        aria-label="Return to live feed" title="Return to live feed" onClick={()=>setBrowsingScenarios(false)}><HugeiconsIcon icon={ArrowLeft02Icon} aria-hidden="true"/><span>Return to live feed</span></button></Show>
       <Show when={page()==='live'&&!showSetup()}>
       <Show when={viewSnapshot()}>{n=><div class="session-clock"><ClockButton text={liveTime(n().simulation_s)} mode={liveMode()} modes={liveModes()} onChange={changeClock}/><span>{Number(n().simulation_rate.toFixed(2))}×</span></div>}</Show>
       <span class="phase" role="status" classList={{'phase-live':!streamDown()&&live().phase==='live','phase-held':streamDown()||['paused','disconnected'].includes(live().phase)}}>{streamDown()?'Companion offline':reconnecting()&&disconnected()?'Reconnecting':phaseLabel[live().phase]}</span></Show>
-      <Show when={!referencePage()&&!showSetup()}><IconButton class="map-toggle" controls="mission-map" label="Show map" pressed={mapShown()} onClick={toggleMap}><MapIcon/></IconButton></Show>
+      <Show when={!referencePage()&&!showSetup()}><IconButton class="map-toggle" controls="mission-map" label="Show map" pressed={mapShown()} onClick={toggleMap}><HugeiconsIcon icon={MapIcon} aria-hidden="true"/></IconButton></Show>
       <CompanionMenu onStop={props.onStop}/></div>
   </header>
    <section class="desk" classList={{'chat-only':!showMap()}} style={{'--feed-width':feedWidth()===undefined?undefined:`${feedWidth()}%`}}><div class="ocean" id="mission-map" hidden={!showMap()}>
@@ -307,8 +308,8 @@ function Workspace(props:{onStop:()=>void}){
        <div class="mapbar"><Show when={match()&&counts()[0]>0&&counts()[1]>0}><div class="map-sources" role="group" aria-label="Map source">
         <button aria-pressed={source()==='snapshot'} classList={{active:source()==='snapshot'}} onClick={()=>{setObject('');setSource('snapshot');}}>Snapshot</button>
         <button aria-pressed={source()==='tacview'} classList={{active:source()==='tacview'}} onClick={()=>{setObject('');setSource('tacview');}}>Tacview</button>
-      </div></Show><IconButton label="Fit tracks" disabled={!mapRows().length} onClick={()=>map?.fit()}><Focus/></IconButton>
-        <IconButton label={mapFull()?'Exit fullscreen map':'Fullscreen map'} onClick={()=>setMapFull(v=>!v)}><Show when={mapFull()} fallback={<Maximize/>}><Minimize/></Show></IconButton>
+      </div></Show><IconButton label="Fit tracks" disabled={!mapRows().length} onClick={()=>map?.fit()}><HugeiconsIcon icon={FocusIcon} aria-hidden="true"/></IconButton>
+        <IconButton label={mapFull()?'Exit fullscreen map':'Fullscreen map'} onClick={()=>setMapFull(v=>!v)}><Show when={mapFull()} fallback={<HugeiconsIcon icon={FullScreenIcon} aria-hidden="true"/>}><HugeiconsIcon icon={SquareArrowShrink01Icon} aria-hidden="true"/></Show></IconButton>
       </div>
        <SymbolKey side={activeSide()} truth={truth()}/>
        <Show when={selectedTrack()}>{p=><TrackCard track={p()} inventory={inventory()} commander={commander(p())} side={activeSide()} truth={truth()} timeLabel={trackTime()} onClose={()=>setObject('')}/>}</Show>
@@ -320,7 +321,7 @@ function Workspace(props:{onStop:()=>void}){
     <Show when={showSetup()} fallback={<>
      <section class="session-bar" aria-label="Game session">
           <div class="session-heading">
-             <div class="mission-title"><IconButton label="Back to scenario selection" onClick={()=>{setMapFull(false);setBrowsingScenarios(true);}}><ChevronLeft/></IconButton><h1 title={liveTitle()}>{liveTitle()}</h1></div>
+             <div class="mission-title"><IconButton label="Back to scenario selection" onClick={()=>{setMapFull(false);setBrowsingScenarios(true);}}><HugeiconsIcon icon={ArrowLeft01Icon} aria-hidden="true"/></IconButton><h1 title={liveTitle()}>{liveTitle()}</h1></div>
              <SideTabs opposing={viewOpponent()} onChoose={viewOpponent()||opponent().briefing||opponentSnapshot()?chooseSide:undefined}/>
           </div>
           <div class="session-controls">
@@ -362,7 +363,7 @@ function Workspace(props:{onStop:()=>void}){
      onAttach={()=>tacviewInput.click()}/></Show>
     <Show when={page()!=='live'&&!(page()==='replays'&&match())}><div class="scroll" classList={{'reference-scroll':referencePage()}}>
   <Show when={page()==='catalog'}><ActionCatalog/></Show>
-    <Show when={page()==='replays'&&!match()}><header class="library-heading"><h1>Replay library</h1><button type="button" class="label-button" onClick={()=>fileInput.click()}><FileUp aria-hidden="true"/>Import recording…</button></header>
+    <Show when={page()==='replays'&&!match()}><header class="library-heading"><h1>Replay library</h1><button type="button" class="label-button" onClick={()=>fileInput.click()}><HugeiconsIcon icon={FileUploadIcon} aria-hidden="true"/>Import recording…</button></header>
       <Show when={!recordings().length&&!library().length}><p class="empty">No recordings yet. Import a trace or Tacview recording to get started.</p></Show>
       <For each={recordings()}>{m=><button class="entry" onClick={()=>openRecording(m)}><span class="recording-title">{m.title}
         <span class="recording-perspectives">
@@ -374,9 +375,9 @@ function Workspace(props:{onStop:()=>void}){
     </div></Show></aside></section>
     <Show when={page()==='replays'&&match()}><footer class="replay-footer"><div class="transport">
       <div class="transport-buttons" role="group" aria-label="Playback">
-        <IconButton label={stepLabel('Back')} disabled={!playbackReady()||time()<=start()} onClick={()=>movePlayhead(time()-speed())}><ChevronLeft/></IconButton>
-        <IconButton class="playback-main" label={playing()?'Pause':'Play'} disabled={!playbackReady()} onClick={togglePlaying}><Show when={playing()} fallback={<Play/>}><Pause/></Show></IconButton>
-        <IconButton label={stepLabel('Forward')} disabled={!playbackReady()||time()>=end()} onClick={()=>movePlayhead(time()+speed())}><ChevronRight/></IconButton>
+        <IconButton label={stepLabel('Back')} disabled={!playbackReady()||time()<=start()} onClick={()=>movePlayhead(time()-speed())}><HugeiconsIcon icon={ArrowLeft01Icon} aria-hidden="true"/></IconButton>
+        <IconButton class="playback-main" label={playing()?'Pause':'Play'} disabled={!playbackReady()} onClick={togglePlaying}><Show when={playing()} fallback={<HugeiconsIcon icon={PlayIcon} aria-hidden="true"/>}><HugeiconsIcon icon={PauseIcon} aria-hidden="true"/></Show></IconButton>
+        <IconButton label={stepLabel('Forward')} disabled={!playbackReady()||time()>=end()} onClick={()=>movePlayhead(time()+speed())}><HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true"/></IconButton>
       </div>
       <select aria-label="Playback speed" title="Playback speed" value={speed()} onChange={e=>setSpeed(+e.currentTarget.value)}><For each={speeds}>{s=><option value={s} selected={s===speed()}>{s}×</option>}</For></select>
        <div class="transport-timeline"><ClockButton text={replayTime(time())} mode={replayMode()} modes={replayModes()} onChange={changeClock}/><input type="range" aria-label="Playhead" aria-valuetext={replayTime(time())}

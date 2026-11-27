@@ -4,7 +4,8 @@ import {withoutPeerEchoes,type ChatLine} from '../shared/chat.ts';
 import type {MissionBriefing} from '../shared/mission-briefing.ts';
 import {activity,collapseActivity,taskFeedColors} from './chat-display.ts';
 import {ActivityRow,ChatRow,ReviewDetails,SentMessage} from './ChatFeed.tsx';
-import {ArrowLeft} from 'lucide-solid';
+import {HugeiconsIcon} from '@hugeicons/solid-js';
+import {ArrowLeft02Icon} from '@hugeicons/core-free-icons';
 import {IconButton} from './IconButton.tsx';
 import {FeedTabs} from './FeedTabs.tsx';
 import {ReplayMenu} from './ReplayMenu.tsx';
@@ -95,7 +96,7 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
     </ChatRow>;
   }
   return <section class="replay-feed" aria-label="Replay transcript">
-    <header class="session-bar"><div class="session-heading"><div class="mission-title"><IconButton label="Back to library" onClick={props.onBack}><ArrowLeft/></IconButton>
+    <header class="session-bar"><div class="session-heading"><div class="mission-title"><IconButton label="Back to library" onClick={props.onBack}><HugeiconsIcon icon={ArrowLeft02Icon} aria-hidden="true"/></IconButton>
       <h1 title={props.title}>{props.title}</h1>
     </div>{props.sideTabs}</div></header>
     <div class="feed-bar">

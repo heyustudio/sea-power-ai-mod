@@ -1,5 +1,6 @@
 import {createUniqueId,Show} from 'solid-js';
-import {Ellipsis,Info,LocateFixed,Paperclip} from 'lucide-solid';
+import {HugeiconsIcon} from '@hugeicons/solid-js';
+import {MoreHorizontalIcon, InformationCircleIcon, LocateFixedIcon, Attachment01Icon} from '@hugeicons/core-free-icons';
 import type {MissionBriefing} from '../shared/mission-briefing.ts';
 
 export function ReplayMenu(props:{title:string;briefing?:MissionBriefing;canLocate:boolean;onLocate:()=>void;canAttach:boolean;onAttach:()=>void}){
@@ -10,12 +11,12 @@ export function ReplayMenu(props:{title:string;briefing?:MissionBriefing;canLoca
   const orders=()=>props.briefing?.orders?.trim();
   const act=(action:()=>void)=>{menu.hidePopover();action();};
   return <>
-    <button class="icon-button" type="button" title="Replay actions" aria-label="Replay actions" popovertarget={menuId}><Ellipsis aria-hidden="true"/></button>
+    <button class="icon-button" type="button" title="Replay actions" aria-label="Replay actions" popovertarget={menuId}><HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true"/></button>
     <div id={menuId} class="replay-menu" popover="auto" ref={menu}>
       <button type="button" disabled={!description()&&!briefing()&&!orders()} aria-haspopup="dialog" aria-controls={briefingId}
-        onClick={()=>act(()=>dialog.showModal())}><Info aria-hidden="true"/>View briefing</button>
-      <button type="button" disabled={!props.canLocate} onClick={()=>act(props.onLocate)}><LocateFixed aria-hidden="true"/>Go to playhead</button>
-      <button type="button" disabled={!props.canAttach} onClick={()=>act(props.onAttach)}><Paperclip aria-hidden="true"/>Attach Tacview…</button>
+        onClick={()=>act(()=>dialog.showModal())}><HugeiconsIcon icon={InformationCircleIcon} aria-hidden="true"/>View briefing</button>
+      <button type="button" disabled={!props.canLocate} onClick={()=>act(props.onLocate)}><HugeiconsIcon icon={LocateFixedIcon} aria-hidden="true"/>Go to playhead</button>
+      <button type="button" disabled={!props.canAttach} onClick={()=>act(props.onAttach)}><HugeiconsIcon icon={Attachment01Icon} aria-hidden="true"/>Attach Tacview…</button>
     </div>
     <dialog ref={dialog} id={briefingId} class="briefing-dialog" aria-labelledby={label}>
       <header><h2 id={label}>{props.title}</h2><form method="dialog"><button type="submit" autofocus>Close</button></form></header>

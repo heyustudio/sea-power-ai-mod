@@ -1,6 +1,6 @@
 # Credentials, local authority and proprietary data
 
-- Use **Commanders → Manage providers** or the companion’s interactive Copilot CLI sign-in. Keep local credentials and `.env` files private; never paste keys or tokens into profiles, commits, issues, PRs or logs. Review staged paths and content before committing.
+- Use **Commanders → Providers** or the companion’s interactive Copilot CLI sign-in. Keep local credentials and `.env` files private; never paste keys or tokens into profiles, commits, issues, PRs or logs. Review staged paths and content before committing.
 - Do not upload `.env`, game DLLs/assets, native mission copies, saves, private raw traces or local reference props to CI/artifacts/releases. A private GitHub repository is not a reason to store credentials there.
 - If a secret is exposed, revoke/rotate it first and notify the owner privately; deleting a file or rewriting a commit is not sufficient. Do not create an issue containing the secret itself.
 - Keep the companion on loopback. The game bridge authenticates the link and bounds frame sizes; command admission checks current unit ownership and match identity. Do not expose arbitrary code execution or reflection endpoints.

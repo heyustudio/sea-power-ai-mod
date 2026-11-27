@@ -1,5 +1,6 @@
 import {createSignal,createResource,createMemo,For,Show,type JSX} from 'solid-js';
-import {ChevronRight, Search} from 'lucide-solid';
+import {HugeiconsIcon} from '@hugeicons/solid-js';
+import {ArrowRight01Icon, Search01Icon} from '@hugeicons/core-free-icons';
 import type {Catalog} from '../host/catalog.ts';
 
 type View='actions'|'contacts'|'events';
@@ -10,7 +11,7 @@ const platformLabel=(p:string)=>p==='fixed_wing'?'Fixed-wing aircraft':p==='mobi
 
 function CatalogRow(props:{title:string;category:string;access:string;children:JSX.Element}){
   return <details class="catalog-row"><summary>
-    <ChevronRight size={14} aria-hidden="true"/><strong>{props.title}</strong><small>{props.category} · {props.access}</small>
+    <HugeiconsIcon icon={ArrowRight01Icon} size={14} aria-hidden="true"/><strong>{props.title}</strong><small>{props.category} · {props.access}</small>
   </summary><div class="catalog-detail">{props.children}</div></details>;
 }
 
@@ -50,7 +51,7 @@ export function ActionCatalog(){
         </CatalogRow>}</For></div>
       }>
       <div class="catalog-filters">
-        <div class="catalog-search"><Search aria-hidden="true" size={16}/><input aria-label={actions()?'Search actions':'Search contact information'} type="search"
+        <div class="catalog-search"><HugeiconsIcon icon={Search01Icon} aria-hidden="true" size={16}/><input aria-label={actions()?'Search actions':'Search contact information'} type="search"
           placeholder={actions()?'Search actions or platforms…':'Search contact information…'} value={actions()?search():contactSearch()}
           onInput={e=>actions()?query(e.currentTarget.value):searchContacts(e.currentTarget.value)}/></div>
         <Show when={actions()} fallback={<select aria-label="Information source" value={lane()} onChange={e=>setLane(e.currentTarget.value)}>

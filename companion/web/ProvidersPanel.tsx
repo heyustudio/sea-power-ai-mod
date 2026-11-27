@@ -1,12 +1,28 @@
-import {createEffect,createSignal,For,onCleanup,Show} from 'solid-js';
+import {createEffect,createSignal,For,onCleanup,onMount,Show} from 'solid-js';
+import type {AuthPrompt} from '@earendil-works/pi-ai';
 import type {LoginView} from '../host/provider-actions.ts';
 import type {ProviderChoice} from '../shared/settings.ts';
 import {commanderRequest} from './commander-request.ts';
+import {ProviderBrand} from './ProviderBrand.tsx';
+import {HugeiconsIcon} from '@hugeicons/solid-js';
+import {ArrowLeft02Icon, ArrowRight01Icon} from '@hugeicons/core-free-icons';
+
+function LoginField(props:{input:AuthPrompt;answer:string;onAnswer:(value:string)=>void}){
+  const input=props.input;
+  let field!:HTMLInputElement|HTMLSelectElement;
+  onMount(()=>field.focus());
+  return <label class="provider-field">{input.message}
+    {input.type==='select'?<select ref={field as HTMLSelectElement} value={props.answer} onChange={e=>props.onAnswer(e.currentTarget.value)}>
+      <option value="">Choose…</option><For each={input.options}>{o=><option value={o.id}>{o.label}</option>}</For>
+    </select>:<input ref={field as HTMLInputElement} type={input.type==='secret'||input.type==='manual_code'?'password':'text'} autocomplete="off" spellcheck={false}
+      value={props.answer} placeholder={input.placeholder} onInput={e=>props.onAnswer(e.currentTarget.value)}/>}
+  </label>;
+}
 
 export function ProvidersPanel(props:{providers:ProviderChoice[];reload:()=>Promise<unknown>}){
   const [query,search]=createSignal(''),[chosen,choose]=createSignal(''),[model,setModel]=createSignal('');
   const filtered=()=>props.providers.filter(p=>`${p.name} ${p.id}`.toLowerCase().includes(query().toLowerCase()));
-  const provider=()=>filtered().find(p=>p.id===chosen())??filtered()[0];
+  const provider=()=>props.providers.find(p=>p.id===chosen());
   const selectedModel=()=>provider()?.models.find(m=>m.id===model())?.id??provider()?.models[0]?.id;
   const [login,setLogin]=createSignal<LoginView>(),[answer,setAnswer]=createSignal(''),[busy,setBusy]=createSignal(false),[message,setMessage]=createSignal('');
   const [tested,setTested]=createSignal('');
@@ -43,27 +59,30 @@ export function ProvidersPanel(props:{providers:ProviderChoice[];reload:()=>Prom
   window.addEventListener('pagehide',leavePage);onCleanup(()=>window.removeEventListener('pagehide',leavePage));
   const locked=()=>busy()||!!login();
   const link=(url:string)=>/^https?:\/\//i.test(url)?url:undefined;
-  return <section class="commander-panel" aria-label="Manage providers"><h2>Manage providers</h2>
-    <div class="profile-fields"><label>Search providers<input type="search" disabled={locked()} value={query()} onInput={e=>{search(e.currentTarget.value);clear();}}/></label>
-    <label>Provider<select disabled={locked()||!filtered().length} onChange={e=>{choose(e.currentTarget.value);clear();}}><For each={filtered()}>{p=><option value={p.id} selected={provider()?.id===p.id}>{p.name}{p.configured?' · Configured':''}</option>}</For></select></label></div>
-    <Show when={provider()} fallback={<p>No matching providers.</p>}>{p=><>
-      <p>{p().configured?'Configured':'Not configured'} · <a href="https://www.npmjs.com/package/@earendil-works/pi-ai/v/1.6.0#environment-variables" target="_blank" rel="noreferrer">Pi provider setup requirements</a></p>
-      <p class="reference-note">Pi also reads the companion host’s environment and cloud credentials. Set any required endpoint, account, or deployment variables there.</p>
-      <div class="commander-actions"><For each={p().methods}>{m=><button disabled={locked()} onClick={()=>{clear();void run('login',{method:m.type});}}>{m.label}</button>}</For>
-      <Show when={p().dynamic}><button disabled={locked()||!p().configured} onClick={()=>void run('refresh')}>Refresh models</button></Show></div>
-      <Show when={login()}>{s=><div class="login-steps"><p role="status">Sign-in in progress…</p>
+  return <section class="provider-browser" aria-label="Manage providers">
+    <Show when={provider()} fallback={<><div class="provider-search"><input type="search" aria-label="Search providers" placeholder="Search providers…" value={query()} onInput={e=>search(e.currentTarget.value)}/></div>
+      <For each={[true,false]}>{configured=><Show when={filtered().some(p=>p.configured===configured)}><h3>{configured?'Configured':'Available providers'}</h3><div class="provider-list"><For each={filtered().filter(p=>p.configured===configured)}>{p=><button onClick={()=>{clear();choose(p.id);setModel('');}}><span class="provider-identity"><ProviderBrand id={p.id}/>{p.name}</span><HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" size={15}/></button>}</For></div></Show>}</For><Show when={!filtered().length}><p>No matching providers.</p></Show></>}>{p=><>
+      <div class="provider-heading"><button class="label-button" disabled={locked()} onClick={()=>{choose('');clear();}}><HugeiconsIcon icon={ArrowLeft02Icon} aria-hidden="true"/>All providers</button>
+        <h3 class="provider-identity"><ProviderBrand id={p().id}/>{p().name}</h3></div>
+      <Show when={login()} fallback={<>
+        <div class="provider-methods"><For each={p().methods}>{m=><button disabled={busy()} onClick={()=>{clear();void run('login',{method:m.type});}}>{m.label}<HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" size={15}/></button>}</For>
+          <Show when={!p().methods.length}><p>Configure credentials in the companion host’s environment.</p></Show></div>
+        <details class="provider-test"><summary>Test a model</summary>
+          <label class="provider-field">Model<select disabled={busy()} onChange={e=>{setModel(e.currentTarget.value);clear();}}><For each={p().models}>{m=><option value={m.id} selected={selectedModel()===m.id}>{m.name}</option>}</For></select></label>
+          <small>Runs a live tool check with no mission data.</small><div class="provider-actions"><Show when={p().dynamic}><button disabled={busy()||!p().configured} onClick={()=>void run('refresh')}>Refresh models</button></Show>
+          <button disabled={busy()||!p().configured||!selectedModel()} onClick={()=>void run('test')}>Test model</button></div></details>
+        <a class="setup-help" href="https://www.npmjs.com/package/@earendil-works/pi-ai/v/1.6.0#environment-variables" target="_blank" rel="noreferrer">Endpoint and environment setup ↗</a>
+      </>}>{s=><form class="login-steps" onSubmit={e=>{e.preventDefault();const prompt=s().prompt;if(prompt&&!busy())void run('answer',{step:prompt.step,answer:answer()});}}>
         {(()=>{const event=s().event;if(!event)return;
           if(event.type==='device_code')return <p>Open <a href={link(event.verificationUri)} target="_blank" rel="noreferrer">{event.verificationUri}</a> and enter <strong>{event.userCode}</strong>.</p>;
           if(event.type==='auth_url')return <p><a href={link(event.url)} target="_blank" rel="noreferrer">Open provider sign-in</a> {event.instructions}</p>;
           return <p>{event.message} {event.type==='info'&&event.links?.map(l=><a href={link(l.url)} target="_blank" rel="noreferrer">{l.label??l.url} </a>)}</p>;
         })()}
-        <Show when={s().prompt}>{step=><form onSubmit={e=>{e.preventDefault();void run('answer',{step:step().step,answer:answer()});}}>
-          <label>{step().input.message} {(()=>{const input=step().input;return input.type==='select'?<select value={answer()} onChange={e=>setAnswer(e.currentTarget.value)}><option value="">Choose…</option><For each={input.options}>{o=><option value={o.id}>{o.label}</option>}</For></select>:<input type={input.type==='secret'||input.type==='manual_code'?'password':'text'} autocomplete="off" value={answer()} placeholder={input.placeholder} onInput={e=>setAnswer(e.currentTarget.value)}/>;})()}</label>
-          <button disabled={busy()}>Continue</button></form>}</Show><button disabled={busy()} onClick={()=>void run('cancel')}>Cancel sign-in</button>
-      </div>}</Show>
-      <div class="profile-fields"><label>Test model<select disabled={locked()} onChange={e=>{setModel(e.currentTarget.value);clear();}}><For each={p().models}>{m=><option value={m.id} selected={selectedModel()===m.id}>{m.name}</option>}</For></select></label></div>
-      <button disabled={locked()||!p().configured||!selectedModel()} onClick={()=>void run('test')}>Test model</button>
-      <small> Runs a live counter-tool check with no mission data.</small>
-    </>}</Show><p role="status">{message()||(tested()?`Tested: ${tested()} · fixture tool call passed.`:busy()?'Working…':'')}</p>
+        <Show when={s().prompt?.step} keyed>{_step=>{setAnswer('');return <LoginField input={s().prompt!.input} answer={answer()} onAnswer={setAnswer}/>;}}</Show>
+        <Show when={!s().prompt&&!s().event}><p role="status">Waiting for the provider…</p></Show>
+        <div class="provider-actions"><button type="button" disabled={busy()} onClick={()=>void run('cancel')}>Cancel</button>
+          <Show when={s().prompt}><button class="primary provider-continue" type="submit" disabled={busy()}>Continue</button></Show></div>
+      </form>}</Show>
+    </>}</Show><Show when={message()||tested()||busy()}><p role="status">{message()||(tested()?`Tested: ${tested()} · fixture tool call passed.`:'Working…')}</p></Show>
   </section>;
 }
