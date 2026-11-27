@@ -189,7 +189,7 @@ const listener=createServer(async(req,res)=>{
         if(!commander||!current()){res.writeHead(409).end('AI Commander mode or match changed');return;}
         const id=await commander.send(prompt.text,crypto.randomUUID());res.statusCode=202;json({submission:id});
       }catch(e){if(!side.playEnabled||side.playEpoch!==epoch||prompt.session!==runtime.matchId)res.writeHead(409).end('AI Commander mode or match changed');
-         else if(e instanceof CommanderConfigError)res.writeHead(409).end(e.message);
+        else if(e instanceof CommanderConfigError)res.writeHead(409).end(e.message);
         else res.writeHead(503).end('Theater unavailable');}return;
     }
     if(url.pathname==='/api/play'&&req.method==='PUT'){

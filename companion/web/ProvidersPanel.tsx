@@ -2,7 +2,7 @@ import {createEffect,createSignal,For,onCleanup,onMount,Show} from 'solid-js';
 import type {AuthPrompt} from '@earendil-works/pi-ai';
 import type {LoginView} from '../host/provider-actions.ts';
 import type {ProviderChoice} from '../shared/settings.ts';
-import {commanderRequest} from './commander-request.ts';
+import {commanderRequest,CommanderRequestError} from './commander-request.ts';
 import {ProviderBrand} from './ProviderBrand.tsx';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {ArrowLeft02Icon, ArrowRight01Icon} from '@hugeicons/core-free-icons';
@@ -26,8 +26,9 @@ export function ProvidersPanel(props:{providers:ProviderChoice[];reload:()=>Prom
   const selectedModel=()=>provider()?.models.find(m=>m.id===model())?.id??provider()?.models[0]?.id;
   const [login,setLogin]=createSignal<LoginView>(),[answer,setAnswer]=createSignal(''),[busy,setBusy]=createSignal(false),[message,setMessage]=createSignal('');
   const [tested,setTested]=createSignal('');
+  const [reconnecting,setReconnecting]=createSignal(false);
   let mounted=true;
-  function clear(){setMessage('');setTested('');setAnswer('');}
+  function clear(){setMessage('');setTested('');setAnswer('');setReconnecting(false);}
   async function run(action:string,fields:object={}){
     const providerId=provider()?.id,modelId=selectedModel();setBusy(true);setMessage('');
     try{
@@ -48,8 +49,13 @@ export function ProvidersPanel(props:{providers:ProviderChoice[];reload:()=>Prom
     let active=true;
     async function poll(){
       try{const next=await commanderRequest<LoginView>('providers',{action:'status',id:state!.id});if(!active)return;
+        setReconnecting(false);
         if(JSON.stringify(next)===JSON.stringify(state)){timer=setTimeout(poll,650);return;}setLogin(next);}
-      catch{if(active){setLogin(undefined);setMessage('Lost the sign-in session. Reopen provider setup.');}}
+      catch(e){
+        if(!active)return;
+        if(e instanceof CommanderRequestError&&e.status===409){setLogin(undefined);setReconnecting(false);setMessage(e.message);return;}
+        setReconnecting(true);timer=setTimeout(poll,2000);
+      }
     }
     let timer=setTimeout(poll,650);
     onCleanup(()=>{active=false;clearTimeout(timer);});
@@ -79,7 +85,7 @@ export function ProvidersPanel(props:{providers:ProviderChoice[];reload:()=>Prom
           return <p>{event.message} {event.type==='info'&&event.links?.map(l=><a href={link(l.url)} target="_blank" rel="noreferrer">{l.label??l.url} </a>)}</p>;
         })()}
         <Show when={s().prompt?.step} keyed>{_step=>{setAnswer('');return <LoginField input={s().prompt!.input} answer={answer()} onAnswer={setAnswer}/>;}}</Show>
-        <Show when={!s().prompt&&!s().event}><p role="status">Waiting for the provider…</p></Show>
+        <Show when={reconnecting()} fallback={<Show when={!s().prompt&&!s().event}><p role="status">Waiting for the provider…</p></Show>}><p role="status">Reconnecting to sign-in…</p></Show>
         <div class="provider-actions"><button type="button" disabled={busy()} onClick={()=>void run('cancel')}>Cancel</button>
           <Show when={s().prompt}><button class="primary provider-continue" type="submit" disabled={busy()}>Continue</button></Show></div>
       </form>}</Show>

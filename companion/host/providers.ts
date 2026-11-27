@@ -41,7 +41,7 @@ export async function providerCatalog(models:Models):Promise<ProviderChoice[]>{
     if(p.auth.oauth)methods.push({type:'oauth',label:p.auth.oauth.loginLabel??`Sign in with ${p.name}`});
     if(p.auth.apiKey?.login)methods.push({type:'api_key',label:`Set up ${p.auth.apiKey.name}`});
     return {id:p.id,name:p.name,configured,methods,dynamic:!!p.refreshModels,models:choices.map(m=>({id:m.id,name:m.name,
-      efforts:m.reasoning?['default',...getSupportedThinkingLevels(m)]:['default'],contextWindow:m.contextWindow}))};
+      efforts:m.reasoning?['default',...getSupportedThinkingLevels(m)]:['default']}))};
   }));return rows.filter(p=>p.dynamic||p.models.length||models.getModels(p.id).length).sort((a,b)=>Number(b.configured)-Number(a.configured)||a.name.localeCompare(b.name));
 }
 

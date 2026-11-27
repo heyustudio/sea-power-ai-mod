@@ -122,11 +122,13 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const admitting=new Set<Promise<Submission>>();
   const playing=(epoch=live.playEpoch)=>!stopped&&!quiescing&&!pauseFailed&&live.playEnabled&&epoch===live.playEpoch&&live.state.session===session&&live.snapshot?.session_id===link;
   function requirePlay(epoch:number){if(!playing(epoch))throw Error('AI Commander is off or changing mode');return playRun.context;}
+  function customInstructions(key:keyof Settings){
+    const text=settings[key].instructions.trim();return text?`\n\nAdditional commander instructions:\n${text}`:'';
+  }
   function role(key:keyof Settings,instructions:string,custom=true){
     const p=settings[key],model=models.getModel(p.provider,p.model);
     if(!model)throw Error(`Selected ${key} model unavailable: ${p.provider} / ${p.model}`);
-    const extra=custom&&p.instructions.trim()?`\n\nAdditional commander instructions:\n${p.instructions.trim()}`:'';
-    return roleAgent(settings,key,model.contextWindow,instructions+extra+missionOpening);
+    return roleAgent(settings,key,model.contextWindow,instructions+(custom?customInstructions(key):'')+missionOpening);
   }
   const current=async()=>((await harness.snapshot(assignments,root.id,ctx))?.items??[]);
   function assertControl(all:Assignment[],owner:ConversationId|undefined,actor:string){
@@ -569,8 +571,10 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     root=await harness.root(ctx,{agent:{...role('theater',theaterInstructions),extensions:theaterExtensions}});
     // Rebuild each role from its frozen settings, preserving the original mission opening.
     await root.commit(async tx=>{
-      const old=(await tx.doc(AgentDoc,root.id)).instructions,index=old?.lastIndexOf(openingMarker)??-1;
-      if(old&&index>=0)missionOpening=old.slice(index);
+      const old=(await tx.doc(AgentDoc,root.id)).instructions,extra=customInstructions('theater');
+      // The briefing and custom text can both quote the opening marker. Match the frozen prefix once.
+      const index=old?.indexOf(extra+openingMarker)??-1;
+      if(old&&index>=0)missionOpening=old.slice(index+extra.length);
       await configure(tx,root.id,{...role('theater',theaterInstructions),extensions:theaterExtensions,modelTools:null});
       for(const a of (await tx.doc(assignments,root.id)).items)
         await configure(tx,a.id,{...role('subagents',taskInstructions(a.name)),extensions:taskExtensions,modelTools:null});
