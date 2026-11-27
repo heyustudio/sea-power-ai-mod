@@ -25,7 +25,7 @@ public static class ContractJson
     {
         if (type != typeof(CommandEnvelope) && type != typeof(ObservationEnvelope) && type != typeof(MissionClock) && type != typeof(CommandFeedback) && type != typeof(RouteLandIntersection) && type != typeof(QueuedWaypoint) &&
             type != typeof(ExecutionProfileDeclaration) && type != typeof(GeoPoint) && type != typeof(RelativeWaypoint) && type != typeof(NativeRouteLeg) && type != typeof(NativeWaypointAttack) && type != typeof(OwnUnitObservation) &&
-            type != typeof(ContactObservation) && type != typeof(NativeSetting) && type != typeof(AutomaticBehavior) &&
+            type != typeof(ContactObservation) && type != typeof(ReferenceReach) && type != typeof(NativeSetting) && type != typeof(AutomaticBehavior) &&
             type != typeof(ActionCapability) && type != typeof(OwnedTaskObservation) && type != typeof(ContactClassification) && type != typeof(ObservationInvalidation) &&
             type != typeof(ContactDetails) && type != typeof(ContactDetection) && type != typeof(ContactSignature) && type != typeof(ContactUncertaintyEllipse) && type != typeof(ContactBearingSector) &&
             type != typeof(PlayerObjectives) && type != typeof(PlayerObjective) && type != typeof(MissionBriefing) && type != typeof(RadioIdentificationResult) && type != typeof(ContactReportedMotion) && type != typeof(SharedPositionReport) &&
@@ -56,6 +56,7 @@ public static class ContractJson
     // Command admission still applies the stricter per-command waypoint limit.
     private static int ArrayLimit(Type type,bool command) => type == typeof(NativeRouteLeg) || command && type==typeof(GeoPoint) ? ContractValidation.MaximumWaypoints :
         type == typeof(SurfaceWeapon) ? 64 :
+        type == typeof(ReferenceReach) ? 4 :
         type == typeof(PlatformSetting) ? 66 :
         type == typeof(PlayerObjective) ? ContractValidation.MaximumPlayerObjectives :
         type == typeof(MissionArea) ? 16 :

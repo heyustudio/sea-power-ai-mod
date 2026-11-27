@@ -44,6 +44,8 @@ Turn either commander off to suspend its turns without canceling orders already 
 
 The companion can warn a ship’s commander about land ahead and help plan coastal detours. It does not automatically steer or stop the ship. Keep watch when navigating close to shore, especially under time compression.
 
+Task commanders get contact notices for tracks in their plans and for hostile contacts relevant to their assigned units. A relevance notice includes the plot facts and the visual or encyclopedia range evidence behind it. Other contacts remain on the shared plot for scheduled reviews.
+
 When AI is on, type an order at the bottom of **Play** to message Theater. You can ask commanders to break off an attack with Cease Fire and keep aircraft on cover instead of recalling them. To switch scenarios, exit the mission and start another in Sea Power; the companion reconnects automatically.
 
 In **Commanders**, open **Profiles** or select **Change profile** on either side. Pick a profile on the left, or select **New profile**. Edit Theater and Task settings on the right. Each role lists your configured providers; choose **Add providers…** to set up another without leaving your draft. Select **Use for player**, **Use for opponent**, or both, then **Apply** for the next mission. Opening from a side preselects it. **Save as copy** keeps the original profile. A mission keeps its original settings when you reconnect.

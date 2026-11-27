@@ -156,6 +156,8 @@ public static class ContractValidation
             }
             else if (char.IsLowSurrogate(value)) return false;
         }
+        if(classification.PossibleWeaponRanges is {} ranges && (ranges.Length>4 || Array.Exists(ranges,r=>r==null || r.ExtensionData!=null ||
+            !DisplayText(r.WeaponName) || r.TargetRole is not ("AAW" or "ASuW" or "ASW" or "Land") || !Finite(r.RangeNmi) || r.RangeNmi<=0)))return false;
         return classification.DetailLabel==null || DisplayText(classification.DetailLabel);
     }
 
@@ -566,6 +568,8 @@ public static class ContractValidation
                 foreach (var weapon in inventory.Entries)
                     if (weapon==null || weapon.ExtensionData!=null || !Token(weapon.WeaponId) || !ids.Add(weapon.WeaponId) ||
                         (weapon.Label!=null && !DisplayText(weapon.Label)) || weapon.AvailableRounds<0 ||
+                        (weapon.ReferenceRangeNmi is double far && (!Finite(far)||far<=0)) ||
+                        (weapon.ReferenceAaRangeNmi is double aa && (!Finite(aa)||aa<=0)) ||
                         (weapon.GunWindowSeconds!=0 && weapon.GunWindowSeconds!=SurfaceGunWindowSeconds) ||
                         (weapon.WeaponType!=null && !Token(weapon.WeaponType)) || (weapon.TargetRoles!=null && !DisplayText(weapon.TargetRoles))) return "invalid_surface_weapon";
             }
@@ -615,6 +619,8 @@ public static class ContractValidation
         {
             if (track == null || track.ExtensionData != null || !Token(track.TrackId) || !tracks.Add(track.TrackId)) return "invalid_track";
             if (track.Classification!=null && !Classification(track.Classification)) return "invalid_classification";
+            if (track.Classification?.PossibleWeaponRanges!=null && (track.Affiliation!=ContactAffiliation.Hostile ||
+                track.Details?.Identification!=ContactIdentification.Identified)) return "unidentified_reference_ranges";
             if (track.ReportedMotion!=null)
             {
                 var motion=track.ReportedMotion;

@@ -45,6 +45,24 @@ namespace SeaPowerAi.Experiment.Tests
                 Check(json.GetProperty("section_lookup").GetProperty("reference").GetProperty("sections").GetProperty("sensors_ew").GetProperty("systems").GetArrayLength()==1,"section lookup returns one table");
                 Check((string?)book.Lookup(new ReferenceRequest {ReferenceId="ammunition:hidden"})["status"]=="not_found","hidden game entry is excluded");
                 Check((string?)book.Lookup(new ReferenceRequest {ReferenceId="track-1"})["status"]=="not_found","contact handles are not resolved");
+                var store=new SurfaceWeapon {AmmunitionCode="reference-round",WeaponId="fixture",AvailableRounds=1,WeaponType="Missile"};
+                var plot=new ContactObservation {Affiliation=ContactAffiliation.Hostile,Details=new ContactDetails {Identification=ContactIdentification.Identified},
+                    Classification=new ContactClassification {CatalogKey="vessels:reference-frigate",Label="Fixture class",Basis=ClassificationBasis.ControlledSidePlot}};
+                var frame=new ObservationEnvelope {OwnUnits=new[]{new OwnUnitObservation {SurfaceWeapons=new SurfaceWeapons {Known=true,Entries=new[]{store}}}},Contacts=new[]{plot}};
+                ready.UnitsLoaded=false;book.ProjectRanges(frame,(1,1));
+                Check(store.ReferenceRangeNmi==null && plot.Classification.PossibleWeaponRanges==null,"cold catalog provides no range evidence");
+                ready.UnitsLoaded=true;
+                book.ProjectRanges(frame,(1,1));
+                Check(store.ReferenceRangeNmi==12 && plot.Classification.PossibleWeaponRanges is {Length:2},"bubble uses owned stock and published class definition without a tool request");
+                var wire=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(frame));
+                Check(wire.Contacts[0].Classification?.CatalogKey==null && wire.OwnUnits[0].SurfaceWeapons!.Entries[0].AmmunitionCode==null &&
+                    wire.Contacts[0].Classification!.PossibleWeaponRanges![0].RangeNmi==12,"only nominal evidence survives wire round trip");
+                var hidden=new SurfaceWeapon {AmmunitionCode="hidden",AvailableRounds=1};
+                var empty=new SurfaceWeapon {AmmunitionCode="reference-round",AvailableRounds=0};
+                var ambiguous=new ContactClassification {Label="Fixture class",Basis=ClassificationBasis.ControlledSidePlot};
+                frame.OwnUnits[0].SurfaceWeapons!.Entries=new[]{hidden,empty};plot.Classification=ambiguous;
+                book.ProjectRanges(frame,(1,1));
+                Check(hidden.ReferenceRangeNmi==null && empty.ReferenceRangeNmi==null && ambiguous.PossibleWeaponRanges==null,"no label guesses, hidden definitions or nominal stock fallback");
                 if(output!=null){File.WriteAllText(output,JsonSerializer.Serialize(new {fixture="Authored test data, not from a running game",data=json},new JsonSerializerOptions {WriteIndented=true}));}
             }
             finally {ready.UnitsLoaded=false;ready.MuseumObjectEntries.Clear();ready.WeaponMuseumEntries.Clear();SeaPower.UnitMetadataProvider.Cache.Remove(("vessels","reference-frigate"));SeaPower.Singleton<SeaPower.EncyclopedicDataManager>.Exists=true;}
@@ -78,6 +96,10 @@ namespace SeaPower
         public string IniRef {get;set;}="reference-round";
         public string DisplayName {get;set;}="Reference round";
         public string GuidanceTypeText=>"Fixture Guidance";
+        public string Type=>"Missile";
+        public string TargetType=>"ASuW";
+        public bool HasSecondaryTargetType=>true;
+        public string SecondaryTargetType=>"AAW";
         public bool HiddenInEncyclopedia {get;set;}
         public object MaxLaunchRange=>new {InNauticalMiles=12};
         public object MaxVelocity=>new {InKnots=440};

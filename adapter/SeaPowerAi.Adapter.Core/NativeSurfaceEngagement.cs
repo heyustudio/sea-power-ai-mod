@@ -196,7 +196,7 @@ public sealed class NativeSurfaceEngagement
             // Stock sonobuoys have primary type Bomb and subtype Sonobuoy.
             if (IsSonobuoySubtype(data)) typeName="Sonobuoy";
             bool aircraftSonobuoy=typeName=="Sonobuoy" && source.IsAircraft(actor);
-            entries.Add(new SurfaceWeapon {WeaponId=weapon.Id,Label=ContractValidation.DisplayText(text) ? text : null,AvailableRounds=count<0 ? (int?)null : count,
+            entries.Add(new SurfaceWeapon {WeaponId=weapon.Id,AmmunitionCode=code,Label=ContractValidation.DisplayText(text) ? text : null,AvailableRounds=count<0 ? (int?)null : count,
                 AlsoAirDefense=AllowsSalvos && (Equals(primary,airTarget) || Equals(secondary,airTarget)),GunWindowSeconds=gun ? GunWindowSeconds : 0,
                 WeaponType=typeName,AcceptsPoint=PlatformCommand && typeName!="Chaff" && typeName!="Noisemaker" && (aircraftSonobuoy || !(bool)requiresTarget.Invoke(actor,new[] {data})!),
                 TargetRoles=PlatformCommand ? Convert.ToString(primary,CultureInfo.InvariantCulture)+(secondary==null ? "" : ","+Convert.ToString(secondary,CultureInfo.InvariantCulture)) : null});

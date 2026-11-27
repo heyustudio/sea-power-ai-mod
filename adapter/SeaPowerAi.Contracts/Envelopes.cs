@@ -250,6 +250,18 @@ public sealed class ContactClassification : StrictMessage
     [DataMember(Name = "label", IsRequired = true)] public string Label { get; set; } = "";
     [DataMember(Name = "basis", IsRequired = true)] public ClassificationBasis Basis { get; set; }
     [DataMember(Name = "detail_label", EmitDefaultValue = false)] public string? DetailLabel {get;set;}
+    // Internal join from the released plot class's unique public Default definition.
+    // Not serialized, and never obtained from the underlying contact object or actual fit.
+    [IgnoreDataMember] public string? CatalogKey {get;set;}
+    [DataMember(Name="possible_weapon_ranges",EmitDefaultValue=false)] public ReferenceReach[]? PossibleWeaponRanges {get;set;}
+}
+
+[DataContract]
+public sealed class ReferenceReach : StrictMessage
+{
+    [DataMember(Name="weapon_name",IsRequired=true)] public string WeaponName {get;set;}="";
+    [DataMember(Name="target_role",IsRequired=true)] public string TargetRole {get;set;}="";
+    [DataMember(Name="range_nmi",IsRequired=true)] public double RangeNmi {get;set;}
 }
 
 [DataContract]

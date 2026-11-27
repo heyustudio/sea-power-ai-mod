@@ -6,6 +6,7 @@ namespace SeaPowerAi.Contracts;
 [DataContract]
 public sealed class SurfaceWeapon : StrictMessage
 {
+    [IgnoreDataMember] public string? AmmunitionCode {get;set;}
     [DataMember(Name="weapon_id",IsRequired=true)] public string WeaponId {get;set;}="";
     [DataMember(Name="label",IsRequired=true)] public string? Label {get;set;}
     [DataMember(Name="available_rounds",IsRequired=true)] public int? AvailableRounds {get;set;}
@@ -14,6 +15,8 @@ public sealed class SurfaceWeapon : StrictMessage
     [DataMember(Name="weapon_type",EmitDefaultValue=false)] public string? WeaponType {get;set;}
     [DataMember(Name="target_roles",EmitDefaultValue=false)] public string? TargetRoles {get;set;}
     [DataMember(Name="accepts_point",EmitDefaultValue=false)] public bool AcceptsPoint {get;set;}
+    [DataMember(Name="reference_range_nmi",EmitDefaultValue=false)] public double? ReferenceRangeNmi {get;set;}
+    [DataMember(Name="reference_aa_range_nmi",EmitDefaultValue=false)] public double? ReferenceAaRangeNmi {get;set;}
 }
 
 /// <summary>Supported owned surface engagement entries only, not a complete loadout.</summary>

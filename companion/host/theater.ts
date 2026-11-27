@@ -299,14 +299,17 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     for(const group of before)if(!after.some(g=>g.id===group.id)){clock.forget(group.id);cursors.delete(group.id);eventCursors.delete(group.id);reads.forget(group.id);forgetRequest(group.id);}
     publishOwnership(after);
   }
-  function publishOwnership(roster:Assignment[]){live.reportOwnership(session,Object.fromEntries(roster.flatMap(g=>g.actors.map(id=>[id,g.name]))));}
+  function publishOwnership(roster:Assignment[]){
+    const owners=Object.fromEntries(roster.flatMap(g=>g.actors.map(id=>[id,g.name])));
+    missionEvents.setOwners(owners);live.reportOwnership(session,owners);
+  }
   function pendingAlerts(s:Row,roster:Assignment[],group?:Assignment){
     const actors=new Set(group?group.actors:roster.flatMap(g=>g.actors));
     const owns=(id:string)=>group?actors.has(id):!actors.has(id);
     const watch=group?new Set<string>(s.own_units.filter((u:Row)=>owns(u.actor_id)).flatMap((u:Row)=>
       (u.native_route??[]).flatMap((l:Row)=>[l.attack?.track_id,l.visual_track_id].filter(Boolean)))):undefined;
     const cursor=eventCursors.get(group?.id??root.id)??0;
-    return {cursor,...missionEvents.pending(cursor,owns,!group,watch)};
+    return {cursor,...missionEvents.pending(cursor,owns,!group,watch,group?.name)};
   }
   async function notify(group:Assignment,text:string,key:string,epoch:number,placed?:()=>void){
     try{if(!playing(epoch))return;const c=await harness.conversation(group.id,ctx);if(c)await deliver(c,group.name,text,key,'Theater',epoch,{placed});}
@@ -627,6 +630,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           const {cursor,immediate:triggers,deferred}=pendingAlerts(s,roster,group),gap=missionEvents.hasGap(cursor);
           const routine=clock.due(id,wallSeconds());
           if(!triggers.length&&!routine&&!gap){if(!deferred.length)eventCursors.set(id,latest);continue;}
+          if(isTheater&&!routine&&!gap&&!missionEvents.theaterDigest.shouldWake(triggers))continue;
           const c=isTheater?root:await harness.conversation(id,ctx);if(!c||inFlight.has(id)||!playing(epoch)||live.compressionHeld||!(live.snapshot?.simulation_rate>0))continue;
           try{
             // Theater can triage event-only notices without pulling the whole plot or moving its report cursor.
@@ -636,6 +640,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
             await deliver(c,name,reviewPrompt(isTheater,routine,triggers,packet,deferred,live.opposing),triggers.length?`event-${id}-${s.snapshot_sequence}-${latest}`:`review-${id}-${s.snapshot_sequence}`,
               triggers.length?'Game events':'Review clock',epoch,{triggers:triggers.length?triggers:undefined,scheduled:routine,placed:update?.placed});
             if(!playing(epoch))break;
+            if(isTheater)missionEvents.theaterDigest.delivered(triggers,s.simulation_s);
             eventCursors.set(id,latest);
             if(routine)clock.schedule(id,wallSeconds(),interval);
           }catch{if(playing(epoch))record('agent_failure','Mission review deferred',undefined,name);}
