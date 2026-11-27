@@ -159,9 +159,6 @@ Every action uses `action.op`, `action.actor_id`, and `action.link_id`. The othe
 | `release_engagement` | `task_id`: exact owned engagement in `active_tasks`. |
 | `cease_fire` | Address one unit. Clears its attack work, including attack waypoints; stops offensive jamming and laser guidance; sets Weapons Tight. |
 | `formation_cease_fire` | Address the current native leader. Applies the stock formation stop without recall or a posture change; independently maneuvering members may continue. |
-| `set_formation_mode` | Address the leader; `mode`: `local`, `follow_leader`, or `synchronized`. |
-| `detach_formation`, `disband_formation` | Address the member for detach or the leader for disband. Wait for observed membership before splitting assignments. |
-| `join_formation`, `merge_formation` | Address an independent unit or the source leader, respectively, and pass destination `leader_id`. Both sides must have the same commander. Native changes can replace routes. |
 
 Launch and pending-launch orders are Theater-only, regardless of deck kind or platform assignment. `flight_deck.commander` shows that authority separately from the platform's `commander`. `return_to_base` remains with the aircraft commander.
 
@@ -176,6 +173,22 @@ When `action.op` is `engage_target`, `action.order` is one of:
 All operations use the unit’s advertised fit and current IDs. A cease-fire order does not direct a withdrawal course or request recovery; check the resulting activity and route before retasking. A receipt is not a launch, landing, arrival, or observed setting change.
 
 **Source:** [`act` schema](../companion/host/theater.ts), [engagement variants](../companion/host/native-orders.ts).
+
+## `formation` — inspect and edit native formations
+
+Call `{ "op": "inspect", "actor_id": "actor-7" }` to read a follower's assigned station, or pass its leader to read pattern, spacing, control mode and all member stations. `snapshot_sequence` and `simulation_s` identify the observation. `following_formation` and `on_station` describe current behavior; `station` is the assignment. Geometry is omitted from scheduled commander reports, and this read leaves the report cursor alone.
+
+Edits address units using their current `actor_id` and `link_id`. The host supplies the exact current roster; the bridge rechecks it before applying the edit.
+
+| `op` | Additional fields and effect |
+| --- | --- |
+| `change_station` | Address a surface follower with `can_change_station`. Pass `station: { bearing_deg, distance_nmi, bearing_frame }` with `bearing_deg` in `[0, 360)` and `distance_nmi` greater than 0 and at most 100. Use the inspected `bearing_frame`: `heading` rotates with the leader; `chart` stays fixed in the map's axes. The edit changes the assigned station and replaces the follower's route, preserving its height offset and following flag. |
+| `reform` | Address the flight leader. Supply `pattern`, `spacing`, or both from `reform_choices`; an omitted field keeps its current value. Spacing-only edits require a supported current pattern. Stock reform can replace every occupied follower's route and does not teleport them. |
+| `set_formation_mode` | Address the leader; `mode`: `local`, `follow_leader`, or `synchronized`. |
+| `detach_formation`, `disband_formation` | Address the member for detach or the leader for disband. Read back the membership or successor before routing. |
+| `join_formation`, `merge_formation` | Address an independent unit or the source leader, respectively, and pass destination `leader_id`. Both formations must have the same commander. |
+
+`native_receipt.formation_route_effects` reports observed waypoint removals and any exact owned route displaced by the edit. Use `inspect` after a fresh observation to verify the layout and later station arrival. Use `plan` for temporary maneuvers and return to an existing station; use `act` for formation cease-fire.
 
 ## Assignment tools
 

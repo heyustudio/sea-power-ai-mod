@@ -95,8 +95,10 @@ public sealed class SurfaceCommandBroker
         CommandId=value.CommandId,ActorId=value.ActorId,TaskId=value.TaskId,Stage=value.Stage,ReasonCode=value.ReasonCode,
         RadioIdentification=value.RadioIdentification==null ? null : new RadioIdentificationResult {TrackId=value.RadioIdentification.TrackId,Outcome=value.RadioIdentification.Outcome},
          RadioIdentifications=value.RadioIdentifications==null ? null : Array.ConvertAll(value.RadioIdentifications,r=>new RadioIdentificationResult {TrackId=r.TrackId,Outcome=r.Outcome}),
-         WaypointQueue=value.WaypointQueue==null?null:Array.ConvertAll(value.WaypointQueue,w=>new QueuedWaypoint {LegId=w.LegId,Kind=w.Kind,Source=w.Source,Started=w.Started,
-             Point=w.Point==null?null:new GeoPoint{LatitudeDegrees=w.Point.LatitudeDegrees,LongitudeDegrees=w.Point.LongitudeDegrees}}),
+          WaypointQueue=value.WaypointQueue==null?null:Array.ConvertAll(value.WaypointQueue,w=>new QueuedWaypoint {LegId=w.LegId,Kind=w.Kind,Source=w.Source,Started=w.Started,
+              Point=w.Point==null?null:new GeoPoint{LatitudeDegrees=w.Point.LatitudeDegrees,LongitudeDegrees=w.Point.LongitudeDegrees}}),
+          FormationRouteEffects=value.FormationRouteEffects==null?null:Array.ConvertAll(value.FormationRouteEffects,e=>new FormationRouteEffect {
+              ActorId=e.ActorId,RemovedWaypoints=e.RemovedWaypoints,DisplacedRouteId=e.DisplacedRouteId}),
         RouteLandIntersection=value.RouteLandIntersection is RouteLandIntersection land ? new RouteLandIntersection {LegNumber=land.LegNumber,
             Point=new GeoPoint {LatitudeDegrees=land.Point.LatitudeDegrees,LongitudeDegrees=land.Point.LongitudeDegrees}} : null,
          SimulationSeconds=value.SimulationSeconds,MovementOwner=value.MovementOwner,InterruptionCheck=value.InterruptionCheck};
@@ -262,10 +264,9 @@ public sealed class SurfaceCommandBroker
                 bool ok=native.TryCeaseFire(command,out string reason);
                 result=Outcome(command,ok?FeedbackStage.Completed:FeedbackStage.Rejected,reason,simulation);
             }
-            else if (command.Kind==CommandKind.SetPlatformSetting && command.SettingId is "formation-mode" or "detach-formation" or "disband-formation" or "join-formation" or "merge-formation")
+            else if (command.Kind==CommandKind.SetPlatformSetting && command.SettingId is "formation-mode" or "detach-formation" or "disband-formation" or "join-formation" or "merge-formation" or "formation-station" or "formation-reform")
             {
-                bool ok=native.TryFormationOrder(command,out string reason);
-                result=Outcome(command,ok?FeedbackStage.Completed:FeedbackStage.Rejected,reason,simulation);
+                result=ApplyFormationOrder(command,simulation);
             }
             else if(command.Kind==CommandKind.SetPlatformSetting&&command.SettingId=="refuel-aircraft")
             {
@@ -371,6 +372,52 @@ public sealed class SurfaceCommandBroker
             "native_application_fault_cleanup_unconfirmed",current.Simulation,result.TaskId);}
         lock (gate) {entry.Latest=result;feedback.Enqueue(result);applying=false;}
         return true;
+    }
+
+    private CommandFeedback ApplyFormationOrder(CommandEnvelope command,double simulation)
+    {
+        var actors=new HashSet<string>(StringComparer.Ordinal){command.ActorId};
+        if(command.SettingId!="formation-station" && command.FormationRoster is {} roster)actors.UnionWith(roster);
+        if(command.TargetFormationRoster is {} target)actors.UnionWith(target);
+        var before=new List<(string Actor,QueuedWaypoint[]? Queue,SurfaceNavigationStatus Route)>();
+        foreach(string actor in actors)before.Add((actor,native.CurrentWaypointQueue(command.SceneGeneration,actor),native.Inspect(actor)));
+
+        bool ok;string reason;
+        try {ok=native.TryFormationOrder(command,out reason);}
+        catch(Exception ex) when (!(ex is OutOfMemoryException)) {ok=false;reason="native_formation_edit_unconfirmed";}
+
+        var effects=new List<FormationRouteEffect>();
+        foreach(var prior in before)
+        {
+            var after=native.Inspect(prior.Actor);
+            string? displaced=null;
+            if(prior.Route.NativeTaskPresent && (after.TaskId.Length==0 ||
+               after.TaskId==prior.Route.TaskId && after.NativeTaskPresenceKnown && !after.NativeTaskPresent && native.TryRetireAbsent(prior.Actor,out _)))
+            {
+                displaced=prior.Route.TaskId;
+                after=native.Inspect(prior.Actor);
+            }
+            lock(gate)
+            {
+                owned[prior.Actor]=after;
+                if(displaced!=null && activeNavigations.TryGetValue(prior.Actor,out var active) && active.Latest.TaskId==displaced)
+                {
+                    active.Latest=Outcome(active.Command,FeedbackStage.Interrupted,"native_formation_route_displaced",simulation,displaced);
+                    activeNavigations.Remove(prior.Actor);
+                }
+            }
+            int removed=0;
+            if(prior.Queue is {Length:>0} queue && native.CurrentWaypointQueue(command.SceneGeneration,prior.Actor) is {} remaining)
+            {
+                var ids=new HashSet<string>(Array.ConvertAll(remaining,w=>w.LegId),StringComparer.Ordinal);
+                foreach(var waypoint in queue)if(!ids.Contains(waypoint.LegId))removed++;
+            }
+            if(removed>0 || displaced!=null)effects.Add(new FormationRouteEffect {
+                ActorId=prior.Actor,RemovedWaypoints=removed>0?removed:(int?)null,DisplacedRouteId=displaced});
+        }
+        var result=Outcome(command,ok?FeedbackStage.Completed:FeedbackStage.Rejected,reason,simulation);
+        if(effects.Count>0)result.FormationRouteEffects=effects.ToArray();
+        return result;
     }
     public bool TryTakeFeedback(out CommandFeedback? value)
     {

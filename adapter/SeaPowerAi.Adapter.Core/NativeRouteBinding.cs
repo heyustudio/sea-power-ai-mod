@@ -13,11 +13,14 @@ public sealed partial class NativeSurfaceNavigation
         private readonly Type attackType;
         private readonly MethodInfo append,appendLast,attack,unityToNm,detach,disband,addMember,canJoin,feetToUnity,canRefuel,setOrder;
         private readonly MethodInfo unitCeaseFire,formationCeaseFire,setWeaponStatus,shiftKey;
+        private readonly MethodInfo changeStation,reform,unityToFeet;
+        private readonly ConstructorInfo stationVector;
         private readonly object tight;
         private readonly Type aircraft,refuelSystem;
         private readonly object refuel;
         private readonly Member aircraftInFlight,parameters,equipment,canTanker,canReceive,currentOrder,orderValue,orderType;
         private readonly Member weaponStatus,plotTarget,stations,leaderStation,stationUnit,mode,attackTriggered,waypointPosition,attackAmmo,attackCount;
+        private readonly Member stationPosition,rotationOverride,overrideEnabled,overrideRotates,rotateStations,pattern,spacing,east,up,north;
         private readonly Member airRadar,surfaceRadar,sonar,tow;
         private readonly Parameter speed;
         private readonly FieldInfo towedDuration;
@@ -40,6 +43,17 @@ public sealed partial class NativeSurfaceNavigation
             feetToUnity=utils.GetMethod("heightInFeetToUnity",new[]{typeof(float)}) ?? throw new MissingMethodException("native_waypoint_height_scale");
             var group=Bind(actor,"Formation").ValueType;
             stations=Bind(group,"Stations");leaderStation=Bind(group,"LeaderStation");stationUnit=Bind(leaderStation.ValueType,"UnitObject");mode=Bind(group,"SelectedControlMode");
+            var station=leaderStation.ValueType;
+            stationPosition=Bind(station,"StationPosition");rotationOverride=Bind(station,"rotationOverride");
+            overrideEnabled=Bind(rotationOverride.ValueType,"Item1");overrideRotates=Bind(rotationOverride.ValueType,"Item2");
+            rotateStations=Bind(group,"RotateStationsAroundLeader");pattern=Bind(group,"Pattern");spacing=Bind(group,"Spacing");
+            var vector=stationPosition.ValueType;
+            east=Bind(vector,"x");up=Bind(vector,"y");north=Bind(vector,"z");
+            stationVector=vector.GetConstructor(new[]{typeof(float),typeof(float),typeof(float)}) ?? throw new MissingMethodException("native_station_vector");
+            unityToFeet=utils.GetMethod("unityHeightToFeet",new[]{typeof(float)}) ?? throw new MissingMethodException("native_station_height_scale");
+            changeStation=group.GetMethod("ChangeStationPosition",new[]{station,vector,typeof(bool)}) ?? throw new MissingMethodException("native_change_station");
+            reform=group.GetMethod("Reform",new[]{pattern.ValueType,typeof(float),typeof(bool)}) ?? throw new MissingMethodException("native_formation_reform");
+            if(group.GetProperty("Spacing")?.GetSetMethod(true)==null)throw new MissingMethodException("native_formation_spacing_setter");
             unitCeaseFire=actor.GetMethod("CeaseFire",new[]{typeof(bool),typeof(bool),typeof(bool),typeof(bool),typeof(bool),typeof(bool)}) ?? throw new MissingMethodException("native_unit_cease_fire");
             formationCeaseFire=group.GetMethod("CeaseFire",new[]{typeof(bool),typeof(bool)}) ?? throw new MissingMethodException("native_formation_cease_fire");
             var posture=Bind(actor,"_weaponStatus").ValueType;
@@ -96,6 +110,50 @@ public sealed partial class NativeSurfaceNavigation
         public IEnumerable Stations(object group)=>(IEnumerable)stations.Read(group)!;
         public object? StationUnit(object? station)=>station==null?null:stationUnit.Read(station);
         public object? Leader(object group)=>leaderStation.Read(group) is object station?StationUnit(station):null;
+        public string GroupFrame(object group)=>(bool)rotateStations.Read(group)!?"heading":"chart";
+        public string StationFrame(object group,object station)
+        {
+            object? setting=rotationOverride.Read(station);
+            return (bool)overrideEnabled.Read(setting)!?((bool)overrideRotates.Read(setting)!?"heading":"chart"):GroupFrame(group);
+        }
+        public FormationDetails DescribeStation(object group,object station,bool canChange)
+        {
+            object? position=stationPosition.Read(station);
+            double x=(float)east.Read(position)!,z=(float)north.Read(position)!;
+            double? distance=NativePlayerObservationSource.FiniteNumber(unityToNm.Invoke(null,new object[]{(float)Math.Sqrt(x*x+z*z)}));
+            return new FormationDetails {
+                Station=distance is double nm?new FormationStationOffset {
+                    BearingDegrees=(Math.Atan2(x,z)*180/Math.PI+360)%360,DistanceNauticalMiles=nm,BearingFrame=StationFrame(group,station)}:null,
+                StationHeightOffsetFeet=NativePlayerObservationSource.FiniteNumber(unityToFeet.Invoke(null,new[]{up.Read(position)})),
+                CanChangeStation=canChange&&distance!=null};
+        }
+        public string? Pattern(object group)=>pattern.Read(group)?.ToString() switch {
+            "LineAbreast"=>"line_abreast","LineAstern"=>"line_astern",
+            string value when !string.IsNullOrEmpty(value)=>value.ToLowerInvariant(),_=>null};
+        public double? Spacing(object group)=>NativePlayerObservationSource.FiniteNumber(spacing.Read(group)) is double nm&&nm>=0?nm:null;
+        public bool ChangeStation(object group,object station,FormationStationOffset order)
+        {
+            if(StationFrame(group,station)!=order.BearingFrame)return false;
+            double radians=order.BearingDegrees*Math.PI/180;
+            double distance=order.DistanceNauticalMiles/(float)unityToNm.Invoke(null,new object[]{1f})!;
+            object? previous=stationPosition.Read(station);
+            object position=stationVector.Invoke(new[]{(object)(float)(distance*Math.Sin(radians)),up.Read(previous),(float)(distance*Math.Cos(radians))});
+            if(Equals(previous,position))return true;
+            changeStation.Invoke(group,new[]{station,position,(object)false});
+            return Equals(stationPosition.Read(station),position);
+        }
+        public bool ReformFlight(object group,string? requestedPattern,string? requestedSpacing)
+        {
+            string? layout=requestedPattern??Pattern(group);
+            if(!ContractValidation.FlightFormationPattern(layout))return false;
+            float separation=requestedSpacing switch {"parade"=>.05f,"tight"=>.1f,"spread"=>.5f,"loose"=>1f,_=>(float)spacing.Read(group)!};
+            if(float.IsNaN(separation)||float.IsInfinity(separation)||separation<0)return false;
+            string nativePattern=layout switch {"line_abreast"=>"LineAbreast","line_astern"=>"LineAstern",_=>layout!};
+            // Some stock patterns read Spacing while laying out stations, before Reform stores it.
+            spacing.Write(group,separation);
+            reform.Invoke(group,new[]{Enum.Parse(pattern.ValueType,nativePattern,true),(object)separation,false});
+            return Pattern(group)==layout && Equals(spacing.Read(group),separation);
+        }
         public object? Target(object vehicle)=>plotTarget.Read(vehicle);
         public object? WaypointPosition(object task)=>waypointPosition.Read(task);
         public void Append(object root,object task,object? after)

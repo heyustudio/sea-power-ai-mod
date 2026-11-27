@@ -20,6 +20,42 @@ test('an anchored edit cites the reported leg and current owned route; a retired
   unit.waypoint_queue=[];assert.throws(()=>routeCommand(s,request),/no longer in reported queue/);
 });
 
+test('formation inspection reads current geometry without sending an order or advancing the report cursor',{timeout:8000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-formation-')),live=new LiveSession(dir,dir);
+  const bridge=await fixtureBridge(live,dir);let commander:Awaited<ReturnType<typeof openTheater>>|undefined;
+  t.after(async()=>{await commander?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});});
+  const station={bearing_deg:180,distance_nmi:4,bearing_frame:'chart'};
+  const frame=(seq:number,distance_nmi:number)=>({session_id:'link',scene_generation:1,execution_profile_id:'fixture-profile',
+    snapshot_sequence:seq,simulation_s:seq,simulation_rate:1,contacts:[],own_units:['leader','wing'].map((actor_id,i)=>({actor_id,kind:1,
+      formation_control:i?3:2,tactical_state:{formation_id:'group',formation_leader_id:'leader',following_formation:i===1},
+      formation_details:i?{station:{...station,distance_nmi},can_change_station:true}:{pattern:'line_astern',spacing_nmi:.5}}))});
+  await bridge.observation(frame(1,2));live.playEnabled=true;
+  const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+  const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
+  fake.setResponses([
+    ()=>call('read_player_changes',{}),
+    async()=>{await bridge.observation(frame(2,3));return call('formation',{op:'inspect',actor_id:'wing'});},
+    ()=>call('read_player_changes',{since:1}),
+    ()=>call('formation',{op:'change_station',actor_id:'wing',link_id:'link',station}),
+    async()=>{await bridge.observation(frame(3,4));return call('formation',{op:'inspect',actor_id:'leader'});},
+    fauxAssistantMessage('Station inspected.'),
+  ]);
+  const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
+  commander=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await commander.send('Inspect and adjust station.','formation-fixture');
+  const cmd=await bridge.command();
+  assert.deepEqual([cmd.setting_id,cmd.actor_id,cmd.formation_roster,cmd.formation_station,cmd.source_snapshot_sequence],
+    ['formation-station','wing',['leader','wing'],station,2]);
+  await bridge.receipt({...cmd,stage:8,reason_code:'native_setting_order_returned_check_observation'});await done;
+  const reports=live.chat.filter(l=>l.text==='read_player_changes').map(l=>l.data?.result);
+  assert.equal(reports[0].battlefield_baseline.state.units.wing.formation_details,undefined);
+  assert.equal(reports[0].battlefield_baseline.state.units.wing.formation.station,undefined);
+  assert.equal(reports[1].battlefield_delta.base_snapshot_sequence,1);
+  assert.deepEqual(reports[1].battlefield_delta.state_changes,{});
+  const inspections=live.chat.filter(l=>l.text==='formation'&&l.data?.requested.op==='inspect').map(l=>l.data!.result);
+  assert.equal(inspections[0].snapshot_sequence,2);assert.equal(inspections[0].member.station.distance_nmi,3);
+  assert.equal(inspections[1].pattern,'line_astern');assert.deepEqual(inspections[1].members[1].station,station);
+});
+
 test('intact formation receives native waypoint plans and separate immediate actions',{timeout:8000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-native-route-')),live=new LiveSession(dir,dir);
   const bridge=await fixtureBridge(live,dir);
@@ -57,7 +93,7 @@ test('intact formation receives native waypoint plans and separate immediate act
        }
        case 2:return tool('act',{action:{op:'set_doctrine',actor_id:'wing',link_id:'link',value:'free_air'}});
        case 3:return tool('plan',{op:'return_to_station',actor_id:'wing',link_id:'link'});
-       case 4:return tool('act',{action:{op:'set_formation_mode',actor_id:'leader',link_id:'link',mode:'synchronized'}});
+       case 4:return tool('formation',{op:'set_formation_mode',actor_id:'leader',link_id:'link',mode:'synchronized'});
        case 5:return tool('plan',{op:'release_route',actor_id:'leader',link_id:'link',route_id:'route-1'});
        case 6:return tool('act',{action:{op:'formation_cease_fire',actor_id:'wing',link_id:'link'}});
        case 7:followerCeaseFireRejected=last?.role==='toolResult'&&last.isError;return tool('act',{action:{op:'cease_fire',actor_id:'wing',link_id:'link'}});

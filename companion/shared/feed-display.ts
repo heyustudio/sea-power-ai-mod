@@ -9,6 +9,7 @@ const actions:Record<string,string>={
   set_speed:'Set speed',set_height:'Set altitude',set_height_preset:'Set altitude',height_preset:'Set altitude',set_depth:'Set depth',depth_preset:'Set depth',
   emcon:'Set emissions control',set_emcon:'Set emissions control',release_route:'Release route',release_owned_task:'Release task',
   jam_point:'Jam area',launch_prepared_aircraft:'Authorize prepared launch',set_doctrine:'Set doctrine',
+  inspect_formation:'Inspect formation',change_station:'Change station',formation_station:'Change station',reform:'Reform flight',formation_reform:'Reform flight',
    cease_fire:'Cease Fire',formation_cease_fire:'Formation Cease Fire',cancel_rtb:'Cancel RTB',
 };
 export function actionLabel(id:string){const key=id.replaceAll('-','_');return actions[key]??key.replaceAll('_',' ').replace(/^./,letter=>letter.toUpperCase());}
@@ -16,7 +17,7 @@ export function actionLabel(id:string){const key=id.replaceAll('-','_');return a
 export function toolTitle(row:Row,actorName?:string){
   if(row.event!=='agent_tool')return;
   const args=row.data?.requested,op=args?.op;
-  const action=typeof op==='string'?op:row.text;
+  const action=row.text==='formation'&&op==='inspect'?'inspect_formation':typeof op==='string'?op:row.text;
   const who=actorName??row.actor_name??row.data?.actor_name??(args?.actor_id?'Unnamed unit':row.thread);
   return sentMessageTitle(row)??`${who||'Unknown commander'} · ${typeof action==='string'&&action.trim()?actionLabel(action):'Unrecorded action'}`;
 }

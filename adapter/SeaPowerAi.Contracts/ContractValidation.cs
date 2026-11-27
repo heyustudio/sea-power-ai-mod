@@ -285,7 +285,14 @@ public static class ContractValidation
         if (command.ActorId != context.ActorId) return "actor_context_mismatch";
         if (command.FormationMemberIds!=null) return "formation_settings_not_supported";
         bool combineFormation=command.Kind==CommandKind.SetPlatformSetting && command.SettingId is "join-formation" or "merge-formation";
-        bool formationOrder=combineFormation || command.Kind==CommandKind.SetPlatformSetting && command.SettingId is "formation-mode" or "detach-formation" or "disband-formation" or "formation-cease-fire";
+         bool stationEdit=command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="formation-station";
+         bool reform=command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="formation-reform";
+         bool formationOrder=combineFormation || stationEdit || reform || command.Kind==CommandKind.SetPlatformSetting && command.SettingId is "formation-mode" or "detach-formation" or "disband-formation" or "formation-cease-fire";
+         if (stationEdit ? !ValidStationOffset(command.FormationStation,true) : command.FormationStation!=null) return "invalid_formation_station";
+         if (reform ? (command.FormationPattern==null && command.FormationSpacing==null) ||
+             (command.FormationPattern!=null && !FlightFormationPattern(command.FormationPattern)) ||
+             (command.FormationSpacing!=null && command.FormationSpacing is not ("parade" or "tight" or "spread" or "loose")) :
+             command.FormationPattern!=null || command.FormationSpacing!=null) return "invalid_formation_reform";
         bool refuel=command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="refuel-aircraft";
         if(command.RouteLoop&&command.RouteLegs==null || command.TargetFormationRoster!=null&&!combineFormation ||
             (combineFormation||refuel ? !Token(command.TargetActorId)||command.TargetActorId==command.ActorId||!context.ControlledActorIds.Contains(command.TargetActorId!) : command.TargetActorId!=null))return "unexpected_body";
@@ -434,7 +441,14 @@ public static class ContractValidation
 
     public static bool ValidRelativeWaypoint(RelativeWaypoint relative,string actorId)=>relative.ExtensionData==null && Token(relative.ReferenceActorId) &&
         relative.ReferenceActorId!=actorId && Finite(relative.BearingDegrees) && relative.BearingDegrees>=0 && relative.BearingDegrees<360 &&
-        Finite(relative.DistanceNauticalMiles) && relative.DistanceNauticalMiles>0 && relative.DistanceNauticalMiles<=100;
+         Finite(relative.DistanceNauticalMiles) && relative.DistanceNauticalMiles>0 && relative.DistanceNauticalMiles<=100;
+
+    private static bool ValidStationOffset(FormationStationOffset? station,bool order)=>station!=null && station.ExtensionData==null &&
+        Finite(station.BearingDegrees) && station.BearingDegrees>=0 && station.BearingDegrees<360 &&
+        Finite(station.DistanceNauticalMiles) && station.DistanceNauticalMiles>=0 &&
+        (!order || station.DistanceNauticalMiles is >0 and <=100) && station.BearingFrame is "heading" or "chart";
+
+    public static bool FlightFormationPattern(string? value)=>value is "circle" or "vic" or "echelon" or "line_abreast" or "line_astern" or "box";
 
     public static string? Feedback(CommandFeedback? feedback)
     {
@@ -443,7 +457,16 @@ public static class ContractValidation
         if (error != null) return error;
         if (!Token(feedback.CommandId) || !Token(feedback.ActorId) || !Token(feedback.ReasonCode)) return "invalid_identity";
         if (feedback.TaskId != null && !Token(feedback.TaskId)) return "invalid_task_identity";
-        if(!ValidQueue(feedback.WaypointQueue))return "invalid_waypoint_queue";
+         if(!ValidQueue(feedback.WaypointQueue))return "invalid_waypoint_queue";
+         if(feedback.FormationRouteEffects is { } routeEffects)
+         {
+             if(routeEffects.Length>MaximumOwnUnits || feedback.Stage is not (FeedbackStage.Completed or FeedbackStage.Rejected))return "invalid_formation_route_effects";
+             var actors=new HashSet<string>(StringComparer.Ordinal);
+             foreach(var effect in routeEffects)
+                 if(effect==null || effect.ExtensionData!=null || !Token(effect.ActorId) || !actors.Add(effect.ActorId) ||
+                    effect.RemovedWaypoints is <1 or >64 || (effect.DisplacedRouteId!=null && !Token(effect.DisplacedRouteId)) ||
+                    (effect.RemovedWaypoints==null && effect.DisplacedRouteId==null))return "invalid_formation_route_effects";
+         }
         if (!Finite(feedback.SimulationSeconds) || feedback.SimulationSeconds < 0 || feedback.Stage == FeedbackStage.Unknown ||
             !Enum.IsDefined(typeof(FeedbackStage), feedback.Stage) || !Enum.IsDefined(typeof(MovementOwner), feedback.MovementOwner)) return "invalid_feedback_state";
         if (feedback.RouteLandIntersection!=null || feedback.ReasonCode=="native_route_crosses_land")
@@ -557,7 +580,13 @@ public static class ContractValidation
                         (s.MinimumDeployKnots is double low && s.MaximumDeployKnots is double high && low>high)) return "invalid_platform_setting";
             }
             if(unit.NativeRoute is NativeRouteLeg[] route && (route.Length>MaximumWaypoints || Array.Exists(route,leg=>!RouteLeg(leg,unit.ActorId)))) return "invalid_native_route";
-            if(!ValidQueue(unit.WaypointQueue))return "invalid_waypoint_queue";
+             if(!ValidQueue(unit.WaypointQueue))return "invalid_waypoint_queue";
+             if(unit.FormationDetails is FormationDetails detail &&
+                 (detail.ExtensionData!=null || (detail.Station!=null && !ValidStationOffset(detail.Station,false)) ||
+                  (detail.StationHeightOffsetFeet is double height && !Finite(height)) ||
+                  (detail.Pattern!=null && !Token(detail.Pattern)) || (detail.SpacingNauticalMiles is double spacing && (!Finite(spacing) || spacing<0)) ||
+                  (detail.CanChangeStation && (detail.Station==null || unit.FormationControl!=FormationControl.Follower || unit.Kind!=UnitKind.Surface)) ||
+                  (detail.CanReform && (unit.FormationControl!=FormationControl.Leader || unit.Kind is not (UnitKind.Aircraft or UnitKind.Helicopter)))))return "invalid_formation_details";
             if (unit.EngageEstimate!=null && Eligible(unit.EngageEstimate) && (unit.SurfaceWeapons==null || !unit.SurfaceWeapons.Known || unit.SurfaceWeapons.RemainingRequestBudget==0)) return "unavailable_engagement_inventory";
             if (unit.EngageContact!=null && Eligible(unit.EngageContact) && (unit.SurfaceWeapons==null || !unit.SurfaceWeapons.Known || unit.SurfaceWeapons.RemainingRequestBudget==0)) return "unavailable_engagement_inventory";
             if (unit.Position != null && !Point(unit.Position)) return "invalid_own_position";

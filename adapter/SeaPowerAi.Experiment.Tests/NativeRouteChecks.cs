@@ -104,10 +104,78 @@ internal static class NativeRouteChecks
             ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(combined)).OwnUnits[0].PlatformControls!.Waypoints!.Length==9,
             "stock plus owned queue can exceed the eight-leg command bound without disconnecting the wire");
         RecoveryAndFormation();
+        FormationGeometry();
         CeaseFire();
         LandIntersections();
         SonobuoyLine();
         Console.WriteLine("Native waypoint queue passed (authored formation, fitted attack, detected-only area, suffix edit, exact cleanup and land rejection).");
+    }
+
+    private static void FormationGeometry()
+    {
+        var world=PlayerObservationChecks.World();world._taskforceUnits.Clear();
+        var ship=new SeaPower.Vessel();var escort=new SeaPower.Vessel();var sibling=new SeaPower.Vessel();
+        var lead=new SeaPower.Aircraft();var wing=new SeaPower.Aircraft();
+        var surface=new SeaPower.UnitFormation();surface.AddUnit(ship,true);surface.AddUnit(escort,false);surface.AddUnit(sibling,false);
+        var station=surface.GetStationForUnit(escort)!;station.rotationOverride=(true,false);
+        var flight=new SeaPower.UnitFormation();flight.AddUnit(lead,true);flight.AddUnit(wing,false);
+        var spare=new SeaPower.GoToRelativePoint{_baseObject=sibling};sibling._userRoot.AddTaskNow(spare);
+        foreach(var actor in new SeaPower.ObjectBase[]{ship,escort,sibling,lead,wing})world._taskforceUnits.Add(actor);
+        var game=Assembly.GetExecutingAssembly();var source=new NativePlayerObservationSource(game,"formation-geometry",allowSurfaceCommands:true,
+            surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode,companionIdentity:new CompanionMatchIdentity());
+        var nav=new NativeSurfaceNavigation(game,source,true);var stores=new NativeSurfaceEngagement(game,source);var controls=new NativePlatformControls(game,source);
+        Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,(_,_)=>true),"formation geometry profile armed");
+        var broker=new SurfaceCommandBroker(nav,stores,controls:controls);long wall=1000;
+        ObservationEnvelope Capture()
+        {
+            var s=source.Capture(wall).Observation!;controls.ProjectCapabilities(s);nav.ProjectCapabilities(s);stores.ProjectCapabilities(s);
+            broker.Retain(s,wall);wall+=10;return s;
+        }
+        CommandFeedback Apply(CommandEnvelope command)
+        {
+            var receipt=broker.Submit(ContractJson.Encode(command),wall-9);if(receipt.Stage==FeedbackStage.Rejected)return receipt;
+            Check(broker.ApplyNext(wall-8),"apply formation geometry command");
+            broker.TryTakeFeedback(out var result);return result!;
+        }
+        var row=Capture();var ids=Array.ConvertAll(row.OwnUnits,u=>u.ActorId);
+        Check(row.OwnUnits[1].FormationDetails is {CanChangeStation:true,Station.BearingFrame:"chart"} &&
+            row.OwnUnits[3].FormationDetails is {CanReform:true,Pattern:"line_abreast"},"observe per-station rotation override and flight layout");
+        var route=SurfaceCommandBrokerChecks.Command(row,"escort-plan");route.ActorId=ids[1];route.Waypoints=null;
+        route.FormationRoster=new[]{ids[0],ids[1],ids[2]};
+        route.RouteLegs=new[]{new NativeRouteLeg{Point=new GeoPoint{LatitudeDegrees=30.01,LongitudeDegrees=40.02}}};
+        var old=Apply(route);Check(old.Stage==FeedbackStage.TaskAdmitted,"escort has independent owned route to displace: "+old.ReasonCode);
+        row=Capture();
+        CommandEnvelope Edit(string id,int actor,string setting,string[] roster)
+        {
+            var command=SurfaceCommandBrokerChecks.Command(row,id);command.ActorId=ids[actor];command.Kind=CommandKind.SetPlatformSetting;
+            command.Waypoints=null;command.NavigationPolicy=NavigationPolicy.Unspecified;command.SettingId=setting;command.SettingValue="start";command.FormationRoster=roster;
+            return command;
+        }
+        var edit=Edit("wrong-frame",1,"formation-station",new[]{ids[0],ids[1],ids[2]});
+        edit.FormationStation=new FormationStationOffset{BearingDegrees=180,DistanceNauticalMiles=2,BearingFrame="heading"};
+        Check(Apply(edit).ReasonCode=="formation_station_frame_changed" && nav.Inspect(ids[1]).TaskId==old.TaskId,"stale frame leaves active route in place");
+        edit.CommandId="move-station";edit.FormationStation.BearingFrame="chart";
+        var moved=ContractJson.Decode<CommandFeedback>(ContractJson.Encode(Apply(edit)));
+        Check(moved.Stage==FeedbackStage.Completed && ContractValidation.Feedback(moved)==null && moved.FormationRouteEffects?.Length==1 &&
+            moved.FormationRouteEffects[0].ActorId==ids[1] && moved.FormationRouteEffects[0].DisplacedRouteId==old.TaskId &&
+            moved.FormationRouteEffects[0].RemovedWaypoints==1 && escort.Formation==surface && nav.Inspect(ids[1]).TaskId=="" &&
+            station.StationPosition.z < -55f && sibling._userRoot.outConnections.Count==1 &&
+            ReferenceEquals(((NodeCanvas.BehaviourTrees.ActionNode)sibling._userRoot.outConnections[0].targetNode).task,spare),
+            "one station move retires only the observed displaced route and preserves the formation and sibling route");
+        row=Capture();
+        Check(row.OwnUnits[1].FormationDetails?.Station is {BearingFrame:"chart",BearingDegrees:180} offset &&
+            Math.Abs(offset.DistanceNauticalMiles-2)<1e-5,"fresh report shows assigned station, not an arrival");
+
+        var formation=Edit("flight-stale",3,"formation-reform",new[]{ids[3],ids[4]});
+        formation.FormationSpacing="spread";
+        wing._playerCommandOverride=true;
+        Check(Apply(formation).ReasonCode=="native_formation_reform_unavailable" && flight.Spacing==.1f,"recheck every affected flight member before reform");
+        wing._playerCommandOverride=false;row=Capture();
+        formation=Edit("flight-spread",3,"formation-reform",new[]{ids[3],ids[4]});
+        formation.FormationPattern="line_abreast";formation.FormationSpacing="spread";
+        Check(Apply(formation).Stage==FeedbackStage.Completed&&flight.Spacing==.5f&&wing.Formation==flight &&
+            Math.Abs(flight.GetStationForUnit(wing)!.StationPosition.x/27.559496f-.5)<1e-5,
+            "flight spacing affects the first stock reform, not just the stored spacing label");
     }
 
     private static void CeaseFire()

@@ -483,6 +483,7 @@ public sealed partial class NativeSurfaceNavigation
             actor.FormationControl=ownedPlatform ? binding.Role : group==null ? FormationControl.Independent : FormationControl.Unknown;
             if (ownedPlatform)
             {
+                actor.FormationDetails=DescribeFormation(nativeActor,group,binding);
                 actor.MaximumSpeedKnots=platformMovement!.MaximumSpeed(nativeActor) is double max && max>=0 ? max : (double?)null;
                 actor.Speed=Capability(actor.MaximumSpeedKnots!=null && CanChangeSpeed(nativeActor,binding.Role,binding.Station));
             }

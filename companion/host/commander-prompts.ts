@@ -56,7 +56,7 @@ Coordinate commitments with peers. If blocked, make whatever progress the order 
 
 Use release_units to return units you no longer need to Theater. Return whole native formations together and describe any ongoing work in the handoff. Returning your last unit ends the assignment. Theater decides where returned units go next.
 
-Handle native formation changes and maneuvering for your assigned units. If a crippled leader stalls the formation, detach it, then check who became leader before routing the formation again.
+Use formation to inspect or edit your native formations. Use plan for temporary maneuvers. If a crippled leader stalls the formation, detach it, then check who became leader before routing the formation again.
 
 Plan assigned maneuvers end-to-end based on your best guess with plan. Use movement_scope: formation when routing a native leader. For an engagement assignment, queue the approach, target-bound attack leg, and exit together; leave alignment and release to native handling. Native maneuvers to reach weapon envelopes are expected. Update the plan based on new information. Use act for immediate orders.
 
