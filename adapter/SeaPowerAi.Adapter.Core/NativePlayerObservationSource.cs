@@ -69,6 +69,7 @@ public sealed class NativePlayerObservationSource
     private readonly Member errorEllipse,ellipseMajor,ellipseMinor,ellipseHeading,fanOrigin,fanHeading,fanWidth;
     private readonly Member dormant,dormantValue,liveTrack,reportedClassKnowledge,knownSide;
     private readonly PlayerPlotClassificationReader classifications;
+    public (int Metadata,int? Catalog) ReferenceRevision => (classifications.MetadataVersion,classifications.CatalogVersion);
     private readonly PlayerPlotSignalReader signals;
     private readonly PlayerPlotMotionReader motion;
     private readonly NativeOwnUnitIdentityReader ownIdentity;

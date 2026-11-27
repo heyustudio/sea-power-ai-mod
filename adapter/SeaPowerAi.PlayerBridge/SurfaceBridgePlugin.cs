@@ -16,11 +16,11 @@ using SeaPowerAi.Contracts;
 namespace SeaPowerAi.PlayerBridge;
 
 /// <summary>Separately armed independent-surface bridge. No model, auto install/load/exit, AI gates or speed commands.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.12.6")]
+[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.13.0")]
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     // Keep in sync with companion/host/live.ts when changing the live bridge contract.
-    private const string CompanionBridgeRevision="companion-4";
+    private const string CompanionBridgeRevision="companion-5";
     private readonly Stopwatch lifetime=new Stopwatch();
     private readonly ManualResetEvent gameClosing=new ManualResetEvent(false);
     private int commandActors=1;
@@ -62,6 +62,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public OpponentAssignmentLease? OpponentLease;
         public CinemaCamera? Cinema;
         public NativeReferenceBook? Reference;
+        public bool RangeProjectionFailed;
         public NativeEngagementRange? EngagementRange;
         public NativeTerrainMap? TerrainMap;
         public ReferenceRequest? ReferencePending;
@@ -227,6 +228,12 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 link.Hooks?.Capture(capture.Observation!);
                 executor.ProjectCourseTerrain(capture.Observation!,capture.CapturedWallMilliseconds);
                 link.Controls?.Companion?.Project(capture.Observation!,executor);
+                if(link.Reference!=null&&!link.RangeProjectionFailed){
+                    try{link.Reference.ProjectRanges(capture.Observation!,reader.ReferenceRevision);}
+                    catch(Exception e) when(!(e is OutOfMemoryException)){
+                        link.RangeProjectionFailed=true;Logger.LogWarning("contact_reference_ranges_unavailable");
+                    }
+                }
                 link.Cinema?.Observe(capture.Observation!);
                 link.Mailbox.Publish(capture);
                 link.PublishedPause=companionRoot!=null && capture.Observation!.SimulationRate==0;

@@ -357,13 +357,13 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
   }finally{release();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 
-test('an early-warning contact batch wakes the assigned unit commander with plot data',async()=>{
+test('a task receives documented entry evidence and the fresh plot; Theater receives global contact changes',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-contact-bubble-')),session='bubble-fixture';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Contact bubble fixture',briefing:'',description:'',session};
   const point=(longitude_deg:number)=>({latitude_deg:0,longitude_deg});
   const advance=(t:number,contacts:Row[]=[])=>{
     live.snapshot={session_id:'link',scene_generation:1,snapshot_sequence:t,simulation_s:t,simulation_rate:1,contacts,own_units:[
-      {actor_id:'ship',position:point(0)},{actor_id:'hawkeye',position:point(3)}]};
+      {actor_id:'ship',kind:1,position:point(0),surface_weapons:{known:true,entries:[{weapon_id:'fixture',weapon_type:'Missile',target_roles:'AAW',available_rounds:1,reference_range_nmi:5}]}},{actor_id:'hawkeye',position:point(3)}]};
     live.emit('snapshot',live.snapshot);
   };advance(10);
   const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
@@ -381,16 +381,18 @@ test('an early-warning contact batch wakes the assigned unit commander with plot
     live.playEnabled=true;const ready=Promise.all([nextReply('Theater'),nextReply('Transit')]);advance(30);await ready;
     const missile={track_id:'new-missile',affiliation:3,location_kind:1,position_estimate:point(0.37),age_sim_s:0.5,
       details:{reported_type:'missile',identification:3,track_state:1,detections_known:true,detections:[{observer_actor_id:'hawkeye',age_sim_s:0.5,source:'local'}]}};
-    const air={...missile,track_id:'new-air',affiliation:0,position_estimate:point(1.5),details:{...missile.details,reported_type:'aircraft',identification:1,
+    const air={...missile,track_id:'new-air',position_estimate:point(.09),details:{...missile.details,reported_type:'aircraft',identification:1,
       detected_signatures:[{key:'Radar_Weather_Radar',category:'ESM',label:'Airliner Weather Radar'}]}};
     const done=Promise.all([nextReply('Theater'),nextReply('Transit')]);advance(31,[missile,air]);await done;
     const wake=live.chat.filter(l=>l.thread==='Transit'&&l.event==='agent_prompt').at(-1)!;
     const packet=JSON.parse(wake.text.split('\n')[1]);
     assert.equal(packet.scheduled_review_due,false);
     assert.deepEqual(packet.triggering_events.map((e:Row)=>[e.kind,e.track_id]),[
-      ['contact_new','new-missile'],['contact_new','new-air'],
+      ['contact_became_relevant','new-air'],
     ]);
     assert.ok(packet.triggering_events.every((e:Row)=>!('relevant_actor_ids' in e)));
+    assert.deepEqual(packet.triggering_events[0].position_estimate,point(.09));
+    assert.deepEqual(packet.triggering_events[0].reasons[0].own_weapons,[{actor_id:'ship',weapon_id:'fixture'}]);
     const plots=packet.battlefield_delta.state_changes.patch.contacts.set;
     assert.equal(plots['new-missile'].reported_type,'missile');assert.ok(!('detections' in plots['new-missile']));
     assert.equal(plots['new-air'].detected_signature_count,1);assert.ok(!('detected_signatures' in plots['new-air']));

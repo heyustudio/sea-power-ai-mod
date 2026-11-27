@@ -25,6 +25,7 @@ internal sealed class PlayerPlotClassificationReader
     private IDictionary? catalog;
     private readonly Dictionary<string,string> labels=new Dictionary<string,string>(StringComparer.Ordinal);
     private readonly Dictionary<string,string?> details=new Dictionary<string,string?>(StringComparer.Ordinal);
+    private readonly Dictionary<string,string?> referenceKeys=new Dictionary<string,string?>(StringComparer.Ordinal);
     private readonly HashSet<string> attempted=new HashSet<string>(StringComparer.Ordinal);
     public bool? NatoNamesEnabled {get;private set;}
     public int MetadataVersion {get;private set;}
@@ -58,7 +59,7 @@ internal sealed class PlayerPlotClassificationReader
         if (optionsExist.ReturnType!=typeof(bool) || metadataExist.ReturnType!=typeof(bool) || tupleMetadata.ValueType!=parameters || displayName.ValueType!=typeof(string))
             throw new InvalidOperationException("unsupported_class_metadata_shape");
     }
-    public void Clear() {labels.Clear();details.Clear();attempted.Clear();}
+    public void Clear() {labels.Clear();details.Clear();referenceKeys.Clear();attempted.Clear();}
     public void BeginCapture()
     {
         // Guard every singleton getter. Read the UI's loaded dictionary directly: FindCached
@@ -92,7 +93,7 @@ internal sealed class PlayerPlotClassificationReader
         {
             availability=ClassificationAvailability.DeferredByBudget;
             if (labels.Count>=MaximumCachedClasses || attempted.Count>=MaximumNewClassesPerCapture || !attempted.Add(code)) return null;
-            string? found=null,foundDetail=null;bool detailConflict=false;bool firstDetail=true;
+            string? found=null,foundDetail=null,referenceKey=null;bool detailConflict=false;bool firstDetail=true;
             foreach (string folder in Folders)
             {
                 object key=catalogKey.Invoke(new object[] {folder,code});
@@ -112,16 +113,17 @@ internal sealed class PlayerPlotClassificationReader
                 string? detail=detailName.Read(defaults["Default"]) as string;
                 if (string.IsNullOrWhiteSpace(detail) || detail==candidate || !ContractValidation.Classification(new ContactClassification {Label=candidate!,Basis=ClassificationBasis.ControlledSidePlot,DetailLabel=detail})) detail=null;
                 if (!firstDetail && detail!=foundDetail) detailConflict=true;
+                referenceKey=firstDetail ? folder+":"+code.ToLowerInvariant() : null;
                 foundDetail=detail;firstDetail=false;
                 found=candidate;
             }
             availability=ClassificationAvailability.NoCatalogMatch;
             if (found==null) return null;
-            label=found;labels.Add(code,label);details.Add(code,detailConflict ? null : foundDetail);
+            label=found;labels.Add(code,label);details.Add(code,detailConflict ? null : foundDetail);referenceKeys.Add(code,referenceKey);
         }
         // Only public Default display labels leave this reader. Raw IDs/actual variants
         // are never substitutes for the map/details UI's released identification.
         availability=ClassificationAvailability.LabelEmitted;
-        return new ContactClassification {Label=label,Basis=ClassificationBasis.ControlledSidePlot,DetailLabel=details[code]};
+        return new ContactClassification {Label=label,Basis=ClassificationBasis.ControlledSidePlot,DetailLabel=details[code],CatalogKey=referenceKeys[code]};
     }
 }

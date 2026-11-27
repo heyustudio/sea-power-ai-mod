@@ -10,9 +10,10 @@ export const pointRef=union([obj({kind:opt(lit('coordinates')),...coordinates}),
 export type Point=Static<typeof point>;
 export type PointRef=Static<typeof pointRef>;
 export function validPoint(p:Point){return Number.isFinite(p?.latitude_deg)&&Math.abs(p.latitude_deg)<=90&&Number.isFinite(p?.longitude_deg)&&Math.abs(p.longitude_deg)<=180;}
-export function within(p:Point,d:Point,r:number){if(!validPoint(p))return false;
+export function distanceNmi(p:Point,d:Point){if(!validPoint(p)||!validPoint(d))return Infinity;
   const rad=Math.PI/180,a=Math.sin((d.latitude_deg-p.latitude_deg)*rad/2)**2+Math.cos(p.latitude_deg*rad)*Math.cos(d.latitude_deg*rad)*Math.sin((d.longitude_deg-p.longitude_deg)*rad/2)**2;
-  return 2*3440.065*Math.asin(Math.sqrt(Math.max(0,Math.min(1,a))))<=r;}
+  return 2*3440.065*Math.asin(Math.sqrt(Math.max(0,Math.min(1,a))));}
+export function within(p:Point,d:Point,r:number){return distanceNmi(p,d)<=r;}
 
 /** Resolve a fixed geographic point using only the current player-side snapshot. */
 export function resolvePoint(s:Row,ref:PointRef):Point|undefined{

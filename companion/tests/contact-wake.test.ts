@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {MissionEvents} from '../host/mission-events.ts';
+import type {Row} from '../shared/replay.ts';
 
 const point=(longitude_deg:number)=>({latitude_deg:0,longitude_deg});
 const unit=(actor_id:string,longitude:number)=>({actor_id,position:point(longitude)});
 const contact=(track_id:string,longitude:number,affiliation=0,identification=1)=>({track_id,affiliation,location_kind:1,
   position_estimate:point(longitude),details:{identification,track_state:1,reported_type:'aircraft',detections:[{observer_actor_id:'hawkeye'}]}});
 
-test('task contact bubbles batch new unidentified or hostile reports and hostile transitions around any assigned unit',()=>{
+test('only Theater wakes for generic contact arrivals; a shared missile plot is not a task warning',()=>{
   const events=new MissionEvents(),first={session_id:'link',scene_generation:1,simulation_s:1,
     own_units:[unit('leader',0),unit('wing',0.4),unit('other',3),unit('hawkeye',10)],
     contacts:[contact('already-seen',0),contact('marked',0.8)]};
@@ -18,15 +19,8 @@ test('task contact bubbles batch new unidentified or hostile reports and hostile
   events.observe(after,true);
 
   const owns=(id:string)=>id==='leader'||id==='wing';
-  const task=events.since(0,owns,false,new Set(['hostile-on-arrival']));
-  assert.deepEqual(task.map(e=>[e.kind,e.track_id]),[
-    ['contact_changed','marked'],['contact_new','new'],['contact_new','hostile-on-arrival'],
-  ]);
-  assert.ok(task.every(e=>!('relevant_actor_ids' in e)));
-  assert.equal(task[1].reported_type,'aircraft');
-  assert.deepEqual(events.since(0,id=>id==='leader',false).map(e=>e.track_id),['marked','new']);
-  assert.deepEqual(events.since(0,id=>id==='wing',false).map(e=>e.track_id),['marked','new','hostile-on-arrival']);
-  assert.deepEqual(events.since(0,id=>id==='other',false).map(e=>e.track_id),['hostile-on-arrival']);
+  assert.deepEqual(events.since(0,owns,false,new Set(['hostile-on-arrival'])).map(e=>[e.kind,e.track_id]),[['contact_new','hostile-on-arrival']]);
+  assert.deepEqual(events.since(0,owns,false),[]);
   assert.deepEqual(events.since(0,id=>id==='hawkeye',true).map(e=>[e.kind,e.track_id]),[
     ['contact_changed','marked'],['contact_new','new'],['contact_new','hostile-on-arrival'],
     ['contact_changed','identified-unknown'],['contact_new','bearing-only'],['contact_new','outside'],
@@ -39,6 +33,75 @@ test('task contact bubbles batch new unidentified or hostile reports and hostile
   assert.deepEqual(events.since(cursor,()=>false,true),[], 'Theater does not wake again on the same unidentified track');
 });
 
+const stocked=(id:string,range:number)=>({...unit(id,0),kind:1,surface_weapons:{known:true,entries:[
+  {weapon_id:'spent',available_rounds:0,weapon_type:'Missile',target_roles:'AAW',reference_range_nmi:100},
+  {weapon_id:'other-role',available_rounds:4,weapon_type:'Missile',target_roles:'ASuW',reference_range_nmi:100},
+  {weapon_id:'fitted',available_rounds:2,weapon_type:'Projectile',target_roles:'ASuW,AAW',reference_range_nmi:90,reference_aa_range_nmi:range}]}});
+function fixture(){
+  const events=new MissionEvents(),units=[stocked('ship',10),stocked('escort',11),stocked('scout',0)];
+  events.setOwners({ship:'Transit',escort:'Transit',scout:'Scout'});
+  let t=0;
+  const frame=(c:Row|undefined,extra:Row={})=>{
+    const cursor=events.cursor,now=++t;
+    events.observe({session_id:'link',scene_generation:1,simulation_s:now,snapshot_sequence:now,own_units:units,contacts:c?[c]:[],...extra},true);
+    return events.pending(cursor,id=>id!=='scout',false,new Set(),'Transit').immediate;
+  };
+  const air=(longitude:number,affiliation=3)=>({...contact('air',longitude,affiliation),affiliation_basis:4,age_sim_s:1,
+    uncertainty_radius_nmi:0.1,reported_motion:{speed_knots:200}});
+  frame(undefined);return {events,units,frame,air};
+}
+test('a moving shared fix yields one documented entry with both owned pairs and trigger-time plot facts',()=>{
+  const {air,frame,events}=fixture();assert.deepEqual(frame(air(1)),[]);
+  const [wake]=frame(air(.19));assert.equal(wake.kind,'contact_became_relevant');assert.equal(wake.change,'entered_range');
+  assert.equal(wake.snapshot_sequence,3);assert.equal(wake.simulation_s,3);assert.equal(wake.range_factor,1.2);
+  assert.deepEqual(wake.position_estimate,point(.19));assert.equal(wake.affiliation,'hostile');assert.equal(wake.affiliation_basis,'controlled_side_plot');
+  assert.equal(wake.identification,'detected');assert.equal(wake.uncertainty_radius_nmi,.1);assert.equal(wake.reported_speed_knots,200);
+  assert.deepEqual(wake.reasons,[{kind:'potential_target',basis:'stocked_reference_range',own_weapons:[{actor_id:'ship',weapon_id:'fitted'},{actor_id:'escort',weapon_id:'fitted'}]}]);
+  assert.equal(events.pending(0,()=>true,false,new Set(),'Scout').immediate.length,0);
+  assert.deepEqual(frame(air(.23)),[]);assert.deepEqual(frame(air(.19)),[]); // boundary jitter
+  assert.deepEqual(frame(undefined),[]);assert.deepEqual(frame(air(.19)),[]); // brief plot gap
+  assert.deepEqual(frame(air(.5)),[]);assert.equal(frame(air(.19))[0].change,'entered_range');
+});
+
+test('unknowns, missing range, stale/bearing fixes and exhausted inventory do not stand in for evidence',()=>{
+  const {units,air,frame}=fixture();const inside=air(.05);
+  assert.deepEqual(frame(air(.05,0)),[]);assert.equal(frame(inside)[0].change,'became_hostile');
+  for(const u of units)u.surface_weapons.entries[2].available_rounds=0;
+  assert.deepEqual(frame(inside),[]);assert.deepEqual(frame({...inside,track_id:'no-stock'}),[]);
+  units[0].surface_weapons.entries[2].available_rounds=1;
+  assert.deepEqual(frame({...inside,age_sim_s:20,track_id:'stale'}),[]);
+  assert.deepEqual(frame({...inside,location_kind:2,phase:'bearing',track_id:'bearing'}),[]);
+  assert.equal(frame(inside)[0].kind,'contact_became_relevant');
+});
+
+test('a documented class threat can become relevant later; a visual observation belongs to its observer',()=>{
+  const {frame,air,events}=fixture();const q=air(.15),[target]=frame(q);assert.equal(target.change,'first_reported_hostile');
+  const possible_weapon_ranges=[{target_role:'ASuW',weapon_name:'Fixture store',range_nmi:10}];
+  const classified={...q,classification:{basis:1,label:'Fixture class',possible_weapon_ranges}};
+  assert.deepEqual(frame(classified),[]); // marking a track hostile does not identify a class
+  const identified={...classified,details:{...q.details,identification:3}};
+  const [threat]=frame(identified);assert.deepEqual(threat.reasons,[{kind:'potential_threat',basis:'identified_class_reference',possible_weapon_name:'Fixture store',exposed_actor_ids:['ship','escort']}]);
+  const visual={...q,track_id:'visual',location_kind:2,position_estimate:undefined,bearing_from_actor_id:'scout',bearing_deg:20,
+    details:{...q.details,detections_known:true,detections:[{source:'local',observer_actor_id:'scout',sensor_label:'Visual',age_sim_s:0}]}};
+  const cursor=events.cursor;assert.deepEqual(frame(visual),[]);const [wake]=events.pending(cursor,id=>id==='scout',false,new Set(),'Scout').immediate;
+  assert.deepEqual(wake.reasons,[{kind:'visual_detection',observer_actor_ids:['scout']}]);assert.equal(wake.position_estimate,undefined);assert.equal(wake.bearing_deg,20);
+  events.setOwners({ship:'Transit',escort:'Transit',scout:'Transit'});
+  assert.deepEqual(events.pending(cursor,()=>true,false,new Set(),'Scout').immediate,[]);
+  assert.equal(frame(visual).length,1);
+});
+
+test('Theater groups comparable air notices only after two delivered turns; quiet time alone adds no turn',()=>{
+  const e=new MissionEvents(),s={session_id:'link',scene_generation:1,simulation_s:0,contacts:[],own_units:[unit('own',0)]};e.observe(s,true);
+  const batch=(at:number,ids:string[],lon=1)=>{const cursor=e.cursor;e.observe({...s,simulation_s:at,contacts:ids.map(id=>({...contact(id,lon),age_sim_s:1,uncertainty_radius_nmi:.1}))},true);
+    return e.pending(cursor,()=>true,true).immediate;};
+  const first=batch(1,['one','two']);assert.ok(e.theaterDigest.shouldWake(first));e.theaterDigest.delivered(first,1);
+  const second=batch(8,['three']);assert.ok(e.theaterDigest.shouldWake(second));e.theaterDigest.delivered(second,8);
+  const third=batch(18,['four']);assert.equal(e.theaterDigest.shouldWake(third),false);
+  assert.ok(e.theaterDigest.shouldWake([...third,...batch(34,['five'])]));
+  assert.ok(e.theaterDigest.shouldWake(batch(35,['near'],.1)));
+  assert.ok(e.theaterDigest.shouldWake(batch(70,['later'])));
+});
+
 test('exact watched tracks still wake outside the bubble or with a bearing only',()=>{
   const events=new MissionEvents(),first={session_id:'link',scene_generation:1,simulation_s:1,
     own_units:[unit('leader',0)],contacts:[contact('distant',15),{...contact('bearing',0),location_kind:2}]};
@@ -48,6 +111,17 @@ test('exact watched tracks still wake outside the bubble or with a bearing only'
   assert.deepEqual(events.since(0,()=>true,false,new Set(['distant','bearing'])).map(e=>[e.kind,e.track_id]),[
     ['contact_changed','distant'],['contact_changed','bearing'],
   ]);
+});
+
+test('a busy task hears its plan track change even if the native leg finishes on that snapshot',()=>{
+  const {events,air,frame,units}=fixture();const q=air(4,0);
+  frame(q,{own_units:[{...units[0],native_route:[{visual_track_id:'air'}]},...units.slice(1)]});
+  const alerts=frame({...q,affiliation:3});
+  assert.deepEqual(alerts.map(e=>e.kind),['contact_changed']);
+  assert.ok(!('reasons' in alerts[0]));
+  const cursor=events.cursor,warning={kind:'own_unit_missile_inbound',actor_id:'ship',sequence:1,simulation_s:5};
+  frame(q,{battlefield_events:[warning]});
+  assert.deepEqual(events.pending(cursor,id=>id==='ship',false,new Set(),'Transit').immediate,[warning]);
 });
 
 test('a confirmed loss wakes its task and goes into Theater’s next report without a duplicate lost-fix notice',()=>{
@@ -64,4 +138,44 @@ test('a confirmed loss wakes its task and goes into Theater’s next report with
   ]);
   const cursor=events.cursor;events.observe({...after,simulation_s:3},true);
   assert.deepEqual(events.since(cursor,()=>true,true),[]);
+});
+
+test('a missing catalog range cannot rearm a notice just because a shorter range is known',()=>{
+  const {frame,air,units}=fixture();
+  const ship=stocked('ship',10),shorter={...ship.surface_weapons.entries[2],weapon_id:'short',reference_aa_range_nmi:1};
+  const own_units=[{...ship,surface_weapons:{known:true,entries:[ship.surface_weapons.entries[2],shorter]}},...units.slice(2)];
+  assert.equal(frame(air(.15),{own_units}).length,1);
+  const partial={...own_units[0],surface_weapons:{known:true,entries:[{...ship.surface_weapons.entries[2],reference_aa_range_nmi:undefined,reference_range_nmi:undefined},shorter]}};
+  assert.deepEqual(frame(air(.15),{own_units:[partial]}),[]);
+  assert.deepEqual(frame(air(.15),{own_units}),[]);
+  const missingShort={...shorter,reference_aa_range_nmi:undefined,reference_range_nmi:undefined};
+  const partialShort={...ship,surface_weapons:{known:true,entries:[ship.surface_weapons.entries[2],missingShort]}};
+  assert.deepEqual(frame(air(.3),{own_units:[partialShort]}),[]);
+  assert.equal(frame(air(.15),{own_units:[partialShort]})[0].change,'entered_range');
+});
+
+test('a gap cannot establish a range crossing between the two recorded fixes',()=>{
+  const {frame,air}=fixture();frame(air(1));
+  const [wake]=frame(air(.15),{snapshot_sequence:16});
+  assert.equal(wake.change,'newly_relevant');assert.equal(wake.snapshot_sequence,16);
+});
+
+test('Theater can group repeats after delegating its entire roster',()=>{
+  const events=new MissionEvents(),s={session_id:'link',scene_generation:1,simulation_s:0,own_units:[unit('own',0)],contacts:[]};
+  events.setOwners({own:'Transit'});events.observe(s,true);
+  for(let t=1;t<=3;t++){
+    const cursor=events.cursor;
+    events.observe({...s,simulation_s:t,contacts:[{...contact('air'+t,1),age_sim_s:1,uncertainty_radius_nmi:.1}]},true);
+    const batch=events.pending(cursor,()=>false,true).immediate;
+    assert.equal(events.theaterDigest.shouldWake(batch),t<=2);
+    if(t<=2)events.theaterDigest.delivered(batch,t);
+  }
+});
+
+test('a Theater-only plot burst does not force an unrelated task into gap recovery',()=>{
+  const events=new MissionEvents(),s={session_id:'link',scene_generation:1,simulation_s:0,own_units:[unit('own',0)],contacts:[]};
+  events.setOwners({own:'Transit'});events.observe(s,true);
+  events.observe({...s,simulation_s:1,contacts:Array.from({length:150},(_,i)=>contact('new-'+i,2))},true);
+  assert.equal(events.hasGap(0),true);
+  assert.equal(events.hasGap(0,'Transit'),false);
 });

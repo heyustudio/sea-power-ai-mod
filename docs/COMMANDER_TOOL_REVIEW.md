@@ -9,6 +9,8 @@ This is a readable summary of the companion’s role and tool behavior. Examples
 
 Routine review intervals use wall time (defaults: **five minutes for Theater, two for tasks**). Plain intermediate arrivals batch into the next automatic review. Waypoint actions and route outcomes can wake the current owner while the native route continues. Stock missile-inbound and under-fire warnings wake only the task commander assigned to the threatened unit; they do not imply a hit.
 
+Theater hears global contact changes and batches comparable repeated air notices. Task commanders follow tracks in their plans. For other hostile tracks, `contact_became_relevant` carries the side's plot at the observation time and the reasons for the wake: an assigned unit's fresh visual detection, a stocked weapon's applicable reference range, or possible armament documented for an identified class. A fresh fix entering 120% of the nominal range qualifies regardless of which friendly sensor supplied it. The listed own weapon is the longest documented applicable one on that actor. A nominal range is neither a live engagement preview nor confirmation of an opposing loadout. Without qualifying evidence, the contact stays on the shared plot for scheduled reviews.
+
 **Source:** [role prompts](../companion/host/commander-prompts.ts), [scheduler defaults](../companion/shared/settings.ts#L5).
 
 ## Reading the picture

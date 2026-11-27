@@ -1,18 +1,19 @@
 import type {Row} from '../shared/replay.ts';
 import {reportedAffiliation,reportedAffiliationBasis,reportedIdentification,reportedContactPoint} from './contacts.ts';
-import {within} from './point-ref.ts';
+import type {Ownership} from '../shared/ownership.ts';
+import {ContactBubbles} from './contact-wakes.ts';
+import {TheaterContactDigest} from './theater-contact-digest.ts';
 import {reportedReceipt} from '../shared/feed-display.ts';
 
 export type MissionEvent=Row & {kind:string;simulation_s:number};
 const objectiveStates=['active','completed','failed','cancelled'] as const;
 export const reportedObjectiveState=(code:number):typeof objectiveStates[number]|'unknown'=>objectiveStates[code-1]??'unknown';
-type Routing={actors?:string[];theater?:boolean;taskOnly?:boolean;plotWake?:'watched'|'task-watch'|'theater-only';nearby?:string[]};
+type Routing={actors?:string[];theater?:boolean;taskOnly?:boolean;plotWake?:'watched'|'task-watch';owner?:string;plannedBy?:string[]};
 type Alert=Routing & {event:MissionEvent};
 const localEvents=new Set(['own_unit_hit','own_unit_destroyed','own_aircraft_took_off','own_aircraft_landed','final_waypoint_reached','waypoint_finished_unconfirmed']);
 const routeEvents=new Set(['waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed','attack_waypoint_triggered']);
 const strategicEvents=new Set(['own_unit_destroyed','own_aircraft_took_off']);
 const bufferSize=128;
-const contactBubbleNmi=100;
 const reportKey=(r:Row)=>JSON.stringify([r.kind,r.time,r.text_chunks]);
 const usableFix=(c:Row)=>!!reportedContactPoint(c)&&c.details?.track_state!==2&&c.details?.track_state!==3;
 
@@ -26,6 +27,22 @@ function waypointHasAction(event:MissionEvent){return Array.isArray(event.waypoi
 
 /** Compare consecutive player-side observations, not agent reads. Retain short-lived facts while a turn is busy. */
 export class MissionEvents {
+  readonly theaterDigest=new TheaterContactDigest();
+  private bubbles=new ContactBubbles();
+  private owners:Ownership={};
+  setOwners(next:Ownership){
+    const changed=new Set<string>();
+    for(const id of new Set([...Object.keys(next),...Object.keys(this.owners)]))if(this.owners[id]!==next[id]){
+      if(this.owners[id])changed.add(this.owners[id]);if(next[id])changed.add(next[id]);
+    }
+    if(changed.size){for(const owner of changed)this.bubbles.clear(owner);
+      this.alerts=this.alerts.filter(a=>!a.owner||!changed.has(a.owner));
+      for(const a of this.alerts)if(a.plannedBy)a.plannedBy=a.plannedBy.filter(owner=>!changed.has(owner));
+      const active=new Set(Object.values(next));
+      for(const owner of this.taskEvictions.keys())if(!active.has(owner))this.taskEvictions.delete(owner);
+      this.theaterDigest.clear();}
+    this.owners=next;
+  }
   private previous?:Row;
   private objectives=new Map<string,number>();
   private objectivesKnown=false;
@@ -35,8 +52,25 @@ export class MissionEvents {
   private nativeSequence=0;
   private alerts:(Alert & {id:number})[]=[];
   private losses:MissionEvent[]=[];
-  recoveryFacts(cursor:number){return {alert_history_incomplete:this.hasGap(cursor),recent_confirmed_losses:[...this.losses]};}
-  hasGap(cursor:number){return !!this.alerts.length&&cursor<this.alerts[0].id-1;}
+  private theaterEviction=0;
+  private allTasksEviction=0;
+  private taskEvictions=new Map<string,number>();
+  recoveryFacts(cursor:number,owner?:string){return {alert_history_incomplete:this.hasGap(cursor,owner),recent_confirmed_losses:[...this.losses]};}
+  hasGap(cursor:number,owner?:string){
+    return cursor<(owner===undefined?this.theaterEviction:Math.max(this.allTasksEviction,this.taskEvictions.get(owner)??0));
+  }
+  private trim(){
+    if(this.alerts.length<=bufferSize)return;
+    // Recovery is itself a wake. Count lost alerts for their recipients, not
+    // every commander sharing the ring (and not rows invalidated by a handoff).
+    for(const a of this.alerts.splice(0,this.alerts.length-bufferSize)){
+      if(!a.taskOnly&&a.plotWake!=='task-watch'&&(!a.actors||a.theater||a.event.kind==='contact_destroyed'||a.actors.some(id=>!this.owners[id])))this.theaterEviction=a.id;
+      if(a.owner)this.taskEvictions.set(a.owner,a.id);
+      else if(a.plotWake){for(const owner of a.plannedBy??[])this.taskEvictions.set(owner,a.id);}
+      else if(a.actors){for(const id of a.actors){const owner=this.owners[id];if(owner)this.taskEvictions.set(owner,a.id);}}
+      else this.allTasksEviction=a.id;
+    }
+  }
   private serial=0;
   get cursor(){return this.serial;}
 
@@ -44,6 +78,11 @@ export class MissionEvents {
     const before=this.previous;this.previous=s;
     const same=!!before&&before.session_id===s.session_id&&before.scene_generation===s.scene_generation;
     if(!same){this.objectives.clear();this.objectivesKnown=false;this.reports.clear();this.lastAffiliation.clear();this.nativeSequence=0;this.alerts=[];this.losses=[];this.landWarnings.clear();}
+    const discontinuity=!same||!enabled||s.simulation_s<before.simulation_s||s.snapshot_sequence<before.snapshot_sequence||s.snapshot_sequence>before.snapshot_sequence+1;
+    if(discontinuity){
+      this.bubbles.clear();this.theaterDigest.clear();
+    }
+    if(!same||!enabled){this.taskEvictions.clear();this.theaterEviction=this.allTasksEviction=this.serial;}
     if(!enabled){this.alerts=[];this.landWarnings.clear();}
     const add=(event:MissionEvent,routing:Routing={})=>{
       if(same&&enabled)this.alerts.push({id:++this.serial,event,...routing});
@@ -65,29 +104,40 @@ export class MissionEvents {
     }
     if(same&&enabled){
       const tracks=new Map<string,Row>(before.contacts.map((c:Row)=>[c.track_id,c] as const));
+      const affiliationChanges=new Map<string,string>();
+      // Remember the plan at the event time as well as at delivery. Native work
+      // can finish in the very snapshot in which its contact changes or disappears.
+      const planned=new Map<string,string[]>();
+      for(const frame of discontinuity?[s]:[before,s])for(const u of frame.own_units){
+        const owner=this.owners[u.actor_id];if(!owner)continue;
+        for(const leg of u.native_route??[])for(const id of [leg.attack?.track_id,leg.visual_track_id])if(id){
+          const names=planned.get(id)??[];if(!names.includes(owner))names.push(owner);planned.set(id,names);
+        }
+      }
       const destroyed=new Set(s.battlefield_events?.filter((e:Row)=>e.kind==='contact_destroyed').map((e:Row)=>e.track_id));
       for(const c of s.contacts){
         const id=c.track_id,old=tracks.get(id),affiliation=reportedAffiliation(c),identification=reportedIdentification(c);
         const last=this.lastAffiliation.get(id);this.lastAffiliation.set(id,affiliation);
-        const becameHostile=last!==undefined&&affiliation==='hostile'&&last!=='hostile';
+        if(affiliation==='hostile'&&last!=='hostile')affiliationChanges.set(id,last===undefined?'first_reported_hostile':'became_hostile');
         const isNew=last===undefined&&(affiliation==='hostile'||affiliation==='unknown'&&identification!=='identified');
         const changed=affiliation==='hostile'&&(!old||reportedAffiliation(old)!=='hostile')||
           identification==='identified'&&(!old||reportedIdentification(old)!=='identified')&&affiliation!=='friendly'&&affiliation!=='neutral';
-        if(isNew||changed){
-          // Evaluate proximity at the observation that caused the event, not after a busy turn settles.
-          const point=(isNew||becameHostile)&&usableFix(c)?reportedContactPoint(c):undefined;
-          const nearby=point?s.own_units.filter((u:Row)=>within(u.position,point,contactBubbleNmi)).map((u:Row)=>u.actor_id):undefined;
-          add({kind:isNew?'contact_new':'contact_changed',simulation_s:at,track_id:id,affiliation,affiliation_basis:reportedAffiliationBasis(c),
-            identification,label:c.classification?.label??c.details?.reported_type,reported_type:c.details?.reported_type},
-            {plotWake:changed?'watched':'theater-only',nearby});
+        const material=old&&(old.affiliation!==c.affiliation||old.details?.identification!==c.details?.identification||old.details?.reported_type!==c.details?.reported_type||
+          old.classification?.label!==c.classification?.label||old.classification?.detail_label!==c.classification?.detail_label);
+        if(isNew||changed||material){
+          const event={kind:isNew?'contact_new':'contact_changed',simulation_s:at,track_id:id,affiliation,affiliation_basis:reportedAffiliationBasis(c),
+            identification,label:c.classification?.label??c.details?.reported_type,reported_type:c.details?.reported_type};
+          add(event,{plotWake:isNew||changed?'watched':'task-watch',plannedBy:planned.get(id)});
+          if(isNew||changed)this.theaterDigest.capture(event,c,s,this.owners);
         }
         // A first fix on a brand-new hostile track is already covered by its contact notice.
         if(!(isNew&&changed)&&usableFix(c)!==(old?usableFix(old):false))
-          add({kind:usableFix(c)?'target_fix_regained':'target_fix_lost',simulation_s:at,track_id:c.track_id},{plotWake:'task-watch'});
-        tracks.delete(c.track_id);
+          add({kind:usableFix(c)?'target_fix_regained':'target_fix_lost',simulation_s:at,track_id:c.track_id},{plotWake:'task-watch',plannedBy:planned.get(id)});
       }
-      for(const [id,c] of tracks)if(usableFix(c)&&!destroyed.has(id))add({kind:'target_fix_lost',simulation_s:at,track_id:id},{plotWake:'task-watch'});
       const actors=new Map<string,Row>(before.own_units.map((u:Row)=>[u.actor_id,u]));
+      this.bubbles.observe(s,discontinuity?new Map():tracks,actors,this.owners,affiliationChanges,(event,owner)=>add(event,{owner,taskOnly:true}));
+      for(const c of s.contacts)tracks.delete(c.track_id);
+      for(const [id,c] of tracks)if(usableFix(c)&&!destroyed.has(id))add({kind:'target_fix_lost',simulation_s:at,track_id:id},{plotWake:'task-watch',plannedBy:planned.get(id)});
       for(const u of s.own_units){
         const id=u.actor_id,name=u.identity?.display_name,prior=actors.get(id);
         const terrain=u.tactical_state?.course_terrain;
@@ -133,28 +183,32 @@ export class MissionEvents {
       else if(event.task_id?.startsWith('route-')&&event.actor_id&&routeEvents.has(event.kind))add(event,{actors:[event.actor_id]});
       else if(localEvents.has(event.kind))add(event,{actors:[event.actor_id,event.deck_actor_id].filter(Boolean),theater:strategicEvents.has(event.kind)});
     }
-    if(this.alerts.length>bufferSize)this.alerts.splice(0,this.alerts.length-bufferSize);
+    this.trim();
   }
 
   routeOutcome(f:Row,at:number){
     const kind=f.stage===8?'native_route_completed':'native_route_interrupted';
     this.alerts.push({id:++this.serial,event:{kind,simulation_s:at,actor_id:f.actor_id,task_id:f.task_id,reason:reportedReceipt(f).event??f.reason_code},actors:[f.actor_id]});
-    if(this.alerts.length>bufferSize)this.alerts.shift();
+    this.trim();
   }
 
-  pending(cursor:number,owns:(actor:string)=>boolean,theater:boolean,watch?:ReadonlySet<string>){
+  pending(cursor:number,owns:(actor:string)=>boolean,theater:boolean,watch?:ReadonlySet<string>,owner?:string){
     const immediate:MissionEvent[]=[],deferred:MissionEvent[]=[];
     if(cursor===this.serial)return {immediate,deferred};
     for(const a of this.alerts){
-      if(a.id<=cursor||theater&&a.taskOnly)continue;
+      if(a.id<=cursor||theater&&a.taskOnly||a.owner&&a.owner!==owner)continue;
       const e=a.event,owned=!a.actors||(theater&&a.theater)||a.actors.some(owns);
       if(e.kind==='contact_destroyed'){
         (owned||watch?.has(e.track_id)?immediate:deferred).push(e);
       }else if(owned){
-        if(!theater&&a.nearby?.some(owns)){immediate.push(e);continue;}
-        if(a.plotWake&&!(theater?a.plotWake!=='task-watch':a.plotWake!=='theater-only'&&watch?.has(e.track_id)))continue;
+        if(a.plotWake&&!(theater?a.plotWake!=='task-watch':watch?.has(e.track_id)||owner&&a.plannedBy?.includes(owner)))continue;
         (e.kind==='waypoint_arrived'&&!waypointHasAction(e)?deferred:immediate).push(e);
       }
+    }
+    // An entry already includes the same observation's identification and plot facts.
+    if(immediate.some(e=>e.kind==='contact_became_relevant')){
+      const entries=new Set(immediate.filter(e=>e.kind==='contact_became_relevant').map(e=>`${e.track_id}:${e.simulation_s}`));
+      return {immediate:immediate.filter(e=>!(e.kind==='contact_new'||e.kind==='contact_changed'||e.kind==='target_fix_regained')||!entries.has(`${e.track_id}:${e.simulation_s}`)),deferred};
     }
     return {immediate,deferred};
   }

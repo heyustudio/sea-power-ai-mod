@@ -10,7 +10,7 @@ using SeaPowerAi.Contracts;
 namespace SeaPowerAi.Adapter.Core;
 
 /// <summary>Catalog definitions only. Reads the loaded encyclopedia and metadata caches on Unity's thread.</summary>
-public sealed class NativeReferenceBook
+public sealed partial class NativeReferenceBook
 {
     private readonly MethodInfo exists,metadataExists;
     private readonly PropertyInfo instance,metadataInstance,loaded,platforms,weapons,unitData;
