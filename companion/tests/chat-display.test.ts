@@ -31,6 +31,13 @@ test('only automatic inputs and tools are collapsed; operator and peer messages 
     assert.equal(activity({...prompt,event:'agent_tool',text:name})?.title,'Theater · Issue action');
 });
 
+test('replay labels distinguish the native wire forms of immediate weapon orders',async()=>{
+  const commands=[{track_id:'track-1'},{track_id:'track-1',weapon_id:'store'},
+    {weapon_id:'store',waypoints:[{latitude_deg:3,longitude_deg:5}]},{weapon_id:'store'}];
+  const trace=await indexTrace(new Blob(commands.map(body=>JSON.stringify({command:{kind:5,actor_id:'A',...body},actor_name:'Survey'})+'\n')));
+  assert.deepEqual(trace.marks.map(m=>m.label),['Attack track','Engage track','Engage point','Deploy store'].map(label=>`Survey · ${label}`));
+});
+
 test('event disclosures use recorded facts and keep unfamiliar input text intact',()=>{
   const event={kind:'objective_changed',name:'Survey harbor',state:'complete',simulation_s:74};
   const display=activity({...prompt,data:{sender:'Game events',triggering_events:[event]}});

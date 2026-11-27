@@ -255,7 +255,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
           if(conversation!==root.id)throw Error('Theater commands all flight decks');
         }else assertControl(all,assignment?.id,args.actor_id);
         if(args.leader_id)assertControl(all,assignment?.id,args.leader_id);
-        if(args.link_id!==fresh().session_id)throw Error('Stale connection; read the current player report');
+        if(args.link_id!==fresh().session_id)throw Error('Stale connection; use read_report for the current link_id');
         if(!live.movementCredit())return;
         return {name,actorName:unit?.identity?.display_name,reply:send(name)};
       },epoch);
@@ -525,7 +525,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     await Promise.all(after.filter(g=>g.id!==target?.id&&g.actors.length!==before.find(b=>b.id===g.id)?.actors.length).map(g=>notify(g,JSON.stringify({from:'Theater',assignment:{name:g.name,actors:g.actors}}),`transfer-${api.taskId}-${g.id}`,epoch)));
     return result(r);
   }});
-  const flightDeck=defineTool({name:'flight_deck',description:'Issue one deck order as Theater. launch queues standby aircraft, authorize_launch releases a ready group, and cancel_launch cancels an owned pending request. Use the addressed deck’s flight_deck inventory. Takeoff is a separate observation.',parameters:flightDeckToolArgs,replay:'unsafe',execute:({action:a},api)=>
+  const flightDeck=defineTool({name:'flight_deck',description:'Issue one deck order. Check the addressed deck’s flight_deck status. launch queues standby aircraft, authorize_launch releases a ready, held group, and cancel_launch requests cancellation of an owned pending launch. Check later observations for queue removal or takeoff.',parameters:flightDeckToolArgs,replay:'unsafe',execute:({action:a},api)=>
     assignedOrder(api.conversationId,'flight_deck',a,name=>{
       switch(a.op){
         case 'launch':return live.launchAircraft(session,a.actor_id,a.aircraft_id,a.loadout_id,a.count,name,a.link_id);

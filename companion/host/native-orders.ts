@@ -1,4 +1,4 @@
-import {int,lit,obj,type Static} from '@earendil-works/pi-schema';
+import {lit,num,obj,type Static} from '@earendil-works/pi-schema';
 import {reportedContactPoint} from './contacts.ts';
 import {pointRef,resolvePoint,type Point} from './point-ref.ts';
 import {reportedId,unitArgs} from './tool-inputs.ts';
@@ -6,7 +6,7 @@ import type {Row} from '../shared/replay.ts';
 
 const track=reportedId('Track id with a current position_estimate.');
 const weapon=reportedId('Fitted weapon_id from this unit’s weapons.');
-const rounds=int({minimum:1,maximum:32,description:'Use 1 for one native gun firing window.'});
+const rounds=num({minimum:1,maximum:32,multipleOf:1,description:'Use 1 for one native gun firing window.'});
 export const weaponActions=[
   obj({op:lit('attack_track',{description:'Let Sea Power choose the weapon.'}),...unitArgs,track_id:track}),
   obj({op:lit('engage_track'),...unitArgs,track_id:track,weapon_id:weapon,rounds}),
@@ -19,7 +19,7 @@ export type StoreBody={kind:5;rounds:number;weapon_id?:string;track_id?:string;w
 export function storeReport(unit:Row){
   const inv=unit.surface_weapons;
   if(!inv&&!unit.engage_contact)return {};
-  return {engage_track:unit.engage_contact??null,
+  return {engage_contact:unit.engage_contact??null,
     weapons:inv?.known?inv.entries:null,remaining_request_budget:inv?.remaining_request_budget??null};
 }
 export function storeObservations(s:Row,actors?:readonly string[]){

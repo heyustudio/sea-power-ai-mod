@@ -1,4 +1,4 @@
-import {arr,bool,int,lit,num,obj,oneOf,opt,union,type Static} from '@earendil-works/pi-schema';
+import {arr,bool,lit,num,obj,oneOf,opt,union,type Static} from '@earendil-works/pi-schema';
 import {pointRef,resolvePoint,type Point} from './point-ref.ts';
 import {reportedContactPoint} from './contacts.ts';
 import {movementScope,movementScopes,wireMovementScope} from './formation.ts';
@@ -11,7 +11,7 @@ const weaponId=reportedId('Fitted weapon_id from this unit’s weapons.');
 const relative=obj({reference_actor_id:actorId,bearing_deg:num({minimum:0,exclusiveMaximum:360}),distance_nmi:num({exclusiveMinimum:0,maximum:100}),
   rotate_with_reference:bool({description:'Rotate the offset with the reference unit’s heading.'}),
   hold_station:bool({description:'Hold the offset indefinitely on the final leg. Put arrival actions on an earlier leg.'})});
-const salvo={weapon_id:weaponId,rounds:int({minimum:1,maximum:32}),salvo:opt(oneOf(['per_launcher','per_target','total']))};
+const salvo={weapon_id:weaponId,rounds:num({minimum:1,maximum:32,multipleOf:1}),salvo:opt(oneOf(['per_launcher','per_target','total']))};
 const attack=union([obj({track_id:trackId,...salvo}),obj({point:pointRef,...salvo}),obj({area:pointRef,radius_nmi:num({exclusiveMinimum:0,maximum:200})})]);
 const arrival={emcon:opt(bool()),air_radar:opt(bool()),surface_radar:opt(bool()),active_sonar:opt(bool()),towed_sonar:opt(bool()),
   towed_duration_s:opt(num({exclusiveMinimum:0,maximum:86400,description:'Simulated seconds; only with towed_sonar: true.'})),
@@ -33,8 +33,8 @@ const leg=union([absolute,relativeLeg,line]);
 const routeId=reportedId('Exact owned navigation task ID from active_tasks.');
 const immediateRequirements={allOf:[
   withoutFields('legs','replace_route_id','edit','loop'),
-  {properties:{movement_scope:{const:'unit'}}},
-  {if:{properties:{op:{const:'release_route'}}},then:{required:['route_id']},else:withoutFields('route_id')},
+  {if:{properties:{op:{const:'release_route'}}},then:{required:['route_id']},
+    else:{...withoutFields('route_id'),properties:{movement_scope:{const:'unit'}}}},
   {if:{properties:{op:{const:'refuel'}}},then:{required:['tanker_id']},else:withoutFields('tanker_id')},
 ]};
 const routeRequirements={required:['legs'],allOf:[

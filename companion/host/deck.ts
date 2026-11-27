@@ -1,11 +1,11 @@
-import {int,lit,obj,union} from '@earendil-works/pi-schema';
+import {lit,num,obj,union} from '@earendil-works/pi-schema';
 import type {Row} from '../shared/replay.ts';
 import {reportedId,unitArgs} from './tool-inputs.ts';
 
 export const wireLaunchLimit=16;
 export const flightDeckToolArgs=obj({action:union([
   obj({op:lit('launch'),...unitArgs,aircraft_id:reportedId('Aircraft ID from flight_deck.standby_aircraft.'),
-    loadout_id:reportedId('Available loadout ID for the selected standby aircraft.'),count:int({minimum:1,maximum:wireLaunchLimit})}),
+    loadout_id:reportedId('Available loadout ID for the selected standby aircraft.'),count:num({minimum:1,maximum:wireLaunchLimit,multipleOf:1})}),
   obj({op:lit('authorize_launch'),...unitArgs,launch_id:reportedId('Exact ready launch_id from flight_deck.pending_groups.')}),
   obj({op:lit('cancel_launch'),...unitArgs,launch_id:reportedId('Exact cancellable launch_id from flight_deck.owned_pending.')}),
 ])});

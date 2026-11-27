@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {compile,type Schema} from '@earendil-works/pi-schema';
+import {compile,obj,union,type Schema} from '@earendil-works/pi-schema';
+import {flightDeckToolArgs} from '../host/deck.ts';
+import {weaponActions} from '../host/native-orders.ts';
 import {waypointToolArgs} from '../host/native-route.ts';
 import {formationToolArgs} from '../host/formation.ts';
 import {referenceToolArgs} from '../host/reference.ts';
@@ -21,7 +23,7 @@ test('plan separates immediate orders, route edits, and waypoint effects',()=>{
     {...unit,replace_route_id:'route-1',legs:[]},
     {...unit,edit:{leg_id:'leg-1',placement:'after'},legs:[{point}]},
     {...unit,loop:true,legs:[{point},{point}]},
-    {...unit,op:'release_route',route_id:'route-1'},
+    {...unit,op:'release_route',route_id:'route-1',movement_scope:'formation'},
     {...unit,op:'refuel',tanker_id:'B'},
     {...unit,legs:[{point,altitude_ft:1000,finish:'refuel',tanker_id:'B'}]},
     {...unit,legs:[{point,towed_sonar:true,towed_duration_s:60}]},
@@ -33,13 +35,22 @@ test('plan separates immediate orders, route edits, and waypoint effects',()=>{
     {...unit,loop:true,legs:[{point}]},
     {...unit,op:'return_to_station',legs:[{point}]},
     {...unit,op:'release_route'},
+    {...unit,op:'return_to_base',movement_scope:'formation'},
     {...unit,op:'refuel'},
     {...unit,legs:[{point,altitude_ft:1000,depth_ft:12}]},
     {...unit,legs:[{relative,vertical:'very_low'}]},
     {...unit,legs:[{point,finish:'refuel'}]},
+    {...unit,legs:[{point,attack:{track_id:'track-1',weapon_id:'store',rounds:1.5}}]},
     {...unit,legs:[{point,towed_sonar:false,towed_duration_s:60}]},
     {...unit,legs:[{relative:{...relative,hold_station:true},posture:'tight'}]},
   ]);
+});
+
+test('deck and immediate engagement schemas require whole counts before dispatch',()=>{
+  const launch={...unit,op:'launch',aircraft_id:'aircraft',loadout_id:'fit'};
+  check(flightDeckToolArgs,[{action:{...launch,count:2}}],[{action:{...launch,count:2.5}}]);
+  const engagement={...unit,op:'engage_track',track_id:'track-1',weapon_id:'store'};
+  check(obj({action:union(weaponActions)}),[{action:{...engagement,rounds:2}}],[{action:{...engagement,rounds:2.5}}]);
 });
 
 test('formation and reference use object roots and keep their input variants distinct',()=>{
