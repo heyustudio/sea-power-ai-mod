@@ -470,7 +470,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
             const s=fresh();if(!(s.simulation_rate>0)||live.compressionHeld)return false;
             const latest=missionEvents.cursor,update=prepareReport(id,s,all);
             const {cursor,immediate,deferred}=pendingAlerts(s,all,all.find(g=>g.id===id));
-            const facts={...missionEvents.recoveryFacts(cursor),triggering_events:immediate,deferred_events:deferred};
+            const facts={...missionEvents.recoveryFacts(cursor,id===root.id?undefined:w.name),triggering_events:immediate,deferred_events:deferred};
             // A steer and the oldest queued follow-up are placed together at Pi's failed-run
             // boundary. This is a durable new input; no retry can run against the old cutoff.
             await deliver(c,w.name,`Recovery review\n${JSON.stringify({reason:'model_request_interrupted',...facts,...update.packet})}`,
@@ -627,7 +627,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           // Keep collecting events during the opening; neither clock nor events can wake Theater early.
           if(isTheater&&s.simulation_s<theaterOpeningSimS)continue;
           const latest=missionEvents.cursor;
-          const {cursor,immediate:triggers,deferred}=pendingAlerts(s,roster,group),gap=missionEvents.hasGap(cursor);
+          const {cursor,immediate:triggers,deferred}=pendingAlerts(s,roster,group),gap=missionEvents.hasGap(cursor,group?.name);
           const routine=clock.due(id,wallSeconds());
           if(!triggers.length&&!routine&&!gap){if(!deferred.length)eventCursors.set(id,latest);continue;}
           if(isTheater&&!routine&&!gap&&!missionEvents.theaterDigest.shouldWake(triggers))continue;
@@ -636,7 +636,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
             // Theater can triage event-only notices without pulling the whole plot or moving its report cursor.
             const includeReport=routine||!isTheater||gap;
             const update=includeReport?prepareReport(id,s,roster,gap?undefined:cursors.get(id)?.sequence):undefined;
-            const packet=gap?{...missionEvents.recoveryFacts(cursor),...update?.packet}:update?.packet;
+            const packet=gap?{...missionEvents.recoveryFacts(cursor,group?.name),...update?.packet}:update?.packet;
             await deliver(c,name,reviewPrompt(isTheater,routine,triggers,packet,deferred,live.opposing),triggers.length?`event-${id}-${s.snapshot_sequence}-${latest}`:`review-${id}-${s.snapshot_sequence}`,
               triggers.length?'Game events':'Review clock',epoch,{triggers:triggers.length?triggers:undefined,scheduled:routine,placed:update?.placed});
             if(!playing(epoch))break;

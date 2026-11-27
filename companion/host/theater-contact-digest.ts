@@ -21,8 +21,16 @@ export class TheaterContactDigest {
     const point=freshFix(c),error=c.uncertainty_ellipse?.semi_major_nmi??c.uncertainty_radius_nmi;
     if(!point||!Number.isFinite(error)||error<0||error>10)return;
     let nearest:Row|undefined,distance=Infinity;
-    for(const u of s.own_units){if(owners[u.actor_id]||u.tactical_state?.damage_state==='destroyed')continue;
-      const gap=distanceNmi(u.position,point);if(gap<distance){nearest=u;distance=gap;}}
+    // Prefer a Theater-held unit. If all live units are delegated, the side's
+    // nearest assigned unit is still a valid anchor for Theater's global feed.
+    for(const assigned of [false,true]){
+      for(const u of s.own_units){
+        if(Boolean(owners[u.actor_id])!==assigned||u.tactical_state?.damage_state==='destroyed')continue;
+        const gap=distanceNmi(u.position,point);
+        if(gap<distance){nearest=u;distance=gap;}
+      }
+      if(nearest)break;
+    }
     if(!nearest||distance<=20)return;
     const height=c.details.reported_height_ft;
     const band=!Number.isFinite(height)?null:height<1000?'low':height<10000?'middle':'high';

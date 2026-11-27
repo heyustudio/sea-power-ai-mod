@@ -139,3 +139,43 @@ test('a confirmed loss wakes its task and goes into Theater’s next report with
   const cursor=events.cursor;events.observe({...after,simulation_s:3},true);
   assert.deepEqual(events.since(cursor,()=>true,true),[]);
 });
+
+test('a missing catalog range cannot rearm a notice just because a shorter range is known',()=>{
+  const {frame,air,units}=fixture();
+  const ship=stocked('ship',10),shorter={...ship.surface_weapons.entries[2],weapon_id:'short',reference_aa_range_nmi:1};
+  const own_units=[{...ship,surface_weapons:{known:true,entries:[ship.surface_weapons.entries[2],shorter]}},...units.slice(2)];
+  assert.equal(frame(air(.15),{own_units}).length,1);
+  const partial={...own_units[0],surface_weapons:{known:true,entries:[{...ship.surface_weapons.entries[2],reference_aa_range_nmi:undefined,reference_range_nmi:undefined},shorter]}};
+  assert.deepEqual(frame(air(.15),{own_units:[partial]}),[]);
+  assert.deepEqual(frame(air(.15),{own_units}),[]);
+  const missingShort={...shorter,reference_aa_range_nmi:undefined,reference_range_nmi:undefined};
+  const partialShort={...ship,surface_weapons:{known:true,entries:[ship.surface_weapons.entries[2],missingShort]}};
+  assert.deepEqual(frame(air(.3),{own_units:[partialShort]}),[]);
+  assert.equal(frame(air(.15),{own_units:[partialShort]})[0].change,'entered_range');
+});
+
+test('a gap cannot establish a range crossing between the two recorded fixes',()=>{
+  const {frame,air}=fixture();frame(air(1));
+  const [wake]=frame(air(.15),{snapshot_sequence:16});
+  assert.equal(wake.change,'newly_relevant');assert.equal(wake.snapshot_sequence,16);
+});
+
+test('Theater can group repeats after delegating its entire roster',()=>{
+  const events=new MissionEvents(),s={session_id:'link',scene_generation:1,simulation_s:0,own_units:[unit('own',0)],contacts:[]};
+  events.setOwners({own:'Transit'});events.observe(s,true);
+  for(let t=1;t<=3;t++){
+    const cursor=events.cursor;
+    events.observe({...s,simulation_s:t,contacts:[{...contact('air'+t,1),age_sim_s:1,uncertainty_radius_nmi:.1}]},true);
+    const batch=events.pending(cursor,()=>false,true).immediate;
+    assert.equal(events.theaterDigest.shouldWake(batch),t<=2);
+    if(t<=2)events.theaterDigest.delivered(batch,t);
+  }
+});
+
+test('a Theater-only plot burst does not force an unrelated task into gap recovery',()=>{
+  const events=new MissionEvents(),s={session_id:'link',scene_generation:1,simulation_s:0,own_units:[unit('own',0)],contacts:[]};
+  events.setOwners({own:'Transit'});events.observe(s,true);
+  events.observe({...s,simulation_s:1,contacts:Array.from({length:150},(_,i)=>contact('new-'+i,2))},true);
+  assert.equal(events.hasGap(0),true);
+  assert.equal(events.hasGap(0,'Transit'),false);
+});

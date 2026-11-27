@@ -26,7 +26,7 @@ function member(u:Row){
     if(w.available_rounds===0||!supportedStores.has(w.weapon_type))continue;
     for(const role of (w.target_roles??'').split(',')){
       const nmi=role==='AAW'&&w.weapon_type==='Projectile'?(w.reference_aa_range_nmi??w.reference_range_nmi):w.reference_range_nmi;
-      if(!positive(nmi)||!positive(w.available_rounds)){unknown.add(role);continue;}
+      if(!positive(nmi)||!positive(w.available_rounds)){unknown.add(w.weapon_id);continue;}
       if(nmi>(reach.get(role)?.nmi??0))reach.set(role,{nmi,weapon_id:w.weapon_id});
     }
   }
@@ -34,15 +34,8 @@ function member(u:Row){
 }
 
 type Member=ReturnType<typeof member>;
-type Entry={targets:Set<string>;threats:Set<string>;visualAt:number;last:number};
+type Entry={targets:Map<string,string>;threats:Set<string>;visualAt:number;last:number};
 type Evidence={own_weapons:{actor_id:string;weapon_id:string}[];exposed:Map<string,string[]>;visual:string[]};
-
-// Only the actors which actually supported an entry can keep that reason latched.
-// An unrelated ship's unknown magazine cannot suppress another ship's later re-entry.
-function updateMember(latch:Set<string>,id:string,ratio:number,uncertain:boolean){
-  if(ratio<=factor)latch.add(id);
-  else if(ratio>exitFactor&&!uncertain)latch.delete(id);
-}
 
 function groupEvidence(units:Member[],c:Row,observers:Set<string>,entry:Entry,role:string,fix:ReturnType<typeof freshFix>){
   const evidence:Evidence={own_weapons:[],exposed:new Map(),visual:[]};
@@ -53,10 +46,16 @@ function groupEvidence(units:Member[],c:Row,observers:Set<string>,entry:Entry,ro
     const own=u.reach.get(role),other=possible.find(w=>w.target_role===u.role&&positive(w.range_nmi));
     const distance=own||other?distanceNmi(u.position,fix):Infinity;
     const ownRatio=own?distance/own.nmi:Infinity,otherRatio=other?distance/other.range_nmi:Infinity;
-    updateMember(entry.targets,u.id,ownRatio,!u.inventoryKnown||!own&&u.unknown.has(role));
-    updateMember(entry.threats,u.id,otherRatio,!other);
-    if(own&&ownRatio<=factor)evidence.own_weapons.push({actor_id:u.id,weapon_id:own.weapon_id});
+    // Missing data on the store that caused the notice is not an exit. A missing
+    // reference for a different store should not mask a documented re-entry.
+    const previous=entry.targets.get(u.id);
+    if(own&&ownRatio<=factor){
+      entry.targets.set(u.id,own.weapon_id);
+      evidence.own_weapons.push({actor_id:u.id,weapon_id:own.weapon_id});
+    }else if(previous&&ownRatio>exitFactor&&u.inventoryKnown&&!u.unknown.has(previous))entry.targets.delete(u.id);
+    if(other&&otherRatio>exitFactor)entry.threats.delete(u.id);
     if(other&&otherRatio<=factor){
+      entry.threats.add(u.id);
       const actors=evidence.exposed.get(other.weapon_name)??[];
       actors.push(u.id);evidence.exposed.set(other.weapon_name,actors);
     }
@@ -106,9 +105,9 @@ export class ContactBubbles {
       for(const [who,units] of groups){
         let tracks=this.groups.get(who);if(!tracks){tracks=new Map();this.groups.set(who,tracks);}
         const old=tracks.get(id);
-        if(old){for(const holders of [old.targets,old.threats])for(const actor of holders)if(!present.has(actor))holders.delete(actor);}
+        if(old){for(const holders of [old.targets,old.threats])for(const actor of holders.keys())if(!present.has(actor))holders.delete(actor);}
         if(!fix&&!observers.size){if(old)old.last=at;continue;}
-        const entry=old??{targets:new Set<string>(),threats:new Set<string>(),visualAt:-Infinity,last:at};
+        const entry=old??{targets:new Map<string,string>(),threats:new Set<string>(),visualAt:-Infinity,last:at};
         const wasTarget=entry.targets.size>0,wasThreat=entry.threats.size>0||at-entry.visualAt<=60;
         const {own_weapons,exposed,visual}=groupEvidence(units,c,observers,entry,role,fix);
         if(visual.length)entry.visualAt=at;
