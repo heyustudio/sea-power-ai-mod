@@ -51,11 +51,22 @@ internal static class NativeRouteChecks
         s.BattlefieldEvents=new[]{effect};
         Check(string.Join(",",ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(s)).BattlefieldEvents![0].WaypointActions!)=="surface_radar,posture" &&
             nav.PlannedCompletionActions(Task(3),false)==null,"waypoint completion tags round-trip, excluding leg-start speed and plain arrivals");
-        s=Capture();approach.status=NodeCanvas.Framework.Status.Running;ship.CommandPosition=approach._waypointGeoPos.value;
+        s=Capture();
+        var cancel=SurfaceCommandBrokerChecks.Command(s,"release-before-native-steering");cancel.Kind=CommandKind.CancelOwnTask;
+        cancel.Waypoints=null;cancel.NavigationPolicy=NavigationPolicy.Unspecified;cancel.TargetTaskId=accepted.TaskId;
+        approach.status=NodeCanvas.Framework.Status.Running;
+        var tacticalPosition=new SeaPower.GeoPosition(31.5,40.5);ship.CommandPosition=tacticalPosition;
+        Check(Apply(cancel).ReasonCode=="unsafe_or_unconfirmed_exact_cleanup"&&ship._userRoot.outConnections.Count==5&&
+            !nav.Inspect(leader).CanCancelSafely,"a late steering change refuses release before touching any leg");
+        s=Capture();cancel.CommandId="release-during-native-steering";cancel.SourceSnapshotSequence=s.SnapshotSequence;
+        Check(Apply(cancel).Stage==FeedbackStage.Rejected&&ship._userRoot.outConnections.Count==5,
+            "future-edit eligibility does not authorize full release");
         var revise=SurfaceCommandBrokerChecks.Command(s,"route-revise");revise.Waypoints=null;revise.MovementScope=MovementScope.Formation;
         revise.FormationRoster=new[]{leader,member};revise.TargetTaskId=accepted.TaskId;revise.RouteLegs=new[]{new NativeRouteLeg {Point=next,Attack=attack}};
         Check(Apply(revise).Stage==FeedbackStage.TaskAdmitted && ReferenceEquals(Task(0),approach) && ReferenceEquals(Task(2),old) &&
-             nav.AllowPlannedWaypointAttack(Task(1)),"revision retains running approach and replaces only the owned suffix");
+             ship.CommandPosition?.Latitude==tacticalPosition.Latitude && nav.AllowPlannedWaypointAttack(Task(1)),
+             "revision preserves the running approach and live native steering while replacing the owned suffix");
+        ship.CommandPosition=approach._waypointGeoPos.value;
         var priorAttack=Task(1);s=Capture();var queue=s.OwnUnits[0].WaypointQueue!;
         Check(queue.Length==3&&queue[0].Started&&queue[2].Source=="scenario"&&queue[1].Kind=="attack","combined queue identifies exact native and owned legs");
         revise.CommandId="insert-before-middle";revise.SourceSnapshotSequence=s.SnapshotSequence;revise.Placement="before";revise.AnchorLegId=queue[1].LegId;
@@ -103,6 +114,47 @@ internal static class NativeRouteChecks
         Check(ContractValidation.Observation(combined,true)==null &&
             ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(combined)).OwnUnits[0].PlatformControls!.Waypoints!.Length==9,
             "stock plus owned queue can exceed the eight-leg command bound without disconnecting the wire");
+
+        var screen=new SeaPower.UnitFormation();screen.AddUnit(ship,true);screen.AddUnit(wing,false);
+        CommandEnvelope ScreenPlan(string id,GeoPoint destination)
+        {
+            var command=SurfaceCommandBrokerChecks.Command(Capture(),id);command.Waypoints=null;
+            command.MovementScope=MovementScope.Formation;command.FormationRoster=new[]{leader,member};
+            command.RouteLegs=new[]{new NativeRouteLeg{Point=destination}};return command;
+        }
+        var approachReceipt=Apply(ScreenPlan("screen-approach",point));
+        Check(approachReceipt.Stage==FeedbackStage.TaskAdmitted,"the formation has an owned approach to release");
+        var running=(SeaPower.GoToWaypointTask)Task(0);
+        running.status=NodeCanvas.Framework.Status.Running;ship.CommandPosition=running.WaypointPosition;
+        var release=SurfaceCommandBrokerChecks.Command(Capture(),"release-screen-approach");
+        release.Kind=CommandKind.CancelOwnTask;release.Waypoints=null;
+        release.NavigationPolicy=NavigationPolicy.Unspecified;release.TargetTaskId=approachReceipt.TaskId;
+        Check(Apply(release).Stage==FeedbackStage.Cancelled&&ship.CommandPosition==null&&
+            ship._userRoot.outConnections.Count==0,"release removes only the owned approach");
+        ship.StateMachine.CurrentState=new VesselStates.Loitering();
+        Check(Capture().OwnUnits[0].Navigation.Availability==Availability.Eligible,"native loiter is eligible for a new plan");
+        var competing=ScreenPlan("withdraw-with-competing-course",next);
+        ship.StateMachine.CurrentState=new VesselStates.PerformingAirOps();
+        ship.CourseCommand.Value=new object();
+        Check(Apply(competing).ReasonCode=="external_course_command"&&ship._userRoot.outConnections.Count==0,
+            "only the stock heading command can coexist with a new air-ops route");
+        var deckCourse=new SeaPower.SetCourse();ship.CourseCommand.Value=deckCourse;
+        var deckSnapshot=Capture().OwnUnits[0];
+        Check(deckSnapshot.Navigation.Availability==Availability.Eligible&&deckSnapshot.MovementOwner==MovementOwner.Unknown&&
+            deckSnapshot.PlatformControls?.Activity=="PerformingAirOps","air ops allow route admission without claiming route steering");
+        var withdrawal=Apply(ScreenPlan("withdraw-during-air-ops",next));
+        Check(withdrawal.Stage==FeedbackStage.TaskAdmitted&&ship._userRoot.outConnections.Count==1&&
+            wing._userRoot.outConnections.Count==0&&ship.CommandPosition==null&&ReferenceEquals(ship.CourseCommand.Value,deckCourse),
+            "a formation waypoint is queued on the leader without changing deck steering");
+        var outbound=(SeaPower.GoToWaypointTask)Task(0);
+        Check(outbound.WaypointPosition.Latitude==next.LatitudeDegrees,"the native queue retains the withdrawal destination");
+        outbound.status=NodeCanvas.Framework.Status.Running;ship.CommandPosition=outbound.WaypointPosition;
+        Check(broker.PollNative()&&broker.TryTakeFeedback(out var runningWithdrawal)&&runningWithdrawal!.Stage==FeedbackStage.NativeTaskRunning&&
+            nav.Inspect(leader).MovementOwner==MovementOwner.Unknown&&ReferenceEquals(ship.CourseCommand.Value,deckCourse),
+            "native task execution during air ops keeps the route and deck heading");
+        ship.StateMachine.CurrentState=new VesselStates.Default();ship.CourseCommand.Value=null;
+        Check(nav.Inspect(leader).MovementOwner==MovementOwner.NativeRoute&&nav.Inspect(leader).TaskId==withdrawal.TaskId&&ReferenceEquals(Task(0),outbound),
+            "the native route resumes under the same ID when the deck releases steering");
         RecoveryAndFormation();
         FormationGeometry();
         CeaseFire();
@@ -344,9 +396,11 @@ internal static class NativeRouteChecks
             hit!.Point.LongitudeDegrees=0;
             Check(broker.Submit(ContractJson.Encode(crossing),wall-7).RouteLandIntersection!.Point.LongitudeDegrees>=40.015,"replayed rejection preserves detached hit coordinates");
 
+            sub.StateMachine.CurrentState=new SubmarineStates.Loitering();
             var dive=Leg(40.008);dive.DepthFeet=300;
             var subPlan=Apply(Plan("sub-shallow-water",1,dive));
-            Check(subPlan.Stage==FeedbackStage.TaskAdmitted&&subPlan.RouteLandIntersection==null,"sub plan ignores shallow water vs requested depth");
+            Check(subPlan.Stage==FeedbackStage.TaskAdmitted&&subPlan.RouteLandIntersection==null,
+                "a loitering submarine can queue a native waypoint without treating shallow water as land");
             var subCross=Plan("sub-land",1,Leg(40.04));subCross.TargetTaskId=subPlan.TaskId;
             Check(Apply(subCross).RouteLandIntersection?.LegNumber==1&&sub._userRoot.outConnections.Count==1,"land blocks a sub revision without removing its existing leg");
 

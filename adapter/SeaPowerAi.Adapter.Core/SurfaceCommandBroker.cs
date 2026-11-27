@@ -161,7 +161,12 @@ public sealed class SurfaceCommandBroker
             context.AircraftEngagement=air;
             context.ExclusiveNavigationHandoff=actor.ExclusiveNavigationHandoff;context.MovementOwner=actor.MovementOwner;context.FormationControl=actor.FormationControl;
             if (radio!=null && actor.RadioIdentify!=null) {context.RadioIdentify=actor.RadioIdentify;context.BatchRadio=radio.BatchMode;}
-            if (owned.TryGetValue(command.ActorId,out var task) && task.SceneGeneration==command.SceneGeneration && task.CanCancelSafely) context.ActorOwnedTaskIds.Add(task.TaskId);
+            if (owned.TryGetValue(command.ActorId,out var task) && task.SceneGeneration==command.SceneGeneration)
+            {
+                if (task.CanCancelSafely) context.ActorOwnedTaskIds.Add(task.TaskId);
+                if (task.NativeTaskPresent && activeNavigations.TryGetValue(command.ActorId,out var active) && active.Command.RouteLegs!=null)
+                    context.ActorOwnedRouteId=task.TaskId;
+            }
             var engagementCapability=engagement?.IsGuided==true ? actor.EngageContact : actor.EngageEstimate;
             if (engagement!=null && engagementCapability!=null)
             {

@@ -5,7 +5,7 @@ This is a readable summary of the companion’s role and tool behavior. Examples
 ## Role prompts
 
 - **Theater** owns assignment rosters and assigns or releases whole native formations. It leaves maneuver plans and formation handling for assigned units to their task commanders.
-- **Task commanders** handle native detachments, maneuvering, and waypoint plans for assigned units. They use `release_units` to return units they no longer need, keeping native formations whole and reporting ongoing work in the handoff. Theater decides where returned units go next.
+- **Task commanders** handle native detachments, maneuvering, and waypoint plans for assigned units. They plan the exit with the attack and decide whether a follow-on engagement warrants changing that exit, within Theater's orders. They use `release_units` to return units they no longer need, keeping native formations whole and reporting ongoing work in the handoff. Theater decides where returned units go next.
 
 Routine review intervals use wall time (defaults: **five minutes for Theater, two for tasks**). Plain intermediate arrivals batch into the next automatic review. Waypoint actions and route outcomes can wake the current owner while the native route continues. Stock missile-inbound and under-fire warnings wake only the task commander assigned to the threatened unit; they do not imply a hit.
 
@@ -41,7 +41,7 @@ Pass `{ "track_id": "track-7006" }` from your side’s current plot. On success,
 
 ## `plan` — queue or revise a native route
 
-`plan` writes to Sea Power’s native route queue. Use it to sequence approach, waypoint actions, and exit.
+`plan` writes to Sea Power’s native route queue. Use it to sequence approach, waypoint actions, and exit. You can queue ship waypoints during flight operations; Sea Power keeps the deck’s heading hold until those operations end.
 
 For surface ships and submarines, the bridge samples fixed movement legs against native terrain before changing the queue. A land rejection (`native_route_crosses_land`) leaves the previous route intact and returns `native_receipt.route_land_intersection` with the one-based `leg_number` from the submitted `legs` and `point` (`latitude_deg`, `longitude_deg`) near the first sampled intersection in travel order. For a loop's closing leg, the number is `1` (the return to the first waypoint). Use that point to plan a detour. Only land blocks a route, not shallow water or the submarine's requested depth. Unavailable terrain or an unknown leg origin does not block a route; a fixed destination can still be checked on its own. Admission is not a clearance guarantee: sampling can miss small obstacles, and doesn't cover turns or formation width.
 
@@ -70,7 +70,7 @@ For surface ships and submarines, the bridge samples fixed movement legs against
 | `actor_id`, `link_id` | Yes | Address an owned unit using its current ID and link. For a formation route, address its leader. |
 | `movement_scope` | On a leader | `formation` for a leader; `unit` is the default otherwise. The host supplies the formation roster; it is not a model operand. |
 | `legs` | When planning a route | One to eight for a new route. A revision can supply `[]` to clear only unstarted legs. A running leg retained by a revision counts toward the eight-leg limit. |
-| `replace_route_id` | For revisions | Exact native route task ID from `active_tasks`. Replace only unstarted owned legs, not the active leg or unrelated work. |
+| `replace_route_id` | For revisions | Exact native route task ID from `active_tasks`. Replace unstarted owned legs while preserving the active leg, including while native steering makes that leg unsafe to release. |
 | `edit` | For a change at one waypoint | Supply `legs` and `{ "placement": "before", "leg_id": "leg-3" }`. Use `before` or `after` to insert, or `replace` to substitute legs for the named waypoint. `waypoint_queue` gives execution order, IDs, source and started state. Scenario and commander legs can be replaced; other native legs can serve as anchors. For a loop, revise the circuit with `replace_route_id`. |
 | `loop` | Optional | `true` repeats two to eight absolute navigation legs after verified completion. No attacks, visual ID, relative hold, or terminal action inside a loop. |
 | `op` | Instead of `legs` | `return_to_base`, `cancel_rtb`, `return_to_station`, `refuel`, or `release_route`. These issue an order now. |

@@ -21,6 +21,8 @@ public sealed class AdmissionContext
     // Populate only with live, safely cancellable work owned by ActorId in this session/scene.
     // Never derive this authority from a caller's task list or retained terminal observations.
     public ISet<string> ActorOwnedTaskIds { get; } = new HashSet<string>(StringComparer.Ordinal);
+    // An owned route can have editable future legs while its current leg cannot be removed.
+    public string? ActorOwnedRouteId {get;set;}
     public ISet<string> ActorWeaponIds {get;}=new HashSet<string>(StringComparer.Ordinal);
     public ISet<string> ActorSonobuoyIds {get;}=new HashSet<string>(StringComparer.Ordinal);
     public ISet<string> EligibleEngagementTrackIds {get;}=new HashSet<string>(StringComparer.Ordinal);
@@ -332,7 +334,7 @@ public static class ContractValidation
                         command.NavigationPolicy!=NavigationPolicy.AllowNativeTacticalDeviations || legs.Length>MaximumWaypoints ||
                         (command.TargetTaskId==null ? legs.Length==0 : !Token(command.TargetTaskId)) || command.RouteLoop&&legs.Length<2) return "invalid_native_route";
                     if (command.TargetTaskId==null) {error=Action(context.Navigation);if(error!=null)return error;}
-                    else if (!context.ActorOwnedTaskIds.Contains(command.TargetTaskId)) return "foreign_task";
+                    else if (command.TargetTaskId!=context.ActorOwnedRouteId) return "foreign_task";
                     if (!MovementAllowed(command,context) && command.TargetTaskId==null) return "unsupported_formation_control";
                     if (command.MovementScope==MovementScope.Formation && command.FormationRoster==null) return "invalid_formation_roster";
                     for (int i=0;i<legs.Length;i++)
