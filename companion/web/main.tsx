@@ -113,15 +113,15 @@ function Workspace(props:{onStop:()=>void}){
   const viewOwners=()=>viewOpponent()?opponentOwners():liveOwners();
   function chooseSide(opposing:boolean){batch(()=>{setViewOpponent(opposing);setLiveThread('');setObject('');});}
   const [streamDown,setStreamDown]=createSignal(false),[requestingReconnect,setRequestingReconnect]=createSignal(false),[reconnectError,setReconnectError]=createSignal('');
-  const disconnected=()=>live().phase==='disconnected',reconnectAvailable=()=>!streamDown()&&disconnected()&&live().reconnect==='available';
+  const disconnected=()=>live().phase==='disconnected',reconnectAvailable=()=>live().reconnect==='available';
   const missionEnded=()=>live().error==='scene_changed'||live().error==='mission_unavailable';
   const reconnecting=()=>requestingReconnect()||live().reconnect==='connecting';
   async function reconnect(){
-    if(!reconnectAvailable()||reconnecting())return;
+    if(streamDown()||!disconnected()||!reconnectAvailable()||reconnecting())return;
     setRequestingReconnect(true);setReconnectError('');
     try{
       const r=await fetch('/api/game/reconnect',{method:'POST'});
-      if(!r.ok&&disconnected())setReconnectError(r.status===409?'A reconnect offer is not ready. Try again when available.':'Could not request a reconnect.');
+      if(!r.ok&&disconnected()&&live().reconnect!=='connecting')setReconnectError(r.status===409?'The bridge is no longer ready to connect.':'Could not request a connection to Sea Power.');
     }catch{if(disconnected())setReconnectError('Could not reach the companion.');}
     finally{setRequestingReconnect(false);}
   }
@@ -212,7 +212,7 @@ function Workspace(props:{onStop:()=>void}){
   }
   function liveState(state:LiveState){
     if(state.session!==live().session){historyWorker?.terminate();historyWorker=undefined;historySession=undefined;setLiveThread('');setLiveOwners({});setChat([]);}
-    if(state.phase!=='disconnected'||state.reconnect==='connecting'||state.error!==live().error)setReconnectError('');
+    if(state.phase!=='disconnected'||state.reconnect!==live().reconnect||state.error!==live().error)setReconnectError('');
     setStreamDown(false);setLive(state);
     if(!showSetup())setLaunchResult();
   }
@@ -302,7 +302,9 @@ function Workspace(props:{onStop:()=>void}){
       <Show when={viewSnapshot()}>{n=><div class="session-clock"><ClockButton text={liveTime(n().simulation_s)} mode={liveMode()} modes={liveModes()} onChange={changeClock}/><span>{Number(n().simulation_rate.toFixed(2))}×</span></div>}</Show>
       <span class="phase" role="status" classList={{'phase-live':!streamDown()&&live().phase==='live','phase-held':streamDown()||['paused','disconnected'].includes(live().phase)}}>{streamDown()?'Companion offline':reconnecting()&&disconnected()?'Reconnecting':phaseLabel[live().phase]}</span></Show>
       <Show when={!referencePage()&&!showSetup()}><IconButton class="map-toggle" controls="mission-map" label="Show map" pressed={mapShown()} onClick={toggleMap}><HugeiconsIcon icon={MapIcon} aria-hidden="true"/></IconButton></Show>
+      <Show when={!streamDown()&&disconnected()&&(reconnectAvailable()||reconnecting())}><button type="button" class="primary" disabled={reconnecting()} title="Connect to the running Sea Power game" onClick={()=>void reconnect()}>{reconnecting()?'Connecting…':'Connect'}</button></Show>
       <CompanionMenu autoExit={streamDown()?undefined:autoExit()} onStop={props.onStop}/></div>
+    <Show when={!streamDown()&&reconnectError()}><p class="companion-notice" role="alert">{reconnectError()}</p></Show>
   </header>
    <section class="desk" classList={{'chat-only':!showMap()}} style={{'--feed-width':feedWidth()===undefined?undefined:`${feedWidth()}%`}}><div class="ocean" id="mission-map" hidden={!showMap()}>
     <div ref={node} class="chart"/>
@@ -348,9 +350,7 @@ function Workspace(props:{onStop:()=>void}){
         <Show when={!viewOpponent()}>
        <Show when={!streamDown()} fallback={<p class="empty" role="status">The browser lost its connection to the companion. It retries automatically.</p>}>
          <Show when={disconnected()} fallback={<p class="empty">Commander feeds and messaging are available when a mission is attached.</p>}>
-             <p class="empty" role="status">{live().error==='bridge_revision_mismatch'?disconnectReason(live().error):missionEnded()?'Mission ended. Start another scenario in Sea Power to reconnect.':<>{disconnectReason(live().error)} {reconnecting()?'Waiting for a fresh game snapshot.':reconnectAvailable()?'Sea Power is ready to reconnect.':live().error==='game_destroyed'?'Launch Sea Power to attach again.':live().bridgeDetected?'Waiting for a new bridge connection.':'If Sea Power is still open, restart it with the bridge enabled.'}</>}</p>
-           <Show when={reconnectAvailable()||reconnecting()}><button class="primary" type="button" disabled={reconnecting()} onClick={()=>void reconnect()}>{reconnecting()?'Reconnecting…':'Reconnect'}</button></Show>
-           <Show when={reconnectError()}><p class="inline-error" role="alert">{reconnectError()}</p></Show>
+              <p class="empty" role="status">{live().error==='bridge_revision_mismatch'?disconnectReason(live().error):missionEnded()?'Mission ended. Start another scenario in Sea Power to reconnect.':<>{disconnectReason(live().error)} {reconnecting()?'Waiting for the game bridge.':reconnectAvailable()?'Select Connect in the header to attach to Sea Power.':live().error==='game_destroyed'?'Launch Sea Power to attach again.':live().bridgeDetected?'Waiting for a new bridge connection.':'If Sea Power is still open, restart it with the bridge enabled.'}</>}</p>
          </Show>
         </Show></Show>
       </div>}>

@@ -1,11 +1,30 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {once} from 'node:events';
-import {mkdtemp,readFile,rm,utimes} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,rm,utimes,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {LiveSession} from '../host/live.ts';
 import {connectFixtureOffer,fixtureBridge,fixtureReady,fixtureRendezvous} from './fixture-bridge.ts';
+
+test('Connect retries an unclaimed initial ticket and clears at authentication, even at the game menu',{timeout:5000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-connect-')),live=new LiveSession(dir,dir),rendezvous=fixtureRendezvous(dir);
+  t.after(async()=>{await live.close();await rm(dir,{recursive:true,force:true});});
+  const ticket='a'.repeat(32),request=join(rendezvous,'request-'+ticket),preview=join(rendezvous,'preview');
+  await mkdir(rendezvous,{recursive:true});await writeFile(preview,'menu\n\n\n');await fixtureReady(rendezvous,ticket);
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  assert.ok(await live.scan()); // The first offer is automatic; the fixture doesn't consume it.
+  const initial=await readFile(request,'utf8');
+  t.mock.timers.tick(16000);await utimes(preview,new Date(),new Date());await live.scan();
+  assert.equal(live.state.reconnect,'available');await assert.rejects(readFile(request),{code:'ENOENT'});
+  await writeFile(request,'another host');assert.equal(await live.reconnect(),false);
+  assert.equal(live.state.reconnect,undefined);assert.equal(await readFile(request,'utf8'),'another host');
+  await rm(request);await live.scan();assert.equal(live.state.reconnect,'available');
+  const discovery=live.scan(),connect=live.reconnect();await discovery;assert.ok(await connect);
+  assert.equal(live.state.reconnect,'connecting');assert.notEqual(await readFile(request,'utf8'),initial);
+  const bridge=await connectFixtureOffer(live,rendezvous,ticket);t.after(()=>bridge.socket.destroy());
+  assert.equal(live.state.phase,'menu');assert.equal(live.state.reconnect,undefined);assert.equal(await live.reconnect(),false);
+});
 
 test('capture invalidation clears the live picture and its cause survives socket EOF',{timeout:10000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-capture-fault-')),live=new LiveSession(dir,dir);
