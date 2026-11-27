@@ -325,9 +325,9 @@ test('legacy settings restore only the camera switch; chat has no director liste
     const saved=first.set({enabled:false});await first.close();await saved;assert.deepEqual(JSON.parse(await readFile(f,'utf8')),{enabled:false});const second=host();await second.start();assert.equal(second.display().enabled,false);await second.close();}
   finally{await rm(dir,{force:true,recursive:true});}
 });
-test('AI commander toggles reach the bridge without a new snapshot or camera epoch',{timeout:5000},async t=>{
+test('the cinematic shortcut hands over the camera with Player commanders off',{timeout:5000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'cinema-play-mode-')),snapshot=frame(),ticket='cinema-'+snapshot.session_id;
-  const live=Object.assign(new EventEmitter(),{state:{session:'match'},snapshot,presentationDirectory:dir,playEnabled:true});
+  const live=Object.assign(new EventEmitter(),{state:{session:'match'},snapshot,presentationDirectory:dir,playEnabled:false});
   const cinema=new Cinematic(live as unknown as LiveSession,dir);let socket:Socket|undefined;
   try{
     await cinema.start();await cinema.set({enabled:true});
@@ -337,11 +337,14 @@ test('AI commander toggles reach the bridge without a new snapshot or camera epo
     const [port,key]=(await readFile(join(dir,ticket),'utf8')).split('\n');
     socket=connect(+port,'127.0.0.1');socket.setTimeout(3000,()=>socket?.destroy());
     const lines=createInterface({input:socket})[Symbol.asyncIterator]();socket.write(key+'\n');
-    const initial=JSON.parse((await lines.next()).value!);assert.equal(initial.on,true);assert.equal(initial.playEnabled,true);assert.equal(initial.shot.subject,'ship');
+    let state=JSON.parse((await lines.next()).value!);assert.equal(state.on,true);assert.equal(state.shot.subject,'ship');
+    assert.deepEqual(Object.keys(state).sort(),['epoch','on','shot']);
     for(const enabled of [false,true]){
-      live.playEnabled=enabled;live.emit('play_mode');
-      for(;;){const updated=JSON.parse((await lines.next()).value!);if(updated.playEnabled!==enabled)continue;
-        assert.deepEqual(updated,{...initial,playEnabled:enabled});break;}
+      const epoch=state.epoch;
+      socket.write(JSON.stringify({kind:'toggle',epoch})+'\n');
+      do{state=JSON.parse((await lines.next()).value!);}while(state.epoch===epoch);
+      assert.equal(state.epoch,epoch+1);assert.equal(state.on,enabled);
+      assert.equal(state.shot?.subject,enabled?'ship':undefined);
     }
   }finally{socket?.destroy();await cinema.close();await rm(dir,{recursive:true,force:true});}
   assert.equal(live.listenerCount('play_mode'),0);
