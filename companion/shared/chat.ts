@@ -33,6 +33,16 @@ export function peerMessageKey(row:Row){
 
 export function receivedPeerText(row:Row){return row.text.slice(`From ${row.data?.sender}: `.length) as string;}
 
+/** In the combined feed, the recipient record carries the message and its delivery status. */
+export function withoutPeerEchoes<T>(records:readonly T[],kind:(record:T)=>string,keyFor:(record:T)=>string|undefined):T[]{
+  const received=new Set<string>();
+  for(const record of records)if(kind(record)==='agent_prompt'){
+    const key=keyFor(record);
+    if(key!==undefined)received.add(key);
+  }
+  return records.filter(record=>kind(record)!=='agent_tool'||!received.has(keyFor(record)??''));
+}
+
 type StructuredPrompt={kind:'assignment';order?:string;actors?:string[]}|{kind:'analysis';question:string;result:string};
 
 /** Recognize host-authored packets, not arbitrary JSON written by a player or commander. */
@@ -47,8 +57,16 @@ export function structuredPrompt(row:Row):StructuredPrompt|undefined{
     const actors=Array.isArray(assignment.actors)&&assignment.actors.every((actor:unknown)=>typeof actor==='string')?assignment.actors:undefined;
     if(order!==undefined||actors!==undefined)return {kind:'assignment',order,actors};
   }
-  if(sender==='Analysis worker'&&typeof packet.job_id==='string'&&typeof packet.question==='string'&&typeof packet.result==='string')
+  if(sender==='Analysis worker'&&(typeof packet.job_id==='string'||Number.isSafeInteger(packet.job_id))&&typeof packet.question==='string'&&typeof packet.result==='string')
     return {kind:'analysis',question:packet.question,result:packet.result};
+}
+
+export type ChatMessage={text?:string;packet?:StructuredPrompt;assignmentUnits?:string[];modelStatus?:string};
+export function chatMessage(row:Row,actorNames?:ReadonlyMap<string,string>,packet=structuredPrompt(row)):ChatMessage{
+  if(packet)return {packet,assignmentUnits:packet.kind==='assignment'?packet.actors?.map(id=>actorNames?.get(id)??id):undefined};
+  const text=row.event==='agent_prompt'&&peerMessageKey(row)?receivedPeerText(row):row.text;
+  return {text:typeof text==='string'?text:undefined,
+    modelStatus:row.event==='agent_status'&&row.data?`Attempt ${row.data.attempt} · ${Math.round(row.data.wall_elapsed_ms/1000)} s elapsed · simulation ${Number(row.data.source_simulation_s).toFixed(1)} s at request`:undefined};
 }
 
 /** A partial is the latest public text for a submission, not another transcript entry. */

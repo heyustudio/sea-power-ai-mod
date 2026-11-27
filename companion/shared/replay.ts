@@ -1,8 +1,8 @@
 // Recorded data is never a source of live agent knowledge. Keep archive formats at this boundary.
 import {ownedDomain,reportedDomain,sideAffiliation,sideColors,snapshotAffiliation,weaponDomain,type Domain,type Affiliation} from './ntds.ts';
 import type {CommanderSide} from './settings.ts';
-import {chatActorLabel,peerMessageKey,promptKey,receivedPeerText,replyTitle,structuredPrompt,type PromptPlacement} from './chat.ts';
-import {orderSummary,orderTitle,receiptLabel,toolTitle} from './feed-display.ts';
+import {chatActorLabel,chatMessage,peerMessageKey,promptKey,receivedPeerText,replyTitle,structuredPrompt,type ChatMessage,type PromptPlacement} from './chat.ts';
+import {activityCounts,orderAction,orderSummary,orderTitle,receiptLabel,toolTitle,type ActivityCount} from './feed-display.ts';
 import {ownershipUpdate,type Ownership} from './ownership.ts';
 import {ContactMotionHistory,displayContactMotion,estimatedContactMotions,type DisplayMotion} from './contact-motion.ts';
 import {readMissionClock,sameMissionClock,type ClockChange} from './mission-clock.ts';
@@ -15,7 +15,8 @@ export type Plot = { id: string; label: string; position?: Coord; color: string;
   actorId?:string;identity?:string;dimmed?:boolean;destroyedAt?:number;details?:TrackDetails;route?: Coord[]; bearing?: { origin: Coord; degrees: number; halfWidthDeg?:number; displayRangeNmi?:number }; ellipse?: { major: number; minor: number; angle: number } };
 type PlacementChange={time:number;placement:PromptPlacement};
 export type OrderUpdate={time:number;label:string;offset:number;length:number};
-export type Mark = { time: number; scene: number; label: string; kind: string; offset: number; length: number; thread: string; preview?:string; peerText?:string; placements?:PlacementChange[];updates?:OrderUpdate[] };
+export type Mark = { time: number; scene: number; label: string; kind: string; offset: number; length: number; thread: string; preview?:string; peerText?:string;
+  placements?:PlacementChange[];updates?:OrderUpdate[];message?:ChatMessage;activity?:ActivityCount[];peerKey?:string };
 export type Snapshot = Pick<Mark, 'time'|'scene'|'offset'|'length'> & {motions?:Record<string,DisplayMotion>};
 type RecordedMission=MissionBriefing & {title?:string};
 export type Trace = { snapshots: Snapshot[]; marks: Mark[]; ownership:{time:number;scene:number;owners:Ownership}[]; clocks:Record<number,ClockChange[]>; missions:Record<number,RecordedMission>; losses:Record<number,SnapshotLoss[]>; skipped: number; end: number; scenes: number[]; side?:CommanderSide };
@@ -66,7 +67,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
   const prompts=new Map<string,Mark>();
   const senders=new Map<string,string>(),replies=new Map<Mark,string>();
   const peerPrompts=new Map<string,string>(),peerReceipts=new Map<Mark,string>();
-  const orders=new Map<string,Mark>(),receipts=new Map<Mark,{key:string;label:string}>();
+  const orders=new Map<string,Mark>(),receipts=new Map<Mark,{key:string;label:string}>(),toolOrders=new Map<Mark,string>();
   let actors=new Map<string,string>(),contacts=new Map<string,string>();
   const motion=new ContactMotionHistory();
   const lossHistory=new SnapshotLossHistory(),losses:Trace['losses']={};
@@ -128,19 +129,26 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
       const packet=structuredPrompt(row);
       const preview=packet?.kind==='assignment'?'Assignment update':packet?.kind==='analysis'?'Analysis result':text?.split('\n',1)[0].slice(0,200);
       const mark:Mark={time,scene,offset,length,kind,label,thread,preview};
+      mark.activity=kind==='command'?[{label:orderAction(row.command),count:1}]:kind==='receipt'?[{label:'Bridge receipts',count:1}]:activityCounts(row);
+      if(text!==undefined&&!mark.activity)mark.message=chatMessage(row,actors,packet);
       if(kind==='agent_status')mark.label=`${thread} · Model status`;
       if(kind==='command'){
         mark.preview=orderSummary(row.command,id=>contacts.get(id));
         if(typeof row.command.command_id==='string')orders.set(commandKey(row.command,scene),mark);
       }else if(kind==='receipt'&&typeof feedback.command_id==='string')receipts.set(mark,{key:commandKey(feedback,scene),label:receiptLabel(feedback)});
+      if(kind==='agent_tool'&&typeof row.data?.native_receipt?.command_id==='string'){
+        const receipt=row.data.native_receipt;
+        toolOrders.set(mark,commandKey({...receipt,session_id:receipt.session_id??row.data.requested?.link_id},scene));
+      }
       if(kind==='agent_reply'){
         const key=promptKey(row);mark.label=replyTitle(thread);if(key)replies.set(mark,key);
       }
-      const peer=peerMessageKey(row);
+      const peerId=peerMessageKey(row),peer=peerId&&JSON.stringify([scene,peerId]);
+      if(peer)mark.peerKey=peer;
       if(peer&&kind==='agent_prompt')peerPrompts.set(peer,receivedPeerText(row));
-      if(peer&&kind==='agent_tool'){
+      if(kind==='agent_tool'&&row.text==='send_message'){
         if(typeof row.data?.message==='string')mark.peerText=row.data.message;
-        else peerReceipts.set(mark,peer);
+        else if(peer)peerReceipts.set(mark,peer);
       }
       if(kind==='agent_prompt'||kind==='agent_prompt_status'){
         const key=promptKey(row),status=row.data?.placement;
@@ -160,6 +168,12 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
   if (!snapshots.length && !marks.some(m => /terra_request|review_input|agent_|command/.test(m.kind))) throw Error('No supported trace records.');
   for(const [mark,key] of peerReceipts)mark.peerText=peerPrompts.get(key);
   for(const [mark,key] of replies)mark.label=replyTitle(mark.thread,senders.get(key));
+  // Keep the dispatch and tool result inspectable, but count their shared action once per summary.
+  for(const [mark,key] of toolOrders){
+    const order=orders.get(key),action=mark.activity?.[0];
+    if(order?.scene!==mark.scene||order.thread!==mark.thread||!action)continue;
+    mark.activity=order.activity=[{...action,orderKey:key}];
+  }
   const grouped=new Set<Mark>();
   for(const [mark,{key,label}] of receipts){
     const order=orders.get(key);if(!order)continue;
