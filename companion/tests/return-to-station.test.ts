@@ -4,7 +4,7 @@ import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';impor
 import {createModels} from '@earendil-works/pi-ai/models';
 import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {LiveSession} from '../host/live.ts';import {openTheater,playerReport,type ChatLine} from '../host/theater.ts';
-import type {Row} from '../shared/replay.ts';import {defaults} from '../shared/settings.ts';import {fixtureBridge} from './fixture-bridge.ts';
+import type {Row} from '../shared/replay.ts';import {defaults} from './fixture-settings.ts';import {fixtureBridge} from './fixture-bridge.ts';
 
 test('delegated station return addresses only an eligible follower and observes arrival on a later frame',{timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-station-')),live=new LiveSession(dir,dir);
@@ -40,7 +40,7 @@ test('delegated station return addresses only an eligible follower and observes 
       }
     }));
     const done=new Promise<void>(ok=>{function completed(l:ChatLine){if(l.thread==='Survey'&&l.event==='agent_reply'){live.off('chat',completed);ok();}}live.on('chat',completed);});
-    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Delegate the formation check.','station-fixture');
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);await theater.send('Delegate the formation check.','station-fixture');
     const nav=await bridge.command();assert.equal(nav.kind,1);assert.equal(nav.actor_id,wing);
     assert.equal(rejected.length,3);assert.match(rejected[0],/current follower/);assert.match(rejected[1],/different commander/);assert.match(rejected[2],/current follower/);
     routes[wing].unshift(nav.route_legs[0].point);

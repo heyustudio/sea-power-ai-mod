@@ -4,7 +4,8 @@ import {chatActorLabel,chatMessage,peerMessageKey,promptKey,receivedPeerText,rep
 import {activityCounts} from '../shared/feed-display.ts';
 import {activity,collapseActivity,taskFeedColors,type ChatItem} from './chat-display.ts';
 import type {TimeLabel} from '../shared/mission-clock.ts';
-import {ArrowUp} from 'lucide-solid';
+import {HugeiconsIcon} from '@hugeicons/solid-js';
+import {ArrowUp02Icon} from '@hugeicons/core-free-icons';
 import {FeedTabs} from './FeedTabs.tsx';
 import {MessageBody} from './MessageBody.tsx';
 import {ActivityRow,ChatRow,ReviewDetails,SentMessage} from './ChatFeed.tsx';
@@ -149,7 +150,7 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
         <textarea id="theater-message" ref={composer} rows="1" aria-label="Message Theater" value={draft()} disabled={!props.enabled} onInput={e=>setDraft(e.currentTarget.value)} placeholder="Order theater commander..." onKeyDown={e=>{
           if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();if(!e.repeat)e.currentTarget.form?.requestSubmit();}
         }}/>
-        <Show when={draft().trim()}><button class="send-button" type="submit" aria-label={sending()?'Sending…':'Send'} title="Send" disabled={!props.enabled||sending()}><ArrowUp aria-hidden="true"/></button></Show>
+        <Show when={draft().trim()}><button class="send-button" type="submit" aria-label={sending()?'Sending…':'Send'} title="Send" disabled={!props.enabled||sending()}><HugeiconsIcon icon={ArrowUp02Icon} aria-hidden="true"/></button></Show>
       </div>
       <Show when={error()}><p class="inline-error" role="alert">{error()}</p></Show>
     </form>

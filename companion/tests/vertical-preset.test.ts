@@ -4,7 +4,7 @@ import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';impor
 import {createModels} from '@earendil-works/pi-ai/models';
 import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {LiveSession} from '../host/live.ts';import {openTheater,playerReport,type ChatLine} from '../host/theater.ts';
-import {defaults} from '../shared/settings.ts';import type {Row} from '../shared/replay.ts';
+import {defaults} from './fixture-settings.ts';import type {Row} from '../shared/replay.ts';
 import {fixtureBridge} from './fixture-bridge.ts';
 
 for(const spec of [
@@ -37,7 +37,7 @@ for(const spec of [
         }
       }));
       const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.thread==='Survey'&&l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
-      theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Delegate the preset check.','preset-fixture');
+      theater=await openTheater(live,dir,models,defaults,live.state.session!);await theater.send('Delegate the preset check.','preset-fixture');
       const cmd=await bridge.command();assert.equal(rejected,true);assert.equal(cmd.kind,7);assert.equal(cmd.actor_id,actor);assert.equal(cmd.source_snapshot_sequence,2);
       assert.equal(cmd.setting_id,spec.setting);assert.equal(cmd.setting_value,spec.valid.preset_id);
       await bridge.receipt({session_id:link,scene_generation:1,actor_id:actor,command_id:cmd.command_id,simulation_s:2,stage:8,reason_code:'native_setting_order_returned_check_observation'});await done;

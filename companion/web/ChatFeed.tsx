@@ -1,5 +1,6 @@
 import {createMemo,createSignal,For,Show,untrack,type JSX} from 'solid-js';
-import {Check,ChevronRight,Clock} from 'lucide-solid';
+import {HugeiconsIcon} from '@hugeicons/solid-js';
+import {Tick01Icon, ArrowRight01Icon, Clock01Icon} from '@hugeicons/core-free-icons';
 import type {ChatLine} from '../shared/chat.ts';
 import type {TimeLabel} from '../shared/mission-clock.ts';
 import type {Row} from '../shared/replay.ts';
@@ -22,7 +23,7 @@ export function ChatRow(props:{label:string;time:string;color?:string;status?:st
     <Show when={props.disclosure} fallback={<>{meta(true)}{props.children}</>}>{record=><>
       <button type="button" class="chat-record-toggle" aria-expanded={record().open} onClick={e=>record().onToggle(e.currentTarget)}>
         {meta(false)}
-        <span class="chat-record-title"><ChevronRight aria-hidden="true"/>
+        <span class="chat-record-title"><HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true"/>
           <span>{record().title}<Show when={record().context}><small>{record().context}</small></Show></span>
         </span>
       </button>
@@ -44,7 +45,7 @@ export function ActivityRow<T>(props:{group:NonNullable<ChatItem<T>['group']>;ti
         <For each={[...props.group.names]}>{(name,index)=><>
           {index()>0?', ':''}<strong style={{color:props.colors.get(name)??(name==='Theater'?'var(--accent)':undefined)}}>{name}</strong>
         </>}</For>
-      </span><ChevronRight aria-hidden="true"/></span>
+      </span><HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true"/></span>
       <span class="activity-counts"><For each={[...props.group.counts]}>{([label,count],index)=><>
         {index()>0?' · ':''}<span>{label} ({count})</span>
       </>}</For></span>
@@ -57,7 +58,7 @@ function FeedStatus(props:{value?:string}){
   return <Show when={props.value&&props.value!=='not yet submitted'}><small class="feed-status">
     <Show when={props.value==='queued'||props.value==='placed'} fallback={props.value}>
       <span role="img" aria-label={props.value==='queued'?'Queued':'Placed'} title={props.value==='queued'?'Queued for delivery':'Placed in conversation'}>
-        <Show when={props.value==='queued'} fallback={<Check size={15} aria-hidden="true"/>}><Clock size={15} aria-hidden="true"/></Show>
+        <Show when={props.value==='queued'} fallback={<HugeiconsIcon icon={Tick01Icon} size={15} aria-hidden="true"/>}><HugeiconsIcon icon={Clock01Icon} size={15} aria-hidden="true"/></Show>
       </span>
     </Show>
   </small></Show>;

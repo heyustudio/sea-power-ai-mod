@@ -25,8 +25,10 @@
     "@earendil-works/pi-codemode": "1.6.0",
     "@earendil-works/pi-durable": "1.6.0",
     "@earendil-works/pi-schema": "1.6.0",
+    "@hugeicons/core-free-icons": "^4.4.0",
+    "@hugeicons/solid-js": "^1.0.0",
+    "@lobehub/icons-static-svg": "^1.106.0",
     "fflate": "^0.8.2",
-    "lucide-solid": "^1.77.0",
     "maplibre-gl": "^5.0.0",
     "solid-js": "^1.9.9"
   },

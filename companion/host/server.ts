@@ -4,8 +4,10 @@ import { pipeline } from 'node:stream/promises';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve, extname, sep, join } from 'node:path';
-import { copilotModels,provider } from './copilot.ts';
-import { defaults, validSideSettings, withSideDefaults, type CommanderSide, type Settings, type SideSettings } from '../shared/settings.ts';
+import {companionModels,providerCatalog,checkTeam,CommanderConfigError} from './providers.ts';
+import {providerActions,ProviderError} from './provider-actions.ts';
+import {profileLibrary,ProfileError} from './profile-library.ts';
+import {assignedProfile,roles,type CommanderSide} from '../shared/settings.ts';
 import {LiveSession,gamePath} from './live.ts';
 import {Cinematic,validCinema} from './cinematic.ts';
 import {ScenarioCatalog} from './scenarios.ts';
@@ -38,24 +40,18 @@ const game=gamePath(),live=new LiveSession(game,data);
 const opposing=new LiveSession(game,data,()=>live.presentationDirectory);
 const scenarios=new ScenarioCatalog(game),launch=new ScenarioLauncher(game,live);
 const cinema=new Cinematic(live,data);await cinema.start();
-const models=copilotModels();
-const choices=models.getModels('github-copilot').map(m=>({id:m.id,name:m.name,contextWindow:m.contextWindow,
-  efforts:m.thinkingLevelMap ? Object.entries(m.thinkingLevelMap).filter(([,v])=>v!==null).map(([k])=>k) : ['default']}));
-const profilePath=resolve(data,'profiles.json');let profiles:SideSettings=withSideDefaults(defaults);
+const models=companionModels(),providers=providerActions(models),library=await profileLibrary(data);
 const playPath=resolve(data,'play-mode.json');
 try{live.playEnabled=JSON.parse(await readFile(playPath,'utf8'))?.enabled===true;}
 catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')live.playEnabled=true;else console.warn('Could not read saved play mode; live AI is disabled.');}
-try {const saved=withSideDefaults(JSON.parse(await readFile(profilePath,'utf8')));if(validSideSettings(saved,choices))profiles=saved;}
-catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')console.warn('Could not read saved profiles; using defaults.');}
 const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.geojson':'application/geo+json','.json':'application/json','.svg':'image/svg+xml','.woff2':'font/woff2'};
-const settingsWrites=()=>({profiles,choices,provider:'github-copilot',providerContextMode:'model-managed',playEnabled:live.playEnabled,canLaunchGame:process.platform==='linux'});
 const playMode=(side=live)=>({enabled:side.playEnabled,epoch:side.playEpoch});
 let playWrites=Promise.resolve();
-class SignInRequired extends Error{}
 function commanderFor(live:LiveSession,side:CommanderSide){
-let matchProfiles:Settings=profiles[side],matchId:string|undefined,agent:ReturnType<typeof openTheater>|undefined;
+const nextSettings=()=>assignedProfile(library.value,side).settings;
+let matchProfiles=nextSettings(),matchId:string|undefined,agent:ReturnType<typeof openTheater>|undefined;
 let previousClose=Promise.resolve(),retryOpenAfter=0,startup:AbortController|undefined;
-live.on('state',()=>{if(stopping||matchId===live.state.session)return;matchId=live.state.session;matchProfiles=matchId?freezeProfiles(resolve(data,'matches'),matchId,profiles[side]):structuredClone(profiles[side]);const old=agent;agent=undefined;
+live.on('state',()=>{if(stopping||matchId===live.state.session)return;matchId=live.state.session;matchProfiles=matchId?freezeProfiles(resolve(data,'matches'),matchId,nextSettings()):nextSettings();const old=agent;agent=undefined;
   startup?.abort();retryOpenAfter=0;
   if(old)previousClose=previousClose.then(()=>old).then(x=>x.close()).catch(()=>{});});
 live.on('play_mode',()=>{startup?.abort();retryOpenAfter=0;});
@@ -72,19 +68,18 @@ function startAgent(automatic:boolean){
     try{
       await closing; // A quick reattach can reopen the same match database.
       if(!current())throw Error('Commander mode or match changed');
-      const signedIn=await models.checkAuth(provider,{signal:auth.signal});
+      await checkTeam(models,selected,side,auth.signal);
       if(!current())throw Error('Commander mode or match changed');
-      if(!signedIn)throw new SignInRequired();
     }finally{if(startup===auth)startup=undefined;}
-    return openTheater(live,data,models,provider,selected,session);
+    return openTheater(live,data,models,selected,session);
   })();agent=opening;
-  void opening.catch(()=>{if(agent!==opening)return;agent=undefined;
-    if(current()){retryOpenAfter=Date.now()+15000;live.reportChat({event:'agent_failure',text:'Commander could not start; check sign-in and selected model.',session,thread:'Theater',simulation_s:live.snapshot?.simulation_s??0});}});
+  void opening.catch(e=>{if(agent!==opening)return;agent=undefined;
+    if(current()){retryOpenAfter=Date.now()+15000;live.reportChat({event:'agent_failure',text:e instanceof CommanderConfigError?e.message:'Commander could not start; check the provider and model in Commanders.',session,thread:'Theater',simulation_s:live.snapshot?.simulation_s??0});}});
   return opening;
 }
 // First eligible observation starts the commander even with no browser, including after a late enable.
 live.on('snapshot',()=>{startAgent(true);});
-return {startAgent,get matchId(){return matchId;},get agent(){return agent;},close(){startup?.abort();const old=agent;agent=undefined;return previousClose.then(()=>old).then(x=>x?.close()).catch(()=>{});}};
+return {startAgent,get current(){return matchId?matchProfiles:undefined;},get matchId(){return matchId;},get agent(){return agent;},close(){startup?.abort();const old=agent;agent=undefined;return previousClose.then(()=>old).then(x=>x?.close()).catch(()=>{});}};
 }
 const playerCommander=commanderFor(live,'player'),opponentCommander=commanderFor(opposing,'opponent');
 let linkedOpponent:string|undefined;
@@ -156,7 +151,13 @@ const listener=createServer(async(req,res)=>{
       let p;try{p=JSON.parse(body);}catch{}if(!validCinema(p)){res.writeHead(400).end('Invalid cinematic preferences');return;}
       await cinema.set(p);json(cinema.display());return;
     }
-    if(req.method==='GET' && url.pathname==='/api/status'){json({...side.state,liveBridge:!!side.profile,copilotConfigured:!!await models.checkAuth(provider),snapshotSequence:side.snapshot?.snapshot_sequence});return;}
+    if(req.method==='GET' && url.pathname==='/api/status'){
+      const team=runtime.current??assignedProfile(library.value,side===live?'player':'opponent').settings;
+      const commanderModels=Object.fromEntries(await Promise.all(roles.map(async role=>{
+        const {provider,model}=team[role];return [role,{provider,model,configured:!!await models.checkAuth(provider)}];
+      })));
+      json({...side.state,liveBridge:!!side.profile,commanderModels,snapshotSequence:side.snapshot?.snapshot_sequence});return;
+    }
     if(req.method==='GET' && url.pathname==='/api/events'){
       res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','Connection':'keep-alive'});
       const send=(kind:string,value:unknown)=>{if(res.writableEnded)return;if(res.writableLength>1024*1024){res.end();return;}res.write(`event: ${kind}\ndata: ${JSON.stringify(value)}\n\n`);};
@@ -188,7 +189,7 @@ const listener=createServer(async(req,res)=>{
         if(!commander||!current()){res.writeHead(409).end('AI Commander mode or match changed');return;}
         const id=await commander.send(prompt.text,crypto.randomUUID());res.statusCode=202;json({submission:id});
       }catch(e){if(!side.playEnabled||side.playEpoch!==epoch||prompt.session!==runtime.matchId)res.writeHead(409).end('AI Commander mode or match changed');
-        else if(e instanceof SignInRequired)res.writeHead(401).end('Sign in with npm run copilot:login');
+        else if(e instanceof CommanderConfigError)res.writeHead(409).end(e.message);
         else res.writeHead(503).end('Theater unavailable');}return;
     }
     if(url.pathname==='/api/play'&&req.method==='PUT'){
@@ -220,13 +221,16 @@ const listener=createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':replay[2]?'application/octet-stream':'application/x-ndjson','Content-Length':source.size,'Cache-Control':'no-store'});
       const stream=createReadStream(source.file,{end:source.size-1});res.on('close',()=>stream.destroy());stream.on('error',()=>res.destroy());stream.pipe(res);return;
     }
-    if(url.pathname==='/api/settings'){
-      if(req.method==='GET'){json(settingsWrites());return;}
-      if(req.method==='PUT' && (!req.headers.origin||req.headers.origin===`http://${host}`) && req.headers['content-type']?.startsWith('application/json')){
-        let body='';for await(const part of req){body+=part;if(body.length>16384){res.writeHead(413).end();return;}}
-        let next;try{next=JSON.parse(body);}catch{res.writeHead(400).end();return;}if(!validSideSettings(next,choices)){res.writeHead(400).end('Unsupported commander profile');return;}
-        await mkdir(data,{recursive:true,mode:0o700});const tmp=profilePath+'.'+crypto.randomUUID();await writeFile(tmp,JSON.stringify(next),{mode:0o600});await rename(tmp,profilePath);profiles=next;json(settingsWrites());return;
-      }res.writeHead(405).end();return;
+    if(url.pathname==='/api/settings'&&req.method==='GET'){json({playEnabled:live.playEnabled,canLaunchGame:process.platform==='linux'});return;}
+    if(url.pathname==='/api/commanders'||url.pathname==='/api/providers'){
+      const catalog=url.pathname==='/api/providers';
+      if(req.method==='GET'){json(catalog?await providerCatalog(models):{library:library.value,warning:library.warning,current:{player:playerCommander.current,opponent:opponentCommander.current}});return;}
+      if(req.method!=='POST'){res.writeHead(405).end();return;}
+      if(req.headers.origin!==`http://${host}`||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403).end();return;}
+      const chunks:Buffer[]=[];let bytes=0;for await(const chunk of req){bytes+=chunk.length;if(bytes>65536){res.writeHead(413).end();return;}chunks.push(chunk);}
+      let input;try{input=JSON.parse(Buffer.concat(chunks).toString());}catch{}if(!input||typeof input!=='object'){res.writeHead(400).end('Expected a JSON object');return;}
+      try{json(catalog?await providers.run(input):await library.change(input));}
+      catch(e){if(!(e instanceof ProviderError||e instanceof ProfileError))throw e;res.writeHead(409).end(e.message);}return;
     }
     if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405).end();return;}
     const path=resolve(root,'.'+decodeURIComponent(url.pathname==='/'?'/index.html':url.pathname));
@@ -253,7 +257,7 @@ async function shutdown(restartPort?:number){
   // Closing the wire lets the game's bridge clean up only its own work. Do not stop Sea Power.
   launch.close();const filmSaved=cinema.close(),flushed=live.close(),opponentFlushed=opposing.close();
   const closed=new Promise<void>(ok=>listener.close(()=>ok()));listener.closeAllConnections();
-  await Promise.all([filmSaved,flushed,opponentFlushed,closed,playWrites,playerCommander.close(),opponentCommander.close()]);
+  providers.close();await Promise.all([filmSaved,flushed,opponentFlushed,closed,playWrites,library.flushed(),playerCommander.close(),opponentCommander.close()]);
   if(restartPort!==undefined){
     try{
       // Replace this host on the same port, without --open (the existing tab reloads itself).

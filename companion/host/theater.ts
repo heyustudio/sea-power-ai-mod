@@ -73,9 +73,9 @@ function workingCompaction(context:Settings[keyof Settings]['context'],window:nu
   const reserve=Math.min(16384,Math.floor(target/8));
   return {reserveTokens:window-target+reserve,backgroundTokens:target-reserve-Math.floor(target*0.8),keepRecentTokens:Math.min(32000,Math.floor(target/4))};
 }
-export function roleAgent(settings:Settings,role:keyof Settings,provider:string,window:number,instructions:string):AgentChange{
+export function roleAgent(settings:Settings,role:keyof Settings,window:number,instructions:string):AgentChange{
   const p=settings[role];
-  return {model:{provider,modelId:p.model},thinkingLevel:p.effort==='default'?undefined:p.effort as AgentChange['thinkingLevel'],instructions,
+  return {model:{provider:p.provider,modelId:p.model},thinkingLevel:p.effort==='default'?undefined:p.effort as AgentChange['thinkingLevel'],instructions,
     compaction:workingCompaction(p.context,window)};
 }
 function missionAreas(areas?:Row){
@@ -105,7 +105,7 @@ export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined){
    recent_contact_events:snapshot.battlefield_events?.filter((e:Row)=>e.kind==='contact_destroyed'&&e.track_id)??null};}
 
 const defaultTiming={deadlineMs:requestDeadlineMs,delayedMs:30_000,backoffMs:2000};
-export async function openTheater(live:LiveSession,data:string,models:Models,provider:string,settings:Settings,session:string,wallSeconds=()=>performance.now()/1000,timing=defaultTiming){
+export async function openTheater(live:LiveSession,data:string,models:Models,settings:Settings,session:string,wallSeconds=()=>performance.now()/1000,timing=defaultTiming){
   const link=live.snapshot?.session_id,openingEpoch=live.playEpoch;
   const theaterInstructions=theaterPolicy(live.opposing),taskInstructions=(name:string)=>taskPolicy(name,live.opposing);
   const fresh=()=>{if(live.state.session!==session||!live.snapshot||live.snapshot.session_id!==link)throw Error('Match is no longer attached');return live.snapshot;};
@@ -122,8 +122,14 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const admitting=new Set<Promise<Submission>>();
   const playing=(epoch=live.playEpoch)=>!stopped&&!quiescing&&!pauseFailed&&live.playEnabled&&epoch===live.playEpoch&&live.state.session===session&&live.snapshot?.session_id===link;
   function requirePlay(epoch:number){if(!playing(epoch))throw Error('AI Commander is off or changing mode');return playRun.context;}
-  const modelWindow=(model:string)=>{const m=models.getModel(provider,model);if(!m)throw Error('Selected model unavailable');return m.contextWindow;};
-  const role=(key:keyof Settings,instructions:string)=>roleAgent(settings,key,provider,modelWindow(settings[key].model),instructions);
+  function customInstructions(key:keyof Settings){
+    const text=settings[key].instructions.trim();return text?`\n\nAdditional commander instructions:\n${text}`:'';
+  }
+  function role(key:keyof Settings,instructions:string,custom=true){
+    const p=settings[key],model=models.getModel(p.provider,p.model);
+    if(!model)throw Error(`Selected ${key} model unavailable: ${p.provider} / ${p.model}`);
+    return roleAgent(settings,key,model.contextWindow,instructions+(custom?customInstructions(key):'')+missionOpening);
+  }
   const current=async()=>((await harness.snapshot(assignments,root.id,ctx))?.items??[]);
   function assertControl(all:Assignment[],owner:ConversationId|undefined,actor:string){
     const members=formationMembers(fresh(),actor)??[actor];
@@ -478,7 +484,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   })]});registry.install(requestHealth);
   const delegation=analysisJobs({
     agent:()=>{
-      const profile=role('subagents',analysisPolicy+missionOpening);
+      const profile=role('subagents',analysisPolicy,false);
       return {...profile,thinkingLevel:profile.thinkingLevel??null,extensions:[readTools,code],tools:null,modelTools:null};
     },
     active:async id=>(await requester(id))!==undefined,
@@ -511,7 +517,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
         requireWholeFormations(snap,actors.length?[...after,{id:prev?.id??-1,actors}]:after);
         const id=actors.length?(prev?.id??(await tx.createConversation({ownership:{kind:'ownerless'}})).id):undefined;
         const target=id===undefined?undefined:{id,name:args.name,actors,order};
-        if(target&&!prev)await configure(tx,target.id,{...role('subagents',taskInstructions(target.name)+missionOpening),extensions:taskExtensions});
+        if(target&&!prev)await configure(tx,target.id,{...role('subagents',taskInstructions(target.name)),extensions:taskExtensions});
         requirePlay(epoch);if(target)after.push(target);state.items=after;
         return {before,after,target,first:!prev,rosterChanged,orderChanged};},requirePlay(epoch));
       if(change.rosterChanged)syncHandoffs(change.before,change.after);
@@ -562,14 +568,16 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   harness=await Harness.open(await openNodeSqliteStorage(join(data,'matches',session+'.sqlite')),{models:withModelDeadline(models,timing.deadlineMs),registry,
     settings:{afterFailedRun:'continue',retry:{enabled:false},stream:{maxRetries:0}}},ctx);
   try{
-    root=await harness.root(ctx,{agent:{...role('theater',theaterInstructions+missionOpening),extensions:theaterExtensions}});
-    // Keep the persisted model and effort on resume; refresh the policy and local compaction settings.
+    root=await harness.root(ctx,{agent:{...role('theater',theaterInstructions),extensions:theaterExtensions}});
+    // Rebuild each role from its frozen settings, preserving the original mission opening.
     await root.commit(async tx=>{
-      const old=(await tx.doc(AgentDoc,root.id)).instructions,index=old?.indexOf(openingMarker)??-1;
-      if(old&&index>=0)missionOpening=old.slice(index);
-      await configure(tx,root.id,{instructions:theaterInstructions+missionOpening,compaction:workingCompaction(settings.theater.context,modelWindow(settings.theater.model)),extensions:theaterExtensions,modelTools:null});
+      const old=(await tx.doc(AgentDoc,root.id)).instructions,extra=customInstructions('theater');
+      // The briefing and custom text can both quote the opening marker. Match the frozen prefix once.
+      const index=old?.indexOf(extra+openingMarker)??-1;
+      if(old&&index>=0)missionOpening=old.slice(index+extra.length);
+      await configure(tx,root.id,{...role('theater',theaterInstructions),extensions:theaterExtensions,modelTools:null});
       for(const a of (await tx.doc(assignments,root.id)).items)
-        await configure(tx,a.id,{instructions:taskInstructions(a.name)+missionOpening,compaction:workingCompaction(settings.subagents.context,modelWindow(settings.subagents.model)),extensions:taskExtensions,modelTools:null});
+        await configure(tx,a.id,{...role('subagents',taskInstructions(a.name)),extensions:taskExtensions,modelTools:null});
     },ctx);
     publishOwnership(await current());
     missionEvents.observe(fresh(),live.playEnabled);

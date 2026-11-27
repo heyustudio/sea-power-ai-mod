@@ -8,7 +8,7 @@ import {createModels} from '@earendil-works/pi-ai/models';
 import {fauxAssistantMessage,fauxProvider,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {LiveSession} from '../host/live.ts';
 import {openTheater,type ChatLine} from '../host/theater.ts';
-import {defaults} from '../shared/settings.ts';
+import {defaults} from './fixture-settings.ts';
 import type {Row} from '../shared/replay.ts';
 import {fixtureBridge,fixtureRendezvous} from './fixture-bridge.ts';
 
@@ -55,7 +55,7 @@ test('late enable and mid-turn disable keep the wire; Theater and Survey catch u
     assert.equal(live.state.session,session);assert.equal(fake.state.callCount,0);
     live.playEnabled=true;
     let wall=0;const profiles=structuredClone(defaults);profiles.theater.reviewIntervalSeconds=60;profiles.subagents.reviewIntervalSeconds=20;
-    theater=await openTheater(live,dir,models,'faux',profiles,session,()=>wall);
+    theater=await openTheater(live,dir,models,profiles,session,()=>wall);
     await frame(3,14401,8);await Promise.all([reply('Theater','Ready.'),reply('Survey','Ready.')]);
     const initial=JSON.parse(reviews()[0].text.split('\n')[1]).battlefield_baseline;
     assert.equal(initial.snapshot_sequence,3);assert.equal(initial.state.units.A.speed_knots,8);

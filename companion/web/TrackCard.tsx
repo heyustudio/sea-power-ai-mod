@@ -1,5 +1,6 @@
 import {createMemo,For,Show} from 'solid-js';
-import {X} from 'lucide-solid';
+import {HugeiconsIcon} from '@hugeicons/solid-js';
+import {Cancel01Icon} from '@hugeicons/core-free-icons';
 import {ntdsGlyph,symbolLabel} from '../shared/ntds.ts';
 import type {Plot} from '../shared/replay.ts';
 import type {CommanderSide} from '../shared/settings.ts';
@@ -52,7 +53,7 @@ export function TrackCard(props:{track:Plot;inventory?:UnitInventory;commander?:
   return <section class="object track-card" aria-label="Selected track">
     <header><i class="track-card-glyph" aria-hidden="true" style={{color:t().color}}>{ntdsGlyph(t().domain,t().affiliation,undefined,t().commandShip)}</i>
       <div><h2>{t().label}</h2><small>{[t().commandShip?'Surface formation leader':domains[t().domain],t().details?.classLabel,symbolLabel(t().affiliation,props.truth)].filter(Boolean).join(' · ')}</small></div>
-      <IconButton label="Dismiss track details" onClick={props.onClose}><X/></IconButton>
+      <IconButton label="Dismiss track details" onClick={props.onClose}><HugeiconsIcon icon={Cancel01Icon} aria-hidden="true"/></IconButton>
     </header>
     <Show when={facts().length}><dl class="fact-list"><For each={facts()}>{([label,value])=><div><dt>{label}</dt><dd>{value}</dd></div>}</For></dl></Show>
     <Show when={t().details?.effects?.length}><p class="track-effects">{t().details!.effects!.map(humanize).join(' · ')}</p></Show>

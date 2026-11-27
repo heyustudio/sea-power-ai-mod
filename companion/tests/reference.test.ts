@@ -8,7 +8,7 @@ import {fauxAssistantMessage,fauxProvider,fauxToolCall} from '@earendil-works/pi
 import {LiveSession} from '../host/live.ts';
 import {openTheater,type ChatLine} from '../host/theater.ts';
 import type {Row} from '../shared/replay.ts';
-import {defaults} from '../shared/settings.ts';
+import {defaults} from './fixture-settings.ts';
 import {fixtureBridge} from './fixture-bridge.ts';
 
 test('a resolved encyclopedia lookup crosses its own wire path and leaves commander delta cursors alone',{timeout:10000},async()=>{
@@ -32,7 +32,7 @@ test('a resolved encyclopedia lookup crosses its own wire path and leaves comman
         default:return fauxAssistantMessage('Done');
       }
     }));
-    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);
     const done=new Promise<void>(ok=>{function reply(row:ChatLine){if(row.thread==='Survey'&&row.event==='agent_reply'){live.off('chat',reply);ok();}}live.on('chat',reply);});
     await theater.send('Check the database.','check-ref');
     const first=await bridge.referenceRequest();assert.equal(first.name,'Reference fixture');assert.equal(first.section,undefined);
@@ -61,7 +61,7 @@ test('the commander gets stock hover range through the read-only side link',{tim
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const args={actor_id:'A',weapon_id:'weapon-2',track_id:'track-7001'};
     fake.setResponses([fauxAssistantMessage(fauxToolCall('preview_engagement_range',args),{stopReason:'toolUse'}),fauxAssistantMessage('Done')]);
-    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);
     const done=new Promise<void>(ok=>{function reply(row:ChatLine){if(row.event==='agent_reply'){live.off('chat',reply);ok();}}live.on('chat',reply);});
     await theater.send('Check the fitted gun against that track.','check-range');
     const {request_id,...request}=await bridge.referenceRequest();

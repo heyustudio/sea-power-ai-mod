@@ -4,7 +4,7 @@ import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';impor
 import {createModels} from '@earendil-works/pi-ai/models';
 import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';
-import {defaults} from '../shared/settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
+import {defaults} from './fixture-settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
 
 test('Theater authorizes one exact ready group; a later takeoff names the deck and aircraft',{timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-deck-')),live=new LiveSession(dir,dir);
@@ -37,7 +37,7 @@ test('Theater authorizes one exact ready group; a later takeoff names the deck a
       }
     }));
     const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.thread==='Theater'&&l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
-    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Authorize the held group when ready.','deck-fixture');
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);await theater.send('Authorize the held group when ready.','deck-fixture');
     const cmd=await bridge.command();assert.equal(refused.length,3);assert.match(refused[0],/Unit not currently owned/);assert.match(refused[1],/not ready/);assert.match(refused[2],/not ready/);
     assert.equal(cmd.source_snapshot_sequence,3);assert.equal(cmd.actor_id,deck);assert.equal(cmd.kind,7);assert.equal(cmd.setting_id,'launch-prepared-aircraft');assert.equal(cmd.setting_value,id);
     for(const key of ['aircraft_id','aircraft_count','loadout_id','target_task_id'])assert.equal(cmd[key],undefined);

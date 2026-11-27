@@ -8,7 +8,7 @@ import {fauxProvider,fauxToolCall,fauxAssistantMessage} from '@earendil-works/pi
 import {fixtureBridge} from './fixture-bridge.ts';
 import {LiveSession} from '../host/live.ts';
 import {openTheater,type ChatLine} from '../host/theater.ts';
-import {defaults} from '../shared/settings.ts';
+import {defaults} from './fixture-settings.ts';
 import {MissionEvents} from '../host/mission-events.ts';
 import {routeCommand} from '../host/native-route.ts';
 import type {Row} from '../shared/replay.ts';
@@ -41,7 +41,7 @@ test('formation inspection reads current geometry without sending an order or ad
     fauxAssistantMessage('Station inspected.'),
   ]);
   const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
-  commander=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await commander.send('Inspect and adjust station.','formation-fixture');
+  commander=await openTheater(live,dir,models,defaults,live.state.session!);await commander.send('Inspect and adjust station.','formation-fixture');
   const cmd=await bridge.command();
   assert.deepEqual([cmd.setting_id,cmd.actor_id,cmd.formation_roster,cmd.formation_station,cmd.source_snapshot_sequence],
     ['formation-station','wing',['leader','wing'],station,2]);
@@ -102,7 +102,7 @@ test('intact formation receives native waypoint plans and separate immediate act
       default:return fauxAssistantMessage('Executing the plan.');
     }
   }));
-  const commander=await openTheater(live,dir,models,'faux',defaults,live.state.session!);
+  const commander=await openTheater(live,dir,models,defaults,live.state.session!);
   try{
     const done=new Promise<void>(ok=>{const listener=(r:ChatLine)=>{if(r.event==='agent_reply'&&r.thread==='Surface'){live.off('chat',listener);ok();}};live.on('chat',listener);});
     live.playEnabled=true;
@@ -175,7 +175,7 @@ test('refuel uses current receiver order availability, not equipment fit',{timeo
       ()=>fauxAssistantMessage('Recovery in progress.'),
     ]);
     const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.event==='agent_reply'&&l.thread==='Theater'){live.off('chat',finished);ok();}}live.on('chat',finished);});
-    commander=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await commander.send('Check refueling.','fixture');
+    commander=await openTheater(live,dir,models,defaults,live.state.session!);await commander.send('Check refueling.','fixture');
     const cmd=await bridge.command();assert.equal(cmd.setting_id,'refuel-aircraft');assert.equal(cmd.target_actor_id,tanker);assert.equal(cmd.source_snapshot_sequence,1);
     await bridge.receipt({...cmd,stage:8,reason_code:'native_setting_order_returned_check_observation'});await done;
     assert.match(JSON.stringify(refused)??'',/Receiver cannot currently accept a refuel order/);

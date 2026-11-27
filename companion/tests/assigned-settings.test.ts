@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';import test from 'node:test';
 import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';
-import {defaults} from '../shared/settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
+import {defaults} from './fixture-settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
 
 for(const spec of [
   {tool:'silent_running',wire:'silent-running',arg:'state',field:'silent_running',kind:2,initial:false,requests:['on','off'],observations:[true,false]},
@@ -42,7 +42,7 @@ test(`assigned ${spec.tool}: capability rechecked, receipt and observed setting 
       }
     }));
     const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.thread==='Survey'&&l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
-    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Delegate the setting check.','setting-fixture');
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);await theater.send('Delegate the setting check.','setting-fixture');
     const reason='native_setting_order_returned_check_observation';
     for(const [seq,value] of [[3,spec.requests[0]],[5,spec.requests[1]]] as const){
       const cmd=await bridge.command();assert.deepEqual([cmd.kind,cmd.setting_id,cmd.setting_value,cmd.actor_id,cmd.source_snapshot_sequence],[7,spec.wire,value,actor,seq]);

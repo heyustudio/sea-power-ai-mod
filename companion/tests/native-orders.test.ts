@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';import test from 'node:test';
 import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
-import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';import {defaults} from '../shared/settings.ts';
+import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';import {defaults} from './fixture-settings.ts';
 import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
 
 test('delegated actions carry native orders, receipts and shared observations',{timeout:10000},async()=>{
@@ -44,7 +44,7 @@ test('delegated actions carry native orders, receipts and shared observations',{
       if(c.body.kind!==3)owned=[];await bridge.observation(frame(n));return order(c.order);
     }));
     const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.thread==='Survey'&&l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
-    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Delegate the bulk check.','native-orders-fixture');
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);await theater.send('Delegate the bulk check.','native-orders-fixture');
     for(const [i,c] of cases.entries()){
       const cmd=await bridge.command();const {command_id,actor_id,source_snapshot_sequence,max_snapshot_wall_age_ms,valid_until_sim_s,schema_version,session_id,scene_generation,objective_generation,execution_profile_id,...body}=cmd;
       assert.equal(actor_id,actor);assert.equal(source_snapshot_sequence,i+5);assert.deepEqual(body,c.body);

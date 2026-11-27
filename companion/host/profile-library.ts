@@ -1,0 +1,59 @@
+import {copyFile,mkdir,readFile,rename,rm,writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {findProfile,presets,sideName,sides,validSettings,withReviewDefaults,type CommanderSide,type Library,type NamedProfile} from '../shared/settings.ts';
+
+export class ProfileError extends Error{}
+const customId=(id:unknown)=>typeof id==='string'&&/^(?:imported-(?:player|opponent)|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(id);
+function validProfile(p:NamedProfile){return p&&Object.keys(p).length===3&&customId(p.id)&&typeof p.name==='string'&&p.name.trim()&&p.name.length<=80&&validSettings(p.settings);}
+function emptyLibrary():Library{return {version:1,revision:0,profiles:[],assigned:{player:'balanced',opponent:'balanced'}};}
+function readLibrary(raw:string):Library{
+  const saved=JSON.parse(raw);
+  if('version' in saved){
+    if(saved.version===1&&Number.isSafeInteger(saved.revision)&&Array.isArray(saved.profiles)&&saved.profiles.every(validProfile)&&sides.every(s=>findProfile(saved,saved.assigned?.[s])))return saved;
+    throw Error('Unrecognized commander profile library');
+  }
+  const library=emptyLibrary();
+  for(const side of sides){
+    const settings=withReviewDefaults('player' in saved?saved[side]:saved);
+    if(!validSettings(settings))throw Error('Invalid legacy commander settings');
+    const id=`imported-${side}`;library.profiles.push({id,name:`Imported ${sideName[side]}`,settings});library.assigned[side]=id;
+  }
+  return library;
+}
+export async function profileLibrary(directory:string){
+  const path=join(directory,'profiles.json');
+  let library=emptyLibrary(),warning:string|undefined,raw:string|undefined;
+  try{raw=await readFile(path,'utf8');}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
+  if(raw!==undefined){
+    try{library=readLibrary(raw);}catch{warning='Could not read profiles.json. Using Balanced until you save; the original file will be backed up.';console.warn(warning);}
+  }
+  let writes=Promise.resolve();
+  function change(input:{revision:number;profile?:NamedProfile;side?:CommanderSide;sides?:CommanderSide[];id?:string;deleteId?:string}){
+    const operation=writes.then(async()=>{
+      if(input.revision!==library.revision)throw new ProfileError('Profiles changed. Reload the library before saving.');
+      const next=structuredClone(library);
+      const targets=input.sides??(input.side===undefined?[]:[input.side]);
+      if(!Array.isArray(targets)||targets.some(s=>!sides.includes(s))||new Set(targets).size!==targets.length||input.sides!==undefined&&input.side!==undefined)throw new ProfileError('Choose valid commander sides.');
+      if(input.deleteId!==undefined){
+        if(input.profile||targets.length||input.id||!next.profiles.some(p=>p.id===input.deleteId))throw new ProfileError('Choose a saved custom profile to delete.');
+        next.profiles=next.profiles.filter(p=>p.id!==input.deleteId);
+        for(const side of sides)if(next.assigned[side]===input.deleteId)next.assigned[side]=presets[0].id;
+      }else if(input.profile){
+        const p=input.profile;if(!validProfile(p))throw new ProfileError('Invalid custom profile. Check its name, intervals and instructions.');
+        const name=p.name.trim();if([...presets,...next.profiles].some(other=>other.id!==p.id&&other.name.toLowerCase()===name.toLowerCase()))throw new ProfileError('Choose a distinct profile name.');
+        next.profiles=next.profiles.filter(other=>other.id!==p.id);next.profiles.push({...p,name});
+      }else if(!targets.length)throw new ProfileError('Choose a profile and side.');
+      if(targets.length){
+        const id=input.profile?.id??input.id;if(!id||!findProfile(next,id))throw new ProfileError('Choose an existing commander profile.');
+        for(const side of targets)next.assigned[side]=id;
+      }
+      next.revision++;
+      await mkdir(directory,{recursive:true,mode:0o700});const tmp=path+'.'+crypto.randomUUID();
+      if(warning)await copyFile(path,`${path}.${crypto.randomUUID()}.bak`);
+      try{await writeFile(tmp,JSON.stringify(next),{mode:0o600,flag:'wx'});await rename(tmp,path);}finally{await rm(tmp,{force:true});}
+      library=next;warning=undefined;
+      return library;
+    });writes=operation.then(()=>{},()=>{});return operation;
+  }
+  return {get value(){return library;},get warning(){return warning;},change,flushed:()=>writes};
+}

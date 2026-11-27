@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
-import {openTheater,roleAgent,type ChatLine} from '../host/theater.ts';import {LiveSession} from '../host/live.ts';import {defaults} from '../shared/settings.ts';
+import {openTheater,roleAgent,type ChatLine} from '../host/theater.ts';import {LiveSession} from '../host/live.ts';import {defaults} from './fixture-settings.ts';
 import {updateChat} from '../shared/chat.ts';
 import type {Row} from '../shared/replay.ts';
 
@@ -19,7 +19,7 @@ test('both Theaters can use identical actor handles without sharing orders, repo
     live.snapshot={session_id:`${label}-wire`,simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],own_units:[{actor_id:'A',identity:{display_name:`${label} ship`}}]};
   };
   configure(blue,'Blue');configure(red,'Red');
-  const a=await openTheater(blue,dir,models,'faux',defaults,'Blue'),b=await openTheater(red,dir,models,'faux',defaults,'Red');
+  const a=await openTheater(blue,dir,models,defaults,'Blue'),b=await openTheater(red,dir,models,defaults,'Red');
   try{
     const review=async(live:LiveSession,agent:typeof a,label:string)=>{
       const done=new Promise<void>(resolve=>{const listening=(line:ChatLine)=>{if(line.event==='agent_reply'){live.off('chat',listening);resolve();}};live.on('chat',listening);});
@@ -64,9 +64,9 @@ test('a delegated Pi group inherits a native route and sees all units without ga
       default:return fauxAssistantMessage('Finished');
     }
   }));
-  const original=await openTheater(live,dir,models,'faux',defaults,session);await original.close();
+  const original=await openTheater(live,dir,models,defaults,session);await original.close();
   live.state.briefing='A later preview.';live.snapshot.mission_briefing={initial_orders_chunks:['Changed preview.']};
-  const theater=await openTheater(live,dir,models,'faux',defaults,session);try{
+  const theater=await openTheater(live,dir,models,defaults,session);try{
     const report=new Promise<void>((ok,fail)=>{const timeout=setTimeout(()=>fail(Error('Missing commander answer')),5000),replies=new Set<string>();live.on('chat',(line:ChatLine)=>{if(line.event==='agent_reply')replies.add(line.thread);if(replies.has('Theater')&&replies.has('Survey')){clearTimeout(timeout);ok();}});});
     await theater.send('Delegate inspection.','fixture-start');await report;
     assert.equal(roleInputs.size,2);for(const instructions of roleInputs.values()){
@@ -131,7 +131,7 @@ test('roster handoffs and order revisions update independently',{timeout:10000},
     }
     return fauxAssistantMessage('Done.');
   }));
-  const theater=await openTheater(live,dir,models,'faux',defaults,session);try{
+  const theater=await openTheater(live,dir,models,defaults,session);try{
     async function run(label:string,...threads:string[]){
       const expected=new Set(['Theater',...threads]);
       const settled=new Promise<void>((ok,fail)=>{
@@ -164,7 +164,7 @@ test('Theater waits through the first 30 simulated seconds, retaining early even
   let release!:()=>void,started!:()=>void;const hold=new Promise<void>(ok=>release=ok),first=new Promise<void>(ok=>started=ok);
   fake.setResponses([async()=>{started();await hold;return fauxAssistantMessage('First review complete');},fauxAssistantMessage('Second review complete')]);
   const nextReply=()=>new Promise<void>((ok,fail)=>{const timeout=setTimeout(()=>{live.off('chat',listener);fail(Error('No scheduled reply'));},4000);function listener(l:ChatLine){if(l.event==='agent_reply'){clearTimeout(timeout);live.off('chat',listener);ok();}}live.on('chat',listener);});
-  let wall=0;const theater=await openTheater(live,dir,models,'faux',defaults,session,()=>wall);try{
+  let wall=0;const theater=await openTheater(live,dir,models,defaults,session,()=>wall);try{
     advance(10);live.playEnabled=true;advance(20);advance(29);advance(30,0);
     await new Promise<void>(ok=>setImmediate(ok));assert.equal(fake.state.callCount,0);assert.equal(live.chat.length,0);
     const r1=nextReply();advance(30,10);await first;advance(1813);release();await r1;
@@ -191,7 +191,7 @@ test('Theater and task reviews follow separate match profile intervals',async()=
     const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`No reply from ${thread}`));},4000);
     function listen(l:ChatLine){if(l.thread===thread&&l.event==='agent_reply'){clearTimeout(timer);live.off('chat',listen);ok();}}live.on('chat',listen);
   });
-  let wall=0;const theater=await openTheater(live,dir,models,'faux',settings,session,()=>wall);try{
+  let wall=0;const theater=await openTheater(live,dir,models,settings,session,()=>wall);try{
     live.playEnabled=true;const opening=Promise.all([nextReply('Theater'),nextReply('Survey')]);advance(30);await opening;
     advance(130);await new Promise<void>(ok=>setImmediate(ok));
     assert.equal(live.chat.filter(l=>l.event==='agent_prompt').length,2);
@@ -220,7 +220,7 @@ test('a failed turn drains queued follow-ups and does not stall automatic review
     function listen(line:ChatLine){if(line.event===event){clearTimeout(timeout);live.off('chat',listen);ok(line);}}
     live.on('chat',listen);
   });
-  const theater=await openTheater(live,dir,models,'faux',defaults,session,()=>0);try{
+  const theater=await openTheater(live,dir,models,defaults,session,()=>0);try{
     const first=await theater.send('First input','first');await started;
     const second=await theater.send('Queued follow-up','follow-up');
     assert.equal(live.chat.find(l=>l.data?.submission===second)?.data?.placement,'queued');
@@ -234,12 +234,12 @@ test('a failed turn drains queued follow-ups and does not stall automatic review
 test('both commander roles start background compaction at 80% of their working windows',()=>{
   const window=1_050_000;
   for(const role of ['theater','subagents'] as const){
-    const policy=roleAgent(defaults,role,'faux',window,'').compaction!;
+    const policy=roleAgent(defaults,role,window,'').compaction!;
     assert.equal(window-policy.reserveTokens!-policy.backgroundTokens!,840_000);
     assert.equal(window-policy.reserveTokens!,1_033_616);
   }
   const standard=structuredClone(defaults);standard.subagents.context='standard';
-  const policy=roleAgent(standard,'subagents','faux',window,'').compaction!;
+  const policy=roleAgent(standard,'subagents',window,'').compaction!;
   assert.equal(window-policy.reserveTokens!-policy.backgroundTokens!,217_600);
 });
 
@@ -266,7 +266,7 @@ test('after a failed summarization, local compaction lets the commander recover 
       return fauxAssistantMessage('Context recovered.');
     },
   ]);
-  const theater=await openTheater(live,dir,models,'faux',defaults,session);try{
+  const theater=await openTheater(live,dir,models,defaults,session);try{
     async function exchange(text:string,id:string,event:ChatLine['event']){
       const response=new Promise<ChatLine>((ok,fail)=>{
         const timer=setTimeout(()=>{live.off('chat',listener);fail(Error(`Missing ${event}`));},3000);
@@ -311,7 +311,7 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
     const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`No ${event} from ${thread}`));},3000);
     function listen(l:ChatLine){if(l.thread===thread&&l.event===event){clearTimeout(timer);live.off('chat',listen);ok(l);}}live.on('chat',listen);
   });
-  let wall=0;const theater=await openTheater(live,dir,models,'faux',defaults,session,()=>wall);try{
+  let wall=0;const theater=await openTheater(live,dir,models,defaults,session,()=>wall);try{
     live.playEnabled=true;const opening=next('Theater','agent_reply');advance(30);await Promise.all([opening,started]);
     advance(35,[missile,gunfire]);
     // A second event arrives during the assignment turn. Use the next observation to flush the batched wake.
@@ -376,7 +376,7 @@ test('an early-warning contact batch wakes the assigned unit commander with plot
     const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`No reply from ${thread}`));},3000);
     function listen(l:ChatLine){if(l.thread===thread&&l.event==='agent_reply'){clearTimeout(timer);live.off('chat',listen);ok();}}live.on('chat',listen);
   });
-  const theater=await openTheater(live,dir,models,'faux',defaults,session,()=>0);
+  const theater=await openTheater(live,dir,models,defaults,session,()=>0);
   try{
     live.playEnabled=true;const ready=Promise.all([nextReply('Theater'),nextReply('Transit')]);advance(30);await ready;
     const missile={track_id:'new-missile',affiliation:3,location_kind:1,position_estimate:point(0.37),age_sim_s:0.5,
@@ -418,7 +418,7 @@ test('a two-part group reply streams to its own panel row and settles once',{tim
   live.on('chat',(l:ChatLine)=>{events.push(l);panel=updateChat(panel,l);});
   const next=(check:(line:ChatLine)=>boolean)=>new Promise<void>(ok=>{function see(l:ChatLine){if(check(l)){live.off('chat',see);ok();}}live.on('chat',see);});
   const early=next(l=>l.event==='agent_partial'&&l.text===first),done=next(l=>l.event==='agent_reply'&&l.thread==='Survey');
-  const theater=await openTheater(live,dir,models,'faux',defaults,session);
+  const theater=await openTheater(live,dir,models,defaults,session);
   try{
     await theater.send('Delegate the report.','stream-test');await early;
     assert.deepEqual(panel.filter(l=>l.event==='agent_partial'&&l.text===first).map(l=>l.thread),['Survey']);
@@ -442,7 +442,7 @@ test('a follow-up to busy Theater moves from queued to placed on its existing pr
   fake.setResponses([async()=>{started();await first;return fauxAssistantMessage('First reply.');},async()=>{await second;return fauxAssistantMessage('Second reply.');}]);
   let panel:ChatLine[]=[];live.on('chat',(l:ChatLine)=>{panel=updateChat(panel,l);});
   function next(check:(l:ChatLine)=>boolean){return new Promise<void>(ok=>{function see(l:ChatLine){if(check(l)){live.off('chat',see);ok();}}live.on('chat',see);});}
-  const theater=await openTheater(live,dir,models,'faux',defaults,session);
+  const theater=await openTheater(live,dir,models,defaults,session);
   try{
     await theater.send('First prompt','one');await running;
     assert.equal(panel[0].data?.placement,'placed');

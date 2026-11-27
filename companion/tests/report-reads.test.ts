@@ -7,7 +7,7 @@ import {createModels} from '@earendil-works/pi-ai/models';
 import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {openTheater,type ChatLine} from '../host/theater.ts';
 import {LiveSession} from '../host/live.ts';
-import {defaults} from '../shared/settings.ts';
+import {defaults} from './fixture-settings.ts';
 import type {Row} from '../shared/replay.ts';
 
 test('direct and nested scoped reads survive a large side picture; only a complete pinned read commits its cursor',{timeout:10_000},async()=>{
@@ -44,7 +44,7 @@ test('direct and nested scoped reads survive a large side picture; only a comple
     }catch(error){checks.push(error);}
     return fauxAssistantMessage('Done.');
   }));
-  const theater=await openTheater(live,dir,models,'faux',defaults,'report-fixture');
+  const theater=await openTheater(live,dir,models,defaults,'report-fixture');
   function answer(text:string){return new Promise<void>(ok=>{const listen=(l:ChatLine)=>{if(l.text===text&&l.event==='agent_reply'){live.off('chat',listen);ok();}};live.on('chat',listen);});}
   async function exchange(text:string){const done=answer('Done.');await theater.send(text,text);await done;}
   try{

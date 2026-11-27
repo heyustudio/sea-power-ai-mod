@@ -1,5 +1,6 @@
 import {createSignal,Show} from 'solid-js';
-import {Ellipsis,RotateCw,Square} from 'lucide-solid';
+import {HugeiconsIcon} from '@hugeicons/solid-js';
+import {MoreHorizontalIcon, ReloadIcon, StopIcon} from '@hugeicons/core-free-icons';
 
 async function waitForReplacement(instance:string){
   const deadline=performance.now()+20000;
@@ -29,10 +30,10 @@ export function CompanionMenu(props:{onStop:()=>void}){
     }catch(e){setError(true);setNotice(e instanceof Error?e.message:'Companion request failed');setBusy(false);}
   }
   return <>
-    <button class="icon-button menu-toggle" type="button" title="Companion menu" aria-label="Companion menu" popovertarget="companion-menu" disabled={busy()}><Ellipsis aria-hidden="true"/></button>
+    <button class="icon-button menu-toggle" type="button" title="Companion menu" aria-label="Companion menu" popovertarget="companion-menu" disabled={busy()}><HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true"/></button>
     <div id="companion-menu" class="companion-menu" popover="auto" ref={menu}>
-      <button type="button" onClick={()=>void act('restart')}><RotateCw aria-hidden="true"/>Restart</button>
-      <button type="button" onClick={()=>void act('stop')}><Square aria-hidden="true"/>Stop</button>
+      <button type="button" onClick={()=>void act('restart')}><HugeiconsIcon icon={ReloadIcon} aria-hidden="true"/>Restart</button>
+      <button type="button" onClick={()=>void act('stop')}><HugeiconsIcon icon={StopIcon} aria-hidden="true"/>Stop</button>
     </div>
     <Show when={notice()}><p class="companion-notice" role={error()?'alert':'status'}>{notice()}</p></Show>
   </>;

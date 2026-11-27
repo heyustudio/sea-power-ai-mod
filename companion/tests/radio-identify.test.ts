@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';import test from 'node:test';
 import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';
-import {defaults} from '../shared/settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
+import {defaults} from './fixture-settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
 
 test('assigned radio caller refuses a vanished track and returns the bridge outcome for a current plot',{timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-radio-')),live=new LiveSession(dir,dir);
@@ -36,7 +36,7 @@ test('assigned radio caller refuses a vanished track and returns the bridge outc
       }
     }));
     const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.thread==='Survey'&&l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
-    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Delegate the radio check.','radio-fixture');
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);await theater.send('Delegate the radio check.','radio-fixture');
     const cmd=await bridge.command();assert.deepEqual([cmd.kind,cmd.actor_id,cmd.track_ids,cmd.source_snapshot_sequence],[6,actor,[current],4]);assert.equal(cmd.track_id,undefined);
     const batch=[{track_id:current,outcome:5}];await bridge.receipt({session_id:link,scene_generation:1,actor_id:actor,command_id:cmd.command_id,
       simulation_s:4,stage:8,reason_code:'radio_batch_processed',radio_identifications:batch});await done;

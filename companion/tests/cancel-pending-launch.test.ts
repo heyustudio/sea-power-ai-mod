@@ -4,7 +4,7 @@ import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';impor
 import {createModels} from '@earendil-works/pi-ai/models';
 import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';
-import {defaults} from '../shared/settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
+import {defaults} from './fixture-settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
 
 test('Theater cancels only the exact bridge-owned pending launch on the addressed deck, once',{timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-deck-cancel-')),live=new LiveSession(dir,dir);
@@ -42,7 +42,7 @@ test('Theater cancels only the exact bridge-owned pending launch on the addresse
       }
     }));
     const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.thread==='Theater'&&l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
-    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Check the pending requests.','cancel-fixture');
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);await theater.send('Check the pending requests.','cancel-fixture');
     const ack=(cmd:Row,reason_code:string)=>bridge.receipt({session_id:link,scene_generation:1,command_id:cmd.command_id,actor_id:cmd.actor_id,simulation_s:cmd.source_snapshot_sequence,stage:8,reason_code});
     const auth=await bridge.command();assert.deepEqual([auth.actor_id,auth.kind,auth.setting_id,auth.setting_value],[deck,7,'launch-prepared-aircraft',prepared]);await ack(auth,'native_prepared_launch_authorized_not_airborne');
     const abort=await bridge.command();assert.deepEqual([abort.actor_id,abort.kind,abort.setting_id,abort.setting_value,abort.source_snapshot_sequence],[deck,7,'cancel-launch',owned,4]);
