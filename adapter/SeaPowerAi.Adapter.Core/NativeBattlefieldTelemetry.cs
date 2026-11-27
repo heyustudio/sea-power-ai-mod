@@ -81,7 +81,9 @@ public sealed class NativeBattlefieldTelemetry
         foreach (var unit in observation.OwnUnits)
         {
             object? actor=source.ResolveControlledActor(observation.SceneGeneration,unit.ActorId);if (actor==null) continue;
-            var state=new UnitTacticalState {HeightMetres=Number(height.Invoke(actor,null)),HeadingDegrees=Heading(actor)};
+            // Capability projection can already have advertised actions on this observation.
+            var state=unit.TacticalState??(unit.TacticalState=new UnitTacticalState());
+            state.HeightMetres=Number(height.Invoke(actor,null));state.HeadingDegrees=Heading(actor);
             damage.Read(actor,state);
             if (unit.Kind is UnitKind.Aircraft or UnitKind.Helicopter) state.FuelRange=aircraftRange.Read(actor);
             state.CanTanker=navigation?.CanTanker(actor)==true;state.CanReceiveFuel=navigation?.CanReceiveFuel(actor)==true;
@@ -115,7 +117,6 @@ public sealed class NativeBattlefieldTelemetry
                 if (state.ActivityTargetTrackId==null && unit.PlatformControls?.Activity=="Aligning" && alignments.Read(actor) is IList tasks && tasks.Count>0 && tasks[0]!=null)
                     state.ActivityTargetTrackId=Track(alignmentTarget.Read(tasks[0]),side);
             }
-            unit.TacticalState=state;
         }
         signals.BeginCapture();
         foreach (var contact in observation.Contacts)

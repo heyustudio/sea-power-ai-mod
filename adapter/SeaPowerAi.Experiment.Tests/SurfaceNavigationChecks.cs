@@ -167,6 +167,7 @@ namespace SeaPower
 {
     public sealed class ReferenceValue<T> {public T? Value {get;set;}}
     public sealed class StateMachine {public object CurrentState {get;set;}=new VesselStates.Default();}
+    public sealed class SetCourse {}
     public static class WaypointData {public enum WaypointHeightState {Number,Change,NoChange,Low}}
     public class VisualActionTask : NodeCanvas.Framework.ActionTask
     {
@@ -260,7 +261,8 @@ namespace SeaPower
         }
     }
 }
-namespace VesselStates {public sealed class Default {}}
+namespace VesselStates {public sealed class Default {} public sealed class Loitering {} public sealed class PerformingAirOps {}}
+namespace SubmarineStates {public sealed class Loitering {}}
 namespace AircraftStates {public sealed class Loitering {} public sealed class BingoFuel {} public sealed class AdvancedMissileEvasion {}}
 namespace UnityEngine {public static class Input {public static bool Shift;public static bool GetKey(string key)=>Shift&&key=="left shift";}}
 namespace SeapowerUI.ViewModels {public enum WaypointCompletionOrder {None,ReturnToBase,RefuelFrom}

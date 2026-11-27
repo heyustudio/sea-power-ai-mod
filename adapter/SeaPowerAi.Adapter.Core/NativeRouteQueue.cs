@@ -116,7 +116,7 @@ public sealed partial class NativeSurfaceNavigation
 
     public string? FormationMode(object? group)=>routeBinding?.Mode(group);
 
-    private bool FormationGeometryReady(object actor)=>CeaseFireReady(actor) && RouteController(actor,true) &&
+    private bool FormationGeometryReady(object actor)=>CeaseFireReady(actor) && RouteController(actor,true,MovementState(actor)) &&
         courseValue.Read(course.Read(actor))==null;
 
     private bool CanReformFlight(object leader,object group)
@@ -519,7 +519,7 @@ public sealed partial class NativeSurfaceNavigation
     {
         if(!nativeRoutes.TryGetValue(actorId,out var r)||r.Loop==null||!FormationMatchesAtTrigger(r)||
             !platformMovement!.Ready(r.Authority.Actor)||(bool)manual.Read(r.Authority.Actor)!||
-            !RouteController(r.Authority.Actor,true)||courseValue.Read(course.Read(r.Authority.Actor))!=null)return false;
+            RouteAdmissionBlock(r.Authority.Actor,true)!=null)return false;
         var old=new List<QueuedLeg>(r.Legs);r.Legs.Clear();foreach(var leg in old)plannedTasks.Remove(leg.Task);
         try
         {
@@ -609,9 +609,12 @@ public sealed partial class NativeSurfaceNavigation
     }
     private bool StopRoute(QueuedRoute r,out string reason)
     {
-        r.Interrupted=true;
         if (!CanEditRoute(r)) {reason="unsafe_or_unconfirmed_exact_cleanup";return false;}
         var present=PresentLegs(r);
+        // A release authorizes removing the whole route. Recheck the running leg before
+        // deleting the future legs, in case native steering intervened after admission.
+        if (present.Exists(l=>!CanRemoveLeg(r,l))) {reason="unsafe_or_unconfirmed_exact_cleanup";return false;}
+        r.Interrupted=true;
         var future=present.FindAll(l=>Status(l.Task)!="Running");
         if(future.Count>0&&!RemoveLegs(r,future,out reason))return false;
         if (!RemoveLegs(r,present.FindAll(l=>!future.Contains(l)),out reason)) return false;
@@ -625,12 +628,13 @@ public sealed partial class NativeSurfaceNavigation
         s.RetainedRouteIntact=FormationMatchesAtTrigger(r);s.NativeRouteFinished=!s.NativeTaskPresent&&!r.Interrupted&&r.Legs.Count>0&&r.Legs.TrueForAll(l=>l.Finished);
         s.CanCancelSafely=!r.Unconfirmed&&present.Count>0&&!present.Exists(l=>!CanRemoveLeg(r,l));
         if (!s.NativeTaskPresent || r.Interrupted || !s.RetainedRouteIntact || r.Legs.Exists(l=>!present.Contains(l)&&!l.OutcomeSeen)) return s;
-        s.MovementOwner=(bool)manual.Read(r.Authority.Actor)!?MovementOwner.HumanOverride:MovementOwner.NativeRoute;
+        bool airOps=MovementState(r.Authority.Actor)==vesselAirOps;
+        s.MovementOwner=(bool)manual.Read(r.Authority.Actor)!?MovementOwner.HumanOverride:airOps?MovementOwner.Unknown:MovementOwner.NativeRoute;
         var first=present[0];
         s.State=Status(first.Task)=="Running"?OwnedTaskState.NativeRunning:OwnedTaskState.Admitted;
         s.CommandPositionMatches=s.State!=OwnedTaskState.NativeRunning || commandPosition.Read(r.Authority.Actor)==null || CanRemoveLeg(r,first);
         s.RelativeAnchorUnavailable=present.Exists(l=>l.Anchor!=null && (!source.CanCleanUpOwnedActor(l.Anchor) || !platformMovement!.IsAlive(l.Anchor.Actor)));
-        s.ReasonCode="native_route_pending";return s;
+        s.ReasonCode=airOps?"native_air_operations_steering":"native_route_pending";return s;
     }
 
     private (QueuedRoute Route,QueuedLeg Leg)? FindLeg(object task)=>plannedTasks.TryGetValue(task,out var work)?work:((QueuedRoute,QueuedLeg)?)null;
