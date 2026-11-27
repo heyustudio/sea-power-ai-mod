@@ -333,7 +333,6 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
     assert.deepEqual(update.battlefield_delta.state_changes.set.recent_unit_events,[hit]);
     assert.deepEqual(update.battlefield_delta.state_changes.set.recent_contact_events,[destroyed]);
     assert.match(roleInputs.get(defaults.theater.model)??'',/On an event-only turn, intervene only if Theater needs to make a decision/);
-    assert.match(roleInputs.get(defaults.subagents.model)??'',/On an event-only turn, keep your current plan unless the new facts warrant a change/);
     for(const input of roleInputs.values()){
       assert.match(input,/prefer Weapons Free vs Air \(free_air\) where advertised/);
       assert.match(input,/Let the game auto-engage the threat, then return units to Tight when the threat passes/);

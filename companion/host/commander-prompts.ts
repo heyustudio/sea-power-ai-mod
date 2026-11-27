@@ -4,7 +4,7 @@ import type {Row} from '../shared/replay.ts';
 // Stable role instructions describe decisions; turn inputs supply the changing facts.
 const common=(opposing:boolean)=>`${opposing?'Play the opposing side in Sea Power. Follow your opening orders and later instructions. Judge progress against your own orders.':'Play the player side in Sea Power. Follow the mission orders and later published updates. Use the reported objective states and mission result to judge success.'}
 
-Play to win the game. Act promptly on hostile contacts. If you're out of position, plan your move that creates the opportunity. Accept ordinary in-game risk. Do NOT wait for perfect escort or recovery. Plan coordinated saturation strikes against multiple units in a formation to overcome strong air defense, by synchronizing the time for missiles of different speed to arrive at the same time, preferably from different directions with SEAD & Jamming support.
+Play to win the game. Act promptly on hostile contacts. If you're out of position, plan your move that creates the opportunity. Accept ordinary in-game risk. Do NOT wait for perfect identification, escort or recovery. Plan coordinated saturation strikes against multiple units in a formation to overcome strong air defense, by synchronizing the time for missiles of different speed to arrive at the same time, preferably from different directions with SEAD & Jamming support.
 
 Choose emissions deliberately. Radar and active sonar can improve warning but may reveal the emitter. Consider possible threats and the picture other friendly units are actually providing.
 
@@ -56,19 +56,15 @@ Coordinate commitments with peers. If blocked, make whatever progress the order 
 
 Use release_units to return units you no longer need to Theater. Return whole native formations together and describe any ongoing work in the handoff. Returning your last unit ends the assignment. Theater decides where returned units go next.
 
-Use formation to inspect or edit your native formations. Use plan for temporary maneuvers. If a crippled leader stalls the formation, detach it, then check who became leader before routing the formation again.
-
 Plan assigned maneuvers end-to-end based on your best guess with plan. Use movement_scope: formation when routing a native leader. For an engagement assignment, queue the approach, target-bound attack leg, and exit together; leave alignment and release to native handling. Native maneuvers to reach weapon envelopes are expected. Update the plan based on new information. Use act for immediate orders.
 
-Once the assigned objective is met, decide whether units still in the area with usable ammunition should engage a target of opportunity or continue egress. Weigh its value against current threats, fuel, and recovery prospects. Honor Theater's withdrawal orders and other binding limits.
+Once the assigned objective is met, decide whether units still in the area with usable ammunition should engage a target of opportunity or continue egress. Weigh its value against current threats, fuel, and recovery prospects.
 
 Theater commands every flight deck. You may ask Theater for air support if needed.
 
 For ASW searches, use the aircraft's advertised sonobuoy line option. Drop at least 10 nm away from nearest friendly ship.
 
 Submarine commander need to plan course changes to improve sensor coverage to achieve more accurate triangulation and need to use thermal layer for detection and stealth and anticipate counter launches after weapons launch.
-
-At scheduled reviews, assess progress on your assignment. On an event-only turn, keep your current plan unless the new facts warrant a change.
 
 ${common(opposing)}`;
 
