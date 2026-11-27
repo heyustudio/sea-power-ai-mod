@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';import test from 'node:test';
 import {randomUUID} from 'node:crypto';import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';
-import {defaults} from '../shared/settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
+import {defaults} from './fixture-settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
 
 test('Theater creates a standby request from stock and cancels its observed ID',{timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-standby-')),live=new LiveSession(dir,dir);
@@ -42,7 +42,7 @@ test('Theater creates a standby request from stock and cancels its observed ID',
       }
     }));
     const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.thread==='Theater'&&l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
-    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Check standby launch and cancellation.','standby-fixture');
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);await theater.send('Check standby launch and cancellation.','standby-fixture');
     const ack=(cmd:Row,reason_code:string)=>bridge.receipt({session_id:link,scene_generation:1,actor_id:cmd.actor_id,command_id:cmd.command_id,simulation_s:cmd.source_snapshot_sequence,stage:8,reason_code});
     const cmd=await bridge.command();assert.deepEqual([cmd.kind,cmd.setting_id,cmd.setting_value,cmd.actor_id,cmd.aircraft_id,cmd.loadout_id,cmd.aircraft_count,cmd.source_snapshot_sequence],[7,'launch-aircraft','start',deck,aircraft,fit,2,3]);
     assert.equal(cmd.launch_id,undefined);assert.equal(owned.size,0);assert.deepEqual(queue,[scenario]);
@@ -100,7 +100,7 @@ test('Theater controls all decks, including a delegated escort without a deck ki
     }));
     const pending=new Set(['Theater','Screen','Air']);const done=new Promise<void>(ok=>live.on('chat',(l:ChatLine)=>{
       if(l.event==='agent_reply'&&pending.delete(l.thread)&&!pending.size)ok();}));
-    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Check the split authority.','deck-authority');
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);await theater.send('Check the split authority.','deck-authority');
     const observed:string[]=[];
     for(let i=0;i<5;i++){
       const cmd=await bridge.command();observed.push(`${cmd.actor_id}:${cmd.setting_id??'speed'}`);

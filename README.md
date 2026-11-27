@@ -28,23 +28,25 @@ Open the local URL printed in the terminal (normally <http://127.0.0.1:34731/>).
    ```
 
 3. **Set the Steam launch option.** Copy the line printed by `steam-options` into **Steam → Sea Power → Properties → General → Launch Options**. Replace any earlier companion loader option; keep unrelated options. If you use a custom `COMPANION_PORT`, use the same value for `steam-options` and the host.
-4. **For AI play**, run `npm run copilot:login` in your own terminal and complete GitHub Copilot device sign-in. Only **Player AI** is enabled by default. Turn it off before launching if you want to command your side.
+4. **For AI play**, open **Commanders → Manage providers** and sign in to GitHub Copilot or configure another provider from Pi’s catalog. Existing Copilot sign-ins work, including `npm run copilot:login`. For providers that need endpoint or cloud settings, set [Pi’s environment variables](https://www.npmjs.com/package/@earendil-works/pi-ai/v/1.6.0#environment-variables) before starting the companion. **Test model** runs an optional live tool check. Only **Player commanders** is on by default; turn it off before launch to command your side yourself.
 
 ## Play and review
 
 With Sea Power closed, open **Live**, choose a stock scenario, and select **Launch scenario**. Use **Open game menu** if you prefer to choose the mission in-game. For a custom Steam library, start the companion with `SEA_POWER_GAME_DIR` set.
 
-With **Player AI** on, the companion gives you 30 seconds to read the opening briefing or an informational mission popup, then acknowledges it and continues play. You can dismiss it sooner. Manual pauses, menus and mission-end choices stay under your control. Choose **Continue** after victory or defeat to keep playing and recording the same match; exiting the scenario ends the link. With **Player AI** off, press **Play** on the opening briefing yourself.
+With **Player commanders** on, the companion gives you 30 seconds to read the opening briefing or an informational mission popup, then acknowledges it and continues play. You can dismiss it sooner. Manual pauses, menus and mission-end choices stay under your control. Choose **Continue** after victory or defeat to keep playing and recording the same match; exiting the scenario ends the link. With **Player commanders** off, press **Play** on the opening briefing yourself.
 
-Turn on **Opponent AI** in the scenario picker to see stock missions with prepared opposing orders. Turn off **Player AI** to play against the AI, or leave it on to watch both commanders. No opposing orders need to be typed for these missions. The normal stock list is unchanged when the filter is off, and Sea Power still decides the result.
+Turn on **Opponent commanders** in the scenario picker to see stock missions with prepared opposing orders. Turn off **Player commanders** to play against the AI, or leave it on to watch both commanders. No opposing orders need to be typed for these missions. The normal stock list is unchanged when the filter is off, and Sea Power still decides the result.
 
-In Live, select **Player** or **Opponent** to see that side's map and message its Theater. The opposing commander does not inherit the player's objectives or warnings. For a custom mission such as [Northlight Passage](scenarios/README.md), choose **Open game menu**, turn on **Opponent AI**, and enter its orders before starting the mission in Sea Power.
+In Live, select **Player** or **Opponent** to see that side's map and message its Theater. The opposing commander does not inherit the player's objectives or warnings. For a custom mission such as [Northlight Passage](scenarios/README.md), choose **Open game menu**, turn on **Opponent commanders**, and enter its orders before starting the mission in Sea Power.
 
 Turn either commander off to suspend its turns without canceling orders already sent. Its attached map and recording continue, and re-enabling it reviews the current picture. Suspending the opponent does not hand its assignments back to the stock commander. Opposing orders are set per mission; enable the opponent before starting if it needs the opening trigger messages.
 
 The companion can warn a ship’s commander about land ahead and help plan coastal detours. It does not automatically steer or stop the ship. Keep watch when navigating close to shore, especially under time compression.
 
-When AI is on, type an order at the bottom of Live to message Theater. You can ask commanders to break off an attack with Cease Fire and keep aircraft on cover instead of recalling them. To switch scenarios, exit the mission and start another in Sea Power; the companion reconnects automatically. In **Settings**, choose separate Theater and task commander profiles for **Player AI** and **Opponent AI**. Changes apply to the next mission.
+When AI is on, type an order at the bottom of Live to message Theater. You can ask commanders to break off an attack with Cease Fire and keep aircraft on cover instead of recalling them. To switch scenarios, exit the mission and start another in Sea Power; the companion reconnects automatically.
+
+In **Commanders**, load a preset or create a named team profile. Choose the provider, model, review interval, and additional instructions separately for Theater and Task. **Save profile** updates the library; **Use for Player** or **Use for Opponent** assigns a saved profile for the next mission. Use **Save as copy** to try a variation for one side. A mission keeps its original settings when you reconnect.
 
 Live and Replay show messages inline and group consecutive game events and tool calls into expandable activity summaries. In Live, expand or collapse the latest activity summary to set how new summaries open. Use **Show more** to read long messages. In Replay, select a message timestamp or an individual activity record to seek and inspect it. The Live feed follows new messages until you scroll up; scroll back to the bottom to resume. It shows when a commander is waiting on its model and when it recovers. Existing game orders continue; after a timeout the commander reviews the latest picture automatically. In a replay, open **⋯** beside the feed tabs to view the recorded briefing, go to the playhead, or attach Tacview.
 
@@ -54,7 +56,7 @@ On Live and Snapshot replay maps, confirmed destroyed units appear grey at their
 
 ### Watch in cinematic mode
 
-Turn on **Live → Cinematic** to follow the action. The director stays with developing encounters and can cut faster during an exchange. It can anticipate action from native game activity, but selects your units, their weapons, and identified contacts. Switching the companion to **Opponent** does not change the in-game camera's perspective. With **Player AI** off, your unit selections take priority. Turn **Cinematic** off for full manual camera control, or toggle it in-game with **Ctrl+F11** (configurable in BepInEx).
+Turn on **Live → Cinematic** to follow the action. The director stays with developing encounters and can cut faster during an exchange. It can anticipate action from native game activity, but selects your units, their weapons, and identified contacts. Switching the companion to **Opponent** does not change the in-game camera's perspective. With **Player commanders** off, your unit selections take priority. Turn **Cinematic** off for full manual camera control, or toggle it in-game with **Ctrl+F11** (configurable in BepInEx).
 
 ## Manage the companion
 

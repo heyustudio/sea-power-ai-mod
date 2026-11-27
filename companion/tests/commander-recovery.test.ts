@@ -13,7 +13,7 @@ import {normalizeContext} from '@earendil-works/pi-ai/utils/transcript';
 import {LiveSession} from '../host/live.ts';
 import {openTheater,type ChatLine} from '../host/theater.ts';
 import {withModelDeadline,deadlineError} from '../host/model-deadline.ts';
-import {defaults} from '../shared/settings.ts';
+import {defaults} from './fixture-settings.ts';
 import type {Row} from '../shared/replay.ts';
 
 test('one inference deadline covers missing headers and a silent SSE body on the Responses transport',{timeout:10_000},async()=>{
@@ -53,7 +53,7 @@ test('a timeout places one fresh review with a queued directive; other roles and
   }));
   const lines:ChatLine[]=[];live.on('chat',l=>lines.push(l));
   const seen=async(match:(l:ChatLine)=>boolean)=>{while(!lines.some(match))await once(live,'chat');};
-  const theater=await openTheater(live,dir,models,'faux',defaults,'fixture',()=>0,{deadlineMs:4000,delayedMs:10,backoffMs:10});
+  const theater=await openTheater(live,dir,models,defaults,'fixture',()=>0,{deadlineMs:4000,delayedMs:10,backoffMs:10});
   try{
     await theater.send('Survey and adjust speed.','begin');await started;await seen(l=>l.thread==='Survey'&&l.event==='agent_reply');
     await theater.send('Keep the original route.','queued');
@@ -83,7 +83,7 @@ test('successive failures back off, late tool calls are dropped, and suspension 
     return fauxAssistantMessage(fauxToolCall('act',{action:{op:'set_unit_speed',actor_id:'A',link_id:'link',speed_knots:8}}),{stopReason:'toolUse'});},
     ()=>{times.push(performance.now());release();return fauxAssistantMessage('',{stopReason:'error',errorMessage:'Service unavailable'});},
     async(_,options)=>{times.push(performance.now());third();await once(options!.signal!,'abort');aborted();return fauxAssistantMessage('Late');}]);
-  const theater=await openTheater(live,dir,models,'faux',defaults,'retry',()=>0,{deadlineMs:200,delayedMs:30,backoffMs:40});
+  const theater=await openTheater(live,dir,models,defaults,'retry',()=>0,{deadlineMs:200,delayedMs:30,backoffMs:40});
   try{
     await theater.send('Review','open');await last;live.playEnabled=false;await cancelled;
     assert.ok(times[1]-times[0]>=220);assert.ok(times[2]-times[1]>=75);

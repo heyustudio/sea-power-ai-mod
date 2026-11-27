@@ -1,8 +1,8 @@
 import { createInterface } from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
-import { copilotModels,provider } from './copilot.ts';
+import { companionModels } from './providers.ts';
 
-const models=copilotModels();
+const models=companionModels(),provider='github-copilot';
 if(process.argv.includes('--status')){
   const ok=!!await models.checkAuth(provider);console.log(`Companion Copilot sign-in: ${ok?'configured':'missing'}`);process.exitCode=ok?0:1;
 }else if(!stdin.isTTY||!stdout.isTTY){console.error('Run npm run copilot:login in your own interactive terminal.');process.exitCode=2;}

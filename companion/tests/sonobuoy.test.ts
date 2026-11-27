@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';import test from 'node:test';
 import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';
-import {routeCommand} from '../host/native-route.ts';import {defaults} from '../shared/settings.ts';
+import {routeCommand} from '../host/native-route.ts';import {defaults} from './fixture-settings.ts';
 import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
 
 const actor='helo',link='link',weapon_id='fitted-buoy';
@@ -46,7 +46,7 @@ test('the commander observes deployment mode separately from planning individual
       }
     }));
     const done=new Promise<void>(ok=>live.on('chat',(l:ChatLine)=>{if(l.event==='agent_reply')ok();}));
-    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Check the sonobuoy plan.','buoy-plan');
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);await theater.send('Check the sonobuoy plan.','buoy-plan');
     const mode=await bridge.command();assert.deepEqual([mode.actor_id,mode.setting_id,mode.setting_value],[actor,'sonobuoy-mode','intermittent']);
     const ack=(cmd:Row,stage:number,reason_code:string)=>bridge.receipt({session_id:link,scene_generation:1,actor_id:actor,
       command_id:cmd.command_id,simulation_s:cmd.source_snapshot_sequence,stage,reason_code,...(stage===10?{task_id:'route-1'}:{})});

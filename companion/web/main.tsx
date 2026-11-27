@@ -4,7 +4,7 @@ import {Map as MapIcon, Maximize, Minimize, Focus, CircleHelp, Play, Pause, Chev
 import { chart } from './chart.ts';
 import { listMatches, saveMatch, type MatchFiles } from './library.ts';
 import type { Mark, Plot, Row, SavedRecording, Trace } from '../shared/replay.ts';
-import type {Choice,CommanderSide,Profile,Role,SideSettings} from '../shared/settings.ts';
+import type {CommanderSide} from '../shared/settings.ts';
 import './style.css';
 import './ntds.css';
 import {ntdsGlyph,sideAffiliation,sideColors,symbolLabel} from '../shared/ntds.ts';
@@ -22,8 +22,7 @@ import {PaneDivider} from './PaneDivider.tsx';
 import type {ScenarioLaunchState} from '../shared/scenarios.ts';
 import {ReplayFeed} from './ReplayFeed.tsx';
 import {ActionCatalog} from './ActionCatalog.tsx';
-import {SettingsPage} from './SettingsPage.tsx';
-import {profileAutoSave,type SaveStatus} from './profile-save.ts';
+import {CommandersPage} from './CommandersPage.tsx';
 import {clockModes,clockName,formatMissionTime,readMissionClock,sameMissionClock,type ClockMode,type ClockChange,type MissionClock} from '../shared/mission-clock.ts';
 import {IconButton} from './IconButton.tsx';
 import {CompanionMenu} from './CompanionMenu.tsx';
@@ -31,7 +30,7 @@ import {TrackCard} from './TrackCard.tsx';
 import type {DisplayMotion} from '../shared/contact-motion.ts';
 import {unitInventory,type UnitInventory} from '../shared/unit-inventory.ts';
 
-const pages=[['live','Live'],['replays','Replays'],['settings','Settings'],['catalog','Catalog']] as const;
+const pages=[['live','Live'],['replays','Replays'],['commanders','Commanders'],['catalog','Catalog']] as const;
 const clockKey='sea-power.clock-mode';
 type Page=typeof pages[number][0];
 const phaseLabel={waiting:'Waiting for game',menu:'Game menu',selected:'Scenario selected',briefing:'Briefing',live:'Live',paused:'Paused',disconnected:'Disconnected'};
@@ -89,22 +88,16 @@ function Workspace(props:{onStop:()=>void}){
   const replayModes=createMemo(()=>clockModes(replayClockAt(time(),scene())));
   const replayMode=createMemo(()=>replayModes().includes(clockMode())?clockMode():'elapsed');
   const replayTime=(t:number,sceneId=scene())=>formatMissionTime(t,replayMode(),replayMode()==='elapsed'?undefined:replayClockAt(t,sceneId));
-  const referencePage=()=>page()==='settings'||page()==='catalog';
+  const referencePage=()=>page()==='commanders'||page()==='catalog';
   const showMap=()=>mapShown()&&!referencePage()&&!showSetup();
   const [marks,setMarks]=createSignal<Mark[]>([]),[thread,setThread]=createSignal(''),[liveThread,setLiveThread]=createSignal(''),[selected,setSelected]=createSignal<Mark>(),[detail,setDetail]=createSignal<Row>(),[object,setObject]=createSignal('');
   const [orderRecords,setOrderRecords]=createSignal<Row[]>([]);
   const [replayFrame,setReplayFrame]=createSignal<{rows:Plot[];playerRows?:Plot[];owners?:Ownership;snapshotTime?:number;inventory?:UnitInventory;object?:string}>({rows:[]}),[liveOwners,setLiveOwners]=createSignal<Ownership>({});
   const [indexed,setIndexed]=createSignal(false);
-  const [logs,setLogs]=createSignal<{label:string;time:number|null}[]>([]),[settings,setSettings]=createSignal<SideSettings>(),[choices,setChoices]=createSignal<Choice[]>([]);
-  const [profileLoadError,setProfileLoadError]=createSignal(false),[profileSaveStatus,setProfileSaveStatus]=createSignal<SaveStatus>('saved');
-  const autoSave=profileAutoSave(async next=>{
-    const r=await fetch('/api/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(next)});
-    if(!r.ok)throw Error('settings not saved');
-  },setProfileSaveStatus);
+  const [logs,setLogs]=createSignal<{label:string;time:number|null}[]>([]);
   async function loadSettings(){
-    setProfileLoadError(false);
-    try{const r=await fetch('/api/settings');if(!r.ok)throw Error();const v=await r.json();batch(()=>{setChoices(v.choices);setSettings(v.profiles);setCanLaunchGame(v.canLaunchGame===true);});}
-    catch{setProfileLoadError(true);}
+    try{const r=await fetch('/api/settings');if(r.ok)setCanLaunchGame((await r.json()).canLaunchGame===true);}
+    catch{setCanLaunchGame(false);}
   }
   const [live,setLive]=createSignal<LiveState>({phase:'waiting',title:'',description:'',briefing:''}),[native,setNative]=createSignal<Row>(),[recordings,setRecordings]=createSignal<SavedRecording[]>([]);
   const [opponent,setOpponent]=createSignal<LiveState>({phase:'waiting',title:'Opposing side',description:'',briefing:''}),[opponentSnapshot,setOpponentSnapshot]=createSignal<Row>();
@@ -293,13 +286,6 @@ function Workspace(props:{onStop:()=>void}){
   function togglePlaying(){if(!playing()&&time()>=end())setTime(start());setPlaying(!playing());}
   const playbackReady=()=>indexed()&&end()>start();
   const stepLabel=(dir:string)=>`${dir} ${speed()} ${speed()===1?'second':'seconds'}`;
-  function profile(side:CommanderSide,role:Role,change:Partial<Profile>){
-    const current=settings();if(!current)return;
-    const previous=current[side][role],next={...previous,...change},m=choices().find(x=>x.id===next.model);
-    if(m?.efforts.length&&!m.efforts.includes(next.effort))next.effort=m.efforts.includes('medium')?'medium':m.efforts[0];
-    if(Object.keys(change).every(key=>next[key as keyof Profile]===previous[key as keyof Profile]))return;
-    const updated={...current,[side]:{...current[side],[role]:next}};setSettings(updated);void autoSave.update(updated);
-  }
   const playerControl=()=><LiveToggle control="player" pressed={playEnabled()===true} disabled={streamDown()||playEnabled()===undefined||savingPlay()} onToggle={setPlay}/>;
   const cinemaControl=()=><LiveToggle control="cinematic" pressed={film()?.enabled===true} disabled={!film()||savingFilm()||streamDown()} title="Cinematic mode follows the player side" onToggle={filmPreference}/>;
   const opponentControl=()=><LiveToggle control="opponent" pressed={opponentEnabled()} disabled={streamDown()||opponentBusy()}
@@ -343,7 +329,7 @@ function Workspace(props:{onStop:()=>void}){
            <Show when={editingOpponent()&&!opponent().briefing}><form class="opponent-controls side-opponent" onSubmit={e=>{e.preventDefault();void setOpponentPlay(true);}}>
             <label for="opposing-orders">Opposing orders</label><textarea id="opposing-orders" rows={2} maxLength={4000} value={opponentBrief()}
               placeholder="Give the opposing commander its objective and limits." onInput={e=>setOpponentBrief(e.currentTarget.value)}/>
-            <div><button type="button" onClick={()=>setEditingOpponent(false)}>Cancel</button><button type="submit" class="primary" disabled={opponentBusy()||streamDown()||!opponentBrief().trim()}>Enable Opponent AI</button></div>
+             <div><button type="button" onClick={()=>setEditingOpponent(false)}>Cancel</button><button type="submit" class="primary" disabled={opponentBusy()||streamDown()||!opponentBrief().trim()}>Enable Opponent commanders</button></div>
           </form></Show>
           <Show when={playError()||opponentError()||filmError()}><p class="inline-error" role="alert">{playError()||opponentError()||filmError()}</p></Show>
         <Show when={scenarioLaunch()?.error&&!native()}><p class="inline-error" role="alert">{scenarioLaunch()?.error}</p></Show>
@@ -383,8 +369,7 @@ function Workspace(props:{onStop:()=>void}){
            <Show when={m.player}><SideIcon side="player" label="Player recording"/></Show>
            <Show when={m.opponent}><SideIcon side="opponent" label="Opponent recording"/></Show>
         </span></span><small>{new Date(m.created).toLocaleString()}</small></button>}</For><For each={library()}>{m=><button class="entry" onClick={()=>load(m)}>{m.title}<small>{new Date(m.created).toLocaleString()}</small></button>}</For></Show>
-     <Show when={page()==='settings'}><SettingsPage settings={settings()} choices={choices()} loadError={profileLoadError()} status={profileSaveStatus()}
-      onChange={profile} onReload={()=>void loadSettings()} onRetry={()=>void autoSave.retry()}/></Show>
+      <Show when={page()==='commanders'}><CommandersPage sessions={`${live().session??''}:${opponent().session??''}`}/></Show>
     <Show when={notice()}><p class="notice" role="status">{notice()}</p></Show>
     </div></Show></aside></section>
     <Show when={page()==='replays'&&match()}><footer class="replay-footer"><div class="transport">

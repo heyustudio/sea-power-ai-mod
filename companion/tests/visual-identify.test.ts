@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';import test from 'node:test';
 import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';
-import {defaults} from '../shared/settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
+import {defaults} from './fixture-settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
 
 test('assigned visual identification rechecks the plot fix, observes identification and cancels the owned action',{timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-visual-')),live=new LiveSession(dir,dir);
@@ -49,7 +49,7 @@ test('assigned visual identification rechecks the plot fix, observes identificat
       }
     }));
     const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.thread==='Survey'&&l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
-    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Delegate the visual check.','visual-fixture');
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);await theater.send('Delegate the visual check.','visual-fixture');
     const cmd=await bridge.command();assert.deepEqual([cmd.kind,cmd.setting_id,cmd.setting_value,cmd.actor_id,cmd.track_id,cmd.source_snapshot_sequence],[7,'visual-identify','start',actor,current,4]);assert.equal(cmd.waypoints,undefined);
     const receipt={session_id:link,scene_generation:1,actor_id:actor,command_id:cmd.command_id,simulation_s:4,stage:8,reason_code:'native_setting_order_returned_check_observation'};
     await bridge.receipt(receipt);

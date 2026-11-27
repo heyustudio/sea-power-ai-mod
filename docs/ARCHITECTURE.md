@@ -3,7 +3,7 @@
 ```text
 Sea Power under Proton  ↔  C# bridge  ↔  local TypeScript host  ↔  browser
                                              ↕
-                              Pi Durable conversations / Copilot
+                              Pi Durable conversations / Pi model providers
 ```
 
 **The game** supplies each side’s own plot and native execution. The bridge captures bounded observations and applies admitted work on the Unity thread; each side has its own authenticated loopback, broker and worker. If the opponent is attached, the bridge leases its taskforce, formation and deck assignment producers while retaining unit reactions and scenario scripts. The player identity, objective list and scoring stay in the game. The opponent gets prepared stock orders or operator-authored opening orders and addressed messages when their native triggers run, not the player caches or fabricated equivalent alerts. A prepared stock launch matches the installed mission bytes, binds the brief to its launch ticket, and waits in the game menu for the opposing bridge hooks before opening the mission.
@@ -18,7 +18,7 @@ A scored victory or defeat keeps the recording and side links open. On **Continu
 
 The bridge publishes the pause edge on each attached side. While the clock and scene are unchanged, it skips the full observation and serialization. A new report, native event, applied command, local input or changed clock can refresh the picture. The transport worker continues to handle disconnects, stop requests and reference answers without new snapshots.
 
-The host and bridge check the live revision in the discovery ticket before either side attaches. The player link supplies the current **Player AI** toggle as soon as it authenticates, before the first live observation. On build 261116 the relevant UI paths are:
+The host and bridge check the live revision in the discovery ticket before either side attaches. The player link supplies the current **Player commanders** toggle as soon as it authenticates, before the first live observation. On build 261116 the relevant UI paths are:
 
 | Native path | What the bridge does |
 |---|---|

@@ -278,19 +278,20 @@ button.launch-game:hover:not(:disabled){background:color-mix(in srgb,var(--accen
 .reference-page{max-width:62rem;margin:0 auto;padding:clamp(1rem,3vw,2rem);overflow-wrap:anywhere}
 .reference-empty{color:var(--muted);margin:.75rem 0}
 .reference-note{color:var(--muted);font-size:.85rem;margin-top:1rem}
-.save-status{display:flex;align-items:center;gap:.6rem;color:var(--muted);font-size:.85rem}
-.profile-note{color:var(--muted);font-size:.88rem;margin-bottom:.65rem}
-.profile-note p{margin:0}
-.save-status.save-error{color:var(--amber)}
-.save-status button{padding:.2rem .5rem}
+.commander-panel{border-top:1px solid var(--line);margin-top:1.5rem;padding:1rem 0}
+.commander-panel fieldset{border:0;padding:0;margin:1rem 0;min-width:0}
+.commander-actions,.login-steps form{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+.team-summary{display:grid;grid-template-columns:auto 1fr;gap:.35rem .75rem;font-size:.9rem}
+.team-summary dt,.frozen-policy{color:var(--muted)}.team-summary dd{margin:0}
+.team-summary small,.frozen-policy{display:block}.profile-side details,.login-steps{margin-top:1rem}
 .profile-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr));align-items:start;gap:1.5rem 2rem}
-.profile-side{margin-top:1.25rem}.profile-side+.profile-side{margin-top:1.75rem}
+.profile-side{padding:1rem;border:1px solid var(--line);border-top:2px solid var(--side-ink);border-radius:.4rem;min-width:0}
 .profile-side>h2{display:flex;align-items:center;gap:.4rem;color:var(--side-ink);font-size:1.15rem;margin:0 0 .65rem}
 .profile-card{min-width:0;border-top:1px solid color-mix(in srgb,var(--line),var(--side-ink) 35%);padding-top:.8rem}
 .profile-card h3{font-size:1.05rem;margin:0}
 .profile-fields{display:grid;gap:.45rem;margin:.75rem 0 .5rem}
 .profile-fields label{display:grid;grid-template-columns:minmax(0,8rem) minmax(0,1fr);gap:.65rem;align-items:center;color:var(--muted);font-size:.88rem}
-.profile-fields :is(select,input){width:100%;color:var(--text)}
+.profile-fields :is(select,input,textarea){width:100%;min-width:0;color:var(--text)}
 .catalog-version{font-family:var(--mono)}
 .catalog-switch{display:flex;gap:var(--control-gap);margin-bottom:.65rem}
 .catalog-filters,.catalog-results{display:flex;align-items:center;flex-wrap:wrap;gap:.45rem .7rem}

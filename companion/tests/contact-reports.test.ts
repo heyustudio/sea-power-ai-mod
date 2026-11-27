@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';import test from 'node:test';
 import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';
-import {defaults} from '../shared/settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
+import {defaults} from './fixture-settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
 
 test('commander receives same-count track updates and never retains a position for a bearing-only plot',{timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-contacts-')),live=new LiveSession(dir,dir);
@@ -45,7 +45,7 @@ test('commander receives same-count track updates and never retains a position f
       }
     }));
     const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.thread==='Survey'&&l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
-    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Check the player-side contacts.','contact-fixture');await done;
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);await theater.send('Check the player-side contacts.','contact-fixture');await done;
 
     const [baseline,card,update,full,replacement,gone]=received;
     assert.equal(rootView.reported_contacts,2);assert.deepEqual(rootView.contacts,baseline.battlefield_baseline.state.contacts);

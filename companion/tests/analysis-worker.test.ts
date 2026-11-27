@@ -7,7 +7,7 @@ import {createModels} from '@earendil-works/pi-ai/models';
 import {fauxAssistantMessage,fauxProvider,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {LiveSession} from '../host/live.ts';
 import {openTheater,type ChatLine} from '../host/theater.ts';
-import {defaults} from '../shared/settings.ts';
+import {defaults} from './fixture-settings.ts';
 import type {Row} from '../shared/replay.ts';
 import {fixtureBridge} from './fixture-bridge.ts';
 
@@ -69,7 +69,7 @@ test('both commanders can launch read-only analysis and keep taking turns before
         return fauxAssistantMessage('No action.');
       }catch(e){problems.push(e);return fauxAssistantMessage('Fixture assertion failed.');}
     }));
-    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);
     await theater.send('Begin analysis fixture','analysis-test');
     await Promise.all(['Theater','Survey'].map(thread=>waitFor(l=>l.thread===thread&&l.event==='agent_reply'&&l.text===`${thread} kept working.`)));
     const starts=lines.filter(l=>l.event==='agent_tool'&&l.text==='delegate_analysis');

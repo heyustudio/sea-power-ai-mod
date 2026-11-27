@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';import test from 'node:test';
 import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';
-import {defaults} from '../shared/settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
+import {defaults} from './fixture-settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
 
 test('assigned radar roles recheck the selected choice and observe role power separately from receipts',{timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-radar-')),live=new LiveSession(dir,dir);
@@ -37,7 +37,7 @@ test('assigned radar roles recheck the selected choice and observe role power se
       }
     }));
     const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.thread==='Survey'&&l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
-    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Delegate the radar role check.','radar-role-fixture');
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);await theater.send('Delegate the radar role check.','radar-role-fixture');
     const reason='native_setting_order_returned_check_observation';
     for(const [seq,role,state] of [[3,air,'on'],[5,surface,'off']] as const){
       const cmd=await bridge.command();assert.deepEqual([cmd.kind,cmd.setting_id,cmd.setting_value,cmd.actor_id,cmd.source_snapshot_sequence],[7,role,state,actor,seq]);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';import test from 'node:test';
 import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';
-import {defaults} from '../shared/settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
+import {defaults} from './fixture-settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
 
 test('assigned jam_point rechecks can_jam and cancels the bridge-owned jam on that unit',{timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-point-')),live=new LiveSession(dir,dir);
@@ -40,7 +40,7 @@ test('assigned jam_point rechecks can_jam and cancels the bridge-owned jam on th
       }
     }));
     const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.thread==='Survey'&&l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
-    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Delegate the point order check.','jam-point-fixture');
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);await theater.send('Delegate the point order check.','jam-point-fixture');
     const cmd=await bridge.command();assert.deepEqual([cmd.kind,cmd.setting_id,cmd.setting_value,cmd.actor_id,cmd.waypoints,cmd.source_snapshot_sequence],[7,'jam-point','start',actor,[center(3)],3]);
     for(const k of ['track_id','navigation_policy','target_task_id'])assert.equal(cmd[k],undefined);
     const receipt={session_id:link,scene_generation:1,actor_id:actor,command_id:cmd.command_id,simulation_s:3,stage:8,reason_code:'native_setting_order_returned_check_observation'};

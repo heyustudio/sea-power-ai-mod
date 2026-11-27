@@ -26,6 +26,27 @@ async function withHost(dir:string,check:(origin:string)=>Promise<void>){
     }finally{log.close();child.kill();await exit;}
 }
 const putMode=(origin:string,enabled:boolean)=>fetch(origin+'/api/play',{method:'PUT',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({enabled})});
+const post=(origin:string,path:string,input:object)=>fetch(origin+path,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(input)});
+
+test('provider setup persists Pi credentials privately and advertises the actual catalog without invoking a model',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'commander-providers-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const fixture='auth-fixture-only';
+  await withHost(dir,async origin=>{
+    const path='/api/providers',input={action:'login',provider:'anthropic',method:'api_key'};
+    const denied=await fetch(origin+path,{method:'POST',headers:{Origin:'http://example.invalid','Content-Type':'application/json'},body:JSON.stringify(input)});assert.equal(denied.status,403);
+    const start=await post(origin,path,input);assert.equal(start.status,200);const login=await start.json();assert.equal(login.prompt.input.type,'secret');
+    const wrong=await post(origin,path,{action:'answer',id:login.id,step:login.prompt.step+1,answer:fixture});assert.equal(wrong.status,409);
+    const reply=await post(origin,path,{action:'answer',id:login.id,step:login.prompt.step,answer:fixture});assert.equal(reply.status,200);assert.ok(!(await reply.text()).includes(fixture));
+    let state='working';while(state==='working'){state=(await (await post(origin,path,{action:'status',id:login.id})).json()).state;}assert.equal(state,'done');
+  });
+  await withHost(dir,async origin=>{
+    const response=await (await fetch(origin+'/api/providers')).text();assert.ok(!response.includes(fixture));
+    const catalog=JSON.parse(response) as {id:string;configured:boolean;models:{id:string}[]}[];
+    assert.equal(catalog.find(p=>p.id==='anthropic')?.configured,true);
+    for(const provider of ['azure','github-copilot'])assert.ok(catalog.find(p=>p.id===provider)?.models.some(m=>m.id==='gpt-6.1-terra'));
+    assert.ok(!(await (await fetch(origin+'/api/commanders')).text()).includes(fixture));
+  });
+});
 
 test('Play with AI defaults on and a saved off choice survives a host restart', {timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'companion-play-mode-'));
@@ -74,6 +95,9 @@ test('a saved-off host offers an indefinite bridge, records a running match, and
     try{
       assert.equal((await events.take('play_mode')).enabled,false);assert.equal((await otherTab.take('play_mode')).enabled,false);
       await frame(1,1);await frame(2,14400);
+      const team=await (await fetch(origin+'/api/commanders')).json();assert.equal(team.current.player.theater.model,'gpt-6.2-sol');
+      const assigned=await post(origin,'/api/commanders',{revision:team.library.revision,side:'player',id:'economy'});assert.equal(assigned.status,200);
+      const after=await (await fetch(origin+'/api/commanders')).json();assert.equal(after.library.assigned.player,'economy');assert.deepEqual(after.current,team.current);
       const off=await prompt();assert.equal(off.status,409);assert.match(await off.text(),/is off/);
       const on=await putMode(origin,true);assert.equal(on.status,200);assert.equal((await on.json()).enabled,true);
       assert.equal((await events.take('play_mode')).enabled,true);assert.equal((await otherTab.take('play_mode')).enabled,true);

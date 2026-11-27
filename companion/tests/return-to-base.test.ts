@@ -5,7 +5,7 @@ import {createModels} from '@earendil-works/pi-ai/models';
 import type {Message} from '@earendil-works/pi-ai';
 import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';
-import {defaults} from '../shared/settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
+import {defaults} from './fixture-settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
 
 test('delegated aircraft requests stock recovery once and observes its own landing separately',{timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-recovery-')),live=new LiveSession(dir,dir);
@@ -38,7 +38,7 @@ test('delegated aircraft requests stock recovery once and observes its own landi
       }
     }));
     const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.thread==='Survey'&&l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
-    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Delegate the recovery check.','rtb-fixture');
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);await theater.send('Delegate the recovery check.','rtb-fixture');
     const cmd=await bridge.command();assert.equal(refused.length,2);assert.match(refused[0],/different commander/);assert.match(refused[1],/destination unavailable/);
     assert.equal(cmd.source_snapshot_sequence,3);assert.equal(cmd.actor_id,plane);assert.equal(cmd.kind,7);assert.equal(cmd.setting_id,'return-to-base');assert.equal(cmd.setting_value,'start');
     await bridge.receipt({session_id:link,scene_generation:1,actor_id:plane,command_id:cmd.command_id,simulation_s:3,stage:8,reason_code:'native_recovery_ordered_not_landed'});await done;
@@ -75,7 +75,7 @@ test('cancel RTB requires an advertised recovery and waits for navigation to reo
     fauxAssistantMessage('New route queued.'),
   ]);
   const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
-  theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Cancel recovery and resume navigation.','cancel-rtb-fixture');
+  theater=await openTheater(live,dir,models,defaults,live.state.session!);await theater.send('Cancel recovery and resume navigation.','cancel-rtb-fixture');
   const cancelOrder=await bridge.command();assert.deepEqual([cancelOrder.setting_id,cancelOrder.setting_value,cancelOrder.source_snapshot_sequence],['cancel-rtb','start',2]);
   await bridge.receipt({...cancelOrder,stage:8,reason_code:'native_rtb_cancel_requested_check_observation'});
   const newRoute=await bridge.command();assert.deepEqual([newRoute.route_legs,newRoute.source_snapshot_sequence],[[{point}],3]);

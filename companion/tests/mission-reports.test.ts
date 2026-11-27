@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';import test from 'node:test';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';
-import {defaults} from '../shared/settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
+import {defaults} from './fixture-settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
 
 test('a later published order reaches the theater once per changed report list and leaves the opening intact',{timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-mission-reports-')),live=new LiveSession(dir,dir);
@@ -31,7 +31,7 @@ test('a later published order reaches the theater once per changed report list a
       }
     }));
     const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.thread==='Theater'&&l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
-    theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);await theater.send('Read the mission updates.','mission-report-fixture');await done;
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);await theater.send('Read the mission updates.','mission-report-fixture');await done;
     const [baseline,update,full,unchanged]=packets;assert.deepEqual(baseline.battlefield_baseline.state.mission_reports,[]);
     const reports=[{kind:'intel',time:released[0].time,text:'Weather bulletin…',truncated:true},{kind:'message',time:null,text:later,truncated:false}];
     assert.deepEqual(update.battlefield_delta.state_changes.set.mission_reports,reports);assert.deepEqual(full.mission_reports,reports);
@@ -55,7 +55,7 @@ test('a popup is recorded while paused and its body reaches player Theater on th
     received.push(typeof last==='string'?last:(last??[]).flatMap(b=>b.type==='text'?[b.text]:[]).join(''));
     return fauxAssistantMessage('Read.');
   }));
-  const theater=await openTheater(live,dir,models,'faux',defaults,session,()=>0);
+  const theater=await openTheater(live,dir,models,defaults,session,()=>0);
   const nextReply=()=>new Promise<void>(ok=>{function finished(l:ChatLine){if(l.thread==='Theater'&&l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
   try{
     let reply=nextReply();await frame(2,31,1,[]);await reply;

@@ -1,29 +1,46 @@
-export type Role='theater'|'subagents';
-export type Profile={model:string;effort:string;context:'long'|'standard';reviewIntervalSeconds:number};
+export const roles=['theater','subagents'] as const;
+export const sides=['player','opponent'] as const;
+export type Role=typeof roles[number];
+export type CommanderSide=typeof sides[number];
+export const roleName={theater:'Theater',subagents:'Task'};
+export const sideName={player:'Player',opponent:'Opponent'};
+export type Profile={provider:string;model:string;effort:string;context:'long'|'standard';reviewIntervalSeconds:number;instructions:string};
 export type Settings=Record<Role,Profile>;
-export type CommanderSide='player'|'opponent';
-export type SideSettings=Record<CommanderSide,Settings>;
+export type NamedProfile={id:string;name:string;settings:Settings};
+export type Library={version:1;revision:number;profiles:NamedProfile[];assigned:Record<CommanderSide,string>};
 export type Choice={id:string;name:string;efforts:string[];contextWindow:number};
-export const defaults: Settings={theater:{model:'gpt-6.2-sol',effort:'medium',context:'long',reviewIntervalSeconds:300},subagents:{model:'gpt-6.1-terra',effort:'medium',context:'long',reviewIntervalSeconds:120}};
-type SavedProfile=Omit<Profile,'reviewIntervalSeconds'>&{reviewIntervalSeconds?:number};
-type SavedSettings=Record<Role,SavedProfile>;
-/** Existing profiles predate the interval. Keep their other settings. */
-export function withReviewDefaults(saved:SavedSettings):Settings {
-  return {
-    theater:{reviewIntervalSeconds:defaults.theater.reviewIntervalSeconds,...saved.theater},
-    subagents:{reviewIntervalSeconds:defaults.subagents.reviewIntervalSeconds,...saved.subagents},
+export type AuthMethod='api_key'|'oauth';
+export type ProviderChoice={id:string;name:string;configured:boolean;methods:{type:AuthMethod;label:string}[];models:Choice[];dynamic:boolean};
+export const defaults:Settings={
+  theater:{provider:'github-copilot',model:'gpt-6.2-sol',effort:'medium',context:'long',reviewIntervalSeconds:300,instructions:''},
+  subagents:{provider:'github-copilot',model:'gpt-6.1-terra',effort:'medium',context:'long',reviewIntervalSeconds:120,instructions:''},
+};
+export const presets:NamedProfile[]=[{id:'balanced',name:'Balanced',settings:defaults},{id:'economy',name:'Economy',settings:{
+  theater:{...defaults.theater,model:'gpt-6.1-terra',reviewIntervalSeconds:600},
+  subagents:{...defaults.subagents,model:'gpt-6-luna',effort:'low',context:'standard',reviewIntervalSeconds:300},
+}}];
+export function findProfile(library:Library,id:string){return presets.find(p=>p.id===id)??library.profiles.find(p=>p.id===id);}
+export function assignedProfile(library:Library,side:CommanderSide){return findProfile(library,library.assigned[side])!;}
+export function sameSettings(a:Settings,b:Settings){
+  return roles.every(role=>(Object.keys(defaults[role]) as (keyof Profile)[]).every(key=>a[role][key]===b[role][key]));
+}
+
+type LegacyRole=Pick<Profile,'model'|'effort'|'context'>&Partial<Profile>;
+/** Read both older frozen matches and old installation settings without changing recordings. */
+export function withReviewDefaults(saved:Record<Role,LegacyRole>):Settings{
+  const migrate=(role:Role):Profile=>{
+    const p=saved[role];return {provider:p.provider??'github-copilot',model:p.model,effort:p.effort,context:p.context,
+      reviewIntervalSeconds:p.reviewIntervalSeconds??defaults[role].reviewIntervalSeconds,instructions:p.instructions??''};
   };
+  return {theater:migrate('theater'),subagents:migrate('subagents')};
 }
-/** Old installations used one profile for both sides. Copy it to both settings rows. */
-export function withSideDefaults(saved:SavedSettings|Record<CommanderSide,SavedSettings>):SideSettings{
-  return 'player' in saved
-    ?{player:withReviewDefaults(saved.player),opponent:withReviewDefaults(saved.opponent)}
-    :{player:withReviewDefaults(saved),opponent:withReviewDefaults(saved)};
-}
-export function validSettings(s:unknown,models:Choice[]): s is Settings {
-  return !!s && typeof s==='object' && (['theater','subagents'] as const).every(k=>{const p=(s as Settings)[k],m=models.find(x=>x.id===p?.model);
-    return !!m && m.efforts.includes(p.effort) && ['long','standard'].includes(p.context) && Number.isSafeInteger(p.reviewIntervalSeconds) && p.reviewIntervalSeconds>0;});
-}
-export function validSideSettings(s:unknown,models:Choice[]): s is SideSettings{
-  return !!s&&typeof s==='object'&&validSettings((s as SideSettings).player,models)&&validSettings((s as SideSettings).opponent,models);
+/** Validate the file shape independently of today's catalog or credentials. */
+export function validSettings(value:unknown):value is Settings{
+  if(!value||typeof value!=='object'||Object.keys(value).length!==2)return false;
+  return roles.every(role=>{
+    const p=(value as Settings)[role];
+    return p&&Object.keys(p).length===6&&[p.provider,p.model,p.effort].every(s=>typeof s==='string'&&s.trim()&&s.length<=256)
+      &&['standard','long'].includes(p.context)&&Number.isSafeInteger(p.reviewIntervalSeconds)&&p.reviewIntervalSeconds>0
+      &&typeof p.instructions==='string'&&p.instructions.length<=4000;
+  });
 }
