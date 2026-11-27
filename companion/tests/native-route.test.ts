@@ -33,9 +33,9 @@ test('formation inspection reads current geometry without sending an order or ad
   const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
   const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
   fake.setResponses([
-    ()=>call('read_player_changes',{}),
+    ()=>call('read_changes',{}),
     async()=>{await bridge.observation(frame(2,3));return call('formation',{action:{op:'inspect',actor_id:'wing'}});},
-    ()=>call('read_player_changes',{since:1}),
+    ()=>call('read_changes',{since:1}),
     ()=>call('formation',{action:{op:'change_station',actor_id:'wing',link_id:'link',station}}),
     async()=>{await bridge.observation(frame(3,4));return call('formation',{action:{op:'inspect',actor_id:'leader'}});},
     fauxAssistantMessage('Station inspected.'),
@@ -46,7 +46,7 @@ test('formation inspection reads current geometry without sending an order or ad
   assert.deepEqual([cmd.setting_id,cmd.actor_id,cmd.formation_roster,cmd.formation_station,cmd.source_snapshot_sequence],
     ['formation-station','wing',['leader','wing'],station,2]);
   await bridge.receipt({...cmd,stage:8,reason_code:'native_setting_order_returned_check_observation'});await done;
-  const reports=live.chat.filter(l=>l.text==='read_player_changes').map(l=>l.data?.result);
+  const reports=live.chat.filter(l=>l.text==='read_changes').map(l=>l.data?.result);
   assert.equal(reports[0].battlefield_baseline.state.units.wing.formation_details,undefined);
   assert.equal(reports[0].battlefield_baseline.state.units.wing.formation.station,undefined);
   assert.equal(reports[1].battlefield_delta.base_snapshot_sequence,1);
@@ -79,8 +79,8 @@ test('intact formation receives native waypoint plans and separate immediate act
     const last=context.messages.at(-1);
     if(model.id===defaults.theater.model){
       switch(theaterCalls++){
-        case 0:return tool('assign_group',{name:'Surface',actors:['leader'],order:'Clear the bay.'});
-        case 1:partialRejected=last?.role==='toolResult'&&last.isError;return tool('assign_group',{name:'Surface',actors:members,order:'Clear the bay.'});
+        case 0:return tool('assign_task_group',{name:'Surface',actors:['leader'],order:'Clear the bay.'});
+        case 1:partialRejected=last?.role==='toolResult'&&last.isError;return tool('assign_task_group',{name:'Surface',actors:members,order:'Clear the bay.'});
         default:return fauxAssistantMessage('Delegated.');
       }
     }
@@ -93,12 +93,12 @@ test('intact formation receives native waypoint plans and separate immediate act
        }
        case 2:return tool('act',{action:{op:'set_doctrine',actor_id:'wing',link_id:'link',value:'free_air'}});
        case 3:return tool('plan',{op:'return_to_station',actor_id:'wing',link_id:'link'});
-       case 4:return tool('formation',{action:{op:'set_formation_mode',actor_id:'leader',link_id:'link',mode:'synchronized'}});
+       case 4:return tool('formation',{action:{op:'set_control_mode',actor_id:'leader',link_id:'link',mode:'synchronized'}});
        case 5:return tool('plan',{op:'release_route',actor_id:'leader',link_id:'link',route_id:'route-1'});
        case 6:return tool('act',{action:{op:'formation_cease_fire',actor_id:'wing',link_id:'link'}});
        case 7:followerCeaseFireRejected=last?.role==='toolResult'&&last.isError;return tool('act',{action:{op:'cease_fire',actor_id:'wing',link_id:'link'}});
        case 8:return tool('act',{action:{op:'formation_cease_fire',actor_id:'leader',link_id:'link'}});
-       case 9:return tool('read_player_report',{});
+       case 9:return tool('read_report',{});
       default:return fauxAssistantMessage('Executing the plan.');
     }
   }));
@@ -146,7 +146,7 @@ test('intact formation receives native waypoint plans and separate immediate act
     const theaterInstructions=roleInputs.get(defaults.theater.model)!.instructions,taskInstructions=roleInputs.get(defaults.subagents.model)!.instructions;
     assert.match(taskInstructions,/with plan\..*queue the approach, target-bound attack leg, and exit together.*Use act for immediate orders\./);
     assert.doesNotMatch(theaterInstructions,/queue the approach, target-bound attack leg, and exit together/);
-    const reported=live.chat.find(r=>r.thread==='Surface'&&r.text==='read_player_report')?.data?.result.own_units;
+    const reported=live.chat.find(r=>r.thread==='Surface'&&r.text==='read_report')?.data?.result.own_units;
     assert.ok(reported?.[0].available_actions.includes('plan'));
     assert.deepEqual(reported?.map((u:Row)=>u.available_actions.filter((op:string)=>op.endsWith('cease_fire'))),[['cease_fire','formation_cease_fire'],['cease_fire']]);
     assert.equal(live.chat.filter(r=>r.event==='agent_prompt'&&r.thread==='Surface').length,1);
@@ -168,10 +168,10 @@ test('refuel uses current receiver order availability, not equipment fit',{timeo
     const refuel=()=>call('plan',{op:'refuel',actor_id:receiver,tanker_id:tanker,link_id:link});
     let refused:unknown;
     fake.setResponses([
-      ()=>call('read_player_report',{}),
+      ()=>call('read_report',{}),
       refuel,
       async()=>{await bridge.observation(frame(2,true));return refuel();},
-      context=>{const last=context.messages.at(-1);refused=last?.role==='toolResult'&&last.isError?last.content:undefined;return call('read_player_report',{});},
+      context=>{const last=context.messages.at(-1);refused=last?.role==='toolResult'&&last.isError?last.content:undefined;return call('read_report',{});},
       ()=>fauxAssistantMessage('Recovery in progress.'),
     ]);
     const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.event==='agent_reply'&&l.thread==='Theater'){live.off('chat',finished);ok();}}live.on('chat',finished);});
@@ -179,7 +179,7 @@ test('refuel uses current receiver order availability, not equipment fit',{timeo
     const cmd=await bridge.command();assert.equal(cmd.setting_id,'refuel-aircraft');assert.equal(cmd.target_actor_id,tanker);assert.equal(cmd.source_snapshot_sequence,1);
     await bridge.receipt({...cmd,stage:8,reason_code:'native_setting_order_returned_check_observation'});await done;
     assert.match(JSON.stringify(refused)??'',/Receiver cannot currently accept a refuel order/);
-    const reports=live.chat.filter(l=>l.text==='read_player_report').map(l=>l.data!.result.own_units[0]);
+    const reports=live.chat.filter(l=>l.text==='read_report').map(l=>l.data!.result.own_units[0]);
     assert.deepEqual(reports.map(u=>[u.can_receive_fuel,u.available_actions.includes('refuel')]),[[true,true],[true,false]]);
     assert.equal(live.chat.filter(l=>l.text==='plan').length,1);
   }finally{await commander?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}

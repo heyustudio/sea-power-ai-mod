@@ -22,22 +22,22 @@ test('assigned sensor power uses the exact group or device choice and observes c
     const set=(setting_id:string,state:string,actor_id=actor)=>call('act',{action:{op:'set_sensor_power',actor_id,link_id:link,setting_id,state}});
     let parents=0,child=0;const refused:string[]=[];
     fake.setResponses(Array.from({length:20},()=>async(context,_,__,model)=>{
-      if(model.id===defaults.theater.model)return parents++===0?call('assign_group',{name:'Survey',actors:[actor],order:'Check the sensor power controls.'}):fauxAssistantMessage('Delegated');
+      if(model.id===defaults.theater.model)return parents++===0?call('assign_task_group',{name:'Survey',actors:[actor],order:'Check the sensor power controls.'}):fauxAssistantMessage('Delegated');
       const last=context.messages.at(-1);if(last?.role==='toolResult'&&last.isError)refused.push(JSON.stringify(last.content));
       switch(child++){
-        case 0:return call('read_player_report');
+        case 0:return call('read_report');
         case 1:return set(group,'on',other);
         case 2:return set('sensor-9','on'); // Only offered by the other unit.
         case 3:return set('sensor-0','on'); // Covered by the group, though the raw row lists on/off.
         case 4:return set('sensor-group-active-sonar','on'); // A mode switch, not a power group.
         case 5:await bridge.observation(frame(2));return set(group,'on'); // Withdrawn since last read.
         case 6:await bridge.observation(frame(3));return set(group,'on');
-        case 7:return call('read_player_report'); // Already acknowledged, same observation.
-        case 8:await bridge.observation(frame(4));return call('read_player_changes');
-        case 9:await bridge.observation(frame(5));return call('read_player_changes',{since:4});
+        case 7:return call('read_report'); // Already acknowledged, same observation.
+        case 8:await bridge.observation(frame(4));return call('read_changes');
+        case 9:await bridge.observation(frame(5));return call('read_changes',{since:4});
         case 10:return set(device,'off');
-        case 11:return call('read_player_report');
-        case 12:await bridge.observation(frame(6));return call('read_player_changes',{since:5});
+        case 11:return call('read_report');
+        case 12:await bridge.observation(frame(6));return call('read_changes',{since:5});
         default:return fauxAssistantMessage('Power observations checked.');
       }
     }));
@@ -50,10 +50,10 @@ test('assigned sensor power uses the exact group or device choice and observes c
     }
     await done;assert.equal(refused.length,5);assert.match(refused[0],/different commander/);assert.match(refused[4],/choice unavailable/);
     const logs=live.chat.filter(l=>l.thread==='Survey');assert.deepEqual(logs.filter(l=>l.text==='set_sensor_power').map(l=>[l.data?.requested.setting_id,l.data?.native_receipt.reason_code]),[[group,reason],[device,reason]]);
-    const [opening,groupReceipt,deviceReceipt]=logs.filter(l=>l.text==='read_player_report').map(l=>l.data!.result.own_units[0].sensor_power);
+    const [opening,groupReceipt,deviceReceipt]=logs.filter(l=>l.text==='read_report').map(l=>l.data!.result.own_units[0].sensor_power);
     assert.deepEqual(opening,{[group]:{label:'Optics',observed_power:'mixed',choices:both},[device]:{label:'Survey sensor',observed_power:'on',choices:both}});
     assert.equal(groupReceipt[group].observed_power,'mixed');assert.equal(deviceReceipt[device].observed_power,'on');
-    const [base,groupChange,deviceChange]=logs.filter(l=>l.text==='read_player_changes').map(l=>l.data!.result);
+    const [base,groupChange,deviceChange]=logs.filter(l=>l.text==='read_changes').map(l=>l.data!.result);
     assert.equal(base.battlefield_baseline.state.units[actor].sensor_power[group].observed_power,'mixed');
     const changed=(id:string,v:string)=>({patch:{units:{patch:{[actor]:{patch:{sensor_power:{patch:{[id]:{set:{observed_power:v}}}}}}}}}});
     assert.deepEqual(groupChange.battlefield_delta.state_changes,changed(group,'on'));assert.deepEqual(deviceChange.battlefield_delta.state_changes,changed(device,'off'));

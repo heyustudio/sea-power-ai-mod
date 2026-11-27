@@ -17,9 +17,9 @@ export const formationToolArgs=obj({action:union([
   obj({op:lit('change_station'),...unitArgs,station:stationOffset}),
   withInputChecks(obj({op:lit('reform'),...unitArgs,pattern:opt(oneOf(flightPatterns)),spacing:opt(oneOf(flightSpacings))}),
     {anyOf:[{required:['pattern']},{required:['spacing']}]}),
-  obj({op:lit('set_formation_mode'),...unitArgs,mode:oneOf(['local','follow_leader','synchronized'])}),
-  obj({op:oneOf(['detach_formation','disband_formation']),...unitArgs}),
-  obj({op:oneOf(['join_formation','merge_formation']),...unitArgs,leader_id:reportedId('Actor id of the destination formation leader.')}),
+  obj({op:lit('set_control_mode'),...unitArgs,mode:oneOf(['local','follow_leader','synchronized'])}),
+  obj({op:oneOf(['detach','disband']),...unitArgs}),
+  obj({op:oneOf(['join','merge']),...unitArgs,leader_id:reportedId('Actor id of the destination formation leader.')}),
 ])});
 
 /** Native leaders command the formation; no unit order is ever silently widened. */

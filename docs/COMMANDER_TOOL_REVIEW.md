@@ -15,15 +15,15 @@ Routine review intervals use wall time (defaults: **five minutes for Theater, tw
 
 | Tool | When to use it |
 | --- | --- |
-| `read_player_changes` | Pass the last complete report’s positive integer `snapshot_sequence` as `since`. Omit it to recover a baseline. Each conversation has its own cursor; an event-only notice is not a new baseline. |
-| `read_player_report` | Inspect the full current side picture, or select `actor_ids` and/or a `section` (`summary`, `movement`, `formation`, `deck`). Scoped reads leave the conversation’s full-report cursor alone. |
+| `read_changes` | Pass the last complete report’s positive integer `snapshot_sequence` as `since`. Omit it to recover a baseline. Each conversation has its own cursor; an event-only notice is not a new baseline. |
+| `read_report` | Inspect the full current side picture, or select `actor_ids` and/or a `section` (`summary`, `movement`, `formation`, `deck`). Scoped reads leave the conversation’s full-report cursor alone. |
 | `lookup_reference` | Read the game’s encyclopedia for nominal equipment capabilities. Use `query: { reference_id }` or `query: { name, kind? }`, with optional `section` inside `query`. |
-| `engagement_range` | Read Sea Power’s stock weapon-hover envelope for an owned `actor_id`, its fitted `weapon_id`, and a live, positioned `track_id`. Compare `estimated_contact_distance_nmi` with `min_range_nmi` and `max_range_nmi`; check `limiting_factor` and `observed_simulation_s`. This is a preview, not launch authorization. |
-| `terrain_map` | Sample a 15×15 local grid of the game’s terrain at explicit `center` coordinates. Choose `spacing_nmi` from 0.25 to 5 (default 1). Keep the whole grid below 89.5° absolute latitude. Rows run north to south, columns west to east: `.` water, `#` land, `?` unknown. Coordinates and step sizes come with the samples. |
-| `delegate_analysis` | Give a read-only worker one question. The caller continues its turn and receives the result later. The worker can use `terrain_map` and calculate detour waypoints, but cannot issue orders. |
+| `preview_engagement_range` | Read Sea Power’s stock weapon-hover envelope for an owned `actor_id`, its fitted `weapon_id`, and a live, positioned `track_id`. Compare `estimated_contact_distance_nmi` with `min_range_nmi` and `max_range_nmi`; check `limiting_factor` and `observed_simulation_s`. This is a preview, not launch authorization. |
+| `sample_terrain` | Sample a 15×15 local grid of the game’s terrain at explicit `center` coordinates. Choose `spacing_nmi` from 0.25 to 5 (default 1). Keep the whole grid below 89.5° absolute latitude. Rows run north to south, columns west to east: `.` water, `#` land, `?` unknown. Coordinates and step sizes come with the samples. |
+| `delegate_analysis` | Give a read-only worker one question. The caller continues its turn and receives the result later. The worker can use `sample_terrain` and calculate detour waypoints, but cannot issue orders. |
 | `codemode` | Run JavaScript against the current role’s tools. Analysis workers can read; commanders can also issue orders under their usual authority. |
 
-Large results from either report tool return `report_page`. Pass `next_page` as `page_token` alone to `read_player_report` until `next_page` is null, concatenate the `json_fragment` strings in order, then parse. The pages describe one snapshot; starting another explicit report read replaces the unfinished read. An incomplete read never becomes the base for a delta.
+Large results from either report tool return `report_page`. Pass `next_page` as `page_token` alone to `read_report` until `next_page` is null, concatenate the `json_fragment` strings in order, then parse. The pages describe one snapshot; starting another explicit report read replaces the unfinished read. An incomplete read never becomes the base for a delta.
 
 Owned airborne aircraft and helicopters can report `fuel_range.estimate_nmi`, Sea Power’s current range-ring estimate. `basis: remaining_range` means no recovery destination is assigned; `recovery_margin` already budgets fuel for recovery and can be negative. `unlimited` has no numeric estimate. Omitted means unavailable. This is not a guarantee of route reachability or landing.
 
@@ -138,8 +138,10 @@ Every action uses `action.op`, `action.actor_id`, and `action.link_id`. The othe
 
 | `op` | Additional fields |
 | --- | --- |
-| `engage_target` | `order`: see below. |
-| `launch_weapon` | `weapon_id` for a supported untargeted store. |
+| `attack_track` | `track_id`; Sea Power chooses the weapon. |
+| `engage_track` | `track_id`, fitted `weapon_id`, and `rounds` (1–32, or 1 for one native gun firing window). |
+| `engage_point` | `destination`, fitted point-compatible `weapon_id`, and `rounds` (same bounds). |
+| `deploy_store` | `weapon_id` for one supported untargeted expendable. |
 | `set_unit_speed` | `speed_knots`; `movement_scope: "formation"` on a leader. |
 | `set_vertical_preset` | `action`: `set_height` or `set_depth`; `preset_id`. |
 | `set_doctrine` | `value` from `doctrine_choices`: `hold`, `tight`, `free_air` (Weapons Free vs Air), or `free_air_surface` (Weapons Free vs Air and Surface). Both Free choices set native posture to Free and write a unit-level surface auto-attack override. Land units bypass that filter and do not offer `free_air`. Check `observed_doctrine` and `resolved_auto_engagement.auto_attack_surface`. |
@@ -155,21 +157,9 @@ Every action uses `action.op`, `action.actor_id`, and `action.link_id`. The othe
 | `visual_identify` | `track_id`: a current positioned track. |
 | `mark_contact` | `track_id`; `affiliation`: `friendly`, `neutral`, or `hostile`. |
 | `cancel_action` | `action`: `visual_identify` or `jam`. |
-| `launch_aircraft` | `aircraft_id`, `loadout_id`, `count` (1–16 and subject to deck availability). |
-| `launch_prepared_aircraft`, `cancel_pending_launch` | `launch_id`: exact pending group or request as advertised. |
 | `release_engagement` | `task_id`: exact owned engagement in `active_tasks`. |
 | `cease_fire` | Address one unit. Clears its attack work, including attack waypoints; stops offensive jamming and laser guidance; sets Weapons Tight. |
 | `formation_cease_fire` | Address the current native leader. Applies the stock formation stop without recall or a posture change; independently maneuvering members may continue. |
-
-Launch and pending-launch orders are Theater-only, regardless of deck kind or platform assignment. `flight_deck.commander` shows that authority separately from the platform's `commander`. `return_to_base` remains with the aircraft commander.
-
-When `action.op` is `engage_target`, `action.order` is one of:
-
-| `order.op` | Additional fields |
-| --- | --- |
-| `attack` | `track_id`; the game selects the weapon. |
-| `engage_contact` | `track_id`, `weapon_id`, `rounds` (1–32, or one window for a gun). |
-| `engage_point` | `destination`, `weapon_id`, `rounds` (same bounds; fitted point-compatible weapon). |
 
 All operations use the unit’s advertised fit and current IDs. A cease-fire order does not direct a withdrawal course or request recovery; check the resulting activity and route before retasking. A receipt is not a launch, landing, arrival, or observed setting change.
 
@@ -185,17 +175,29 @@ Put each edit inside `action` with its `op`, `actor_id`, and current `link_id`. 
 | --- | --- |
 | `change_station` | Address a surface follower with `can_change_station`. Pass `station: { bearing_deg, distance_nmi, bearing_frame }` with `bearing_deg` in `[0, 360)` and `distance_nmi` greater than 0 and at most 100. Use the inspected `bearing_frame`: `heading` rotates with the leader; `chart` stays fixed in the map's axes. The edit changes the assigned station and replaces the follower's route, preserving its height offset and following flag. |
 | `reform` | Address the flight leader. Supply `pattern`, `spacing`, or both from `reform_choices`; an omitted field keeps its current value. Spacing-only edits require a supported current pattern. Stock reform can replace every occupied follower's route and does not teleport them. |
-| `set_formation_mode` | Address the leader; `mode`: `local`, `follow_leader`, or `synchronized`. |
-| `detach_formation`, `disband_formation` | Address the member for detach or the leader for disband. Read back the membership or successor before routing. |
-| `join_formation`, `merge_formation` | Address an independent unit or the source leader, respectively, and pass destination `leader_id`. Both formations must have the same commander. |
+| `set_control_mode` | Address the leader; `mode`: `local`, `follow_leader`, or `synchronized`. |
+| `detach`, `disband` | Address the member for detach or the leader for disband. Read back the membership or successor before routing. |
+| `join`, `merge` | Address an independent unit or the source leader, respectively, and pass destination `leader_id`. Both formations must have the same commander. |
 
 `native_receipt.formation_route_effects` reports observed waypoint removals and any exact owned route displaced by the edit. Use `inspect` after a fresh observation to verify the layout and later station arrival. Use `plan` for temporary maneuvers and return to an existing station; use `act` for formation cease-fire.
+
+## `flight_deck` — order aircraft launches
+
+Theater commands every deck, including those on assigned ships. `flight_deck.commander` shows that authority separately from the platform's `commander`. Pass `action.op`, the deck's `action.actor_id`, and `action.link_id`.
+
+| `op` | Additional fields |
+| --- | --- |
+| `launch` | `aircraft_id`, `loadout_id`, and `count` (1–16 and subject to deck availability). Use `flight_deck.standby_aircraft`. |
+| `authorize_launch` | `launch_id` of a ready, held group in `flight_deck.pending_groups`. |
+| `cancel_launch` | `launch_id` of an exact cancellable request in `flight_deck.owned_pending`. |
+
+Takeoff is a separate observation. For aircraft recovery, the aircraft commander uses `plan` with `op: "return_to_base"`.
 
 ## Assignment tools
 
 | Tool | Arguments | Effect |
 | --- | --- | --- |
-| `assign_group` | `name`, optional `actors`, optional `order` | Theater only. Supply both for a new assignment. Existing groups can get a roster-only or objective-only update. A roster replaces the full list; it cannot split a native formation. |
+| `assign_task_group` | `name`, optional `actors`, optional `order` | Theater only. Supply both for a new assignment. Existing groups can get a roster-only or objective-only update. A roster replaces the full list; it cannot split a native formation. |
 | `release_units` | `actors`, `handoff` | Task commander returns units and their ongoing work to Theater. A native formation must be released whole. |
 
 `send_message` addresses a commander when a directive, request or changed commitment needs attention. Use the assignment tools to transfer authority; a message alone leaves the roster intact.

@@ -19,6 +19,9 @@ test('only automatic inputs and tools are collapsed; operator and peer messages 
   assert.equal(activity({...prompt,data:{sender:'Survey'}}),undefined);
   assert.equal(activity({...prompt,data:{sender:'Mission clock'}})?.title,'Scheduled review');
   assert.deepEqual(activity({...prompt,event:'agent_tool',text:'read_player_report'}),{title:'Theater · Read player report',context:undefined});
+  assert.deepEqual(activity({...prompt,event:'agent_tool',text:'read_report'}),{title:'Theater · Read report',context:undefined});
+  assert.equal(activity({...prompt,event:'agent_tool',text:'flight_deck',data:{actor_name:'Carrier',requested:{actor_id:'ship-1',op:'authorize_launch'}}})?.title,
+    'Carrier · Authorize prepared launch');
   assert.deepEqual(activity({...prompt,event:'agent_tool',text:'act',data:{actor_name:'Lockwood',requested:{actor_id:'ship-1',op:'visual_identify'},
     native_receipt:{stage:8,reason_code:'native_setting_order_returned_check_observation'}}}),
   {title:'Lockwood · Request visual identification',context:'Setting sent'});
@@ -26,6 +29,13 @@ test('only automatic inputs and tools are collapsed; operator and peer messages 
     assert.equal(activity({...prompt,event:'agent_tool',text:name})?.title,'Theater · Plan waypoints');
   for(const name of ['act','take_action'])
     assert.equal(activity({...prompt,event:'agent_tool',text:name})?.title,'Theater · Issue action');
+});
+
+test('replay labels distinguish the native wire forms of immediate weapon orders',async()=>{
+  const commands=[{track_id:'track-1'},{track_id:'track-1',weapon_id:'store'},
+    {weapon_id:'store',waypoints:[{latitude_deg:3,longitude_deg:5}]},{weapon_id:'store'}];
+  const trace=await indexTrace(new Blob(commands.map(body=>JSON.stringify({command:{kind:5,actor_id:'A',...body},actor_name:'Survey'})+'\n')));
+  assert.deepEqual(trace.marks.map(m=>m.label),['Attack track','Engage track','Engage point','Deploy store'].map(label=>`Survey · ${label}`));
 });
 
 test('event disclosures use recorded facts and keep unfamiliar input text intact',()=>{

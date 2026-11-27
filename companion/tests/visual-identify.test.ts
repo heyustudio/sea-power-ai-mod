@@ -25,25 +25,25 @@ test('assigned visual identification rechecks the plot fix, observes identificat
     const cancel=(actor_id=actor)=>call('act',{action:{op:'cancel_action',actor_id,link_id:link,action:'visual_identify'}});
     let parents=0,child=0;const refused:string[]=[],received:Row[]=[];
     fake.setResponses(Array.from({length:22},()=>async(context,_,__,model)=>{
-      if(model.id===defaults.theater.model)return parents++===0?call('assign_group',{name:'Survey',actors:[actor],order:'Check the visual order.'}):fauxAssistantMessage('Delegated');
+      if(model.id===defaults.theater.model)return parents++===0?call('assign_task_group',{name:'Survey',actors:[actor],order:'Check the visual order.'}):fauxAssistantMessage('Delegated');
       const last=context.messages.at(-1),text=last?.role==='toolResult'&&last.content.find(b=>b.type==='text');
       if(text){if(last.isError)refused.push(text.text);else received.push(JSON.parse(text.text));}
       switch(child++){
-        case 0:return call('read_player_report');
+        case 0:return call('read_report');
         case 1:return identify(current,peer);
         case 2:await bridge.observation(frame(2));return identify(gone);
         case 3:return identify(current); // Only a reported bearing fan remains.
         case 4:await bridge.observation(frame(3));return identify(current); // Fix restored, capability withdrawn.
         case 5:await bridge.observation(frame(4));return identify(current);
-        case 6:return call('read_player_changes');
-        case 7:await bridge.observation(frame(5));return call('read_player_report');
-        case 8:await bridge.observation(frame(6));return call('read_player_changes',{since:5});
+        case 6:return call('read_changes');
+        case 7:await bridge.observation(frame(5));return call('read_report');
+        case 8:await bridge.observation(frame(6));return call('read_changes',{since:5});
         case 9:return cancel(peer); // Cancellable but not assigned to this conversation.
         case 10:return cancel();
         case 11:await bridge.observation(frame(7));return cancel(); // No current cancellable action.
-        case 12:return call('read_player_changes',{since:6});
-        case 13:await bridge.observation(frame(8));return call('read_player_changes',{since:7});
-        case 14:return call('read_player_report');
+        case 12:return call('read_changes',{since:6});
+        case 13:await bridge.observation(frame(8));return call('read_changes',{since:7});
+        case 14:return call('read_report');
         case 15:return call('contact_info',{track_id:current});
         default:return fauxAssistantMessage('Observations checked.');
       }

@@ -22,22 +22,22 @@ test('assigned sonar mode uses group and device choices and waits for observed m
     const set=(setting_id:string,mode:string,actor_id=actor)=>call('act',{action:{op:'set_sonar_mode',actor_id,link_id:link,setting_id,mode}});
     let parents=0,child=0;const refused:string[]=[];
     fake.setResponses(Array.from({length:20},()=>async(context,_,__,model)=>{
-      if(model.id===defaults.theater.model)return parents++===0?call('assign_group',{name:'Survey',actors:[actor],order:'Check the sonar mode controls.'}):fauxAssistantMessage('Delegated');
+      if(model.id===defaults.theater.model)return parents++===0?call('assign_task_group',{name:'Survey',actors:[actor],order:'Check the sonar mode controls.'}):fauxAssistantMessage('Delegated');
       const last=context.messages.at(-1);if(last?.role==='toolResult'&&last.isError)refused.push(JSON.stringify(last.content));
       switch(child++){
-        case 0:return call('read_player_report');
+        case 0:return call('read_report');
         case 1:return set(device,'active',peer);
         case 2:return set(group,'active');
         case 3:return set(device,'on');
         case 4:return set('mode-sensor-1','passive');
         case 5:await bridge.observation(frame(2));return set(device,'active');
         case 6:await bridge.observation(frame(3));return set(group,'on');
-        case 7:return call('read_player_changes'); // Group receipt received, snapshot still unchanged.
-        case 8:await bridge.observation(frame(4));return call('read_player_changes',{since:3});
-        case 9:await bridge.observation(frame(5));return call('read_player_changes',{since:4});
+        case 7:return call('read_changes'); // Group receipt received, snapshot still unchanged.
+        case 8:await bridge.observation(frame(4));return call('read_changes',{since:3});
+        case 9:await bridge.observation(frame(5));return call('read_changes',{since:4});
         case 10:return set(device,'active');
-        case 11:return call('read_player_report');
-        case 12:await bridge.observation(frame(6));return call('read_player_changes',{since:5});
+        case 11:return call('read_report');
+        case 12:await bridge.observation(frame(6));return call('read_changes',{since:5});
         default:return fauxAssistantMessage('Mode observations checked.');
       }
     }));
@@ -50,10 +50,10 @@ test('assigned sonar mode uses group and device choices and waits for observed m
     }
     await done;assert.equal(refused.length,5);assert.match(refused[0],/different commander/);for(const r of refused.slice(1))assert.match(r,/Sonar mode choice unavailable/);
     const logs=live.chat.filter(l=>l.thread==='Survey');assert.deepEqual(logs.filter(l=>l.text==='set_sonar_mode').map(l=>[l.data?.requested.setting_id,l.data?.requested.mode,l.data?.native_receipt.reason_code]),[[group,'on',reason],[device,'active',reason]]);
-    const [opening,afterDeviceReceipt]=logs.filter(l=>l.text==='read_player_report').map(l=>l.data!.result.own_units[0].sonar_modes);
+    const [opening,afterDeviceReceipt]=logs.filter(l=>l.text==='read_report').map(l=>l.data!.result.own_units[0].sonar_modes);
     assert.deepEqual(opening,{[group]:{label:group,observed_mode:'mixed',choices:['on','off']},[device]:{label:device,observed_mode:'passive',choices:['active','passive']}});
     assert.equal(afterDeviceReceipt[device].observed_mode,'passive');
-    const [base,unchanged,groupChanged,deviceChanged]=logs.filter(l=>l.text==='read_player_changes').map(l=>l.data!.result);
+    const [base,unchanged,groupChanged,deviceChanged]=logs.filter(l=>l.text==='read_changes').map(l=>l.data!.result);
     assert.equal(base.battlefield_baseline.state.units[actor].sonar_modes[group].observed_mode,'mixed');assert.deepEqual(unchanged.battlefield_delta.state_changes,{});
     const change=(id:string,v:string)=>({patch:{units:{patch:{[actor]:{patch:{sonar_modes:{patch:{[id]:{set:{observed_mode:v}}}}}}}}}});
     assert.deepEqual(groupChanged.battlefield_delta.state_changes,change(group,'on'));assert.deepEqual(deviceChanged.battlefield_delta.state_changes,change(device,'active'));

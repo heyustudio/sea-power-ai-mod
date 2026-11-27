@@ -21,14 +21,14 @@ test('Theater cancels only the exact bridge-owned pending launch on the addresse
         {actor_id:other,kind:1,tactical_state:{native_actions:['cancel_launch'],flight_deck:{owned_pending:[request('other-deck-id')]}}}]};}
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
-    const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'}),read=()=>call('read_player_report',{});
-    const cancel=(id:string)=>call('act',{action:{op:'cancel_pending_launch',actor_id:deck,launch_id:id,link_id:link}});
+    const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'}),read=()=>call('read_report',{});
+    const cancel=(id:string)=>call('flight_deck',{action:{op:'cancel_launch',actor_id:deck,launch_id:id,link_id:link}});
     let step=0;const refused:string[]=[];
     fake.setResponses(Array.from({length:24},()=>async context=>{
       const last=context.messages.filter(m=>m.role==='toolResult').at(-1);if(last?.isError)refused.push(JSON.stringify(last.content));
       switch(step++){
         case 0:return read();
-        case 1:return call('act',{action:{op:'launch_prepared_aircraft',actor_id:deck,link_id:link,launch_id:prepared}});
+        case 1:return call('flight_deck',{action:{op:'authorize_launch',actor_id:deck,link_id:link,launch_id:prepared}});
         case 2:await bridge.observation(frame(2));return cancel(prepared); // Successfully authorizing it did not confer ownership.
         case 3:return cancel('other-deck-id');
         case 4:await bridge.observation(frame(3));return cancel(owned); // Same owned row, action withdrawn.
@@ -48,8 +48,8 @@ test('Theater cancels only the exact bridge-owned pending launch on the addresse
     const abort=await bridge.command();assert.deepEqual([abort.actor_id,abort.kind,abort.setting_id,abort.setting_value,abort.source_snapshot_sequence],[deck,7,'cancel-launch',owned,4]);
     await ack(abort,'native_setting_order_returned_check_observation');await done;
     assert.equal(refused.length,5);assert.ok(refused.slice(0,3).every(r=>/No cancellable owned pending/.test(r)));assert.match(refused[3],/Cancellation already sent/);assert.match(refused[4],/No cancellable owned pending/);
-    const logs=live.chat.filter(l=>l.thread==='Theater');const receipts=logs.filter(l=>l.text==='cancel_pending_launch');assert.equal(receipts.length,1);assert.equal(receipts[0].data?.native_receipt.command_id,abort.command_id);
-    const views=logs.filter(l=>l.text==='read_player_report').map(l=>l.data!.result);assert.deepEqual(views.map(r=>r.snapshot_sequence),[1,4,5,6]);
+    const logs=live.chat.filter(l=>l.thread==='Theater');const receipts=logs.filter(l=>l.text==='flight_deck'&&l.data?.requested.op==='cancel_launch');assert.equal(receipts.length,1);assert.equal(receipts[0].data?.native_receipt.command_id,abort.command_id);
+    const views=logs.filter(l=>l.text==='read_report').map(l=>l.data!.result);assert.deepEqual(views.map(r=>r.snapshot_sequence),[1,4,5,6]);
     assert.deepEqual(views.map(r=>r.own_units[0].flight_deck.owned_pending.find((p:Row)=>p.launch_id===owned)?.cancel_requested),[false,false,true,undefined]);
     const final=views.at(-1).own_units[0].flight_deck;assert.deepEqual(final.owned_pending.map((p:Row)=>p.launch_id),[unrelated]);assert.deepEqual(final.pending_groups.map((g:Row)=>g.launch_id),[prepared,unrelated]);
     live.close();await bridge.assertNoMoreCommandsAfterClose();

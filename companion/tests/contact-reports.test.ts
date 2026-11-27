@@ -29,17 +29,17 @@ test('commander receives same-count track updates and never retains a position f
     fake.setResponses(Array.from({length:15},()=>async(context,_,__,model)=>{
       const last=context.messages.at(-1),text=last?.role==='toolResult'&&last.content.find(b=>b.type==='text');
       if(model.id===defaults.theater.model){switch(parents++){
-        case 0:return call('read_player_report');
-        case 1:if(text)rootView=JSON.parse(text.text);return call('assign_group',{name:'Survey',actors:[observer],order:'Read the player-side plots.'});
+        case 0:return call('read_report');
+        case 1:if(text)rootView=JSON.parse(text.text);return call('assign_task_group',{name:'Survey',actors:[observer],order:'Read the player-side plots.'});
         default:return fauxAssistantMessage('Delegated');
       }}
       if(text)received.push(JSON.parse(text.text));
       switch(child++){
-        case 0:return call('read_player_changes');
+        case 0:return call('read_changes');
         case 1:await bridge.observation(frame(12,[{...bearing,age_sim_s:5},updated]));return call('contact_info',{track_id:'track-1'});
-        case 2:return call('read_player_changes',{since:11});
-        case 3:return call('read_player_report');
-        case 4:await bridge.observation(frame(13,[updated,{...bearing,track_id:'track-3'}]));return call('read_player_changes',{since:12});
+        case 2:return call('read_changes',{since:11});
+        case 3:return call('read_report');
+        case 4:await bridge.observation(frame(13,[updated,{...bearing,track_id:'track-3'}]));return call('read_changes',{since:12});
         case 5:return call('contact_info',{track_id:'track-2'});
         default:return fauxAssistantMessage('Read the updated plots.');
       }

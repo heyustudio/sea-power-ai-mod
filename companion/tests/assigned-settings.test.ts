@@ -25,19 +25,19 @@ test(`assigned ${spec.tool}: capability rechecked, receipt and observed setting 
     const select=(value:string,actor_id=actor)=>call('act',{action:{op:spec.tool,actor_id,link_id:link,[spec.arg]:value}});
     const refusals:string[]=[];let parent=0,child=0;
     fake.setResponses(Array.from({length:18},()=>async(context,_,__,model)=>{
-      if(model.id===defaults.theater.model)return parent++===0?call('assign_group',{name:'Survey',actors:[actor],order:'Check the setting.'}):fauxAssistantMessage('Delegated');
+      if(model.id===defaults.theater.model)return parent++===0?call('assign_task_group',{name:'Survey',actors:[actor],order:'Check the setting.'}):fauxAssistantMessage('Delegated');
       const last=context.messages.at(-1);if(last?.role==='toolResult'&&last.isError)refusals.push(JSON.stringify(last.content));
       switch(child++){
-        case 0:return call('read_player_report');
+        case 0:return call('read_report');
         case 1:return select(spec.requests[0],other);
         case 2:await bridge.observation(frame(2));return select(spec.requests[0]); // Withdrawn since last read.
-        case 3:return call('read_player_report');
+        case 3:return call('read_report');
         case 4:await bridge.observation(frame(3));return select(spec.requests[0]);
-        case 5:return call('read_player_report'); // Same snapshot as the receipt.
-        case 6:await bridge.observation(frame(4));return call('read_player_changes');
-        case 7:await bridge.observation(frame(5));return call('read_player_changes',{since:4});
+        case 5:return call('read_report'); // Same snapshot as the receipt.
+        case 6:await bridge.observation(frame(4));return call('read_changes');
+        case 7:await bridge.observation(frame(5));return call('read_changes',{since:4});
         case 8:return select(spec.requests[1]);
-        case 9:await bridge.observation(frame(6));return call('read_player_report');
+        case 9:await bridge.observation(frame(6));return call('read_report');
         default:return fauxAssistantMessage('Switch checked.');
       }
     }));
@@ -50,9 +50,9 @@ test(`assigned ${spec.tool}: capability rechecked, receipt and observed setting 
     }
     await done;assert.equal(refusals.length,2);assert.match(refusals[0],/different commander/);assert.match(refusals[1],/unavailable/);
     const logs=live.chat.filter(l=>l.thread==='Survey');assert.deepEqual(logs.filter(l=>l.text===spec.tool).map(l=>[l.data?.requested[spec.arg],l.data?.native_receipt.reason_code]),spec.requests.map(v=>[v,reason]));
-    const reports=logs.filter(l=>l.text==='read_player_report').map(l=>l.data!.result);
+    const reports=logs.filter(l=>l.text==='read_report').map(l=>l.data!.result);
     assert.deepEqual(reports.map(r=>[r.snapshot_sequence,r.own_units[0][canSet],r.own_units[0][observed]]),[[1,true,spec.initial],[2,false,null],[3,true,spec.initial],[6,true,spec.observations[1]]]);
-    const [base,delta]=logs.filter(l=>l.text==='read_player_changes').map(l=>l.data!.result);
+    const [base,delta]=logs.filter(l=>l.text==='read_changes').map(l=>l.data!.result);
     assert.equal(base.battlefield_baseline.state.units[actor][observed],spec.initial);
     const observedChanges={set:{[observed]:spec.observations[0]}};
     assert.deepEqual(delta.battlefield_delta.state_changes,{patch:{units:{patch:{[actor]:{

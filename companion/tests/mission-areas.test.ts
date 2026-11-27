@@ -22,13 +22,13 @@ test('a later order resolves to a published area whose moving center does not es
       const last=context.messages.at(-1),text=last?.role==='toolResult'&&last.content.find(b=>b.type==='text');
       const packet=text&&JSON.parse(text.text);if(packet)received.push(packet);
       switch(step++){
-        case 0:return call('read_player_changes');
-        case 1:await bridge.observation(frame(2));return call('read_player_report');
+        case 0:return call('read_changes');
+        case 1:await bridge.observation(frame(2));return call('read_report');
         case 2:{const order=packet.mission_reports[0].text;
           resolved=Object.entries<Row>(packet.mission_areas.by_id).find(([,area])=>area.label&&order.includes(area.label))?.[0];
-           return call('read_player_changes',{since:packet.snapshot_sequence});}
-        case 3:await bridge.observation(frame(3));return call('read_player_changes',{since:2});
-        case 4:return call('read_player_report');
+           return call('read_changes',{since:packet.snapshot_sequence});}
+        case 3:await bridge.observation(frame(3));return call('read_changes',{since:2});
+        case 4:return call('read_report');
         default:return fauxAssistantMessage('Area update read.');
       }
     }));

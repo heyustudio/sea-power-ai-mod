@@ -26,11 +26,11 @@ test('delegated station return addresses only an eligible follower and observes 
     const station=(id:string)=>call('plan',{op:'return_to_station',actor_id:id,link_id:link});
     const plan={actor_id:wing,link_id:link,legs:[{point:pt(6)}]};
     fake.setResponses(Array.from({length:16},()=>async(request,_,__,model)=>{
-      if(model.id===defaults.theater.model)return root++===0?call('assign_group',{name:'Survey',actors:[leader,wing],order:'Return the eligible follower to station.'}):fauxAssistantMessage('Delegated');
+      if(model.id===defaults.theater.model)return root++===0?call('assign_task_group',{name:'Survey',actors:[leader,wing],order:'Return the eligible follower to station.'}):fauxAssistantMessage('Delegated');
       const last=request.messages.filter(m=>m.role==='toolResult').at(-1);
       if(last?.isError)rejected.push(JSON.stringify(last.content));
       switch(child++){
-        case 0:return call('read_player_report',{});
+        case 0:return call('read_report',{});
         case 1:return station(leader); // Assigned, but not a follower, even with an inconsistent advertised flag.
         case 2:return station(peer);   // Eligible follower, but outside this assignment.
         case 3:await bridge.observation(snapshot(2,false));return station(wing); // Capability withdrawn since the group read it.

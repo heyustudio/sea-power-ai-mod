@@ -35,7 +35,7 @@ test('late enable and mid-turn disable keep the wire; Theater and Survey catch u
     const last=context.messages.at(-1),input=context.messages.findLast(m=>m.role==='user')?.content;
     const text=typeof input==='string'?input:'';
     const root=model.id===defaults.theater.model;
-    if(root&&!assigned&&text.startsWith('Scheduled review')){assigned=true;return calls('assign_group',{name:'Survey',actors:['A'],order:'Inspect the live survey.'});}
+    if(root&&!assigned&&text.startsWith('Scheduled review')){assigned=true;return calls('assign_task_group',{name:'Survey',actors:['A'],order:'Inspect the live survey.'});}
     if(text==='Start analysis')return last?.role!=='toolResult'?calls('delegate_analysis',{question:'Read the survey.'}):fauxAssistantMessage('Analysis started.');
     if(text==='Queue a note')return last?.role!=='toolResult'?calls('send_message',{to:'Survey',text:'Note for later.'}):fauxAssistantMessage('Note sent.');
     const held=text==='Read the survey.'?'Worker':text==='Hold Theater'?'Theater':!root&&!catchUp&&text.startsWith('Scheduled review')?'Survey':undefined;

@@ -21,18 +21,18 @@ test('assigned contact mark rejects a vanished track and keeps the receipt separ
     const inspect=()=>call('contact_info',{track_id:current});
     let parents=0,child=0;const refused:string[]=[],received:Row[]=[];
     fake.setResponses(Array.from({length:16},()=>async(context,_,__,model)=>{
-      if(model.id===defaults.theater.model)return parents++===0?call('assign_group',{name:'Survey',actors:[actor],order:'Check the player plot mark.'}):fauxAssistantMessage('Delegated');
+      if(model.id===defaults.theater.model)return parents++===0?call('assign_task_group',{name:'Survey',actors:[actor],order:'Check the player plot mark.'}):fauxAssistantMessage('Delegated');
       const last=context.messages.at(-1),text=last?.role==='toolResult'&&last.content.find(b=>b.type==='text');
       if(text){if(last.isError)refused.push(text.text);else received.push(JSON.parse(text.text));}
       switch(child++){
-        case 0:return call('read_player_report');
+        case 0:return call('read_report');
         case 1:return mark(current,peer);
         case 2:await bridge.observation(frame(2));return mark(gone);
         case 3:await bridge.observation(frame(3));return mark(current);
         case 4:await bridge.observation(frame(4));return mark(current);
         case 5:return inspect(); // Acknowledged, same observation.
         case 6:await bridge.observation(frame(5));return inspect();
-        case 7:await bridge.observation(frame(6));return call('read_player_changes',{since:1});
+        case 7:await bridge.observation(frame(6));return call('read_changes',{since:1});
         case 8:return inspect();
         default:return fauxAssistantMessage('Plot checked.');
       }

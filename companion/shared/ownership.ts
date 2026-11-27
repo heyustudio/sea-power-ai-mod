@@ -8,7 +8,7 @@ export function ownershipUpdate(current:Ownership,row:Row):Ownership|undefined{
   if(row.event==='commander_ownership'&&row.owners&&typeof row.owners==='object'&&!Array.isArray(row.owners))
     return Object.fromEntries(Object.entries(row.owners).filter((pair):pair is [string,string]=>typeof pair[1]==='string'));
   const d=row.data;
-  if(row.event==='agent_tool'&&row.text==='assign_group'&&d?.changed&&typeof d.name==='string'&&Array.isArray(d.actors)){
+  if(row.event==='agent_tool'&&(row.text==='assign_task_group'||row.text==='assign_group')&&d?.changed&&typeof d.name==='string'&&Array.isArray(d.actors)){
     return Object.fromEntries([...Object.entries(current).filter(([,owner])=>owner!==d.name),
       ...d.actors.filter((id:unknown)=>typeof id==='string').map((id:string)=>[id,d.name])]);
   }
@@ -19,7 +19,7 @@ export function ownershipUpdate(current:Ownership,row:Row):Ownership|undefined{
   if(row.event==='agent_prompt'&&d?.sender==='Theater'&&typeof row.text==='string'&&row.text.startsWith('{"from":"Theater","assignment":')){
     try{
       const a=JSON.parse(row.text).assignment;
-      if(Array.isArray(a?.actors))return ownershipUpdate(current,{event:'agent_tool',text:'assign_group',data:{...a,changed:true}});
+      if(Array.isArray(a?.actors))return ownershipUpdate(current,{event:'agent_tool',text:'assign_task_group',data:{...a,changed:true}});
     }catch{/* Don't infer transfers from malformed records. */}
   }
 }

@@ -282,12 +282,12 @@ test('ownership follows the playhead and dims only friendly units outside the se
   const units=[{actor_id:'a',kind:1,identity:{display_name:'Survey Ship'}},{actor_id:'b',kind:1,identity:{display_name:'Reserve Ship'}}];
   const snapshots=snapshotPlot({own_units:units,contacts:[{track_id:'u'},{track_id:'f',affiliation:1}],
     own_weapons_in_flight:[{shot_id:'w',launcher_id:'b',position:{longitude_deg:1,latitude_deg:2}}]});
-  const assign=(simulation_s:number,actors:string[])=>({event:'agent_tool',thread:'Theater',text:'assign_group',simulation_s,data:{name:'Survey',actors,changed:true}});
+  const assign=(simulation_s:number,actors:string[],text='assign_group')=>({event:'agent_tool',thread:'Theater',text,simulation_s,data:{name:'Survey',actors,changed:true}});
   const {marks,ownership}=await indexTrace(new Blob([
     {scene_generation:1,snapshot_sequence:1,simulation_s:0,own_units:units},assign(10,['a']),
     {event:'agent_tool',text:'release_units',thread:'Survey',simulation_s:15,data:{actors:['a']}},
     {event:'commander_ownership',scene_generation:1,simulation_s:20,owners:{b:'Survey'}},assign(21,['a']),
-    {scene_generation:2,snapshot_sequence:2,simulation_s:0,own_units:units},assign(5,['a']),
+    {scene_generation:2,snapshot_sequence:2,simulation_s:0,own_units:units},assign(5,['a'],'assign_task_group'),
   ].map(r=>JSON.stringify(r)+'\n')));
   const first=ownership.filter(r=>r.scene===1),ownersAt=(time:number)=>at(first,time)?.owners;
   assert.deepEqual([10,15,21,10].map(t=>focusPlots(snapshots,'Survey',ownersAt(t)).map(p=>p.dimmed)),
