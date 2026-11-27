@@ -15,14 +15,15 @@ Routine review intervals use wall time (defaults: **five minutes for Theater, tw
 
 | Tool | When to use it |
 | --- | --- |
-| `read_player_changes` | Refresh from the last battlefield report’s `snapshot_sequence`. Omit `since` to recover a baseline. Each conversation has its own cursor; an event-only notice is not a new baseline. |
+| `read_player_changes` | Pass the last complete report’s positive integer `snapshot_sequence` as `since`. Omit it to recover a baseline. Each conversation has its own cursor; an event-only notice is not a new baseline. |
 | `read_player_report` | Inspect the full current side picture, or select `actor_ids` and/or a `section` (`summary`, `movement`, `formation`, `deck`). Scoped reads leave the conversation’s full-report cursor alone. |
-| `lookup_reference` | Read the game’s encyclopedia for nominal equipment capabilities. |
+| `lookup_reference` | Read the game’s encyclopedia for nominal equipment capabilities. Use `query: { reference_id }` or `query: { name, kind? }`, with optional `section` inside `query`. |
 | `engagement_range` | Read Sea Power’s stock weapon-hover envelope for an owned `actor_id`, its fitted `weapon_id`, and a live, positioned `track_id`. Compare `estimated_contact_distance_nmi` with `min_range_nmi` and `max_range_nmi`; check `limiting_factor` and `observed_simulation_s`. This is a preview, not launch authorization. |
-| `terrain_map` | Sample a 15×15 local grid of the game’s terrain at explicit `center` coordinates. Choose `spacing_nmi` from 0.25 to 5 (default 1). Rows run north to south, columns west to east: `.` water, `#` land, `?` unknown. Coordinates and step sizes come with the samples. |
+| `terrain_map` | Sample a 15×15 local grid of the game’s terrain at explicit `center` coordinates. Choose `spacing_nmi` from 0.25 to 5 (default 1). Keep the whole grid below 89.5° absolute latitude. Rows run north to south, columns west to east: `.` water, `#` land, `?` unknown. Coordinates and step sizes come with the samples. |
 | `delegate_analysis` | Give a read-only worker one question. The caller continues its turn and receives the result later. The worker can use `terrain_map` and calculate detour waypoints, but cannot issue orders. |
+| `codemode` | Run JavaScript against the current role’s tools. Analysis workers can read; commanders can also issue orders under their usual authority. |
 
-Large results from either report tool return `report_page`. Pass `next_page` as `page_token` to `read_player_report` until `next_page` is null, concatenate the `json_fragment` strings in order, then parse. The pages describe one snapshot; starting another explicit report read replaces the unfinished read. An incomplete read never becomes the base for a delta.
+Large results from either report tool return `report_page`. Pass `next_page` as `page_token` alone to `read_player_report` until `next_page` is null, concatenate the `json_fragment` strings in order, then parse. The pages describe one snapshot; starting another explicit report read replaces the unfinished read. An incomplete read never becomes the base for a delta.
 
 Owned airborne aircraft and helicopters can report `fuel_range.estimate_nmi`, Sea Power’s current range-ring estimate. `basis: remaining_range` means no recovery destination is assigned; `recovery_margin` already budgets fuel for recovery and can be negative. `unlimited` has no numeric estimate. Omitted means unavailable. This is not a guarantee of route reachability or landing.
 
@@ -92,7 +93,7 @@ For example, `{ "op": "return_to_base", "actor_id": "actor-8", "link_id": "curre
 
 **Point forms:** `{ "latitude_deg": 14.8, "longitude_deg": 142.3 }` (optional `kind: "coordinates"`); `{ "kind": "area_center", "area_id": "area-3" }`; `{ "kind": "contact_estimate", "track_id": "track-7006" }`. These resolve to fixed points at submission; a `track_id` inside `attack` instead binds a native target.
 
-**Relative form:** `{ "reference_actor_id": "actor-4", "bearing_deg": 90, "distance_nmi": 3, "rotate_with_reference": true, "hold_station": false }`. Bearing is 0 to less than 360 degrees; distance is greater than 0 and at most 100 nmi. `hold_station: true` is final-leg only.
+**Relative form:** `{ "reference_actor_id": "actor-4", "bearing_deg": 90, "distance_nmi": 3, "rotate_with_reference": true, "hold_station": false }`. Bearing is 0 to less than 360 degrees; distance is greater than 0 and at most 100 nmi. `hold_station: true` is final-leg only. Set sensors, posture, or other arrival actions on an earlier leg before an indefinite hold.
 
 ### Single units and formations
 
@@ -176,9 +177,9 @@ All operations use the unit’s advertised fit and current IDs. A cease-fire ord
 
 ## `formation` — inspect and edit native formations
 
-Call `{ "op": "inspect", "actor_id": "actor-7" }` to read a follower's assigned station, or pass its leader to read pattern, spacing, control mode and all member stations. `snapshot_sequence` and `simulation_s` identify the observation. `following_formation` and `on_station` describe current behavior; `station` is the assignment. Geometry is omitted from scheduled commander reports, and this read leaves the report cursor alone.
+Call `{ "action": { "op": "inspect", "actor_id": "actor-7" } }` to read a follower's assigned station, or pass its leader to read pattern, spacing, control mode and all member stations. `snapshot_sequence` and `simulation_s` identify the observation. `following_formation` and `on_station` describe current behavior; `station` is the assignment. Geometry is omitted from scheduled commander reports, and this read leaves the report cursor alone.
 
-Edits address units using their current `actor_id` and `link_id`. The host supplies the exact current roster; the bridge rechecks it before applying the edit.
+Put each edit inside `action` with its `op`, `actor_id`, and current `link_id`. The host supplies the exact current roster; the bridge rechecks it before applying the edit.
 
 | `op` | Additional fields and effect |
 | --- | --- |

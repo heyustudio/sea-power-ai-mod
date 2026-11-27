@@ -1,5 +1,6 @@
-import {lit,num,obj,oneOf,opt,str,union,type Static} from '@earendil-works/pi-schema';
+import {lit,num,obj,oneOf,opt,union,type Static} from '@earendil-works/pi-schema';
 import type {Row} from '../shared/replay.ts';
+import {actorId,reportedId,unitArgs,withInputChecks} from './tool-inputs.ts';
 
 export const movementScopes=['unit','formation'] as const;
 export type MovementScope=typeof movementScopes[number];
@@ -11,15 +12,15 @@ const stationOffset=obj({bearing_deg:num({minimum:0,exclusiveMaximum:360}),dista
 export type FormationStationOffset=Static<typeof stationOffset>;
 export type FlightPattern=typeof flightPatterns[number];
 export type FlightSpacing=typeof flightSpacings[number];
-const formationEdit={actor_id:str(),link_id:str()};
-export const formationToolArgs=union([
-  obj({op:lit('inspect'),actor_id:str()}),
-  obj({op:lit('change_station'),...formationEdit,station:stationOffset}),
-  obj({op:lit('reform'),...formationEdit,pattern:opt(oneOf(flightPatterns)),spacing:opt(oneOf(flightSpacings))}),
-  obj({op:lit('set_formation_mode'),...formationEdit,mode:oneOf(['local','follow_leader','synchronized'])}),
-  obj({op:oneOf(['detach_formation','disband_formation']),...formationEdit}),
-  obj({op:oneOf(['join_formation','merge_formation']),...formationEdit,leader_id:str()}),
-]);
+export const formationToolArgs=obj({action:union([
+  obj({op:lit('inspect'),actor_id:actorId}),
+  obj({op:lit('change_station'),...unitArgs,station:stationOffset}),
+  withInputChecks(obj({op:lit('reform'),...unitArgs,pattern:opt(oneOf(flightPatterns)),spacing:opt(oneOf(flightSpacings))}),
+    {anyOf:[{required:['pattern']},{required:['spacing']}]}),
+  obj({op:lit('set_formation_mode'),...unitArgs,mode:oneOf(['local','follow_leader','synchronized'])}),
+  obj({op:oneOf(['detach_formation','disband_formation']),...unitArgs}),
+  obj({op:oneOf(['join_formation','merge_formation']),...unitArgs,leader_id:reportedId('Actor id of the destination formation leader.')}),
+])});
 
 /** Native leaders command the formation; no unit order is ever silently widened. */
 export function movementScope(unit:Row):MovementScope|null {

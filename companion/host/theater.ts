@@ -27,9 +27,10 @@ import {canRadioIdentify,radioBatchLimit,radioResult} from './radio.ts';
 import {targetOrder,storeReport,storeObservations} from './native-orders.ts';
 import {ReportCursor} from '../shared/report-delta.ts';
 import {reportedReceipt} from '../shared/feed-display.ts';
-import {ReportReads,reportSections,scopedReport} from './report-reads.ts';
+import {ReportReads,reportToolArgs,reportChangesArgs,scopedReport} from './report-reads.ts';
 import {requestDeadlineMs,withModelDeadline} from './model-deadline.ts';
-import {referenceQuery} from './reference.ts';
+import {referenceToolArgs} from './reference.ts';
+import {actorId,reportedId,trackId,unitArgs,withInputChecks} from './tool-inputs.ts';
 import {analysisPolicy,openingMarker,reviewPrompt,taskPolicy,theaterPolicy} from './commander-prompts.ts';
 import {analysisJobs,workerOwner} from './analysis-worker.ts';
 import {ReviewClock} from './review-clock.ts';
@@ -44,7 +45,9 @@ export type {ChatLine} from '../shared/chat.ts';
 type Assignment={name:string;id:ConversationId;actors:string[];order:string};
 const theaterOpeningSimS=30;
 const assignments=defineDoc<{items:Assignment[]}>({kind:'commander.assignments',version:1,scope:'conversation',history:'latest',fork:'initial',initial:()=>({items:[]}),checkpointWhen:()=>false});
-const unitArgs={actor_id:str(),link_id:str()};
+const exactEngagementId=reportedId('Exact owned engagement task_id from active_tasks.');
+const fittedWeaponId=reportedId('Fitted weapon_id from this unit’s weapons.');
+const positionedTrackId=reportedId('Track id with a current position_estimate.');
 function availableActions(u:Row,r:Row){
   const choices=(entries?:Row)=>Object.values(entries??{}).some((v:Row)=>v.choices?.length);
   const deck=r.flight_deck,stores=u.surface_weapons,budget=stores?.known&&stores.remaining_request_budget>0;
@@ -204,7 +207,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   }
   const reads=new ReportReads<ConversationId>();
   const readScopeKey=(s:Row)=>JSON.stringify([s.session_id,s.scene_generation,s.execution_profile_id]);
-  const inspect=defineTool({name:'read_player_report',description:'Inspect your side. Select actor_ids and/or a section for a scoped read without moving your report cursor. With no arguments a complete read resets your cursor. For report_page, call with page_token: next_page until null; concatenate json_fragment strings before parsing. Pages share one observation. Aircraft recovery_margin already budgets fuel for recovery.',parameters:obj({actor_ids:opt(arr(str({maxLength:64}),{minItems:1,maxItems:16,uniqueItems:true})),section:opt(oneOf(reportSections)),page_token:opt(str({maxLength:64}))}),replay:'safe',
+  const inspect=defineTool({name:'read_player_report',description:'Inspect your side. Select actor_ids and/or a section for a scoped read without moving your report cursor. With no arguments a complete read resets your cursor. For report_page, continue with page_token alone until next_page is null; concatenate json_fragment strings before parsing. Pages share one observation. Aircraft recovery_margin already budgets fuel for recovery.',parameters:reportToolArgs,replay:'safe',
     execute:({actor_ids,section,page_token},api)=>withLease(async epoch=>{const id=api.conversationId,{all,name,worker}=await readScope(id);requirePlay(epoch);const s=fresh(),key=readScopeKey(s);
       let packet:Row;
       if(page_token){if(actor_ids||section)throw Error('Use page_token alone');packet=reads.next(id,key,page_token);}
@@ -219,27 +222,29 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     // A withdrawn follow-up never became part of the recipient's picture.
     return {packet,placed:()=>{if(cursors.get(id)===previous)cursors.set(id,c);}};
   }
-  const changes=defineTool({name:'read_player_changes',description:'Use the last battlefield report’s snapshot_sequence as since. Omit since (or supply a missing base) for a baseline. Baselines and deltas key units by id. Continue report_page results with read_player_report(page_token: next_page).',parameters:obj({since:opt(num())}),replay:'safe',
+  const changes=defineTool({name:'read_player_changes',description:'Use the last complete battlefield report’s snapshot_sequence as since. Omit since (or supply a missing base) for a baseline. Baselines and deltas key units by id. Continue report_page results with read_player_report(page_token: next_page).',parameters:reportChangesArgs,replay:'safe',
     execute:({since},api)=>withLease(async epoch=>{const id=api.conversationId,{all,name,worker}=await readScope(id);requirePlay(epoch);const s=fresh(),update=prepareReport(id,s,all,since),packet=reads.start(id,readScopeKey(s),s,update.packet,update.placed);
       if(!worker)record('agent_tool','read_player_changes',{result:packet},name);return result(packet);})});
-  const inspectContact=defineTool({name:'contact_info',description:'Inspect one current track on your side by track_id: detected signatures, sensor reports and ages, uncertainty, and history. Signatures are accumulated evidence.',parameters:obj({track_id:str()}),replay:'safe',
+  const inspectContact=defineTool({name:'contact_info',description:'Inspect one current track on your side by track_id: detected signatures, sensor reports and ages, uncertainty, and history. Signatures are accumulated evidence.',parameters:obj({track_id:trackId}),replay:'safe',
      execute:async({track_id},api)=>{const {name,worker}=await readScope(api.conversationId),s=fresh();
        const c=s.contacts.find((c:Row)=>c.track_id===track_id);
        const loss=c?undefined:s.battlefield_events?.findLast((e:Row)=>e.kind==='contact_destroyed'&&e.track_id===track_id);
        const card={track_id,snapshot_sequence:s.snapshot_sequence,simulation_s:s.simulation_s,
          ...(c?{status:'ok',contact:contactInfo(c,live.contactHistory.read(s,c))}:loss?{status:'destroyed',event:loss}:{status:'track_unavailable'})};
       if(!worker)record('agent_tool','contact_info',{result:card},name);return result(card);}});
-  const lookupReference=defineTool({name:'lookup_reference',description:'Read one definition from Sea Power’s resolved in-game encyclopedia. Pass reference_id or an exact game name (optionally kind). Omit section for all available sections. For ambiguous names, choose a returned reference_id.',parameters:referenceQuery,replay:'safe',
-    execute:async(args,api)=>{const epoch=live.playEpoch,{name,worker}=await readScope(api.conversationId);requirePlay(epoch);const card=await live.referenceLookup(session,args)??{status:'reference_unavailable'};requirePlay(epoch);
-       if(!worker)record('agent_tool','lookup_reference',{args,result:card},name);return result(card);}});
+  const lookupReference=defineTool({name:'lookup_reference',description:'Read one definition from Sea Power’s resolved in-game encyclopedia. In query, pass reference_id or an exact game name (optionally kind). Omit section for all available sections. For ambiguous names, choose a returned reference_id.',parameters:referenceToolArgs,replay:'safe',
+    execute:async({query},api)=>{const epoch=live.playEpoch,{name,worker}=await readScope(api.conversationId);requirePlay(epoch);const card=await live.referenceLookup(session,query)??{status:'reference_unavailable'};requirePlay(epoch);
+       if(!worker)record('agent_tool','lookup_reference',{args:query,result:card},name);return result(card);}});
   const terrainMap=defineTool({name:'terrain_map',description:'Sample Sea Power’s terrain around center for coastal route planning. Returns 15 north-to-south rows of west-to-east samples: . water, # land, ? unknown. Pixel centers: latitude = north_latitude_deg - row * latitude_step_deg; longitude = west_longitude_deg + column * longitude_step_deg (wrap to ±180). Zero-based indices. spacing_nmi defaults to 1. Water samples do not certify clearance between samples or depth.',
-    parameters:obj({center:point,spacing_nmi:opt(num({minimum:.25,maximum:5}))}),replay:'safe',
+    parameters:obj({center:{...point,description:'Explicit coordinates. Keep the whole grid below 89.5° absolute latitude.'},
+      spacing_nmi:opt(num({minimum:.25,maximum:5,default:1,description:'Grid spacing in nautical miles.'}))}),replay:'safe',
     execute:async({center,spacing_nmi=1},api)=>{const epoch=live.playEpoch,{name,worker}=await readScope(api.conversationId);requirePlay(epoch);
+      if(Math.abs(center.latitude_deg)+7*spacing_nmi/60>=89.5)throw Error('Keep the whole terrain grid below 89.5° absolute latitude; move center or reduce spacing_nmi');
       const scene=fresh().scene_generation,card=await live.terrainMap(session,center,spacing_nmi);requirePlay(epoch);
       const map=fresh().scene_generation===scene&&card&&(card.status!=='ok'||card.scene_generation===scene)?card:{status:'terrain_unavailable'};
       if(!worker)record('agent_tool','terrain_map',{center,spacing_nmi,status:map.status},name);return result(map);}});
   const engagementRange=defineTool({name:'engagement_range',description:'Get the min and max range in nautical miles of given weapon against a current positioned track. Use an owned actor_id and that unit’s fitted weapon_id. Compare estimated_contact_distance_nmi to the envelope.',
-    parameters:obj({actor_id:str({maxLength:64}),weapon_id:str({maxLength:64}),track_id:str({maxLength:64})}),replay:'safe',
+    parameters:obj({actor_id:actorId,weapon_id:fittedWeaponId,track_id:positionedTrackId}),replay:'safe',
     execute:async(args,api)=>{const epoch=live.playEpoch,{name,worker}=await readScope(api.conversationId);requirePlay(epoch);
       const scene=fresh().scene_generation,card=await live.engagementRange(session,args.actor_id,args.weapon_id,args.track_id);requirePlay(epoch);
       const preview=fresh().scene_generation===scene&&card&&(card.status!=='ok'||card.scene_generation===scene)?card:{status:'engagement_range_unavailable'};
@@ -263,7 +268,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
       record('agent_tool',tool,{...response,actor_name:dispatch.actorName},dispatch.name);return result({...response,native_receipt:reportedReceipt(native_receipt)});
     }
   }
-  const message=defineTool({name:'send_message',description:'Wake a named commander only for a needed action, decision, or changed commitment. Do not send shared plot summaries, unchanged status, or acknowledgments.',parameters:obj({to:str(),text:str()}),replay:'unsafe',execute:async({to,text},api)=>{
+  const message=defineTool({name:'send_message',description:'Wake a named commander only for a needed action, decision, or changed commitment. Do not send shared plot summaries, unchanged status, or acknowledgments.',parameters:obj({to:str({pattern:'\\S',description:'Exact name from assignments, or Theater.'}),
+    text:str({pattern:'\\S',description:'Action, decision, or changed commitment to communicate.'})}),replay:'unsafe',execute:async({to,text},api)=>{
     const epoch=live.playEpoch;requirePlay(epoch);const {name,all}=await scope(api.conversationId);const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;if(!target||target===api.conversationId)throw Error('Unknown or self recipient');const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');const ticket=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name,epoch);record('agent_tool','send_message',{to,submission:ticket,message:text},name);return result({submitted_to:to,submission:ticket});}});
   const plan=defineTool({name:'plan',description:'Queue or revise a native route for Sea Power to execute. A route has up to eight legs. Use formation scope on a leader. Use edit with a waypoint_queue leg_id and placement before, after, or replace. A new unanchored attack-first plan replaces scenario waypoints. replace_route_id revises unstarted owned legs; release_route clears the owned route. loop repeats a navigation circuit. A sonobuoy_line includes its approach and individual drops in the leg limit. For a land refusal, native_receipt.route_land_intersection gives the leg number and first land point. Use finish: refuel on the final leg or op: refuel now with tanker_id before BingoFuel. return_to_base starts recovery and blocks new routes. Use cancel_rtb to clear advertised en-route recovery before rerouting or engaging. Set Weapons Free after cancel_rtb for self-defense. BingoFuel cannot cancel. Use return_to_station for an eligible formation follower.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>assignedOrder(api.conversationId,'plan',a,name=>{
     const s=fresh();
@@ -303,7 +309,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     try{if(!playing(epoch))return;const c=await harness.conversation(group.id,ctx);if(c)await deliver(c,group.name,text,key,'Theater',epoch,{placed});}
     catch{if(playing(epoch))record('agent_failure','Assignment was transferred, but the prompt could not be delivered',undefined,group.name);}
   }
-  const giveBack=defineTool({name:'release_units',description:'Return specified units and ongoing work to Theater; returning the last unit ends your assignment. Include the handoff here; Theater is notified.',parameters:obj({actors:arr(str(),{minItems:1}),handoff:str()}),replay:'unsafe',execute:async({actors,handoff},api)=>{
+  const giveBack=defineTool({name:'release_units',description:'Return specified units and ongoing work to Theater; returning the last unit ends your assignment. Include the handoff here; Theater is notified.',parameters:obj({actors:arr(actorId,{minItems:1,maxItems:64,uniqueItems:true,description:'Actor IDs in your current assignment. Return whole native formations.'}),handoff:str()}),replay:'unsafe',execute:async({actors,handoff},api)=>{
     const epoch=live.playEpoch;
     const {name,remaining}=await withLease(async()=>{
       const snap=fresh();const {before,after,name,remaining}=await root.commit(async tx=>{const state=await tx.doc(assignments,root.id);const before=copyRoster(state.items);const group=before.find(g=>g.id===api.conversationId);
@@ -320,7 +326,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   const registry=createRegistry();
   const rangeAvailable=live.profile?.native_settings?.some((s:Row)=>s.code==='engagement_range'&&s.known===true&&s.value==='native-hover-v1');
   const readTools=defineExtension({name:'player-read',tools:[inspect,changes,inspectContact,lookupReference,...(rangeAvailable?[engagementRange]:[]),terrainMap]});registry.install(readTools);
-  const editFormation=defineTool({name:'formation',description:'Inspect or edit one native formation. inspect reads one member’s assigned station, or the leader’s whole formation, without changing orders or the report cursor. change_station edits an eligible ship follower using its reported bearing_frame: heading rotates with the leader; chart stays fixed on the map. reform uses the flight leader’s advertised pattern and spacing choices. native_receipt.formation_route_effects identifies observed removals. Check inspect for the new assignment and on_station. Use plan to maneuver temporarily or return to an assigned station.',parameters:formationToolArgs,replay:'unsafe',execute:async(a,api)=>{
+  const editFormation=defineTool({name:'formation',description:'Inspect or edit one native formation. inspect reads one member’s assigned station, or the leader’s whole formation, without changing orders or the report cursor. change_station edits an eligible ship follower using its reported bearing_frame: heading rotates with the leader; chart stays fixed on the map. reform uses the flight leader’s advertised pattern and spacing choices. native_receipt.formation_route_effects identifies observed removals. Check inspect for the new assignment and on_station. Use plan to maneuver temporarily or return to an assigned station.',parameters:formationToolArgs,replay:'unsafe',execute:async({action:a},api)=>{
     if(a.op==='inspect')return withLease(async()=>{
       const {name}=await readScope(api.conversationId),view=inspectFormation(fresh(),a.actor_id);
       record('agent_tool','formation',{requested:a,result:view},name);return result(view);
@@ -352,20 +358,23 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
     });
   }});
   const act=defineTool({name:'act',description:'Issue one native order now. Check native_engagements before adding an engagement; a track order needs position_estimate. An engagement request can take time to align and release. Use release_engagement for one exact owned engagement. For set_doctrine, use doctrine_choices. Verify observed_doctrine and resolved_auto_engagement.auto_attack_surface. cease_fire clears the unit’s attack work, including attack waypoints, stops offensive jamming and laser guidance, and sets Weapons Tight. formation_cease_fire addresses the leader and stops the native formation attack without recall; independent members may continue. Neither orders recovery or a withdrawal course. radio_results reports the hail outcome; check the player plot for identification. Use flight_deck.commander for launch orders and pending launch cancellation. Use current IDs and advertised choices.',parameters:obj({action:union([
-    obj({op:lit('radio_identify'),...unitArgs,track_ids:arr(str(),{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),
-    obj({op:lit('mark_contact'),...unitArgs,track_id:str(),affiliation:oneOf(knownAffiliations)}),obj({op:lit('visual_identify'),...unitArgs,track_id:str()}),
+    obj({op:lit('radio_identify'),...unitArgs,track_ids:arr(trackId,{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),
+    obj({op:lit('mark_contact'),...unitArgs,track_id:trackId,affiliation:oneOf(knownAffiliations)}),obj({op:lit('visual_identify'),...unitArgs,track_id:positionedTrackId}),
     obj({op:lit('jam_point'),...unitArgs,destination:pointRef}),obj({op:lit('cancel_action'),...unitArgs,action:oneOf(['visual_identify','jam'])}),
-    obj({op:lit('set_unit_speed'),...unitArgs,speed_knots:num(),movement_scope:opt(oneOf(movementScopes))}),
-    obj({op:lit('set_vertical_preset'),...unitArgs,action:oneOf(['set_height','set_depth']),preset_id:str()}),
+    obj({op:lit('set_unit_speed'),...unitArgs,speed_knots:num(),movement_scope:opt(oneOf(movementScopes,{description:'Use the reported speed_scope.'}))}),
+    obj({op:lit('set_vertical_preset'),...unitArgs,action:oneOf(['set_height','set_depth']),preset_id:reportedId('Preset ID from this unit’s vertical_presets for the selected action.')}),
     obj({op:lit('silent_running'),...unitArgs,state:oneOf(['on','off'])}),obj({op:lit('set_doctrine'),...unitArgs,value:oneOf(doctrineValues)}),
     obj({op:lit('set_emcon'),...unitArgs,state:oneOf(emconStates)}),obj({op:lit('set_submarine_mast'),...unitArgs,action:oneOf(snorkelActions)}),
-    obj({op:lit('set_sensor_power'),...unitArgs,setting_id:str(),state:oneOf(powerStates)}),obj({op:lit('set_radar_role'),...unitArgs,role:oneOf(radarRoles),state:oneOf(powerStates)}),
-    obj({op:lit('set_sonar_mode'),...unitArgs,setting_id:str(),mode:oneOf(sonarModes)}),obj({op:lit('set_towed_array'),...unitArgs,system_id:str(),state:oneOf(arrayActions)}),
+    obj({op:lit('set_sensor_power'),...unitArgs,setting_id:reportedId('Setting ID from this unit’s sensor_power.'),state:oneOf(powerStates)}),obj({op:lit('set_radar_role'),...unitArgs,role:oneOf(radarRoles),state:oneOf(powerStates)}),
+    obj({op:lit('set_sonar_mode'),...unitArgs,setting_id:reportedId('Setting ID from this unit’s sonar_modes.'),mode:oneOf(sonarModes)}),
+    obj({op:lit('set_towed_array'),...unitArgs,system_id:reportedId('System ID from this unit’s towed_arrays.'),state:oneOf(arrayActions)}),
     obj({op:lit('set_sonobuoy_mode'),...unitArgs,mode:oneOf(sonobuoyModes)}),
-    obj({op:lit('launch_aircraft'),...unitArgs,aircraft_id:str(),loadout_id:str(),count:int({minimum:1,maximum:wireLaunchLimit})}),
-    obj({op:oneOf(['launch_prepared_aircraft','cancel_pending_launch']),...unitArgs,launch_id:str()}),
-    obj({op:lit('engage_target'),...unitArgs,order:targetOrder}),obj({op:lit('launch_weapon'),...unitArgs,weapon_id:str()}),
-    obj({op:lit('release_engagement'),...unitArgs,task_id:str()}),
+    obj({op:lit('launch_aircraft'),...unitArgs,aircraft_id:reportedId('Aircraft ID from flight_deck.standby_aircraft.'),
+      loadout_id:reportedId('Available loadout ID for the selected standby aircraft.'),count:int({minimum:1,maximum:wireLaunchLimit})}),
+    obj({op:lit('launch_prepared_aircraft'),...unitArgs,launch_id:reportedId('Exact ready launch_id from flight_deck.pending_groups.')}),
+    obj({op:lit('cancel_pending_launch'),...unitArgs,launch_id:reportedId('Exact cancellable launch_id from flight_deck.owned_pending.')}),
+    obj({op:lit('engage_target'),...unitArgs,order:targetOrder}),obj({op:lit('launch_weapon'),...unitArgs,weapon_id:fittedWeaponId}),
+    obj({op:lit('release_engagement'),...unitArgs,task_id:exactEngagementId}),
     obj({op:oneOf(['cease_fire','formation_cease_fire']),...unitArgs}),
   ])}),replay:'unsafe',execute:async({action},api)=>{
     if(action.op==='cease_fire'||action.op==='formation_cease_fire')return assignedOrder(api.conversationId,'act',action,name=>{
@@ -497,7 +506,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,pro
   });registry.install(delegation);
   const taskTools=defineExtension({name:'task-control',tools:[giveBack]});registry.install(taskTools);
   const taskExtensions=[readTools,groupTools,taskTools,delegation,contextRecovery,requestHealth];
-  const assign=defineTool({name:'assign_group',description:'Create with the full actors roster and one short order. For an existing group, actors replaces the full roster; order replaces the objective and limits. Omitted fields stay as they are. Added units transfer; removed units return to Theater. An empty roster ends the group. Existing native orders continue.',parameters:obj({name:str(),actors:opt(arr(str())),order:opt(str())}),replay:'unsafe',execute:async(args,api)=>{
+  const assign=defineTool({name:'assign_group',description:'Create with the full actors roster and one short order. For an existing group, actors replaces the full roster; order replaces the objective and limits. Omitted fields stay as they are. Added units transfer; removed units return to Theater. An empty roster ends the group. Existing native orders continue.',parameters:withInputChecks(obj({name:str({pattern:'\\S'}),actors:opt(arr(actorId,{maxItems:64,uniqueItems:true})),order:opt(str({pattern:'\\S'}))}),
+    {anyOf:[{required:['actors']},{required:['order']}]}),replay:'unsafe',execute:async(args,api)=>{
     if(api.conversationId!==root.id||args.name==='Theater'||!args.name.trim())throw Error('Invalid assignment');
     const epoch=live.playEpoch,roster=args.actors===undefined?undefined:[...new Set(args.actors)],directive=args.order?.trim();
     if((roster===undefined&&directive===undefined)||directive==='')throw Error('Supply a roster or a nonblank order');

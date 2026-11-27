@@ -174,6 +174,10 @@ public static class ContractChecks
         Check(ContractValidation.Feedback(feedback)==null,"applied needs route ownership");
         feedback.TaskId=null;
         Check(ContractValidation.Feedback(feedback)=="missing_task_identity","task identity required after admission");
+        feedback.Stage=FeedbackStage.Completed;feedback.MovementOwner=MovementOwner.Unknown;
+        feedback.ReasonCode="native_rtb_cancel_requested_check_observation";
+        Check(ContractValidation.Feedback(Read<CommandFeedback>(Write(feedback)))==null,
+            "publisher feedback validation accepts a taskless RTB cancellation receipt");
 
         var profile=new ExecutionProfileDeclaration {SchemaVersion=1,ProfileId="native-ai-execution-v0",GameAssemblySha256=new string('a',64),
             ControlledSideId="side-1",Role=ControlRole.PlayerBenchmark,Scope=ExecutionScope.WholeControlledSideExperiment,

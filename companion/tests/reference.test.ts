@@ -22,12 +22,12 @@ test('a resolved encyclopedia lookup crosses its own wire path and leaves comman
     let parent=0,child=0;
     fake.setResponses(Array.from({length:10},()=>async(_,__,___,model)=>{
       if(model.id===defaults.theater.model)switch(parent++){
-        case 0:return call('lookup_reference',{name:'Reference fixture'});
+        case 0:return call('lookup_reference',{query:{name:'Reference fixture'}});
         case 1:return call('assign_group',{name:'Survey',actors:['A'],order:'Inspect the database card.'});
         default:return fauxAssistantMessage('Done');
       }
       switch(child++){
-        case 0:return call('lookup_reference',{reference_id:'vessels:fixture',section:'sensors_ew'});
+        case 0:return call('lookup_reference',{query:{reference_id:'vessels:fixture',section:'sensors_ew'}});
         case 1:return call('read_player_changes',{since:12});
         default:return fauxAssistantMessage('Done');
       }
