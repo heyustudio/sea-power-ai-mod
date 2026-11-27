@@ -25,19 +25,19 @@ test('direct and nested scoped reads survive a large side picture; only a comple
       const m=context.messages.findLast(m=>m.role!=='system');const tool=m?.role==='toolResult'?m:undefined;
       const txt=tool?.content.flatMap(b=>b.type==='text'?[b.text]:[]).join('')??'';
       if(input==='Nested lookup'){
-        if(!tool)return action('codemode',{code:`const r=JSON.parse(await tools.read_player_report(${JSON.stringify(scope)}));return r.own_units[0].name;`});
+        if(!tool)return action('codemode',{code:`const r=JSON.parse(await tools.read_report(${JSON.stringify(scope)}));return r.own_units[0].name;`});
         assert.equal(tool.isError,false);nested=txt;return fauxAssistantMessage('Lookup complete.');
       }
       if(input.startsWith('{"job_id"'))return fauxAssistantMessage('Worker done.');
       if(input==='Delegate')return tool?fauxAssistantMessage('Delegated.'):action('delegate_analysis',{question:'Nested lookup'});
-      if(!tool)return input==='Delta'?action('read_player_changes',{since:1}):input==='Scoped'?action('read_player_report',scope):input==='Last delta'?action('read_player_changes',{since:4}):action('read_player_report');
+      if(!tool)return input==='Delta'?action('read_changes',{since:1}):input==='Scoped'?action('read_report',scope):input==='Last delta'?action('read_changes',{since:4}):action('read_report');
       const value=JSON.parse(txt);assert.ok(Buffer.byteLength(txt)<=48*1024);
       if(input==='Incomplete'){assert.equal(value.status,'report_page');assert.ok(value.next_page);}
       if(input==='Scoped'){assert.equal(value.own_units[0].name,lastName);assert.deepEqual(value.unavailable_actor_ids,['missing']);assert.equal(value.snapshot_sequence,2);}
       if(input==='Delta')assert.equal(value.battlefield_delta.base_snapshot_sequence,1);
       if(input==='Complete'){
         assert.equal(value.snapshot_sequence,4);joined+=value.json_fragment;
-        frame(5,true);if(value.next_page)return action('read_player_report',{page_token:value.next_page});
+        frame(5,true);if(value.next_page)return action('read_report',{page_token:value.next_page});
         assert.equal(JSON.parse(joined).own_units.at(-1).name,lastName);
       }
       if(input==='Last delta'){assert.equal(value.battlefield_delta.base_snapshot_sequence,4);assert.deepEqual(value.battlefield_delta.state_changes,{});}

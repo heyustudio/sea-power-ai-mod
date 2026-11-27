@@ -4,12 +4,16 @@ import {sentMessageTitle} from './chat.ts';
 const actions:Record<string,string>={
   plan:'Plan waypoints',act:'Issue action',plan_waypoints:'Plan waypoints',take_action:'Issue action',
   read_player_report:'Read player report',read_player_changes:'Read player changes',contact_info:'Inspect contact',
+  read_report:'Read report',read_changes:'Read changes',preview_engagement_range:'Preview engagement range',sample_terrain:'Sample terrain',
   assign_group:'Assign units',release_units:'Return units to Theater',engage_contact:'Engage contact',engage_estimate:'Engage estimated position',
+  assign_task_group:'Assign task group',attack_track:'Attack track',engage_track:'Engage track',
   radio_identify:'Hail contact',visual_identify:'Request visual identification',mark_contact:'Mark contact',set_unit_speed:'Set speed',
   set_speed:'Set speed',set_height:'Set altitude',set_height_preset:'Set altitude',height_preset:'Set altitude',set_depth:'Set depth',depth_preset:'Set depth',
   emcon:'Set emissions control',set_emcon:'Set emissions control',release_route:'Release route',release_owned_task:'Release task',
   jam_point:'Jam area',launch_prepared_aircraft:'Authorize prepared launch',set_doctrine:'Set doctrine',
+  launch:'Launch standby aircraft',authorize_launch:'Authorize prepared launch',cancel_launch:'Cancel pending launch',
   inspect_formation:'Inspect formation',change_station:'Change station',formation_station:'Change station',reform:'Reform flight',formation_reform:'Reform flight',
+  join:'Join formation',detach:'Detach from formation',merge:'Merge formations',disband:'Disband formation',set_control_mode:'Set formation control mode',
    cease_fire:'Cease Fire',formation_cease_fire:'Formation Cease Fire',cancel_rtb:'Cancel RTB',
 };
 export function actionLabel(id:string){const key=id.replaceAll('-','_');return actions[key]??key.replaceAll('_',' ').replace(/^./,letter=>letter.toUpperCase());}

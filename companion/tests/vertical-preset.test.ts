@@ -25,10 +25,10 @@ for(const spec of [
       const preset=(id:string)=>call('act',{action:{op:'set_vertical_preset',action:spec.action,actor_id:actor,link_id:link,preset_id:id}});
       let child=0,root=0;let rejected=false;
       fake.setResponses(Array.from({length:12},()=>async(request,_,__,model)=>{
-        if(model.id===defaults.theater.model)return root++===0?call('assign_group',{name:'Survey',actors:[actor],order:'Select a reported vertical preset.'}):fauxAssistantMessage('Delegated');
+        if(model.id===defaults.theater.model)return root++===0?call('assign_task_group',{name:'Survey',actors:[actor],order:'Select a reported vertical preset.'}):fauxAssistantMessage('Delegated');
         switch(child++){
-          case 0:return call('read_player_report',{});
-          case 1:{const unit=live.chat.find(x=>x.thread==='Survey'&&x.text==='read_player_report')?.data?.result.own_units[0];
+          case 0:return call('read_report',{});
+          case 1:{const unit=live.chat.find(x=>x.thread==='Survey'&&x.text==='read_report')?.data?.result.own_units[0];
             assert.deepEqual(unit.vertical_presets[spec.action],[spec.withdrawn,spec.valid]);assert.equal(unit[spec.measurement],spec.feet[0]);
             // Withdraw a choice after the group sees it. The other unit still offers it.
             await bridge.observation(frame(2,spec.before));return preset(spec.withdrawn.preset_id);}

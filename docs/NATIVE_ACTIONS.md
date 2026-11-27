@@ -25,7 +25,7 @@ Sources: installed assembly metadata and targeted body/caller inspection, stock 
 
 `native_events` lists observations rather than callable orders. `own_unit_destroyed` and `contact_destroyed` report native unit losses from the controlled side’s plot. `own_unit_missile_inbound` follows the stock player missile alert path; `own_unit_under_fire` follows an accepted gunfire alert, including the shared 30-second cooldown. Those warnings name only the threatened actor and wake only its task commander. Gunfire can also cue the cinematic camera independently of AI play. The bindings and routing are checked offline.
 
-[`engagement_range`](COMMANDER_TOOL_REVIEW.md#reading-the-picture) is a read-only query, not an action. It uses `ObjectBase.GetMaxEngagementRanges` and the contact-hover ring’s limiting range calculation for the fitted ammunition and a live, positioned side contact. The tool reports the envelope and distance to the plot estimate, not the target’s underlying pose or a separate sensor-detection prediction. Method bindings and authored gun, missile, torpedo, and bomb queries are verified offline.
+[`preview_engagement_range`](COMMANDER_TOOL_REVIEW.md#reading-the-picture) is a read-only query. It uses `ObjectBase.GetMaxEngagementRanges` and the contact-hover ring’s limiting range calculation for the fitted ammunition and a live, positioned side contact. The tool reports the envelope and distance to the plot estimate, not the target’s underlying pose or a separate sensor-detection prediction. Method bindings and authored gun, missile, torpedo, and bomb queries are verified offline.
 
 ## Multiplayer mod cross-check (original audit)
 

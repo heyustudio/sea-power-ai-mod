@@ -21,8 +21,8 @@ test('Theater creates a standby request from stock and cancels its observed ID',
         {actor_id:other,kind:1,tactical_state:{native_actions:['launch_aircraft'],aircraft:[stock(true,6)],flight_deck:{pending_groups:[],owned_pending:[]}}}]};}
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
-    const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'}),read=()=>call('read_player_report',{});
-    const launch=(count:number,actor_id=deck)=>call('act',{action:{op:'launch_aircraft',actor_id,link_id:link,aircraft_id:aircraft,loadout_id:fit,count}});
+    const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'}),read=()=>call('read_report',{});
+    const launch=(count:number,actor_id=deck)=>call('flight_deck',{action:{op:'launch',actor_id,link_id:link,aircraft_id:aircraft,loadout_id:fit,count}});
     let step=0;const refused:string[]=[];
     fake.setResponses(Array.from({length:18},()=>async context=>{
       const last=context.messages.filter(m=>m.role==='toolResult').at(-1);if(last?.isError)refused.push(JSON.stringify(last.content));
@@ -36,7 +36,7 @@ test('Theater creates a standby request from stock and cancels its observed ID',
         case 6:await bridge.observation(frame(4));return read();
         case 7:{const text=last?.content.find(b=>b.type==='text');assert.ok(text);
           const [request]=JSON.parse(text.text).own_units[0].flight_deck.owned_pending;
-           return call('act',{action:{op:'cancel_pending_launch',actor_id:deck,link_id:link,launch_id:request.launch_id}});}
+           return call('flight_deck',{action:{op:'cancel_launch',actor_id:deck,link_id:link,launch_id:request.launch_id}});}
         case 8:await bridge.observation(frame(5));return read();
         default:return fauxAssistantMessage('Queue checked.');
       }
@@ -53,9 +53,9 @@ test('Theater creates a standby request from stock and cancels its observed ID',
     assert.equal(owned.delete(cancel.setting_value),true);queue.splice(queue.findIndex(g=>g.launch_id===cancel.setting_value),1);
     await ack(cancel,'native_setting_order_returned_check_observation');await done;
     assert.equal(refused.length,3);assert.match(refused[0],/Unit not currently owned/);assert.match(refused[1],/unavailable/);assert.match(refused[2],/group limits/);
-    const receipt=live.chat.find(l=>l.thread==='Theater'&&l.text==='launch_aircraft')?.data?.native_receipt;
+    const receipt=live.chat.find(l=>l.thread==='Theater'&&l.text==='flight_deck'&&l.data?.requested.op==='launch')?.data?.native_receipt;
     assert.equal(receipt?.reason_code,'native_aircraft_launch_queued_not_airborne');assert.equal(receipt.launch_id,undefined);
-    const reports=live.chat.filter(l=>l.thread==='Theater'&&l.text==='read_player_report').map(l=>l.data!.result);
+    const reports=live.chat.filter(l=>l.thread==='Theater'&&l.text==='read_report').map(l=>l.data!.result);
     const decks=reports.map(r=>r.own_units[0].flight_deck);assert.deepEqual(reports.map(r=>r.snapshot_sequence),[1,3,4,5]);
     assert.deepEqual(decks[0].standby_aircraft,[stock(true,6),{...stock(true,1),aircraft_id:'utility'}]);
     assert.deepEqual(decks.map(d=>d.owned_pending.map((p:Row)=>p.launch_id)),[[],[],[id],[]]);
@@ -81,18 +81,20 @@ test('Theater controls all decks, including a delegated escort without a deck ki
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(p=>({id:p.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const act=(op:string,actor_id:string,args:Row={})=>call('act',{action:{op,actor_id,link_id:link,...args}});
-    const standby=(id:string)=>act('launch_aircraft',id,{aircraft_id:aircraft,loadout_id:'fit',count:1});
-    const ready=(id=carrier)=>act('launch_prepared_aircraft',id,{launch_id:'ready'}),cancel=()=>act('cancel_pending_launch',escort,{launch_id:'pending'});
-    const move=()=>act('set_unit_speed',carrier,{speed_knots:12});
-    const orders={Theater:[()=>call('assign_group',{name:'Screen',actors:[carrier,base,escort],order:'Command the assigned platforms.'}),move,
-      ()=>standby(escort),ready,()=>standby(base),cancel,async()=>{await bridge.observation(frame(2));return call('assign_group',{name:'Air',actors:[aircraft],order:'Check the newly airborne aircraft.'});}],
-    Screen:[()=>call('read_player_report',{}),()=>ready(escort),()=>standby(base),cancel,move,()=>standby(escort)]};
+    const deckOrder=(op:string,actor_id:string,args:Row)=>call('flight_deck',{action:{op,actor_id,link_id:link,...args}});
+    const standby=(id:string)=>deckOrder('launch',id,{aircraft_id:aircraft,loadout_id:'fit',count:1});
+    const ready=(id=carrier)=>deckOrder('authorize_launch',id,{launch_id:'ready'}),cancel=()=>deckOrder('cancel_launch',escort,{launch_id:'pending'});
+    const move=()=>call('act',{action:{op:'set_unit_speed',actor_id:carrier,link_id:link,speed_knots:12}});
+    const orders={Theater:[()=>call('assign_task_group',{name:'Screen',actors:[carrier,base,escort],order:'Command the assigned platforms.'}),move,
+      ()=>standby(escort),ready,()=>standby(base),cancel,async()=>{await bridge.observation(frame(2));return call('assign_task_group',{name:'Air',actors:[aircraft],order:'Check the newly airborne aircraft.'});}],
+    Screen:[()=>call('read_report',{}),()=>ready(escort),()=>standby(base),cancel,move,()=>standby(escort)]};
     const cursors={Theater:0,Screen:0},errors={Theater:[] as string[],Screen:[] as string[]};
+    const advertised=new Map<string,boolean>();
     fake.setResponses(Array.from({length:24},()=>async(context,_,__,model)=>{
       const last=context.messages.findLast(m=>m.role!=='system');
       if(last?.role==='user'&&typeof last.content==='string'&&last.content.includes('"name":"Air"'))return fauxAssistantMessage('Air assignment received.');
       const role=model.id===defaults.theater.model?'Theater':'Screen';
+      if(!advertised.has(role))advertised.set(role,context.messages.some(m=>m.role==='system'&&m.toolsAdded?.some(t=>t.name==='flight_deck')));
       if(last?.role==='toolResult'&&last.isError)errors[role].push(JSON.stringify(last.content));
       return await orders[role][cursors[role]++]?.()??fauxAssistantMessage('Done.');
     }));
@@ -108,9 +110,11 @@ test('Theater controls all decks, including a delegated escort without a deck ki
     await done;
     assert.deepEqual(observed.sort(),['base:launch-aircraft','carrier:launch-prepared-aircraft','carrier:speed','escort:cancel-launch','escort:launch-aircraft']);
     assert.equal(errors.Theater.length,1);assert.match(errors.Theater[0],/different commander/);
-    assert.equal(errors.Screen.length,4);assert.ok(errors.Screen.every(s=>s.includes('Theater commands all flight decks')));
-    const units=live.chat.find(l=>l.thread==='Screen'&&l.text==='read_player_report')?.data?.result.own_units;
+    assert.equal(errors.Screen.length,4);assert.ok(errors.Screen.every(s=>s.includes('Tool flight_deck is not available')));
+    assert.equal(advertised.get('Theater'),true);assert.equal(advertised.get('Screen'),false);
+    const units=live.chat.find(l=>l.thread==='Screen'&&l.text==='read_report')?.data?.result.own_units;
     assert.deepEqual(units.map((u:Row)=>[u.id,u.commander,u.flight_deck.commander]),[[carrier,'Screen','Theater'],[base,'Screen','Theater'],[escort,'Screen','Theater']]);
+    assert.ok(units.every((u:Row)=>u.available_actions.every((op:string)=>!op.includes('launch'))));
     const air=live.chat.find(l=>l.thread==='Air'&&l.event==='agent_prompt');
     assert.equal(JSON.parse(air!.text).battlefield_baseline.state.units[aircraft].commander,'Air');
     live.close();await bridge.assertNoMoreCommandsAfterClose();

@@ -19,6 +19,9 @@ test('only automatic inputs and tools are collapsed; operator and peer messages 
   assert.equal(activity({...prompt,data:{sender:'Survey'}}),undefined);
   assert.equal(activity({...prompt,data:{sender:'Mission clock'}})?.title,'Scheduled review');
   assert.deepEqual(activity({...prompt,event:'agent_tool',text:'read_player_report'}),{title:'Theater · Read player report',context:undefined});
+  assert.deepEqual(activity({...prompt,event:'agent_tool',text:'read_report'}),{title:'Theater · Read report',context:undefined});
+  assert.equal(activity({...prompt,event:'agent_tool',text:'flight_deck',data:{actor_name:'Carrier',requested:{actor_id:'ship-1',op:'authorize_launch'}}})?.title,
+    'Carrier · Authorize prepared launch');
   assert.deepEqual(activity({...prompt,event:'agent_tool',text:'act',data:{actor_name:'Lockwood',requested:{actor_id:'ship-1',op:'visual_identify'},
     native_receipt:{stage:8,reason_code:'native_setting_order_returned_check_observation'}}}),
   {title:'Lockwood · Request visual identification',context:'Setting sent'});

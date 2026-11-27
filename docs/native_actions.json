@@ -132,14 +132,14 @@
       "arguments": {"actor_id": "owned_actor", "change": "join|detach|merge", "leader_id?": "owned_destination_leader"},
       "native": {"evidence": "inspected", "members": ["SeaPower.UnitFormation.CheckFormationJoin", "SeaPower.UnitFormation.AddUnitFromMenu", "SeaPower.UnitFormation.AddUnit", "SeaPower.UnitFormation.DetachUnit", "SeaPower.UnitFormation.CleanUpStation"], "notes": "The menu path checks join eligibility before calling AddUnit, which can create a station. The menu may also propose a separate formation merge. Detaching a leader may choose a new leader; cleanup can clear waypoints. Do not use the UI helper or assume an isolated unit move."},
       "effect": "Explicitly add or remove a formation assignment, distinct from an individual route.", "observe": ["owned roster", "leader", "station and task effects"],
-      "lifecycle": "No automatic detach for a follower waypoint. Leader detach and merge can rebuild routes; re-read membership before routing the successor.", "bridge": {"operations": ["detach_formation", "join_formation", "merge_formation"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound"}, "notes": "The two sides of a join or merge must have the same commander. Join takes an independent actor; merge takes the source leader."}
+      "lifecycle": "No automatic detach for a follower waypoint. Leader detach and merge can rebuild routes; re-read membership before routing the successor.", "bridge": {"operations": ["detach", "join", "merge"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound"}, "notes": "The two sides of a join or merge must have the same commander. Join takes an independent actor; merge takes the source leader."}
     },
     {
       "id": "disband_formation", "family": "formation", "platforms": ["surface", "submarine", "fixed_wing", "helicopter"],
       "arguments": {"actor_id": "owned_formation_leader"},
       "native": {"evidence": "inspected", "members": ["SeaPower.UnitFormation.Disband"], "notes": "Native disband removes station membership and can rebuild relative follower routes."},
       "effect": "Explicitly dissolve the owned native formation.", "observe": ["native membership", "remaining routes"],
-      "lifecycle": "The companion does not disband during ordinary roster changes.", "bridge": {"operations": ["disband_formation"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound"}}
+      "lifecycle": "The companion does not disband during ordinary roster changes.", "bridge": {"operations": ["disband"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound"}}
     },
     {
       "id": "change_station", "family": "formation", "platforms": ["surface", "submarine", "fixed_wing", "helicopter"],
@@ -160,7 +160,7 @@
       "arguments": {"actor_id": "owned_formation_leader", "mode": "local|follow_leader|synchronized"},
       "native": {"evidence": "inspected", "members": ["SeaPower.UnitFormation.set_SelectedControlMode", "SeaPower.AttackAtWaypoint.AttackCalculations", "SeaPower.ObjectBase.SetWeaponStatus"], "notes": "The setter writes native mode and notifies listeners; attack and posture code consume the mode. It is not synonymous with the bridge's per-order movement_scope or a logical commander group."},
       "effect": "Native behavior mode is separate from the station pattern and logical group.", "observe": ["native mode"],
-      "lifecycle": "Immediate unit settings remain unit-scoped. Settings attached to native waypoints use stock mode-dependent behavior.", "bridge": {"operations": ["set_formation_mode"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound"}}
+      "lifecycle": "Immediate unit settings remain unit-scoped. Settings attached to native waypoints use stock mode-dependent behavior.", "bridge": {"operations": ["set_control_mode"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound"}}
     },
     {
       "id": "set_formation_pattern", "family": "formation", "platforms": ["surface", "submarine", "fixed_wing", "helicopter"],
@@ -308,7 +308,7 @@
       "native": {"evidence": "inspected", "members": ["SeaPower.EngageTask..ctor", "SeaPower.ObjectBase.AddEngageTask", "SeaPower.ObjectBase.HandleEngageTasks", "SeaPower.WeaponSystemLauncher.TorpedoRunClearsPlatform"], "notes": "Selection-free scheduler. Reuse shared request/inventory/evidence machinery; confirm mount-specific and domain-specific admission instead of widening actor kinds by assumption. Don't route Attack through UI-selected ammunition/modifiers."},
       "effect": "Submit one explicit owned inventory request against a current admitted side track.", "observe": ["admitted request", "native handoff", "ammo expenditure", "launch", "hit", "objective change"],
       "lifecycle": "Per-unit limits and exact release; native guidance continues after handoff. No guessed point for a bearing-only contact and no fabricated hostile flag prerequisite.",
-      "bridge": {"operations": ["engage_contact"], "evidence": {"surface": "live", "fixed_wing": "offline", "helicopter": "offline", "submarine": "offline", "mobile_ground": "bound", "installation": "offline"}, "notes": "Fitted owned actors share inventory and native scheduling. The submarine and fixed-site requests were exercised against authored native doubles, not live firing."}
+      "bridge": {"operations": ["engage_track"], "evidence": {"surface": "live", "fixed_wing": "offline", "helicopter": "offline", "submarine": "offline", "mobile_ground": "bound", "installation": "offline"}, "notes": "Fitted owned actors share inventory and native scheduling. The submarine and fixed-site requests were exercised against authored native doubles, not live firing."}
     },
     {
       "id": "engage_estimate", "family": "weapons", "platforms": ["surface"],
@@ -365,7 +365,7 @@
       "arguments": {"actor_id": "owned_actor", "track_id": "positioned_side_track"},
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.GetDefaultAmmunitionForEngage", "SeaPower.ObjectBase.AddEngageTask"], "notes": "A wrapper over the shared finite engagement queue using the native default selector. No action when no valid selection is returned."},
       "effect": "One finite engagement request with the native default weapon, not a general attack assignment.", "observe": ["selected owned weapon when available", "request and native effects"],
-      "lifecycle": "Shares the owning actor's engagement slot and budget.", "bridge": {"operations": ["attack"], "evidence": {"surface": "offline", "fixed_wing": "offline", "helicopter": "offline"}}
+      "lifecycle": "Shares the owning actor's engagement slot and budget.", "bridge": {"operations": ["attack_track"], "evidence": {"surface": "offline", "fixed_wing": "offline", "helicopter": "offline"}}
     },
     {
       "id": "release_engagement", "family": "weapons", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],
@@ -398,7 +398,7 @@
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.LaunchChaff", "SeaPower.WeaponSystemChaff.launchChaff", "SeaPower.ObjectBase.LaunchNoisemaker", "SeaPower.Submarine.launchNoisemaker", "SeaPower.EngageTask..ctor"], "notes": "Capability variants are exact fitted chaff mounts, noisemaker stores, and airborne sonobuoy deployment. Don't substitute a bulk chaff command for one requested store or infer compatibility for untested actors."},
       "effect": "Request one compatible untargeted expendable. For a sonobuoy at a specified point, use the point engagement variant.", "observe": ["stock debit", "spawned decoy/buoy or native effect"],
       "lifecycle": "Not held for later recall. Automatic defense remains available independently.",
-      "bridge": {"operations": ["launch_weapon"], "evidence": {"surface": "offline", "fixed_wing": "offline", "helicopter": "offline"}}
+      "bridge": {"operations": ["deploy_store"], "evidence": {"surface": "offline", "fixed_wing": "offline", "helicopter": "offline"}}
     },
     {
       "id": "set_towed_decoy", "family": "weapons", "platforms": ["surface", "submarine"],
@@ -419,7 +419,7 @@
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.FlightDeckLaunchUnit", "SeaPower.FlightDeck.createLaunchTask", "SeaPower.FlightDeck.CanLaunchVehicle"], "notes": "Use the explicit type/loadout/squadron/count overload that returns the pending task, as called by the stock wrapper. Native fit and launch conditions differ by deck type."},
       "effect": "Queue stock deck preparation and launch from standby stock, not an already prepared group.", "observe": ["positive standby stock before the report cap", "usable loadouts and largest eligible single squadron", "request receipt", "actual spawned/airborne aircraft with separate actor IDs"],
       "lifecycle": "Retain exact owned pending identity for explicit cancellation. Preparation persists across logical group changes. Do not reuse the queue receipt as an airborne actor ID.",
-      "bridge": {"operations": ["launch_aircraft"], "evidence": {"surface": "live", "installation": "offline"}, "notes": "Narvik: native queue receipt and later helicopter appeared; no exact spawn attribution, follow-up control or airfield launch proved."}
+      "bridge": {"operations": ["launch"], "evidence": {"surface": "live", "installation": "offline"}, "notes": "Narvik: native queue receipt and later helicopter appeared; no exact spawn attribution, follow-up control or airfield launch proved."}
     },
     {
       "id": "launch_prepared_aircraft", "family": "flight_deck", "platforms": ["surface", "installation"],
@@ -427,7 +427,7 @@
       "native": {"evidence": "inspected", "members": ["SeaPower.FlightDeck.get_FlightDeckTasks", "SeaPower.HandleAwaitSpawnTask.onEnter", "SeaPower.PendingLaunchTask.AllowLaunchFunc"], "notes": "Use the one-way Launch action in the ready state. Do not toggle launch permission, create another task, or replace the prepared loadout."},
       "effect": "Authorize an exact already-prepared group to enter the stock launch sequence.", "observe": ["group ID, count, native preparation phase, and loaded fit", "launch authorization", "actual airborne actor IDs"],
       "lifecycle": "Recheck ready, still held, and on the owned deck at execution. Authorization is not airborne, and does not grant cancellation rights on pre-existing tasks.",
-      "bridge": {"operations": ["launch_prepared_aircraft"], "evidence": {"surface": "live", "installation": "live"}, "notes": "Guam v4: native authorization on three shipborne SH-2F groups and three Andersen groups. At Andersen two B-52Gs, one P-3C and one E-3A became airborne. Terra issued follow-up orders to aircraft from each Andersen group. This is not a recovery or mission-result claim."}
+      "bridge": {"operations": ["authorize_launch"], "evidence": {"surface": "live", "installation": "live"}, "notes": "Guam v4: native authorization on three shipborne SH-2F groups and three Andersen groups. At Andersen two B-52Gs, one P-3C and one E-3A became airborne. Terra issued follow-up orders to aircraft from each Andersen group. This is not a recovery or mission-result claim."}
     },
     {
       "id": "return_to_base", "family": "flight_deck", "platforms": ["fixed_wing", "helicopter"],

@@ -45,7 +45,7 @@ test('a timeout places one fresh review with a queued directive; other roles and
   fake.setResponses(Array.from({length:16},()=>async(context,_,__,model)=>{
     if(model.id===defaults.subagents.model){taskCalls++;return fauxAssistantMessage('Survey current.');}
     switch(step++){
-      case 0:return fauxAssistantMessage(fauxToolCall('assign_group',{name:'Survey',actors:['B'],order:'Record water level.'}),{stopReason:'toolUse'});
+      case 0:return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'Survey',actors:['B'],order:'Record water level.'}),{stopReason:'toolUse'});
       case 1:return fauxAssistantMessage(fauxToolCall('act',{action:{op:'set_unit_speed',actor_id:'A',link_id:'link',speed_knots:8}}),{stopReason:'toolUse'});
       case 2:begin();await hold;return fauxAssistantMessage('',{stopReason:'error',errorMessage:'HTTP response headers timed out'});
       default:{const users=context.messages.filter(m=>m.role==='user').map(m=>String(m.content));instructions.push(...users.filter(t=>t==='Keep the original route.'));recoveries.push(...users.filter(t=>t.startsWith('Recovery review\n')).map(t=>JSON.parse(t.split('\n')[1])));return fauxAssistantMessage('Reconciled.');}

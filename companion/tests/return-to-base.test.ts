@@ -21,10 +21,10 @@ test('delegated aircraft requests stock recovery once and observes its own landi
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     let parents=0,child=0;const refused:string[]=[];
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const recover=(id:string)=>call('plan',{op:'return_to_base',actor_id:id,link_id:link});const read=()=>call('read_player_report',{});
+    const recover=(id:string)=>call('plan',{op:'return_to_base',actor_id:id,link_id:link});const read=()=>call('read_report',{});
     const landed=(id:string,seq:number)=>({kind:'own_aircraft_landed',actor_id:id,simulation_s:seq,sequence:seq});
     fake.setResponses(Array.from({length:18},()=>async(request,_,__,model)=>{
-      if(model.id===defaults.theater.model)return parents++===0?call('assign_group',{name:'Survey',actors:[plane],order:'Recover the survey aircraft.'}):fauxAssistantMessage('Delegated');
+      if(model.id===defaults.theater.model)return parents++===0?call('assign_task_group',{name:'Survey',actors:[plane],order:'Recover the survey aircraft.'}):fauxAssistantMessage('Delegated');
       const last=request.messages.filter(m=>m.role==='toolResult').at(-1);if(last?.isError)refused.push(JSON.stringify(last.content));
       switch(child++){
         case 0:return read();
@@ -43,7 +43,7 @@ test('delegated aircraft requests stock recovery once and observes its own landi
     assert.equal(cmd.source_snapshot_sequence,3);assert.equal(cmd.actor_id,plane);assert.equal(cmd.kind,7);assert.equal(cmd.setting_id,'return-to-base');assert.equal(cmd.setting_value,'start');
     await bridge.receipt({session_id:link,scene_generation:1,actor_id:plane,command_id:cmd.command_id,simulation_s:3,stage:8,reason_code:'native_recovery_ordered_not_landed'});await done;
     const logs=live.chat.filter(l=>l.thread==='Survey');const receipts=logs.filter(l=>l.text==='plan'&&l.data?.requested.op==='return_to_base');assert.equal(receipts.length,1);assert.equal(receipts[0].data?.native_receipt.reason_code,'native_recovery_ordered_not_landed');
-    const reports=logs.filter(l=>l.text==='read_player_report').map(l=>l.data!.result);assert.equal(reports[0].own_units[0].can_return_to_base,true);
+    const reports=logs.filter(l=>l.text==='read_report').map(l=>l.data!.result);assert.equal(reports[0].own_units[0].can_return_to_base,true);
     assert.deepEqual(reports.map(r=>[r.snapshot_sequence,r.recent_observed_landings.map((e:Row)=>e.actor_id)]),[[1,[]],[3,[]],[4,[sibling]],[5,[sibling,plane]]]);
     t.diagnostic('Unavailable destination: 0 commands. Eligible aircraft: 1 RTB receipt at snapshot 3. Absent aircraft at 4: no landing. Actor-specific landing observed at 5.');
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
@@ -68,7 +68,7 @@ test('cancel RTB requires an advertised recovery and waits for navigation to reo
   };
   fake.setResponses([
     cancel,
-    async context=>{refused(context.messages.at(-1));await bridge.observation(frame(2,'ReturnToBase',true));return call('read_player_report',{actor_ids:[actor_id],section:'movement'});},
+    async context=>{refused(context.messages.at(-1));await bridge.observation(frame(2,'ReturnToBase',true));return call('read_report',{actor_ids:[actor_id],section:'movement'});},
     cancel,
     route, // The cancel receipt doesn't reopen navigation on the still-current observation.
     async context=>{refused(context.messages.at(-1));await bridge.observation(frame(3,'Default',false,true));return route();},
@@ -81,6 +81,6 @@ test('cancel RTB requires an advertised recovery and waits for navigation to reo
   const newRoute=await bridge.command();assert.deepEqual([newRoute.route_legs,newRoute.source_snapshot_sequence],[[{point}],3]);
   await bridge.receipt({...newRoute,stage:3,task_id:'route-1',reason_code:'native_route_queued'});await done;
   assert.equal(errors.length,2);assert.match(JSON.stringify(errors[0]),/cannot currently cancel RTB/);assert.match(JSON.stringify(errors[1]),/Waypoint unavailable/);
-  const returning=live.chat.find(l=>l.text==='read_player_report')?.data?.result.own_units[0];
+  const returning=live.chat.find(l=>l.text==='read_report')?.data?.result.own_units[0];
   assert.equal(returning?.can_cancel_rtb,true);assert.equal(returning?.navigation_scope,null);
 });

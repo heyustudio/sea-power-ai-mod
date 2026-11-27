@@ -38,9 +38,9 @@ test('the commander observes deployment mode separately from planning individual
     let turns=0;
     fake.setResponses(Array.from({length:6},()=>async()=>{
       switch(turns++){
-      case 0:case 2:return call('read_player_report',{});
+      case 0:case 2:return call('read_report',{});
       case 1:return call('act',{action:{op:'set_sonobuoy_mode',actor_id:actor,link_id:link,mode:'intermittent'}});
-      case 3:await bridge.observation(frame(2,'intermittent'));return call('read_player_report',{});
+      case 3:await bridge.observation(frame(2,'intermittent'));return call('read_report',{});
       case 4:return call('plan',{actor_id:actor,link_id:link,legs:[line]});
       default:return fauxAssistantMessage('Plan queued.');
       }
@@ -54,7 +54,7 @@ test('the commander observes deployment mode separately from planning individual
     const route=await bridge.command();assert.equal(route.source_snapshot_sequence,2);
     assert.deepEqual(route.route_legs,routeCommand(frame(2,'intermittent'),{actor_id:actor,link_id:link,legs:[line]}).route_legs);
     await ack(route,10,'native_route_queued');await done;
-    const reports=live.chat.filter(l=>l.text==='read_player_report').map(l=>l.data!.result.own_units[0]);
+    const reports=live.chat.filter(l=>l.text==='read_report').map(l=>l.data!.result.own_units[0]);
     assert.deepEqual(reports.map(r=>r.observed_sonobuoy_mode),['above_layer','above_layer','intermittent']);
     assert.ok(reports[0].native_waypoint_options.sonobuoy_line&&reports[0].available_actions.includes('set_sonobuoy_mode'));
     live.close();await bridge.assertNoMoreCommandsAfterClose();

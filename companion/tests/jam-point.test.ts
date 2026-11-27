@@ -22,17 +22,17 @@ test('assigned jam_point rechecks can_jam and cancels the bridge-owned jam on th
     const cancel=(actor_id=actor)=>call('act',{action:{op:'cancel_action',actor_id,link_id:link,action:'jam'}});
     let parents=0,child=0;const refused:string[]=[],received:Row[]=[];
     fake.setResponses(Array.from({length:17},()=>async(context,_,__,model)=>{
-      if(model.id===defaults.theater.model)return parents++===0?call('assign_group',{name:'Survey',actors:[actor],order:'Check the point order.'}):fauxAssistantMessage('Delegated');
+      if(model.id===defaults.theater.model)return parents++===0?call('assign_task_group',{name:'Survey',actors:[actor],order:'Check the point order.'}):fauxAssistantMessage('Delegated');
       const last=context.messages.at(-1),text=last?.role==='toolResult'&&last.content.find(b=>b.type==='text');
       if(text){if(last.isError)refused.push(text.text);else received.push(JSON.parse(text.text));}
       switch(child++){
-        case 0:return call('read_player_report');
+        case 0:return call('read_report');
         case 1:return request(area,peer);
         case 2:await bridge.observation(frame(2));return request({kind:'coordinates',...center(1)}); // Capability withdrawn since the last read.
-        case 3:return call('read_player_report');
+        case 3:return call('read_report');
         case 4:await bridge.observation(frame(3));return request({kind:'contact_estimate',track_id:'track-1'});
         case 5:return request(area);
-        case 6:await bridge.observation(frame(4));return call('read_player_report');
+        case 6:await bridge.observation(frame(4));return call('read_report');
         case 7:return cancel(peer);
         case 8:return cancel();
         case 9:await bridge.observation(frame(5));return cancel();

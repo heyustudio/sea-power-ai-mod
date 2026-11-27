@@ -23,12 +23,12 @@ test('a resolved encyclopedia lookup crosses its own wire path and leaves comman
     fake.setResponses(Array.from({length:10},()=>async(_,__,___,model)=>{
       if(model.id===defaults.theater.model)switch(parent++){
         case 0:return call('lookup_reference',{query:{name:'Reference fixture'}});
-        case 1:return call('assign_group',{name:'Survey',actors:['A'],order:'Inspect the database card.'});
+        case 1:return call('assign_task_group',{name:'Survey',actors:['A'],order:'Inspect the database card.'});
         default:return fauxAssistantMessage('Done');
       }
       switch(child++){
         case 0:return call('lookup_reference',{query:{reference_id:'vessels:fixture',section:'sensors_ew'}});
-        case 1:return call('read_player_changes',{since:12});
+        case 1:return call('read_changes',{since:12});
         default:return fauxAssistantMessage('Done');
       }
     }));
@@ -46,7 +46,7 @@ test('a resolved encyclopedia lookup crosses its own wire path and leaves comman
     assert.deepEqual(lookups.map(l=>l.thread),['Theater','Survey']);
     assert.deepEqual(lookups[0].data?.result,card);
     assert.deepEqual(lookups[1].data?.result,{status:'reference_unavailable'});
-    assert.equal(live.chat.find(l=>l.text==='read_player_changes')?.data?.result.battlefield_delta.base_snapshot_sequence,12);
+    assert.equal(live.chat.find(l=>l.text==='read_changes')?.data?.result.battlefield_delta.base_snapshot_sequence,12);
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });
 
@@ -60,7 +60,7 @@ test('the commander gets stock hover range through the read-only side link',{tim
     await bridge.observation(snapshot);live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const args={actor_id:'A',weapon_id:'weapon-2',track_id:'track-7001'};
-    fake.setResponses([fauxAssistantMessage(fauxToolCall('engagement_range',args),{stopReason:'toolUse'}),fauxAssistantMessage('Done')]);
+    fake.setResponses([fauxAssistantMessage(fauxToolCall('preview_engagement_range',args),{stopReason:'toolUse'}),fauxAssistantMessage('Done')]);
     theater=await openTheater(live,dir,models,'faux',defaults,live.state.session!);
     const done=new Promise<void>(ok=>{function reply(row:ChatLine){if(row.event==='agent_reply'){live.off('chat',reply);ok();}}live.on('chat',reply);});
     await theater.send('Check the fitted gun against that track.','check-range');
@@ -68,6 +68,6 @@ test('the commander gets stock hover range through the read-only side link',{tim
     assert.deepEqual(request,{range_actor_id:'A',range_weapon_id:'weapon-2',range_track_id:'track-7001',scene_generation:1});
     const card={status:'ok',scene_generation:1,observed_simulation_s:12.3,estimated_contact_distance_nmi:8,max_range_nmi:9,min_range_nmi:1,limiting_factor:'terrain'};
     bridge.referenceAnswer({request_id,...card});await done;
-    assert.deepEqual(live.chat.find(l=>l.text==='engagement_range')?.data,{args,result:card});
+    assert.deepEqual(live.chat.find(l=>l.text==='preview_engagement_range')?.data,{args,result:card});
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });

@@ -43,25 +43,25 @@ test('both commanders can launch read-only analysis and keep taking turns before
         const output=tool?.content.flatMap(b=>b.type==='text'?[b.text]:[]).join('')??'';
         if(text.startsWith('Worker question ')){
           assert.equal(model.id,defaults.subagents.model);
-           assert.deepEqual(tools,['codemode','contact_info','lookup_reference','read_player_changes','read_player_report','terrain_map']);
+           assert.deepEqual(tools,['codemode','contact_info','lookup_reference','read_changes','read_report','sample_terrain']);
           await hold;
-          if(!tool)return call('codemode',{code:"const r = JSON.parse(await tools.read_player_report({})); return r.snapshot_sequence * 7;"});
+          if(!tool)return call('codemode',{code:"const r = JSON.parse(await tools.read_report({})); return r.snapshot_sequence * 7;"});
           assert.equal(tool.isError,false,output);
           (workerEvidence[text]??=[]).push(output);
           if(text.endsWith('C')&&tool.toolName==='codemode')return call('lookup_reference',{query:{name:'Survey craft'}});
-          if(text.endsWith('C')&&tool.toolName==='lookup_reference')return call('terrain_map',{center});
+          if(text.endsWith('C')&&tool.toolName==='lookup_reference')return call('sample_terrain',{center});
           return fauxAssistantMessage(`${text} finished using snapshot 2.`);
         }
         if(text.includes('job_id')&&text.includes('result'))return fauxAssistantMessage('Analysis received.');
         if(text==='Begin analysis fixture'){
-          if(!tool)return call('read_player_report');
-          if(tool.toolName==='read_player_report')return call('assign_group',{name:'Survey',actors:['survey-unit'],order:'Check the survey data.'});
-          if(tool.toolName==='assign_group')return fauxAssistantMessage([delegate('Worker question A'),delegate('Worker question B')],{stopReason:'toolUse'});
+          if(!tool)return call('read_report');
+          if(tool.toolName==='read_report')return call('assign_task_group',{name:'Survey',actors:['survey-unit'],order:'Check the survey data.'});
+          if(tool.toolName==='assign_task_group')return fauxAssistantMessage([delegate('Worker question A'),delegate('Worker question B')],{stopReason:'toolUse'});
           return fauxAssistantMessage('Theater kept working.');
         }
         if(text==='New operator turn'){busy();await busyTurn;return fauxAssistantMessage('Operator turn complete.');}
         if(text==='Check cursor'){
-          if(!tool)return call('read_player_changes',{since:1});
+          if(!tool)return call('read_changes',{since:1});
           assert.equal(JSON.parse(output).battlefield_delta.base_snapshot_sequence,1);
           return fauxAssistantMessage('Theater cursor intact.');
         }

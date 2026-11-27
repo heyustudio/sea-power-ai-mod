@@ -25,22 +25,22 @@ test(`assigned ${spec.id} rechecks the fitted choice and observes both changes a
     const set=(state:string,actor_id=actor)=>call('act',{action:{op:spec.tool,actor_id,link_id:link,...(spec.id==='snorkel'?{action:state}:{state})}});
     let parents=0,child=0;const refused:string[]=[];
     fake.setResponses(Array.from({length:20},()=>async(context,_,__,model)=>{
-      if(model.id===defaults.theater.model)return parents++===0?call('assign_group',{name:'Survey',actors:[actor],order:`Check the ${spec.label} setting.`}):fauxAssistantMessage('Delegated');
+      if(model.id===defaults.theater.model)return parents++===0?call('assign_task_group',{name:'Survey',actors:[actor],order:`Check the ${spec.label} setting.`}):fauxAssistantMessage('Delegated');
       const last=context.messages.at(-1);if(last?.role==='toolResult'&&last.isError)refused.push(JSON.stringify(last.content));
       switch(child++){
-        case 0:return call('read_player_report');
+        case 0:return call('read_report');
         case 1:return set(first,other);
         case 2:await bridge.observation(frame(2));return set(first); // Setting absent on the assigned unit.
-        case 3:return call('read_player_report');
+        case 3:return call('read_report');
         case 4:await bridge.observation(frame(3));return set(first); // Setting restored, but the first choice is withdrawn.
-        case 5:return call('read_player_report');
+        case 5:return call('read_report');
         case 6:await bridge.observation(frame(4));return set(first);
-        case 7:return call('read_player_report'); // Receipt does not update the snapshot.
-        case 8:await bridge.observation(frame(5));return call('read_player_changes');
-        case 9:await bridge.observation(frame(6));return call('read_player_changes',{since:5});
+        case 7:return call('read_report'); // Receipt does not update the snapshot.
+        case 8:await bridge.observation(frame(5));return call('read_changes');
+        case 9:await bridge.observation(frame(6));return call('read_changes',{since:5});
         case 10:return set(second);
-        case 11:return call('read_player_report'); // Second receipt, still the previous observation.
-        case 12:await bridge.observation(frame(7));return call('read_player_report');
+        case 11:return call('read_report'); // Second receipt, still the previous observation.
+        case 12:await bridge.observation(frame(7));return call('read_report');
         default:return fauxAssistantMessage('Setting checked.');
       }
     }));
@@ -53,10 +53,10 @@ test(`assigned ${spec.id} rechecks the fitted choice and observes both changes a
     }
     await done;assert.equal(refused.length,3);assert.match(refused[0],/different commander/);for(const r of refused.slice(1))assert.match(r,new RegExp(spec.id+' choice unavailable','i'));
     const logs=live.chat.filter(l=>l.thread==='Survey');assert.deepEqual(logs.filter(l=>l.text===spec.tool).map(l=>[l.data?.requested[spec.id==='snorkel'?'action':'state'],l.data?.native_receipt.reason_code]),[[first,reason],[second,reason]]);
-    const reports=logs.filter(l=>l.text==='read_player_report').map(l=>l.data!.result);
+    const reports=logs.filter(l=>l.text==='read_report').map(l=>l.data!.result);
     const observed=`observed_${spec.id}`;
     assert.deepEqual(reports.map(r=>[r.snapshot_sequence,r.own_units[0][spec.id+'_choices'],r.own_units[0][observed]]),[[1,spec.choices,spec.before],[2,[],null],[3,[second],spec.before],[4,spec.choices,spec.before],[6,spec.choices,spec.after],[7,spec.choices,spec.before]]);
-    const [base,delta]=logs.filter(l=>l.text==='read_player_changes').map(l=>l.data!.result);assert.equal(base.battlefield_baseline.state.units[actor][observed],spec.before);
+    const [base,delta]=logs.filter(l=>l.text==='read_changes').map(l=>l.data!.result);assert.equal(base.battlefield_baseline.state.units[actor][observed],spec.before);
     assert.deepEqual(delta.battlefield_delta.state_changes,{patch:{units:{patch:{[actor]:{set:{[observed]:spec.after}}}}}});
     live.close();await bridge.assertNoMoreCommandsAfterClose();
     t.diagnostic(`Unassigned unit, missing ${spec.id}, and withdrawn ${first}: 0 commands. ${first} acknowledged at 4; observed ${spec.before} at 5, ${spec.after} at 6. ${second} acknowledged at 6; observed ${spec.before} at 7.`);

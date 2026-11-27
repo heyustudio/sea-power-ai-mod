@@ -20,7 +20,7 @@ test('Theater authorizes one exact ready group; a later takeoff names the deck a
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     let step=0;const refused:string[]=[];
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const authorize=(actor_id=deck,launch_id=id)=>call('act',{action:{op:'launch_prepared_aircraft',actor_id,launch_id,link_id:link}});const read=()=>call('read_player_report',{});
+    const authorize=(actor_id=deck,launch_id=id)=>call('flight_deck',{action:{op:'authorize_launch',actor_id,launch_id,link_id:link}});const read=()=>call('read_report',{});
     fake.setResponses(Array.from({length:20},()=>async request=>{
       const last=request.messages.filter(m=>m.role==='toolResult').at(-1);if(last?.isError)refused.push(JSON.stringify(last.content));
       switch(step++){
@@ -43,8 +43,8 @@ test('Theater authorizes one exact ready group; a later takeoff names the deck a
     for(const key of ['aircraft_id','aircraft_count','loadout_id','target_task_id'])assert.equal(cmd[key],undefined);
     await bridge.receipt({session_id:link,scene_generation:1,actor_id:deck,command_id:cmd.command_id,simulation_s:3,stage:8,reason_code:'native_prepared_launch_authorized_not_airborne'});await done;
     assert.equal(refused.length,4);assert.match(refused[3],/already sent/);
-    const logs=live.chat.filter(l=>l.thread==='Theater');const receipts=logs.filter(l=>l.text==='launch_prepared_aircraft');assert.equal(receipts.length,1);assert.equal(receipts[0].data?.native_receipt.reason_code,'native_prepared_launch_authorized_not_airborne');
-    const reports=logs.filter(l=>l.text==='read_player_report').map(l=>l.data!.result);assert.deepEqual(reports[0].own_units[0].flight_deck.pending_groups.map((g:Row)=>[g.launch_id,g.phase,g.launch_allowed]),[[id,'ready',false]]);
+    const logs=live.chat.filter(l=>l.thread==='Theater');const receipts=logs.filter(l=>l.text==='flight_deck'&&l.data?.requested.op==='authorize_launch');assert.equal(receipts.length,1);assert.equal(receipts[0].data?.native_receipt.reason_code,'native_prepared_launch_authorized_not_airborne');
+    const reports=logs.filter(l=>l.text==='read_report').map(l=>l.data!.result);assert.deepEqual(reports[0].own_units[0].flight_deck.pending_groups.map((g:Row)=>[g.launch_id,g.phase,g.launch_allowed]),[[id,'ready',false]]);
     const peer={actor_id:'another-plane',deck_actor_id:other,sequence:4,simulation_s:4};
     assert.deepEqual(reports.map(r=>[r.snapshot_sequence,r.recent_observed_takeoffs]),[[1,[]],[3,[]],[4,[peer]],[5,[peer,{actor_id:'survey-plane',deck_actor_id:deck,sequence:5,simulation_s:5}]]]);
     t.diagnostic('Unready group: 0 commands. Ready group: 1 exact authorization at snapshot 3; duplicate refused. Peer takeoff at 4; requested deck + airborne aircraft observed at 5.');

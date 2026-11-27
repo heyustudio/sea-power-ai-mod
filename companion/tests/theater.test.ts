@@ -12,7 +12,7 @@ test('both Theaters can use identical actor handles without sharing orders, repo
   const calls:string[]=[];
   fake.setResponses(Array.from({length:8},()=>context=>{
     calls.push(JSON.stringify(context.messages.filter(m=>m.role==='system')));
-    return context.messages.at(-1)?.role==='user' ? fauxAssistantMessage(fauxToolCall('read_player_report',{}),{stopReason:'toolUse'}) : fauxAssistantMessage('Done');
+    return context.messages.at(-1)?.role==='user' ? fauxAssistantMessage(fauxToolCall('read_report',{}),{stopReason:'toolUse'}) : fauxAssistantMessage('Done');
   }));
   const configure=(live:LiveSession,label:string)=>{
     live.state={phase:'live',title:label,briefing:`${label} opening`,description:'',session:label};live.playEnabled=true;
@@ -24,7 +24,7 @@ test('both Theaters can use identical actor handles without sharing orders, repo
     const review=async(live:LiveSession,agent:typeof a,label:string)=>{
       const done=new Promise<void>(resolve=>{const listening=(line:ChatLine)=>{if(line.event==='agent_reply'){live.off('chat',listening);resolve();}};live.on('chat',listening);});
       await agent.send(`Inspect ${label}`,`operator-${label}`);await done;
-      assert.equal(live.chat.find(l=>l.text==='read_player_report')?.data?.result.own_units[0].name,`${label} ship`);
+      assert.equal(live.chat.find(l=>l.text==='read_report')?.data?.result.own_units[0].name,`${label} ship`);
       assert.equal(live.chat.filter(l=>l.event==='agent_reply').length,1);
     };
     await Promise.all([review(blue,a,'Blue'),review(red,b,'Red')]);
@@ -51,13 +51,13 @@ test('a delegated Pi group inherits a native route and sees all units without ga
   let step=0,parent=0;faux.setResponses(Array.from({length:16},()=> (context,_,__,model)=>{
     roleInputs.set(model.id,JSON.stringify(context.messages.filter(m=>m.role==='system')));
     if(model.id===defaults.theater.model)switch(parent++){
-       case 0:return calls('assign_group',{name:'Survey',actors:['A'],order:'Check own speed'});
-       case 1:return calls('assign_group',{name:'Survey',actors:['A'],order:'Check own speed'});
+       case 0:return calls('assign_task_group',{name:'Survey',actors:['A'],order:'Check own speed'});
+       case 1:return calls('assign_task_group',{name:'Survey',actors:['A'],order:'Check own speed'});
        case 2:return speed({speed_knots:11});
       default:return fauxAssistantMessage('Assignment issued');
     }
     switch(step++){
-      case 0:return calls('read_player_report',{});
+      case 0:return calls('read_report',{});
        case 1:return speed({actor_id:'B',speed_knots:7});
        case 2:return speed({link_id:'wire-old',speed_knots:9});
        case 3:return speed({speed_knots:9});
@@ -96,9 +96,9 @@ test('a delegated Pi group inherits a native route and sees all units without ga
     assert.match(taskInstructions,/Theater commands every flight deck\. You may ask Theater for air support if needed/);
     assert.match(taskInstructions,/Use release_units to return units you no longer need to Theater/);
     assert.doesNotMatch(theaterInstructions,/Use release_units to return units/);
-    assert.deepEqual(live.chat.filter(l=>l.text==='assign_group').map(l=>l.data?.changed),[true,false]);
+    assert.deepEqual(live.chat.filter(l=>l.text==='assign_task_group').map(l=>l.data?.changed),[true,false]);
     assert.equal(live.chat.filter(l=>l.thread==='Survey'&&l.event==='agent_prompt').length,1);
-    assert.deepEqual(writes,['A']);const inspected=live.chat.find(x=>x.thread==='Survey'&&x.text==='read_player_report'),units=inspected?.data?.result.own_units;
+    assert.deepEqual(writes,['A']);const inspected=live.chat.find(x=>x.thread==='Survey'&&x.text==='read_report'),units=inspected?.data?.result.own_units;
     assert.deepEqual(units.map((u:{id:string;commander:string})=>[u.id,u.commander]),[['A','Survey'],['B','Theater']]);
      assert.deepEqual(units[0].queued_waypoints,[stock]);assert.deepEqual(units[0].native_route,nativeRoute);
     assert.ok(units[0].available_actions.includes('set_unit_speed'));
@@ -116,12 +116,12 @@ test('roster handoffs and order revisions update independently',{timeout:10000},
   const ownership:Row[]=[];live.on('ownership',owners=>ownership.push(owners));
   const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
   const commands=[
-    fauxToolCall('assign_group',{name:'Survey',actors:['A','B'],order:'Survey the northern passage.'}),
-    fauxToolCall('assign_group',{name:'Screen',actors:['C'],order:'Guard the convoy.'}),
-    fauxToolCall('assign_group',{name:'Screen',actors:['C','B']}),
-    fauxToolCall('assign_group',{name:'Screen',order:'Escort the convoy to port.'}),
-    fauxToolCall('assign_group',{name:'New',actors:['A']}),
-    fauxToolCall('read_player_report',{}),
+    fauxToolCall('assign_task_group',{name:'Survey',actors:['A','B'],order:'Survey the northern passage.'}),
+    fauxToolCall('assign_task_group',{name:'Screen',actors:['C'],order:'Guard the convoy.'}),
+    fauxToolCall('assign_task_group',{name:'Screen',actors:['C','B']}),
+    fauxToolCall('assign_task_group',{name:'Screen',order:'Escort the convoy to port.'}),
+    fauxToolCall('assign_task_group',{name:'New',actors:['A']}),
+    fauxToolCall('read_report',{}),
   ];
   let step=0,rejected=false;fake.setResponses(Array.from({length:18},()=> (context,_,__,model)=>{
     const last=context.messages.at(-1);
@@ -148,7 +148,7 @@ test('roster handoffs and order revisions update independently',{timeout:10000},
     assert.deepEqual(await run('Change objective','Screen'),{Screen:{name:'Screen',order:'Escort the convoy to port.'}});
     await run('Reject missing order');assert.equal(rejected,true);
     await run('Inspect assignments');
-    assert.deepEqual(live.chat.find(l=>l.text==='read_player_report')?.data?.result.assignments,{
+    assert.deepEqual(live.chat.find(l=>l.text==='read_report')?.data?.result.assignments,{
       Survey:{actors:['A'],order:'Survey the northern passage.'},Screen:{actors:['C','B'],order:'Escort the convoy to port.'},
     });
     assert.deepEqual(ownership,[{},{A:'Survey',B:'Survey'},{A:'Survey',B:'Survey',C:'Screen'},{A:'Survey',C:'Screen',B:'Screen'}]);
@@ -184,7 +184,7 @@ test('Theater and task reviews follow separate match profile intervals',async()=
   const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
   let assigned=false;fake.setResponses(Array.from({length:6},()=>()=>{
     if(assigned)return fauxAssistantMessage('Review complete.');assigned=true;
-    return fauxAssistantMessage(fauxToolCall('assign_group',{name:'Survey',actors:['A'],order:'Inspect current plan.'}),{stopReason:'toolUse'});
+    return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'Survey',actors:['A'],order:'Inspect current plan.'}),{stopReason:'toolUse'});
   }));
   const settings=structuredClone(defaults);settings.theater.reviewIntervalSeconds=45;settings.subagents.reviewIntervalSeconds=20;
   const nextReply=(thread:string)=>new Promise<void>((ok,fail)=>{
@@ -259,7 +259,7 @@ test('after a failed summarization, local compaction lets the commander recover 
     ({messages})=>{
       const text=JSON.stringify(messages);assert.match(text,/Local context recovery/);assert.match(text,/Survey North pier/);
       assert.match(text,/Recent review\./);assert.doesNotMatch(text,/Older plot data\./);
-      return fauxAssistantMessage(fauxToolCall('read_player_changes',{}),{stopReason:'toolUse'});
+      return fauxAssistantMessage(fauxToolCall('read_changes',{}),{stopReason:'toolUse'});
     },
     ({messages})=>{
       assert.match(JSON.stringify(messages.at(-1)),/battlefield_baseline/);
@@ -279,7 +279,7 @@ test('after a failed summarization, local compaction lets the commander recover 
     live.snapshot={...live.snapshot,simulation_s:20,snapshot_sequence:20};
     assert.equal((await exchange('Review now.','recover','agent_reply')).text,'Context recovered.');
     assert.equal(fake.state.callCount,4);
-    const baseline=live.chat.find(l=>l.text==='read_player_changes')?.data?.result.battlefield_baseline;
+    const baseline=live.chat.find(l=>l.text==='read_changes')?.data?.result.battlefield_baseline;
     assert.equal(baseline.snapshot_sequence,20);assert.deepEqual(baseline.state.units.A.queued_waypoints,[{latitude_deg:50,longitude_deg:5}]);
     assert.equal(live.chat.filter(l=>l.data?.reason==='local_context_recovery').length,1);
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
@@ -303,7 +303,7 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
   const roleInputs=new Map<string,string>();
   fake.setResponses(Array.from({length:12},()=>async(context,_,__,model)=>{
     roleInputs.set(model.id,JSON.stringify(context.messages.filter(m=>m.role==='system')));
-    if(model.id===defaults.theater.model&&theaterTurns++===0)return fauxAssistantMessage(fauxToolCall('assign_group',{name:'Survey',actors:['A'],order:'Survey.'}),{stopReason:'toolUse'});
+    if(model.id===defaults.theater.model&&theaterTurns++===0)return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'Survey',actors:['A'],order:'Survey.'}),{stopReason:'toolUse'});
     if(model.id===defaults.subagents.model&&taskTurns++===0){startTask();await busy;}
     return fauxAssistantMessage('Reviewed.');
   }));
@@ -370,7 +370,7 @@ test('an early-warning contact batch wakes the assigned unit commander with plot
   const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
   let opening=true;
   fake.setResponses(Array.from({length:6},()=> (_context,_,__,model)=>{
-    if(model.id===defaults.theater.model&&opening){opening=false;return fauxAssistantMessage(fauxToolCall('assign_group',{name:'Transit',actors:['ship'],order:'Transit.'}),{stopReason:'toolUse'});}
+    if(model.id===defaults.theater.model&&opening){opening=false;return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'Transit',actors:['ship'],order:'Transit.'}),{stopReason:'toolUse'});}
     return fauxAssistantMessage('Reviewed.');
   }));
   const nextReply=(thread:string)=>new Promise<void>((ok,fail)=>{
@@ -413,7 +413,7 @@ test('a two-part group reply streams to its own panel row and settles once',{tim
     tokenSize:{min:4,max:4},tokensPerSecond:16});models.setProvider(fake.provider);
   const first='Survey standing.',answer=first+' Orders checked.';let root=0;
   fake.setResponses(Array.from({length:3},()=> (_request,_,__,model)=>model.id===defaults.theater.model?
-    root++===0?fauxAssistantMessage(fauxToolCall('assign_group',{name:'Survey',actors:['A'],order:'Report.'}),{stopReason:'toolUse'}):fauxAssistantMessage('Delegated.'):
+    root++===0?fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'Survey',actors:['A'],order:'Report.'}),{stopReason:'toolUse'}):fauxAssistantMessage('Delegated.'):
     fauxAssistantMessage(answer)));
   let panel:ChatLine[]=[];const events:ChatLine[]=[];
   live.on('chat',(l:ChatLine)=>{events.push(l);panel=updateChat(panel,l);});

@@ -23,10 +23,10 @@ test('a later published order reaches the theater once per changed report list a
       const last=context.messages.at(-1),text=last?.role==='toolResult'&&last.content.find(b=>b.type==='text');
       if(text)packets.push(JSON.parse(text.text));
       switch(step++){
-        case 0:return call('read_player_changes');
-        case 1:await bridge.observation(frame(2));return call('read_player_changes',{since:1});
-        case 2:return call('read_player_report');
-        case 3:await bridge.observation(frame(3));return call('read_player_changes',{since:2});
+        case 0:return call('read_changes');
+        case 1:await bridge.observation(frame(2));return call('read_changes',{since:1});
+        case 2:return call('read_report');
+        case 3:await bridge.observation(frame(3));return call('read_changes',{since:2});
         default:return fauxAssistantMessage('Review complete.');
       }
     }));
