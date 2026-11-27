@@ -22,10 +22,12 @@ internal sealed class CompanionPreview
     private string? written;
     private long nextHeartbeat;
     internal readonly CompanionBriefings Briefings;
+    internal readonly CompanionAutoExit AutoExit;
 
-    internal CompanionPreview(Assembly game,string directory,Action beforeUnload,Action afterUnload,Func<bool> playerAi)
+    internal CompanionPreview(Assembly game,string directory,Action beforeUnload,Action afterUnload,Func<bool> playerAi,Func<bool> autoExit)
     {
         this.directory=directory;this.beforeUnload=beforeUnload;this.afterUnload=afterUnload;Briefings=new CompanionBriefings(playerAi);
+        AutoExit=new CompanionAutoExit(autoExit);
         mission=game.GetType("SeapowerUI.ViewModels.Mission",true)!;
         title=AccessTools.Property(mission,"Name");description=AccessTools.Property(mission,"Description");file=AccessTools.Property(mission,"FileName");
         var menu=game.GetType("SeapowerUI.ViewModels.ScenarioMenuViewModel",true)!;
@@ -42,9 +44,10 @@ internal sealed class CompanionPreview
         harmony.Patch(unload,prefix:new HarmonyMethod(typeof(CompanionPreview),nameof(BeforeUnload)));
         harmony.Patch(unloaded,postfix:new HarmonyMethod(typeof(CompanionPreview),nameof(AfterUnload)));
         Briefings.Start(harmony);
+        AutoExit.Start(harmony);
         ScenarioWaypoints.Start(harmony);
     }
-    internal void Stop(){if(started){Briefings.Stop();current=null;harmony.UnpatchSelf();}}
+    internal void Stop(){if(started){Briefings.Stop();AutoExit.Stop();current=null;harmony.UnpatchSelf();}}
     private static void Selection(object? __0)=>current?.Read(__0,"selected");
     private static void Briefing(object? __0)=>current?.Read(__0,"briefing");
     private static void BeforeUnload(){if(current is {} p){p.Briefings.Clear();p.beforeUnload();}}

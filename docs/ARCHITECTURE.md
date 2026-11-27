@@ -14,11 +14,11 @@ Sea Power under Proton  ↔  C# bridge  ↔  local TypeScript host  ↔  browser
 
 ## Pauses and mission messages
 
-A scored victory or defeat keeps the recording and side links open. On **Continue**, the existing commanders receive the resumed picture. `IsSavingAllowed` gates initial attachment; once attached, the same side, plot and monotonic clock retain the session. `BeginAcceptedExit` and `DoUnload` stop command processing before teardown. A replaced scene or side still invalidates the link.
+By default, a scored victory or defeat keeps the recording and side links open. On **Continue**, the existing commanders receive the resumed picture. With **Auto-exit on completion** enabled, the bridge uses the native victory/defeat status or the scored automatic debrief, confirms the debrief’s return command and quits Unity after the native return finishes. A manual debrief or scene change alone does not trigger a quit. `IsSavingAllowed` gates initial attachment; once attached, the same side, plot and monotonic clock retain the session. `BeginAcceptedExit` and `DoUnload` stop command processing before teardown. A replaced scene or side still invalidates the link.
 
 The bridge publishes the pause edge on each attached side. While the clock and scene are unchanged, it skips the full observation and serialization. A new report, native event, applied command, local input or changed clock can refresh the picture. The transport worker continues to handle disconnects, stop requests and reference answers without new snapshots.
 
-The host and bridge check the live revision in the discovery ticket before either side attaches. The player link supplies the current **Player commanders** toggle as soon as it authenticates, before the first live observation. On build 261116 the relevant UI paths are:
+The host and bridge check the live revision in the discovery ticket before either side attaches. The player link supplies the independent **Player commanders** and **Auto-exit on completion** settings as soon as it authenticates, before the first live observation. On build 261116 the relevant UI paths are:
 
 | Native path | What the bridge does |
 |---|---|

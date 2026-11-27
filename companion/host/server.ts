@@ -42,7 +42,7 @@ const scenarios=new ScenarioCatalog(game),launch=new ScenarioLauncher(game,live)
 const cinema=new Cinematic(live,data);await cinema.start();
 const models=companionModels(),providers=providerActions(models),library=await profileLibrary(data);
 const playPath=resolve(data,'play-mode.json');
-try{live.playEnabled=JSON.parse(await readFile(playPath,'utf8'))?.enabled===true;}
+try{const saved=JSON.parse(await readFile(playPath,'utf8'));live.playEnabled=saved?.enabled===true;live.autoExitOnCompletion=saved?.autoExitOnCompletion===true;}
 catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')live.playEnabled=true;else console.warn('Could not read saved play mode; live AI is disabled.');}
 const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.geojson':'application/geo+json','.json':'application/json','.svg':'image/svg+xml','.woff2':'font/woff2'};
 const playMode=(side=live)=>({enabled:side.playEnabled,epoch:side.playEpoch});
@@ -172,8 +172,9 @@ const listener=createServer(async(req,res)=>{
       }
       streamSide(live,playerLosses);streamSide(opposing,opponentLosses,'opponent_');
       const film=()=>send('cinematic',cinema.display());cinema.on('display',film);film();
+      const autoExit=()=>send('auto_exit',{enabled:live.autoExitOnCompletion});live.on('auto_exit',autoExit);autoExit();
       const scenario=()=>send('scenario_launch',launch.state??null);launch.on('state',scenario);scenario();
-      res.on('close',()=>{launch.off('state',scenario);cinema.off('display',film);});return;
+      res.on('close',()=>{launch.off('state',scenario);cinema.off('display',film);live.off('auto_exit',autoExit);});return;
     }
     if(url.pathname==='/api/theater/prompt'&&req.method==='POST'){
       if((req.headers.origin&&req.headers.origin!==`http://${host}`)||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403).end();return;}
@@ -192,8 +193,11 @@ const listener=createServer(async(req,res)=>{
         else if(e instanceof CommanderConfigError)res.writeHead(409).end(e.message);
         else res.writeHead(503).end('Theater unavailable');}return;
     }
-    if(url.pathname==='/api/play'&&req.method==='PUT'){
-      if((req.headers.origin&&req.headers.origin!==`http://${host}`)||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403).end();return;}
+    const changingAutoExit=url.pathname==='/api/auto-exit';
+    if((url.pathname==='/api/play'||changingAutoExit)&&req.method==='PUT'){
+      const checkOrigin=changingAutoExit||req.headers.origin!==undefined;
+      if((checkOrigin&&req.headers.origin!==`http://${host}`)||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403).end();return;}
+      if(changingAutoExit&&side===opposing){res.writeHead(400).end('Auto-exit is a game setting');return;}
       let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>(side===opposing?24576:128)){res.writeHead(413).end();return;}}
       let value;try{value=JSON.parse(raw);}catch{res.writeHead(400).end();return;}if(typeof value?.enabled!=='boolean'){res.writeHead(400).end();return;}
       if(side===opposing){
@@ -201,8 +205,11 @@ const listener=createServer(async(req,res)=>{
         json(playMode(opposing));return;
       }
       const save=playWrites.then(async()=>{
-        await mkdir(data,{recursive:true,mode:0o700});const tmp=playPath+'.'+crypto.randomUUID();await writeFile(tmp,JSON.stringify({enabled:value.enabled}),{mode:0o600});await rename(tmp,playPath);
-        live.playEnabled=value.enabled;return playMode();
+        const prefs={enabled:live.playEnabled,autoExitOnCompletion:live.autoExitOnCompletion};
+        if(changingAutoExit)prefs.autoExitOnCompletion=value.enabled;else prefs.enabled=value.enabled;
+        await mkdir(data,{recursive:true,mode:0o700});const tmp=playPath+'.'+crypto.randomUUID();await writeFile(tmp,JSON.stringify(prefs),{mode:0o600});await rename(tmp,playPath);
+        if(changingAutoExit){live.autoExitOnCompletion=prefs.autoExitOnCompletion;return {enabled:live.autoExitOnCompletion};}
+        live.playEnabled=prefs.enabled;return playMode();
       });playWrites=save.then(()=>{},()=>{});json(await save);return;
     }
     if(req.method==='GET'&&url.pathname==='/api/matches'){json(await listRecordings(resolve(data,'matches')));return;}
@@ -221,7 +228,7 @@ const listener=createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':replay[2]?'application/octet-stream':'application/x-ndjson','Content-Length':source.size,'Cache-Control':'no-store'});
       const stream=createReadStream(source.file,{end:source.size-1});res.on('close',()=>stream.destroy());stream.on('error',()=>res.destroy());stream.pipe(res);return;
     }
-    if(url.pathname==='/api/settings'&&req.method==='GET'){json({playEnabled:live.playEnabled,canLaunchGame:process.platform==='linux'});return;}
+    if(url.pathname==='/api/settings'&&req.method==='GET'){json({playEnabled:live.playEnabled,autoExitOnCompletion:live.autoExitOnCompletion,canLaunchGame:process.platform==='linux'});return;}
     if(url.pathname==='/api/commanders'||url.pathname==='/api/providers'){
       const catalog=url.pathname==='/api/providers';
       if(req.method==='GET'){json(catalog?await providerCatalog(models):{library:library.value,warning:library.warning,current:{player:playerCommander.current,opponent:opponentCommander.current}});return;}

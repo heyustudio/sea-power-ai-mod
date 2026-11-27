@@ -26,7 +26,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
     private readonly SurfaceCommandBroker broker;
     private readonly Func<long> milliseconds;
     private readonly Action<ReferenceRequest>? onReference;
-    private readonly Action<bool>? onPlayerMode;
+    private readonly Action<bool,bool>? onPlayerMode;
     private readonly bool hasTerrainMap,hasEngagementRange;
     private WireMessage? blocked;
     private ObservationEnvelope? last;
@@ -36,7 +36,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
     public bool TransportStopped=>disposed;
     // Blocking host/probe worker wait only; never call from Unity callbacks.
     public bool WaitForCommand(int milliseconds)=>client.WaitForCommand(milliseconds);
-    public SurfaceBridgePublisher(int port,byte[] key,SurfaceCommandBroker broker,Func<long> monotonicMilliseconds,Action<ReferenceRequest>? onReference=null,bool hasTerrainMap=false,bool hasEngagementRange=false,Action<bool>? onPlayerMode=null)
+    public SurfaceBridgePublisher(int port,byte[] key,SurfaceCommandBroker broker,Func<long> monotonicMilliseconds,Action<ReferenceRequest>? onReference=null,bool hasTerrainMap=false,bool hasEngagementRange=false,Action<bool,bool>? onPlayerMode=null)
     {
         this.broker=broker;milliseconds=monotonicMilliseconds;this.onReference=onReference;this.hasTerrainMap=hasTerrainMap;this.hasEngagementRange=hasEngagementRange;
         this.onPlayerMode=onPlayerMode;client=new LoopbackClient(port,key);client.Start();
@@ -64,9 +64,9 @@ public sealed class SurfaceBridgePublisher : IDisposable
         {
             if (command!.Kind==WireKind.PlayerMode)
             {
-                var mode=command.CopyPayload()[0];
-                if(onPlayerMode==null || (mode!='0' && mode!='1'))throw new InvalidDataException("unexpected_player_mode");
-                onPlayerMode(mode=='1');
+                int flags=command.CopyPayload()[0]-'0';
+                if(onPlayerMode==null || flags<0 || flags>3)throw new InvalidDataException("unexpected_player_mode");
+                onPlayerMode((flags&1)!=0,(flags&2)!=0);
             }
             else if (command.Kind==WireKind.ReferenceRequest)
             {

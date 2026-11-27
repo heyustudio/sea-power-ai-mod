@@ -27,5 +27,6 @@ export async function receiveBridge(onFrame:(kind:number,row:Row)=>void,onClose:
     const body=Buffer.from(JSON.stringify(row));if(body.length>limit)throw Error('Bridge request exceeds wire format');
     const frame=Buffer.allocUnsafe(5+body.length);frame.writeUInt32BE(1+body.length);frame[4]=kind;body.copy(frame,5);socket.write(frame);
   }
-  return {port:addr.port,key,close,get authenticated(){return authenticated&&!closed;},sendCommand:(row:Row)=>send(3,row,16384),sendReference:(row:Row)=>send(6,row,1024),sendPlayerMode:(enabled:boolean)=>send(8,enabled?1:0,1)};
+  return {port:addr.port,key,close,get authenticated(){return authenticated&&!closed;},sendCommand:(row:Row)=>send(3,row,16384),sendReference:(row:Row)=>send(6,row,1024),
+    sendPlayerMode:(commander:boolean,autoExit:boolean)=>send(8,(commander?1:0)|(autoExit?2:0),1)};
 }
