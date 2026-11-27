@@ -52,6 +52,15 @@ internal static class NativeRouteChecks
         Check(string.Join(",",ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(s)).BattlefieldEvents![0].WaypointActions!)=="surface_radar,posture" &&
             nav.PlannedCompletionActions(Task(3),false)==null,"waypoint completion tags round-trip, excluding leg-start speed and plain arrivals");
         s=Capture();
+        var replace=SurfaceCommandBrokerChecks.Command(s,"replace-under-native-steering");replace.Waypoints=null;
+        replace.MovementScope=MovementScope.Formation;replace.FormationRoster=new[]{leader,member};replace.TargetTaskId=accepted.TaskId;
+        replace.AnchorLegId=s.OwnUnits[0].WaypointQueue![4].LegId;replace.Placement="replace";
+        replace.RouteLegs=new[]{new NativeRouteLeg{Point=point}};
+        old.status=NodeCanvas.Framework.Status.Running;ship.CommandPosition=new SeaPower.GeoPosition(30,40);
+        var guarded=Apply(replace);
+        Check(guarded.Stage==FeedbackStage.Rejected&&guarded.ReasonCode=="native_active_leg_not_editable"&&ship._userRoot.DeleteCalls==0&&
+            ship._userRoot.outConnections.Count==5,"blocked replacement reports the active waypoint before staging any work: "+guarded.ReasonCode);
+        old.status=NodeCanvas.Framework.Status.Resting;ship.CommandPosition=null;
         var cancel=SurfaceCommandBrokerChecks.Command(s,"release-before-native-steering");cancel.Kind=CommandKind.CancelOwnTask;
         cancel.Waypoints=null;cancel.NavigationPolicy=NavigationPolicy.Unspecified;cancel.TargetTaskId=accepted.TaskId;
         approach.status=NodeCanvas.Framework.Status.Running;
@@ -97,11 +106,32 @@ internal static class NativeRouteChecks
         nav.IsScenarioWaypoint=_=>false;
         Check(Apply(finish).ReasonCode=="existing_route_requires_anchor"&&ReferenceEquals(Task(0),old),"unanchored replacement cannot remove an unrelated manual route");
         nav.IsScenarioWaypoint=t=>ReferenceEquals(t,old);finish.CommandId="replace-scenario";
-        var previousQueue=Capture().OwnUnits[0].WaypointQueue!;
         ship._userRoot.ThrowAfterAdd=true;Check(Apply(finish).Stage==FeedbackStage.Rejected&&ship._userRoot.outConnections.Count==1&&ReferenceEquals(Task(0),old),"failed native factory preserves the inherited route");
-        ship._userRoot.ThrowAfterAdd=false;finish.CommandId="replace-scenario-retry";
+        ship._userRoot.ThrowAfterAdd=false;
+
+        var remaining=new SeaPower.GoToWaypointTask {_baseObject=ship};remaining._waypointGeoPos.value=new SeaPower.GeoPosition(31,40);
+        remaining._setCourse.value=remaining._setTurn.value=remaining._toCurrentPosition.value=false;ship._userRoot.AddTaskNow(remaining);
+        nav.IsScenarioWaypoint=t=>ReferenceEquals(t,old)||ReferenceEquals(t,remaining);
+        var stock=Capture();var remainingId=stock.OwnUnits[0].WaypointQueue![0].LegId;
+        finish.CommandId="partial-scenario-replacement";finish.SourceSnapshotSequence=stock.SnapshotSequence;
+        ship._userRoot.ThrowAfterDeleting=old;
+        var partial=Apply(finish);
+        string? error=ContractValidation.Feedback(partial);
+        Check(error==null,"publisher accepts feedback for partial scenario replacement: "+error);
+        partial=ContractJson.Decode<CommandFeedback>(ContractJson.Encode(partial));
+        Check(partial.Stage==FeedbackStage.Interrupted && partial.ReasonCode=="native_route_partially_replaced" && partial.TaskId==null &&
+             partial.WaypointQueue is {Length:1} && partial.WaypointQueue[0].LegId==remainingId && partial.WaypointQueue[0].Source=="scenario" &&
+             ship._userRoot.outConnections.Count==1 && ReferenceEquals(Task(0),remaining) && nav.Inspect(leader).TaskId=="",
+             "report the observed stock change after rolling back new tasks, without claiming an owned route");
+        int deletes=ship._userRoot.DeleteCalls;
+        var duplicate=broker.Submit(ContractJson.Encode(finish),wall-7);
+        Check(duplicate.Stage==FeedbackStage.Interrupted && !broker.ApplyNext(wall-6) && ship._userRoot.DeleteCalls==deletes,
+             "duplicate replays the partial receipt without another native deletion");
+
+        ship._userRoot.ThrowAfterDeleting=null;finish.CommandId="replace-scenario-retry";
+        var fresh=Capture();finish.SourceSnapshotSequence=fresh.SnapshotSequence;
         var queuedFinish=Apply(finish);var auto=(SeaPower.AttackAtWaypoint)Task(0);var continuation=Task(1);
-        Check(queuedFinish.WaypointQueue?.Length==2&&queuedFinish.WaypointQueue[0].Source=="commander"&&previousQueue[0].Source=="scenario","attack-first plan replaces the scenario route");
+        Check(queuedFinish.WaypointQueue?.Length==2&&queuedFinish.WaypointQueue[0].Source=="commander","attack-first plan replaces the remaining scenario route after a fresh observation");
         auto._isEngageTriggered=true;
         Check(nav.ObservePlannedWaypointFinish(auto,false)==queuedFinish.TaskId && !auto.FormationAttack,"single unit supports native attack; the native trigger is not ordinary arrival");
         ship._userRoot.outConnections.RemoveAt(0);
@@ -250,7 +280,10 @@ internal static class NativeRouteChecks
         CommandFeedback Apply(CommandEnvelope command)
         {
             var queued=broker.Submit(ContractJson.Encode(command),wall-9);if(queued.Stage==FeedbackStage.Rejected)return queued;
-            Check(broker.ApplyNext(wall-8)&&broker.TryTakeFeedback(out _),"cease fire command applied");
+            Check(broker.ApplyNext(wall-8),"cease fire command applied");
+            Check(broker.TryTakeFeedback(out var receipt),"cease fire fixture received native feedback");
+            string? error=ContractValidation.Feedback(receipt);
+            Check(error==null,"publisher accepts feedback for "+command.CommandId+": "+error);
             return broker.Submit(ContractJson.Encode(command),wall-7);
         }
         var s=Capture();string leader=s.OwnUnits[0].ActorId,member=s.OwnUnits[1].ActorId;

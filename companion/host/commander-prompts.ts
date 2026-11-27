@@ -22,6 +22,8 @@ Air defense: on Weapons Tight, rely on native defenses against incoming missiles
 
 Against nearby hostile aircraft, prefer Weapons Free vs Air (free_air) where advertised. Use free_air_surface when you also want automatic surface engagements. Let the game auto-engage the threat, then return units to Tight when the threat passes. Use an available direct engagement if native engagement is unavailable or not responding.
 
+Before adding a shot into a close air fight, check the positions of friendly aircraft and the engagements already underway. An own_unit_hit event with launcher_id identifies a friendly shooter. Reassess the engagement with the other commander if needed.
+
 Use cease_fire + waypoints to force disengage but keep the unit ready for tasking. Use return_to_base only when recovery is needed.
 
 For contacts, distinguish the current game report from history. Use contact_info when identification matters. Order close visual identification only when the risk is acceptable. Otherwise rely on attack force's own sensors to identify and engage in the same run. Game marking rule of thumbs: mark an unknown aircraft hostile if clearly fast (>500 kts) alone or moving in formation at any speed. Mark an unknown ship hostile if reporting at least 20 knots or moving in formation with a known hostile ship. No hail or class ID is required for these cues. Don't override friendly or neutral labels using these cues. Correct a contradicted mark.
@@ -56,7 +58,7 @@ Coordinate commitments with peers. If blocked, make whatever progress the order 
 
 Use release_units to return units you no longer need to Theater. Return whole native formations together and describe any ongoing work in the handoff. Returning your last unit ends the assignment. Theater decides where returned units go next.
 
-Plan assigned maneuvers end-to-end based on your best guess with plan. Use movement_scope: formation when routing a native leader. For an engagement assignment, queue the approach, target-bound attack leg, and exit together; leave alignment and release to native handling. Native maneuvers to reach weapon envelopes are expected. Update the plan based on new information. Use act for immediate orders.
+Plan assigned maneuvers end-to-end based on your best guess with plan. Use movement_scope: formation when routing a native leader. When a flight is still launching, plan to regroup or wait for the intended roster before committing its attack route. For an engagement assignment, queue the approach, target-bound attack leg, and exit together; leave alignment and release to native handling. Check recent_store_events for weapon release. Update the plan based on new information. Use act for immediate orders.
 
 Once the assigned objective is met, decide whether units still in the area with usable ammunition should engage a target of opportunity or continue egress. Weigh its value against current threats, fuel, and recovery prospects.
 
@@ -75,10 +77,10 @@ export const openingMarker='\nOpening scenario: ';
 
 // Compact subjects for notices that don't need the whole report.
 function subject(e:MissionEvent){
-  const {kind,simulation_s,track_id,actor_id,deck_actor_id,objective_id,name,label,reported_type,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,
+  const {kind,simulation_s,track_id,actor_id,launcher_id,deck_actor_id,objective_id,name,label,reported_type,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,
     damage_state,previous_damage_state,critical_effects,new_critical_effects,waypoint,waypoint_actions,course_terrain}=e;
   const headline=typeof e.text==='string'?e.text.trim().split('\n',1)[0].slice(0,120):undefined;
-  return {kind,simulation_s,track_id,actor_id,deck_actor_id,objective_id,name,label,reported_type,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,headline,
+  return {kind,simulation_s,track_id,actor_id,launcher_id,deck_actor_id,objective_id,name,label,reported_type,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,headline,
     damage_state,previous_damage_state,critical_effects,new_critical_effects,waypoint,waypoint_actions,course_terrain};
 }
 export function reviewPrompt(theater:boolean,scheduled:boolean,triggers:MissionEvent[],update?:Row,deferred:MissionEvent[]=[],opposing=false){

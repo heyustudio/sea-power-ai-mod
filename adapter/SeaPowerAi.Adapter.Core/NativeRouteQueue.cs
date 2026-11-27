@@ -320,6 +320,7 @@ public sealed partial class NativeSurfaceNavigation
             if(command.Placement=="replace"){
                 if(!pending.Exists(l=>ReferenceEquals(l.Task,selected))&&!IsScenarioWaypoint(selected)){reason="waypoint_not_editable";return false;}
                 if(routeBinding.IsAttack(selected)&&routeBinding.Triggered(selected)){reason="waypoint_already_triggered";return false;}
+                if(!CanRemoveLeg(actor,selected)){reason="native_active_leg_not_editable";return false;}
                 remove.Add(selected);
             }
         }else if(replaceScenario){
@@ -582,16 +583,16 @@ public sealed partial class NativeSurfaceNavigation
     private bool SameRoot(QueuedRoute r)=>ReferenceEquals(root.Read(r.Authority.Actor),r.Root) &&
         !(bool)graphDestroyed.Read(r.Root)! && ReferenceEquals(rootActor.Read(r.Root),r.Authority.Actor);
     private bool CanEditRoute(QueuedRoute r)=>!r.Unconfirmed && SameRoot(r) && source.CanCleanUpOwnedActor(r.Authority);
-    private bool CanRemoveLeg(QueuedRoute r,QueuedLeg leg)
+    private bool CanRemoveLeg(object actor,object task)
     {
-        if (Status(leg.Task)!="Running") return true;
-        object? current=commandPosition.Read(r.Authority.Actor);
-        return current==null || PointMatches(current,platformMovement!.IsRelative(leg.Task)?platformMovement.LastRelativePosition.Read(leg.Task):point.Read(leg.Task));
+        if (Status(task)!="Running") return true;
+        object? current=commandPosition.Read(actor);
+        return current==null || PointMatches(current,platformMovement!.IsRelative(task)?platformMovement.LastRelativePosition.Read(task):point.Read(task));
     }
     private bool RemoveLegs(QueuedRoute r,List<QueuedLeg> legs,out string reason)
     {
         reason="unsafe_or_unconfirmed_exact_cleanup";
-        if (!CanEditRoute(r) || legs.Exists(l=>!CanRemoveLeg(r,l))) return false;
+        if (!CanEditRoute(r) || legs.Exists(l=>!CanRemoveLeg(r.Authority.Actor,l.Task))) return false;
         object? before=commandPosition.Read(r.Authority.Actor);
         bool preserve=before!=null&&legs.TrueForAll(l=>Status(l.Task)!="Running");
         try
@@ -613,7 +614,7 @@ public sealed partial class NativeSurfaceNavigation
         var present=PresentLegs(r);
         // A release authorizes removing the whole route. Recheck the running leg before
         // deleting the future legs, in case native steering intervened after admission.
-        if (present.Exists(l=>!CanRemoveLeg(r,l))) {reason="unsafe_or_unconfirmed_exact_cleanup";return false;}
+        if (present.Exists(l=>!CanRemoveLeg(r.Authority.Actor,l.Task))) {reason="unsafe_or_unconfirmed_exact_cleanup";return false;}
         r.Interrupted=true;
         var future=present.FindAll(l=>Status(l.Task)!="Running");
         if(future.Count>0&&!RemoveLegs(r,future,out reason))return false;
@@ -626,13 +627,13 @@ public sealed partial class NativeSurfaceNavigation
         if (!SameRoot(r) || !source.CanCleanUpOwnedActor(r.Authority)) return s;
         var present=PresentLegs(r);s.NativeTaskPresenceKnown=true;s.NativeTaskPresent=present.Count>0;
         s.RetainedRouteIntact=FormationMatchesAtTrigger(r);s.NativeRouteFinished=!s.NativeTaskPresent&&!r.Interrupted&&r.Legs.Count>0&&r.Legs.TrueForAll(l=>l.Finished);
-        s.CanCancelSafely=!r.Unconfirmed&&present.Count>0&&!present.Exists(l=>!CanRemoveLeg(r,l));
+        s.CanCancelSafely=!r.Unconfirmed&&present.Count>0&&!present.Exists(l=>!CanRemoveLeg(r.Authority.Actor,l.Task));
         if (!s.NativeTaskPresent || r.Interrupted || !s.RetainedRouteIntact || r.Legs.Exists(l=>!present.Contains(l)&&!l.OutcomeSeen)) return s;
         bool airOps=MovementState(r.Authority.Actor)==vesselAirOps;
         s.MovementOwner=(bool)manual.Read(r.Authority.Actor)!?MovementOwner.HumanOverride:airOps?MovementOwner.Unknown:MovementOwner.NativeRoute;
         var first=present[0];
         s.State=Status(first.Task)=="Running"?OwnedTaskState.NativeRunning:OwnedTaskState.Admitted;
-        s.CommandPositionMatches=s.State!=OwnedTaskState.NativeRunning || commandPosition.Read(r.Authority.Actor)==null || CanRemoveLeg(r,first);
+        s.CommandPositionMatches=s.State!=OwnedTaskState.NativeRunning || CanRemoveLeg(r.Authority.Actor,first.Task);
         s.RelativeAnchorUnavailable=present.Exists(l=>l.Anchor!=null && (!source.CanCleanUpOwnedActor(l.Anchor) || !platformMovement!.IsAlive(l.Anchor.Actor)));
         s.ReasonCode=airOps?"native_air_operations_steering":"native_route_pending";return s;
     }

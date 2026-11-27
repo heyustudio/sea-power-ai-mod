@@ -496,13 +496,19 @@ public static class ContractValidation
                 if (radio==null || radio.ExtensionData!=null || !Token(radio.TrackId) || !tracks.Add(radio.TrackId) ||
                     radio.Outcome==RadioIdentificationOutcome.Unknown || !Enum.IsDefined(typeof(RadioIdentificationOutcome),radio.Outcome)) return "invalid_radio_batch_result";
         }
-        else if ((int)feedback.Stage >= (int)FeedbackStage.TaskAdmitted && (int)feedback.Stage <= (int)FeedbackStage.Cancelled && !Token(feedback.TaskId) &&
-            !(feedback.Stage==FeedbackStage.Completed && feedback.MovementOwner==MovementOwner.Unknown &&
-              (feedback.ReasonCode=="native_speed_order_returned_not_motion_proof" || feedback.ReasonCode=="native_setting_order_returned_check_observation" ||
-                 feedback.ReasonCode=="native_chaff_order_returned_check_observation" || feedback.ReasonCode=="native_aircraft_launch_queued_not_airborne" ||
-                 feedback.ReasonCode=="native_prepared_launch_authorized_not_airborne" ||
-                feedback.ReasonCode=="native_station_ordered_not_on_station" || feedback.ReasonCode=="native_recovery_ordered_not_landed" ||
-                feedback.ReasonCode=="native_rtb_cancel_requested_check_observation"))) return "missing_task_identity";
+        else if (feedback.Stage is >=FeedbackStage.TaskAdmitted and <=FeedbackStage.Cancelled && feedback.TaskId==null)
+        {
+            bool taskless=feedback.MovementOwner==MovementOwner.Unknown && (feedback.Stage switch {
+                FeedbackStage.Completed=>feedback.ReasonCode is "native_speed_order_returned_not_motion_proof" or "native_setting_order_returned_check_observation" or
+                    "native_chaff_order_returned_check_observation" or "native_aircraft_launch_queued_not_airborne" or "native_prepared_launch_authorized_not_airborne" or
+                    "native_station_ordered_not_on_station" or "native_recovery_ordered_not_landed" or "native_rtb_cancel_requested_check_observation" or
+                    "native_cease_fire_order_returned_check_observation",
+                // Stock waypoints can be removed even when the new owned route was fully rolled back.
+                FeedbackStage.Interrupted=>feedback.ReasonCode=="native_route_partially_replaced",
+                _=>false
+            });
+            if (!taskless) return "missing_task_identity";
+        }
         if (feedback.RadioIdentification!=null && feedback.RadioIdentifications!=null) return "invalid_radio_result";
         if (feedback.InterruptionCheck!=null && (feedback.Stage!=FeedbackStage.Interrupted || feedback.RadioIdentification!=null || feedback.RadioIdentifications!=null ||
             (feedback.ReasonCode!="native_interruption_exact_task_released" && feedback.ReasonCode!="native_interruption_cleanup_unconfirmed") ||

@@ -7,6 +7,7 @@ using System.Threading;
 using HarmonyLib;
 using SeaPower;
 using SeaPowerAi.Adapter.Core;
+using SeaPowerAi.Contracts;
 using UnityEngine;
 
 namespace SeaPowerAi.PlayerBridge;
@@ -21,6 +22,7 @@ internal sealed class CinemaNativeCues
     private readonly FieldInfo owner=AccessTools.Field(typeof(BaseSystem),"_baseObject"),deck=AccessTools.Field(typeof(FlightDeckTask),"_flightDeck");
     private readonly Dictionary<Type,FieldInfo> tasks=new Dictionary<Type,FieldInfo>();
     private readonly ConditionalWeakTable<object,object> filmedFinals=new ConditionalWeakTable<object,object>();
+    private readonly ConditionalWeakTable<ObjectBase,HashSet<(string Actor,string Track)>> identificationCues=new ConditionalWeakTable<ObjectBase,HashSet<(string,string)>>();
     private readonly Dictionary<WeaponBase,CinemaLink.Lock> locks=new Dictionary<WeaponBase,CinemaLink.Lock>();
     private readonly List<(WeaponBase Shot,string Id,float At)> awaitingPlot=new List<(WeaponBase,string,float)>();
     private readonly List<WeaponBase> expired=new List<WeaponBase>();
@@ -71,13 +73,12 @@ internal sealed class CinemaNativeCues
     private static void WeaponHit(object __1){try{if(__1 is WeaponBase w&&w!=null)Here()?.camera.WeaponEnding(w);}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     internal static string? Store(WeaponBase w){
         var ammo=w._ap;if(ammo==null)return null;
-        if(NonFilmStore(ammo._type)||NonFilmStore(ammo._subType))return null;
+        if(NativeBattlefieldTelemetry.StoreReleaseKind(ammo._type.ToString(),ammo._subType.ToString())!=null)return null;
         if(w._type==ObjectBase.ObjectType.AerialRocket||ammo._type==Ammunition.Type.AerialRocket)return "rocket";
         if(w is Torpedo)return "torpedo";
         if(ammo._type is Ammunition.Type.Bomb or Ammunition.Type.Cluster)return "bomb";
         return w is Missile?"missile":null;
     }
-    private static bool NonFilmStore(Ammunition.Type type)=>type is Ammunition.Type.Sonobuoy or Ammunition.Type.Fueltank or Ammunition.Type.Paratrooper or Ammunition.Type.Chaff or Ammunition.Type.Noisemaker or Ammunition.Type.MOSS;
     private static void HullDestroyed(ObjectBase __instance,bool __0){try{if(__0&&__instance is Vessel v&&!v.IsDestroyed)Here()?.camera.HullEvent(v,"hull-loss");}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     private static void HullSinking(ObjectBase ____baseObject,bool ____isSinking){try{if(!____isSinking&&____baseObject is Vessel v)Here()?.camera.HullEvent(v,"sinking");}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     private string? Owned(object? candidate)=>candidate is ObjectBase o&&o!=null?source.CinemaActorId(o):null;
@@ -172,6 +173,9 @@ internal sealed class CinemaNativeCues
     }
     private static void Identification(bool written,ObjectBase observer,ObjectBase target){try{
         if(!written||Here() is not {} p||p.Owned(observer) is not string actor||target==null)return;
-        var v=target.GetMapVehicle(Globals._playerTaskforce);if(p.source.CinemaTrackId(v) is string track)p.camera.Detail("identification",actor,track);
+        var v=target.GetMapVehicle(Globals._playerTaskforce);if(p.source.CinemaTrackId(v) is not string track)return;
+        // The native write can succeed repeatedly for the same observer and plot ID.
+        var cues=p.identificationCues.GetOrCreateValue(target);
+        if(cues.Count<ContractValidation.MaximumOwnUnits&&cues.Add((actor,track)))p.camera.Detail("identification",actor,track);
     }catch(Exception e) when(!(e is OutOfMemoryException)) {}}
 }

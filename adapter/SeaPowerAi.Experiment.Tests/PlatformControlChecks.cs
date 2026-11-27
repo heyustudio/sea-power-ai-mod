@@ -17,6 +17,11 @@ public static class PlatformControlChecks
         RadarRolesAndRelativeWaypoint();
         WaypointSonobuoy();
         NativeFlightDeckQueueChecks.Run();
+        Check(NativeBattlefieldTelemetry.StoreReleaseKind("Bomb","Fueltank")=="fuel_tank_jettisoned" &&
+            NativeBattlefieldTelemetry.StoreReleaseKind("Bomb","Sonobuoy")=="sonobuoy_released" &&
+            NativeBattlefieldTelemetry.StoreReleaseKind("Chaff",null)=="countermeasure_released" &&
+            NativeBattlefieldTelemetry.StoreReleaseKind("Bomb",null)==null && NativeBattlefieldTelemetry.StoreReleaseKind("Missile",null)==null,
+            "native store types and subtypes distinguish expendables from combat launches");
         var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();var ship=new SeaPower.Vessel();side._taskforceUnits.Add(ship);
         var sensor=new SeaPower.SensorSystem();ship._obp._sensorSystems.Add(sensor);
         ship.AmmunitionNameToAmmunitionDictionary.Add("authored-air",new SeaPower.Ammunition { _ap=new SeaPower.AmmunitionParameters {_targetType=SeaPower.Ammunition.Target.AAW}});

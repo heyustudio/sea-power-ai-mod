@@ -98,6 +98,16 @@ test('a live engagement beats the roster deadline and an unrelated departure',()
   const firing=e.detail('ship','gunfire','',62)!;e.applied(firing.id,62);assert.equal(firing.narrative,launch.narrative);
   assert.equal(e.observe(s,108)?.subject,'air');
 });
+test('the cinematic snapshot distinguishes tank jettison from sonobuoy deployment',()=>{
+  const s=frame(),e=new FilmEditor();e.applied(e.observe(s,0)!.id,0);
+  s.battlefield_events=[{sequence:1,kind:'fuel_tank_jettisoned',launcher_id:'air',weapon_name:'Fueltank'}];
+  const jettison=e.observe(s,10);assert.equal(jettison?.reason,'jettison');e.applied(jettison!.id,10);
+  const buoyEditor=new FilmEditor();s.battlefield_events=[];buoyEditor.applied(buoyEditor.observe(s,0)!.id,0);
+  s.battlefield_events=[{sequence:2,kind:'sonobuoy_released',launcher_id:'air',shot_id:'shot-1'}];
+  assert.equal(buoyEditor.observe(s,18),undefined);
+  s.battlefield_events=[{sequence:3,kind:'sonobuoy_deployed',launcher_id:'air',shot_id:'shot-1'}];
+  assert.equal(buoyEditor.observe(s,19)?.reason,'buoy');
+});
 test('roster cursor survives an event cut and a disappearing class, and rejects duplicate-only cuts',()=>{
   const s=frame(),e=new FilmEditor();s.own_units[0].identity.class_label='Spruance';s.own_units[1].identity={class_label:'F-14'};
   s.own_units.push({actor_id:'last',kind:1,identity:{class_label:'Leahy'}});
