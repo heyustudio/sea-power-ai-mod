@@ -129,10 +129,13 @@ public sealed class SurfaceBridgePublisher : IDisposable
                 {
                     // Advertise only to peers of the companion publisher; legacy profiles stay unchanged.
                     var settings=new List<NativeSetting>(declaration.NativeSettings);
-                    if(onReference!=null)settings.Add(new NativeSetting{Code="reference_lookup",Known=true,Value="resolved-v1"});
-                    if(hasTerrainMap)settings.Add(new NativeSetting{Code="terrain_map",Known=true,Value="sampled-v1"});
+                    if(onReference!=null)
+                    {
+                        settings.Add(new NativeSetting{Code="reference_lookup",Known=true,Value="resolved-v1"});
+                        if(hasTerrainMap)settings.Add(new NativeSetting{Code="terrain_map",Known=true,Value="sampled-v1"});
+                        if(hasEngagementRange)settings.Add(new NativeSetting{Code="engagement_range",Known=true,Value="native-hover-v1"});
+                    }
                     if(onCoastalShips!=null)settings.Add(new NativeSetting{Code="course_forecast",Known=true,Value="coastal-watch-v1"});
-                    if(hasEngagementRange)settings.Add(new NativeSetting{Code="engagement_range",Known=true,Value="native-hover-v1"});
                     declaration=new ExecutionProfileDeclaration {SchemaVersion=declaration.SchemaVersion,ProfileId=declaration.ProfileId,
                         ControlledSideId=declaration.ControlledSideId,GameAssemblySha256=declaration.GameAssemblySha256,Role=declaration.Role,Scope=declaration.Scope,
                         NativeSettings=settings.ToArray(),AutomaticBehaviors=declaration.AutomaticBehaviors};

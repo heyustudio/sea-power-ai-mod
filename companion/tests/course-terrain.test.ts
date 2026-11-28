@@ -22,6 +22,11 @@ test('the chart band includes islands, mapped land and nearby shores across the 
   assert.ok(distance(position(-179.9))<7);assert.ok(distance(position(19.5,60))<16);
 });
 
+test('a land polygon missing its closing edge is rejected instead of classifying water',()=>{
+  const open=rectangle(0,-5,10,5).slice(0,-1);
+  assert.throws(()=>landDistance([[open]]),/land ring/i);
+});
+
 test('offshore chart decisions are reused until movement can change the selection',()=>{
   let queries=0;const coast=new CoastalShips(p=>{queries++;return Math.min(40,Math.abs(p.longitude_deg)*60);});
   const row:Row={session_id:'one',scene_generation:1,own_units:[{actor_id:'A',kind:1,speed_knots:10,position:position(2)}]};

@@ -16,6 +16,8 @@ export function landDistance(polygons:number[][][][]):DistanceToLand {
     if(!rings.length)throw Error('Missing land polygon');
     for(const ring of rings){
       if(ring.length<4||ring.some(([lon,lat])=>!Number.isFinite(lon)||Math.abs(lon)>180||!Number.isFinite(lat)||Math.abs(lat)>90))throw Error('Invalid land ring');
+      const lastPoint=ring[ring.length-1];
+      if(ring[0][0]!==lastPoint[0]||ring[0][1]!==lastPoint[1])throw Error('Unclosed land ring');
       for(let i=1;i<ring.length;i++){
         const [ax,ay]=ring[i-1],[bx,by]=ring[i];
         const edge={ax,ay,bx,by,polygon};
