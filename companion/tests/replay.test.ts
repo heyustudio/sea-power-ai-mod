@@ -325,6 +325,12 @@ test('ownership follows the playhead and dims only friendly units outside the se
   assert.equal(focusPlots(truth,'',ownersAt(21),snapshots),truth);
 });
 
+test('recorded catch-up keeps live-only feed rows before their next shared entry',()=>{
+  const reply=(id:string):ChatLine=>({event:'agent_reply',session:'one',thread:'Theater',feed_id:id,text:id,simulation_s:12});
+  const [a,b,c,d,e]=['a','b','c','d','e'].map(reply);
+  assert.deepEqual(mergeChatHistory([a,b,d],[b,c,d,e]),[a,b,c,d,e]);
+});
+
 test('local capture pairs only with a unique overlapping stock Tacview and streams chat separately',async()=>{
   const root=await mkdtemp(join(tmpdir(),'sea-power-replay-')),logs=join(root,'Sea Power_Data','Logs');
   try{

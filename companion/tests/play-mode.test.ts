@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -72,6 +72,64 @@ async function liveEvents(origin:string){
     }
   }};
 }
+
+test('a browser joins a large two-side match and continues receiving updates after bootstrap',{timeout:12000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-two-side-events-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const game=join(dir,'game'),parent=fixtureRendezvous(game),red=join(parent,'opponent');
+  await mkdir(red,{recursive:true});await writeFile(join(parent,'preview'),'briefing\nFixture\n\n');
+  await writeFile(join(dir,'play-mode.json'),'{"enabled":false}');
+  await writeFile(join(dir,'cinematic.json'),'{"enabled":true}');
+  await withHost(dir,async origin=>{
+    const r=await fetch(origin+'/api/play?side=opponent',{method:'PUT',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({enabled:true,brief:'Fixture only.'})});assert.equal(r.status,200);await r.text();
+    const attach=async(path:string,role:number)=>{
+      const ticket=(role===1?'b':'c').repeat(32);await fixtureReady(path,ticket);
+      for(let i=0;i<180;i++){if(await readFile(join(path,'request-'+ticket)).then(()=>true,()=>false))break;await delay(20);}
+      return connectFixtureOffer(new EventEmitter(),path,ticket,{role});
+    };
+    const blue=await attach(parent,1),opponent=await attach(red,2);
+    const row=(seq:number)=>({session_id:'fixture-wire',scene_generation:1,execution_profile_id:'fixture-profile',snapshot_sequence:seq,simulation_s:seq*20,simulation_rate:20,contacts:[],own_units:[],padding:'x'.repeat(650000)});
+    const first=await liveEvents(origin);
+    try{
+      await first.take('scenario_launch');blue.publish(row(1));await first.take('snapshot');opponent.publish(row(1));await first.take('opponent_snapshot');
+      const joined=await liveEvents(origin);
+      try{
+        assert.equal((await joined.take('opponent_play_mode')).enabled,true);
+        assert.equal((await joined.take('opponent_state')).briefing,'Fixture only.');
+        assert.equal((await joined.take('cinematic')).enabled,true);
+        assert.deepEqual(await joined.take('auto_exit'),{enabled:false});
+        assert.equal((await joined.take('snapshot')).snapshot.snapshot_sequence,1);
+        assert.equal((await joined.take('opponent_snapshot')).snapshot.snapshot_sequence,1);
+        assert.deepEqual(await joined.take('chat_history'),[]);await joined.take('opponent_chat_history');
+        blue.publish(row(2));assert.equal((await joined.take('snapshot')).snapshot.snapshot_sequence,2);
+        opponent.publish(row(2));assert.equal((await joined.take('opponent_snapshot')).snapshot.snapshot_sequence,2);
+      }finally{await joined.close();}
+    }finally{await first.close();blue.socket.destroy();opponent.socket.destroy();}
+  });
+});
+
+test('live chat catch-up resumes at a complete record across concurrent appends',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-live-chat-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const session='1ee7cafe-0000-0000-0000-000000000001',path=join(dir,'matches',session+'.jsonl');
+  await mkdir(join(dir,'matches'));
+  const first=JSON.stringify({event:'agent_reply',session,text:'Røvær'})+'\n';
+  const gap=JSON.stringify({snapshot_sequence:1,padding:'x'.repeat(24000)})+'\n';
+  const second=JSON.stringify({event:'agent_reply',session,text:'Received'})+'\n';
+  await writeFile(path,first+gap+second.slice(0,-2));
+  await withHost(dir,async origin=>{
+    const url=`${origin}/api/matches/${session}/chat`;
+    async function read(after:number,text:string,end:number,start=after){
+      const r=await fetch(`${url}?after=${after}`);assert.equal(r.status,200);
+      assert.equal(r.headers.get('X-Chat-Start'),String(start));assert.equal(r.headers.get('X-Chat-End'),String(end));
+      assert.equal(await r.text(),text);
+    }
+    const cursor=Buffer.byteLength(first+gap),end=cursor+Buffer.byteLength(second);
+    await read(0,first,cursor);await read(cursor,'',cursor);
+    await appendFile(path,second.slice(-2));await read(cursor,second,end);await read(end,'',end);
+    await writeFile(path,first);await read(end,first,Buffer.byteLength(first),0);
+    const invalid=await fetch(url+'?after=-1');assert.equal(invalid.status,400);
+    assert.equal(await (await fetch(url)).text(),first);
+  });
+});
 
 test('auto-exit is opt-in, shared across tabs, and persists independently of the player commander', {timeout:15000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'companion-auto-exit-'));t.after(()=>rm(dir,{recursive:true,force:true}));

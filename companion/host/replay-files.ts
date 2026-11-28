@@ -87,9 +87,25 @@ export async function matchingTacview(game:string,captureOpened:number){
   return match;
 }
 
-/** Send just the feed on live catch-up; the observation trace can be hundreds of MB. */
-export async function* recordedChat(file:string,size:number,signal:AbortSignal){
-  const input=createReadStream(file,{end:size-1,signal});
+/** Byte cursors cover complete JSONL records; an append in progress belongs to the next read. */
+export async function chatRange(file:string,size:number,after:number){
+  const fd=await open(file,'r');
+  try{
+    const chunk=Buffer.alloc(8192);let start=after<=size?after:0;
+    if(start){const {bytesRead}=await fd.read(chunk,0,1,start-1);if(bytesRead!==1||chunk[0]!==10)start=0;}
+    for(let end=size;end>start;){
+      const length=Math.min(chunk.length,end-start);end-=length;
+      const {bytesRead}=await fd.read(chunk,0,length,end);
+      const newline=chunk.subarray(0,bytesRead).lastIndexOf(10);
+      if(newline!==-1)return {start,end:end+newline+1};
+    }
+    return {start,end:start};
+  }finally{await fd.close();}
+}
+
+/** Send just the feed on live catch-up; the observation trace can be gigabytes. */
+export async function* recordedChat(file:string,size:number,signal:AbortSignal,start=0){
+  const input=createReadStream(file,{start,end:size-1,signal});
   const lines=createInterface({input,crlfDelay:Infinity});
   try{
     for await(const line of lines)if(line.startsWith('{"event":"agent_'))yield line+'\n';

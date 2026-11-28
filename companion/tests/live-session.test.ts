@@ -31,6 +31,22 @@ test('only the current bridge revision gets an offer, before either side attache
   }
 });
 
+test('discovery recovers from a bad preview and cannot mark an authenticated picture unavailable',{timeout:6000},async t=>{
+  const game=await mkdtemp(join(tmpdir(),'sp-preview-')),dir=fixtureRendezvous(game),file=join(dir,'preview');
+  const live=new LiveSession(game,game);t.after(async()=>{await live.close();await rm(game,{recursive:true,force:true});});
+  await mkdir(dir,{recursive:true});await writeFile(file,'menu\nFixture\n\n');await live.scan();
+  await writeFile(file,'menu\n%\n\n');await live.scan();assert.equal(live.state.error,'Companion discovery unavailable');
+  await writeFile(file,'menu\nFixture\n\n');await live.scan();assert.equal(live.state.error,undefined,'identical last-good preview also resolves the warning');
+  const bridge=await fixtureBridge(live,game);t.after(()=>bridge.socket.destroy());
+  const row={session_id:'preview-wire',scene_generation:1,execution_profile_id:'fixture-profile',snapshot_sequence:1,simulation_s:1,simulation_rate:1,contacts:[],own_units:[]};
+  await bridge.observation(row);await writeFile(file,'menu\n%\n\n');await live.scan();
+  assert.equal(live.state.phase,'live');assert.equal(live.state.error,undefined);
+  const other=join(dir,'..','c'.repeat(32));await mkdir(other);await writeFile(join(other,'preview'),'menu\nOther\n\n');
+  await live.scan();assert.equal(live.presentationDirectory,dir);
+  await bridge.observation({...row,snapshot_sequence:2});assert.equal(live.snapshot?.snapshot_sequence,2);
+  await bridge.invalidate({reason_code:'scene_changed'});await live.scan();assert.equal(live.state.error,'scene_changed');
+});
+
 test('a prepared opponent only takes a bridge offer from its own scenario ticket',{timeout:8000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-opponent-ticket-')),parent=fixtureRendezvous(dir),rendezvous=join(parent,'opponent');
   const live=new LiveSession(dir,dir,()=>parent),ticket='c'.repeat(32),launch='d'.repeat(32);let bridge:Awaited<ReturnType<typeof connectFixtureOffer>>|undefined;

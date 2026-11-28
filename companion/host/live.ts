@@ -37,6 +37,7 @@ export function missionStarted(row:Row,previous:Row|undefined){return row.simula
   (!!previous && previous.session_id===row.session_id && previous.scene_generation===row.scene_generation);}
 
 const previewPhase=(stage:string)=>stage==='briefing'||stage==='briefing-ready'?'briefing':stage==='selected'?'selected':'menu';
+const discoveryError='Companion discovery unavailable';
 
 export class LiveSession extends EventEmitter{
   state:LiveState={phase:'waiting',title:'',description:'',briefing:''};snapshot:Row|undefined;profile:Row|undefined;
@@ -361,13 +362,14 @@ export class LiveSession extends EventEmitter{
   private async scanOffer(ticket?:string){
     try{
        let best='',newest=Date.now()-12000;
-       if(this.playerDirectory){const primary=this.playerDirectory();if(primary){const path=join(primary,'opponent');if((await stat(path).catch(()=>undefined))?.isDirectory())best=path;}}
+       const primary=this.playerDirectory?.(),opponentDir=primary?join(primary,'opponent'):'';
+       // Preview heartbeats locate offers. Keep an authenticated wire pinned to its game.
+       if(this.wire?.authenticated&&(!this.opposing||this.directory===opponentDir))best=this.directory;
+       else if(this.opposing){if(opponentDir&&(await stat(opponentDir).catch(()=>undefined))?.isDirectory())best=opponentDir;}
        else{
          const dirs=await readdir(this.root,{withFileTypes:true}).catch(()=>[]);
          for(const d of dirs){if(!d.isDirectory()||!/^\w{32}$/.test(d.name))continue;const dir=join(this.root,d.name);try{const m=(await stat(join(dir,'preview'))).mtimeMs;if(m>newest){best=dir;newest=m;}}catch{}}
        }
-      // The preview heartbeat locates offers; it is not a timeout for an authenticated wire.
-       if(!best&&!this.opposing&&this.wire?.authenticated)return false;
        if(!best){if(this.directory){this.drop();this.directory='';this.preview='';if(this.opponentStarted)this.clearOpponent();const reason=this.state.phase==='disconnected'?this.state.error:undefined;
          this.disconnected(reason??'disconnected',{bridgeDetected:false,title:'',description:'',briefing:'',scenarioToken:undefined,scenarioStage:undefined});}return false;}
         if(best!==this.directory){this.drop();this.nonce='';this.preview=this.previewFile=this.scenarioTitle='';this.directory=best;if(this.opponentStarted)this.clearOpponent();this.setState({phase:'menu',title:'',description:'',briefing:this.opponentBrief,side:undefined,session:undefined,error:undefined,capturedAt:undefined,
@@ -378,7 +380,8 @@ export class LiveSession extends EventEmitter{
           this.preview=text;this.previewFile=file;this.scenarioTitle=title;this.setState({phase:this.snapshot||this.state.phase==='disconnected'&&!(transition&&normalExit)?this.state.phase:phaseBeforePlay,title:this.opposing?'Opposing side':title,description:this.opposing?'':description,briefing,
           ...(transition&&normalExit?{error:undefined}:{}),
            scenarioToken:/^[a-f0-9]{32}$/.test(token)?token:undefined,scenarioStage:token?phase:undefined});}
-       if(!this.wire&&!this.canOffer())return false;
+       if(this.state.error===discoveryError)this.setState({error:undefined});
+       if(this.wire?.authenticated||(!this.wire&&!this.canOffer()))return false;
        let textReady='';try{textReady=(await readFile(join(best,'ready'),'utf8')).trim();}catch{}if(this.ended)return false;
        const [ready,revision,mode,...extra]=textReady.split(/\r?\n/),manualReason=mode==='observation_encoding_failed'||mode==='native_capture_failed'?mode:undefined;
        const validTicket=/^[a-f0-9]{32}$/.test(ready);
@@ -410,8 +413,9 @@ export class LiveSession extends EventEmitter{
       const coast=new CoastalShips(await bundledLandDistance());
       const wire=await receiveBridge((kind,row)=>this.frame(kind,row,coast),reason=>{if(this.wire!==wire)return;this.drop();
          this.disconnected(reason==='disconnected'?(this.invalidationReason??manualReason??reason):reason);},()=>{
-           this.syncPlayerMode();
-           if(this.wire?.authenticated&&this.state.reconnect==='connecting')this.setState({phase:previewPhase(this.preview.split('\n',1)[0]),reconnect:undefined,error:undefined});
+          this.syncPlayerMode();
+          if(this.wire?.authenticated&&this.state.reconnect==='connecting')this.setState({phase:previewPhase(this.preview.split('\n',1)[0]),reconnect:undefined,error:undefined});
+          else if(this.wire?.authenticated&&this.state.error===discoveryError)this.setState({error:undefined});
          });
        if(this.ended||!this.canOffer()){wire.close();return false;}this.wire=wire;
        this.nonce=ready;this.offerAt=Date.now();const tmp=join(best,'.offer-'+randomUUID());
@@ -424,7 +428,7 @@ export class LiveSession extends EventEmitter{
         else if(this.ended)await rm(dest,{force:true});
         return true;
        }catch{this.drop();this.disconnected('bridge_connection_unavailable');return false;}finally{await rm(tmp,{force:true});}
-    }catch{if(!this.state.error)this.setState({error:'Companion discovery unavailable'});return false;}
+    }catch{if(!this.wire?.authenticated&&!this.state.error)this.setState({error:discoveryError});return false;}
   }
   private frame(kind:number,row:Row,coast:CoastalShips){
     if(kind===7){if(this.referencePending&&row.request_id===this.referencePending.id){const {request_id,...card}=row;this.referencePending.finish(card);}return;}
