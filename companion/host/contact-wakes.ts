@@ -34,8 +34,33 @@ function member(u:Row){
 }
 
 type Member=ReturnType<typeof member>;
-type Entry={targets:Map<string,string>;threats:Set<string>;visualAt:number;last:number};
+type Entry={targets:Map<string,string>;threats:Set<string>;visualAt:Map<string,number>;last:number};
 type Evidence={own_weapons:{actor_id:string;weapon_id:string}[];exposed:Map<string,string[]>;visual:string[]};
+
+/** Drop evidence for a departed unit without disturbing the rest of the notice. */
+export function retainContactEvidence(event:MissionEvent,owns:(actor:string)=>boolean){
+  const reasons:Row[]=[];
+  for(const reason of event.reasons){
+    if(reason.kind==='potential_target'){
+      const own_weapons=reason.own_weapons.filter((pair:Row)=>owns(pair.actor_id));
+      if(own_weapons.length)reasons.push({...reason,own_weapons});
+    }else if(reason.kind==='potential_threat'){
+      const exposed_actor_ids=reason.exposed_actor_ids.filter(owns);
+      if(exposed_actor_ids.length)reasons.push({...reason,exposed_actor_ids});
+    }else if(reason.kind==='visual_detection'){
+      const observer_actor_ids=reason.observer_actor_ids.filter(owns);
+      if(observer_actor_ids.length)reasons.push({...reason,observer_actor_ids});
+    }
+  }
+  if(!reasons.length)return;
+  const {range_factor,...plot}=event;
+  return {...plot,reasons,...(reasons.some(r=>r.kind!=='visual_detection')?{range_factor}:{})};
+}
+
+function retainMembers(entry:Entry,owns:(actor:string)=>boolean){
+  for(const holders of [entry.targets,entry.threats,entry.visualAt])
+    for(const actor of holders.keys())if(!owns(actor))holders.delete(actor);
+}
 
 function groupEvidence(units:Member[],c:Row,observers:Set<string>,entry:Entry,role:string,fix:ReturnType<typeof freshFix>){
   const evidence:Evidence={own_weapons:[],exposed:new Map(),visual:[]};
@@ -83,7 +108,14 @@ function crossedRange(reasons:Row[],prior:Row|undefined,previousUnits:Map<string
 }
 export class ContactBubbles {
   private groups=new Map<string,Map<string,Entry>>();
-  clear(owner?:string){if(owner===undefined)this.groups.clear();else this.groups.delete(owner);}
+  clear(){this.groups.clear();}
+  retainOwners(owners:Ownership,changed:ReadonlySet<string>){
+    const active=new Set(Object.values(owners));
+    for(const who of changed){
+      if(!active.has(who)){this.groups.delete(who);continue;}
+      for(const entry of this.groups.get(who)?.values()??[])retainMembers(entry,id=>owners[id]===who);
+    }
+  }
 
   observe(s:Row,before:Map<string,Row>,previousUnits:Map<string,Row>,owners:Ownership,affiliationChanges:Map<string,string>,emit:(event:MissionEvent,owner:string)=>void){
     const groups=new Map<string,Member[]>();
@@ -105,14 +137,14 @@ export class ContactBubbles {
       for(const [who,units] of groups){
         let tracks=this.groups.get(who);if(!tracks){tracks=new Map();this.groups.set(who,tracks);}
         const old=tracks.get(id);
-        if(old){for(const holders of [old.targets,old.threats])for(const actor of holders.keys())if(!present.has(actor))holders.delete(actor);}
+        if(old){retainMembers(old,id=>present.has(id));for(const [actor,last] of old.visualAt)if(at-last>60)old.visualAt.delete(actor);}
         if(!fix&&!observers.size){if(old)old.last=at;continue;}
-        const entry=old??{targets:new Map<string,string>(),threats:new Set<string>(),visualAt:-Infinity,last:at};
-        const wasTarget=entry.targets.size>0,wasThreat=entry.threats.size>0||at-entry.visualAt<=60;
+        const entry=old??{targets:new Map<string,string>(),threats:new Set<string>(),visualAt:new Map<string,number>(),last:at};
+        const wasTarget=entry.targets.size>0,wasThreat=entry.threats.size>0||entry.visualAt.size>0;
         const {own_weapons,exposed,visual}=groupEvidence(units,c,observers,entry,role,fix);
-        if(visual.length)entry.visualAt=at;
+        for(const actor of visual)entry.visualAt.set(actor,at);
         entry.last=at;
-        if(entry.targets.size||entry.threats.size||at-entry.visualAt<=60)tracks.set(id,entry);else tracks.delete(id);
+        if(entry.targets.size||entry.threats.size||entry.visualAt.size)tracks.set(id,entry);else tracks.delete(id);
         const reasons:Row[]=[];
         if(!wasTarget&&own_weapons.length)reasons.push({kind:'potential_target',basis:'stocked_reference_range',own_weapons});
         if(!wasThreat)for(const [possible_weapon_name,exposed_actor_ids] of exposed)
