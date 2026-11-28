@@ -1,5 +1,6 @@
 import type {Row} from '../shared/replay.ts';
 import {reportedContactPoint} from '../shared/contact-motion.ts';
+import {electronicWarfare} from '../shared/electronic-warfare.ts';
 export {reportedContactPoint};
 
 export const knownAffiliations=['friendly','neutral','hostile'] as const;
@@ -50,7 +51,7 @@ export function contactsByTrack(contacts:Row[],motion?:(contact:Row)=>Row|undefi
   return Object.fromEntries(contacts.map(c=>{
     const d=c.details,m=c.reported_motion,{hail_attempted:_,...facts}=contactFacts(c);
     const recent=motion?.(c);
-    return [c.track_id,{...contactGeometry(c),...facts,reported_height_ft:d?.reported_height_ft,
+    return [c.track_id,{...contactGeometry(c),...facts,reported_height_ft:d?.reported_height_ft,electronic_warfare:electronicWarfare(c,false),
       detected_signature_count:d?.detected_signatures?.length,reported_motion:m&&{speed_knots:m.speed_knots},
       apparent_motion:motionSummary(recent?.apparent_motion),shared_report_motion:motionSummary(recent?.shared_report_motion)}];
   }));
@@ -60,6 +61,7 @@ export function contactsByTrack(contacts:Row[],motion?:(contact:Row)=>Row|undefi
 export function contactInfo(c:Row,recent?:Row){
   const d=c.details,m=c.reported_motion,shared=c.shared_position_report;
   return {...contactGeometry(c,true),...contactFacts(c),age_sim_s:c.age_sim_s??null,
+    electronic_warfare:electronicWarfare(c,false),
     reported_height_ft:d?.reported_height_ft,radar_echo_size:d?.radar_echo_size,passive_sonar_signal_db:d?.signal_strength_db,
     esm_signal_watts:d?.esm_signal_watts,
     detected_signatures:d?.detected_signatures?.map(({key,label,category}:Row)=>({key,label,category}))??null,

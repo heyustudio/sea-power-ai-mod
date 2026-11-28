@@ -189,6 +189,7 @@ public sealed class OwnUnitObservation : StrictMessage
     [DataMember(Name="radio_identify",EmitDefaultValue=false)] public ActionCapability? RadioIdentify {get;set;}
     [DataMember(Name="platform_controls",EmitDefaultValue=false)] public PlatformControls? PlatformControls {get;set;}
     [DataMember(Name="tactical_state",EmitDefaultValue=false)] public UnitTacticalState? TacticalState {get;set;}
+    [DataMember(Name="electronic_warfare",EmitDefaultValue=false)] public ElectronicWarfareObservation? ElectronicWarfare {get;set;}
     [DataMember(Name="native_route",EmitDefaultValue=false)] public NativeRouteLeg[]? NativeRoute {get;set;}
     [DataMember(Name="native_route_loop",EmitDefaultValue=false)] public bool NativeRouteLoop {get;set;}
     [DataMember(Name="waypoint_queue",EmitDefaultValue=false)] public QueuedWaypoint[]? WaypointQueue {get;set;}
@@ -357,10 +358,21 @@ public sealed class ContactObservation : StrictMessage
     [DataMember(Name = "bearing_from_actor_id", EmitDefaultValue = false)] public string? BearingFromActorId { get; set; }
     [DataMember(Name = "classification", EmitDefaultValue = false)] public ContactClassification? Classification { get; set; }
     [DataMember(Name="details",EmitDefaultValue=false)] public ContactDetails? Details {get;set;}
+    [DataMember(Name="electronic_warfare",EmitDefaultValue=false)] public ElectronicWarfareObservation? ElectronicWarfare {get;set;}
     [DataMember(Name="uncertainty_ellipse",EmitDefaultValue=false)] public ContactUncertaintyEllipse? UncertaintyEllipse {get;set;}
     [DataMember(Name="bearing_sector",EmitDefaultValue=false)] public ContactBearingSector? BearingSector {get;set;}
     [DataMember(Name="reported_motion",EmitDefaultValue=false)] public ContactReportedMotion? ReportedMotion {get;set;}
     [DataMember(Name="shared_position_report",EmitDefaultValue=false)] public SharedPositionReport? SharedPositionReport {get;set;}
+}
+
+[DataContract]
+public sealed class ElectronicWarfareObservation : StrictMessage
+{
+    public const int MaximumBearings = 8;
+    [DataMember(Name="jammed",EmitDefaultValue=false)] public bool? Jammed {get;set;}
+    [DataMember(Name="jam_bearings_true_deg",EmitDefaultValue=false)] public double[]? JamBearingsTrueDegrees {get;set;}
+    [DataMember(Name="jam_bearings_observed_sim_s",EmitDefaultValue=false)] public double? JamBearingsObservedSimulationSeconds {get;set;}
+    [DataMember(Name="jamming_observed_sim_s",EmitDefaultValue=false)] public double? JammingObservedSimulationSeconds {get;set;}
 }
 
 [DataContract]

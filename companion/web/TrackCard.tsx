@@ -6,6 +6,7 @@ import type {Plot} from '../shared/replay.ts';
 import type {CommanderSide} from '../shared/settings.ts';
 import type {UnitInventory} from '../shared/unit-inventory.ts';
 import {IconButton} from './IconButton.tsx';
+import {jammingBadge} from './track-overlays.ts';
 
 const formatNumber=new Intl.NumberFormat(undefined,{maximumFractionDigits:0});
 const measure=(value:number|undefined,unit:string)=>Number.isFinite(value)?`${formatNumber.format(value!)} ${unit}`:undefined;
@@ -33,7 +34,7 @@ function InventoryDetails(props:{inventory:UnitInventory}){
 export function TrackCard(props:{track:Plot;inventory?:UnitInventory;commander?:string;timeLabel?:string;side:CommanderSide;truth:boolean;onClose:()=>void}){
   const t=()=>props.track;
   const facts=createMemo(()=>{
-    const {kind,domain,heading,position,bearing,details:d}=t();
+    const {kind,domain,heading,position,bearing,details:d,electronicWarfare:ew}=t();
     const fix=position?`${coordinate(position[1],'N','S')}, ${coordinate(position[0],'E','W')}`:undefined;
     if(t().destroyedAt!==undefined)return ([
       ['Condition','Destroyed'],['Confirmed',props.timeLabel],['Last reported position',fix],
@@ -48,6 +49,8 @@ export function TrackCard(props:{track:Plot;inventory?:UnitInventory;commander?:
       [depth?'Depth':`${guess}Altitude`,depth?measure(height==null?undefined:Math.abs(height),'ft'):airborne?measure(height,'ft'):undefined],
       [kind==='Contact'?'Estimated position':'Position',fix],
       ['Bearing',bearing?`${Math.round(bearing.degrees)}°` : undefined],['Report age',measure(d?.ageS,'s')],
+      ['Electronic warfare',jammingBadge(t())],
+      [ew?.jam_bearing_basis==='estimated_from_own_emitter'?'Est. jammer bearings':'Jammer bearings',ew?.jam_bearings_true_deg?.map(b=>`${b}° true`).join(', ')],
     ] as const).filter(([,value])=>value!=null);
   });
   return <section class="object track-card" aria-label="Selected track">

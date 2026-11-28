@@ -26,6 +26,7 @@ import {canCancelAction,canMarkContact,canVisualIdentify,contactInfo,contactsByT
 import {canRadioIdentify,radioBatchLimit,radioResult} from './radio.ts';
 import {weaponActions,storeReport,storeObservations} from './native-orders.ts';
 import {ReportCursor} from '../shared/report-delta.ts';
+import {electronicWarfare} from '../shared/electronic-warfare.ts';
 import {reportedReceipt} from '../shared/feed-display.ts';
 import {ReportReads,reportToolArgs,reportChangesArgs,scopedReport} from './report-reads.ts';
 import {requestDeadlineMs,withModelDeadline} from './model-deadline.ts';
@@ -90,7 +91,8 @@ export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined){
   relative_reference_ids:snapshot.own_units.map((u:Row)=>u.actor_id),
   own_units:snapshot.own_units.map((u:Row)=>{const r={id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...verticalReport(u),...deckReport(u),...silentRunningReport(u),...doctrineReport(u),...emconReport(u),...snorkelReport(u),...sensorPowerReport(u),...radarRoleReport(u),...sonarModeReport(u),...towedArrayReport(u),can_radio_identify:canRadioIdentify(u),can_mark_contact:canMarkContact(u),can_visual_identify:canVisualIdentify(u),can_cancel_action:canCancelAction(u),formation:formationReport(u),speed_knots:u.speed_knots,command_speed_knots:u.platform_controls?.command_speed_knots,position:u.position,
       ...storeReport(u),...(u.kind===3||u.kind===4?{can_return_to_base:canReturnToBase(u),can_cancel_rtb:canCancelRtb(u),fuel_range:u.tactical_state?.fuel_range,...sonobuoyModeReport(u)}:{}),
-      damage_state:u.tactical_state?.damage_state??'unknown',critical_effects:u.tactical_state?.critical_effects??null,
+       damage_state:u.tactical_state?.damage_state??'unknown',critical_effects:u.tactical_state?.critical_effects??null,
+       electronic_warfare:electronicWarfare(u,true),
       air_defense_busy:u.air_defense_busy??null,resolved_auto_engagement:u.resolved_auto_engagement??null,
       native_engagements:u.native_engagements??null,native_engagements_truncated:u.native_engagements_truncated??false,
        can_jam:canJam(u),maximum_speed_knots:u.maximum_speed_knots,observed_heading_deg:u.tactical_state?.heading_deg,
@@ -237,7 +239,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const changes=defineTool({name:'read_changes',description:'Use the last complete battlefield report’s snapshot_sequence as since. Omit since (or supply a missing base) for a baseline. Baselines and deltas key units by id. Continue report_page results with read_report(page_token: next_page).',parameters:reportChangesArgs,replay:'safe',
     execute:({since},api)=>withLease(async epoch=>{const id=api.conversationId,{all,name,worker}=await readScope(id);requirePlay(epoch);const s=fresh(),update=prepareReport(id,s,all,since),packet=reads.start(id,readScopeKey(s),s,update.packet,update.placed);
        if(!worker)record('agent_tool','read_changes',{result:packet},name);return result(packet);})});
-  const inspectContact=defineTool({name:'contact_info',description:'Inspect one current track on your side by track_id: detected signatures, sensor reports and ages, uncertainty, and history. Signatures are accumulated evidence.',parameters:obj({track_id:trackId}),replay:'safe',
+  const inspectContact=defineTool({name:'contact_info',description:'Inspect one current track on your side by track_id: electronic_warfare, detected signatures, sensor reports and ages, uncertainty, and history. Jammed means under ECM coverage. Jamming means a recent ESM source report. Signatures are accumulated evidence.',parameters:obj({track_id:trackId}),replay:'safe',
      execute:async({track_id},api)=>{const {name,worker}=await readScope(api.conversationId),s=fresh();
        const c=s.contacts.find((c:Row)=>c.track_id===track_id);
        const loss=c?undefined:s.battlefield_events?.findLast((e:Row)=>e.kind==='contact_destroyed'&&e.track_id===track_id);

@@ -29,6 +29,8 @@ Large results from either report tool return `report_page`. Pass `next_page` as 
 
 Owned airborne aircraft and helicopters can report `fuel_range.estimate_nmi`, Sea Power’s current range-ring estimate. `basis: remaining_range` means no recovery destination is assigned; `recovery_margin` already budgets fuel for recovery and can be negative. `unlimited` has no numeric estimate. Omitted means unavailable. This is not a guarantee of route reachability or landing.
 
+`electronic_warfare.jammed` reports ECM coverage on own units and identified contacts covered by our emitters. It does not report a radar outage. `jam_bearings_true_deg` gives directions to sources: `own_sensors` comes from the stock own-unit arcs and carries their sample time; `estimated_from_own_emitter` uses the snapshot's live plotted fix and an own emitter's position. `electronic_warfare.jamming` marks a contact recently reported by our ESM as a source of incoming jamming. A bearing-only source stays bearing-only. Use the normal report or updates to check coverage after `jam_point`.
+
 The host uses the bundled land chart to select moving surface ships within about 20 nmi of shore for native `course_terrain` sampling. Offshore the field is omitted; absence does not mean clearance. If the chart is unavailable, moving surface ships use native sampling. The bridge checks 10 nmi ahead along actual motion. Only `land_ahead` wakes the owner, with the approximate distance, intersection and sample time. `unknown` is not a clear path; `clear` means only that the sampled points were water. Requested terrain maps and waypoint land checks work anywhere.
 
 ## `contact_info` — inspect one track

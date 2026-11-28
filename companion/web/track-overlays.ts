@@ -4,6 +4,13 @@ import {ntdsGlyph} from '../shared/ntds.ts';
 
 const rad=Math.PI/180;
 
+export function jammingBadge(p:Plot){
+  const ew=p.electronicWarfare;
+  if(ew?.jammed&&ew.jamming)return 'Jammed and Jamming';
+  if(ew?.jammed)return 'Jammed';
+  if(ew?.jamming)return 'Jamming';
+}
+
 export function trackMarker(p:Plot,mapBearing=0){
   if(p.marker==='dot')return {glyph:'',label:'',motionLabel:undefined};
   const course=p.kind==='Contact'&&p.position?p.details?.courseDeg:undefined;
@@ -40,8 +47,11 @@ export function trackOverlays<M extends {remove():void}>(place:(p:Plot,pos:Coord
     const seen=new Set<string>(),features:GeoJSON.Feature<GeoJSON.LineString>[]=[];
     const line=(coords:Coord[],p:Plot,kind:'route'|'bearing'|'uncertainty')=>features.push({type:'Feature',properties:{color:p.color,opacity:p.dimmed?.25:1,kind},geometry:{type:'LineString',coordinates:coords}});
     for(const p of rows){
-      const pos=p.position;
-      if(!pos){if(p.bearing){const coords=bearingOutline(p.bearing);line(coords,p,'bearing');if(includeInFit)coords.forEach(includeInFit);}continue;}
+      if(!p.position&&p.bearing){
+        const coords=bearingOutline(p.bearing);line(coords,p,'bearing');if(includeInFit)coords.forEach(includeInFit);
+        if(jammingBadge(p)){seen.add(p.id);markers.set(p.id,place(p,p.bearing.origin,markers.get(p.id)));}
+      }
+      const pos=p.position;if(!pos)continue;
       seen.add(p.id);includeInFit?.(pos);markers.set(p.id,place(p,pos,markers.get(p.id)));
       if(p.route?.length)line([pos,...p.route],p,'route');
       if(p.ellipse){const e=p.ellipse,a=e.angle*rad;line(Array.from({length:41},(_,i)=>{const u=e.major*Math.cos(i*Math.PI/20),v=e.minor*Math.sin(i*Math.PI/20);return offset(pos,u*Math.sin(a)+v*Math.cos(a),u*Math.cos(a)-v*Math.sin(a));}),p,'uncertainty');}

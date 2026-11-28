@@ -8,11 +8,12 @@ import {ContactMotionHistory,displayContactMotion,estimatedContactMotions,type D
 import {readMissionClock,sameMissionClock,type ClockChange} from './mission-clock.ts';
 import {snapshotBriefing,type MissionBriefing} from './mission-briefing.ts';
 import {SnapshotLossHistory,type SnapshotLoss} from './snapshot-losses.ts';
+import {electronicWarfare,type ElectronicWarfare} from './electronic-warfare.ts';
 export type Row = Record<string, any>;
 export type Coord = [number, number];
 type TrackDetails=DisplayMotion & {classLabel?:string;heightFt?:number;activity?:string;damage?:string;effects?:string[];ageS?:number};
 export type Plot = { id: string; label: string; position?: Coord; color: string; kind: string; domain:Domain; affiliation:Affiliation; heading?: number; marker?:'dot'; commandShip?:boolean;
-  actorId?:string;identity?:string;dimmed?:boolean;destroyedAt?:number;details?:TrackDetails;route?: Coord[]; bearing?: { origin: Coord; degrees: number; halfWidthDeg?:number; displayRangeNmi?:number }; ellipse?: { major: number; minor: number; angle: number } };
+  actorId?:string;identity?:string;dimmed?:boolean;destroyedAt?:number;details?:TrackDetails;electronicWarfare?:ElectronicWarfare;route?: Coord[]; bearing?: { origin: Coord; degrees: number; halfWidthDeg?:number; displayRangeNmi?:number }; ellipse?: { major: number; minor: number; angle: number } };
 type PlacementChange={time:number;placement:PromptPlacement};
 export type OrderUpdate={time:number;label:string;offset:number;length:number};
 export type Mark = { time: number; scene: number; label: string; kind: string; offset: number; length: number; thread: string; preview?:string; peerText?:string;
@@ -211,6 +212,7 @@ export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>,side
   const units: Plot[] = (row.own_units ?? []).map((u:Row) => ({id:u.actor_id,identity:u.identity?.display_name, label:u.identity?.display_name || u.actor_id,
     color:colors[own], kind:'Owned', affiliation:own,domain:ownedDomain(u.kind),position:coord(u.position), heading:u.tactical_state?.heading_deg,
     commandShip:u.kind===1&&u.formation_control===2,
+    electronicWarfare:electronicWarfare(u,true),
     details:{classLabel:u.identity?.class_label,speedKnots:u.speed_knots,heightFt:feet(u.tactical_state?.height_m),
       activity:u.platform_controls?.activity??u.tactical_state?.activity,damage:u.tactical_state?.damage_state,effects:u.tactical_state?.critical_effects},
     route:(u.platform_controls?.waypoints ?? []).map(coord).filter(Boolean)}));
@@ -218,7 +220,8 @@ export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>,side
   for (const c of row.contacts ?? []) {
     const affiliation=snapshotAffiliation(c.affiliation,side);
     const p: Plot = {id:c.track_id,label:c.details?.class_label || c.classification?.label || c.track_id,kind:'Contact',affiliation,domain:reportedDomain(c.details?.reported_type),color:colors[affiliation],
-      details:{classLabel:c.classification?.detail_label,...(motions&&Object.hasOwn(motions,c.track_id)?motions[c.track_id]:displayContactMotion(c)),heightFt:c.details?.reported_height_ft,ageS:c.age_sim_s}};
+       electronicWarfare:electronicWarfare(c,false),
+       details:{classLabel:c.classification?.detail_label,...(motions&&Object.hasOwn(motions,c.track_id)?motions[c.track_id]:displayContactMotion(c)),heightFt:c.details?.reported_height_ft,ageS:c.age_sim_s}};
     if (c.location_kind===1) {
       p.position=coord(c.position_estimate);
       const e=c.uncertainty_ellipse;
