@@ -44,7 +44,7 @@ In **Play**, select **Player** or **Opponent** to see that side's map and messag
 
 Turn either commander off to suspend its turns without canceling orders already sent. Its attached map and recording continue, and re-enabling it reviews the current picture. Suspending the opponent does not hand its assignments back to the stock commander. Opposing orders are set per mission; enable the opponent before starting if it needs the opening trigger messages.
 
-The companion can warn a ship’s commander about land ahead and help plan coastal detours. It does not automatically steer or stop the ship. Keep watch when navigating close to shore, especially under time compression.
+Within about 20 nautical miles of a charted coast, the companion checks a moving surface ship’s actual course for land 10 nautical miles ahead and can warn its commander. It does not automatically steer or stop the ship. The chart can miss small islands; keep watch near shore, especially under time compression. Commanders can request terrain detail and submit waypoints anywhere.
 
 Task commanders get contact notices for tracks in their plans and for hostile contacts relevant to their assigned units. A relevance notice includes the plot facts and the visual or encyclopedia range evidence behind it. Other contacts remain on the shared plot for scheduled reviews.
 

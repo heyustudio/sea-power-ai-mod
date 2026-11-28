@@ -12,6 +12,7 @@ import {storeCommand,type NativeOrder,type StoreBody} from './native-orders.ts';
 import {canRadioIdentify,radioBatchLimit} from './radio.ts';
 import {canCancelAction,canMarkContact,canVisualIdentify,reportedContactPoint,type MarkAffiliation} from './contacts.ts';
 import {ContactHistory} from './contact-history.ts';
+import {bundledLandDistance,CoastalShips} from './coastal-ships.ts';
 import {canSetSilentRunning} from './silent-running.ts';
 import {doctrineChoices,type Doctrine} from './doctrine.ts';
 import {canJam,emconReport,snorkelReport,type EmconState,type SnorkelAction} from './platform-switches.ts';
@@ -29,7 +30,7 @@ export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(homedir()
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Keep in sync with SeaPowerAi.PlayerBridge/SurfaceBridgePlugin.cs.
-export const bridgeRevision='companion-7';
+export const bridgeRevision='companion-8';
 // Sea Power publishes valid player units at t=0 while the pre-play briefing is still on screen.
 // Once the native clock has advanced, a subsequent pause is an ordinary live pause.
 export function missionStarted(row:Row,previous:Row|undefined){return row.simulation_s>0 ||
@@ -406,7 +407,8 @@ export class LiveSession extends EventEmitter{
        if(ticket&&(ready!==ticket||!connectReason||this.state.reconnect!=='available'))return false;
       await mkdir(join(this.data,'matches'),{recursive:true,mode:0o700});
       this.invalidationReason=undefined;
-      const wire=await receiveBridge((kind,row)=>this.frame(kind,row),reason=>{if(this.wire!==wire)return;this.drop();
+      const coast=new CoastalShips(await bundledLandDistance());
+      const wire=await receiveBridge((kind,row)=>this.frame(kind,row,coast),reason=>{if(this.wire!==wire)return;this.drop();
          this.disconnected(reason==='disconnected'?(this.invalidationReason??manualReason??reason):reason);},()=>{
            this.syncPlayerMode();
            if(this.wire?.authenticated&&this.state.reconnect==='connecting')this.setState({phase:previewPhase(this.preview.split('\n',1)[0]),reconnect:undefined,error:undefined});
@@ -424,13 +426,16 @@ export class LiveSession extends EventEmitter{
        }catch{this.drop();this.disconnected('bridge_connection_unavailable');return false;}finally{await rm(tmp,{force:true});}
     }catch{if(!this.state.error)this.setState({error:'Companion discovery unavailable'});return false;}
   }
-  private frame(kind:number,row:Row){
+  private frame(kind:number,row:Row,coast:CoastalShips){
     if(kind===7){if(this.referencePending&&row.request_id===this.referencePending.id){const {request_id,...card}=row;this.referencePending.finish(card);}return;}
     if(kind===1){if(row.game_assembly_sha256!==stockHash||row.role!==(this.opposing?2:1)||!row.controlled_side_id)throw Error('unexpected game profile');
       const rate=Number(row.native_settings?.find((s:Row)=>s.code==='command_max_simulation_rate'&&s.known===true)?.value);
       if(!Number.isSafeInteger(rate)||rate<1)throw Error('invalid bridge command rate');
       this.profile=row;this.offerPath=undefined;this.state={...this.state,commandRateLimit:rate};return;}
     if(kind===2){if(!this.profile||row.execution_profile_id!==this.profile.profile_id||!Number.isFinite(row.simulation_s)||!Array.isArray(row.own_units)||!Array.isArray(row.contacts))throw Error('observation without current side profile');
+      if(this.profile.native_settings?.some((s:Row)=>s.code==='course_forecast'&&s.known===true&&s.value==='coastal-watch-v1')){
+        const watch=coast.update(row);if(watch)this.wire?.sendCoastalShips(watch);
+      }
       if(!missionStarted(row,this.snapshot)){if(this.state.phase!=='briefing')this.setState({phase:'briefing',error:undefined,reconnect:undefined});return;}
       if(this.opposing)this.opponentStarted=true;
       if(!this.trace&&!this.snapshot){this.chat=[];this.owners={};this.emit('ownership',this.owners);this.deckRequests.clear();const session=matchIdForProfile(this.profile),dir=join(this.data,'matches'),path=join(dir,session+'.jsonl');const resumed=reconnectTrace(path);
@@ -451,7 +456,7 @@ export class LiveSession extends EventEmitter{
        if(pending){this.contactHistory.recordReceipt(pending.order,row);pending.resolve(row);this.outstanding.delete(row.command_id);this.wakeCommandWaiters();}
       if(this.pendingRecovery.length)this.pendingRecovery=this.pendingRecovery.filter(p=>p.command_id!==row.command_id);}
       this.emit('receipt',row);}
-    if(kind===5){this.record(row);this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.trace?.end();this.trace=undefined;
+    if(kind===5){this.record(row);coast.reset();this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.trace?.end();this.trace=undefined;
       this.invalidationReason=typeof row.reason_code==='string'&&/^[a-z0-9_]{1,80}$/.test(row.reason_code)?row.reason_code:undefined;
       if(this.opposing&&(this.invalidationReason==='scene_changed'||this.invalidationReason==='mission_unavailable'||this.invalidationReason==='game_destroyed'))this.clearOpponent();
       this.disconnected(this.invalidationReason??'disconnected',this.opposing?{briefing:this.opponentBrief}:{});}

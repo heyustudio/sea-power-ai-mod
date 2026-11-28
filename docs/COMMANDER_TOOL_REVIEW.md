@@ -29,7 +29,7 @@ Large results from either report tool return `report_page`. Pass `next_page` as 
 
 Owned airborne aircraft and helicopters can report `fuel_range.estimate_nmi`, Sea Power’s current range-ring estimate. `basis: remaining_range` means no recovery destination is assigned; `recovery_margin` already budgets fuel for recovery and can be negative. `unlimited` has no numeric estimate. Omitted means unavailable. This is not a guarantee of route reachability or landing.
 
-For moving surface ships, `course_terrain` samples 10 nmi ahead along current motion. `land_ahead` includes the approximate distance and position of detected land and the sample time. It wakes the current owner once until a clear sample or a stop. `unknown` is not a clear path; `clear` means only that the sampled points were water. Leave room for turns and followers when using a map or a course sample to choose waypoints.
+The host uses the bundled land chart to select moving surface ships within about 20 nmi of shore for native `course_terrain` sampling. Offshore the field is omitted; absence does not mean clearance. If the chart is unavailable, moving surface ships use native sampling. The bridge checks 10 nmi ahead along actual motion. Only `land_ahead` wakes the owner, with the approximate distance, intersection and sample time. `unknown` is not a clear path; `clear` means only that the sampled points were water. Requested terrain maps and waypoint land checks work anywhere.
 
 ## `contact_info` — inspect one track
 

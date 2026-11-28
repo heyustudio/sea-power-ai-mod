@@ -247,7 +247,7 @@ public sealed partial class NativeSurfaceNavigation
     }
     internal bool CheckCommandBoundary(CommandEnvelope command,out double simulation,out string reason)=>source.CheckCommandBoundary(command,out simulation,out reason);
     public bool HasTerrainMap=>routeTerrain!=null;
-    public void ProjectCourseTerrain(ObservationEnvelope observation,long wallMilliseconds)=>routeTerrain?.ProjectCourses(observation,wallMilliseconds);
+    public void ProjectCourseTerrain(ObservationEnvelope observation,long wallMilliseconds,ISet<string>? coastalShips)=>routeTerrain?.ProjectCourses(observation,wallMilliseconds,coastalShips);
     public NativeTerrainMap? ReadTerrainMap(ReferenceRequest request)=>routeTerrain?.ReadMap(request);
     internal bool TryReadOwnedClock(string actorId,out double simulation)
     {

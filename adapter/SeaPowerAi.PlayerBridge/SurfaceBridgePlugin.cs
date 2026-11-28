@@ -16,11 +16,11 @@ using SeaPowerAi.Contracts;
 namespace SeaPowerAi.PlayerBridge;
 
 /// <summary>Player and opposing-side bridge, with opt-in companion controls.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.13.1")]
+[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.14.0")]
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     // Keep in sync with companion/host/live.ts when changing the live bridge contract.
-    private const string CompanionBridgeRevision="companion-7";
+    private const string CompanionBridgeRevision="companion-8";
     private readonly Stopwatch lifetime=new Stopwatch();
     private readonly ManualResetEvent gameClosing=new ManualResetEvent(false);
     private int commandActors=1;
@@ -74,6 +74,9 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public volatile bool PlayerMode;
         public volatile bool AutoExitOnCompletion;
         public bool PublishedPause;
+        // The worker replaces the whole side-local set; the game thread only reads it.
+        public volatile HashSet<string>? CoastalShips;
+        public HashSet<string>? LastProjectedCoastalShips;
         public volatile string? WorkerStopReason;
         public bool Selected,Drained,CleanupConfirmed;
         public long SelectedScene;
@@ -206,7 +209,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             if (!captureDue) return;
             phase="native_capture";link.NextTick=now+1; // Full observations remain at 1 Hz.
             link.Hooks?.Start();
-            if(link.PublishedPause && link.Hooks?.PictureChanged!=true && reader.SamePausedPicture())return;
+            var coastalShips=link.CoastalShips;
+            if(link.PublishedPause && ReferenceEquals(coastalShips,link.LastProjectedCoastalShips) && link.Hooks?.PictureChanged!=true && reader.SamePausedPicture())return;
             if (link.Selected) commands.PollNative();
             var capture=reader.Capture(lifetime.ElapsedMilliseconds);
             if (capture.State==CaptureState.Snapshot)
@@ -230,7 +234,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 link.Engagement?.ProjectCapabilities(capture.Observation!);
                 link.Radio?.ProjectCapabilities(capture.Observation!);
                 link.Hooks?.Capture(capture.Observation!);
-                executor.ProjectCourseTerrain(capture.Observation!,capture.CapturedWallMilliseconds);
+                executor.ProjectCourseTerrain(capture.Observation!,capture.CapturedWallMilliseconds,coastalShips);
+                link.LastProjectedCoastalShips=coastalShips;
                 link.Controls?.Companion?.Project(capture.Observation!,executor);
                 if(link.Reference!=null&&!link.RangeProjectionFailed){
                     try{link.Reference.ProjectRanges(capture.Observation!,reader.ReferenceRevision);}
@@ -435,7 +440,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             phase="authenticated_transport_start";
             try {publisher=new SurfaceBridgePublisher(port,key,link.Broker,()=>lifetime.ElapsedMilliseconds,
                  link.Reference==null&&link.EngagementRange==null&&!link.Navigation.HasTerrainMap?null:new Action<ReferenceRequest>(request=>Interlocked.CompareExchange(ref link.ReferencePending,request,null)),link.Navigation.HasTerrainMap,link.EngagementRange!=null,
-                  companionRoot!=null&&!channel.Opposing?new Action<bool,bool>((commander,autoExit)=>{link.PlayerMode=commander;link.AutoExitOnCompletion=autoExit;}):null);}
+                  companionRoot!=null&&!channel.Opposing?new Action<bool,bool>((commander,autoExit)=>{link.PlayerMode=commander;link.AutoExitOnCompletion=autoExit;}):null,
+                  link.Navigation.HasTerrainMap?new Action<HashSet<string>>(ids=>link.CoastalShips=ids):null);}
             finally {Array.Clear(key,0,key.Length);}
             if (gameClosing.WaitOne(0)) return Attach.Stop;
             channel.Active=link;published=true;phase="capture_transport";
