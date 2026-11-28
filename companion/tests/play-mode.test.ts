@@ -78,6 +78,7 @@ test('a browser joins a large two-side match and continues receiving updates aft
   const game=join(dir,'game'),parent=fixtureRendezvous(game),red=join(parent,'opponent');
   await mkdir(red,{recursive:true});await writeFile(join(parent,'preview'),'briefing\nFixture\n\n');
   await writeFile(join(dir,'play-mode.json'),'{"enabled":false}');
+  await writeFile(join(dir,'cinematic.json'),'{"enabled":true}');
   await withHost(dir,async origin=>{
     const r=await fetch(origin+'/api/play?side=opponent',{method:'PUT',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({enabled:true,brief:'Fixture only.'})});assert.equal(r.status,200);await r.text();
     const attach=async(path:string,role:number)=>{
@@ -92,9 +93,13 @@ test('a browser joins a large two-side match and continues receiving updates aft
       await first.take('scenario_launch');blue.publish(row(1));await first.take('snapshot');opponent.publish(row(1));await first.take('opponent_snapshot');
       const joined=await liveEvents(origin);
       try{
+        assert.equal((await joined.take('opponent_play_mode')).enabled,true);
+        assert.equal((await joined.take('opponent_state')).briefing,'Fixture only.');
+        assert.equal((await joined.take('cinematic')).enabled,true);
+        assert.deepEqual(await joined.take('auto_exit'),{enabled:false});
         assert.equal((await joined.take('snapshot')).snapshot.snapshot_sequence,1);
         assert.equal((await joined.take('opponent_snapshot')).snapshot.snapshot_sequence,1);
-        assert.deepEqual(await joined.take('auto_exit'),{enabled:false});await joined.take('scenario_launch');
+        assert.deepEqual(await joined.take('chat_history'),[]);await joined.take('opponent_chat_history');
         blue.publish(row(2));assert.equal((await joined.take('snapshot')).snapshot.snapshot_sequence,2);
         opponent.publish(row(2));assert.equal((await joined.take('opponent_snapshot')).snapshot.snapshot_sequence,2);
       }finally{await joined.close();}

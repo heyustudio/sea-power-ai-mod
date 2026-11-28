@@ -26,3 +26,13 @@ test('a reader that never drains cannot buffer unbounded live feed records',()=>
   stream.send('state','live');stream.finishBootstrap();for(let i=0;i<10;i++)stream.send('chat','x'.repeat(400000));
   assert.ok(res.destroyed);assert.equal(res.frames.length,1);assert.equal(res.listenerCount('drain'),0);
 });
+
+test('one oversized live record can drain between smaller updates, but two cannot pile up',()=>{
+  const res=new BlockedResponse(),stream=browserEvents(res as unknown as ServerResponse);
+  const large='x'.repeat(1024*1024);stream.send('state','live');stream.finishBootstrap();
+  stream.send('chat','before');stream.send('chat',large);stream.send('chat','after');
+  for(let i=0;i<4;i++)res.emit('drain');
+  assert.equal(res.destroyed,false);
+  assert.deepEqual(res.frames.map(text=>JSON.parse(text.split('\n')[1].slice(6))),['live','before',large,'after']);
+  stream.send('chat','blocked');stream.send('chat',large);stream.send('chat',large);assert.equal(res.destroyed,true);
+});

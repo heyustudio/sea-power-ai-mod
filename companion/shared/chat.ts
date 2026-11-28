@@ -95,12 +95,20 @@ export function updateChat(lines:ChatLine[],line:ChatLine,limit=100):ChatLine[]{
  * and placement from live delivery. Historical tool rows need not claim a submission. */
 export function mergeChatHistory(history:ChatLine[],live:ChatLine[]){
   const key=(line:ChatLine)=>line.feed_id??JSON.stringify([line.session,line.thread,line.event,line.simulation_s,line.data?.submission,line.text]);
-  const indices=new Map(history.map((line,i)=>[key(line),i]));const result=history.slice();
-  for(const line of live){
-    const i=indices.get(key(line));
-    if(i===undefined)result.push(line);
-    else if(line.event==='agent_prompt'&&line.data?.placement!=='queued')result[i]=line;
+  const recordedKeys=new Set(history.map(key)),liveIndices=new Map(live.map((line,i)=>[key(line),i]));
+  const result:ChatLine[]=[];let cursor=0;
+  // Keep rows the recorder missed before their next shared feed entry.
+  function addLiveOnly(until:number){
+    while(cursor<until){const line=live[cursor++];if(!recordedKeys.has(key(line)))result.push(line);}
   }
+  for(const recorded of history){
+    const index=liveIndices.get(key(recorded));
+    if(index===undefined){result.push(recorded);continue;}
+    addLiveOnly(index);
+    const current=live[index];
+    result.push(current.event==='agent_prompt'&&current.data?.placement!=='queued'?current:recorded);
+  }
+  addLiveOnly(live.length);
   const submission=(l:ChatLine)=>JSON.stringify([l.session,l.thread,l.data?.submission]);
   const replies=new Set(result.filter(l=>l.data?.submission!=null&&(l.event==='agent_reply'||l.event==='agent_failure')).map(submission));
   return result.filter(l=>l.event!=='agent_partial'||!replies.has(submission(l)));

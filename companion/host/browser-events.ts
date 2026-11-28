@@ -4,7 +4,8 @@ import type {ServerResponse} from 'node:http';
 export function browserEvents(res:ServerResponse){
   type Entry={kind:string;text:string;backlogBytes:number;replaceable:boolean};
   const queue:Entry[]=[];
-  let initial=true,blocked=false,queuedBytes=0,timer:NodeJS.Timeout|undefined;
+  const backlogLimit=1024*1024;
+  let initial=true,blocked=false,queuedBytes=0,largeEventQueued=false,timer:NodeJS.Timeout|undefined;
 
   function write(text:string){
     blocked=!res.write(text);
@@ -13,7 +14,10 @@ export function browserEvents(res:ServerResponse){
   function drain(){
     clearTimeout(timer);blocked=false;
     while(!blocked&&queue.length&&!res.destroyed){
-      const entry=queue.shift()!;queuedBytes-=entry.backlogBytes;write(entry.text);
+      const entry=queue.shift()!;
+      if(entry.backlogBytes>backlogLimit)largeEventQueued=false;
+      else queuedBytes-=entry.backlogBytes;
+      write(entry.text);
     }
   }
   res.on('drain',drain);
@@ -31,9 +35,11 @@ export function browserEvents(res:ServerResponse){
       if(old!==-1)queue.splice(old,1);
     }
     const backlogBytes=initial||replaceable?0:Buffer.byteLength(text);
-    // Allow one large individual event. Bound additional reliable traffic behind a blocked write.
-    if(queue.length>=256||(backlogBytes>0&&queuedBytes>0&&queuedBytes+backlogBytes>1024*1024)){res.destroy();return;}
-    queue.push({kind,text,backlogBytes,replaceable});queuedBytes+=backlogBytes;
+    // Reserve room for one oversized reliable event regardless of where it lands in the burst.
+    const large=backlogBytes>backlogLimit;
+    if(queue.length>=256||(large?largeEventQueued:queuedBytes+backlogBytes>backlogLimit)){res.destroy();return;}
+    queue.push({kind,text,backlogBytes,replaceable});
+    if(large)largeEventQueued=true;else queuedBytes+=backlogBytes;
   }
   return {send,finishBootstrap(){initial=false;}};
 }

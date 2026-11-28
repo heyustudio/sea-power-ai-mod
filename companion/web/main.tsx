@@ -105,7 +105,7 @@ function Workspace(props:{onStop:()=>void}){
   const [opponent,setOpponent]=createSignal<LiveState>({phase:'waiting',title:'Opposing side',description:'',briefing:''}),[opponentSnapshot,setOpponentSnapshot]=createSignal<Row>();
   const [opponentMotions,setOpponentMotions]=createSignal<Record<string,DisplayMotion>>(),[opponentOwners,setOpponentOwners]=createSignal<Ownership>({});
   const [liveLosses,setLiveLosses]=createSignal<SnapshotLoss[]>([]),[opponentLosses,setOpponentLosses]=createSignal<SnapshotLoss[]>([]);
-  const [opponentChat,setOpponentChat]=createSignal<ChatLine[]>([]),[opponentEnabled,setOpponentEnabled]=createSignal(false),[opponentBrief,setOpponentBrief]=createSignal('');
+  const [opponentChat,setOpponentChat]=createSignal<ChatLine[]>([]),[opponentEnabled,setOpponentEnabled]=createSignal<boolean>(),[opponentBrief,setOpponentBrief]=createSignal('');
   const [opponentBusy,setOpponentBusy]=createSignal(false),[opponentError,setOpponentError]=createSignal(''),[viewOpponent,setViewOpponent]=createSignal(false);
   const [editingOpponent,setEditingOpponent]=createSignal(false);
   const viewing=()=>viewOpponent()?opponent():live(),viewSnapshot=()=>viewOpponent()?opponentSnapshot():native();
@@ -140,13 +140,11 @@ function Workspace(props:{onStop:()=>void}){
     catch{setFilmError('Could not save cinematic mode.');}finally{setSavingFilm(false);}}
   const [playEnabled,setPlayEnabled]=createSignal<boolean>(),[savingPlay,setSavingPlay]=createSignal(false),[playError,setPlayError]=createSignal('');
   const [autoExit,setAutoExit]=createSignal<boolean>();
-  let playEpoch=-1;
-  function applyPlay({enabled,epoch}:{enabled:boolean;epoch:number}){if(epoch>=playEpoch){playEpoch=epoch;setPlayEnabled(enabled);}}
-  async function setPlay(enabled:boolean){setSavingPlay(true);setPlayError('');try{const r=await fetch('/api/play',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});if(!r.ok)throw Error();applyPlay(await r.json());}catch{setPlayError('Could not change AI Commander mode.');}finally{setSavingPlay(false);}}
+  async function setPlay(enabled:boolean){setSavingPlay(true);setPlayError('');try{const r=await fetch('/api/play',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});if(!r.ok)throw Error();}catch{setPlayError('Could not change AI Commander mode.');}finally{setSavingPlay(false);}}
   async function setOpponentPlay(enabled:boolean){
     setOpponentBusy(true);setOpponentError('');
     try{const r=await fetch('/api/play?side=opponent',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled,brief:opponent().briefing||opponentBrief()})});
-      if(!r.ok){setOpponentError(await r.text());return;}setOpponentEnabled((await r.json()).enabled);setEditingOpponent(false);
+      if(!r.ok){setOpponentError(await r.text());return;}setEditingOpponent(false);
     }catch{setOpponentError('Could not change opposing commander mode.');}finally{setOpponentBusy(false);}
   }
   const [canLaunchGame,setCanLaunchGame]=createSignal(false),[launching,setLaunching]=createSignal(false);
@@ -209,6 +207,13 @@ function Workspace(props:{onStop:()=>void}){
   const exitFull=(e:KeyboardEvent)=>{if(e.key==='Escape'&&mapFull()){e.preventDefault();setMapFull(false);}};
   const playerHistory=new LiveHistory(history=>setChat(lines=>mergeChatHistory(history,lines)));
   const opponentHistory=new LiveHistory(history=>setOpponentChat(lines=>mergeChatHistory(history,lines)));
+  createEffect(()=>{
+    const session=viewing().session;
+    // Both sides receive the live feed. Scan older recording rows when that feed is opened.
+    if(page()==='live'&&!showSetup()&&!streamDown()&&session&&viewSnapshot()){
+      (viewOpponent()?opponentHistory:playerHistory).snapshot(session);
+    }
+  });
   function clearLivePicture(){
     setNative();setLiveMotions();
     if(!match()){setObject('');if(page()==='live')setMapFull(false);}
@@ -230,17 +235,17 @@ function Workspace(props:{onStop:()=>void}){
     narrow.addEventListener('change',adaptLayout);
     window.addEventListener('keydown',exitFull);
     events=new EventSource('/api/events');events.addEventListener('state',e=>{const state:LiveState=JSON.parse(e.data);batch(()=>{liveState(state);if(state.phase!=='paused'&&state.phase!=='live')clearLivePicture();});if(page()==='replays'&&!match())void updateRecordings();});
-    events.addEventListener('snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{liveState(state);setNative(snapshot);setLiveMotions(motions);setLiveLosses(losses??[]);});if(state.session)playerHistory.snapshot(state.session);});
+    events.addEventListener('snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{liveState(state);setNative(snapshot);setLiveMotions(motions);setLiveLosses(losses??[]);});});
     events.addEventListener('chat_history',e=>{
       setChat(lines=>mergeChatHistory(lines.filter(l=>l.event!=='agent_partial'),JSON.parse(e.data)));
     });events.addEventListener('chat',e=>setChat(lines=>updateChat(lines,JSON.parse(e.data),Infinity)));
     events.addEventListener('ownership',e=>setLiveOwners(JSON.parse(e.data)));
     events.addEventListener('cinematic',e=>setFilm(JSON.parse(e.data)));
-    events.onopen=()=>{playEpoch=-1;playerHistory.reconnect();opponentHistory.reconnect();};
-    events.addEventListener('play_mode',e=>applyPlay(JSON.parse(e.data)));
+    events.onopen=()=>{batch(()=>{setPlayEnabled();setOpponentEnabled();setFilm();setAutoExit();});playerHistory.reconnect();opponentHistory.reconnect();};
+    events.addEventListener('play_mode',e=>setPlayEnabled(JSON.parse(e.data).enabled===true));
     events.addEventListener('auto_exit',e=>setAutoExit(JSON.parse(e.data).enabled===true));
     events.addEventListener('opponent_state',e=>batch(()=>opponentState(JSON.parse(e.data))));
-    events.addEventListener('opponent_snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{opponentState(state);setOpponentSnapshot(snapshot);setOpponentMotions(motions);setOpponentLosses(losses??[]);});if(state.session)opponentHistory.snapshot(state.session);});
+    events.addEventListener('opponent_snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{opponentState(state);setOpponentSnapshot(snapshot);setOpponentMotions(motions);setOpponentLosses(losses??[]);});});
     events.addEventListener('opponent_chat_history',e=>setOpponentChat(lines=>mergeChatHistory(lines.filter(l=>l.event!=='agent_partial'),JSON.parse(e.data))));
     events.addEventListener('opponent_chat',e=>setOpponentChat(lines=>updateChat(lines,JSON.parse(e.data),Infinity)));
     events.addEventListener('opponent_ownership',e=>setOpponentOwners(JSON.parse(e.data)));
@@ -281,8 +286,8 @@ function Workspace(props:{onStop:()=>void}){
   function togglePlaying(){if(!playing()&&time()>=end())setTime(start());setPlaying(!playing());}
   const playbackReady=()=>indexed()&&end()>start();
   const stepLabel=(dir:string)=>`${dir} ${speed()} ${speed()===1?'second':'seconds'}`;
-  const playerControl=()=><LiveToggle control="player" pressed={playEnabled()===true} disabled={streamDown()||playEnabled()===undefined||savingPlay()} onToggle={setPlay}/>;
-  const cinemaControl=()=><LiveToggle control="cinematic" pressed={film()?.enabled===true} disabled={!film()||savingFilm()||streamDown()} title="Cinematic mode follows the player side" onToggle={filmPreference}/>;
+  const playerControl=()=><LiveToggle control="player" pressed={playEnabled()} disabled={streamDown()||savingPlay()} onToggle={setPlay}/>;
+  const cinemaControl=()=><LiveToggle control="cinematic" pressed={film()?.enabled} disabled={savingFilm()||streamDown()} title="Cinematic mode follows the player side" onToggle={filmPreference}/>;
   const opponentControl=()=><LiveToggle control="opponent" pressed={opponentEnabled()} disabled={streamDown()||opponentBusy()}
     onToggle={enabled=>{if(enabled&&!opponent().briefing){setOpponentError('');setEditingOpponent(v=>!v);}else void setOpponentPlay(enabled);}}/>;
   return <main style={{'--player-ink':sideColors.player,'--opponent-ink':sideColors.opponent}} classList={{'map-fullscreen':mapFull(),'opponent-view':activeSide()==='opponent'}}><header class="topbar"><strong class="app-brand"><i class="app-icon" aria-hidden="true"/><span>SEA POWER COMMANDER</span></strong>
@@ -346,7 +351,7 @@ function Workspace(props:{onStop:()=>void}){
          </Show>
         </Show></Show>
       </div>}>
-          {session=><LiveChat session={session} opposing={viewOpponent()} enabled={(viewOpponent()?opponentEnabled()&&!opponentBusy():playEnabled()===true&&!savingPlay())&&!streamDown()} lines={viewOpponent()?opponentChat():chat()} thread={liveThread()} onThread={setLiveThread} actorNames={liveActorNames()} timeLabel={liveTime}/>}
+           {session=><LiveChat session={session} opposing={viewOpponent()} enabled={(viewOpponent()?opponentEnabled()===true&&!opponentBusy():playEnabled()===true&&!savingPlay())&&!streamDown()} lines={viewOpponent()?opponentChat():chat()} thread={liveThread()} onThread={setLiveThread} actorNames={liveActorNames()} timeLabel={liveTime}/>}
      </Show>
       </>}><LiveSetup playerControl={playerControl()} cinemaControl={cinemaControl()} optionError={playError()||filmError()} canLaunch={canLaunchGame()&&chooseBeforeGame()} busy={launching()||savingPlay()||savingFilm()||playEnabled()===undefined||!film()} inGame={!chooseBeforeGame()} launch={scenarioLaunch()} feedback={launchResult()} onLaunch={(s,against)=>{setBrowsingScenarios(false);void launchGame(s,against);}}/></Show>
   </Show>

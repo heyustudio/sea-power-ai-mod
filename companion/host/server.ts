@@ -169,12 +169,18 @@ const listener=createServer(async(req,res)=>{
         const play=()=>send(prefix+'play_mode',playMode(side));
         side.on('chat',chat);side.on('state',state);side.on('snapshot',frame);side.on('ownership',ownership);side.on('play_mode',play);
         res.on('close',()=>{side.off('play_mode',play);side.off('chat',chat);side.off('state',state);side.off('snapshot',frame);side.off('ownership',ownership);});
-        play();state();if(side.snapshot){frame();ownership();send(prefix+'chat_history',side.chat);}
+        play();state();
+        return {
+          picture(){if(side.snapshot){frame();ownership();}},
+          history(){if(side.snapshot)send(prefix+'chat_history',side.chat);},
+        };
       }
-      streamSide(live,playerLosses);streamSide(opposing,opponentLosses,'opponent_');
+      const player=streamSide(live,playerLosses),opponent=streamSide(opposing,opponentLosses,'opponent_');
       const film=()=>send('cinematic',cinema.display());cinema.on('display',film);film();
       const autoExit=()=>send('auto_exit',{enabled:live.autoExitOnCompletion});live.on('auto_exit',autoExit);autoExit();
       const scenario=()=>send('scenario_launch',launch.state??null);launch.on('state',scenario);scenario();
+      // Make both sides selectable and report their settings before sending bulk data.
+      player.picture();opponent.picture();player.history();opponent.history();
       finishBootstrap();
       res.on('close',()=>{launch.off('state',scenario);cinema.off('display',film);live.off('auto_exit',autoExit);});return;
     }
