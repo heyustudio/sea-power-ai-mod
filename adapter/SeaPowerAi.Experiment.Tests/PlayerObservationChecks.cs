@@ -745,7 +745,12 @@ namespace SeaPower
     public struct EstimatedPosition {public Epoch Epoch;public float MaxAge;public Unity.Entities.Entity Track;}
     public struct SelfTrack {}
     public struct DeleteVehicle {}
-    public struct TrackBufferElement {public Unity.Entities.Entity Track;}
+    public struct TrackBufferElement
+    {
+        public Unity.Entities.Entity Track;
+        // A case-insensitive property lookup would choose this instead of the admitted field.
+        public Unity.Entities.Entity track=>throw new Exception("wrong detection ring member");
+    }
     public struct TrackComponent {public Unity.Entities.Entity Source;public string SensorType;public Epoch Epoch;public float MaxAge;}
     public struct SharedSensorObservation {public string SensorType;public Epoch Epoch;public float MaxAge;}
     public sealed class SPObject {public ObjectBase? Object;}

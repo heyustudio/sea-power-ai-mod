@@ -159,6 +159,7 @@ public sealed class NativePlayerObservationSource
     {
         private readonly FieldInfo? field;
         private readonly PropertyInfo? property;
+        internal MemberInfo ReflectedMember => (MemberInfo?)field ?? property!;
         public Type ValueType { get; }
         public Member(FieldInfo value) {field=value;ValueType=value.FieldType;}
         public Member(PropertyInfo value) {property=value;ValueType=value.PropertyType;}
