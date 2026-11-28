@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using SeaPowerAi.Adapter.Core;
 using SeaPowerAi.Contracts;
@@ -398,19 +399,29 @@ internal static class NativeRouteChecks
         try
         {
             ship._velocityVecInUnity=new UnityEngine.Vector3(1,0,0);
-            SeaPower.TerrainUtils.RouteHeight=p=>p.Longitude>=40.05 ? 2 : -1;
-            var course=source.Capture(wall).Observation!;nav.ProjectCourseTerrain(course,wall);
+            int heightReads=0;
+            SeaPower.TerrainUtils.RouteHeight=p=>{heightReads++;return p.Longitude>=40.05 ? 2 : -1;};
+            var course=source.Capture(wall).Observation!;
+            var watched=new HashSet<string>{ids[1],ids[2],"not-an-owned-ship"};
+            nav.ProjectCourseTerrain(course,wall,watched);
+            Check(heightReads==0&&Array.TrueForAll(course.OwnUnits,u=>u.TacticalState?.CourseTerrain==null),"no native terrain work or offshore clearance for an unwatched surface ship");
+            watched.Add(ids[0]);nav.ProjectCourseTerrain(course,wall,watched);
             var ahead=course.OwnUnits[0].TacticalState?.CourseTerrain;
             Check(ahead?.Status=="land_ahead"&&ahead.DistanceNauticalMiles is double nmi&&nmi>=2.8&&nmi<=3&&ahead.Intersection?.LongitudeDegrees>=40.05&&
                 course.OwnUnits[1].TacticalState?.CourseTerrain==null,"surface velocity projects the first land entry, not a waypoint, heading or sub track");
             var decodedCourse=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(course));
             Check(ContractValidation.Observation(decodedCourse,true)==null&&decodedCourse.OwnUnits[0].TacticalState?.CourseTerrain?.Status=="land_ahead","warning crosses the strict observation codec");
             ship._velocityVecInUnity=new UnityEngine.Vector3(-1,0,0);
-            course=source.Capture().Observation!;nav.ProjectCourseTerrain(course,wall+1000);
+            course=source.Capture().Observation!;nav.ProjectCourseTerrain(course,wall+1000,watched);
             Check(course.OwnUnits[0].TacticalState?.CourseTerrain?.Status=="clear","reversing course points away from land");
             SeaPower.TerrainUtils.RouteHeight=p=>p.Longitude>40.01?2:p.Longitude<39.99?-10000:-1;
-            course=source.Capture().Observation!;nav.ProjectCourseTerrain(course,wall+2000);
+            course=source.Capture().Observation!;nav.ProjectCourseTerrain(course,wall+2000,watched);
             Check(course.OwnUnits[0].TacticalState?.CourseTerrain?.Status=="unknown","a missing sample cannot establish a clear course");
+            watched.Clear();int previousReads=heightReads;
+            SeaPower.TerrainUtils.RouteHeight=p=>{heightReads++;return -1;};
+            course=source.Capture().Observation!;nav.ProjectCourseTerrain(course,wall+3000,watched);
+            Check(heightReads==previousReads&&course.OwnUnits[0].TacticalState?.CourseTerrain==null,"leaving the coastal band omits the cached forecast without sampling");
+            SeaPower.TerrainUtils.RouteHeight=p=>p.Longitude>40.01?2:p.Longitude<39.99?-10000:-1;
             var request=new ReferenceRequest {RequestId="map",SceneGeneration=course.SceneGeneration,TerrainCenter=Leg(40).Point,TerrainSpacingNmi=1};
             var map=nav.ReadTerrainMap(ContractJson.Decode<ReferenceRequest>(ContractJson.Encode(request)))!;
             for(int i=0;i<14;i++)Check(map.ReadStep()==null,"map work is split over updates");

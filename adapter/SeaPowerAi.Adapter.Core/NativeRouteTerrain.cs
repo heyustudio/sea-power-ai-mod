@@ -46,12 +46,13 @@ internal sealed class NativeRouteTerrain
     public object? Position(object actor)=>position.Read(actor);
     private object FromUnity(double east,double north)=>fromUnity.Invoke(new[]{vector.Invoke(new object[]{(float)east,0f,(float)north})});
 
-    public void ProjectCourses(ObservationEnvelope observation,long wallMilliseconds)
+    public void ProjectCourses(ObservationEnvelope observation,long wallMilliseconds,ISet<string>? coastalShips)
     {
+        if(coastalShips==null || coastalShips.Count==0){courseReports.Clear();nextShip=0;return;}
         var moving=new List<OwnUnitObservation>();
         var ids=new HashSet<string>(StringComparer.Ordinal);
         foreach (var unit in observation.OwnUnits)
-            if (unit.Kind==UnitKind.Surface && unit.SpeedKnots is double speed && speed>=.5 && unit.TacticalState?.DamageState!="destroyed")
+            if (coastalShips.Contains(unit.ActorId) && unit.Kind==UnitKind.Surface && unit.SpeedKnots is double speed && speed>=.5 && unit.TacticalState?.DamageState!="destroyed")
             {moving.Add(unit);ids.Add(unit.ActorId);}
         foreach (var old in new List<string>(courseReports.Keys)) if(!ids.Contains(old))courseReports.Remove(old);
         if (moving.Count==0)return;

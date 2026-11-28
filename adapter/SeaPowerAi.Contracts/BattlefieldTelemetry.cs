@@ -51,6 +51,14 @@ public sealed class UnitTacticalState : StrictMessage
 }
 
 [DataContract]
+public sealed class CoastalShipSelection : StrictMessage
+{
+    [DataMember(Name="session_id",IsRequired=true)] public string SessionId {get;set;}="";
+    [DataMember(Name="scene_generation",IsRequired=true)] public long SceneGeneration {get;set;}
+    [DataMember(Name="actor_ids",IsRequired=true)] public string[] ActorIds {get;set;}=Array.Empty<string>();
+}
+
+[DataContract]
 public sealed class CourseTerrain : StrictMessage
 {
     [DataMember(Name="status",IsRequired=true)] public string Status {get;set;}="unknown";

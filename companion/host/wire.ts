@@ -22,11 +22,11 @@ export async function receiveBridge(onFrame:(kind:number,row:Row)=>void,onClose:
   function close(){if(closed)return;closed=true;socket?.destroy();server.close();key.fill(0);}
   await new Promise<void>((yes,no)=>{server.once('error',no);server.listen(0,'127.0.0.1',()=>{server.off('error',no);yes();});});
   const addr=server.address();if(!addr||typeof addr==='string')throw Error('bridge listener unavailable');
-  function send(kind:3|6|8,row:Row|number,limit:number){
+  function send(kind:3|6|8|9,row:Row|number,limit:number){
     if(closed||!authenticated||!socket?.writable)throw Error('Bridge is not connected');
     const body=Buffer.from(JSON.stringify(row));if(body.length>limit)throw Error('Bridge request exceeds wire format');
     const frame=Buffer.allocUnsafe(5+body.length);frame.writeUInt32BE(1+body.length);frame[4]=kind;body.copy(frame,5);socket.write(frame);
   }
   return {port:addr.port,key,close,get authenticated(){return authenticated&&!closed;},sendCommand:(row:Row)=>send(3,row,16384),sendReference:(row:Row)=>send(6,row,1024),
-    sendPlayerMode:(commander:boolean,autoExit:boolean)=>send(8,(commander?1:0)|(autoExit?2:0),1)};
+    sendPlayerMode:(commander:boolean,autoExit:boolean)=>send(8,(commander?1:0)|(autoExit?2:0),1),sendCoastalShips:(watch:Row)=>send(9,watch,16384)};
 }
