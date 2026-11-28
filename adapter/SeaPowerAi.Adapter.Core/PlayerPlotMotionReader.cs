@@ -79,6 +79,7 @@ internal sealed class PlayerPlotMotionReader
     private static bool Finite(double value)=>!double.IsNaN(value) && !double.IsInfinity(value);
     public void BeginCapture(object side,object table)
     {
+        detections.BeginCapture();
         manager=null;currentSide=null;currentTable=null;
         object? current=world.Read();if (current==null || !(bool)created.Read(current)!) return;
         manager=entityManager.Read(current);currentSide=sideEntity.Read(side);currentTable=tableEntity.Read(table);ageDilation=Number(dilation.Read());

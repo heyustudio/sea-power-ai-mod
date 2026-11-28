@@ -199,6 +199,10 @@ public static class PlayerClassificationChecks
             details.Detections[0].ObserverActorId==projected.OwnUnits[0].ActorId && details.Detections[0].Source=="local" && details.Detections[0].AgeSimulationSeconds==3 &&
             details.Detections[1].ObserverActorId==null && details.Detections[1].ObserverLabel=="Published relay" && details.Detections[1].Source=="shared" && details.Detections[1].AgeSimulationSeconds==2,
             "admitted local and received reports preserve observer and their own epochs; stale rows are excluded");
+        manager.Components.Remove((typeof(SeaPower.SPObject),23));
+        details=source.Capture().Observation!.Contacts[0].Details!;
+        Check(details.Detections.Length==2 && details.Detections[1].ObserverLabel==null,
+            "a shared detection does not retain an observer label from an earlier capture");
         var privateSource=new Unity.Entities.Entity(24);
         manager.Components[(typeof(SeaPower.SPObject),24)]=new SeaPower.SPObject {Object=new SeaPower.ObjectBase {Owned=false,ThrowOnDisplayNameShort=true}};
         manager.Components[(typeof(SeaPower.TrackComponent),25)]=new SeaPower.TrackComponent {Source=privateSource,SensorType="Self",Epoch=new SeaPower.Epoch {Value=29},MaxAge=10};

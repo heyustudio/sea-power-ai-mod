@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq.Expressions;
 using System.Reflection;
 using SeaPowerAi.Contracts;
 using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
@@ -10,10 +11,18 @@ namespace SeaPowerAi.Adapter.Core;
 internal sealed class PlayerPlotDetectionReader
 {
     private const int ReportLimit=8,LocalScanLimit=50,SharedScanLimit=32;
-    private readonly MethodInfo hasBuffer,getBuffer,bufferItem,sharedItem,hasLocal,getLocal,hasShared,getShared,hasFix,getFix,hasObserver,getObserver,hasDelete,ageFrom;
-    private readonly Member entity,observerObject,observerName,bufferLength,bufferTrack,trackBack,localSource,localSensor,localEpoch,localMaxAge;
-    private readonly Member fixPresent,fixReport,selfReport,sharedSource,observations,sharedLength,sharedSensor,sharedEpoch,sharedMaxAge,epochValue;
+    private readonly MethodInfo hasBuffer,getBuffer,hasFix,getFix,hasObserver,getObserver,hasDelete;
+    private readonly Func<object,int,object> trackAt,sharedAt;
+    private readonly Func<object,object,bool> hasLocal,hasShared;
+    private readonly Func<object,object,object> getLocal,getShared;
+    private readonly Member entity,observerObject,observerName,bufferLength,trackBack;
+    private readonly Member fixPresent,fixReport,selfReport,sharedSource,observations,sharedLength;
+    private readonly Func<object,object> localSource,localSensor,localEpoch,sharedSensor,sharedEpoch;
+    private readonly Func<object,float> localMaxAge,sharedMaxAge,epochValue;
+    private readonly Func<object,float,float> ageFrom;
+    private readonly Dictionary<object,string> sensorLabels=new Dictionary<object,string>();
     private readonly object? nullEntity;
+    private readonly Dictionary<object,string?> observerLabels=new Dictionary<object,string?>();
 
     public PlayerPlotDetectionReader(Assembly game,Type manager,Type entityType)
     {
@@ -34,14 +43,22 @@ internal sealed class PlayerPlotDetectionReader
         var buffer=Game("TrackBufferElement");var local=Game("TrackComponent");var fix=Game("SharedSensorFix");
         var report=Game("SharedSensorReport");var shared=Game("SharedSensorObservation");var observer=Game("SPObject");
         hasBuffer=BindMethod(manager,"HasBuffer",buffer,entityType);getBuffer=BindMethod(manager,"GetBuffer",buffer,entityType,typeof(bool));
-        bufferLength=B(getBuffer.ReturnType,"Length");bufferItem=getBuffer.ReturnType.GetMethod("get_Item",new[]{typeof(int)})!;
-        bufferTrack=B(buffer,"Track");trackBack=B(Game("VehicleComponent"),"TrackBack");hasLocal=Has(local);getLocal=Get(local);localSource=B(local,"Source");
-        localSensor=B(local,"SensorType");localEpoch=B(local,"Epoch");localMaxAge=B(local,"MaxAge");
-        hasShared=Has(report);getShared=Get(report);hasFix=Has(fix);getFix=Get(fix);fixPresent=B(fix,"HasReport");fixReport=B(fix,"Report");
+        bufferLength=B(getBuffer.ReturnType,"Length");
+        trackAt=BindRead<int,object>(getBuffer.ReturnType.GetMethod("get_Item",new[]{typeof(int)})!,"Track");
+        trackBack=B(Game("VehicleComponent"),"TrackBack");
+        hasLocal=BindRead<object,bool>(Has(local));getLocal=BindRead<object,object>(Get(local));
+        localSource=BindField<object>(local,"Source");localSensor=BindField<object>(local,"SensorType");
+        localEpoch=BindField<object>(local,"Epoch");localMaxAge=BindField<float>(local,"MaxAge");
+        hasShared=BindRead<object,bool>(Has(report));getShared=BindRead<object,object>(Get(report));
+        hasFix=Has(fix);getFix=Get(fix);fixPresent=B(fix,"HasReport");fixReport=B(fix,"Report");
         selfReport=B(report,"IsSelfReport");sharedSource=B(report,"SourceObserver");observations=B(report,"Observations");
-        sharedLength=B(observations.ValueType,"Length");sharedItem=observations.ValueType.GetMethod("get_Item",new[]{typeof(int)})!;
-        sharedSensor=B(shared,"SensorType");sharedEpoch=B(shared,"Epoch");sharedMaxAge=B(shared,"MaxAge");
-        epochValue=B(localEpoch.ValueType,"Value");ageFrom=localEpoch.ValueType.GetMethod("AgeFrom",new[]{typeof(float)})!;
+        sharedLength=B(observations.ValueType,"Length");
+        sharedAt=BindRead<int,object>(observations.ValueType.GetMethod("get_Item",new[]{typeof(int)})!);
+        sharedSensor=BindField<object>(shared,"SensorType");sharedEpoch=BindField<object>(shared,"Epoch");sharedMaxAge=BindField<float>(shared,"MaxAge");
+        Type epoch=B(local,"Epoch").ValueType;
+        epochValue=BindField<float>(epoch,"Value");ageFrom=BindRead<float,float>(epoch.GetMethod("AgeFrom",new[]{typeof(float)})!);
+        Type sensor=B(local,"SensorType").ValueType;
+        if(sensor.IsEnum)foreach(object value in Enum.GetValues(sensor))sensorLabels[value]=value.ToString()!;
         hasDelete=Has(Game("DeleteVehicle"));hasObserver=Has(observer);
         getObserver=BindMethod(manager.Assembly.GetType("Unity.Entities.EntityManagerManagedComponentExtensions",true)!,"GetComponentData",observer,manager,entityType);
         entity=B(Game("ObjectBase"),"Entity");observerObject=B(observer,"Object");observerName=B(observerObject.ValueType,"DisplayNameShort");
@@ -50,6 +67,36 @@ internal sealed class PlayerPlotDetectionReader
     private static Member B(Type type,string field)=>NativePlayerObservationSource.Bind(type,field);
     private static bool Has(object manager,MethodInfo operation,object? record)=>(bool)operation.Invoke(manager,new[]{record})!;
     private static object Read(object manager,MethodInfo get,object? record)=>get.Invoke(manager,new[]{record})!;
+
+    // Bind the hot ring/index and component reads once, before capture. The game and
+    // fixture supply the concrete ECS types; neither needs a reflective Invoke per slot.
+    private static Func<object,TArg,TResult> BindRead<TArg,TResult>(MethodInfo getter,string? field=null)
+    {
+        var target=Expression.Parameter(typeof(object),"target");
+        var arg=Expression.Parameter(typeof(TArg),"arg");
+        Expression value=Expression.Call(Expression.Convert(target,getter.DeclaringType!),getter,
+            Expression.Convert(arg,getter.GetParameters()[0].ParameterType));
+        if(field!=null)value=Expression.PropertyOrField(value,field);
+        return Expression.Lambda<Func<object,TArg,TResult>>(Expression.Convert(value,typeof(TResult)),target,arg).Compile();
+    }
+
+    private static Func<object,TResult> BindField<TResult>(Type type,string name)
+    {
+        var target=Expression.Parameter(typeof(object),"target");
+        var field=Expression.PropertyOrField(Expression.Convert(target,type),name);
+        return Expression.Lambda<Func<object,TResult>>(Expression.Convert(field,typeof(TResult)),target).Compile();
+    }
+
+    public void BeginCapture()=>observerLabels.Clear();
+
+    private string? ObserverLabel(object manager,object source)
+    {
+        if(observerLabels.TryGetValue(source,out var label))return label;
+        if(Has(manager,hasObserver,source) && getObserver.Invoke(null,new[]{manager,source}) is object wrapper && observerObject.Read(wrapper) is object observer &&
+            observerName.Read(observer) is string name && ContractValidation.DisplayText(name))label=name;
+        observerLabels.Add(source,label);
+        return label;
+    }
 
     public void AddOwnObserver(Dictionary<object,string> observers,object actor,string id)
     {
@@ -65,24 +112,25 @@ internal sealed class PlayerPlotDetectionReader
         {
             // Self is the contact's own state path, not an observation of it. In
             // particular, don't resolve its source entity to a display label.
-            string? sensorLabel=sensor?.ToString();
+            string? sensorLabel=sensor!=null && sensorLabels.TryGetValue(sensor,out var name)?name:sensor?.ToString();
             if(sensorLabel==null||sensorLabel=="Self"||!ContractValidation.DisplayText(sensorLabel))return;
-            if(epoch==null||!(maximum>0)||float.IsInfinity(maximum)||!((float)epochValue.Read(epoch)!>=0))return;
-            float age=(float)ageFrom.Invoke(epoch,new object[]{(float)now})!;
+            if(epoch==null||!(maximum>0)||float.IsInfinity(maximum)||!(epochValue(epoch)>=0))return;
+            float age=ageFrom(epoch,(float)now);
             if(!(age>=0&&age<=maximum))return;
             string? actor=null,label=null;
             if(source!=null&&!Equals(source,nullEntity))
             {
                 own.TryGetValue(source,out actor);
-                if(Has(manager,hasObserver,source) && getObserver.Invoke(null,new[]{manager,source}) is object wrapper && observerObject.Read(wrapper) is object observer)
-                {
-                    string? name=observerName.Read(observer) as string;if(name!=null&&ContractValidation.DisplayText(name))label=name;
-                }
+                label=ObserverLabel(manager,source);
             }
             rows??=new List<ContactDetection>();
             // A shared observation may deliberately omit the observer's name. Do not invent an actor.
-            var found=rows.Find(r=>r.Source==lane&&r.ObserverActorId==actor&&r.ObserverLabel==label&&r.SensorLabel==sensorLabel);
-            if(found!=null){if(age<found.AgeSimulationSeconds!.Value)found.AgeSimulationSeconds=age;return;}
+            foreach(var found in rows)
+            {
+                if(found.Source!=lane||found.ObserverActorId!=actor||found.ObserverLabel!=label||found.SensorLabel!=sensorLabel)continue;
+                if(age<found.AgeSimulationSeconds!.Value)found.AgeSimulationSeconds=age;
+                return;
+            }
             int replace=-1;
             if(rows.Count>=ReportLimit)
             {
@@ -102,8 +150,8 @@ internal sealed class PlayerPlotDetectionReader
             int scan=Math.Min(count,sharedBudget);sharedBudget-=scan;
             for(int i=0;i<scan;i++)
             {
-                object observation=sharedItem.Invoke(list,new object[]{i})!;
-                Add(sharedSource.Read(report),sharedSensor.Read(observation),sharedEpoch.Read(observation),(float)sharedMaxAge.Read(observation)!,"shared");
+                object observation=sharedAt(list,i);
+                Add(sharedSource.Read(report),sharedSensor(observation),sharedEpoch(observation),sharedMaxAge(observation),"shared");
             }
             scanLimited|=count>scan;
         }
@@ -118,13 +166,13 @@ internal sealed class PlayerPlotDetectionReader
             for(int i=0;i<Math.Min(count,LocalScanLimit);i++)
             {
                 index=index==0?count-1:index-1;
-                object? track=bufferTrack.Read(bufferItem.Invoke(buffer,new object[]{index}));
+                object? track=trackAt(buffer,index);
                 if(track==null||Equals(track,nullEntity))continue;
-                if(Has(manager,hasShared,track))Shared(Read(manager,getShared,track));
-                else if(Has(manager,hasLocal,track))
+                if(hasShared(manager,track))Shared(getShared(manager,track));
+                else if(hasLocal(manager,track))
                 {
-                    object local=Read(manager,getLocal,track);
-                    Add(localSource.Read(local),localSensor.Read(local),localEpoch.Read(local),(float)localMaxAge.Read(local)!,"local");
+                    object local=getLocal(manager,track);
+                    Add(localSource(local),localSensor(local),localEpoch(local),localMaxAge(local),"local");
                 }
             }
             scanLimited|=count>LocalScanLimit;
