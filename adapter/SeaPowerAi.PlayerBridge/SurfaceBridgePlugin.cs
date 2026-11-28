@@ -20,7 +20,7 @@ namespace SeaPowerAi.PlayerBridge;
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     // Keep in sync with companion/host/live.ts when changing the live bridge contract.
-    private const string CompanionBridgeRevision="companion-8";
+    private const string CompanionBridgeRevision="companion-9";
     private readonly Stopwatch lifetime=new Stopwatch();
     private readonly ManualResetEvent gameClosing=new ManualResetEvent(false);
     private int commandActors=1;
@@ -59,6 +59,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public NativeRadioIdentification? Radio;
         public NativePlatformControls? Controls;
         public NativeBattlefieldHooks? Hooks;
+        public NativeJammingObservation? Jamming;
         public OpponentAssignmentLease? OpponentLease;
         public CinemaCamera? Cinema;
         public NativeReferenceBook? Reference;
@@ -209,6 +210,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             if (!captureDue) return;
             phase="native_capture";link.NextTick=now+1; // Full observations remain at 1 Hz.
             link.Hooks?.Start();
+            link.Jamming?.Start();
             var coastalShips=link.CoastalShips;
             if(link.PublishedPause && ReferenceEquals(coastalShips,link.LastProjectedCoastalShips) && link.Hooks?.PictureChanged!=true && reader.SamePausedPicture())return;
             if (link.Selected) commands.PollNative();
@@ -234,6 +236,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 link.Engagement?.ProjectCapabilities(capture.Observation!);
                 link.Radio?.ProjectCapabilities(capture.Observation!);
                 link.Hooks?.Capture(capture.Observation!);
+                link.Jamming?.Project(capture.Observation!);
                 executor.ProjectCourseTerrain(capture.Observation!,capture.CapturedWallMilliseconds,coastalShips);
                 link.LastProjectedCoastalShips=coastalShips;
                 link.Controls?.Companion?.Project(capture.Observation!,executor);
@@ -263,6 +266,9 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         catch (Exception exception) when (!(exception is OutOfMemoryException))
         {link.CleanupException=exception.GetType().Name;}
         try {link.Hooks?.Stop();}
+        catch (Exception exception) when (!(exception is OutOfMemoryException))
+        {hooksStopped=false;link.CleanupException=exception.GetType().Name;}
+        try {link.Jamming?.Stop();}
         catch (Exception exception) when (!(exception is OutOfMemoryException))
         {hooksStopped=false;link.CleanupException=exception.GetType().Name;}
         try {link.OpponentLease?.Stop();}
@@ -415,7 +421,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             string wireSession=Guid.NewGuid().ToString("N");
             link.Source=new NativePlayerObservationSource(game,wireSession,allowSurfaceCommands:true,capturePlayerObjectives:objectives,
                 captureMissionBriefing:briefing,surfaceEngagementMode:engagementMode,enableRadioIdentification:radioEnabled,
-                 companionIdentity:companionRoot!=null?channel.Identity:null,maximumCommandRate:maximumSimulationRate,opposing:channel.Opposing);
+                  companionIdentity:companionRoot!=null?channel.Identity:null,maximumCommandRate:maximumSimulationRate,opposing:channel.Opposing);
+            if(companionRoot!=null)link.Jamming=new NativeJammingObservation(link.Source,Logger);
             link.Navigation=new NativeSurfaceNavigation(game,link.Source,requireExplicitSelection:true);
             link.Navigation.IsScenarioWaypoint=ScenarioWaypoints.Contains;
             link.Engagement=engagementMode==null ? null : new NativeSurfaceEngagement(game,link.Source,observeNativeEngagements:companionRoot!=null);

@@ -148,6 +148,23 @@ public static class ContractChecks
             OwnUnits=new[] {new OwnUnitObservation {ActorId="own-1",Kind=UnitKind.Submarine,MovementOwner=MovementOwner.NativeProsecution}},
             Contacts=new[] {new ContactObservation {TrackId="track-1",AgeSimulationSeconds=3,LocationKind=ContactLocationKind.BearingOnly,BearingDegrees=90,BearingFromActorId="own-1"}} };
         Check(ContractValidation.Observation(Read<ObservationEnvelope>(Write(observation)),true)==null,"side-knowledge bearing-only observation round trip");
+        var receivingUnit=observation.OwnUnits[0];var jammerTrack=observation.Contacts[0];
+        receivingUnit.Position=new GeoPoint();
+        receivingUnit.ElectronicWarfare=new ElectronicWarfareObservation{Jammed=true,JamBearingsTrueDegrees=new[]{0.0,290.0},JamBearingsObservedSimulationSeconds=29};
+        jammerTrack.Details=new ContactDetails{TrackState=ContactTrackState.Unknown,Identification=ContactIdentification.Detected};
+        jammerTrack.ElectronicWarfare=new ElectronicWarfareObservation{JammingObservedSimulationSeconds=28};
+        var withJamming=Read<ObservationEnvelope>(Write(observation));
+        Check(ContractValidation.Observation(withJamming,true)==null&&withJamming.Contacts[0].ElectronicWarfare!.JammingObservedSimulationSeconds==28&&
+            withJamming.Contacts[0].PositionEstimate==null&&withJamming.OwnUnits[0].ElectronicWarfare!.JamBearingsTrueDegrees![0]==0,
+            "reported jammer needs no position or identification; own bearings survive round trip");
+        jammerTrack.ElectronicWarfare.Jammed=true;
+        Check(ContractValidation.Observation(observation,true)=="invalid_contact_electronic_warfare","coverage requires identified contact");
+        jammerTrack.ElectronicWarfare.Jammed=null;jammerTrack.Details.TrackState=ContactTrackState.Dormant;
+        Check(ContractValidation.Observation(observation,true)=="invalid_contact_electronic_warfare","dormant contact has no current jamming cue");
+        jammerTrack.Details=null;jammerTrack.ElectronicWarfare=null;
+        receivingUnit.ElectronicWarfare.JamBearingsTrueDegrees![0]=360;
+        Check(ContractValidation.Observation(observation,true)=="invalid_own_electronic_warfare","own bearings are true angles within the course circle");
+        receivingUnit.ElectronicWarfare=null;
         observation.Lane=ObservationLane.Referee;
         Check(ContractValidation.Observation(observation,true)=="forbidden_information_lane","referee truth never model input");
         Check(ContractValidation.Observation(observation,false)==null,"referee remains separately marked");

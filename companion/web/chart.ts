@@ -3,7 +3,7 @@ import type * as GeoJSON from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type {Plot} from '../shared/replay.ts';
 import {symbolLabel} from '../shared/ntds.ts';
-import {trackMarker,trackOverlays} from './track-overlays.ts';
+import {jammingBadge,trackMarker,trackOverlays} from './track-overlays.ts';
 import {layoutTrackLabels,type LabelPoint} from './track-labels.ts';
 
 const empty=():GeoJSON.FeatureCollection=>({type:'FeatureCollection',features:[]});
@@ -52,15 +52,25 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
   const observer=new ResizeObserver(([entry])=>{if(entry.contentRect.width&&entry.contentRect.height){map.resize();if(needsFit)draw(last);queueLabels();}});observer.observe(container);
   const overlays=trackOverlays<maplibregl.Marker>((p,pos,marker)=>{
     if(!marker){const el=document.createElement('button');el.type='button';el.className='track';const icon=document.createElement('b'),label=document.createElement('span');
-      label.className='track-label';label.hidden=true;el.append(icon,label);el.onclick=()=>select(p.id);
+      const bearings=document.createElement('span'),badge=document.createElement('span');bearings.className='track-jam-bearings';badge.className='track-jam-badge';
+      bearings.setAttribute('aria-hidden','true');badge.setAttribute('aria-hidden','true');
+      label.className='track-label';label.hidden=true;el.append(icon,bearings,badge,label);el.onclick=()=>select(p.id);
       marker=new maplibregl.Marker({element:el,anchor:'center',subpixelPositioning:true}).setLngLat(pos).addTo(map);}
     marker.setLngLat(pos);const el=marker.getElement();el.style.color=p.color;el.classList.toggle('track-dimmed',!!p.dimmed);
-    const dot=p.marker==='dot',{glyph,label,motionLabel}=trackMarker(p,map.getBearing());
+    const mapBearing=map.getBearing(),dot=p.marker==='dot',{glyph,label,motionLabel}=trackMarker(p,mapBearing);
+    const jamming=jammingBadge(p),ew=p.electronicWarfare;
+    const bearings=el.children[1],badge=el.children[2] as HTMLElement;
+    badge.hidden=!jamming;badge.textContent=jamming?'☼':'';
+    el.classList.toggle('track-bearing-badge',!p.position);
+    bearings.classList.toggle('estimated',ew?.jam_bearing_basis==='estimated_from_own_emitter');
+    bearings.replaceChildren(...(p.position?ew?.jam_bearings_true_deg??[]:[]).map(heading=>{
+      const arc=document.createElement('i');arc.style.transform=`rotate(${heading-mapBearing}deg)`;return arc;
+    }));
     el.classList.toggle('track-dot',dot);el.setAttribute('aria-pressed',String(p.id===selected));
-    const description=`${p.label} · ${symbolLabel(p.affiliation,recordedColors)} · ${p.domain}${p.destroyedAt!==undefined?' · Destroyed · last reported position':motionLabel?` · ${motionLabel}`:''}`;
+    const description=`${p.label} · ${symbolLabel(p.affiliation,recordedColors)} · ${p.domain}${p.destroyedAt!==undefined?' · Destroyed · last reported position':motionLabel?` · ${motionLabel}`:''}${jamming?` · ${jamming}`:''}`;
     el.title=dot?'':description;el.setAttribute('aria-label',description);
     el.firstElementChild!.textContent=glyph;const span=el.lastElementChild as HTMLElement;
-    captions.push({plot:p,text:label,marker,span});
+    if(p.position)captions.push({plot:p,text:label,marker,span});else span.hidden=true;
     return marker;
   });
   function draw(rows:Plot[],focus=false){last=rows;const source=map.getSource<GeoJSONSource>('lines');if(!source)return;

@@ -519,6 +519,16 @@ public static class ContractValidation
         return null;
     }
 
+    private static bool ValidElectronicWarfare(ElectronicWarfareObservation ew,double now,bool own,bool positioned,bool identified)
+    {
+        bool ValidTime(double? time)=>time is double value && Finite(value) && value>=0 && value<=now;
+        if(ew.ExtensionData!=null || (!identified && ew.Jammed!=null) ||
+            (ew.JammingObservedSimulationSeconds!=null && (own || !ValidTime(ew.JammingObservedSimulationSeconds)))) return false;
+        if(ew.JamBearingsTrueDegrees is not { } bearings) return ew.JamBearingsObservedSimulationSeconds==null;
+        return ew.Jammed==true && positioned && bearings.Length is >0 and <=ElectronicWarfareObservation.MaximumBearings &&
+            !Array.Exists(bearings,b=>!Finite(b)||b<0||b>=360) && ValidTime(ew.JamBearingsObservedSimulationSeconds);
+    }
+
     public static string? Observation(ObservationEnvelope? observation, bool forModelInput)
     {
         if (observation == null) return "missing_observation";
@@ -538,6 +548,7 @@ public static class ContractValidation
         foreach (var unit in observation.OwnUnits)
         {
             if (unit == null || unit.ExtensionData != null || !Token(unit.ActorId) || !actors.Add(unit.ActorId)) return "invalid_own_unit";
+            if (unit.ElectronicWarfare is { } ownEw && !ValidElectronicWarfare(ownEw,observation.SimulationSeconds,true,unit.Position!=null,true)) return "invalid_own_electronic_warfare";
             if (unit.Identity!=null && (unit.Identity.ExtensionData!=null ||
                 (unit.Identity.DisplayName!=null && !DisplayText(unit.Identity.DisplayName)) ||
                 (unit.Identity.ClassLabel!=null && !DisplayText(unit.Identity.ClassLabel)))) return "invalid_own_identity";
@@ -624,6 +635,9 @@ public static class ContractValidation
         foreach (var track in observation.Contacts)
         {
             if (track == null || track.ExtensionData != null || !Token(track.TrackId) || !tracks.Add(track.TrackId)) return "invalid_track";
+            if (track.ElectronicWarfare is { } contactEw && (track.Details==null || track.Details.TrackState is ContactTrackState.Dormant or ContactTrackState.Lost ||
+                !ValidElectronicWarfare(contactEw,observation.SimulationSeconds,false,track.LocationKind==ContactLocationKind.PositionEstimate,
+                    track.Details.Identification==ContactIdentification.Identified))) return "invalid_contact_electronic_warfare";
             if (track.Classification!=null && !Classification(track.Classification)) return "invalid_classification";
             if (track.Classification?.PossibleWeaponRanges!=null && (track.Affiliation!=ContactAffiliation.Hostile ||
                 track.Details?.Identification!=ContactIdentification.Identified)) return "unidentified_reference_ranges";

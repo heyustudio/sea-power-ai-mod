@@ -155,6 +155,13 @@ button.clock-switch{height:auto;padding:0 .2rem;background:transparent;color:var
 .track.track-dot>b{width:4px;height:4px;min-width:0;border-radius:50%;background:currentColor}
 /* MapLibre owns the marker button's inline opacity. Dim its visual children instead. */
 .track-dimmed>b,.track-dimmed>.track-label{opacity:.25}
+.track-jam-badge{position:absolute;top:-.4rem;left:100%;color:var(--amber);font:700 .95rem/1 var(--sans)}
+.track-bearing-badge>b{display:none}
+.track-bearing-badge>.track-jam-badge{position:static}
+.track-jam-bearings{position:absolute;inset:0;pointer-events:none;color:var(--amber)}
+.track-jam-bearings i{position:absolute;top:50%;left:50%;width:0;height:0}
+.track-jam-bearings i::before{content:'';position:absolute;top:-21px;left:-5px;width:10px;height:7px;border-top:2px solid currentColor;border-radius:50%}
+.track-jam-bearings.estimated i::before{border-top-style:dashed}
 .workspace-pane{flex:none;width:clamp(272px,var(--feed-width,min(33%,565px)),65%);min-width:0;overflow:hidden;display:flex;flex-direction:column;background:var(--desk)}
 .pane-divider{position:relative;flex:0 0 8px;cursor:col-resize;touch-action:none;user-select:none;background:var(--desk)}
 .pane-divider::before{content:'';position:absolute;inset:0 auto 0 50%;width:1px;background:var(--line)}

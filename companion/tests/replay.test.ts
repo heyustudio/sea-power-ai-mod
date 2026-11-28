@@ -10,7 +10,7 @@ import {focusPlots} from '../shared/ownership.ts';
 import {linkRecordingSides,listRecordings,matchingTacview,recordedChat} from '../host/replay-files.ts';
 import {mergeChatHistory,peerMessageKey,withoutPeerEchoes,type ChatLine} from '../shared/chat.ts';
 import {unitInventory} from '../shared/unit-inventory.ts';
-import {trackMarker,trackOverlays} from '../web/track-overlays.ts';
+import {jammingBadge,trackMarker,trackOverlays} from '../web/track-overlays.ts';
 import type {Coord,Row} from '../shared/replay.ts';
 
 test('lazy byte ranges preserve UTF-8, report gaps and do not invent bearing-only contact positions',async()=>{
@@ -251,6 +251,26 @@ test('live and replay replace a positioned marker with the stock bearing fan fro
 });
 test('wall clock logs never borrow an inferred simulation time',()=>{
   const rows=logEntries('<div class="fd info">[10:31] opened</div><div class="fd x">[10:32] [status] [1] 00:28 done</div>');assert.deepEqual(rows.map(x=>x.time),[null,28]);
+});
+
+test('jamming badges follow snapshot state without positioning a bearing-only source',()=>{
+  const origin={longitude_deg:8,latitude_deg:0},fix={longitude_deg:9,latitude_deg:2};
+  const own={actor_id:'unit-1',kind:1,position:origin,electronic_warfare:{jammed:true,jam_bearings_true_deg:[90],jam_bearings_observed_sim_s:5}};
+  const target={track_id:'track-1',location_kind:1,position_estimate:fix,electronic_warfare:{jammed:true,jam_bearings_true_deg:[240],jam_bearings_observed_sim_s:6}};
+  const source={track_id:'track-2',location_kind:0,bearing_sector:{origin_estimate:origin,bearing_true_deg:90,half_width_deg:30},
+    electronic_warfare:{jamming_observed_sim_s:5}};
+  const markers=new Map<string,{pos:Coord;badge?:string}>();
+  const draw=trackOverlays((p,pos)=>{markers.set(p.id,{pos,badge:jammingBadge(p)});return {remove(){markers.delete(p.id);}};});
+  const plots=snapshotPlot({own_units:[own],contacts:[target,source]});
+  assert.equal(plots[0].electronicWarfare?.jam_bearing_basis,'own_sensors');
+  assert.equal(plots[1].electronicWarfare?.jam_bearing_basis,'estimated_from_own_emitter');
+  assert.equal(plots[2].position,undefined);
+  assert.equal(draw(plots).features.length,1);
+  assert.equal(markers.get('unit-1')?.badge,'Jammed');assert.equal(markers.get('track-1')?.badge,'Jammed');
+  assert.deepEqual(markers.get('track-2'),{pos:[8,0],badge:'Jamming'});
+  const old=snapshotPlot({own_units:[{...own,electronic_warfare:undefined}],contacts:[{...source,electronic_warfare:undefined}]});
+  assert.equal(draw(old).features.length,1);
+  assert.equal(markers.get('unit-1')?.badge,undefined);assert.ok(!markers.has('track-2'));
 });
 
 test('the full transcript is ordered by time and seeks to the closest message on either side',async()=>{
