@@ -192,3 +192,15 @@ test('a Theater-only plot burst does not force an unrelated task into gap recove
   assert.equal(events.hasGap(0),true);
   assert.equal(events.hasGap(0,'Transit'),false);
 });
+
+test('handoff removes only departing evidence from both latches and pending notice',()=>{
+  const {events,air,frame}=fixture();const cursor=events.cursor,q=air(.15);
+  const visual={...q,details:{...q.details,detections_known:true,detections:['ship','escort'].map(observer_actor_id=>({source:'local',observer_actor_id,sensor_label:'Visual',age_sim_s:0}))}};
+  assert.equal(frame(visual).length,1);
+  events.setOwners({ship:'Scout',escort:'Transit',scout:'Scout'});
+  const pending=events.pending(cursor,id=>id==='escort',false,undefined,'Transit').immediate;
+  assert.deepEqual(pending[0].reasons.map((r:Row)=>r.own_weapons??r.observer_actor_ids),[[{actor_id:'escort',weapon_id:'fitted'}],['escort']]);
+  const next=events.cursor;
+  assert.deepEqual(frame(visual),[],'surviving evidence does not notify twice');
+  assert.equal(events.pending(next,id=>id!=='escort',false,undefined,'Scout').immediate.length,1);
+});

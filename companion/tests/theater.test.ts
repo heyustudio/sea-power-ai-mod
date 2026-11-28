@@ -1,4 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
+import {once} from 'node:events';
 import {mkdtemp,mkdir,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {openTheater,roleAgent,type ChatLine} from '../host/theater.ts';import {LiveSession} from '../host/live.ts';import {defaults} from './fixture-settings.ts';
@@ -313,9 +314,11 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
   });
   let wall=0;const theater=await openTheater(live,dir,models,defaults,session,()=>wall);try{
     live.playEnabled=true;const opening=next('Theater','agent_reply');advance(30);await Promise.all([opening,started]);
-    advance(35,[missile,gunfire]);
-    // A second event arrives during the assignment turn. Use the next observation to flush the batched wake.
-    await new Promise<void>(ok=>setImmediate(ok));
+    const urgent=next('Survey','agent_prompt');advance(35,[missile,gunfire]);
+    const warning=await urgent;
+    assert.equal(warning.data?.placement,'queued');assert.equal(warning.data?.priority,'urgent');
+    assert.deepEqual(warning.data?.triggering_events,[missile,gunfire]);
+    assert.equal(JSON.parse(warning.text.split('\n')[1]).battlefield_delta,undefined);
     const strategic=next('Theater','agent_prompt'),theaterReply=next('Theater','agent_reply');advance(36,[...attacked,destroyed],2);
     const rootWake=await strategic;await theaterReply;
     assert.equal(rootWake.data?.sender,'Game events');assert.deepEqual(rootWake.data?.triggering_events.map((e:Row)=>e.kind),['objective_changed']);
@@ -323,13 +326,14 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
     const notice=JSON.parse(theaterPacket);assert.equal(notice.triggering_events[0].state,'completed');
     assert.deepEqual(notice.deferred_events,[destroyed]);
     assert.equal(notice.scheduled_review_due,false);assert.equal(notice.battlefield_baseline,undefined);assert.equal(notice.battlefield_delta,undefined);
-    const assignmentReply=next('Survey','agent_reply');release();await assignmentReply;
+    const warningPlaced=next('Survey','agent_prompt_status');release();assert.equal((await warningPlaced).data?.placement,'placed');
+    while(!live.chat.some(l=>l.thread==='Survey'&&l.event==='agent_reply'&&l.data?.submission===warning.data?.submission))await once(live,'chat');
     const taskWake=next('Survey','agent_prompt'),taskReply=next('Survey','agent_reply');advance(37,[...attacked,destroyed],2);
     const local=await taskWake;await taskReply;
-    assert.equal(local.data?.sender,'Game events');assert.deepEqual(local.data?.triggering_events.map((e:Row)=>e.kind),[missile.kind,gunfire.kind,'objective_changed',hit.kind]);
+    assert.equal(local.data?.sender,'Game events');assert.deepEqual(local.data?.triggering_events.map((e:Row)=>e.kind),['objective_changed',hit.kind]);
     const [taskHeading,taskPacket]=local.text.split('\n');assert.equal(taskHeading,'Event notice');
     const update=JSON.parse(taskPacket);assert.equal(update.scheduled_review_due,false);assert.equal(update.battlefield_delta.base_snapshot_sequence,30);
-    assert.deepEqual(update.deferred_events,[destroyed]);assert.deepEqual(update.triggering_events.filter((e:Row)=>e.actor_id==='A'),attacked);
+    assert.deepEqual(update.deferred_events,[destroyed]);assert.deepEqual(update.triggering_events.filter((e:Row)=>e.actor_id==='A'),[hit]);
     assert.deepEqual(update.battlefield_delta.state_changes.set.recent_unit_events,[hit]);
     assert.deepEqual(update.battlefield_delta.state_changes.set.recent_contact_events,[destroyed]);
     assert.match(roleInputs.get(defaults.theater.model)??'',/On an event-only turn, intervene only if Theater needs to make a decision/);
@@ -354,6 +358,40 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
     assert.equal(tick.scheduled_review_due,true);assert.equal(tick.battlefield_delta.base_snapshot_sequence,30);
     assert.equal(tick.battlefield_delta.state_changes.set.objectives[0].reported_state,'failed');
     assert.equal(tick.triggering_events[0].state,'failed');assert.equal(live.chat.filter(l=>l.thread==='Theater'&&l.event==='agent_prompt'&&l.simulation_s===330).length,1);
+  }finally{release();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('a Theater-owned warning reaches the post-tool boundary ahead of an earlier ordinary follow-up',{timeout:8000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-threat-priority-')),session='threat-priority';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'',description:'',session};live.playEnabled=true;
+  live.snapshot={session_id:'link',scene_generation:1,snapshot_sequence:30,simulation_s:30,simulation_rate:1,contacts:[],own_units:[{actor_id:'A',speed:{availability:2}}]};
+  let release!:()=>void,started!:()=>void;
+  const began=new Promise<void>(ok=>started=ok),tool=new Promise<void>(ok=>release=ok);
+  live.setUnitSpeed=async()=>{started();await tool;return {stage:8};};
+  const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model}]});models.setProvider(fake.provider);
+  const contexts:string[]=[];
+  fake.setResponses(Array.from({length:5},()=>context=>{
+    contexts.push(JSON.stringify(context.messages));
+    return contexts.length===1 ? fauxAssistantMessage(fauxToolCall('act',{action:{op:'set_unit_speed',actor_id:'A',link_id:'link',speed_knots:8}}),{stopReason:'toolUse'}) : fauxAssistantMessage('Reviewed.');
+  }));
+  const until=async(match:(line:ChatLine)=>boolean)=>{
+    for(let line=live.chat.find(match);!line;line=live.chat.find(match))await once(live,'chat');
+  };
+  const theater=await openTheater(live,dir,models,defaults,session,()=>0);
+  try{
+    await theater.send('Start work.','start');await began;
+    await theater.send('Ordinary follow-up.','follow-up');
+    const warning={kind:'own_unit_missile_inbound',actor_id:'A',sequence:1,simulation_s:31};
+    live.snapshot={...live.snapshot,snapshot_sequence:31,simulation_s:31,battlefield_events:[warning]};live.emit('snapshot',live.snapshot);
+    await until(l=>l.event==='agent_prompt'&&l.data?.priority==='urgent');
+    const urgent=live.chat.find(l=>l.event==='agent_prompt'&&l.data?.priority==='urgent')!;
+    assert.equal(urgent.simulation_s,31);assert.equal(urgent.data?.placement,'queued');
+    assert.deepEqual(urgent.data?.triggering_events,[warning]);
+    release();
+    await until(l=>l.event==='agent_prompt'&&l.data?.submission===urgent.data?.submission&&l.data?.placement==='placed');
+    await until(l=>l.event==='agent_reply'&&l.thread==='Theater');
+    assert.match(contexts[1],/own_unit_missile_inbound/);
+    assert.doesNotMatch(contexts[1],/Ordinary follow-up/);
   }finally{release();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 
