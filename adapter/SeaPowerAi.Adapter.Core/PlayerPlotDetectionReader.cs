@@ -76,14 +76,14 @@ internal sealed class PlayerPlotDetectionReader
         var arg=Expression.Parameter(typeof(TArg),"arg");
         Expression value=Expression.Call(Expression.Convert(target,getter.DeclaringType!),getter,
             Expression.Convert(arg,getter.GetParameters()[0].ParameterType));
-        if(field!=null)value=Expression.PropertyOrField(value,field);
+        if(field!=null)value=Expression.MakeMemberAccess(value,B(value.Type,field).ReflectedMember);
         return Expression.Lambda<Func<object,TArg,TResult>>(Expression.Convert(value,typeof(TResult)),target,arg).Compile();
     }
 
     private static Func<object,TResult> BindField<TResult>(Type type,string name)
     {
         var target=Expression.Parameter(typeof(object),"target");
-        var field=Expression.PropertyOrField(Expression.Convert(target,type),name);
+        var field=Expression.MakeMemberAccess(Expression.Convert(target,type),B(type,name).ReflectedMember);
         return Expression.Lambda<Func<object,TResult>>(Expression.Convert(field,typeof(TResult)),target).Compile();
     }
 
