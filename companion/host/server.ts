@@ -9,13 +9,14 @@ import {providerActions,ProviderError} from './provider-actions.ts';
 import {profileLibrary,ProfileError} from './profile-library.ts';
 import {assignedProfile,roles,type CommanderSide} from '../shared/settings.ts';
 import {LiveSession,gamePath} from './live.ts';
+import {browserEvents} from './browser-events.ts';
 import {Cinematic,validCinema} from './cinematic.ts';
 import {ScenarioCatalog} from './scenarios.ts';
 import {ScenarioLauncher} from './scenario-launch.ts';
 import {catalog} from './catalog.ts';
 import {freezeProfiles} from './match-files.ts';
 import {openTheater,type ChatLine} from './theater.ts';
-import {linkRecordingSides,listRecordings,matchingTacview,recordedChat} from './replay-files.ts';
+import {chatRange,linkRecordingSides,listRecordings,matchingTacview,recordedChat} from './replay-files.ts';
 import {estimatedContactMotions} from '../shared/contact-motion.ts';
 import {SnapshotLossHistory} from '../shared/snapshot-losses.ts';
 import {companionAppId,companionHealth,companionHealthPath,defaultCompanionPort,dispatchDesktop,hasBridge} from './desktop-launch.ts';
@@ -160,7 +161,7 @@ const listener=createServer(async(req,res)=>{
     }
     if(req.method==='GET' && url.pathname==='/api/events'){
       res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','Connection':'keep-alive'});
-      const send=(kind:string,value:unknown)=>{if(res.writableEnded)return;if(res.writableLength>1024*1024){res.end();return;}res.write(`event: ${kind}\ndata: ${JSON.stringify(value)}\n\n`);};
+      const {send,finishBootstrap}=browserEvents(res);
       function streamSide(side:LiveSession,losses:SnapshotLossHistory,prefix=''){
         const state=()=>send(prefix+'state',side.state);const frame=()=>{const snapshot=side.snapshot;
           if(snapshot)send(prefix+'snapshot',{state:side.state,snapshot,motions:estimatedContactMotions(side.contactHistory.motion,snapshot),losses:losses.losses});};
@@ -174,6 +175,7 @@ const listener=createServer(async(req,res)=>{
       const film=()=>send('cinematic',cinema.display());cinema.on('display',film);film();
       const autoExit=()=>send('auto_exit',{enabled:live.autoExitOnCompletion});live.on('auto_exit',autoExit);autoExit();
       const scenario=()=>send('scenario_launch',launch.state??null);launch.on('state',scenario);scenario();
+      finishBootstrap();
       res.on('close',()=>{launch.off('state',scenario);cinema.off('display',film);live.off('auto_exit',autoExit);});return;
     }
     if(url.pathname==='/api/theater/prompt'&&req.method==='POST'){
@@ -218,10 +220,16 @@ const listener=createServer(async(req,res)=>{
       const trace=resolve(data,'matches',replay[1]+'.jsonl');const info=await stat(trace).catch(()=>undefined);
       if(!info?.isFile()){res.writeHead(404).end();return;}
       if(replay[2]==='chat'){
-        if(!info.size){res.writeHead(404).end();return;}
-        const abort=new AbortController();res.on('close',()=>abort.abort());
+        const after=url.searchParams.get('after');
+        if(after===null&&!info.size){res.writeHead(404).end();return;}
+        if(after!==null&&(!/^\d+$/.test(after)||!Number.isSafeInteger(Number(after)))){res.writeHead(400).end();return;}
+        const abort=new AbortController();res.once('close',()=>abort.abort());
+        const {start,end}=after===null?{start:0,end:info.size}:await chatRange(trace,info.size,Number(after));
+        if(res.destroyed)return;
+        res.setHeader('X-Chat-Start',String(start));res.setHeader('X-Chat-End',String(end));
         res.writeHead(200,{'Content-Type':'application/x-ndjson','Cache-Control':'no-store'});
-        await pipeline(recordedChat(trace,info.size,abort.signal),res).catch(()=>res.destroy());return;
+        if(start===end){res.end();return;}
+        await pipeline(recordedChat(trace,end,abort.signal,start),res).catch(()=>res.destroy());return;
       }
       const source=replay[2]==='tacview'?await matchingTacview(game,info.birthtimeMs):{file:trace,size:info.size};
       if(!source?.size){res.writeHead(404).end();return;}

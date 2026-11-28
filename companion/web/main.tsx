@@ -15,6 +15,7 @@ import {focusPlots,type Ownership} from '../shared/ownership.ts';
 import type {LiveState} from '../host/live.ts';
 import {mergeChatHistory,updateChat,type ChatLine} from '../shared/chat.ts';
 import {LiveChat} from './LiveChat.tsx';
+import {LiveHistory} from './live-history.ts';
 import {LiveSetup} from './LiveSetup.tsx';
 import {LiveToggle} from './LiveToggle.tsx';
 import {SideTabs} from './SideTabs.tsx';
@@ -65,7 +66,7 @@ function ClockButton(props:{text:string;mode:ClockMode;modes:readonly ClockMode[
   </Show>;
 }
 function Workspace(props:{onStop:()=>void}){
-  let node!:HTMLDivElement,fileInput!:HTMLInputElement,tacviewInput!:HTMLInputElement,map:ReturnType<typeof chart>|undefined,worker:Worker|undefined,historyWorker:Worker|undefined,id=0;
+  let node!:HTMLDivElement,fileInput!:HTMLInputElement,tacviewInput!:HTMLInputElement,map:ReturnType<typeof chart>|undefined,worker:Worker|undefined,id=0;
   const [library,setLibrary]=createSignal<MatchFiles[]>([]),[match,setMatch]=createSignal<MatchFiles>(),[notice,setNotice]=createSignal('');
   const [recordingGroup,setRecordingGroup]=createSignal<SavedRecording>();
   const [replaySide,setReplaySide]=createSignal<CommanderSide>('player'),[feedWidth,setFeedWidth]=createSignal<number>();
@@ -112,7 +113,8 @@ function Workspace(props:{onStop:()=>void}){
   const activeSide=():CommanderSide=>page()==='live'&&!showSetup()?liveSide():page()==='replays'&&match()?replaySide():'player';
   const viewOwners=()=>viewOpponent()?opponentOwners():liveOwners();
   function chooseSide(opposing:boolean){batch(()=>{setViewOpponent(opposing);setLiveThread('');setObject('');});}
-  const [streamDown,setStreamDown]=createSignal(false),[requestingReconnect,setRequestingReconnect]=createSignal(false),[reconnectError,setReconnectError]=createSignal('');
+  const [streamIssue,setStreamIssue]=createSignal(''),[requestingReconnect,setRequestingReconnect]=createSignal(false),[reconnectError,setReconnectError]=createSignal('');
+  const streamDown=()=>!!streamIssue();
   const disconnected=()=>live().phase==='disconnected',reconnectAvailable=()=>live().reconnect==='available';
   const missionEnded=()=>live().error==='scene_changed'||live().error==='mission_unavailable';
   const reconnecting=()=>requestingReconnect()||live().reconnect==='connecting';
@@ -205,59 +207,49 @@ function Workspace(props:{onStop:()=>void}){
   const playingTimer=window.setInterval(()=>{if(playing()){setTime(t=>Math.min(end(),t+.25*speed()));if(time()>=end())setPlaying(false);}},250);
   const adaptLayout=(e:MediaQueryListEvent)=>{if(!explicitLayout&&!mapFull())setMapShown(!e.matches);};
   const exitFull=(e:KeyboardEvent)=>{if(e.key==='Escape'&&mapFull()){e.preventDefault();setMapFull(false);}};
-  let historySession:string|undefined;
+  const playerHistory=new LiveHistory(history=>setChat(lines=>mergeChatHistory(history,lines)));
+  const opponentHistory=new LiveHistory(history=>setOpponentChat(lines=>mergeChatHistory(history,lines)));
   function clearLivePicture(){
     setNative();setLiveMotions();
     if(!match()){setObject('');if(page()==='live')setMapFull(false);}
   }
   function liveState(state:LiveState){
-    if(state.session!==live().session){historyWorker?.terminate();historyWorker=undefined;historySession=undefined;setLiveThread('');setLiveOwners({});setChat([]);}
+    if(state.session!==live().session){playerHistory.reset();clearLivePicture();setLiveThread('');setLiveOwners({});setChat([]);}
     if(state.phase!=='disconnected'||state.reconnect!==live().reconnect||state.error!==live().error)setReconnectError('');
-    setStreamDown(false);setLive(state);
+    setStreamIssue('');setLive(state);
     if(!showSetup())setLaunchResult();
   }
   function opponentState(state:LiveState){
     const previous=opponent();
-    if(previous.session!==state.session){setOpponentOwners({});setOpponentChat([]);if(viewOpponent()){setLiveThread('');setObject('');}}
+    if(previous.session!==state.session){opponentHistory.reset();setOpponentSnapshot();setOpponentMotions();setOpponentOwners({});setOpponentChat([]);if(viewOpponent()){setLiveThread('');setObject('');}}
     if(state.phase!=='live'&&state.phase!=='paused'){setOpponentSnapshot();setOpponentMotions();}
     if(previous.briefing&&!state.briefing){setOpponentBrief('');setEditingOpponent(false);if(viewOpponent())chooseSide(false);}
     setOpponent(state);
-  }
-  function loadLiveHistory(session:string){
-    historyWorker?.terminate();historySession=session;
-    const worker=new Worker(new URL('./replay.worker.ts',import.meta.url),{type:'module'});historyWorker=worker;
-    const done=()=>{worker.terminate();if(historyWorker===worker)historyWorker=undefined;};
-    worker.onerror=done;
-    worker.onmessage=({data:d})=>{
-      if(d.type==='live-history'&&live().session===d.session)setChat(lines=>mergeChatHistory(d.chat,lines));
-      done();
-    };
-    worker.postMessage({type:'live-history',session});
   }
   onMount(async()=>{
     narrow.addEventListener('change',adaptLayout);
     window.addEventListener('keydown',exitFull);
     events=new EventSource('/api/events');events.addEventListener('state',e=>{const state:LiveState=JSON.parse(e.data);batch(()=>{liveState(state);if(state.phase!=='paused'&&state.phase!=='live')clearLivePicture();});if(page()==='replays'&&!match())void updateRecordings();});
-    events.addEventListener('snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{liveState(state);setNative(snapshot);setLiveMotions(motions);setLiveLosses(losses??[]);});if(state.session&&historySession!==state.session)loadLiveHistory(state.session);});
+    events.addEventListener('snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{liveState(state);setNative(snapshot);setLiveMotions(motions);setLiveLosses(losses??[]);});if(state.session)playerHistory.snapshot(state.session);});
     events.addEventListener('chat_history',e=>{
-      setChat(lines=>mergeChatHistory(lines,JSON.parse(e.data)));
+      setChat(lines=>mergeChatHistory(lines.filter(l=>l.event!=='agent_partial'),JSON.parse(e.data)));
     });events.addEventListener('chat',e=>setChat(lines=>updateChat(lines,JSON.parse(e.data),Infinity)));
     events.addEventListener('ownership',e=>setLiveOwners(JSON.parse(e.data)));
     events.addEventListener('cinematic',e=>setFilm(JSON.parse(e.data)));
-    events.onopen=()=>{playEpoch=-1;};
+    events.onopen=()=>{playEpoch=-1;playerHistory.reconnect();opponentHistory.reconnect();};
     events.addEventListener('play_mode',e=>applyPlay(JSON.parse(e.data)));
     events.addEventListener('auto_exit',e=>setAutoExit(JSON.parse(e.data).enabled===true));
     events.addEventListener('opponent_state',e=>batch(()=>opponentState(JSON.parse(e.data))));
-    events.addEventListener('opponent_snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{opponentState(state);setOpponentSnapshot(snapshot);setOpponentMotions(motions);setOpponentLosses(losses??[]);});});
-    events.addEventListener('opponent_chat_history',e=>setOpponentChat(lines=>mergeChatHistory(lines,JSON.parse(e.data))));
+    events.addEventListener('opponent_snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{opponentState(state);setOpponentSnapshot(snapshot);setOpponentMotions(motions);setOpponentLosses(losses??[]);});if(state.session)opponentHistory.snapshot(state.session);});
+    events.addEventListener('opponent_chat_history',e=>setOpponentChat(lines=>mergeChatHistory(lines.filter(l=>l.event!=='agent_partial'),JSON.parse(e.data))));
     events.addEventListener('opponent_chat',e=>setOpponentChat(lines=>updateChat(lines,JSON.parse(e.data),Infinity)));
     events.addEventListener('opponent_ownership',e=>setOpponentOwners(JSON.parse(e.data)));
     events.addEventListener('opponent_play_mode',e=>setOpponentEnabled(JSON.parse(e.data).enabled===true));
     events.addEventListener('scenario_launch',e=>setScenarioLaunch(JSON.parse(e.data)??undefined));
-    events.onerror=()=>{historySession=undefined;batch(()=>{setStreamDown(true);clearLivePicture();setOpponentSnapshot();setOpponentMotions();});};
+    events.onerror=()=>setStreamIssue(events?.readyState===EventSource.CLOSED?'Live stream closed':'Reconnecting to companion');
     void loadSettings();
     try{setLibrary(await listMatches());}catch{setNotice('Could not load local replay library.');}
-  });onCleanup(()=>{events?.close();clearInterval(playingTimer);worker?.terminate();historyWorker?.terminate();map?.destroy();narrow.removeEventListener('change',adaptLayout);window.removeEventListener('keydown',exitFull);});
+  });onCleanup(()=>{events?.close();clearInterval(playingTimer);worker?.terminate();playerHistory.reset();opponentHistory.reset();map?.destroy();narrow.removeEventListener('change',adaptLayout);window.removeEventListener('keydown',exitFull);});
   function load(m:MatchFiles,group?:SavedRecording,resumeAt?:number){worker?.terminate();const next=new Worker(new URL('./replay.worker.ts',import.meta.url),{type:'module'});worker=next;
     const side=group?(m.id===group.opponent?'opponent':'player'):undefined;
     batch(()=>{
@@ -300,7 +292,7 @@ function Workspace(props:{onStop:()=>void}){
         aria-label="Return to live feed" title="Return to live feed" onClick={()=>setBrowsingScenarios(false)}><HugeiconsIcon icon={ArrowLeft02Icon} aria-hidden="true"/><span>Return to live feed</span></button></Show>
       <Show when={page()==='live'&&!showSetup()}>
       <Show when={viewSnapshot()}>{n=><div class="session-clock"><ClockButton text={liveTime(n().simulation_s)} mode={liveMode()} modes={liveModes()} onChange={changeClock}/><span>{Number(n().simulation_rate.toFixed(2))}×</span></div>}</Show>
-      <span class="phase" role="status" classList={{'phase-live':!streamDown()&&live().phase==='live','phase-held':streamDown()||['paused','disconnected'].includes(live().phase)}}>{streamDown()?'Companion offline':reconnecting()&&disconnected()?'Reconnecting':phaseLabel[live().phase]}</span></Show>
+       <span class="phase" role="status" classList={{'phase-live':!streamDown()&&live().phase==='live','phase-held':streamDown()||['paused','disconnected'].includes(live().phase)}}>{streamIssue()||(reconnecting()&&disconnected()?'Reconnecting':phaseLabel[live().phase])}</span></Show>
       <Show when={!referencePage()&&!showSetup()}><IconButton class="map-toggle" controls="mission-map" label="Show map" pressed={mapShown()} onClick={toggleMap}><HugeiconsIcon icon={MapIcon} aria-hidden="true"/></IconButton></Show>
       <Show when={!streamDown()&&disconnected()&&(reconnectAvailable()||reconnecting())}><button type="button" class="primary" disabled={reconnecting()} title="Connect to the running Sea Power game" onClick={()=>void reconnect()}>{reconnecting()?'Connecting…':'Connect'}</button></Show>
       <CompanionMenu autoExit={streamDown()?undefined:autoExit()} onStop={props.onStop}/></div>
@@ -345,7 +337,7 @@ function Workspace(props:{onStop:()=>void}){
       <Show when={viewSnapshot()&&viewing().session} keyed fallback={<div class="scroll">
         <Show when={viewOpponent()}>
           <p class="empty">{opponent().error?disconnectReason(opponent().error):'Waiting for the opposing side to attach.'}</p>
-          <Show when={opponent().reconnect==='available'}><button type="button" class="primary" onClick={()=>void fetch('/api/game/reconnect?side=opponent',{method:'POST'})}>Reconnect opposing side</button></Show>
+           <Show when={!streamDown()&&opponent().reconnect==='available'}><button type="button" class="primary" onClick={()=>void fetch('/api/game/reconnect?side=opponent',{method:'POST'})}>Reconnect opposing side</button></Show>
         </Show>
         <Show when={!viewOpponent()}>
        <Show when={!streamDown()} fallback={<p class="empty" role="status">The browser lost its connection to the companion. It retries automatically.</p>}>

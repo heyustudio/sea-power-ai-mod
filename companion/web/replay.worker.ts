@@ -16,20 +16,16 @@ async function captureFile(url:string,optional=false){
 }
 self.onmessage=async({data:d})=>{try{
   if(d.type==='live-history'){
-    const file=await captureFile(`/api/matches/${d.session}/chat`);if(!file)return;
-    const chat:ChatLine[]=[],prompts=new Map<string,number>();
+    const r=await fetch(`/api/matches/${d.session}/chat?after=${d.after}`);
+    if(!r.ok)throw Error('Live history unavailable.');
+    const start=Number(r.headers.get('X-Chat-Start')),endHeader=r.headers.get('X-Chat-End');
+    const end=endHeader===null?null:Number(endHeader);
+    const file=await r.blob(),chat:ChatLine[]=[];
     for await(const [line] of lines(file)){
       let row:ChatLine;try{row=JSON.parse(line);}catch{continue;}
-      if(row.session!==d.session)continue;
-      const key=JSON.stringify([row.thread,row.data?.submission]);
-      if(row.event==='agent_prompt_status'){
-        const i=prompts.get(key);if(i!==undefined)chat[i]={...chat[i],data:{...chat[i].data,placement:row.data?.placement}};
-      }else{
-        if(row.event==='agent_prompt'&&row.data?.submission!=null)prompts.set(key,chat.length);
-        chat.push(row);
-      }
+      if(row.session===d.session)chat.push(row);
     }
-    self.postMessage({type:'live-history',session:d.session,chat});
+    self.postMessage({type:'live-history',session:d.session,start,end,chat});
   }else if(d.type==='open'){
     const loadTrace=async()=>{
       blob=d.trace??(d.capture?await captureFile(`/api/matches/${d.capture}`):undefined);
