@@ -526,7 +526,8 @@ public static class ContractValidation
             (ew.JammingObservedSimulationSeconds!=null && (own || !ValidTime(ew.JammingObservedSimulationSeconds)))) return false;
         if(ew.JamBearingsTrueDegrees is not { } bearings) return ew.JamBearingsObservedSimulationSeconds==null;
         return ew.Jammed==true && positioned && bearings.Length is >0 and <=ElectronicWarfareObservation.MaximumBearings &&
-            !Array.Exists(bearings,b=>!Finite(b)||b<0||b>=360) && ValidTime(ew.JamBearingsObservedSimulationSeconds);
+            !Array.Exists(bearings,b=>!Finite(b)||b<0||b>=360) &&
+            (own?ValidTime(ew.JamBearingsObservedSimulationSeconds):ew.JamBearingsObservedSimulationSeconds==null);
     }
 
     public static string? Observation(ObservationEnvelope? observation, bool forModelInput)
@@ -636,7 +637,8 @@ public static class ContractValidation
         {
             if (track == null || track.ExtensionData != null || !Token(track.TrackId) || !tracks.Add(track.TrackId)) return "invalid_track";
             if (track.ElectronicWarfare is { } contactEw && (track.Details==null || track.Details.TrackState is ContactTrackState.Dormant or ContactTrackState.Lost ||
-                !ValidElectronicWarfare(contactEw,observation.SimulationSeconds,false,track.LocationKind==ContactLocationKind.PositionEstimate,
+                !ValidElectronicWarfare(contactEw,observation.SimulationSeconds,false,
+                    track.LocationKind==ContactLocationKind.PositionEstimate && track.Details.TrackState==ContactTrackState.Tracking,
                     track.Details.Identification==ContactIdentification.Identified))) return "invalid_contact_electronic_warfare";
             if (track.Classification!=null && !Classification(track.Classification)) return "invalid_classification";
             if (track.Classification?.PossibleWeaponRanges!=null && (track.Affiliation!=ContactAffiliation.Hostile ||

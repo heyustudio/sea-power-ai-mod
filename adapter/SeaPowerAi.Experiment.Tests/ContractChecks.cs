@@ -165,6 +165,13 @@ public static class ContractChecks
         receivingUnit.ElectronicWarfare.JamBearingsTrueDegrees![0]=360;
         Check(ContractValidation.Observation(observation,true)=="invalid_own_electronic_warfare","own bearings are true angles within the course circle");
         receivingUnit.ElectronicWarfare=null;
+        var estimatedCoverage=new ElectronicWarfareObservation{Jammed=true,JamBearingsTrueDegrees=new[]{237.0}};
+        observation.Contacts[0]=new ContactObservation{TrackId="position-1",LocationKind=ContactLocationKind.PositionEstimate,PositionEstimate=new GeoPoint(),
+            Details=new ContactDetails{TrackState=ContactTrackState.Tracking,Identification=ContactIdentification.Identified},ElectronicWarfare=estimatedCoverage};
+        Check(ContractValidation.Observation(Read<ObservationEnvelope>(Write(observation)),true)==null,"identified live fix can carry estimated bearings in snapshot time");
+        observation.Contacts[0].Details!.TrackState=ContactTrackState.Unknown;
+        Check(ContractValidation.Observation(observation,true)=="invalid_contact_electronic_warfare","extrapolated fix must not carry a current estimated jammer bearing");
+        observation.Contacts[0]=jammerTrack;
         observation.Lane=ObservationLane.Referee;
         Check(ContractValidation.Observation(observation,true)=="forbidden_information_lane","referee truth never model input");
         Check(ContractValidation.Observation(observation,false)==null,"referee remains separately marked");

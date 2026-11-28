@@ -56,18 +56,29 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
       bearings.setAttribute('aria-hidden','true');badge.setAttribute('aria-hidden','true');
       label.className='track-label';label.hidden=true;el.append(icon,bearings,badge,label);el.onclick=()=>select(p.id);
       marker=new maplibregl.Marker({element:el,anchor:'center',subpixelPositioning:true}).setLngLat(pos).addTo(map);}
-    marker.setLngLat(pos);const el=marker.getElement();el.style.color=p.color;el.classList.toggle('track-dimmed',!!p.dimmed);
     const mapBearing=map.getBearing(),dot=p.marker==='dot',{glyph,label,motionLabel}=trackMarker(p,mapBearing);
+    // Offset a bearing-only badge toward its fan so it doesn't cover the observing
+    // unit at the vertex. This is a pixel offset, not a second plotted position.
+    const fan=!p.position&&p.bearing,angle=fan?(fan.degrees-mapBearing)*Math.PI/180:0;
+    const [x,y]=fan?[24*Math.sin(angle),-24*Math.cos(angle)]:[0,0],offset=marker.getOffset();
+    if(offset.x!==x||offset.y!==y)marker.setOffset([x,y]);
+    marker.setLngLat(pos);
+    const el=marker.getElement();el.style.color=p.color;el.classList.toggle('track-dimmed',!!p.dimmed);
     const jamming=jammingBadge(p),ew=p.electronicWarfare;
-    const bearings=el.children[1],badge=el.children[2] as HTMLElement;
+    const bearings=el.children[1] as HTMLElement,badge=el.children[2] as HTMLElement;
     badge.hidden=!jamming;badge.textContent=jamming?'☼':'';
     el.classList.toggle('track-bearing-badge',!p.position);
     bearings.classList.toggle('estimated',ew?.jam_bearing_basis==='estimated_from_own_emitter');
-    bearings.replaceChildren(...(p.position?ew?.jam_bearings_true_deg??[]:[]).map(heading=>{
-      const arc=document.createElement('i');arc.style.transform=`rotate(${heading-mapBearing}deg)`;return arc;
-    }));
+    const headings=p.position?ew?.jam_bearings_true_deg:undefined;
+    const bearingKey=headings?`${mapBearing}:${headings.join(',')}`:'';
+    if(bearings.dataset.angles!==bearingKey){
+      bearings.dataset.angles=bearingKey;
+      bearings.replaceChildren(...(headings??[]).map(heading=>{
+        const arc=document.createElement('i');arc.style.transform=`rotate(${heading-mapBearing}deg)`;return arc;
+      }));
+    }
     el.classList.toggle('track-dot',dot);el.setAttribute('aria-pressed',String(p.id===selected));
-    const description=`${p.label} · ${symbolLabel(p.affiliation,recordedColors)} · ${p.domain}${p.destroyedAt!==undefined?' · Destroyed · last reported position':motionLabel?` · ${motionLabel}`:''}${jamming?` · ${jamming}`:''}`;
+    const description=`${p.label} · ${symbolLabel(p.affiliation,recordedColors)} · ${p.domain}${p.destroyedAt!==undefined?' · Destroyed · last reported position':motionLabel?` · ${motionLabel}`:''}${fan?' · Bearing only':''}${jamming?` · ${jamming}`:''}`;
     el.title=dot?'':description;el.setAttribute('aria-label',description);
     el.firstElementChild!.textContent=glyph;const span=el.lastElementChild as HTMLElement;
     if(p.position)captions.push({plot:p,text:label,marker,span});else span.hidden=true;

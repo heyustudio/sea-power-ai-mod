@@ -120,14 +120,15 @@ internal sealed class NativeJammingObservation
         if(receiver==null||receiver._taskforce is not { } side||receiver._ECMSystemsTryingToJamMe.Count==0||ForSide(side) is not { } observer)return;
         try
         {
-            if(observer.source.OwnActorId(receiver)==null)return;
+            if(observer.source.OwnActorId(receiver)==null||receiver.PlottingTable is not { } receiverPlot||
+                !ReferenceEquals(receiverPlot.Parent,side.PlottingTable))return;
             var manager=Unity.Entities.World.DefaultGameObjectInjectionWorld.EntityManager;
             if(!manager.HasComponent<TrackComponent>(track))return;
             var report=manager.GetComponentData<TrackComponent>(track);
             foreach(var emitter in receiver._ECMSystemsTryingToJamMe)
             {
                 if(!IsDirectedEmitter(emitter)||emitter._baseObject._taskforce==side||emitter._baseObject.Entity!=report.DetectedObject||
-                    !side.PlottingTable.LocalVehicles.TryGetValue(emitter._baseObject,out var contact))continue;
+                    !receiverPlot.LocalVehicles.ContainsKey(emitter._baseObject)||!side.PlottingTable.LocalVehicles.TryGetValue(emitter._baseObject,out var contact))continue;
                 double now=GameTime.missionElapsedTime;
                 if(!observer.detected.ContainsKey(contact)&&observer.detected.Count>=ContractValidation.MaximumContacts)
                 {
@@ -181,21 +182,23 @@ internal sealed class NativeJammingObservation
                 (row.Details.TrackState==ContactTrackState.Tracking||row.BearingSector!=null||ew!=null))
             {
                 ew??=new ElectronicWarfareObservation();
-                ProjectContactCoverage(row,unit,side,own,ew,now);
+                ProjectContactCoverage(row,unit,side,own,ew);
             }
             row.ElectronicWarfare=ew;
         }
     }
 
-    private void ProjectContactCoverage(ContactObservation row,ObjectBase unit,Taskforce side,Dictionary<string,OwnUnitObservation> own,ElectronicWarfareObservation ew,double now)
+    private void ProjectContactCoverage(ContactObservation row,ObjectBase unit,Taskforce side,Dictionary<string,OwnUnitObservation> own,ElectronicWarfareObservation ew)
     {
         ew.Jammed=false;
         SortedSet<double>? directions=null;
+        // A stale/extrapolated position can remain on the map after its live fix ages out.
+        var fix=row.Details?.TrackState==ContactTrackState.Tracking?row.PositionEstimate:null;
         foreach(var emitter in unit._ECMSystemsTryingToJamMe)
         {
             if(!IsDirectedEmitter(emitter)||emitter._baseObject._taskforce!=side)continue;
             ew.Jammed=true;
-            if(row.PositionEstimate is not GeoPoint fix || source.OwnActorId(emitter._baseObject) is not string id ||
+            if(fix==null || source.OwnActorId(emitter._baseObject) is not string id ||
                 !own.TryGetValue(id,out var jammer)||jammer.Position is not GeoPoint from||
                 (from.LatitudeDegrees==fix.LatitudeDegrees&&from.LongitudeDegrees==fix.LongitudeDegrees))continue;
             var heading=new GeoPosition(fix.LatitudeDegrees,fix.LongitudeDegrees).HeadingToPosition(new GeoPosition(from.LatitudeDegrees,from.LongitudeDegrees));
@@ -203,6 +206,6 @@ internal sealed class NativeJammingObservation
             if(directions.Count==ElectronicWarfareObservation.MaximumBearings)break;
         }
         if(directions==null)return;
-        ew.JamBearingsTrueDegrees=directions.ToArray();ew.JamBearingsObservedSimulationSeconds=now;
+        ew.JamBearingsTrueDegrees=directions.ToArray();
     }
 }

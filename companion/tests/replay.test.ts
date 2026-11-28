@@ -256,7 +256,7 @@ test('wall clock logs never borrow an inferred simulation time',()=>{
 test('jamming badges follow snapshot state without positioning a bearing-only source',()=>{
   const origin={longitude_deg:8,latitude_deg:0},fix={longitude_deg:9,latitude_deg:2};
   const own={actor_id:'unit-1',kind:1,position:origin,electronic_warfare:{jammed:true,jam_bearings_true_deg:[90],jam_bearings_observed_sim_s:5}};
-  const target={track_id:'track-1',location_kind:1,position_estimate:fix,electronic_warfare:{jammed:true,jam_bearings_true_deg:[240],jam_bearings_observed_sim_s:6}};
+  const target={track_id:'track-1',location_kind:1,position_estimate:fix,electronic_warfare:{jammed:true,jam_bearings_true_deg:[240]}};
   const source={track_id:'track-2',location_kind:0,bearing_sector:{origin_estimate:origin,bearing_true_deg:90,half_width_deg:30},
     electronic_warfare:{jamming_observed_sim_s:5}};
   const markers=new Map<string,{pos:Coord;badge?:string}>();
