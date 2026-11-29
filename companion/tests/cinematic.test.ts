@@ -366,6 +366,10 @@ test('independent camera wire rejects unauthenticated and previous-generation cu
   const link=await cameraLink(dir,id,()=>{},r=>{feedback.push(r);events.emit('native');});
   try{const [p,key]=(await readFile(join(dir,'cinema-'+id),'utf8')).split('\n');const bad=connect(+p,'127.0.0.1');bad.write('wrong\n');await once(bad,'close');
     const socket=connect(+p,'127.0.0.1');const lines=createInterface({input:socket})[Symbol.asyncIterator]();link.send({on:true,epoch:4,shot:{subject:'actor-3'}});socket.write(key+'\n');assert.equal(JSON.parse((await lines.next()).value!).shot.subject,'actor-3');
-    const read=once(events,'native');socket.write('{"kind":"beat","epoch":3}\n{"kind":"beat","epoch":4,"reason":"takeoff"}\n');await read;assert.deepEqual(feedback.map(r=>r.reason),['takeoff']);socket.destroy();}
+    const read=once(events,'native');socket.write('{"kind":"beat","epoch":3}\n{"kind":"beat","epoch":4,"reason":"takeoff"}\n');await read;assert.deepEqual(feedback.map(r=>r.reason),['takeoff']);
+    const locks=Array.from({length:300},(_,i)=>({shot:`shot-${i}`,launcher:`actor-${i}`}));
+    const lockState=JSON.stringify({kind:'locks',epoch:4,locks});assert.ok(lockState.length>8192);
+    const readLocks=once(events,'native');socket.write(lockState.slice(0,6000));socket.write(lockState.slice(6000)+'\n');
+    await readLocks;assert.deepEqual(feedback.at(-1)?.locks,locks);socket.destroy();}
   finally{link.close();await rm(dir,{recursive:true,force:true});}
 });

@@ -52,7 +52,7 @@ export async function receiveBridge(onFrame:(kind:number,row:Row)=>void,onClose:
           const json=kind===compressedObservation?await decompress(body):body;
           if(!closed)onFrame(kind===compressedObservation?2:kind,JSON.parse(json.toString('utf8')));
         }
-      }catch{reason='invalid bridge message';}
+      }catch(error){if(error!==s.errored)reason='invalid bridge message';}
       finally{if(!closed){close();onClose(reason);}}
     })();
   });
@@ -66,5 +66,9 @@ export async function receiveBridge(onFrame:(kind:number,row:Row)=>void,onClose:
     socket.cork();try{socket.write(header);socket.write(body);}finally{socket.uncork();}
   }
   return {port:addr.port,key,close,get authenticated(){return authenticated&&!closed;},sendCommand:(row:Row)=>send(3,row),sendReference:(row:Row)=>send(6,row),
-    sendPlayerMode:(commander:boolean,autoExit:boolean)=>send(8,(commander?1:0)|(autoExit?2:0)),sendCoastalShips:(watch:Row)=>send(9,watch)};
+    sendPlayerMode:(commander:boolean,autoExit:boolean)=>send(8,(commander?1:0)|(autoExit?2:0)),sendCoastalShips:(watch:Row)=>{
+      // The final buffered snapshot can finish decoding after the peer sends EOF.
+      // A best-effort chart update must not interrupt delivery of the terminal frames.
+      if(!closed&&authenticated&&socket?.writable&&!socket.readableEnded)send(9,watch);
+    }};
 }

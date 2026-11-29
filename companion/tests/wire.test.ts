@@ -12,7 +12,10 @@ test('large pictures and formation messages cross the authenticated wire in orde
   const frames:{kind:number;row:Row}[]=[];
   let disconnected!:(reason:string)=>void;
   const disconnect=new Promise<string>(resolve=>{disconnected=resolve;});
-  const wire=await receiveBridge((kind,row)=>frames.push({kind,row}),disconnected);
+  const wire=await receiveBridge((kind,row)=>{
+    frames.push({kind,row});
+    if(kind===2&&frames.length===2)wire.sendCoastalShips({actor_ids:[]});
+  },disconnected);
   const key=Buffer.from(wire.key),peer=createConnection(wire.port,'127.0.0.1');
   const input=peer[Symbol.asyncIterator]();let unread=Buffer.alloc(0);
   async function take(size:number){
