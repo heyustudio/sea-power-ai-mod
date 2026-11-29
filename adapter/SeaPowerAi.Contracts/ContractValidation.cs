@@ -298,8 +298,9 @@ public static class ContractValidation
              (command.FormationSpacing!=null && command.FormationSpacing is not ("parade" or "tight" or "spread" or "loose")) :
              command.FormationPattern!=null || command.FormationSpacing!=null) return "invalid_formation_reform";
         bool refuel=command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="refuel-aircraft";
+        bool forceRecover=command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="force-recover-launch";
         if(command.RouteLoop&&command.RouteLegs==null || command.TargetFormationRoster!=null&&!combineFormation ||
-            (combineFormation||refuel ? !Token(command.TargetActorId)||command.TargetActorId==command.ActorId||!context.ControlledActorIds.Contains(command.TargetActorId!) : command.TargetActorId!=null))return "unexpected_body";
+            (combineFormation||refuel||forceRecover ? !Token(command.TargetActorId)||command.TargetActorId==command.ActorId||!context.ControlledActorIds.Contains(command.TargetActorId!) : command.TargetActorId!=null))return "unexpected_body";
         if (command.RouteLegs==null && command.FormationRoster!=null && !formationOrder || command.RouteLegs!=null && command.Kind!=CommandKind.Navigate) return "unexpected_body";
         if ((command.AnchorLegId!=null || command.Placement!=null) && (command.RouteLegs==null || command.RouteLegs.Length==0 || command.RouteLoop ||
             !Token(command.AnchorLegId) || command.Placement is not ("before" or "after" or "replace"))) return "invalid_waypoint_edit";
@@ -413,7 +414,7 @@ public static class ContractValidation
                 if (!Token(command.SettingId) || !Token(command.SettingValue)) return "invalid_platform_setting";
                 if ((formationOrder||refuel) && ((!combineFormation&&formationOrder||command.SettingId=="merge-formation")&&command.FormationRoster==null || (command.SettingId=="formation-mode" ?
                     command.SettingValue is not ("local" or "follow_leader" or "synchronized") : command.SettingValue!="start"))) return "invalid_formation_order";
-                 if (command.SettingId is "return-to-station" or "return-to-base" or "cancel-rtb" or "cease-fire" && command.SettingValue!="start") return "invalid_platform_setting";
+                 if (command.SettingId is "return-to-station" or "return-to-base" or "cancel-rtb" or "cease-fire" or "force-recover-launch" && command.SettingValue!="start") return "invalid_platform_setting";
                  if (command.SettingId=="set-doctrine" && command.SettingValue is not ("hold" or "tight" or "free_air" or "free_air_surface")) return "invalid_platform_setting";
                 if (command.SettingId=="sonobuoy-mode" && command.SettingValue is not ("above_layer" or "below_layer" or "intermittent")) return "invalid_platform_setting";
                 if (launchAircraft && (!Token(command.AircraftId) || !Token(command.LoadoutId) || command.AircraftCount is null || command.AircraftCount<1 || command.AircraftCount>16)) return "invalid_aircraft_launch";

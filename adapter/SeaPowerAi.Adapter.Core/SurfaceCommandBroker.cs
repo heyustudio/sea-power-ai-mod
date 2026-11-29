@@ -191,6 +191,9 @@ public sealed class SurfaceCommandBroker
         if (command.Kind==CommandKind.SetPlatformSetting && command.SettingId is "cease-fire" or "formation-cease-fire")
             context.PlatformCommand=current.Actors.TryGetValue(command.ActorId,out var advertised) &&
                 advertised.TacticalState?.NativeActions is string[] actions && Array.IndexOf(actions,command.SettingId.Replace('-','_'))>=0;
+        if (command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="force-recover-launch")
+            context.PlatformCommand=context.PlatformCommand && current.Actors.TryGetValue(command.ActorId,out var deck) &&
+                deck.TacticalState?.FlightDeck?.ForceRecoverableAircraft is string[] aircraft && Array.IndexOf(aircraft,command.TargetActorId)>=0;
         return context;
     }
     private static CommandFeedback Outcome(CommandEnvelope command,FeedbackStage stage,string reason,double simulation,string? task=null)=>

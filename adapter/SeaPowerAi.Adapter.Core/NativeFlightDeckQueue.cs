@@ -13,11 +13,11 @@ public sealed class NativeFlightDeckQueue
 {
     private const int MaximumQueueScan=128;
     private static readonly Regex AircraftIdPattern=new Regex(@"\A[A-Za-z0-9_.:-]{1,128}\z");
-    private readonly Member tasks,landing,uid,launchAllowed,cancelled,vehicleType,fitIndex,launchCount,
+    private readonly Member tasks,landing,taskVehicle,uid,launchAllowed,cancelled,vehicleType,fitIndex,launchCount,
         machine,stateName,aircraftFile,aircraftName,loadouts,loadoutName,inventory,launchesDisabled,aircraftCount,
         squadrons,squadronCount,callsigns,vehicleIndex,squadronIndex,loadoutIndex,requestedCount;
     private readonly Type pendingType,launchType,parametersType;
-    private readonly MethodInfo create,allow,abort,canLaunch;
+    private readonly MethodInfo create,allow,abort,canLaunch,canForceRecover,tryForceRecover;
     private readonly Dictionary<string,Owned> owned=new Dictionary<string,Owned>(StringComparer.Ordinal);
 
     private sealed class Owned
@@ -37,6 +37,7 @@ public sealed class NativeFlightDeckQueue
         parametersType=parameters;vehicleIndex=Bind(parameters,"_vehicleIndex");squadronIndex=Bind(parameters,"_squadronIndex");
         loadoutIndex=Bind(parameters,"_loadoutIndex");requestedCount=Bind(parameters,"_launchCount");
         pendingType=game.GetType("SeaPower.PendingLaunchTask",true)!;launchType=game.GetType("SeaPower.LaunchTask",true)!;
+        taskVehicle=Bind(game.GetType("SeaPower.FlightDeckTask",true)!,"Vehicle");
         uid=Bind(pendingType,"_uid");launchAllowed=Bind(pendingType,"launchAllowed");cancelled=Bind(pendingType,"_isCancelled");
         vehicleType=Bind(pendingType,"VehicleType");fitIndex=Bind(pendingType,"_loadoutIndex");launchCount=Bind(pendingType,"LaunchCount");
         machine=Bind(pendingType,"_stateMachine");stateName=Bind(machine.ValueType,"CurrentStateName");
@@ -45,6 +46,8 @@ public sealed class NativeFlightDeckQueue
         allow=Method(pendingType,"AllowLaunchFunc",typeof(object));
         abort=Method(deck,"abortLaunchTask",typeof(Guid),typeof(bool));
         canLaunch=Method(deck,"CanLaunchVehicle",fit,typeof(int));
+        canForceRecover=Method(deck,"CanForceRecover",taskVehicle.ValueType);
+        tryForceRecover=Method(deck,"TryForceRecover",taskVehicle.ValueType);
     }
 
     private static Member Bind(Type type,string field)=>NativePlayerObservationSource.Bind(type,field);
@@ -127,12 +130,13 @@ public sealed class NativeFlightDeckQueue
         return false;
     }
 
-    public FlightDeckStatus? Observe(object deck,long scene,string actorId)
+    public FlightDeckStatus? Observe(object deck,long scene,string actorId,Func<object,string?>? recoverableActorId=null)
     {
         if (Queue(deck) is not IList queue) return null;
         var result=new FlightDeckStatus {LandingInProgress=(bool)landing.Read(deck)!};
         var pending=new HashSet<object>(NativePlayerObservationSource.IdentityComparer.Instance);
         var groups=new List<PendingAircraftGroup>();
+        var recoverable=new List<string>();
         foreach (object? task in queue)
         {
             if (task==null) continue;
@@ -141,7 +145,13 @@ public sealed class NativeFlightDeckQueue
                 pending.Add(task);
                 if (groups.Count<64 && Describe(task) is PendingAircraftGroup group) groups.Add(group);
             }
-            else if (launchType.IsInstanceOfType(task)) result.LaunchTaskCount++;
+            else if (launchType.IsInstanceOfType(task))
+            {
+                result.LaunchTaskCount++;
+                if(recoverableActorId!=null && recoverable.Count<64 && taskVehicle.Read(task) is object aircraft &&
+                    CanRecoverLaunch(deck,queue,aircraft) && recoverableActorId(aircraft) is string id && !recoverable.Contains(id))
+                    recoverable.Add(id);
+            }
         }
         result.PendingCount=pending.Count;result.PendingGroups=groups.ToArray();
         var active=new List<PendingAircraftLaunch>();var retired=new List<string>();
@@ -154,8 +164,23 @@ public sealed class NativeFlightDeckQueue
                 LoadoutId=info.LoadoutId,Count=info.Count,CancelRequested=info.CancelRequested});
         }
         foreach (string id in retired) owned.Remove(id);
-        result.OwnedPending=active.ToArray();return result;
+        result.OwnedPending=active.ToArray();
+        if(recoverableActorId!=null)result.ForceRecoverableAircraft=recoverable.ToArray();
+        return result;
     }
+
+    private bool CanRecoverLaunch(object deck,IList queue,object aircraft)
+    {
+        // Stock Force Recover also accepts ClearRunway recovery tasks. Only cancel a launch here,
+        // and match the first task for this aircraft, as the stock operation does.
+        foreach(object? task in queue)
+            if(task!=null && ReferenceEquals(taskVehicle.Read(task),aircraft))
+                return launchType.IsInstanceOfType(task) && (bool)canForceRecover.Invoke(deck,new[]{aircraft})!;
+        return false;
+    }
+
+    public bool ForceRecoverLaunch(object deck,object aircraft)=>Queue(deck) is IList queue &&
+        CanRecoverLaunch(deck,queue,aircraft) && (bool)tryForceRecover.Invoke(deck,new[]{aircraft})!;
 
     public bool LaunchPrepared(object deck,string launchId)
     {

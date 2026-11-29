@@ -12,6 +12,8 @@ using BepInEx.Configuration;
 using Newtonsoft.Json;
 using SeaPowerAi.Adapter.Core;
 using SeaPowerAi.Contracts;
+using Globals = SeaPower.Globals;
+using Taskforce = SeaPower.Taskforce;
 
 namespace SeaPowerAi.PlayerBridge;
 
@@ -20,7 +22,7 @@ namespace SeaPowerAi.PlayerBridge;
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     // Keep in sync with companion/host/live.ts when changing the live bridge contract.
-    private const string CompanionBridgeRevision="companion-9";
+    private const string CompanionBridgeRevision="companion-10";
     private readonly Stopwatch lifetime=new Stopwatch();
     private readonly ManualResetEvent gameClosing=new ManualResetEvent(false);
     private int commandActors=1;
@@ -34,6 +36,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private string? companionRoot;
     private volatile CompanionPreview? preview;
     private volatile CompanionScenario? scenario;
+    private NativeAirOperations? airOperations;
     private readonly Channel player=new Channel(),opponent=new Channel(true);
     private ConfigEntry<KeyboardShortcut>? cinemaShortcut;
     private enum Attach { Stop, Automatic, ManualRead, ManualEncoding, NextMission }
@@ -143,6 +146,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private void Update()
     {
         var menu=preview;var opposingLink=opponent.Active;
+        if(menu!=null && airOperations==null){airOperations=new NativeAirOperations();airOperations.Start(ControlsAirOperations);}
         menu?.Start();
         var playerLink=player.Active;
         // A player can still edit orders on the paused plot. Coalesce input edges into the next observation.
@@ -158,6 +162,9 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             scenario?.Tick(menu,opposingLink is {Drained:false,StopReason:null,WorkerStopReason:null,NextTick:>0});
         }
     }
+    private bool ControlsAirOperations(Taskforce side)=>
+        ReferenceEquals(side,Globals._playerTaskforce)&&player.Active is {PlayerMode:true,Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null} ||
+        ReferenceEquals(side,Globals._enemyTaskforce)&&opponent.Active is {Selected:true,Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null};
     private void TickLink(Link? link)
     {
         if (link==null || link.Drained) return;
@@ -303,6 +310,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     {link.Drained=true;link.Mailbox.CloseAfterPending();link.MainDrained.Set();}
     private void OnDestroy()
     {
+        airOperations?.Stop();
         preview?.Stop();
         gameClosing.Set();
         foreach(var channel in new[]{player,opponent})if(channel.Active is {Drained:false} link){StopMain(link,"game_destroyed");DrainStopping(link,force:true);}

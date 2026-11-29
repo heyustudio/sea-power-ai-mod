@@ -53,6 +53,7 @@ public sealed class NativeCompanionOrders
         ?? throw new MissingMethodException(type.FullName,name);
     private bool Ready(object actor)=>!(bool)destroyed.Read(actor)! && (bool)controllable.Read(actor)! && (bool)hasControl.Read(actor)!;
     private bool InFlight(object actor)=>airplane.IsInstanceOfType(actor) ? (bool)airborne.Read(actor)! : helicopter.IsInstanceOfType(actor) && (bool)helicopterAirborne.Read(actor)!;
+    private string? GroundedAircraftId(object actor)=>!InFlight(actor)?source.CurrentOwnActorId(actor):null;
     private bool FittedSonobuoys(object actor)=>(bool)hasSonobuoys.Read(initialLoadout.Read(actor))!;
     private object? Deck(object actor)=>parameters.Read(actor) is object p ? deck.Read(p) : null;
     private string? DeckKind(object parametersValue)
@@ -73,10 +74,11 @@ public sealed class NativeCompanionOrders
             if (navigation.CanOrderRefuel(row.SceneGeneration,actor)) operations.Add("refuel");
             if (parameters.Read(actor) is object p && deck.Read(p) is object flightDeck)
             {
+                bool deckAlive=!(bool)destroyed.Read(actor)!;
                 state.Aircraft=deckQueue.Standby(flightDeck);
-                state.FlightDeck=deckQueue.Observe(flightDeck,row.SceneGeneration,unit.ActorId);
+                state.FlightDeck=deckQueue.Observe(flightDeck,row.SceneGeneration,unit.ActorId,deckAlive?GroundedAircraftId:null);
                 if (state.FlightDeck!=null) state.FlightDeck.DeckKind=DeckKind(p);
-                if (!(bool)destroyed.Read(actor)! && state.FlightDeck!=null)
+                if (deckAlive && state.FlightDeck!=null)
                 {
                     if (deckQueue.LaunchEnabled(flightDeck))
                     {
@@ -85,6 +87,7 @@ public sealed class NativeCompanionOrders
                             operations.Add("launch_prepared_aircraft");
                     }
                     if (Array.Exists(state.FlightDeck.OwnedPending,p=>!p.CancelRequested)) operations.Add("cancel_launch");
+                    if (state.FlightDeck.ForceRecoverableAircraft is {Length:>0}) operations.Add("force_recover_launch");
                 }
             }
             if (Ready(actor))
@@ -121,12 +124,12 @@ public sealed class NativeCompanionOrders
         }
     }
     public static bool Handles(string? id)=>id=="launch-aircraft" || id=="launch-prepared-aircraft" || id=="height-preset" || id=="depth-preset" || id=="silent-running" ||
-        id=="return-to-station" || id=="return-to-base" || id=="cancel-rtb" || id=="set-doctrine" || id=="cancel-launch" || id=="sonobuoy-mode";
+        id=="return-to-station" || id=="return-to-base" || id=="cancel-rtb" || id=="set-doctrine" || id=="cancel-launch" || id=="force-recover-launch" || id=="sonobuoy-mode";
     public bool Apply(CommandEnvelope command,out string reason)
     {
         reason="native_unit_order_unavailable";
         object? actor=source.ResolveControlledActor(command.SceneGeneration,command.ActorId);
-        if (actor==null || (bool)destroyed.Read(actor)! || (command.SettingId is not ("launch-aircraft" or "launch-prepared-aircraft" or "cancel-launch") && !Ready(actor))) return false;
+        if (actor==null || (bool)destroyed.Read(actor)! || (command.SettingId is not ("launch-aircraft" or "launch-prepared-aircraft" or "cancel-launch" or "force-recover-launch") && !Ready(actor))) return false;
         switch (command.SettingId)
         {
             case "launch-aircraft":
@@ -141,6 +144,12 @@ public sealed class NativeCompanionOrders
                 if (Deck(actor) is not object host || !deckQueue.Cancel(host,command))
                 {reason="native_pending_launch_not_owned_or_unavailable";return false;}
                 reason="native_setting_order_returned_check_observation";return true;
+            case "force-recover-launch":
+                reason="native_force_recover_launch_unavailable";
+                if (command.SettingValue!="start" || command.TargetActorId is not string target || Deck(actor) is not object launchDeck ||
+                    source.ResolveControlledActor(command.SceneGeneration,target) is not object aircraft || InFlight(aircraft) ||
+                    !deckQueue.ForceRecoverLaunch(launchDeck,aircraft))return false;
+                reason="native_force_recover_requested_check_observation";return true;
             case "height-preset":
                 string heightId=command.SettingValue!;
                 if (!InFlight(actor) || !heightId.StartsWith("height-",StringComparison.Ordinal) || !int.TryParse(heightId.Substring(7),out int preset) ||

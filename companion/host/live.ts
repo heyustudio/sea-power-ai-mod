@@ -21,7 +21,7 @@ import {isRadarRole,isSensorPowerId,radarRoleReport,sensorPowerReport,type Power
 import {isSonarModeId,sonarModeReport,type SonarMode,type SonarModeId} from './sonar-mode.ts';
 import {sonobuoyModeReport,type SonobuoyMode} from './sonobuoy.ts';
 import {isDeviceId,towedArrayReport,type ArrayAction,type DeviceId} from './towed-array.ts';
-import {cancellableOnDeck,checkStandbySelection,readyOnDeck} from './deck.ts';
+import {cancellableOnDeck,checkStandbySelection,forceRecoverableOnDeck,readyOnDeck} from './deck.ts';
 import type {ReferenceQuery} from './reference.ts';
 import {canOrderRefuel,type NativeRouteBody} from './native-route.ts';
 import type {Ownership} from '../shared/ownership.ts';
@@ -30,7 +30,7 @@ export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(homedir()
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Keep in sync with SeaPowerAi.PlayerBridge/SurfaceBridgePlugin.cs.
-export const bridgeRevision='companion-9';
+export const bridgeRevision='companion-10';
 // Sea Power publishes valid player units at t=0 while the pre-play briefing is still on screen.
 // Once the native clock has advanced, a subsequent pause is an ordinary live pause.
 export function missionStarted(row:Row,previous:Row|undefined){return row.simulation_s>0 ||
@@ -105,7 +105,7 @@ export class LiveSession extends EventEmitter{
   private feedSequence=0;
   // Suppress a second send while observations still show the old queue state.
   // These records track issued commands, never ownership of a deck task.
-  private deckRequests=new Map<string,{actor:string;launchId:string;list:'pending_groups'|'owned_pending'}>();
+  private deckRequests=new Map<string,{actor:string;id:string;list:'pending_groups'|'owned_pending'|'force_recoverable_aircraft'}>();
   movementCredit(){return this.outstanding.size<4;}
   async waitForCommandCredit(remainingMs:number):Promise<void>{
     if(remainingMs<=0)throw Error('Native command queue busy');
@@ -194,6 +194,9 @@ export class LiveSession extends EventEmitter{
   cancelPendingLaunch(session:string,actor:string,launchId:string,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'cancel-launch',setting_value:launchId});
   }
+  forceRecoverLaunch(session:string,deck:string,aircraft:string,thread:string,linkId:string){
+    return this.issueMovement(session,deck,thread,linkId,randomUUID(),{kind:7,setting_id:'force-recover-launch',setting_value:'start',target_actor_id:aircraft});
+  }
   async issueMovement(session:string,actor:string,thread:string,linkId:string,id:string,
     body:NativeRouteBody|StoreBody|{kind:6;track_ids:string[]}|{kind:2;speed_knots:number;movement_scope?:1}|{kind:3;target_task_id:string}|
     {kind:7;setting_id:'launch-aircraft';setting_value:'start';aircraft_id:string;loadout_id:string;aircraft_count:number}|
@@ -215,7 +218,7 @@ export class LiveSession extends EventEmitter{
     {kind:7;setting_id:'formation-station';setting_value:'start';formation_roster:string[];formation_station:FormationStationOffset}|
     {kind:7;setting_id:'formation-reform';setting_value:'start';formation_roster:string[];formation_pattern?:FlightPattern;formation_spacing?:FlightSpacing}|
     {kind:7;setting_id:'join-formation'|'merge-formation';setting_value:'start';formation_roster?:string[];target_formation_roster:string[];target_actor_id:string}|
-    {kind:7;setting_id:'refuel-aircraft';setting_value:'start';target_actor_id:string}):Promise<Row>{
+    {kind:7;setting_id:'refuel-aircraft'|'force-recover-launch';setting_value:'start';target_actor_id:string}):Promise<Row>{
     const row=this.snapshot,unit=row?.own_units.find((u:Row)=>u.actor_id===actor);
     if(!this.playEnabled||!this.wire||!row||this.state.session!==session||linkId!==row.session_id||row.simulation_rate===0||Date.now()-(this.state.capturedAt??0)>10000)throw Error('Live command session is not ready; read a fresh report');
     if(this.compressionHeld)throw Error(`New AI orders are held above ${this.commandRateLimit}× time compression`);
@@ -227,7 +230,7 @@ export class LiveSession extends EventEmitter{
       if(!tracks.length||tracks.length>radioBatchLimit||new Set(tracks).size!==tracks.length)throw Error('Provide one to eight distinct track IDs');
       if(!tracks.every(id=>row.contacts.some((c:Row)=>c.track_id===id)))throw Error('Radio request requires current player-side tracks');
     }
-    let deckKey:string|undefined,deckRequest:{actor:string;launchId:string;list:'pending_groups'|'owned_pending'}|undefined;
+    let deckKey:string|undefined,deckRequest:{actor:string;id:string;list:'pending_groups'|'owned_pending'|'force_recoverable_aircraft'}|undefined;
     if(body.kind===7){
       if(body.setting_id==='silent-running'){
         if(!canSetSilentRunning(unit))throw Error('Silent running unavailable for this unit');
@@ -276,12 +279,16 @@ export class LiveSession extends EventEmitter{
         if(!canCancelRtb(unit))throw Error('This aircraft cannot currently cancel RTB');
       }else if(body.setting_id==='launch-aircraft'){
         checkStandbySelection(unit,body.aircraft_id,body.loadout_id,body.aircraft_count);
-      }else if(body.setting_id==='launch-prepared-aircraft'||body.setting_id==='cancel-launch'){
-        const cancel=body.setting_id==='cancel-launch';
-        if(cancel&&!cancellableOnDeck(unit,body.setting_value))throw Error('No cancellable owned pending request with this ID on this deck');
-        if(!cancel&&!readyOnDeck(unit,body.setting_value))throw Error('Group is not ready and awaiting authorization on this deck');
-        deckKey=JSON.stringify([actor,body.setting_id,body.setting_value]);deckRequest={actor,launchId:body.setting_value,list:cancel?'owned_pending':'pending_groups'};
-        if(this.deckRequests.has(deckKey)||this.pendingRecovery.some(o=>o.actor_id===actor&&o.setting_id===body.setting_id&&o.setting_value===body.setting_value))throw Error(`${cancel?'Cancellation':'Authorization'} already sent; inspect deck observations`);
+      }else if(body.setting_id==='launch-prepared-aircraft'||body.setting_id==='cancel-launch'||body.setting_id==='force-recover-launch'){
+        const force=body.setting_id==='force-recover-launch',cancel=body.setting_id==='cancel-launch';
+        const target=force?body.target_actor_id:body.setting_value;
+        if(force&&(!forceRecoverableOnDeck(unit,target)||!row.own_units.some((u:Row)=>u.actor_id===target)))throw Error('Aircraft is not currently eligible for Force Recover on this deck');
+        if(cancel&&!cancellableOnDeck(unit,target))throw Error('No cancellable owned pending request with this ID on this deck');
+        if(!force&&!cancel&&!readyOnDeck(unit,target))throw Error('Group is not ready and awaiting authorization on this deck');
+        deckKey=JSON.stringify([actor,body.setting_id,target]);
+        deckRequest={actor,id:target,list:force?'force_recoverable_aircraft':cancel?'owned_pending':'pending_groups'};
+        if(this.deckRequests.has(deckKey)||this.pendingRecovery.some(o=>o.actor_id===actor&&o.setting_id===body.setting_id&&(force?o.target_actor_id:o.setting_value)===target))
+          throw Error(`${force?'Force Recover':cancel?'Cancellation':'Authorization'} already sent; inspect deck observations`);
       }else if(!presetsFor(unit,body.setting_id==='height-preset'?'set_height':'set_depth').some(p=>p.preset_id===body.setting_value))throw Error('Preset is not currently advertised for this action on this unit');
     }
     if(body.kind===2&&(unit.speed?.availability!==2||!Number.isFinite(body.speed_knots)))throw Error('Speed control unavailable for this unit');
@@ -454,7 +461,7 @@ export class LiveSession extends EventEmitter{
         // The server needs the match ID before snapshot dispatch. Publish a coherent first state.
         this.setState({session,error:undefined,reconnect:undefined,phase:row.simulation_rate===0?'paused':'live',side:this.profile.controlled_side_id});}
       for(const [key,req] of this.deckRequests){const unit=row.own_units.find((u:Row)=>u.actor_id===req.actor),entries=unit?.tactical_state?.flight_deck?.[req.list];
-        if(!unit||(Array.isArray(entries)&&!entries.some((p:Row)=>p.launch_id===req.launchId)))this.deckRequests.delete(key);}
+        if(!unit||(Array.isArray(entries)&&!entries.some((p:Row|string)=>(typeof p==='string'?p:p.launch_id)===req.id)))this.deckRequests.delete(key);}
       this.contactHistory.observe(row);this.snapshot=row;this.record(row);this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};this.emit('snapshot',row);return;}
     if(kind===4){this.record(row);if(row.stage>2){this.journal?.settle(row.command_id);const pending=this.outstanding.get(row.command_id);
        if(pending){this.contactHistory.recordReceipt(pending.order,row);pending.resolve(row);this.outstanding.delete(row.command_id);this.wakeCommandWaiters();}

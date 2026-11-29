@@ -546,12 +546,13 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     await Promise.all(after.filter(g=>g.id!==target?.id&&g.actors.length!==before.find(b=>b.id===g.id)?.actors.length).map(g=>notify(g,JSON.stringify({from:'Theater',assignment:{name:g.name,actors:g.actors}}),`transfer-${api.taskId}-${g.id}`,epoch)));
     return result(r);
   }});
-  const flightDeck=defineTool({name:'flight_deck',description:'Issue one deck order. Check the addressed deck’s flight_deck status. launch queues standby aircraft, authorize_launch releases a ready, held group, and cancel_launch requests cancellation of an owned pending launch. Check later observations for queue removal or takeoff.',parameters:flightDeckToolArgs,replay:'unsafe',execute:({action:a},api)=>
+  const flightDeck=defineTool({name:'flight_deck',description:'Issue one deck order. Check the addressed deck’s flight_deck status. launch queues standby aircraft and authorize_launch releases a ready, held group. Use cancel_launch with launch_id for aircraft still waiting to spawn, or aircraft_actor_id to Force Recover one eligible grounded aircraft blocking the deck. Check launch_task_count and later motion or takeoff to verify clearance.',parameters:flightDeckToolArgs,replay:'unsafe',execute:({action:a},api)=>
     assignedOrder(api.conversationId,'flight_deck',a,name=>{
       switch(a.op){
         case 'launch':return live.launchAircraft(session,a.actor_id,a.aircraft_id,a.loadout_id,a.count,name,a.link_id);
         case 'authorize_launch':return live.launchPreparedAircraft(session,a.actor_id,a.launch_id,name,a.link_id);
-        case 'cancel_launch':return live.cancelPendingLaunch(session,a.actor_id,a.launch_id,name,a.link_id);
+        case 'cancel_launch':return 'aircraft_actor_id' in a?live.forceRecoverLaunch(session,a.actor_id,a.aircraft_actor_id,name,a.link_id):
+          live.cancelPendingLaunch(session,a.actor_id,a.launch_id,name,a.link_id);
       }
     },undefined,'deck')});
   const theaterTools=defineExtension({name:'theater-control',tools:[assign,flightDeck]});registry.install(theaterTools);

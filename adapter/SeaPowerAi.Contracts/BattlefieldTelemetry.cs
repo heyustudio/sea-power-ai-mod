@@ -83,6 +83,7 @@ public sealed class FlightDeckStatus : StrictMessage
     [DataMember(Name="landing_in_progress",IsRequired=true)] public bool LandingInProgress {get;set;}
     [DataMember(Name="owned_pending",IsRequired=true)] public PendingAircraftLaunch[] OwnedPending {get;set;}=Array.Empty<PendingAircraftLaunch>();
     [DataMember(Name="pending_groups",EmitDefaultValue=false)] public PendingAircraftGroup[]? PendingGroups {get;set;}
+    [DataMember(Name="force_recoverable_aircraft",EmitDefaultValue=false)] public string[]? ForceRecoverableAircraft {get;set;}
 }
 
 [DataContract]
