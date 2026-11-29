@@ -53,6 +53,7 @@ test('a delegated Pi group inherits a native route and sees all units without ga
   const unit={actor_id:'A',link_id:'wire-current'};
   const speed=(speed_knots:number,address=unit)=>calls('act',{...address,action:{op:'set_unit_speed',speed_knots}});
   const roleInputs=new Map<string,string>();
+  const taskActResults:string[]=[];
   let step=0,parent=0;faux.setResponses(Array.from({length:16},()=> (context,_,__,model)=>{
     roleInputs.set(model.id,JSON.stringify(context.messages.filter(m=>m.role==='system')));
     if(model.id===defaults.theater.model)switch(parent++){
@@ -60,6 +61,10 @@ test('a delegated Pi group inherits a native route and sees all units without ga
        case 1:return calls('assign_task_group',{name:'Survey',actors:['A'],order:'Check own speed'});
        case 2:return speed(11);
       default:return fauxAssistantMessage('Assignment issued');
+    }
+    const last=context.messages.at(-1);
+    if(last?.role==='toolResult'&&last.toolName==='act'){
+      taskActResults.push(last.isError?last.content.flatMap(block=>block.type==='text'?[block.text]:[]).join('\n'):'accepted');
     }
     switch(step++){
       case 0:return calls('read_report',{});
@@ -109,9 +114,13 @@ test('a delegated Pi group inherits a native route and sees all units without ga
     assert.doesNotMatch(theaterInstructions,/Use release_units to return units/);
     assert.deepEqual(live.chat.filter(l=>l.text==='assign_task_group').map(l=>l.data?.changed),[true,false]);
     assert.equal(live.chat.filter(l=>l.thread==='Survey'&&l.event==='agent_prompt').length,1);
-     assert.deepEqual(writes,['A']);
-     assert.deepEqual(live.chat.filter(l=>l.text==='set_unit_speed').map(l=>l.data?.requested.speed_knots),[9]);
-     const inspected=live.chat.find(x=>x.thread==='Survey'&&x.text==='read_report'),units=inspected?.data?.result.own_units;
+    const invalidShape=/Validation failed for tool "act"/;
+    const expectedResults=[/different commander/,/Stale connection/,invalidShape,invalidShape,/^accepted$/,invalidShape];
+    assert.equal(taskActResults.length,expectedResults.length);
+    expectedResults.forEach((expected,i)=>assert.match(taskActResults[i],expected));
+    assert.deepEqual(writes,['A']);
+    assert.deepEqual(live.chat.filter(l=>l.text==='set_unit_speed').map(l=>l.data?.requested.speed_knots),[9]);
+    const inspected=live.chat.find(x=>x.thread==='Survey'&&x.text==='read_report'),units=inspected?.data?.result.own_units;
      assert.deepEqual(units.map((u:{id:string;commander:string})=>[u.id,u.commander]),[['A','Survey'],['B','Theater'],['C','Theater']]);
      assert.deepEqual(units[0].queued_waypoints,[stock]);assert.deepEqual(units[0].native_route,nativeRoute);
     assert.ok(units[0].available_actions.includes('set_unit_speed'));
