@@ -42,7 +42,8 @@ test('assigned radio caller refuses a vanished track and returns the bridge outc
       simulation_s:4,stage:8,reason_code:'radio_batch_processed',radio_identifications:batch});await done;
     assert.equal(refused.length,4);assert.match(refused[0],/different commander/);for(const r of refused.slice(1,3))assert.match(r,/current player-side tracks/);assert.match(refused[3],/unavailable for this caller/);
     const [opening,result,atReceipt,later]=received;assert.equal(opening.own_units[0].can_radio_identify,true);assert.ok(opening.contacts[gone]);
-    assert.deepEqual(result.native_receipt.radio_identifications,batch);assert.deepEqual(result.radio_results,[{track_id:current,outcome:'reply_received'}]);
+    assert.equal(result.native_receipt.status,'acknowledged');assert.equal(result.native_receipt.radio_identifications,undefined);
+    assert.deepEqual(result.radio_results,[{track_id:current,outcome:'reply_received'}]);
     assert.equal(atReceipt.contact.identification,'detected');assert.equal(atReceipt.contact.location_kind,'bearing_only');
     assert.equal(atReceipt.contact.hail_attempted,undefined);assert.equal(later.contact.hail_attempted,true);
     assert.deepEqual(later.contact.history.recent_contact_receipts,[{kind:'hail_receipt',outcome:'reply_received',simulation_s:4,actor_id:actor,source_snapshot_sequence:4}]);

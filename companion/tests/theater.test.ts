@@ -39,9 +39,13 @@ test('a delegated Pi group inherits a native route and sees all units without ga
   const dir=await mkdtemp(join(tmpdir(),'sp-theater-')),session='authored';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'Survey briefing: North pier.',description:'',session};
   const point={latitude_deg:50,longitude_deg:5},stock={latitude_deg:49,longitude_deg:6};
-  const fuelRange={basis:'recovery_margin',estimate_nmi:43};
+  const fuelRange={basis:'recovery_margin',estimate_nmi:-3.1,command_mach:.52};
   const nativeRoute=[{point}];
-  live.snapshot={session_id:'wire-current',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],mission_briefing:{initial_orders_chunks:['Record the water level.']},own_units:[{actor_id:'A',position:stock,speed:{availability:2},platform_controls:{waypoints:[stock]},native_route:nativeRoute,owned_tasks:[{kind:1,task_id:'route-1'}]},{actor_id:'B',kind:4,tactical_state:{fuel_range:fuelRange}}]};
+  live.snapshot={session_id:'wire-current',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],mission_briefing:{initial_orders_chunks:['Record the water level.']},own_units:[
+    {actor_id:'A',kind:1,position:stock,speed:{availability:2},platform_controls:{waypoints:[stock]},native_route:nativeRoute,owned_tasks:[{kind:1,task_id:'route-1'}]},
+    {actor_id:'B',kind:3,tactical_state:{height_m:1000,fuel_remaining_pct:34.5,fuel_range:fuelRange}},
+    {actor_id:'C',kind:4,tactical_state:{fuel_range:{basis:'unlimited'}}},
+  ]};
   live.playEnabled=true;
   const writes:string[]=[];live.setUnitSpeed=async(_,actor)=>{writes.push(actor);return {stage:8};};live.issueMovement=async()=>{writes.push('route-order');return {stage:8};};
   const models=createModels(),faux=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(faux.provider);
@@ -59,9 +63,11 @@ test('a delegated Pi group inherits a native route and sees all units without ga
     }
     switch(step++){
       case 0:return calls('read_report',{});
-       case 1:return speed({actor_id:'B',speed_knots:7});
-       case 2:return speed({link_id:'wire-old',speed_knots:9});
-       case 3:return speed({speed_knots:9});
+       case 1:return calls('read_fuel_range',{actor_ids:['missing','B','C','A']});
+       case 2:return calls('read_report',{actor_ids:['B','C'],section:'summary'});
+       case 3:return speed({actor_id:'B',speed_knots:7});
+       case 4:return speed({link_id:'wire-old',speed_knots:9});
+       case 5:return speed({speed_knots:9});
       default:return fauxAssistantMessage('Finished');
     }
   }));
@@ -100,13 +106,25 @@ test('a delegated Pi group inherits a native route and sees all units without ga
     assert.deepEqual(live.chat.filter(l=>l.text==='assign_task_group').map(l=>l.data?.changed),[true,false]);
     assert.equal(live.chat.filter(l=>l.thread==='Survey'&&l.event==='agent_prompt').length,1);
     assert.deepEqual(writes,['A']);const inspected=live.chat.find(x=>x.thread==='Survey'&&x.text==='read_report'),units=inspected?.data?.result.own_units;
-    assert.deepEqual(units.map((u:{id:string;commander:string})=>[u.id,u.commander]),[['A','Survey'],['B','Theater']]);
+     assert.deepEqual(units.map((u:{id:string;commander:string})=>[u.id,u.commander]),[['A','Survey'],['B','Theater'],['C','Theater']]);
      assert.deepEqual(units[0].queued_waypoints,[stock]);assert.deepEqual(units[0].native_route,nativeRoute);
     assert.ok(units[0].available_actions.includes('set_unit_speed'));
     const opening=JSON.parse(live.chat.find(x=>x.thread==='Survey'&&x.event==='agent_prompt')!.text).battlefield_baseline.state.units;
-     assert.deepEqual(Object.keys(opening),['A','B']);assert.deepEqual(opening.A.native_route,nativeRoute);
-    assert.deepEqual(opening.B.fuel_range,fuelRange);assert.deepEqual(units[1].fuel_range,fuelRange);
-    assert.equal(units[0].fuel_range,undefined);
+    assert.deepEqual(Object.keys(opening),['A','B','C']);assert.deepEqual(opening.A.native_route,nativeRoute);
+    const summary=live.chat.filter(x=>x.thread==='Survey'&&x.text==='read_report')[1].data?.result.own_units;
+    for(const [plane,helicopter] of [[opening.B,opening.C],units.slice(1),summary]){
+      assert.equal(plane.fuel_remaining_pct,34.5);
+      assert.equal(helicopter.fuel_remaining_pct,null);assert.equal(helicopter.fuel_unlimited,true);
+      assert.equal('fuel_range' in plane||'fuel_range' in helicopter,false);
+    }
+    assert.equal(units[0].fuel_remaining_pct,undefined);
+    const check=live.chat.find(x=>x.thread==='Survey'&&x.text==='read_fuel_range')?.data?.result;
+    assert.deepEqual(JSON.parse(JSON.stringify(check)),{snapshot_sequence:12,observed_simulation_s:12,results:[
+      {actor_id:'missing',status:'range_unavailable'},
+      {actor_id:'B',status:'ok',estimate_nmi:-3.1,command_mach:.52,altitude_ft:3281},
+      {actor_id:'C',status:'ok',estimate_nmi:'unlimited'},
+      {actor_id:'A',status:'range_unavailable'},
+    ]});
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 

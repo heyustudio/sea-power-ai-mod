@@ -12,11 +12,15 @@ const relative=obj({reference_actor_id:actorId,bearing_deg:num({minimum:0,exclus
   rotate_with_reference:bool({description:'Rotate the offset with the reference unit’s heading.'}),
   hold_station:bool({description:'Hold the offset indefinitely on the final leg. Put arrival actions on an earlier leg.'})});
 const salvo={weapon_id:weaponId,rounds:num({minimum:1,maximum:32,multipleOf:1}),salvo:opt(oneOf(['per_launcher','per_target','total']))};
-const attack=union([obj({track_id:trackId,...salvo}),obj({point:pointRef,...salvo}),obj({area:pointRef,radius_nmi:num({exclusiveMinimum:0,maximum:200})})]);
+const attack=union([obj({track_id:trackId,...salvo}),obj({point:pointRef,...salvo}),obj({area:pointRef,radius_nmi:num({exclusiveMinimum:0,maximum:200})})],
+  {description:'A new unanchored attack-first plan replaces scenario waypoints.'});
+const returnToBase=lit('return_to_base',{description:'Start recovery. New routes are blocked during recovery.'});
+const returnToStation=lit('return_to_station',{description:'Return an eligible formation follower to its assigned station.'});
+const refuel=lit('refuel',{description:'Provide tanker_id before BingoFuel.'});
 const arrival={emcon:opt(bool()),air_radar:opt(bool()),surface_radar:opt(bool()),active_sonar:opt(bool()),towed_sonar:opt(bool()),
   towed_duration_s:opt(num({exclusiveMinimum:0,maximum:86400,description:'Simulated seconds; only with towed_sonar: true.'})),
   posture:opt(oneOf(['hold','tight','free'],{description:'Stock posture only; preserves the unit’s surface auto-attack override.'})),
-  visual_track_id:opt(trackId),finish:opt(oneOf(['return_to_base','return_to_station','refuel'],{description:'Final-leg arrival order.'})),tanker_id:opt(tankerId)};
+  visual_track_id:opt(trackId),finish:opt(union([returnToBase,returnToStation,refuel],{description:'Final-leg arrival order.'})),tanker_id:opt(tankerId)};
 const options={speed:opt(oneOf(['stop','slow','half','standard','full','flank','reverse'])),...arrival};
 const arrivalChecks=[
   {if:{required:['towed_duration_s']},then:{required:['towed_sonar'],properties:{towed_sonar:{const:true}}}},
@@ -28,7 +32,8 @@ const absolute=withInputChecks(obj({point:pointRef,attack:opt(attack),
   {not:{anyOf:[{required:['vertical','altitude_ft']},{required:['vertical','depth_ft']},{required:['altitude_ft','depth_ft']}]}});
 const relativeLeg=withInputChecks(obj({relative,...options}),...arrivalChecks,
   {if:{properties:{relative:{properties:{hold_station:{const:true}}}}},then:withoutFields(...Object.keys(arrival))});
-const line=obj({sonobuoy_line:obj({start:pointRef,end:pointRef,weapon_id:weaponId,spacing_nmi:union([lit(1),lit(2),lit(4),lit(5),lit(8),lit(10)])})});
+const line=obj({sonobuoy_line:obj({start:pointRef,end:pointRef,weapon_id:weaponId,spacing_nmi:union([lit(1),lit(2),lit(4),lit(5),lit(8),lit(10)])},
+  {description:'The approach and each drop count toward the leg limit.'})});
 const leg=union([absolute,relativeLeg,line]);
 const routeId=reportedId('Exact owned navigation task ID from active_tasks.');
 const immediateRequirements={allOf:[
@@ -44,10 +49,15 @@ const routeRequirements={required:['legs'],allOf:[
   {if:{required:['loop'],properties:{loop:{const:true}}},then:{properties:{legs:{minItems:2,
     items:{required:['point'],...withoutFields('attack','visual_track_id','finish')}}}}},
 ]};
-export const waypointToolArgs=withInputChecks(obj({...unitArgs,movement_scope:opt(oneOf(movementScopes,{description:'Use formation on a leader; otherwise use the reported navigation_scope.'})),
-  replace_route_id:opt(routeId),edit:opt(obj({placement:oneOf(['before','after','replace']),leg_id:reportedId('Leg ID from waypoint_queue.',64)})),
-  legs:opt(arr(leg,{maxItems:8,description:'Route legs instead of op. An empty list requires replace_route_id.'})),loop:opt(bool()),
-  op:opt(oneOf(['return_to_base','cancel_rtb','return_to_station','release_route','refuel'],{description:'Immediate operation instead of legs.'})),
+export const waypointToolArgs=withInputChecks(obj({...unitArgs,movement_scope:opt(oneOf(movementScopes,{description:'Use formation on a leader; otherwise use navigation_scope. Roster changes invalidate plans submitted to the previous roster.'})),
+  replace_route_id:opt({...routeId,description:'Exact owned navigation task ID from active_tasks. Revises unstarted legs.'}),
+  edit:opt(obj({placement:oneOf(['before','after','replace']),leg_id:reportedId('Leg ID from waypoint_queue.',64)})),
+  legs:opt(arr(leg,{maxItems:8,description:'Route legs instead of op. An empty list requires replace_route_id. During ship flight operations, waypoints queue while the deck retains steering.'})),
+  loop:opt(bool({description:'Repeat an absolute navigation circuit.'})),
+  op:opt(union([returnToBase,returnToStation,refuel,
+    lit('cancel_rtb',{description:'Use can_cancel_rtb to clear en-route recovery before rerouting or engaging. BingoFuel cannot cancel. Set Weapons Free after cancel_rtb for self-defense.'}),
+    lit('release_route',{description:'Release the exact owned route specified by route_id.'}),
+  ],{description:'Immediate operation instead of legs.'})),
   route_id:opt(routeId),tanker_id:opt(tankerId)}),
   {if:{required:['op']},then:immediateRequirements,else:routeRequirements},
 );

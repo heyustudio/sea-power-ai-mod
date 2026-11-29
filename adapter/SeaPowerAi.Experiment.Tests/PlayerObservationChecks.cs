@@ -585,7 +585,7 @@ namespace SeaPower
         public void Enable(bool feedback)=>Raised=true;
         public void disable(bool feedback)=>Raised=false;
     }
-    public class Aircraft : ObjectBase {public bool _isInFlight=true;}
+    public class Aircraft : ObjectBase {public bool _isInFlight=true;public MotionController? Motioncontroller {get;set;}}
     public sealed class Helicopter : Aircraft {}
     public sealed class VirtualAircraftRecovery {public bool Available {get;set;} public bool HasDestination {get;set;}}
     public sealed class Station

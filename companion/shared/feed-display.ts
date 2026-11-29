@@ -4,7 +4,7 @@ import {sentMessageTitle} from './chat.ts';
 const actions:Record<string,string>={
   plan:'Plan waypoints',act:'Issue action',plan_waypoints:'Plan waypoints',take_action:'Issue action',
   read_player_report:'Read player report',read_player_changes:'Read player changes',contact_info:'Inspect contact',
-  read_report:'Read report',read_changes:'Read changes',preview_engagement_range:'Preview engagement range',sample_terrain:'Sample terrain',
+  read_report:'Read report',read_changes:'Read changes',read_fuel_range:'Read fuel range',preview_engagement_range:'Preview engagement range',sample_terrain:'Sample terrain',
   assign_group:'Assign units',release_units:'Return units to Theater',engage_contact:'Engage contact',engage_estimate:'Engage estimated position',
   assign_task_group:'Assign task group',attack_track:'Attack track',engage_track:'Engage track',
   radio_identify:'Hail contact',visual_identify:'Request visual identification',mark_contact:'Mark contact',set_unit_speed:'Set speed',
@@ -98,4 +98,12 @@ export function receiptLabel(row:Row){return outcomes[row.reason_code]??stages[r
 export function reportedReceipt(row:Row){
   if(!Object.hasOwn(outcomes,row.reason_code))return row;
   const {reason_code,...rest}=row;return {...rest,event:outcomes[reason_code]};
+}
+
+const receiptStatuses=['unconfirmed','received','queued','accepted','running','applied','observed','interrupted','acknowledged','cancelled','rejected','expired'];
+export function commanderReceipt(row:Row){
+  const {command_id,task_id,simulation_s,stage,reason_code,reason,route_land_intersection,waypoint_queue,formation_route_effects}=row;
+  const status=receiptStatuses[stage]??'unconfirmed',event=outcomes[reason_code];
+  return {status,command_id,task_id,simulation_s,event,
+    reason:reason??(event===undefined?reason_code:undefined),route_land_intersection,waypoint_queue,formation_route_effects};
 }

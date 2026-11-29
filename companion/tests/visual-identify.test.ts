@@ -59,7 +59,7 @@ test('assigned visual identification rechecks the plot fix, observes identificat
     assert.equal(refused.length,6);assert.match(refused[0],/different commander/);for(const r of refused.slice(1,3))assert.match(r,/current position estimate/);assert.match(refused[3],/unavailable/);
     assert.match(refused[4],/different commander/);assert.match(refused[5],/No cancellable platform action/);
     const [opening,result,atReceipt,next,changed,stopResult,,activityChange,latest,card]=received;assert.equal(opening.own_units[0].can_visual_identify,true);assert.ok(opening.contacts[gone].position_estimate);
-    const {reason_code,...stamp}=receipt;
+    const stamp={status:'acknowledged',command_id:receipt.command_id,simulation_s:receipt.simulation_s};
     assert.deepEqual(result,{requested:{actor_id:actor,link_id:link,track_id:current},native_receipt:{...stamp,event:'Setting sent'}});
     assert.equal(atReceipt.battlefield_baseline.state.contacts[current].identification,'detected');assert.equal(next.contacts[current].identification,'detected');
     assert.equal(next.own_units[0].can_visual_identify,false);

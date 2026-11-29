@@ -4,13 +4,13 @@ import {pointRef,resolvePoint,type Point} from './point-ref.ts';
 import {reportedId,unitArgs} from './tool-inputs.ts';
 import type {Row} from '../shared/replay.ts';
 
-const track=reportedId('Track id with a current position_estimate.');
+const track=reportedId('Track ID with a current position_estimate. Check native_engagements before adding an engagement.');
 const weapon=reportedId('Fitted weapon_id from this unit’s weapons.');
 const rounds=num({minimum:1,maximum:32,multipleOf:1,description:'Use 1 for one native gun firing window.'});
 export const weaponActions=[
-  obj({op:lit('attack_track',{description:'Let Sea Power choose the weapon.'}),...unitArgs,track_id:track}),
-  obj({op:lit('engage_track'),...unitArgs,track_id:track,weapon_id:weapon,rounds}),
-  obj({op:lit('engage_point'),...unitArgs,destination:pointRef,weapon_id:weapon,rounds}),
+  obj({op:lit('attack_track',{description:'Let Sea Power choose the weapon. Alignment and release can take time.'}),...unitArgs,track_id:track}),
+  obj({op:lit('engage_track',{description:'Engage a track with the selected weapon. Alignment and release can take time.'}),...unitArgs,track_id:track,weapon_id:weapon,rounds}),
+  obj({op:lit('engage_point',{description:'Engage a point with the selected weapon. Alignment and release can take time.'}),...unitArgs,destination:pointRef,weapon_id:weapon,rounds}),
   obj({op:lit('deploy_store',{description:'Release one fitted untargeted expendable.'}),...unitArgs,weapon_id:weapon}),
 ] as const;
 export type NativeOrder=Static<typeof weaponActions[number]>;
