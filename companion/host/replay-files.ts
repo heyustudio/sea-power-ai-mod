@@ -1,4 +1,4 @@
-import {open,readdir,lstat,writeFile,readFile,rm,utimes,type FileHandle} from 'node:fs/promises';
+import {open,readdir,lstat,writeFile,readFile,rm,type FileHandle} from 'node:fs/promises';
 import {createReadStream,createWriteStream,lstatSync,renameSync,unlinkSync} from 'node:fs';
 import {createInterface} from 'node:readline';
 import {join} from 'node:path';
@@ -66,7 +66,7 @@ export async function listRecordings(dir:string,isRecording:(id:string)=>boolean
     const candidates=c.linkedPlayer?[]:players.filter(p=>legacyMatch(p,c));
     const legacy=candidates.length===1&&opponents.filter(o=>!o.linkedPlayer&&legacyMatch(candidates[0],o)).length===1?candidates[0].id:undefined;
     const group=groups.get(c.linkedPlayer??legacy??'');
-    if(group&&!group.opponent){group.opponent=c.id;group.ended=Math.max(group.ended??0,c.ended);if(group.title==='Untitled recording'&&c.title)group.title=c.title;}
+    if(group&&!group.opponent){group.opponent=c.id;group.created=Math.min(group.created,c.created);group.ended=Math.max(group.ended??0,c.ended);if(group.title==='Untitled recording'&&c.title)group.title=c.title;}
     else groups.set(c.id,{id:c.id,created:c.created,ended:c.ended,title:c.title??'Untitled recording',opponent:c.id});
   }
   for(const group of groups.values())if((group.player&&isRecording(group.player))||(group.opponent&&isRecording(group.opponent)))delete group.ended;
@@ -130,7 +130,8 @@ export async function compactRecording(file:string,isRecording:()=>boolean){
         if(endTime!==undefined)yield JSON.stringify({event:'replay_clock',simulation_s:endTime})+'\n';
       }finally{lines.close();}
     },createWriteStream(temp,{flags:'wx',mode:0o600}));
-    await utimes(temp,info.atimeMs/1000,info.mtimeMs/1000);
+    const output=await open(temp,'r+');
+    try{await output.utimes(info.atimeMs/1000,info.mtimeMs/1000);await output.sync();}finally{await output.close();}
     const current=lstatSync(file,{throwIfNoEntry:false});
     if(!isRecording()&&current?.ino===info.ino&&current.dev===info.dev&&current.size===info.size&&current.mtimeMs===info.mtimeMs)renameSync(temp,file);
   }finally{await fd.close();await rm(temp,{force:true});}

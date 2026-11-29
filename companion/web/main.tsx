@@ -1,4 +1,5 @@
 import { batch, createEffect, createMemo, createSignal, For, Show, onCleanup, onMount } from 'solid-js';
+import { createStore, reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {MapIcon, FullScreenIcon, SquareArrowShrink01Icon, FocusIcon, HelpCircleIcon, PlayIcon, PauseIcon, ArrowLeft01Icon, ArrowRight01Icon, ArrowLeft02Icon, FileUploadIcon} from '@hugeicons/core-free-icons';
@@ -71,7 +72,7 @@ function Workspace(props:{onStop:()=>void}){
   const importedLibrary=createMemo(()=>library().filter(m=>!m.capture));
   const [recordingGroup,setRecordingGroup]=createSignal<SavedRecording>();
   const [deletingReplay,setDeletingReplay]=createSignal<string>();
-  const [attachingTacview,setAttachingTacview]=createSignal(false);
+  const [attachingTacview,setAttachingTacview]=createSignal(false),[findingTacview,setFindingTacview]=createSignal(false);
   const [replaySide,setReplaySide]=createSignal<CommanderSide>('player'),[feedWidth,setFeedWidth]=createSignal<number>();
   const narrow=window.matchMedia('(max-width: 720px)'),mapKey='sea-power.map-visible';
   let preference:string|null=null;try{preference=localStorage.getItem(mapKey);}catch{/* Browser storage is optional. */}
@@ -105,7 +106,7 @@ function Workspace(props:{onStop:()=>void}){
     try{const r=await fetch('/api/settings');if(r.ok)setCanLaunchGame((await r.json()).canLaunchGame===true);}
     catch{setCanLaunchGame(false);}
   }
-  const [live,setLive]=createSignal<LiveState>({phase:'waiting',title:'',description:'',briefing:''}),[native,setNative]=createSignal<Row>(),[recordings,setRecordings]=createSignal<SavedRecording[]>([]);
+  const [live,setLive]=createSignal<LiveState>({phase:'waiting',title:'',description:'',briefing:''}),[native,setNative]=createSignal<Row>(),[recordings,setRecordings]=createStore<SavedRecording[]>([]);
   const [opponent,setOpponent]=createSignal<LiveState>({phase:'waiting',title:'Opposing side',description:'',briefing:''}),[opponentSnapshot,setOpponentSnapshot]=createSignal<Row>();
   const [opponentMotions,setOpponentMotions]=createSignal<Record<string,DisplayMotion>>(),[opponentOwners,setOpponentOwners]=createSignal<Ownership>({});
   const [liveLosses,setLiveLosses]=createSignal<SnapshotLoss[]>([]),[opponentLosses,setOpponentLosses]=createSignal<SnapshotLoss[]>([]);
@@ -178,7 +179,7 @@ function Workspace(props:{onStop:()=>void}){
     try{
       const r=await fetch('/api/matches');if(!r.ok)return;
       const listed=await r.json() as SavedRecording[];
-      if(request===recordingsRequest)setRecordings(listed.map(x=>x.player||x.opponent?x:x.title?.endsWith(' - opponent')?{...x,title:x.title.slice(0,-11),opponent:x.id}:{...x,title:x.title||'Untitled recording',player:x.id}).sort((a,b)=>b.created-a.created));
+      if(request===recordingsRequest)setRecordings(reconcile(listed.map(x=>x.player||x.opponent?x:x.title?.endsWith(' - opponent')?{...x,title:x.title.slice(0,-11),opponent:x.id}:{...x,title:x.title||'Untitled recording',player:x.id}).sort((a,b)=>b.created-a.created)));
     }catch{/* Keep the last list while the companion is unreachable. */}
   }
   const livePicture=createMemo(()=>{
@@ -274,9 +275,11 @@ function Workspace(props:{onStop:()=>void}){
   });onCleanup(()=>{events?.close();clearInterval(playingTimer);worker?.terminate();playerHistory.reset();opponentHistory.reset();map?.destroy();narrow.removeEventListener('change',adaptLayout);window.removeEventListener('keydown',exitFull);});
   function load(m:MatchFiles,group?:SavedRecording,resumeAt?:number){worker?.terminate();const next=new Worker(new URL('./replay.worker.ts',import.meta.url),{type:'module'});worker=next;
     const side=group?(m.id===group.opponent?'opponent':'player'):undefined;
-    const acmi=m.acmi??library().find(entry=>entry.capture&&entry.id===group?.id)?.acmi;
+    const tacviewCaptures=[group?.player,group?.opponent].filter((id):id is string=>!!id);
+    const acmi=m.acmi??tacviewCaptures.map(id=>library().find(entry=>entry.capture&&entry.id===id)?.acmi).find(Boolean);
+    let openedAt=0;
     batch(()=>{
-      setIndexed(false);setPlaying(false);setAttachingTacview(false);
+      setIndexed(false);setPlaying(false);setAttachingTacview(false);setFindingTacview(m.capture===true);
       // Collapsing the range would clamp the slider even when the resumed time hasn't changed.
       if(resumeAt===undefined){setSpeed(1);setStart(0);setEnd(0);}
       setSelected();setDetail();setObject('');setMarks([]);setLogs([]);setReplayFrame({rows:[]});setReplayClocks({});setReplayMissions({});setTacviewClock();setCounts([0,0]);setScenes([]);setTime(resumeAt??0);setThread('');setMatch(m);setRecordingGroup(group);setReplaySide(side??'player');map?.reset();setNotice('Opening recording…');
@@ -284,10 +287,24 @@ function Workspace(props:{onStop:()=>void}){
     next.onerror=e=>{if(worker===next)setNotice('Replay worker: '+e.message);};next.onmessage=({data:d})=>{if(worker!==next)return;if(d.type==='opened'){
       batch(()=>{
         const {scene,source,start,time}=d.opening;
+        openedAt=time;
         setScenes(d.scenes);setScene(scene);setReplayClocks(d.clocks);setReplayMissions(d.missions);setTacviewClock(d.tacviewClock);setCounts([d.snapshotCount,d.acmiCount]);setSource(source);setReplaySide(d.side);
         if(!d.snapshotCount&&!d.acmiCount)setMapFull(false);
         setMarks(d.marks);setLogs(d.logs);setStart(Number.isFinite(start)?start:0);setTime(time);setEnd(d.end);
         setNotice([d.skipped?`Skipped ${d.skipped} unreadable rows.`:'',d.warning].filter(Boolean).join(' '));setIndexed(true);
+      });
+    }else if(d.type==='tacview-loaded'){
+      batch(()=>{
+        setFindingTacview(false);
+        if(d.warning)setNotice(previous=>[previous,d.warning].filter(Boolean).join(' '));
+        if(!d.acmiCount)return;
+        const snapshots=counts()[0];
+        setTacviewClock(d.tacviewClock);setCounts([snapshots,d.acmiCount]);
+        setStart(Math.min(start(),d.start));setEnd(Math.max(end(),d.end));
+        if(!snapshots){
+          setSource('tacview');
+          if(time()===openedAt&&!selected()&&!playing())setTime(Math.max(start(),Math.min(end(),resumeAt??d.start)));
+        }
       });
     }else if(d.type==='attached-tacview'){
       const saved=group?{id:group.id,created:group.created,title:group.title,acmi:d.file,capture:true}:{...m,acmi:d.file};
@@ -296,7 +313,7 @@ function Workspace(props:{onStop:()=>void}){
       setTacviewClock(d.tacviewClock);setCounts([counts()[0],d.acmiCount]);setStart(Math.min(start(),d.start));setEnd(Math.max(end(),d.end));setSource('tacview');setObject('');setAttachingTacview(false);setNotice('');
     }else if(d.type==='attach-error'){setAttachingTacview(false);setNotice(d.message);
     }else if(d.type==='frame'&&id===d.id)setReplayFrame(d);else if(d.type==='detail'&&selected()?.offset===d.offset)batch(()=>{setDetail(d.row);setOrderRecords(d.updates);});else if(d.type==='error')setNotice(d.message);};
-    next.postMessage({type:'open',trace:m.trace,acmi,logs:m.logs,capture:m.capture?m.id:undefined,tacviewCapture:group?.player??group?.opponent,resumeAt,side});
+    next.postMessage({type:'open',trace:m.trace,acmi,logs:m.logs,capture:m.capture?m.id:undefined,tacviewCaptures,resumeAt,side});
   }
   function openRecording(group:SavedRecording,capture=group.player??group.opponent,resumeAt?:number){
     if(capture&&capture!==match()?.id)load({id:capture,created:group.created,title:group.title,capture:true},group,resumeAt);
@@ -304,31 +321,31 @@ function Workspace(props:{onStop:()=>void}){
   function switchRecordingSide(opposing:boolean){const group=recordingGroup(),capture=opposing?group?.opponent:group?.player;if(group&&capture)openRecording(group,capture,time());}
   async function removeReplay(entry:SavedRecording){
     if(deletingReplay())return;
-    const recorded=entry.player||entry.opponent;
+    const {id,player,opponent}=entry,recorded=player||opponent;
     const detail=recorded?'This permanently deletes the companion recording, including snapshots from both sides if present. Sea Power’s Tacview file is kept.'
       :'This removes the imported copy from the replay library. The original files are kept.';
     if(!window.confirm(`Delete “${entry.title}”?\n\n${detail}`))return;
-    setDeletingReplay(entry.id);setNotice('');
+    setDeletingReplay(id);setNotice('');
     let message='Recording deleted.';
     try{
       if(recorded){
-        const sides=new URLSearchParams();
-        if(entry.player)sides.set('player',entry.player);
-        if(entry.opponent)sides.set('opponent',entry.opponent);
-        const r=await fetch(`/api/matches/${entry.id}?${sides}`,{method:'DELETE'});
+        const params=new URLSearchParams();
+        if(player)params.set('player',player);
+        if(opponent)params.set('opponent',opponent);
+        const r=await fetch(`/api/matches/${id}?${params}`,{method:'DELETE'});
         if(r.ok){
-          setRecordings(list=>list.filter(m=>m.id!==entry.id));
-          if(library().some(m=>m.capture&&m.id===entry.id)){
-            try{await deleteMatch(entry.id);setLibrary(list=>list.filter(m=>m.id!==entry.id));}
-            catch{message='Recording deleted. The imported Tacview copy could not be removed from browser storage.';}
-          }
+          recordingsRequest++;
+          setRecordings(reconcile(recordings.filter(m=>m.id!==id)));
+          const sides=[player,opponent].filter((side):side is string=>!!side);
+          try{await Promise.all(sides.map(deleteMatch));setLibrary(list=>list.filter(m=>!m.capture||!sides.includes(m.id)));}
+          catch{message='Recording deleted. Browser storage could not be checked for imported Tacview copies.';}
         }
         else if(r.status===404)message='This replay entry is no longer available. Check the refreshed library.';
         else if(r.status===409)message=await r.text();
         else throw Error();
       }else{
-        await deleteMatch(entry.id);
-        setLibrary(list=>list.filter(m=>m.id!==entry.id));
+        await deleteMatch(id);
+        setLibrary(list=>list.filter(m=>m.id!==id));
       }
     }catch{message='Could not delete the recording.';}
     finally{
@@ -418,14 +435,14 @@ function Workspace(props:{onStop:()=>void}){
      <Show when={page()==='replays'&&match()}><ReplayFeed title={match()!.capture?match()!.title:replayMission()?.title??match()!.title} briefing={replayMission()} marks={marks()} time={time()} scene={scene()} multiScene={scenes().length>1} thread={thread()} timeLabel={replayTime}
         opposing={replaySide()==='opponent'} sideTabs={match()?.capture||match()?.trace?<SideTabs opposing={replaySide()==='opponent'} onChoose={recordingGroup()?.player&&recordingGroup()?.opponent?switchRecordingSide:undefined}/>:undefined}
       onThread={name=>{inspect();setThread(name);}} selected={selected()} detail={detail()} orderRecords={orderRecords()} onExpand={inspect}
-       onBack={()=>{closeReplay();setNotice('');void updateRecordings();}} notice={notice()} logs={logs()} canAttach={indexed()&&counts()[1]===0&&!attachingTacview()}
-       missingTacview={indexed()&&!!match()?.capture&&!counts().some(Boolean)&&!attachingTacview()}
+       onBack={()=>{closeReplay();setNotice('');void updateRecordings();}} notice={notice()} logs={logs()} canAttach={indexed()&&counts()[1]===0&&!attachingTacview()&&!findingTacview()}
+       findingTacview={indexed()&&findingTacview()&&!counts()[0]} missingTacview={indexed()&&!!match()?.capture&&!counts().some(Boolean)&&!attachingTacview()&&!findingTacview()}
      onAttach={()=>tacviewInput.click()}/></Show>
     <Show when={page()!=='live'&&!(page()==='replays'&&match())}><div class="scroll" classList={{'reference-scroll':referencePage()}}>
   <Show when={page()==='catalog'}><ActionCatalog/></Show>
     <Show when={page()==='replays'&&!match()}><header class="library-heading"><h1>Replay library</h1><button type="button" class="label-button" onClick={()=>fileInput.click()}><HugeiconsIcon icon={FileUploadIcon} aria-hidden="true"/>Import recording…</button></header>
-       <Show when={!recordings().length&&!importedLibrary().length}><p class="empty">No recordings yet. Import a trace or Tacview recording to get started.</p></Show>
-       <For each={recordings()}>{m=><ReplayEntry title={m.title} created={m.created} ended={m.ended} player={m.player} opponent={m.opponent}
+       <Show when={!recordings.length&&!importedLibrary().length}><p class="empty">No recordings yet. Import a trace or Tacview recording to get started.</p></Show>
+       <For each={recordings}>{m=><ReplayEntry title={m.title} created={m.created} ended={m.ended} player={m.player} opponent={m.opponent}
          deleting={deletingReplay()===m.id} onOpen={()=>openRecording(m)} onDelete={()=>void removeReplay(m)}/>}</For>
        <For each={importedLibrary()}>{m=><ReplayEntry title={m.title} created={m.created} deleting={deletingReplay()===m.id}
          onOpen={()=>load(m)} onDelete={()=>void removeReplay(m)}/>}</For></Show>

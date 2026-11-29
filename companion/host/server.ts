@@ -47,7 +47,7 @@ const models=companionModels(),providers=providerActions(models),library=await p
 const playPath=resolve(data,'play-mode.json');
 let saveSnapshots=false;
 try{const saved=JSON.parse(await readFile(playPath,'utf8'));live.playEnabled=saved?.enabled===true;live.autoExitOnCompletion=saved?.autoExitOnCompletion===true;saveSnapshots=saved?.saveSnapshots===true;}
-catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')live.playEnabled=true;else console.warn('Could not read saved play mode; live AI is disabled.');}
+catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')live.playEnabled=true;else{saveSnapshots=true;console.warn('Could not read saved play mode; live AI is disabled and snapshots will be kept.');}}
 const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.geojson':'application/geo+json','.json':'application/json','.svg':'image/svg+xml','.woff2':'font/woff2'};
 const playMode=(side=live)=>({enabled:side.playEnabled,epoch:side.playEpoch});
 let playWrites=Promise.resolve();
@@ -55,8 +55,8 @@ let replayDeletes=Promise.resolve();
 const recordingActive=(id:string)=>live.isRecording(id)||opposing.isRecording(id);
 const archiveWrites=new Set<Promise<void>>();
 function finishRecording(id:string,flushed:Promise<boolean>){
-  const keepSnapshots=saveSnapshots;
-  const job=flushed.then(async complete=>{
+  const preference=playWrites.then(()=>saveSnapshots);
+  const job=Promise.all([flushed,preference]).then(async([complete,keepSnapshots])=>{
     if(complete&&!keepSnapshots&&!recordingActive(id))await compactRecording(join(matches,id+'.jsonl'),()=>recordingActive(id));
   }).catch(()=>console.warn('Could not remove snapshots from a completed recording.'))
     .finally(()=>{archiveWrites.delete(job);live.emit('recordings');});

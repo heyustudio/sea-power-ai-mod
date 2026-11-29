@@ -49,6 +49,7 @@ export class LiveSession extends EventEmitter{
   private wire?:Awaited<ReturnType<typeof receiveBridge>>;private trace?:WriteStream;private traceGap=0;
   private readonly traceWriters=new Map<WriteStream,string>();
   private recordingSession?:string;
+  private recordingUnloaded=false;
   private offerPath?:string;
   private invalidationReason?:string;
   private referencePending?:{id:string;finish:(card?:Row)=>void};
@@ -331,6 +332,7 @@ export class LiveSession extends EventEmitter{
     const offer=this.offerPath;this.offerPath=undefined;if(offer)return rm(offer,{force:true}).catch(()=>{});}
   private disconnected(error:string,change:Partial<LiveState>={}){
     this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined,commandRateLimit:undefined,reconnect:undefined,error,...change});
+    if(this.recordingUnloaded)this.finishRecording();
   }
   referenceLookup(session:string,q:ReferenceQuery):Promise<Row|undefined>{
     return this.readReference(session,q,'reference_lookup','resolved-v1',2000);
@@ -359,7 +361,7 @@ export class LiveSession extends EventEmitter{
   private record(row:Row){const out=this.trace;if(!out)return;if(out.writableNeedDrain){this.traceGap++;return;}
     if(this.traceGap){out.write(JSON.stringify({event:'recording_gap',omitted:this.traceGap,simulation_s:row.simulation_s})+'\n');this.traceGap=0;}out.write(JSON.stringify(row)+'\n');}
   private finishRecording(){
-    const session=this.recordingSession;this.recordingSession=undefined;
+    const session=this.recordingSession;this.recordingSession=undefined;this.recordingUnloaded=false;
     if(!session)return;
     const writers=[...this.traceWriters].filter(([,id])=>id===session).map(([out])=>finished(out,{cleanup:true}));
     this.emit('recording_ended',session,Promise.all(writers).then(()=>true,()=>false));
@@ -388,11 +390,14 @@ export class LiveSession extends EventEmitter{
        }
        if(!best){if(this.directory){this.drop();this.directory='';this.preview='';if(this.opponentStarted)this.clearOpponent();const reason=this.state.phase==='disconnected'?this.state.error:undefined;
          this.disconnected(reason??'disconnected',{bridgeDetected:false,title:'',description:'',briefing:'',scenarioToken:undefined,scenarioStage:undefined});}return false;}
-         if(best!==this.directory){this.drop();this.recordingSession=undefined;this.nonce='';this.preview=this.previewFile=this.scenarioTitle='';this.directory=best;if(this.opponentStarted)this.clearOpponent();this.setState({phase:'menu',title:'',description:'',briefing:this.opponentBrief,side:undefined,session:undefined,error:undefined,capturedAt:undefined,
+        if(best!==this.directory){this.drop();this.recordingSession=undefined;this.recordingUnloaded=false;this.nonce='';this.preview=this.previewFile=this.scenarioTitle='';this.directory=best;if(this.opponentStarted)this.clearOpponent();this.setState({phase:'menu',title:'',description:'',briefing:this.opponentBrief,side:undefined,session:undefined,error:undefined,capturedAt:undefined,
          commandRateLimit:undefined,bridgeDetected:true,reconnect:undefined,scenarioToken:undefined,scenarioStage:undefined});}
         const text=await readFile(join(this.opposing?dirname(best):best,'preview'),'utf8');
-        // A dropped wire may miss the last frame. Only the game's unload notice confirms an end.
-        if(!this.state.session&&text!==this.preview&&text.startsWith('mission-ended\n'))this.finishRecording();
+        // The unload notice and socket EOF can arrive in either order.
+        if(this.recordingSession&&text!==this.preview&&text.startsWith('mission-ended\n')){
+          this.recordingUnloaded=true;
+          if(!this.state.session)this.finishRecording();
+        }
         if(text!==this.preview){const [phase,title='',description='',file='',token='']=text.split('\n').map(s=>decodeURIComponent(s));const briefing=this.opposing?this.opponentBrief:file===this.previewFile?this.state.briefing:await briefingPane(this.game,file);
         const phaseBeforePlay=previewPhase(phase),transition=phase==='mission-ended'||phaseBeforePlay!=='menu';
         const normalExit=this.state.error==='scene_changed'||this.state.error==='mission_unavailable';
@@ -431,7 +436,7 @@ export class LiveSession extends EventEmitter{
       this.invalidationReason=undefined;
       const coast=new CoastalShips(await bundledLandDistance());
       const wire=await receiveBridge((kind,row)=>this.frame(kind,row,coast),reason=>{if(this.wire!==wire)return;this.drop();
-         this.disconnected(reason==='disconnected'?(this.invalidationReason??manualReason??reason):reason);},()=>{
+          this.disconnected(reason==='disconnected'?(this.invalidationReason??(this.recordingUnloaded?'scene_changed':manualReason??reason)):reason);},()=>{
           this.syncPlayerMode();
           if(this.wire?.authenticated&&this.state.reconnect==='connecting')this.setState({phase:previewPhase(this.preview.split('\n',1)[0]),reconnect:undefined,error:undefined});
           else if(this.wire?.authenticated&&this.state.error===discoveryError)this.setState({error:undefined});
@@ -465,7 +470,7 @@ export class LiveSession extends EventEmitter{
         // A single observation can exceed the stream default. Keep nearby command and
         // receipt rows between disk writes without allowing unbounded recording pressure.
         const out=createWriteStream(path,{flags:'a',mode:0o600,highWaterMark:1024*1024});this.trace=out;
-        this.recordingSession=session;
+        this.recordingSession=session;this.recordingUnloaded=false;
         this.traceWriters.set(out,session);out.once('close',()=>this.traceWriters.delete(out));
         this.journal=new PendingOrders(dir,session);this.pendingRecovery=this.journal.uncertain();
         out.on('error',()=>{if(this.trace===out){this.trace=undefined;this.setState({error:'Recording unavailable; live view continues'});}});
