@@ -27,10 +27,11 @@ for(const side of ['player','opponent'] as const)test(`Lite ${side} loads only i
   const models=createModels(),fake=fauxProvider({models:[{id:settings.theater.model,reasoning:true}]});models.setProvider(fake.provider);
   await checkTeam(models,settings,side,new AbortController().signal);
   let start!:()=>void,release!:()=>void;const started=new Promise<void>(r=>start=r),hold=new Promise<void>(r=>release=r);
-  const requests:{system:string;tools:string[];input:string}[]=[];
+  const requests:{system:string;tools:string[];planDescription?:string;input:string}[]=[];
   fake.setResponses(Array.from({length:3},()=>async ctx=>{
-    const system=ctx.messages.filter(m=>m.role==='system');
-    requests.push({system:JSON.stringify(system),tools:system.flatMap(m=>m.toolsAdded?.map(t=>t.name)??[]),input:String(ctx.messages.findLast(m=>m.role==='user')?.content)});
+    const system=ctx.messages.filter(m=>m.role==='system'),tools=system.flatMap(m=>m.toolsAdded??[]);
+    const instructions=system.flatMap(m=>[typeof m.content==='string'?m.content:m.content.map(b=>b.text).join('\n'),...Object.values(m.sections??{})]).join('\n');
+    requests.push({system:instructions,tools:tools.map(t=>t.name),planDescription:tools.find(t=>t.name==='plan')?.description,input:String(ctx.messages.findLast(m=>m.role==='user')?.content)});
     if(requests.length===1){start();await hold;}return fauxAssistantMessage('Review complete.');
   }));
   let wall=0;
@@ -42,10 +43,10 @@ for(const side of ['player','opponent'] as const)test(`Lite ${side} loads only i
   frame(3,[one]);frame(4,[one,two]);release();await waitReply(1);
   wall=10;frame(5,[one,two]);await waitReply(2);
   assert.deepEqual(requests[0].tools.sort(),['act','flight_deck','lookup_reference','plan','read_changes','read_report']);
-  for(const text of ['Survey area.','Survey at noon.','Dockside briefing.','Name the pier.',liteTheaterPolicy(opposing).split('\n')[0]])assert.ok(requests[0].system.includes(text));
+  for(const text of ['Survey area.','Survey at noon.','Dockside briefing.','Name the pier.',liteTheaterPolicy(opposing)])assert.ok(requests[0].system.includes(text));
   assert.match(requests[0].system,/check flight_deck\.pending_groups/);
   assert.match(requests[0].system,/queue the approach, target-bound attack leg, and exit together/);
-  assert.match(requests[0].system,/For an attack waypoint, put point and attack on the same leg\./);
+  assert.match(requests[0].planDescription??'',/For an attack waypoint, put point and attack on the same leg\./);
   assert.doesNotMatch(requests[0].system,/Use movement_scope: formation when routing a native leader\.|assign_task_group|delegate_analysis/);
   assert.ok(!requests[0].system.includes('XML preview only.'));if(opposing)assert.ok(requests[0].system.includes('Opposing survey orders.'));
   const packet=JSON.parse(requests[1].input.split('\n')[1]);assert.equal(packet.battlefield_delta.snapshot_sequence,5);
