@@ -12,6 +12,7 @@ namespace SeaPowerAi.Experiment.Tests
 
         public static void Run()
         {
+            ForceRecoveryAdmission();
             var deck=new SeaPower.DeckQueueFixture();var other=new SeaPower.DeckQueueFixture();
             var plane=new SeaPower.DeckAircraftFixture("plane","Stock aircraft",2,4);
             for (int i=0;i<40;i++) deck._vehiclesOnBoard.Add(new SeaPower.DeckAircraftFixture("empty-"+i,"Empty type",0));
@@ -64,6 +65,39 @@ namespace SeaPowerAi.Experiment.Tests
             var settling=queue.Observe(deck,1,"actor-1",SideId)!;
             Check(settling.LaunchTaskCount==2 && settling.ForceRecoverableAircraft!.Length==0 && deck.LastRecovered==blocker &&
                 deck.FlightDeckTasks.Contains(prepared) && deck.FlightDeckTasks.Count==5,"request acknowledgement is separate from task clearance; unrelated work remains");
+        }
+
+        private static void ForceRecoveryAdmission()
+        {
+            var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();
+            side._taskforceUnits.Add(new SeaPower.LandUnit());side._taskforceUnits.Add(new SeaPower.Aircraft {_isInFlight=false});
+            side._taskforceUnits.Add(new SeaPower.Vessel());side._taskforceUnits.Add(new SeaPower.Aircraft {_isInFlight=false});
+            var game=Assembly.GetExecutingAssembly();
+            var source=new NativePlayerObservationSource(game,"deck-admission",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode);
+            var nav=new NativeSurfaceNavigation(game,source,true);
+            Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,(_,_)=>true),"arm owned-platform fixture");
+            var broker=new SurfaceCommandBroker(nav,new NativeSurfaceEngagement(game,source),controls:new NativePlatformControls(game,source));
+            var row=source.Capture().Observation!;
+            var deck=row.OwnUnits[0];var otherDeck=row.OwnUnits[2];
+            string aircraft=row.OwnUnits[1].ActorId,otherAircraft=row.OwnUnits[3].ActorId;
+            var eligible=new[]{aircraft};
+            deck.TacticalState=new UnitTacticalState {NativeActions=new[]{"force_recover_launch"},FlightDeck=new FlightDeckStatus {ForceRecoverableAircraft=eligible}};
+            otherDeck.TacticalState=new UnitTacticalState {NativeActions=new[]{"force_recover_launch"},FlightDeck=new FlightDeckStatus {ForceRecoverableAircraft=new[]{otherAircraft}}};
+            broker.Retain(row,1000);
+            var cmd=SurfaceCommandBrokerChecks.Command(row,"wrong-deck");cmd.Kind=CommandKind.SetPlatformSetting;
+            cmd.Waypoints=null;cmd.NavigationPolicy=NavigationPolicy.Unspecified;cmd.SettingId="force-recover-launch";cmd.SettingValue="start";cmd.TargetActorId=aircraft;
+            CommandFeedback Submit()=>broker.Submit(ContractJson.Encode(cmd),1001);
+            cmd.ActorId=otherDeck.ActorId;
+            Check(Submit().Stage==FeedbackStage.Rejected,"another owned deck cannot recover this aircraft");
+            eligible[0]=otherAircraft; // The retained observation must own its copy of the exact IDs.
+            cmd.ActorId=deck.ActorId;cmd.CommandId="eligible-aircraft";
+            var receipt=Submit();
+            Check(receipt.Stage==FeedbackStage.Queued,"eligible grounded aircraft reaches the application queue: "+receipt.ReasonCode);
+            cmd.CommandId="unlisted-aircraft";cmd.TargetActorId=otherAircraft;
+            Check(Submit().Stage==FeedbackStage.Rejected,"mutating the source array cannot authorize another target");
+            row.SnapshotSequence++;deck.TacticalState.FlightDeck.ForceRecoverableAircraft=Array.Empty<string>();broker.Retain(row,1002);
+            Check(broker.ApplyNext(1003)&&broker.TryTakeFeedback(out var withdrawn)&&withdrawn!.Stage==FeedbackStage.Rejected&&withdrawn.ReasonCode=="unsupported_action",
+                "latest deck eligibility is rechecked before native execution of the queued order");
         }
     }
 }
