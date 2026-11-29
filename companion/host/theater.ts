@@ -324,9 +324,9 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       record('agent_tool',tool,{...response,actor_name:dispatch.actorName},dispatch.name);return result({...response,native_receipt:commanderReceipt(native_receipt)});
     }
   }
-  const message=defineTool({name:'send_message',description:'Deliver a message between Theater and a task commander.',parameters:obj({to:str({pattern:'\\S',description:'For Theater, the exact task group name from assignments. For a task commander, Theater.'}),
-    text:str({pattern:'\\S',description:'Message to deliver.'}),mode:opt(oneOf(['queue','steer'],{description:'When busy, steer after the tool round (default to a task) or queue after the answer (default to Theater). Both start an idle recipient.'})),
-    replaces_submission:opt(num({minimum:1,maximum:Number.MAX_SAFE_INTEGER,multipleOf:1,description:'Replace your still-queued message to this recipient using its submission ID.'}))}),replay:'unsafe',execute:({to,text,mode,replaces_submission},api)=>withLease(async epoch=>{
+  const message=defineTool({name:'send_message',description:'Message the recipient when they need to act, decide, or adjust a commitment. Skip shared plot summaries, unchanged status, and acknowledgments alone. Check your pending messages before repeating a request or directive.',parameters:obj({to:str({pattern:'\\S',description:'For Theater, the exact task group name from assignments. For a task commander, Theater.'}),
+    text:str({pattern:'\\S',description:'Message to deliver.'}),mode:opt(oneOf(['queue','steer'],{description:'Steer to change the next decision after the current tool round (default to a task). Queue to wait for the current answer (default to Theater). Both start an idle recipient.'})),
+    replaces_submission:opt(num({minimum:1,maximum:Number.MAX_SAFE_INTEGER,multipleOf:1,description:'If this replaces an obsolete pending message, supply its submission ID. Only your queued message to the same recipient can be replaced.'}))}),replay:'unsafe',execute:({to,text,mode,replaces_submission},api)=>withLease(async epoch=>{
     const {name,all}=await scope(api.conversationId);
     if(api.conversationId!==root.id&&to!=='Theater')throw Error('Task commanders can message Theater only');
     const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;
