@@ -307,9 +307,18 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       record('agent_tool',tool,{...response,actor_name:dispatch.actorName},dispatch.name);return result({...response,native_receipt:commanderReceipt(native_receipt)});
     }
   }
-  const message=defineTool({name:'send_message',description:'Wake a named commander only for a needed action, decision, or changed commitment. Do not send shared plot summaries, unchanged status, or acknowledgments.',parameters:obj({to:str({pattern:'\\S',description:'Exact name from assignments, or Theater.'}),
+  const message=defineTool({name:'send_message',description:'Send between Theater and a task commander for a needed action, decision, or changed commitment. Do not send shared plot summaries, unchanged status, or acknowledgments.',parameters:obj({to:str({pattern:'\\S',description:'For Theater, the exact task group name from assignments. For a task commander, Theater.'}),
     text:str({pattern:'\\S',description:'Action, decision, or changed commitment to communicate.'})}),replay:'unsafe',execute:async({to,text},api)=>{
-    const epoch=live.playEpoch;requirePlay(epoch);const {name,all}=await scope(api.conversationId);const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;if(!target||target===api.conversationId)throw Error('Unknown or self recipient');const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');const ticket=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name,epoch);record('agent_tool','send_message',{to,submission:ticket,message:text},name);return result({submitted_to:to,submission:ticket});}});
+    const epoch=live.playEpoch;requirePlay(epoch);
+    const {name,all}=await scope(api.conversationId);
+    if(api.conversationId!==root.id&&to!=='Theater')throw Error('Task commanders can message Theater only');
+    const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;
+    if(!target||target===api.conversationId)throw Error('Unknown or self recipient');
+    const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');
+    const ticket=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name,epoch);
+    record('agent_tool','send_message',{to,submission:ticket,message:text},name);
+    return result({submitted_to:to,submission:ticket});
+  }});
   const plan=defineTool({name:'plan',description:'Queue or revise a native route with legs, or issue an immediate movement order with op. Use waypoint_queue for edit anchors. For a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>assignedOrder(api.conversationId,'plan',a,name=>{
     const s=fresh();
     if(a.op){

@@ -22,7 +22,7 @@ Air defense: on Weapons Tight, rely on native defenses against incoming missiles
 
 Against nearby hostile aircraft, prefer Weapons Free vs Air (free_air) where advertised. Use free_air_surface when you also want automatic surface engagements. Let the game auto-engage the threat, then return units to Tight when the threat passes. Use an available direct engagement if native engagement is unavailable or not responding.
 
-Before adding a shot into a close air fight, check the positions of friendly aircraft and the engagements already underway. An own_unit_hit event with launcher_id identifies a friendly shooter. Reassess the engagement with the other commander if needed.
+Before adding a shot into a close air fight, check the positions of friendly aircraft and the engagements already underway. An own_unit_hit event with launcher_id identifies a friendly shooter; reassess the engagement if this occurs.
 
 Use cease_fire + waypoints to force disengage but keep the unit ready for tasking. Use return_to_base only when recovery is needed.
 
@@ -54,7 +54,7 @@ ${common(opposing)}`;
 
 export const taskPolicy=(name:string,opposing=false)=>`You command ${JSON.stringify(name)}. Execute Theater's current objective and direct orders. In an assignment update, an omitted order or roster is unchanged. Use the report's assignments if you need to recover the current order or roster. Choose tactics, timing, and engagements within the mission rules and Theater's explicit limits. Do not debate the objective or ask Theater to reconfirm a delegated decision. Act on the latest usable game evidence.
 
-Coordinate commitments with peers. If blocked, make whatever progress the order still allows. Report the concrete blocker and ask only for a resource, a reserved decision, or resolution of a genuine conflict you cannot handle yourself.
+If blocked, make whatever progress the order still allows. Use send_message to tell Theater the concrete blocker when you need resources, a reserved decision, or coordination with another task group.
 
 Use release_units to return units you no longer need to Theater. Return whole native formations together and describe any ongoing work in the handoff. Returning your last unit ends the assignment. Theater decides where returned units go next.
 
