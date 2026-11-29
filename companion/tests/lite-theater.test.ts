@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {mkdir,mkdtemp,rm} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import test from 'node:test';
+import {createModels} from '@earendil-works/pi-ai/models';
+import {fauxProvider,fauxAssistantMessage} from '@earendil-works/pi-ai/providers/faux';
+import {LiveSession} from '../host/live.ts';
+import {openTheater} from '../host/theater.ts';
+import {checkTeam} from '../host/providers.ts';
+import {liteTheaterPolicy} from '../shared/lite-policy.ts';
+import {defaults} from './fixture-settings.ts';
+import type {Row} from '../shared/replay.ts';
+
+for(const side of ['player','opponent'] as const)test(`Lite ${side} loads only its Theater and batches updates received during inference`,{timeout:8000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'lite-theater-'));await mkdir(join(dir,'matches'));
+  const opposing=side==='opponent',live=new LiveSession(dir,dir,opposing?()=>dir:undefined);
+  live.state={phase:'live',title:'Fixture',session:side,description:'Survey area.',briefing:opposing?'Opposing survey orders.':'XML preview only.'};
+  live.playEnabled=true;live.profile={native_settings:[{code:'engagement_range',known:true,value:'native-hover-v1'}]};
+  const frame=(seq:number,reports:Row[])=>{
+    live.snapshot={session_id:'wire',scene_generation:1,snapshot_sequence:seq,simulation_s:30+seq,simulation_rate:1,contacts:[],own_units:[{actor_id:'A'}],
+      mission_briefing:{initial_orders_chunks:['Survey at noon.'],text_chunks:['Dockside briefing.']},mission_reports:reports};
+    live.emit('snapshot',live.snapshot);
+  };frame(1,[]);
+  const settings={...defaults,lite:true,theater:{...defaults.theater,instructions:'Name the pier.'},subagents:{...defaults.subagents,provider:'not-configured'}};
+  const models=createModels(),fake=fauxProvider({models:[{id:settings.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+  await checkTeam(models,settings,side,new AbortController().signal);
+  let start!:()=>void,release!:()=>void;const started=new Promise<void>(r=>start=r),hold=new Promise<void>(r=>release=r);
+  const requests:{system:string;tools:string[];input:string}[]=[];
+  fake.setResponses(Array.from({length:3},()=>async ctx=>{
+    const system=ctx.messages.filter(m=>m.role==='system');
+    requests.push({system:JSON.stringify(system),tools:system.flatMap(m=>m.toolsAdded?.map(t=>t.name)??[]),input:String(ctx.messages.findLast(m=>m.role==='user')?.content)});
+    if(requests.length===1){start();await hold;}return fauxAssistantMessage('Review complete.');
+  }));
+  let wall=0;
+  const theater=await openTheater(live,dir,models,settings,side,()=>wall);
+  t.after(async()=>{release();await theater.close();await live.close();await rm(dir,{recursive:true,force:true});});
+  const waitReply=async(n:number)=>{while(live.chat.filter(l=>l.event==='agent_reply').length<n)await once(live,'chat');};
+  frame(2,[]);await started;
+  const one={kind:'message',text_chunks:['Port update\nKeep pier one clear.']},two={kind:'briefing',text_chunks:['Use pier two.']};
+  frame(3,[one]);frame(4,[one,two]);release();await waitReply(1);
+  wall=10;frame(5,[one,two]);await waitReply(2);
+  assert.deepEqual(requests[0].tools.sort(),['act','flight_deck','lookup_reference','plan','read_changes','read_report']);
+  for(const text of ['Survey area.','Survey at noon.','Dockside briefing.','Name the pier.',liteTheaterPolicy(opposing).split('\n')[0]])assert.ok(requests[0].system.includes(text));
+  assert.ok(!requests[0].system.includes('XML preview only.'));if(opposing)assert.ok(requests[0].system.includes('Opposing survey orders.'));
+  const packet=JSON.parse(requests[1].input.split('\n')[1]);assert.equal(packet.battlefield_delta.snapshot_sequence,5);
+  assert.deepEqual(packet.triggering_events.map((e:Row)=>[e.simulation_s,e.text]),[[33,one.text_chunks[0]],[34,two.text_chunks[0]]]);
+  assert.deepEqual(packet.battlefield_delta.state_changes.set.mission_reports.map((e:Row)=>e.text),[one.text_chunks[0],two.text_chunks[0]]);
+  assert.equal(live.chat.filter(l=>l.event==='agent_prompt').length,2);
+});

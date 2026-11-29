@@ -1,18 +1,19 @@
 import {createResource,createSignal,For,onCleanup,onMount,Show,type JSX} from 'solid-js';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {ArrowRight01Icon, LibraryIcon, PlugIcon, PlusSignIcon, Cancel01Icon} from '@hugeicons/core-free-icons';
-import {assignedProfile,defaults,findProfile,presets,roleName,roles,sameSettings,sideName,sides,type CommanderSide,type Library,type NamedProfile,type Profile,type ProviderChoice,type Role,type Settings} from '../shared/settings.ts';
+import {activeRoles,assignedProfile,defaults,findProfile,presets,roleName,roles,sameSettings,sideName,sides,type CommanderSide,type Library,type MatchSettings,type NamedProfile,type Profile,type ProviderChoice,type Role} from '../shared/settings.ts';
+import {liteTheaterPolicy} from '../shared/lite-policy.ts';
 import {SideIcon} from './SideIcon.tsx';
 import {LiveToggle} from './LiveToggle.tsx';
 import {ProvidersPanel} from './ProvidersPanel.tsx';
 import {ProviderBrand} from './ProviderBrand.tsx';
 import {commanderRequest} from './commander-request.ts';
 
-type Assignments={library:Library;current:Partial<Record<CommanderSide,Settings>>;warning?:string};
+type Assignments={library:Library;current:Partial<Record<CommanderSide,MatchSettings>>;warning?:string};
 const interval=(s:number)=>s%60===0?`${s/60} min`:`${s} sec`;
 
-function RoleSummary(props:{settings:Settings;providers:ProviderChoice[]}){
-  return <dl class="role-summary"><For each={roles}>{role=>{
+function RoleSummary(props:{settings:MatchSettings;providers:ProviderChoice[]}){
+  return <dl class="role-summary"><For each={activeRoles(props.settings)}>{role=>{
     const profile=()=>props.settings[role];
     const provider=()=>props.providers.find(p=>p.id===profile().provider);
     const model=()=>provider()?.models.find(m=>m.id===profile().model);
@@ -65,6 +66,7 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
   const [revision,setRevision]=createSignal(props.library.revision);
   const [busy,setBusy]=createSignal(false),[message,setMessage]=createSignal('');
   const [targets,setTargets]=createSignal<CommanderSide[]>(props.side?[props.side]:[]);
+  const liteOnly=()=>(targets().length?targets():sides).every(s=>props.library.lite?.[s]);
   const [addingProviders,setAddingProviders]=createSignal(false);
   let nameInput!:HTMLInputElement;
   const preset=()=>presets.some(p=>p.id===draft().id);
@@ -125,7 +127,7 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
         <div class="commander-actions"><Show when={base()&&!preset()}><button type="button" onClick={()=>void remove()}>Delete</button><button type="submit" value="copy">Save as copy</button></Show><button type="submit" disabled={!preset()&&!dirty()}>{preset()?'Save as copy':'Save profile'}</button></div>
       </header>
       <Show when={dirty()&&!preset()&&base()&&sides.every(s=>props.library.assigned[s]===draft().id)}><small>Both sides use this profile. Save a copy to change just one.</small></Show>
-      <For each={roles}>{r=><RoleFields role={r} value={draft().settings[r]} providers={props.providers} change={update=>change(r,update)} addProviders={()=>setAddingProviders(true)}/>}</For>
+      <For each={roles}>{r=><Show when={r==='theater'||!liteOnly()} fallback={<p>Task commander disabled in Lite mode. Its profile settings are kept.</p>}><RoleFields role={r} value={draft().settings[r]} providers={props.providers} change={update=>change(r,update)} addProviders={()=>setAddingProviders(true)}/></Show>}</For>
     </fieldset></form></div>
     <footer class="profile-footer"><Show when={message()}><span role="status">{message()}</span></Show>
       <div class="live-toggles" role="group" aria-label="Apply profile to"><For each={sides}>{s=><LiveToggle control={s} label={`Use for ${s}`} pressed={targets().includes(s)} disabled={busy()}
@@ -139,19 +141,29 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
 export function CommandersPage(props:{sessions:string}){
   const [teams,{mutate,refetch}]=createResource(()=>props.sessions,()=>commanderRequest<Assignments>('commanders'));
   const [providers,{refetch:reloadProviders}]=createResource(()=>commanderRequest<ProviderChoice[]>('providers'));
-  const [panel,setPanel]=createSignal<CommanderSide|'library'|'providers'>(),[message,setMessage]=createSignal('');
+  const [panel,setPanel]=createSignal<CommanderSide|'library'|'providers'|'endpoint'>(),[message,setMessage]=createSignal(''),[saving,setSaving]=createSignal(false);
   const state=()=>teams.error?undefined:teams(),catalog=()=>providers.error?[]:providers()??[];
-  function open(panel:CommanderSide|'library'|'providers'){setMessage('');setPanel(panel);}
+  const lite=(s:CommanderSide)=>state()?.library.lite?.[s]===true;
+  const allLite=()=>sides.every(lite),anyLite=()=>sides.some(lite);
+  async function setLite(value:boolean,targets:readonly CommanderSide[]){
+    const saved=state();if(!saved||saving())return;setSaving(true);setMessage('');
+    try{const library=await commanderRequest<Library>('commanders',{revision:saved.library.revision,lite:value,sides:targets});
+      mutate(v=>v&&({...v,library}));setMessage(`Using ${value?'Lite':'Full'} next mission for ${targets.map(s=>sideName[s]).join(' and ')}.`);
+    }catch(e){setMessage((e as Error).message);await refetch();}finally{setSaving(false);}
+  }
+  function open(panel:CommanderSide|'library'|'providers'|'endpoint'){setMessage('');setPanel(panel);}
   return <section class="reference-page commander-page" aria-labelledby="commanders-heading"><header class="reference-heading"><h1 id="commanders-heading">Commanders</h1>
-    <div class="commander-actions"><button class="label-button" onClick={()=>open('library')}><HugeiconsIcon icon={LibraryIcon} aria-hidden="true"/>Profiles</button><button class="label-button" onClick={()=>open('providers')}><HugeiconsIcon icon={PlugIcon} aria-hidden="true"/>Providers</button></div></header>
+    <div class="commander-actions"><button class="live-toggle" aria-pressed={allLite()?true:anyLite()?'mixed':false} title="Set Lite mode for both sides next mission" disabled={!state()||saving()} onClick={()=>void setLite(!allLite(),sides)}>Lite mode</button><button class="label-button" onClick={()=>open('library')}><HugeiconsIcon icon={LibraryIcon} aria-hidden="true"/>Profiles</button><button class="label-button" onClick={()=>open('providers')}><HugeiconsIcon icon={PlugIcon} aria-hidden="true"/>Providers</button></div></header>
     <Show when={teams.error||providers.error}><p role="alert">Could not load commanders. <button onClick={()=>void Promise.all([refetch(),reloadProviders()])}>Retry</button></p></Show>
     <Show when={state()?.warning}>{w=><p role="alert">{w()}</p>}</Show>
     <Show when={state()&&!providers.error&&providers()} fallback={<Show when={!teams.error&&!providers.error}><p role="status">Loading commanders…</p></Show>}>
-      <div class="team-grid"><For each={sides}>{s=>{const p=()=>assignedProfile(state()!.library,s),frozen=()=>state()!.current[s];return <article class={`team-card side-${s}`}><h2><SideIcon side={s}/>{sideName[s]} commanders</h2><h3>{p().name}</h3>
-        <RoleSummary settings={p().settings} providers={catalog()}/><Show when={frozen()&&!sameSettings(frozen()!,p().settings)}><details><summary>Current mission settings</summary><RoleSummary settings={frozen()!} providers={catalog()}/><For each={roles}>{r=><small>{roleName[r]}: {frozen()![r].effort} effort · {frozen()![r].context} context · {frozen()![r].instructions||'No additional instructions'}</small>}</For></details></Show>
+      <Show when={anyLite()}><aside class="lite-banner"><div><strong>Lite mode is optimized for local LLMs.</strong><p>One Theater commander per enabled side, with fewer tools and batched updates. Hosted models work too.</p></div><button class="label-button" onClick={()=>open('endpoint')}><HugeiconsIcon icon={PlusSignIcon} aria-hidden="true"/>Add endpoint URL</button></aside></Show>
+      <div class="team-grid"><For each={sides}>{s=>{const p=()=>assignedProfile(state()!.library,s),frozen=()=>state()!.current[s];return <article class={`team-card side-${s}`}><div class="team-mode"><h2><SideIcon side={s}/>{sideName[s]} commanders</h2><button class="live-toggle" aria-label={`${sideName[s]} Lite mode`} aria-pressed={lite(s)} disabled={saving()} title="Applies next mission" onClick={()=>void setLite(!lite(s),[s])}>Lite</button></div><h3>{p().name}</h3>
+        <RoleSummary settings={{...p().settings,lite:lite(s)}} providers={catalog()}/><Show when={lite(s)}><details class="lite-prompt"><summary>Review Lite Theater prompt</summary><p>{liteTheaterPolicy(s==='opponent')}{p().settings.theater.instructions&&`\n\nAdditional commander instructions:\n${p().settings.theater.instructions.trim()}`}</p></details></Show>
+        <Show when={frozen()&&(!!frozen()!.lite!==lite(s)||!sameSettings(frozen()!,p().settings))}><details><summary>Current mission settings · {frozen()!.lite?'Lite':'Full'}</summary><RoleSummary settings={frozen()!} providers={catalog()}/><For each={activeRoles(frozen()!)}>{r=><small>{roleName[r]}: {frozen()![r].effort} effort · {frozen()![r].context} context · {frozen()![r].instructions||'No additional instructions'}</small>}</For></details></Show>
         <button class="change-profile" onClick={()=>open(s)}>Change profile<HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" size={15}/></button></article>;}}</For></div>
-      <Show when={panel()==='providers'}><Dialog title="Providers" close={()=>setPanel(undefined)}><ProvidersPanel providers={catalog()} reload={async()=>reloadProviders()}/></Dialog></Show>
-      <Show when={panel()&&panel()!=='providers'}><ProfilePicker library={state()!.library} providers={catalog()} reloadProviders={async()=>reloadProviders()} side={panel()==='player'||panel()==='opponent'?panel() as CommanderSide:undefined}
+      <Show when={panel()==='providers'||panel()==='endpoint'}><Dialog title="Providers" close={()=>setPanel(undefined)}><ProvidersPanel startEndpoint={panel()==='endpoint'} providers={catalog()} reload={async()=>reloadProviders()}/></Dialog></Show>
+      <Show when={panel()==='library'||panel()==='player'||panel()==='opponent'}><ProfilePicker library={state()!.library} providers={catalog()} reloadProviders={async()=>reloadProviders()} side={panel()==='player'||panel()==='opponent'?panel() as CommanderSide:undefined}
         update={library=>mutate(v=>v&&({...v,library,warning:undefined}))} onDismiss={()=>setPanel(undefined)} assigned={msg=>{setPanel(undefined);setMessage(msg);}}/></Show>
     </Show><Show when={message()}><p role="status">{message()}</p></Show>
   </section>;

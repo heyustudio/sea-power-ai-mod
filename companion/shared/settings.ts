@@ -6,11 +6,13 @@ export const roleName={theater:'Theater',subagents:'Task'};
 export const sideName={player:'Player',opponent:'Opponent'};
 export type Profile={provider:string;model:string;effort:string;context:'long'|'standard';reviewIntervalSeconds:number;instructions:string};
 export type Settings=Record<Role,Profile>;
+export type MatchSettings=Settings & {lite?:boolean};
 export type NamedProfile={id:string;name:string;settings:Settings};
-export type Library={version:1;revision:number;profiles:NamedProfile[];assigned:Record<CommanderSide,string>};
+export type Library={version:1;revision:number;profiles:NamedProfile[];assigned:Record<CommanderSide,string>;lite?:Record<CommanderSide,boolean>};
 export type Choice={id:string;name:string;efforts:string[]};
 export type AuthMethod='api_key'|'oauth';
-export type ProviderChoice={id:string;name:string;configured:boolean;methods:{type:AuthMethod;label:string}[];models:Choice[];dynamic:boolean};
+export type EndpointConfig={url:string;contextWindow:number;reasoning:'server'|'openai'|'qwen'};
+export type ProviderChoice={id:string;name:string;configured:boolean;methods:{type:AuthMethod;label:string}[];models:Choice[];dynamic:boolean;endpoint?:EndpointConfig};
 export const defaults:Settings={
   theater:{provider:'github-copilot',model:'gpt-6.2-sol',effort:'medium',context:'long',reviewIntervalSeconds:300,instructions:''},
   subagents:{provider:'github-copilot',model:'gpt-6.1-terra',effort:'medium',context:'long',reviewIntervalSeconds:120,instructions:''},
@@ -21,6 +23,11 @@ export const presets:NamedProfile[]=[{id:'balanced',name:'Balanced',settings:def
 }}];
 export function findProfile(library:Library,id:string){return presets.find(p=>p.id===id)??library.profiles.find(p=>p.id===id);}
 export function assignedProfile(library:Library,side:CommanderSide){return findProfile(library,library.assigned[side])!;}
+export function nextMatchSettings(library:Library,side:CommanderSide):MatchSettings{
+  const {settings}=assignedProfile(library,side);
+  return library.lite?.[side]?{...settings,lite:true}:settings;
+}
+export const activeRoles=(settings:MatchSettings):readonly Role[]=>settings.lite?['theater']:roles;
 export function sameSettings(a:Settings,b:Settings){
   return roles.every(role=>(Object.keys(defaults[role]) as (keyof Profile)[]).every(key=>a[role][key]===b[role][key]));
 }
