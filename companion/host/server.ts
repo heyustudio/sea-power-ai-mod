@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve, extname, sep, join } from 'node:path';
 import {companionModels,providerCatalog,checkTeam,CommanderConfigError} from './providers.ts';
@@ -17,7 +17,7 @@ import {catalog} from './catalog.ts';
 import {freezeProfiles} from './match-files.ts';
 import {openTheater,type ChatLine} from './theater.ts';
 import {ReplacementError} from './message-inbox.ts';
-import {chatRange,deleteRecording,linkRecordingSides,listRecordings,matchingTacview,recordedChat} from './replay-files.ts';
+import {chatRange,compactRecording,deleteRecording,linkRecordingSides,listRecordings,recordedTacview,recordedChat} from './replay-files.ts';
 import {estimatedContactMotions} from '../shared/contact-motion.ts';
 import {SnapshotLossHistory} from '../shared/snapshot-losses.ts';
 import {companionAppId,companionHealth,companionHealthPath,defaultCompanionPort,dispatchDesktop,hasBridge} from './desktop-launch.ts';
@@ -45,12 +45,24 @@ const scenarios=new ScenarioCatalog(game),launch=new ScenarioLauncher(game,live)
 const cinema=new Cinematic(live,data);await cinema.start();
 const models=companionModels(),providers=providerActions(models),library=await profileLibrary(data);
 const playPath=resolve(data,'play-mode.json');
-try{const saved=JSON.parse(await readFile(playPath,'utf8'));live.playEnabled=saved?.enabled===true;live.autoExitOnCompletion=saved?.autoExitOnCompletion===true;}
+let saveSnapshots=false;
+try{const saved=JSON.parse(await readFile(playPath,'utf8'));live.playEnabled=saved?.enabled===true;live.autoExitOnCompletion=saved?.autoExitOnCompletion===true;saveSnapshots=saved?.saveSnapshots===true;}
 catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')live.playEnabled=true;else console.warn('Could not read saved play mode; live AI is disabled.');}
 const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.geojson':'application/geo+json','.json':'application/json','.svg':'image/svg+xml','.woff2':'font/woff2'};
 const playMode=(side=live)=>({enabled:side.playEnabled,epoch:side.playEpoch});
 let playWrites=Promise.resolve();
 let replayDeletes=Promise.resolve();
+const recordingActive=(id:string)=>live.isRecording(id)||opposing.isRecording(id);
+const archiveWrites=new Set<Promise<void>>();
+function finishRecording(id:string,flushed:Promise<boolean>){
+  const keepSnapshots=saveSnapshots;
+  const job=flushed.then(async complete=>{
+    if(complete&&!keepSnapshots&&!recordingActive(id))await compactRecording(join(matches,id+'.jsonl'),()=>recordingActive(id));
+  }).catch(()=>console.warn('Could not remove snapshots from a completed recording.'))
+    .finally(()=>{archiveWrites.delete(job);live.emit('recordings');});
+  archiveWrites.add(job);
+}
+live.on('recording_ended',finishRecording);opposing.on('recording_ended',finishRecording);
 function commanderFor(live:LiveSession,side:CommanderSide){
 const nextSettings=()=>assignedProfile(library.value,side).settings;
 let matchProfiles=nextSettings(),matchId:string|undefined,agent:ReturnType<typeof openTheater>|undefined;
@@ -181,11 +193,13 @@ const listener=createServer(async(req,res)=>{
       const player=streamSide(live,playerLosses),opponent=streamSide(opposing,opponentLosses,'opponent_');
       const film=()=>send('cinematic',cinema.display());cinema.on('display',film);film();
       const autoExit=()=>send('auto_exit',{enabled:live.autoExitOnCompletion});live.on('auto_exit',autoExit);autoExit();
+      const snapshots=()=>send('save_snapshots',{enabled:saveSnapshots});live.on('save_snapshots',snapshots);snapshots();
+      const recordings=()=>send('recordings',null);live.on('recordings',recordings);
       const scenario=()=>send('scenario_launch',launch.state??null);launch.on('state',scenario);scenario();
       // Make both sides selectable and report their settings before sending bulk data.
       player.picture();opponent.picture();player.history();opponent.history();
       finishBootstrap();
-      res.on('close',()=>{launch.off('state',scenario);cinema.off('display',film);live.off('auto_exit',autoExit);});return;
+      res.on('close',()=>{launch.off('state',scenario);cinema.off('display',film);live.off('auto_exit',autoExit);live.off('save_snapshots',snapshots);live.off('recordings',recordings);});return;
     }
     if(url.pathname==='/api/theater/prompt'&&req.method==='POST'){
       if((req.headers.origin&&req.headers.origin!==`http://${host}`)||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403).end();return;}
@@ -210,10 +224,11 @@ const listener=createServer(async(req,res)=>{
         else res.writeHead(503).end('Theater unavailable');}return;
     }
     const changingAutoExit=url.pathname==='/api/auto-exit';
-    if((url.pathname==='/api/play'||changingAutoExit)&&req.method==='PUT'){
-      const checkOrigin=changingAutoExit||req.headers.origin!==undefined;
+    const changingSnapshots=url.pathname==='/api/save-snapshots';
+    if((url.pathname==='/api/play'||changingAutoExit||changingSnapshots)&&req.method==='PUT'){
+      const sharedSetting=changingAutoExit||changingSnapshots,checkOrigin=sharedSetting||req.headers.origin!==undefined;
       if((checkOrigin&&req.headers.origin!==`http://${host}`)||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403).end();return;}
-      if(changingAutoExit&&side===opposing){res.writeHead(400).end('Auto-exit is a game setting');return;}
+      if(sharedSetting&&side===opposing){res.writeHead(400).end('This setting applies to both sides');return;}
       let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>(side===opposing?24576:128)){res.writeHead(413).end();return;}}
       let value;try{value=JSON.parse(raw);}catch{res.writeHead(400).end();return;}if(typeof value?.enabled!=='boolean'){res.writeHead(400).end();return;}
       if(side===opposing){
@@ -221,19 +236,22 @@ const listener=createServer(async(req,res)=>{
         json(playMode(opposing));return;
       }
       const save=playWrites.then(async()=>{
-        const prefs={enabled:live.playEnabled,autoExitOnCompletion:live.autoExitOnCompletion};
-        if(changingAutoExit)prefs.autoExitOnCompletion=value.enabled;else prefs.enabled=value.enabled;
+        const prefs={enabled:live.playEnabled,autoExitOnCompletion:live.autoExitOnCompletion,saveSnapshots};
+        if(changingAutoExit)prefs.autoExitOnCompletion=value.enabled;
+        else if(changingSnapshots)prefs.saveSnapshots=value.enabled;
+        else prefs.enabled=value.enabled;
         await mkdir(data,{recursive:true,mode:0o700});const tmp=playPath+'.'+crypto.randomUUID();await writeFile(tmp,JSON.stringify(prefs),{mode:0o600});await rename(tmp,playPath);
         if(changingAutoExit){live.autoExitOnCompletion=prefs.autoExitOnCompletion;return {enabled:live.autoExitOnCompletion};}
+        if(changingSnapshots){saveSnapshots=prefs.saveSnapshots;live.emit('save_snapshots');return {enabled:saveSnapshots};}
         live.playEnabled=prefs.enabled;return playMode();
       });playWrites=save.then(()=>{},()=>{});json(await save);return;
     }
-    if(req.method==='GET'&&url.pathname==='/api/matches'){json(await listRecordings(matches));return;}
+    if(req.method==='GET'&&url.pathname==='/api/matches'){json(await listRecordings(matches,recordingActive));return;}
     const replay=/^\/api\/matches\/([\da-f-]{36})(?:\/(tacview|chat))?$/.exec(url.pathname);
     if(req.method==='DELETE'&&replay&&!replay[2]){
       if(req.headers.origin!==`http://${host}`){res.writeHead(403).end();return;}
       const selection={id:replay[1],player:url.searchParams.get('player')??undefined,opponent:url.searchParams.get('opponent')??undefined};
-      const deleting=replayDeletes.then(()=>deleteRecording(matches,selection,id=>live.isRecording(id)||opposing.isRecording(id)));
+      const deleting=replayDeletes.then(()=>deleteRecording(matches,selection,recordingActive));
       replayDeletes=deleting.then(()=>{},()=>{});
       const result=await deleting;
       if(result==='active'){res.writeHead(409).end('This match is still recording. Finish the match before deleting it.');return;}
@@ -241,26 +259,32 @@ const listener=createServer(async(req,res)=>{
       res.writeHead(result==='missing'?404:204).end();return;
     }
     if(req.method==='GET'&&replay){
-      const trace=join(matches,replay[1]+'.jsonl');const info=await stat(trace).catch(()=>undefined);
-      if(!info?.isFile()){res.writeHead(404).end();return;}
-      if(replay[2]==='chat'){
-        const after=url.searchParams.get('after');
-        if(after===null&&!info.size){res.writeHead(404).end();return;}
-        if(after!==null&&(!/^\d+$/.test(after)||!Number.isSafeInteger(Number(after)))){res.writeHead(400).end();return;}
-        const abort=new AbortController();res.once('close',()=>abort.abort());
-        const {start,end}=after===null?{start:0,end:info.size}:await chatRange(trace,info.size,Number(after));
-        if(res.destroyed)return;
-        res.setHeader('X-Chat-Start',String(start));res.setHeader('X-Chat-End',String(end));
-        res.writeHead(200,{'Content-Type':'application/x-ndjson','Cache-Control':'no-store'});
-        if(start===end){res.end();return;}
-        await pipeline(recordedChat(trace,end,abort.signal,start),res).catch(()=>res.destroy());return;
-      }
-      const source=replay[2]==='tacview'?await matchingTacview(game,info.birthtimeMs):{file:trace,size:info.size};
-      if(!source?.size){res.writeHead(404).end();return;}
-      res.writeHead(200,{'Content-Type':replay[2]?'application/octet-stream':'application/x-ndjson','Content-Length':source.size,'Cache-Control':'no-store'});
-      const stream=createReadStream(source.file,{end:source.size-1});res.on('close',()=>stream.destroy());stream.on('error',()=>res.destroy());stream.pipe(res);return;
+      const trace=await open(join(matches,replay[1]+'.jsonl'),'r').catch(()=>undefined);
+      if(!trace){res.writeHead(404).end();return;}
+      try{
+        const info=await trace.stat();if(!info.isFile()){res.writeHead(404).end();return;}
+        if(replay[2]==='chat'){
+          const after=url.searchParams.get('after');
+          if(after===null&&!info.size){res.writeHead(404).end();return;}
+          if(after!==null&&(!/^\d+$/.test(after)||!Number.isSafeInteger(Number(after)))){res.writeHead(400).end();return;}
+          const abort=new AbortController();res.once('close',()=>abort.abort());
+          const {start,end}=after===null?{start:0,end:info.size}:await chatRange(trace,info.size,Number(after));
+          if(res.destroyed)return;
+          res.setHeader('X-Chat-Start',String(start));res.setHeader('X-Chat-End',String(end));
+          res.writeHead(200,{'Content-Type':'application/x-ndjson','Cache-Control':'no-store'});
+          if(start===end){res.end();return;}
+          await pipeline(recordedChat(trace,end,abort.signal,start),res).catch(()=>res.destroy());return;
+        }
+        const tacview=replay[2]==='tacview';
+        const source=tacview?await recordedTacview(game,trace,info.birthtimeMs):undefined;
+        const size=tacview?source?.size:info.size;
+        if(!size||res.destroyed){res.writeHead(404).end();return;}
+        res.writeHead(200,{'Content-Type':tacview?'application/octet-stream':'application/x-ndjson','Content-Length':size,'Cache-Control':'no-store'});
+        const stream=source?createReadStream(source.file,{end:size-1}):trace.createReadStream({start:0,end:size-1,autoClose:false});
+        await pipeline(stream,res).catch(()=>res.destroy());return;
+      }finally{await trace.close();}
     }
-    if(url.pathname==='/api/settings'&&req.method==='GET'){json({playEnabled:live.playEnabled,autoExitOnCompletion:live.autoExitOnCompletion,canLaunchGame:process.platform==='linux'});return;}
+    if(url.pathname==='/api/settings'&&req.method==='GET'){json({playEnabled:live.playEnabled,autoExitOnCompletion:live.autoExitOnCompletion,saveSnapshots,canLaunchGame:process.platform==='linux'});return;}
     if(url.pathname==='/api/commanders'||url.pathname==='/api/providers'){
       const catalog=url.pathname==='/api/providers';
       if(req.method==='GET'){json(catalog?await providerCatalog(models):{library:library.value,warning:library.warning,current:{player:playerCommander.current,opponent:opponentCommander.current}});return;}
@@ -296,7 +320,7 @@ async function shutdown(restartPort?:number){
   // Closing the wire lets the game's bridge clean up only its own work. Do not stop Sea Power.
   launch.close();const filmSaved=cinema.close(),flushed=live.close(),opponentFlushed=opposing.close();
   const closed=new Promise<void>(ok=>listener.close(()=>ok()));listener.closeAllConnections();
-  providers.close();await Promise.all([filmSaved,flushed,opponentFlushed,closed,playWrites,replayDeletes,library.flushed(),playerCommander.close(),opponentCommander.close()]);
+  providers.close();await Promise.all([filmSaved,flushed,opponentFlushed,closed,playWrites,replayDeletes,...archiveWrites,library.flushed(),playerCommander.close(),opponentCommander.close()]);
   if(restartPort!==undefined){
     try{
       // Replace this host on the same port, without --open (the existing tab reloads itself).

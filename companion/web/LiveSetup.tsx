@@ -6,7 +6,7 @@ async function get<T>(path:string):Promise<T>{const r=await fetch(path);if(!r.ok
 const scenarioKey='sea-power.scenario';
 const briefingLayout=(text:string)=>text.trim().replace(/\r\n?/g,'\n').replace(/\n(?:[\t ]*\n)+/g,'\n\n')
   .replace(/^(FROM|TO|SUBJ|SUBJECT):[\t ]*\n+[\t ]*/gm,'$1: ').replace(/\n\n(?=(?:FROM|TO|SUBJ|SUBJECT): )/g,'\n');
-export function LiveSetup(props:{playerControl:JSX.Element;cinemaControl:JSX.Element;optionError?:string;canLaunch:boolean;busy:boolean;inGame:boolean;launch?:ScenarioLaunchState;feedback?:{text:string;error?:boolean};onLaunch:(scenario?:string,opponent?:boolean)=>void}){
+export function LiveSetup(props:{playerControl:JSX.Element;cinemaControl:JSX.Element;snapshotsControl:JSX.Element;optionError?:string;canLaunch:boolean;busy:boolean;inGame:boolean;launch?:ScenarioLaunchState;feedback?:{text:string;error?:boolean};onLaunch:(scenario?:string,opponent?:boolean)=>void}){
   const [opponent,setOpponent]=createSignal(false);
   const querySuffix=()=>opponent()?'?opponent=1':'';
   const [catalog,{refetch}]=createResource(()=>'/api/scenarios'+querySuffix(),path=>get<Scenario[]>(path));
@@ -63,7 +63,7 @@ export function LiveSetup(props:{playerControl:JSX.Element;cinemaControl:JSX.Ele
       <footer class="setup-controls" aria-label="Launch options">
         <div class="setup-toolbar">
           <div class="live-toggles">{props.playerControl}
-            <LiveToggle control="opponent" pressed={opponent()} disabled={props.busy||pending()} onToggle={setOpponent}/>{props.cinemaControl}</div>
+            <LiveToggle control="opponent" pressed={opponent()} disabled={props.busy||pending()} onToggle={setOpponent}/>{props.cinemaControl}{props.snapshotsControl}</div>
           <div class="setup-actions"><button type="button" class="setup-secondary" disabled={!props.canLaunch||props.busy||pending()} onClick={()=>props.onLaunch()}>Open game menu</button>
             <button type="button" class="primary" disabled={!selected()||!props.canLaunch||props.busy||pending()} onClick={()=>props.onLaunch(selected()?.id,opponent())}>Launch scenario</button></div>
         </div>
