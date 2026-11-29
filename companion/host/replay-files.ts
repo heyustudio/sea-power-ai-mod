@@ -1,5 +1,5 @@
 import {open,readdir,lstat,writeFile,readFile} from 'node:fs/promises';
-import {createReadStream} from 'node:fs';
+import {createReadStream,unlinkSync} from 'node:fs';
 import {createInterface} from 'node:readline';
 import {join} from 'node:path';
 import type {SavedRecording} from '../shared/replay.ts';
@@ -59,6 +59,27 @@ export async function listRecordings(dir:string):Promise<SavedRecording[]>{
     else groups.set(c.id,{id:c.id,created:c.created,title:c.title??'Untitled recording',opponent:c.id});
   }
   return [...groups.values()].sort((a,b)=>b.created-a.created);
+}
+
+type RecordingSelection=Pick<SavedRecording,'id'|'player'|'opponent'>;
+
+export async function deleteRecording(dir:string,selection:RecordingSelection,isActive:(id:string)=>boolean){
+  const group=(await listRecordings(dir)).find(r=>r.id===selection.id);
+  if(!group)return 'missing';
+  if(group.player!==selection.player||group.opponent!==selection.opponent)return 'changed';
+  const sides=[group.opponent,group.player].filter((id):id is string=>!!id);
+  if(sides.some(isActive))return 'active';
+
+  // Keep the live-session check and unlinks in one turn. Remove the opponent first
+  // so the group keeps its library ID if removing the player trace fails.
+  for(const side of sides){
+    unlinkSync(join(dir,side+'.jsonl'));
+    if(side===group.opponent){
+      try{unlinkSync(join(dir,side+'.player'));}
+      catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
+    }
+  }
+  return 'deleted';
 }
 
 /** Captures don't record an association. Only pair a unique stock recording whose
