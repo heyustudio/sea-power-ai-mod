@@ -296,7 +296,6 @@ button.launch-game:hover:not(:disabled){background:color-mix(in srgb,var(--accen
 .commander-actions{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
 .lite-banner,.team-mode{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
 .lite-banner{padding:.8rem 1rem;margin-top:1rem;background:var(--selected);border:1px solid var(--line);border-radius:5px}.lite-banner p{margin:.25rem 0 0}
-.lite-prompt{margin:.7rem 0}.lite-prompt p{white-space:pre-wrap}
 .team-mode .live-toggle::before{content:'';width:1.55rem;height:.85rem;border:1px solid currentColor;border-radius:1rem;background:radial-gradient(circle at 27% 50%,currentColor 0 .24rem,transparent .27rem)}
 .team-mode .live-toggle[aria-pressed=true]::before{color:var(--side-ink);background-image:radial-gradient(circle at 73% 50%,currentColor 0 .24rem,transparent .27rem)}
 .endpoint-form{display:grid;gap:.7rem;padding:1rem 0}.endpoint-form h3,.endpoint-form p{margin:0}.endpoint-form>.label-button{justify-self:start}

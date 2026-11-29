@@ -2,7 +2,6 @@ import {createResource,createSignal,For,onCleanup,onMount,Show,type JSX} from 's
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {ArrowRight01Icon, LibraryIcon, PlugIcon, PlusSignIcon, Cancel01Icon} from '@hugeicons/core-free-icons';
 import {activeRoles,assignedProfile,defaults,findProfile,presets,roleName,roles,sameSettings,sideName,sides,type CommanderSide,type Library,type MatchSettings,type NamedProfile,type Profile,type ProviderChoice,type Role} from '../shared/settings.ts';
-import {liteTheaterPolicy} from '../shared/lite-policy.ts';
 import {SideIcon} from './SideIcon.tsx';
 import {LiveToggle} from './LiveToggle.tsx';
 import {ProvidersPanel} from './ProvidersPanel.tsx';
@@ -157,7 +156,7 @@ export function CommandersPage(props:{sessions:string}){
     <Show when={state()?.warning}>{w=><p role="alert">{w()}</p>}</Show>
     <Show when={state()&&!providers.error&&providers()} fallback={<Show when={!teams.error&&!providers.error}><p role="status">Loading commanders…</p></Show>}>
       <div class="team-grid"><For each={sides}>{s=>{const p=()=>assignedProfile(state()!.library,s),frozen=()=>state()!.current[s];return <article class={`team-card side-${s}`}><div class="team-mode"><h2><SideIcon side={s}/>{sideName[s]} commanders</h2><button class="live-toggle" aria-label={`${sideName[s]} Lite mode`} aria-pressed={lite(s)} disabled={saving()} title="Applies next mission" onClick={()=>void setLite(s,!lite(s))}>Lite</button></div><h3>{p().name}</h3>
-        <RoleSummary settings={{...p().settings,lite:lite(s)}} providers={catalog()}/><Show when={lite(s)}><details class="lite-prompt"><summary>Review Lite Theater prompt</summary><p>{liteTheaterPolicy(s==='opponent')}{p().settings.theater.instructions&&`\n\nAdditional commander instructions:\n${p().settings.theater.instructions.trim()}`}</p></details></Show>
+        <RoleSummary settings={{...p().settings,lite:lite(s)}} providers={catalog()}/>
         <Show when={frozen()&&(!!frozen()!.lite!==lite(s)||!sameSettings(frozen()!,p().settings))}><details><summary>Current mission settings · {frozen()!.lite?'Lite':'Full'}</summary><RoleSummary settings={frozen()!} providers={catalog()}/><For each={activeRoles(frozen()!)}>{r=><small>{roleName[r]}: {frozen()![r].effort} effort · {frozen()![r].context} context · {frozen()![r].instructions||'No additional instructions'}</small>}</For></details></Show>
         <button class="change-profile" onClick={()=>open(s)}>Change profile<HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" size={15}/></button></article>;}}</For></div>
       <Show when={sides.some(lite)}><aside class="lite-banner"><div><strong>Lite mode is optimized for local LLMs.</strong><p>One Theater commander per enabled side, with fewer tools and batched updates. Hosted models work too.</p></div><button class="label-button" onClick={()=>open('endpoint')}><HugeiconsIcon icon={PlusSignIcon} aria-hidden="true"/>Add endpoint URL</button></aside></Show>
