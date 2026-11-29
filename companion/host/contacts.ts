@@ -47,11 +47,12 @@ export function contactFacts(c:Row){
 const motionSummary=(m?:Row)=>m&&{speed_knots:m.speed_knots,course_over_ground_deg:m.course_over_ground_deg};
 
 /** Routine plot: keep stable decision inputs and a cue to inspect the signature evidence. */
-export function contactsByTrack(contacts:Row[],motion?:(contact:Row)=>Row|undefined){
+export function contactsByTrack(contacts:Row[],simulation_s:number,motion?:(contact:Row)=>Row|undefined){
   return Object.fromEntries(contacts.map(c=>{
     const d=c.details,m=c.reported_motion,{hail_attempted:_,...facts}=contactFacts(c);
     const recent=motion?.(c);
     return [c.track_id,{...contactGeometry(c),...facts,reported_height_ft:d?.reported_height_ft,electronic_warfare:electronicWarfare(c,false),
+      last_detection_sim_s:Number.isFinite(c.age_sim_s)&&c.age_sim_s>=0?Math.round((simulation_s-c.age_sim_s)*10)/10:undefined,
       detected_signature_count:d?.detected_signatures?.length,reported_motion:m&&{speed_knots:m.speed_knots},
       apparent_motion:motionSummary(recent?.apparent_motion),shared_report_motion:motionSummary(recent?.shared_report_motion)}];
   }));

@@ -121,7 +121,8 @@ test('intact formation receives native waypoint plans and separate immediate act
     const intersection={leg_number:3,point:{latitude_deg:4,longitude_deg:5.5}};
     await bridge.receipt({...route,stage:10,reason_code:'native_route_crosses_land',route_land_intersection:intersection});
     const detour=await nextCommand();
-    assert.equal(landReceipt?.reason_code,'native_route_crosses_land');assert.deepEqual(landReceipt?.route_land_intersection,intersection);
+    assert.equal(landReceipt?.status,'rejected');assert.equal(landReceipt?.reason,'native_route_crosses_land');
+    assert.deepEqual(landReceipt?.route_land_intersection,intersection);
     await bridge.receipt({...detour,stage:3,task_id:'route-1',reason_code:'native_route_queued'});
     const action=await nextCommand();assert.equal(action.actor_id,'wing');assert.equal(action.setting_id,'set-doctrine');assert.equal(action.setting_value,'free_air');assert.equal(action.route_legs,undefined);
     await bridge.receipt({...action,stage:8,reason_code:'native_setting_order_returned_check_observation'});

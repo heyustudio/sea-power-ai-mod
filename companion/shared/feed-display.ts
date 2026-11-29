@@ -99,3 +99,11 @@ export function reportedReceipt(row:Row){
   if(!Object.hasOwn(outcomes,row.reason_code))return row;
   const {reason_code,...rest}=row;return {...rest,event:outcomes[reason_code]};
 }
+
+const receiptStatuses=['unconfirmed','received','queued','accepted','running','applied','observed','interrupted','acknowledged','cancelled','rejected','expired'];
+export function commanderReceipt(row:Row){
+  const {command_id,task_id,simulation_s,stage,reason_code,reason,route_land_intersection,waypoint_queue,formation_route_effects}=row;
+  const status=receiptStatuses[stage]??'unconfirmed',event=outcomes[reason_code];
+  return {status,command_id,task_id,simulation_s,event,
+    reason:reason??(event===undefined?reason_code:undefined),route_land_intersection,waypoint_queue,formation_route_effects};
+}

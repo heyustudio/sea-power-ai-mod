@@ -44,7 +44,7 @@ test('assigned contact mark rejects a vanished track and keeps the receipt separ
     await bridge.receipt(receipt);await done;
     assert.equal(refused.length,3);assert.match(refused[0],/different commander/);assert.match(refused[1],/current player-side track/);assert.match(refused[2],/unavailable/);
     const [opening,result,atReceipt,unchanged,updated,identified]=received;assert.ok(opening.contacts[gone]);assert.equal(opening.own_units[0].can_mark_contact,true);
-    const {reason_code,...stamp}=receipt;
+    const stamp={status:'acknowledged',command_id:receipt.command_id,simulation_s:receipt.simulation_s};
     assert.deepEqual(result,{requested:{actor_id:actor,link_id:link,track_id:current,affiliation:'neutral'},native_receipt:{...stamp,event:'Setting sent'}});
     const before=atReceipt.contact;assert.equal(before.affiliation,'unknown');assert.deepEqual(before.history.recent_contact_receipts,[]);
     assert.equal(unchanged.contact.affiliation,'unknown');

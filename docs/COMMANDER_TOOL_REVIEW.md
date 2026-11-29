@@ -20,13 +20,13 @@ Theater hears global contact changes and batches comparable repeated air notices
 | `read_changes` | Pass the last complete report’s positive integer `snapshot_sequence` as `since`. Omit it to recover a baseline. Each conversation has its own cursor; an event-only notice is not a new baseline. |
 | `read_report` | Inspect the full current side picture, or select `actor_ids` and/or a `section` (`summary`, `movement`, `formation`, `deck`). Scoped reads leave the conversation’s full-report cursor alone. |
 | `read_fuel_range` | Pass `actor_ids` (1–16 unique aircraft or helicopter IDs from your side’s report) to inspect the stock range rings from one observation. Leaves the report cursor alone. |
-| `lookup_reference` | Read the game’s encyclopedia for nominal equipment capabilities. Use `query: { reference_id }` or `query: { name, kind? }`, with optional `section` inside `query`. |
+| `lookup_reference` | Read the game’s encyclopedia for nominal equipment capabilities. Use `query: { reference_id }` or `query: { name, kind? }`. Request the `section` you need inside `query`. |
 | `preview_engagement_range` | Read Sea Power’s stock weapon-hover envelope for an owned `actor_id`, its fitted `weapon_id`, and a live, positioned `track_id`. Compare `estimated_contact_distance_nmi` with `min_range_nmi` and `max_range_nmi`; check `limiting_factor` and `observed_simulation_s`. This is a preview, not launch authorization. |
 | `sample_terrain` | Sample a 15×15 local grid of the game’s terrain at explicit `center` coordinates. Choose `spacing_nmi` from 0.25 to 5 (default 1). Keep the whole grid below 89.5° absolute latitude. Rows run north to south, columns west to east: `.` water, `#` land, `?` unknown. Coordinates and step sizes come with the samples. |
 | `delegate_analysis` | Give a read-only worker one question. The caller continues its turn and receives the result later. The worker can use `sample_terrain` and calculate detour waypoints, but cannot issue orders. |
-| `codemode` | Run JavaScript against the current role’s tools. Analysis workers can read; commanders can also issue orders under their usual authority. |
+| `codemode` | Analysis workers use `codemode` to combine read-only calls and calculate in JavaScript. |
 
-Large results from either report tool return `report_page`. Pass `next_page` as `page_token` alone to `read_report` until `next_page` is null, concatenate the `json_fragment` strings in order, then parse. The pages describe one snapshot; starting another explicit report read replaces the unfinished read. An incomplete read never becomes the base for a delta.
+Large results from either report tool return `report_page`. Each JSON `entries` item has a `path` (object keys or zero-based array indices) and a `value`. For example, `{"path":["own_units",0],"value":{"id":"actor-2"}}` gives the first unit row. To reconstruct the report, place each value at its path; when `append_text` is true, append to the existing text at that path. Pass `next_page` as `page_token` alone to `read_report` until `next_page` is null. The pages describe one snapshot; starting another explicit report read replaces the unfinished read. An incomplete read never becomes the base for a delta.
 
 Aircraft and helicopter reports show `fuel_remaining_pct` relative to current fitted capacity. `null` means a percentage is unavailable; `fuel_unlimited: true` identifies unlimited fuel. `read_fuel_range` returns `snapshot_sequence`, `observed_simulation_s`, and `results` in requested order. Each result includes `actor_id` and `status`. When `status` is `ok`, `estimate_nmi` is a number or `"unlimited"`. A numeric estimate includes the stock return allowance when a destination is assigned and may be negative. For fixed-wing aircraft, `command_mach` and `altitude_ft` are included when available. `range_unavailable` means the current snapshot has no estimate for that actor.
 
@@ -37,6 +37,8 @@ The host uses the bundled land chart to select moving surface ships within about
 ## `contact_info` — inspect one track
 
 Pass `{ "track_id": "track-7006" }` from your side’s current plot. On success, the tool returns the contact detail and observation stamp. A removed track returns `destroyed` with its confirmation event if the event is still in the report, or `track_unavailable` otherwise. The lookup changes no order and leaves the report cursor untouched.
+
+Routine reports include `last_detection_sim_s` when the track's detection time is known. Compare it with the report's `simulation_s` for freshness. The current plotted position can be extrapolated; the timestamp identifies the detection evidence, not when the current estimate was calculated.
 
 `own_unit_destroyed` and `contact_destroyed` confirm losses of units. The bridge observes the native Destroyed flag on owned units and on unit contacts in the side plot. It removes those wrecks from the active roster or contact list. A lost fix, dormant contact, or hit without destruction is not confirmation.
 
@@ -76,7 +78,7 @@ For surface ships and submarines, the bridge samples fixed movement legs against
 | `movement_scope` | On a leader | `formation` for a leader; `unit` is the default otherwise. The host supplies the formation roster; it is not a model operand. |
 | `legs` | When planning a route | One to eight for a new route. A revision can supply `[]` to clear only unstarted legs. A running leg retained by a revision counts toward the eight-leg limit. |
 | `replace_route_id` | For revisions | Exact native route task ID from `active_tasks`. Replace unstarted owned legs while preserving the active leg, including while native steering makes that leg unsafe to release. |
-| `edit` | For a change at one waypoint | Supply `legs` and `{ "placement": "before", "leg_id": "leg-3" }`. Use `before` or `after` to insert, or `replace` to substitute legs for the named waypoint. `waypoint_queue` gives execution order, IDs, source and started state. Scenario and commander legs can be replaced; other native legs can serve as anchors. For a loop, revise the circuit with `replace_route_id`. |
+| `edit` | For a change at one waypoint | Supply `legs` and `{ "placement": "before", "leg_id": "leg-3" }`. Use `before` or `after` to insert, or `replace` to substitute legs for the named waypoint. `waypoint_queue` gives execution order, IDs, source and started state. `queued_waypoints` is the fallback coordinate list when the editable queue is unavailable. Scenario and commander legs can be replaced; other native legs can serve as anchors. For a loop, revise the circuit with `replace_route_id`. |
 | `loop` | Optional | `true` repeats two to eight absolute navigation legs after verified completion. No attacks, visual ID, relative hold, or terminal action inside a loop. |
 | `op` | Instead of `legs` | `return_to_base`, `cancel_rtb`, `return_to_station`, `refuel`, or `release_route`. These issue an order now. |
 | `tanker_id` | For immediate `refuel` | Owned compatible airborne tanker. The receiver must advertise `refuel`; `can_receive_fuel` only describes an airborne receiver's fit. |
@@ -166,7 +168,7 @@ Every action uses `action.op`, `action.actor_id`, and `action.link_id`. The othe
 | `cease_fire` | Address one unit. Clears its attack work, including attack waypoints; stops offensive jamming and laser guidance; sets Weapons Tight. |
 | `formation_cease_fire` | Address the current native leader. Applies the stock formation stop without recall or a posture change; independently maneuvering members may continue. |
 
-All operations use the unit’s advertised fit and current IDs. A cease-fire order does not direct a withdrawal course or request recovery; check the resulting activity and route before retasking. A receipt is not a launch, landing, arrival, or observed setting change.
+All operations use the unit’s advertised fit and current IDs. A cease-fire order does not direct a withdrawal course or request recovery; check the resulting activity and route before retasking. `native_receipt.status` distinguishes states such as `accepted`, `acknowledged`, `observed`, `rejected`, and `unconfirmed`. Check the next observation for launch, landing, arrival, or a setting change. For hails, use `radio_results` for each track’s outcome; check the plot for identification.
 
 **Source:** [`act` schema](../companion/host/theater.ts), [engagement variants](../companion/host/native-orders.ts).
 

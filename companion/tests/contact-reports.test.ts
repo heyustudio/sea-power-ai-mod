@@ -25,7 +25,7 @@ test('commander receives same-count track updates and never retains a position f
       simulation_s:seq,snapshot_sequence:seq,simulation_rate:1,contacts,own_units:[{actor_id:observer,position:origin,
         electronic_warfare:seq===11?ownEw:seq>11?{jammed:false}:undefined}]});
     await bridge.observation(frame(1,[plot,bearing]));
-    await bridge.observation(frame(11,[{...plot,position_estimate:{...estimate,longitude_deg:2.102}},bearing]));live.playEnabled=true;
+    await bridge.observation(frame(11,[{...plot,position_estimate:{...estimate,longitude_deg:2.102}},{...bearing,age_sim_s:4}]));live.playEnabled=true;
 
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
@@ -43,7 +43,7 @@ test('commander receives same-count track updates and never retains a position f
         case 1:await bridge.observation(frame(12,[{...bearing,age_sim_s:5},updated]));return call('contact_info',{track_id:'track-1'});
         case 2:return call('read_changes',{since:11});
         case 3:return call('read_report');
-        case 4:await bridge.observation(frame(13,[{...updated,electronic_warfare:undefined},{...bearing,track_id:'track-3'}]));return call('read_changes',{since:12});
+        case 4:await bridge.observation(frame(13,[{...updated,electronic_warfare:undefined},{...bearing,track_id:'track-3',age_sim_s:6}]));return call('read_changes',{since:12});
         case 5:return call('contact_info',{track_id:'track-2'});
         default:return fauxAssistantMessage('Read the updated plots.');
       }
@@ -56,6 +56,7 @@ test('commander receives same-count track updates and never retains a position f
     assert.deepEqual(rootView.own_units[0].electronic_warfare,{...ownEw,jam_bearing_basis:'own_sensors'});
     assert.deepEqual(rootView.contacts['track-1'].position_estimate,{...estimate,longitude_deg:2.102});
     assert.equal(rootView.contacts['track-1'].detected_signature_count,0);
+    assert.equal(rootView.contacts['track-1'].last_detection_sim_s,10);
     for(const field of ['age_sim_s','history','detections','detected_signatures','radar_echo_size','esm_signal_watts','uncertainty_radius_nmi'])assert.ok(!(field in rootView.contacts['track-1']));
     assert.ok(rootView.contacts['track-1'].apparent_motion.speed_knots>20);
     assert.deepEqual([card.status,card.track_id,card.snapshot_sequence,card.simulation_s],['ok','track-1',12,12]);
@@ -69,7 +70,7 @@ test('commander receives same-count track updates and never retains a position f
     const diff=update.battlefield_delta.state_changes.patch.contacts;
     assert.deepEqual(Object.keys(diff.patch),['track-1']);const change=diff.patch['track-1'];
     assert.equal(change.set.affiliation,'neutral');assert.equal(change.set.location_kind,'bearing_only');assert.deepEqual(change.set.bearing_sector,fan);
-    assert.deepEqual(change.remove.sort(),['apparent_motion','position_estimate']);
+    assert.deepEqual(change.remove.sort(),['apparent_motion','last_detection_sim_s','position_estimate']);
     assert.equal(change.set.detected_signature_count,1);
     assert.deepEqual(change.set.electronic_warfare,{...jammer,jamming:true});
     const unitChange=update.battlefield_delta.state_changes.patch.units.patch[observer].patch.electronic_warfare;
