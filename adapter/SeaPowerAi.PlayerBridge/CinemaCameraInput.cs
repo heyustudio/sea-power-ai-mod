@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Reflection.Emit;
 using HarmonyLib;
 using SeaPower;
+using SeaPowerAi.Adapter.Core;
 using SeapowerUI;
 using SeapowerUI.ViewModels;
 using UniRx;
@@ -14,17 +15,60 @@ namespace SeaPowerAi.PlayerBridge;
 // Guard only the stock 3D camera writers. Map input, game orders, menu input and the director toggle stay live.
 internal sealed class CinemaCameraInput
 {
+    private static readonly Type? defaultInteraction=typeof(MainGameViewModel).Assembly.GetType("SeapowerUI.ViewModels.DefaultInteractionState");
+    private static readonly Type? selectedInteraction=typeof(MainGameViewModel).Assembly.GetType("SeapowerUI.ViewModels.UnitSelectedState");
+    private static readonly MethodInfo? pushSingleSelection=selectedInteraction==null?null:
+        AccessTools.DeclaredMethod(typeof(InteractionStateManager),"PushSingleState")?.MakeGenericMethod(selectedInteraction);
     private readonly Harmony hooks=new Harmony("studio.heyu.seapower.cinema.camera-input");
     private static CinemaCameraInput? owner;
     private bool installed;
     private readonly Action beforeReplay;
     private readonly Func<bool> finishFlyby;
     private readonly CinemaLens lens;
+    private readonly CinemaSelectionIdle selectionIdle=new CinemaSelectionIdle();
+    private CompositeDisposable? selectionSubscriptions;
+    private bool publishingSelection;
     internal CinemaCameraInput(Action beforeReplay,CinemaLens lens,Func<bool> finishFlyby){this.beforeReplay=beforeReplay;this.lens=lens;this.finishFlyby=finishFlyby;}
     [ThreadStatic] internal static bool DirectorWrite;
     private static bool AllowCameraWrite()=>owner==null||DirectorWrite;
 
-    internal void Acquire(){Install();owner=this;}
+    internal void Acquire(MainGameViewModel ui){
+        Install();owner=this;
+        var subscriptions=selectionSubscriptions=new CompositeDisposable();
+        WatchSelection(ui.Map,subscriptions);
+        WatchSelection(ui.SecondMap,subscriptions);
+    }
+    private void WatchSelection(SceneMapViewModel? map,CompositeDisposable subscriptions){
+        if(map?.SelectedObject is {} selection)subscriptions.Add(selection.Skip(1).Subscribe(_=>RecordPlayerSelection()));
+    }
+    private void RecordPlayerSelection(){
+        if(!DirectorWrite&&!publishingSelection)selectionIdle.RecordSelection(Time.realtimeSinceStartupAsDouble);
+    }
+    internal void FollowSelection(MainGameViewModel ui,ObjectBase actor,NativePlayerObservationSource source,long scene,string target){
+        if(pushSingleSelection==null||!selectionIdle.CanFollow(Time.realtimeSinceStartupAsDouble))return;
+        try{
+            var selection=ui.Map?.SelectedObject;
+            if(selection==null||ReferenceEquals(selection.Value,actor)||selection.Value is Vehicle current&&ReferenceEquals(current.BaseObject,actor)||SelectionInteractionOpen(ui))return;
+            ISelectableObject candidate;
+            if(target.StartsWith("track-",StringComparison.Ordinal)){
+                if(source.CameraSubject(scene,target) is not Vehicle track||!track.Side.HasValue||!track.Class.HasValue||!ReferenceEquals(track.BaseObject,actor))return;
+                candidate=track;
+            }else candidate=MapSelection(actor);
+            // Use the stock selection stream while camera writes are guarded. This updates the
+            // bottom panel and map marker without re-entering the camera's subject switch.
+            publishingSelection=true;
+            selection.Value=candidate;
+        }catch(Exception e) when(!(e is OutOfMemoryException)){
+            // A rebuilding or closing game view cannot interrupt the camera.
+        }finally{publishingSelection=false;}
+    }
+    private static bool SelectionInteractionOpen(MainGameViewModel ui){
+        var menu=MainGameView.Instance?.ContextMenuCanvas?.ContextMenu;
+        var interaction=ui.StateManager?.CurrentState?.Value?.GetType();
+        return (menu!=null&&menu.IsOpen)||interaction==null||(interaction!=defaultInteraction&&interaction!=selectedInteraction)||
+            Input.anyKeyDown||Input.GetMouseButton(0)||Input.GetMouseButton(1)||Input.GetMouseButtonUp(0)||Input.GetMouseButtonUp(1);
+    }
+    private static ISelectableObject MapSelection(ObjectBase actor)=>(ISelectableObject?)actor.GetMapVehicle(Globals._playerTaskforce)??actor;
     private void Install(){
         if(!installed){try{
             Guard(typeof(RenderPosition),"switchToPivot","deselectObjectAndDetachCamera","detachFromPivot","detachCameraFromTarget","moveInDirection","set_FreeCamSpeedScale");
@@ -47,7 +91,11 @@ internal sealed class CinemaCameraInput
             installed=true;
         }catch{hooks.UnpatchSelf();throw;}}
     }
-    internal void Release(){if(ReferenceEquals(owner,this))owner=null;}
+    internal void Release(){
+        if(!ReferenceEquals(owner,this))return;
+        owner=null;selectionIdle.Reset();
+        selectionSubscriptions?.Dispose();selectionSubscriptions=null;
+    }
     internal void Stop(){Release();if(installed){installed=false;hooks.UnpatchSelf();}}
     private void Guard(Type type,params string[] methods){foreach(var name in methods)hooks.Patch(AccessTools.DeclaredMethod(type,name),prefix:Patch(nameof(AllowCameraWrite)));}
     private static HarmonyMethod Patch(string name)=>new HarmonyMethod(typeof(CinemaCameraInput),name);
@@ -58,19 +106,41 @@ internal sealed class CinemaCameraInput
     private static void AfterZoom(CameraBase __instance,bool __state){if(__state)__instance.IsMouseInteractionPossible=true;}
 
     private void SeparateSelection(){
-        // Stock merges DisplayedObject into the map's selection. While directing, keep the
-        // native pivot subject in its backing field and leave the UI stream to the player.
+        // Stock merges DisplayedObject into the map selection. Keep the 3D pivot subject
+        // separate so only explicit player input or FollowSelection can change the panel.
         hooks.Patch(AccessTools.DeclaredPropertyGetter(typeof(RenderPosition),"SelectedObject"),prefix:Patch(nameof(ReadCameraSubject)));
         hooks.Patch(AccessTools.DeclaredPropertySetter(typeof(RenderPosition),"SelectedObject"),transpiler:Patch(nameof(SeparateDisplayedObject)));
         hooks.Patch(AccessTools.DeclaredMethod(typeof(RenderPosition),"OnUpdate"),transpiler:Patch(nameof(SeparateDisplayedObject)));
+        hooks.Patch(AccessTools.DeclaredMethod(typeof(InteractionStateManager),"PushState"),prefix:Patch(nameof(BeforePushState)));
+
+        // The reactive stream reports changes; these input paths also catch selecting the same unit again.
+        foreach(var type in new[]{typeof(MapUnitViewModel),typeof(MapFormationViewModel)})
+            hooks.Patch(AccessTools.DeclaredPropertySetter(type,"Selected"),prefix:Patch(nameof(BeforePlayerSelection)));
+        hooks.Patch(AccessTools.DeclaredMethod(typeof(EngagementTrackViewModel),"SelectTrack"),prefix:Patch(nameof(BeforePlayerSelection)));
+        hooks.Patch(AccessTools.DeclaredMethod(AccessTools.Inner(typeof(MainGameViewModel),"<>c"),"<OnStart>b__246_1"),transpiler:Patch(nameof(SelectFromInput)));
+        hooks.Patch(AccessTools.DeclaredMethod(typeof(InputHandler),"handleMouseInputs"),transpiler:Patch(nameof(SelectFromInput)));
 
         // These stock actions also read the camera directly. Route those reads to the
-        // current player selection so a shot cannot become the target of an order.
+        // current UI selection so the camera cannot override a manual choice.
         RoutePlayerSelection(typeof(InputHandler),"OnUpdate","handleMouseInputs","handleVesselInputs","handleAircraftInputs","handleHelicopterInputs");
         RoutePlayerSelection(typeof(MapUnitViewModel),"GetContextMenuItems","CommunicationResult");
         RoutePlayerSelection(typeof(SceneMapViewModel),"EnterPatrolZoneDrawingMode","Update");
         RoutePlayerSelection(typeof(MissionEditorGameplayAnchorItem),"<get_ReturnSelectedAircraftCommand>b__46_0");
         RoutePlayerSelection(typeof(ObjectSensorViewModel),"ToggleAirSearchRadars","ToggleSurfaceSearchRadars");
+    }
+    private static bool BeforePushState(InteractionStateManager __instance,IInteractionState __0){
+        if(owner?.publishingSelection!=true||__0.GetType()!=selectedInteraction||pushSingleSelection==null)return true;
+        // Replace the previous unit state in one stock transition, without accumulating
+        // obsolete selections or briefly falling back to the default interaction.
+        pushSingleSelection.Invoke(__instance,new object[]{__0});
+        return false;
+    }
+    private static void BeforePlayerSelection()=>owner?.RecordPlayerSelection();
+    private static void SelectUnitWithoutMovingCamera(RenderPosition position,ObjectBase actor,bool smooth,bool keepRotation,bool checkLeader){
+        if(owner==null){position.switchToObject(actor,smooth,keepRotation,checkLeader);return;}
+        if(actor==null||actor.IsDestroyed||actor.IsDespawned||Globals._mainGameViewModel?.Map?.SelectedObject is not {} selection)return;
+        owner.RecordPlayerSelection();
+        selection.Value=MapSelection(actor);
     }
     private void RoutePlayerSelection(Type type,params string[] methods){foreach(var method in methods)
         hooks.Patch(AccessTools.DeclaredMethod(type,method),transpiler:Patch(nameof(ReadPlayerSelection)));}
@@ -93,6 +163,8 @@ internal sealed class CinemaCameraInput
         (AccessTools.PropertySetter(typeof(ReactiveProperty<ISelectableObject>),"Value"),nameof(PublishDisplayedObject)));
     private static IEnumerable<CodeInstruction> SeparateActiveObject(IEnumerable<CodeInstruction> instructions,MethodBase original)=>ReplaceCalls(instructions,original,
         (AccessTools.DeclaredMethod(typeof(ObjectsManager),"setActiveObject"),nameof(SetActiveObject)));
+    private static IEnumerable<CodeInstruction> SelectFromInput(IEnumerable<CodeInstruction> instructions,MethodBase original)=>ReplaceCalls(instructions,original,
+        (AccessTools.DeclaredMethod(typeof(RenderPosition),"switchToObject"),nameof(SelectUnitWithoutMovingCamera)));
     private static IEnumerable<CodeInstruction> ReadPlayerSelection(IEnumerable<CodeInstruction> instructions,MethodBase original){
         var rendered=AccessTools.DeclaredMethod(typeof(RenderPosition),"getSelectedObject");
         var selected=AccessTools.DeclaredPropertyGetter(typeof(RenderPosition),"SelectedObject");

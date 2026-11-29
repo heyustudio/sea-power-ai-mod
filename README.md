@@ -62,7 +62,7 @@ On live and Snapshot replay maps, confirmed destroyed units appear grey at their
 
 ### Watch in cinematic mode
 
-Turn on **Play → Cinematic** to give the director control of the in-game 3D camera. You can still select units and issue orders on the 2D map, regardless of the **Player commanders** setting. Director cuts leave your map selection in place. The director films your units, their weapons, and identified contacts, even if the companion is showing **Opponent**. Turn **Cinematic** off for full manual camera control, or toggle it in-game with **Ctrl+F11** (configurable in BepInEx).
+Turn on **Play → Cinematic** to give the director control of the in-game 3D camera. With **Player commanders** on, the bottom panel follows the filmed subject when it can be selected. Your own selection takes priority for 30 seconds; auto-selection also waits for open order menus and targeting interactions to finish. With **Player commanders** off, unit selection stays entirely under your control. The director films your units, their weapons, and identified contacts, even if the companion is showing **Opponent**. Turn **Cinematic** off for full manual camera control, or toggle it in-game with **Ctrl+F11** (configurable in BepInEx).
 
 ## Manage the companion
 

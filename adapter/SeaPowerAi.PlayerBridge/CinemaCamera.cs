@@ -74,8 +74,14 @@ internal sealed class CinemaCamera
         try{input.Stop();}catch(Exception e) when(!(e is OutOfMemoryException)){}
         try{native.Stop();}catch(Exception e) when(!(e is OutOfMemoryException)){}link.Close();
     }
-    public void Tick(long scene,BepInEx.Configuration.KeyboardShortcut shortcut){try{CinemaCameraInput.DirectorWrite=true;pan.Restore();Update(scene,shortcut);}catch(Exception e) when(!(e is OutOfMemoryException)){
-        yielded=epoch;Release(false);link.Report("shot",epoch,"Camera unavailable: "+e.GetType().Name);}finally{CinemaCameraInput.DirectorWrite=false;}}
+    public void Tick(long scene,BepInEx.Configuration.KeyboardShortcut shortcut,bool playerAi){
+        try{CinemaCameraInput.DirectorWrite=true;pan.Restore();Update(scene,shortcut);}catch(Exception e) when(!(e is OutOfMemoryException)){
+            yielded=epoch;Release(false);link.Report("shot",epoch,"Camera unavailable: "+e.GetType().Name);return;
+        }finally{CinemaCameraInput.DirectorWrite=false;}
+        if(held&&playerAi&&!reportedLost&&move!="wreck"&&!outcome.Shooting&&subject!=null&&!subject.IsDestroyed&&!subject.IsDespawned&&
+           Globals._mainGameViewModel is {} ui&&!ui.RollingReplayActive)
+            input.FollowSelection(ui,subject,source,scene,target);
+    }
     private void Update(long scene,BepInEx.Configuration.KeyboardShortcut shortcut){var state=link.Latest;
         if(scene!=sceneId){wrecks.Clear();listed.Clear();departures.Clear();outcome.Reset();firing.Clear();nextBacklight=0;sceneId=scene;}
         if(state==null){Release(true);epoch=-1;return;}
@@ -88,7 +94,7 @@ internal sealed class CinemaCamera
         if(!held){
             if(cam.IsOpticalViewActive)cam.UpdateOpticalViewRequest(false);
             saved=rp.getSelectedObject();savedMode=cam.CurrentMode;savedAttached=rp.IsCameraAttachedToTarget;savedPosition=rp.CurrentGeoPosition;savedDistance=cam.getDistanceToPivot();savedPitch=-cam.getCurrentCamera().getCameraPitch();savedYaw=cam.getCameraHeading();
-            framingOwner=cam;savedSmooth=cam.FollowCamSmoothRotate;savedLock=cam.FollowCamRotationLock;lens.Capture(cam);input.Acquire();held=true;pan.Acquire(cam);native.ResetLocks();native.Start();cut=-100;
+            framingOwner=cam;savedSmooth=cam.FollowCamSmoothRotate;savedLock=cam.FollowCamRotationLock;lens.Capture(cam);input.Acquire(ui);held=true;pan.Acquire(cam);native.ResetLocks();native.Start();cut=-100;
             // The director supplies the pivot angles. Stock smoothing and rotation lock can overwrite them.
             if(savedLock)cam.ToggleFollowCamRotationLock();
             if(savedSmooth)cam.SetFollowCamSmoothRotation(false);}

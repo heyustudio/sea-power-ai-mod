@@ -18,7 +18,7 @@ using Taskforce = SeaPower.Taskforce;
 namespace SeaPowerAi.PlayerBridge;
 
 /// <summary>Player and opposing-side bridge, with opt-in companion controls.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.14.0")]
+[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.14.1")]
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     // Keep in sync with companion/host/live.ts when changing the live bridge contract.
@@ -173,7 +173,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         else if (link.StopRequested) StopMain(link,"operator_stop");
         else if (now>=link.Deadline) StopMain(link,"watchdog_expired");
         if (link.StopReason!=null) {DrainStopping(link);return;}
-        if(link.Selected&&link.Cinema!=null&&cinemaShortcut!=null)link.Cinema.Tick(link.SelectedScene,cinemaShortcut.Value);
+        if(link.Selected&&link.Cinema!=null&&cinemaShortcut!=null)link.Cinema.Tick(link.SelectedScene,cinemaShortcut.Value,link.PlayerMode);
         if(link.Selected && link.TerrainMap is NativeTerrainMap map)
         {
             if(map.ReadStep() is { } mapped){link.TerrainMap=null;Interlocked.Exchange(ref link.ReferenceAnswer,mapped);}
