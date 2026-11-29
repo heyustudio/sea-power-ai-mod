@@ -4,7 +4,7 @@ import {sentMessageTitle} from './chat.ts';
 const actions:Record<string,string>={
   plan:'Plan waypoints',act:'Issue action',plan_waypoints:'Plan waypoints',take_action:'Issue action',
   read_player_report:'Read player report',read_player_changes:'Read player changes',contact_info:'Inspect contact',
-  read_report:'Read report',read_changes:'Read changes',preview_engagement_range:'Preview engagement range',sample_terrain:'Sample terrain',
+  read_report:'Read report',read_changes:'Read changes',read_fuel_range:'Read fuel range',preview_engagement_range:'Preview engagement range',sample_terrain:'Sample terrain',
   assign_group:'Assign units',release_units:'Return units to Theater',engage_contact:'Engage contact',engage_estimate:'Engage estimated position',
   assign_task_group:'Assign task group',attack_track:'Attack track',engage_track:'Engage track',
   radio_identify:'Hail contact',visual_identify:'Request visual identification',mark_contact:'Mark contact',set_unit_speed:'Set speed',

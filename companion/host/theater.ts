@@ -90,7 +90,9 @@ export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined){
   mission_areas:missionAreas(snapshot.mission_areas),
   relative_reference_ids:snapshot.own_units.map((u:Row)=>u.actor_id),
   own_units:snapshot.own_units.map((u:Row)=>{const r={id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...verticalReport(u),...deckReport(u),...silentRunningReport(u),...doctrineReport(u),...emconReport(u),...snorkelReport(u),...sensorPowerReport(u),...radarRoleReport(u),...sonarModeReport(u),...towedArrayReport(u),can_radio_identify:canRadioIdentify(u),can_mark_contact:canMarkContact(u),can_visual_identify:canVisualIdentify(u),can_cancel_action:canCancelAction(u),formation:formationReport(u),speed_knots:u.speed_knots,command_speed_knots:u.platform_controls?.command_speed_knots,position:u.position,
-      ...storeReport(u),...(u.kind===3||u.kind===4?{can_return_to_base:canReturnToBase(u),can_cancel_rtb:canCancelRtb(u),fuel_range:u.tactical_state?.fuel_range,...sonobuoyModeReport(u)}:{}),
+      ...storeReport(u),...(u.kind===3||u.kind===4?{can_return_to_base:canReturnToBase(u),can_cancel_rtb:canCancelRtb(u),
+        fuel_remaining_pct:u.tactical_state?.fuel_remaining_pct??null,
+        ...(u.tactical_state?.fuel_range?.basis==='unlimited'?{fuel_unlimited:true}:{}),...sonobuoyModeReport(u)}:{}),
        damage_state:u.tactical_state?.damage_state??'unknown',critical_effects:u.tactical_state?.critical_effects??null,
        electronic_warfare:electronicWarfare(u,true),
       air_defense_busy:u.air_defense_busy??null,resolved_auto_engagement:u.resolved_auto_engagement??null,
@@ -221,7 +223,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   }
   const reads=new ReportReads<ConversationId>();
   const readScopeKey=(s:Row)=>JSON.stringify([s.session_id,s.scene_generation,s.execution_profile_id]);
-  const inspect=defineTool({name:'read_report',description:'Inspect your side. Select actor_ids and/or a section for a scoped read without moving your report cursor. With no arguments a complete read resets your cursor. For report_page, continue with page_token alone until next_page is null; concatenate json_fragment strings before parsing. Pages share one observation. Aircraft recovery_margin already budgets fuel for recovery.',parameters:reportToolArgs,replay:'safe',
+  const inspect=defineTool({name:'read_report',description:'Inspect your side. Select actor_ids and/or a section for a scoped read without moving your report cursor. With no arguments a complete read resets your cursor. For report_page, continue with page_token alone until next_page is null; concatenate json_fragment strings before parsing. Pages share one observation.',parameters:reportToolArgs,replay:'safe',
     execute:({actor_ids,section,page_token},api)=>withLease(async epoch=>{const id=api.conversationId,{all,name,worker}=await readScope(id);requirePlay(epoch);const s=fresh(),key=readScopeKey(s);
       let packet:Row;
       if(page_token){if(actor_ids||section)throw Error('Use page_token alone');packet=reads.next(id,key,page_token);}
@@ -246,6 +248,18 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
        const card={track_id,snapshot_sequence:s.snapshot_sequence,simulation_s:s.simulation_s,
          ...(c?{status:'ok',contact:contactInfo(c,live.contactHistory.read(s,c))}:loss?{status:'destroyed',event:loss}:{status:'track_unavailable'})};
       if(!worker)record('agent_tool','contact_info',{result:card},name);return result(card);}});
+  const fuelRange=defineTool({name:'read_fuel_range',description:'Read the estimated range for airborne units at current speed, altitude and loadout, with return allowance already deducted.',
+    parameters:obj({actor_ids:arr(reportedId('Aircraft or helicopter ID from the current side report.'),{minItems:1,maxItems:16,uniqueItems:true})}),replay:'safe',
+    execute:async({actor_ids},api)=>{const {name,worker}=await readScope(api.conversationId),s=fresh();
+      const results=actor_ids.map(actor_id=>{
+        const unit=s.own_units.find((u:Row)=>u.actor_id===actor_id&&(u.kind===3||u.kind===4));
+        const range=unit?.tactical_state?.fuel_range,height=unit?.tactical_state?.height_m;
+        if(!range)return {actor_id,status:'range_unavailable'};
+        return {actor_id,status:'ok',estimate_nmi:range.basis==='unlimited'?'unlimited':range.estimate_nmi,command_mach:range.command_mach,
+          ...(unit.kind===3&&range.basis!=='unlimited'&&Number.isFinite(height)?{altitude_ft:Math.round(height*3.28084)}:{})};
+      });
+      const card={snapshot_sequence:s.snapshot_sequence,observed_simulation_s:s.simulation_s,results};
+      if(!worker)record('agent_tool','read_fuel_range',{result:card},name);return result(card);}});
   const lookupReference=defineTool({name:'lookup_reference',description:'Read one definition from Sea Power’s resolved in-game encyclopedia. In query, pass reference_id or an exact game name (optionally kind). Omit section for all available sections. For ambiguous names, choose a returned reference_id.',parameters:referenceToolArgs,replay:'safe',
     execute:async({query},api)=>{const epoch=live.playEpoch,{name,worker}=await readScope(api.conversationId);requirePlay(epoch);const card=await live.referenceLookup(session,query)??{status:'reference_unavailable'};requirePlay(epoch);
        if(!worker)record('agent_tool','lookup_reference',{args:query,result:card},name);return result(card);}});
@@ -342,7 +356,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   }});
   const registry=createRegistry();
   const rangeAvailable=live.profile?.native_settings?.some((s:Row)=>s.code==='engagement_range'&&s.known===true&&s.value==='native-hover-v1');
-  const readTools=defineExtension({name:'player-read',tools:[inspect,changes,inspectContact,lookupReference,...(rangeAvailable?[engagementRange]:[]),terrainMap]});registry.install(readTools);
+  const readTools=defineExtension({name:'player-read',tools:[inspect,changes,inspectContact,fuelRange,lookupReference,...(rangeAvailable?[engagementRange]:[]),terrainMap]});registry.install(readTools);
   const editFormation=defineTool({name:'formation',description:'Inspect or edit one native formation. inspect reads one member’s assigned station, or the leader’s whole formation, without changing orders or the report cursor. change_station edits an eligible ship follower using its reported bearing_frame: heading rotates with the leader; chart stays fixed on the map. reform uses the flight leader’s advertised pattern and spacing choices. native_receipt.formation_route_effects identifies observed removals. Check inspect for the new assignment and on_station. Use plan to maneuver temporarily or return to an assigned station.',parameters:formationToolArgs,replay:'unsafe',execute:async({action:a},api)=>{
     if(a.op==='inspect')return withLease(async()=>{
       const {name}=await readScope(api.conversationId),view=inspectFormation(fresh(),a.actor_id);

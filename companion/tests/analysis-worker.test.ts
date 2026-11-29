@@ -43,7 +43,7 @@ test('both commanders can keep taking turns while read-only analysis runs past t
         const output=tool?.content.flatMap(b=>b.type==='text'?[b.text]:[]).join('')??'';
         if(text.startsWith('Worker question ')){
           assert.equal(model.id,defaults.subagents.model);
-           assert.deepEqual(tools,['codemode','contact_info','lookup_reference','read_changes','read_report','sample_terrain']);
+           assert.deepEqual(tools,['codemode','contact_info','lookup_reference','read_changes','read_fuel_range','read_report','sample_terrain']);
           await hold;
           if(!tool)return call('codemode',{code:"const r = JSON.parse(await tools.read_report({})); return r.snapshot_sequence * 7;"});
           assert.equal(tool.isError,false,output);

@@ -569,12 +569,17 @@ public static class ContractValidation
                         !Point(terrain.Intersection) || terrain.ObservedSimulationSeconds is not double observed || !Finite(observed),
                     "clear" or "unknown"=>terrain.DistanceNauticalMiles!=null || terrain.Intersection!=null || terrain.ObservedSimulationSeconds!=null,
                     _=>true}))) return "invalid_course_terrain";
+            if (unit.TacticalState?.FuelRemainingPercent is double fuelPercent &&
+                (unit.Kind is not (UnitKind.Aircraft or UnitKind.Helicopter) || !Finite(fuelPercent) || fuelPercent is <0 or >100 ||
+                    unit.TacticalState.FuelRange?.Basis=="unlimited")) return "invalid_aircraft_fuel_percent";
             if (unit.TacticalState?.FuelRange is AircraftFuelRange fuel &&
                 (unit.Kind is not (UnitKind.Aircraft or UnitKind.Helicopter) || fuel.ExtensionData!=null || (fuel.Basis switch {
                     "unlimited"=>fuel.EstimateNauticalMiles!=null,
                     "remaining_range" or "recovery_margin"=>fuel.EstimateNauticalMiles is not double estimate || !Finite(estimate) ||
                         (fuel.Basis=="remaining_range" && estimate<0),
-                    _=>true}))) return "invalid_aircraft_fuel_range";
+                    _=>true}) ||
+                    (fuel.CommandMach is double mach && (unit.Kind!=UnitKind.Aircraft || fuel.Basis=="unlimited" || !Finite(mach) || mach<0))))
+                return "invalid_aircraft_fuel_range";
             if (unit.TacticalState?.DamageState is string damage && damage is not ("undamaged" or "light" or "moderate" or "severe" or "critical" or "destroyed" or "unknown")) return "invalid_damage_state";
             if (unit.TacticalState?.CriticalEffects is string[] effects && (effects.Length>3 ||
                 Array.Exists(effects,e=>e is not ("immobile" or "sinking" or "severe_fire")))) return "invalid_critical_effects";
