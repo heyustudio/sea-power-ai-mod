@@ -1,8 +1,15 @@
 import type {Row} from './replay.ts';
 
-export type PromptPlacement='queued'|'placed'|'not placed';
+export type MessageMode='queue'|'steer';
+export type PromptPlacement='queued'|'placed'|'not placed'|'superseded';
 export type ChatLine={event:'agent_prompt'|'agent_prompt_status'|'agent_tool'|'agent_partial'|'agent_reply'|'agent_failure'|'agent_status';thread:string;session:string;simulation_s:number;text:string;data?:Row;feed_id?:string};
 export const chatActorLabel=(name:string)=>name==='Operator'?'Player':name;
+
+export function messageStatus(data:Row|undefined,status?:string,supersededBy?:number){
+  if(!data?.mode||!status||status==='not yet submitted')return status;
+  const state=status==='superseded'?`superseded before delivery${supersededBy?` by #${supersededBy}`:''}`:status;
+  return `${data.mode==='steer'?'Steer':'Queue'} #${data.submission} · ${state}${data.replaces_submission?` · replaces #${data.replaces_submission}`:''}`;
+}
 
 export function sentMessageTitle(row:Row){
   if(row.event==='agent_tool'&&row.text==='send_message'&&typeof row.thread==='string'&&typeof row.data?.to==='string')
@@ -81,7 +88,7 @@ export function updateChat(lines:ChatLine[],line:ChatLine,limit=100):ChatLine[]{
   if(line.event==='agent_prompt_status'){
     const submission=line.data?.submission,index=lines.findIndex(x=>x.event==='agent_prompt'&&x.session===line.session&&x.thread===line.thread&&submission!=null&&x.data?.submission===submission);
     if(index<0)return lines; // The prompt may already be outside the live history window.
-    const next=lines.slice(),prompt=lines[index];next[index]={...prompt,data:{...prompt.data,placement:line.data?.placement}};return next;
+    const next=lines.slice(),prompt=lines[index];next[index]={...prompt,data:{...prompt.data,...line.data}};return next;
   }
   if(line.data?.submission!=null&&(line.event==='agent_partial'||line.event==='agent_reply'||line.event==='agent_failure')){
     const index=lines.findIndex(x=>x.event==='agent_partial'&&x.session===line.session&&x.thread===line.thread&&x.data?.submission===line.data!.submission);

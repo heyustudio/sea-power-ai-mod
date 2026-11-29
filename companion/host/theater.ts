@@ -35,6 +35,7 @@ import {actorId,reportedId,trackId,unitArgs,withInputChecks} from './tool-inputs
 import {analysisPolicy,openingMarker,reviewPrompt,taskPolicy,theaterPolicy} from './commander-prompts.ts';
 import {analysisJobs,workerOwner} from './analysis-worker.ts';
 import {ReviewClock} from './review-clock.ts';
+import {admitMessage,outstandingMessages,pendingMessages,ReplacementError,type MessageOptions,type OutgoingMessage} from './message-inbox.ts';
 import {isThreatWarning,MissionEvents,reportedObjectiveState,type MissionEvent} from './mission-events.ts';
 import {canOrderRefuel,waypointToolArgs,nativeWaypointOptions,routeCommand} from './native-route.ts';
 import type {Settings} from '../shared/settings.ts';
@@ -134,7 +135,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   }
   const clock=new ReviewClock(),inFlight=new Map<ConversationId,number>(),missionEvents=new MissionEvents(),eventCursors=new Map<ConversationId,number>();let stopped=false,dispatching=false;
   let playRun=withCancel(ctx),quiescing:Promise<void>|undefined,pauseFailed=false;
-  const admitting=new Set<Promise<Submission>>();
+  const admitting=new Set<Promise<unknown>>();
   const playing=(epoch=live.playEpoch)=>!stopped&&!quiescing&&!pauseFailed&&live.playEnabled&&epoch===live.playEpoch&&live.state.session===session&&live.snapshot?.session_id===link;
   function requirePlay(epoch:number){if(!playing(epoch))throw Error('AI Commander is off or changing mode');return playRun.context;}
   function customInstructions(key:keyof Settings){
@@ -185,6 +186,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       }finally{await watch?.stop();}
       if(stopped)return;
       // A fast settlement can outrun the live-doc watch. A terminal input with an entry was placed.
+      if(final.status==='unanswered'&&final.reason==='superseded')return; // Replacement records both IDs; this is not a failed turn.
       if(final.type==='input')finishPlacement(final.entry!=null?'placed':'not placed');
       if(final.status!=='done'||final.type!=='input'){record('agent_failure',`Turn ended: ${final.status==='unanswered'?final.reason:final.status}`,meta(),thread);return;}
       const answer=await c.commit(tx=>tx.entry(AssistantEntry,final.answer),ctx);
@@ -195,7 +197,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     }catch{if(!stopped)record('agent_failure','Turn interrupted',meta(),thread);}
     finally{finished?.();settleTurn(c.id);}
   }
-  async function deliver(c:Conversation,thread:string,text:string,id:string,sender:string,epoch:number,details?:{triggers?:MissionEvent[];scheduled?:boolean;placed?:()=>void;recover?:boolean}){
+  async function deliver(c:Conversation,thread:string,text:string,id:string,sender:string,epoch:number,details?:{triggers?:MissionEvent[];scheduled?:boolean;placed?:()=>void;recover?:boolean;message?:OutgoingMessage}){
     const context=requirePlay(epoch);fresh();
     const warnings=details?.triggers?.filter(isThreatWarning)??[];
     const priority=warnings.length?Symbol():undefined;
@@ -207,15 +209,22 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     };
     inFlight.set(c.id,(inFlight.get(c.id)??0)+1);
     try{
-      const admissionPending=c.submit({type:'input',requestId:id,content:text,whenBusy:details?.recover||priority?'steer':'followUp'},context);
+      const message=details?.message;
+      const admissionPending=message?admitMessage(harness,c,id,text,sender,fresh().simulation_s,message,context):
+        c.submit({type:'input',requestId:id,content:text,whenBusy:details?.recover||priority?'steer':'followUp'},context).then(submitted=>({submitted,duplicate:false}));
       admitting.add(admissionPending);
-      let submitted:Submission;try{submitted=await admissionPending;}finally{admitting.delete(admissionPending);}
+      let accepted;try{accepted=await admissionPending;}finally{admitting.delete(admissionPending);}
+      const {submitted,duplicate}=accepted;
       const admission=await submitted.status(ctx);
-      const placement:PromptPlacement=admission.status==='queued'?'queued':admission.type==='input'&&admission.entry!=null?'placed':'not placed';
+      const placement:PromptPlacement=admission.status==='queued'?'queued':admission.entry!=null?'placed':admission.status==='unanswered'&&admission.reason==='superseded'?'superseded':'not placed';
+      const delivery=message?{mode:message.mode,replaces_submission:message.replaces_submission}:{};
+      const receipt={submitted_to:thread,submission:submitted.id,placement,...delivery};
+      if(duplicate){settleTurn(c.id);return receipt;}
       if(placement==='placed')placed();
-      const config=settings[c.id===root.id?'theater':'subagents'];record('agent_prompt',text,{sender,submission:submitted.id,placement,model:config.model,effort:config.effort,
+      if(message?.replaces_submission!==undefined)record('agent_prompt_status','',{submission:message.replaces_submission,placement:'superseded',superseded_by:submitted.id},thread);
+      const config=settings[c.id===root.id?'theater':'subagents'];record('agent_prompt',text,{sender,submission:submitted.id,placement,...delivery,...(message?.senderId==='operator'?{player_message:true}:{}),model:config.model,effort:config.effort,
         ...(priority?{priority:'urgent'}:{}),...(details?.scheduled?{review_interval_wall_s:config.reviewIntervalSeconds}:{}),...(details?.triggers?{triggering_events:details.triggers}:{})},thread);
-      void relayReply(c,thread,submitted,config.model,placement,epoch,placed,release);return submitted.id;
+      void relayReply(c,thread,submitted,config.model,placement,epoch,placed,release);return receipt;
     }catch(e){release();settleTurn(c.id);throw e;}
   }
   function sharedReport(s:Row,all:Assignment[]){
@@ -233,13 +242,21 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
        assignments:Object.fromEntries(all.map(({name,actors,order})=>[name,{actors,order}])),play_enabled:live.playEnabled,command_rate_limit:live.commandRateLimit,unconfirmed_orders:live.unconfirmedOrders()};
   }
   const reads=new ReportReads<ConversationId>();
+  async function outbound(id:ConversationId,context=ctx,all?:Assignment[]){
+    const recipients=id===root.id?(all??await current()):[{id:root.id,name:'Theater'}];
+    return pendingMessages(harness,id,recipients,context);
+  }
   const readScopeKey=(s:Row)=>JSON.stringify([s.session_id,s.scene_generation,s.execution_profile_id]);
   const inspect=defineTool({name:'read_report',description:'Inspect your side. Select actor_ids and/or a section for a scoped read without moving your report cursor. A complete unscoped read resets your cursor. In report_page, each entry gives a value at path (keys or zero-based indices). If append_text is true, append to that field. Continue with page_token alone until next_page is null.',parameters:reportToolArgs,replay:'safe',
     execute:({actor_ids,section,page_token},api)=>withLease(async epoch=>{const id=api.conversationId,{all,name,worker}=await readScope(id);requirePlay(epoch);const s=fresh(),key=readScopeKey(s);
       let packet:Row;
       if(page_token){if(actor_ids||section)throw Error('Use page_token alone');packet=reads.next(id,key,page_token);}
-      else{const shared=sharedReport(s,all);packet=actor_ids||section?reads.start(id,key,s,scopedReport(shared,actor_ids,section)):
-        reads.start(id,key,s,shared,prepareReport(id,s,all,undefined,shared).placed);}
+      else{const shared=sharedReport(s,all);
+        if(actor_ids||section)packet=reads.start(id,key,s,scopedReport(shared,actor_ids,section));
+        else{
+          const pending=worker?[]:await outbound(id,ctx,all);
+          packet=reads.start(id,key,s,pending.length?{...shared,pending_messages:pending}:shared,prepareReport(id,s,all,undefined,shared).placed);
+        }}
        if(!worker)record('agent_tool','read_report',{result:packet},name);return result(packet);})});
   const cursors=new Map<ConversationId,ReportCursor>();
   function prepareReport(id:ConversationId,s:Row,all:Assignment[],since?:number,report=sharedReport(s,all)){
@@ -307,18 +324,22 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       record('agent_tool',tool,{...response,actor_name:dispatch.actorName},dispatch.name);return result({...response,native_receipt:commanderReceipt(native_receipt)});
     }
   }
-  const message=defineTool({name:'send_message',description:'Deliver a message between Theater and a task commander.',parameters:obj({to:str({pattern:'\\S',description:'For Theater, the exact task group name from assignments. For a task commander, Theater.'}),
-    text:str({pattern:'\\S',description:'Message to deliver.'})}),replay:'unsafe',execute:async({to,text},api)=>{
-    const epoch=live.playEpoch;requirePlay(epoch);
+  const message=defineTool({name:'send_message',description:'Message the recipient when they need to act, decide, or adjust a commitment. Skip shared plot summaries, unchanged status, and acknowledgments alone. Check your pending messages before repeating a request or directive.',parameters:obj({to:str({pattern:'\\S',description:'For Theater, the exact task group name from assignments. For a task commander, Theater.'}),
+    text:str({pattern:'\\S',description:'Message to deliver.'}),mode:opt(oneOf(['queue','steer'],{description:'Steer to change the next decision after the current tool round (default to a task). Queue to wait for the current answer (default to Theater). Both start an idle recipient.'})),
+    replaces_submission:opt(num({minimum:1,maximum:Number.MAX_SAFE_INTEGER,multipleOf:1,description:'If this replaces an obsolete pending message, supply its submission ID. Only your queued message to the same recipient can be replaced.'}))}),replay:'unsafe',execute:({to,text,mode,replaces_submission},api)=>withLease(async epoch=>{
     const {name,all}=await scope(api.conversationId);
     if(api.conversationId!==root.id&&to!=='Theater')throw Error('Task commanders can message Theater only');
     const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;
     if(!target||target===api.conversationId)throw Error('Unknown or self recipient');
     const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');
-    const ticket=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name,epoch);
-    record('agent_tool','send_message',{to,submission:ticket,message:text},name);
-    return result({submitted_to:to,submission:ticket});
-  }});
+    const deliveryMode=mode??(api.conversationId===root.id?'steer':'queue');
+    const receipt=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name,epoch,{message:{senderId:api.conversationId,mode:deliveryMode,replaces_submission}});
+    record('agent_tool','send_message',{to,message:text,...receipt},name);
+    return result(receipt);
+  }).catch(error=>{
+    if(error instanceof ReplacementError)return result({status:error.status,reason:error.message,replaces_submission});
+    throw error;
+  })});
   const plan=defineTool({name:'plan',description:'Queue or revise a native route with legs, or issue an immediate movement order with op. Use waypoint_queue for edit anchors. For a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>assignedOrder(api.conversationId,'plan',a,name=>{
     const s=fresh();
     if(a.op){
@@ -487,13 +508,20 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   function forgetRequest(id:ConversationId){const w=watches.get(id);if(w){clearTimeout(w.late);w.stop.abort();watches.delete(id);}episodes.delete(id);}
   function clearRequests(){for(const id of watches.keys())forgetRequest(id);episodes.clear();}
   const requestHealth=defineExtension({name:'commander-request-health',hooks:[hook(GenerationTask,{
-    beforeRequest:async(_,api)=>{
+    beforeRequest:async({messages},api,context)=>{
       const id=api.conversationId,epoch=live.playEpoch,name=await requester(id);if(!name||!playing(epoch))return;
       const s=fresh(),episode=episodes.get(id)??{failures:0,delayed:false};episodes.set(id,episode);
       const w:RequestWatch={name,epoch,scene:s.scene_generation,simulation_s:s.simulation_s,started:performance.now(),stop:new AbortController(),late:setTimeout(()=>{
         if(watches.get(id)!==w||!playing(epoch)||episode.delayed)return;episode.delayed=true;
         record('agent_status','Waiting for model response',{state:'delayed',attempt:episode.failures+1,source_simulation_s:w.simulation_s,wall_elapsed_ms:Math.round(performance.now()-w.started)},name);
-      },timing.delayedMs)};watches.set(id,w);return undefined;
+      },timing.delayedMs)};watches.set(id,w);
+      const pending=await outbound(id,context);
+      if(!pending.length)return;
+      // Request-local status: never write previews back into the transcript or split a tool round.
+      const index=messages.findLastIndex(m=>m.role==='user');
+      const at=index<0?messages.length:index;
+      const overflow=pending.length>8?` (${pending.length} total; read_report for the full list)`:'';
+      return {messages:[...messages.slice(0,at),{role:'user',timestamp:Date.now(),content:`Your pending outbound messages${overflow}\n${JSON.stringify(pending.slice(0,8))}`},...messages.slice(at)]};
     },
     afterResponse:async(message,api,context)=>{
       const id=api.conversationId,w=watches.get(id),episode=episodes.get(id);if(!w||!episode)return;clearTimeout(w.late);
@@ -619,7 +647,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   // Pi's default parks queued follow-ups after a failed run. A parked submission
   // still counts as in flight here, so the review clock can't wake the conversation.
   harness=await Harness.open(await openNodeSqliteStorage(join(data,'matches',session+'.sqlite')),{models:withModelDeadline(models,timing.deadlineMs),registry,
-    settings:{afterFailedRun:'continue',retry:{enabled:false},stream:{maxRetries:0}}},ctx);
+    settings:{steeringMode:'all',afterFailedRun:'continue',retry:{enabled:false},stream:{maxRetries:0}}},ctx);
   try{
     root=await harness.root(ctx,{agent:{...role('theater',theaterInstructions),extensions:theaterExtensions}});
     // Rebuild each role from its frozen settings, preserving the original mission opening.
@@ -722,6 +750,14 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         if(tickAgain){tickAgain=false;requestTick();}
       }
     }
+    // Collect pending/placed messages before a snapshot listener can start another run.
+    const resumed=[];
+    if(playing(openingEpoch))for(const group of [{id:root.id,name:'Theater'},...await current()]){
+      const c=await harness.conversation(group.id,ctx);if(!c)continue;
+      for(const item of await outstandingMessages(c,ctx)){
+        const submitted=await harness.submission(item.id,ctx);if(submitted)resumed.push({c,thread:group.name,submitted,placed:item.placed});
+      }
+    }
     const onSnapshot=(s:Row)=>{if(stopped||live.state.session!==session||s.session_id!==link)return;const epoch=live.playEpoch;missionEvents.observe(s,live.playEnabled);
       if(!playing(epoch))return;
       if(live.compressionHeld){clock.reset();return;} // Review once with a fresh report when the rate is lowered, not once per missed interval.
@@ -730,8 +766,15 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       (f.stage===7||f.reason_code==='native_route_finished_not_effect_proof'))missionEvents.routeOutcome(f,f.simulation_s??live.snapshot?.simulation_s??0);};
     live.on('receipt',onReceipt);
     live.on('play_mode',onPlayMode);
-    if(openingEpoch!==live.playEpoch)quiesce();else if(live.playEnabled)harness.resume();
+    if(openingEpoch!==live.playEpoch)quiesce();else if(live.playEnabled){
+      for(const {c,thread,submitted,placed} of resumed){
+        if(placed)record('agent_prompt_status','',{submission:submitted.id,placement:'placed'},thread);
+        inFlight.set(c.id,(inFlight.get(c.id)??0)+1);
+        void relayReply(c,thread,submitted,settings[c.id===root.id?'theater':'subagents'].model,placed?'placed':'queued',openingEpoch);
+      }
+      harness.resume();
+    }
     return {close:async()=>{stopped=true;clearRequests();playRun.cancel();live.off('play_mode',onPlayMode);live.off('snapshot',onSnapshot);live.off('receipt',onReceipt);try{await harness.close(ctx);}finally{await sandbox.close();}},
-      send:(text:string,id:string)=>deliver(root,'Theater',text,id,'Operator',live.playEpoch)};
+      send:(text:string,id:string,options:MessageOptions={})=>withLease(epoch=>deliver(root,'Theater',text,id,'Operator',epoch,{message:{...options,senderId:'operator',mode:options.mode??'steer'}}))};
   }catch(e){await harness.close(ctx);await sandbox.close();throw e;}
 }

@@ -1,7 +1,7 @@
 // Recorded data is never a source of live agent knowledge. Keep archive formats at this boundary.
 import {ownedDomain,reportedDomain,sideAffiliation,sideColors,snapshotAffiliation,weaponDomain,type Domain,type Affiliation} from './ntds.ts';
 import type {CommanderSide} from './settings.ts';
-import {chatActorLabel,chatMessage,peerMessageKey,promptKey,receivedPeerText,replyTitle,structuredPrompt,type ChatMessage,type PromptPlacement} from './chat.ts';
+import {chatActorLabel,chatMessage,peerMessageKey,promptKey,replyTitle,structuredPrompt,type ChatMessage,type PromptPlacement} from './chat.ts';
 import {activityCounts,orderAction,orderSummary,orderTitle,receiptLabel,toolTitle,type ActivityCount} from './feed-display.ts';
 import {ownershipUpdate,type Ownership} from './ownership.ts';
 import {ContactMotionHistory,displayContactMotion,estimatedContactMotions,type DisplayMotion} from './contact-motion.ts';
@@ -14,10 +14,10 @@ export type Coord = [number, number];
 type TrackDetails=DisplayMotion & {classLabel?:string;heightFt?:number;activity?:string;damage?:string;effects?:string[];ageS?:number};
 export type Plot = { id: string; label: string; position?: Coord; color: string; kind: string; domain:Domain; affiliation:Affiliation; heading?: number; marker?:'dot'; commandShip?:boolean;
   actorId?:string;identity?:string;dimmed?:boolean;destroyedAt?:number;details?:TrackDetails;electronicWarfare?:ElectronicWarfare;route?: Coord[]; bearing?: { origin: Coord; degrees: number; halfWidthDeg?:number; displayRangeNmi?:number }; ellipse?: { major: number; minor: number; angle: number } };
-type PlacementChange={time:number;placement:PromptPlacement};
+type PlacementChange={time:number;placement:PromptPlacement;superseded_by?:number};
 export type OrderUpdate={time:number;label:string;offset:number;length:number};
 export type Mark = { time: number; scene: number; label: string; kind: string; offset: number; length: number; thread: string; preview?:string; peerText?:string;
-  placements?:PlacementChange[];updates?:OrderUpdate[];message?:ChatMessage;activity?:ActivityCount[];peerKey?:string };
+  placements?:PlacementChange[];delivery?:{mode:string;submission:number;replaces_submission?:number};updates?:OrderUpdate[];message?:ChatMessage;activity?:ActivityCount[];peerKey?:string };
 export type Snapshot = Pick<Mark, 'time'|'scene'|'offset'|'length'> & {motions?:Record<string,DisplayMotion>};
 type RecordedMission=MissionBriefing & {title?:string};
 export type Trace = { snapshots: Snapshot[]; marks: Mark[]; ownership:{time:number;scene:number;owners:Ownership}[]; clocks:Record<number,ClockChange[]>; missions:Record<number,RecordedMission>; losses:Record<number,SnapshotLoss[]>; skipped: number; end: number; scenes: number[]; side?:CommanderSide };
@@ -67,7 +67,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
   const missions:Trace['missions']={},briefed=new Set<number>();let nextMission:RecordedMission|undefined;
   const prompts=new Map<string,Mark>();
   const senders=new Map<string,string>(),replies=new Map<Mark,string>();
-  const peerPrompts=new Map<string,string>(),peerReceipts=new Map<Mark,string>();
+  const peerPrompts=new Map<string,Mark>(),peerReceipts=new Map<Mark,string>();
   const orders=new Map<string,Mark>(),receipts=new Map<Mark,{key:string;label:string}>(),toolOrders=new Map<Mark,string>();
   let actors=new Map<string,string>(),contacts=new Map<string,string>();
   const motion=new ContactMotionHistory();
@@ -146,10 +146,13 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
       }
       const peerId=peerMessageKey(row),peer=peerId&&JSON.stringify([scene,peerId]);
       if(peer)mark.peerKey=peer;
-      if(peer&&kind==='agent_prompt')peerPrompts.set(peer,receivedPeerText(row));
+      if(peer&&kind==='agent_prompt')peerPrompts.set(peer,mark);
+      if((kind==='agent_prompt'||kind==='agent_tool'&&row.text==='send_message')&&['queue','steer'].includes(row.data?.mode))
+        mark.delivery={mode:row.data.mode,submission:row.data.submission,replaces_submission:row.data.replaces_submission};
       if(kind==='agent_tool'&&row.text==='send_message'){
         if(typeof row.data?.message==='string')mark.peerText=row.data.message;
-        else if(peer)peerReceipts.set(mark,peer);
+        if(mark.delivery&&(row.data?.placement==='queued'||row.data?.placement==='placed'))mark.placements=[{time,placement:row.data.placement}];
+        if(peer)peerReceipts.set(mark,peer);
       }
       if(kind==='agent_prompt'||kind==='agent_prompt_status'){
         const key=promptKey(row),status=row.data?.placement;
@@ -158,8 +161,8 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
           prompts.set(key,mark);
           if(typeof row.data?.sender==='string'&&row.data.sender.trim())senders.set(key,row.data.sender);
         }
-        if(prompt&&(status==='queued'||status==='placed'||status==='not placed')){
-          (prompt.placements??=[]).push({time,placement:status});
+        if(prompt&&(status==='queued'||status==='placed'||status==='not placed'||status==='superseded')){
+          (prompt.placements??=[]).push({time,placement:status,...(row.data?.superseded_by?{superseded_by:row.data.superseded_by}:{})});
           if(kind==='agent_prompt_status')continue; // An update belongs to its original row.
         }
       }
@@ -167,7 +170,13 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
     }
   }
   if (!snapshots.length && !marks.some(m => /terra_request|review_input|agent_|command/.test(m.kind))) throw Error('No supported trace records.');
-  for(const [mark,key] of peerReceipts)mark.peerText=peerPrompts.get(key);
+  for(const [mark,key] of peerReceipts){
+    const prompt=peerPrompts.get(key);mark.peerText??=prompt?.message?.text;
+    if(mark.delivery&&prompt?.placements?.length){
+      const initial=mark.placements?.[0];
+      mark.placements=initial&&initial.time<prompt.placements[0].time?[initial,...prompt.placements]:prompt.placements;
+    }
+  }
   for(const [mark,key] of replies)mark.label=replyTitle(mark.thread,senders.get(key));
   // Keep the dispatch and tool result inspectable, but count their shared action once per summary.
   for(const [mark,key] of toolOrders){

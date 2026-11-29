@@ -123,6 +123,15 @@ test('only the exact sender echo is hidden in the combined feed; both records re
   assert.deepEqual(await original(blob,marks.at(-1)!),incoming);
 });
 
+test('a sender receipt retains its recorded placement even across a gap in recipient history',async()=>{
+  const receipt={event:'agent_tool',session:'s',thread:'Theater',text:'send_message',simulation_s:2,data:{to:'Survey',submission:4,mode:'steer',placement:'queued',message:'Inspect the harbor.'}};
+  const prompt={event:'agent_prompt',session:'s',thread:'Survey',text:'From Theater: Inspect the harbor.',simulation_s:3,data:{sender:'Theater',submission:4,mode:'steer',placement:'placed'}};
+  for(const rows of [[receipt],[receipt,prompt]]){
+    const {marks}=await indexTrace(new Blob(rows.map(row=>JSON.stringify(row)+'\n')));
+    assert.equal(promptPlacementAt(marks[0],2),'queued');assert.equal(promptPlacementAt(marks[0],3),rows.length===2?'placed':'queued');
+  }
+});
+
 test('reply titles reverse the matching prompt without inventing a recipient for automatic reviews',async()=>{
   const prompt={event:'agent_prompt',session:'s',thread:'Survey',text:'Check the harbor.',simulation_s:1,data:{submission:5,sender:'Theater'}};
   const reply={...prompt,event:'agent_reply',text:'Harbor checked.',simulation_s:3,data:{submission:5}};

@@ -56,7 +56,7 @@ test('a timeout places one fresh review with a queued directive; other roles and
   const theater=await openTheater(live,dir,models,defaults,'fixture',()=>0,{deadlineMs:4000,delayedMs:10,backoffMs:10});
   try{
     await theater.send('Survey and adjust speed.','begin');await started;await seen(l=>l.thread==='Survey'&&l.event==='agent_reply');
-    await theater.send('Keep the original route.','queued');
+    await theater.send('Keep the original route.','queued',{mode:'queue'});
     frame(20,1,[{kind:'own_unit_destroyed',actor_id:'B',sequence:1,simulation_s:18},...Array.from({length:135},(_,i)=>({sequence:i+2,simulation_s:19,kind:'own_unit_hit',actor_id:'A'}))]);
     await seen(l=>l.thread==='Survey'&&l.event==='agent_reply'&&l.simulation_s===20);
     frame(21,0);release();await seen(l=>l.data?.state==='timed_out');

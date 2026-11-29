@@ -281,8 +281,8 @@ test('a failed turn drains queued follow-ups and does not stall automatic review
     live.on('chat',listen);
   });
   const theater=await openTheater(live,dir,models,defaults,session,()=>0);try{
-    const first=await theater.send('First input','first');await started;
-    const second=await theater.send('Queued follow-up','follow-up');
+    const {submission:first}=await theater.send('First input','first');await started;
+    const {submission:second}=await theater.send('Queued follow-up','follow-up',{mode:'queue'});
     assert.equal(live.chat.find(l=>l.data?.submission===second)?.data?.placement,'queued');
     const failed=next('agent_failure'),followUp=next('agent_reply');release();
     assert.equal((await failed).data?.submission,first);assert.equal((await followUp).data?.submission,second);
@@ -439,7 +439,8 @@ test('a Theater-owned warning reaches the post-tool boundary ahead of an earlier
   const theater=await openTheater(live,dir,models,defaults,session,()=>0);
   try{
     await theater.send('Start work.','start');await began;
-    await theater.send('Ordinary follow-up.','follow-up');
+    await theater.send('Ordinary follow-up.','follow-up',{mode:'queue'});
+    await theater.send('Change the survey priority.','player-steer');
     const warning={kind:'own_unit_missile_inbound',actor_id:'A',sequence:1,simulation_s:31};
     live.snapshot={...live.snapshot,snapshot_sequence:31,simulation_s:31,battlefield_events:[warning]};live.emit('snapshot',live.snapshot);
     await until(l=>l.event==='agent_prompt'&&l.data?.priority==='urgent');
@@ -450,6 +451,7 @@ test('a Theater-owned warning reaches the post-tool boundary ahead of an earlier
     await until(l=>l.event==='agent_prompt'&&l.data?.submission===urgent.data?.submission&&l.data?.placement==='placed');
     await until(l=>l.event==='agent_reply'&&l.thread==='Theater');
     assert.match(contexts[1],/own_unit_missile_inbound/);
+    assert.match(contexts[1],/Change the survey priority\./);
     assert.doesNotMatch(contexts[1],/Ordinary follow-up/);
   }finally{release();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
@@ -545,7 +547,7 @@ test('a follow-up to busy Theater moves from queued to placed on its existing pr
   try{
     await theater.send('First prompt','one');await running;
     assert.equal(panel[0].data?.placement,'placed');
-    const id=await theater.send('Second prompt','two');
+    const {submission:id}=await theater.send('Second prompt','two',{mode:'queue'});
     const prompts=()=>panel.filter(l=>l.event==='agent_prompt'&&l.data?.submission===id);
     const [queued]=prompts();assert.equal(queued.data?.placement,'queued');const index=panel.indexOf(queued);
     const placed=next(l=>l.event==='agent_prompt_status'&&l.data?.submission===id&&l.data.placement==='placed');

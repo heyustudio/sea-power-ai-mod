@@ -1,6 +1,6 @@
 import {createEffect,createMemo,createSignal,For,Show,onCleanup,type JSX} from 'solid-js';
 import {nearest,promptPlacementAt,type Mark,type Row} from '../shared/replay.ts';
-import {withoutPeerEchoes,type ChatLine} from '../shared/chat.ts';
+import {messageStatus,withoutPeerEchoes,type ChatLine} from '../shared/chat.ts';
 import type {MissionBriefing} from '../shared/mission-briefing.ts';
 import {activity,collapseActivity,taskFeedColors} from './chat-display.ts';
 import {ActivityRow,ChatRow,ReviewDetails,SentMessage} from './ChatFeed.tsx';
@@ -61,7 +61,7 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
     const open=()=>props.selected?.offset===m.offset;
     const seek=(button:HTMLButtonElement)=>expand(button,open()?undefined:m);
     const update=()=>m.updates?.findLast(u=>u.time<=props.time)?.label;
-    const placement=()=>prompt?promptPlacementAt(m,props.time):undefined;
+    const placement=()=>prompt||m.delivery?messageStatus(m.delivery,promptPlacementAt(m,props.time),m.placements?.findLast(p=>p.time<=props.time)?.superseded_by):undefined;
     const context=()=>[m.kind==='command'?'Order sent':m.kind==='agent_tool'?'Tool result':undefined,!prompt&&m.preview,update()].filter(Boolean).join(' · ');
     onCleanup(()=>elements.delete(m.offset));
     return <ChatRow label={inline?label:m.thread} color={colors().get(m.thread)} time={formatTime(m)} status={placement()}

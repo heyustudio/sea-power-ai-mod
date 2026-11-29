@@ -1,6 +1,6 @@
 import {createEffect,createMemo,createSignal,For,Show,onCleanup,onMount} from 'solid-js';
 import type {ChatLine} from '../shared/chat.ts';
-import {chatActorLabel,chatMessage,peerMessageKey,promptKey,receivedPeerText,replyTitle,sentMessageTitle,withoutPeerEchoes} from '../shared/chat.ts';
+import {chatActorLabel,chatMessage,messageStatus,peerMessageKey,promptKey,receivedPeerText,replyTitle,sentMessageTitle,withoutPeerEchoes} from '../shared/chat.ts';
 import {activityCounts} from '../shared/feed-display.ts';
 import {activity,collapseActivity,taskFeedColors,type ChatItem} from './chat-display.ts';
 import type {TimeLabel} from '../shared/mission-clock.ts';
@@ -13,14 +13,14 @@ import {ActivityRow,ChatRow,ReviewDetails,SentMessage} from './ChatFeed.tsx';
 type FeedRowKey=string|ChatLine;
 type FeedRows={thread:string;items:Map<FeedRowKey,ChatItem<ChatLine>>;latestActivity?:FeedRowKey;incoming:Set<FeedRowKey>};
 
-function LiveRow(props:{line:ChatLine;color?:string;peerText?:string;promptSender?:string;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel}){
+function LiveRow(props:{line:ChatLine;color?:string;peerText?:string;received?:ChatLine;promptSender?:string;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel}){
   const actorName=()=>props.line.data?.actor_name??props.actorNames.get(props.line.data?.requested?.actor_id??props.line.data?.actor_id);
   const sent=()=>props.line.event==='agent_tool'&&props.line.text==='send_message';
   const [open,setOpen]=createSignal(false),entry=createMemo(()=>sent()?undefined:activity(props.line,actorName()));
   const label=()=>sent()?sentMessageTitle(props.line)??props.line.thread:props.line.event==='agent_prompt'&&!entry()?`${chatActorLabel(props.line.data?.sender??'Unknown sender')} → ${props.line.thread}`:
     props.line.event==='agent_reply'||props.line.event==='agent_partial'?replyTitle(props.line.thread,props.promptSender):props.line.thread;
-  const status=()=>props.line.event==='agent_prompt'?props.line.data?.placement:
-    props.line.event==='agent_failure'?'Issue':undefined;
+  const status=()=>{const data=sent()?(props.received?.data??props.line.data):props.line.data;
+    return props.line.event==='agent_prompt'||sent()?messageStatus(data,data?.placement,data?.superseded_by):props.line.event==='agent_failure'?'Issue':undefined;};
   const toggle=()=>setOpen(value=>!value);
   return <ChatRow label={label()} time={props.timeLabel(props.line.simulation_s)} color={props.color} status={status()}
     issue={props.line.event==='agent_failure'} input={props.line.event==='agent_prompt'&&!entry()}
@@ -35,13 +35,15 @@ function LiveRow(props:{line:ChatLine;color?:string;peerText?:string;promptSende
 
 export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean;lines:ChatLine[];thread:string;onThread:(name:string)=>void;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel}){
   const [draft,setDraft]=createSignal(''),[sending,setSending]=createSignal(false),[error,setError]=createSignal('');
+  const [replacement,setReplacement]=createSignal<number>();
+  const pending=createMemo(()=>props.lines.filter(l=>l.session===props.session&&l.event==='agent_prompt'&&l.data?.player_message===true&&l.data.placement==='queued'));
   const thread=()=>props.thread,[following,setFollowing]=createSignal(true);
   let expandNewActivity=false;
   const prompts=createMemo(()=>{
-    const peers=new Map<string,string>(),senders=new Map<string,string>();
+    const peers=new Map<string,ChatLine>(),senders=new Map<string,string>();
     for(const line of props.lines)if(line.event==='agent_prompt'){
       const peer=peerMessageKey(line),key=promptKey(line),sender=line.data?.sender;
-      if(peer)peers.set(peer,receivedPeerText(line));
+      if(peer)peers.set(peer,line);
       if(key&&typeof sender==='string'&&sender.trim())senders.set(key,sender);
     }
     return {peers,senders};
@@ -49,8 +51,9 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
   function sentText(line:ChatLine){
     if(line.event!=='agent_tool'||line.text!=='send_message')return;
     if(typeof line.data?.message==='string')return line.data.message;
-    const key=peerMessageKey(line);return key===undefined?undefined:prompts().peers.get(key);
+    const received=receivedMessage(line);return received&&receivedPeerText(received);
   }
+  function receivedMessage(line:ChatLine){const key=peerMessageKey(line);return key?prompts().peers.get(key):undefined;}
   function promptSender(line:ChatLine){
     if(line.event!=='agent_reply'&&line.event!=='agent_partial')return;
     const key=promptKey(line);return key===undefined?undefined:prompts().senders.get(key);
@@ -81,7 +84,7 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
   });
   function row(line:()=>ChatLine){
     return <LiveRow line={line()} timeLabel={props.timeLabel} color={colors().get(line().thread)} peerText={sentText(line())}
-      promptSender={promptSender(line())} actorNames={props.actorNames}/>;
+      received={receivedMessage(line())} promptSender={promptSender(line())} actorNames={props.actorNames}/>;
   }
   function pin(){if(!following())return;viewport.scrollTop=viewport.scrollHeight;pinnedTop=viewport.scrollTop;}
   function toLatest(){setFollowing(true);pin();}
@@ -117,11 +120,17 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
   });
   onCleanup(()=>cancelAnimationFrame(frame));
 
+  let attempt:{body:string;id:string}|undefined;
   async function send(e:SubmitEvent){
     e.preventDefault();const original=draft(),text=original.trim();if(!props.enabled||!text||sending())return;setSending(true);setError('');
-    try {const response=await fetch('/api/theater/prompt'+(props.opposing?'?side=opponent':''),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session:props.session,text})});
-      if(!response.ok)throw Error(await response.text()||'Could not deliver message');if(draft()===original)setDraft('');}
-    catch(reason){setError(reason instanceof Error?reason.message:'Could not deliver message');}finally{setSending(false);}
+    const session=props.session,side=props.opposing,target=replacement();
+    const message={session,text,replaces_submission:target},body=JSON.stringify(message);
+    if(attempt?.body!==body)attempt={body,id:crypto.randomUUID()};
+    try {const response=await fetch('/api/theater/prompt'+(side?'?side=opponent':''),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...message,request_id:attempt.id})});
+      if(!response.ok){const reason=response.headers.get('content-type')?.startsWith('application/json')?(await response.json()).reason:await response.text();
+        throw Error(reason||'Could not deliver message');}
+      attempt=undefined;if(props.session===session&&props.opposing===side){if(draft()===original)setDraft('');setReplacement(undefined);}}
+    catch(reason){if(props.session===session&&props.opposing===side)setError(reason instanceof Error?reason.message:'Could not deliver message');}finally{setSending(false);}
   }
   function showFeed(name:string){setFollowing(true);props.onThread(name);}
   return <section class="live-chat" aria-label="Commander messages">
@@ -146,6 +155,12 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
       <Show when={!following()}><button class="latest" type="button" onClick={()=>{viewport.focus({preventScroll:true});toLatest();}}>↓ Latest</button></Show>
     </div>
     <form class="composer" onSubmit={send}>
+      <Show when={pending().length||replacement()}><select class="message-replacement" aria-label="Message to replace" value={String(replacement()??'')} disabled={sending()||!props.enabled}
+          onChange={e=>{setReplacement(Number(e.currentTarget.value)||undefined);setError('');}}>
+          <option value="">New message</option>
+          <For each={pending()}>{l=><option value={l.data!.submission}>Replace #{l.data!.submission}: {l.text.slice(0,60)}</option>}</For>
+          <Show when={replacement()&&!pending().some(l=>l.data?.submission===replacement())}><option value={replacement()}>#{replacement()} no longer queued</option></Show>
+      </select></Show>
       <div class="composer-input">
         <textarea id="theater-message" ref={composer} rows="1" aria-label="Message Theater" value={draft()} disabled={!props.enabled} onInput={e=>setDraft(e.currentTarget.value)} placeholder="Order theater commander..." onKeyDown={e=>{
           if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();if(!e.repeat)e.currentTarget.form?.requestSubmit();}
