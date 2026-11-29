@@ -32,14 +32,13 @@ import {ReportReads,reportToolArgs,reportChangesArgs,scopedReport} from './repor
 import {requestDeadlineMs,withModelDeadline} from './model-deadline.ts';
 import {referenceToolArgs} from './reference.ts';
 import {actorId,reportedId,trackId,unitArgs,withInputChecks} from './tool-inputs.ts';
-import {analysisPolicy,openingMarker,reviewPrompt,taskPolicy,theaterPolicy} from './commander-prompts.ts';
+import {analysisPolicy,liteTheaterPolicy,openingMarker,reviewPrompt,taskPolicy,theaterPolicy} from './commander-prompts.ts';
 import {analysisJobs,workerOwner} from './analysis-worker.ts';
 import {ReviewClock} from './review-clock.ts';
 import {admitMessage,outstandingMessages,pendingMessages,ReplacementError,type MessageOptions,type OutgoingMessage} from './message-inbox.ts';
 import {isThreatWarning,MissionEvents,reportedObjectiveState,type MissionEvent} from './mission-events.ts';
 import {canOrderRefuel,waypointToolArgs,nativeWaypointOptions,routeCommand} from './native-route.ts';
 import type {MatchSettings,Settings} from '../shared/settings.ts';
-import {liteTheaterPolicy} from '../shared/lite-policy.ts';
 import type {Row} from '../shared/replay.ts';
 import type {LiveSession} from './live.ts';
 
@@ -343,7 +342,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     if(error instanceof ReplacementError)return result({status:error.status,reason:error.message,replaces_submission});
     throw error;
   })});
-  const plan=defineTool({name:'plan',description:'Queue or revise a native route with legs, or issue an immediate movement order with op. Use waypoint_queue for edit anchors. For a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>assignedOrder(api.conversationId,'plan',a,name=>{
+  const plan=defineTool({name:'plan',description:'Queue or revise a native route with legs, or issue an immediate movement order with op. For an attack waypoint, put point and attack on the same leg. Use waypoint_queue for edit anchors. For a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>assignedOrder(api.conversationId,'plan',a,name=>{
     const s=fresh();
     if(a.op){
       if(a.legs!==undefined||a.edit||a.replace_route_id!==undefined||a.loop!==undefined||a.tanker_id!==undefined&&a.op!=='refuel')throw Error('Use a movement op or route legs, not both');

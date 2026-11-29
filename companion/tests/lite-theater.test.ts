@@ -9,7 +9,7 @@ import {fauxProvider,fauxAssistantMessage} from '@earendil-works/pi-ai/providers
 import {LiveSession} from '../host/live.ts';
 import {openTheater} from '../host/theater.ts';
 import {checkTeam} from '../host/providers.ts';
-import {liteTheaterPolicy} from '../shared/lite-policy.ts';
+import {liteTheaterPolicy} from '../host/commander-prompts.ts';
 import {defaults} from './fixture-settings.ts';
 import type {Row} from '../shared/replay.ts';
 
@@ -43,6 +43,10 @@ for(const side of ['player','opponent'] as const)test(`Lite ${side} loads only i
   wall=10;frame(5,[one,two]);await waitReply(2);
   assert.deepEqual(requests[0].tools.sort(),['act','flight_deck','lookup_reference','plan','read_changes','read_report']);
   for(const text of ['Survey area.','Survey at noon.','Dockside briefing.','Name the pier.',liteTheaterPolicy(opposing).split('\n')[0]])assert.ok(requests[0].system.includes(text));
+  assert.match(requests[0].system,/check flight_deck\.pending_groups/);
+  assert.match(requests[0].system,/queue the approach, target-bound attack leg, and exit together/);
+  assert.match(requests[0].system,/For an attack waypoint, put point and attack on the same leg\./);
+  assert.doesNotMatch(requests[0].system,/Use movement_scope: formation when routing a native leader\.|assign_task_group|delegate_analysis/);
   assert.ok(!requests[0].system.includes('XML preview only.'));if(opposing)assert.ok(requests[0].system.includes('Opposing survey orders.'));
   const packet=JSON.parse(requests[1].input.split('\n')[1]);assert.equal(packet.battlefield_delta.snapshot_sequence,5);
   assert.deepEqual(packet.triggering_events.map((e:Row)=>[e.simulation_s,e.text]),[[33,one.text_chunks[0]],[34,two.text_chunks[0]]]);
