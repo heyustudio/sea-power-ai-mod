@@ -128,6 +128,19 @@ public static class ContractChecks
         cancel.TargetTaskId="our-task-1";Check(ContractValidation.Command(cancel,Context())==null,"cancel recorded actor-owned work");
         cancel.ActorId="own-2";Check(ContractValidation.Command(cancel,Context())=="actor_context_mismatch","cross-actor cancellation rejected");
 
+        var recover=Command();recover.Kind=CommandKind.SetPlatformSetting;recover.Waypoints=null;recover.NavigationPolicy=NavigationPolicy.Unspecified;
+        recover.SettingId="force-recover-launch";recover.SettingValue="start";recover.TargetActorId="own-2";
+        var deckContext=Context();deckContext.PlatformCommand=true;
+        Check(ContractValidation.Command(Read<CommandEnvelope>(Write(recover)),deckContext)==null,"Force Recover carries one exact same-side aircraft over the wire");
+        deckContext.PlatformCommand=false;
+        Check(ContractValidation.Command(recover,deckContext)=="unsupported_action","Force Recover requires the deck's current advertised capability");
+        deckContext.PlatformCommand=true;
+        foreach (var target in new[]{null,"own-1","opponent-1"})
+        {
+            recover.TargetActorId=target;
+            Check(ContractValidation.Command(recover,deckContext)=="unexpected_body","Force Recover rejects missing, self and foreign aircraft IDs");
+        }
+
         foreach (MovementOwner owner in Enum.GetValues(typeof(MovementOwner)))
         {
             var decision=MovementArbitration.Decide(owner,NavigationPolicy.ExclusiveAssignedRoute,true);
