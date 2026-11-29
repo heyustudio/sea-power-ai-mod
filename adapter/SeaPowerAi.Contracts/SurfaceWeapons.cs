@@ -49,6 +49,7 @@ public sealed class PlatformControls : StrictMessage
     [DataMember(Name="settings",IsRequired=true)] public PlatformSetting[] Settings {get;set;}=Array.Empty<PlatformSetting>();
     [DataMember(Name="activity",EmitDefaultValue=false)] public string? Activity {get;set;}
     [DataMember(Name="waypoints",EmitDefaultValue=false)] public GeoPoint[]? Waypoints {get;set;}
+    [DataMember(Name="route_from_queue",EmitDefaultValue=false)] public bool RouteFromQueue {get;set;}
     [DataMember(Name="active_waypoint",EmitDefaultValue=false)] public GeoPoint? ActiveWaypoint {get;set;}
     [DataMember(Name="can_visual_identify",EmitDefaultValue=false)] public bool CanVisualIdentify {get;set;}
     [DataMember(Name="can_jam",EmitDefaultValue=false)] public bool CanJam {get;set;}

@@ -121,6 +121,44 @@ namespace SeaPowerAi.Experiment.Tests
                  !CaptureReattachBudget.AllowsManual("bridge_worker_fault",null,true),
                  "manual reconnect requires confirmed cleanup and a known read or encoding failure");
         }
+        private static void LargeOpposingRoster()
+        {
+            World();
+            var enemy=new SeaPower.Taskforce {Side=3};enemy.PlottingTable.ReportingSide=enemy;
+            SeaPower.Globals._enemyTaskforce=enemy;
+            var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"large-opponent",opposing:true);
+            SeaPower.Aircraft AddAircraft()
+            {
+                var plane=new SeaPower.Aircraft {Owned=false,AllowNonPlayerRead=true,_taskforce=enemy};
+                enemy._taskforceUnits.Add(plane);
+                enemy.PlottingTable.Vehicles.Add(new SeaPower.Vehicle {Table=enemy.PlottingTable,ReportingSide=enemy,_isSelfCached=true,ThrowOnEstimate=true});
+                return plane;
+            }
+            for (int i=0;i<63;i++) AddAircraft();
+            const int contactCount=500,unitCount=200;
+            for (int i=0;i<contactCount;i++)
+                enemy.PlottingTable.Vehicles.Add(new SeaPower.Vehicle {Table=enemy.PlottingTable,ReportingSide=enemy,Id=7001+i});
+            var before=source.Capture().Observation!;
+            AddAircraft();var newlyAirborne=AddAircraft();
+            var after=source.Capture().Observation!;
+            Check(after.SceneGeneration==before.SceneGeneration && after.ExecutionProfileId==before.ExecutionProfileId &&
+                after.SnapshotSequence==before.SnapshotSequence+1 && after.OwnUnits.Length==65 &&
+                after.OwnUnits[0].ActorId==before.OwnUnits[0].ActorId && source.CinemaActorId(newlyAirborne)==after.OwnUnits[64].ActorId,
+                "opponent captures and resolves newly present aircraft across the former 64-unit cap without replacing the live profile");
+            for (int i=after.OwnUnits.Length;i<unitCount;i++) AddAircraft();
+            var capture=source.Capture();
+            var full=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(capture.Observation!));
+            Check(full.OwnUnits.Length==unitCount && full.Contacts.Length==contactCount && ContractValidation.Observation(full,true)==null,
+                "the full opponent roster and plot survive capture and codec beyond the old counts");
+            enemy._taskforceUnits.RemoveAt(0);
+            Check(source.CinemaActorId(newlyAirborne)==after.OwnUnits[64].ActorId,"roster reorder preserves the exact actor before the next capture");
+            enemy._taskforceUnits.Remove(newlyAirborne);
+            Check(source.CinemaActorId(newlyAirborne)==null,"removal from a large live roster revokes actor lookup before the next capture");
+            using var stream=new MemoryStream();
+            using var writer=new PlayerCaptureJsonlWriter(stream,NativePlayerObservationSource.SupportedAssemblySha256,
+                NativePlayerObservationSource.SupportedModuleVersionId,CaptureProvenance.AuthoredFixture);
+            Check(writer.Write(capture),"classification diagnostics beyond the former plot limit do not prevent recording");
+        }
         private static void OwnSpeedDuringRecovery()
         {
             var side=World();var helicopter=new SeaPower.Helicopter();side._taskforceUnits.Add(helicopter);
@@ -144,6 +182,7 @@ namespace SeaPowerAi.Experiment.Tests
         {
             CompanionReconnect();
             OpposingSide();
+            LargeOpposingRoster();
             MissionClock();
             CaptureFailureDiagnostics();
             OwnSpeedDuringRecovery();
@@ -196,18 +235,6 @@ namespace SeaPowerAi.Experiment.Tests
             Check(source.Capture().Observation!.Contacts.Length==0,"own-side self plot is not an enemy contact");
             Check(SeaPower.Vehicle.ForbiddenReads==0,"no direct target object, true pose/class/side, UI Position or refresh timestamp reads");
 
-            side=World();source=Source();side._taskforceUnits.Clear();side.PlottingTable.Vehicles.Clear();
-            for (int i=0;i<64;i++)
-            {
-                side._taskforceUnits.Add(new SeaPower.Submarine());
-                side.PlottingTable.Vehicles.Add(new SeaPower.Vehicle {Table=side.PlottingTable,ReportingSide=side,_isSelfCached=true,ThrowOnEstimate=true});
-            }
-            for (int i=0;i<384;i++) side.PlottingTable.Vehicles.Add(new SeaPower.Vehicle {Table=side.PlottingTable,ReportingSide=side,Id=7001+i});
-            result=source.Capture();
-            Check(result.State==CaptureState.Snapshot && result.Observation!.OwnUnits.Length==64 && result.Observation.Contacts.Length==384 &&
-                ContractValidation.Observation(ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(result.Observation)),true)==null,
-                "full bounded own registry and 448-record plot capture/codec round trip");
-
             side=World();source=Source();result=source.Capture();var old=result.Observation!;
             SeaPower.GameTime.missionElapsedTime=100;SeaPower.GameTime.simulationTick=1000;source.Capture();
             SeaPower.GameTime.missionElapsedTime=70;SeaPower.GameTime.simulationTick=700;result=source.Capture();
@@ -249,11 +276,7 @@ namespace SeaPowerAi.Experiment.Tests
             Fault(s=>SeaPower.GameTime.missionElapsedTime=double.NaN,"nonfinite clock fails closed");
             Fault(s=>((SeaPower.ObjectBase)s._taskforceUnits[0]!).Position=new SeaPower.GeoPosition(91,0),"invalid own position has no partial snapshot");
             Fault(s=>((SeaPower.Vehicle)s.PlottingTable.Vehicles[0]!).CachedPosition=(new SeaPower.GeoPosition(0,181),0,0),"invalid plot geometry cannot fall back to truth");
-            Fault(s=>s._taskforceUnits=new CountOnlyList(65),"own limit checked without enumeration");
-            Fault(s=>s.PlottingTable.Vehicles=new CountOnlyList(NativePlayerObservationSource.MaximumPlotRecords+1),"plot limit checked without enumeration");
             Fault(s=>s.PlottingTable.Vehicles.Add(new SeaPower.Vehicle {Table=s.PlottingTable,ReportingSide=s}),"duplicate plot IDs reject the whole snapshot");
-            Fault(s=>{for (int i=0;i<384;i++) s.PlottingTable.Vehicles.Add(new SeaPower.Vehicle {Table=s.PlottingTable,ReportingSide=s,Id=8000+i});},
-                "admitted contacts cannot exceed 384 even when total plot records fit");
             side=World();source=Source();source.Capture();
             Exception? threadError=null;
             var wrongThread=new Thread(()=>{try {source.Capture();} catch (Exception exception) {threadError=exception;}});
@@ -333,18 +356,6 @@ namespace SeaPowerAi.Experiment.Tests
                 writer.Write(source.Capture());writer.Write(source.Invalidate());writer.Complete();
             }
             Console.WriteLine("Authored observer-format fixture exported; NOT captured game data or native evidence.");
-        }
-        private sealed class CountOnlyList : IList
-        {
-            public CountOnlyList(int count) {Count=count;}
-            public int Count {get;}
-            public bool IsFixedSize=>false;public bool IsReadOnly=>false;public bool IsSynchronized=>false;public object SyncRoot=>this;
-            public object? this[int index] {get=>throw new Exception("unbounded read");set=>throw new NotSupportedException();}
-            public IEnumerator GetEnumerator()=>throw new Exception("unbounded enumeration");
-            public int Add(object? value)=>throw new NotSupportedException();public void Clear()=>throw new NotSupportedException();
-            public bool Contains(object? value)=>throw new NotSupportedException();public int IndexOf(object? value)=>throw new NotSupportedException();
-            public void Insert(int index,object? value)=>throw new NotSupportedException();public void Remove(object? value)=>throw new NotSupportedException();
-            public void RemoveAt(int index)=>throw new NotSupportedException();public void CopyTo(Array array,int index)=>throw new NotSupportedException();
         }
     }
 }

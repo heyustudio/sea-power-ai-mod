@@ -526,6 +526,9 @@ public sealed partial class NativeSurfaceNavigation
             var inspection=Inspect(actor.ActorId);
             if (routeBinding!=null&&(eligible||nativeRoutes.ContainsKey(actor.ActorId))) actor.NativeWaypointSensors=routeBinding.Sensors(nativeActor);
             if(routeBinding!=null && (eligible||nativeRoutes.ContainsKey(actor.ActorId)))actor.WaypointQueue=WaypointQueue(nativeActor);
+            if(source.HasCompanionIdentity && actor.PlatformControls is {Waypoints:{Length:>0} absolute} map &&
+                actor.WaypointQueue is { } queue && SameRoutePoints(absolute,queue))
+            {map.Waypoints=null;map.RouteFromQueue=true;}
             if (nativeRoutes.TryGetValue(actor.ActorId,out var running)) {actor.NativeRoute=PendingLegs(running);actor.NativeRouteLoop=running.Loop!=null;}
             if (actor.PlatformControls is PlatformControls controls && inspection.ActiveRelativeTarget!=null)
             {controls.ActiveWaypoint=inspection.ActiveRelativeTarget;if (route) controls.Activity="Following relative waypoint";}
@@ -535,6 +538,15 @@ public sealed partial class NativeSurfaceNavigation
                 actor.OwnedTasks=new[] {new OwnedTaskObservation {TaskId=inspection.TaskId,Kind=CommandKind.Navigate,State=inspection.State,
                     LastUpdateSimulationSeconds=observation.SimulationSeconds,ReasonCode=inspection.ReasonCode}};
         }
+    }
+
+    private static bool SameRoutePoints(GeoPoint[] absolute,QueuedWaypoint[] queue)
+    {
+        if(absolute.Length!=queue.Length)return false;
+        for(int i=0;i<absolute.Length;i++)
+            if(queue[i].Point is not GeoPoint point || point.LatitudeDegrees!=absolute[i].LatitudeDegrees ||
+                point.LongitudeDegrees!=absolute[i].LongitudeDegrees)return false;
+        return true;
     }
 
     private static ActionCapability Capability(bool eligible)=>new ActionCapability {Availability=eligible ? Availability.Eligible : Availability.Unavailable,

@@ -117,8 +117,6 @@ public static class ContractChecks
         malformedUtf8[Array.IndexOf(malformedUtf8,(byte)'!')]=255;
         try { ContractJson.Decode<CommandEnvelope>(malformedUtf8); throw new Exception("Expected UTF-8 rejection"); }
         catch (SerializationException) { Check(true,"malformed UTF-8 rejected before framework reader"); }
-        try { ContractJson.Decode<CommandEnvelope>(new byte[ContractValidation.MaximumCommandBytes+1]); throw new Exception("Expected byte cap"); }
-        catch (SerializationException) { Check(true,"byte cap before JSON decoding"); }
 
         var speed=Command();speed.Kind=CommandKind.SetSpeed;speed.Waypoints=null;speed.NavigationPolicy=NavigationPolicy.Unspecified;speed.SpeedKnots=12;
         Check(ContractValidation.Command(speed,Context())==null,"bounded speed");
@@ -198,8 +196,8 @@ public static class ContractChecks
         Check(ContractValidation.Observation(observation,true)=="invalid_bearing_track","bearing-only cannot invent position");
         observation.Contacts[0].PositionEstimate=null;observation.Contacts[0].BearingFromActorId="opponent";
         Check(ContractValidation.Observation(observation,true)=="invalid_bearing_track","bearing origin must be controlled actor");
-        observation.Contacts=Array.Empty<ContactObservation>();observation.OwnUnits=new OwnUnitObservation[ContractValidation.MaximumOwnUnits+1];
-        Check(ContractValidation.Observation(observation,true)=="payload_limit","own snapshot bounded");
+        observation.Contacts=Array.Empty<ContactObservation>();observation.OwnUnits=null!;
+        Check(ContractValidation.Observation(observation,true)=="payload_limit","own roster is required");
 
         var feedback=new CommandFeedback {SchemaVersion=1,SessionId="session-1",SceneGeneration=1,ObjectiveGeneration=2,
             ExecutionProfileId="native-ai-execution-v0",CommandId="cmd-1",ActorId="own-1",TaskId="our-task-1",Stage=FeedbackStage.NativeTaskRunning,
@@ -253,12 +251,45 @@ public static class ContractChecks
         catch (SerializationException) { Check(true,"encoder cannot emit non-JSON NaN"); }
         try { ContractJson.Encode<CommandEnvelope>(null!); throw new Exception("Expected encode root check"); }
         catch (SerializationException) { Check(true,"encoder rejects null root"); }
-        var maximumObservation=new ObservationEnvelope {SchemaVersion=1,SessionId="session-1",SceneGeneration=1,ObjectiveGeneration=0,
-            ExecutionProfileId="native-ai-execution-v0",SnapshotSequence=1,Lane=ObservationLane.ControlledSideKnowledge,
-            OwnUnits=new OwnUnitObservation[ContractValidation.MaximumOwnUnits],Contacts=new ContactObservation[ContractValidation.MaximumContacts]};
-        for (int i=0;i<maximumObservation.OwnUnits.Length;i++) maximumObservation.OwnUnits[i]=new OwnUnitObservation {ActorId="own-"+i};
-        for (int i=0;i<maximumObservation.Contacts.Length;i++) maximumObservation.Contacts[i]=new ContactObservation {TrackId="track-"+i};
-        Check(ContractValidation.Observation(Read<ObservationEnvelope>(Write(maximumObservation)),true)==null,"maximum bounded snapshot round trip");
+        var largeObservation=new ObservationEnvelope {SchemaVersion=1,SessionId="session-1",SceneGeneration=1,ObjectiveGeneration=0,
+             ExecutionProfileId="native-ai-execution-v0",SnapshotSequence=1,Lane=ObservationLane.ControlledSideKnowledge,
+             OwnUnits=new OwnUnitObservation[256],Contacts=new ContactObservation[512],OwnWeaponsInFlight=new OwnWeaponInFlight[96]};
+        for (int i=0;i<largeObservation.OwnUnits.Length;i++) largeObservation.OwnUnits[i]=new OwnUnitObservation {ActorId="own-"+i};
+        for (int i=0;i<largeObservation.Contacts.Length;i++) largeObservation.Contacts[i]=new ContactObservation {TrackId="track-"+i};
+        for (int i=0;i<largeObservation.OwnWeaponsInFlight.Length;i++)
+            largeObservation.OwnWeaponsInFlight[i]=new OwnWeaponInFlight {ShotId="shot-"+i,LauncherId="own-1",Name="Test",WeaponType="Test"};
+        var roundTrip=Read<ObservationEnvelope>(Write(largeObservation));
+        Check(ContractValidation.Observation(roundTrip,true)==null && roundTrip.OwnWeaponsInFlight?.Length==96,
+            "large roster, plot and in-flight weapon list fit one snapshot");
+        var coast=new CoastalShipSelection {SessionId="session-1",SceneGeneration=1,
+            ActorIds=Array.ConvertAll(largeObservation.OwnUnits,unit=>unit.ActorId)};
+        Check(Read<CoastalShipSelection>(Write(coast)).ActorIds.Length==256,"coastal watch accepts the full own-unit roster");
+        var join=Command();join.Kind=CommandKind.SetPlatformSetting;join.Waypoints=null;join.NavigationPolicy=NavigationPolicy.Unspecified;
+        join.SettingId="join-formation";join.SettingValue="start";join.TargetActorId="own-2";
+        var largeSide=Context();largeSide.PlatformCommand=true;
+        foreach (var actor in coast.ActorIds) largeSide.ControlledActorIds.Add(actor);
+        var largeRoster=new string[2048];
+        largeRoster[0]="own-2";
+        for(int i=1;i<largeRoster.Length;i++)largeRoster[i]="actor-"+(i+1000);
+        foreach (var actor in largeRoster) largeSide.ControlledActorIds.Add(actor);
+        join.TargetFormationRoster=largeRoster;
+        var commandJson=Write(join);
+        Check(Encoding.UTF8.GetByteCount(commandJson)>16384 && ContractValidation.Command(Read<CommandEnvelope>(commandJson),largeSide)==null,
+            "large formation command survives the old 16 KiB cutoff and passes exact admission");
+        feedback.Stage=FeedbackStage.Completed;feedback.MovementOwner=MovementOwner.Unknown;
+        feedback.ReasonCode="native_setting_order_returned_check_observation";
+        feedback.FormationRouteEffects=Array.ConvertAll(join.TargetFormationRoster,id=>new FormationRouteEffect {ActorId=id,RemovedWaypoints=1});
+        var receipt=Read<CommandFeedback>(Write(feedback));
+        Check(ContractValidation.Feedback(receipt)==null && receipt.FormationRouteEffects?.Length==largeRoster.Length,"large formation receipt keeps every affected actor");
+        join.TargetFormationRoster[^1]="foreign-actor";
+        Check(ContractValidation.Command(Read<CommandEnvelope>(Write(join)),largeSide)=="invalid_formation_roster","a late foreign actor still rejects the entire roster");
+        coast.ActorIds=largeRoster;
+        Check(Read<CoastalShipSelection>(Write(coast)).ActorIds.Length==largeRoster.Length,"large coastal selection survives serialization");
+        largeObservation.OwnUnits=new OwnUnitObservation[3500];
+        for (int i=0;i<largeObservation.OwnUnits.Length;i++) largeObservation.OwnUnits[i]=new OwnUnitObservation {ActorId="own-"+i};
+        var largePayload=ContractJson.Encode(largeObservation);
+        Check(largePayload.Length>1048576 && ContractValidation.Observation(ContractJson.Decode<ObservationEnvelope>(largePayload),true)==null,
+            "snapshot codec preserves a valid picture above the former 1 MiB cutoff");
         var shot=new OwnWeaponInFlight {ShotId="shot-1",LauncherId="own-1",Name="AIM-54A",WeaponType="AR AAM"};
         Check(Read<OwnWeaponInFlight>(Write(shot)).WeaponDomain==null,"legacy in-flight weapon has no native chart domain");
         shot.WeaponDomain="missile";

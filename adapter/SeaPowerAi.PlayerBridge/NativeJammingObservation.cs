@@ -76,7 +76,6 @@ internal sealed class NativeJammingObservation
         {
             observer.bearings.Clear();
             observer.bearingSampleTime=GameTime.missionElapsedTime;
-            if(__instance._taskforceUnits.Count>ContractValidation.MaximumOwnUnits)return;
             foreach(var unit in __instance._taskforceUnits)
             {
                 if(unit==null||unit._taskforce!=__instance||unit.IsDestroyed||unit._jamBearings.Count==0)continue;
@@ -130,11 +129,6 @@ internal sealed class NativeJammingObservation
                 if(!IsDirectedEmitter(emitter)||emitter._baseObject._taskforce==side||emitter._baseObject.Entity!=report.DetectedObject||
                     !receiverPlot.LocalVehicles.ContainsKey(emitter._baseObject)||!side.PlottingTable.LocalVehicles.TryGetValue(emitter._baseObject,out var contact))continue;
                 double now=GameTime.missionElapsedTime;
-                if(!observer.detected.ContainsKey(contact)&&observer.detected.Count>=ContractValidation.MaximumContacts)
-                {
-                    var oldest=observer.detected.Aggregate((a,b)=>a.Value.At<=b.Value.At?a:b);
-                    observer.detected.Remove(oldest.Key);
-                }
                 // Land reports can inherit a near-permanent MaxAge for their location.
                 // Emission evidence expires on the normal (mobile) sensor-report horizon.
                 double period=Singleton<TaskforceManager>.Instance._dataLinkUpdateRate;

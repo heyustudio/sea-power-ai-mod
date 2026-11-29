@@ -37,7 +37,7 @@ public sealed class SurfaceCommandBroker
     private readonly Dictionary<string,SurfaceEngagementStatus> ownedEngagements=new Dictionary<string,SurfaceEngagementStatus>(StringComparer.Ordinal);
     private readonly Queue<Entry> pending=new Queue<Entry>();
     private readonly Queue<CommandFeedback> feedback=new Queue<CommandFeedback>();
-    private readonly Dictionary<long,Retained> snapshots=new Dictionary<long,Retained>();
+    private readonly Dictionary<long,long> captureTimes=new Dictionary<long,long>();
     private readonly Queue<long> snapshotOrder=new Queue<long>();
     private Dictionary<string,Entry> history=new Dictionary<string,Entry>(StringComparer.Ordinal);
     private readonly Dictionary<string,int> perActorHistory=new Dictionary<string,int>(StringComparer.Ordinal);
@@ -105,8 +105,14 @@ public sealed class SurfaceCommandBroker
 
     public void Retain(ObservationEnvelope observation,long capturedWallMs)
     {
+        if (ContractValidation.Observation(observation,true)!=null) throw new ArgumentException("invalid_trusted_command_snapshot");
+        RetainValidated(observation,capturedWallMs);
+    }
+
+    internal void RetainValidated(ObservationEnvelope observation,long capturedWallMs)
+    {
         Thread(ref workerThread);
-        if (capturedWallMs<0 || ContractValidation.Observation(observation,true)!=null) throw new ArgumentException("invalid_trusted_command_snapshot");
+        if (capturedWallMs<0) throw new ArgumentException("invalid_trusted_command_snapshot");
         var retained=new Retained {Session=observation.SessionId,Profile=observation.ExecutionProfileId,Scene=observation.SceneGeneration,
             Objective=observation.ObjectiveGeneration,Sequence=observation.SnapshotSequence,Simulation=observation.SimulationSeconds,Wall=capturedWallMs};
         // Keep only detached bounded admission state/eligible track IDs, never native objects or DTO aliases.
@@ -128,15 +134,17 @@ public sealed class SurfaceCommandBroker
                 throw new InvalidOperationException("nonmonotonic_trusted_snapshot");
             if (latest==null || !Same(observation,latest))
             {
-                snapshots.Clear();snapshotOrder.Clear();
+                captureTimes.Clear();snapshotOrder.Clear();
                 // Intent/profile revisions invalidate citations, not idempotency history or
                 // already accepted native work. A caller cannot reuse an old ID in a new
                 // objective revision to turn a duplicate into another native insertion.
                 if (latest==null || observation.SessionId!=latest.Session || observation.SceneGeneration!=latest.Scene)
                 {history=new Dictionary<string,Entry>(StringComparer.Ordinal);perActorHistory.Clear();}
             }
-            snapshots.Add(retained.Sequence,retained);snapshotOrder.Enqueue(retained.Sequence);latest=retained;
-            if (snapshotOrder.Count>MaximumRetainedSnapshots) snapshots.Remove(snapshotOrder.Dequeue());
+            // Only the latest picture authorizes an action. Older citations need their
+            // capture time, not another copy of every actor and track.
+            captureTimes.Add(retained.Sequence,capturedWallMs);snapshotOrder.Enqueue(retained.Sequence);latest=retained;
+            if (snapshotOrder.Count>MaximumRetainedSnapshots) captureTimes.Remove(snapshotOrder.Dequeue());
         }
     }
 
@@ -145,9 +153,7 @@ public sealed class SurfaceCommandBroker
         var context=new AdmissionContext {SessionId=current.Session,SceneGeneration=current.Scene,ObjectiveGeneration=current.Objective,
             ExecutionProfileId=current.Profile,ActorId=command.ActorId,SourceSnapshotSequence=command.SourceSnapshotSequence,
             SourceSnapshotKnown=captured>=0 && now>=captured,SourceSnapshotWallAgeMs=now>=captured && captured>=0 ? now-captured : long.MaxValue,
-            CurrentSimulationSeconds=current.Simulation};
-        foreach (string id in current.Actors.Keys) context.ControlledActorIds.Add(id);
-        foreach (string track in current.CurrentPlotTracks) context.CurrentPlotTrackIds.Add(track);
+             CurrentSimulationSeconds=current.Simulation,ControlledActorIds=current.Actors.Keys,CurrentPlotTrackIds=current.CurrentPlotTracks};
         if (controls!=null && command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="mark-contact") context.PlatformCommand=true;
         if (controls?.Companion!=null && command.Kind==CommandKind.SetPlatformSetting && NativeCompanionOrders.Handles(command.SettingId) &&
             current.Actors.TryGetValue(command.ActorId,out var candidate) && candidate.TacticalState?.NativeActions!=null) context.PlatformCommand=true;
@@ -176,7 +182,7 @@ public sealed class SurfaceCommandBroker
                 context.MaximumEngagementRounds=engagement.MaximumRounds;
                  if (actor.SurfaceWeapons!=null && actor.SurfaceWeapons.Known && (command.RouteLegs!=null || actor.SurfaceWeapons.RemainingRequestBudget>0))
                      foreach (var weapon in actor.SurfaceWeapons.Entries) if ((engagement.PlatformCommand && !air) || weapon.AvailableRounds>0) context.ActorWeaponIds.Add(weapon.WeaponId);
-                foreach (string track in current.EngagementTracks) context.EligibleEngagementTrackIds.Add(track);
+                 context.EligibleEngagementTrackIds=current.EngagementTracks;
             }
             if (command.SonobuoyWeaponId!=null && air && actor.SurfaceWeapons is SurfaceWeapons stores && stores.Known && stores.RemainingRequestBudget>0)
                 foreach (var weapon in stores.Entries)
@@ -207,8 +213,14 @@ public sealed class SurfaceCommandBroker
         Thread(ref workerThread);
         if (nowMs<0) throw new ArgumentOutOfRangeException(nameof(nowMs));
         var command=ContractJson.Decode<CommandEnvelope>(payload);
-        byte[] canonical=ContractJson.Encode(command);string fingerprint;
-        using (var sha=SHA256.Create()) fingerprint=BitConverter.ToString(sha.ComputeHash(canonical)).Replace("-","").ToLowerInvariant();
+        string fingerprint;
+        using (var sha=SHA256.Create())
+        using (var canonical=new CryptoStream(Stream.Null,sha,CryptoStreamMode.Write))
+        {
+            ContractJson.Write(canonical,command);
+            canonical.FlushFinalBlock();
+            fingerprint=BitConverter.ToString(sha.Hash!).Replace("-","").ToLowerInvariant();
+        }
         lock (gate)
         {
             if (ContractValidation.Feedback(Outcome(command,FeedbackStage.Rejected,"command_not_admitted",latest?.Simulation ?? 0))!=null)
@@ -227,7 +239,7 @@ public sealed class SurfaceCommandBroker
             if (history.TryGetValue(command.CommandId,out var previous))
                 return previous.Fingerprint==fingerprint ? Copy(previous.Latest) : Outcome(command,FeedbackStage.Rejected,"command_id_conflict",latest.Simulation);
             if (stopping) return Outcome(command,FeedbackStage.Rejected,"command_broker_stopping",latest.Simulation);
-            long captured=snapshots.TryGetValue(command.SourceSnapshotSequence,out var cited) ? cited.Wall : -1;
+            long captured=captureTimes.TryGetValue(command.SourceSnapshotSequence,out var cited) ? cited : -1;
             string? error=ContractValidation.Command(command,Context(command,latest,captured,nowMs));
             if (command.Kind==CommandKind.SetSpeed && controls==null) error="speed_backend_not_implemented";
             if (command.Kind==CommandKind.Navigate && command.NavigationPolicy!=NavigationPolicy.AllowNativeTacticalDeviations) error="exclusive_handoff_not_supported";

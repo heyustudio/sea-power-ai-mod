@@ -17,7 +17,7 @@ public sealed class AdmissionContext
     public int MaximumSnapshotWallAgeMs { get; set; } = 10000;
     public double CurrentSimulationSeconds { get; set; }
     public double MaximumAdmissionHorizonSeconds { get; set; } = 60;
-    public ISet<string> ControlledActorIds { get; } = new HashSet<string>(StringComparer.Ordinal);
+    public ICollection<string> ControlledActorIds { get;set; } = new HashSet<string>(StringComparer.Ordinal);
     // Populate only with live, safely cancellable work owned by ActorId in this session/scene.
     // Never derive this authority from a caller's task list or retained terminal observations.
     public ISet<string> ActorOwnedTaskIds { get; } = new HashSet<string>(StringComparer.Ordinal);
@@ -25,12 +25,12 @@ public sealed class AdmissionContext
     public string? ActorOwnedRouteId {get;set;}
     public ISet<string> ActorWeaponIds {get;}=new HashSet<string>(StringComparer.Ordinal);
     public ISet<string> ActorSonobuoyIds {get;}=new HashSet<string>(StringComparer.Ordinal);
-    public ISet<string> EligibleEngagementTrackIds {get;}=new HashSet<string>(StringComparer.Ordinal);
+    public ICollection<string> EligibleEngagementTrackIds {get;set;}=new HashSet<string>(StringComparer.Ordinal);
     public int MaximumEngagementRounds {get;set;}=1;
     public ActionCapability EngageEstimate {get;set;}=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
     public ActionCapability EngageContact {get;set;}=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
     public ActionCapability RadioIdentify {get;set;}=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.BackendNotImplemented};
-    public ISet<string> CurrentPlotTrackIds {get;}=new HashSet<string>(StringComparer.Ordinal);
+    public ICollection<string> CurrentPlotTrackIds {get;set;}=new HashSet<string>(StringComparer.Ordinal);
     public bool BatchRadio {get;set;}
     public ActionCapability Navigation { get; set; } = new ActionCapability();
     public int MaximumWaypoints { get; set; }
@@ -46,13 +46,9 @@ public sealed class AdmissionContext
 
 public static class ContractValidation
 {
-    public const int MaximumOwnUnits = 64;
-    public const int MaximumContacts = 384;
     public const int MaximumContactSignatures = 8;
     public const int MaximumWaypoints = 8;
     public const int MaximumOwnedTasksPerUnit = 8;
-    public const int MaximumCommandBytes = 16384;
-    public const int MaximumObservationBytes = 1048576;
     public const int MaximumCommandQueue = 64;
     public const int MaximumSurfaceSalvoRequests=8,MaximumSurfaceSalvoRounds=8,SurfaceGunWindowSeconds=30;
     public const int MaximumPlatformRequests=64,MaximumPlatformRounds=32;
@@ -307,17 +303,17 @@ public static class ContractValidation
         if (command.FormationRoster is string[] roster)
         {
             var ids=new HashSet<string>(StringComparer.Ordinal);
-            if (roster.Length<1 || roster.Length>MaximumOwnUnits) return "invalid_formation_roster";
+            if (roster.Length<1) return "invalid_formation_roster";
             foreach (string id in roster) if (!Token(id) || !ids.Add(id) || !context.ControlledActorIds.Contains(id)) return "invalid_formation_roster";
             if (!ids.Contains(command.ActorId)) return "invalid_formation_roster";
         }
         if(combineFormation)
         {
             var ids=new HashSet<string>(StringComparer.Ordinal);
-            if(command.TargetFormationRoster is not string[] other||other.Length<1||other.Length>MaximumOwnUnits)return "invalid_formation_roster";
-            foreach(string id in other)if(!Token(id)||!ids.Add(id)||!context.ControlledActorIds.Contains(id))return "invalid_formation_roster";
-            if(!ids.Contains(command.TargetActorId!)||ids.Contains(command.ActorId))return "invalid_formation_roster";
-        }
+             if(command.TargetFormationRoster is not string[] other||other.Length<1)return "invalid_formation_roster";
+             foreach(string id in other)if(!Token(id)||!ids.Add(id)||!context.ControlledActorIds.Contains(id))return "invalid_formation_roster";
+             if(!ids.Contains(command.TargetActorId!)||ids.Contains(command.ActorId))return "invalid_formation_roster";
+         }
         if (command.RelativeWaypoint!=null && command.Kind!=CommandKind.Navigate) return "unexpected_body";
         if (command.SonobuoyWeaponId!=null && command.Kind!=CommandKind.Navigate) return "unexpected_body";
         if (command.MovementScope!=MovementScope.Unit && (command.MovementScope!=MovementScope.Formation ||
@@ -465,7 +461,7 @@ public static class ContractValidation
          if(!ValidQueue(feedback.WaypointQueue))return "invalid_waypoint_queue";
          if(feedback.FormationRouteEffects is { } routeEffects)
          {
-             if(routeEffects.Length>MaximumOwnUnits || feedback.Stage is not (FeedbackStage.Completed or FeedbackStage.Rejected))return "invalid_formation_route_effects";
+             if(feedback.Stage is not (FeedbackStage.Completed or FeedbackStage.Rejected))return "invalid_formation_route_effects";
              var actors=new HashSet<string>(StringComparer.Ordinal);
              foreach(var effect in routeEffects)
                  if(effect==null || effect.ExtensionData!=null || !Token(effect.ActorId) || !actors.Add(effect.ActorId) ||
@@ -540,7 +536,7 @@ public static class ContractValidation
         if (observation.Lane == ObservationLane.Unknown || !Enum.IsDefined(typeof(ObservationLane), observation.Lane)) return "invalid_information_lane";
         if (observation.SnapshotSequence < 1 || !Finite(observation.SimulationSeconds) || observation.SimulationSeconds < 0 ||
             !Finite(observation.SimulationRate) || observation.SimulationRate < 0) return "invalid_clock";
-        if (observation.OwnUnits == null || observation.Contacts == null || observation.OwnUnits.Length > MaximumOwnUnits || observation.Contacts.Length > MaximumContacts) return "payload_limit";
+         if (observation.OwnUnits == null || observation.Contacts == null) return "payload_limit";
         if (observation.PlayerObjectives!=null && (observation.ObjectiveGeneration<1 || Objectives(observation.PlayerObjectives)!=null)) return "invalid_player_objectives";
         if (observation.MissionBriefing!=null && (observation.ObjectiveGeneration<1 || Briefing(observation.MissionBriefing)!=null)) return "invalid_mission_briefing";
         if (observation.MissionAreas!=null && (observation.ObjectiveGeneration<1 || Areas(observation.MissionAreas)!=null)) return "invalid_mission_areas";
@@ -611,7 +607,10 @@ public static class ContractValidation
                         (s.MinimumDeployKnots is double low && s.MaximumDeployKnots is double high && low>high)) return "invalid_platform_setting";
             }
             if(unit.NativeRoute is NativeRouteLeg[] route && (route.Length>MaximumWaypoints || Array.Exists(route,leg=>!RouteLeg(leg,unit.ActorId)))) return "invalid_native_route";
-             if(!ValidQueue(unit.WaypointQueue))return "invalid_waypoint_queue";
+              if(!ValidQueue(unit.WaypointQueue))return "invalid_waypoint_queue";
+              if(unit.PlatformControls is {RouteFromQueue:true} mapped &&
+                  (mapped.Waypoints!=null || unit.WaypointQueue is not {Length:>0} absolute || Array.Exists(absolute,w=>w.Point==null)))
+                  return "invalid_platform_route";
              if(unit.FormationDetails is FormationDetails detail &&
                  (detail.ExtensionData!=null || (detail.Station!=null && !ValidStationOffset(detail.Station,false)) ||
                   (detail.StationHeightOffsetFeet is double height && !Finite(height)) ||

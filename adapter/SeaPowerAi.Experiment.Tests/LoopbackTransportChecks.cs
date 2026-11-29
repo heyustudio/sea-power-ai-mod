@@ -1,6 +1,13 @@
 using System;
+using System.Buffers.Binary;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using SeaPowerAi.Transport;
 using SeaPowerAi.Adapter.Core;
 using SeaPowerAi.Contracts;
@@ -19,9 +26,11 @@ public static class LoopbackTransportChecks
             var input=new byte[] {1};var message=new WireMessage(kind,input);input[0]=255;
             Check(message.CopyPayload()[0]==1,"immutable caller buffer "+kind);
             var copy=message.CopyPayload();copy[0]=99;Check(message.CopyPayload()[0]==1,"immutable returned buffer "+kind);
-            try {new WireMessage(kind,new byte[WireMessage.Limit(kind)+1]);throw new Exception("Expected size refusal");}
-            catch (ArgumentException) {Check(true,"per-kind cap "+kind);}
+            try {new WireMessage(kind,Array.Empty<byte>());throw new Exception("Expected empty frame refusal");}
+            catch (ArgumentException) {Check(true,"empty frame rejected "+kind);}
         }
+        try {new WireMessage(WireKind.PlayerMode,new byte[2]);throw new Exception("Expected player mode shape refusal");}
+        catch (ArgumentException) {Check(true,"player mode is one byte by definition");}
         try {new WireMessage((WireKind)99,new byte[] {1});throw new Exception("Expected kind refusal");}
         catch (ArgumentException) {Check(true,"unknown kind rejected");}
         // Synthetic non-secret structural key only. Real interop keys arrive through stdin,
@@ -42,7 +51,55 @@ public static class LoopbackTransportChecks
             try {client.Start();throw new Exception("Expected restart refusal");}
             catch (InvalidOperationException) {Check(true,"no automatic reconnect");}
         }
+        LargeFrames();
         Console.WriteLine("Managed transport invariants passed: "+assertions+" (no game/model/external network).");
+    }
+
+    private static void LargeFrames()
+    {
+        using var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
+        var key=RandomNumberGenerator.GetBytes(32);
+        using var client=new LoopbackClient(((IPEndPoint)listener.LocalEndpoint).Port,key);
+        using var deadline=new CancellationTokenSource(5000);
+        client.Start();
+        using var peer=listener.AcceptTcpClientAsync(deadline.Token).AsTask().GetAwaiter().GetResult();
+        peer.ReceiveTimeout=5000;peer.SendTimeout=5000;
+        using var stream=peer.GetStream();
+        byte[] Read(int count){var bytes=new byte[count];stream.ReadExactly(bytes);return bytes;}
+        byte[] magic={83,80,65,73,0,1};var server=RandomNumberGenerator.GetBytes(32);
+        stream.Write(magic);stream.Write(server);
+        var proof=Read(64);
+        byte[] Mac(string role)
+        {
+            using var mac=IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256,key);
+            mac.AppendData(magic);mac.AppendData(Encoding.ASCII.GetBytes(role));mac.AppendData(server);mac.AppendData(proof.AsSpan(0,32));
+            return mac.GetHashAndReset();
+        }
+        Check(proof.AsSpan(32).SequenceEqual(Mac("adapter")),"managed client authenticates before moving large frames");
+        stream.Write(Mac("service"));
+        var command=Encoding.UTF8.GetBytes(new string('a',32000));
+        foreach(var kind in new[]{WireKind.Command,WireKind.CoastalShips})
+        {
+            var header=new byte[5];BinaryPrimitives.WriteInt32BigEndian(header,command.Length+1);header[4]=(byte)kind;
+            stream.Write(header);stream.Write(command);
+            Check(client.WaitForCommand(5000) && client.TryTakeCommand(out var received) && received!.Kind==kind &&
+                received.CopyPayload().AsSpan().SequenceEqual(command),"managed receiver delivers the complete large "+kind);
+        }
+        var observation=new byte[1100000];Array.Fill(observation,(byte)'a');
+        var compressed=WireMessage.FromWriter(WireKind.CompressedObservation,buffer=>{
+            using var zip=new GZipStream(buffer,CompressionLevel.Fastest,true);zip.Write(observation);
+        });
+        Check(client.TryPublish(compressed),"managed client accepts compressed picture");
+        var head=Read(5);var body=Read(BinaryPrimitives.ReadInt32BigEndian(head)-1);
+        using var gzip=new GZipStream(new MemoryStream(body),CompressionMode.Decompress);
+        using var expanded=new MemoryStream();gzip.CopyTo(expanded);
+        Check(head[4]==(byte)WireKind.CompressedObservation && expanded.ToArray().AsSpan().SequenceEqual(observation),
+            "compressed transport preserves a picture above the former snapshot limit");
+        Check(client.TryPublish(new WireMessage(WireKind.Feedback,command)),"managed client accepts large receipt");
+        head=Read(5);
+        Check(head[4]==(byte)WireKind.Feedback && Read(BinaryPrimitives.ReadInt32BigEndian(head)-1).AsSpan().SequenceEqual(command),
+            "managed sender preserves large receipt bytes");
+        client.RequestStop();Check(client.WaitForStop(5000) && client.FailureReason==null,"large-frame loopback drains and stops");
     }
 
     public static int Probe()

@@ -186,6 +186,35 @@ test('roster handoffs and order revisions update independently; messages go thro
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 
+test('a formation over 64 units can be assigned and released intact',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-large-assignment-')),session='large-assignment';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'',description:'',session};live.playEnabled=true;
+  const formation=Array.from({length:96},(_,i)=>`actor-${i+1}`),last='actor-97';
+  live.snapshot={session_id:'link',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],
+    own_units:[...formation.map(actor_id=>({actor_id,tactical_state:{formation_id:'formation-1'}})),{actor_id:last}]};
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  let assigned=false,released=false;
+  fake.setResponses(Array.from({length:12},()=> (context,_,__,model)=>{
+    if(context.messages.at(-1)?.role==='user'){
+      if(model.id===defaults.theater.model&&!assigned){assigned=true;return fauxAssistantMessage(fauxToolCall('assign_task_group',
+        {name:'Survey',actors:[...formation,last],order:'Survey.'}),{stopReason:'toolUse'});}
+      if(model.id===defaults.subagents.model&&!released){released=true;return fauxAssistantMessage(fauxToolCall('release_units',
+        {actors:formation,handoff:'Returning the formation.'}),{stopReason:'toolUse'});}
+    }
+    return fauxAssistantMessage('Done.');
+  }));
+  const theater=await openTheater(live,dir,models,defaults,session);try{
+    const deadline=AbortSignal.timeout(3500);
+    const handoff=(async()=>{
+      await once(live,'ownership',{signal:deadline});
+      assert.equal(Object.keys(live.owners).length,97);
+      await once(live,'ownership',{signal:deadline});
+      assert.deepEqual(live.owners,{[last]:'Survey'});
+    })();
+    await theater.send('Assign the whole formation.','large-assignment');await handoff;
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
 test('Theater waits through the first 30 simulated seconds, retaining early events without a review backlog',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-clock-')),session='clock-fixture';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Clock fixture',description:'',briefing:'',session};

@@ -295,8 +295,10 @@ test('ready the missile actually shown leaving; a stable lock cannot pin or recl
 });
 test('lock loss need not abandon a visible weapon; a vanished weapon can recover immediately',()=>{
   const a={shot:'shot-2',launcher:'ship'};
-  for(const gone of [true,false]){const e=new FilmEditor(),s=frame();e.observe(s,0);const shot=e.weaponLocks([a],5)!;e.applied(shot.id,5);
-    s.own_weapons_in_flight=gone?[]:[{shot_id:a.shot,launcher_id:'ship',weapon_type:'Torpedo'}];assert.equal(e.weaponLocks([],6),undefined);
+  const otherLocks=Array.from({length:80},(_,i)=>({shot:`shot-${i+100}`,launcher:'unavailable-launcher'}));
+  for(const gone of [true,false]){const e=new FilmEditor(),s=frame();e.observe(s,0);const shot=e.weaponLocks([...otherLocks,a],5)!;e.applied(shot.id,5);
+    const otherShots=otherLocks.map(lock=>({shot_id:lock.shot,launcher_id:lock.launcher,weapon_type:'Missile'}));
+    s.own_weapons_in_flight=gone?otherShots:[...otherShots,{shot_id:a.shot,launcher_id:'ship',weapon_type:'Torpedo'}];assert.equal(e.weaponLocks([],6),undefined);
     if(gone){assert.equal(e.observe(s,6.1)?.reason,'reframe');}else{assert.equal(e.detail('air','gunfire','',6.1),undefined);assert.equal(e.expire(10),undefined);assert.equal(e.detail('ship','gunfire','',11)?.reason,'gunfire');}}
   const e=new FilmEditor();e.observe(frame(),0);e.weaponLocks([a],1);e.weaponLocks([],2);assert.equal(e.expire(5),undefined);
   const live=new FilmEditor();live.observe(frame(),0);const shot=live.weaponLocks([a],5)!;live.applied(shot.id,5);
@@ -364,6 +366,10 @@ test('independent camera wire rejects unauthenticated and previous-generation cu
   const link=await cameraLink(dir,id,()=>{},r=>{feedback.push(r);events.emit('native');});
   try{const [p,key]=(await readFile(join(dir,'cinema-'+id),'utf8')).split('\n');const bad=connect(+p,'127.0.0.1');bad.write('wrong\n');await once(bad,'close');
     const socket=connect(+p,'127.0.0.1');const lines=createInterface({input:socket})[Symbol.asyncIterator]();link.send({on:true,epoch:4,shot:{subject:'actor-3'}});socket.write(key+'\n');assert.equal(JSON.parse((await lines.next()).value!).shot.subject,'actor-3');
-    const read=once(events,'native');socket.write('{"kind":"beat","epoch":3}\n{"kind":"beat","epoch":4,"reason":"takeoff"}\n');await read;assert.deepEqual(feedback.map(r=>r.reason),['takeoff']);socket.destroy();}
+    const read=once(events,'native');socket.write('{"kind":"beat","epoch":3}\n{"kind":"beat","epoch":4,"reason":"takeoff"}\n');await read;assert.deepEqual(feedback.map(r=>r.reason),['takeoff']);
+    const locks=Array.from({length:300},(_,i)=>({shot:`shot-${i}`,launcher:`actor-${i}`}));
+    const lockState=JSON.stringify({kind:'locks',epoch:4,locks});assert.ok(lockState.length>8192);
+    const readLocks=once(events,'native');socket.write(lockState.slice(0,6000));socket.write(lockState.slice(6000)+'\n');
+    await readLocks;assert.deepEqual(feedback.at(-1)?.locks,locks);socket.destroy();}
   finally{link.close();await rm(dir,{recursive:true,force:true});}
 });

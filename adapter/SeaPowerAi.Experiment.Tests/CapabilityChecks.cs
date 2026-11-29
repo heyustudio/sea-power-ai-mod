@@ -198,8 +198,8 @@ public static class CapabilityChecks
         var oversizedTasks="[" + string.Join(",",new[] {taskJson,taskJson,taskJson,taskJson,taskJson,taskJson,taskJson,taskJson,taskJson}) + "]";
         BadJson<ObservationEnvelope>(wire.Replace("["+taskJson+"]",oversizedTasks),"task-array bound before typed decoding");
 
-        var maximum=Observation();maximum.OwnUnits=new OwnUnitObservation[ContractValidation.MaximumOwnUnits];
-        maximum.Contacts=new ContactObservation[ContractValidation.MaximumContacts];
+        var maximum=Observation();maximum.OwnUnits=new OwnUnitObservation[256];
+        maximum.Contacts=new ContactObservation[512];
         for (int i=0;i<maximum.OwnUnits.Length;i++)
         {
             var unit=Observation().OwnUnits[0];unit.ActorId="actor-"+i;
@@ -209,7 +209,7 @@ public static class CapabilityChecks
         }
         for (int i=0;i<maximum.Contacts.Length;i++) maximum.Contacts[i]=new ContactObservation {TrackId="track-"+i};
         Check(ContractValidation.Observation(ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(maximum)),true)==null,
-            "full 64-own/384-contact/512-owned-task snapshot fits codec quotas");
+             "large own roster and contact plot fit the codec with full per-unit tasks");
         Console.WriteLine("Capability/task invariants passed: " + assertions + " (offline, no game/model/credentials).");
     }
 }

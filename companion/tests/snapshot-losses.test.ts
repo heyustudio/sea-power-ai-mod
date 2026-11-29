@@ -14,6 +14,11 @@ const losses=[{kind:'own_unit_destroyed',actor_id:'A',simulation_s:15},{kind:'co
   {kind:'contact_destroyed',track_id:'track-bearing',simulation_s:16}, {kind:'target_fix_lost',track_id:'track-missing',simulation_s:16}];
 const after=(fields:Row={})=>({...before(),snapshot_sequence:3,simulation_s:20,own_units:[],contacts:[],battlefield_events:losses,...fields});
 
+test('a route carried once in the waypoint queue plots like older coordinate arrays',()=>{
+  const compact={...unit,platform_controls:{route_from_queue:true},waypoint_queue:[{point:point(3)}]};
+  assert.deepEqual(snapshotPlot(before({own_units:[compact]}))[0].route,snapshotPlot(before())[0].route);
+});
+
 test('confirmed unit losses retain only earlier plotted points, deduplicate reports and stay separate by side',()=>{
   const picture=new SnapshotLossHistory(),otherSide=new SnapshotLossHistory();
   picture.observe(before());otherSide.observe(before({contacts:[]}));

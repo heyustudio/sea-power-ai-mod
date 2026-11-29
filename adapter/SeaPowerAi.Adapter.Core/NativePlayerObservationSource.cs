@@ -45,7 +45,6 @@ public sealed class NativePlayerObservationSource
 {
     public const string SupportedAssemblySha256 = "5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44";
     public const string SupportedModuleVersionId = "f8b0a944-adb6-4c08-bf6c-352196ebb729";
-    public const int MaximumPlotRecords = ContractValidation.MaximumOwnUnits + ContractValidation.MaximumContacts;
     private readonly string session;
     private readonly string profileNamespace;
     private readonly bool allowSurfaceCommands;
@@ -76,6 +75,7 @@ public sealed class NativePlayerObservationSource
     private NativeUnitLosses? unitLosses;
     private readonly Type vessel, submarine, aircraft, helicopter, landUnit;
     private Dictionary<object, string> actorIds = new Dictionary<object, string>(IdentityComparer.Instance);
+    private Dictionary<string, int> actorRosterIndices = new Dictionary<string, int>(StringComparer.Ordinal);
     private Dictionary<string,object> reportedContacts=new Dictionary<string,object>(StringComparer.Ordinal);
     private object? activeSide, activePlot;
     private long generation, sequence, nextActor, profileRevision, lastTick;
@@ -199,7 +199,7 @@ public sealed class NativePlayerObservationSource
     private void Clear()
     {
         if (activeSide!=null) generation=checked(generation+1);
-        activeSide=null;activePlot=null;profile=null;ownedPlatform=false;surfaceCommandActorIds=Array.Empty<string>();settingsMask=-1;actorIds.Clear();reportedContacts.Clear();
+        activeSide=null;activePlot=null;profile=null;ownedPlatform=false;surfaceCommandActorIds=Array.Empty<string>();settingsMask=-1;actorIds.Clear();actorRosterIndices.Clear();reportedContacts.Clear();
         classifications.Clear();
         objectiveReader?.Reset();briefingReader?.Reset();areaReader?.Reset();missionAreas=null;objectiveGeneration=objectiveRevision=briefingRevision=areaRevision=0;
     }
@@ -252,7 +252,10 @@ public sealed class NativePlayerObservationSource
             !ReferenceEquals(plot.Read(current),activePlot) || !ReferenceEquals(plotSide.Read(activePlot),current) || Convert.ToInt32(side.Read(current),CultureInfo.InvariantCulture)!=lastSide ||
             (bool)reactiveBool.Read(enemyControl.Read())! || Number(sim.Read())<lastSimulation || (long)tick.Read()!<lastTick) return null;
         var registry=(IList)units.Read(current)!;
-        if (registry.Count>ContractValidation.MaximumOwnUnits) return null;
+        // Most lookups run during projection of the same roster. A moved or removed
+        // actor still needs a fresh identity and authority check against the live list.
+        if (actorRosterIndices.TryGetValue(actorId,out int index) && index<registry.Count && registry[index] is object actor &&
+            actorIds.TryGetValue(actor,out string indexedId) && indexedId==actorId && BelongsTo(actor,current)) return actor;
         foreach (object? candidate in registry)
             if (candidate!=null && actorIds.TryGetValue(candidate,out string id) && id==actorId && BelongsTo(candidate,current)) return candidate;
         return null;
@@ -306,7 +309,7 @@ public sealed class NativePlayerObservationSource
             !ReferenceEquals(trackSide.Read(vehicle),activeSide) || (bool)self.Read(vehicle)! || !(bool)reactive.Read(vehicle)! || !(bool)visible.Invoke(vehicle,null)!) return false;
         if ("track-"+((int)this.trackId.Read(vehicle)!).ToString(CultureInfo.InvariantCulture)!=trackId) return false;
         var current=vehicles.Read(activePlot) as IList;
-        if (current==null || current.Count>MaximumPlotRecords) return false;
+        if (current==null) return false;
         bool present=false;foreach (object? record in current) if (ReferenceEquals(record,vehicle)) {present=true;break;}
         if (!present) return false;
         reportedVehicle=vehicle;
@@ -366,7 +369,6 @@ public sealed class NativePlayerObservationSource
         if (!ReferenceEquals(current,authority.Side) || !SceneReady(current) ||
             Convert.ToInt32(side.Read(current),CultureInfo.InvariantCulture)!=authority.SideValue || (bool)reactiveBool.Read(enemyControl.Read())!) return false;
         var registry=(IList)units.Read(current)!;
-        if (registry.Count>ContractValidation.MaximumOwnUnits) return false;
         foreach (object? candidate in registry)
             if (ReferenceEquals(candidate,authority.Actor)) return BelongsTo(authority.Actor,authority.Side);
         return false;
@@ -459,8 +461,6 @@ public sealed class NativePlayerObservationSource
         phase="roster";
         var own=(IList)(units.Read(current) ?? throw new CaptureInvariant("missing_own_units"));
         var plots=(IList)(vehicles.Read(currentPlot) ?? throw new CaptureInvariant("missing_plot_records"));
-        // Check collection counts BEFORE iteration; never search a global object registry.
-        if (own.Count>ContractValidation.MaximumOwnUnits||plots.Count>MaximumPlotRecords) throw new CaptureInvariant("capture_limit");
         phase="profile";
         classifications.BeginCapture();
         signals.BeginCapture();
@@ -535,16 +535,19 @@ public sealed class NativePlayerObservationSource
         }
         var ownRecords=new List<OwnUnitObservation>(own.Count);
         var retained=new Dictionary<object,string>(IdentityComparer.Instance);
+        var rosterIndices=new Dictionary<string,int>(own.Count,StringComparer.Ordinal);
         var observers=new Dictionary<object,string>();
         unitLosses?.BeginPicture(generation);
-        foreach (object? unit in own)
+        for (int i=0;i<own.Count;i++)
         {
+            object? unit=own[i];
             phase="own_identity";subject=null;
             if (unit==null || !BelongsTo(unit,current)) continue;
             string id;
             if (!actorIds.TryGetValue(unit,out id)) id=companionIdentity?.ActorId(unit)??("actor-"+(nextActor=checked(nextActor+1)).ToString(CultureInfo.InvariantCulture));
             // Keep native identity for loss and launch attribution, not for live observer links.
             retained.Add(unit,id);
+            rosterIndices.Add(id,i);
             phase="own_telemetry";subject=id;
             var identity=ownIdentity.Read(unit);
             if(unitLosses?.IsUnitWreck(unit)==true){unitLosses.RecordOwn(unit,id,identity?.DisplayName);continue;}
@@ -558,7 +561,7 @@ public sealed class NativePlayerObservationSource
             phase="observers";
             motion.AddOwnObserver(observers,unit,id);
         }
-        var contacts=new List<ContactObservation>(Math.Min(plots.Count,ContractValidation.MaximumContacts));
+        var contacts=new List<ContactObservation>();
         var retainedContacts=new Dictionary<string,object>(StringComparer.Ordinal);
         var diagnostics=new List<ClassificationDiagnostic>(contacts.Capacity);
         var trackIds=new HashSet<int>();
@@ -574,7 +577,6 @@ public sealed class NativePlayerObservationSource
             string plotId="track-"+id.ToString(CultureInfo.InvariantCulture);subject=plotId;
             if(unitLosses?.ContactWreck(vehicle) is object wreck)
             {unitLosses.RecordContact(wreck,plotId,classifications.Read(vehicle,out _)?.Label);continue;}
-            if (contacts.Count>=ContractValidation.MaximumContacts) throw new CaptureInvariant("contact_limit");
             phase="contact_geometry";
             // PositionEstimate reads only cached detected/extrapolated plot estimates in this
             // fingerprint. NEVER use Position.Value, Known/RealUnityPosition or Vehicle.Object.
@@ -626,7 +628,7 @@ public sealed class NativePlayerObservationSource
                  ReportedMotion=reportedMotion,SharedPositionReport=position==null ? null : sharedPosition});
             contacts[contacts.Count-1].UncertaintyEllipse=uncertainty;contacts[contacts.Count-1].BearingSector=sector;
         }
-        actorIds=retained;reportedContacts=retainedContacts;
+        actorIds=retained;actorRosterIndices=rosterIndices;reportedContacts=retainedContacts;
         phase="mission_reports";subject=null;
         CaptureMissionIntent(out var playerObjectives,out var missionBriefing);
         unitLosses?.RememberPicture(ownRecords,contacts);

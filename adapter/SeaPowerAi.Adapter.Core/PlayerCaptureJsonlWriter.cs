@@ -73,7 +73,6 @@ public sealed class PlayerCaptureJsonlWriter : IDisposable
     }
     private static string Diagnostics(PlayerCapture capture)
     {
-        if (capture.ClassificationDiagnostics.Length>ContractValidation.MaximumContacts) throw new InvalidDataException("diagnostic_limit");
         var value=new StringBuilder("{\"classification_diagnostics\":{\"snapshot_sequence\":");
         value.Append(capture.Observation!.SnapshotSequence.ToString(CultureInfo.InvariantCulture));
         value.Append(",\"scene_generation\":").Append(capture.SceneGeneration.ToString(CultureInfo.InvariantCulture)).Append(",\"states\":[");
