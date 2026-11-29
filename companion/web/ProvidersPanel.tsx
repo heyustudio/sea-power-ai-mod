@@ -1,7 +1,7 @@
 import {createEffect,createSignal,For,onCleanup,onMount,Show} from 'solid-js';
 import type {AuthPrompt} from '@earendil-works/pi-ai';
 import type {LoginView} from '../host/provider-actions.ts';
-import type {ProviderChoice} from '../shared/settings.ts';
+import type {EndpointConfig,ProviderChoice} from '../shared/settings.ts';
 import {commanderRequest,CommanderRequestError} from './commander-request.ts';
 import {ProviderBrand} from './ProviderBrand.tsx';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
@@ -19,7 +19,30 @@ function LoginField(props:{input:AuthPrompt;answer:string;onAnswer:(value:string
   </label>;
 }
 
-export function ProvidersPanel(props:{providers:ProviderChoice[];reload:()=>Promise<unknown>}){
+function EndpointForm(props:{provider?:ProviderChoice;done:(id:string)=>Promise<void>;back:()=>void}){
+  const initial=props.provider?.endpoint;
+  const [url,setUrl]=createSignal(initial?.url??''),[key,setKey]=createSignal('');
+  const [windowSize,setWindowSize]=createSignal(initial?.contextWindow??32768),[reasoning,setReasoning]=createSignal<EndpointConfig['reasoning']>(initial?.reasoning??'server');
+  const [busy,setBusy]=createSignal(false),[error,setError]=createSignal('');
+  async function save(){
+    if(busy())return;setBusy(true);setError('');
+    try{const saved=await commanderRequest<{provider:string}>('providers',{action:'save_endpoint',provider:props.provider?.id,url:url().trim(),apiKey:key(),contextWindow:windowSize(),reasoning:reasoning()});
+      setKey('');await props.done(saved.provider);
+    }catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  }
+  return <form class="endpoint-form" onSubmit={e=>{e.preventDefault();void save();}}><button type="button" class="label-button" onClick={props.back} disabled={busy()}>← All providers</button>
+    <h3>{initial?'Endpoint settings':'Add endpoint URL'}</h3><p>{initial?'Profiles use this server address. To change servers, add a new endpoint and select it in the profile.':'Connect an OpenAI-compatible chat server on this computer or another machine. Saving reads its model list.'}</p>
+    <label class="provider-field">API base URL<input required autofocus type="url" readOnly={!!initial} value={url()} placeholder="http://localhost:8080/v1" onInput={e=>setUrl(e.currentTarget.value)}/></label>
+    <label class="provider-field">API key (optional)<input type="password" autocomplete="off" placeholder={initial?'Leave blank to keep the saved key':''} value={key()} onInput={e=>setKey(e.currentTarget.value)}/></label>
+    <label class="provider-field">Server context window (tokens)<input required type="number" min="2" step="1" value={windowSize()||''} onInput={e=>setWindowSize(e.currentTarget.valueAsNumber)}/></label>
+    <small>Use the per-request window configured on the inference server.</small>
+    <label class="provider-field">Reasoning control<select value={reasoning()} onChange={e=>setReasoning(e.currentTarget.value as EndpointConfig['reasoning'])}><option value="server">Server default</option><option value="openai">OpenAI reasoning effort</option><option value="qwen">Qwen chat template (off / low to enable)</option></select></label>
+    <Show when={error()}><p role="alert">{error()}</p></Show><button class="primary" disabled={busy()}>{busy()?'Reading models…':'Save endpoint and load models'}</button>
+  </form>;
+}
+
+export function ProvidersPanel(props:{providers:ProviderChoice[];reload:()=>Promise<unknown>;startEndpoint?:boolean}){
+  const [editingEndpoint,setEditingEndpoint]=createSignal(!!props.startEndpoint);
   const [query,search]=createSignal(''),[chosen,choose]=createSignal(''),[model,setModel]=createSignal('');
   const filtered=()=>props.providers.filter(p=>`${p.name} ${p.id}`.toLowerCase().includes(query().toLowerCase()));
   const provider=()=>props.providers.find(p=>p.id===chosen());
@@ -66,18 +89,21 @@ export function ProvidersPanel(props:{providers:ProviderChoice[];reload:()=>Prom
   const locked=()=>busy()||!!login();
   const link=(url:string)=>/^https?:\/\//i.test(url)?url:undefined;
   return <section class="provider-browser" aria-label="Manage providers">
+    <Show when={!editingEndpoint()} fallback={<EndpointForm provider={provider()} back={()=>{choose('');setEditingEndpoint(false);}} done={async id=>{await props.reload();if(!mounted)return;choose(id);setModel('');setEditingEndpoint(false);setMessage('Endpoint saved. Select its model in a commander profile.');}}/>}>
     <Show when={provider()} fallback={<><div class="provider-search"><input type="search" aria-label="Search providers" placeholder="Search providers…" value={query()} onInput={e=>search(e.currentTarget.value)}/></div>
+      <button class="label-button" onClick={()=>{clear();setEditingEndpoint(true);}}>Add endpoint URL</button>
       <For each={[true,false]}>{configured=><Show when={filtered().some(p=>p.configured===configured)}><h3>{configured?'Configured':'Available providers'}</h3><div class="provider-list"><For each={filtered().filter(p=>p.configured===configured)}>{p=><button onClick={()=>{clear();choose(p.id);setModel('');}}><span class="provider-identity"><ProviderBrand id={p.id}/>{p.name}</span><HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" size={15}/></button>}</For></div></Show>}</For><Show when={!filtered().length}><p>No matching providers.</p></Show></>}>{p=><>
       <div class="provider-heading"><button class="label-button" disabled={locked()} onClick={()=>{choose('');clear();}}><HugeiconsIcon icon={ArrowLeft02Icon} aria-hidden="true"/>All providers</button>
         <h3 class="provider-identity"><ProviderBrand id={p().id}/>{p().name}</h3></div>
       <Show when={login()} fallback={<>
         <div class="provider-methods"><For each={p().methods}>{m=><button disabled={busy()} onClick={()=>{clear();void run('login',{method:m.type});}}>{m.label}<HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" size={15}/></button>}</For>
-          <Show when={!p().methods.length}><p>Configure credentials in the companion host’s environment.</p></Show></div>
+          <Show when={p().endpoint}><button onClick={()=>{clear();setEditingEndpoint(true);}}>Edit endpoint and reload models</button></Show>
+          <Show when={!p().methods.length&&!p().endpoint}><p>Configure credentials in the companion host’s environment.</p></Show></div>
         <details class="provider-test"><summary>Test a model</summary>
           <label class="provider-field">Model<select disabled={busy()} onChange={e=>{setModel(e.currentTarget.value);clear();}}><For each={p().models}>{m=><option value={m.id} selected={selectedModel()===m.id}>{m.name}</option>}</For></select></label>
           <small>Runs a live tool check with no mission data.</small><div class="provider-actions"><Show when={p().dynamic}><button disabled={busy()||!p().configured} onClick={()=>void run('refresh')}>Refresh models</button></Show>
           <button disabled={busy()||!p().configured||!selectedModel()} onClick={()=>void run('test')}>Test model</button></div></details>
-        <a class="setup-help" href="https://www.npmjs.com/package/@earendil-works/pi-ai/v/1.6.0#environment-variables" target="_blank" rel="noreferrer">Endpoint and environment setup ↗</a>
+        <Show when={!p().endpoint}><a class="setup-help" href="https://www.npmjs.com/package/@earendil-works/pi-ai/v/1.6.0#environment-variables" target="_blank" rel="noreferrer">Endpoint and environment setup ↗</a></Show>
       </>}>{s=><form class="login-steps" onSubmit={e=>{e.preventDefault();const prompt=s().prompt;if(prompt&&!busy())void run('answer',{step:prompt.step,answer:answer()});}}>
         {(()=>{const event=s().event;if(!event)return;
           if(event.type==='device_code')return <p>Open <a href={link(event.verificationUri)} target="_blank" rel="noreferrer">{event.verificationUri}</a> and enter <strong>{event.userCode}</strong>.</p>;
@@ -89,6 +115,6 @@ export function ProvidersPanel(props:{providers:ProviderChoice[];reload:()=>Prom
         <div class="provider-actions"><button type="button" disabled={busy()} onClick={()=>void run('cancel')}>Cancel</button>
           <Show when={s().prompt}><button class="primary provider-continue" type="submit" disabled={busy()}>Continue</button></Show></div>
       </form>}</Show>
-    </>}</Show><Show when={message()||tested()||busy()}><p role="status">{message()||(tested()?`Tested: ${tested()} · fixture tool call passed.`:'Working…')}</p></Show>
+    </>}</Show><Show when={message()||tested()||busy()}><p role="status">{message()||(tested()?`Tested: ${tested()} · fixture tool call passed.`:'Working…')}</p></Show></Show>
   </section>;
 }

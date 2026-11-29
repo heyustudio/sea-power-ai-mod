@@ -1,6 +1,6 @@
 import {closeSync,existsSync,mkdirSync,openSync,readFileSync,readSync,readdirSync,renameSync,rmSync,statSync,writeFileSync,writeSync} from 'node:fs';
 import {join} from 'node:path';
-import {withReviewDefaults,type Settings} from '../shared/settings.ts';
+import {withReviewDefaults,type MatchSettings} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
 
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -9,8 +9,11 @@ export function matchIdForProfile(profile:Row){
   if(typeof key!=='string'||!uuid.test(key))throw Error('invalid companion match ID');
   return key;
 }
-export function freezeProfiles(dir:string,id:string,defaults:Settings):Settings{
-  const path=join(dir,id+'.profiles.json');if(existsSync(path))return withReviewDefaults(JSON.parse(readFileSync(path,'utf8')));
+export function freezeProfiles(dir:string,id:string,defaults:MatchSettings):MatchSettings{
+  const path=join(dir,id+'.profiles.json');if(existsSync(path)){
+    const saved=JSON.parse(readFileSync(path,'utf8'));
+    return {...withReviewDefaults(saved),...(saved.lite===true?{lite:true}:{})};
+  }
   const tmp=path+'.tmp';writeFileSync(tmp,JSON.stringify(defaults),{mode:0o600});renameSync(tmp,path);return structuredClone(defaults);
 }
 export function reconnectTrace(path:string){

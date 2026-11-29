@@ -9,7 +9,7 @@ function emptyLibrary():Library{return {version:1,revision:0,profiles:[],assigne
 function readLibrary(raw:string):Library{
   const saved=JSON.parse(raw);
   if('version' in saved){
-    if(saved.version===1&&Number.isSafeInteger(saved.revision)&&Array.isArray(saved.profiles)&&saved.profiles.every(validProfile)&&sides.every(s=>findProfile(saved,saved.assigned?.[s])))return saved;
+    if(saved.version===1&&Number.isSafeInteger(saved.revision)&&Array.isArray(saved.profiles)&&saved.profiles.every(validProfile)&&sides.every(s=>findProfile(saved,saved.assigned?.[s])&&(saved.lite===undefined||typeof saved.lite?.[s]==='boolean')))return saved;
     throw Error('Unrecognized commander profile library');
   }
   const library=emptyLibrary();
@@ -28,13 +28,17 @@ export async function profileLibrary(directory:string){
     try{library=readLibrary(raw);}catch{warning='Could not read profiles.json. Using Balanced until you save; the original file will be backed up.';console.warn(warning);}
   }
   let writes=Promise.resolve();
-  function change(input:{revision:number;profile?:NamedProfile;side?:CommanderSide;sides?:CommanderSide[];id?:string;deleteId?:string}){
+  function change(input:{revision:number;profile?:NamedProfile;side?:CommanderSide;sides?:CommanderSide[];id?:string;deleteId?:string;lite?:boolean}){
     const operation=writes.then(async()=>{
       if(input.revision!==library.revision)throw new ProfileError('Profiles changed. Reload the library before saving.');
       const next=structuredClone(library);
       const targets=input.sides??(input.side===undefined?[]:[input.side]);
       if(!Array.isArray(targets)||targets.some(s=>!sides.includes(s))||new Set(targets).size!==targets.length||input.sides!==undefined&&input.side!==undefined)throw new ProfileError('Choose valid commander sides.');
-      if(input.deleteId!==undefined){
+      if(input.lite!==undefined){
+        if(typeof input.lite!=='boolean'||!targets.length||input.id!==undefined||input.profile!==undefined||input.deleteId!==undefined)throw new ProfileError('Choose the sides for Lite mode.');
+        next.lite??={player:false,opponent:false};
+        for(const side of targets)next.lite[side]=input.lite;
+      }else if(input.deleteId!==undefined){
         if(input.profile||targets.length||input.id||!next.profiles.some(p=>p.id===input.deleteId))throw new ProfileError('Choose a saved custom profile to delete.');
         next.profiles=next.profiles.filter(p=>p.id!==input.deleteId);
         for(const side of sides)if(next.assigned[side]===input.deleteId)next.assigned[side]=presets[0].id;
@@ -43,7 +47,7 @@ export async function profileLibrary(directory:string){
         const name=p.name.trim();if([...presets,...next.profiles].some(other=>other.id!==p.id&&other.name.toLowerCase()===name.toLowerCase()))throw new ProfileError('Choose a distinct profile name.');
         next.profiles=next.profiles.filter(other=>other.id!==p.id);next.profiles.push({...p,name});
       }else if(!targets.length)throw new ProfileError('Choose a profile and side.');
-      if(targets.length){
+      if(targets.length&&input.lite===undefined){
         const id=input.profile?.id??input.id;if(!id||!findProfile(next,id))throw new ProfileError('Choose an existing commander profile.');
         for(const side of targets)next.assigned[side]=id;
       }

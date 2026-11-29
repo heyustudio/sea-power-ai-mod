@@ -38,7 +38,8 @@ import {ReviewClock} from './review-clock.ts';
 import {admitMessage,outstandingMessages,pendingMessages,ReplacementError,type MessageOptions,type OutgoingMessage} from './message-inbox.ts';
 import {isThreatWarning,MissionEvents,reportedObjectiveState,type MissionEvent} from './mission-events.ts';
 import {canOrderRefuel,waypointToolArgs,nativeWaypointOptions,routeCommand} from './native-route.ts';
-import type {Settings} from '../shared/settings.ts';
+import type {MatchSettings,Settings} from '../shared/settings.ts';
+import {liteTheaterPolicy} from '../shared/lite-policy.ts';
 import type {Row} from '../shared/replay.ts';
 import type {LiveSession} from './live.ts';
 
@@ -50,7 +51,7 @@ const assignments=defineDoc<{items:Assignment[]}>({kind:'commander.assignments',
 const exactEngagementId=reportedId('Exact owned engagement task_id from active_tasks.');
 const fittedWeaponId=reportedId('Fitted weapon_id from this unit’s weapons.');
 const positionedTrackId=reportedId('Track id with a current position_estimate.');
-function availableActions(u:Row,r:Row){
+function availableActions(u:Row,r:Row,lite:boolean){
   const choices=(entries?:Row)=>Object.values(entries??{}).some((v:Row)=>v.choices?.length);
   const stores=u.surface_weapons,canEngage=stores?.known&&stores.remaining_request_budget>0&&u.engage_contact?.availability===2;
   const releasable=u.cancel_own_task?.availability===2&&u.owned_tasks_known;
@@ -66,8 +67,8 @@ function availableActions(u:Row,r:Row){
     [canEngage,'attack_track'],[canEngage,'engage_track'],[canEngage&&stores.entries.some((w:Row)=>w.accepts_point),'engage_point'],
     [canEngage&&stores.entries.some((w:Row)=>w.available_rounds>0&&(['Chaff','Noisemaker'].includes(w.weapon_type)||([3,4].includes(u.kind)&&w.weapon_type==='Sonobuoy'))),'deploy_store'],
     [hasTask(5),'release_engagement'],[hasTask(1),'release_route'],
-    [r.formation.id,'detach'],[r.formation.id&&leader,'set_control_mode'],[r.formation.id&&leader,'disband'],[r.formation.id&&leader,'merge'],
-    [r.formation.role==='independent','join'],[native?.includes('cease_fire'),'cease_fire'],[leader&&native?.includes('formation_cease_fire'),'formation_cease_fire'],
+    ...(lite?[]:[[r.formation.id,'detach'],[r.formation.id&&leader,'set_control_mode'],[r.formation.id&&leader,'disband'],[r.formation.id&&leader,'merge'],[r.formation.role==='independent','join']]),
+    [native?.includes('cease_fire'),'cease_fire'],[leader&&native?.includes('formation_cease_fire'),'formation_cease_fire'],
   ].filter(([available])=>available).map(([,name])=>name as string);
 }
 function workingCompaction(context:Settings[keyof Settings]['context'],window:number){
@@ -96,7 +97,7 @@ function fallbackWaypoints(unit:Row){
   });
   return duplicate?undefined:points;
 }
-export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined){return {link_id:snapshot.session_id,simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
+export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined,lite=false){return {link_id:snapshot.session_id,simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
   objectives:snapshot.player_objectives?.entries?.map((e:Row)=>({objective_id:e.objective_id,name:e.text_chunks?.join(''),state:e.state,reported_state:reportedObjectiveState(e.state)})),
   mission_reports:snapshot.mission_reports?.map((r:Row)=>({kind:r.kind,text:r.text_chunks.join(''),time:r.time??null,truncated:r.truncated??false}))??null,
   mission_areas:missionAreas(snapshot.mission_areas),
@@ -116,14 +117,16 @@ export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined){
        queued_waypoints:fallbackWaypoints(u),
        navigation:u.navigation,cancel_own_task:u.cancel_own_task,
       navigation_scope:u.navigation?.availability===2&&u.maximum_waypoints>=1?movementScope(u):null,
-      speed_scope:u.speed?.availability===2?movementScope(u):null};return {...r,available_actions:availableActions(u,r)};}),
+       speed_scope:u.speed?.availability===2?movementScope(u):null};return {...r,available_actions:availableActions(u,r,lite)};}),
     reported_contacts:snapshot.contacts.length,contacts:contactsByTrack(snapshot.contacts,snapshot.simulation_s,motion),
    recent_contact_events:snapshot.battlefield_events?.filter((e:Row)=>e.kind==='contact_destroyed'&&e.track_id)??null};}
 
 const defaultTiming={deadlineMs:requestDeadlineMs,delayedMs:30_000,backoffMs:2000};
-export async function openTheater(live:LiveSession,data:string,models:Models,settings:Settings,session:string,wallSeconds=()=>performance.now()/1000,timing=defaultTiming){
+export async function openTheater(live:LiveSession,data:string,models:Models,settings:MatchSettings,session:string,wallSeconds=()=>performance.now()/1000,timing=defaultTiming){
   const link=live.snapshot?.session_id,openingEpoch=live.playEpoch;
-  const theaterInstructions=theaterPolicy(live.opposing),taskInstructions=(name:string)=>taskPolicy(name,live.opposing);
+  const lite=settings.lite===true;
+  const reviewMode=lite?'lite':live.opposing?'opponent':'player';
+  const theaterInstructions=lite?liteTheaterPolicy(live.opposing):theaterPolicy(live.opposing),taskInstructions=(name:string)=>taskPolicy(name,live.opposing);
   const fresh=()=>{if(live.state.session!==session||!live.snapshot||live.snapshot.session_id!==link)throw Error('Match is no longer attached');return live.snapshot;};
   const record=(event:ChatLine['event'],text:string,data?:Row,thread='Theater')=>{if(live.state.session!==session)return;live.reportChat({event,text,data,session,thread,simulation_s:live.snapshot?.simulation_s??0});};
   const result=(data:unknown)=>({output:[{type:'text' as const,text:JSON.stringify(data)}]});
@@ -228,7 +231,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     }catch(e){release();settleTurn(c.id);throw e;}
   }
   function sharedReport(s:Row,all:Assignment[]){
-    const report=playerReport(s,c=>live.contactHistory.motion.read(s,c)),owners=new Map(all.flatMap(g=>g.actors.map(actor=>[actor,g.name] as const)));
+    const report=playerReport(s,c=>live.contactHistory.motion.read(s,c),lite),owners=new Map(all.flatMap(g=>g.actors.map(actor=>[actor,g.name] as const)));
     return {...report,own_units:report.own_units.map((u:Row,i:number)=>{
       const raw=s.own_units[i];
       const commander=owners.get(u.id)??'Theater';
@@ -397,7 +400,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   }});
   const registry=createRegistry();
   const rangeAvailable=live.profile?.native_settings?.some((s:Row)=>s.code==='engagement_range'&&s.known===true&&s.value==='native-hover-v1');
-  const readTools=defineExtension({name:'player-read',tools:[inspect,changes,inspectContact,fuelRange,lookupReference,...(rangeAvailable?[engagementRange]:[]),terrainMap]});registry.install(readTools);
+  const readTools=defineExtension({name:'player-read',tools:lite?[inspect,changes,lookupReference]:[inspect,changes,inspectContact,fuelRange,lookupReference,...(rangeAvailable?[engagementRange]:[]),terrainMap]});registry.install(readTools);
   const editFormation=defineTool({name:'formation',description:'Inspect or edit one native formation. inspect reads one member’s assigned station, or the leader’s whole formation, without changing orders or the report cursor. change_station edits an eligible ship follower using its reported bearing_frame: heading rotates with the leader; chart stays fixed on the map. reform uses the flight leader’s advertised pattern and spacing choices. native_receipt.formation_route_effects identifies observed removals. Check inspect for the new assignment and on_station. Use plan to maneuver temporarily or return to an assigned station.',parameters:formationToolArgs,replay:'unsafe',execute:async({actor_id,action},api)=>{
     const a={...action,actor_id};
     if(a.op==='inspect')return withLease(async()=>{
@@ -484,9 +487,9 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       throw Error('Unsupported immediate action');
     },op==='radio_identify'?radioResult:undefined);
   }});
-  const groupTools=defineExtension({name:'player-group',tools:[act,plan,editFormation,message]});registry.install(groupTools);
-  const sandbox=new CodemodeSandbox({timeoutMs:5000,memoryLimitBytes:32*1024*1024});
-  const code=createCodemodeExtension({sandbox,models:false});registry.install(code);
+  const groupTools=defineExtension({name:'player-group',tools:lite?[act,plan]:[act,plan,editFormation,message]});registry.install(groupTools);
+  const sandbox=lite?undefined:new CodemodeSandbox({timeoutMs:5000,memoryLimitBytes:32*1024*1024});
+  const code=sandbox?createCodemodeExtension({sandbox,models:false}):undefined;if(code)registry.install(code);
   const requester=async(id:ConversationId)=>{
     const epoch=live.playEpoch;if(!playing(epoch))return;
     const name=id===root.id?'Theater':(await current()).find(g=>g.id===id)?.name;
@@ -567,7 +570,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const delegation=analysisJobs({
     agent:()=>{
       const profile=role('subagents',analysisPolicy,false);
-      return {...profile,thinkingLevel:profile.thinkingLevel??null,extensions:[readTools,code],tools:null,modelTools:null};
+      return {...profile,thinkingLevel:profile.thinkingLevel??null,extensions:code?[readTools,code]:[readTools],tools:null,modelTools:null};
     },
     active:async id=>(await requester(id))!==undefined,
     finished:id=>{cursors.delete(id);reads.forget(id);},
@@ -579,8 +582,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         const c=await harness.conversation(id,ctx);if(c)await deliver(c,name,text,`analysis-report:${jobId}`,'Analysis worker',epoch);
       },epoch);}catch(e){if(playing(epoch))throw e;}
     }
-  });registry.install(delegation);
-  const taskTools=defineExtension({name:'task-control',tools:[giveBack]});registry.install(taskTools);
+  });if(!lite)registry.install(delegation);
+  const taskTools=defineExtension({name:'task-control',tools:[giveBack]});if(!lite)registry.install(taskTools);
   const taskExtensions=[readTools,groupTools,taskTools,delegation,contextRecovery,requestHealth];
   const assign=defineTool({name:'assign_task_group',description:'Create a task group with the full actors roster and one short order. For an existing group, actors replaces the full roster; order replaces the objective and limits. Omitted fields stay as they are. Added units transfer; removed units return to Theater. An empty roster ends the group. Existing native orders continue.',parameters:withInputChecks(obj({name:str({pattern:'\\S'}),actors:opt(arr(actorId,{uniqueItems:true})),order:opt(str({pattern:'\\S'}))}),
     {anyOf:[{required:['actors']},{required:['order']}]}),replay:'unsafe',execute:async(args,api)=>{
@@ -622,8 +625,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           live.cancelPendingLaunch(session,actor_id,a.launch_id,name,link_id);
       }
     },undefined,'deck')});
-  const theaterTools=defineExtension({name:'theater-control',tools:[assign,flightDeck]});registry.install(theaterTools);
-  const theaterExtensions=[readTools,groupTools,theaterTools,delegation,contextRecovery,requestHealth];
+  const theaterTools=defineExtension({name:'theater-control',tools:lite?[flightDeck]:[assign,flightDeck]});registry.install(theaterTools);
+  const theaterExtensions=[readTools,groupTools,theaterTools,...(lite?[]:[delegation]),contextRecovery,requestHealth];
   async function reconcileFormations(s:Row,epoch:number,sendNotices:boolean){
     const change=await withLease(async()=>{
       const before=copyRoster(await current()),splits=formationConflicts(fresh(),before);
@@ -645,7 +648,10 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     await deliver(root,'Theater',`Native formation membership changed. Each formation follows its current leader's commander. Reconciled: ${JSON.stringify(change.splits.map(x=>x.members))}.`,key,'Game events',epoch);
   }
   const snapshot=fresh();
-  let missionOpening=`${openingMarker}${live.state.title}\n${live.state.description}\n${live.state.briefing}\nInitial orders: ${snapshot.mission_briefing?.initial_orders_chunks?.join('')??snapshot.mission_briefing?.text_chunks?.join('')??''}`;
+  const brief=snapshot.mission_briefing;
+  let missionOpening=lite?openingMarker+[...new Set([live.state.title,live.state.description||brief?.scenario_description_chunks?.join(''),
+    live.opposing?live.state.briefing:'',brief?.initial_orders_chunks?.join(''),brief?.text_chunks?.join('')].filter(Boolean))].join('\n\n'):
+    `${openingMarker}${live.state.title}\n${live.state.description}\n${live.state.briefing}\nInitial orders: ${brief?.initial_orders_chunks?.join('')??brief?.text_chunks?.join('')??''}`;
   // Pi's default parks queued follow-ups after a failed run. A parked submission
   // still counts as in flight here, so the review clock can't wake the conversation.
   harness=await Harness.open(await openNodeSqliteStorage(join(data,'matches',session+'.sqlite')),{models:withModelDeadline(models,timing.deadlineMs),registry,
@@ -692,14 +698,14 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       if(live.playEnabled)playRun=withCancel(ctx);
       else {playRun.cancel();quiesce();}
     };
-    let tickAgain=false;
+    let tickAgain=false,nextLiteNotice=0;
     const requestTick=()=>{const epoch=live.playEpoch;void tick().catch(()=>{if(playing(epoch))record('agent_failure','Mission review unavailable');});};
     async function tick(){
       const epoch=live.playEpoch;
       if(!playing(epoch)||live.compressionHeld)return;
       if(dispatching){tickAgain=true;return;}
       const snap=live.snapshot;if(!snap||snap.simulation_rate<=0)return;dispatching=true;
-      try{await reconcileFormations(snap,epoch,!resumeReview);
+      try{if(!lite)await reconcileFormations(snap,epoch,!resumeReview);
         if(!playing(epoch))return;resumeReview=false;
         const ownerView=live.owners;
         const roster=await current();
@@ -718,8 +724,11 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           const latest=missionEvents.cursor;
           const {cursor,immediate:triggers,deferred}=pendingAlerts(s,roster,group),gap=missionEvents.hasGap(cursor,group?.name);
           const warningsOnly=inFlight.has(id)||isTheater&&s.simulation_s<theaterOpeningSimS;
+          // Keep one event batch for the next available Lite turn; operator messages steer independently.
+          if(lite&&warningsOnly)continue;
           if(warningsOnly&&!triggers.some(isThreatWarning))continue;
           const routine=!warningsOnly&&clock.due(id,wallSeconds());
+          if(lite&&!routine&&wallSeconds()<nextLiteNotice)continue;
           if(!triggers.length&&!routine&&!gap){if(!deferred.length)eventCursors.set(id,latest);continue;}
           if(isTheater&&!routine&&!gap&&!missionEvents.theaterDigest.shouldWake(triggers))continue;
           const c=isTheater?root:await harness.conversation(id,ctx);if(!c||!playing(epoch)||live.compressionHeld||!(live.snapshot?.simulation_rate>0))continue;
@@ -727,23 +736,25 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           const eligible=triggers.filter(e=>!isThreatWarning(e)||missionEvents.warningOwnedBy(e,group?.name));
           try{
             if(warningsOnly||inFlight.has(id)){
+              if(lite)continue;
               // Give Pi only the addressed facts at its next safe model boundary.
               // Routine events and the report cursor stay with the next review.
               const warnings=eligible.filter(isThreatWarning);if(!warnings.length)continue;
-              await deliver(c,name,reviewPrompt(isTheater,false,warnings,undefined,[],live.opposing),
+              await deliver(c,name,reviewPrompt(isTheater,false,warnings,undefined,[],reviewMode),
                 `warning-${id}-${randomUUID()}`,'Game events',epoch,{triggers:warnings});
               continue;
             }
             if(!eligible.length&&!routine&&!gap)continue;
             // Theater can triage event-only notices without pulling the whole plot or moving its report cursor.
-            const includeReport=routine||!isTheater||gap;
+            const includeReport=lite||routine||!isTheater||gap;
             const update=includeReport?prepareReport(id,s,roster,gap?undefined:cursors.get(id)?.sequence):undefined;
             const packet=gap?{...missionEvents.recoveryFacts(cursor,group?.name),...update?.packet}:update?.packet;
-            await deliver(c,name,reviewPrompt(isTheater,routine,eligible,packet,deferred,live.opposing),eligible.length?`event-${id}-${s.snapshot_sequence}-${latest}`:`review-${id}-${s.snapshot_sequence}`,
+            await deliver(c,name,reviewPrompt(isTheater,routine,eligible,packet,deferred,reviewMode),eligible.length?`event-${id}-${s.snapshot_sequence}-${latest}`:`review-${id}-${s.snapshot_sequence}`,
               eligible.length?'Game events':'Review clock',epoch,{triggers:eligible.length?eligible:undefined,scheduled:routine,placed:update?.placed});
             if(!playing(epoch))break;
             if(isTheater)missionEvents.theaterDigest.delivered(eligible,s.simulation_s);
             eventCursors.set(id,latest);
+            if(lite)nextLiteNotice=wallSeconds()+5;
             if(routine)clock.schedule(id,wallSeconds(),interval);
           }catch{if(playing(epoch))record('agent_failure','Mission review deferred',undefined,name);}
         }
@@ -776,7 +787,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       }
       harness.resume();
     }
-    return {close:async()=>{stopped=true;clearRequests();playRun.cancel();live.off('play_mode',onPlayMode);live.off('snapshot',onSnapshot);live.off('receipt',onReceipt);try{await harness.close(ctx);}finally{await sandbox.close();}},
+    return {close:async()=>{stopped=true;clearRequests();playRun.cancel();live.off('play_mode',onPlayMode);live.off('snapshot',onSnapshot);live.off('receipt',onReceipt);try{await harness.close(ctx);}finally{await sandbox?.close();}},
       send:(text:string,id:string,options:MessageOptions={})=>withLease(epoch=>deliver(root,'Theater',text,id,'Operator',epoch,{message:{...options,senderId:'operator',mode:options.mode??'steer'}}))};
-  }catch(e){await harness.close(ctx);await sandbox.close();throw e;}
+  }catch(e){await harness.close(ctx);await sandbox?.close();throw e;}
 }

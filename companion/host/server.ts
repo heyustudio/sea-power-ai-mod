@@ -6,8 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { resolve, extname, sep, join } from 'node:path';
 import {companionModels,providerCatalog,checkTeam,CommanderConfigError} from './providers.ts';
 import {providerActions,ProviderError} from './provider-actions.ts';
+import {endpointProviders,EndpointError} from './endpoint-providers.ts';
 import {profileLibrary,ProfileError} from './profile-library.ts';
-import {assignedProfile,roles,type CommanderSide} from '../shared/settings.ts';
+import {nextMatchSettings,activeRoles,type CommanderSide} from '../shared/settings.ts';
 import {LiveSession,gamePath} from './live.ts';
 import {browserEvents} from './browser-events.ts';
 import {Cinematic,validCinema} from './cinematic.ts';
@@ -43,7 +44,7 @@ const game=gamePath(),live=new LiveSession(game,data);
 const opposing=new LiveSession(game,data,()=>live.presentationDirectory);
 const scenarios=new ScenarioCatalog(game),launch=new ScenarioLauncher(game,live);
 const cinema=new Cinematic(live,data);await cinema.start();
-const models=companionModels(),providers=providerActions(models),library=await profileLibrary(data);
+const models=companionModels(),endpoints=await endpointProviders(models),providers=providerActions(models),library=await profileLibrary(data);
 const playPath=resolve(data,'play-mode.json');
 let saveSnapshots=false;
 try{const saved=JSON.parse(await readFile(playPath,'utf8'));live.playEnabled=saved?.enabled===true;live.autoExitOnCompletion=saved?.autoExitOnCompletion===true;saveSnapshots=saved?.saveSnapshots===true;}
@@ -64,7 +65,7 @@ function finishRecording(id:string,flushed:Promise<boolean>){
 }
 live.on('recording_ended',finishRecording);opposing.on('recording_ended',finishRecording);
 function commanderFor(live:LiveSession,side:CommanderSide){
-const nextSettings=()=>assignedProfile(library.value,side).settings;
+const nextSettings=()=>nextMatchSettings(library.value,side);
 let matchProfiles=nextSettings(),matchId:string|undefined,agent:ReturnType<typeof openTheater>|undefined;
 let previousClose=Promise.resolve(),retryOpenAfter=0,startup:AbortController|undefined;
 live.on('state',()=>{if(stopping||matchId===live.state.session)return;matchId=live.state.session;matchProfiles=matchId?freezeProfiles(matches,matchId,nextSettings()):nextSettings();const old=agent;agent=undefined;
@@ -168,8 +169,8 @@ const listener=createServer(async(req,res)=>{
       await cinema.set(p);json(cinema.display());return;
     }
     if(req.method==='GET' && url.pathname==='/api/status'){
-      const team=runtime.current??assignedProfile(library.value,side===live?'player':'opponent').settings;
-      const commanderModels=Object.fromEntries(await Promise.all(roles.map(async role=>{
+      const team=runtime.current??nextMatchSettings(library.value,side===live?'player':'opponent');
+      const commanderModels=Object.fromEntries(await Promise.all(activeRoles(team).map(async role=>{
         const {provider,model}=team[role];return [role,{provider,model,configured:!!await models.checkAuth(provider)}];
       })));
       json({...side.state,liveBridge:!!side.profile,commanderModels,snapshotSequence:side.snapshot?.snapshot_sequence});return;
@@ -287,13 +288,13 @@ const listener=createServer(async(req,res)=>{
     if(url.pathname==='/api/settings'&&req.method==='GET'){json({playEnabled:live.playEnabled,autoExitOnCompletion:live.autoExitOnCompletion,saveSnapshots,canLaunchGame:process.platform==='linux'});return;}
     if(url.pathname==='/api/commanders'||url.pathname==='/api/providers'){
       const catalog=url.pathname==='/api/providers';
-      if(req.method==='GET'){json(catalog?await providerCatalog(models):{library:library.value,warning:library.warning,current:{player:playerCommander.current,opponent:opponentCommander.current}});return;}
+      if(req.method==='GET'){json(catalog?(await providerCatalog(models)).map(p=>({...p,endpoint:endpoints.config(p.id)})):{library:library.value,warning:library.warning,current:{player:playerCommander.current,opponent:opponentCommander.current}});return;}
       if(req.method!=='POST'){res.writeHead(405).end();return;}
       if(req.headers.origin!==`http://${host}`||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403).end();return;}
       const chunks:Buffer[]=[];let bytes=0;for await(const chunk of req){bytes+=chunk.length;if(bytes>65536){res.writeHead(413).end();return;}chunks.push(chunk);}
       let input;try{input=JSON.parse(Buffer.concat(chunks).toString());}catch{}if(!input||typeof input!=='object'){res.writeHead(400).end('Expected a JSON object');return;}
-      try{json(catalog?await providers.run(input):await library.change(input));}
-      catch(e){if(!(e instanceof ProviderError||e instanceof ProfileError))throw e;res.writeHead(409).end(e.message);}return;
+      try{json(!catalog?await library.change(input):input.action==='save_endpoint'?await endpoints.save(input):await providers.run(input));}
+      catch(e){if(!(e instanceof ProviderError||e instanceof ProfileError||e instanceof EndpointError))throw e;res.writeHead(409).end(e.message);}return;
     }
     if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405).end();return;}
     const path=resolve(root,'.'+decodeURIComponent(url.pathname==='/'?'/index.html':url.pathname));

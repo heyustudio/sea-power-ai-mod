@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
+import { createServer } from 'node:http';
 import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -59,6 +60,48 @@ test('Play with AI defaults on and a saved off choice survives a host restart', 
     assert.equal(r.status,200);assert.equal((await r.json()).enabled,false);
   });
   await withHost(dir,async origin=>assert.equal(await get(origin),false));
+});
+
+test('a saved LAN-compatible endpoint lists models and completes a streamed tool round trip after restart', {timeout:15000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'commander-endpoint-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const key='private-fixture-key',calls:Row[]=[];
+  let redirectChat=false,redirectedRequests=0;
+  const endpoint=createServer(async(req,res)=>{
+    if(req.headers.authorization!==`Bearer ${key}`){res.writeHead(401).end();return;}
+    if(req.url==='/v1/models'){res.setHeader('content-type','application/json');res.end(JSON.stringify({data:[{id:'survey-model'}]}));return;}
+    if(req.url==='/redirected'){redirectedRequests++;res.writeHead(404).end();return;}
+    if(req.url!=='/v1/chat/completions'){res.writeHead(404).end();return;}
+    if(redirectChat){res.writeHead(307,{Location:'/redirected'}).end();return;}
+    let text='';for await(const chunk of req)text+=chunk;const body=JSON.parse(text);calls.push(body);
+    const done=body.messages.some((m:Row)=>m.role==='tool');
+    const delta=done?{content:'7'}:{reasoning_content:'Read the fixture.',tool_calls:[{index:0,id:'call_1',type:'function',function:{name:'inspect_counter',arguments:'{}'}}]};
+    res.writeHead(200,{'content-type':'text/event-stream'});
+    res.end(`data: ${JSON.stringify({id:'fixture',object:'chat.completion.chunk',model:'survey-model',choices:[{index:0,delta,finish_reason:done?'stop':'tool_calls'}]})}\n\ndata: [DONE]\n\n`);
+  });endpoint.listen(0,'127.0.0.1');await once(endpoint,'listening');t.after(()=>{endpoint.closeAllConnections();endpoint.close();});
+  const addr=endpoint.address();assert.ok(addr&&typeof addr!=='string');const url=`http://127.0.0.1:${addr.port}`;
+  let provider='';
+  await withHost(dir,async origin=>{
+    const input={action:'save_endpoint',url,contextWindow:32768,reasoning:'qwen'};
+    assert.equal((await post(origin,'/api/providers',{...input,url:`${url}/?key=hidden`})).status,409);
+    assert.equal((await post(origin,'/api/providers',input)).status,409);
+    const saved=await post(origin,'/api/providers',{...input,apiKey:key});assert.equal(saved.status,200);provider=(await saved.json()).provider;
+    assert.equal((await post(origin,'/api/providers',{...input,url:url+'/v1/'})).status,409);
+    assert.equal((await post(origin,'/api/providers',{...input,provider,url:url+'/other'})).status,409);
+    assert.equal((await post(origin,'/api/providers',{...input,provider,contextWindow:16384})).status,200);
+    assert.equal(calls.length,0);
+  });
+  await withHost(dir,async origin=>{
+    const catalog=await (await fetch(origin+'/api/providers')).text();assert.ok(!catalog.includes(key));
+    const local=JSON.parse(catalog).find((p:Row)=>p.id===provider);assert.equal(local.configured,true);assert.equal(local.endpoint.url,url+'/v1');
+    assert.equal(local.endpoint.contextWindow,16384);
+    assert.deepEqual(local.models[0].efforts,['default','off','low']);
+    const checked=await post(origin,'/api/providers',{action:'test',provider,model:'survey-model'});assert.equal(checked.status,200,await checked.text());
+    assert.equal(calls.length,2);assert.equal(calls[0].tools[0].function.name,'inspect_counter');assert.equal(typeof calls[0].chat_template_kwargs.enable_thinking,'boolean');
+    assert.ok(calls[1].messages.some((m:Row)=>m.role==='tool'&&m.tool_call_id==='call_1'));
+    redirectChat=true;
+    assert.equal((await post(origin,'/api/providers',{action:'test',provider,model:'survey-model'})).status,409);
+    assert.equal(redirectedRequests,0);
+  });
 });
 
 async function liveEvents(origin:string){

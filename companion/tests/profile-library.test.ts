@@ -4,7 +4,7 @@ import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {profileLibrary} from '../host/profile-library.ts';
 import {freezeProfiles} from '../host/match-files.ts';
-import {assignedProfile,defaults,findProfile} from '../shared/settings.ts';
+import {assignedProfile,defaults,findProfile,nextMatchSettings} from '../shared/settings.ts';
 
 test('migrate single-team and per-side files; preserve unavailable choices, assign independently, freeze per match',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'commander-library-'));t.after(()=>rm(dir,{recursive:true,force:true}));
@@ -45,4 +45,20 @@ test('apply a custom profile to both sides atomically; deleting it replaces only
   const persisted=(await profileLibrary(dir)).value;
   assert.deepEqual(persisted.assigned,{player:'balanced',opponent:'economy'});
   assert.equal(findProfile(persisted,profile.id),undefined);
+});
+
+test('Lite belongs to the side, survives restart and stays frozen with the mission',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'commander-lite-mode-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  let store=await profileLibrary(dir);
+  freezeProfiles(dir,'old',nextMatchSettings(store.value,'player'));
+  await store.change({revision:0,lite:true,sides:['player','opponent']});
+  await store.change({revision:1,lite:false,side:'opponent'});
+  await store.change({revision:2,id:'economy',side:'player'});
+  store=await profileLibrary(dir);
+  const player=nextMatchSettings(store.value,'player');
+  assert.equal(player.lite,true);assert.equal(player.theater.model,assignedProfile(store.value,'player').settings.theater.model);
+  assert.equal(nextMatchSettings(store.value,'opponent').lite,undefined);
+  assert.deepEqual(freezeProfiles(dir,'old',player),defaults);
+  freezeProfiles(dir,'new',player);assert.deepEqual(freezeProfiles(dir,'new',defaults),player);
+  await assert.rejects(store.change({revision:3,id:'balanced',lite:true,side:'player'}));
 });

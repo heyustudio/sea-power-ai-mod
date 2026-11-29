@@ -5,9 +5,9 @@ import { randomUUID } from 'node:crypto';
 import { builtinModels } from '@earendil-works/pi-ai/providers/all';
 import { getSupportedThinkingLevels,type Models } from '@earendil-works/pi-ai/models';
 import type {Credential, CredentialStore} from '@earendil-works/pi-ai';
-import {roleName,roles,sideName,type AuthMethod,type CommanderSide,type Settings,type ProviderChoice} from '../shared/settings.ts';
+import {roleName,activeRoles,sideName,type AuthMethod,type CommanderSide,type MatchSettings,type ProviderChoice} from '../shared/settings.ts';
 
-const configDirectory=()=>join(process.env.XDG_CONFIG_HOME || join(homedir(),'.config'),'sea-power-companion');
+export const configDirectory=()=>join(process.env.XDG_CONFIG_HOME || join(homedir(),'.config'),'sea-power-companion');
 export async function installationId(directory=configDirectory()){
   const path=join(directory,'installation-id');
   try{return await readFile(path,'utf8');}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
@@ -46,8 +46,8 @@ export async function providerCatalog(models:Models):Promise<ProviderChoice[]>{
 }
 
 export class CommanderConfigError extends Error{}
-export async function checkTeam(models:Models,settings:Settings,side:CommanderSide,signal:AbortSignal){
-  for(const role of roles){
+export async function checkTeam(models:Models,settings:MatchSettings,side:CommanderSide,signal:AbortSignal){
+  for(const role of activeRoles(settings)){
     const p=settings[role],label=`${sideName[side]} ${roleName[role]}: ${p.provider} / ${p.model}`;
     if(!await models.checkAuth(p.provider,{signal}))throw new CommanderConfigError(`${label} — configure the provider in Commanders.`);
     if(!models.getModel(p.provider,p.model)&&models.getProvider(p.provider)?.refreshModels)await models.refresh({providers:[p.provider],signal});

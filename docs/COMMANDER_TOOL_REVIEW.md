@@ -4,6 +4,7 @@ This is a readable summary of the companion’s role and tool behavior. Examples
 
 ## Role prompts
 
+- **Lite Theater** is the only commander on its side. Its [prompt](../companion/shared/lite-policy.ts) uses the profile’s Theater instructions and reasoning setting. The available tools are `read_report`, `read_changes`, `lookup_reference`, `plan`, `flight_deck`, and all of `act`. Routine reviews use the profile interval; event notices accumulate while the model is busy and are delivered with the latest report, at most once per five wall seconds between scheduled reviews. Operator messages retain their usual delivery. The opponent keeps its own opening orders and addressed updates.
 - **Theater** owns assignment rosters and assigns or releases whole native formations. It leaves maneuver plans and formation handling for assigned units to their task commanders.
 - **Task commanders** handle native detachments, maneuvering, and waypoint plans for assigned units. They plan the exit with the attack and decide whether a follow-on engagement warrants changing that exit, within Theater's orders. They use `release_units` to return units they no longer need, keeping native formations whole and reporting ongoing work in the handoff. Theater decides where returned units go next.
 
