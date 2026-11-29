@@ -17,6 +17,8 @@ internal sealed class CinemaCameraInput
 {
     private static readonly Type? defaultInteraction=typeof(MainGameViewModel).Assembly.GetType("SeapowerUI.ViewModels.DefaultInteractionState");
     private static readonly Type? selectedInteraction=typeof(MainGameViewModel).Assembly.GetType("SeapowerUI.ViewModels.UnitSelectedState");
+    private static readonly MethodInfo? pushSingleSelection=selectedInteraction==null?null:
+        AccessTools.DeclaredMethod(typeof(InteractionStateManager),"PushSingleState")?.MakeGenericMethod(selectedInteraction);
     private readonly Harmony hooks=new Harmony("studio.heyu.seapower.cinema.camera-input");
     private static CinemaCameraInput? owner;
     private bool installed;
@@ -43,7 +45,7 @@ internal sealed class CinemaCameraInput
         if(!DirectorWrite&&!publishingSelection)selectionIdle.RecordSelection(Time.realtimeSinceStartupAsDouble);
     }
     internal void FollowSelection(MainGameViewModel ui,ObjectBase actor,NativePlayerObservationSource source,long scene,string target){
-        if(!selectionIdle.CanFollow(Time.realtimeSinceStartupAsDouble))return;
+        if(pushSingleSelection==null||!selectionIdle.CanFollow(Time.realtimeSinceStartupAsDouble))return;
         try{
             var selection=ui.Map?.SelectedObject;
             if(selection==null||ReferenceEquals(selection.Value,actor)||selection.Value is Vehicle current&&ReferenceEquals(current.BaseObject,actor)||SelectionInteractionOpen(ui))return;
@@ -55,9 +57,6 @@ internal sealed class CinemaCameraInput
             // Use the stock selection stream while camera writes are guarded. This updates the
             // bottom panel and map marker without re-entering the camera's subject switch.
             publishingSelection=true;
-            // Stock pushes a UnitSelectedState for each change. Replace the idle selection state
-            // so repeated camera cuts don't leave a stack of obsolete selections behind.
-            if(ui.StateManager.CurrentState.Value.GetType()==selectedInteraction)ui.StateManager.PopState(true);
             selection.Value=candidate;
         }catch(Exception e) when(!(e is OutOfMemoryException)){
             // A rebuilding or closing game view cannot interrupt the camera.
@@ -66,8 +65,8 @@ internal sealed class CinemaCameraInput
     private static bool SelectionInteractionOpen(MainGameViewModel ui){
         var menu=MainGameView.Instance?.ContextMenuCanvas?.ContextMenu;
         var interaction=ui.StateManager?.CurrentState?.Value?.GetType();
-        return menu==null||menu.IsOpen||interaction==null||(interaction!=defaultInteraction&&interaction!=selectedInteraction)||
-            Input.GetMouseButton(0)||Input.GetMouseButton(1);
+        return (menu!=null&&menu.IsOpen)||interaction==null||(interaction!=defaultInteraction&&interaction!=selectedInteraction)||
+            Input.anyKeyDown||Input.GetMouseButton(0)||Input.GetMouseButton(1)||Input.GetMouseButtonUp(0)||Input.GetMouseButtonUp(1);
     }
     private static ISelectableObject MapSelection(ObjectBase actor)=>(ISelectableObject?)actor.GetMapVehicle(Globals._playerTaskforce)??actor;
     private void Install(){
@@ -112,6 +111,7 @@ internal sealed class CinemaCameraInput
         hooks.Patch(AccessTools.DeclaredPropertyGetter(typeof(RenderPosition),"SelectedObject"),prefix:Patch(nameof(ReadCameraSubject)));
         hooks.Patch(AccessTools.DeclaredPropertySetter(typeof(RenderPosition),"SelectedObject"),transpiler:Patch(nameof(SeparateDisplayedObject)));
         hooks.Patch(AccessTools.DeclaredMethod(typeof(RenderPosition),"OnUpdate"),transpiler:Patch(nameof(SeparateDisplayedObject)));
+        hooks.Patch(AccessTools.DeclaredMethod(typeof(InteractionStateManager),"PushState"),prefix:Patch(nameof(BeforePushState)));
 
         // The reactive stream reports changes; these input paths also catch selecting the same unit again.
         foreach(var type in new[]{typeof(MapUnitViewModel),typeof(MapFormationViewModel)})
@@ -127,6 +127,13 @@ internal sealed class CinemaCameraInput
         RoutePlayerSelection(typeof(SceneMapViewModel),"EnterPatrolZoneDrawingMode","Update");
         RoutePlayerSelection(typeof(MissionEditorGameplayAnchorItem),"<get_ReturnSelectedAircraftCommand>b__46_0");
         RoutePlayerSelection(typeof(ObjectSensorViewModel),"ToggleAirSearchRadars","ToggleSurfaceSearchRadars");
+    }
+    private static bool BeforePushState(InteractionStateManager __instance,IInteractionState __0){
+        if(owner?.publishingSelection!=true||__0.GetType()!=selectedInteraction||pushSingleSelection==null)return true;
+        // Replace the previous unit state in one stock transition, without accumulating
+        // obsolete selections or briefly falling back to the default interaction.
+        pushSingleSelection.Invoke(__instance,new object[]{__0});
+        return false;
     }
     private static void BeforePlayerSelection()=>owner?.RecordPlayerSelection();
     private static void SelectUnitWithoutMovingCamera(RenderPosition position,ObjectBase actor,bool smooth,bool keepRotation,bool checkLeader){
