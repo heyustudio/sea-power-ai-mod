@@ -440,6 +440,7 @@ test('a Theater-owned warning reaches the post-tool boundary ahead of an earlier
   try{
     await theater.send('Start work.','start');await began;
     await theater.send('Ordinary follow-up.','follow-up',{mode:'queue'});
+    await theater.send('Change the survey priority.','player-steer');
     const warning={kind:'own_unit_missile_inbound',actor_id:'A',sequence:1,simulation_s:31};
     live.snapshot={...live.snapshot,snapshot_sequence:31,simulation_s:31,battlefield_events:[warning]};live.emit('snapshot',live.snapshot);
     await until(l=>l.event==='agent_prompt'&&l.data?.priority==='urgent');
@@ -450,6 +451,7 @@ test('a Theater-owned warning reaches the post-tool boundary ahead of an earlier
     await until(l=>l.event==='agent_prompt'&&l.data?.submission===urgent.data?.submission&&l.data?.placement==='placed');
     await until(l=>l.event==='agent_reply'&&l.thread==='Theater');
     assert.match(contexts[1],/own_unit_missile_inbound/);
+    assert.match(contexts[1],/Change the survey priority\./);
     assert.doesNotMatch(contexts[1],/Ordinary follow-up/);
   }finally{release();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });

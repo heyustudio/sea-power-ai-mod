@@ -647,7 +647,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   // Pi's default parks queued follow-ups after a failed run. A parked submission
   // still counts as in flight here, so the review clock can't wake the conversation.
   harness=await Harness.open(await openNodeSqliteStorage(join(data,'matches',session+'.sqlite')),{models:withModelDeadline(models,timing.deadlineMs),registry,
-    settings:{afterFailedRun:'continue',retry:{enabled:false},stream:{maxRetries:0}}},ctx);
+    settings:{steeringMode:'all',afterFailedRun:'continue',retry:{enabled:false},stream:{maxRetries:0}}},ctx);
   try{
     root=await harness.root(ctx,{agent:{...role('theater',theaterInstructions),extensions:theaterExtensions}});
     // Rebuild each role from its frozen settings, preserving the original mission opening.

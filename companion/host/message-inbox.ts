@@ -7,7 +7,7 @@ type Sender=ConversationId|'operator';
 export type MessageOptions={mode?:MessageMode;replaces_submission?:number};
 export type OutgoingMessage=MessageOptions & {senderId:Sender;mode:MessageMode};
 export class ReplacementError extends Error {
-  readonly status:'already_placed'|'not_pending'|'invalid_replacement';
+  readonly status:'already_placed'|'not_pending'|'invalid_replacement'|'request_id_conflict';
   constructor(status:ReplacementError['status'],message:string){super(message);this.status=status;}
 }
 
@@ -22,10 +22,20 @@ export async function admitMessage(harness:Harness,c:Conversation,request:string
   const {senderId,replaces_submission:original,mode}=options;
   const prefix=`commander-message/${senderId}/`,requestId=prefix+request;
   const whenBusy=mode==='steer'?'steer':'followUp';
-  const entry={kind:messageKind,data:{sender,sender_id:senderId,sent_simulation_s:at,mode}};
+  const entry={kind:messageKind,data:{sender,sender_id:senderId,sent_simulation_s:at,mode,...(original===undefined?{}:{replaces_submission:original})}};
   const ticket=await c.commit(async tx=>{
     const existing=await tx.submissionByRequest(c.id,requestId);
-    if(existing)return {id:existing.id,duplicate:true};
+    if(existing){
+      if(existing.status==='unanswered'&&existing.entry==null)throw new ReplacementError('not_pending','The earlier message was not delivered. Send a new message if it is still needed.');
+      const placed=existing.entry==null?undefined:await tx.entry(existing.entry);
+      const queued=existing.status==='queued'?(await tx.doc(InboxDoc,c.id)).items.find(item=>item.id===existing.id):undefined;
+      const input=placed?.model?.[0];
+      const content=input?.role==='user'?input.content:queued&&queued.mode!=='write'?queued.content:undefined;
+      const data=placed?.data??(queued&&metadata(queued));
+      if(content!==text||!data||typeof data!=='object'||Array.isArray(data)||data.mode!==mode||data.replaces_submission!==original)
+        throw new ReplacementError('request_id_conflict','This request ID already belongs to a different message.');
+      return {id:existing.id,duplicate:true};
+    }
     const draft={type:'input',requestId,content:text,entry,whenBusy} as const;
     if(original===undefined)return {id:await c.submit(tx,draft),duplicate:false};
 

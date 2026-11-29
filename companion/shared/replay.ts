@@ -151,6 +151,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
         mark.delivery={mode:row.data.mode,submission:row.data.submission,replaces_submission:row.data.replaces_submission};
       if(kind==='agent_tool'&&row.text==='send_message'){
         if(typeof row.data?.message==='string')mark.peerText=row.data.message;
+        if(mark.delivery&&(row.data?.placement==='queued'||row.data?.placement==='placed'))mark.placements=[{time,placement:row.data.placement}];
         if(peer)peerReceipts.set(mark,peer);
       }
       if(kind==='agent_prompt'||kind==='agent_prompt_status'){
@@ -169,8 +170,13 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
     }
   }
   if (!snapshots.length && !marks.some(m => /terra_request|review_input|agent_|command/.test(m.kind))) throw Error('No supported trace records.');
-  for(const [mark,key] of peerReceipts){const prompt=peerPrompts.get(key);mark.peerText??=prompt?.message?.text;
-    if(mark.delivery)mark.placements=prompt?.placements;}
+  for(const [mark,key] of peerReceipts){
+    const prompt=peerPrompts.get(key);mark.peerText??=prompt?.message?.text;
+    if(mark.delivery&&prompt?.placements?.length){
+      const initial=mark.placements?.[0];
+      mark.placements=initial&&initial.time<prompt.placements[0].time?[initial,...prompt.placements]:prompt.placements;
+    }
+  }
   for(const [mark,key] of replies)mark.label=replyTitle(mark.thread,senders.get(key));
   // Keep the dispatch and tool result inspectable, but count their shared action once per summary.
   for(const [mark,key] of toolOrders){
