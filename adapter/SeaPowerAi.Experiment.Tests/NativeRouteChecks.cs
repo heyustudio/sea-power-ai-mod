@@ -156,10 +156,20 @@ internal static class NativeRouteChecks
         var approachReceipt=Apply(ScreenPlan("screen-approach",point));
         Check(approachReceipt.Stage==FeedbackStage.TaskAdmitted,"the formation has an owned approach to release");
         var running=(SeaPower.GoToWaypointTask)Task(0);
-        running.status=NodeCanvas.Framework.Status.Running;ship.CommandPosition=running.WaypointPosition;
+        running.status=NodeCanvas.Framework.Status.Running;ship.CommandPosition=tacticalPosition;
+        Check(broker.PollNative()&&broker.TryTakeFeedback(out var moving)&&moving!.Stage==FeedbackStage.NativeTaskRunning&&
+            !nav.Inspect(leader).CanCancelSafely,"a running route under other steering is not yet releasable");
+        ship.CommandPosition=running.WaypointPosition;
+        Check(!broker.PollNative()&&!broker.TryTakeFeedback(out _),"regaining release authority does not emit a duplicate Running event");
         var release=SurfaceCommandBrokerChecks.Command(Capture(),"release-screen-approach");
         release.Kind=CommandKind.CancelOwnTask;release.Waypoints=null;
         release.NavigationPolicy=NavigationPolicy.Unspecified;release.TargetTaskId=approachReceipt.TaskId;
+        ship.CommandPosition=tacticalPosition;
+        Check(!broker.PollNative()&&broker.Submit(ContractJson.Encode(release),wall-9).ReasonCode=="foreign_task"&&
+            !broker.ApplyNext(wall-8)&&ReferenceEquals(Task(0),running),"withdrawing exact release authority invalidates even a recent citation");
+        ship.CommandPosition=running.WaypointPosition;
+        Check(!broker.PollNative(),"restoring release authority needs no new running receipt");
+        release.CommandId="release-screen-after-steering";release.SourceSnapshotSequence=Capture().SnapshotSequence;
         Check(Apply(release).Stage==FeedbackStage.Cancelled&&ship.CommandPosition==null&&
             ship._userRoot.outConnections.Count==0,"release removes only the owned approach");
         ship.StateMachine.CurrentState=new VesselStates.Loitering();

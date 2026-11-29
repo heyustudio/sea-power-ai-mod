@@ -82,6 +82,15 @@ public sealed class SurfaceCommandBroker
     private static bool Same(StampedMessage row,Retained value)=>row.SessionId==value.Session && row.SceneGeneration==value.Scene &&
         row.ObjectiveGeneration==value.Objective && row.ExecutionProfileId==value.Profile;
     private static ActionCapability Copy(ActionCapability value)=>new ActionCapability {Availability=value.Availability,Reason=value.Reason};
+    private static UnitTacticalState? CopyAdmissionState(UnitTacticalState? state)
+    {
+        var actions=state?.NativeActions;
+        var recoverable=state?.FlightDeck?.ForceRecoverableAircraft;
+        if (actions==null && recoverable is not {Length:>0}) return null;
+        return new UnitTacticalState {
+            NativeActions=(string[]?)actions?.Clone(),
+            FlightDeck=recoverable is {Length:>0} ? new FlightDeckStatus {ForceRecoverableAircraft=(string[])recoverable.Clone()} : null};
+    }
     private static SurfaceWeapons? Copy(SurfaceWeapons? value)
     {
         if (value==null) return null;
@@ -121,7 +130,7 @@ public sealed class SurfaceCommandBroker
                 FormationControl=actor.FormationControl,Navigation=Copy(actor.Navigation),MaximumWaypoints=actor.MaximumWaypoints,
                 Speed=Copy(actor.Speed),MaximumSpeedKnots=actor.MaximumSpeedKnots,ExclusiveNavigationHandoff=Copy(actor.ExclusiveNavigationHandoff),CancelOwnTask=Copy(actor.CancelOwnTask),
                 EngageEstimate=actor.EngageEstimate==null ? null : Copy(actor.EngageEstimate),EngageContact=actor.EngageContact==null ? null : Copy(actor.EngageContact),RadioIdentify=actor.RadioIdentify==null ? null : Copy(actor.RadioIdentify),SurfaceWeapons=Copy(actor.SurfaceWeapons),
-                TacticalState=actor.TacticalState?.NativeActions==null ? null : new UnitTacticalState {NativeActions=(string[])actor.TacticalState.NativeActions.Clone()}});
+                TacticalState=CopyAdmissionState(actor.TacticalState)});
         if (radio!=null || controls!=null) foreach (var contact in observation.Contacts) retained.CurrentPlotTracks.Add(contact.TrackId);
         if (engagement!=null)
             foreach (var contact in observation.Contacts)
@@ -532,7 +541,12 @@ public sealed class SurfaceCommandBroker
         {
             if (inspection.NativeTaskPresenceKnown && !inspection.NativeTaskPresent)
             {
-                if(inspection.NativeRouteFinished&&native.TryContinueRouteLoop(actor))return true;
+                if(inspection.NativeRouteFinished&&native.TryContinueRouteLoop(actor))
+                {
+                    var continued=native.Inspect(actor);
+                    lock (gate) owned[actor]=continued;
+                    return true;
+                }
                 inspection=native.Inspect(actor);
                 if(inspection.NativeTaskPresent)
                 {
@@ -589,11 +603,14 @@ public sealed class SurfaceCommandBroker
             update=Outcome(entry.Command,FeedbackStage.NativeTaskRunning,inspection.ReasonCode,simulation,inspection.TaskId);
             update.MovementOwner=inspection.MovementOwner;
         }
-        if (update==null) return false;
-        var after=native.Inspect(actor);
+        // Exact release can become safe (or unsafe) while the same route stays Running.
+        // Refresh admission even when there is no new feedback stage to publish.
+        var after=update==null ? inspection : native.Inspect(actor);
         lock (gate)
         {
-            owned[actor]=after;entry.Latest=update;feedback.Enqueue(update);
+            owned[actor]=after;
+            if (update==null) return false;
+            entry.Latest=update;feedback.Enqueue(update);
             if (retired) activeNavigations.Remove(actor);
         }
         return true;
