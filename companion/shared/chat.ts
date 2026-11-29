@@ -1,7 +1,6 @@
 import type {Row} from './replay.ts';
 
 export type MessageMode='queue'|'steer';
-export const defaultPlayerMessageMode:MessageMode='steer';
 export type PromptPlacement='queued'|'placed'|'not placed'|'superseded';
 export type ChatLine={event:'agent_prompt'|'agent_prompt_status'|'agent_tool'|'agent_partial'|'agent_reply'|'agent_failure'|'agent_status';thread:string;session:string;simulation_s:number;text:string;data?:Row;feed_id?:string};
 export const chatActorLabel=(name:string)=>name==='Operator'?'Player':name;

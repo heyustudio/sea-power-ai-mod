@@ -48,7 +48,7 @@ Within about 20 nautical miles of a charted coast, the companion checks a moving
 
 Task commanders get contact notices for tracks in their plans and for hostile contacts relevant to their assigned units. A relevance notice includes the plot facts and the visual or encyclopedia range evidence behind it. Other contacts remain on the shared plot for scheduled reviews.
 
-When AI is on, type an order at the bottom of **Play** to message Theater. Player orders default to **Steer after tool round** so a busy Theater sees them before its next decision. Choose **Queue after reply** to let Theater finish its current answer first. Either starts an idle Theater immediately. To revise one of your queued messages, select it in the composer before sending the replacement. **Placed** means the message reached the conversation.
+When AI is on, type an order at the bottom of **Play** to message Theater. An idle Theater receives it immediately; a busy Theater receives it after its current tool round. To revise one of your pending messages, select it in the composer before sending the replacement. **Placed** means the message reached the conversation.
 
 You can ask commanders to break off an attack with Cease Fire and keep aircraft on cover instead of recalling them. To switch scenarios, exit the mission and start another in Sea Power; the companion reconnects automatically.
 

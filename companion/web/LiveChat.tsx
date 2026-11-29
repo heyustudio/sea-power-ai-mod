@@ -1,6 +1,6 @@
 import {createEffect,createMemo,createSignal,For,Show,onCleanup,onMount} from 'solid-js';
-import type {ChatLine,MessageMode} from '../shared/chat.ts';
-import {chatActorLabel,chatMessage,defaultPlayerMessageMode,messageStatus,peerMessageKey,promptKey,receivedPeerText,replyTitle,sentMessageTitle,withoutPeerEchoes} from '../shared/chat.ts';
+import type {ChatLine} from '../shared/chat.ts';
+import {chatActorLabel,chatMessage,messageStatus,peerMessageKey,promptKey,receivedPeerText,replyTitle,sentMessageTitle,withoutPeerEchoes} from '../shared/chat.ts';
 import {activityCounts} from '../shared/feed-display.ts';
 import {activity,collapseActivity,taskFeedColors,type ChatItem} from './chat-display.ts';
 import type {TimeLabel} from '../shared/mission-clock.ts';
@@ -35,7 +35,7 @@ function LiveRow(props:{line:ChatLine;color?:string;peerText?:string;received?:C
 
 export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean;lines:ChatLine[];thread:string;onThread:(name:string)=>void;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel}){
   const [draft,setDraft]=createSignal(''),[sending,setSending]=createSignal(false),[error,setError]=createSignal('');
-  const [mode,setMode]=createSignal<MessageMode>(defaultPlayerMessageMode),[replacement,setReplacement]=createSignal<number>();
+  const [replacement,setReplacement]=createSignal<number>();
   const pending=createMemo(()=>props.lines.filter(l=>l.session===props.session&&l.event==='agent_prompt'&&l.data?.player_message===true&&l.data.placement==='queued'));
   const thread=()=>props.thread,[following,setFollowing]=createSignal(true);
   let expandNewActivity=false;
@@ -124,7 +124,7 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
   async function send(e:SubmitEvent){
     e.preventDefault();const original=draft(),text=original.trim();if(!props.enabled||!text||sending())return;setSending(true);setError('');
     const session=props.session,side=props.opposing,target=replacement();
-    const message={session,text,mode:mode(),replaces_submission:target},body=JSON.stringify(message);
+    const message={session,text,replaces_submission:target},body=JSON.stringify(message);
     if(attempt?.body!==body)attempt={body,id:crypto.randomUUID()};
     try {const response=await fetch('/api/theater/prompt'+(side?'?side=opponent':''),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...message,request_id:attempt.id})});
       if(!response.ok){const reason=response.headers.get('content-type')?.startsWith('application/json')?(await response.json()).reason:await response.text();
@@ -155,17 +155,12 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
       <Show when={!following()}><button class="latest" type="button" onClick={()=>{viewport.focus({preventScroll:true});toLatest();}}>↓ Latest</button></Show>
     </div>
     <form class="composer" onSubmit={send}>
-      <div class="message-options">
-        <label>When busy <select value={mode()} onChange={e=>setMode(e.currentTarget.value as MessageMode)} disabled={sending()||!props.enabled}>
-          <option value="steer">Steer after tool round</option><option value="queue">Queue after reply</option>
-        </select></label>
-        <Show when={pending().length||replacement()}><select aria-label="Message to replace" value={String(replacement()??'')} disabled={sending()||!props.enabled}
+      <Show when={pending().length||replacement()}><select class="message-replacement" aria-label="Message to replace" value={String(replacement()??'')} disabled={sending()||!props.enabled}
           onChange={e=>{setReplacement(Number(e.currentTarget.value)||undefined);setError('');}}>
           <option value="">New message</option>
           <For each={pending()}>{l=><option value={l.data!.submission}>Replace #{l.data!.submission}: {l.text.slice(0,60)}</option>}</For>
           <Show when={replacement()&&!pending().some(l=>l.data?.submission===replacement())}><option value={replacement()}>#{replacement()} no longer queued</option></Show>
-        </select></Show>
-      </div>
+      </select></Show>
       <div class="composer-input">
         <textarea id="theater-message" ref={composer} rows="1" aria-label="Message Theater" value={draft()} disabled={!props.enabled} onInput={e=>setDraft(e.currentTarget.value)} placeholder="Order theater commander..." onKeyDown={e=>{
           if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();if(!e.repeat)e.currentTarget.form?.requestSubmit();}
