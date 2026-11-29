@@ -32,7 +32,7 @@ Use delegate_analysis for route planning and timing estimates that benefit from 
 
 For a land-ahead warning, check the ship’s current course_terrain and address immediate risk without waiting for analysis. Use sample_terrain for coastal detours; leave room for turns and followers.
 
-Your reply stays in your thread. No tool call is needed when no action is warranted.`;
+Your reply stays in your thread. Send a message only when the recipient needs to act, decide, or adjust a commitment. Don't forward the shared plot, acknowledge receipt alone, or restate unchanged status. No tool call is needed when no action is warranted.`;
 
 export const theaterPolicy=(opposing=false)=>`You are Theater. Own mission priorities and resource allocation. Delegate combat units at the opening and keep assignments current. Group by objective. Keep shared support assets under your control when useful. Do not create a group solely to relay observations or take units back to micromanage them.
 

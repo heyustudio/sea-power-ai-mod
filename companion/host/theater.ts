@@ -307,8 +307,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       record('agent_tool',tool,{...response,actor_name:dispatch.actorName},dispatch.name);return result({...response,native_receipt:commanderReceipt(native_receipt)});
     }
   }
-  const message=defineTool({name:'send_message',description:'Send between Theater and a task commander for a needed action, decision, or changed commitment. Do not send shared plot summaries, unchanged status, or acknowledgments.',parameters:obj({to:str({pattern:'\\S',description:'For Theater, the exact task group name from assignments. For a task commander, Theater.'}),
-    text:str({pattern:'\\S',description:'Action, decision, or changed commitment to communicate.'})}),replay:'unsafe',execute:async({to,text},api)=>{
+  const message=defineTool({name:'send_message',description:'Deliver a message between Theater and a task commander.',parameters:obj({to:str({pattern:'\\S',description:'For Theater, the exact task group name from assignments. For a task commander, Theater.'}),
+    text:str({pattern:'\\S',description:'Message to deliver.'})}),replay:'unsafe',execute:async({to,text},api)=>{
     const epoch=live.playEpoch;requirePlay(epoch);
     const {name,all}=await scope(api.conversationId);
     if(api.conversationId!==root.id&&to!=='Theater')throw Error('Task commanders can message Theater only');
