@@ -19,20 +19,21 @@ function LoginField(props:{input:AuthPrompt;answer:string;onAnswer:(value:string
   </label>;
 }
 
-function EndpointForm(props:{initial?:EndpointConfig;done:(id:string)=>Promise<void>;back:()=>void}){
-  const [url,setUrl]=createSignal(props.initial?.url??''),[key,setKey]=createSignal('');
-  const [windowSize,setWindowSize]=createSignal(props.initial?.contextWindow??32768),[reasoning,setReasoning]=createSignal<EndpointConfig['reasoning']>(props.initial?.reasoning??'server');
+function EndpointForm(props:{provider?:ProviderChoice;done:(id:string)=>Promise<void>;back:()=>void}){
+  const initial=props.provider?.endpoint;
+  const [url,setUrl]=createSignal(initial?.url??''),[key,setKey]=createSignal('');
+  const [windowSize,setWindowSize]=createSignal(initial?.contextWindow??32768),[reasoning,setReasoning]=createSignal<EndpointConfig['reasoning']>(initial?.reasoning??'server');
   const [busy,setBusy]=createSignal(false),[error,setError]=createSignal('');
   async function save(){
     if(busy())return;setBusy(true);setError('');
-    try{const saved=await commanderRequest<{provider:string}>('providers',{action:'save_endpoint',url:url().trim(),apiKey:key(),contextWindow:windowSize(),reasoning:reasoning()});
+    try{const saved=await commanderRequest<{provider:string}>('providers',{action:'save_endpoint',provider:props.provider?.id,url:url().trim(),apiKey:key(),contextWindow:windowSize(),reasoning:reasoning()});
       setKey('');await props.done(saved.provider);
     }catch(e){setError((e as Error).message);}finally{setBusy(false);}
   }
   return <form class="endpoint-form" onSubmit={e=>{e.preventDefault();void save();}}><button type="button" class="label-button" onClick={props.back} disabled={busy()}>← All providers</button>
-    <h3>{props.initial?'Endpoint settings':'Add endpoint URL'}</h3><p>Connect an OpenAI-compatible chat server on this computer or another machine. Saving reads its model list.</p>
-    <label class="provider-field">API base URL<input required autofocus type="url" value={url()} placeholder="http://localhost:8080/v1" onInput={e=>setUrl(e.currentTarget.value)}/></label>
-    <label class="provider-field">API key (optional)<input type="password" autocomplete="off" placeholder={props.initial?'Leave blank to keep the saved key':''} value={key()} onInput={e=>setKey(e.currentTarget.value)}/></label>
+    <h3>{initial?'Endpoint settings':'Add endpoint URL'}</h3><p>{initial?'Profiles use this server address. To change servers, add a new endpoint and select it in the profile.':'Connect an OpenAI-compatible chat server on this computer or another machine. Saving reads its model list.'}</p>
+    <label class="provider-field">API base URL<input required autofocus type="url" readOnly={!!initial} value={url()} placeholder="http://localhost:8080/v1" onInput={e=>setUrl(e.currentTarget.value)}/></label>
+    <label class="provider-field">API key (optional)<input type="password" autocomplete="off" placeholder={initial?'Leave blank to keep the saved key':''} value={key()} onInput={e=>setKey(e.currentTarget.value)}/></label>
     <label class="provider-field">Server context window (tokens)<input required type="number" min="2" step="1" value={windowSize()||''} onInput={e=>setWindowSize(e.currentTarget.valueAsNumber)}/></label>
     <small>Use the per-request window configured on the inference server.</small>
     <label class="provider-field">Reasoning control<select value={reasoning()} onChange={e=>setReasoning(e.currentTarget.value as EndpointConfig['reasoning'])}><option value="server">Server default</option><option value="openai">OpenAI reasoning effort</option><option value="qwen">Qwen chat template (off / low to enable)</option></select></label>
@@ -88,7 +89,7 @@ export function ProvidersPanel(props:{providers:ProviderChoice[];reload:()=>Prom
   const locked=()=>busy()||!!login();
   const link=(url:string)=>/^https?:\/\//i.test(url)?url:undefined;
   return <section class="provider-browser" aria-label="Manage providers">
-    <Show when={!editingEndpoint()} fallback={<EndpointForm initial={provider()?.endpoint} back={()=>{choose('');setEditingEndpoint(false);}} done={async id=>{await props.reload();if(!mounted)return;choose(id);setModel('');setEditingEndpoint(false);setMessage('Endpoint saved. Select its model in a commander profile.');}}/>}>
+    <Show when={!editingEndpoint()} fallback={<EndpointForm provider={provider()} back={()=>{choose('');setEditingEndpoint(false);}} done={async id=>{await props.reload();if(!mounted)return;choose(id);setModel('');setEditingEndpoint(false);setMessage('Endpoint saved. Select its model in a commander profile.');}}/>}>
     <Show when={provider()} fallback={<><div class="provider-search"><input type="search" aria-label="Search providers" placeholder="Search providers…" value={query()} onInput={e=>search(e.currentTarget.value)}/></div>
       <button class="label-button" onClick={()=>{clear();setEditingEndpoint(true);}}>Add endpoint URL</button>
       <For each={[true,false]}>{configured=><Show when={filtered().some(p=>p.configured===configured)}><h3>{configured?'Configured':'Available providers'}</h3><div class="provider-list"><For each={filtered().filter(p=>p.configured===configured)}>{p=><button onClick={()=>{clear();choose(p.id);setModel('');}}><span class="provider-identity"><ProviderBrand id={p.id}/>{p.name}</span><HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" size={15}/></button>}</For></div></Show>}</For><Show when={!filtered().length}><p>No matching providers.</p></Show></>}>{p=><>

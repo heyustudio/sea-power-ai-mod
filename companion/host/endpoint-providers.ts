@@ -1,7 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdir,readFile,rename,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {createProvider,type Model} from '@earendil-works/pi-ai';
+import {createProvider,type Model,type ProviderStreams} from '@earendil-works/pi-ai';
 import type {MutableModels} from '@earendil-works/pi-ai/models';
 import {openAICompletionsApi} from '@earendil-works/pi-ai/api/openai-completions.lazy';
 import type {EndpointConfig} from '../shared/settings.ts';
@@ -10,6 +10,13 @@ import {configDirectory} from './providers.ts';
 type Endpoint=EndpointConfig & {apiKey?:string;modelIds:string[]};
 export class EndpointError extends Error{}
 const providerId=(url:string)=>'endpoint-'+createHash('sha256').update(url).digest('hex').slice(0,24);
+
+const directFetch=(send:typeof fetch=fetch):typeof fetch=>(url,init)=>send(url,{...init,redirect:'error'});
+const completions=openAICompletionsApi();
+const endpointChat:ProviderStreams={
+  stream:(model,context,options)=>completions.stream(model,context,{...options,fetch:directFetch(options?.fetch)}),
+  streamSimple:(model,context,options)=>completions.streamSimple(model,context,{...options,fetch:directFetch(options?.fetch)}),
+};
 
 function parseConfig(input:Partial<EndpointConfig>):EndpointConfig{
   let url:URL;
@@ -48,7 +55,7 @@ function register(models:MutableModels,e:Endpoint){
     ...(e.reasoning==='qwen'?{thinkingLevelMap:{minimal:null,medium:null,high:null}}:{}),cost:{input:0,output:0,cacheRead:0,cacheWrite:0},
     compat:{supportsStore:false,supportsDeveloperRole:false,supportsStrictMode:false,maxTokensField:'max_tokens',
       supportsReasoningEffort:e.reasoning==='openai',thinkingFormat:e.reasoning==='qwen'?'qwen-chat-template':'openai'}}));
-  models.setProvider(createProvider({id,name:e.url,baseUrl:e.url,models:entries,api:openAICompletionsApi(),
+  models.setProvider(createProvider({id,name:e.url,baseUrl:e.url,models:entries,api:endpointChat,
     auth:{apiKey:{name:'Endpoint API key',resolve:async()=>({auth:{apiKey:e.apiKey||'local'}})}}}));
 }
 
@@ -68,10 +75,12 @@ export async function endpointProviders(models:MutableModels,directory=configDir
     loadError='Could not read endpoints.json in the companion configuration directory. Repair the file before saving endpoints.';console.warn(loadError);
   }}
   let tail=Promise.resolve();
-  function save(input:Partial<EndpointConfig>&{apiKey?:string}){
+  function save(input:Partial<EndpointConfig>&{provider?:string;apiKey?:string}){
     const operation=tail.then(async()=>{
       if(loadError)throw new EndpointError(loadError);
       const config=parseConfig(input),old=entries.find(e=>e.url===config.url);
+      if(input.provider!==undefined&&(!old||input.provider!==providerId(config.url)))throw new EndpointError('To use another server address, add a new endpoint and select it in your profile.');
+      if(old&&input.provider===undefined)throw new EndpointError('Endpoint already configured. Open it under Configured to edit its settings.');
       if(input.apiKey!==undefined&&typeof input.apiKey!=='string')throw new EndpointError('Invalid API key.');
       const apiKey=input.apiKey?.trim()||old?.apiKey;
       const endpoint={...config,apiKey,modelIds:await discover(config.url,apiKey)};
