@@ -10,10 +10,11 @@ export async function cameraLink(dir:string,session:string,changed:(online:boole
   const send=()=>{if(state&&peer&&!peer.destroyed){if(peer.writableLength>8192){peer.destroy();return;}peer.write(JSON.stringify(state)+'\n');}};
   const server=createServer(s=>{if(clients.size>=4){s.destroy();return;}clients.add(s);s.setNoDelay(true);s.setTimeout(4000,()=>s.destroy());s.setEncoding('utf8');let input='';
     s.on('error',()=>{});s.on('close',()=>{clients.delete(s);if(s===peer){peer=undefined;if(!closed)changed(false);}});
-    s.on('data',chunk=>{try{input+=chunk;if(input.length>8192)throw Error();let i;
-      while((i=input.indexOf('\n'))>=0){const line=input.slice(0,i).trimEnd();input=input.slice(i+1);
+    s.on('data',chunk=>{try{input+=chunk;let i;
+      while((i=input.indexOf('\n'))>=0){if(i>8192)throw Error();const line=input.slice(0,i).trimEnd();input=input.slice(i+1);
         if(s!==peer){if(peer||line!==key)throw Error();peer=s;s.setTimeout(0);changed(true);send();}
         else{const r=JSON.parse(line);if(state&&r&&typeof r.kind==='string'&&r.epoch===state.epoch)native(r);}}
+      if(input.length>8192)throw Error();
     }catch{s.destroy();}});
   });
   await new Promise<void>((ok,no)=>{server.once('error',no);server.listen(0,'127.0.0.1',()=>{server.off('error',no);ok();});});

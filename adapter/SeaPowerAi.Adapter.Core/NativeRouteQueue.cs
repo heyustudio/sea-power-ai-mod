@@ -123,13 +123,12 @@ public sealed partial class NativeSurfaceNavigation
     {
         if(routeBinding==null || !source.IsAircraft(leader) || !FormationGeometryReady(leader) ||
            !ReferenceEquals(leader,routeBinding.Leader(group)))return false;
-        int count=0;
         var frame=routeBinding.GroupFrame(group);
         foreach(var station in routeBinding.Stations(group))
         {
             if(routeBinding.StationUnit(station) is not object member || ReferenceEquals(member,leader))continue;
             // Stock Reform touches every occupied follower, including ones acting independently.
-            if(++count>=ContractValidation.MaximumOwnUnits || !source.IsAircraft(member) || source.OwnActorId(member)==null ||
+            if(!source.IsAircraft(member) || source.OwnActorId(member)==null ||
                !ReferenceEquals(formation.Read(member),group) || !FormationGeometryReady(member) ||
                routeBinding.StationFrame(group,station)!=frame)return false;
         }
@@ -166,7 +165,7 @@ public sealed partial class NativeSurfaceNavigation
             if(source.OwnActorId(member) is not string id || !ReferenceEquals(source.ResolveControlledActor(scene,id),member) ||
                 !ReferenceEquals(formation.Read(member),group))return null;
             if(!platformMovement!.IsAlive(member))continue;
-            if(!CeaseFireReady(member)||members.Count>=ContractValidation.MaximumOwnUnits)return null;
+            if(!CeaseFireReady(member))return null;
             members.Add(member);
         }
         return members.Exists(m=>ReferenceEquals(m,leader))?members:null;

@@ -7,7 +7,6 @@ using System.Threading;
 using HarmonyLib;
 using SeaPower;
 using SeaPowerAi.Adapter.Core;
-using SeaPowerAi.Contracts;
 using UnityEngine;
 
 namespace SeaPowerAi.PlayerBridge;
@@ -144,7 +143,7 @@ internal sealed class CinemaNativeCues
             var focus=p.incoming.GetOrCreateValue(w);if(ReferenceEquals(victim,focus.Target))return;focus.Target=victim;
             if(victim!=null&&victim._taskforce==Globals._playerTaskforce&&p.Owned(victim) is string id)p.camera.Detail("pressure",id);return;}
         if(!Locked(w)){p.locksChanged|=p.locks.Remove(w);return;}
-        if(p.locks.Count<64&&!p.locks.ContainsKey(w)&&p.Owned(w._launchPlatform) is string owner&&w._taskforce._taskforceWeapons.Contains(w)){
+        if(!p.locks.ContainsKey(w)&&p.Owned(w._launchPlatform) is string owner&&w._taskforce._taskforceWeapons.Contains(w)){
             p.locks[w]=new CinemaLink.Lock{shot="shot-"+w.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture),launcher=owner};p.locksChanged=true;}
     }catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     internal void ResetLocks(){locks.Clear();expired.Clear();awaitingPlot.Clear();locksChanged=true;nextLockCheck=0;}
@@ -176,6 +175,6 @@ internal sealed class CinemaNativeCues
         var v=target.GetMapVehicle(Globals._playerTaskforce);if(p.source.CinemaTrackId(v) is not string track)return;
         // The native write can succeed repeatedly for the same observer and plot ID.
         var cues=p.identificationCues.GetOrCreateValue(target);
-        if(cues.Count<ContractValidation.MaximumOwnUnits&&cues.Add((actor,track)))p.camera.Detail("identification",actor,track);
+        if(cues.Add((actor,track)))p.camera.Detail("identification",actor,track);
     }catch(Exception e) when(!(e is OutOfMemoryException)) {}}
 }

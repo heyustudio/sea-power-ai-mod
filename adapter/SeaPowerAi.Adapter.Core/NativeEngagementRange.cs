@@ -44,7 +44,7 @@ public sealed class NativeEngagementRange
         var answer=new Dictionary<string,object?>{{"request_id",request.RequestId},{"status","engagement_range_unavailable"}};
         if(request.SceneGeneration is not long scene||request.RangeActorId is not string actorId||request.RangeWeaponId is not string weaponId||request.RangeTrackId is not string track)return answer;
         if(source.ResolveControlledActor(scene,actorId) is not object actor||(bool)destroyed.Read(actor)!)return answer;
-        if(weapons.PreviewWeaponCode(scene,actorId,weaponId) is not string code||getAmmo.Invoke(actor,new[]{code}) is not object ammo||parameters.Read(ammo) is not object data)
+        if(weapons.PreviewWeaponCode(scene,actor,weaponId) is not string code||getAmmo.Invoke(actor,new[]{code}) is not object ammo||parameters.Read(ammo) is not object data)
         {answer["status"]="weapon_unavailable";return answer;}
         if(!source.TryResolveReportedContact(scene,track,out var vehicle,out var estimate,out _)||!source.IsLivePlotRecord(vehicle!)||plotActor.Read(vehicle) is not object target||(bool)destroyed.Read(target)!)
         {answer["status"]="track_unavailable";return answer;}

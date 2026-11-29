@@ -47,7 +47,7 @@ export class Cinematic extends EventEmitter{
   private nativeEvent(r:Row){if(r.kind==='toggle'){void this.set({enabled:!this.prefs.enabled}).catch(()=>{});return;}
     if(!this.prefs.enabled)return;
     const now=this.now(),at=Number.isFinite(r.at)?r.at:undefined;
-    if(r.kind==='locks'&&Array.isArray(r.locks)&&r.locks.length<=64&&r.locks.every((l:Row)=>l&&typeof l.shot==='string'&&typeof l.launcher==='string'&&/^shot--?\d+$/.test(l.shot)&&/^actor-\d+$/.test(l.launcher))){
+    if(r.kind==='locks'&&Array.isArray(r.locks)&&r.locks.every((l:Row)=>l&&typeof l.shot==='string'&&typeof l.launcher==='string'&&/^shot--?\d+$/.test(l.shot)&&/^actor-\d+$/.test(l.launcher))){
       const locks:CinemaLock[]=r.locks.map((l:Row)=>({shot:l.shot,launcher:l.launcher}));this.log('lock_state',{locks});this.cue(()=>this.editor.weaponLocks(locks,now));return;}
     if(r.kind==='beat'&&this.live.snapshot?.simulation_rate){this.log('beat',{subject:r.subject,reason:r.reason,sequence:r.sequence,other:r.other,native_simulation_s:at});this.cue(()=>this.editor.native(r.subject,r.reason,now,r.sequence,r.other));return;}
     if(r.kind==='detail'&&this.live.snapshot?.simulation_rate&&typeof r.subject==='string'&&typeof r.other==='string'){

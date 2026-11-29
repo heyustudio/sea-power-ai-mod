@@ -80,7 +80,7 @@ export class FilmEditor{
   }
   weaponLocks(rows:CinemaLock[],now:number){
     const previous=this.locks;
-    this.locks=new Map(rows.slice(0,64).filter(r=>/^shot--?\d+$/.test(r.shot)&&typeof r.launcher==='string').map(r=>[r.shot,r.launcher]));
+    this.locks=new Map(rows.filter(r=>/^shot--?\d+$/.test(r.shot)&&typeof r.launcher==='string').map(r=>[r.shot,r.launcher]));
     for(const [shot,launcher] of this.locks)if(!previous.has(shot)&&this.units.has(launcher))this.offer(shot,'weapon-lock',now,undefined,launcher);
     for(const shot of previous.keys())if(!this.locks.has(shot))this.candidates.delete(`weapon-lock:${shot}`);
     return this.select(now,true);
@@ -388,8 +388,7 @@ export class FilmEditor{
     for(const [id,until] of this.rejected)if(until<=now)this.rejected.delete(id);
     if(current&&current.move!=='wreck'&&!(current.reason==='loss'&&current.lossFix)){
       const u=units.get(current.subject);
-      // Older bridges have no subject-lost receipt. Absence from a full weapon list is inconclusive at the capture cap.
-      const incompleteOwnList=!Array.isArray(s.own_weapons_in_flight)||s.own_weapons_in_flight.length>=64;
+      const incompleteOwnList=!Array.isArray(s.own_weapons_in_flight);
       const gone=current.reason==='weapon-lock'?!this.locks.has(current.subject)&&!incompleteOwnList&&!s.own_weapons_in_flight.some((w:Row)=>w.shot_id===current.subject):projectileBeat(current.reason)?!this.weapons.has(current.subject)&&(current.subject.startsWith('track-')||!incompleteOwnList):u?lost(u):!tracks.has(current.subject);
       this.missing||=gone;
     }

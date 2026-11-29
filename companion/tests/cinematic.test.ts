@@ -295,8 +295,10 @@ test('ready the missile actually shown leaving; a stable lock cannot pin or recl
 });
 test('lock loss need not abandon a visible weapon; a vanished weapon can recover immediately',()=>{
   const a={shot:'shot-2',launcher:'ship'};
-  for(const gone of [true,false]){const e=new FilmEditor(),s=frame();e.observe(s,0);const shot=e.weaponLocks([a],5)!;e.applied(shot.id,5);
-    s.own_weapons_in_flight=gone?[]:[{shot_id:a.shot,launcher_id:'ship',weapon_type:'Torpedo'}];assert.equal(e.weaponLocks([],6),undefined);
+  const otherLocks=Array.from({length:80},(_,i)=>({shot:`shot-${i+100}`,launcher:'unavailable-launcher'}));
+  for(const gone of [true,false]){const e=new FilmEditor(),s=frame();e.observe(s,0);const shot=e.weaponLocks([...otherLocks,a],5)!;e.applied(shot.id,5);
+    const otherShots=otherLocks.map(lock=>({shot_id:lock.shot,launcher_id:lock.launcher,weapon_type:'Missile'}));
+    s.own_weapons_in_flight=gone?otherShots:[...otherShots,{shot_id:a.shot,launcher_id:'ship',weapon_type:'Torpedo'}];assert.equal(e.weaponLocks([],6),undefined);
     if(gone){assert.equal(e.observe(s,6.1)?.reason,'reframe');}else{assert.equal(e.detail('air','gunfire','',6.1),undefined);assert.equal(e.expire(10),undefined);assert.equal(e.detail('ship','gunfire','',11)?.reason,'gunfire');}}
   const e=new FilmEditor();e.observe(frame(),0);e.weaponLocks([a],1);e.weaponLocks([],2);assert.equal(e.expire(5),undefined);
   const live=new FilmEditor();live.observe(frame(),0);const shot=live.weaponLocks([a],5)!;live.applied(shot.id,5);

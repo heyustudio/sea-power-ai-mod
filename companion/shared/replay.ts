@@ -215,7 +215,8 @@ export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>,side
     electronicWarfare:electronicWarfare(u,true),
     details:{classLabel:u.identity?.class_label,speedKnots:u.speed_knots,heightFt:feet(u.tactical_state?.height_m),
       activity:u.platform_controls?.activity??u.tactical_state?.activity,damage:u.tactical_state?.damage_state,effects:u.tactical_state?.critical_effects},
-    route:(u.platform_controls?.waypoints ?? []).map(coord).filter(Boolean)}));
+     route:(u.platform_controls?.route_from_queue===true ? (u.waypoint_queue??[]).map((w:Row)=>w.point) :
+       u.platform_controls?.waypoints??[]).map(coord).filter(Boolean)}));
   const owned = new Map(units.map(u => [u.id,u.position]));
   for (const c of row.contacts ?? []) {
     const affiliation=snapshotAffiliation(c.affiliation,side);

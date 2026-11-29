@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using SeaPowerAi.Contracts;
 using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
 
@@ -56,11 +57,10 @@ public sealed class NativeSurfaceEngagement
     private readonly Member? chaffMounts,chaffAmmo,airborne,helicopterAirborne;
     private readonly Type? helicopter;
     private readonly AirDefenseActivity? airDefense;
-    private readonly Dictionary<string,Weapon> weapons=new Dictionary<string,Weapon>(StringComparer.Ordinal);
+    private ConditionalWeakTable<object,Dictionary<string,string>> weaponIds=new ConditionalWeakTable<object,Dictionary<string,string>>();
     private readonly Dictionary<string,int> issuedByActor=new Dictionary<string,int>(StringComparer.Ordinal);
     private readonly Dictionary<string,Owned> owned=new Dictionary<string,Owned>(StringComparer.Ordinal);
-    private long cacheScene;private int nextWeapon,issued,nextTask;
-    private sealed class Weapon {public string Id="",ActorId="",Code="";}
+    private long cacheScene,nextWeapon;private int issued,nextTask;
     private sealed class Owned
     {
         public string Id="",ActorId="";public long Scene;public object Actor=null!,Task=null!;
@@ -129,10 +129,10 @@ public sealed class NativeSurfaceEngagement
     public int MaximumRounds=>PlatformCommand ? ContractValidation.MaximumPlatformRounds : AllowsSalvos ? ContractValidation.MaximumSurfaceSalvoRounds : 1;
     private int RequestLimit=>PlatformCommand ? ContractValidation.MaximumPlatformRequests : AllowsSalvos ? ContractValidation.MaximumSurfaceSalvoRequests : MaximumRequests;
     public int RequestsIssued=>issued;
-    internal string? PreviewWeaponCode(long scene,string actorId,string weaponId)
+    internal string? PreviewWeaponCode(long scene,object actor,string weaponId)
     {
-        if(cacheScene!=scene)return null;
-        foreach(var choice in weapons.Values)if(choice.ActorId==actorId&&choice.Id==weaponId)return choice.Code;
+        if(cacheScene!=scene||!weaponIds.TryGetValue(actor,out var codes))return null;
+        foreach(var choice in codes)if(choice.Value==weaponId)return choice.Key;
         return null;
     }
     private int Remaining(string actorId)=>RequestLimit-(PlatformCommand ? issuedByActor.TryGetValue(actorId,out int count) ? count : 0 : issued);
@@ -170,10 +170,11 @@ public sealed class NativeSurfaceEngagement
     {
         var result=new SurfaceWeapons {RemainingRequestBudget=source.SurfaceEngagementMode==null ? 0 : Remaining(actorId)};object? actor=Actor(scene,actorId,out string reason);result.ReasonCode=reason;
         if (actor==null) return result;
-        if (cacheScene!=scene) {weapons.Clear();nextWeapon=0;cacheScene=scene;}
+        if (cacheScene!=scene) {weaponIds=new ConditionalWeakTable<object,Dictionary<string,string>>();nextWeapon=0;cacheScene=scene;}
         object? dictionary=ammunition.Read(actor);
         if (dictionary==null) {result.ReasonCode="owned_ammunition_unavailable";return result;}
         if ((int)ammunitionCount.Read(dictionary)!>MaximumAmmunitionEntries) {result.ReasonCode="owned_ammunition_limit";return result;}
+        var codes=weaponIds.GetValue(actor,_=>new Dictionary<string,string>(StringComparer.Ordinal));
         var entries=new List<SurfaceWeapon>();
         foreach (object entry in (IEnumerable)dictionary)
         {
@@ -185,18 +186,17 @@ public sealed class NativeSurfaceEngagement
             object? primary=targetType.Read(data), secondary=AllowsSalvos && (bool)hasSecondaryTarget!.Read(data)! ? secondaryTarget!.Read(data) : null;
             if (!PlatformCommand && ((!Equals(primary,surfaceTarget) && !Equals(secondary,surfaceTarget)) || (!IsGuided && (bool)requiresTarget.Invoke(actor,new[] {data})!))) continue;
             if (entries.Count==(PlatformCommand ? MaximumAmmunitionEntries : MaximumWeaponOptions)) {result.ReasonCode="supported_weapon_limit";return result;}
-            string key=actorId+":"+code;
-            if (!weapons.TryGetValue(key,out var weapon))
+            if (!codes.TryGetValue(code,out var weaponId))
             {
-                if (weapons.Count>=(PlatformCommand ? MaximumAmmunitionEntries*ContractValidation.MaximumOwnUnits : 16)) {result.ReasonCode="weapon_reference_limit";return result;}
-                weapon=new Weapon {Id="weapon-"+(++nextWeapon).ToString(CultureInfo.InvariantCulture),ActorId=actorId,Code=code};weapons.Add(key,weapon);
+                if (!PlatformCommand && nextWeapon>=16) {result.ReasonCode="weapon_reference_limit";return result;}
+                weaponId="weapon-"+(++nextWeapon).ToString(CultureInfo.InvariantCulture);codes.Add(code,weaponId);
             }
             string? text=label.Read(data) as string;int count=(int)amount.Invoke(actor,new object[] {code})!;
             string? typeName=PlatformCommand ? Convert.ToString(type,CultureInfo.InvariantCulture) : null;
             // Stock sonobuoys have primary type Bomb and subtype Sonobuoy.
             if (IsSonobuoySubtype(data)) typeName="Sonobuoy";
             bool aircraftSonobuoy=typeName=="Sonobuoy" && source.IsAircraft(actor);
-            entries.Add(new SurfaceWeapon {WeaponId=weapon.Id,AmmunitionCode=code,Label=ContractValidation.DisplayText(text) ? text : null,AvailableRounds=count<0 ? (int?)null : count,
+            entries.Add(new SurfaceWeapon {WeaponId=weaponId,AmmunitionCode=code,Label=ContractValidation.DisplayText(text) ? text : null,AvailableRounds=count<0 ? (int?)null : count,
                 AlsoAirDefense=AllowsSalvos && (Equals(primary,airTarget) || Equals(secondary,airTarget)),GunWindowSeconds=gun ? GunWindowSeconds : 0,
                 WeaponType=typeName,AcceptsPoint=PlatformCommand && typeName!="Chaff" && typeName!="Noisemaker" && (aircraftSonobuoy || !(bool)requiresTarget.Invoke(actor,new[] {data})!),
                 TargetRoles=PlatformCommand ? Convert.ToString(primary,CultureInfo.InvariantCulture)+(secondary==null ? "" : ","+Convert.ToString(secondary,CultureInfo.InvariantCulture)) : null});
@@ -245,12 +245,10 @@ public sealed class NativeSurfaceEngagement
         var inventory=CaptureWeapons(scene,actorId);
         foreach (var offer in inventory.Entries)
             if (offer.WeaponId==weaponId && offer.WeaponType=="Sonobuoy" && offer.AvailableRounds>0)
-                foreach (var choice in weapons.Values)
-                    if (choice.ActorId==actorId && choice.Id==weaponId)
-                        foreach (object entry in (IEnumerable)ammunition.Read(actor)!)
-                            if (Equals(entryKey.Read(entry),choice.Code) && entryValue.Read(entry) is object item && parameters.Read(item) is object data &&
-                                IsSonobuoySubtype(data) && !(bool)requiresTarget.Invoke(actor,new[]{data})!)
-                            {code=choice.Code;return true;}
+                foreach (object entry in (IEnumerable)ammunition.Read(actor)!)
+                    if (Equals(entryKey.Read(entry),offer.AmmunitionCode) && entryValue.Read(entry) is object item && parameters.Read(item) is object data &&
+                        IsSonobuoySubtype(data) && !(bool)requiresTarget.Invoke(actor,new[]{data})!)
+                    {code=offer.AmmunitionCode;return true;}
         reason="owned_sonobuoy_unavailable";return false;
     }
     internal void RecordRouteSonobuoyRequest(string actorId)=>CountRequest(actorId);
@@ -262,8 +260,7 @@ public sealed class NativeSurfaceEngagement
         foreach (var offer in inventory.Entries)
             if (offer.WeaponId==weaponId && (offer.AvailableRounds==null || offer.AvailableRounds>0) &&
                 (hasTarget || offer.AcceptsPoint) && offer.WeaponType is not ("Chaff" or "Noisemaker") && (offer.GunWindowSeconds==0 || rounds==1))
-                foreach (var weapon in weapons.Values) if (weapon.Id==weaponId && weapon.ActorId==actorId)
-                {code=weapon.Code;if (offer.WeaponType=="Sonobuoy") buoyStock=offer.AvailableRounds;return true;}
+            {code=offer.AmmunitionCode;if (offer.WeaponType=="Sonobuoy") buoyStock=offer.AvailableRounds;return true;}
         return false;
     }
 
@@ -290,16 +287,15 @@ public sealed class NativeSurfaceEngagement
         if (PlatformCommand && guided && weaponId==null)
         {
             string? selected=defaultWeapon!.Invoke(authority.Actor,new[] {target,(object)false}) as string;
-            if (string.IsNullOrEmpty(selected) || !weapons.TryGetValue(actorId+":"+selected,out var choice)) {reason="native_no_default_weapon";return false;}
-            weaponId=choice.Id;
+            if (selected==null || selected.Length==0 || !weaponIds.TryGetValue(authority.Actor,out var codes) ||
+                !codes.TryGetValue(selected,out weaponId)) {reason="native_no_default_weapon";return false;}
         }
         foreach (var item in inventory.Entries) if (item.WeaponId==weaponId) offer=item;
         bool aircraft=source.IsAircraft(authority.Actor);
-        if (!inventory.Known || offer==null || ((!PlatformCommand || aircraft) && (offer.AvailableRounds==null || offer.AvailableRounds<rounds))) {reason="owned_weapon_unavailable";return false;}
+        if (!inventory.Known || offer==null || offer.AmmunitionCode is not string ammunitionCode ||
+            ((!PlatformCommand || aircraft) && (offer.AvailableRounds==null || offer.AvailableRounds<rounds))) {reason="owned_weapon_unavailable";return false;}
         bool gun=offer.GunWindowSeconds>0;
         if (gun && rounds!=1) {reason="gun_request_requires_one_window";return false;}
-        Weapon? weapon=null;foreach (var value in weapons.Values) if (value.ActorId==actorId && value.Id==weaponId) {weapon=value;break;}
-        if (weapon==null) {reason="weapon_not_owned_by_actor";return false;}
         bool launch=trackId==null && explicitPoint==null;
         if (explicitPoint!=null && (!PlatformCommand || !offer.AcceptsPoint)) {reason="weapon_requires_target_or_launch_order";return false;}
         bool sonobuoy=aircraft && offer.WeaponType=="Sonobuoy";
@@ -311,7 +307,7 @@ public sealed class NativeSurfaceEngagement
             var ammunitionData=ammunition.Read(authority.Actor);
             object? requested=null;
             foreach (object entry in (IEnumerable)ammunitionData!)
-                if (Equals(entryKey.Read(entry),weapon.Code)) {requested=entryValue.Read(entry);break;}
+                 if (Equals(entryKey.Read(entry),ammunitionCode)) {requested=entryValue.Read(entry);break;}
             if (requested!=null && chaffMounts!.Read(actorParameters!.Read(authority.Actor)) is IList mounts)
                 foreach (object mount in mounts)
                     if (ReferenceEquals(chaffAmmo!.Read(mount),requested) && (bool)chaffReady!.Invoke(mount,null)!)
@@ -327,14 +323,14 @@ public sealed class NativeSurfaceEngagement
         object task;
         if (guided)
         {
-            task=makeContactTask.Invoke(new object[] {weapon.Code,target!,authority.Actor,rounds,1000,false,false});
+             task=makeContactTask.Invoke(new object[] {ammunitionCode,target!,authority.Actor,rounds,1000,false,false});
         }
         else
         {
             if (launch && sonobuoy) destination=source.Point(ownPosition!.Invoke(authority.Actor,null));
             object point=launch && !sonobuoy ? ownPosition!.Invoke(authority.Actor,null)! : makeGeo.Invoke(new object[] {destination!.LatitudeDegrees,destination.LongitudeDegrees,0d});
             object local=toLocal.Invoke(null,new[] {point,center.Read()})!;
-            task=makeTask.Invoke(new object[] {weapon.Code,local,authority.Actor,rounds,1000,false,false});
+             task=makeTask.Invoke(new object[] {ammunitionCode,local,authority.Actor,rounds,1000,false,false});
         }
         var resource=new Owned {Id="engagement-"+(++nextTask).ToString(CultureInfo.InvariantCulture),ActorId=actorId,Scene=scene,Actor=authority.Actor,Authority=authority,Task=task,RequestedRounds=rounds,GunDeadline=gunDeadline};
         owned.Add(actorId,resource);CountRequest(actorId);taskId=resource.Id;

@@ -68,10 +68,10 @@ async function loadLandDistance():Promise<DistanceToLand> {
 /** Per side/link. Cache the chart decision only while movement stays within its margin to the band. */
 export class CoastalShips {
   private fixes=new Map<string,{point:Point;near:boolean;reuseNmi:number}>();
-  private lastSelection='';
+  private lastSelection?:{session_id:string;scene_generation:number;actor_ids:string[]};
   private distance:DistanceToLand;
   constructor(distance:DistanceToLand){this.distance=distance;}
-  reset(){this.fixes.clear();this.lastSelection='';}
+  reset(){this.fixes.clear();this.lastSelection=undefined;}
   update(row:Row){
     const moving=new Set<string>(),ids:string[]=[];
     for(const u of row.own_units){
@@ -89,9 +89,9 @@ export class CoastalShips {
     }
     for(const id of this.fixes.keys())if(!moving.has(id))this.fixes.delete(id);
     ids.sort();
-    const key=JSON.stringify([row.session_id,row.scene_generation,ids]);
-    if(key===this.lastSelection)return;
-    this.lastSelection=key;
-    return {session_id:row.session_id,scene_generation:row.scene_generation,actor_ids:ids};
+    const previous=this.lastSelection;
+    if(previous&&previous.session_id===row.session_id&&previous.scene_generation===row.scene_generation&&
+      previous.actor_ids.length===ids.length&&ids.every((id,i)=>id===previous.actor_ids[i]))return;
+    return this.lastSelection={session_id:row.session_id,scene_generation:row.scene_generation,actor_ids:ids};
   }
 }

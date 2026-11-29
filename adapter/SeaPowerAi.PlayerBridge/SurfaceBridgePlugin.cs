@@ -22,7 +22,7 @@ namespace SeaPowerAi.PlayerBridge;
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     // Keep in sync with companion/host/live.ts when changing the live bridge contract.
-    private const string CompanionBridgeRevision="companion-11";
+    private const string CompanionBridgeRevision="companion-14";
     private readonly Stopwatch lifetime=new Stopwatch();
     private readonly ManualResetEvent gameClosing=new ManualResetEvent(false);
     private int commandActors=1;
@@ -456,7 +456,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             try {publisher=new SurfaceBridgePublisher(port,key,link.Broker,()=>lifetime.ElapsedMilliseconds,
                  link.Reference==null&&link.EngagementRange==null&&!link.Navigation.HasTerrainMap?null:new Action<ReferenceRequest>(request=>Interlocked.CompareExchange(ref link.ReferencePending,request,null)),link.Navigation.HasTerrainMap,link.EngagementRange!=null,
                   companionRoot!=null&&!channel.Opposing?new Action<bool,bool>((commander,autoExit)=>{link.PlayerMode=commander;link.AutoExitOnCompletion=autoExit;}):null,
-                  link.Navigation.HasTerrainMap?new Action<HashSet<string>>(ids=>link.CoastalShips=ids):null);}
+                   link.Navigation.HasTerrainMap?new Action<HashSet<string>>(ids=>link.CoastalShips=ids):null,compressObservations:companionRoot!=null);}
             finally {Array.Clear(key,0,key.Length);}
             if (gameClosing.WaitOne(0)) return Attach.Stop;
             channel.Active=link;published=true;phase="capture_transport";
@@ -468,10 +468,9 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 if(!channel.Opposing)preview?.Publish(lifetime.ElapsedMilliseconds);
                 if(Interlocked.Exchange(ref link.ReferenceAnswer,null) is Dictionary<string,object?> answer)
                 {
-                    var payload=Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(answer));
-                    if(payload.Length>131072)
-                        payload=Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new {request_id=answer["request_id"],status="reference_too_large",next="Request one section."}));
-                    publisher.PublishReference(payload);
+                    publisher.PublishReference(stream=>{
+                        using(var text=new StreamWriter(stream,new UTF8Encoding(false),4096,true)) JsonSerializer.CreateDefault().Serialize(text,answer);
+                    });
                 }
                 if (capture==null)
                 {
@@ -509,7 +508,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         bool retryCapture=transportClosed&&companionRoot!=null&&link.StopReason=="native_capture_failed"&&
              channel.Reattach.TryConsume(link.CaptureFault,link.CleanupConfirmed,lifetime.ElapsedMilliseconds);
         if(link.CaptureFault is { } fault)
-            Logger.LogWarning("surface_bridge_capture_fault;phase="+fault.Phase+";subject="+(fault.SubjectId??"none")+
+            Logger.LogWarning("surface_bridge_capture_fault;opposing="+channel.Opposing+";phase="+fault.Phase+";subject="+(fault.SubjectId??"none")+
                 ";exception="+fault.ExceptionType+";invariant="+(fault.InvariantCode??"none")+
                 ";last_snapshot="+fault.LastSnapshotSequence.ToString(CultureInfo.InvariantCulture)+
                 ";last_read_sim_s="+fault.LastReadSimulationSeconds.ToString("F3",CultureInfo.InvariantCulture)+";reattach="+retryCapture+

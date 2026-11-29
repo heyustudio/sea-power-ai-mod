@@ -99,7 +99,8 @@ public sealed class NativeBattlefieldTelemetry
             if (unit.Kind is UnitKind.Aircraft or UnitKind.Helicopter) aircraftFuel.Capture(actor,state);
             state.CanTanker=navigation?.CanTanker(actor)==true;state.CanReceiveFuel=navigation?.CanReceiveFuel(actor)==true;
             if (unit.PlatformControls?.Activity==null && machine.Read(actor) is object controller) state.Activity=Display(stateName.Read(controller));
-            if (unit.PlatformControls?.Waypoints==null && unit.Kind is UnitKind.Aircraft or UnitKind.Helicopter or UnitKind.Submarine &&
+            if (unit.PlatformControls?.Waypoints==null && unit.PlatformControls?.RouteFromQueue!=true &&
+                unit.Kind is UnitKind.Aircraft or UnitKind.Helicopter or UnitKind.Submarine &&
                 route.Invoke(actor,new object[]{false}) is IList nativeRoute)
             {
                 var points=new List<GeoPoint>();
@@ -146,7 +147,6 @@ public sealed class NativeBattlefieldTelemetry
         if (weapons.Read(side) is IList active)
             foreach (object? shot in active)
             {
-                if (inFlight.Count>=64) break;
                 if (shot==null || !weapon.IsInstanceOfType(shot) || !(bool)launched.Read(shot)! || DestructionReported(shot)) continue;
                 string? owner=source.OwnActorId(launcher.Read(shot));if (owner==null) continue;
                 object? data=ammo.Read(shot);if (data==null || StoreRelease(data)!=null) continue;

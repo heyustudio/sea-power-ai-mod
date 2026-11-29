@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Runtime.Serialization;
 using SeaPowerAi.Contracts;
 using SeaPowerAi.Transport;
@@ -29,7 +30,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
     private readonly Action<ReferenceRequest>? onReference;
     private readonly Action<bool,bool>? onPlayerMode;
     private readonly Action<HashSet<string>>? onCoastalShips;
-    private readonly bool hasTerrainMap,hasEngagementRange;
+    private readonly bool hasTerrainMap,hasEngagementRange,compressObservations;
     private WireMessage? blocked;
     private ObservationEnvelope? last;
     private string? profile;
@@ -38,10 +39,10 @@ public sealed class SurfaceBridgePublisher : IDisposable
     public bool TransportStopped=>disposed;
     // Blocking host/probe worker wait only; never call from Unity callbacks.
     public bool WaitForCommand(int milliseconds)=>client.WaitForCommand(milliseconds);
-    public SurfaceBridgePublisher(int port,byte[] key,SurfaceCommandBroker broker,Func<long> monotonicMilliseconds,Action<ReferenceRequest>? onReference=null,bool hasTerrainMap=false,bool hasEngagementRange=false,Action<bool,bool>? onPlayerMode=null,Action<HashSet<string>>? onCoastalShips=null)
+    public SurfaceBridgePublisher(int port,byte[] key,SurfaceCommandBroker broker,Func<long> monotonicMilliseconds,Action<ReferenceRequest>? onReference=null,bool hasTerrainMap=false,bool hasEngagementRange=false,Action<bool,bool>? onPlayerMode=null,Action<HashSet<string>>? onCoastalShips=null,bool compressObservations=false)
     {
         this.broker=broker;milliseconds=monotonicMilliseconds;this.onReference=onReference;this.hasTerrainMap=hasTerrainMap;this.hasEngagementRange=hasEngagementRange;
-        this.onPlayerMode=onPlayerMode;this.onCoastalShips=onCoastalShips;client=new LoopbackClient(port,key);client.Start();
+        this.onPlayerMode=onPlayerMode;this.onCoastalShips=onCoastalShips;this.compressObservations=compressObservations;client=new LoopbackClient(port,key);client.Start();
     }
     private void Check()
     {
@@ -50,7 +51,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
     private bool Send(CommandFeedback feedback)
     {
         if (ContractValidation.Feedback(feedback) is string error) throw new SurfaceBridgeContractException(error);
-        var message=new WireMessage(WireKind.Feedback,ContractJson.Encode(feedback));
+        var message=WireMessage.FromWriter(WireKind.Feedback,stream=>ContractJson.Write(stream,feedback));
         if (client.TryPublish(message)) return true;
         blocked=message;return false;
     }
@@ -73,7 +74,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
             else if (command.Kind==WireKind.CoastalShips)
             {
                 var watch=ContractJson.Decode<CoastalShipSelection>(command.CopyPayload());
-                if(onCoastalShips==null || watch.ActorIds==null || watch.ActorIds.Length>ContractValidation.MaximumOwnUnits)
+                if(onCoastalShips==null || watch.ActorIds==null)
                     throw new InvalidDataException("unexpected_coastal_ship_selection");
                 if(last!=null && watch.SessionId==last.SessionId && watch.SceneGeneration==last.SceneGeneration)
                 {
@@ -96,11 +97,11 @@ public sealed class SurfaceBridgePublisher : IDisposable
         }
         return true;
     }
-    public void PublishReference(byte[] payload)
+    public void PublishReference(Action<Stream> write)
     {
         Check();
         // A dropped best-effort lookup times out at the host; it never blocks command feedback.
-        client.TryPublish(new WireMessage(WireKind.ReferenceResult,payload));
+        client.TryPublish(WireMessage.FromWriter(WireKind.ReferenceResult,write));
     }
     public void Publish(PlayerCapture capture)
     {
@@ -119,10 +120,17 @@ public sealed class SurfaceBridgePublisher : IDisposable
                 throw new SurfaceBridgeContractException("invalid_surface_capture");
             if ((ContractValidation.Profile(declaration)??ContractValidation.Observation(row,true)) is string contractError)
                 throw new SurfaceBridgeContractException(contractError);
-            byte[] payload;
-            try {payload=ContractJson.Encode(row);}
+            WireMessage observation;
+            try
+            {
+                observation=compressObservations
+                    ? WireMessage.FromWriter(WireKind.CompressedObservation,stream=>{
+                        using (var compressed=new GZipStream(stream,CompressionLevel.Fastest,true)) ContractJson.Write(compressed,row);
+                    })
+                    : WireMessage.FromWriter(WireKind.Observation,stream=>ContractJson.Write(stream,row));
+            }
             catch(SerializationException error) {throw new ObservationEncodingException(error);}
-            broker.Retain(row,capture.CapturedWallMilliseconds);
+            broker.RetainValidated(row,capture.CapturedWallMilliseconds);
             if (profile!=declaration.ProfileId)
             {
                 if(onReference!=null || onCoastalShips!=null)
@@ -140,10 +148,10 @@ public sealed class SurfaceBridgePublisher : IDisposable
                         ControlledSideId=declaration.ControlledSideId,GameAssemblySha256=declaration.GameAssemblySha256,Role=declaration.Role,Scope=declaration.Scope,
                         NativeSettings=settings.ToArray(),AutomaticBehaviors=declaration.AutomaticBehaviors};
                 }
-                if (!client.TryPublish(new WireMessage(WireKind.Profile,ContractJson.Encode(declaration)))) throw new InvalidDataException("surface_profile_backpressure");
+                if (!client.TryPublish(WireMessage.FromWriter(WireKind.Profile,stream=>ContractJson.Write(stream,declaration)))) throw new InvalidDataException("surface_profile_backpressure");
                 profile=declaration.ProfileId;
             }
-            if (!client.TryPublish(new WireMessage(WireKind.Observation,payload))) throw new InvalidDataException("surface_snapshot_closed");
+            if (!client.TryPublish(observation)) throw new InvalidDataException("surface_snapshot_closed");
             last=row;
         }
         else if (last!=null)
@@ -151,7 +159,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
             var barrier=new ObservationInvalidation {SchemaVersion=last.SchemaVersion,SessionId=last.SessionId,SceneGeneration=Math.Max(capture.SceneGeneration,last.SceneGeneration+1),
                 ObjectiveGeneration=last.ObjectiveGeneration,ExecutionProfileId=last.ExecutionProfileId,LastSnapshotSequence=last.SnapshotSequence,ReasonCode=capture.ReasonCode};
             if (ContractValidation.Invalidation(barrier) is string error) throw new SurfaceBridgeContractException(error);
-            if (!client.TryPublish(new WireMessage(WireKind.Invalidate,ContractJson.Encode(barrier))))
+            if (!client.TryPublish(WireMessage.FromWriter(WireKind.Invalidate,stream=>ContractJson.Write(stream,barrier))))
                 throw new InvalidDataException("surface_invalidation_backpressure");
             last=null;
         }

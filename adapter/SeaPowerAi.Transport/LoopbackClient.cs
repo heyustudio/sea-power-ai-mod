@@ -9,24 +9,50 @@ using System.Threading;
 
 namespace SeaPowerAi.Transport;
 
-public enum WireKind : byte { Profile=1, Observation=2, Command=3, Feedback=4, Invalidate=5, ReferenceRequest=6, ReferenceResult=7, PlayerMode=8, CoastalShips=9 }
+public enum WireKind : byte { Profile=1, Observation=2, Command=3, Feedback=4, Invalidate=5, ReferenceRequest=6, ReferenceResult=7, PlayerMode=8, CoastalShips=9, CompressedObservation=10 }
 
 /// <summary>Immutable opaque bytes. This is NOT contract decoding, information filtering or command admission.</summary>
 public sealed class WireMessage
 {
     public WireKind Kind {get;}
-    internal byte[] Data {get;}
-    public int Length=>Data.Length;
+    internal ArraySegment<byte> Data {get;}
+    public int Length=>Data.Count;
+    internal bool IsObservation=>Kind is WireKind.Observation or WireKind.CompressedObservation;
     public WireMessage(WireKind kind,byte[] payload)
     {
-        int limit=Limit(kind);
-        if (payload==null || payload.Length==0 || payload.Length>limit) throw new ArgumentException("payload_limit");
-        Kind=kind;Data=(byte[])payload.Clone();
+        if (payload==null) throw new ArgumentNullException(nameof(payload));
+        Validate(kind,payload.Length);
+        Kind=kind;Data=new ArraySegment<byte>((byte[])payload.Clone());
     }
-    public byte[] CopyPayload()=>(byte[])Data.Clone();
-    public static int Limit(WireKind kind) => kind==WireKind.Profile ? 65536 : kind==WireKind.Observation ? 1048576 :
-        kind is WireKind.Command or WireKind.Feedback or WireKind.CoastalShips ? 16384 : kind==WireKind.Invalidate || kind==WireKind.ReferenceRequest ? 1024 :
-        kind==WireKind.ReferenceResult ? 131072 : kind==WireKind.PlayerMode ? 1 : throw new ArgumentException("unknown_message_kind");
+    private WireMessage(WireKind kind,ArraySegment<byte> payload)
+    {Validate(kind,payload.Count);Kind=kind;Data=payload;}
+    private static void Validate(WireKind kind,int length)
+    {
+        if (!Enum.IsDefined(typeof(WireKind),kind)) throw new ArgumentException("unknown_message_kind");
+        // The signed length includes the kind byte. Player mode is a single ASCII digit.
+        if (length==0 || length==int.MaxValue || kind==WireKind.PlayerMode && length!=1)
+            throw new ArgumentException("invalid_frame_length");
+    }
+    /// <summary>Serialize directly into the frame's owned buffer. The writer borrows the stream for this call.</summary>
+    public static WireMessage FromWriter(WireKind kind,Action<Stream> write)
+    {
+        using (var buffer=new MemoryStream())
+        {
+            write(buffer);
+            return FromBuffer(kind,buffer);
+        }
+    }
+    internal static WireMessage FromBuffer(WireKind kind,MemoryStream buffer)
+    {
+        if (!buffer.TryGetBuffer(out var payload)) throw new ArgumentException("invalid_frame_buffer");
+        return new WireMessage(kind,payload);
+    }
+    public byte[] CopyPayload()
+    {
+        var copy=new byte[Length];
+        Buffer.BlockCopy(Data.Array!,Data.Offset,copy,0,copy.Length);
+        return copy;
+    }
 }
 
 /// <summary>
@@ -37,6 +63,7 @@ public sealed class WireMessage
 public sealed class LoopbackClient : IDisposable
 {
     public const int QueueLimit=64;
+    private const int IoBlockBytes=64*1024, ProgressTimeoutMs=5000;
     private static readonly byte[] Magic={83,80,65,73,0,1};
     private readonly int port;
     private readonly byte[] key;
@@ -78,7 +105,7 @@ public sealed class LoopbackClient : IDisposable
         {
             if (closed || disposed) return false;
             if (message.Kind==WireKind.Profile || message.Kind==WireKind.Invalidate) latest=null;
-            if (message.Kind==WireKind.Observation) latest=message;
+            if (message.IsObservation) latest=message;
             else {if (outgoing.Count==QueueLimit) return false;outgoing.Enqueue(message);}
             drained.Reset();
             outgoingChanged.Set();return true;
@@ -179,9 +206,18 @@ public sealed class LoopbackClient : IDisposable
             WireMessage? message;
             while ((message=Next())!=null)
             {
-                var deadline=new Deadline(5000);int length=message.Length+1;
+                int length=message.Length+1;
                 byte[] header={(byte)(length>>24),(byte)(length>>16),(byte)(length>>8),(byte)length,(byte)message.Kind};
-                Write(client,stream,header,deadline);Write(client,stream,message.Data,deadline);
+                client.SendTimeout=ProgressTimeoutMs;
+                stream.Write(header,0,header.Length);
+                var data=message.Data;
+                int end=data.Offset+data.Count;
+                for(int offset=data.Offset;offset<end;)
+                {
+                    int count=Math.Min(IoBlockBytes,end-offset);
+                    stream.Write(data.Array!,offset,count);
+                    offset+=count;
+                }
                 lock (gate) {writing=false;if (outgoing.Count==0 && latest==null) drained.Set();}
             }
         }
@@ -200,18 +236,39 @@ public sealed class LoopbackClient : IDisposable
     private void ReceiveWorker(TcpClient client,NetworkStream stream)
     {
         var rate=Stopwatch.StartNew();int messages=0;
+        var header=new byte[5];var block=new byte[IoBlockBytes];
         try
         {
             while (!stopping.WaitOne(0))
             {
-                client.ReceiveTimeout=0;int first=stream.ReadByte();if (first<0) throw new EndOfStreamException();
-                var deadline=new Deadline(5000);byte[] rest=Read(client,stream,3,deadline);
-                long length=((long)first<<24)|((long)rest[0]<<16)|((long)rest[1]<<8)|rest[2];
-                if (length<2 || length>16385) throw new IOException("command_frame_limit");
-                var kind=(WireKind)Read(client,stream,1,deadline)[0];
+                client.ReceiveTimeout=0;
+                if(stream.Read(header,0,1)==0)throw new EndOfStreamException();
+                client.ReceiveTimeout=ProgressTimeoutMs;
+                for(int offset=1;offset<header.Length;)
+                {
+                    int count=stream.Read(header,offset,header.Length-offset);
+                    if(count==0) throw new EndOfStreamException();
+                    offset+=count;
+                }
+                int length=(header[0]<<24)|(header[1]<<16)|(header[2]<<8)|header[3];
+                if (length<2) throw new IOException("invalid_frame_length");
+                var kind=(WireKind)header[4];
                 if (kind is not (WireKind.Command or WireKind.ReferenceRequest or WireKind.PlayerMode or WireKind.CoastalShips)) throw new IOException("wrong_message_direction");
-                if (length-1>WireMessage.Limit(kind)) throw new IOException("request_frame_limit");
-                var command=new WireMessage(kind,Read(client,stream,(int)length-1,deadline));
+                if (kind==WireKind.PlayerMode && length!=2) throw new IOException("invalid_player_mode_frame");
+                WireMessage command;
+                // Grow only for bytes the authenticated peer actually sends. A length
+                // prefix alone cannot allocate a full message or enter the work queue.
+                using (var buffer=new MemoryStream())
+                {
+                    for(int remaining=length-1;remaining>0;)
+                    {
+                        int count=stream.Read(block,0,Math.Min(remaining,block.Length));
+                        if(count==0) throw new EndOfStreamException();
+                        buffer.Write(block,0,count);
+                        remaining-=count;
+                    }
+                    command=WireMessage.FromBuffer(kind,buffer);
+                }
                 if (rate.ElapsedMilliseconds>=1000) {rate.Restart();messages=0;}
                 if (++messages>256) throw new IOException("message_rate_limit");
                 while (true)
