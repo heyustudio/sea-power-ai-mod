@@ -37,17 +37,40 @@ namespace SeaPowerAi.Experiment.Tests
             Check(queue.Launch(deck,command),"stock launch path returns exact pending task");
             var report=queue.Observe(deck,1,"actor-1")!;command.SettingValue=report.OwnedPending[0].LaunchId;
             Check(report.PendingCount==3 && report.OwnedPending.Length==1 && !queue.Cancel(other,command),"foreign deck cannot use a pending ID");
+            var spawned=new SeaPower.LaunchTask();
+            deck.FlightDeckTasks.Add(spawned);
             command.ActorId="actor-2";Check(!queue.Cancel(deck,command),"exact result cannot be reused under another actor");
             command.ActorId="actor-1";Check(queue.Cancel(deck,command) && !queue.Cancel(deck,command),"cancel only one exact pending request");
-            Check(deck.FlightDeckTasks.Count==2 && ReferenceEquals(deck.FlightDeckTasks[0],prepared) && queue.Observe(deck,1,"actor-1")!.OwnedPending.Length==0,
-                "scenario groups are preserved and retained receipt retires on absence");
+            var after=queue.Observe(deck,1,"actor-1")!;
+            Check(deck.FlightDeckTasks.Count==3 && ReferenceEquals(deck.FlightDeckTasks[0],prepared) && ReferenceEquals(deck.FlightDeckTasks[2],spawned) &&
+                after.OwnedPending.Length==0 && after.LaunchTaskCount==1,
+                "cancel retires only the pending group; scenario groups and already spawned aircraft remain");
+
+            var blocker=new SeaPower.Aircraft();var sibling=new SeaPower.Aircraft();var arriving=new SeaPower.Aircraft();
+            spawned.Vehicle=blocker;
+            deck.FlightDeckTasks.Add(new SeaPower.LaunchTask {Vehicle=sibling});
+            deck.FlightDeckTasks.Add(new SeaPower.RecoveryTask {Vehicle=arriving});
+            string? SideId(object actor)=>ReferenceEquals(actor,blocker)?"actor-blocker":null;
+            var observed=queue.Observe(deck,1,"actor-1",SideId)!;
+            var packet=new ObservationEnvelope {OwnUnits=new[]{new OwnUnitObservation {ActorId="actor-1",TacticalState=new UnitTacticalState {FlightDeck=observed}}}};
+            var decoded=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(packet));
+            var eligible=decoded.OwnUnits[0].TacticalState!.FlightDeck!.ForceRecoverableAircraft!;
+            Check(eligible.Length==1 && eligible[0]=="actor-blocker","only side-admitted active launches are advertised and make the wire roundtrip");
+            Check(!queue.ForceRecoverLaunch(other,blocker) && !queue.ForceRecoverLaunch(deck,arriving),"refuse the wrong deck and the stock ClearRunway path");
+            spawned.CanRecover=false;
+            Check(!queue.ForceRecoverLaunch(deck,blocker),"withdrawn stock eligibility is checked again at application");
+            spawned.CanRecover=true;
+            Check(queue.ForceRecoverLaunch(deck,blocker) && !queue.ForceRecoverLaunch(deck,blocker),"Force Recover exactly once even while native cleanup is still queued");
+            var settling=queue.Observe(deck,1,"actor-1",SideId)!;
+            Check(settling.LaunchTaskCount==2 && settling.ForceRecoverableAircraft!.Length==0 && deck.LastRecovered==blocker &&
+                deck.FlightDeckTasks.Contains(prepared) && deck.FlightDeckTasks.Count==5,"request acknowledgement is separate from task clearance; unrelated work remains");
         }
     }
 }
 
 namespace SeaPower
 {
-    public sealed class PendingLaunchTask
+    public sealed class PendingLaunchTask : FlightDeckTask
     {
         public Guid _uid=Guid.NewGuid();
         public bool launchAllowed,_isCancelled;
@@ -59,7 +82,8 @@ namespace SeaPower
         {VehicleType=type;LaunchCount=count;_stateMachine=new DeckPhaseFixture {CurrentStateName=state};}
         public void AllowLaunchFunc(object? unused) {if (launchAllowed) throw new Exception("repeat launch");launchAllowed=true;}
     }
-    public sealed class LaunchTask {}
+    public sealed class LaunchTask : FlightDeckTask { public bool CanRecover=true; }
+    public sealed class RecoveryTask : FlightDeckTask {}
     public sealed class DeckPhaseFixture {public string CurrentStateName="";}
     public sealed class DeckFitFixture {public string DisplayName="ASW";}
     public sealed class DeckLaunchArgs {public int _vehicleIndex,_squadronIndex,_loadoutIndex,_launchCount;}
@@ -83,7 +107,18 @@ namespace SeaPower
         public List<DeckAircraftFixture> _vehiclesOnBoard=new List<DeckAircraftFixture>();
         public bool LaunchesDisabled {get;set;}
         public bool LandingInProgress {get;set;}
+        public ObjectBase? LastRecovered {get;private set;}
         public bool CanLaunchVehicle(DeckFitFixture fit,int count)=>count<=4;
+        public bool CanForceRecover(ObjectBase aircraft)=>
+            FlightDeckTasks.Find(item=>ReferenceEquals(((FlightDeckTask)item).Vehicle,aircraft)) is LaunchTask {CanRecover:true} or RecoveryTask;
+        public bool TryForceRecover(ObjectBase aircraft)
+        {
+            if(!CanForceRecover(aircraft))return false;
+            var task=(LaunchTask)FlightDeckTasks.Find(item=>ReferenceEquals(((FlightDeckTask)item).Vehicle,aircraft))!;
+            task.CanRecover=false;
+            LastRecovered=aircraft;
+            return true;
+        }
         public PendingLaunchTask createLaunchTask(DeckAircraftFixture vehicle,DeckFitFixture fit,DeckSquadronFixture squadron,string callsign,
             DeckLaunchArgs parameters,bool launch,float delay)
         {

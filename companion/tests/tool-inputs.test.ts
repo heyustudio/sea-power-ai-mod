@@ -49,6 +49,9 @@ test('plan separates immediate orders, route edits, and waypoint effects',()=>{
 test('deck and immediate engagement schemas require whole counts before dispatch',()=>{
   const launch={...unit,op:'launch',aircraft_id:'aircraft',loadout_id:'fit'};
   check(flightDeckToolArgs,[{action:{...launch,count:2}}],[{action:{...launch,count:2.5}}]);
+  const cancel={op:'cancel_launch',actor_id:'deck',link_id:'link'};
+  check(flightDeckToolArgs,[{action:{...cancel,launch_id:'pending'}},{action:{...cancel,aircraft_actor_id:'grounded'}}],
+    [{action:cancel},{action:{...cancel,launch_id:'pending',aircraft_actor_id:'grounded'}}]);
   const engagement={...unit,op:'engage_track',track_id:'track-1',weapon_id:'store'};
   check(obj({action:union(weaponActions)}),[{action:{...engagement,rounds:2}}],[{action:{...engagement,rounds:2.5}}]);
 });

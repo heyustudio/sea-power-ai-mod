@@ -12,6 +12,7 @@ const actions:Record<string,string>={
   emcon:'Set emissions control',set_emcon:'Set emissions control',release_route:'Release route',release_owned_task:'Release task',
   jam_point:'Jam area',launch_prepared_aircraft:'Authorize prepared launch',set_doctrine:'Set doctrine',
   launch:'Launch standby aircraft',authorize_launch:'Authorize prepared launch',cancel_launch:'Cancel pending launch',
+  force_recover_launch:'Force Recover aircraft',
   inspect_formation:'Inspect formation',change_station:'Change station',formation_station:'Change station',reform:'Reform flight',formation_reform:'Reform flight',
   join:'Join formation',detach:'Detach from formation',merge:'Merge formations',disband:'Disband formation',set_control_mode:'Set formation control mode',
    cease_fire:'Cease Fire',formation_cease_fire:'Formation Cease Fire',cancel_rtb:'Cancel RTB',
@@ -20,6 +21,7 @@ export function actionLabel(id:string){const key=id.replaceAll('-','_');return a
 
 function toolAction(row:Row){
   const op=row.data?.requested?.op;
+  if(row.text==='flight_deck'&&op==='cancel_launch'&&typeof row.data?.requested?.aircraft_actor_id==='string')return actionLabel('force_recover_launch');
   const action=row.text==='formation'&&op==='inspect'?'inspect_formation':typeof op==='string'?op:row.text;
   return typeof action==='string'&&action.trim()?actionLabel(action):'Unrecorded action';
 }
@@ -76,6 +78,7 @@ const stages=['Status unknown','Received by bridge','Queued for game','Accepted 
 const outcomes:Record<string,string>={
   native_setting_order_returned_check_observation:'Setting sent',native_speed_order_returned_not_motion_proof:'Speed ordered',
   native_prepared_launch_authorized_not_airborne:'Launch authorized',native_aircraft_launch_queued_not_airborne:'Launch queued',
+  native_force_recover_requested_check_observation:'Force Recover requested',
    native_recovery_ordered_not_landed:'Recovery ordered',native_rtb_cancel_requested_check_observation:'RTB cancellation requested',native_station_ordered_not_on_station:'Return to station ordered',
   native_cease_fire_order_returned_check_observation:'Cease Fire ordered',native_chaff_order_returned_check_observation:'Chaff ordered',
   native_contact_request_admitted_not_launch:'Engagement accepted',native_contact_request_pending_not_launch:'Engagement pending',

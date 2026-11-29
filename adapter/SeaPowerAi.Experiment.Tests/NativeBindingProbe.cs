@@ -51,6 +51,12 @@ public static class NativeBindingProbe
             if(game.GetType("SeaPower.ObjectBase",true)!.GetProperty("IsDestroyed")?.GetSetMethod(true)==null)throw new MissingMethodException("native_destroyed_flag_setter");
             phase="aircraft_landing_metadata";_=new NativeLandingObservation(game,platform);
             phase="aircraft_takeoff_metadata";_=new NativeTakeoffObservation(game,platform);
+            phase="air_operations_metadata";
+            var approach=game.GetType("SeaPower.Approach",true)!;
+            if(approach.GetMethod("onEnter",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public)==null)
+                throw new MissingMethodException("Approach","onEnter");
+            if(approach.GetField("_flightDeckTask",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.NonPublic)?.FieldType!=game.GetType("SeaPower.FlightDeckTask",true))
+                throw new MissingFieldException("Approach","_flightDeckTask");
             phase="opponent_metadata";
             var opposing=new NativePlayerObservationSource(game,"opponent-metadata-audit",allowSurfaceCommands:true,
                 surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode,companionIdentity:new CompanionMatchIdentity(),opposing:true);

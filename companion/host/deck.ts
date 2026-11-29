@@ -7,7 +7,8 @@ export const flightDeckToolArgs=obj({action:union([
   obj({op:lit('launch'),...unitArgs,aircraft_id:reportedId('Aircraft ID from flight_deck.standby_aircraft.'),
     loadout_id:reportedId('Available loadout ID for the selected standby aircraft.'),count:num({minimum:1,maximum:wireLaunchLimit,multipleOf:1})}),
   obj({op:lit('authorize_launch'),...unitArgs,launch_id:reportedId('Exact ready launch_id from flight_deck.pending_groups.')}),
-  obj({op:lit('cancel_launch'),...unitArgs,launch_id:reportedId('Exact cancellable launch_id from flight_deck.owned_pending.')}),
+  obj({op:lit('cancel_launch'),...unitArgs,launch_id:reportedId('Exact cancellable launch_id from flight_deck.owned_pending. Cancels aircraft still pending spawn.')}),
+  obj({op:lit('cancel_launch'),...unitArgs,aircraft_actor_id:reportedId('One grounded aircraft ID from flight_deck.force_recoverable_aircraft. Force Recover clears its active launch.')}),
 ])});
 export function checkStandbySelection(unit:Row,aircraftId:string,loadoutId:string,count:number){
   const state=unit.tactical_state;
@@ -25,13 +26,19 @@ export function cancellableOnDeck(unit:Row,launchId:string):boolean {
   return unit.tactical_state?.native_actions?.includes('cancel_launch')===true &&
     unit.tactical_state?.flight_deck?.owned_pending?.some((request:Row)=>request.launch_id===launchId&&request.cancel_requested===false)===true;
 }
+export function forceRecoverableOnDeck(unit:Row,aircraftId:string):boolean {
+  const aircraft=unit.tactical_state?.flight_deck?.force_recoverable_aircraft;
+  return Array.isArray(aircraft)&&aircraft.includes(aircraftId);
+}
 export function deckReport(unit:Row){
   const deck=unit.tactical_state?.flight_deck;if(!deck)return {};
-  return {flight_deck:{deck_kind:deck.deck_kind??null,can_authorize_prepared:unit.tactical_state.native_actions?.includes('launch_prepared_aircraft')===true,
+  return {flight_deck:{deck_kind:deck.deck_kind??null,launch_task_count:deck.launch_task_count??null,landing_in_progress:deck.landing_in_progress??null,
+     can_authorize_prepared:unit.tactical_state.native_actions?.includes('launch_prepared_aircraft')===true,
     can_launch_standby:unit.tactical_state.native_actions?.includes('launch_aircraft')===true,
     standby_aircraft:unit.tactical_state.aircraft?.filter((a:Row)=>a.count>0).map((a:Row)=>({aircraft_id:a.aircraft_id,name:a.name,count:a.count,max_launch_count:a.max_launch_count??null,
       loadouts:a.loadouts.map((fit:Row)=>({loadout_id:fit.loadout_id,name:fit.name,available:fit.available??null}))}))??null,
-    can_cancel_pending:unit.tactical_state.native_actions?.includes('cancel_launch')===true,
+     can_cancel_pending:unit.tactical_state.native_actions?.includes('cancel_launch')===true,
+     force_recoverable_aircraft:deck.force_recoverable_aircraft??null,
     owned_pending:deck.owned_pending?.map((p:Row)=>({launch_id:p.launch_id,aircraft_id:p.aircraft_id,loadout_id:p.loadout_id,count:p.count,cancel_requested:p.cancel_requested}))??null,
     pending_groups:deck.pending_groups?.map((g:Row)=>({launch_id:g.launch_id,name:g.name,count:g.count,loadout_name:g.loadout_name,phase:g.phase,launch_allowed:g.launch_allowed}))??null}};
 }
