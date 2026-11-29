@@ -4,11 +4,12 @@ using System.Reflection;
 using System.Reflection.Emit;
 using HarmonyLib;
 using SeaPower;
+using SeaPowerAi.Adapter.Core;
 using UnityEngine;
 
 namespace SeaPowerAi.PlayerBridge;
 
-/// <summary>Preserve native airfield staging motion and keep shipboard VTOL approaches turn-capable.</summary>
+/// <summary>Keep native airfield departures and shipboard VTOL approaches moving.</summary>
 internal sealed class NativeAirOperations
 {
     private readonly Harmony harmony=new Harmony("SeaPowerAi.PlayerBridge.AirOperations");
@@ -22,6 +23,7 @@ internal sealed class NativeAirOperations
         var groundTaxi=typeof(MotionController).Assembly.GetType("SeaPower.GroundTaxiPhysics",true)!;
         harmony.Patch(Require(groundTaxi,nameof(MotionController.OnFixedUpdate)),transpiler:Hook(nameof(LocalTaxiPose)));
         harmony.Patch(Require(typeof(EmbarkElevator),"MoveToRidePosition"),transpiler:Hook(nameof(LocalRidePosition)));
+        harmony.Patch(Require(typeof(HandlePendingLaunchTask),nameof(HandlePendingLaunchTask.onUpdate)),prefix:Hook(nameof(PaceAirfieldDeparture)));
     }
 
     public void Stop(){controlsSide=null;harmony.UnpatchSelf();}
@@ -29,6 +31,21 @@ internal sealed class NativeAirOperations
     private static MethodInfo Require(Type type,string method)=>AccessTools.DeclaredMethod(type,method)
         ?? throw new MissingMethodException(type.FullName,method);
     private static HarmonyMethod Hook(string method)=>new HarmonyMethod(Require(typeof(NativeAirOperations),method));
+
+    private static bool LargeFixedWing(VehicleTypeOnBoard type)=>type._type==VehicleType.Plane&&(type._isLarge||type._isVeryLarge);
+
+    private static bool PaceAirfieldDeparture(PendingLaunchTask ____launchTask,FlightDeck ____flightDeck)
+    {
+        if(____launchTask.LaunchCount<1 || ____flightDeck._baseObject is not LandUnit airfield ||
+            !LargeFixedWing(____launchTask.VehicleType) || !NativeFlightDeckQueue.IsCompanionStandbyRequest(____launchTask) ||
+            !airfield.HasRole(ObjectBaseParameters.UnitRoles.Airfield))return true;
+        // Stock traffic separation permits a circular wait near shared runway entrances.
+        // Leave preparation and the pending group intact; only defer the next large ground departure.
+        foreach(var task in ____flightDeck.FlightDeckTasks)
+            if(task is LaunchTask launch && launch.Vehicle is Aircraft aircraft && aircraft!=null && !aircraft._isInFlight &&
+                !aircraft.IsDestroyed && LargeFixedWing(launch.VehicleType))return false;
+        return true;
+    }
 
     private static Transform? StagingParent(ObjectBase? unit)
     {

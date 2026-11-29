@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using SeaPowerAi.Contracts;
 using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
@@ -19,6 +20,10 @@ public sealed class NativeFlightDeckQueue
     private readonly Type pendingType,launchType,parametersType;
     private readonly MethodInfo create,allow,abort,canLaunch,canForceRecover,tryForceRecover;
     private readonly Dictionary<string,Owned> owned=new Dictionary<string,Owned>(StringComparer.Ordinal);
+    // Keep the accepted request's provenance through a link handoff without retaining old native tasks.
+    private static readonly ConditionalWeakTable<object,object> standbyRequests=new ConditionalWeakTable<object,object>();
+    private static readonly object standbyRequest=new object();
+    public static bool IsCompanionStandbyRequest(object task)=>standbyRequests.TryGetValue(task,out _);
 
     private sealed class Owned
     {
@@ -123,6 +128,7 @@ public sealed class NativeFlightDeckQueue
                 if (task==null || !pendingType.IsInstanceOfType(task) || Id(task) is not string launchId) return false;
                 owned.Add(launchId,new Owned {Deck=deck,Task=task,ActorId=command.ActorId,Scene=command.SceneGeneration,
                     Info=new PendingAircraftLaunch {LaunchId=launchId,AircraftId=command.AircraftId!,LoadoutId=id,Count=count}});
+                standbyRequests.Add(task,standbyRequest);
                 return true;
             }
             return false;

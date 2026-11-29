@@ -36,6 +36,8 @@ namespace SeaPowerAi.Experiment.Tests
             command.SettingValue=groups[0].LaunchId;
             Check(!queue.Cancel(deck,command),"authorizing a scenario task does not confer cancellation ownership");
             Check(queue.Launch(deck,command),"stock launch path returns exact pending task");
+            Check(!NativeFlightDeckQueue.IsCompanionStandbyRequest(prepared) && !NativeFlightDeckQueue.IsCompanionStandbyRequest(preparing) &&
+                NativeFlightDeckQueue.IsCompanionStandbyRequest(deck.FlightDeckTasks[2]),"departure pacing can distinguish the exact companion-created standby request from stock groups");
             var report=queue.Observe(deck,1,"actor-1")!;command.SettingValue=report.OwnedPending[0].LaunchId;
             Check(report.PendingCount==3 && report.OwnedPending.Length==1 && !queue.Cancel(other,command),"foreign deck cannot use a pending ID");
             var spawned=new SeaPower.LaunchTask();

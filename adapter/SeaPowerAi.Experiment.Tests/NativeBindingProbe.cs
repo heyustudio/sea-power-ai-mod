@@ -57,7 +57,7 @@ public static class NativeBindingProbe
                 throw new MissingMethodException("Approach","onEnter");
             if(approach.GetField("_flightDeckTask",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.NonPublic)?.FieldType!=game.GetType("SeaPower.FlightDeckTask",true))
                 throw new MissingFieldException("Approach","_flightDeckTask");
-            foreach(var (type,method) in new[]{("GroundTaxiPhysics","OnFixedUpdate"),("EmbarkElevator","MoveToRidePosition")})
+            foreach(var (type,method) in new[]{("GroundTaxiPhysics","OnFixedUpdate"),("EmbarkElevator","MoveToRidePosition"),("HandlePendingLaunchTask","onUpdate")})
                 _=game.GetType("SeaPower."+type,true)!.GetMethod(method,BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic, null,Type.EmptyTypes,null)
                     ?? throw new MissingMethodException(type,method);
             phase="opponent_metadata";
