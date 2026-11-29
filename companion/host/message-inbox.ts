@@ -5,7 +5,7 @@ import type {MessageMode} from '../shared/chat.ts';
 const messageKind='commander.message';
 type Sender=ConversationId|'operator';
 export type MessageOptions={mode?:MessageMode;replaces_submission?:number};
-export type OutgoingMessage=MessageOptions & {senderId:Sender};
+export type OutgoingMessage=MessageOptions & {senderId:Sender;mode:MessageMode};
 export class ReplacementError extends Error {
   readonly status:'already_placed'|'not_pending'|'invalid_replacement';
   constructor(status:ReplacementError['status'],message:string){super(message);this.status=status;}
@@ -19,7 +19,7 @@ function metadata(item:Readonly<InboxItem>){
 
 /** Pi's inbox, rather than a second delivery queue, owns placement and ordering. */
 export async function admitMessage(harness:Harness,c:Conversation,request:string,text:string,sender:string,at:number,options:OutgoingMessage,context:Context){
-  const {senderId,replaces_submission:original,mode='queue'}=options;
+  const {senderId,replaces_submission:original,mode}=options;
   const prefix=`commander-message/${senderId}/`,requestId=prefix+request;
   const whenBusy=mode==='steer'?'steer':'followUp';
   const entry={kind:messageKind,data:{sender,sender_id:senderId,sent_simulation_s:at,mode}};

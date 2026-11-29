@@ -42,7 +42,7 @@ import type {Settings} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
 import type {LiveSession} from './live.ts';
 
-import type {ChatLine,PromptPlacement} from '../shared/chat.ts';
+import {defaultPlayerMessageMode,type ChatLine,type PromptPlacement} from '../shared/chat.ts';
 export type {ChatLine} from '../shared/chat.ts';
 type Assignment={name:string;id:ConversationId;actors:string[];order:string};
 const theaterOpeningSimS=30;
@@ -217,7 +217,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const {submitted,duplicate}=accepted;
       const admission=await submitted.status(ctx);
       const placement:PromptPlacement=admission.status==='queued'?'queued':admission.entry!=null?'placed':admission.status==='unanswered'&&admission.reason==='superseded'?'superseded':'not placed';
-      const delivery=message?{mode:message.mode??'queue',replaces_submission:message.replaces_submission}:{};
+      const delivery=message?{mode:message.mode,replaces_submission:message.replaces_submission}:{};
       const receipt={submitted_to:thread,submission:submitted.id,placement,...delivery};
       if(duplicate){settleTurn(c.id);return receipt;}
       if(placement==='placed')placed();
@@ -775,6 +775,6 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       harness.resume();
     }
     return {close:async()=>{stopped=true;clearRequests();playRun.cancel();live.off('play_mode',onPlayMode);live.off('snapshot',onSnapshot);live.off('receipt',onReceipt);try{await harness.close(ctx);}finally{await sandbox.close();}},
-      send:(text:string,id:string,options:MessageOptions={})=>withLease(epoch=>deliver(root,'Theater',text,id,'Operator',epoch,{message:{...options,senderId:'operator'}}))};
+      send:(text:string,id:string,options:MessageOptions={})=>withLease(epoch=>deliver(root,'Theater',text,id,'Operator',epoch,{message:{...options,senderId:'operator',mode:options.mode??defaultPlayerMessageMode}}))};
   }catch(e){await harness.close(ctx);await sandbox.close();throw e;}
 }

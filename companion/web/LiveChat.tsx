@@ -1,6 +1,6 @@
 import {createEffect,createMemo,createSignal,For,Show,onCleanup,onMount} from 'solid-js';
 import type {ChatLine,MessageMode} from '../shared/chat.ts';
-import {chatActorLabel,chatMessage,messageStatus,peerMessageKey,promptKey,receivedPeerText,replyTitle,sentMessageTitle,withoutPeerEchoes} from '../shared/chat.ts';
+import {chatActorLabel,chatMessage,defaultPlayerMessageMode,messageStatus,peerMessageKey,promptKey,receivedPeerText,replyTitle,sentMessageTitle,withoutPeerEchoes} from '../shared/chat.ts';
 import {activityCounts} from '../shared/feed-display.ts';
 import {activity,collapseActivity,taskFeedColors,type ChatItem} from './chat-display.ts';
 import type {TimeLabel} from '../shared/mission-clock.ts';
@@ -35,7 +35,7 @@ function LiveRow(props:{line:ChatLine;color?:string;peerText?:string;received?:C
 
 export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean;lines:ChatLine[];thread:string;onThread:(name:string)=>void;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel}){
   const [draft,setDraft]=createSignal(''),[sending,setSending]=createSignal(false),[error,setError]=createSignal('');
-  const [mode,setMode]=createSignal<MessageMode>('queue'),[replacement,setReplacement]=createSignal<number>();
+  const [mode,setMode]=createSignal<MessageMode>(defaultPlayerMessageMode),[replacement,setReplacement]=createSignal<number>();
   const pending=createMemo(()=>props.lines.filter(l=>l.session===props.session&&l.event==='agent_prompt'&&l.data?.player_message===true&&l.data.placement==='queued'));
   const thread=()=>props.thread,[following,setFollowing]=createSignal(true);
   let expandNewActivity=false;
@@ -157,7 +157,7 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
     <form class="composer" onSubmit={send}>
       <div class="message-options">
         <label>When busy <select value={mode()} onChange={e=>setMode(e.currentTarget.value as MessageMode)} disabled={sending()||!props.enabled}>
-          <option value="queue">Queue after reply</option><option value="steer">Steer after tool round</option>
+          <option value="steer">Steer after tool round</option><option value="queue">Queue after reply</option>
         </select></label>
         <Show when={pending().length||replacement()}><select aria-label="Message to replace" value={String(replacement()??'')} disabled={sending()||!props.enabled}
           onChange={e=>{setReplacement(Number(e.currentTarget.value)||undefined);setError('');}}>

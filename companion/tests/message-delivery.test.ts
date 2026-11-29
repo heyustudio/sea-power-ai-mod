@@ -30,15 +30,15 @@ test('busy inbox: replace only the chosen message, steer ahead of follow-ups, an
   try{
     const first=await theater.send('Begin.','begin');await started.promise;
     assert.equal(first.placement,'placed');
-    const old=await theater.send('Use Scout.','old');assert.equal(old.mode,'queue');assert.equal(old.placement,'queued');
-    const unrelated=await theater.send('Review recovery.','unrelated');
+    const old=await theater.send('Use Scout.','old',{mode:'queue'});assert.equal(old.mode,'queue');assert.equal(old.placement,'queued');
+    const unrelated=await theater.send('Review recovery.','unrelated',{mode:'queue'});
     live.snapshot.simulation_s=13;
-    const updated=await theater.send('Release Scout.','replace',{replaces_submission:old.submission});
+    const updated=await theater.send('Release Scout.','replace',{mode:'queue',replaces_submission:old.submission});
     assert.equal(updated.placement,'queued');
-    assert.deepEqual(await theater.send('Release Scout.','replace',{replaces_submission:old.submission}),updated);
+    assert.deepEqual(await theater.send('Release Scout.','replace',{mode:'queue',replaces_submission:old.submission}),updated);
     assert.equal(lines.filter(l=>l.event==='agent_prompt'&&l.data?.submission===updated.submission).length,1);
     await assert.rejects(theater.send('Lost race.','replace-again',{replaces_submission:old.submission}),/no longer pending/);
-    const steer=await theater.send('Change priority.','steer',{mode:'steer'});
+    const steer=await theater.send('Change priority.','steer');assert.equal(steer.mode,'steer');
     assert.equal(steer.placement,'queued');hold.resolve();
     while(!lines.some(l=>l.event==='agent_reply'&&l.data?.submission===unrelated.submission))await once(live,'chat');
     assert.deepEqual(turns.map(t=>t.at(-1)),['Begin.','Change priority.','Release Scout.','Review recovery.']);
@@ -67,8 +67,8 @@ test('a replaced follow-up survives host restart and its recovered placement rea
   let theater=await openTheater(live,dir,models,defaults,session);
   try{
     await theater.send('Start.','start');await started.promise;
-    const old=await theater.send('Original.','old');await theater.send('Independent.','other');
-    const updated=await theater.send('Revised.','new',{replaces_submission:old.submission});
+    const old=await theater.send('Original.','old',{mode:'queue'});await theater.send('Independent.','other',{mode:'queue'});
+    const updated=await theater.send('Revised.','new',{mode:'queue',replaces_submission:old.submission});
     await theater.close();theater=await openTheater(live,dir,models,defaults,session);
     while(!inputs.includes('Independent.'))await once(live,'chat');
     assert.deepEqual(inputs.filter(s=>s!=='Start.'),['Revised.','Independent.']);
