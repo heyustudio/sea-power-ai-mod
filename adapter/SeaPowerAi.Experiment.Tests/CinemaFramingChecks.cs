@@ -8,6 +8,14 @@ internal static class CinemaFramingChecks
     internal static void Run()
     {
         static void Check(bool test,string reason){if(!test)throw new Exception(reason);}
+        var selection=new CinemaSelectionIdle();
+        Check(selection.CanFollow(100),"The panel can follow the first shot without a manual selection");
+        selection.RecordSelection(100);
+        Check(!selection.CanFollow(129.999)&&selection.CanFollow(130),"A player's selection overrides the panel for 30 wall seconds");
+        selection.RecordSelection(128);
+        Check(!selection.CanFollow(130)&&selection.CanFollow(158),"Reselecting extends the override from the last input");
+        selection.Reset();
+        Check(selection.CanFollow(131),"A new camera session does not inherit the selection override");
         var tail=new CinemaOutcomeHold();tail.Start(120,false);Check(tail.Advance(.4f,30)&&tail.Advance(.3f,45),"Witness the crossing, including a round that passes without a hit");
         Check(tail.Advance(3f,80)&&!tail.Advance(.3f,120),"Hold more than three spectator seconds after the pass");
         tail.Start(150,false);tail.Advance(.9f,100);tail.End();tail.End();Check(tail.Advance(3,0)&&!tail.Advance(.3f,0),"Destruction starts one aftermath, not a timer from detachment");
