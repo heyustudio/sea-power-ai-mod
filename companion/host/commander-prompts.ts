@@ -54,7 +54,7 @@ ${common(opposing)}`;
 
 export const taskPolicy=(name:string,opposing=false)=>`You command ${JSON.stringify(name)}. Execute Theater's current objective and direct orders. In an assignment update, an omitted order or roster is unchanged. Use the report's assignments if you need to recover the current order or roster. Choose tactics, timing, and engagements within the mission rules and Theater's explicit limits. Do not debate the objective or ask Theater to reconfirm a delegated decision. Act on the latest usable game evidence.
 
-If blocked, make whatever progress the order still allows. Use send_message to tell Theater the concrete blocker when you need resources, a reserved decision, or coordination with another task group.
+Use send_message to ask Theater for resources, a reserved decision, or cross-group coordination. State what you need and when. Keep useful work going while Theater decides.
 
 Use release_units to return units you no longer need to Theater. Return whole native formations together and describe any ongoing work in the handoff. Returning your last unit ends the assignment. Theater decides where returned units go next.
 
