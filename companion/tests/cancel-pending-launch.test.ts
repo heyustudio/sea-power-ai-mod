@@ -26,14 +26,14 @@ test('Theater cancels an exact pending launch or Force Recovers one eligible air
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'}),read=()=>call('read_report',{});
-    const cancel=(id:string)=>call('flight_deck',{action:{op:'cancel_launch',actor_id:deck,launch_id:id,link_id:link}});
-    const recover=(id:string)=>call('flight_deck',{action:{op:'cancel_launch',actor_id:deck,aircraft_actor_id:id,link_id:link}});
+    const cancel=(id:string)=>call('flight_deck',{actor_id:deck,link_id:link,action:{op:'cancel_launch',launch_id:id}});
+    const recover=(id:string)=>call('flight_deck',{actor_id:deck,link_id:link,action:{op:'cancel_launch',aircraft_actor_id:id}});
     let step=0;const refused:string[]=[];
     fake.setResponses(Array.from({length:24},()=>async context=>{
       const last=context.messages.filter(m=>m.role==='toolResult').at(-1);if(last?.isError)refused.push(JSON.stringify(last.content));
       switch(step++){
         case 0:return read();
-        case 1:return call('flight_deck',{action:{op:'authorize_launch',actor_id:deck,link_id:link,launch_id:prepared}});
+        case 1:return call('flight_deck',{actor_id:deck,link_id:link,action:{op:'authorize_launch',launch_id:prepared}});
         case 2:await bridge.observation(frame(2));return cancel(prepared); // Successfully authorizing it did not confer ownership.
         case 3:return cancel('other-deck-id');
         case 4:await bridge.observation(frame(3));return cancel(owned); // Same owned row, action withdrawn.

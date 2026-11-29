@@ -22,7 +22,7 @@ test('Theater creates a standby request from stock and cancels its observed ID',
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'}),read=()=>call('read_report',{});
-    const launch=(count:number,actor_id=deck)=>call('flight_deck',{action:{op:'launch',actor_id,link_id:link,aircraft_id:aircraft,loadout_id:fit,count}});
+    const launch=(count:number,actor_id=deck)=>call('flight_deck',{actor_id,link_id:link,action:{op:'launch',aircraft_id:aircraft,loadout_id:fit,count}});
     let step=0;const refused:string[]=[];
     fake.setResponses(Array.from({length:18},()=>async context=>{
       const last=context.messages.filter(m=>m.role==='toolResult').at(-1);if(last?.isError)refused.push(JSON.stringify(last.content));
@@ -36,7 +36,7 @@ test('Theater creates a standby request from stock and cancels its observed ID',
         case 6:await bridge.observation(frame(4));return read();
         case 7:{const text=last?.content.find(b=>b.type==='text');assert.ok(text);
           const [request]=JSON.parse(text.text).own_units[0].flight_deck.owned_pending;
-           return call('flight_deck',{action:{op:'cancel_launch',actor_id:deck,link_id:link,launch_id:request.launch_id}});}
+           return call('flight_deck',{actor_id:deck,link_id:link,action:{op:'cancel_launch',launch_id:request.launch_id}});}
         case 8:await bridge.observation(frame(5));return read();
         default:return fauxAssistantMessage('Queue checked.');
       }
@@ -81,10 +81,10 @@ test('Theater controls all decks, including a delegated escort without a deck ki
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(p=>({id:p.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const deckOrder=(op:string,actor_id:string,args:Row)=>call('flight_deck',{action:{op,actor_id,link_id:link,...args}});
+    const deckOrder=(op:string,actor_id:string,args:Row)=>call('flight_deck',{actor_id,link_id:link,action:{op,...args}});
     const standby=(id:string)=>deckOrder('launch',id,{aircraft_id:aircraft,loadout_id:'fit',count:1});
     const ready=(id=carrier)=>deckOrder('authorize_launch',id,{launch_id:'ready'}),cancel=()=>deckOrder('cancel_launch',escort,{launch_id:'pending'});
-    const move=()=>call('act',{action:{op:'set_unit_speed',actor_id:carrier,link_id:link,speed_knots:12}});
+    const move=()=>call('act',{actor_id:carrier,link_id:link,action:{op:'set_unit_speed',speed_knots:12}});
     const orders={Theater:[()=>call('assign_task_group',{name:'Screen',actors:[carrier,base,escort],order:'Command the assigned platforms.'}),move,
       ()=>standby(escort),ready,()=>standby(base),cancel,async()=>{await bridge.observation(frame(2));return call('assign_task_group',{name:'Air',actors:[aircraft],order:'Check the newly airborne aircraft.'});}],
     Screen:[()=>call('read_report',{}),()=>ready(escort),()=>standby(base),cancel,move,()=>standby(escort)]};

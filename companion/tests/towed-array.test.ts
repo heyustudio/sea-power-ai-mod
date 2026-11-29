@@ -19,7 +19,7 @@ test('assigned array dispatches only a current choice; deploy and retract receip
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const set=(state:string,system_id=id,actor_id=actor)=>call('act',{action:{op:'set_towed_array',actor_id,link_id:link,system_id,state}});
+    const set=(state:string,system_id=id,actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:'set_towed_array',system_id,state}});
     let parents=0,child=0;const refused:string[]=[];
     fake.setResponses(Array.from({length:20},()=>async(context,_,__,model)=>{
       if(model.id===defaults.theater.model)return parents++===0?call('assign_task_group',{name:'Survey',actors:[actor],order:'Check the array controls.'}):fauxAssistantMessage('Delegated');

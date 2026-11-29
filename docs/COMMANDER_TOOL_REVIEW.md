@@ -130,14 +130,14 @@ Fitted-weapon forms accept 1–32 `rounds` and optional `salvo`: `per_launcher` 
 
 ## `act` — issue one native order now
 
-Every action uses `action.op`, `action.actor_id`, and `action.link_id`. The other arguments depend on `op`. An engagement request can take time to align and release. Ordinary actions leave the waypoint queue in place while the game can temporarily take over movement for alignment or reactions. Explicit formation changes can affect native routes.
+Pass the unit's `actor_id` and the current report's `link_id` at the top level. Put `op` and its operation-specific arguments inside `action`. An engagement request can take time to align and release. Ordinary actions leave the waypoint queue in place while the game can temporarily take over movement for alignment or reactions. Explicit formation changes can affect native routes.
 
 ```json
 {
+  "actor_id": "actor-3",
+  "link_id": "current-link",
   "action": {
     "op": "set_doctrine",
-    "actor_id": "actor-3",
-    "link_id": "current-link",
     "value": "free_air"
   }
 }
@@ -174,9 +174,9 @@ All operations use the unit’s advertised fit and current IDs. A cease-fire ord
 
 ## `formation` — inspect and edit native formations
 
-Call `{ "action": { "op": "inspect", "actor_id": "actor-7" } }` to read a follower's assigned station, or pass its leader to read pattern, spacing, control mode and all member stations. `snapshot_sequence` and `simulation_s` identify the observation. `following_formation` and `on_station` describe current behavior; `station` is the assignment. Geometry is omitted from scheduled commander reports, and this read leaves the report cursor alone.
+Call `{ "actor_id": "actor-7", "action": { "op": "inspect" } }` to read a follower's assigned station, or pass its leader to read pattern, spacing, control mode and all member stations. `snapshot_sequence` and `simulation_s` identify the observation. `following_formation` and `on_station` describe current behavior; `station` is the assignment. Geometry is omitted from scheduled commander reports, and this read leaves the report cursor alone.
 
-Put each edit inside `action` with its `op`, `actor_id`, and current `link_id`. The host supplies the exact current roster; the bridge rechecks it before applying the edit.
+For edits, pass `actor_id` at the top level and put the current `link_id` inside `action` with `op` and its arguments. The host supplies the exact current roster; the bridge rechecks it before applying the edit.
 
 | `op` | Additional fields and effect |
 | --- | --- |
@@ -190,7 +190,7 @@ Put each edit inside `action` with its `op`, `actor_id`, and current `link_id`. 
 
 ## `flight_deck` — order aircraft launches
 
-Theater commands every deck, including those on assigned ships. `flight_deck.commander` shows that authority separately from the platform's `commander`. Pass `action.op`, the deck's `action.actor_id`, and `action.link_id`.
+Theater commands every deck, including those on assigned ships. `flight_deck.commander` shows that authority separately from the platform's `commander`. Pass the deck's `actor_id` and current `link_id` at the top level. Put `op` and its arguments inside `action`.
 
 | `op` | Additional fields |
 | --- | --- |

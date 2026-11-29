@@ -12,14 +12,15 @@ const stationOffset=obj({bearing_deg:num({minimum:0,exclusiveMaximum:360}),dista
 export type FormationStationOffset=Static<typeof stationOffset>;
 export type FlightPattern=typeof flightPatterns[number];
 export type FlightSpacing=typeof flightSpacings[number];
-export const formationToolArgs=obj({action:union([
-  obj({op:lit('inspect'),actor_id:actorId}),
-  obj({op:lit('change_station'),...unitArgs,station:stationOffset}),
-  withInputChecks(obj({op:lit('reform'),...unitArgs,pattern:opt(oneOf(flightPatterns)),spacing:opt(oneOf(flightSpacings))}),
+const {link_id}=unitArgs;
+export const formationToolArgs=obj({actor_id:actorId,action:union([
+  obj({op:lit('inspect')}),
+  obj({op:lit('change_station'),link_id,station:stationOffset}),
+  withInputChecks(obj({op:lit('reform'),link_id,pattern:opt(oneOf(flightPatterns)),spacing:opt(oneOf(flightSpacings))}),
     {anyOf:[{required:['pattern']},{required:['spacing']}]}),
-  obj({op:lit('set_control_mode'),...unitArgs,mode:oneOf(['local','follow_leader','synchronized'])}),
-  obj({op:oneOf(['detach','disband']),...unitArgs}),
-  obj({op:oneOf(['join','merge']),...unitArgs,leader_id:reportedId('Actor id of the destination formation leader.')}),
+  obj({op:lit('set_control_mode'),link_id,mode:oneOf(['local','follow_leader','synchronized'])}),
+  obj({op:oneOf(['detach','disband']),link_id}),
+  obj({op:oneOf(['join','merge']),link_id,leader_id:reportedId('Actor id of the destination formation leader.')}),
 ])});
 
 /** Native leaders command the formation; no unit order is ever silently widened. */

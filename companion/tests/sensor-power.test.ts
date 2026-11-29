@@ -19,7 +19,7 @@ test('assigned sensor power uses the exact group or device choice and observes c
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const set=(setting_id:string,state:string,actor_id=actor)=>call('act',{action:{op:'set_sensor_power',actor_id,link_id:link,setting_id,state}});
+    const set=(setting_id:string,state:string,actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:'set_sensor_power',setting_id,state}});
     let parents=0,child=0;const refused:string[]=[];
     fake.setResponses(Array.from({length:20},()=>async(context,_,__,model)=>{
       if(model.id===defaults.theater.model)return parents++===0?call('assign_task_group',{name:'Survey',actors:[actor],order:'Check the sensor power controls.'}):fauxAssistantMessage('Delegated');

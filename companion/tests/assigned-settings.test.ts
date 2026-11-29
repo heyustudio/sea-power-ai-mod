@@ -22,7 +22,7 @@ test(`assigned ${spec.tool}: capability rechecked, receipt and observed setting 
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const select=(value:string,actor_id=actor)=>call('act',{action:{op:spec.tool,actor_id,link_id:link,[spec.arg]:value}});
+    const select=(value:string,actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:spec.tool,[spec.arg]:value}});
     const refusals:string[]=[];let parent=0,child=0;
     fake.setResponses(Array.from({length:18},()=>async(context,_,__,model)=>{
       if(model.id===defaults.theater.model)return parent++===0?call('assign_task_group',{name:'Survey',actors:[actor],order:'Check the setting.'}):fauxAssistantMessage('Delegated');
