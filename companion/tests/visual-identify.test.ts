@@ -21,8 +21,8 @@ test('assigned visual identification rechecks the plot fix, observes identificat
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const identify=(track_id:string,actor_id=actor)=>call('act',{action:{op:'visual_identify',actor_id,link_id:link,track_id}});
-    const cancel=(actor_id=actor)=>call('act',{action:{op:'cancel_action',actor_id,link_id:link,action:'visual_identify'}});
+    const identify=(track_id:string,actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:'visual_identify',track_id}});
+    const cancel=(actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:'cancel_action',action:'visual_identify'}});
     let parents=0,child=0;const refused:string[]=[],received:Row[]=[];
     fake.setResponses(Array.from({length:22},()=>async(context,_,__,model)=>{
       if(model.id===defaults.theater.model)return parents++===0?call('assign_task_group',{name:'Survey',actors:[actor],order:'Check the visual order.'}):fauxAssistantMessage('Delegated');

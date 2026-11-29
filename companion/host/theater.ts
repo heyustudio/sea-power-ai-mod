@@ -398,7 +398,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const registry=createRegistry();
   const rangeAvailable=live.profile?.native_settings?.some((s:Row)=>s.code==='engagement_range'&&s.known===true&&s.value==='native-hover-v1');
   const readTools=defineExtension({name:'player-read',tools:[inspect,changes,inspectContact,fuelRange,lookupReference,...(rangeAvailable?[engagementRange]:[]),terrainMap]});registry.install(readTools);
-  const editFormation=defineTool({name:'formation',description:'Inspect or edit one native formation. inspect reads one member’s assigned station, or the leader’s whole formation, without changing orders or the report cursor. change_station edits an eligible ship follower using its reported bearing_frame: heading rotates with the leader; chart stays fixed on the map. reform uses the flight leader’s advertised pattern and spacing choices. native_receipt.formation_route_effects identifies observed removals. Check inspect for the new assignment and on_station. Use plan to maneuver temporarily or return to an assigned station.',parameters:formationToolArgs,replay:'unsafe',execute:async({action:a},api)=>{
+  const editFormation=defineTool({name:'formation',description:'Inspect or edit one native formation. inspect reads one member’s assigned station, or the leader’s whole formation, without changing orders or the report cursor. change_station edits an eligible ship follower using its reported bearing_frame: heading rotates with the leader; chart stays fixed on the map. reform uses the flight leader’s advertised pattern and spacing choices. native_receipt.formation_route_effects identifies observed removals. Check inspect for the new assignment and on_station. Use plan to maneuver temporarily or return to an assigned station.',parameters:formationToolArgs,replay:'unsafe',execute:async({actor_id,action},api)=>{
+    const a={...action,actor_id};
     if(a.op==='inspect')return withLease(async()=>{
       const {name}=await readScope(api.conversationId),view=inspectFormation(fresh(),a.actor_id);
       record('agent_tool','formation',{requested:a,result:view},name);return result(view);
@@ -429,25 +430,26 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         setting_id:a.op==='set_control_mode'?'formation-mode':a.op==='detach'?'detach-formation':'disband-formation',setting_value:'mode' in a?a.mode:'start'});
     });
   }});
-  const act=defineTool({name:'act',description:'Issue one immediate order using the unit’s advertised actions and choices. Check the next observation to verify its effect.',parameters:obj({action:union([
-    obj({op:lit('radio_identify',{description:'Read radio_results for the hail outcome. Check the side plot for identification.'}),...unitArgs,track_ids:arr(trackId,{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),
-    obj({op:lit('mark_contact'),...unitArgs,track_id:trackId,affiliation:oneOf(knownAffiliations)}),obj({op:lit('visual_identify'),...unitArgs,track_id:positionedTrackId}),
-    obj({op:lit('jam_point'),...unitArgs,destination:pointRef}),obj({op:lit('cancel_action'),...unitArgs,action:oneOf(['visual_identify','jam'])}),
-    obj({op:lit('set_unit_speed'),...unitArgs,speed_knots:num(),movement_scope:opt(oneOf(movementScopes,{description:'Use the reported speed_scope.'}))}),
-    obj({op:lit('set_vertical_preset'),...unitArgs,action:oneOf(['set_height','set_depth']),preset_id:reportedId('Preset ID from this unit’s vertical_presets for the selected action.')}),
-    obj({op:lit('silent_running'),...unitArgs,state:oneOf(['on','off'])}),obj({op:lit('set_doctrine'),...unitArgs,value:oneOf(doctrineValues,{description:'Use doctrine_choices. Verify observed_doctrine and resolved_auto_engagement.auto_attack_surface.'})}),
-    obj({op:lit('set_emcon'),...unitArgs,state:oneOf(emconStates)}),obj({op:lit('set_submarine_mast'),...unitArgs,action:oneOf(snorkelActions)}),
-    obj({op:lit('set_sensor_power'),...unitArgs,setting_id:reportedId('Setting ID from this unit’s sensor_power.'),state:oneOf(powerStates)}),obj({op:lit('set_radar_role'),...unitArgs,role:oneOf(radarRoles),state:oneOf(powerStates)}),
-    obj({op:lit('set_sonar_mode'),...unitArgs,setting_id:reportedId('Setting ID from this unit’s sonar_modes.'),mode:oneOf(sonarModes)}),
-    obj({op:lit('set_towed_array'),...unitArgs,system_id:reportedId('System ID from this unit’s towed_arrays.'),state:oneOf(arrayActions)}),
-    obj({op:lit('set_sonobuoy_mode'),...unitArgs,mode:oneOf(sonobuoyModes)}),
+  const act=defineTool({name:'act',description:'Issue one immediate order using the unit’s advertised actions and choices. Check the next observation to verify its effect.',parameters:obj({...unitArgs,action:union([
+    obj({op:lit('radio_identify',{description:'Read radio_results for the hail outcome. Check the side plot for identification.'}),track_ids:arr(trackId,{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),
+    obj({op:lit('mark_contact'),track_id:trackId,affiliation:oneOf(knownAffiliations)}),obj({op:lit('visual_identify'),track_id:positionedTrackId}),
+    obj({op:lit('jam_point'),destination:pointRef}),obj({op:lit('cancel_action'),action:oneOf(['visual_identify','jam'])}),
+    obj({op:lit('set_unit_speed'),speed_knots:num(),movement_scope:opt(oneOf(movementScopes,{description:'Use the reported speed_scope.'}))}),
+    obj({op:lit('set_vertical_preset'),action:oneOf(['set_height','set_depth']),preset_id:reportedId('Preset ID from this unit’s vertical_presets for the selected action.')}),
+    obj({op:lit('silent_running'),state:oneOf(['on','off'])}),obj({op:lit('set_doctrine'),value:oneOf(doctrineValues,{description:'Use doctrine_choices. Verify observed_doctrine and resolved_auto_engagement.auto_attack_surface.'})}),
+    obj({op:lit('set_emcon'),state:oneOf(emconStates)}),obj({op:lit('set_submarine_mast'),action:oneOf(snorkelActions)}),
+    obj({op:lit('set_sensor_power'),setting_id:reportedId('Setting ID from this unit’s sensor_power.'),state:oneOf(powerStates)}),obj({op:lit('set_radar_role'),role:oneOf(radarRoles),state:oneOf(powerStates)}),
+    obj({op:lit('set_sonar_mode'),setting_id:reportedId('Setting ID from this unit’s sonar_modes.'),mode:oneOf(sonarModes)}),
+    obj({op:lit('set_towed_array'),system_id:reportedId('System ID from this unit’s towed_arrays.'),state:oneOf(arrayActions)}),
+    obj({op:lit('set_sonobuoy_mode'),mode:oneOf(sonobuoyModes)}),
     ...weaponActions,
-    obj({op:lit('release_engagement'),...unitArgs,task_id:exactEngagementId}),
+    obj({op:lit('release_engagement'),task_id:exactEngagementId}),
     obj({op:union([
       lit('cease_fire',{description:'Clear this unit’s attack work, including attack waypoints; stop offensive jamming and laser guidance; set Weapons Tight.'}),
       lit('formation_cease_fire',{description:'Address the leader to stop native formation attacks without recall. Independent members may continue.'}),
-    ],{description:'Use plan to order withdrawal or recovery.'}),...unitArgs}),
-  ])}),replay:'unsafe',execute:async({action},api)=>{
+    ],{description:'Use plan to order withdrawal or recovery.'})}),
+  ])}),replay:'unsafe',execute:async(args,api)=>{
+    const action={...args.action,actor_id:args.actor_id,link_id:args.link_id};
     if(action.op==='cease_fire'||action.op==='formation_cease_fire')return assignedOrder(api.conversationId,'act',action,name=>{
       if(action.op==='cease_fire')return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,setting_id:'cease-fire',setting_value:'start'});
       const roster=formationMembers(fresh(),action.actor_id);if(!roster)throw Error('Current native formation required');
@@ -611,13 +613,13 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     await Promise.all(after.filter(g=>g.id!==target?.id&&g.actors.length!==before.find(b=>b.id===g.id)?.actors.length).map(g=>notify(g,JSON.stringify({from:'Theater',assignment:{name:g.name,actors:g.actors}}),`transfer-${api.taskId}-${g.id}`,epoch)));
     return result(r);
   }});
-  const flightDeck=defineTool({name:'flight_deck',description:'Issue one deck order. Check the addressed deck’s flight_deck status. launch queues standby aircraft and authorize_launch releases a ready, held group. Use cancel_launch with launch_id for aircraft still waiting to spawn, or aircraft_actor_id to Force Recover one eligible grounded aircraft blocking the deck. Check launch_task_count and later motion or takeoff to verify clearance.',parameters:flightDeckToolArgs,replay:'unsafe',execute:({action:a},api)=>
-    assignedOrder(api.conversationId,'flight_deck',a,name=>{
+  const flightDeck=defineTool({name:'flight_deck',description:'Issue one deck order. Check the addressed deck’s flight_deck status. launch queues standby aircraft and authorize_launch releases a ready, held group. Use cancel_launch with launch_id for aircraft still waiting to spawn, or aircraft_actor_id to Force Recover one eligible grounded aircraft blocking the deck. Check launch_task_count and later motion or takeoff to verify clearance.',parameters:flightDeckToolArgs,replay:'unsafe',execute:({actor_id,link_id,action:a},api)=>
+    assignedOrder(api.conversationId,'flight_deck',{...a,actor_id,link_id},name=>{
       switch(a.op){
-        case 'launch':return live.launchAircraft(session,a.actor_id,a.aircraft_id,a.loadout_id,a.count,name,a.link_id);
-        case 'authorize_launch':return live.launchPreparedAircraft(session,a.actor_id,a.launch_id,name,a.link_id);
-        case 'cancel_launch':return 'aircraft_actor_id' in a?live.forceRecoverLaunch(session,a.actor_id,a.aircraft_actor_id,name,a.link_id):
-          live.cancelPendingLaunch(session,a.actor_id,a.launch_id,name,a.link_id);
+        case 'launch':return live.launchAircraft(session,actor_id,a.aircraft_id,a.loadout_id,a.count,name,link_id);
+        case 'authorize_launch':return live.launchPreparedAircraft(session,actor_id,a.launch_id,name,link_id);
+        case 'cancel_launch':return 'aircraft_actor_id' in a?live.forceRecoverLaunch(session,actor_id,a.aircraft_actor_id,name,link_id):
+          live.cancelPendingLaunch(session,actor_id,a.launch_id,name,link_id);
       }
     },undefined,'deck')});
   const theaterTools=defineExtension({name:'theater-control',tools:[assign,flightDeck]});registry.install(theaterTools);

@@ -28,7 +28,7 @@ test('delegated actions carry native orders, receipts and shared observations',{
     ];
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const order=(o:Row,actor_id=actor)=>call('act',{action:{actor_id,link_id:link,...o}});
+    const order=(action:Row,actor_id=actor)=>call('act',{actor_id,link_id:link,action});
     let parents=0,child=0;const refused:string[]=[];
     fake.setResponses(Array.from({length:24},()=>async(context,_,__,model)=>{
       if(model.id===defaults.theater.model)return parents++===0?call('assign_task_group',{name:'Survey',actors:[actor],order:'Check the available stock order forms.'}):fauxAssistantMessage('Delegated');

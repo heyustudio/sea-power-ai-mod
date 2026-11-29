@@ -17,7 +17,7 @@ test('assigned radio caller refuses a vanished track and returns the bridge outc
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const hail=(track_ids:string[],actor_id=actor)=>call('act',{action:{op:'radio_identify',actor_id,link_id:link,track_ids}});
+    const hail=(track_ids:string[],actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:'radio_identify',track_ids}});
     let parents=0,child=0;const refused:string[]=[],received:Row[]=[];
     fake.setResponses(Array.from({length:16},()=>async(context,_,__,model)=>{
       if(model.id===defaults.theater.model)return parents++===0?call('assign_task_group',{name:'Survey',actors:[actor],order:'Check the current radio contact.'}):fauxAssistantMessage('Delegated');

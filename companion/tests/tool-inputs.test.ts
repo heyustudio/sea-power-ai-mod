@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {compile,obj,union,type Schema} from '@earendil-works/pi-schema';
+import {compile,union,type Schema} from '@earendil-works/pi-schema';
 import {flightDeckToolArgs} from '../host/deck.ts';
 import {weaponActions} from '../host/native-orders.ts';
 import {waypointToolArgs} from '../host/native-route.ts';
@@ -27,6 +27,7 @@ test('plan separates immediate orders, route edits, and waypoint effects',()=>{
     {...unit,op:'refuel',tanker_id:'B'},
     {...unit,legs:[{point,altitude_ft:1000,finish:'refuel',tanker_id:'B'}]},
     {...unit,legs:[{point,towed_sonar:true,towed_duration_s:60}]},
+    {...unit,legs:[{relative,finish:'refuel',tanker_id:'B'}]},
     {...unit,legs:[{relative:{...relative,hold_station:true},speed:'slow'}]},
   ],[
     unit,
@@ -38,7 +39,10 @@ test('plan separates immediate orders, route edits, and waypoint effects',()=>{
     {...unit,op:'return_to_base',movement_scope:'formation'},
     {...unit,op:'refuel'},
     {...unit,legs:[{point,altitude_ft:1000,depth_ft:12}]},
+    {...unit,legs:[{point,relative}]},
+    {...unit,legs:[{speed:'half'}]},
     {...unit,legs:[{relative,vertical:'very_low'}]},
+    {...unit,legs:[{relative,towed_duration_s:60}]},
     {...unit,legs:[{point,finish:'refuel'}]},
     {...unit,legs:[{point,attack:{track_id:'track-1',weapon_id:'store',rounds:1.5}}]},
     {...unit,legs:[{point,towed_sonar:false,towed_duration_s:60}]},
@@ -47,20 +51,22 @@ test('plan separates immediate orders, route edits, and waypoint effects',()=>{
 });
 
 test('deck and immediate engagement schemas require whole counts before dispatch',()=>{
-  const launch={...unit,op:'launch',aircraft_id:'aircraft',loadout_id:'fit'};
-  check(flightDeckToolArgs,[{action:{...launch,count:2}}],[{action:{...launch,count:2.5}}]);
-  const cancel={op:'cancel_launch',actor_id:'deck',link_id:'link'};
-  check(flightDeckToolArgs,[{action:{...cancel,launch_id:'pending'}},{action:{...cancel,aircraft_actor_id:'grounded'}}],
-    [{action:cancel},{action:{...cancel,launch_id:'pending',aircraft_actor_id:'grounded'}}]);
-  const engagement={...unit,op:'engage_track',track_id:'track-1',weapon_id:'store'};
-  check(obj({action:union(weaponActions)}),[{action:{...engagement,rounds:2}}],[{action:{...engagement,rounds:2.5}}]);
+  const launch={op:'launch',aircraft_id:'aircraft',loadout_id:'fit'};
+  check(flightDeckToolArgs,[{...unit,action:{...launch,count:2}}],
+    [{...unit,action:{...launch,count:2.5}},{action:{...unit,...launch,count:2}},{...unit,action:{...launch,count:2,actor_id:'B'}}]);
+  const cancel={op:'cancel_launch'};
+  check(flightDeckToolArgs,[{...unit,action:{...cancel,launch_id:'pending'}},{...unit,action:{...cancel,aircraft_actor_id:'grounded'}}],
+    [{...unit,action:cancel},{...unit,action:{...cancel,launch_id:'pending',aircraft_actor_id:'grounded'}}]);
+  const engagement={op:'engage_track',track_id:'track-1',weapon_id:'store'};
+  check(union(weaponActions),[{...engagement,rounds:2}],[{...engagement,rounds:2.5}]);
 });
 
 test('formation and reference use object roots and keep their input variants distinct',()=>{
   assert.equal(formationToolArgs.type,'object');
   assert.equal(referenceToolArgs.type,'object');
-  check(formationToolArgs,[{action:{op:'inspect',actor_id:'A'}},{action:{...unit,op:'reform',spacing:'spread'}}],
-    [{action:{op:'inspect',...unit}},{action:{...unit,op:'reform'}}]);
+  check(formationToolArgs,[{actor_id:'A',action:{op:'inspect'}},{actor_id:'A',action:{link_id:'link',op:'reform',spacing:'spread'}}],
+    [{action:{op:'inspect',actor_id:'A'}},{actor_id:'A',action:{op:'inspect',link_id:'link'}},
+      {...unit,action:{op:'reform',spacing:'spread'}},{actor_id:'A',action:{op:'reform',link_id:'link'}}]);
   check(referenceToolArgs,[{query:{name:'F-14A'}},{query:{reference_id:'vessels:fixture',section:'overview'}}],
     [{query:{name:'  '}},{query:{name:'F-14A',reference_id:'vessels:fixture'}}]);
 });

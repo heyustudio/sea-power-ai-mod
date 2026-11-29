@@ -1,4 +1,4 @@
-import {arr,bool,lit,num,obj,oneOf,opt,union,type Static} from '@earendil-works/pi-schema';
+import {arr,bool,lit,num,obj,oneOf,opt,union,unsafe,type Static,type StaticObject} from '@earendil-works/pi-schema';
 import {pointRef,resolvePoint,type Point} from './point-ref.ts';
 import {reportedContactPoint} from './contacts.ts';
 import {movementScope,movementScopes,wireMovementScope} from './formation.ts';
@@ -22,19 +22,25 @@ const arrival={emcon:opt(bool()),air_radar:opt(bool()),surface_radar:opt(bool())
   posture:opt(oneOf(['hold','tight','free'],{description:'Stock posture only; preserves the unit’s surface auto-attack override.'})),
   visual_track_id:opt(trackId),finish:opt(union([returnToBase,returnToStation,refuel],{description:'Final-leg arrival order.'})),tanker_id:opt(tankerId)};
 const options={speed:opt(oneOf(['stop','slow','half','standard','full','flank','reverse'])),...arrival};
-const arrivalChecks=[
+const absoluteOptions={attack:opt(attack),
+  vertical:opt(oneOf(['surface','periscope','shallow','above_layer','below_layer','deep','very_deep','very_low','low','medium','high','very_high','cruise','ceiling'])),
+  altitude_ft:opt(num({minimum:0,maximum:100000})),depth_ft:opt(num({minimum:0,maximum:10000}))};
+const waypoint=withInputChecks(obj({point:opt(pointRef),...absoluteOptions,...options,relative:opt(relative)}),
   {if:{required:['towed_duration_s']},then:{required:['towed_sonar'],properties:{towed_sonar:{const:true}}}},
   {if:{required:['finish'],properties:{finish:{const:'refuel'}}},then:{required:['tanker_id']},else:withoutFields('tanker_id')},
-];
-const absolute=withInputChecks(obj({point:pointRef,attack:opt(attack),
-  vertical:opt(oneOf(['surface','periscope','shallow','above_layer','below_layer','deep','very_deep','very_low','low','medium','high','very_high','cruise','ceiling'])),
-  altitude_ft:opt(num({minimum:0,maximum:100000})),depth_ft:opt(num({minimum:0,maximum:10000})),...options}),...arrivalChecks,
-  {not:{anyOf:[{required:['vertical','altitude_ft']},{required:['vertical','depth_ft']},{required:['altitude_ft','depth_ft']}]}});
-const relativeLeg=withInputChecks(obj({relative,...options}),...arrivalChecks,
-  {if:{properties:{relative:{properties:{hold_station:{const:true}}}}},then:withoutFields(...Object.keys(arrival))});
+  {not:{anyOf:[{required:['vertical','altitude_ft']},{required:['vertical','depth_ft']},{required:['altitude_ft','depth_ft']}]}},
+  {if:{required:['relative']},then:{allOf:[
+    withoutFields('point',...Object.keys(absoluteOptions)),
+    {if:{properties:{relative:{properties:{hold_station:{const:true}}}}},then:withoutFields(...Object.keys(arrival))},
+  ]},else:{required:['point']}},
+);
 const line=obj({sonobuoy_line:obj({start:pointRef,end:pointRef,weapon_id:weaponId,spacing_nmi:union([lit(1),lit(2),lit(4),lit(5),lit(8),lit(10)])},
   {description:'The approach and each drop count toward the leg limit.'})});
-const leg=union([absolute,relativeLeg,line]);
+// The conditional above enforces the geometry union; obj() alone infers two optional fields.
+type AbsoluteLeg=StaticObject<typeof options & typeof absoluteOptions>&{point:Static<typeof pointRef>};
+type RelativeLeg=StaticObject<typeof options>&{relative:Static<typeof relative>};
+type SingleLeg=AbsoluteLeg|RelativeLeg;
+const leg=union([unsafe<SingleLeg>(waypoint),line]);
 const routeId=reportedId('Exact owned navigation task ID from active_tasks.');
 const immediateRequirements={allOf:[
   withoutFields('legs','replace_route_id','edit','loop'),
@@ -63,10 +69,9 @@ export const waypointToolArgs=withInputChecks(obj({...unitArgs,movement_scope:op
 );
 type RoutePlan=Static<typeof waypointToolArgs>&{legs:Leg[]};
 type Leg=Static<typeof leg>;
-type SingleLeg=Exclude<Leg,{sonobuoy_line:unknown}>;
 type Attack=Static<typeof attack>;
 type WireAttack=Exclude<Attack,{area:unknown}|{point:unknown}>|{point:Point;radius_nmi:number}|{point:Point;weapon_id:string;rounds:number;salvo?:'per_launcher'|'per_target'|'total'};
-type ResolvedLeg=Omit<Static<typeof absolute>,'point'|'attack'>&{point:Point;attack?:WireAttack}|Static<typeof relativeLeg>;
+type ResolvedLeg=Omit<AbsoluteLeg,'point'|'attack'>&{point:Point;attack?:WireAttack}|RelativeLeg;
 export type NativeRouteBody={kind:1;navigation_policy:1;route_legs:ResolvedLeg[];route_loop?:true;movement_scope?:1;formation_roster?:string[];target_task_id?:string;anchor_leg_id?:string;placement?:'before'|'after'|'replace'};
 
 export const canOrderRefuel=(unit:Row)=>unit.tactical_state?.native_actions?.includes('refuel')===true;

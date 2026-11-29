@@ -18,8 +18,8 @@ test('assigned jam_point rechecks can_jam and cancels the bridge-owned jam on th
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const request=(destination:Row,actor_id=actor)=>call('act',{action:{op:'jam_point',actor_id,link_id:link,destination}});
-    const cancel=(actor_id=actor)=>call('act',{action:{op:'cancel_action',actor_id,link_id:link,action:'jam'}});
+    const request=(destination:Row,actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:'jam_point',destination}});
+    const cancel=(actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:'cancel_action',action:'jam'}});
     let parents=0,child=0;const refused:string[]=[],received:Row[]=[];
     fake.setResponses(Array.from({length:17},()=>async(context,_,__,model)=>{
       if(model.id===defaults.theater.model)return parents++===0?call('assign_task_group',{name:'Survey',actors:[actor],order:'Check the point order.'}):fauxAssistantMessage('Delegated');
