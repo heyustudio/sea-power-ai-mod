@@ -13,7 +13,7 @@ import {MessageBody} from './MessageBody.tsx';
 
 export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:Mark[];time:number;scene:number;multiScene:boolean;thread:string;onThread:(name:string)=>void;timeLabel:(time:number,scene:number)=>string;
   selected?:Mark;detail?:Row;orderRecords:Row[];onExpand:(mark?:Mark)=>void;onBack:()=>void;notice:string;
-  logs:{label:string;time:number|null}[];onAttach:()=>void;canAttach:boolean;sideTabs?:JSX.Element;opposing:boolean}){
+  logs:{label:string;time:number|null}[];onAttach:()=>void;canAttach:boolean;findingTacview:boolean;missingTacview:boolean;sideTabs?:JSX.Element;opposing:boolean}){
   let viewport!:HTMLDivElement,frame=0,entrySeek:number|undefined;
   const elements=new Map<number,HTMLElement>(),groupElements=new Map<number,HTMLElement>();
   const sceneMarks=createMemo(()=>props.marks.filter(m=>!props.multiScene||m.scene===props.scene||m.scene===0));
@@ -106,6 +106,8 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
     <div class="feed-scroll replay-scroll" ref={viewport} tabIndex={0} role="region" aria-label={`${props.thread||'All feeds'} timeline`}>
       <div class="feed-content" classList={{'all-feeds':!props.thread}}>
         <Show when={props.notice}><p class="notice" role="status">{props.notice}</p></Show>
+        <Show when={props.findingTacview}><p class="notice" role="status">Loading Tacview…</p></Show>
+        <Show when={props.missingTacview}><p class="notice"><button type="button" onClick={props.onAttach}>Import Tacview…</button> No Tacview recording was found. Enable Tacview recording in Sea Power’s settings for future games.</p></Show>
         <For each={rows()}>{({first,group})=>{
           if(!group)return <ReplayRow mark={first}/>;
           onCleanup(()=>groupElements.delete(first.offset));

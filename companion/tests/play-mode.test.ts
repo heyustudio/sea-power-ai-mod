@@ -26,6 +26,7 @@ async function withHost(dir:string,check:(origin:string)=>Promise<void>){
     }finally{log.close();child.kill();await exit;}
 }
 const putMode=(origin:string,enabled:boolean)=>fetch(origin+'/api/play',{method:'PUT',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({enabled})});
+const putSnapshots=(origin:string,enabled:boolean)=>fetch(origin+'/api/save-snapshots',{method:'PUT',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({enabled})});
 const post=(origin:string,path:string,input:object)=>fetch(origin+path,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(input)});
 
 test('provider setup persists Pi credentials privately and advertises the actual catalog without invoking a model',async t=>{
@@ -81,13 +82,14 @@ test('a browser joins a large two-side match and continues receiving updates aft
   await writeFile(join(dir,'cinematic.json'),'{"enabled":true}');
   await withHost(dir,async origin=>{
     const r=await fetch(origin+'/api/play?side=opponent',{method:'PUT',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({enabled:true,brief:'Fixture only.'})});assert.equal(r.status,200);await r.text();
+    const bridgeEvents=new EventEmitter();
     const attach=async(path:string,role:number)=>{
       const ticket=(role===1?'b':'c').repeat(32);await fixtureReady(path,ticket);
       for(let i=0;i<180;i++){if(await readFile(join(path,'request-'+ticket)).then(()=>true,()=>false))break;await delay(20);}
-      return connectFixtureOffer(new EventEmitter(),path,ticket,{role});
+      return connectFixtureOffer(bridgeEvents,path,ticket,{role});
     };
     const blue=await attach(parent,1),opponent=await attach(red,2);
-    const row=(seq:number)=>({session_id:'fixture-wire',scene_generation:1,execution_profile_id:'fixture-profile',snapshot_sequence:seq,simulation_s:seq*20,simulation_rate:20,contacts:[],own_units:[],padding:'x'.repeat(650000)});
+    const row=(seq:number)=>({session_id:'fixture-wire',scene_generation:1,execution_profile_id:'fixture-profile',snapshot_sequence:seq,simulation_s:seq*20,simulation_rate:20,mission_clock:{zulu_at_zero_s:20},contacts:[],own_units:[],padding:'x'.repeat(650000)});
     const first=await liveEvents(origin);
     try{
       await first.take('scenario_launch');blue.publish(row(1));await first.take('snapshot');opponent.publish(row(1));await first.take('opponent_snapshot');
@@ -97,12 +99,21 @@ test('a browser joins a large two-side match and continues receiving updates aft
         assert.equal((await joined.take('opponent_state')).briefing,'Fixture only.');
         assert.equal((await joined.take('cinematic')).enabled,true);
         assert.deepEqual(await joined.take('auto_exit'),{enabled:false});
+        assert.deepEqual(await joined.take('save_snapshots'),{enabled:false});
         assert.equal((await joined.take('snapshot')).snapshot.snapshot_sequence,1);
         assert.equal((await joined.take('opponent_snapshot')).snapshot.snapshot_sequence,1);
         assert.deepEqual(await joined.take('chat_history'),[]);await joined.take('opponent_chat_history');
         blue.publish(row(2));assert.equal((await joined.take('snapshot')).snapshot.snapshot_sequence,2);
         opponent.publish(row(2));assert.equal((await joined.take('opponent_snapshot')).snapshot.snapshot_sequence,2);
       }finally{await joined.close();}
+      const ending=[blue.invalidate({reason_code:'scene_changed'}),opponent.invalidate({reason_code:'scene_changed'})];
+      await first.take('recordings');await first.take('recordings');bridgeEvents.emit('state');await Promise.all(ending);
+      const [saved]=await (await fetch(origin+'/api/matches')).json();
+      assert.ok(saved.player&&saved.opponent&&saved.ended>=saved.created);
+      for(const id of [saved.player,saved.opponent]){
+        const trace=await (await fetch(`${origin}/api/matches/${id}`)).text();
+        assert.match(trace,/"event":"replay_archive"/);assert.doesNotMatch(trace,/snapshot_sequence|padding/);
+      }
     }finally{await first.close();blue.socket.destroy();opponent.socket.destroy();}
   });
 });
@@ -165,7 +176,7 @@ test('a saved-off host offers an indefinite bridge, records a running match, and
       const text=await readFile(offer,'utf8').catch(()=>undefined);if(text)return text;await delay(20);
     }throw Error('No bridge offer');}
     assert.equal((await readOffer()).split('\n')[2],'off'); // No native session watchdog, whatever the AI preference.
-    const bridge=await connectFixtureOffer(new EventEmitter(),rendezvous,ticket,{native_settings:[{code:'companion_match_id',known:true,value:match}]});
+    const bridgeEvents=new EventEmitter(),bridge=await connectFixtureOffer(bridgeEvents,rendezvous,ticket,{native_settings:[{code:'companion_match_id',known:true,value:match}]});
     const events=await liveEvents(origin),otherTab=await liveEvents(origin);
     const prompt=()=>fetch(origin+'/api/theater/prompt',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({session:match,text:'Inspect the live picture.'})});
     async function frame(seq:number,simulation_s:number){
@@ -186,9 +197,14 @@ test('a saved-off host offers an indefinite bridge, records a running match, and
       const disabled=await putMode(origin,false);assert.equal(disabled.status,200);await disabled.json();
       assert.equal((await events.take('play_mode')).enabled,false);assert.equal((await otherTab.take('play_mode')).enabled,false);
       await frame(4,14402);
+      assert.deepEqual(await (await putSnapshots(origin,true)).json(),{enabled:true});
+      assert.deepEqual(await events.take('save_snapshots'),{enabled:true});
+      const ending=bridge.invalidate({reason_code:'scene_changed'});
+      await events.take('recordings');bridgeEvents.emit('state');await ending;
     }finally{await Promise.all([events.close(),otherTab.close()]);bridge.socket.destroy();}
   });
   const rows=(await readFile(join(dir,'matches',match+'.jsonl'),'utf8')).trim().split('\n').map(l=>JSON.parse(l));
   assert.deepEqual(rows.flatMap(r=>r.snapshot_sequence??[]),[1,2,3,4]);
   assert.equal(rows.filter(r=>r.event==='companion_session'||r.event==='companion_reattach').length,1);
+  await withHost(dir,async origin=>assert.equal((await (await fetch(origin+'/api/settings')).json()).saveSnapshots,true));
 });

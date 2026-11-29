@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {once} from 'node:events';
 import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -45,6 +46,20 @@ test('discovery recovers from a bad preview and cannot mark an authenticated pic
   await live.scan();assert.equal(live.presentationDirectory,dir);
   await bridge.observation({...row,snapshot_sequence:2});assert.equal(live.snapshot?.snapshot_sequence,2);
   await bridge.invalidate({reason_code:'scene_changed'});await live.scan();assert.equal(live.state.error,'scene_changed');
+});
+
+test('a mission unload seen before socket EOF finalizes the recording once the writer closes',{timeout:5000},async t=>{
+  const game=await mkdtemp(join(tmpdir(),'sp-preview-end-')),live=new LiveSession(game,game);
+  t.after(async()=>{await live.close();await rm(game,{recursive:true,force:true});});
+  const bridge=await fixtureBridge(live,game);t.after(()=>bridge.socket.destroy());
+  await bridge.observation({session_id:'preview-end-wire',scene_generation:1,execution_profile_id:'fixture-profile',snapshot_sequence:1,
+    simulation_s:1,simulation_rate:1,contacts:[],own_units:[]});
+  const id=live.state.session,ending=once(live,'recording_ended');
+  await writeFile(join(fixtureRendezvous(game),'preview'),'mission-ended\n\n\n');await live.scan();
+  assert.equal(live.state.session,id);
+  bridge.socket.destroy();
+  const [ended,flushed]=await ending;
+  assert.equal(ended,id);assert.equal(await flushed,true);assert.equal(live.isRecording(id!),false);
 });
 
 test('a prepared opponent only takes a bridge offer from its own scenario ticket',{timeout:8000},async t=>{

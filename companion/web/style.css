@@ -174,13 +174,15 @@ button.clock-switch{height:auto;padding:0 .2rem;background:transparent;color:var
 .library-heading,.reference-heading,.profile-note{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem 1rem;margin-bottom:1rem}
 .replay-entry{display:flex;align-items:center;gap:.3rem}
 .replay-entry+.replay-entry{border-top:1px solid var(--line)}
-.entry{display:flex;flex:1;min-width:0;justify-content:space-between;align-items:baseline;gap:.35rem 1rem;flex-wrap:wrap;padding:.6rem .25rem;text-align:left;background:transparent;border-radius:0;overflow-wrap:anywhere}
+.entry{display:grid;flex:1;min-width:0;grid-template-columns:minmax(0,1fr);gap:.25rem;padding:.6rem .25rem;text-align:left;background:transparent;border-radius:0}
 .replay-entry-actions{background:transparent;color:var(--muted)}
 @media (hover:hover) and (pointer:fine){
   .replay-entry:not(:hover,:focus-within,:has(:popover-open)) .replay-entry-actions{opacity:0}
 }
-.recording-title{display:inline-flex;align-items:center;gap:.55rem .7rem;flex-wrap:wrap;min-width:0}
-.recording-perspectives{display:inline-flex;align-items:center;gap:.32rem}
+.recording-title,.recording-info>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.recording-info,.recording-perspectives{display:flex;align-items:center;gap:.5rem}
+.recording-perspectives{flex:none;gap:.32rem}
+.recording-info time{font:inherit;font-variant-numeric:tabular-nums}
 .transport,.transport-timeline,.transport-buttons{display:flex;align-items:center;gap:var(--control-gap)}
 .replay-feed{flex:1;min-height:0;display:flex;flex-direction:column}
 .feed-scroll.replay-scroll{flex:1;min-height:0;height:auto;overflow-anchor:none}

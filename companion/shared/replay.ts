@@ -21,17 +21,20 @@ export type Mark = { time: number; scene: number; label: string; kind: string; o
 export type Snapshot = Pick<Mark, 'time'|'scene'|'offset'|'length'> & {motions?:Record<string,DisplayMotion>};
 type RecordedMission=MissionBriefing & {title?:string};
 export type Trace = { snapshots: Snapshot[]; marks: Mark[]; ownership:{time:number;scene:number;owners:Ownership}[]; clocks:Record<number,ClockChange[]>; missions:Record<number,RecordedMission>; losses:Record<number,SnapshotLoss[]>; skipped: number; end: number; scenes: number[]; side?:CommanderSide };
-export type SavedRecording={id:string;created:number;title:string;player?:string;opponent?:string};
+export type SavedRecording={id:string;created:number;ended?:number;title:string;player?:string;opponent?:string};
 
-export function replayOpening(trace?:Trace,tacviewStart?:number,resumeAt?:number){
+export function replayOpening(trace?:Trace,tacviewStart?:number,resumeAt?:number,tacviewEnd?:number){
   // Start on the first frame of the default map source, not the earliest timestamp across both sources.
   const snapshot=trace?.snapshots[0],mark=trace?.marks[0];
   const source=snapshot||tacviewStart===undefined?'snapshot':'tacview';
   const first=snapshot?.time??tacviewStart??mark?.time??0;
+  const start=Math.min(snapshot?.time??Infinity,mark?.time??Infinity,tacviewStart??Infinity);
   const resume=resumeAt!==undefined&&Number.isFinite(resumeAt);
-  const time=snapshot&&resume?Math.max(first,Math.min(resumeAt,trace!.end)):first;
-  return {source,scene:(resume&&trace?at(trace.snapshots,time)?.scene:undefined)??snapshot?.scene??mark?.scene??0,time,
-    start:Math.min(snapshot?.time??Infinity,mark?.time??Infinity,tacviewStart??Infinity)} as const;
+  const end=snapshot?trace!.end:Math.max(trace?.end??0,tacviewEnd??0);
+  const time=resume&&Number.isFinite(start)?Math.max(snapshot?.time??start,Math.min(resumeAt,end)):first;
+  const frame=resume&&trace?at(trace.snapshots,time):snapshot;
+  const transcriptScene=resume&&trace?at(trace.marks,time)?.scene:mark?.scene;
+  return {source,scene:frame?.scene??(transcriptScene||trace?.scenes[0]||0),time,start} as const;
 }
 
 export async function* lines(blob: Blob): AsyncGenerator<[string, number, number]> {
@@ -73,11 +76,14 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
   const motion=new ContactMotionHistory();
   const lossHistory=new SnapshotLossHistory(),losses:Trace['losses']={};
   let scene = 0, clock = 0, end = 0, skipped = 0;
-  let side:CommanderSide|undefined;
+  let side:CommanderSide|undefined,archived=false;
   for await (const [line, offset, length] of lines(blob)) {
     if (!line.trim()) continue;
     let row: Row; try { row = JSON.parse(line); } catch { skipped++; motion.clear(); continue; }
     if (!row || typeof row !== 'object') { skipped++; motion.clear(); continue; }
+    if(row.event==='replay_archive'){archived=true;continue;}
+    const snapshot=Number.isFinite(row.snapshot_sequence)&&Array.isArray(row.own_units);
+    const context=row.event==='replay_context'&&Array.isArray(row.own_units);
     // Snapshot and explicit roster rows establish the scene; invalidation/feedback may
     // cite a different generation and must not move later transcript entries into it.
     if (Number.isFinite(row.scene_generation) && (Array.isArray(row.own_units)||row.event==='commander_ownership')&&scene!==row.scene_generation){
@@ -85,8 +91,9 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
     }
     const time = [row.simulation_s, row.feedback?.simulation_s, row.context?.battlefield?.simulation_s, clock].find(Number.isFinite);
     end = Math.max(end, time);
-    if (Number.isFinite(row.snapshot_sequence) && Array.isArray(row.own_units)) {
-      // Session headers precede the first snapshot; that snapshot identifies their scene.
+    if(row.event==='replay_clock'){clock=time;continue;}
+    if (snapshot||context) {
+      // Session headers precede the first observation that identifies their scene.
       if(nextMission){const mission=missions[scene]??={};
         for(const key of ['title','description','briefing'] as const)if(!mission[key]&&nextMission[key])mission[key]=nextMission[key];
         nextMission=undefined;
@@ -100,11 +107,13 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
       for(const unit of row.own_units)if(unit.identity?.display_name)actors.set(unit.actor_id,unit.identity.display_name);
       contacts=new Map((row.contacts??[]).filter((c:Row)=>c.classification?.label||c.details?.class_label)
         .map((c:Row)=>[c.track_id,c.classification?.label??c.details.class_label]));
+      clock = time; scenes.add(scene);
+      if(context)continue;
       motion.observe(row);
       const confirmed=lossHistory.observe(row);
       if(confirmed.length)(losses[scene]??=[]).push(...confirmed);
       const motions=estimatedContactMotions(motion,row);
-      clock = time; scenes.add(scene); snapshots.push({time, scene, offset, length,motions});
+      snapshots.push({time, scene, offset, length,motions});
     } else {
       if(row.event==='companion_session'||row.event==='companion_reattach'){
         if(row.control_role==='player'||row.control_role==='opponent')side??=row.control_role;
@@ -169,7 +178,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
       marks.push(mark);
     }
   }
-  if (!snapshots.length && !marks.some(m => /terra_request|review_input|agent_|command/.test(m.kind))) throw Error('No supported trace records.');
+  if (!archived&&!snapshots.length && !marks.some(m => /terra_request|review_input|agent_|command/.test(m.kind))) throw Error('No supported trace records.');
   for(const [mark,key] of peerReceipts){
     const prompt=peerPrompts.get(key);mark.peerText??=prompt?.message?.text;
     if(mark.delivery&&prompt?.placements?.length){
