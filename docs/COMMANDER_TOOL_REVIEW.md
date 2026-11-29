@@ -207,4 +207,4 @@ Theater commands every deck, including those on assigned ships. `flight_deck.com
 | `assign_task_group` | `name`, optional `actors`, optional `order` | Theater only. Supply both for a new assignment. Existing groups can get a roster-only or objective-only update. A roster replaces the full list; it cannot split a native formation. |
 | `release_units` | `actors`, `handoff` | Task commander returns units and their ongoing work to Theater. A native formation must be released whole. |
 
-`send_message` addresses a commander when a directive, request or changed commitment needs attention. Use the assignment tools to transfer authority; a message alone leaves the roster intact.
+`send_message` carries directives, requests, and changed commitments between Theater and a task commander. Task commanders send cross-group requests to Theater. Use the assignment tools to transfer authority; a message alone leaves the roster intact.

@@ -307,9 +307,18 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       record('agent_tool',tool,{...response,actor_name:dispatch.actorName},dispatch.name);return result({...response,native_receipt:commanderReceipt(native_receipt)});
     }
   }
-  const message=defineTool({name:'send_message',description:'Wake a named commander only for a needed action, decision, or changed commitment. Do not send shared plot summaries, unchanged status, or acknowledgments.',parameters:obj({to:str({pattern:'\\S',description:'Exact name from assignments, or Theater.'}),
-    text:str({pattern:'\\S',description:'Action, decision, or changed commitment to communicate.'})}),replay:'unsafe',execute:async({to,text},api)=>{
-    const epoch=live.playEpoch;requirePlay(epoch);const {name,all}=await scope(api.conversationId);const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;if(!target||target===api.conversationId)throw Error('Unknown or self recipient');const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');const ticket=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name,epoch);record('agent_tool','send_message',{to,submission:ticket,message:text},name);return result({submitted_to:to,submission:ticket});}});
+  const message=defineTool({name:'send_message',description:'Deliver a message between Theater and a task commander.',parameters:obj({to:str({pattern:'\\S',description:'For Theater, the exact task group name from assignments. For a task commander, Theater.'}),
+    text:str({pattern:'\\S',description:'Message to deliver.'})}),replay:'unsafe',execute:async({to,text},api)=>{
+    const epoch=live.playEpoch;requirePlay(epoch);
+    const {name,all}=await scope(api.conversationId);
+    if(api.conversationId!==root.id&&to!=='Theater')throw Error('Task commanders can message Theater only');
+    const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;
+    if(!target||target===api.conversationId)throw Error('Unknown or self recipient');
+    const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');
+    const ticket=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name,epoch);
+    record('agent_tool','send_message',{to,submission:ticket,message:text},name);
+    return result({submitted_to:to,submission:ticket});
+  }});
   const plan=defineTool({name:'plan',description:'Queue or revise a native route with legs, or issue an immediate movement order with op. Use waypoint_queue for edit anchors. For a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>assignedOrder(api.conversationId,'plan',a,name=>{
     const s=fresh();
     if(a.op){
@@ -469,7 +478,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const name=await requester(api.conversationId);if(!name)return;
       cursors.delete(api.conversationId);
       record('agent_failure','Model compaction failed; attempting local context recovery',{reason:'local_context_recovery'},name);
-      return {summary:'Local context recovery: older history could not be summarized. On the first turn after recovery, call read_changes without since before issuing orders. Use that fresh baseline for the current assignment, objectives, plot and active work, then resume normal delta updates. Keep valid native orders and programs running; never resend an uncertain order. Confirm any missing operator or peer commitment before relying on it.'};
+      return {summary:'Local context recovery: older history could not be summarized. On the first turn after recovery, call read_changes without since before issuing orders. Use that fresh baseline for the current assignment, objectives, plot and active work, then resume normal delta updates. Keep valid native orders and programs running; never resend an uncertain order. Confirm any missing commitment before relying on it.'};
     }
   })]});registry.install(contextRecovery);
   type RequestWatch={name:string;epoch:number;scene:number;simulation_s:number;started:number;late:ReturnType<typeof setTimeout>;stop:AbortController};

@@ -128,7 +128,7 @@ test('a delegated Pi group inherits a native route and sees all units without ga
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 
-test('roster handoffs and order revisions update independently',{timeout:10000},async()=>{
+test('roster handoffs and order revisions update independently; messages go through Theater',{timeout:10000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-assign-')),session='assignment-fixture';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'',description:'',session};
   live.snapshot={session_id:'link',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],own_units:['A','B','C'].map(actor_id=>({actor_id}))};live.playEnabled=true;
@@ -141,12 +141,19 @@ test('roster handoffs and order revisions update independently',{timeout:10000},
     fauxToolCall('assign_task_group',{name:'Screen',order:'Escort the convoy to port.'}),
     fauxToolCall('assign_task_group',{name:'New',actors:['A']}),
     fauxToolCall('read_report',{}),
+    fauxToolCall('send_message',{to:'Survey',text:'Report your support needs.'}),
   ];
-  let step=0,rejected=false;fake.setResponses(Array.from({length:18},()=> (context,_,__,model)=>{
+  let step=0,rejected=false,peerError='';fake.setResponses(Array.from({length:24},()=> (context,_,__,model)=>{
     const last=context.messages.at(-1);
     if(model.id===defaults.theater.model){
-      if(last?.role==='user')return fauxAssistantMessage(commands[step++],{stopReason:'toolUse'});
+      if(last?.role==='user'&&step<commands.length)return fauxAssistantMessage(commands[step++],{stopReason:'toolUse'});
       if(step===5&&last?.role==='toolResult')rejected=last.isError;
+    }else if(context.messages.findLast(m=>m.role==='user')?.content==='From Theater: Report your support needs.'){
+      if(last?.role==='user')return fauxAssistantMessage(fauxToolCall('send_message',{to:'Screen',text:'Send cover.'}),{stopReason:'toolUse'});
+      if(last?.role==='toolResult'&&last.isError){
+        peerError=last.content.find(bit=>bit.type==='text')?.text??'';
+        return fauxAssistantMessage(fauxToolCall('send_message',{to:'Theater',text:'Request cover.'}),{stopReason:'toolUse'});
+      }
     }
     return fauxAssistantMessage('Done.');
   }));
@@ -159,7 +166,7 @@ test('roster handoffs and order revisions update independently',{timeout:10000},
         live.on('chat',listen);
       });
       const start=live.chat.length;await theater.send(label,label);await settled;
-      return Object.fromEntries(live.chat.slice(start).filter(l=>l.event==='agent_prompt'&&l.data?.sender==='Theater')
+      return Object.fromEntries(live.chat.slice(start).filter(l=>l.event==='agent_prompt'&&l.data?.sender==='Theater'&&l.text.startsWith('{'))
         .map(l=>[l.thread,JSON.parse(l.text).assignment]));
     }
     await run('Create Survey','Survey');await run('Create Screen','Screen');
@@ -170,6 +177,11 @@ test('roster handoffs and order revisions update independently',{timeout:10000},
     assert.deepEqual(live.chat.find(l=>l.text==='read_report')?.data?.result.assignments,{
       Survey:{actors:['A'],order:'Survey the northern passage.'},Screen:{actors:['C','B'],order:'Escort the convoy to port.'},
     });
+    await run('Check messaging','Survey');
+    assert.match(peerError,/Task commanders can message Theater only/);
+    assert.deepEqual(live.chat.filter(l=>l.text==='send_message').map(l=>[l.thread,l.data?.to]),[['Theater','Survey'],['Survey','Theater']]);
+    assert.ok(live.chat.some(l=>l.event==='agent_prompt'&&l.thread==='Theater'&&l.text==='From Survey: Request cover.'));
+    assert.ok(!live.chat.some(l=>l.event==='agent_prompt'&&l.thread==='Screen'&&l.data?.sender==='Survey'));
     assert.deepEqual(ownership,[{},{A:'Survey',B:'Survey'},{A:'Survey',B:'Survey',C:'Screen'},{A:'Survey',C:'Screen',B:'Screen'}]);
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
