@@ -46,8 +46,10 @@ for(const side of ['player','opponent'] as const)test(`Lite ${side} loads only i
   for(const text of ['Survey area.','Survey at noon.','Dockside briefing.','Name the pier.',liteTheaterPolicy(opposing)])assert.ok(requests[0].system.includes(text));
   assert.match(requests[0].system,/check flight_deck\.pending_groups/);
   assert.match(requests[0].system,/queue the approach, target-bound attack leg, and exit together/);
+  assert.match(requests[0].system,/For ASW searches, use the aircraft's advertised sonobuoy line option\./);
+  assert.match(requests[0].system,/Use cease_fire \+ waypoints to force disengage/);
   assert.match(requests[0].planDescription??'',/For an attack waypoint, put point and attack on the same leg\./);
-  assert.doesNotMatch(requests[0].system,/Use movement_scope: formation when routing a native leader\.|assign_task_group|delegate_analysis/);
+  assert.doesNotMatch(requests[0].system,/Use movement_scope: formation when routing a native leader\.|assign_task_group|delegate_analysis|contact_info/);
   assert.ok(!requests[0].system.includes('XML preview only.'));if(opposing)assert.ok(requests[0].system.includes('Opposing survey orders.'));
   const packet=JSON.parse(requests[1].input.split('\n')[1]);assert.equal(packet.battlefield_delta.snapshot_sequence,5);
   assert.deepEqual(packet.triggering_events.map((e:Row)=>[e.simulation_s,e.text]),[[33,one.text_chunks[0]],[34,two.text_chunks[0]]]);
