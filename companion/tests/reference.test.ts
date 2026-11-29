@@ -50,24 +50,32 @@ test('a resolved encyclopedia lookup crosses its own wire path and leaves comman
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });
 
-test('the commander gets stock hover range through the read-only side link',{timeout:10000},async()=>{
+for(const lite of [false,true])test(`${lite?'Lite':'Full'} commander can read contact, fuel and stock hover details and finish with text`,{timeout:10000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-engagement-range-')),live=new LiveSession(dir,dir);
   const bridge=await fixtureBridge(live,dir,{native_settings:[{code:'engagement_range',known:true,value:'native-hover-v1'}]});
   let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
   try{
     const snapshot={execution_profile_id:'fixture-profile',session_id:'link',scene_generation:1,simulation_s:12,simulation_rate:1,snapshot_sequence:12,
-      own_units:[{actor_id:'A'}],contacts:[{track_id:'track-7001'}]};
+      own_units:[{actor_id:'A',kind:3,tactical_state:{fuel_range:{basis:'recovery_margin',estimate_nmi:25}}}],contacts:[{track_id:'track-7001'}]};
     await bridge.observation(snapshot);live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const args={actor_id:'A',weapon_id:'weapon-2',track_id:'track-7001'};
-    fake.setResponses([fauxAssistantMessage(fauxToolCall('preview_engagement_range',args),{stopReason:'toolUse'}),fauxAssistantMessage('Done')]);
-    theater=await openTheater(live,dir,models,defaults,live.state.session!);
+    fake.setResponses([fauxAssistantMessage([
+      fauxToolCall('contact_info',{track_id:'track-7001'}),
+      fauxToolCall('read_fuel_range',{actor_ids:['A']}),
+      fauxToolCall('preview_engagement_range',args),
+    ],{stopReason:'toolUse'}),fauxAssistantMessage('Review complete.')]);
+    theater=await openTheater(live,dir,models,{...defaults,lite},live.state.session!);
     const done=new Promise<void>(ok=>{function reply(row:ChatLine){if(row.event==='agent_reply'){live.off('chat',reply);ok();}}live.on('chat',reply);});
-    await theater.send('Check the fitted gun against that track.','check-range');
+    await theater.send('Check the three detail reports.','check-range');
     const {request_id,...request}=await bridge.referenceRequest();
     assert.deepEqual(request,{range_actor_id:'A',range_weapon_id:'weapon-2',range_track_id:'track-7001',scene_generation:1});
     const card={status:'ok',scene_generation:1,observed_simulation_s:12.3,estimated_contact_distance_nmi:8,max_range_nmi:9,min_range_nmi:1,limiting_factor:'terrain'};
     bridge.referenceAnswer({request_id,...card});await done;
+    const contact=live.chat.find(l=>l.text==='contact_info')?.data?.result;
+    assert.equal(contact?.status,'ok');assert.equal(contact?.track_id,'track-7001');
+    assert.equal(live.chat.find(l=>l.text==='read_fuel_range')?.data?.result.results[0].estimate_nmi,25);
     assert.deepEqual(live.chat.find(l=>l.text==='preview_engagement_range')?.data,{args,result:card});
+    assert.equal(live.chat.find(l=>l.event==='agent_reply')?.text,'Review complete.');
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });

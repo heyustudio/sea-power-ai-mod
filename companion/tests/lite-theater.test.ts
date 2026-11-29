@@ -17,7 +17,7 @@ for(const side of ['player','opponent'] as const)test(`Lite ${side} loads only i
   const dir=await mkdtemp(join(tmpdir(),'lite-theater-'));await mkdir(join(dir,'matches'));
   const opposing=side==='opponent',live=new LiveSession(dir,dir,opposing?()=>dir:undefined);
   live.state={phase:'live',title:'Fixture',session:side,description:'Survey area.',briefing:opposing?'Opposing survey orders.':'XML preview only.'};
-  live.playEnabled=true;live.profile={native_settings:[{code:'engagement_range',known:true,value:'native-hover-v1'}]};
+  live.playEnabled=true;live.profile={native_settings:[]};
   const frame=(seq:number,reports:Row[])=>{
     live.snapshot={session_id:'wire',scene_generation:1,snapshot_sequence:seq,simulation_s:30+seq,simulation_rate:1,contacts:[],own_units:[{actor_id:'A'}],
       mission_briefing:{initial_orders_chunks:['Survey at noon.'],text_chunks:['Dockside briefing.']},mission_reports:reports};
@@ -42,14 +42,19 @@ for(const side of ['player','opponent'] as const)test(`Lite ${side} loads only i
   const one={kind:'message',text_chunks:['Port update\nKeep pier one clear.']},two={kind:'briefing',text_chunks:['Use pier two.']};
   frame(3,[one]);frame(4,[one,two]);release();await waitReply(1);
   wall=10;frame(5,[one,two]);await waitReply(2);
-  assert.deepEqual(requests[0].tools.sort(),['act','flight_deck','lookup_reference','plan','read_changes','read_report']);
+  assert.deepEqual(requests[0].tools.sort(),['act','contact_info','flight_deck','lookup_reference','plan','read_changes','read_fuel_range','read_report']);
   for(const text of ['Survey area.','Survey at noon.','Dockside briefing.','Name the pier.',liteTheaterPolicy(opposing)])assert.ok(requests[0].system.includes(text));
+  assert.ok(requests[0].system.includes('Read again only if missing or stale facts would change your decision. Otherwise finish the turn; do not poll for effects.'));
+  assert.match(requests[0].system,/If no further action is warranted, reply briefly with your decision and end the turn\./);
+  assert.match(requests[0].system,/On an event-only turn, intervene only if a trigger changes a decision/);
+  assert.match(requests[0].system,/Waypoint actions report orders triggered\./);
+  assert.match(requests[0].system,/Use contact_info when identification matters\./);
   assert.match(requests[0].system,/check flight_deck\.pending_groups/);
   assert.match(requests[0].system,/queue the approach, target-bound attack leg, and exit together/);
   assert.match(requests[0].system,/For ASW searches, use the aircraft's advertised sonobuoy line option\./);
   assert.match(requests[0].system,/Use cease_fire \+ waypoints to force disengage/);
   assert.match(requests[0].planDescription??'',/For an attack waypoint, put point and attack on the same leg\./);
-  assert.doesNotMatch(requests[0].system,/Use movement_scope: formation when routing a native leader\.|assign_task_group|delegate_analysis|contact_info/);
+  assert.doesNotMatch(requests[0].system,/Use movement_scope: formation when routing a native leader\.|assign_task_group|delegate_analysis/);
   assert.ok(!requests[0].system.includes('XML preview only.'));if(opposing)assert.ok(requests[0].system.includes('Opposing survey orders.'));
   const packet=JSON.parse(requests[1].input.split('\n')[1]);assert.equal(packet.battlefield_delta.snapshot_sequence,5);
   assert.deepEqual(packet.triggering_events.map((e:Row)=>[e.simulation_s,e.text]),[[33,one.text_chunks[0]],[34,two.text_chunks[0]]]);

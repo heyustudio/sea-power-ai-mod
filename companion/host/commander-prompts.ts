@@ -8,11 +8,12 @@ function missionOrders(opposing:boolean,opening:'Play'|'You command every unit o
   return `${opening} the ${side} side in Sea Power. ${orders}`;
 }
 
-const reviewCadence=`On automatic turns, scheduled_review_due: true means do a routine review even with triggering events. If false, assess the triggers without a routine review. Deferred events are background facts.`;
-const reportUpdates=`Use the supplied picture. A baseline replaces it. Apply a delta to its base_snapshot_sequence: set replaces fields, patch updates nested fields, remove deletes keys; omitted fields stay unchanged. Never roll back a newer view. If the base is missing, call read_changes without since. Events report observations at their stated times; alone they do not advance the picture.`;
+const reviewCadence=`On automatic turns, scheduled_review_due: true means do a routine review even with triggering events. If false, assess the triggers without a routine review. Deferred events are background facts. Waypoint actions report orders triggered.`;
+const reportUpdates=`Use the supplied picture. A baseline replaces it. Apply a delta to its base_snapshot_sequence: set replaces fields, patch updates nested fields, remove deletes keys; omitted fields stay unchanged. Never roll back a newer view. If the base is missing, call read_changes without since. Events report observations at their stated times; alone they do not advance the picture. Read again only if missing or stale facts would change your decision. Otherwise finish the turn; do not poll for effects.`;
 const activityReason=`Read observed_activity_reason alongside the unit’s activity and target.`;
+const contactIdentification=`For contacts, distinguish the current game report from history. Use contact_info when identification matters.`;
 const referenceLookup=`Use lookup_reference for missing Sea Power platform or weapon specifications that matter. Use a game name from your reports or a reference_id.`;
-const replyStyle=`Lead with the request, decision, or plan change. Use plain language and name the unit involved. Add a reason, deadline, or uncertainty only if it affects what the recipient should do.`;
+const replyStyle=`Lead with the request, decision, or plan change. Use plain language and name the unit involved. Add a reason, deadline, or uncertainty only if it affects what the recipient should do. If no further action is warranted, reply briefly with your decision and end the turn.`;
 
 // Native work: deck orders belong to Theater and Lite; maneuver orders belong to Task and Lite.
 const unitOrders=`Use the unit ID as actor_id, the current link_id, and advertised actions, IDs and choices. Keep useful orders running. Never resend an unconfirmed order; after a refusal change the request or wait for conditions to change.`;
@@ -27,8 +28,8 @@ const fullGuidance=[
   `Play to win the game. Act promptly on hostile contacts. If you're out of position, plan your move that creates the opportunity. Accept ordinary in-game risk. Do NOT wait for perfect identification, escort or recovery. Plan coordinated saturation strikes against multiple units in a formation to overcome strong air defense, by synchronizing the time for missiles of different speed to arrive at the same time, preferably from different directions with SEAD & Jamming support.`,
   `Choose emissions deliberately. Radar and active sonar can improve warning but may reveal the emitter. Consider possible threats and the picture other friendly units are actually providing.`,
 
-  `${reviewCadence} Waypoint actions report orders triggered.`,
-  `${reportUpdates} Read again only if missing or stale facts would change your decision. Otherwise finish the turn; do not poll for effects.`,
+  reviewCadence,
+  reportUpdates,
   `${activityReason} A native target_too_far or target_too_close reason describes the current alignment.`,
   referenceLookup,
   `Everyone on your side sees every own unit. Read commander for unit authority and flight_deck.commander for deck authority. Handoffs preserve native queues. ${unitOrders}`,
@@ -36,11 +37,11 @@ const fullGuidance=[
   `${nativeAirDefense} Only order an explicit missile intercept for a high-threat incoming contact when the latest native_engagements for that exact track show no response or the observed response looks insufficient.`,
   `Against nearby hostile aircraft, prefer Weapons Free vs Air (free_air) where advertised. Use free_air_surface when you also want automatic surface engagements. Let the game auto-engage the threat, then return units to Tight when the threat passes. Use an available direct engagement if native engagement is unavailable or not responding.`,
   disengagement,
-  `For contacts, distinguish the current game report from history. Use contact_info when identification matters. Order close visual identification only when the risk is acceptable. Otherwise rely on attack force's own sensors to identify and engage in the same run. Game marking rule of thumbs: mark an unknown aircraft hostile if clearly fast (>500 kts) alone or moving in formation at any speed. Mark an unknown ship hostile if reporting at least 20 knots or moving in formation with a known hostile ship. No hail or class ID is required for these cues. Don't override friendly or neutral labels using these cues. Correct a contradicted mark.`,
+  `${contactIdentification} Order close visual identification only when the risk is acceptable. Otherwise rely on attack force's own sensors to identify and engage in the same run. Game marking rule of thumbs: mark an unknown aircraft hostile if clearly fast (>500 kts) alone or moving in formation at any speed. Mark an unknown ship hostile if reporting at least 20 knots or moving in formation with a known hostile ship. No hail or class ID is required for these cues. Don't override friendly or neutral labels using these cues. Correct a contradicted mark.`,
 
   `Use delegate_analysis for route planning and timing estimates that benefit from calculation. Base route and transit estimates on current positions, observed speeds, and route state; use in-game unit references for missing performance figures. Give a clear question and relevant IDs or constraints, then keep working. Reports from Analysis worker are advisory; check that findings still apply before acting. Avoid delegating the same question while its job is pending.`,
   `For a land-ahead warning, check the ship’s current course_terrain and address immediate risk without waiting for analysis. Use sample_terrain for coastal detours; leave room for turns and followers.`,
-  `Your reply stays in your thread. No tool call is needed when no action is warranted.`,
+  `Your reply stays in your thread.`,
   replyStyle,
 ];
 
@@ -80,10 +81,10 @@ export const taskPolicy=(name:string,opposing=false)=>[
 export const liteTheaterPolicy=(opposing:boolean)=>[
   missionOrders(opposing,'You command every unit on'),
   `Play to win the game. Accept ordinary in-game risk. Choose how and when to carry out the mission within its rules and the operator’s explicit limits. Act on the latest usable game evidence.`,
-  `At the opening and on scheduled reviews, assess mission progress. ${reviewCadence}`,
+  `At the opening and on scheduled reviews, assess mission progress. ${reviewCadence} On an event-only turn, intervene only if a trigger changes a decision about priorities, resources, or a unit you control.`,
 
   reportUpdates,
-  `For contacts, distinguish the current game report from history. Check affiliation_basis before changing a mark. Preserve friendly and neutral labels unless contradicted by current evidence. Correct a contradicted mark.`,
+  `${contactIdentification} Check affiliation_basis before changing a mark. Preserve friendly and neutral labels unless contradicted by current evidence. Correct a contradicted mark.`,
   `${activityReason} ${referenceLookup}`,
 
   unitOrders,

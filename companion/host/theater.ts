@@ -399,7 +399,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   }});
   const registry=createRegistry();
   const rangeAvailable=live.profile?.native_settings?.some((s:Row)=>s.code==='engagement_range'&&s.known===true&&s.value==='native-hover-v1');
-  const readTools=defineExtension({name:'player-read',tools:lite?[inspect,changes,lookupReference]:[inspect,changes,inspectContact,fuelRange,lookupReference,...(rangeAvailable?[engagementRange]:[]),terrainMap]});registry.install(readTools);
+  const readTools=defineExtension({name:'player-read',tools:[inspect,changes,inspectContact,fuelRange,lookupReference,
+    ...(rangeAvailable?[engagementRange]:[]),...(lite?[]:[terrainMap])]});registry.install(readTools);
   const editFormation=defineTool({name:'formation',description:'Inspect or edit one native formation. inspect reads one member’s assigned station, or the leader’s whole formation, without changing orders or the report cursor. change_station edits an eligible ship follower using its reported bearing_frame: heading rotates with the leader; chart stays fixed on the map. reform uses the flight leader’s advertised pattern and spacing choices. native_receipt.formation_route_effects identifies observed removals. Check inspect for the new assignment and on_station. Use plan to maneuver temporarily or return to an assigned station.',parameters:formationToolArgs,replay:'unsafe',execute:async({actor_id,action},api)=>{
     const a={...action,actor_id};
     if(a.op==='inspect')return withLease(async()=>{
