@@ -281,8 +281,8 @@ test('a failed turn drains queued follow-ups and does not stall automatic review
     live.on('chat',listen);
   });
   const theater=await openTheater(live,dir,models,defaults,session,()=>0);try{
-    const first=await theater.send('First input','first');await started;
-    const second=await theater.send('Queued follow-up','follow-up');
+    const {submission:first}=await theater.send('First input','first');await started;
+    const {submission:second}=await theater.send('Queued follow-up','follow-up');
     assert.equal(live.chat.find(l=>l.data?.submission===second)?.data?.placement,'queued');
     const failed=next('agent_failure'),followUp=next('agent_reply');release();
     assert.equal((await failed).data?.submission,first);assert.equal((await followUp).data?.submission,second);
@@ -545,7 +545,7 @@ test('a follow-up to busy Theater moves from queued to placed on its existing pr
   try{
     await theater.send('First prompt','one');await running;
     assert.equal(panel[0].data?.placement,'placed');
-    const id=await theater.send('Second prompt','two');
+    const {submission:id}=await theater.send('Second prompt','two');
     const prompts=()=>panel.filter(l=>l.event==='agent_prompt'&&l.data?.submission===id);
     const [queued]=prompts();assert.equal(queued.data?.placement,'queued');const index=panel.indexOf(queued);
     const placed=next(l=>l.event==='agent_prompt_status'&&l.data?.submission===id&&l.data.placement==='placed');

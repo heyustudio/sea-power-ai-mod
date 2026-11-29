@@ -34,7 +34,7 @@ export class LiveHistory {
         const key=promptKey(row);
         if(row.event==='agent_prompt_status'){
           const index=key===undefined?undefined:this.prompts.get(key);
-          if(index!==undefined){const prompt=this.recorded[index];this.recorded[index]={...prompt,data:{...prompt.data,placement:row.data?.placement}};}
+          if(index!==undefined){const prompt=this.recorded[index];this.recorded[index]={...prompt,data:{...prompt.data,...row.data}};}
         }else{
           if(row.event==='agent_prompt'&&key!==undefined)this.prompts.set(key,this.recorded.length);
           this.recorded.push(row);

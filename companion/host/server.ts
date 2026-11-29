@@ -16,6 +16,7 @@ import {ScenarioLauncher} from './scenario-launch.ts';
 import {catalog} from './catalog.ts';
 import {freezeProfiles} from './match-files.ts';
 import {openTheater,type ChatLine} from './theater.ts';
+import {ReplacementError} from './message-inbox.ts';
 import {chatRange,linkRecordingSides,listRecordings,matchingTacview,recordedChat} from './replay-files.ts';
 import {estimatedContactMotions} from '../shared/contact-motion.ts';
 import {SnapshotLossHistory} from '../shared/snapshot-losses.ts';
@@ -189,6 +190,10 @@ const listener=createServer(async(req,res)=>{
       let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>32768){res.writeHead(413).end();return;}}
       let prompt;try{prompt=JSON.parse(raw);}catch{res.writeHead(400).end();return;}
       if(typeof prompt?.text!=='string'||!prompt.text.trim()){res.writeHead(400).end('Empty prompt');return;}
+      if(prompt.request_id!==undefined&&(typeof prompt.request_id!=='string'||!/^([\da-f]{8}-)([\da-f]{4}-){3}[\da-f]{12}$/i.test(prompt.request_id))){res.writeHead(400).end('Invalid request ID');return;}
+      if((prompt.mode!==undefined&&prompt.mode!=='queue'&&prompt.mode!=='steer')||(prompt.replaces_submission!==undefined&&(!Number.isSafeInteger(prompt.replaces_submission)||prompt.replaces_submission<1))){
+        res.writeHead(400).end('Invalid message mode or replacement ID');return;
+      }
       if(!side.playEnabled){res.writeHead(409).end('AI Commander is off');return;}
       if(!runtime.matchId||prompt.session!==runtime.matchId||!side.snapshot){res.writeHead(409).end('Match changed or not live');return;}
       const epoch=side.playEpoch,opening=runtime.startAgent(false);
@@ -196,8 +201,9 @@ const listener=createServer(async(req,res)=>{
       try{
         const commander=await opening;
         if(!commander||!current()){res.writeHead(409).end('AI Commander mode or match changed');return;}
-        const id=await commander.send(prompt.text,crypto.randomUUID());res.statusCode=202;json({submission:id});
+        const receipt=await commander.send(prompt.text,prompt.request_id??crypto.randomUUID(),{mode:prompt.mode,replaces_submission:prompt.replaces_submission});res.statusCode=202;json(receipt);
       }catch(e){if(!side.playEnabled||side.playEpoch!==epoch||prompt.session!==runtime.matchId)res.writeHead(409).end('AI Commander mode or match changed');
+        else if(e instanceof ReplacementError){res.statusCode=409;json({status:e.status,reason:e.message});}
         else if(e instanceof CommanderConfigError)res.writeHead(409).end(e.message);
         else res.writeHead(503).end('Theater unavailable');}return;
     }

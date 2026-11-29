@@ -65,7 +65,7 @@ test('late enable and mid-turn disable keep the wire; Theater and Survey catch u
     const peer=await seen(l=>l.event==='agent_prompt'&&l.thread==='Survey'&&l.data?.sender==='Theater'&&l.text.includes('Note for later.'));
     assert.equal(peer.data?.placement,'queued');
     await theater.send('Hold Theater','hold');await turns.Theater.started.promise;
-    const operator=await theater.send('Queued operator input','queued');
+    const {submission:operator}=await theater.send('Queued operator input','queued');
     const admission=live.setDoctrine(session,'A','tight','Theater','fixture-link'),order=await bridge.command();
     live.playEnabled=false;
     const count=fake.state.callCount,promptCount=lines.filter(l=>l.event==='agent_prompt').length;
