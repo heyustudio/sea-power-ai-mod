@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,readFile,rm,stat,writeFile} from 'node:fs/promises';
+import {mkdtemp,mkdir,readFile,readdir,rm,stat,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import { gzipSync, strToU8, zipSync } from 'fflate';
 import { indexTrace, original, promptPlacementAt, snapshotPlot, at, nearest, logEntries, replayOpening } from '../shared/replay.ts';
 import { readAcmi, acmiPlot } from '../shared/acmi.ts';
 import {focusPlots} from '../shared/ownership.ts';
-import {linkRecordingSides,listRecordings,matchingTacview,recordedChat} from '../host/replay-files.ts';
+import {deleteRecording,linkRecordingSides,listRecordings,matchingTacview,recordedChat} from '../host/replay-files.ts';
 import {mergeChatHistory,peerMessageKey,withoutPeerEchoes,type ChatLine} from '../shared/chat.ts';
 import {unitInventory} from '../shared/unit-inventory.ts';
 import {jammingBadge,trackMarker,trackOverlays} from '../web/track-overlays.ts';
@@ -404,4 +404,29 @@ test('recording library groups both sides without guessing ambiguous opening tim
   const linked=await groups();
   assert.equal(linked[capture(1)].opponent,capture(2));assert.equal(linked[capture(2)],undefined);
   assert.equal(linked[capture(7)].opponent,capture(3),'an explicit pair works for an opponent that joined later');
+});
+
+test('deleting a recording checks the selected sides and removes both traces without touching Tacview',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'sp-replay-delete-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const dir=join(root,'matches'),logs=join(root,'Sea Power_Data','Logs');
+  await Promise.all([mkdir(dir),mkdir(logs,{recursive:true})]);
+  const [player,opponent,other]=['1','2','3'].map(n=>`00000000-0000-0000-0000-00000000000${n}`);
+  const tacview=join(logs,'2026-11-23_tacview.acmi');
+  const acmi='FileType=text/acmi/tacview\n0,DataSource=Sea Power fixture\n#0.00\n';
+  await Promise.all([writeFile(tacview,acmi),...[player,opponent,other].map(id=>writeFile(join(dir,id+'.jsonl'),
+    JSON.stringify({event:'companion_session',control_role:id===opponent?'opponent':'player'})+'\n'))]);
+  await linkRecordingSides(dir,player,opponent);
+
+  const selection={id:player,player,opponent};
+  const inactive=()=>false;
+  assert.equal(await deleteRecording(dir,{id:player,player},inactive),'changed');
+  assert.equal(await deleteRecording(dir,{...selection,opponent:other},inactive),'changed');
+  assert.equal(await deleteRecording(dir,selection,id=>id===opponent),'active');
+  assert.deepEqual((await readdir(dir)).sort(),[player+'.jsonl',opponent+'.jsonl',opponent+'.player',other+'.jsonl']);
+  assert.equal(await deleteRecording(dir,selection,inactive),'deleted');
+  assert.equal(await deleteRecording(dir,selection,inactive),'missing');
+  assert.deepEqual(await readdir(dir),[other+'.jsonl']);
+  assert.equal(await readFile(tacview,'utf8'),acmi);
+  assert.equal(await deleteRecording(dir,{id:other,player:other},inactive),'deleted');
 });

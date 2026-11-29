@@ -47,6 +47,7 @@ export class LiveSession extends EventEmitter{
   private readonly playerDirectory?:()=>string;
   private scenarioTitle='';
   private wire?:Awaited<ReturnType<typeof receiveBridge>>;private trace?:WriteStream;private traceGap=0;
+  private readonly traceWriters=new Map<WriteStream,string>();
   private offerPath?:string;
   private invalidationReason?:string;
   private referencePending?:{id:string;finish:(card?:Row)=>void};
@@ -95,6 +96,7 @@ export class LiveSession extends EventEmitter{
   }
   get playEpoch(){return this.playRevision;}
   get presentationDirectory(){return this.directory;}
+  isRecording(id:string){return this.state.session===id||[...this.traceWriters.values()].includes(id);}
   get commandRateLimit(){return this.state.commandRateLimit??10;}
   get compressionHeld(){return (this.snapshot?.simulation_rate??0)>this.commandRateLimit;}
   private journal?:PendingOrders;
@@ -453,6 +455,7 @@ export class LiveSession extends EventEmitter{
         // A single observation can exceed the stream default. Keep nearby command and
         // receipt rows between disk writes without allowing unbounded recording pressure.
         const out=createWriteStream(path,{flags:'a',mode:0o600,highWaterMark:1024*1024});this.trace=out;
+        this.traceWriters.set(out,session);out.once('close',()=>this.traceWriters.delete(out));
         this.journal=new PendingOrders(dir,session);this.pendingRecovery=this.journal.uncertain();
         out.on('error',()=>{if(this.trace===out){this.trace=undefined;this.setState({error:'Recording unavailable; live view continues'});}});
         this.record({terra_trace_format:1,event:resumed?'companion_reattach':'companion_session',title:this.scenarioTitle||this.state.title,description:this.state.description||undefined,briefing:this.state.briefing||undefined,

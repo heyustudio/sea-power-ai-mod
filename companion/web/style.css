@@ -172,8 +172,13 @@ button.clock-switch{height:auto;padding:0 .2rem;background:transparent;color:var
 .chat-only .scroll{width:100%;max-width:62rem;margin-inline:auto}
 .chat-only .live-setup{max-width:90rem;display:flex;flex-direction:column;gap:1.25rem;padding:clamp(1rem,3vw,2.5rem)}
 .library-heading,.reference-heading,.profile-note{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem 1rem;margin-bottom:1rem}
-.entry{display:flex;justify-content:space-between;align-items:baseline;gap:.35rem 1rem;flex-wrap:wrap;width:100%;padding:.6rem .25rem;text-align:left;background:transparent;border-radius:0;overflow-wrap:anywhere}
-.entry+.entry{border-top:1px solid var(--line)}
+.replay-entry{display:flex;align-items:center;gap:.3rem}
+.replay-entry+.replay-entry{border-top:1px solid var(--line)}
+.entry{display:flex;flex:1;min-width:0;justify-content:space-between;align-items:baseline;gap:.35rem 1rem;flex-wrap:wrap;padding:.6rem .25rem;text-align:left;background:transparent;border-radius:0;overflow-wrap:anywhere}
+.replay-entry-actions{background:transparent;color:var(--muted)}
+@media (hover:hover) and (pointer:fine){
+  .replay-entry:not(:hover,:focus-within,:has(:popover-open)) .replay-entry-actions{opacity:0}
+}
 .recording-title{display:inline-flex;align-items:center;gap:.55rem .7rem;flex-wrap:wrap;min-width:0}
 .recording-perspectives{display:inline-flex;align-items:center;gap:.32rem}
 .transport,.transport-timeline,.transport-buttons{display:flex;align-items:center;gap:var(--control-gap)}

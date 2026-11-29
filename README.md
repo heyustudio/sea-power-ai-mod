@@ -58,6 +58,8 @@ Play and Replays show messages inline and group consecutive game events and tool
 
 The host keeps recording when you close the browser. Reopen the local URL to rejoin; use **Replays** to open saved matches from `.companion/matches/`. When both sides were recorded, they appear as one match. Switch between **Player** (blue) and **Opponent** (red) without losing your place in the battle. In Play and Replays, drag the divider to resize the map and feed.
 
+In the replay library, hover over a finished recording and choose **⋯ → Delete recording…** to remove its companion snapshots from both sides. Sea Power’s Tacview file stays on disk and can be imported again. For imported replay entries, deletion removes only the browser’s copy.
+
 The companion connects automatically when it detects the running game’s bridge. If the bridge is waiting for a manual connection, select **Connect** in the top-right header on any page. If Sea Power started without loading the bridge, relaunch it with the companion running.
 
 On live and Snapshot replay maps, confirmed destroyed units appear grey at their last reported position. Select a marker to see when the loss was confirmed. Tacview maps keep their recorded presentation.

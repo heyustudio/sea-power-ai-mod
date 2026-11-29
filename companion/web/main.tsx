@@ -3,7 +3,7 @@ import { render } from 'solid-js/web';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {MapIcon, FullScreenIcon, SquareArrowShrink01Icon, FocusIcon, HelpCircleIcon, PlayIcon, PauseIcon, ArrowLeft01Icon, ArrowRight01Icon, ArrowLeft02Icon, FileUploadIcon} from '@hugeicons/core-free-icons';
 import { chart } from './chart.ts';
-import { listMatches, saveMatch, type MatchFiles } from './library.ts';
+import { deleteMatch, listMatches, saveMatch, type MatchFiles } from './library.ts';
 import type { Mark, Plot, Row, SavedRecording, Trace } from '../shared/replay.ts';
 import type {CommanderSide} from '../shared/settings.ts';
 import './style.css';
@@ -19,10 +19,10 @@ import {LiveHistory} from './live-history.ts';
 import {LiveSetup} from './LiveSetup.tsx';
 import {LiveToggle} from './LiveToggle.tsx';
 import {SideTabs} from './SideTabs.tsx';
-import {SideIcon} from './SideIcon.tsx';
 import {PaneDivider} from './PaneDivider.tsx';
 import type {ScenarioLaunchState} from '../shared/scenarios.ts';
 import {ReplayFeed} from './ReplayFeed.tsx';
+import {ReplayEntry} from './ReplayEntry.tsx';
 import {ActionCatalog} from './ActionCatalog.tsx';
 import {CommandersPage} from './CommandersPage.tsx';
 import {clockModes,clockName,formatMissionTime,readMissionClock,sameMissionClock,type ClockMode,type ClockChange,type MissionClock} from '../shared/mission-clock.ts';
@@ -69,6 +69,7 @@ function Workspace(props:{onStop:()=>void}){
   let node!:HTMLDivElement,fileInput!:HTMLInputElement,tacviewInput!:HTMLInputElement,map:ReturnType<typeof chart>|undefined,worker:Worker|undefined,id=0;
   const [library,setLibrary]=createSignal<MatchFiles[]>([]),[match,setMatch]=createSignal<MatchFiles>(),[notice,setNotice]=createSignal('');
   const [recordingGroup,setRecordingGroup]=createSignal<SavedRecording>();
+  const [deletingReplay,setDeletingReplay]=createSignal<string>();
   const [replaySide,setReplaySide]=createSignal<CommanderSide>('player'),[feedWidth,setFeedWidth]=createSignal<number>();
   const narrow=window.matchMedia('(max-width: 720px)'),mapKey='sea-power.map-visible';
   let preference:string|null=null;try{preference=localStorage.getItem(mapKey);}catch{/* Browser storage is optional. */}
@@ -164,9 +165,15 @@ function Workspace(props:{onStop:()=>void}){
     }catch{setLaunchResult({text:'Could not request the launch.',error:true});}
     finally{setLaunching(false);}
   }
-  let events:EventSource|undefined;const updateRecordings=async()=>{const r=await fetch('/api/matches');if(r.ok){
-    const listed=await r.json() as SavedRecording[];
-    setRecordings(listed.map(x=>x.player||x.opponent?x:x.title?.endsWith(' - opponent')?{...x,title:x.title.slice(0,-11),opponent:x.id}:{...x,title:x.title||'Untitled recording',player:x.id}).sort((a,b)=>b.created-a.created));}};
+  let events:EventSource|undefined,recordingsRequest=0;
+  async function updateRecordings(){
+    const request=++recordingsRequest;
+    try{
+      const r=await fetch('/api/matches');if(!r.ok)return;
+      const listed=await r.json() as SavedRecording[];
+      if(request===recordingsRequest)setRecordings(listed.map(x=>x.player||x.opponent?x:x.title?.endsWith(' - opponent')?{...x,title:x.title.slice(0,-11),opponent:x.id}:{...x,title:x.title||'Untitled recording',player:x.id}).sort((a,b)=>b.created-a.created));
+    }catch{/* Keep the last list while the companion is unreachable. */}
+  }
   const livePicture=createMemo(()=>{
     const snapshot=viewSnapshot();if(!snapshot)return [];
     const side=liveSide(),opposing=viewOpponent(),plots=snapshotPlot(snapshot,opposing?opponentMotions():liveMotions(),side);
@@ -279,6 +286,35 @@ function Workspace(props:{onStop:()=>void}){
     if(capture&&capture!==match()?.id)load({id:capture,created:group.created,title:group.title,capture:true},group,resumeAt);
   }
   function switchRecordingSide(opposing:boolean){const group=recordingGroup(),capture=opposing?group?.opponent:group?.player;if(group&&capture)openRecording(group,capture,time());}
+  async function removeReplay(entry:SavedRecording){
+    if(deletingReplay())return;
+    const recorded=entry.player||entry.opponent;
+    const detail=recorded?'This permanently deletes the companion recording, including snapshots from both sides if present. Sea Power’s Tacview file is kept.'
+      :'This removes the imported copy from the replay library. The original files are kept.';
+    if(!window.confirm(`Delete “${entry.title}”?\n\n${detail}`))return;
+    setDeletingReplay(entry.id);setNotice('');
+    let message='Recording deleted.';
+    try{
+      if(recorded){
+        const sides=new URLSearchParams();
+        if(entry.player)sides.set('player',entry.player);
+        if(entry.opponent)sides.set('opponent',entry.opponent);
+        const r=await fetch(`/api/matches/${entry.id}?${sides}`,{method:'DELETE'});
+        if(r.ok)setRecordings(list=>list.filter(m=>m.id!==entry.id));
+        else if(r.status===404)message='This replay entry is no longer available. Check the refreshed library.';
+        else if(r.status===409)message=await r.text();
+        else throw Error();
+      }else{
+        await deleteMatch(entry.id);
+        setLibrary(list=>list.filter(m=>m.id!==entry.id));
+      }
+    }catch{message='Could not delete the recording.';}
+    finally{
+      if(recorded)await updateRecordings();
+      setDeletingReplay();
+      if(page()==='replays'&&!match())setNotice(message);
+    }
+  }
   async function importFiles(input:FileList|null){if(!input?.length)return;const fs=[...input],trace=fs.find(f=>/\.jsonl$/i.test(f.name)),acmi=fs.find(f=>/\.(acmi|zip|gz)$/i.test(f.name)),log=fs.filter(f=>/\.html?$/i.test(f.name));if(!trace&&!acmi){setNotice('Select a trace (.jsonl) or Tacview recording (.acmi, .zip, .gz).');return;}
     const m:MatchFiles={id:crypto.randomUUID(),title:(acmi??trace)!.name,trace,acmi,logs:log,created:Date.now()};load(m);try{await saveMatch(m);setLibrary(await listMatches());}catch{setNotice('Session is open; browser storage could not retain the imported files.');}fileInput.value='';}
   function inspect(m?:Mark){batch(()=>{setPlaying(false);setSelected(m);setDetail();if(m)setTime(m.time);});if(m)worker?.postMessage({type:'detail',mark:m});}
@@ -364,11 +400,10 @@ function Workspace(props:{onStop:()=>void}){
   <Show when={page()==='catalog'}><ActionCatalog/></Show>
     <Show when={page()==='replays'&&!match()}><header class="library-heading"><h1>Replay library</h1><button type="button" class="label-button" onClick={()=>fileInput.click()}><HugeiconsIcon icon={FileUploadIcon} aria-hidden="true"/>Import recording…</button></header>
       <Show when={!recordings().length&&!library().length}><p class="empty">No recordings yet. Import a trace or Tacview recording to get started.</p></Show>
-      <For each={recordings()}>{m=><button class="entry" onClick={()=>openRecording(m)}><span class="recording-title">{m.title}
-        <span class="recording-perspectives">
-           <Show when={m.player}><SideIcon side="player" label="Player recording"/></Show>
-           <Show when={m.opponent}><SideIcon side="opponent" label="Opponent recording"/></Show>
-        </span></span><small>{new Date(m.created).toLocaleString()}</small></button>}</For><For each={library()}>{m=><button class="entry" onClick={()=>load(m)}>{m.title}<small>{new Date(m.created).toLocaleString()}</small></button>}</For></Show>
+       <For each={recordings()}>{m=><ReplayEntry title={m.title} created={m.created} player={m.player} opponent={m.opponent}
+         deleting={deletingReplay()===m.id} onOpen={()=>openRecording(m)} onDelete={()=>void removeReplay(m)}/>}</For>
+       <For each={library()}>{m=><ReplayEntry title={m.title} created={m.created} deleting={deletingReplay()===m.id}
+         onOpen={()=>load(m)} onDelete={()=>void removeReplay(m)}/>}</For></Show>
       <Show when={page()==='commanders'}><CommandersPage sessions={`${live().session??''}:${opponent().session??''}`}/></Show>
     <Show when={notice()}><p class="notice" role="status">{notice()}</p></Show>
     </div></Show></aside></section>

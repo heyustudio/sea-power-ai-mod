@@ -17,7 +17,7 @@ import {catalog} from './catalog.ts';
 import {freezeProfiles} from './match-files.ts';
 import {openTheater,type ChatLine} from './theater.ts';
 import {ReplacementError} from './message-inbox.ts';
-import {chatRange,linkRecordingSides,listRecordings,matchingTacview,recordedChat} from './replay-files.ts';
+import {chatRange,deleteRecording,linkRecordingSides,listRecordings,matchingTacview,recordedChat} from './replay-files.ts';
 import {estimatedContactMotions} from '../shared/contact-motion.ts';
 import {SnapshotLossHistory} from '../shared/snapshot-losses.ts';
 import {companionAppId,companionHealth,companionHealthPath,defaultCompanionPort,dispatchDesktop,hasBridge} from './desktop-launch.ts';
@@ -38,6 +38,7 @@ if(openDesktop&&!(await stat(resolve(root,'index.html')).catch(()=>undefined))?.
   throw Error('Companion web files not found');
 }
 const data=resolve(process.env.COMPANION_DATA_DIR || '.companion');
+const matches=resolve(data,'matches');
 const game=gamePath(),live=new LiveSession(game,data);
 const opposing=new LiveSession(game,data,()=>live.presentationDirectory);
 const scenarios=new ScenarioCatalog(game),launch=new ScenarioLauncher(game,live);
@@ -49,11 +50,12 @@ catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')live.playEnabled=true;e
 const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.geojson':'application/geo+json','.json':'application/json','.svg':'image/svg+xml','.woff2':'font/woff2'};
 const playMode=(side=live)=>({enabled:side.playEnabled,epoch:side.playEpoch});
 let playWrites=Promise.resolve();
+let replayDeletes=Promise.resolve();
 function commanderFor(live:LiveSession,side:CommanderSide){
 const nextSettings=()=>assignedProfile(library.value,side).settings;
 let matchProfiles=nextSettings(),matchId:string|undefined,agent:ReturnType<typeof openTheater>|undefined;
 let previousClose=Promise.resolve(),retryOpenAfter=0,startup:AbortController|undefined;
-live.on('state',()=>{if(stopping||matchId===live.state.session)return;matchId=live.state.session;matchProfiles=matchId?freezeProfiles(resolve(data,'matches'),matchId,nextSettings()):nextSettings();const old=agent;agent=undefined;
+live.on('state',()=>{if(stopping||matchId===live.state.session)return;matchId=live.state.session;matchProfiles=matchId?freezeProfiles(matches,matchId,nextSettings()):nextSettings();const old=agent;agent=undefined;
   startup?.abort();retryOpenAfter=0;
   if(old)previousClose=previousClose.then(()=>old).then(x=>x.close()).catch(()=>{});});
 live.on('play_mode',()=>{startup?.abort();retryOpenAfter=0;});
@@ -93,7 +95,7 @@ function linkReplayPair(){
   if(!Number.isFinite(clock)||clock!==b.mission_clock?.zulu_at_zero_s||Math.abs(a.simulation_s-b.simulation_s)>spread||
     Math.abs((live.state.capturedAt??0)-(opposing.state.capturedAt??0))>2000)return;
   linkedOpponent=opponent;
-  void linkRecordingSides(join(data,'matches'),player,opponent).catch(()=>{if(linkedOpponent===opponent)linkedOpponent=undefined;});
+  void linkRecordingSides(matches,player,opponent).catch(()=>{if(linkedOpponent===opponent)linkedOpponent=undefined;});
 }
 live.on('snapshot',linkReplayPair);opposing.on('snapshot',linkReplayPair);
 function displayLosses(side:LiveSession){
@@ -226,10 +228,20 @@ const listener=createServer(async(req,res)=>{
         live.playEnabled=prefs.enabled;return playMode();
       });playWrites=save.then(()=>{},()=>{});json(await save);return;
     }
-    if(req.method==='GET'&&url.pathname==='/api/matches'){json(await listRecordings(resolve(data,'matches')));return;}
+    if(req.method==='GET'&&url.pathname==='/api/matches'){json(await listRecordings(matches));return;}
     const replay=/^\/api\/matches\/([\da-f-]{36})(?:\/(tacview|chat))?$/.exec(url.pathname);
+    if(req.method==='DELETE'&&replay&&!replay[2]){
+      if(req.headers.origin!==`http://${host}`){res.writeHead(403).end();return;}
+      const selection={id:replay[1],player:url.searchParams.get('player')??undefined,opponent:url.searchParams.get('opponent')??undefined};
+      const deleting=replayDeletes.then(()=>deleteRecording(matches,selection,id=>live.isRecording(id)||opposing.isRecording(id)));
+      replayDeletes=deleting.then(()=>{},()=>{});
+      const result=await deleting;
+      if(result==='active'){res.writeHead(409).end('This match is still recording. Finish the match before deleting it.');return;}
+      if(result==='changed'){res.writeHead(409).end('The recorded sides changed. Check the replay entry and try again.');return;}
+      res.writeHead(result==='missing'?404:204).end();return;
+    }
     if(req.method==='GET'&&replay){
-      const trace=resolve(data,'matches',replay[1]+'.jsonl');const info=await stat(trace).catch(()=>undefined);
+      const trace=join(matches,replay[1]+'.jsonl');const info=await stat(trace).catch(()=>undefined);
       if(!info?.isFile()){res.writeHead(404).end();return;}
       if(replay[2]==='chat'){
         const after=url.searchParams.get('after');
@@ -284,7 +296,7 @@ async function shutdown(restartPort?:number){
   // Closing the wire lets the game's bridge clean up only its own work. Do not stop Sea Power.
   launch.close();const filmSaved=cinema.close(),flushed=live.close(),opponentFlushed=opposing.close();
   const closed=new Promise<void>(ok=>listener.close(()=>ok()));listener.closeAllConnections();
-  providers.close();await Promise.all([filmSaved,flushed,opponentFlushed,closed,playWrites,library.flushed(),playerCommander.close(),opponentCommander.close()]);
+  providers.close();await Promise.all([filmSaved,flushed,opponentFlushed,closed,playWrites,replayDeletes,library.flushed(),playerCommander.close(),opponentCommander.close()]);
   if(restartPort!==undefined){
     try{
       // Replace this host on the same port, without --open (the existing tab reloads itself).
