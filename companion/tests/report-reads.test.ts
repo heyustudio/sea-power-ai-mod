@@ -12,7 +12,10 @@ import type {Row} from '../shared/replay.ts';
 
 test('direct and nested scoped reads survive a large side picture; only a complete pinned read commits its cursor',{timeout:10_000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-report-pages-'));await mkdir(join(dir,'matches'));const live=new LiveSession(dir,dir);
-  const small=[{actor_id:'A',identity:{display_name:'Survey'}}],lastName='Néréide 🧭',longText='測量🧭'.repeat(5100);
+  const fallback=[{latitude_deg:3,longitude_deg:5}];
+  const small=[{actor_id:'A',kind:2,identity:{display_name:'Survey'},tactical_state:{height_m:-100,waypoints:fallback},
+    waypoint_queue:[{leg_id:'leg-2',kind:'relative'}]}];
+  const lastName='Néréide 🧭',longText='測量🧭'.repeat(5100);
   const lastUnit={actor_id:'unit-33',kind:3,identity:{display_name:lastName},tactical_state:{height_m:300,waypoints:[{latitude_deg:3,longitude_deg:4}]},
     waypoint_queue:[{leg_id:'leg-1',kind:'navigate',point:{latitude_deg:3,longitude_deg:4}}]};
   const large=[...small,...Array.from({length:33},(_,i)=>({actor_id:`unit-${i}`,identity:{display_name:'測量🧭'.repeat(160)}})),lastUnit];
@@ -46,14 +49,16 @@ test('direct and nested scoped reads survive a large side picture; only a comple
       }
       if(input.startsWith('{"job_id"'))return fauxAssistantMessage('Worker done.');
       if(input==='Delegate')return tool?fauxAssistantMessage('Delegated.'):action('delegate_analysis',{question:'Nested lookup'});
-       if(!tool)return input==='Delta'?action('read_changes',{since:1}):input==='Scoped'?action('read_report',scope):input==='Last delta'?action('read_changes',{since:4}):
+       if(!tool)return input==='Delta'?action('read_changes',{since:1}):input==='Scoped'?action('read_report',{...scope,actor_ids:[...scope.actor_ids,'A']}):input==='Last delta'?action('read_changes',{since:4}):
          input==='Paged delta'?action('read_changes',{since:6}):action('read_report');
       const value=JSON.parse(txt);assert.ok(Buffer.byteLength(txt)<=48*1024);
       if(input==='Incomplete'){assert.equal(value.status,'report_page');assert.ok(value.next_page);}
        if(input==='Scoped'){
-         assert.equal(value.own_units[0].name,lastName);assert.deepEqual(value.unavailable_actor_ids,['missing']);assert.equal(value.snapshot_sequence,2);
-         assert.equal(value.own_units[0].observed_altitude_ft,984.3);assert.equal(value.own_units[0].queued_waypoints,null);
-         assert.deepEqual(value.own_units[0].waypoint_queue,lastUnit.waypoint_queue);
+         const [submarine,aircraft]=value.own_units;
+         assert.equal(aircraft.name,lastName);assert.deepEqual(value.unavailable_actor_ids,['missing']);assert.equal(value.snapshot_sequence,2);
+         assert.equal(aircraft.observed_altitude_ft,984.3);assert.equal(aircraft.queued_waypoints,null);
+         assert.deepEqual(aircraft.waypoint_queue,lastUnit.waypoint_queue);
+         assert.equal(submarine.observed_depth_ft,328.1);assert.deepEqual(submarine.queued_waypoints,fallback);
        }
       if(input==='Delta')assert.equal(value.battlefield_delta.base_snapshot_sequence,1);
       if(input==='Complete'){
@@ -63,7 +68,8 @@ test('direct and nested scoped reads survive a large side picture; only a comple
        }
        if(input==='Last delta'){assert.equal(value.battlefield_delta.base_snapshot_sequence,4);assert.deepEqual(value.battlefield_delta.state_changes,{});}
        if(input==='Paged delta'){
-         assert.equal(value.snapshot_sequence,7);assert.equal(value.status,'report_page');applyEntries(delta,value.entries);
+         assert.equal(value.snapshot_sequence,7);assert.equal(value.base_snapshot_sequence,6);
+         assert.equal(value.status,'report_page');applyEntries(delta,value.entries);
          if(value.next_page)return action('read_report',{page_token:value.next_page});
          assert.equal(delta.battlefield_delta.base_snapshot_sequence,6);
          assert.equal(delta.battlefield_delta.state_changes.patch.units.set['unit-33'].name,lastName);

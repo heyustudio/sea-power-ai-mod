@@ -84,6 +84,16 @@ function missionAreas(areas?:Row){
   return {known:areas.known,reason_code:areas.reason_code,by_id:areas.known?Object.fromEntries(areas.entries.map((a:Row)=>[a.area_id,{
     label:a.label??null,center:{latitude_deg:a.center.latitude_deg,longitude_deg:a.center.longitude_deg},radius_nmi:a.radius_nmi??null,moving:a.moving,completed:a.completed}])):null};
 }
+function fallbackWaypoints(unit:Row){
+  const points=unit.platform_controls?.waypoints??unit.tactical_state?.waypoints;
+  const queue=unit.waypoint_queue;
+  if(points==null||queue?.length!==points.length)return points;
+  const duplicate=points.every((point:Row,index:number)=>{
+    const queued=queue[index].point;
+    return queued!=null&&queued.latitude_deg===point.latitude_deg&&queued.longitude_deg===point.longitude_deg;
+  });
+  return duplicate?undefined:points;
+}
 export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined){return {link_id:snapshot.session_id,simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
   objectives:snapshot.player_objectives?.entries?.map((e:Row)=>({objective_id:e.objective_id,name:e.text_chunks?.join(''),state:e.state,reported_state:reportedObjectiveState(e.state)})),
   mission_reports:snapshot.mission_reports?.map((r:Row)=>({kind:r.kind,text:r.text_chunks.join(''),time:r.time??null,truncated:r.truncated??false}))??null,
@@ -102,7 +112,7 @@ export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined){
       observed_activity:u.platform_controls?.activity??u.tactical_state?.activity??null,activity_target_track_id:u.tactical_state?.activity_target_track_id,
       observed_activity_reason:u.tactical_state?.activity_reason??null,
       active_tasks:u.owned_tasks?.map(reportedReceipt),active_tasks_known:u.owned_tasks_known,active_waypoint:u.platform_controls?.active_waypoint??null,
-       queued_waypoints:u.waypoint_queue==null?(u.platform_controls?.waypoints??u.tactical_state?.waypoints):undefined,
+       queued_waypoints:fallbackWaypoints(u),
        navigation:u.navigation,cancel_own_task:u.cancel_own_task,
       navigation_scope:u.navigation?.availability===2&&u.maximum_waypoints>=1?movementScope(u):null,
       speed_scope:u.speed?.availability===2?movementScope(u):null};return {...r,available_actions:availableActions(u,r)};}),
