@@ -138,6 +138,8 @@ def exclusive(root, name):
         except BlockingIOError:
             if name == 'game':
                 fail('The development game or deployment is already running.')
+            if name == 'publish':
+                fail('A Workshop publisher is already running.')
             fail('The development companion is already in use. Open it from the running game or its existing browser tab.')
         yield
 
@@ -158,7 +160,7 @@ def deploy(root):
     print(f'Development mod updated: {target}')
 
 
-def launch(root, config, external, token):
+def launch(root, config, external, token, publisher=None):
     game = root / 'Sea Power'
     prefix = root / 'compatdata'
     env = {k: v for k, v in os.environ.items() if not k.startswith(('SPAI_', 'COMPANION_', 'STEAM_COMPAT_', 'WINEPREFIX'))}
@@ -204,6 +206,8 @@ def launch(root, config, external, token):
         # Proton's `run` wrapper passes the app through steam.exe, which can
         # reintroduce the real Steam library and shader-cache environment.
         args = [*command, 'runinprefix', str(game/'Sea Power.exe'), *(['--spai-scenario='+token] if token else [])]
+        if publisher is not None:
+            return publisher(args, game, env)
         with (log_file.open('a') if external else nullcontext()) as log:
             with subprocess.Popen(args, cwd=game, env=env, stdout=log, stderr=log) as process:
                 if external:

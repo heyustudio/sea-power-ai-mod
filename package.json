@@ -10,6 +10,7 @@
     "dev:setup": "python3 workshop/development.py setup",
     "dev:deploy": "python3 workshop/development.py deploy",
     "dev:game": "python3 workshop/development.py game",
+    "workshop:publish": "python3 workshop/publish.py",
     "desktop:install": "node --experimental-strip-types companion/host/setup-desktop.ts",
     "copilot:login": "node --experimental-strip-types companion/host/login.ts",
     "copilot:probe": "node --experimental-strip-types companion/host/probe.ts",
