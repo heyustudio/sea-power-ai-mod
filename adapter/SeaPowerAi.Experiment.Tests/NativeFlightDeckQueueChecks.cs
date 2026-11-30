@@ -12,16 +12,16 @@ namespace SeaPowerAi.Experiment.Tests
 
         public static void Run()
         {
-            ForceRecoveryAdmission();
+            RecoveryReceipts();
             var deck=new SeaPower.DeckQueueFixture();var other=new SeaPower.DeckQueueFixture();
-            var plane=new SeaPower.DeckAircraftFixture("plane","Stock aircraft",2,4);
-            for (int i=0;i<40;i++) deck._vehiclesOnBoard.Add(new SeaPower.DeckAircraftFixture("empty-"+i,"Empty type",0));
+            var plane=new SeaPower.VehicleTypeOnBoard("plane","Stock aircraft",2,4);
+            for (int i=0;i<40;i++) deck._vehiclesOnBoard.Add(new SeaPower.VehicleTypeOnBoard("empty-"+i,"Empty type",0));
             deck._vehiclesOnBoard.Add(plane);
             var prepared=new SeaPower.PendingLaunchTask(plane,2,"HandleAwaitSpawnTask");
             var preparing=new SeaPower.PendingLaunchTask(plane,1,"HandleReadyUpTask");
             deck.FlightDeckTasks.Add(prepared);deck.FlightDeckTasks.Add(preparing);
-            var queue=new NativeFlightDeckQueue(Assembly.GetExecutingAssembly(),typeof(SeaPower.DeckQueueFixture),typeof(SeaPower.DeckAircraftFixture),
-                typeof(SeaPower.DeckFitFixture),typeof(SeaPower.DeckSquadronFixture),typeof(SeaPower.DeckLaunchArgs));
+            var queue=new NativeFlightDeckQueue(Assembly.GetExecutingAssembly(),typeof(SeaPower.DeckQueueFixture),typeof(SeaPower.VehicleTypeOnBoard),
+                typeof(SeaPower.Loadout),typeof(SeaPower.Squadron),typeof(SeaPower.LaunchTaskParameters));
             var stock=queue.Standby(deck);
             Check(stock.Length==1 && stock[0].AircraftId=="plane" && stock[0].Count==6 && stock[0].MaxLaunchCount==4,
                 "positive stock precedes the output cap; a launch is limited to one squadron");
@@ -67,23 +67,44 @@ namespace SeaPowerAi.Experiment.Tests
                 deck.FlightDeckTasks.Contains(prepared) && deck.FlightDeckTasks.Count==5,"request acknowledgement is separate from task clearance; unrelated work remains");
         }
 
-        private static void ForceRecoveryAdmission()
+        private static void RecoveryReceipts()
         {
             var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();
-            side._taskforceUnits.Add(new SeaPower.LandUnit());side._taskforceUnits.Add(new SeaPower.Aircraft {_isInFlight=false});
-            side._taskforceUnits.Add(new SeaPower.Vessel());side._taskforceUnits.Add(new SeaPower.Aircraft {_isInFlight=false});
+            var baseUnit=new SeaPower.LandUnit();var blocker=new SeaPower.Aircraft {_isInFlight=false};
+            var carrier=new SeaPower.Vessel();var otherBlocker=new SeaPower.Aircraft {_isInFlight=false};
+            side._taskforceUnits.Add(baseUnit);side._taskforceUnits.Add(blocker);
+            side._taskforceUnits.Add(carrier);side._taskforceUnits.Add(otherBlocker);
+            var launch=new SeaPower.LaunchTask {Vehicle=blocker};
+            var nativeDeck=new SeaPower.DeckQueueFixture();nativeDeck.FlightDeckTasks.Add(launch);
+            baseUnit._obp._flightDeck=nativeDeck;baseUnit._obp._unitRoles.Add(SeaPower.DeckRole.Airfield);
+            var otherNativeDeck=new SeaPower.DeckQueueFixture();otherNativeDeck.FlightDeckTasks.Add(new SeaPower.LaunchTask {Vehicle=otherBlocker});
+            carrier._obp._flightDeck=otherNativeDeck;carrier._obp._unitRoles.Add(SeaPower.DeckRole.Carrier);
             var game=Assembly.GetExecutingAssembly();
             var source=new NativePlayerObservationSource(game,"deck-admission",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode);
             var nav=new NativeSurfaceNavigation(game,source,true);
-            Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,(_,_)=>true),"arm owned-platform fixture");
-            var broker=new SurfaceCommandBroker(nav,new NativeSurfaceEngagement(game,source),controls:new NativePlatformControls(game,source));
-            var row=source.Capture().Observation!;
+            var orders=new NativeCompanionOrders(game,source);
+            Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,orders.CanBootstrap),"arm owned-platform fixture");
+            var broker=new SurfaceCommandBroker(nav,new NativeSurfaceEngagement(game,source),controls:new NativePlatformControls(game,source) {Companion=orders});
+            ObservationEnvelope Capture(long wall)
+            {
+                var observation=source.Capture(wall).Observation!;
+                orders.Project(observation,nav);
+                broker.Retain(observation,wall);
+                return observation;
+            }
+            void ExpectCompletion(byte[] request,long wall,string reason)
+            {
+                Check(broker.Submit(request,wall).Stage==FeedbackStage.Queued && broker.ApplyNext(wall+1),"native application reached for "+reason);
+                Check(broker.TryTakeFeedback(out var result) && result is {Stage:FeedbackStage.Completed,TaskId:null} && result.ReasonCode==reason,
+                    "native request acknowledged without claiming an owned task: "+reason);
+                string? error=ContractValidation.Feedback(ContractJson.Decode<CommandFeedback>(ContractJson.Encode(result!)));
+                Check(error==null,"publisher accepts "+reason+": "+error);
+            }
+            var row=Capture(1000);
             var deck=row.OwnUnits[0];var otherDeck=row.OwnUnits[2];
             string aircraft=row.OwnUnits[1].ActorId,otherAircraft=row.OwnUnits[3].ActorId;
-            var eligible=new[]{aircraft};
-            deck.TacticalState=new UnitTacticalState {NativeActions=new[]{"force_recover_launch"},FlightDeck=new FlightDeckStatus {ForceRecoverableAircraft=eligible}};
-            otherDeck.TacticalState=new UnitTacticalState {NativeActions=new[]{"force_recover_launch"},FlightDeck=new FlightDeckStatus {ForceRecoverableAircraft=new[]{otherAircraft}}};
-            broker.Retain(row,1000);
+            var eligible=deck.TacticalState!.FlightDeck!.ForceRecoverableAircraft!;
+            Check(eligible.Length==1 && eligible[0]==aircraft,"observation advertises the exact grounded aircraft");
             var cmd=SurfaceCommandBrokerChecks.Command(row,"wrong-deck");cmd.Kind=CommandKind.SetPlatformSetting;
             cmd.Waypoints=null;cmd.NavigationPolicy=NavigationPolicy.Unspecified;cmd.SettingId="force-recover-launch";cmd.SettingValue="start";cmd.TargetActorId=aircraft;
             CommandFeedback Submit()=>broker.Submit(ContractJson.Encode(cmd),1001);
@@ -95,9 +116,30 @@ namespace SeaPowerAi.Experiment.Tests
             Check(receipt.Stage==FeedbackStage.Queued,"eligible grounded aircraft reaches the application queue: "+receipt.ReasonCode);
             cmd.CommandId="unlisted-aircraft";cmd.TargetActorId=otherAircraft;
             Check(Submit().Stage==FeedbackStage.Rejected,"mutating the source array cannot authorize another target");
-            row.SnapshotSequence++;deck.TacticalState.FlightDeck.ForceRecoverableAircraft=Array.Empty<string>();broker.Retain(row,1002);
+            launch.CanRecover=false;Capture(1002);
             Check(broker.ApplyNext(1003)&&broker.TryTakeFeedback(out var withdrawn)&&withdrawn!.Stage==FeedbackStage.Rejected&&withdrawn.ReasonCode=="unsupported_action",
-                "latest deck eligibility is rechecked before native execution of the queued order");
+                 "latest deck eligibility is rechecked before native execution of the queued order");
+
+            launch.CanRecover=true;row=Capture(1004);
+            cmd.SourceSnapshotSequence=row.SnapshotSequence;cmd.CommandId="recover-aircraft";cmd.TargetActorId=aircraft;
+            byte[] request=ContractJson.Encode(cmd);
+            ExpectCompletion(request,1005,"native_force_recover_requested_check_observation");
+            Check(nativeDeck.LastRecovered==blocker && otherNativeDeck.LastRecovered==null,"Force Recover applies only to the addressed aircraft");
+            var repeated=broker.Submit(request,1007);
+            Check(repeated.Stage==FeedbackStage.Completed && ContractValidation.Feedback(repeated)==null && !broker.ApplyNext(1008),
+                "retry returns the same valid receipt without applying recovery again");
+            Check(Capture(1009).OwnUnits[0].TacticalState!.FlightDeck!.ForceRecoverableAircraft!.Length==0 && nativeDeck.FlightDeckTasks.Contains(launch),
+                "fresh observation shows eligibility withdrawn while the launch task is still present");
+
+            blocker._isInFlight=true;blocker.HomeBase=baseUnit;
+            cmd.ActorId=aircraft;cmd.TargetActorId=null;
+            cmd.SourceSnapshotSequence=Capture(1010).SnapshotSequence;cmd.CommandId="return-to-base";cmd.SettingId="return-to-base";
+            ExpectCompletion(ContractJson.Encode(cmd),1011,"native_recovery_ordered_not_landed");
+            Check(blocker.CurrentOrder.Value!.OrderType==SeaPower.Order.Type.ReturnToBase && blocker.CurrentOrder.Value.Target==baseUnit,
+                "return to base sets the native order for the home deck");
+            cmd.SourceSnapshotSequence=Capture(1013).SnapshotSequence;cmd.CommandId="cancel-rtb";cmd.SettingId="cancel-rtb";
+            ExpectCompletion(ContractJson.Encode(cmd),1014,"native_rtb_cancel_requested_check_observation");
+            Check(blocker.CurrentOrder.Value.OrderType==SeaPower.Order.Type.None,"Cancel RTB clears the native order");
         }
     }
 }
@@ -109,40 +151,41 @@ namespace SeaPower
         public Guid _uid=Guid.NewGuid();
         public bool launchAllowed,_isCancelled;
         public int _loadoutIndex;
-        public DeckAircraftFixture VehicleType {get;}
+        public VehicleTypeOnBoard VehicleType {get;}
         public int LaunchCount {get;}
         public DeckPhaseFixture _stateMachine;
-        public PendingLaunchTask(DeckAircraftFixture type,int count,string state)
+        public PendingLaunchTask(VehicleTypeOnBoard type,int count,string state)
         {VehicleType=type;LaunchCount=count;_stateMachine=new DeckPhaseFixture {CurrentStateName=state};}
         public void AllowLaunchFunc(object? unused) {if (launchAllowed) throw new Exception("repeat launch");launchAllowed=true;}
     }
     public sealed class LaunchTask : FlightDeckTask { public bool CanRecover=true; }
     public sealed class RecoveryTask : FlightDeckTask {}
     public sealed class DeckPhaseFixture {public string CurrentStateName="";}
-    public sealed class DeckFitFixture {public string DisplayName="ASW";}
-    public sealed class DeckLaunchArgs {public int _vehicleIndex,_squadronIndex,_loadoutIndex,_launchCount;}
-    public sealed class DeckSquadronFixture
+    public enum DeckRole {Airfield,Carrier,CVS,CVL}
+    public sealed class Loadout {public string DisplayName="ASW";}
+    public sealed class LaunchTaskParameters {public int _vehicleIndex,_squadronIndex,_loadoutIndex,_launchCount;}
+    public sealed class Squadron
     {
         public int Numbers;
         public List<string> Callsigns=new List<string>{"Patrol"};
     }
-    public sealed class DeckAircraftFixture
+    public sealed class VehicleTypeOnBoard
     {
         public string _fileName,DisplayName;
         public int Numbers;
-        public List<DeckFitFixture> Loadouts=new List<DeckFitFixture>{new DeckFitFixture()};
-        public List<DeckSquadronFixture> Squadrons=new List<DeckSquadronFixture>();
-        public DeckAircraftFixture(string id,string name,params int[] counts)
-        {_fileName=id;DisplayName=name;foreach (int count in counts) {Numbers+=count;Squadrons.Add(new DeckSquadronFixture {Numbers=count});}}
+        public List<Loadout> Loadouts=new List<Loadout>{new Loadout()};
+        public List<Squadron> Squadrons=new List<Squadron>();
+        public VehicleTypeOnBoard(string id,string name,params int[] counts)
+        {_fileName=id;DisplayName=name;foreach (int count in counts) {Numbers+=count;Squadrons.Add(new Squadron {Numbers=count});}}
     }
     public sealed class DeckQueueFixture
     {
         public List<object> FlightDeckTasks {get;}=new List<object>();
-        public List<DeckAircraftFixture> _vehiclesOnBoard=new List<DeckAircraftFixture>();
+        public List<VehicleTypeOnBoard> _vehiclesOnBoard=new List<VehicleTypeOnBoard>();
         public bool LaunchesDisabled {get;set;}
         public bool LandingInProgress {get;set;}
         public ObjectBase? LastRecovered {get;private set;}
-        public bool CanLaunchVehicle(DeckFitFixture fit,int count)=>count<=4;
+        public bool CanLaunchVehicle(Loadout fit,int count)=>count<=4;
         public bool CanForceRecover(ObjectBase aircraft)=>
             FlightDeckTasks.Find(item=>ReferenceEquals(((FlightDeckTask)item).Vehicle,aircraft)) is LaunchTask {CanRecover:true} or RecoveryTask;
         public bool TryForceRecover(ObjectBase aircraft)
@@ -153,8 +196,8 @@ namespace SeaPower
             LastRecovered=aircraft;
             return true;
         }
-        public PendingLaunchTask createLaunchTask(DeckAircraftFixture vehicle,DeckFitFixture fit,DeckSquadronFixture squadron,string callsign,
-            DeckLaunchArgs parameters,bool launch,float delay)
+        public PendingLaunchTask createLaunchTask(VehicleTypeOnBoard vehicle,Loadout fit,Squadron squadron,string callsign,
+            LaunchTaskParameters parameters,bool launch,float delay)
         {
             if (!launch || !float.IsNaN(delay) || !ReferenceEquals(vehicle,_vehiclesOnBoard[parameters._vehicleIndex]) ||
                 !ReferenceEquals(squadron,vehicle.Squadrons[parameters._squadronIndex]) || !ReferenceEquals(fit,vehicle.Loadouts[parameters._loadoutIndex]))

@@ -210,10 +210,21 @@ public static class ContractChecks
         feedback.TaskId=null;
         Check(ContractValidation.Feedback(feedback)=="missing_task_identity","task identity required after admission");
         feedback.Stage=FeedbackStage.Completed;feedback.MovementOwner=MovementOwner.Unknown;
-        feedback.ReasonCode="native_rtb_cancel_requested_check_observation";
+        feedback.ReasonCode="native_new_order_requested_check_observation";
+        Check(ContractValidation.Feedback(feedback)=="missing_task_identity","a completion without a task needs an explicit command-only receipt");
+        feedback.CommandOnlyCompletion=true;
         Check(ContractValidation.Feedback(Read<CommandFeedback>(Write(feedback)))==null,
-            "publisher feedback validation accepts a taskless RTB cancellation receipt");
+            "a command-only completion survives the codec without listing its reason in the validator");
+        feedback.Stage=FeedbackStage.NativeTaskRunning;
+        Check(ContractValidation.Feedback(feedback)=="invalid_command_only_completion","a command-only receipt cannot report task progress");
+        feedback.Stage=FeedbackStage.Completed;feedback.TaskId="our-task-1";
+        Check(ContractValidation.Feedback(feedback)=="invalid_command_only_completion","a command-only completion cannot carry a task ID");
+        feedback.TaskId=null;feedback.MovementOwner=MovementOwner.NativeRoute;
+        Check(ContractValidation.Feedback(feedback)=="invalid_command_only_completion","a command-only completion cannot claim movement ownership");
+        feedback.MovementOwner=MovementOwner.Unknown;
         feedback.ReasonCode="native_route_partially_replaced";
+        Check(ContractValidation.Feedback(feedback)=="invalid_command_only_completion","a partial replacement cannot declare a command-only completion");
+        feedback.CommandOnlyCompletion=false;
         Check(ContractValidation.Feedback(feedback)=="missing_task_identity","taskless partial replacement cannot report completion");
         feedback.Stage=FeedbackStage.Interrupted;feedback.MovementOwner=MovementOwner.NativeRoute;
         Check(ContractValidation.Feedback(feedback)=="missing_task_identity","taskless partial replacement cannot claim movement ownership");
@@ -276,7 +287,7 @@ public static class ContractChecks
         var commandJson=Write(join);
         Check(Encoding.UTF8.GetByteCount(commandJson)>16384 && ContractValidation.Command(Read<CommandEnvelope>(commandJson),largeSide)==null,
             "large formation command survives the old 16 KiB cutoff and passes exact admission");
-        feedback.Stage=FeedbackStage.Completed;feedback.MovementOwner=MovementOwner.Unknown;
+        feedback.Stage=FeedbackStage.Completed;feedback.MovementOwner=MovementOwner.Unknown;feedback.CommandOnlyCompletion=true;
         feedback.ReasonCode="native_setting_order_returned_check_observation";
         feedback.FormationRouteEffects=Array.ConvertAll(join.TargetFormationRoster,id=>new FormationRouteEffect {ActorId=id,RemovedWaypoints=1});
         var receipt=Read<CommandFeedback>(Write(feedback));

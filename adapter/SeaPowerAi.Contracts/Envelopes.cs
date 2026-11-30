@@ -428,6 +428,8 @@ public sealed class CommandFeedback : StampedMessage
     [DataMember(Name = "command_id", IsRequired = true)] public string CommandId { get; set; } = "";
     [DataMember(Name = "actor_id", IsRequired = true)] public string ActorId { get; set; } = "";
     [DataMember(Name = "task_id", EmitDefaultValue = false)] public string? TaskId { get; set; }
+    // The native call returned without a tracked task; its effects still come from observation.
+    [DataMember(Name = "command_only_completion", EmitDefaultValue = false)] public bool CommandOnlyCompletion { get; set; }
     [DataMember(Name="radio_identification",EmitDefaultValue=false)] public RadioIdentificationResult? RadioIdentification {get;set;}
     [DataMember(Name="radio_identifications",EmitDefaultValue=false)] public RadioIdentificationResult[]? RadioIdentifications {get;set;}
     [DataMember(Name="route_land_intersection",EmitDefaultValue=false)] public RouteLandIntersection? RouteLandIntersection {get;set;}

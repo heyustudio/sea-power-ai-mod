@@ -18,11 +18,11 @@ using Taskforce = SeaPower.Taskforce;
 namespace SeaPowerAi.PlayerBridge;
 
 /// <summary>Player and opposing-side bridge, with opt-in companion controls.</summary>
-[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.14.1")]
+[BepInPlugin("studio.heyu.seapower.ai.surface-bridge","Sea Power AI surface bridge","0.15.0")]
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     // Keep in sync with companion/host/live.ts when changing the live bridge contract.
-    private const string CompanionBridgeRevision="companion-14";
+    private const string CompanionBridgeRevision="companion-15";
     private readonly Stopwatch lifetime=new Stopwatch();
     private readonly ManualResetEvent gameClosing=new ManualResetEvent(false);
     private int commandActors=1;

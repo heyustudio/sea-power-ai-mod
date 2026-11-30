@@ -506,6 +506,9 @@ namespace SeaPower
         public void RestoreSpeedAfterAlignment() {setTelegraph(_previousTelegraphSetting);}
         public void SetSpeedCommand(ref SpeedRequest request) {Speed.CommandSpeedInKnots=request.Value;}
         public BoolValue Emcon {get;}=new BoolValue();
+        public BoolValue CavitationForbidden {get;}=new BoolValue();
+        public LoadoutCapabilities _initialLoadoutCapabilities=new LoadoutCapabilities();
+        public ReferenceValue<SonobuoyMode> SonoDeployState {get;}=new ReferenceValue<SonobuoyMode>();
         public enum WeaponStatus {Tight,Free,Hold}
         public ReferenceValue<WeaponStatus> WeaponState {get;}=new ReferenceValue<WeaponStatus>();
         public WeaponStatus _weaponStatus;
@@ -535,7 +538,7 @@ namespace SeaPower
         public ObjectBase? getHomeBase()=>HomeBase;
         public void setOrder(Order.Type type,ObjectBase? destination,bool display)
         {
-            if (display || type is not (Order.Type.ReturnToBase or Order.Type.Refuel)) throw new Exception("wrong recovery order");
+            if (display || type is not (Order.Type.ReturnToBase or Order.Type.Refuel or Order.Type.None)) throw new Exception("wrong recovery order");
             CurrentOrder.Value!.OrderType=type;CurrentOrder.Value.Target=destination;
         }
         public bool _playerCommandOverride=false;
@@ -588,6 +591,7 @@ namespace SeaPower
     {
         public SubmarineParameters SP {get;}=new SubmarineParameters();
         public bool isSnorkelMastOut()=>SP._snorkelMast?.Raised==true;
+        public void setPresetDepth(int preset,bool display) {}
     }
     public sealed class SubmarineParameters {public SnorkelMastSystem? _snorkelMast;}
     public sealed class SnorkelMastSystem
@@ -596,8 +600,17 @@ namespace SeaPower
         public void Enable(bool feedback)=>Raised=true;
         public void disable(bool feedback)=>Raised=false;
     }
-    public class Aircraft : ObjectBase {public bool _isInFlight=true;public MotionController? Motioncontroller {get;set;}}
-    public sealed class Helicopter : Aircraft {}
+    public sealed class LoadoutCapabilities {public bool _hasSonobuoys;}
+    public enum SonobuoyMode {AboveLayer,BelowLayer,Intermittent}
+    public sealed class AircraftHeightPresets {public float[] _presetAltitudes=Array.Empty<float>();}
+    public class Aircraft : ObjectBase
+    {
+        public bool _isInFlight=true;
+        public MotionController? Motioncontroller {get;set;}
+        public AircraftHeightPresets Ap {get;}=new AircraftHeightPresets();
+        public void setPresetHeight(int preset,bool display) {}
+    }
+    public sealed class Helicopter : Aircraft {public AircraftHeightPresets _hp=new AircraftHeightPresets();}
     public sealed class VirtualAircraftRecovery {public bool Available {get;set;} public bool HasDestination {get;set;}}
     public sealed class Station
     {
@@ -697,7 +710,7 @@ namespace SeaPower
         public object UnityVelocityVector=>Forbidden();public object Velocity=>Forbidden();
     }
     public enum RelationsState {Unknown=0,Hostile=1,Neutral=2,Friendly=3}
-    public sealed class TacticalDoctrineToggleViewModel {public bool ResolvedValue {get;set;}}
+    public sealed class TacticalDoctrineToggleViewModel {public bool ResolvedValue {get;set;} public bool IsSet,Value;}
     public sealed class TacticalDoctrine
     {
         public TacticalDoctrineToggleViewModel ShipsOnWeaponsTightEngageHostileAircraft {get;}=new TacticalDoctrineToggleViewModel();

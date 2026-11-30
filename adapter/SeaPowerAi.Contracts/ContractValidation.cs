@@ -470,6 +470,10 @@ public static class ContractValidation
          }
         if (!Finite(feedback.SimulationSeconds) || feedback.SimulationSeconds < 0 || feedback.Stage == FeedbackStage.Unknown ||
             !Enum.IsDefined(typeof(FeedbackStage), feedback.Stage) || !Enum.IsDefined(typeof(MovementOwner), feedback.MovementOwner)) return "invalid_feedback_state";
+        bool partialRouteReplacement=feedback.ReasonCode=="native_route_partially_replaced";
+        if (feedback.CommandOnlyCompletion && (feedback.Stage!=FeedbackStage.Completed || feedback.TaskId!=null ||
+            feedback.MovementOwner!=MovementOwner.Unknown || feedback.RadioIdentification!=null || feedback.RadioIdentifications!=null ||
+            feedback.WaypointQueue!=null || partialRouteReplacement)) return "invalid_command_only_completion";
         if (feedback.RouteLandIntersection!=null || feedback.ReasonCode=="native_route_crosses_land")
         {
             var land=feedback.RouteLandIntersection;
@@ -493,18 +497,11 @@ public static class ContractValidation
                 if (radio==null || radio.ExtensionData!=null || !Token(radio.TrackId) || !tracks.Add(radio.TrackId) ||
                     radio.Outcome==RadioIdentificationOutcome.Unknown || !Enum.IsDefined(typeof(RadioIdentificationOutcome),radio.Outcome)) return "invalid_radio_batch_result";
         }
-        else if (feedback.Stage is >=FeedbackStage.TaskAdmitted and <=FeedbackStage.Cancelled && feedback.TaskId==null)
+        else if (feedback.Stage is >=FeedbackStage.TaskAdmitted and <=FeedbackStage.Cancelled && feedback.TaskId==null && !feedback.CommandOnlyCompletion)
         {
-            bool taskless=feedback.MovementOwner==MovementOwner.Unknown && (feedback.Stage switch {
-                FeedbackStage.Completed=>feedback.ReasonCode is "native_speed_order_returned_not_motion_proof" or "native_setting_order_returned_check_observation" or
-                    "native_chaff_order_returned_check_observation" or "native_aircraft_launch_queued_not_airborne" or "native_prepared_launch_authorized_not_airborne" or
-                    "native_station_ordered_not_on_station" or "native_recovery_ordered_not_landed" or "native_rtb_cancel_requested_check_observation" or
-                    "native_cease_fire_order_returned_check_observation",
-                // Stock waypoints can be removed even when the new owned route was fully rolled back.
-                FeedbackStage.Interrupted=>feedback.ReasonCode=="native_route_partially_replaced",
-                _=>false
-            });
-            if (!taskless) return "missing_task_identity";
+            // Stock waypoints can be removed even when the new owned route was fully rolled back.
+            if (feedback.Stage!=FeedbackStage.Interrupted || feedback.MovementOwner!=MovementOwner.Unknown ||
+                !partialRouteReplacement) return "missing_task_identity";
         }
         if (feedback.RadioIdentification!=null && feedback.RadioIdentifications!=null) return "invalid_radio_result";
         if (feedback.InterruptionCheck!=null && (feedback.Stage!=FeedbackStage.Interrupted || feedback.RadioIdentification!=null || feedback.RadioIdentifications!=null ||

@@ -429,6 +429,8 @@ namespace SeaPower
     public sealed class ObjectBaseParameters
     {
         public float _maxRangeInKm;
+        public DeckQueueFixture? _flightDeck;
+        public readonly System.Collections.Generic.List<DeckRole> _unitRoles=new System.Collections.Generic.List<DeckRole>();
         public AerialRefuelingEquipment? _aerialRefuelingEquipment;
         public readonly System.Collections.Generic.List<WeaponSystem> _weaponSystems=new System.Collections.Generic.List<WeaponSystem>();
         public readonly System.Collections.Generic.List<WeaponSystemGun> _gunWeapons=new System.Collections.Generic.List<WeaponSystemGun>();

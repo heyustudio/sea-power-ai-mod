@@ -36,4 +36,6 @@ dotnet run --project adapter/SeaPowerAi.Experiment.Tests -c Release --no-build
 
 These checks use authored fixtures and scripted providers. They require neither game binaries nor model credentials. Build the [live plugin](../README.md#connect-the-game-one-time-setup) separately when that boundary changes; a build never installs it. Use the optional installed-build metadata probe described in the [adapter guide](../adapter/README.md) when changing native bindings.
 
+For new native orders, exercise successful application through the broker and validate the encoded completion receipt, as in the [flight-deck fixture](../adapter/SeaPowerAi.Experiment.Tests/NativeFlightDeckQueueChecks.cs). Use the broker's `OrderOutcome` for an immediate native request: a command-only completion acknowledges the call, and a later observation establishes its effect.
+
 [CI](../.github/workflows/ci.yml) runs the offline checks on Ubuntu for qualifying `main` pushes; manual dispatch can add Windows. Docs-only changes need command, link and diff review. For runtime changes consult [performance](PERFORMANCE.md); live checks should answer a specific unresolved question and use the owner's authorization.
