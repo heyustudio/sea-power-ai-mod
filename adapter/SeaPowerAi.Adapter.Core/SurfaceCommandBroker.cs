@@ -102,6 +102,7 @@ public sealed class SurfaceCommandBroker
     private static CommandFeedback Copy(CommandFeedback value)=>new CommandFeedback {SchemaVersion=value.SchemaVersion,SessionId=value.SessionId,
         SceneGeneration=value.SceneGeneration,ObjectiveGeneration=value.ObjectiveGeneration,ExecutionProfileId=value.ExecutionProfileId,
         CommandId=value.CommandId,ActorId=value.ActorId,TaskId=value.TaskId,Stage=value.Stage,ReasonCode=value.ReasonCode,
+        CommandOnlyCompletion=value.CommandOnlyCompletion,
         RadioIdentification=value.RadioIdentification==null ? null : new RadioIdentificationResult {TrackId=value.RadioIdentification.TrackId,Outcome=value.RadioIdentification.Outcome},
          RadioIdentifications=value.RadioIdentifications==null ? null : Array.ConvertAll(value.RadioIdentifications,r=>new RadioIdentificationResult {TrackId=r.TrackId,Outcome=r.Outcome}),
           WaypointQueue=value.WaypointQueue==null?null:Array.ConvertAll(value.WaypointQueue,w=>new QueuedWaypoint {LegId=w.LegId,Kind=w.Kind,Source=w.Source,Started=w.Started,
@@ -216,6 +217,13 @@ public sealed class SurfaceCommandBroker
             ExecutionProfileId=command.ExecutionProfileId,CommandId=command.CommandId,ActorId=command.ActorId,TaskId=task,Stage=stage,
             ReasonCode=reason,SimulationSeconds=simulation,MovementOwner=MovementOwner.Unknown};
 
+    private static CommandFeedback OrderOutcome(CommandEnvelope command,bool accepted,string reason,double simulation,string? releasedTask=null)
+    {
+        var result=Outcome(command,accepted ? FeedbackStage.Completed : FeedbackStage.Rejected,reason,simulation,releasedTask);
+        result.CommandOnlyCompletion=accepted && releasedTask==null;
+        return result;
+    }
+
     // Malformed payloads have no safe command identity to acknowledge: terminate the channel.
     public CommandFeedback Submit(byte[] payload,long nowMs)
     {
@@ -291,7 +299,7 @@ public sealed class SurfaceCommandBroker
             else if (command.Kind==CommandKind.SetPlatformSetting && command.SettingId is "cease-fire" or "formation-cease-fire")
             {
                 bool ok=native.TryCeaseFire(command,out string reason);
-                result=Outcome(command,ok?FeedbackStage.Completed:FeedbackStage.Rejected,reason,simulation);
+                result=OrderOutcome(command,ok,reason,simulation);
             }
             else if (command.Kind==CommandKind.SetPlatformSetting && command.SettingId is "formation-mode" or "detach-formation" or "disband-formation" or "join-formation" or "merge-formation" or "formation-station" or "formation-reform")
             {
@@ -300,12 +308,12 @@ public sealed class SurfaceCommandBroker
             else if(command.Kind==CommandKind.SetPlatformSetting&&command.SettingId=="refuel-aircraft")
             {
                 bool ok=native.TryRefuel(command.SceneGeneration,command.ActorId,command.TargetActorId!,out string reason);
-                result=Outcome(command,ok?FeedbackStage.Completed:FeedbackStage.Rejected,reason,simulation);
+                result=OrderOutcome(command,ok,reason,simulation);
             }
             else if (command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="return-to-station" && controls!=null)
             {
                 bool applied=native.TryReturnToStation(command,out string reason,out string? released);
-                result=Outcome(command,applied ? FeedbackStage.Completed : FeedbackStage.Rejected,reason,simulation,released);
+                result=OrderOutcome(command,applied,reason,simulation,released);
                 if (released!=null) lock (gate)
                 {
                     if (activeNavigations.TryGetValue(command.ActorId,out var active))
@@ -317,7 +325,7 @@ public sealed class SurfaceCommandBroker
             {
                 string reason="native_speed_scope_unavailable";
                 bool applied=(command.Kind!=CommandKind.SetSpeed || native.CheckSpeedScope(command)) && controls.TryApply(command,out reason);
-                result=Outcome(command,applied ? FeedbackStage.Completed : FeedbackStage.Rejected,reason,simulation);
+                result=OrderOutcome(command,applied,reason,simulation);
             }
             else if (command.Kind==CommandKind.Navigate)
             {
@@ -353,9 +361,12 @@ public sealed class SurfaceCommandBroker
             {
                 bool admitted=engagement.TryStart(command.SceneGeneration,command.ActorId,command.TrackId,command.WeaponId,command.Rounds!.Value,
                     out string task,out string reason,command.Waypoints?[0]);
-                result=Outcome(command,admitted ? task.Length==0 ? FeedbackStage.Completed : FeedbackStage.TaskAdmitted : task.Length>0 ? FeedbackStage.Interrupted : FeedbackStage.Rejected,
-                    reason,simulation,task.Length==0 ? null : task);
-                if (task.Length>0) lock (gate) activeEngagements[command.ActorId]=entry;
+                if (task.Length==0) result=OrderOutcome(command,admitted,reason,simulation);
+                else
+                {
+                    result=Outcome(command,admitted ? FeedbackStage.TaskAdmitted : FeedbackStage.Interrupted,reason,simulation,task);
+                    lock (gate) activeEngagements[command.ActorId]=entry;
+                }
             }
             else if (command.Kind==CommandKind.RadioIdentify && radio!=null)
             {
@@ -444,7 +455,7 @@ public sealed class SurfaceCommandBroker
             if(removed>0 || displaced!=null)effects.Add(new FormationRouteEffect {
                 ActorId=prior.Actor,RemovedWaypoints=removed>0?removed:(int?)null,DisplacedRouteId=displaced});
         }
-        var result=Outcome(command,ok?FeedbackStage.Completed:FeedbackStage.Rejected,reason,simulation);
+        var result=OrderOutcome(command,ok,reason,simulation);
         if(effects.Count>0)result.FormationRouteEffects=effects.ToArray();
         return result;
     }

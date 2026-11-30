@@ -53,7 +53,8 @@ test('Theater cancels an exact pending launch or Force Recovers one eligible air
     }));
     const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.thread==='Theater'&&l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
     theater=await openTheater(live,dir,models,defaults,live.state.session!);await theater.send('Check the pending requests.','cancel-fixture');
-    const ack=(cmd:Row,reason_code:string)=>bridge.receipt({session_id:link,scene_generation:1,command_id:cmd.command_id,actor_id:cmd.actor_id,simulation_s:cmd.source_snapshot_sequence,stage:8,reason_code});
+    const ack=(cmd:Row,reason_code:string)=>bridge.receipt({session_id:link,scene_generation:1,command_id:cmd.command_id,actor_id:cmd.actor_id,
+      simulation_s:cmd.source_snapshot_sequence,stage:8,command_only_completion:true,reason_code});
     const auth=await bridge.command();assert.deepEqual([auth.actor_id,auth.kind,auth.setting_id,auth.setting_value],[deck,7,'launch-prepared-aircraft',prepared]);await ack(auth,'native_prepared_launch_authorized_not_airborne');
     const abort=await bridge.command();assert.deepEqual([abort.actor_id,abort.kind,abort.setting_id,abort.setting_value,abort.source_snapshot_sequence],[deck,7,'cancel-launch',owned,4]);
     await ack(abort,'native_setting_order_returned_check_observation');
