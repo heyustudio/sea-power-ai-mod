@@ -8,7 +8,7 @@ import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-test('companion restart replaces the backend on the same port; stop exits it', {skip:!process.execve,timeout:10000},async t=>{
+test('companion restart replaces the backend on the same port; stop exits it', {skip:process.platform==='win32'||!process.execve,timeout:10000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-lifecycle-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const script=fileURLToPath(new URL('../host/server.ts',import.meta.url));

@@ -16,7 +16,7 @@ import { connectFixtureOffer, fixtureReady, fixtureRendezvous } from './fixture-
 async function withHost(dir:string,check:(origin:string)=>Promise<void>){
     const script=fileURLToPath(new URL('../host/server.ts',import.meta.url));
     const child=spawn(process.execPath,['--experimental-strip-types',script],{
-      env:{...process.env,COPILOT_GITHUB_TOKEN:undefined,COMPANION_DATA_DIR:dir,SEA_POWER_GAME_DIR:join(dir,'game'),XDG_CONFIG_HOME:dir,COMPANION_PORT:'0'},
+      env:{...process.env,COPILOT_GITHUB_TOKEN:undefined,COMPANION_DATA_DIR:dir,COMPANION_CONFIG_DIR:join(dir,'config'),SEA_POWER_GAME_DIR:join(dir,'game'),XDG_CONFIG_HOME:dir,COMPANION_PORT:'0'},
       stdio:['ignore','pipe','inherit'],
     });
     const exit=once(child,'exit'),log=createInterface({input:child.stdout});

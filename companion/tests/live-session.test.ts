@@ -80,6 +80,23 @@ test('a prepared opponent only takes a bridge offer from its own scenario ticket
   live.cancelOpponentLaunch(launch);assert.equal(live.playEnabled,false);assert.equal(live.snapshot,undefined);
 });
 
+test('unloading after an opponent disconnect retires its orders before the next mission', {timeout:5000}, async t=>{
+  const game=await mkdtemp(join(tmpdir(),'sp-opponent-unload-')),parent=fixtureRendezvous(game),dir=join(parent,'opponent');
+  const side=new LiveSession(game,game,()=>parent);
+  t.after(async()=>{await side.close();await rm(game,{recursive:true,force:true});});
+  await mkdir(dir,{recursive:true});await writeFile(join(parent,'preview'),'briefing\nFirst\n\n');
+  const ticket='a'.repeat(32);await fixtureReady(dir,ticket);
+  assert.ok(side.configureOpponent(true,'First mission only'));assert.ok(await side.scan());
+  const peer=await connectFixtureOffer(side,dir,ticket,{role:2});
+  await peer.observation({session_id:'red',scene_generation:1,execution_profile_id:'fixture-profile',snapshot_sequence:1,
+    simulation_s:1,simulation_rate:1,contacts:[],own_units:[]});
+  const disconnected=once(side,'state');peer.socket.destroy();await disconnected;
+  assert.equal(side.state.briefing,'First mission only','a transport break is not a mission end');
+  await writeFile(join(parent,'preview'),'mission-ended\n\n\n');await side.scan();
+  assert.equal(side.playEnabled,false);assert.equal(side.state.briefing,'');
+  side.setPreparedOpening('Next mission only');assert.equal(side.state.briefing,'Next mission only');
+});
+
 test('the player bridge receives independent commander and auto-exit settings at attach and while paused',{timeout:5000},async t=>{
   const game=await mkdtemp(join(tmpdir(),'sp-briefing-mode-')),live=new LiveSession(game,game);
   t.after(async()=>{await live.close();await rm(game,{recursive:true,force:true});});
@@ -99,7 +116,7 @@ test('one game keeps player and opposing channels, briefs, orders and suspension
   await writeFile(join(parent,'preview'),'briefing\nFixture\nPlayer orders only\n');
   await mkdir(rendezvous);await fixtureReady(rendezvous,ticket);
   assert.equal(await red.scan(),false,'the default makes no offer for the opposing side');
-  assert.equal(red.configureOpponent(true,' '),false);
+  assert.equal(red.configureOpponent(true,' '),true,'no custom briefing is required');
   assert.equal(red.configureOpponent(true,'Opposing orders only'),true);
   assert.equal(red.configureOpponent(false,''),true);
   assert.equal(await red.scan(),false,'disarming before attachment does not claim the opposing side');

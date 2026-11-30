@@ -10,6 +10,7 @@ internal sealed class OpponentAssignmentLease
     private readonly Harmony harmony=new Harmony("SeaPowerAi.PlayerBridge.OpponentAssignment");
     private static Taskforce? controlled;
     private bool installed;
+    public bool Installed=>installed;
 
     public void Start()
     {

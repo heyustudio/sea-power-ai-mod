@@ -157,12 +157,13 @@ function Workspace(props:{onStop:()=>void}){
     }catch{setOpponentError('Could not change opposing commander mode.');}finally{setOpponentBusy(false);}
   }
   const [canLaunchGame,setCanLaunchGame]=createSignal(false),[launching,setLaunching]=createSignal(false);
+  const [captureEnabled,setCaptureEnabled]=createSignal(true),[workshop,setWorkshop]=createSignal(false);
   const [launchResult,setLaunchResult]=createSignal<{text:string;error?:boolean}>();
   const [scenarioLaunch,setScenarioLaunch]=createSignal<ScenarioLaunchState>();
   const [browsingScenarios,setBrowsingScenarios]=createSignal(false);
   const pendingLaunch=()=>scenarioLaunch()?.phase==='starting'||scenarioLaunch()?.phase==='loading';
   const chooseBeforeGame=()=>!native()&&(live().phase==='waiting'||disconnected()&&!live().bridgeDetected);
-  const showSetup=()=>page()==='live'&&!streamDown()&&(browsingScenarios()||!native()&&(pendingLaunch()||chooseBeforeGame()));
+  const showSetup=()=>page()==='live'&&!workshop()&&!streamDown()&&(browsingScenarios()||!native()&&(pendingLaunch()||chooseBeforeGame()));
   async function launchGame(scenario?:string,against=false){
     setLaunching(true);setLaunchResult();
     try{
@@ -247,11 +248,14 @@ function Workspace(props:{onStop:()=>void}){
     setOpponent(state);
   }
   onMount(async()=>{
+    if(location.hash==='#replays')navigate('replays');
+    if(['#commanders','#providers','#profiles'].includes(location.hash))navigate('commanders');
     narrow.addEventListener('change',adaptLayout);
     window.addEventListener('keydown',exitFull);
     const refreshLibrary=()=>{if(page()==='replays'&&!match())void updateRecordings();};
     events=new EventSource('/api/events');events.addEventListener('state',e=>{const state:LiveState=JSON.parse(e.data);batch(()=>{liveState(state);if(state.phase!=='paused'&&state.phase!=='live')clearLivePicture();});refreshLibrary();});
     events.addEventListener('recordings',refreshLibrary);
+    events.addEventListener('capture_mode',e=>{const state=JSON.parse(e.data);setCaptureEnabled(state.enabled);setWorkshop(state.workshop);});
     events.addEventListener('snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{liveState(state);setNative(snapshot);setLiveMotions(motions);setLiveLosses(losses??[]);});});
     events.addEventListener('chat_history',e=>{
       setChat(lines=>mergeChatHistory(lines.filter(l=>l.event!=='agent_partial'),JSON.parse(e.data)));
@@ -361,11 +365,11 @@ function Workspace(props:{onStop:()=>void}){
   function togglePlaying(){if(!playing()&&time()>=end())setTime(start());setPlaying(!playing());}
   const playbackReady=()=>indexed()&&end()>start();
   const stepLabel=(dir:string)=>`${dir} ${speed()} ${speed()===1?'second':'seconds'}`;
-  const playerControl=()=><LiveToggle control="player" pressed={playEnabled()} disabled={streamDown()||savingPlay()} onToggle={setPlay}/>;
-  const cinemaControl=()=><LiveToggle control="cinematic" pressed={film()?.enabled} disabled={savingFilm()||streamDown()} title="Cinematic mode follows the player side" onToggle={filmPreference}/>;
-  const snapshotsControl=()=><LiveToggle control="snapshots" pressed={saveSnapshots()} disabled={savingSnapshots()||streamDown()}
+   const playerControl=()=><LiveToggle control="player" pressed={captureEnabled()&&playEnabled()} disabled={!captureEnabled()||streamDown()||savingPlay()} onToggle={setPlay}/>;
+   const cinemaControl=()=><LiveToggle control="cinematic" pressed={captureEnabled()&&film()?.enabled} disabled={!captureEnabled()||savingFilm()||streamDown()} title="Cinematic mode follows the player side" onToggle={filmPreference}/>;
+   const snapshotsControl=()=><LiveToggle control="snapshots" pressed={captureEnabled()&&saveSnapshots()} disabled={!captureEnabled()||savingSnapshots()||streamDown()}
     title="Save side-specific battlefield picture for replay (~300 MB/hr per recorded side)" onToggle={snapshotPreference}/>;
-  const opponentControl=()=><LiveToggle control="opponent" pressed={opponentEnabled()} disabled={streamDown()||opponentBusy()}
+   const opponentControl=()=><LiveToggle control="opponent" pressed={captureEnabled()&&opponentEnabled()} disabled={!captureEnabled()||streamDown()||opponentBusy()}
     onToggle={enabled=>{if(enabled&&!opponent().briefing){setOpponentError('');setEditingOpponent(v=>!v);}else void setOpponentPlay(enabled);}}/>;
   return <main style={{'--player-ink':sideColors.player,'--opponent-ink':sideColors.opponent}} classList={{'map-fullscreen':mapFull(),'opponent-view':activeSide()==='opponent'}}><header class="topbar"><strong class="app-brand"><i class="app-icon" aria-hidden="true"/><span>SEA POWER COMMANDER</span></strong>
     <nav aria-label="Workspace"><For each={pages}>{([key,label])=><button aria-current={page()===key?'page':undefined} classList={{active:page()===key}} onClick={()=>navigate(key)}>{label}</button>}</For></nav>
@@ -377,7 +381,7 @@ function Workspace(props:{onStop:()=>void}){
        <span class="phase" role="status" classList={{'phase-live':!streamDown()&&live().phase==='live','phase-held':streamDown()||['paused','disconnected'].includes(live().phase)}}>{streamIssue()||(reconnecting()&&disconnected()?'Reconnecting':phaseLabel[live().phase])}</span></Show>
        <Show when={!referencePage()&&!showSetup()&&replayHasPicture()}><IconButton class="map-toggle" controls="mission-map" label="Show map" pressed={mapShown()} onClick={toggleMap}><HugeiconsIcon icon={MapIcon} aria-hidden="true"/></IconButton></Show>
       <Show when={!streamDown()&&disconnected()&&(reconnectAvailable()||reconnecting())}><button type="button" class="primary" disabled={reconnecting()} title="Connect to the running Sea Power game" onClick={()=>void reconnect()}>{reconnecting()?'Connecting…':'Connect'}</button></Show>
-      <CompanionMenu autoExit={streamDown()?undefined:autoExit()} onStop={props.onStop}/></div>
+       <CompanionMenu autoExit={streamDown()?undefined:autoExit()} gameManaged={workshop()} onStop={props.onStop}/></div>
     <Show when={!streamDown()&&reconnectError()}><p class="companion-notice" role="alert">{reconnectError()}</p></Show>
   </header>
    <section class="desk" classList={{'chat-only':!showMap()}} style={{'--feed-width':feedWidth()===undefined?undefined:`${feedWidth()}%`}}><div class="ocean" id="mission-map" hidden={!showMap()}>
@@ -399,16 +403,17 @@ function Workspace(props:{onStop:()=>void}){
     <Show when={showSetup()} fallback={<>
      <section class="session-bar" aria-label="Game session">
           <div class="session-heading">
-             <div class="mission-title"><IconButton label="Back to scenario selection" onClick={()=>{setMapFull(false);setBrowsingScenarios(true);}}><HugeiconsIcon icon={ArrowLeft01Icon} aria-hidden="true"/></IconButton><h1 title={liveTitle()}>{liveTitle()}</h1></div>
+              <div class="mission-title"><Show when={!workshop()}><IconButton label="Back to scenario selection" onClick={()=>{setMapFull(false);setBrowsingScenarios(true);}}><HugeiconsIcon icon={ArrowLeft01Icon} aria-hidden="true"/></IconButton></Show><h1 title={liveTitle()}>{liveTitle()}</h1></div>
              <SideTabs opposing={viewOpponent()} onChoose={viewOpponent()||opponent().briefing||opponentSnapshot()?chooseSide:undefined}/>
           </div>
-          <div class="session-controls">
+           <div class="session-controls">
+              <Show when={!captureEnabled()}><p>Enable Commander in Sea Power before starting the mission.</p></Show>
              <div class="live-toggles" role="group" aria-label="Live controls">{playerControl()}{opponentControl()}{cinemaControl()}{snapshotsControl()}</div>
           </div>
            <Show when={editingOpponent()&&!opponent().briefing}><form class="opponent-controls side-opponent" onSubmit={e=>{e.preventDefault();void setOpponentPlay(true);}}>
-            <label for="opposing-orders">Opposing orders</label><textarea id="opposing-orders" rows={2} maxLength={4000} value={opponentBrief()}
+             <label for="opposing-orders">Opposing orders (optional)</label><textarea id="opposing-orders" rows={2} maxLength={4000} value={opponentBrief()}
               placeholder="Give the opposing commander its objective and limits." onInput={e=>setOpponentBrief(e.currentTarget.value)}/>
-             <div><button type="button" onClick={()=>setEditingOpponent(false)}>Cancel</button><button type="submit" class="primary" disabled={opponentBusy()||streamDown()||!opponentBrief().trim()}>Enable Opponent commanders</button></div>
+              <div><button type="button" onClick={()=>setEditingOpponent(false)}>Cancel</button><button type="submit" class="primary" disabled={opponentBusy()||streamDown()}>Enable Opponent commanders</button></div>
           </form></Show>
            <Show when={playError()||opponentError()||filmError()||snapshotsError()}><p class="inline-error" role="alert">{playError()||opponentError()||filmError()||snapshotsError()}</p></Show>
         <Show when={scenarioLaunch()?.error&&!native()}><p class="inline-error" role="alert">{scenarioLaunch()?.error}</p></Show>

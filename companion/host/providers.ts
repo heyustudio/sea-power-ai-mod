@@ -1,4 +1,4 @@
-import { homedir } from 'node:os';
+import {configDirectory,encodePrivate,readPrivate} from './private-config.ts';
 import { join } from 'node:path';
 import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -7,7 +7,7 @@ import { getSupportedThinkingLevels,type Models } from '@earendil-works/pi-ai/mo
 import type {Credential, CredentialStore} from '@earendil-works/pi-ai';
 import {roleName,activeRoles,sideName,type AuthMethod,type CommanderSide,type MatchSettings,type ProviderChoice} from '../shared/settings.ts';
 
-export const configDirectory=()=>join(process.env.XDG_CONFIG_HOME || join(homedir(),'.config'),'sea-power-companion');
+export {configDirectory};
 export async function installationId(directory=configDirectory()){
   const path=join(directory,'installation-id');
   try{return await readFile(path,'utf8');}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
@@ -22,13 +22,13 @@ export function companionModels(directory=configDirectory()) {
     return join(directory,id==='github-copilot'?'copilot.json':`provider-${id}.json`);
   }
   async function read(id:string):Promise<Credential|undefined> {
-    try{return JSON.parse(await readFile(file(id),'utf8'));}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return undefined;throw Error('Provider credential store unavailable');}
+    try{return await readPrivate(file(id));}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return undefined;throw Error('Provider credential store unavailable');}
   }
   async function serial<T>(fn:()=>Promise<T>){const op=tail.then(fn);tail=op.then(()=>{},()=>{});return op;}
   const credentials:CredentialStore={read,async list(){const rows=await Promise.all(models.getProviders().map(async p=>{const c=await read(p.id);return c&&{providerId:p.id,type:c.type};}));return rows.filter(x=>x!==undefined);},
     modify:(id,fn,opts)=>serial(async()=>{opts?.signal?.throwIfAborted();const before=await read(id),after=await fn(before);if(!after)return before;
       await mkdir(directory,{recursive:true,mode:0o700});const tmp=join(directory,randomUUID()+'.tmp');const h=await open(tmp,'wx',0o600);
-      try{try{await h.writeFile(JSON.stringify(after));await h.sync();}finally{await h.close();}await rename(tmp,file(id));}finally{await rm(tmp,{force:true});}return after;}),
+      try{try{await h.writeFile(await encodePrivate(after));await h.sync();}finally{await h.close();}await rename(tmp,file(id));}finally{await rm(tmp,{force:true});}return after;}),
     delete:id=>serial(()=>rm(file(id),{force:true}))};
   const models=builtinModels({credentials});return models;
 }

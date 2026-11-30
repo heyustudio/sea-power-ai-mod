@@ -33,6 +33,15 @@ export class ScenarioCatalog{
   private cache?:{until:number;entries:Promise<Map<string,Entry>>};
   private readonly game:string;private readonly briefs:Readonly<Record<string,OpposingBrief>>;
   constructor(game:string,briefs=opposingBriefs){this.game=game;this.briefs=briefs;}
+  async opposingOrdersForFile(file:string){
+    // Only the declared stock file can select a prepared brief. A Workshop mod
+    // with an identical basename (or a modified campaign mission) gets none.
+    const root=await realpath(stockRoot(this.game)).catch(()=>undefined);
+    if(!root)return;
+    const path=resolve(file),rel=relative(root,path).split(sep).join('/');
+    const brief=this.briefs[rel];if(!brief)return;
+    return approvedOrders(brief,await boundedBytes(root,path,missionLimit));
+  }
   private entries(){if(!this.cache||this.cache.until<Date.now())this.cache={until:Date.now()+15000,entries:this.scan()};return this.cache.entries;}
   private async scan(){
     const found=new Map<string,Entry>();let root;try{root=await realpath(stockRoot(this.game));}catch{return found;}
@@ -59,16 +68,21 @@ export class ScenarioCatalog{
       }
     };await walk(top,0,'');return found;
   }
-  async list(opponent=false):Promise<Scenario[]>{return [...(await this.entries()).values()].filter(s=>opponent?!!s.opposingOrders:s.stockVisible)
+  async list(opponent=false):Promise<Scenario[]>{return [...(await this.entries()).values()].filter(s=>s.stockVisible||opponent&&!!s.opposingOrders)
     .map(({id,title,group,description})=>({id,title,group,description}));}
   async get(id:string,opponent=false){
     if(!/^[a-f0-9]{24}$/.test(id))return;
     const entry=(await this.entries()).get(id);if(!entry)return;
     if(!opponent)return entry.stockVisible?entry:undefined;
-    if(!entry.opposingOrders)return;
+    if(!entry.opposingOrders)return entry.stockVisible?entry:undefined;
     // A cached picker entry is not authority to launch a file changed on disk.
     const root=await realpath(stockRoot(this.game)).catch(()=>undefined);
     if(root&&approvedOrders(this.briefs[entry.relative],await boundedBytes(root,resolve(root,entry.relative),missionLimit)))return entry;
+    // The fallback is an ordinary visible mission, not a stale cached entry:
+    // a replacement can have a different briefing, be hidden, or be gone.
+    this.cache=undefined;
+    const updated=(await this.entries()).get(id);
+    if(updated?.stockVisible)return updated;
   }
   async brief(id:string,opponent=false):Promise<ScenarioBriefing|undefined>{const s=await this.get(id,opponent);if(!s)return;return {id,title:s.title,group:s.group,description:s.description,briefing:await briefingPane(this.game,s.relative)||s.opening};}
 }

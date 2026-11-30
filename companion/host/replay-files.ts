@@ -133,6 +133,9 @@ export async function compactRecording(file:string,isRecording:()=>boolean){
     },createWriteStream(temp,{flags:'wx',mode:0o600}));
     const output=await open(temp,'r+');
     try{await output.utimes(info.atimeMs/1000,info.mtimeMs/1000);await output.sync();}finally{await output.close();}
+    // Windows cannot replace the destination while this reader holds it open.
+    // Recheck identity, writer and timestamps after closing, immediately before rename.
+    await fd.close();
     const current=lstatSync(file,{throwIfNoEntry:false});
     if(!isRecording()&&current?.ino===info.ino&&current.dev===info.dev&&current.size===info.size&&current.mtimeMs===info.mtimeMs)renameSync(temp,file);
   }finally{await fd.close();await rm(temp,{force:true});}

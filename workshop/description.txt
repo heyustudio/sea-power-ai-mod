@@ -1,0 +1,11 @@
+Sea Power Commander — Windows x64
+
+Let an AI command either side, watch the cinematic camera, or keep a recording of your mission. The required mod loader is Keel. If this is your first Keel mod, follow the one-time setup on Keel’s Workshop page. Enable Keel and Commander in the Mods menu, then restart Sea Power. No separate companion installer or system Node installation is needed.
+
+Open Commander on the main menu to configure providers and profiles. Before loading a mission, turn on Enable Commander to use live features. Select Player AI, Opponent AI, Cinematic camera and Save snapshots independently. The native Play button starts the mission. Use the pause menu to change controls or open the companion’s replay library. Leave Enable Commander off to play without Commander capture.
+
+This item includes a local Node.js host. Opening settings or replays starts it; its browser interface listens on this computer only. It stops with the game. AI sends side-specific game reports and your instructions to your selected model provider, which may charge for use. A compatible local endpoint is also supported. No account is needed for camera or replay. Snapshots off retains the commander transcript when the mission finishes. Tacview recording is controlled separately by Sea Power.
+
+Supported game baseline: 0.9.3 / build 261116. Restart after Workshop updates. Disabling or unsubscribing leaves your local profiles and recordings in %LOCALAPPDATA%\Sea Power Commander.
+
+Unofficial community mod. Captain Hat by icon 54 (Noun Project), CC BY 3.0, reframed and recolored: https://thenounproject.com/icon/captain-hat-2062091/ · https://creativecommons.org/licenses/by/3.0/ . NTDS Icons by Peter Ellis Jones (SIL OFL 1.1); Natural Earth public domain chart data. Additional credits and licenses accompany the package.

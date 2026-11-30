@@ -1,8 +1,15 @@
 # Sea Power Commander
 
-A local companion for *Sea Power: Naval Combat in the Missile Age*. Let an AI commander play your side, play against it, or watch two AI commanders in one battle. Send instructions or review a recording. **Replays work without Sea Power or a model account.** Live play currently supports Linux with Steam and Proton.
+A local companion for *Sea Power: Naval Combat in the Missile Age*. Let an AI commander play your side, play against it, or watch two AI commanders in one battle. Send instructions or review a recording. Replays do not require a model account.
 
-## Start the companion
+## Play on Windows (Workshop build)
+
+1. Subscribe to [Sea Power Commander](https://steamcommunity.com/sharedfiles/filedetails/?id=3848399147) (currently a friends-only beta) and [R.A.T.S. Keel](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459). Complete [Keel’s one-time Windows setup](https://github.com/SEARATS/RatsSeaPowerKeel/blob/v0.8.0/docs/install.md), enable both items in Sea Power’s Mods menu, and restart. Commander includes its Windows runtime and browser UI. No other installer or launch options are needed.
+2. In the main menu choose **Commander → Configure providers & profiles…** for model setup. AI sends its side’s reports and your instructions to the provider you select; hosted providers may charge for use. You can record or use the camera without connecting a model.
+3. Before starting a mission, open **Commander** and turn on **Enable Commander**. With it off there is no Commander snapshot capture or recording. Choose **Player AI**, **Opponent AI**, **Cinematic camera** or **Save snapshots** independently. Opposing orders are optional. Choose a saved profile or Lite mode for either side. At the opening briefing, review the choices and press **Play** yourself.
+4. Open **Commander** from the pause menu to change the AI or camera during play. Suspending AI leaves existing orders in place. **Open Replays** opens the local library in your browser and also works with capture off. Closing the tab leaves the host running; exiting the game stops it. Settings and recordings are stored under `%LOCALAPPDATA%\Sea Power Commander`, outside the Workshop item. To remove the mod, disable it, exit and unsubscribe; keep Keel if other mods use it.
+
+## Start the companion from source (Linux/Proton development)
 
 Install Node.js **22.19 or later** and npm. From the repository root:
 
@@ -34,13 +41,13 @@ Open the local URL printed in the terminal (normally <http://127.0.0.1:34731/>).
 
 With Sea Power closed, open **Play**, choose a stock scenario, and select **Launch scenario**. Use **Open game menu** if you prefer to choose the mission in-game. For a custom Steam library, start the companion with `SEA_POWER_GAME_DIR` set.
 
-With **Player commanders** on, the companion gives you 30 seconds to read the opening briefing or an informational mission popup, then acknowledges it and continues play. You can dismiss it sooner. Manual pauses and menus stay under your control. With **Player commanders** off, press **Play** on the opening briefing yourself.
+Press **Play** on the opening briefing when ready, regardless of which commanders are enabled. With **Player commanders** on, later informational mission popups can still be acknowledged automatically after 30 seconds. Manual pauses and menus stay under your control.
 
 For unattended runs, turn on **⋯ → Auto-exit on completion** in the companion header. After victory or defeat, Sea Power finishes the debrief and quits; the companion stays running and the recording is available in **Replays**. The setting is remembered and works with the browser tab closed. It’s off by default, so you can normally choose **Continue** to keep playing and recording the same match.
 
-Turn on **Opponent commanders** in the scenario picker to see stock missions with prepared opposing orders. Turn off **Player commanders** to play against the AI, or leave it on to watch both commanders. No opposing orders need to be typed for these missions. The normal stock list is unchanged when the filter is off, and Sea Power still decides the result.
+Turn on **Opponent commanders** in the scenario picker to play against the AI, or enable both sides to watch them play. An exact match to a prepared stock mission supplies its opposing orders. Otherwise the opponent uses its own picture, existing assignments, and messages released to its side. Sea Power decides the result.
 
-In **Play**, select **Player** or **Opponent** to see that side's map and message its Theater. The opposing commander does not inherit the player's objectives or warnings. For a custom mission such as [Northlight Passage](scenarios/README.md), choose **Open game menu**, turn on **Opponent commanders**, and enter its orders before starting the mission in Sea Power.
+In **Play**, select **Player** or **Opponent** to see that side's map and message its Theater. The opposing commander does not inherit the player's objectives or warnings. For a custom mission such as [Northlight Passage](scenarios/README.md), choose **Open game menu**; you may enter opposing orders before starting the mission in Sea Power.
 
 Turn either commander off to suspend its turns without canceling orders already sent. Its attached map and recording continue, and re-enabling it reviews the current picture. Suspending the opponent does not hand its assignments back to the stock commander. Opposing orders are set per mission; enable the opponent before starting if it needs the opening trigger messages.
 
@@ -84,4 +91,4 @@ Turn on **Play → Cinematic** to give the director control of the in-game 3D ca
 
 ## Credits
 
-[Captain Hat by icon 54](https://thenounproject.com/browse/icons/term/captain-hat/), Noun Project, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/); reframed and recolored for the app. [NTDS Icons attribution and license](companion/web/public/fonts/ntds/SOURCE.txt). This private hobby project has no public distribution license and is unaffiliated with Triassic Games or MicroProse.
+[Captain Hat by icon 54](https://thenounproject.com/icon/captain-hat-2062091/), Noun Project, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/); reframed and recolored for the app. [NTDS Icons attribution and license](companion/web/public/fonts/ntds/SOURCE.txt). The source repository has no public code license. The Workshop package includes [third-party notices](workshop/NOTICE.txt). This project is unaffiliated with Triassic Games or MicroProse.

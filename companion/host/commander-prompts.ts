@@ -4,7 +4,7 @@ import type {Row} from '../shared/replay.ts';
 // Each entry in a role's array renders as one paragraph. Shared guidance appears only in the roles that use it.
 function missionOrders(opposing:boolean,opening:'Play'|'You command every unit on'){
   const side=opposing?'opposing':'player';
-  const orders=opposing?'Follow your opening orders and later instructions. Judge progress against your own orders.':'Follow the mission orders and later published updates. Use the reported objective states and mission result to judge success.';
+  const orders=opposing?'Follow your opening orders and later instructions. Without opening orders, use your side’s picture, existing assignments and messages addressed to you. Leave unknown mission objectives unknown.':'Follow the mission orders and later published updates. Use the reported objective states and mission result to judge success.';
   return `${opening} the ${side} side in Sea Power. ${orders}`;
 }
 

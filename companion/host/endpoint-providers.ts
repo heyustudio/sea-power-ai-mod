@@ -1,11 +1,11 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {mkdir,readFile,rename,rm,writeFile} from 'node:fs/promises';
+import {mkdir,rename,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createProvider,type Model,type ProviderStreams} from '@earendil-works/pi-ai';
 import type {MutableModels} from '@earendil-works/pi-ai/models';
 import {openAICompletionsApi} from '@earendil-works/pi-ai/api/openai-completions.lazy';
 import type {EndpointConfig} from '../shared/settings.ts';
-import {configDirectory} from './providers.ts';
+import {configDirectory,encodePrivate,readPrivate} from './private-config.ts';
 
 type Endpoint=EndpointConfig & {apiKey?:string;modelIds:string[]};
 export class EndpointError extends Error{}
@@ -63,7 +63,7 @@ export async function endpointProviders(models:MutableModels,directory=configDir
   const path=join(directory,'endpoints.json');
   let entries:Endpoint[]=[],loadError:string|undefined;
   try{
-    const saved=JSON.parse(await readFile(path,'utf8'));
+    const saved=await readPrivate(path);
     if(!Array.isArray(saved))throw Error();
     entries=saved.map(e=>{
       const config=parseConfig(e);
@@ -86,7 +86,7 @@ export async function endpointProviders(models:MutableModels,directory=configDir
       const endpoint={...config,apiKey,modelIds:await discover(config.url,apiKey)};
       const next=[...entries.filter(e=>e!==old),endpoint];
       await mkdir(directory,{recursive:true,mode:0o700});const tmp=path+'.'+randomUUID();
-      try{await writeFile(tmp,JSON.stringify(next),{mode:0o600,flag:'wx'});await rename(tmp,path);}finally{await rm(tmp,{force:true});}
+      try{await writeFile(tmp,await encodePrivate(next),{mode:0o600,flag:'wx'});await rename(tmp,path);}finally{await rm(tmp,{force:true});}
       register(models,endpoint);entries=next;return {provider:providerId(config.url)};
     });tail=operation.then(()=>{},()=>{});return operation;
   }
