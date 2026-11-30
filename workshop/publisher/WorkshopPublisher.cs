@@ -131,18 +131,20 @@ public sealed class WorkshopPublisher : BaseUnityPlugin
                 throw new IOException("Could not read the item's dependencies.");
             var ids = children.Select(child => child.m_PublishedFileId).OrderBy(id => id).ToArray();
             var listing = new JObject { ["item"] = Item, ["title"] = item.m_rgchTitle, ["description"] = item.m_rgchDescription,
-                ["tags"] = item.m_rgchTags, ["preview"] = item.m_hPreviewFile.ToString(), ["visibility"] = item.m_eVisibility.ToString(),
+                ["tags"] = new JArray(item.m_rgchTags.Split(',').OrderBy(tag => tag, StringComparer.Ordinal)),
+                ["preview"] = item.m_hPreviewFile.ToString(), ["visibility"] = item.m_eVisibility.ToString(),
                 ["dependencies"] = new JArray(ids), ["updated"] = item.m_rtimeUpdated };
-            if (before == null) Record("before.json", listing);
-            if (item.m_bBanned || item.m_bTagsTruncated || item.m_eVisibility != ERemoteStoragePublishedFileVisibility.k_ERemoteStoragePublishedFileVisibilityFriendsOnly || !ids.Contains(Keel))
-                throw new IOException("Expected the friends-only Commander item with the Keel dependency and a readable listing. See before.json.");
+            var valid = !item.m_bBanned && !item.m_bTagsTruncated && item.m_eVisibility == ERemoteStoragePublishedFileVisibility.k_ERemoteStoragePublishedFileVisibilityFriendsOnly && ids.Contains(Keel);
+            // Steam may briefly return the previous revision after accepting an upload.
+            if (before != null && valid && item.m_rtimeUpdated <= (uint)before["updated"]!) { nextRead = clock.Elapsed.TotalSeconds + 3; return; }
+            var receipt = before == null ? "before.json" : "after.json";
+            Record(receipt, listing);
+            if (!valid) throw new IOException("Expected the friends-only Commander item with Keel and a readable listing. See " + receipt + ".");
             if (before == null) {
                 before = listing;
                 if (mode == "dry-run") Finish("dry-run", "Verified the existing item and release; no Steam write.");
                 else Submit();
             } else {
-                if (item.m_rtimeUpdated <= (uint)before["updated"]!) { nextRead = clock.Elapsed.TotalSeconds + 3; return; }
-                Record("after.json", listing);
                 var previous = (JObject)before.DeepClone(); previous["updated"] = item.m_rtimeUpdated;
                 if (!JToken.DeepEquals(previous, listing)) throw new IOException("The Workshop listing changed; inspect the before and after receipts.");
                 Finish("verified", "Steam accepted the content update; the item timestamp advanced and its listing matches.");
@@ -155,7 +157,8 @@ public sealed class WorkshopPublisher : BaseUnityPlugin
     {
         if (File.Exists(Path.Combine(run, "cancel"))) throw new IOException("Publisher cancelled.");
         var handle = SteamUGC.StartItemUpdate(new AppId_t(App), new PublishedFileId_t(Item));
-        if (handle == UGCUpdateHandle_t.Invalid || !SteamUGC.SetItemContent(handle, content)) throw new IOException("Steam refused the release folder.");
+        // Match Sea Power's native uploader when handing a Proton path to Steam.
+        if (handle == UGCUpdateHandle_t.Invalid || !SteamUGC.SetItemContent(handle, content.Replace('\\', '/'))) throw new IOException("Steam refused the release folder.");
         uploadResult = CallResult<SubmitItemUpdateResult_t>.Create(OnSubmit);
         Record("submitting.json", new JObject { ["item"] = Item });
         submitted = true; deadline = clock.Elapsed.TotalSeconds + 900;

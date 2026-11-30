@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import NamedTemporaryFile
 import uuid
 
 from development import configuration, exclusive, launch
@@ -74,13 +75,18 @@ def run_helper(run, request, args, game, env):
     helper = (PROJECT / 'bin/Release/net472' / PLUGIN).read_bytes()
     # An interrupted publisher may leave its exact, inert helper behind.
     created = False
-    try:
-        with plugin.open('xb') as dest:
-            dest.write(helper)
-        created = True
-    except FileExistsError:
-        if plugin.is_symlink() or not plugin.is_file() or plugin.read_bytes() != helper:
-            raise ValueError(f'Sandbox plugin already exists and differs from this build: {plugin}')
+    # Expose only a complete DLL; an interrupted write must not leave a partial
+    # plugin that prevents the next run. link() preserves the no-overwrite rule.
+    with NamedTemporaryFile(dir=plugins, suffix='.tmp') as staged:
+        staged.write(helper)
+        staged.flush()
+        os.fsync(staged.fileno())
+        try:
+            os.link(staged.name, plugin)
+            created = True
+        except FileExistsError:
+            if plugin.is_symlink() or not plugin.is_file() or plugin.read_bytes() != helper:
+                raise ValueError(f'Sandbox plugin already exists and differs from this build: {plugin}')
     try:
         env['SPAI_PUBLISH_RUN'] = run.name
         with (run / 'launcher.log').open('w') as log:
@@ -137,7 +143,7 @@ def publish(root, mode, notes):
         launch(root, config, True, None, publisher=lambda args, game, env: run_helper(run, request, args, game, env))
         result = run / 'result.json'
         if not result.is_file():
-            state = 'Submission outcome unknown' if (run / 'submitting.json').exists() else 'No submission recorded'
+            state = 'Submission outcome unknown; reconcile the outstanding ticket' if mode == 'submit' else 'Dry-run incomplete'
             raise ValueError(f'{state}: the game exited without a receipt. Inspect {run}.')
         receipt = json.loads(result.read_text())
         observed = run / ('after.json' if (run / 'after.json').exists() else 'before.json')

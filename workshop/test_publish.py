@@ -2,11 +2,35 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from publish import check_history, inventory
+from publish import PLUGIN, check_history, inventory, run_helper
 
 
 class PublisherTests(unittest.TestCase):
+    def test_failed_launch_removes_only_its_helper_and_retires_the_ticket(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            build = root / 'bin/Release/net472'
+            build.mkdir(parents=True)
+            (build / PLUGIN).write_bytes(b'fixture helper')
+            plugins = root / 'game/BepInEx/plugins'
+            plugins.mkdir(parents=True)
+            history = root / 'publishes'
+            run = history / 'fixture'
+            run.mkdir(parents=True)
+            with patch('publish.PROJECT', root), patch('publish.check_game_closed'):
+                args = (run, {'mode': 'submit'}, [str(root / 'missing-launcher')], root / 'game', {})
+                with self.assertRaises(FileNotFoundError):
+                    run_helper(*args)
+                self.assertEqual(list(plugins.iterdir()), [])
+                self.assertTrue((run / 'not-launched.json').is_file())
+                check_history(history)
+                (plugins / PLUGIN).write_bytes(b'existing helper')
+                with self.assertRaisesRegex(ValueError, 'already exists'):
+                    run_helper(*args)
+                self.assertEqual((plugins / PLUGIN).read_bytes(), b'existing helper')
+
     def test_release_digest_and_folder_guards(self):
         with TemporaryDirectory() as temp:
             folder = Path(temp)
