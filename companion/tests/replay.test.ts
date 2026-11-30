@@ -369,8 +369,8 @@ test('local capture pairs only with a unique overlapping stock Tacview and strea
     await writeFile(trace,[{snapshot_sequence:1,own_units:[]},prompt].map(r=>JSON.stringify(r)+'\n').join(''));
     const info=await stat(trace),opened=info.birthtimeMs;
     const acmi=(name:string,delay:number,frame=0)=>writeFile(join(logs,`2026-11-23_tacview_${name}.acmi`),
-      `FileType=text/acmi/tacview\n0,RecordingTime=${new Date(opened-delay).toISOString()}\n0,DataSource=Sea Power fixture\n#${frame}.00\n`);
-    await Promise.all([acmi('1',400_000),acmi('2',100,20),acmi('3',100)]);
+      `FileType=text/acmi/tacview\n0,RecordingTime=${new Date(opened-delay).toISOString()}\n0,DataSource=Sea Power fixture\n#${frame.toFixed(2)}\n`);
+    await Promise.all([acmi('1',400_000),acmi('2',100,20),acmi('3',100),acmi('5',100,0.11)]);
     assert.equal((await matchingTacview(root,opened))?.file,join(logs,'2026-11-23_tacview_3.acmi'));
     await acmi('4',100);
     assert.equal(await matchingTacview(root,opened),undefined);
@@ -443,7 +443,7 @@ test('compaction keeps a seekable transcript, recorded clock and Tacview associa
   const rows=[{event:'companion_session',title:'Harbor',control_role:'player',simulation_s:12},snapshot,reply,{...snapshot,snapshot_sequence:2,simulation_s:60}];
   await writeFile(file,rows.map(row=>JSON.stringify(row)+'\n').join(''));
   const [before]=await listRecordings(dir);
-  await writeFile(acmi,`FileType=text/acmi/tacview\n0,RecordingTime=${new Date(before.created).toISOString()}\n0,DataSource=Sea Power fixture\n#0.00\n`);
+  await writeFile(acmi,`FileType=text/acmi/tacview\n0,RecordingTime=${new Date(before.created).toISOString()}\n0,DataSource=Sea Power fixture\n#0.07\n`);
 
   await compactRecording(file,()=>true);
   assert.ok((await stat(file)).size>200_000,'an active writer prevents replacement');
