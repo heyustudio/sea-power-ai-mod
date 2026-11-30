@@ -18,6 +18,8 @@ An exact-match stock mission can supply prepared opposing orders. Other missions
 
 Open **Commander** in the pause menu to change the AI or camera during play. Suspending a commander prevents new orders without cancelling orders already issued. Suspending the opponent does not hand its assignments back to the stock commander. The cinematic camera follows the player’s side and can also be toggled with **Ctrl+F11** by default.
 
+In the companion browser, choose **Play** to follow the live map and message the active commander for either side. Select and launch missions in Sea Power itself.
+
 ## Review a recording
 
 Choose **Commander → Open Replays**, even with capture off. Closing the browser tab leaves the companion running; exiting Sea Power stops it. **Save snapshots** keeps the side-specific map for replay. With it off, a completed mission keeps its transcript. Sea Power’s own Tacview recording is controlled separately in its settings.
