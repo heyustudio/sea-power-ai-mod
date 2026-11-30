@@ -78,7 +78,11 @@ export class ScenarioCatalog{
     // A cached picker entry is not authority to launch a file changed on disk.
     const root=await realpath(stockRoot(this.game)).catch(()=>undefined);
     if(root&&approvedOrders(this.briefs[entry.relative],await boundedBytes(root,resolve(root,entry.relative),missionLimit)))return entry;
-    if(entry.stockVisible)return {...entry,opposingOrders:undefined};
+    // The fallback is an ordinary visible mission, not a stale cached entry:
+    // a replacement can have a different briefing, be hidden, or be gone.
+    this.cache=undefined;
+    const updated=(await this.entries()).get(id);
+    if(updated?.stockVisible)return updated;
   }
   async brief(id:string,opponent=false):Promise<ScenarioBriefing|undefined>{const s=await this.get(id,opponent);if(!s)return;return {id,title:s.title,group:s.group,description:s.description,briefing:await briefingPane(this.game,s.relative)||s.opening};}
 }

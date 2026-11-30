@@ -149,6 +149,7 @@ function savePreference(key:Preference,enabled:boolean){
 // Only non-secret display fields cross it; profile edits use the same revision
 // check as the browser. EOF also works when Unity is terminated unexpectedly.
 let nativeReady=false,lastNativeState='';
+let nativeWrites=Promise.resolve();
 function nativeState(error?:string){
   if(!nativeReady||stopping)return;
   const addr=listener.address();if(!addr||typeof addr==='string')return;
@@ -167,7 +168,7 @@ async function validateWorkshopTeam(side:CommanderSide){
   const runtime=side==='player'?playerCommander:opponentCommander;
   const match=runtime.matchId;
   await checkTeam(models,runtime.current??nextMatchSettings(library.value,side),side,AbortSignal.timeout(10_000));
-  if(!captureEnabled||runtime.matchId!==match)throw new CommanderConfigError('Mission changed; review the current Commander settings.');
+  if(stopping||!captureEnabled||runtime.matchId!==match)throw new CommanderConfigError('Mission changed; review the current Commander settings.');
 }
 async function nativeReadiness(){
   for(const side of ['player','opponent'] as const){
@@ -180,10 +181,10 @@ async function nativeRequest(line:string){
   const v=JSON.parse(line);
   switch(v.action){
     case 'status':await nativeReadiness();break;
-    case 'selection':case 'unload':
-      if(v.action==='unload'||v.path!==nativeMission){
-        nativeMission=v.action==='unload'?'':v.path;opposing.clearPendingOpening();
-      }
+    case 'unload':
+      nativeMission='';live.missionUnloaded();opposing.missionUnloaded();break;
+    case 'selection':
+      if(v.path!==nativeMission){nativeMission=v.path;opposing.clearPendingOpening();}
       break;
     case 'mission':
       if(captureEnabled&&typeof v.path==='string'){
@@ -414,12 +415,13 @@ listener.listen(port,'127.0.0.1',()=>{
     nativeReady=true;nativeState();
     const changed=()=>nativeState();
     live.on('play_mode',changed);opposing.on('play_mode',changed);live.on('save_snapshots',changed);cinema.on('display',changed);
-    let tail=Promise.resolve();const input=createInterface({input:process.stdin});
-    input.on('line',line=>{tail=tail.then(()=>nativeRequest(line)).catch(e=>nativeState(e instanceof ProfileError||e instanceof CommanderConfigError?e.message:'Could not apply the Commander setting.'));});
+    const input=createInterface({input:process.stdin});
+    input.on('line',line=>{nativeWrites=nativeWrites.then(()=>{if(!stopping)return nativeRequest(line);}).catch(e=>nativeState(e instanceof ProfileError||e instanceof CommanderConfigError?e.message:'Could not apply the Commander setting.'));});
     input.once('close',()=>{if(!stopping){stopping=true;void shutdown();}});
   }
 });
 async function shutdown(restartPort?:number){
+  if(workshop){process.stdin.destroy();await nativeWrites;}
   // Closing the wire lets the game's bridge clean up only its own work. Do not stop Sea Power.
   launch.close();const filmSaved=cinema.close(),flushed=live.close(workshop),opponentFlushed=opposing.close(workshop);
   const closed=new Promise<void>(ok=>listener.close(()=>ok()));listener.closeAllConnections();

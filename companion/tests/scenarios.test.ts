@@ -43,8 +43,10 @@ test('opponent picker accepts unbriefed missions but uses prepared orders only f
   assert.equal(await catalog.get(legacy.id),undefined);assert.equal((await catalog.get(legacy.id,true))?.opposingOrders,approved);
   assert.equal((await catalog.get(changed.id,true))?.opposingOrders,undefined);
   assert.ok(!JSON.stringify(await catalog.brief(ready.id,true)).includes(approved),'the player-facing briefing does not return the opposing orders');
-  await write(supported,mission('Ready')+'\n[Trigger1]\nAction_EndMission=True\n');
-  assert.equal((await catalog.get(ready.id,true))?.opposingOrders,undefined,'launch rechecks the digest even while the picker cache is fresh');
+  await rm(join(root,legacyOpponent));assert.equal(await catalog.get(legacy.id,true),undefined);
+  await write(supported,mission('Replacement'));
+  const updated=await catalog.get(ready.id,true);
+  assert.equal(updated?.title,'Replacement');assert.equal(updated.opposingOrders,undefined,'a changed mission cannot inherit its predecessor’s orders');
   assert.ok(await catalog.get(ready.id),'ordinary stock selection is unaffected');
 });
 

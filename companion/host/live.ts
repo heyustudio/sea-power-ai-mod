@@ -80,6 +80,10 @@ export class LiveSession extends EventEmitter{
     }
   }
   private clearOpponent(){this.opponentBrief='';this.opponentStarted=false;this.opponentLaunch=undefined;this.playEnabled=false;}
+  missionUnloaded(){
+    if(this.opposing){this.clearOpponent();this.setState({briefing:''});}
+    if(this.recordingSession){this.recordingUnloaded=true;if(!this.state.session)this.finishRecording();}
+  }
   armOpponentLaunch(token:string,brief:string){
     if(this.opponentStarted||!this.configureOpponent(true,brief))return false;
     this.opponentLaunch=token;return true;
@@ -410,10 +414,7 @@ export class LiveSession extends EventEmitter{
          commandRateLimit:undefined,bridgeDetected:true,reconnect:undefined,scenarioToken:undefined,scenarioStage:undefined});}
         const text=await readFile(join(this.opposing?dirname(best):best,'preview'),'utf8');
         // The unload notice and socket EOF can arrive in either order.
-        if(this.recordingSession&&text!==this.preview&&text.startsWith('mission-ended\n')){
-          this.recordingUnloaded=true;
-          if(!this.state.session)this.finishRecording();
-        }
+         if(this.recordingSession&&text!==this.preview&&text.startsWith('mission-ended\n'))this.missionUnloaded();
         if(text!==this.preview){const [phase,title='',description='',file='',token='']=text.split('\n').map(s=>decodeURIComponent(s));const briefing=this.opposing?this.opponentBrief:file===this.previewFile?this.state.briefing:await briefingPane(this.game,file);
         const phaseBeforePlay=previewPhase(phase),transition=phase==='mission-ended'||phaseBeforePlay!=='menu';
         const normalExit=this.state.error==='scene_changed'||this.state.error==='mission_unavailable';
