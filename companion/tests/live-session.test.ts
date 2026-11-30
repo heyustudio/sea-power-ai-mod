@@ -99,7 +99,7 @@ test('one game keeps player and opposing channels, briefs, orders and suspension
   await writeFile(join(parent,'preview'),'briefing\nFixture\nPlayer orders only\n');
   await mkdir(rendezvous);await fixtureReady(rendezvous,ticket);
   assert.equal(await red.scan(),false,'the default makes no offer for the opposing side');
-  assert.equal(red.configureOpponent(true,' '),false);
+  assert.equal(red.configureOpponent(true,' '),true,'no custom briefing is required');
   assert.equal(red.configureOpponent(true,'Opposing orders only'),true);
   assert.equal(red.configureOpponent(false,''),true);
   assert.equal(await red.scan(),false,'disarming before attachment does not claim the opposing side');

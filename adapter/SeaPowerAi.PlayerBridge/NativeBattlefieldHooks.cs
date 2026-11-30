@@ -26,15 +26,16 @@ internal sealed class NativeBattlefieldHooks
     private readonly PropertyInfo opposingMessage;
     private readonly FieldInfo messageActor;
     private readonly Assembly game;
+    private readonly WorkshopOpeningReports? openings;
     private readonly Queue<object> popupsToDismiss=new Queue<object>();
     private readonly Queue<MissionReport> published=new Queue<MissionReport>();
     private bool reportChanged;
     private long capturedEvent;
     public bool PictureChanged=>reportChanged || (telemetry?.EventSequence??0)!=capturedEvent;
 
-    public NativeBattlefieldHooks(Assembly game,NativeBattlefieldTelemetry? telemetry,NativeSurfaceNavigation navigation,bool dismiss,NativeLandingObservation? landings=null,NativeTakeoffObservation? takeoffs=null,bool opposing=false)
+    public NativeBattlefieldHooks(Assembly game,NativeBattlefieldTelemetry? telemetry,NativeSurfaceNavigation navigation,bool dismiss,NativeLandingObservation? landings=null,NativeTakeoffObservation? takeoffs=null,bool opposing=false,WorkshopOpeningReports? openings=null)
     {
-        this.game=game;this.telemetry=telemetry;this.navigation=navigation;this.dismiss=dismiss;this.landings=landings;this.takeoffs=takeoffs;this.opposing=opposing;
+        this.game=game;this.telemetry=telemetry;this.navigation=navigation;this.dismiss=dismiss;this.landings=landings;this.takeoffs=takeoffs;this.opposing=opposing;this.openings=openings;
         Type reports=game.GetType("SeaPower.TaskforceWeaponReportExtensions",true)!;
         launch=Require(reports,"RecordWeaponLaunch");hit=Require(reports,"RecordWeaponHitUnit");
         samed=Require(reports,"RecordWeaponSamed");ciwsed=Require(reports,"RecordWeaponCiwsed");failure=Require(reports,"RecordWeaponFailure");
@@ -87,7 +88,7 @@ internal sealed class NativeBattlefieldHooks
             if(takeoffs!=null)foreach(var exit in takeoffs.Exits){Hook(exit,nameof(BeforeTakeoffExit),true);Hook(exit,nameof(AfterTakeoffExit));}
         }
         Hook(popup.Factory,nameof(OnPopup));
-        Hook(triggerAction,nameof(OnTrigger));
+        if(openings==null)Hook(triggerAction,nameof(OnTrigger));
     }
     private void HookPlayerThreatAlerts()
     {
@@ -113,6 +114,7 @@ internal sealed class NativeBattlefieldHooks
     public void Capture(ObservationEnvelope row)
     {
         telemetry?.Capture(row,navigation);
+        if(opposing)openings?.Drain(Publish);
         if (published.Count>0)
         {
             var reports=new List<MissionReport>(row.MissionReports ?? Array.Empty<MissionReport>());reports.AddRange(published);

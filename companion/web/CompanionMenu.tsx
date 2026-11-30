@@ -15,7 +15,7 @@ async function waitForReplacement(instance:string){
   throw Error('The companion did not come back in time. Reopen it from the launcher if needed.');
 }
 
-export function CompanionMenu(props:{autoExit?:boolean;onStop:()=>void}){
+export function CompanionMenu(props:{autoExit?:boolean;gameManaged?:boolean;onStop:()=>void}){
   let menu!:HTMLDivElement;
   const [busy,setBusy]=createSignal(false),[notice,setNotice]=createSignal(''),[error,setError]=createSignal(false);
   const [saving,setSaving]=createSignal(false);
@@ -43,8 +43,8 @@ export function CompanionMenu(props:{autoExit?:boolean;onStop:()=>void}){
     <div id="companion-menu" class="companion-menu" popover="auto" ref={menu}>
       <button type="button" aria-pressed={props.autoExit===true} disabled={props.autoExit===undefined||saving()} onClick={()=>void toggleAutoExit()}
         title="Quit Sea Power after victory or defeat and leave the companion running"><HugeiconsIcon icon={props.autoExit?CheckmarkSquare02Icon:SquareIcon} aria-hidden="true"/>Auto-exit on completion</button>
-      <button type="button" onClick={()=>void act('restart')}><HugeiconsIcon icon={ReloadIcon} aria-hidden="true"/>Restart</button>
-      <button type="button" onClick={()=>void act('stop')}><HugeiconsIcon icon={StopIcon} aria-hidden="true"/>Stop</button>
+      <Show when={!props.gameManaged}><button type="button" onClick={()=>void act('restart')}><HugeiconsIcon icon={ReloadIcon} aria-hidden="true"/>Restart</button>
+      <button type="button" onClick={()=>void act('stop')}><HugeiconsIcon icon={StopIcon} aria-hidden="true"/>Stop</button></Show>
     </div>
     <Show when={notice()}><p class="companion-notice" role={error()?'alert':'status'}>{notice()}</p></Show>
   </>;

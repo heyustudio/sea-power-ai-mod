@@ -22,7 +22,7 @@ The host and bridge check the live revision in the discovery ticket before eithe
 
 | Native path | What the bridge does |
 |---|---|
-| Loaded opening `MissionBriefView` | After the reading interval on the same view, run its `PlayCommand`. The game clears the briefing hold, restores the HUD and starts the clock. This applies to launches from either menu. |
+| Loaded opening `MissionBriefView` | Display Commander choices and leave the native Play button to the player. There is no acknowledgement timer for this view. |
 | `Trigger.TryActionTrigger` opens a plain, intro, notification or naval-message modal | Track the exact factory result in the main game’s `WindowHost`. Its native Loaded handler takes the clock; the primary command clears message-pause and normally restores 1×. Early closure retires the instance, so reopening it from alert history never starts another timer. |
 | On-mission-start deck-preparation notice | The same one-button factory sets `stopTimeOnClose=false`. Only after that exact dialog closes, if it owned the pause and the game HUD is clear, resume at native normal speed. |
 | Player hotkey/toolbar, Escape, replay, scene loading/unloading, exit or debrief | These have separate pause owners. A stopped clock alone authorizes no action. The outro has a continue/exit choice; free-content windows can execute authored triggers. Neither is an informational acknowledgement. |

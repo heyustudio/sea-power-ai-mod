@@ -43,6 +43,18 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Smoke the shipped Windows host and private credential storage
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP node-win.zip
+          $stage = Join-Path $env:RUNNER_TEMP 'Sea Power Commander'
+          Invoke-WebRequest 'https://nodejs.org/dist/v24.22.3/node-v24.22.3-win-x64.zip' -OutFile $zip
+          python workshop/package.py --host-only-smoke --node-zip $zip --output $stage
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:COMPANION_SMOKE_NODE = Join-Path $stage runtime/node.exe
+          $env:COMPANION_SMOKE_ENTRY = Join-Path $stage app/companion/host/server.js
+          node --experimental-strip-types --test companion/tests/workshop-host.test.ts
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '10.0.x'

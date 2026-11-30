@@ -140,7 +140,7 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
 export function CommandersPage(props:{sessions:string}){
   const [teams,{mutate,refetch}]=createResource(()=>props.sessions,()=>commanderRequest<Assignments>('commanders'));
   const [providers,{refetch:reloadProviders}]=createResource(()=>commanderRequest<ProviderChoice[]>('providers'));
-  const [panel,setPanel]=createSignal<CommanderSide|'library'|'providers'|'endpoint'>(),[message,setMessage]=createSignal(''),[saving,setSaving]=createSignal(false);
+  const [panel,setPanel]=createSignal<CommanderSide|'library'|'providers'|'endpoint'|undefined>(location.hash==='#providers'?'providers':location.hash==='#profiles'?'library':undefined),[message,setMessage]=createSignal(''),[saving,setSaving]=createSignal(false);
   const state=()=>teams.error?undefined:teams(),catalog=()=>providers.error?[]:providers()??[];
   const lite=(s:CommanderSide)=>state()?.library.lite?.[s]===true;
   async function setLite(side:CommanderSide,value:boolean){

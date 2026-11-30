@@ -39,5 +39,8 @@
     "typescript": "^5.9.3",
     "vite": "^7.3.8",
     "vite-plugin-solid": "^2.11.0"
+  },
+  "optionalDependencies": {
+    "@primno/dpapi": "2.0.1"
   }
 }

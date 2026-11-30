@@ -30,7 +30,7 @@ export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(homedir()
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Keep in sync with SeaPowerAi.PlayerBridge/SurfaceBridgePlugin.cs.
-export const bridgeRevision='companion-16';
+export const bridgeRevision='companion-17';
 // Sea Power publishes valid player units at t=0 while the pre-play briefing is still on screen.
 // Once the native clock has advanced, a subsequent pause is an ordinary live pause.
 export function missionStarted(row:Row,previous:Row|undefined){return row.simulation_s>0 ||
@@ -64,13 +64,18 @@ export class LiveSession extends EventEmitter{
     if(this.opposing||this.autoExit===enabled)return;
     this.autoExit=enabled;this.syncPlayerMode();this.emit('auto_exit');
   }
-  private syncPlayerMode(){if(!this.opposing&&this.wire?.authenticated){
+  private syncPlayerMode(){if(this.wire?.authenticated){
     try{this.wire.sendPlayerMode(this.enabled,this.autoExit);}catch{this.drop();this.disconnected('disconnected');}
   }}
   private opponentBrief='';
   private opponentStarted=false;
   private opponentLaunch?:string;
   get opposing(){return this.playerDirectory!==undefined;}
+  setPreparedOpening(brief:string){
+    if(this.opposing&&!this.opponentStarted&&!this.opponentLaunch&&!this.opponentBrief){
+      this.opponentBrief=brief;this.setState({briefing:brief});
+    }
+  }
   private clearOpponent(){this.opponentBrief='';this.opponentStarted=false;this.opponentLaunch=undefined;this.playEnabled=false;}
   armOpponentLaunch(token:string,brief:string){
     if(this.opponentStarted||!this.configureOpponent(true,brief))return false;
@@ -80,14 +85,14 @@ export class LiveSession extends EventEmitter{
     if(this.opponentLaunch!==token)return;
     this.drop();this.clearOpponent();this.disconnected('scenario_launch_cancelled',{briefing:''});
   }
-  private canOffer(){return !this.opposing||!!this.opponentBrief&&(!this.opponentLaunch||
+  private canOffer(){return !this.opposing||(this.playEnabled||this.opponentStarted||this.observeOpponent)&&(!this.opponentLaunch||
     this.state.scenarioToken===this.opponentLaunch&&this.state.scenarioStage!=='launch-failed');}
   configureOpponent(enabled:boolean,brief:string){
     if(!this.opposing)return false;
     const opening=brief.trim();
-    if(enabled&&(!opening||opening.length>4000||(this.opponentStarted||this.opponentLaunch)&&this.opponentBrief!==opening))return false;
-    if(enabled){this.opponentBrief=opening;this.setState({briefing:opening});}
-    else if(!this.opponentStarted){this.drop();this.clearOpponent();this.setState({briefing:''});}
+    if(opening.length>4000||enabled&&opening&&(this.opponentStarted||this.opponentLaunch)&&this.opponentBrief!==opening)return false;
+    if(enabled){if(opening)this.opponentBrief=opening;this.setState({briefing:this.opponentBrief});}
+    else if(!this.opponentStarted&&!this.observeOpponent){this.drop();this.clearOpponent();this.setState({briefing:''});}
     this.playEnabled=enabled;return true;
   }
   private playRevision=0;
@@ -323,10 +328,18 @@ export class LiveSession extends EventEmitter{
     this.owners=owners;this.record({event:'commander_ownership',scene_generation:this.snapshot.scene_generation,simulation_s:this.snapshot.simulation_s,owners});
     this.emit('ownership',owners);
   }
-  constructor(game:string,data:string,playerDirectory?:()=>string){super();this.game=game;this.root=join(game,'BepInEx/config/SeaPowerCompanion');this.data=data;this.playerDirectory=playerDirectory;}
-  start(){void this.scan();this.timer=setInterval(()=>void this.scan(),900);this.timer.unref();}
-  close(){this.ended=true;clearInterval(this.timer);
-    const flushed=this.trace?finished(this.trace,{cleanup:true}).catch(()=>{}):Promise.resolve();this.drop();return flushed;}
+  private readonly observeOpponent:boolean;
+  constructor(game:string,data:string,playerDirectory?:()=>string,discoveryRoot=join(game,'BepInEx/config/SeaPowerCompanion'),observeOpponent=false){super();this.game=game;this.root=discoveryRoot;this.data=data;this.playerDirectory=playerDirectory;this.observeOpponent=observeOpponent;}
+  start(){if(this.timer)return;void this.scan();this.timer=setInterval(()=>void this.scan(),900);this.timer.unref();}
+  async stopCapture(){
+    clearInterval(this.timer);this.timer=undefined;await this.scanning;
+    await this.drop();this.directory=this.nonce=this.preview='';
+    if(this.opposing)this.clearOpponent();this.disconnected('capture_disabled',{bridgeDetected:false,briefing:''});
+    this.finishRecording();
+  }
+  close(finalize=false){this.ended=true;clearInterval(this.timer);
+    const flushed=this.trace?finished(this.trace,{cleanup:true}).catch(()=>{}):Promise.resolve();this.drop();
+    if(finalize){this.disconnected('game_destroyed');this.finishRecording();}return flushed;}
   private setState(change:Partial<LiveState>){this.state={...this.state,...change};this.emit('state',this.state);}
   private drop(){this.wire?.close();this.wire=undefined;this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.trace?.end();this.trace=undefined;this.traceGap=0;this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();this.wakeCommandWaiters();
     const offer=this.offerPath;this.offerPath=undefined;if(offer)return rm(offer,{force:true}).catch(()=>{});}

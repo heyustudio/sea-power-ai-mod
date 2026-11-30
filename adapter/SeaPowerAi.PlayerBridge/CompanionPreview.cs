@@ -11,23 +11,27 @@ namespace SeaPowerAi.PlayerBridge;
 internal sealed class CompanionPreview
 {
     private readonly Harmony harmony=new Harmony("studio.heyu.seapower.companion.preview");
+    private readonly Harmony missionHooks=new Harmony("studio.heyu.seapower.companion.mission");
     private readonly Type mission;
     private readonly PropertyInfo title,description,file;
     private readonly MethodInfo selection,load,exit,unload,unloaded;
     private readonly Action beforeUnload,afterUnload;
+    private readonly Action<string>? beforeLoad;
     private readonly string directory;
     private static CompanionPreview? current;
-    private bool started;
+    private bool started,working;
     private volatile string packet="menu\n\n\n";
     private string? written;
     private long nextHeartbeat;
     internal readonly CompanionBriefings Briefings;
     internal readonly CompanionAutoExit AutoExit;
+    internal readonly WorkshopOpeningReports? Openings;
 
-    internal CompanionPreview(Assembly game,string directory,Action beforeUnload,Action afterUnload,Func<bool> playerAi,Func<bool> autoExit)
+    internal CompanionPreview(Assembly game,string directory,Action beforeUnload,Action afterUnload,Func<bool> playerAi,Func<bool> autoExit,Action<string>? beforeLoad=null)
     {
-        this.directory=directory;this.beforeUnload=beforeUnload;this.afterUnload=afterUnload;Briefings=new CompanionBriefings(playerAi);
+        this.directory=directory;this.beforeUnload=beforeUnload;this.afterUnload=afterUnload;this.beforeLoad=beforeLoad;Briefings=new CompanionBriefings(playerAi);
         AutoExit=new CompanionAutoExit(autoExit);
+        if(beforeLoad!=null)Openings=new WorkshopOpeningReports(game);
         mission=game.GetType("SeapowerUI.ViewModels.Mission",true)!;
         title=AccessTools.Property(mission,"Name");description=AccessTools.Property(mission,"Description");file=AccessTools.Property(mission,"FileName");
         var menu=game.GetType("SeapowerUI.ViewModels.ScenarioMenuViewModel",true)!;
@@ -43,15 +47,19 @@ internal sealed class CompanionPreview
         harmony.Patch(exit,prefix:new HarmonyMethod(typeof(CompanionPreview),nameof(BeforeUnload)));
         harmony.Patch(unload,prefix:new HarmonyMethod(typeof(CompanionPreview),nameof(BeforeUnload)));
         harmony.Patch(unloaded,postfix:new HarmonyMethod(typeof(CompanionPreview),nameof(AfterUnload)));
-        Briefings.Start(harmony);
-        AutoExit.Start(harmony);
-        ScenarioWaypoints.Start(harmony);
+        if(beforeLoad!=null)harmony.Patch(AccessTools.DeclaredMethod(typeof(SeaPower.MissionManager),"DoLoad"),prefix:new HarmonyMethod(typeof(CompanionPreview),nameof(Loading)));
     }
-    internal void Stop(){if(started){Briefings.Stop();AutoExit.Stop();current=null;harmony.UnpatchSelf();}}
+    internal void SetWorking(bool value){
+        if(working==value)return;working=value;
+        if(value){Openings?.Start(missionHooks);Briefings.Start(missionHooks);AutoExit.Start(missionHooks);ScenarioWaypoints.Start(missionHooks);}
+        else{Openings?.Stop();Briefings.Stop();AutoExit.Stop();missionHooks.UnpatchSelf();}
+    }
+    private static void Loading(){if(current is {} p){p.Openings?.Clear();p.beforeLoad?.Invoke(SeaPower.Globals.currentMissionFilePath);}}
+    internal void Stop(){if(started){SetWorking(false);current=null;harmony.UnpatchSelf();}}
     private static void Selection(object? __0)=>current?.Read(__0,"selected");
     private static void Briefing(object? __0)=>current?.Read(__0,"briefing");
     private static void BeforeUnload(){if(current is {} p){p.Briefings.Clear();p.beforeUnload();}}
-    private static void AfterUnload(){if(current is {} p){p.Briefings.Clear();p.packet="mission-ended\n\n\n";p.afterUnload();}}
+    private static void AfterUnload(){if(current is {} p){p.Openings?.Clear();p.Briefings.Clear();p.packet="mission-ended\n\n\n";p.afterUnload();}}
     private static string Text(object? s)=>Uri.EscapeDataString(s is string text && text.Length<=8192 ? text : "");
     internal void LaunchState(string stage,CompanionScenario scenario)=>packet=stage+"\n"+Text(scenario.Title)+"\n"+Text(scenario.Description)+"\n"+Text(scenario.Path)+"\n"+scenario.Token;
     internal void ClearLaunch(CompanionScenario scenario){if(packet.EndsWith("\n"+scenario.Token,StringComparison.Ordinal))packet="menu\n\n\n";}

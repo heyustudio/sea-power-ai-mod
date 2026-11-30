@@ -92,12 +92,6 @@ internal sealed class CompanionBriefings
     {
         if(!enabled()){timer.Reset();return;}
         if(now<nextCheck)return;nextCheck=now+.25;
-        if((open.Count==0 && !GameTime.IsPaused()) || !MenuSystemViewModel.InstanceExists(false)){timer.Reset();return;}
-        if(MenuSystemViewModel.Instance.CurrentWindow is MissionBriefView view && view.DataContext is MissionBriefViewModel briefing &&
-            GameTime.missionElapsedTime==0 && SaveLoadManager.IsSavingAllowed && SceneCreator.InstanceExists(false) && SceneCreator.Instance.IsLoadingDone &&
-            SceneCreator.Instance._pauseForBriefing && briefing.PreviousWindow is not PauseMenuView && briefing.PlayCommand.CanExecute(null)){
-            if(timer.Elapsed(view,now))briefing.PlayCommand.Execute(null);return;
-        }
         if(open.Count!=0 && GameHud()){
             var m=open[open.Count-1];var windows=m.Host!.Windows;
             if(windows.Count!=0 && ReferenceEquals(windows[windows.Count-1],m.Modal) && !OtherDialogOwnsInput(m.Host) && m.Modal.IsLoaded && m.Modal.IsVisible &&
