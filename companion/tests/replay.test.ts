@@ -370,10 +370,10 @@ test('local capture pairs only with a unique overlapping stock Tacview and strea
     const info=await stat(trace),opened=info.birthtimeMs;
     const acmi=(name:string,delay:number,frame=0)=>writeFile(join(logs,`2026-11-23_tacview_${name}.acmi`),
       `FileType=text/acmi/tacview\n0,RecordingTime=${new Date(opened-delay).toISOString()}\n0,DataSource=Sea Power fixture\n#${frame.toFixed(2)}\n`);
-    await Promise.all([acmi('1',400_000),acmi('2',100,20),acmi('3',100),acmi('5',100,0.11)]);
+    await Promise.all([acmi('1',400_000),acmi('2',100,20),acmi('3',100),acmi('5',100,10.01)]);
     assert.equal((await matchingTacview(root,opened))?.file,join(logs,'2026-11-23_tacview_3.acmi'));
-    await acmi('4',100);
-    assert.equal(await matchingTacview(root,opened),undefined);
+    await acmi('4',100,10);
+    assert.equal(await matchingTacview(root,opened),undefined,'a second candidate starting at 10 seconds is also eligible');
     const fd=await open(trace,'r'),lines=[];
     try{for await(const line of recordedChat(fd,info.size,new AbortController().signal))lines.push(JSON.parse(line));}finally{await fd.close();}
     assert.deepEqual(lines,[prompt]);
