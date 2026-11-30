@@ -115,7 +115,7 @@ def run_helper(run, request, args, game, env):
             plugin.unlink()
 
 
-def publish(root, mode, notes):
+def publish(root, mode, notes, update_listing=False):
     if sys.platform != 'linux' or root.resolve() != root:
         raise ValueError('Use the private Linux development environment.')
     config = configuration(root)
@@ -136,6 +136,8 @@ def publish(root, mode, notes):
         release = run / 'SeaPowerCommander'
         stage(release, root / 'cache' / (NODE + '.zip'), game, game / 'BepInEx/core')
         request = dict(mode=mode, item=ITEM, notes=notes, commit=commit, dirty=dirty, **inventory(release))
+        if update_listing:
+            request['description'] = (ROOT / 'workshop/description.txt').read_text(encoding='utf-8').strip()
         print(json.dumps(request, indent=2), flush=True)
         subprocess.run(['dotnet', 'build', str(PROJECT / 'WorkshopPublisher.csproj'), '-c', 'Release',
                         f'-p:GameDir={game}'], cwd=ROOT, check=True)
@@ -161,12 +163,13 @@ def main():
     modes.add_argument('--dry-run', action='store_true', help='Stage and verify ownership and listing, without submitting (default).')
     modes.add_argument('--submit', action='store_true', help='Upload the freshly staged release to the existing friends-only item.')
     parser.add_argument('--notes', default='', help='Change notes for this update.')
+    parser.add_argument('--update-listing', action='store_true', help='Also replace the listing description and main preview from this checkout.')
     args = parser.parse_args()
     if args.submit and not args.notes.strip():
         parser.error('--submit requires nonempty --notes.')
     root = Path(os.environ.get('SPAI_DEV_ROOT', Path.home()/'.local/share/sea-power-commander-dev')).expanduser().absolute()
     try:
-        publish(root, 'submit' if args.submit else 'dry-run', args.notes)
+        publish(root, 'submit' if args.submit else 'dry-run', args.notes, args.update_listing)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))
 
