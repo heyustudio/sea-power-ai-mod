@@ -16,7 +16,7 @@ internal sealed class CompanionPreview
     private readonly PropertyInfo title,description,file;
     private readonly MethodInfo selection,load,exit,unload,unloaded;
     private readonly Action beforeUnload,afterUnload;
-    private readonly Action<string>? beforeLoad;
+    private readonly Func<string,bool> beforeLoad;
     internal Action<string>? SelectedFile;
     private readonly string directory;
     private static CompanionPreview? current;
@@ -29,11 +29,11 @@ internal sealed class CompanionPreview
     internal readonly CompanionAutoExit AutoExit;
     internal readonly WorkshopOpeningReports? Openings;
 
-    internal CompanionPreview(Assembly game,string directory,Action beforeUnload,Action afterUnload,Func<bool> playerAi,Func<bool> autoExit,Action<string>? beforeLoad=null)
+    internal CompanionPreview(Assembly game,string directory,Action beforeUnload,Action afterUnload,Func<bool> playerAi,Func<bool> autoExit,Func<string,bool> beforeLoad,bool packaged)
     {
         this.directory=directory;this.beforeUnload=beforeUnload;this.afterUnload=afterUnload;this.beforeLoad=beforeLoad;Briefings=new CompanionBriefings(playerAi);
         AutoExit=new CompanionAutoExit(autoExit);
-        if(beforeLoad!=null)Openings=new WorkshopOpeningReports(game);
+        if(packaged)Openings=new WorkshopOpeningReports(game);
         mission=game.GetType("SeapowerUI.ViewModels.Mission",true)!;
         title=AccessTools.Property(mission,"Name");description=AccessTools.Property(mission,"Description");file=AccessTools.Property(mission,"FileName");
         var menu=game.GetType("SeapowerUI.ViewModels.ScenarioMenuViewModel",true)!;
@@ -49,8 +49,8 @@ internal sealed class CompanionPreview
         harmony.Patch(exit,prefix:new HarmonyMethod(typeof(CompanionPreview),nameof(BeforeUnload)));
         harmony.Patch(unload,prefix:new HarmonyMethod(typeof(CompanionPreview),nameof(BeforeUnload)));
         harmony.Patch(unloaded,postfix:new HarmonyMethod(typeof(CompanionPreview),nameof(AfterUnload)));
-        if(beforeLoad!=null){
-            harmony.Patch(AccessTools.DeclaredMethod(typeof(SeaPower.MissionManager),"DoLoad"),prefix:new HarmonyMethod(typeof(CompanionPreview),nameof(Loading)));
+        harmony.Patch(AccessTools.DeclaredMethod(typeof(SeaPower.MissionManager),"DoLoad"),prefix:new HarmonyMethod(typeof(CompanionPreview),nameof(Loading)));
+        if(Openings!=null){
             harmony.Patch(AccessTools.DeclaredMethod(typeof(SeapowerUI.LinearCampaignView),"InitializeComponent"),postfix:new HarmonyMethod(typeof(WorkshopMenu),nameof(WorkshopMenu.CreatedCampaign)));
         }
     }
@@ -62,11 +62,12 @@ internal sealed class CompanionPreview
     private static void Loading(){
         if(current is not {} p)return;
         var path=SeaPower.Globals.currentMissionFilePath;
+        p.Openings?.Clear();
+        if(!p.beforeLoad(path)){p.selectedFile=null;p.packet="menu\n\n\n";return;}
         // Campaigns can load directly, without a scenario-picker selection. Do
         // not attribute that recording or briefing to the last menu selection.
-        if(!string.Equals(p.selectedFile,path,StringComparison.OrdinalIgnoreCase))
+        if(p.Openings!=null&&!string.Equals(p.selectedFile,path,StringComparison.OrdinalIgnoreCase))
             p.packet="loading\n"+Text(Path.GetFileNameWithoutExtension(path))+"\n\n"+Text(path);
-        p.Openings?.Clear();p.beforeLoad?.Invoke(path);
     }
     internal void Stop(){if(started){SetWorking(false);current=null;harmony.UnpatchSelf();}}
     private static void Selection(object? __0)=>current?.Read(__0,"selected");

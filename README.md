@@ -12,6 +12,8 @@ Let an AI command either side in *Sea Power: Naval Combat in the Missile Age*, f
 
 Open **Commander OFF** or **Commander ON** on the main menu. The button shows the current setting; use **Enable Commander** inside the panel to change it before loading a mission. Commander remembers this switch, both AI switches, **Cinematic camera**, and **Save snapshots** when you restart. With Commander off, the mission is not captured or recorded. Camera and replays need no provider.
 
+Commander stays inactive in the **Encyclopedia**. Browsing units does not start AI, take over the camera, or create a recording. Your settings still apply to the next playable mission.
+
 For AI play, choose **Connect a provider…**. Configure your account or OpenAI-compatible endpoint inside Sea Power. Provider sign-in and other third-party links open in your regular browser; return to the game to finish. If in-game setup cannot open, choose **Open in browser**.
 
 Commander creates an editable **Default** profile using an available model, or asks you to pick one. Player and Opponent both start in **Standard** mode with Theater and Task using that model. Turn on the sides you want to play. **Providers & profiles…** lets you change models, duplicate a profile, or configure another provider; **Lite** runs Theater alone. At the briefing, review your choices and press the game’s **Play** button. **Test model** checks a tool round trip without mission data. During play the provider receives that side’s reports and your instructions; hosted usage may incur charges.
