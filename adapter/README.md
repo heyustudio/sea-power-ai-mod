@@ -2,7 +2,7 @@
 
 `SeaPowerAi.PlayerBridge` is the live BepInEx plugin. It runs inside the Windows game process under Proton using Unity Mono / `net472`. Shared DTOs and their codec target `netstandard2.0` and carry no game references. The adapter performs native capture and applies orders on the game thread; networking, serialization and model inference never run there.
 
-- **Build or install the live bridge:** follow [Connect the game](../README.md#connect-the-game-one-time-setup). Use the supported local game and BepInEx assemblies as references; they stay outside the repository. The solution build alone does not produce or deploy the live plugin.
+- **Build or install the live bridge for development:** follow the [isolated development setup](../docs/DEVELOPMENT.md#isolated-development-environment). Use the supported local game and BepInEx assemblies as references; they stay outside the repository. The solution build alone does not produce or deploy the live plugin.
 - **Game-free checks:** see [Development](../docs/DEVELOPMENT.md#checks-and-ci).
 - **Check a changed binding:** after the Release solution build, run the following locally with `SEA_POWER_GAME_DIR` set. It checks metadata against the supported assembly fingerprint without running the game or applying orders.
 

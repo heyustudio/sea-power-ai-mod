@@ -1,6 +1,6 @@
 # Commander Replay
 
-Historical Python viewer. For the current browser replay, see the [user guide](../../../README.md#start-the-companion).
+Historical Python viewer. For the current browser replay, see the [user guide](../../../README.md#review-a-recording).
 
 Commander Replay is a local, read-only workspace for understanding what Terra saw, what it asked the game to do, and what the game recorded. It does not launch Sea Power, read model credentials or call a model. Keep private recordings and traces out of Git.
 

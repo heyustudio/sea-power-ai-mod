@@ -1,6 +1,6 @@
 # Initial owned surface-navigation backend
 
-Historical MVP protocol and native evidence. For current live setup, use the [companion guide](../../../README.md#connect-the-game-one-time-setup).
+Historical MVP protocol and native evidence. For current live setup, use the [Workshop guide](../../../README.md#install-from-steam-workshop).
 
 Tracking: [#7](https://github.com/heyustudio/sea-power-ai-mod/issues/7), [#8](https://github.com/heyustudio/sea-power-ai-mod/issues/8), [controller correctness #33](https://github.com/heyustudio/sea-power-ai-mod/issues/33).
 

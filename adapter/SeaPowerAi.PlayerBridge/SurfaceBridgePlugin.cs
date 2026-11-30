@@ -351,6 +351,9 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         {
             string package=Path.GetDirectoryName(typeof(SurfaceBridgePlugin).Assembly.Location)!;
             bool packaged=companionRoot!=null&&File.Exists(Path.Combine(package,"runtime","node.exe"));
+            // Play in the source host can launch the sandbox with a scenario ticket.
+            // Only the locally staged dev item may delegate to that existing host.
+            if(packaged&&Environment.GetEnvironmentVariable("SPAI_EXTERNAL_DEV_HOST")=="1"&&File.Exists(Path.Combine(package,".commander-development")))packaged=false;
             if(!packaged&&companionRoot!=null&&!File.Exists(Path.Combine(companionRoot,"enabled")))return;
             Logger.LogInfo("surface_bridge_worker_started"); // Bounded worker-only diagnostics; no secrets/payloads/native messages.
             string portText=Environment.GetEnvironmentVariable("SPAI_SURFACE_PORT") ?? "";

@@ -31,7 +31,7 @@ export class ScenarioLauncher extends EventEmitter{
       try{await writeFile(tmp,ticket.map(x=>encodeURIComponent(x)).join('\n'),{mode:0o600,flag:'wx'});await rename(tmp,file);}
       finally{await rm(tmp,{force:true});}
       if(this.closed){await rm(file,{force:true});return 'The companion is stopping.';}
-      const timer=setTimeout(()=>this.finish('No live scenario was confirmed. Check the game window, the Steam launch options and the installed bridge version.'),180000);timer.unref();
+      const timer=setTimeout(()=>this.finish('No live scenario was confirmed. Check the development game window and deployed bridge version.'),180000);timer.unref();
       this.pending={token,file,timer,opponent:opponent?.channel};this.publish({title:s.title,phase:'starting'});
       if(opponent&&!opponent.channel.armOpponentLaunch(token,opponent.orders)){
         const error='Could not arm the opposing commander for this scenario.';this.finish(error);return error;

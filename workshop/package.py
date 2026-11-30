@@ -14,7 +14,7 @@ NODE = 'node-v24.22.3-win-x64'
 NODE_ZIP_SHA256 = 'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f'
 
 
-def stage(output, node_zip, game_dir, bepinex_dir):
+def stage(output, node_zip, game_dir, bepinex_dir, *, development=False):
     if output.exists():
         raise SystemExit('Choose a new output directory; an existing package will not be overwritten.')
     if hashlib.sha256(node_zip.read_bytes()).hexdigest() != NODE_ZIP_SHA256:
@@ -27,7 +27,7 @@ def stage(output, node_zip, game_dir, bepinex_dir):
         subprocess.run(['dotnet', 'build', 'adapter/SeaPowerAi.PlayerBridge/SeaPowerAi.PlayerBridge.csproj',
                         '-c', 'Release', f'-p:GameDir={game_dir}', f'-p:BepInExDir={bepinex_dir}'], cwd=ROOT, check=True)
     npm = shutil.which('npm.cmd') or shutil.which('npm')
-    subprocess.run([npm, 'run', 'build'], cwd=ROOT, check=True)
+    subprocess.run([npm, 'run', 'build:dev' if development else 'build'], cwd=ROOT, check=True)
     output.parent.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         item = Path(temp) / 'SeaPowerCommander'
@@ -46,7 +46,10 @@ def stage(output, node_zip, game_dir, bepinex_dir):
         shutil.copy(ROOT / 'workshop/NOTICE.txt', item)
         shutil.copy(ROOT / 'node_modules/fflate/LICENSE', item / 'fflate-LICENSE.txt')
         subprocess.run(['node', 'node_modules/typescript/bin/tsc', '-p', 'workshop/tsconfig.json', '--outDir', str(app)], cwd=ROOT, check=True)
-        shutil.copytree(ROOT / 'dist/companion', app / 'dist/companion')
+        web_build = 'dist/development/companion' if development else 'dist/companion'
+        shutil.copytree(ROOT / web_build, app / 'dist/companion')
+        if development:
+            (item / '.commander-development').write_text('Local development item. Do not upload.\n')
         (app / 'docs').mkdir()
         for catalog in ['native_actions.json', 'native_contact_info.json']:
             shutil.copy(ROOT / 'docs' / catalog, app / 'docs')

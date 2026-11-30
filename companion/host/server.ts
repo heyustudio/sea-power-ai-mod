@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import {createInterface} from 'node:readline';
-import { mkdir, open, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve, extname, sep, join } from 'node:path';
 import {companionModels,providerCatalog,checkTeam,CommanderConfigError} from './providers.ts';
@@ -22,12 +22,12 @@ import {ReplacementError} from './message-inbox.ts';
 import {chatRange,compactRecording,deleteRecording,linkRecordingSides,listRecordings,recordedTacview,recordedChat} from './replay-files.ts';
 import {estimatedContactMotions} from '../shared/contact-motion.ts';
 import {SnapshotLossHistory} from '../shared/snapshot-losses.ts';
-import {companionAppId,companionHealth,companionHealthPath,defaultCompanionPort,dispatchDesktop,hasBridge} from './desktop-launch.ts';
+import {companionHealth,companionHealthPath,defaultCompanionPort,developmentRoot,dispatchDesktop,hasBridge,isDevelopmentGame} from './desktop-launch.ts';
 
-const root=fileURLToPath(new URL('../../dist/companion/',import.meta.url));
-const port=Number(process.env.COMPANION_PORT??defaultCompanionPort),openDesktop=process.argv.includes('--open');
-const instance=crypto.randomUUID();let stopping=false;
 const workshop=process.argv.includes('--workshop');
+const root=fileURLToPath(new URL(workshop?'../../dist/companion/':'../../dist/development/companion/',import.meta.url));
+const port=Number(process.env.COMPANION_PORT??(workshop?defaultCompanionPort:34732)),openDesktop=process.argv.includes('--open');
+const instance=crypto.randomUUID();let stopping=false;
 let captureEnabled=!workshop;
 async function desktopError(message:string){
   console.error(message);
@@ -38,12 +38,18 @@ async function openBrowser(url:string){
   catch{await desktopError(`Could not open the browser. Open ${url} manually.`);}
 }
 if(openDesktop&&!(await stat(resolve(root,'index.html')).catch(()=>undefined))?.isFile()){
-  await desktopError('Companion web files not found. Run npm run build in the project directory.');
+  await desktopError('Development web files not found. Run npm run build:dev in the project directory.');
   throw Error('Companion web files not found');
 }
-const data=resolve(process.env.COMPANION_DATA_DIR || '.companion');
+const data=resolve(process.env.COMPANION_DATA_DIR || (workshop?'.companion':join(developmentRoot(),'data')));
 const matches=resolve(data,'matches');
-const game=gamePath(),discovery=process.env.COMPANION_DISCOVERY_ROOT;
+const game=gamePath(),discovery=workshop?process.env.COMPANION_DISCOVERY_ROOT:undefined;
+if(!workshop){
+  const resolvedGame=await realpath(game).catch(()=>game),root=join(resolvedGame,'BepInEx/config/SeaPowerCompanion');
+  if(/(?:^|[\\/])steamapps[\\/]common[\\/]/i.test(resolvedGame)||await realpath(root).catch(()=>root)!==root){
+    throw Error('The source host needs a separate development game and discovery directory. Use npm run dev:setup, then npm start.');
+  }
+}
 const live=new LiveSession(game,data,undefined,discovery);
 const opposing=new LiveSession(game,data,()=>live.presentationDirectory,discovery,workshop);
 const scenarios=new ScenarioCatalog(game),launch=new ScenarioLauncher(game,live);
@@ -226,10 +232,17 @@ const listener=createServer(async(req,res)=>{
     const side=url.searchParams.get('side')==='opponent'?opposing:live,runtime=side===opposing?opponentCommander:playerCommander;
     const json=(v:unknown)=>{res.setHeader('Content-Type','application/json');res.setHeader('Cache-Control','no-store');res.end(JSON.stringify(v));};
     if(stopping){res.writeHead(503).end('Companion is shutting down');return;}
+    if(req.method==='POST'&&(url.pathname==='/api/game/launch'||/^\/api\/scenarios\/[^/]+\/launch$/.test(url.pathname))&&(workshop||!await isDevelopmentGame(game))){
+      res.writeHead(409).end('Launch missions in Sea Power. Browser launch is available only in the isolated development environment.');return;
+    }
     if(!captureEnabled&&['/api/play','/api/cinematic','/api/save-snapshots','/api/game/reconnect','/api/theater/prompt'].includes(url.pathname)&&req.method!=='GET'){
       res.writeHead(409).end('Enable Commander in Sea Power before starting the mission.');return;
     }
-    if(req.method==='GET'&&url.pathname===companionHealthPath){res.setHeader('X-Companion-Instance',instance);json(companionHealth(await hasBridge(game)));return;}
+    if(req.method==='GET'&&url.pathname===companionHealthPath){
+      res.setHeader('X-Companion-Instance',instance);
+      const devId=process.env.SPAI_DEV_INSTANCE;if(devId&&/^[a-f0-9]{64}$/.test(devId))res.setHeader('X-Companion-Dev-Instance',devId);
+      json(companionHealth(await hasBridge(game)));return;
+    }
     if(req.method==='POST'&&(url.pathname==='/api/companion/restart'||url.pathname==='/api/companion/stop')){
       if(req.headers.origin!==`http://${host}`){res.writeHead(403).end();return;}
       const restart=url.pathname==='/api/companion/restart';
@@ -279,6 +292,15 @@ const listener=createServer(async(req,res)=>{
     if(req.method==='GET' && url.pathname==='/api/events'){
       res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','Connection':'keep-alive'});
       const {send,finishBootstrap}=browserEvents(res);
+      if(url.searchParams.get('view')==='library'){
+        // Keep profile assignments, header settings and the replay library current
+        // without serializing live pictures and chat history for a player tab.
+        const state=()=>send('state',live.state),other=()=>send('opponent_state',opposing.state);
+        const recordings=()=>send('recordings',null),autoExit=()=>send('auto_exit',{enabled:live.autoExitOnCompletion});
+        live.on('state',state);opposing.on('state',other);live.on('recordings',recordings);live.on('auto_exit',autoExit);
+        state();other();autoExit();finishBootstrap();
+        res.on('close',()=>{live.off('state',state);opposing.off('state',other);live.off('recordings',recordings);live.off('auto_exit',autoExit);});return;
+      }
       function streamSide(side:LiveSession,losses:SnapshotLossHistory,prefix=''){
         const state=()=>send(prefix+'state',side.state);const frame=()=>{const snapshot=side.snapshot;
           if(snapshot)send(prefix+'snapshot',{state:side.state,snapshot,motions:estimatedContactMotions(side.contactHistory.motion,snapshot),losses:losses.losses});};
@@ -380,7 +402,7 @@ const listener=createServer(async(req,res)=>{
         await pipeline(stream,res).catch(()=>res.destroy());return;
       }finally{await trace.close();}
     }
-    if(url.pathname==='/api/settings'&&req.method==='GET'){json({playEnabled:live.playEnabled,autoExitOnCompletion:live.autoExitOnCompletion,saveSnapshots,canLaunchGame:process.platform==='linux'});return;}
+    if(url.pathname==='/api/settings'&&req.method==='GET'){json({playEnabled:live.playEnabled,autoExitOnCompletion:live.autoExitOnCompletion,saveSnapshots,canLaunchGame:!workshop&&await isDevelopmentGame(game)});return;}
     if(url.pathname==='/api/commanders'||url.pathname==='/api/providers'){
       const catalog=url.pathname==='/api/providers';
       if(req.method==='GET'){json(catalog?(await providerCatalog(models)).map(p=>({...p,endpoint:endpoints.config(p.id)})):{library:library.value,warning:library.warning,current:{player:playerCommander.current,opponent:opponentCommander.current}});return;}
@@ -401,11 +423,6 @@ const listener=createServer(async(req,res)=>{
   }catch{if(!res.headersSent)res.writeHead(500);res.end('Companion request failed');}
 });
 listener.on('error',async(e:NodeJS.ErrnoException)=>{
-  if(openDesktop&&e.code==='EADDRINUSE'){
-    const url=`http://127.0.0.1:${port}/`;
-    const health=await fetch(new URL(companionHealthPath,url),{signal:AbortSignal.timeout(2000),redirect:'error'}).then(async r=>r.ok?await r.json():null).catch(()=>null);
-    if(health?.app===companionAppId){await openBrowser(url);return;}
-  }
   process.exitCode=1;await desktopError(e.code==='EADDRINUSE'?`Port ${port} is already in use.`:`Companion could not listen: ${e.message}`);
 });
 listener.listen(port,'127.0.0.1',()=>{
@@ -429,7 +446,7 @@ async function shutdown(restartPort?:number){
   if(restartPort!==undefined){
     try{
       // Replace this host on the same port, without --open (the existing tab reloads itself).
-      process.execve!(process.execPath,[process.execPath,...process.execArgv,fileURLToPath(import.meta.url)],{...process.env,COMPANION_PORT:String(restartPort)});
+      process.execve!(process.execPath,[process.execPath,...process.execArgv,fileURLToPath(import.meta.url),...process.argv.slice(2).filter(arg=>arg!=='--open')],{...process.env,COMPANION_PORT:String(restartPort)});
     }catch{console.error('Could not restart the companion.');process.exitCode=1;}
   }
 }
