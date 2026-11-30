@@ -11,7 +11,7 @@ export class ProviderError extends Error{}
 
 /** Pi owns the sequence of setup questions (including device and callback flows).
  * Only public challenges cross back to the local page, never answers or credentials. */
-function beginLogin(models:Models,provider:string,method:AuthMethod,deviceId:string){
+function beginLogin(models:Models,provider:string,method:AuthMethod,deviceId:string,configured:(provider:string)=>Promise<void>){
   const stop=new AbortController(),signal=AbortSignal.any([stop.signal,AbortSignal.timeout(15*60_000)]);
   const view:LoginView={id:crypto.randomUUID(),state:'working'};
   let step=0,answer:((value:string)=>void)|undefined;
@@ -27,14 +27,16 @@ function beginLogin(models:Models,provider:string,method:AuthMethod,deviceId:str
       view.prompt={step:++step,input:publicInput};answer=value=>{clear();resolve(value);};
       pending.addEventListener('abort',abort,{once:true});
     });
-  }},{agentName:'Sea Power Commander',getDeviceId:()=>deviceId}).then(()=>{view.state='done';},()=>{view.state='failed';}).finally(()=>{delete view.event;delete view.prompt;answer=undefined;});
+  }},{agentName:'Sea Power Commander',getDeviceId:()=>deviceId})
+    .then(()=>configured(provider)).then(()=>{view.state='done';},()=>{view.state='failed';})
+    .finally(()=>{delete view.event;delete view.prompt;answer=undefined;});
   return {view,cancel:()=>stop.abort(),respond(index:number,value:string){
     if(!answer||view.prompt?.step!==index)throw new ProviderError('This sign-in step has ended.');
     answer(value);
   }};
 }
 
-export function providerActions(models:Models){
+export function providerActions(models:Models,configured:(provider:string)=>Promise<void>){
   let login:ReturnType<typeof beginLogin>|undefined,testing=false;
   return {close:()=>login?.cancel(),async run(input:{action:string;provider?:string;method?:AuthMethod;id?:string;step?:number;answer?:string;model?:string}){
     if(['status','answer','cancel'].includes(input.action)){
@@ -50,7 +52,7 @@ export function providerActions(models:Models){
       if(!(input.method==='api_key'&&p.auth.apiKey?.login||input.method==='oauth'&&p.auth.oauth))throw new ProviderError('This setup method is unavailable.');
       const deviceId=await installationId();
       if(login?.view.state==='working')throw new ProviderError('Another sign-in is in progress. Finish it or wait for it to expire.');
-      login=beginLogin(models,p.id,input.method,deviceId);return login.view;
+      login=beginLogin(models,p.id,input.method,deviceId,configured);return login.view;
     }
     if(input.action==='refresh'){
       const result=await models.refresh({providers:[p.id],force:true,signal:AbortSignal.timeout(30_000)});

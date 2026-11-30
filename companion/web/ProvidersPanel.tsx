@@ -41,7 +41,7 @@ function EndpointForm(props:{provider?:ProviderChoice;done:(id:string)=>Promise<
   </form>;
 }
 
-export function ProvidersPanel(props:{providers:ProviderChoice[];reload:()=>Promise<unknown>;startEndpoint?:boolean}){
+export function ProvidersPanel(props:{providers:ProviderChoice[];reload:()=>Promise<unknown>;startEndpoint?:boolean;completed?:(id:string)=>Promise<void>}){
   const [editingEndpoint,setEditingEndpoint]=createSignal(!!props.startEndpoint);
   const [query,search]=createSignal(''),[chosen,choose]=createSignal(''),[model,setModel]=createSignal('');
   const filtered=()=>props.providers.filter(p=>`${p.name} ${p.id}`.toLowerCase().includes(query().toLowerCase()));
@@ -68,7 +68,7 @@ export function ProvidersPanel(props:{providers:ProviderChoice[];reload:()=>Prom
   }
   createEffect(()=>{
     const state=login();if(!state)return;
-    if(state.state!=='working'){setLogin(undefined);setMessage(state.state==='done'?'Provider setup complete.':'Provider setup ended. Check the provider requirements and try again.');void props.reload();return;}
+    if(state.state!=='working'){setLogin(undefined);setMessage(state.state==='done'?'Provider setup complete.':'Provider setup ended. Check the provider requirements and try again.');if(state.state==='done'&&props.completed)void props.completed(chosen());else void props.reload();return;}
     let active=true;
     async function poll(){
       try{const next=await commanderRequest<LoginView>('providers',{action:'status',id:state!.id});if(!active)return;
@@ -89,7 +89,7 @@ export function ProvidersPanel(props:{providers:ProviderChoice[];reload:()=>Prom
   const locked=()=>busy()||!!login();
   const link=(url:string)=>/^https?:\/\//i.test(url)?url:undefined;
   return <section class="provider-browser" aria-label="Manage providers">
-    <Show when={!editingEndpoint()} fallback={<EndpointForm provider={provider()} back={()=>{choose('');setEditingEndpoint(false);}} done={async id=>{await props.reload();if(!mounted)return;choose(id);setModel('');setEditingEndpoint(false);setMessage('Endpoint saved. Select its model in a commander profile.');}}/>}>
+    <Show when={!editingEndpoint()} fallback={<EndpointForm provider={provider()} back={()=>{choose('');setEditingEndpoint(false);}} done={async id=>{if(props.completed){await props.completed(id);return;}await props.reload();if(!mounted)return;choose(id);setModel('');setEditingEndpoint(false);setMessage('Endpoint saved.');}}/>}>
     <Show when={provider()} fallback={<><div class="provider-search"><input type="search" aria-label="Search providers" placeholder="Search providers…" value={query()} onInput={e=>search(e.currentTarget.value)}/></div>
       <button class="label-button" onClick={()=>{clear();setEditingEndpoint(true);}}>Add endpoint URL</button>
       <For each={[true,false]}>{configured=><Show when={filtered().some(p=>p.configured===configured)}><h3>{configured?'Configured':'Available providers'}</h3><div class="provider-list"><For each={filtered().filter(p=>p.configured===configured)}>{p=><button onClick={()=>{clear();choose(p.id);setModel('');}}><span class="provider-identity"><ProviderBrand id={p.id}/>{p.name}</span><HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" size={15}/></button>}</For></div></Show>}</For><Show when={!filtered().length}><p>No matching providers.</p></Show></>}>{p=><>

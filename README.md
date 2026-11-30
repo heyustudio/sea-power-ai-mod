@@ -1,4 +1,4 @@
-# Sea Power Commander
+# <img src="icon.png" width="48" height="48" alt=""> Sea Power Commander
 
 Let an AI command either side in *Sea Power: Naval Combat in the Missile Age*, follow the action with the cinematic camera, or review a recording. The camera and replays work without a model account.
 
@@ -10,13 +10,15 @@ Let an AI command either side in *Sea Power: Naval Combat in the Missile Age*, f
 
 ## Play from the game
 
-Open **Commander** on the main menu. Before loading a mission, turn on **Enable Commander**. With it off, Commander does not capture or record the mission. Choose **Player AI**, **Opponent AI**, **Cinematic camera**, and **Save snapshots** independently. Choose a saved profile and Lite or Full mode for either side. At the opening briefing, review your choices and press the game’s **Play** button when ready.
+Open **Commander OFF** or **Commander ON** on the main menu. The button shows the current setting; use **Enable Commander** inside the panel to change it before loading a mission. Commander remembers this switch, both AI switches, **Cinematic camera**, and **Save snapshots** when you restart. With Commander off, the mission is not captured or recorded. Camera and replays need no provider.
 
-AI play needs a configured model. **Configure providers & profiles…** opens the local **Commanders** page in your browser. Sign in to a hosted provider or add an OpenAI-compatible endpoint, choose models for Theater and Task, and apply the profile to the desired side. **Lite** uses Theater alone. **Test model** checks a tool round trip without sending mission data. During play the provider receives that side’s reports and your instructions; hosted usage may incur charges.
+For AI play, choose **Connect a provider…**. Configure your account or OpenAI-compatible endpoint inside Sea Power. Provider sign-in and other third-party links open in your regular browser; return to the game to finish. If in-game setup cannot open, choose **Open in browser**.
+
+Commander creates an editable **Default** profile using an available model, or asks you to pick one. Player and Opponent both start in **Standard** mode with Theater and Task using that model. Turn on the sides you want to play. **Providers & profiles…** lets you change models, duplicate a profile, or configure another provider; **Lite** runs Theater alone. At the briefing, review your choices and press the game’s **Play** button. **Test model** checks a tool round trip without mission data. During play the provider receives that side’s reports and your instructions; hosted usage may incur charges.
 
 An exact-match stock mission can supply prepared opposing orders. Other missions can run with only the opponent’s own picture, existing assignments, and messages released to its side. Sea Power decides the result.
 
-Open **Commander** in the pause menu to change the AI or camera during play. Suspending a commander prevents new orders without cancelling orders already issued. Suspending the opponent does not hand its assignments back to the stock commander. The cinematic camera follows the player’s side and can also be toggled with **Ctrl+F11** by default.
+Open **Commander** in the pause menu to change the AI or camera during play. At briefing and pause, provider and profile editing opens in the system browser; a running mission keeps its profile. Suspending a commander prevents new orders without cancelling orders already issued. Suspending the opponent does not hand its assignments back to the stock commander. The cinematic camera follows the player’s side and can also be toggled with **Ctrl+F11** by default.
 
 In the companion browser, choose **Play** to follow the live map and message the active commander for either side. Select and launch missions in Sea Power itself.
 
@@ -34,4 +36,4 @@ Exit Sea Power and let Steam update the Workshop items before restarting. Keel�
 
 ## Credits
 
-[Captain Hat by icon 54](https://thenounproject.com/icon/captain-hat-2062091/), Noun Project, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/); reframed and recolored for the app. [NTDS Icons attribution and license](companion/web/public/fonts/ntds/SOURCE.txt). The source repository has no public code license. The Workshop package includes [third-party notices](workshop/NOTICE.txt). This project is unaffiliated with Triassic Games or MicroProse.
+[NTDS Icons attribution and license](companion/web/public/fonts/ntds/SOURCE.txt). The source repository has no public code license. The Workshop package includes [third-party notices](workshop/NOTICE.txt). This project is unaffiliated with Triassic Games or MicroProse.

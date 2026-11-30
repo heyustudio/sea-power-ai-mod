@@ -9,12 +9,13 @@ export function matchIdForProfile(profile:Row){
   if(typeof key!=='string'||!uuid.test(key))throw Error('invalid companion match ID');
   return key;
 }
-export function freezeProfiles(dir:string,id:string,defaults:MatchSettings):MatchSettings{
+export function freezeProfiles(dir:string,id:string,defaults:MatchSettings|undefined):MatchSettings|undefined{
   const path=join(dir,id+'.profiles.json');if(existsSync(path)){
     const saved=JSON.parse(readFileSync(path,'utf8'));
+    if(saved===null)return;
     return {...withReviewDefaults(saved),...(saved.lite===true?{lite:true}:{})};
   }
-  const tmp=path+'.tmp';writeFileSync(tmp,JSON.stringify(defaults),{mode:0o600});renameSync(tmp,path);return structuredClone(defaults);
+  const tmp=path+'.tmp';writeFileSync(tmp,JSON.stringify(defaults??null),{mode:0o600});renameSync(tmp,path);return structuredClone(defaults);
 }
 export function reconnectTrace(path:string){
   // A killed process may leave one partial JSONL record. Preserve it for inspection

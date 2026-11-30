@@ -1,7 +1,7 @@
 import {createResource,createSignal,For,onCleanup,onMount,Show,type JSX} from 'solid-js';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {ArrowRight01Icon, LibraryIcon, PlugIcon, PlusSignIcon, Cancel01Icon} from '@hugeicons/core-free-icons';
-import {activeRoles,assignedProfile,defaults,findProfile,presets,roleName,roles,sameSettings,sideName,sides,type CommanderSide,type Library,type MatchSettings,type NamedProfile,type Profile,type ProviderChoice,type Role} from '../shared/settings.ts';
+import {activeRoles,assignedProfile,readiness,roleName,roles,sameSettings,sideName,sides,validSettings,type CommanderSide,type Library,type MatchSettings,type NamedProfile,type Profile,type ProviderChoice,type Role} from '../shared/settings.ts';
 import {SideIcon} from './SideIcon.tsx';
 import {LiveToggle} from './LiveToggle.tsx';
 import {ProvidersPanel} from './ProvidersPanel.tsx';
@@ -18,6 +18,7 @@ function RoleSummary(props:{settings:MatchSettings;providers:ProviderChoice[]}){
     const model=()=>provider()?.models.find(m=>m.id===profile().model);
     return <div><dt>{roleName[role]}</dt><dd><strong>{model()?.name??profile().model}</strong>
       <small class="provider-identity"><ProviderBrand id={profile().provider}/>{provider()?.name??profile().provider}</small>
+      <small>{profile().effort} reasoning · {profile().context} context</small>
       <Show when={!model()}><small class="inline-error">Model unavailable</small></Show>
     </dd><dd class="cadence">Updates every {interval(profile().reviewIntervalSeconds)}</dd></div>;
   }}</For></dl>;
@@ -59,89 +60,109 @@ function RoleFields(props:{role:Role;value:Profile;providers:ProviderChoice[];ch
   </section>;
 }
 
-function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadProviders:()=>Promise<unknown>;side?:CommanderSide;update:(library:Library)=>void;assigned:(message:string)=>void;onDismiss:()=>void}){
-  const initial=props.side?assignedProfile(props.library,props.side):presets[0];
+type BeforeLeave=(handler?:(()=>Promise<boolean>))=>void;
+function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadProviders:()=>Promise<unknown>;side?:CommanderSide;update:(library:Library)=>void;beforeLeave?:BeforeLeave;onDismiss:()=>void}){
+  const initial=(props.side&&assignedProfile(props.library,props.side))||props.library.profiles[0];
   const [base,setBase]=createSignal<NamedProfile|undefined>(initial),[draft,setDraft]=createSignal(structuredClone(initial));
   const [revision,setRevision]=createSignal(props.library.revision);
   const [busy,setBusy]=createSignal(false),[message,setMessage]=createSignal('');
-  const [targets,setTargets]=createSignal<CommanderSide[]>(props.side?[props.side]:[]);
+  const targets=()=>sides.filter(s=>props.library.assigned[s]===draft().id);
   const liteOnly=()=>(targets().length?targets():sides).every(s=>props.library.lite?.[s]);
   const [addingProviders,setAddingProviders]=createSignal(false);
   let nameInput!:HTMLInputElement;
-  const preset=()=>presets.some(p=>p.id===draft().id);
   const dirty=()=>{const p=base();return !p||p.name!==draft().name||!sameSettings(p.settings,draft().settings);};
-  const canLeave=()=>!busy()&&(!dirty()||window.confirm('Discard unsaved profile edits?'));
+  let timer:ReturnType<typeof setTimeout>|undefined,writing:Promise<boolean>|undefined;
+  function schedule(){clearTimeout(timer);setMessage('Editing…');timer=setTimeout(()=>void flush(),500);}
+  onCleanup(()=>clearTimeout(timer));
+  async function flush():Promise<boolean>{
+    clearTimeout(timer);
+    while(writing)if(!await writing)return false;
+    if(!dirty())return true;
+    const snapshot=draft(),p={...snapshot,name:snapshot.name.trim()};
+    if(!p.name||!validSettings(p.settings)){setMessage('Enter a profile name, a model and a positive review interval.');return false;}
+    writing=(async()=>{
+      try{
+        const lib=await commanderRequest<Library>('commanders',{revision:revision(),profile:p});
+        props.update(lib);setRevision(lib.revision);setBase(p);
+        if(draft()===snapshot){setDraft(p);setMessage('Saved');}
+        return true;
+      }catch(e){setMessage((e as Error).message);return false;}
+      finally{writing=undefined;}
+    })();const saved=await writing;return saved&&(!dirty()||await flush());
+  }
+  const canLeave=async()=>!busy()&&(await flush()||window.confirm('Discard unsaved profile edits?'));
+  onMount(()=>{props.beforeLeave?.(canLeave);onCleanup(()=>props.beforeLeave?.());});
   function load(p:NamedProfile,saved:boolean){
     setBase(saved?p:undefined);setDraft(structuredClone(p));setRevision(props.library.revision);setMessage('');
   }
-  function select(p:NamedProfile){if(p.id!==draft().id&&canLeave())load(p,true);}
+  async function select(p:NamedProfile){if(p.id!==draft().id&&await canLeave())load(p,true);}
   function availableName(stem:string,suffix:string){
-    const used=new Set([...presets,...props.library.profiles].map(p=>p.name.toLowerCase()));
+    const used=new Set(props.library.profiles.map(p=>p.name.toLowerCase()));
     let n=1,tail=suffix;
     while(used.has((stem.slice(0,80-tail.length)+tail).toLowerCase()))tail=`${suffix} ${++n}`;
     return stem.slice(0,80-tail.length)+tail;
   }
-  function create(){
-    if(!canLeave())return;
-    load({id:crypto.randomUUID(),name:availableName('Untitled',''),settings:defaults},false);nameInput.focus();nameInput.select();
+  async function create(){
+    if(!await canLeave())return;
+    load({id:crypto.randomUUID(),name:availableName(draft().name,' copy'),settings:structuredClone(draft().settings)},false);schedule();nameInput.focus();nameInput.select();
   }
-  function change(role:Role,update:Partial<Profile>){setDraft(p=>({...p,settings:{...p.settings,[role]:{...p.settings[role],...update}}}));setMessage('');}
-  async function save(copy:boolean,apply=false){
-    if(busy())return;
-    const editing=dirty()||!apply;
-    const selected=apply?targets():[];
-    const changingSides=selected.filter(s=>props.library.assigned[s]!==draft().id);
-    if(!editing&&!changingSides.length){props.onDismiss();return;}
-    let p={...draft(),name:draft().name.trim()};
-    if(!p.name){setMessage('Enter a profile name.');nameInput.focus();return;}
-    const invalid=roles.find(r=>!p.settings[r].model||!Number.isSafeInteger(p.settings[r].reviewIntervalSeconds)||p.settings[r].reviewIntervalSeconds<=0);
-    if(invalid){setMessage(`Check the ${roleName[invalid]} model and review interval.`);return;}
-    if(copy&&editing){const taken=[...presets,...props.library.profiles].some(v=>v.name.toLowerCase()===p.name.toLowerCase());p={...p,id:crypto.randomUUID(),name:taken?availableName(p.name,' copy'):p.name};}
+  function change(role:Role,update:Partial<Profile>){setDraft(p=>({...p,settings:{...p.settings,[role]:{...p.settings[role],...update}}}));schedule();}
+  async function assign(side:CommanderSide){
+    if(busy()||!await flush())return;
+    const p=draft();
     setBusy(true);setMessage('');
     try{
-      const library=await commanderRequest<Library>('commanders',{revision:revision(),...(editing?{profile:p}:{id:p.id}),sides:selected});
-      props.update(library);
-      if(apply){props.assigned(selected.length?`${p.name} assigned to ${selected.map(s=>sideName[s]).join(' and ')} for the next mission.`:`Saved ${p.name}.`);return;}
-      load(findProfile(library,p.id)!,true);setMessage(`Saved ${p.name}.`);
+      const library=await commanderRequest<Library>('commanders',{revision:revision(),id:p.id,side});
+      props.update(library);setRevision(library.revision);
+      setMessage(`${p.name} assigned to ${sideName[side]} for the next mission.`);
     }
     catch(e){setMessage((e as Error).message);}finally{setBusy(false);}
   }
   async function remove(){
-    const saved=base();if(!saved||preset()||busy())return;
+    if(busy()||!await flush())return;
+    const saved=base();if(!saved)return;
     const affected=sides.filter(s=>props.library.assigned[s]===saved.id).map(s=>sideName[s]);
-    const detail=affected.length?` ${affected.join(' and ')} will use Balanced next mission.`:'';
+    const detail=affected.length?` ${affected.join(' and ')} will use ${props.library.profiles.find(p=>p.id!==saved.id)?.name} next mission.`:'';
     if(!window.confirm(`Delete “${saved.name}”?${detail}`))return;
     setBusy(true);setMessage('');
-    try{const library=await commanderRequest<Library>('commanders',{revision:revision(),deleteId:saved.id});props.update(library);load(presets[0],true);setMessage(`Deleted ${saved.name}.`);}
+    try{const library=await commanderRequest<Library>('commanders',{revision:revision(),deleteId:saved.id});props.update(library);load(library.profiles[0],true);setMessage(`Deleted ${saved.name}.`);}
     catch(e){setMessage((e as Error).message);}finally{setBusy(false);}
   }
   function item(p:NamedProfile){return <button type="button" aria-pressed={draft().id===p.id} disabled={busy()} onClick={()=>select(p)}>{p.name}</button>;}
-  return <Dialog title="Commander Profiles" close={()=>{if(canLeave())props.onDismiss();}}>
-    <div class="profile-picker"><nav aria-label="Profiles" class="profile-index"><h3>Presets</h3><For each={presets}>{item}</For>
+  return <Dialog title="Commander Profiles" close={async()=>{if(await canLeave())props.onDismiss();}}>
+    <div class="profile-picker"><nav aria-label="Profiles" class="profile-index">
       <Show when={props.library.profiles.length||!base()}><h3>My profiles</h3></Show><For each={props.library.profiles}>{item}</For>
       <Show when={!base()}><button type="button" aria-pressed="true" onClick={()=>nameInput.focus()}>{draft().name||'Untitled'}</button></Show>
-      <button type="button" class="new-profile label-button" disabled={busy()} onClick={create}><HugeiconsIcon icon={PlusSignIcon} aria-hidden="true" size={15}/>New profile</button>
-    </nav><form id="commander-profile-form" onSubmit={e=>{e.preventDefault();const action=(e.submitter as HTMLButtonElement)?.value;void save(preset()||action==='copy',action==='apply');}}><fieldset disabled={busy()}>
-      <header class="profile-editor-heading"><input class="profile-name" aria-label="Profile name" ref={nameInput} required maxLength={80} value={draft().name} onInput={e=>{setDraft({...draft(),name:e.currentTarget.value});setMessage('');}}/>
-        <div class="commander-actions"><Show when={base()&&!preset()}><button type="button" onClick={()=>void remove()}>Delete</button><button type="submit" value="copy">Save as copy</button></Show><button type="submit" disabled={!preset()&&!dirty()}>{preset()?'Save as copy':'Save profile'}</button></div>
+       <button type="button" class="new-profile label-button" disabled={busy()} onClick={create}><HugeiconsIcon icon={PlusSignIcon} aria-hidden="true" size={15}/>Duplicate profile</button>
+      </nav><form onSubmit={e=>{e.preventDefault();void flush();}}><fieldset disabled={busy()}>
+       <header class="profile-editor-heading"><input class="profile-name" aria-label="Profile name" ref={nameInput} required maxLength={80} value={draft().name} onInput={e=>{setDraft({...draft(),name:e.currentTarget.value});schedule();}}/>
+         <div class="commander-actions"><Show when={props.library.profiles.length>1}><button type="button" onClick={()=>void remove()}>Delete</button></Show></div>
       </header>
-      <Show when={dirty()&&!preset()&&base()&&sides.every(s=>props.library.assigned[s]===draft().id)}><small>Both sides use this profile. Save a copy to change just one.</small></Show>
+       <Show when={sides.every(s=>props.library.assigned[s]===draft().id)}><small>Both sides use this profile. Duplicate it to change just one.</small></Show>
       <For each={roles}>{r=><Show when={r==='theater'||!liteOnly()} fallback={<p>Task commander disabled in Lite mode. Its profile settings are kept.</p>}><RoleFields role={r} value={draft().settings[r]} providers={props.providers} change={update=>change(r,update)} addProviders={()=>setAddingProviders(true)}/></Show>}</For>
     </fieldset></form></div>
     <footer class="profile-footer"><Show when={message()}><span role="status">{message()}</span></Show>
-      <div class="live-toggles" role="group" aria-label="Apply profile to"><For each={sides}>{s=><LiveToggle control={s} label={`Use for ${s}`} pressed={targets().includes(s)} disabled={busy()}
-        onToggle={pressed=>setTargets(current=>pressed?[...current,s]:current.filter(side=>side!==s))}/>}</For></div>
-      <button class="primary apply-profile" form="commander-profile-form" type="submit" value="apply" disabled={busy()}>Apply</button>
+      <div class="live-toggles" role="group" aria-label="Assign profile for next mission"><For each={sides}>{s=><LiveToggle control={s} label={`Use for ${s}`} pressed={targets().includes(s)} disabled={busy()||targets().includes(s)} onToggle={()=>void assign(s)}/>}</For></div>
+      <button class="primary apply-profile" type="button" disabled={busy()} onClick={async()=>{if(await canLeave())props.onDismiss();}}>Done</button>
     </footer>
     <Show when={addingProviders()}><Dialog title="Add providers" close={()=>setAddingProviders(false)}><ProvidersPanel providers={props.providers} reload={props.reloadProviders}/></Dialog></Show>
   </Dialog>;
 }
 
-export function CommandersPage(props:{sessions:string}){
+export function CommandersPage(props:{sessions:string;beforeLeave?:BeforeLeave}){
   const [teams,{mutate,refetch}]=createResource(()=>props.sessions,()=>commanderRequest<Assignments>('commanders'));
   const [providers,{refetch:reloadProviders}]=createResource(()=>commanderRequest<ProviderChoice[]>('providers'));
   const [panel,setPanel]=createSignal<CommanderSide|'library'|'providers'|'endpoint'|undefined>(location.hash==='#providers'?'providers':location.hash==='#profiles'?'library':undefined),[message,setMessage]=createSignal(''),[saving,setSaving]=createSignal(false);
   const state=()=>teams.error?undefined:teams(),catalog=()=>providers.error?[]:providers()??[];
+  const connected=()=>catalog().filter(p=>p.configured),profilesReady=()=>!!state()?.library.profiles.length;
+  const [pickedProvider,setPickedProvider]=createSignal(''),[pickedModel,setPickedModel]=createSignal('');
+  const provider=()=>connected().find(p=>p.id===pickedProvider())??connected()[0];
+  const reload=()=>Promise.all([reloadProviders(),refetch()]);
+  async function initialize(){
+    if(!provider()||!pickedModel())return;setSaving(true);
+    try{const library=await commanderRequest<Library>('commanders',{action:'initialize',provider:provider().id,model:pickedModel()});mutate(v=>v&&({...v,library}));}
+    catch(e){setMessage((e as Error).message);}finally{setSaving(false);}
+  }
   const lite=(s:CommanderSide)=>state()?.library.lite?.[s]===true;
   async function setLite(side:CommanderSide,value:boolean){
     const saved=state();if(!saved||saving())return;setSaving(true);setMessage('');
@@ -151,18 +172,26 @@ export function CommandersPage(props:{sessions:string}){
   }
   function open(panel:CommanderSide|'library'|'providers'|'endpoint'){setMessage('');setPanel(panel);}
   return <section class="reference-page commander-page" aria-labelledby="commanders-heading"><header class="reference-heading"><h1 id="commanders-heading">Commanders</h1>
-    <div class="commander-actions"><button class="label-button" onClick={()=>open('library')}><HugeiconsIcon icon={LibraryIcon} aria-hidden="true"/>Profiles</button><button class="label-button" onClick={()=>open('providers')}><HugeiconsIcon icon={PlugIcon} aria-hidden="true"/>Providers</button></div></header>
+    <div class="commander-actions"><Show when={profilesReady()}><button class="label-button" onClick={()=>open('library')}><HugeiconsIcon icon={LibraryIcon} aria-hidden="true"/>Profiles</button></Show><Show when={connected().length||profilesReady()}><button class="label-button" onClick={()=>open('providers')}><HugeiconsIcon icon={PlugIcon} aria-hidden="true"/>Providers</button></Show></div></header>
     <Show when={teams.error||providers.error}><p role="alert">Could not load commanders. <button onClick={()=>void Promise.all([refetch(),reloadProviders()])}>Retry</button></p></Show>
     <Show when={state()?.warning}>{w=><p role="alert">{w()}</p>}</Show>
     <Show when={state()&&!providers.error&&providers()} fallback={<Show when={!teams.error&&!providers.error}><p role="status">Loading commanders…</p></Show>}>
-      <div class="team-grid"><For each={sides}>{s=>{const p=()=>assignedProfile(state()!.library,s),frozen=()=>state()!.current[s];return <article class={`team-card side-${s}`}><div class="team-mode"><h2><SideIcon side={s}/>{sideName[s]} commanders</h2><button class="live-toggle" aria-label={`${sideName[s]} Lite mode`} aria-pressed={lite(s)} disabled={saving()} title="Applies next mission" onClick={()=>void setLite(s,!lite(s))}>Lite</button></div><h3>{p().name}</h3>
+      <Show when={profilesReady()} fallback={<article class="team-card"><Show when={connected().length} fallback={<><h2>Connect a model provider</h2><p>Connect an account or a local endpoint to enable AI play. Camera and replays work without one.</p><button class="primary" onClick={()=>open('providers')}>Connect a provider</button></>}>
+        <h2>Choose your starting model</h2><p>One editable profile for Player and Opponent, both in Standard mode.</p>
+        <label>Provider <select value={provider()?.id} onChange={e=>{setPickedProvider(e.currentTarget.value);setPickedModel('');}}><For each={connected()}>{p=><option value={p.id}>{p.name}</option>}</For></select></label>
+        <label> Model <select value={pickedModel()} onChange={e=>setPickedModel(e.currentTarget.value)}><option value="">Choose a model…</option><For each={provider()?.models}>{m=><option value={m.id}>{m.name}</option>}</For></select></label>
+        <button disabled={!pickedModel()||saving()} onClick={initialize}>Create default profile</button></Show></article>}>
+      <div class="team-grid"><For each={sides}>{s=>{const p=()=>assignedProfile(state()!.library,s)!,frozen=()=>state()!.current[s],ready=()=>readiness({...p().settings,lite:lite(s)},catalog());return <article class={`team-card side-${s}`}><div class="team-mode"><h2><SideIcon side={s}/>{sideName[s]} commanders</h2>
+        <label>Mode <select aria-label={`${sideName[s]} mode for next mission`} disabled={saving()} onChange={e=>void setLite(s,e.currentTarget.value==='lite')}><option value="standard" selected={!lite(s)}>Standard</option><option value="lite" selected={lite(s)}>Lite</option></select></label></div><h3>{p().name}</h3>
+        <Show when={ready()!=='ready'}><button onClick={()=>open(ready()==='provider'?'providers':s)}>{ready()==='provider'?'Reconnect provider':'Choose another model'}</button></Show>
         <RoleSummary settings={{...p().settings,lite:lite(s)}} providers={catalog()}/>
-        <Show when={frozen()&&(!!frozen()!.lite!==lite(s)||!sameSettings(frozen()!,p().settings))}><details><summary>Current mission settings · {frozen()!.lite?'Lite':'Full'}</summary><RoleSummary settings={frozen()!} providers={catalog()}/><For each={activeRoles(frozen()!)}>{r=><small>{roleName[r]}: {frozen()![r].effort} effort · {frozen()![r].context} context · {frozen()![r].instructions||'No additional instructions'}</small>}</For></details></Show>
+        <Show when={frozen()&&(!!frozen()!.lite!==lite(s)||!sameSettings(frozen()!,p().settings))}><details><summary>Current mission settings · {frozen()!.lite?'Lite':'Standard'}</summary><RoleSummary settings={frozen()!} providers={catalog()}/><For each={activeRoles(frozen()!)}>{r=><small>{roleName[r]}: {frozen()![r].effort} effort · {frozen()![r].context} context · {frozen()![r].instructions||'No additional instructions'}</small>}</For></details></Show>
         <button class="change-profile" onClick={()=>open(s)}>Change profile<HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" size={15}/></button></article>;}}</For></div>
       <Show when={sides.some(lite)}><aside class="lite-banner"><div><strong>Lite mode is optimized for local LLMs.</strong><p>One Theater commander per enabled side, with fewer tools and batched updates. Hosted models work too.</p></div><button class="label-button" onClick={()=>open('endpoint')}><HugeiconsIcon icon={PlusSignIcon} aria-hidden="true"/>Add endpoint URL</button></aside></Show>
-      <Show when={panel()==='providers'||panel()==='endpoint'}><Dialog title="Providers" close={()=>setPanel(undefined)}><ProvidersPanel startEndpoint={panel()==='endpoint'} providers={catalog()} reload={async()=>reloadProviders()}/></Dialog></Show>
-      <Show when={panel()==='library'||panel()==='player'||panel()==='opponent'}><ProfilePicker library={state()!.library} providers={catalog()} reloadProviders={async()=>reloadProviders()} side={panel()==='player'||panel()==='opponent'?panel() as CommanderSide:undefined}
-        update={library=>mutate(v=>v&&({...v,library,warning:undefined}))} onDismiss={()=>setPanel(undefined)} assigned={msg=>{setPanel(undefined);setMessage(msg);}}/></Show>
+      </Show>
+      <Show when={panel()==='providers'||panel()==='endpoint'}><Dialog title="Providers" close={()=>setPanel(undefined)}><ProvidersPanel startEndpoint={panel()==='endpoint'} providers={catalog()} reload={reload} completed={async id=>{setPickedProvider(id);await reload();setPanel(undefined);}}/></Dialog></Show>
+      <Show when={profilesReady()&&(panel()==='library'||panel()==='player'||panel()==='opponent')}><ProfilePicker library={state()!.library} providers={catalog()} reloadProviders={reload} side={panel()==='player'||panel()==='opponent'?panel() as CommanderSide:undefined}
+        update={library=>mutate(v=>v&&({...v,library,warning:undefined}))} beforeLeave={props.beforeLeave} onDismiss={()=>setPanel(undefined)}/></Show>
     </Show><Show when={message()}><p role="status">{message()}</p></Show>
   </section>;
 }

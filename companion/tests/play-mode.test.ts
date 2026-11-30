@@ -39,6 +39,14 @@ test('provider setup persists Pi credentials privately and advertises the actual
     const start=await post(origin,path,input);assert.equal(start.status,200);const login=await start.json();assert.equal(login.prompt.input.type,'secret');
     const wrong=await post(origin,path,{action:'answer',id:login.id,step:login.prompt.step+1,answer:fixture});assert.equal(wrong.status,409);
     const reply=await post(origin,path,{action:'answer',id:login.id,step:login.prompt.step,answer:fixture});assert.equal(reply.status,200);assert.ok(!(await reply.text()).includes(fixture));
+    // The setup view can close after submitting its final answer. Read-only clients must
+    // see the default without a final login status request (or a game restart).
+    let profiles:Row[]=[];
+    for(let i=0;i<80&&!profiles.length;i++){
+      profiles=(await (await fetch(origin+'/api/commanders')).json()).library.profiles;
+      if(!profiles.length)await delay(25);
+    }
+    assert.equal(profiles[0]?.settings.theater.provider,'anthropic');
     let state='working';while(state==='working'){state=(await (await post(origin,path,{action:'status',id:login.id})).json()).state;}assert.equal(state,'done');
   });
   await withHost(dir,async origin=>{
@@ -47,6 +55,23 @@ test('provider setup persists Pi credentials privately and advertises the actual
     assert.equal(catalog.find(p=>p.id==='anthropic')?.configured,true);
     for(const provider of ['azure','github-copilot'])assert.ok(catalog.find(p=>p.id===provider)?.models.some(m=>m.id==='gpt-6.1-terra'));
     assert.ok(!(await (await fetch(origin+'/api/commanders')).text()).includes(fixture));
+  });
+});
+
+test('ambiguous endpoint waits for one explicit starter choice and never replaces an edited profile',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'commander-choose-model-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const endpoint=createServer((_req,res)=>res.end(JSON.stringify({data:[{id:'local-a'},{id:'local-b'}]})));
+  endpoint.listen(0,'127.0.0.1');await once(endpoint,'listening');t.after(()=>{endpoint.closeAllConnections();endpoint.close();});
+  const addr=endpoint.address();assert.ok(addr&&typeof addr!=='string');
+  await withHost(dir,async origin=>{
+    const saved=await post(origin,'/api/providers',{action:'save_endpoint',url:`http://127.0.0.1:${addr.port}`,contextWindow:32000,reasoning:'server'});
+    const {provider}=await saved.json(),setup=()=>fetch(origin+'/api/commanders').then(r=>r.json());
+    assert.deepEqual((await setup()).library.profiles,[]);
+    const choose=(model:string)=>post(origin,'/api/commanders',{action:'initialize',provider,model});
+    assert.equal((await choose('missing')).status,409);
+    const created=await (await choose('local-b')).json();assert.equal(created.profiles[0].settings.theater.model,'local-b');
+    const edit={...created.profiles[0],name:'My team'};await post(origin,'/api/commanders',{revision:created.revision,profile:edit});
+    const repeat=await (await choose('local-a')).json();assert.deepEqual(repeat.profiles,[edit]);assert.equal(repeat.assigned.player,repeat.assigned.opponent);
   });
 });
 
@@ -216,6 +241,7 @@ test('a saved-off host offers an indefinite bridge, records a running match, and
   const dir=await mkdtemp(join(tmpdir(),'companion-play-live-'));t.after(()=>rm(dir,{recursive:true,force:true}));
   const game=join(dir,'game'),rendezvous=fixtureRendezvous(game),ticket='b'.repeat(32),offer=join(rendezvous,'request-'+ticket);
   const match='00000000-0000-0000-0000-000000000001';
+  await writeFile(join(dir,'profiles.json'),JSON.stringify({version:1,revision:0,assigned:{player:'balanced',opponent:'economy'},profiles:[]}));
   await mkdir(rendezvous,{recursive:true});await writeFile(join(game,bridgeMarker),'');await writeFile(join(dir,'play-mode.json'),'{"enabled":false}');
   await writeFile(join(rendezvous,'preview'),'briefing\nFixture\n\n');await fixtureReady(rendezvous,ticket);
   await withHost(dir,async origin=>{
@@ -235,8 +261,8 @@ test('a saved-off host offers an indefinite bridge, records a running match, and
       assert.equal((await events.take('play_mode')).enabled,false);assert.equal((await otherTab.take('play_mode')).enabled,false);
       await frame(1,1);await frame(2,14400);
       const team=await (await fetch(origin+'/api/commanders')).json();assert.equal(team.current.player.theater.model,'gpt-6.2-sol');
-      const assigned=await post(origin,'/api/commanders',{revision:team.library.revision,side:'player',id:'economy'});assert.equal(assigned.status,200);
-      const after=await (await fetch(origin+'/api/commanders')).json();assert.equal(after.library.assigned.player,'economy');assert.deepEqual(after.current,team.current);
+      const assigned=await post(origin,'/api/commanders',{revision:team.library.revision,side:'player',id:'imported-economy'});assert.equal(assigned.status,200);
+      const after=await (await fetch(origin+'/api/commanders')).json();assert.equal(after.library.assigned.player,'imported-economy');assert.deepEqual(after.current,team.current);
       const off=await prompt();assert.equal(off.status,409);assert.match(await off.text(),/is off/);
       const on=await putMode(origin,true);assert.equal(on.status,200);assert.equal((await on.json()).enabled,true);
       assert.equal((await events.take('play_mode')).enabled,true);assert.equal((await otherTab.take('play_mode')).enabled,true);

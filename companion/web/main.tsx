@@ -162,7 +162,7 @@ function Workspace(props:{onStop:()=>void}){
     }catch{setOpponentError('Could not change opposing commander mode.');}finally{setOpponentBusy(false);}
   }
   const [canLaunchGame,setCanLaunchGame]=createSignal(false),[launching,setLaunching]=createSignal(false);
-  const [captureEnabled,setCaptureEnabled]=createSignal(true),[workshop,setWorkshop]=createSignal(false);
+  const [captureEnabled,setCaptureEnabled]=createSignal(true),[workshop,setWorkshop]=createSignal(false),[hasProfile,setHasProfile]=createSignal(false);
   const [launchResult,setLaunchResult]=createSignal<{text:string;error?:boolean}>();
   const [scenarioLaunch,setScenarioLaunch]=createSignal<ScenarioLaunchState>();
   const [browsingScenarios,setBrowsingScenarios]=createSignal(false);
@@ -262,7 +262,7 @@ function Workspace(props:{onStop:()=>void}){
     const refreshLibrary=()=>{if(page()==='replays'&&!match())void updateRecordings();};
     events.addEventListener('state',e=>{const state:LiveState=JSON.parse(e.data);batch(()=>{liveState(state);if(state.phase!=='paused'&&state.phase!=='live')clearLivePicture();});refreshLibrary();});
     events.addEventListener('recordings',refreshLibrary);
-    events.addEventListener('capture_mode',e=>{const state=JSON.parse(e.data);setCaptureEnabled(state.enabled);setWorkshop(state.workshop);});
+    events.addEventListener('capture_mode',e=>{const state=JSON.parse(e.data);setCaptureEnabled(state.enabled);setWorkshop(state.workshop);setHasProfile(state.hasProfile);});
     events.addEventListener('snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{liveState(state);setNative(snapshot);setLiveMotions(motions);setLiveLosses(losses??[]);});});
     events.addEventListener('chat_history',e=>{
       setChat(lines=>mergeChatHistory(lines.filter(l=>l.event!=='agent_partial'),JSON.parse(e.data)));
@@ -420,7 +420,7 @@ function Workspace(props:{onStop:()=>void}){
           </div>
            <div class="session-controls">
               <Show when={!captureEnabled()}><p>Enable Commander in Sea Power before starting the mission.</p></Show>
-             <div class="live-toggles" role="group" aria-label="Live controls">{playerControl()}{opponentControl()}{cinemaControl()}{snapshotsControl()}</div>
+              <div class="live-toggles" role="group" aria-label="Live controls"><Show when={hasProfile()} fallback={<button onClick={()=>navigate('commanders')}>Set up AI commanders</button>}>{playerControl()}{opponentControl()}</Show>{cinemaControl()}{snapshotsControl()}</div>
           </div>
            <Show when={editingOpponent()&&!opponent().briefing}><form class="opponent-controls side-opponent" onSubmit={e=>{e.preventDefault();void setOpponentPlay(true);}}>
              <label for="opposing-orders">Opposing orders (optional)</label><textarea id="opposing-orders" rows={2} maxLength={4000} value={opponentBrief()}
@@ -481,9 +481,21 @@ function Workspace(props:{onStop:()=>void}){
     <input hidden ref={tacviewInput} type="file" accept=".acmi,.gz,.zip" onChange={e=>{const file=e.currentTarget.files?.[0];if(file&&!attachingTacview()){setAttachingTacview(true);setNotice('Opening Tacview…');worker?.postMessage({type:'attach-tacview',file});}e.currentTarget.value='';}}/></main>;
 }
 function App(){
+  if(new URLSearchParams(location.search).get('embedded')==='1')return <EmbeddedSetup/>;
   const [stopped,setStopped]=createSignal(false);
   return <Show when={!stopped()} fallback={<main class="companion-stopped"><h1>Companion stopped</h1><p>You can close this tab. Sea Power is left open.</p></main>}>
     <Workspace onStop={()=>setStopped(true)}/>
   </Show>;
+}
+function EmbeddedSetup(){
+  let canLeave:(()=>Promise<boolean>)|undefined;
+  const bridge=()=> (window as Window & {vuplex?:EventTarget & {postMessage:(message:string)=>void}}).vuplex;
+  const close=async()=>bridge()?.postMessage(!canLeave||await canLeave()?'commander-close':'commander-stay');
+  const request=(e:Event)=>{if((e as MessageEvent).data==='commander-leave')void close();};
+  const ready=()=>{bridge()?.addEventListener('message',request);bridge()?.postMessage('commander-ready');};
+  const key=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!document.querySelector('dialog[open]')){e.preventDefault();void close();}};
+  onMount(()=>{ready();window.addEventListener('vuplexready',ready);window.addEventListener('keydown',key);});
+  onCleanup(()=>{window.removeEventListener('vuplexready',ready);window.removeEventListener('keydown',key);bridge()?.removeEventListener('message',request);});
+  return <main class="embedded-setup" style={{'--player-ink':sideColors.player,'--opponent-ink':sideColors.opponent}}><CommandersPage sessions="setup" beforeLeave={handler=>{canLeave=handler;}}/></main>;
 }
 render(App,document.getElementById('root')!);

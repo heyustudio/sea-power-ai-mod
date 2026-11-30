@@ -72,6 +72,8 @@ export class LiveSession extends EventEmitter{
   private opponentStarted=false;
   private opponentLaunch?:string;
   get opposing(){return this.playerDirectory!==undefined;}
+  // The packaged host restores the user's switch after a mission. Source-host launch tickets stay per mission.
+  nextOpponentEnabled=()=>false;
   clearPendingOpening(){
     if(this.opposing&&!this.opponentStarted&&!this.opponentLaunch){this.opponentBrief='';this.setState({briefing:''});}
   }
@@ -80,7 +82,7 @@ export class LiveSession extends EventEmitter{
       this.opponentBrief=brief;this.setState({briefing:brief});
     }
   }
-  private clearOpponent(){this.opponentBrief='';this.opponentStarted=false;this.opponentLaunch=undefined;this.playEnabled=false;}
+  private clearOpponent(){this.opponentBrief='';this.opponentStarted=false;this.opponentLaunch=undefined;this.playEnabled=this.nextOpponentEnabled();}
   missionUnloaded(){
     if(this.opposing){this.clearOpponent();this.setState({briefing:''});}
     if(this.recordingSession){this.recordingUnloaded=true;if(!this.state.session)this.finishRecording();}
@@ -95,10 +97,12 @@ export class LiveSession extends EventEmitter{
   }
   private canOffer(){return !this.opposing||(this.playEnabled||this.opponentStarted||this.observeOpponent)&&(!this.opponentLaunch||
     this.state.scenarioToken===this.opponentLaunch&&this.state.scenarioStage!=='launch-failed');}
+  acceptsOpponent(enabled:boolean,brief:string){
+    const opening=brief.trim();return this.opposing&&opening.length<=4000&&!(enabled&&opening&&(this.opponentStarted||this.opponentLaunch)&&this.opponentBrief!==opening);
+  }
   configureOpponent(enabled:boolean,brief:string){
-    if(!this.opposing)return false;
+    if(!this.acceptsOpponent(enabled,brief))return false;
     const opening=brief.trim();
-    if(opening.length>4000||enabled&&opening&&(this.opponentStarted||this.opponentLaunch)&&this.opponentBrief!==opening)return false;
     if(enabled){if(opening)this.opponentBrief=opening;this.setState({briefing:this.opponentBrief});}
     else if(!this.opponentStarted&&!this.observeOpponent){this.drop();this.clearOpponent();this.setState({briefing:''});}
     this.playEnabled=enabled;return true;

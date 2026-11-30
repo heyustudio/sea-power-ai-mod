@@ -1,15 +1,26 @@
 import {copyFile,mkdir,readFile,rename,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {findProfile,presets,sideName,sides,validSettings,withReviewDefaults,type CommanderSide,type Library,type NamedProfile} from '../shared/settings.ts';
+import {defaults,findProfile,sideName,sides,validSettings,withReviewDefaults,type CommanderSide,type Library,type NamedProfile} from '../shared/settings.ts';
 
 export class ProfileError extends Error{}
-const customId=(id:unknown)=>typeof id==='string'&&/^(?:imported-(?:player|opponent)|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(id);
+const customId=(id:unknown)=>typeof id==='string'&&/^(?:imported-(?:player|opponent|balanced|economy)|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(id);
 function validProfile(p:NamedProfile){return p&&Object.keys(p).length===3&&customId(p.id)&&typeof p.name==='string'&&p.name.trim()&&p.name.length<=80&&validSettings(p.settings);}
-function emptyLibrary():Library{return {version:1,revision:0,profiles:[],assigned:{player:'balanced',opponent:'balanced'}};}
+function emptyLibrary():Library{return {version:2,revision:0,profiles:[],assigned:{}};}
 function readLibrary(raw:string):Library{
   const saved=JSON.parse(raw);
   if('version' in saved){
-    if(saved.version===1&&Number.isSafeInteger(saved.revision)&&Array.isArray(saved.profiles)&&saved.profiles.every(validProfile)&&sides.every(s=>findProfile(saved,saved.assigned?.[s])&&(saved.lite===undefined||typeof saved.lite?.[s]==='boolean')))return saved;
+    if(saved.version===1){
+      for(const side of sides){
+        const old=saved.assigned[side];if(old!=='balanced'&&old!=='economy')continue;
+        const id=`imported-${old}`;
+        if(!findProfile(saved,id))saved.profiles.push({id,name:old==='balanced'?'Balanced':'Economy',settings:old==='balanced'?defaults:{
+          theater:{...defaults.theater,model:'gpt-6.1-terra',reviewIntervalSeconds:600},
+          subagents:{...defaults.subagents,model:'gpt-6-luna',effort:'low',context:'standard',reviewIntervalSeconds:300}}});
+        saved.assigned[side]=id;
+      }
+      saved.version=2;
+    }
+    if(saved.version===2&&Number.isSafeInteger(saved.revision)&&Array.isArray(saved.profiles)&&saved.profiles.every(validProfile)&&sides.every(s=>findProfile(saved,saved.assigned?.[s])&&(saved.lite===undefined||typeof saved.lite?.[s]==='boolean')))return saved;
     throw Error('Unrecognized commander profile library');
   }
   const library=emptyLibrary();
@@ -25,7 +36,7 @@ export async function profileLibrary(directory:string){
   let library=emptyLibrary(),warning:string|undefined,raw:string|undefined;
   try{raw=await readFile(path,'utf8');}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
   if(raw!==undefined){
-    try{library=readLibrary(raw);}catch{warning='Could not read profiles.json. Using Balanced until you save; the original file will be backed up.';console.warn(warning);}
+    try{library=readLibrary(raw);}catch{warning='Could not read profiles.json. Set up a profile to continue; the original file will be backed up.';console.warn(warning);}
   }
   let writes=Promise.resolve();
   function change(input:{revision:number;profile?:NamedProfile;side?:CommanderSide;sides?:CommanderSide[];id?:string;deleteId?:string;lite?:boolean}){
@@ -35,17 +46,21 @@ export async function profileLibrary(directory:string){
       const targets=input.sides??(input.side===undefined?[]:[input.side]);
       if(!Array.isArray(targets)||targets.some(s=>!sides.includes(s))||new Set(targets).size!==targets.length||input.sides!==undefined&&input.side!==undefined)throw new ProfileError('Choose valid commander sides.');
       if(input.lite!==undefined){
+        if(!next.profiles.length)throw new ProfileError('Connect a provider first.');
         if(typeof input.lite!=='boolean'||!targets.length||input.id!==undefined||input.profile!==undefined||input.deleteId!==undefined)throw new ProfileError('Choose the sides for Lite mode.');
         next.lite??={player:false,opponent:false};
         for(const side of targets)next.lite[side]=input.lite;
       }else if(input.deleteId!==undefined){
         if(input.profile||targets.length||input.id||!next.profiles.some(p=>p.id===input.deleteId))throw new ProfileError('Choose a saved custom profile to delete.');
+        if(next.profiles.length===1)throw new ProfileError('Keep at least one profile.');
         next.profiles=next.profiles.filter(p=>p.id!==input.deleteId);
-        for(const side of sides)if(next.assigned[side]===input.deleteId)next.assigned[side]=presets[0].id;
+        for(const side of sides)if(next.assigned[side]===input.deleteId)next.assigned[side]=next.profiles[0].id;
       }else if(input.profile){
         const p=input.profile;if(!validProfile(p))throw new ProfileError('Invalid custom profile. Check its name, intervals and instructions.');
-        const name=p.name.trim();if([...presets,...next.profiles].some(other=>other.id!==p.id&&other.name.toLowerCase()===name.toLowerCase()))throw new ProfileError('Choose a distinct profile name.');
-        next.profiles=next.profiles.filter(other=>other.id!==p.id);next.profiles.push({...p,name});
+        const name=p.name.trim();if(next.profiles.some(other=>other.id!==p.id&&other.name.toLowerCase()===name.toLowerCase()))throw new ProfileError('Choose a distinct profile name.');
+        if(!next.profiles.length)next.assigned={player:p.id,opponent:p.id};
+        const index=next.profiles.findIndex(other=>other.id===p.id);
+        if(index<0)next.profiles.push({...p,name});else next.profiles[index]={...p,name};
       }else if(!targets.length)throw new ProfileError('Choose a profile and side.');
       if(targets.length&&input.lite===undefined){
         const id=input.profile?.id??input.id;if(!id||!findProfile(next,id))throw new ProfileError('Choose an existing commander profile.');

@@ -20,6 +20,7 @@ public sealed class WorkshopPublisher : BaseUnityPlugin
     private const ulong Item = 3848399147, Keel = 3835527459;
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private string run = "", content = "", mode = "", notes = "";
+    private string? description;
     private bool finished, submitted, accepted;
     private double deadline = 100, nextRead;
     private Task? checkFiles;
@@ -49,6 +50,7 @@ public sealed class WorkshopPublisher : BaseUnityPlugin
         try {
             var request = JObject.Parse(File.ReadAllText(Path.Combine(run, "request.json")));
             mode = (string?)request["mode"] ?? ""; notes = (string?)request["notes"] ?? "";
+            description = (string?)request["description"];
             if ((mode != "dry-run" && mode != "submit") || (ulong?)request["item"] != Item ||
                 (mode == "submit" && string.IsNullOrWhiteSpace(notes))) throw new IOException("Invalid publisher request.");
             var expected = (string?)request["sha256"];
@@ -56,6 +58,9 @@ public sealed class WorkshopPublisher : BaseUnityPlugin
                 if (File.Exists(Path.Combine(content, ".commander-development")) || !File.Exists(Path.Combine(content, "SeaPowerAi.PlayerBridge.dll")))
                     throw new IOException("Not a Commander release package.");
                 if (Digest(content) != expected) throw new IOException("Release files changed after staging.");
+                if (description != null && (string.IsNullOrWhiteSpace(description) || Encoding.UTF8.GetByteCount(description) >= 8000 ||
+                    new FileInfo(Path.Combine(content, "preview.jpg")).Length is <= 0 or >= 1024 * 1024))
+                    throw new IOException("Invalid listing description or preview image.");
             });
         } catch (Exception e) { Fail(e); }
     }
@@ -146,6 +151,12 @@ public sealed class WorkshopPublisher : BaseUnityPlugin
                 else Submit();
             } else {
                 var previous = (JObject)before.DeepClone(); previous["updated"] = item.m_rtimeUpdated;
+                if (description != null) {
+                    if (item.m_rgchDescription.Replace("\r\n", "\n").TrimEnd('\n') != description ||
+                        (string?)listing["preview"] == "0" || JToken.DeepEquals(before["preview"], listing["preview"]))
+                        throw new IOException("Steam has not confirmed the requested description and replacement preview. Inspect the receipts.");
+                    previous["description"] = item.m_rgchDescription; previous["preview"] = listing["preview"]!.DeepClone();
+                }
                 if (!JToken.DeepEquals(previous, listing)) throw new IOException("The Workshop listing changed; inspect the before and after receipts.");
                 Finish("verified", "Steam accepted the content update; the item timestamp advanced and its listing matches.");
             }
@@ -159,6 +170,9 @@ public sealed class WorkshopPublisher : BaseUnityPlugin
         var handle = SteamUGC.StartItemUpdate(new AppId_t(App), new PublishedFileId_t(Item));
         // Match Sea Power's native uploader when handing a Proton path to Steam.
         if (handle == UGCUpdateHandle_t.Invalid || !SteamUGC.SetItemContent(handle, content.Replace('\\', '/'))) throw new IOException("Steam refused the release folder.");
+        if (description != null && (!SteamUGC.SetItemDescription(handle, description) ||
+            !SteamUGC.SetItemPreview(handle, Path.Combine(content, "preview.jpg").Replace('\\', '/'))))
+            throw new IOException("Steam refused the listing description or preview image.");
         uploadResult = CallResult<SubmitItemUpdateResult_t>.Create(OnSubmit);
         Record("submitting.json", new JObject { ["item"] = Item });
         submitted = true; deadline = clock.Elapsed.TotalSeconds + 900;
