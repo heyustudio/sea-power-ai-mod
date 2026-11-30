@@ -102,6 +102,7 @@ button.clock-switch{height:auto;padding:0 .2rem;background:transparent;color:var
 .map-toggle[aria-pressed="true"],.map-toggle:hover{background:var(--control);color:var(--text)}
 .companion-menu,.replay-menu{position:fixed;padding:.3rem;min-width:8rem;background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:4px}
 .companion-menu{inset:calc(var(--control-size) + .85rem) .6rem auto auto;margin:0}
+.companion-menu .menu-version{display:block;margin:.25rem .4rem 0;padding:.4rem 0 .1rem;border-top:1px solid var(--line);color:var(--muted);font:.75rem var(--mono)}
 .replay-menu{inset:auto;position-area:bottom span-left;justify-self:end;position-try-fallbacks:flip-block;margin:.25rem 0 0}
 :is(.companion-menu,.replay-menu) button{display:flex;align-items:center;gap:.6rem;width:100%;text-align:left;background:transparent;white-space:nowrap}
 :is(.companion-menu,.replay-menu) svg{width:1rem;height:1rem;color:var(--muted)}
