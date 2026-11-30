@@ -22,7 +22,7 @@ import {ReplacementError} from './message-inbox.ts';
 import {chatRange,compactRecording,deleteRecording,linkRecordingSides,listRecordings,recordedTacview,recordedChat} from './replay-files.ts';
 import {estimatedContactMotions} from '../shared/contact-motion.ts';
 import {SnapshotLossHistory} from '../shared/snapshot-losses.ts';
-import {companionAppId,companionHealth,companionHealthPath,defaultCompanionPort,developmentRoot,dispatchDesktop,hasBridge,isDevelopmentGame} from './desktop-launch.ts';
+import {companionHealth,companionHealthPath,defaultCompanionPort,developmentRoot,dispatchDesktop,hasBridge,isDevelopmentGame} from './desktop-launch.ts';
 
 const workshop=process.argv.includes('--workshop');
 const root=fileURLToPath(new URL(workshop?'../../dist/companion/':'../../dist/development/companion/',import.meta.url));
@@ -43,9 +43,12 @@ if(openDesktop&&!(await stat(resolve(root,'index.html')).catch(()=>undefined))?.
 }
 const data=resolve(process.env.COMPANION_DATA_DIR || (workshop?'.companion':join(developmentRoot(),'data')));
 const matches=resolve(data,'matches');
-const game=gamePath(),discovery=process.env.COMPANION_DISCOVERY_ROOT;
-if(!workshop && /(?:^|[\\/])steamapps[\\/]common[\\/]/i.test(await realpath(game).catch(()=>game))){
-  throw Error('The source host cannot attach to a Steam installation. Use npm run dev:setup, then npm start.');
+const game=gamePath(),discovery=workshop?process.env.COMPANION_DISCOVERY_ROOT:undefined;
+if(!workshop){
+  const resolvedGame=await realpath(game).catch(()=>game),root=join(resolvedGame,'BepInEx/config/SeaPowerCompanion');
+  if(/(?:^|[\\/])steamapps[\\/]common[\\/]/i.test(resolvedGame)||await realpath(root).catch(()=>root)!==root){
+    throw Error('The source host needs a separate development game and discovery directory. Use npm run dev:setup, then npm start.');
+  }
 }
 const live=new LiveSession(game,data,undefined,discovery);
 const opposing=new LiveSession(game,data,()=>live.presentationDirectory,discovery,workshop);
@@ -235,7 +238,11 @@ const listener=createServer(async(req,res)=>{
     if(!captureEnabled&&['/api/play','/api/cinematic','/api/save-snapshots','/api/game/reconnect','/api/theater/prompt'].includes(url.pathname)&&req.method!=='GET'){
       res.writeHead(409).end('Enable Commander in Sea Power before starting the mission.');return;
     }
-    if(req.method==='GET'&&url.pathname===companionHealthPath){res.setHeader('X-Companion-Instance',instance);json(companionHealth(await hasBridge(game)));return;}
+    if(req.method==='GET'&&url.pathname===companionHealthPath){
+      res.setHeader('X-Companion-Instance',instance);
+      const devId=process.env.SPAI_DEV_INSTANCE;if(devId&&/^[a-f0-9]{64}$/.test(devId))res.setHeader('X-Companion-Dev-Instance',devId);
+      json(companionHealth(await hasBridge(game)));return;
+    }
     if(req.method==='POST'&&(url.pathname==='/api/companion/restart'||url.pathname==='/api/companion/stop')){
       if(req.headers.origin!==`http://${host}`){res.writeHead(403).end();return;}
       const restart=url.pathname==='/api/companion/restart';
@@ -416,11 +423,6 @@ const listener=createServer(async(req,res)=>{
   }catch{if(!res.headersSent)res.writeHead(500);res.end('Companion request failed');}
 });
 listener.on('error',async(e:NodeJS.ErrnoException)=>{
-  if(openDesktop&&e.code==='EADDRINUSE'){
-    const url=`http://127.0.0.1:${port}/`;
-    const health=await fetch(new URL(companionHealthPath,url),{signal:AbortSignal.timeout(2000),redirect:'error'}).then(async r=>r.ok?await r.json():null).catch(()=>null);
-    if(health?.app===companionAppId){await openBrowser(url);return;}
-  }
   process.exitCode=1;await desktopError(e.code==='EADDRINUSE'?`Port ${port} is already in use.`:`Companion could not listen: ${e.message}`);
 });
 listener.listen(port,'127.0.0.1',()=>{

@@ -1,8 +1,9 @@
 """Maintain a local Sea Power copy and Proton prefix for Linux development."""
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import fcntl
 import hashlib
+from http.client import HTTPConnection, HTTPException
 import json
 import os
 from pathlib import Path
@@ -120,7 +121,7 @@ def configuration(root):
     source, steam = Path(config['source']).resolve(), Path(config['steam']).resolve()
     if 'steamapps' in root.parts or root.is_relative_to(steam) or root.is_relative_to(source) or source.is_relative_to(root):
         fail('Refusing to use Steam as a development environment.')
-    for rel in ['Sea Power', Path('Sea Power')/MOD, 'compatdata', 'cache', 'data', 'config']:
+    for rel in ['Sea Power', Path('Sea Power')/MOD, 'Sea Power/BepInEx/config/SeaPowerCompanion', 'compatdata', 'cache', 'data', 'config']:
         path = root / rel
         if path.resolve() != path or not path.is_dir():
             fail(f'Missing or redirected developer path: {path}')
@@ -130,19 +131,21 @@ def configuration(root):
 
 
 @contextmanager
-def game_lock(root):
-    with (root / 'game.lock').open('a') as lock:
+def exclusive(root, name):
+    with (root / (name+'.lock')).open('a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            fail('The development game or deployment is already running.')
+            if name == 'game':
+                fail('The development game or deployment is already running.')
+            fail('The development companion is already in use. Open it from the running game or its existing browser tab.')
         yield
 
 
 def deploy(root):
     game = root / 'Sea Power'
     target = game / MOD
-    with game_lock(root), tempfile.TemporaryDirectory(dir=root, prefix='.deploy-') as tmp:
+    with exclusive(root, 'game'), tempfile.TemporaryDirectory(dir=root, prefix='.deploy-') as tmp:
         staged = Path(tmp) / 'SeaPowerCommander'
         previous = Path(tmp) / 'previous'
         stage(staged, root/'cache'/(NODE+'.zip'), game, game/'BepInEx/core', development=True)
@@ -163,7 +166,7 @@ def launch(root, config, external, token):
                STEAM_COMPAT_INSTALL_PATH=str(game), STEAM_COMPAT_SHADER_PATH=str(root/'cache/shaders'),
                DISABLE_VK_LAYER_VALVE_steam_fossilize_1='1', PRESSURE_VESSEL_VARIABLE_DIR=str(root/'cache/runtime'),
                PRESSURE_VESSEL_FILESYSTEMS_RW=str(root), SteamAppId='1286220', SteamGameId='1286220',
-               WINEDLLOVERRIDES='winhttp=n,b', COMPANION_PORT=str(PORT))
+               WINEDLLOVERRIDES='winhttp=n,b', COMPANION_PORT=str(PORT), SPAI_DEV_INSTANCE=instance_id(root))
     command = [config['runtime'], '--', config['proton']]
     if external:
         env['SPAI_EXTERNAL_DEV_HOST'] = '1'
@@ -171,7 +174,9 @@ def launch(root, config, external, token):
         fail('Scenario tickets are issued only by the external development host.')
     if token and (len(token) != 32 or any(c not in '0123456789abcdef' for c in token)):
         fail('Invalid scenario ticket.')
-    with game_lock(root):
+    # A game-managed host binds its port only when first opened in the game.
+    # Reserve its slot through game exit, including that port-free interval.
+    with exclusive(root, 'game'), (nullcontext() if external else exclusive(root, 'host')):
         (root/'cache/runtime').mkdir(exist_ok=True)
         (root/'cache/shaders').mkdir(exist_ok=True)
         if not external:
@@ -179,20 +184,52 @@ def launch(root, config, external, token):
                 if sock.connect_ex(('127.0.0.1', PORT))==0: fail(f'Port {PORT} is occupied. If the development host is running, launch from its Play tab.')
         appdata = prefix/'pfx/drive_c/users/steamuser/AppData'
         settings = appdata/'LocalLow/Triassic Games/Sea Power/usersettings.ini'
-        for path in (settings, appdata/'Local/Sea Power Commander'):
-            if not path.resolve().is_relative_to(prefix):
-                fail('Development data points outside the private Proton prefix.')
+        def verify_prefix_paths():
+            for path in (settings, appdata/'Local/Sea Power Commander'):
+                if not path.resolve().is_relative_to(prefix):
+                    fail('Development data points outside the private Proton prefix.')
+        verify_prefix_paths()
         # Initialize (or migrate after a Proton update) only this prefix. The
         # winepath helper does not dispatch the game through the Steam client.
-        subprocess.run([*command, 'getcompatpath', str(game)], cwd=game, env=env, stdout=subprocess.DEVNULL, check=True)
+        log_file = root/'cache/launcher.log'
+        with log_file.open('w') as log:
+            init = subprocess.run([*command, 'getcompatpath', str(game)], cwd=game, env=env, stdout=subprocess.DEVNULL, stderr=log)
+        if init.returncode:
+            fail(f'Proton could not initialize the development prefix (exit {init.returncode}); see {log_file}.')
+        verify_prefix_paths()
         if not settings.exists():
-            if not settings.resolve().is_relative_to(prefix): fail('Development user settings point outside the private prefix.')
             settings.parent.mkdir(parents=True,exist_ok=True)
             with settings.open('x') as out:
                 out.write('[LoadOrder]\nNumberOfModFiles=2\nMod1Directory=SeaPowerKeel,True,0\nMod2Directory=SeaPowerCommander,True,0\n')
         # Proton's `run` wrapper passes the app through steam.exe, which can
         # reintroduce the real Steam library and shader-cache environment.
-        return subprocess.call([*command,'runinprefix',str(game/'Sea Power.exe'),*(['--spai-scenario='+token] if token else [])],cwd=game,env=env)
+        args = [*command, 'runinprefix', str(game/'Sea Power.exe'), *(['--spai-scenario='+token] if token else [])]
+        with (log_file.open('a') if external else nullcontext()) as log:
+            with subprocess.Popen(args, cwd=game, env=env, stdout=log, stderr=log) as process:
+                if external:
+                    print('development-game-started', flush=True)
+                return process.wait()
+
+
+def instance_id(root):
+    return hashlib.sha256(os.fsencode(root)).hexdigest()
+
+
+def reopen(root):
+    # The pinned shortcut may be clicked again while either dev launch path is
+    # running. Only reopen the companion belonging to this particular sandbox.
+    connection = HTTPConnection('127.0.0.1', PORT, timeout=1)
+    try:
+        connection.request('GET', '/api/health')
+        response = connection.getresponse()
+        if response.status != 200 or response.getheader('X-Companion-Dev-Instance') != instance_id(root):
+            return False
+    except (OSError, HTTPException):
+        return False
+    finally:
+        connection.close()
+    subprocess.run(['xdg-open', f'http://127.0.0.1:{PORT}/'], check=True)
+    return True
 
 
 def main():
@@ -220,14 +257,13 @@ def main():
         return 0
     if args.action == 'game':
         return launch(root, config, args.external_host, args.ticket)
-    # Refuse to start a second host if the in-game development path owns this game.
-    with game_lock(root):
-        pass
+    if args.open and reopen(root):
+        return 0
     env = dict(os.environ, SPAI_DEV_ROOT=str(root), SEA_POWER_GAME_DIR=str(root/'Sea Power'), COMPANION_DATA_DIR=str(root/'data'),
-               COMPANION_CONFIG_DIR=str(root/'config'), COMPANION_PORT=str(PORT))
+               COMPANION_CONFIG_DIR=str(root/'config'), COMPANION_PORT=str(PORT), SPAI_DEV_INSTANCE=instance_id(root))
     env.pop('COMPANION_DISCOVERY_ROOT', None)
-    os.chdir(ROOT)
-    os.execvpe('node', ['node', '--experimental-strip-types', 'companion/host/server.ts', *(['--open'] if args.open else [])], env)
+    with exclusive(root, 'host'):
+        return subprocess.call(['node', '--experimental-strip-types', 'companion/host/server.ts', *(['--open'] if args.open else [])], cwd=ROOT, env=env)
 
 
 if __name__ == '__main__':
