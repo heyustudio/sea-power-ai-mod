@@ -297,15 +297,16 @@ button.launch-game:hover:not(:disabled){background:color-mix(in srgb,var(--accen
 .commander-actions{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
 .lite-banner,.team-mode{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
 .lite-banner{padding:.8rem 1rem;margin-top:1rem;background:var(--selected);border:1px solid var(--line);border-radius:5px}.lite-banner p{margin:.25rem 0 0}
-.team-mode label{color:var(--muted);font-size:.9rem}
+.team-mode,.team-repair{margin-bottom:.85rem}
+.team-profile{display:flex;align-items:center;gap:.65rem;color:var(--muted)}
+.team-profile select{flex:1;min-width:0;color:var(--text)}
 .endpoint-form{display:grid;gap:.7rem;padding:1rem 0}.endpoint-form h3,.endpoint-form p{margin:0}.endpoint-form>.label-button{justify-self:start}
 .team-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr));gap:1.25rem}
 .team-card{padding:1.2rem;border:1px solid var(--line);border-top:2px solid var(--side-ink);border-radius:5px;min-width:0;background:var(--surface)}
 .team-card h2{display:flex;align-items:center;gap:.4rem;color:var(--side-ink);font-size:1.05rem;margin:0}
-.team-card h3{font-size:1.65rem;margin:1.3rem 0 .85rem}
 .role-summary{margin:0 0 .9rem}.role-summary>div{display:grid;grid-template-columns:3.8rem minmax(0,1fr) auto;align-items:baseline;gap:.45rem;padding:.6rem 0;border-top:1px solid var(--line)}
 .role-summary dt,.role-summary .cadence{color:var(--muted);font-size:.86rem}.role-summary dd{margin:0;overflow-wrap:anywhere}.role-summary dd strong{font-weight:550}.role-summary .cadence{text-align:right}
-.team-card .change-profile,.provider-list button{display:flex;align-items:center;justify-content:space-between;width:100%;text-align:left}
+.provider-list button{display:flex;align-items:center;justify-content:space-between;width:100%;text-align:left}
 .commander-dialog{background:var(--surface);color:var(--text);border:1px solid var(--edge);border-radius:6px;width:min(49rem,calc(100% - 2rem));max-height:calc(100dvh - 2rem);padding:0;overflow:hidden}
 .commander-dialog[open]{display:flex;flex-direction:column}.commander-dialog:has(.profile-footer){width:min(68rem,calc(100% - 2rem));height:min(49rem,calc(100dvh - 2rem))}
 .commander-dialog::backdrop{background:#000a}.commander-dialog>header,.commander-dialog>footer{display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.85rem 1.1rem;background:var(--surface)}
