@@ -45,6 +45,8 @@ The host is bundled from the lockfile installation, with provider code loaded on
 
 ### Updating the existing Workshop beta
 
+Set the numeric release number (`major.minor.patch`) in [`VERSION`](../VERSION). Keel and both Commander menus use this number; the menus also show the short Git revision when available.
+
 Exit Sea Power and log in to Steam as the owner of the [Commander item](https://steamcommunity.com/sharedfiles/filedetails/?id=3848399147). From the checkout to publish, use the configured Linux development environment:
 
 ```sh

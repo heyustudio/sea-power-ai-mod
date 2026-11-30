@@ -28,7 +28,7 @@ In **Replays**, choose a saved match or **Import recording** for a `.jsonl` trac
 
 ## Update or remove
 
-Exit Sea Power and let Steam update the Workshop items before restarting. You can check the mod version at the bottom of the in-game **Commander** menu or the companion browser’s top-right **⋯** menu. If Commander reports a version mismatch, check that Steam has finished downloading the update and the game is on the supported build. To remove Commander, disable it in Mods, exit and unsubscribe. Keep Keel if other mods use it. Windows settings and recordings stay in `%LOCALAPPDATA%\Sea Power Commander`, outside the Workshop item.
+Exit Sea Power and let Steam update the Workshop items before restarting. Keel’s **What’s New** shows the Commander release number. The same number and build ID appear at the bottom of the in-game **Commander** menu and the companion browser’s top-right **⋯** menu. If Commander reports a version mismatch, check that Steam has finished downloading the update and the game is on the supported build. To remove Commander, disable it in Mods, exit and unsubscribe. Keep Keel if other mods use it. Windows settings and recordings stay in `%LOCALAPPDATA%\Sea Power Commander`, outside the Workshop item.
 
 [Developer guide and isolated Linux/Proton setup](docs/DEVELOPMENT.md#isolated-development-environment) · [Commander tools](docs/COMMANDER_TOOL_REVIEW.md) · [Research and live results](research/README.md)
 
