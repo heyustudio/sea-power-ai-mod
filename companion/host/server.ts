@@ -211,7 +211,7 @@ const listener=createServer(async(req,res)=>{
       if(req.headers.origin!==`http://${host}`){res.writeHead(403).end();return;}
       const restart=url.pathname==='/api/companion/restart';
       if(workshop){res.writeHead(409).end('This companion is managed by the running game.');return;}
-      if(restart&&!process.execve){res.writeHead(501).end('In-app restart is not available on this platform');return;}
+      if(restart&&(process.platform==='win32'||!process.execve)){res.writeHead(501).end('In-app restart is not available on this platform');return;}
       stopping=true;
       res.once('finish',()=>void shutdown(restart?activePort:undefined));
       res.statusCode=202;res.setHeader('Connection','close');json({instance});return;
