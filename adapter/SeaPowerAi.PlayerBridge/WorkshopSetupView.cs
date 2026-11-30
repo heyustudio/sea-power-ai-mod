@@ -14,6 +14,7 @@ internal sealed class WorkshopSetupView : IDisposable
     private readonly Noesis.FrameworkElement viewport;
     private IWebView? web;
     private readonly Action close,failed;
+    private Action? afterClose;
     private readonly string url;
     private bool ready,disposed;
     private float deadline,closeRequested;
@@ -40,8 +41,8 @@ internal sealed class WorkshopSetupView : IDisposable
             web.MessageEmitted+=(_,e)=>{
                 if(!canvas)return;
                 if(e.Value=="commander-ready")ready=true;
-                if(e.Value=="commander-stay")closeRequested=0;
-                if(e.Value=="commander-close")close();
+                if(e.Value=="commander-stay"){closeRequested=0;afterClose=null;}
+                if(e.Value=="commander-close")CompleteClose();
             };
             web.LoadFailed+=(_,__)=>{if(canvas)failed();};web.Terminated+=(_,__)=>{if(canvas)failed();};
             web.LoadUrl(url);
@@ -55,9 +56,11 @@ internal sealed class WorkshopSetupView : IDisposable
         browserRect.sizeDelta=new Vector2(bottom.X-top.X,bottom.Y-top.Y);
     }
     internal void Tick(){FitViewport();if(canvas&&!ready&&Time.unscaledTime>=deadline)failed();}
-    internal void RequestClose(){
+    private void CompleteClose(){var handoff=afterClose;afterClose=null;close();handoff?.Invoke();}
+    internal void RequestClose(Action? handoff=null){
         // Let the editor flush its last keystroke. A second click can close a nonresponsive renderer.
-        if(!ready||web==null||closeRequested>0&&Time.unscaledTime-closeRequested>2){close();return;}
+        afterClose=handoff;
+        if(!ready||web==null||closeRequested>0&&Time.unscaledTime-closeRequested>2){CompleteClose();return;}
         if(closeRequested==0){closeRequested=Time.unscaledTime;web.PostMessage("commander-leave");}
     }
     public void Dispose(){disposed=true;if(canvas)UnityEngine.Object.Destroy(canvas);canvas=null;if(events)UnityEngine.Object.Destroy(events);events=null;}

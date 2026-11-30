@@ -61,7 +61,7 @@ internal sealed class WorkshopMenu
         failedPage=null;
         var viewport=new Border();
         var body=new StackPanel{Margin=new Thickness(4)};body.Children.Add(viewport);
-        var external=Button(body,"Open in browser",()=>{host.OpenBrowser(page);setup?.RequestClose();});
+        var external=Button(body,"Open in browser",()=>setup?.RequestClose(()=>host.OpenBrowser(page)));
         external.HorizontalAlignment=HorizontalAlignment.Right;
         var dialog=Popover("Providers & profiles",body,()=>setup?.RequestClose());
         dialog.HorizontalAlignment=HorizontalAlignment.Center;dialog.VerticalAlignment=VerticalAlignment.Center;

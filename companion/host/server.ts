@@ -55,7 +55,7 @@ const live=new LiveSession(game,data,undefined,discovery);
 const opposing=new LiveSession(game,data,()=>live.presentationDirectory,discovery,workshop);
 const scenarios=new ScenarioCatalog(game),launch=new ScenarioLauncher(game,live);
 const cinema=new Cinematic(live,data);await cinema.start();
-const models=companionModels(),endpoints=await endpointProviders(models),providers=providerActions(models),library=await profileLibrary(data);
+const models=companionModels(),endpoints=await endpointProviders(models),library=await profileLibrary(data);
 const playPath=resolve(data,'play-mode.json');
 let saveSnapshots=false,preferOpponent=false;
 try{const saved=JSON.parse(await readFile(playPath,'utf8'));live.playEnabled=saved?.enabled===true;live.autoExitOnCompletion=saved?.autoExitOnCompletion===true;saveSnapshots=saved?.saveSnapshots===true;
@@ -101,11 +101,11 @@ function startAgent(automatic:boolean){
     try{
       await closing; // A quick reattach can reopen the same match database.
       if(!current())throw Error('Commander mode or match changed');
-       if(!selected)throw new CommanderConfigError('Connect a provider and choose a profile before starting the mission.');
-       await checkTeam(models,selected,side,auth.signal);
+      if(!selected)throw new CommanderConfigError('Connect a provider and choose a profile before starting the mission.');
+      await checkTeam(models,selected,side,auth.signal);
       if(!current())throw Error('Commander mode or match changed');
     }finally{if(startup===auth)startup=undefined;}
-    return openTheater(live,data,models,selected!,session);
+    return openTheater(live,data,models,selected,session);
   })();agent=opening;
   void opening.catch(e=>{if(agent!==opening)return;agent=undefined;
     if(current()){retryOpenAfter=Date.now()+15000;live.reportChat({event:'agent_failure',text:e instanceof CommanderConfigError?e.message:'Commander could not start; check the provider and model in Commanders.',session,thread:'Theater',simulation_s:live.snapshot?.simulation_s??0});}});
@@ -204,6 +204,10 @@ function refreshSetup(providerId?:string,modelId?:string){
   });catalogWrites=task.catch(()=>{});return task;
 }
 await refreshSetup();
+const providers=providerActions(models,async provider=>{
+  if(stopping)return;
+  await refreshSetup(provider);live.emit('capture_mode');nativeState();
+});
 if(workshop)opposing.nextOpponentEnabled=()=>preferOpponent&&readiness(nextMatchSettings(library.value,'opponent'),catalogState)==='ready';
 function restoreTeams(){
   if(!workshop)return;
@@ -444,13 +448,16 @@ const listener=createServer(async(req,res)=>{
       try{
         const revision=library.value.revision;
         if(!catalog){
-          if(input.action==='initialize'){await refreshSetup(input.provider,input.model);json(library.value);}
+          if(input.action==='initialize'){
+            if(typeof input.provider!=='string'||!input.provider||typeof input.model!=='string'||!input.model)throw new ProfileError('Choose a provider and an available model.');
+            await refreshSetup(input.provider,input.model);json(library.value);
+          }
           else json(await library.change(input));
         }else if(input.action==='save_endpoint'){
           const result=await endpoints.save(input);await refreshSetup(result.provider);json(result);
         }else{
           const result=await providers.run(input);
-          if(input.action==='refresh'||('state' in result&&result.state==='done'))await refreshSetup('provider' in result?result.provider:input.provider);
+          if(input.action==='refresh')await refreshSetup(input.provider);
           json(result);
         }
         if(revision!==library.value.revision)live.emit('capture_mode');nativeState();
@@ -487,7 +494,7 @@ async function shutdown(restartPort?:number){
   // Closing the wire lets the game's bridge clean up only its own work. Do not stop Sea Power.
   launch.close();const filmSaved=cinema.close(),flushed=live.close(workshop),opponentFlushed=opposing.close(workshop);
   const closed=new Promise<void>(ok=>listener.close(()=>ok()));listener.closeAllConnections();
-  providers.close();await Promise.all([filmSaved,flushed,opponentFlushed,closed,playWrites,replayDeletes,...archiveWrites,library.flushed(),playerCommander.close(),opponentCommander.close()]);
+   providers.close();await Promise.all([filmSaved,flushed,opponentFlushed,closed,playWrites,replayDeletes,...archiveWrites,catalogWrites,library.flushed(),playerCommander.close(),opponentCommander.close()]);
   if(restartPort!==undefined){
     try{
       // Replace this host on the same port, without --open (the existing tab reloads itself).

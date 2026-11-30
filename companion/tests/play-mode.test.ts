@@ -39,6 +39,14 @@ test('provider setup persists Pi credentials privately and advertises the actual
     const start=await post(origin,path,input);assert.equal(start.status,200);const login=await start.json();assert.equal(login.prompt.input.type,'secret');
     const wrong=await post(origin,path,{action:'answer',id:login.id,step:login.prompt.step+1,answer:fixture});assert.equal(wrong.status,409);
     const reply=await post(origin,path,{action:'answer',id:login.id,step:login.prompt.step,answer:fixture});assert.equal(reply.status,200);assert.ok(!(await reply.text()).includes(fixture));
+    // The setup view can close after submitting its final answer. Read-only clients must
+    // see the default without a final login status request (or a game restart).
+    let profiles:Row[]=[];
+    for(let i=0;i<80&&!profiles.length;i++){
+      profiles=(await (await fetch(origin+'/api/commanders')).json()).library.profiles;
+      if(!profiles.length)await delay(25);
+    }
+    assert.equal(profiles[0]?.settings.theater.provider,'anthropic');
     let state='working';while(state==='working'){state=(await (await post(origin,path,{action:'status',id:login.id})).json()).state;}assert.equal(state,'done');
   });
   await withHost(dir,async origin=>{

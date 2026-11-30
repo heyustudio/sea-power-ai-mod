@@ -179,7 +179,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     }
     private void MissionLoading(string path){
         var ui=workshopMenu;if(ui==null)return;ui.InMission=true;ui.Refresh();
-        if(ui.Enabled)workshopHost!.Send(new{action="mission",path});
+        // A pre-mission master change can still be queued. The host checks it before consuming the mission path.
+        if(ui.Enabled||workshopHost!.State!=null)workshopHost!.Send(new{action="mission",path});
     }
     private bool ControlsAirOperations(Taskforce side)=>
         ReferenceEquals(side,Globals._playerTaskforce)&&player.Active is {PlayerMode:true,Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null} ||
