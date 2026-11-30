@@ -30,17 +30,19 @@ export function forceRecoverableOnDeck(unit:Row,aircraftId:string):boolean {
   const aircraft=unit.tactical_state?.flight_deck?.force_recoverable_aircraft;
   return Array.isArray(aircraft)&&aircraft.includes(aircraftId);
 }
-export function deckReport(unit:Row){
+export function deckReport(unit:Row,includeStores=false){
   const deck=unit.tactical_state?.flight_deck;if(!deck)return {};
   return {flight_deck:{deck_kind:deck.deck_kind??null,launch_task_count:deck.launch_task_count??null,landing_in_progress:deck.landing_in_progress??null,
      can_authorize_prepared:unit.tactical_state.native_actions?.includes('launch_prepared_aircraft')===true,
     can_launch_standby:unit.tactical_state.native_actions?.includes('launch_aircraft')===true,
     standby_aircraft:unit.tactical_state.aircraft?.filter((a:Row)=>a.count>0).map((a:Row)=>({aircraft_id:a.aircraft_id,name:a.name,count:a.count,max_launch_count:a.max_launch_count??null,
-      loadouts:a.loadouts.map((fit:Row)=>({loadout_id:fit.loadout_id,name:fit.name,available:fit.available??null}))}))??null,
+       loadouts:a.loadouts.map((fit:Row)=>({loadout_id:fit.loadout_id,name:fit.name,available:fit.available??null,
+         ...(includeStores?{stores:fit.stores??null}:{})}))}))??null,
      can_cancel_pending:unit.tactical_state.native_actions?.includes('cancel_launch')===true,
      force_recoverable_aircraft:deck.force_recoverable_aircraft??null,
     owned_pending:deck.owned_pending?.map((p:Row)=>({launch_id:p.launch_id,aircraft_id:p.aircraft_id,loadout_id:p.loadout_id,count:p.count,cancel_requested:p.cancel_requested}))??null,
-    pending_groups:deck.pending_groups?.map((g:Row)=>({launch_id:g.launch_id,name:g.name,count:g.count,loadout_name:g.loadout_name,phase:g.phase,launch_allowed:g.launch_allowed}))??null}};
+     pending_groups:deck.pending_groups?.map((g:Row)=>({launch_id:g.launch_id,name:g.name,count:g.count,loadout_name:g.loadout_name,phase:g.phase,launch_allowed:g.launch_allowed,
+       ...(includeStores?{stores:g.stores??null}:{})}))??null}};
 }
 // Deck and aircraft identity are observed together at takeoff. There is no native pending-group ID in this event.
 export function takeoffReports(snapshot:Row,actors?:readonly string[]){

@@ -96,11 +96,11 @@ function fallbackWaypoints(unit:Row){
   });
   return duplicate?undefined:points;
 }
-export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined,lite=false){return {link_id:snapshot.session_id,simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
+export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined,lite=false,includeDeckStores=false){return {link_id:snapshot.session_id,simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
   objectives:snapshot.player_objectives?.entries?.map((e:Row)=>({objective_id:e.objective_id,name:e.text_chunks?.join(''),state:e.state,reported_state:reportedObjectiveState(e.state)})),
   mission_reports:snapshot.mission_reports?.map((r:Row)=>({kind:r.kind,text:r.text_chunks.join(''),time:r.time??null,truncated:r.truncated??false}))??null,
   mission_areas:missionAreas(snapshot.mission_areas),
-  own_units:snapshot.own_units.map((u:Row)=>{const r={id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...verticalReport(u),...deckReport(u),...silentRunningReport(u),...doctrineReport(u),...emconReport(u),...snorkelReport(u),...sensorPowerReport(u),...radarRoleReport(u),...sonarModeReport(u),...towedArrayReport(u),can_radio_identify:canRadioIdentify(u),can_mark_contact:canMarkContact(u),can_visual_identify:canVisualIdentify(u),can_cancel_action:canCancelAction(u),formation:formationReport(u),speed_knots:u.speed_knots,command_speed_knots:u.platform_controls?.command_speed_knots,position:u.position,
+  own_units:snapshot.own_units.map((u:Row)=>{const r={id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...verticalReport(u),...deckReport(u,includeDeckStores),...silentRunningReport(u),...doctrineReport(u),...emconReport(u),...snorkelReport(u),...sensorPowerReport(u),...radarRoleReport(u),...sonarModeReport(u),...towedArrayReport(u),can_radio_identify:canRadioIdentify(u),can_mark_contact:canMarkContact(u),can_visual_identify:canVisualIdentify(u),can_cancel_action:canCancelAction(u),formation:formationReport(u),speed_knots:u.speed_knots,command_speed_knots:u.platform_controls?.command_speed_knots,position:u.position,
       ...storeReport(u),...(u.kind===3||u.kind===4?{can_return_to_base:canReturnToBase(u),can_cancel_rtb:canCancelRtb(u),
         fuel_remaining_pct:u.tactical_state?.fuel_remaining_pct??null,
         ...(u.tactical_state?.fuel_range?.basis==='unlimited'?{fuel_unlimited:true}:{}),...sonobuoyModeReport(u)}:{}),
@@ -229,8 +229,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       void relayReply(c,thread,submitted,config.model,placement,epoch,placed,release);return receipt;
     }catch(e){release();settleTurn(c.id);throw e;}
   }
-  function sharedReport(s:Row,all:Assignment[]){
-    const report=playerReport(s,c=>live.contactHistory.motion.read(s,c),lite),owners=new Map(all.flatMap(g=>g.actors.map(actor=>[actor,g.name] as const)));
+  function sharedReport(s:Row,all:Assignment[],includeDeckStores=false){
+    const report=playerReport(s,c=>live.contactHistory.motion.read(s,c),lite,includeDeckStores),owners=new Map(all.flatMap(g=>g.actors.map(actor=>[actor,g.name] as const)));
     return {...report,own_units:report.own_units.map((u:Row,i:number)=>{
       const raw=s.own_units[i];
       const commander=owners.get(u.id)??'Theater';
@@ -249,11 +249,11 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     return pendingMessages(harness,id,recipients,context);
   }
   const readScopeKey=(s:Row)=>JSON.stringify([s.session_id,s.scene_generation,s.execution_profile_id]);
-  const inspect=defineTool({name:'read_report',description:'Inspect your side. Select actor_ids and/or a section for a scoped read without moving your report cursor. A complete unscoped read resets your cursor. In report_page, each entry gives a value at path (keys or zero-based indices). If append_text is true, append to that field. Continue with page_token alone until next_page is null.',parameters:reportToolArgs,replay:'safe',
+  const inspect=defineTool({name:'read_report',description:'Inspect your side. Select actor_ids and/or a section for a scoped read without moving your report cursor. The deck section includes stores per aircraft for standby loadouts and pending groups; null means unknown. A complete unscoped read resets your cursor. In report_page, each entry gives a value at path (keys or zero-based indices). If append_text is true, append to that field. Continue with page_token alone until next_page is null.',parameters:reportToolArgs,replay:'safe',
     execute:({actor_ids,section,page_token},api)=>withLease(async epoch=>{const id=api.conversationId,{all,name,worker}=await readScope(id);requirePlay(epoch);const s=fresh(),key=readScopeKey(s);
       let packet:Row;
       if(page_token){if(actor_ids||section)throw Error('Use page_token alone');packet=reads.next(id,key,page_token);}
-      else{const shared=sharedReport(s,all);
+      else{const shared=sharedReport(s,all,section==='deck');
         if(actor_ids||section)packet=reads.start(id,key,s,scopedReport(shared,actor_ids,section));
         else{
           const pending=worker?[]:await outbound(id,ctx,all);

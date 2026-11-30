@@ -15,6 +15,9 @@ namespace SeaPowerAi.Experiment.Tests
             RecoveryReceipts();
             var deck=new SeaPower.DeckQueueFixture();var other=new SeaPower.DeckQueueFixture();
             var plane=new SeaPower.VehicleTypeOnBoard("plane","Stock aircraft",2,4);
+            plane.Loadouts.Add(new SeaPower.Loadout {DisplayName="Extended patrol",AmmunitionAmounts=new() {{"Survey-Buoy",4}}});
+            plane.Loadouts.Add(new SeaPower.Loadout {DisplayName="Ferry",AmmunitionAmounts=new()});
+            plane.Loadouts.Add(new SeaPower.Loadout {DisplayName="Unreported",AmmunitionAmounts=null});
             for (int i=0;i<40;i++) deck._vehiclesOnBoard.Add(new SeaPower.VehicleTypeOnBoard("empty-"+i,"Empty type",0));
             deck._vehiclesOnBoard.Add(plane);
             var prepared=new SeaPower.PendingLaunchTask(plane,2,"HandleAwaitSpawnTask");
@@ -53,9 +56,16 @@ namespace SeaPowerAi.Experiment.Tests
             deck.FlightDeckTasks.Add(new SeaPower.RecoveryTask {Vehicle=arriving});
             string? SideId(object actor)=>ReferenceEquals(actor,blocker)?"actor-blocker":null;
             var observed=queue.Observe(deck,1,"actor-1",SideId)!;
-            var packet=new ObservationEnvelope {OwnUnits=new[]{new OwnUnitObservation {ActorId="actor-1",TacticalState=new UnitTacticalState {FlightDeck=observed}}}};
+            var packet=new ObservationEnvelope {OwnUnits=new[]{new OwnUnitObservation {ActorId="actor-1",TacticalState=new UnitTacticalState {FlightDeck=observed,Aircraft=stock}}}};
             var decoded=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(packet));
-            var eligible=decoded.OwnUnits[0].TacticalState!.FlightDeck!.ForceRecoverableAircraft!;
+            var state=decoded.OwnUnits[0].TacticalState!;
+            var fits=state.Aircraft![0].Loadouts;
+            Check(fits[0].Stores is [{ReferenceId:"ammunition:survey-buoy",RoundsPerAircraft:1}] &&
+                fits[1].Stores is [{ReferenceId:"ammunition:survey-buoy",RoundsPerAircraft:4}] &&
+                fits[2].Stores is {Length:0} && fits[3].Stores==null &&
+                state.FlightDeck!.PendingGroups![0].Stores is [{ReferenceId:"ammunition:survey-buoy",RoundsPerAircraft:1}],
+                "the wire preserves the exact fit's stores per aircraft for both standby and prepared groups, plus empty and unknown fits");
+            var eligible=state.FlightDeck!.ForceRecoverableAircraft!;
             Check(eligible.Length==1 && eligible[0]=="actor-blocker","only side-admitted active launches are advertised and make the wire roundtrip");
             Check(!queue.ForceRecoverLaunch(other,blocker) && !queue.ForceRecoverLaunch(deck,arriving),"refuse the wrong deck and the stock ClearRunway path");
             spawned.CanRecover=false;
@@ -162,7 +172,11 @@ namespace SeaPower
     public sealed class RecoveryTask : FlightDeckTask {}
     public sealed class DeckPhaseFixture {public string CurrentStateName="";}
     public enum DeckRole {Airfield,Carrier,CVS,CVL}
-    public sealed class Loadout {public string DisplayName="ASW";}
+    public sealed class Loadout
+    {
+        public string DisplayName="ASW";
+        public Dictionary<string,int>? AmmunitionAmounts {get;set;}=new() {{"Survey-Buoy",1}};
+    }
     public sealed class LaunchTaskParameters {public int _vehicleIndex,_squadronIndex,_loadoutIndex,_launchCount;}
     public sealed class Squadron
     {

@@ -193,13 +193,15 @@ For edits, pass `actor_id` at the top level and put the current `link_id` inside
 
 Theater commands every deck, including those on assigned ships. `flight_deck.commander` shows that authority separately from the platform's `commander`. Pass the deck's `actor_id` and current `link_id` at the top level. Put `op` and its arguments inside `action`.
 
+Use `read_report` with `section: "deck"` and the deck's `actor_id` in `actor_ids` to compare standby loadouts and pending groups. `stores` lists the game's preset ammunition as `reference_id` and `rounds_per_aircraft`. An empty list means no listed ammunition; `null` means the fit was unavailable to inspect. Use `lookup_reference` for nominal weapon range and check the airborne aircraft's actual fit after takeoff.
+
 | `op` | Additional fields |
 | --- | --- |
 | `launch` | `aircraft_id`, `loadout_id`, and `count` (1–16 and subject to deck availability). Use `flight_deck.standby_aircraft`. |
 | `authorize_launch` | `launch_id` of a ready, held group in `flight_deck.pending_groups`. |
 | `cancel_launch` | Use `launch_id` from `flight_deck.owned_pending` to cancel aircraft still pending spawn. Use `aircraft_actor_id` from `flight_deck.force_recoverable_aircraft` to Force Recover one eligible grounded aircraft already in the launch workflow. |
 
-`pending_groups[].count` is the number still waiting to spawn; `launch_task_count` counts aircraft already in the launch workflow. After a Force Recover request, check the deck and other aircraft for clearance or renewed movement. Takeoff is a separate observation. For recovery of airborne aircraft, the aircraft commander uses `plan` with `op: "return_to_base"`; `landing_in_progress` reports an active landing sequence.
+`pending_groups[].count` is the number still waiting to spawn; `launch_task_count` counts aircraft already in the launch workflow. After a Force Recover request, check the deck and other aircraft for clearance or renewed movement. Takeoff is a separate observation. For recovery of airborne aircraft, the aircraft commander uses `plan` with `op: "return_to_base"`; `landing_in_progress` reports an active landing sequence. A confirmed landing goes to both Theater and the aircraft commander. Check current standby availability before relaunching.
 
 ## Assignment tools
 
