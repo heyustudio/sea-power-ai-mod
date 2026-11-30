@@ -52,11 +52,15 @@ for (const directory of [...packages].sort()) {
   const { name, version } = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'));
   if (lock[directory]?.version !== version) throw Error(`Unpinned host dependency: ${name}@${version}. Run npm ci.`);
   const files = readdirSync(directory, { recursive: true, withFileTypes: true }).filter(file =>
-    file.isFile() && /(?:^|\.)(?:licen[cs]e|copying|copyright|notice)(?:$|[.-])/i.test(file.name)
+    file.isFile() && /(?:^|[._-])(?:licen[cs]es?|copying|copyright|notices?)(?:$|[._-])/i.test(file.name)
     && !relative(directory, file.parentPath).split(sep).includes('node_modules')
   ).map(file => relative(directory, join(file.parentPath, file.name))).sort();
-  if (!files.length && !coveredByNotice.has(name)) throw Error(`Missing host license for ${name}@${version}`);
   notices.push(`${name}@${version}`, ...files.map(file => `${file}:\n${readFileSync(join(directory, file), 'utf8').trimEnd()}`));
-  if (!files.length) notices.push('See NOTICE.txt.');
+  // A vendored notice (e.g. pi-schema's TypeBox license) covers that component,
+  // not the package that includes it.
+  if (!files.some(file => dirname(file) === '.')) {
+    if (!coveredByNotice.has(name)) throw Error(`Missing host license for ${name}@${version}`);
+    notices.push('See NOTICE.txt.');
+  }
 }
 writeFileSync(join(app, 'HOST-LICENSES.txt'), notices.join('\n\n') + '\n');

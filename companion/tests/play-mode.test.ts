@@ -90,6 +90,11 @@ test('a saved LAN-compatible endpoint lists models and completes a streamed tool
     assert.equal((await post(origin,'/api/providers',{...input,provider,contextWindow:16384})).status,200);
     assert.equal(calls.length,0);
   },process.env.COMPANION_SMOKE_ENTRY);
+  if(process.platform==='win32'){
+    const saved=await readFile(join(dir,'config/endpoints.json'),'utf8');
+    assert.ok(!saved.includes(key),'The host wrote the endpoint key in plaintext');
+    assert.deepEqual(Object.keys(JSON.parse(saved)),['dpapi']);
+  }
   await withHost(dir,async origin=>{
     const catalog=await (await fetch(origin+'/api/providers')).text();assert.ok(!catalog.includes(key));
     const local=JSON.parse(catalog).find((p:Row)=>p.id===provider);assert.equal(local.configured,true);assert.equal(local.endpoint.url,url+'/v1');

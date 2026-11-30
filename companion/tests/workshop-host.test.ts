@@ -70,7 +70,11 @@ test('staged host ships a compact payload and a working QuickJS worker', {skip:!
   const entry=process.env.COMPANION_SMOKE_ENTRY!,app=resolve(dirname(entry),'../..');
   const files=(await readdir(app,{recursive:true,withFileTypes:true})).filter(f=>f.isFile());
   assert.ok(files.length<200,`Expected bundled host and web UI; found ${files.length} files in app/`);
-  const wasm=await WebAssembly.compile(await readFile(createRequire(entry).resolve('quickjs-wasi/quickjs.wasm')));
+  const typeboxNotice=await readFile(new URL('../THIRD_PARTY_NOTICES/typebox-LICENSE',import.meta.resolve('@earendil-works/pi-schema')),'utf8');
+  assert.ok((await readFile(join(app,'HOST-LICENSES.txt'),'utf8')).includes(typeboxNotice.trimEnd()),'Missing bundled TypeBox license');
+  const wasmPath=createRequire(entry).resolve('quickjs-wasi/quickjs.wasm');
+  assert.equal(wasmPath,join(app,'node_modules/quickjs-wasi/quickjs.wasm'),'Worker must use the staged WASM');
+  const wasm=await WebAssembly.compile(await readFile(wasmPath));
   const worker=new Worker(join(dirname(entry),'worker.js'),{workerData:{code:'return 6 * 7',tools:[],globals:[],store:{},interrupt:new SharedArrayBuffer(4),wasm}});
   t.after(()=>worker.terminate());
   const [result]=await once(worker,'message');
