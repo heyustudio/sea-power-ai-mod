@@ -12,8 +12,9 @@ namespace SeaPowerAi.PlayerBridge;
 // Attach to the visible game menu's grid, not the HUD or an OS-level overlay.
 internal sealed class WorkshopMenu
 {
+    private static readonly Assembly BridgeAssembly = typeof(WorkshopMenu).Assembly;
     private static readonly string ModVersion = Regex.Replace(
-        typeof(WorkshopMenu).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion,
+        BridgeAssembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? BridgeAssembly.GetName().Version.ToString(3),
         @"(?<=[+.])([0-9a-f]{8})[0-9a-f]{32}$", "$1");
     private readonly WorkshopHost host;
     private readonly Action<bool> setMaster;

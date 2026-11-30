@@ -6,6 +6,8 @@
     <Deterministic>true</Deterministic>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
-    <Version>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)VERSION').Trim())</Version>
+    <CommanderVersion>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)VERSION').Trim())</CommanderVersion>
+    <VersionPrefix>$(CommanderVersion.Split('-')[0])</VersionPrefix>
+    <VersionSuffix>$([System.Text.RegularExpressions.Regex]::Replace('$(CommanderVersion)', '^[^-]*-?', ''))</VersionSuffix>
   </PropertyGroup>
 </Project>

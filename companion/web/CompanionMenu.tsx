@@ -44,7 +44,7 @@ export function CompanionMenu(props:{autoExit?:boolean;gameManaged?:boolean;onSt
       <button type="button" aria-pressed={props.autoExit===true} disabled={props.autoExit===undefined||saving()} onClick={()=>void toggleAutoExit()}
         title="Quit Sea Power after victory or defeat and leave the companion running"><HugeiconsIcon icon={props.autoExit?CheckmarkSquare02Icon:SquareIcon} aria-hidden="true"/>Auto-exit on completion</button>
       <Show when={!props.gameManaged}><button type="button" onClick={()=>void act('restart')}><HugeiconsIcon icon={ReloadIcon} aria-hidden="true"/>Restart</button>
-       <button type="button" onClick={()=>void act('stop')}><HugeiconsIcon icon={StopIcon} aria-hidden="true"/>Stop</button></Show>
+      <button type="button" onClick={()=>void act('stop')}><HugeiconsIcon icon={StopIcon} aria-hidden="true"/>Stop</button></Show>
       <small class="menu-version">Commander v{import.meta.env.VITE_COMMANDER_VERSION}</small>
     </div>
     <Show when={notice()}><p class="companion-notice" role={error()?'alert':'status'}>{notice()}</p></Show>
