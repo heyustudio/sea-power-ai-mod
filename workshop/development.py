@@ -176,7 +176,7 @@ def launch(root, config, external, token, publisher=None):
         fail('Scenario tickets are issued only by the external development host.')
     if token and (len(token) != 32 or any(c not in '0123456789abcdef' for c in token)):
         fail('Invalid scenario ticket.')
-    # A game-managed host binds its port only when first opened in the game.
+    # A capture-disabled game may not start its host until Commander is opened.
     # Reserve its slot through game exit, including that port-free interval.
     with exclusive(root, 'game'), (nullcontext() if external else exclusive(root, 'host')):
         (root/'cache/runtime').mkdir(exist_ok=True)
@@ -203,6 +203,10 @@ def launch(root, config, external, token, publisher=None):
             settings.parent.mkdir(parents=True,exist_ok=True)
             with settings.open('x') as out:
                 out.write('[LoadOrder]\nNumberOfModFiles=2\nMod1Directory=SeaPowerKeel,True,0\nMod2Directory=SeaPowerCommander,True,0\n')
+        # getcompatpath installed Proton's D3D11 renderer in the private prefix. runinprefix
+        # skips Proton's DLL selection; Wine's builtin D3D11 cannot share webview textures.
+        if not env.get('PROTON_USE_WINED3D') and not env.get('PROTON_USE_WINED3D11'):
+            env['WINEDLLOVERRIDES'] += ';d3d11,dxgi=n,b'
         # Proton's `run` wrapper passes the app through steam.exe, which can
         # reintroduce the real Steam library and shader-cache environment.
         args = [*command, 'runinprefix', str(game/'Sea Power.exe'), *(['--spai-scenario='+token] if token else [])]

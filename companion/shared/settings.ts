@@ -8,7 +8,7 @@ export type Profile={provider:string;model:string;effort:string;context:'long'|'
 export type Settings=Record<Role,Profile>;
 export type MatchSettings=Settings & {lite?:boolean};
 export type NamedProfile={id:string;name:string;settings:Settings};
-export type Library={version:1;revision:number;profiles:NamedProfile[];assigned:Record<CommanderSide,string>;lite?:Record<CommanderSide,boolean>};
+export type Library={version:2;revision:number;profiles:NamedProfile[];assigned:Partial<Record<CommanderSide,string>>;lite?:Record<CommanderSide,boolean>};
 export type Choice={id:string;name:string;efforts:string[]};
 export type AuthMethod='api_key'|'oauth';
 export type EndpointConfig={url:string;contextWindow:number;reasoning:'server'|'openai'|'qwen'};
@@ -17,17 +17,23 @@ export const defaults:Settings={
   theater:{provider:'github-copilot',model:'gpt-6.2-sol',effort:'medium',context:'long',reviewIntervalSeconds:300,instructions:''},
   subagents:{provider:'github-copilot',model:'gpt-6.1-terra',effort:'medium',context:'long',reviewIntervalSeconds:120,instructions:''},
 };
-export const presets:NamedProfile[]=[{id:'balanced',name:'Balanced',settings:defaults},{id:'economy',name:'Economy',settings:{
-  theater:{...defaults.theater,model:'gpt-6.1-terra',reviewIntervalSeconds:600},
-  subagents:{...defaults.subagents,model:'gpt-6-luna',effort:'low',context:'standard',reviewIntervalSeconds:300},
-}}];
-export function findProfile(library:Library,id:string){return presets.find(p=>p.id===id)??library.profiles.find(p=>p.id===id);}
-export function assignedProfile(library:Library,side:CommanderSide){return findProfile(library,library.assigned[side])!;}
-export function nextMatchSettings(library:Library,side:CommanderSide):MatchSettings{
-  const {settings}=assignedProfile(library,side);
+export function findProfile(library:Library,id:string|undefined){return library.profiles.find(p=>p.id===id);}
+export function assignedProfile(library:Library,side:CommanderSide){return findProfile(library,library.assigned[side]);}
+export function nextMatchSettings(library:Library,side:CommanderSide):MatchSettings|undefined{
+  const settings=assignedProfile(library,side)?.settings;if(!settings)return;
   return library.lite?.[side]?{...settings,lite:true}:settings;
 }
 export const activeRoles=(settings:MatchSettings):readonly Role[]=>settings.lite?['theater']:roles;
+export function readiness(team:MatchSettings|undefined,catalog:ProviderChoice[]){
+  if(!team)return 'profile';
+  for(const role of activeRoles(team)){
+    const p=team[role],provider=catalog.find(c=>c.id===p.provider);
+    if(!provider?.configured)return 'provider';
+    const model=provider.models.find(m=>m.id===p.model);
+    if(!model||!model.efforts.includes(p.effort))return 'model';
+  }
+  return 'ready';
+}
 export function sameSettings(a:Settings,b:Settings){
   return roles.every(role=>(Object.keys(defaults[role]) as (keyof Profile)[]).every(key=>a[role][key]===b[role][key]));
 }

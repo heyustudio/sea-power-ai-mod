@@ -2,9 +2,6 @@ Sea Power Commander is an unofficial community mod for recreational use.
 It is not affiliated with Triassic Games, MicroProse, Keel or the model providers.
 Keel is a required Workshop item, distributed separately by its authors.
 
-Captain Hat by icon 54 (Noun Project), reframed and recolored, CC BY 3.0:
-https://thenounproject.com/browse/icons/term/captain-hat/
-https://creativecommons.org/licenses/by/3.0/
 NTDS Icons by Peter Ellis Jones: see app/dist/companion/fonts/ntds/OFL.txt.
 Chart polygons are simplified from Natural Earth public domain data.
 Web dependency notices: app/dist/companion/THIRD-PARTY-NOTICES.md.

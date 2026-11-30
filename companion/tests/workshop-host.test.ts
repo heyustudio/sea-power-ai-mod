@@ -23,11 +23,11 @@ test('Workshop: replay-only startup, native and browser controls, private origin
   await mkdir(offer,{recursive:true});await writeFile(join(offer,'ready'),ticket+'\n'+bridgeRevision);
   await writeFile(join(offer,'preview'),'menu\n\n\n');
   const script=process.env.COMPANION_SMOKE_ENTRY??fileURLToPath(new URL('../host/server.ts',import.meta.url));
-  const child=spawn(process.env.COMPANION_SMOKE_NODE??process.execPath,[script,'--workshop'],{
+  const start=()=>spawn(process.env.COMPANION_SMOKE_NODE??process.execPath,[script,'--workshop'],{
     env:{...process.env,COMPANION_PORT:'0',COMPANION_DATA_DIR:dir,COMPANION_CONFIG_DIR:join(dir,'config'),COMPANION_DISCOVERY_ROOT:root,SEA_POWER_GAME_DIR:game},
     cwd:dir,stdio:['pipe','pipe','inherit'],
   });
-  const exited=once(child,'exit');t.after(async()=>{if(child.exitCode===null&&child.signalCode===null)child.kill();await exited;});
+  const child=start(),exited=once(child,'exit');t.after(async()=>{if(child.exitCode===null&&child.signalCode===null)child.kill();await exited;});
   const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
   const next=async()=>{for(;;){const {done,value}=await lines.next();if(done)throw Error('Host closed before acknowledging settings');if(value.startsWith('{'))return JSON.parse(value);}};
   const send=(request:object)=>child.stdin.write(JSON.stringify(request)+'\n');
@@ -52,6 +52,9 @@ test('Workshop: replay-only startup, native and browser controls, private origin
   assert.match(login.prompt?.input.message??'',/GitHub Enterprise/);
   await post('/api/providers',{action:'cancel',id:login.id});
   const {provider}=await post('/api/providers',{action:'save_endpoint',url:`http://127.0.0.1:${addr.port}`,contextWindow:32000,reasoning:'server'});
+  do{state=await next();}while(!state.profiles.length);
+  assert.equal(state.profiles.length,1);assert.equal(state.profiles[0].name,'Default');assert.equal(state.assigned.player,state.assigned.opponent);
+  assert.equal(state.readiness.player,'ready');assert.equal(state.player,false);assert.equal(state.opponent,false);
   const role={...defaults.theater,provider,model:'fixture',effort:'default'};
   const profile={id:crypto.randomUUID(),name:'Fixture',settings:{theater:role,subagents:role}};
   await post('/api/commanders',{revision:state.revision,profile,side:'opponent'});
@@ -59,11 +62,21 @@ test('Workshop: replay-only startup, native and browser controls, private origin
   send({action:'opponent',enabled:true});assert.equal((await next()).opponent,true);
   assert.equal((await put('/api/cinematic',{enabled:true})).status,200);assert.equal((await next()).cinematic,true);
   send({action:'snapshots',enabled:true});assert.equal((await next()).snapshots,true);
-  send({action:'profile',revision:state.revision,side:'player',id:'economy'});state=await next();assert.equal(state.assigned.player,'economy');
+  send({action:'profile',revision:state.revision,side:'player',id:profile.id});state=await next();assert.equal(state.assigned.player,profile.id);
   send({action:'lite',revision:state.revision,side:'player',enabled:true});assert.equal((await next()).lite.player,true);
   send({action:'master',enabled:false});do{state=await next();}while(state.master);
   assert.equal((await put('/api/save-snapshots',{enabled:false})).status,409);
+  send({action:'master',enabled:true}); // Exit right after a change, before reading its receipt.
   child.stdin.end();assert.deepEqual(await exited,[0,null]);
+  const again=start(),closed=once(again,'exit');
+  try{
+    for await(const line of createInterface({input:again.stdout})){
+      if(!line.startsWith('{'))continue;
+      const restored=JSON.parse(line);assert.equal(restored.master,true);assert.equal(restored.player,false);
+      assert.equal(restored.opponent,true);assert.equal(restored.cinematic,true);assert.equal(restored.snapshots,true);
+      assert.equal(restored.lite.player,true);assert.equal(restored.assigned.player,profile.id);assert.equal(restored.profiles.length,2);break;
+    }
+  }finally{again.stdin.end();assert.deepEqual(await closed,[0,null]);}
 });
 
 test('staged host ships a compact payload and a working QuickJS worker', {skip:!process.env.COMPANION_SMOKE_ENTRY,timeout:10000},async t=>{

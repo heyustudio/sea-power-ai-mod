@@ -36,7 +36,9 @@ export function companionModels(directory=configDirectory()) {
 export async function providerCatalog(models:Models):Promise<ProviderChoice[]>{
   const rows=await Promise.all(models.getProviders().map(async p=>{
     const configured=!!await models.checkAuth(p.id).catch(()=>undefined);
-    const choices=configured?await models.getAvailable(p.id):models.getModels(p.id);
+    // A provider can be signed in but temporarily unable to list models. The other
+    // providers, replay library, and camera should still start in that case.
+    const choices=configured?await models.getAvailable(p.id,{signal:AbortSignal.timeout(8000)}).catch(()=>[]):models.getModels(p.id);
     const methods:{type:AuthMethod;label:string}[]=[];
     if(p.auth.oauth)methods.push({type:'oauth',label:p.auth.oauth.loginLabel??`Sign in with ${p.name}`});
     if(p.auth.apiKey?.login)methods.push({type:'api_key',label:`Set up ${p.auth.apiKey.name}`});

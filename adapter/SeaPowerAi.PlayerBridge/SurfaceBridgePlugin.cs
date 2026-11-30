@@ -172,8 +172,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         }
     }
     private void SetCaptureEnabled(bool enabled){
-        var ui=workshopMenu;if(ui==null||ui.InMission||ui.Enabled==enabled)return;
-        ui.Enabled=enabled;captureGeneration++;workshopHost!.Send(new{action="master",enabled});
+        var ui=workshopMenu;if(ui==null||ui.Enabled==enabled)return;
+        ui.Enabled=enabled;captureGeneration++;
         if(enabled)captureRequested.Set();else captureRequested.Reset();
         preview?.SetWorking(enabled);
     }
@@ -370,7 +370,14 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 string data=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Sea Power Commander");
                 companionRoot=Path.Combine(data,"discovery",Guid.NewGuid().ToString("N"));
                 workshopHost=new WorkshopHost(package,Paths.GameRootPath,data,companionRoot);
-                workshopMenu=new WorkshopMenu(workshopHost,SetCaptureEnabled);
+                // Restore before publishing the menu or starting the capture workers, even when the user
+                // goes straight into a mission. Only the companion writes this preference.
+                bool enabled=false;
+                try{var saved=Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(data,"play-mode.json")))["master"];
+                    enabled=saved?.Type==Newtonsoft.Json.Linq.JTokenType.Boolean&&(bool)saved;}
+                catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidCastException){}
+                workshopMenu=new WorkshopMenu(workshopHost,SetCaptureEnabled){Enabled=enabled};
+                if(enabled){captureRequested.Set();workshopHost.Send(new{action="status"});}
             }
             if(companionRoot!=null){linkDirectory=Path.Combine(companionRoot,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(linkDirectory);
                 preview=new CompanionPreview(game,linkDirectory,BeforeMissionUnload,AfterMissionUnload,

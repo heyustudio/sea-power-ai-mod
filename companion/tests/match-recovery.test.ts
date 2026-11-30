@@ -10,7 +10,9 @@ test('a fresh host keeps the verified match profile, marks a lost receipt unknow
     const id=randomUUID(),order=randomUUID(),profile={native_settings:[{code:'companion_match_id',known:true,value:id}]};
     assert.equal(matchIdForProfile(profile),id);assert.throws(()=>matchIdForProfile({}),/invalid companion match ID/);
     const settings=structuredClone(defaults);settings.theater.reviewIntervalSeconds=45;settings.subagents.reviewIntervalSeconds=20;
-    const first=freezeProfiles(dir,id,settings);assert.equal(first.subagents.context,'long');
+    const first=freezeProfiles(dir,id,settings);assert.equal(first?.subagents.context,'long');
+    assert.equal(freezeProfiles(dir,'camera-only',undefined),undefined);
+    assert.equal(freezeProfiles(dir,'camera-only',settings),undefined);
     const altered=structuredClone(defaults);altered.theater.model=altered.subagents.model;altered.subagents.context='standard';
     assert.deepEqual(freezeProfiles(dir,id,altered),first);
     const legacyId=randomUUID();const legacy={theater:{model:altered.theater.model,effort:'medium',context:'long'},subagents:{model:defaults.subagents.model,effort:'medium',context:'standard'}};

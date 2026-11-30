@@ -9,7 +9,8 @@ import {companionModels,providerCatalog,checkTeam,CommanderConfigError} from './
 import {providerActions,ProviderError} from './provider-actions.ts';
 import {endpointProviders,EndpointError} from './endpoint-providers.ts';
 import {profileLibrary,ProfileError} from './profile-library.ts';
-import {nextMatchSettings,activeRoles,presets,type CommanderSide} from '../shared/settings.ts';
+import {nextMatchSettings,activeRoles,readiness,type CommanderSide,type ProviderChoice} from '../shared/settings.ts';
+import {defaultProfile,suggestModel} from './default-profile.ts';
 import {LiveSession,gamePath} from './live.ts';
 import {browserEvents} from './browser-events.ts';
 import {Cinematic,validCinema} from './cinematic.ts';
@@ -56,12 +57,13 @@ const scenarios=new ScenarioCatalog(game),launch=new ScenarioLauncher(game,live)
 const cinema=new Cinematic(live,data);await cinema.start();
 const models=companionModels(),endpoints=await endpointProviders(models),providers=providerActions(models),library=await profileLibrary(data);
 const playPath=resolve(data,'play-mode.json');
-let saveSnapshots=false;
-try{const saved=JSON.parse(await readFile(playPath,'utf8'));live.playEnabled=saved?.enabled===true;live.autoExitOnCompletion=saved?.autoExitOnCompletion===true;saveSnapshots=saved?.saveSnapshots===true;}
+let saveSnapshots=false,preferOpponent=false;
+try{const saved=JSON.parse(await readFile(playPath,'utf8'));live.playEnabled=saved?.enabled===true;live.autoExitOnCompletion=saved?.autoExitOnCompletion===true;saveSnapshots=saved?.saveSnapshots===true;
+  if(workshop)captureEnabled=saved?.master===true;preferOpponent=saved?.opponent===true;}
 catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')live.playEnabled=!workshop;else{saveSnapshots=true;console.warn('Could not read saved play mode; live AI is disabled and snapshots will be kept.');}}
-const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.geojson':'application/geo+json','.json':'application/json','.svg':'image/svg+xml','.woff2':'font/woff2'};
+const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.geojson':'application/geo+json','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2'};
 const playMode=(side=live)=>({enabled:side.playEnabled,epoch:side.playEpoch});
-let playWrites=Promise.resolve();
+let preferPlayer=live.playEnabled,playWrites=Promise.resolve();
 let replayDeletes=Promise.resolve();
 const recordingActive=(id:string)=>live.isRecording(id)||opposing.isRecording(id);
 const archiveWrites=new Set<Promise<void>>();
@@ -99,10 +101,11 @@ function startAgent(automatic:boolean){
     try{
       await closing; // A quick reattach can reopen the same match database.
       if(!current())throw Error('Commander mode or match changed');
-      await checkTeam(models,selected,side,auth.signal);
+       if(!selected)throw new CommanderConfigError('Connect a provider and choose a profile before starting the mission.');
+       await checkTeam(models,selected,side,auth.signal);
       if(!current())throw Error('Commander mode or match changed');
     }finally{if(startup===auth)startup=undefined;}
-    return openTheater(live,data,models,selected,session);
+    return openTheater(live,data,models,selected!,session);
   })();agent=opening;
   void opening.catch(e=>{if(agent!==opening)return;agent=undefined;
     if(current()){retryOpenAfter=Date.now()+15000;live.reportChat({event:'agent_failure',text:e instanceof CommanderConfigError?e.message:'Commander could not start; check the provider and model in Commanders.',session,thread:'Theater',simulation_s:live.snapshot?.simulation_s??0});}});
@@ -135,18 +138,21 @@ function displayLosses(side:LiveSession){
   return history;
 }
 const playerLosses=displayLosses(live),opponentLosses=displayLosses(opposing);
-type Preference='enabled'|'autoExitOnCompletion'|'saveSnapshots';
-function savePreference(key:Preference,enabled:boolean){
+type Preference='enabled'|'opponent'|'master'|'autoExitOnCompletion'|'saveSnapshots';
+function savePreference(key:Preference,enabled:boolean,brief=''){
   const ids=[live.state.session,opposing.state.session];
   const save=playWrites.then(async()=>{
-    const prefs={enabled:live.playEnabled,autoExitOnCompletion:live.autoExitOnCompletion,saveSnapshots,[key]:enabled};
+    if(key==='opponent'&&!opposing.acceptsOpponent(enabled,brief))throw new CommanderConfigError('An attached mission keeps its opening orders (up to 4,000 characters).');
+    const prefs={enabled:preferPlayer,opponent:preferOpponent,master:captureEnabled,autoExitOnCompletion:live.autoExitOnCompletion,saveSnapshots,[key]:enabled};
     await mkdir(data,{recursive:true,mode:0o700});const tmp=playPath+'.'+crypto.randomUUID();
     await writeFile(tmp,JSON.stringify(prefs),{mode:0o600});await rename(tmp,playPath);
     if(key==='autoExitOnCompletion')live.autoExitOnCompletion=enabled;
     else if(key==='saveSnapshots'){
       saveSnapshots=enabled;for(const id of ids)if(id)retention.set(id,enabled);
       live.emit('save_snapshots');
-    }else live.playEnabled=enabled;
+    }else if(key==='master')captureEnabled=enabled;
+    else if(key==='opponent'){preferOpponent=enabled;opposing.configureOpponent(enabled,brief);}
+    else {preferPlayer=enabled;live.playEnabled=enabled;}
     return key==='enabled'?playMode():{enabled};
   });playWrites=save.then(()=>{},()=>{});return save;
 }
@@ -160,35 +166,58 @@ function nativeState(error?:string){
   if(!nativeReady||stopping)return;
   const addr=listener.address();if(!addr||typeof addr==='string')return;
   const lib=library.value;
-  const active=(current:typeof playerCommander.current)=>current?{model:current.theater.model,lite:!!current.lite}:undefined;
+  const modelName=({provider,model}:{provider:string;model:string})=>models.getModel(provider,model)?.name??model;
+  const active=(current:typeof playerCommander.current)=>current?{model:modelName(current.theater),lite:!!current.lite}:undefined;
   const text=JSON.stringify({port:addr.port,master:captureEnabled,player:live.playEnabled,opponent:opposing.playEnabled,
     current:{player:active(playerCommander.current),opponent:active(opponentCommander.current)},
     cinematic:cinema.prefs.enabled,snapshots:saveSnapshots,revision:lib.revision,assigned:lib.assigned,lite:lib.lite,
-    profiles:[...presets,...lib.profiles].map(({id,name})=>({id,name})),configured:nativeConfigured,error});
+    profiles:lib.profiles.map(({id,name,settings})=>({id,name,model:modelName(settings.theater)})),
+    providerConnected:catalogState.some(p=>p.configured),readiness:{player:sideReadiness('player'),opponent:sideReadiness('opponent')},error});
   if(text!==lastNativeState){lastNativeState=text;process.stdout.write(text+'\n');}
 }
-const nativeConfigured={player:false,opponent:false};
+let catalogState:ProviderChoice[]=[];
+function sideReadiness(side:CommanderSide){
+  const runtime=side==='player'?playerCommander:opponentCommander;
+  return readiness(runtime.matchId?runtime.current:nextMatchSettings(library.value,side),catalogState);
+}
 let nativeMission='';
 async function validateWorkshopTeam(side:CommanderSide){
   if(!workshop)return;
   const runtime=side==='player'?playerCommander:opponentCommander;
   const match=runtime.matchId;
-  await checkTeam(models,runtime.current??nextMatchSettings(library.value,side),side,AbortSignal.timeout(10_000));
+  const team=match?runtime.current:nextMatchSettings(library.value,side);
+  if(!team)throw new CommanderConfigError('Choose a profile before starting the mission.');
+  await checkTeam(models,team,side,AbortSignal.timeout(10_000));
   if(stopping||!captureEnabled||runtime.matchId!==match)throw new CommanderConfigError('Mission changed; review the current Commander settings.');
 }
-async function nativeReadiness(){
-  for(const side of ['player','opponent'] as const){
-    const team=nextMatchSettings(library.value,side);
-    nativeConfigured[side]=(await Promise.all(activeRoles(team).map(r=>models.checkAuth(team[r].provider).catch(()=>false)))).every(Boolean);
-  }
+let catalogWrites=Promise.resolve();
+function refreshSetup(providerId?:string,modelId?:string){
+  const task=catalogWrites.then(async()=>{
+    catalogState=(await providerCatalog(models)).map(p=>({...p,endpoint:endpoints.config(p.id)}));
+    if(library.value.profiles.length||library.warning&&!modelId)return;
+    const connected=catalogState.filter(p=>p.configured);
+    const provider=providerId?connected.find(p=>p.id===providerId):connected.length===1?connected[0]:undefined;
+    if(!provider){if(modelId)throw new ProfileError('Connect the provider first.');return;}
+    const model=modelId?provider.models.find(m=>m.id===modelId):suggestModel(provider.models);
+    if(model)await library.change({revision:library.value.revision,profile:defaultProfile(provider,model)});
+    else if(modelId)throw new ProfileError('Choose an available model.');
+  });catalogWrites=task.catch(()=>{});return task;
 }
+await refreshSetup();
+if(workshop)opposing.nextOpponentEnabled=()=>preferOpponent&&readiness(nextMatchSettings(library.value,'opponent'),catalogState)==='ready';
+function restoreTeams(){
+  if(!workshop)return;
+  live.playEnabled=preferPlayer&&sideReadiness('player')==='ready';
+  opposing.configureOpponent(preferOpponent&&sideReadiness('opponent')==='ready','');
+}
+restoreTeams();
 async function nativeRequest(line:string){
   if(line.length>4096)throw Error('Settings request too large');
   const v=JSON.parse(line);
   switch(v.action){
-    case 'status':await nativeReadiness();break;
+    case 'status':await refreshSetup();live.emit('capture_mode');break;
     case 'unload':
-      nativeMission='';live.missionUnloaded();opposing.missionUnloaded();break;
+      nativeMission='';live.missionUnloaded();opposing.missionUnloaded();restoreTeams();break;
     case 'selection':
       if(v.path!==nativeMission){nativeMission=v.path;opposing.clearPendingOpening();}
       break;
@@ -201,9 +230,9 @@ async function nativeRequest(line:string){
     case 'master':
       if(typeof v.enabled!=='boolean')throw Error('Invalid capture setting');
       if(captureEnabled!==v.enabled){
-        captureEnabled=v.enabled;live.emit('capture_mode');
+        await savePreference('master',v.enabled);live.emit('capture_mode');
         if(captureEnabled){
-          if(live.playEnabled){try{await validateWorkshopTeam('player');}catch{live.playEnabled=false;}}
+          restoreTeams();
           live.start();opposing.start();
         }
         else await Promise.all([live.stopCapture(),opposing.stopCapture()]);
@@ -211,12 +240,12 @@ async function nativeRequest(line:string){
       break;
     case 'profile':case 'lite':
       await library.change(v.action==='lite'?{revision:v.revision,side:v.side,lite:v.enabled}:{revision:v.revision,side:v.side,id:v.id});
-      await nativeReadiness();break;
+      break;
     case 'player':case 'opponent':case 'cinematic':case 'snapshots':
       if(!captureEnabled||typeof v.enabled!=='boolean')throw Error('Enable Commander before scenario start.');
       if(v.enabled&&(v.action==='player'||v.action==='opponent'))await validateWorkshopTeam(v.action);
       if(v.action==='player')await savePreference('enabled',v.enabled);
-      if(v.action==='opponent'&&!opposing.configureOpponent(v.enabled,''))throw Error('Opponent is unavailable.');
+      if(v.action==='opponent')await savePreference('opponent',v.enabled);
       if(v.action==='cinematic')await cinema.set({enabled:v.enabled});
       if(v.action==='snapshots')await savePreference('saveSnapshots',v.enabled);
       break;
@@ -283,9 +312,9 @@ const listener=createServer(async(req,res)=>{
       await cinema.set(p);json(cinema.display());return;
     }
     if(req.method==='GET' && url.pathname==='/api/status'){
-      const team=runtime.current??nextMatchSettings(library.value,side===live?'player':'opponent');
-      const commanderModels=Object.fromEntries(await Promise.all(activeRoles(team).map(async role=>{
-        const {provider,model}=team[role];return [role,{provider,model,configured:!!await models.checkAuth(provider)}];
+      const team=runtime.matchId?runtime.current:nextMatchSettings(library.value,side===live?'player':'opponent');
+      const commanderModels=Object.fromEntries(await Promise.all((team?activeRoles(team):[]).map(async role=>{
+        const {provider,model}=team![role];return [role,{provider,model,configured:!!await models.checkAuth(provider)}];
       })));
       json({...side.state,liveBridge:!!side.profile,commanderModels,snapshotSequence:side.snapshot?.snapshot_sequence});return;
     }
@@ -318,7 +347,7 @@ const listener=createServer(async(req,res)=>{
       const film=()=>send('cinematic',cinema.display());cinema.on('display',film);film();
       const autoExit=()=>send('auto_exit',{enabled:live.autoExitOnCompletion});live.on('auto_exit',autoExit);autoExit();
        const snapshots=()=>send('save_snapshots',{enabled:saveSnapshots});live.on('save_snapshots',snapshots);snapshots();
-       const master=()=>send('capture_mode',{enabled:captureEnabled,workshop});live.on('capture_mode',master);master();
+        const master=()=>send('capture_mode',{enabled:captureEnabled,workshop,hasProfile:library.value.profiles.length>0});live.on('capture_mode',master);master();
       const recordings=()=>send('recordings',null);live.on('recordings',recordings);
       const scenario=()=>send('scenario_launch',launch.state??null);launch.on('state',scenario);scenario();
       // Make both sides selectable and report their settings before sending bulk data.
@@ -359,7 +388,9 @@ const listener=createServer(async(req,res)=>{
       if(!sharedSetting&&value.enabled){try{await validateWorkshopTeam(side===opposing?'opponent':'player');}
         catch(e){res.writeHead(409).end(e instanceof CommanderConfigError?e.message:'Could not verify the selected model.');return;}}
       if(side===opposing){
-        if(!opposing.configureOpponent(value.enabled,typeof value.brief==='string'?value.brief:'')){res.writeHead(400).end('Opposing orders are optional (up to 4,000 characters); an attached mission keeps its opening orders.');return;}
+        const brief=typeof value.brief==='string'?value.brief:'';
+        if(!opposing.acceptsOpponent(value.enabled,brief)){res.writeHead(400).end('Opposing orders are optional (up to 4,000 characters); an attached mission keeps its opening orders.');return;}
+        if(workshop)await savePreference('opponent',value.enabled,brief);else opposing.configureOpponent(value.enabled,brief);
         json(playMode(opposing));return;
       }
       json(await savePreference(changingAutoExit?'autoExitOnCompletion':changingSnapshots?'saveSnapshots':'enabled',value.enabled));return;
@@ -405,12 +436,25 @@ const listener=createServer(async(req,res)=>{
     if(url.pathname==='/api/settings'&&req.method==='GET'){json({playEnabled:live.playEnabled,autoExitOnCompletion:live.autoExitOnCompletion,saveSnapshots,canLaunchGame:!workshop&&await isDevelopmentGame(game)});return;}
     if(url.pathname==='/api/commanders'||url.pathname==='/api/providers'){
       const catalog=url.pathname==='/api/providers';
-      if(req.method==='GET'){json(catalog?(await providerCatalog(models)).map(p=>({...p,endpoint:endpoints.config(p.id)})):{library:library.value,warning:library.warning,current:{player:playerCommander.current,opponent:opponentCommander.current}});return;}
+      if(req.method==='GET'){json(catalog?catalogState:{library:library.value,warning:library.warning,current:{player:playerCommander.current,opponent:opponentCommander.current}});return;}
       if(req.method!=='POST'){res.writeHead(405).end();return;}
       if(req.headers.origin!==`http://${host}`||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403).end();return;}
       const chunks:Buffer[]=[];let bytes=0;for await(const chunk of req){bytes+=chunk.length;if(bytes>65536){res.writeHead(413).end();return;}chunks.push(chunk);}
       let input;try{input=JSON.parse(Buffer.concat(chunks).toString());}catch{}if(!input||typeof input!=='object'){res.writeHead(400).end('Expected a JSON object');return;}
-      try{json(!catalog?await library.change(input):input.action==='save_endpoint'?await endpoints.save(input):await providers.run(input));if(workshop){await nativeReadiness();nativeState();}}
+      try{
+        const revision=library.value.revision;
+        if(!catalog){
+          if(input.action==='initialize'){await refreshSetup(input.provider,input.model);json(library.value);}
+          else json(await library.change(input));
+        }else if(input.action==='save_endpoint'){
+          const result=await endpoints.save(input);await refreshSetup(result.provider);json(result);
+        }else{
+          const result=await providers.run(input);
+          if(input.action==='refresh'||('state' in result&&result.state==='done'))await refreshSetup('provider' in result?result.provider:input.provider);
+          json(result);
+        }
+        if(revision!==library.value.revision)live.emit('capture_mode');nativeState();
+      }
       catch(e){if(!(e instanceof ProviderError||e instanceof ProfileError||e instanceof EndpointError))throw e;res.writeHead(409).end(e.message);}return;
     }
     if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405).end();return;}
@@ -431,10 +475,11 @@ listener.listen(port,'127.0.0.1',()=>{
   if(workshop){
     nativeReady=true;nativeState();
     const changed=()=>nativeState();
-    live.on('play_mode',changed);opposing.on('play_mode',changed);live.on('save_snapshots',changed);cinema.on('display',changed);
+    live.on('play_mode',changed);opposing.on('play_mode',changed);live.on('state',changed);opposing.on('state',changed);
+    live.on('save_snapshots',changed);cinema.on('display',changed);
     const input=createInterface({input:process.stdin});
     input.on('line',line=>{nativeWrites=nativeWrites.then(()=>{if(!stopping)return nativeRequest(line);}).catch(e=>nativeState(e instanceof ProfileError||e instanceof CommanderConfigError?e.message:'Could not apply the Commander setting.'));});
-    input.once('close',()=>{if(!stopping){stopping=true;void shutdown();}});
+    input.once('close',()=>{void nativeWrites.then(()=>{if(!stopping){stopping=true;void shutdown();}});});
   }
 });
 async function shutdown(restartPort?:number){

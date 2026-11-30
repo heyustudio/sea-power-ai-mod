@@ -35,7 +35,7 @@ function beginLogin(models:Models,provider:string,method:AuthMethod,deviceId:str
 }
 
 export function providerActions(models:Models){
-  let login:ReturnType<typeof beginLogin>|undefined,testing=false;
+  let login:ReturnType<typeof beginLogin>|undefined,testing=false,loginProvider:string|undefined;
   return {close:()=>login?.cancel(),async run(input:{action:string;provider?:string;method?:AuthMethod;id?:string;step?:number;answer?:string;model?:string}){
     if(['status','answer','cancel'].includes(input.action)){
       if(!login||input.id!==login.view.id)throw new ProviderError('Sign-in session ended. Start sign-in again.');
@@ -43,14 +43,14 @@ export function providerActions(models:Models){
       if(input.action==='answer'){
         if(typeof input.answer!=='string'||typeof input.step!=='number')throw new ProviderError('Missing sign-in answer.');
         login.respond(input.step,input.answer);
-      }return login.view;
+      }return {...login.view,provider:loginProvider};
     }
     const p=input.provider&&models.getProvider(input.provider);if(!p)throw new ProviderError('Unknown Pi provider.');
     if(input.action==='login'){
       if(!(input.method==='api_key'&&p.auth.apiKey?.login||input.method==='oauth'&&p.auth.oauth))throw new ProviderError('This setup method is unavailable.');
       const deviceId=await installationId();
       if(login?.view.state==='working')throw new ProviderError('Another sign-in is in progress. Finish it or wait for it to expire.');
-      login=beginLogin(models,p.id,input.method,deviceId);return login.view;
+      loginProvider=p.id;login=beginLogin(models,p.id,input.method,deviceId);return {...login.view,provider:p.id};
     }
     if(input.action==='refresh'){
       const result=await models.refresh({providers:[p.id],force:true,signal:AbortSignal.timeout(30_000)});
