@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using SeaPowerAi.Contracts;
 using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
@@ -12,13 +13,15 @@ namespace SeaPowerAi.Adapter.Core;
 public sealed class NativeFlightDeckQueue
 {
     private const int MaximumQueueScan=128;
+    private const int MaximumLoadoutStores=64;
     private static readonly Regex AircraftIdPattern=new Regex(@"\A[A-Za-z0-9_.:-]{1,128}\z");
     private readonly Member tasks,landing,taskVehicle,uid,launchAllowed,cancelled,vehicleType,fitIndex,launchCount,
-        machine,stateName,aircraftFile,aircraftName,loadouts,loadoutName,inventory,launchesDisabled,aircraftCount,
+        machine,stateName,aircraftFile,aircraftName,loadouts,loadoutName,loadoutAmmunition,inventory,launchesDisabled,aircraftCount,
         squadrons,squadronCount,callsigns,vehicleIndex,squadronIndex,loadoutIndex,requestedCount;
     private readonly Type pendingType,launchType,parametersType;
     private readonly MethodInfo create,allow,abort,canLaunch,canForceRecover,tryForceRecover;
     private readonly Dictionary<string,Owned> owned=new Dictionary<string,Owned>(StringComparer.Ordinal);
+    private readonly ConditionalWeakTable<Dictionary<string,int>,AircraftLoadoutStore[]> storesByFit=new();
 
     private sealed class Owned
     {
@@ -42,6 +45,7 @@ public sealed class NativeFlightDeckQueue
         vehicleType=Bind(pendingType,"VehicleType");fitIndex=Bind(pendingType,"_loadoutIndex");launchCount=Bind(pendingType,"LaunchCount");
         machine=Bind(pendingType,"_stateMachine");stateName=Bind(machine.ValueType,"CurrentStateName");
         aircraftFile=Bind(vehicle,"_fileName");aircraftName=Bind(vehicle,"DisplayName");loadouts=Bind(vehicle,"Loadouts");loadoutName=Bind(fit,"DisplayName");
+        loadoutAmmunition=Bind(fit,"AmmunitionAmounts");
         create=Method(deck,"createLaunchTask",vehicle,fit,squadron,typeof(string),parameters,typeof(bool),typeof(float));
         allow=Method(pendingType,"AllowLaunchFunc",typeof(object));
         abort=Method(deck,"abortLaunchTask",typeof(Guid),typeof(bool));
@@ -62,16 +66,35 @@ public sealed class NativeFlightDeckQueue
         "HandleAwaitDeckSpaceTask"=>"awaiting_deck_space", "HandleAwaitGroundCrewTask"=>"awaiting_ground_crew",
         "HandleReadyUpTask"=>"preparing", "HandleAwaitSpawnTask"=>"ready", "HandlePendingLaunchTask"=>"spawning", _=>"unknown"};
 
+    private AircraftLoadoutStore[]? Stores(object fit)
+    {
+        // The deck holds the game-resolved ammunition definitions. Availability changes
+        // independently; these per-aircraft counts describe the fit, not the magazine.
+        if (loadoutAmmunition.Read(fit) is not Dictionary<string,int> amounts || amounts.Count>MaximumLoadoutStores) return null;
+        if (storesByFit.TryGetValue(amounts,out var cached)) return cached;
+        var stores=new List<AircraftLoadoutStore>();
+        foreach (var amount in amounts)
+        {
+            if (amount.Value<=0) continue;
+            string referenceId=NativeReferenceBook.AmmoId(amount.Key);
+            if (!ValidId(amount.Key) || !ContractValidation.DisplayText(referenceId)) return null;
+            stores.Add(new AircraftLoadoutStore {ReferenceId=referenceId,RoundsPerAircraft=amount.Value});
+        }
+        var result=stores.ToArray();
+        storesByFit.Add(amounts,result);
+        return result;
+    }
+
     private PendingAircraftGroup? Describe(object task)
     {
         if ((bool)cancelled.Read(task)! || Id(task) is not string id || vehicleType.Read(task) is not object type ||
             aircraftFile.Read(type) is not string file || !ValidId(file) ||
             aircraftName.Read(type) is not string name || !ContractValidation.DisplayText(name) ||
-            loadouts.Read(type) is not IList fits || fitIndex.Read(task) is not int index || index<0 || index>=fits.Count || fits[index]==null ||
-            loadoutName.Read(fits[index]!) is not string fit || !ContractValidation.DisplayText(fit) ||
+            loadouts.Read(type) is not IList fits || fitIndex.Read(task) is not int index || index<0 || index>=fits.Count || fits[index] is not object fit ||
+            loadoutName.Read(fit) is not string title || !ContractValidation.DisplayText(title) ||
             launchCount.Read(task) is not int count || count<1) return null;
-        return new PendingAircraftGroup {LaunchId=id,AircraftId=file,Name=name,LoadoutId="loadout-"+index,LoadoutName=fit,
-            Count=count,Phase=Phase(task),LaunchAllowed=(bool)launchAllowed.Read(task)!};
+        return new PendingAircraftGroup {LaunchId=id,AircraftId=file,Name=name,LoadoutId="loadout-"+index,LoadoutName=title,
+            Count=count,Phase=Phase(task),LaunchAllowed=(bool)launchAllowed.Read(task)!,Stores=Stores(fit)};
     }
 
     public AircraftInventory[] Standby(object deck)
@@ -92,9 +115,10 @@ public sealed class NativeFlightDeckQueue
             var choices=new List<AircraftLoadout>();
             for (int i=0;i<Math.Min(32,fits.Count);i++)
             {
-                string? title=loadoutName.Read(fits[i]!) as string;
+                if (fits[i] is not object fit) continue;
+                string? title=loadoutName.Read(fit) as string;
                 if (ContractValidation.DisplayText(title)) choices.Add(new AircraftLoadout {LoadoutId="loadout-"+i,Name=title!,
-                    Available=maximum>0 && (bool)canLaunch.Invoke(deck,new[]{fits[i],(object)1})!});
+                    Available=maximum>0 && (bool)canLaunch.Invoke(deck,new[]{fit,(object)1})!,Stores=Stores(fit)});
             }
             result.Add(new AircraftInventory {AircraftId=id!,Name=label!,Count=count,MaxLaunchCount=Math.Min(16,Math.Min(count,maximum)),Loadouts=choices.ToArray()});
         }

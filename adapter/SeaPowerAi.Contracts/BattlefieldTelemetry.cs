@@ -109,6 +109,7 @@ public sealed class PendingAircraftGroup : StrictMessage
     [DataMember(Name="count",IsRequired=true)] public int Count {get;set;}
     [DataMember(Name="phase",IsRequired=true)] public string Phase {get;set;}="";
     [DataMember(Name="launch_allowed",IsRequired=true)] public bool LaunchAllowed {get;set;}
+    [DataMember(Name="stores",EmitDefaultValue=false)] public AircraftLoadoutStore[]? Stores {get;set;}
 }
 
 [DataContract]
@@ -134,6 +135,14 @@ public sealed class AircraftLoadout : StrictMessage
     [DataMember(Name="loadout_id",IsRequired=true)] public string LoadoutId {get;set;}="";
     [DataMember(Name="name",IsRequired=true)] public string Name {get;set;}="";
     [DataMember(Name="available",EmitDefaultValue=false)] public bool? Available {get;set;}
+    [DataMember(Name="stores",EmitDefaultValue=false)] public AircraftLoadoutStore[]? Stores {get;set;}
+}
+
+[DataContract]
+public sealed class AircraftLoadoutStore : StrictMessage
+{
+    [DataMember(Name="reference_id",IsRequired=true)] public string ReferenceId {get;set;}="";
+    [DataMember(Name="rounds_per_aircraft",IsRequired=true)] public int RoundsPerAircraft {get;set;}
 }
 
 [DataContract]

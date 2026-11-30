@@ -11,13 +11,18 @@ test('Theater creates a standby request from stock and cancels its observed ID',
     const deck='deck-a',other='deck-b',link='standby-link',aircraft='survey',fit='loadout-0';
     const stock=(available:boolean,count:number)=>({aircraft_id:aircraft,name:'Survey plane',count,max_launch_count:Math.min(count,4),loadouts:[
       {loadout_id:fit,name:'Survey',available},{loadout_id:'loadout-1',name:'Transport',available:true}]});
+    const stores=[{reference_id:'ammunition:survey-buoy',rounds_per_aircraft:4}];
+    const surveyStock=(available:boolean,count:number)=>{
+      const aircraft=stock(available,count),[survey,transport]=aircraft.loadouts;
+      return {...aircraft,loadouts:[{...survey,stores},transport]};
+    };
     const group=(id:string)=>({launch_id:id,aircraft_id:aircraft,name:'Survey plane',loadout_id:fit,loadout_name:'Survey',count:2,phase:'ready',launch_allowed:false});
     const scenario=group('scenario-group'),queue=[scenario],owned=new Map<string,Row>();
     function frame(n:number){return {schema_version:1,session_id:link,scene_generation:1,objective_generation:1,execution_profile_id:'fixture-profile',
       simulation_s:n,snapshot_sequence:n,simulation_rate:1,contacts:[],own_units:[{actor_id:deck,kind:5,tactical_state:{
         native_actions:['launch_aircraft','launch_prepared_aircraft',...(owned.size?['cancel_launch']:[])],
-        aircraft:[stock(n!==2,6-2*owned.size),{...stock(true,1),aircraft_id:'utility'},{...stock(true,0),aircraft_id:'empty'}],
-        flight_deck:{pending_groups:queue,owned_pending:[...owned.values()]}}},
+        aircraft:[surveyStock(n!==2,6-2*owned.size),{...stock(true,1),aircraft_id:'utility'},{...stock(true,0),aircraft_id:'empty'}],
+        flight_deck:{pending_groups:queue.map(g=>({...g,stores})),owned_pending:[...owned.values()]}}},
         {actor_id:other,kind:1,tactical_state:{native_actions:['launch_aircraft'],aircraft:[stock(true,6)],flight_deck:{pending_groups:[],owned_pending:[]}}}]};}
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
@@ -38,6 +43,7 @@ test('Theater creates a standby request from stock and cancels its observed ID',
           const [request]=JSON.parse(text.text).own_units[0].flight_deck.owned_pending;
            return call('flight_deck',{actor_id:deck,link_id:link,action:{op:'cancel_launch',launch_id:request.launch_id}});}
         case 8:await bridge.observation(frame(5));return read();
+        case 9:return call('read_report',{actor_ids:[deck],section:'deck'});
         default:return fauxAssistantMessage('Queue checked.');
       }
     }));
@@ -56,10 +62,15 @@ test('Theater creates a standby request from stock and cancels its observed ID',
     const receipt=live.chat.find(l=>l.thread==='Theater'&&l.text==='flight_deck'&&l.data?.requested.op==='launch')?.data?.native_receipt;
     assert.equal(receipt?.reason_code,'native_aircraft_launch_queued_not_airborne');assert.equal(receipt.launch_id,undefined);
     const reports=live.chat.filter(l=>l.thread==='Theater'&&l.text==='read_report').map(l=>l.data!.result);
+    const detail=reports.pop();assert.ok(detail);assert.equal(detail.snapshot_sequence,5);assert.equal(detail.own_units.length,1);
+    const detailDeck=detail.own_units[0].flight_deck;
+    assert.deepEqual(detailDeck.standby_aircraft[0].loadouts.map((l:Row)=>l.stores),[stores,null]);
+    assert.deepEqual(detailDeck.pending_groups[0].stores,stores);
     const decks=reports.map(r=>r.own_units[0].flight_deck);assert.deepEqual(reports.map(r=>r.snapshot_sequence),[1,3,4,5]);
     assert.deepEqual(decks[0].standby_aircraft,[stock(true,6),{...stock(true,1),aircraft_id:'utility'}]);
     assert.deepEqual(decks.map(d=>d.owned_pending.map((p:Row)=>p.launch_id)),[[],[],[id],[]]);
     assert.deepEqual(decks.at(-1).pending_groups,decks[0].pending_groups);assert.deepEqual(queue,[scenario]);
+    assert.equal(decks[0].pending_groups[0].stores,undefined);
     live.close();await bridge.assertNoMoreCommandsAfterClose();
     t.diagnostic('Unavailable selection: 0 commands. Valid selection: 1 launch order, acknowledged at snapshot 3. Snapshot 4 reported 1 new owned ID. Exactly 1 cancel; only the original group remains at 5.');
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}

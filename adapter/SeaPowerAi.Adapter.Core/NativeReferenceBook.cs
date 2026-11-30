@@ -102,7 +102,7 @@ public sealed partial class NativeReferenceBook
         if(Id(entry) is string id)row["reference_id"]=id;
         return row;
     }
-    private static string AmmoId(string code) => "ammunition:"+code.ToLowerInvariant();
+    internal static string AmmoId(string code) => "ammunition:"+code.ToLowerInvariant();
     private object? Metadata(string folder,string code)
     {
         object? provider=Existing(metadataExists,metadataInstance);

@@ -12,7 +12,7 @@ type Routing={actors?:string[];theater?:boolean;taskOnly?:boolean;plotWake?:'wat
 type Alert=Routing & {event:MissionEvent};
 const localEvents=new Set(['own_unit_hit','own_unit_destroyed','own_aircraft_took_off','own_aircraft_landed','final_waypoint_reached','waypoint_finished_unconfirmed']);
 const routeEvents=new Set(['waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed','attack_waypoint_triggered']);
-const strategicEvents=new Set(['own_unit_destroyed','own_aircraft_took_off']);
+const strategicEvents=new Set(['own_unit_destroyed','own_aircraft_took_off','own_aircraft_landed']);
 const bufferSize=128;
 const reportKey=(r:Row)=>JSON.stringify([r.kind,r.time,r.text_chunks]);
 const usableFix=(c:Row)=>!!reportedContactPoint(c)&&c.details?.track_state!==2&&c.details?.track_state!==3;
