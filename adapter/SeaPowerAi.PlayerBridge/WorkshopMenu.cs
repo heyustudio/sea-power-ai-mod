@@ -1,4 +1,6 @@
 using System;
+using System.Reflection;
+using System.Text.RegularExpressions;
 using Newtonsoft.Json.Linq;
 using Noesis;
 using SeaPower;
@@ -10,6 +12,10 @@ namespace SeaPowerAi.PlayerBridge;
 // Attach to the visible game menu's grid, not the HUD or an OS-level overlay.
 internal sealed class WorkshopMenu
 {
+    private static readonly Assembly BridgeAssembly = typeof(WorkshopMenu).Assembly;
+    private static readonly string ModVersion = Regex.Replace(
+        BridgeAssembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? BridgeAssembly.GetName().Version.ToString(3),
+        @"(?<=[+.])([0-9a-f]{8})[0-9a-f]{32}$", "$1");
     private readonly WorkshopHost host;
     private readonly Action<bool> setMaster;
     private UserControl? window;
@@ -69,6 +75,7 @@ internal sealed class WorkshopMenu
         if(state!=null){Profile(state,"player","Player");Profile(state,"opponent","Opponent");}
         Button("Configure providers & profiles…",()=>Open("commanders"));Button("Open Replays",()=>Open("replays"));
         if(lastError!=null||state==null)panel.Children.Add(new TextBlock{Text=lastError??"Starting companion…",TextWrapping=TextWrapping.Wrap});
+        panel.Children.Add(new TextBlock{Text="Commander v"+ModVersion,FontSize=12,Margin=new Thickness(4,4,4,0),TextWrapping=TextWrapping.Wrap});
     }
     private void Profile(JObject state,string side,string label){
         if(state["profiles"] is not JArray profiles||profiles.Count==0)return;
