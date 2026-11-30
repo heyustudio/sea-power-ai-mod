@@ -91,4 +91,4 @@ Turn on **Play → Cinematic** to give the director control of the in-game 3D ca
 
 ## Credits
 
-[Captain Hat by icon 54](https://thenounproject.com/browse/icons/term/captain-hat/), Noun Project, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/); reframed and recolored for the app. [NTDS Icons attribution and license](companion/web/public/fonts/ntds/SOURCE.txt). This private hobby project has no public distribution license and is unaffiliated with Triassic Games or MicroProse.
+[Captain Hat by icon 54](https://thenounproject.com/icon/captain-hat-2062091/), Noun Project, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/); reframed and recolored for the app. [NTDS Icons attribution and license](companion/web/public/fonts/ntds/SOURCE.txt). The source repository has no public code license. The Workshop package includes [third-party notices](workshop/NOTICE.txt). This project is unaffiliated with Triassic Games or MicroProse.

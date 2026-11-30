@@ -20,6 +20,10 @@ def stage(output, node_zip, game_dir, bepinex_dir):
     if hashlib.sha256(node_zip.read_bytes()).hexdigest() != NODE_ZIP_SHA256:
         raise SystemExit(f'Expected the official {NODE}.zip, SHA-256 {NODE_ZIP_SHA256}.')
     if game_dir:
+        game = json.loads((ROOT / 'docs/native_actions.json').read_text())['game']
+        assembly = game_dir / 'Sea Power_Data/Managed' / game['assembly']
+        if hashlib.sha256(assembly.read_bytes()).hexdigest() != game['sha256']:
+            raise SystemExit(f'Expected Sea Power {game["version"]} / build {game["build"]}.')
         subprocess.run(['dotnet', 'build', 'adapter/SeaPowerAi.PlayerBridge/SeaPowerAi.PlayerBridge.csproj',
                         '-c', 'Release', f'-p:GameDir={game_dir}', f'-p:BepInExDir={bepinex_dir}'], cwd=ROOT, check=True)
     npm = shutil.which('npm.cmd') or shutil.which('npm')
@@ -38,7 +42,9 @@ def stage(output, node_zip, game_dir, bepinex_dir):
             for assembly in ['PlayerBridge', 'Adapter.Core', 'Contracts', 'Transport']:
                 shutil.copy(ROOT / 'adapter/SeaPowerAi.PlayerBridge/bin/Release/net472' / f'SeaPowerAi.{assembly}.dll', item)
             shutil.copy(ROOT / 'workshop/_info.ini', item)
+            shutil.copy(ROOT / 'workshop/preview.jpg', item)
         shutil.copy(ROOT / 'workshop/NOTICE.txt', item)
+        shutil.copy(ROOT / 'node_modules/fflate/LICENSE', item / 'fflate-LICENSE.txt')
         subprocess.run(['node', 'node_modules/typescript/bin/tsc', '-p', 'workshop/tsconfig.json', '--outDir', str(app)], cwd=ROOT, check=True)
         shutil.copytree(ROOT / 'dist/companion', app / 'dist/companion')
         (app / 'docs').mkdir()
@@ -55,7 +61,13 @@ def stage(output, node_zip, game_dir, bepinex_dir):
         shutil.copy(ROOT / 'package-lock.json', app)
         flags = ['--ignore-scripts', '--omit=dev', '--os=win32', '--cpu=x64', '--no-audit', '--no-fund']
         subprocess.run([npm, 'install', '--package-lock-only', *flags], cwd=app, check=True)
+        original_lock = json.loads((ROOT / 'package-lock.json').read_text())['packages']
+        runtime_lock = json.loads((app / 'package-lock.json').read_text())['packages']
+        for path, meta in runtime_lock.items():
+            if path and (not meta.get('integrity') or meta['integrity'] != original_lock.get(path, {}).get('integrity')):
+                raise SystemExit(f'Runtime dependency does not match the repository lock: {path}')
         subprocess.run([npm, 'ci', '--no-bin-links', *flags], cwd=app, check=True)
+        shutil.copy(app / 'node_modules/@aws-sdk/core/LICENSE', item / 'AWS-SDK-LICENSE.txt')
         if not (app / 'node_modules/@primno/dpapi/prebuilds/win32-x64/@primno+dpapi.node').is_file():
             raise SystemExit('Missing x64 Windows credential protection.')
         item.rename(output)

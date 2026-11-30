@@ -31,7 +31,7 @@ internal sealed class NativeBattlefieldHooks
     private readonly Queue<MissionReport> published=new Queue<MissionReport>();
     private bool reportChanged;
     private long capturedEvent;
-    public bool PictureChanged=>reportChanged || (telemetry?.EventSequence??0)!=capturedEvent;
+    public bool PictureChanged=>reportChanged || opposing&&openings?.Pending==true || (telemetry?.EventSequence??0)!=capturedEvent;
 
     public NativeBattlefieldHooks(Assembly game,NativeBattlefieldTelemetry? telemetry,NativeSurfaceNavigation navigation,bool dismiss,NativeLandingObservation? landings=null,NativeTakeoffObservation? takeoffs=null,bool opposing=false,WorkshopOpeningReports? openings=null)
     {

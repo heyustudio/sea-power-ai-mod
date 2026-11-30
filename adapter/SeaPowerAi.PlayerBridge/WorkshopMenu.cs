@@ -18,17 +18,20 @@ internal sealed class WorkshopMenu
     private JObject? rendered;
     private string? lastError,openPage;
     private bool expanded,dirty;
+    private static WeakReference<LinearCampaignView>? campaignView;
     private double nextCheck;
     internal volatile bool Enabled;
     internal bool InMission;
     internal WorkshopMenu(WorkshopHost host,Action<bool> setMaster){this.host=host;this.setMaster=setMaster;}
     internal void Refresh(){dirty=true;}
+    internal static void CreatedCampaign(LinearCampaignView __instance)=>campaignView=new WeakReference<LinearCampaignView>(__instance);
     internal void Tick(double now)
     {
         if(now<nextCheck)return;nextCheck=now+.2;
         if(openPage!=null&&host.State!=null){host.OpenBrowser(openPage);openPage=null;}
         var current=MenuSystemViewModel.InstanceExists(false)?MenuSystemViewModel.Instance.CurrentWindow as UserControl:null;
-        if(current is not (MainMenuView or PauseMenuView or MissionBriefView or ScenarioMenuView or CampaignMenuView or CampaignView or TutorialMenuView))current=null;
+        if(!InMission&&current is BlankMenuView&&campaignView!=null&&campaignView.TryGetTarget(out var campaign)&&campaign.IsLoaded&&campaign.IsVisible)current=campaign;
+        if(current is not (MainMenuView or PauseMenuView or MissionBriefView or ScenarioMenuView or CampaignMenuView or CampaignView or LinearCampaignView or InstantActionView or TutorialMenuView))current=null;
         if(!ReferenceEquals(current,window)){Detach();window=current;}
         if(window==null)return;
         if(panel==null){
@@ -57,22 +60,34 @@ internal sealed class WorkshopMenu
         var state=host.State;rendered=state;lastError=host.Error;dirty=false;panel!.Children.Clear();
         Button("Commander",()=>{expanded=!expanded;dirty=true;if(expanded){host.Send(new{action="master",enabled=Enabled});host.Send(new{action="status"});}});
         if(!expanded)return;
-        Button("Enable Commander: "+(Enabled?"On":"Off"),()=>{setMaster(!Enabled);dirty=true;},!InMission);
+        Button("Enable Commander: "+(Enabled?"On":"Off"),()=>{setMaster(!Enabled);dirty=true;},!InMission&&window is not (MissionBriefView or PauseMenuView));
         foreach(var setting in new[]{("Player AI","player"),("Opponent AI","opponent"),("Cinematic camera","cinematic"),("Save snapshots","snapshots")}){
             bool on=(bool?)state?[setting.Item2]==true;
             bool noOpponent=setting.Item2=="opponent"&&InMission&&SceneCreator.InstanceExists(false)&&SceneCreator.Instance.IsLoadingDone&&Globals._enemyTaskforce==null;
             Button(setting.Item1+": "+(noOpponent?"Unavailable":Enabled&&on?"On":"Off"),()=>host.Send(new{action=setting.Item2,enabled=!on}),Enabled&&state!=null&&!noOpponent);
         }
-        if(state!=null){foreach(var side in new[]{"player","opponent"}){
-            var profiles=(JArray)state["profiles"]!;string id=(string)state["assigned"]![side]!;int index=0;
-            for(int i=0;i<profiles.Count;i++)if((string?)profiles[i]["id"]==id)index=i;
-            var next=profiles[(index+1)%profiles.Count];bool lite=(bool?)state["lite"]?[side]==true;
-            string label=side=="player"?"Player":"Opponent";
-            Button(label+": "+(string?)profiles[index]["name"]+((bool?)state["configured"]?[side]==true?"":" (setup needed)"),
-                ()=>host.Send(new{action="profile",revision=(int)state["revision"]!,side,id=(string)next["id"]!}),!InMission||window is MissionBriefView);
-            Button(label+" mode: "+(lite?"Lite":"Full"),()=>host.Send(new{action="lite",revision=(int)state["revision"]!,side,enabled=!lite}),!InMission||window is MissionBriefView);
-        }}
+        if(state!=null){Profile(state,"player","Player");Profile(state,"opponent","Opponent");}
         Button("Configure providers & profiles…",()=>Open("commanders"));Button("Open Replays",()=>Open("replays"));
         if(lastError!=null||state==null)panel.Children.Add(new TextBlock{Text=lastError??"Starting companion…",TextWrapping=TextWrapping.Wrap});
+    }
+    private void Profile(JObject state,string side,string label){
+        if(state["profiles"] is not JArray profiles||profiles.Count==0)return;
+        bool editable=!InMission||window is MissionBriefView;
+        if(!editable&&state["current"]?[side] is JObject active){
+            panel!.Children.Add(new TextBlock{Text=label+": "+(string?)active["model"]+((bool?)active["lite"]==true?" (Lite)":" (Full)")});return;
+        }
+        var picker=new ComboBox{IsEnabled=editable};
+        int revision=(int)state["revision"]!;string id=(string)state["assigned"]![side]!;
+        for(int i=0;i<profiles.Count;i++){
+            picker.Items.Add((string)profiles[i]["name"]!);
+            if((string?)profiles[i]["id"]==id)picker.SelectedIndex=i;
+        }
+        picker.SelectionChanged+=(_,__)=>{
+            if(picker.SelectedIndex>=0&&picker.SelectedIndex<profiles.Count&&profiles[picker.SelectedIndex]["id"]?.Value<string>() is string selected&&id!=selected)
+                host.Send(new{action="profile",revision,side,id=selected});
+        };
+        panel!.Children.Add(new TextBlock{Text=label+" profile"+((bool?)state["configured"]?[side]==true?"":" (setup needed)")});panel.Children.Add(picker);
+        bool lite=(bool?)state["lite"]?[side]==true;
+        Button(label+" mode: "+(lite?"Lite":"Full"),()=>host.Send(new{action="lite",revision,side,enabled=!lite}),editable);
     }
 }

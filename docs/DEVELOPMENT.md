@@ -23,7 +23,7 @@ python3 workshop/package.py --game-dir "$SEA_POWER_GAME_DIR" --bepinex-dir "$BEP
   --node-zip "$HOME/Downloads/node-v24.22.3-win-x64.zip" --output dist/workshop/SeaPowerCommander
 ```
 
-Use a private local mod or friends-only subscriber test before public promotion. Stage exactly the generated folder for **Mods → Create Mod**, tag it **Scripting**, and set Keel (`3835527459`) as the required item. Keep the prior Linux development host and its bridge installer separate from the Workshop install. The game-facing DLL is built locally and no proprietary references are included in the item.
+Use a private local mod or friends-only subscriber test before public promotion. Stage exactly the generated folder for **Mods → Create Mod**, select its `preview.jpg`, use [the item description](../workshop/description.txt), tag it **Scripting**, and set Keel (`3835527459`) as the required item. Keep the prior Linux development host and its bridge installer separate from the Workshop install. The game-facing DLL is built locally and no proprietary references are included in the item.
 
 ## Starting an authorized live smoke test
 

@@ -17,6 +17,7 @@ internal sealed class CompanionPreview
     private readonly MethodInfo selection,load,exit,unload,unloaded;
     private readonly Action beforeUnload,afterUnload;
     private readonly Action<string>? beforeLoad;
+    internal Action<string>? SelectedFile;
     private readonly string directory;
     private static CompanionPreview? current;
     private bool started,working;
@@ -47,7 +48,10 @@ internal sealed class CompanionPreview
         harmony.Patch(exit,prefix:new HarmonyMethod(typeof(CompanionPreview),nameof(BeforeUnload)));
         harmony.Patch(unload,prefix:new HarmonyMethod(typeof(CompanionPreview),nameof(BeforeUnload)));
         harmony.Patch(unloaded,postfix:new HarmonyMethod(typeof(CompanionPreview),nameof(AfterUnload)));
-        if(beforeLoad!=null)harmony.Patch(AccessTools.DeclaredMethod(typeof(SeaPower.MissionManager),"DoLoad"),prefix:new HarmonyMethod(typeof(CompanionPreview),nameof(Loading)));
+        if(beforeLoad!=null){
+            harmony.Patch(AccessTools.DeclaredMethod(typeof(SeaPower.MissionManager),"DoLoad"),prefix:new HarmonyMethod(typeof(CompanionPreview),nameof(Loading)));
+            harmony.Patch(AccessTools.DeclaredMethod(typeof(SeapowerUI.LinearCampaignView),"InitializeComponent"),postfix:new HarmonyMethod(typeof(WorkshopMenu),nameof(WorkshopMenu.CreatedCampaign)));
+        }
     }
     internal void SetWorking(bool value){
         if(working==value)return;working=value;
@@ -67,8 +71,9 @@ internal sealed class CompanionPreview
     {
         try
         {
-            if(item==null || !mission.IsInstanceOfType(item)){packet="menu\n\n\n";return;}
-            var name=Text(title.GetValue(item,null));var desc=Text(description.GetValue(item,null));var path=Text(file.GetValue(item,null));
+            if(item==null || !mission.IsInstanceOfType(item)){packet="menu\n\n\n";SelectedFile?.Invoke("");return;}
+            var raw=file.GetValue(item,null) as string??"";SelectedFile?.Invoke(raw);
+            var name=Text(title.GetValue(item,null));var desc=Text(description.GetValue(item,null));var path=Text(raw);
             packet=state+"\n"+name+"\n"+desc+"\n"+path;
         }
         catch(Exception ex) when(!(ex is OutOfMemoryException)){packet="menu\n\n\n";}

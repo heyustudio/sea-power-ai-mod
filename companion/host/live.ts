@@ -71,6 +71,9 @@ export class LiveSession extends EventEmitter{
   private opponentStarted=false;
   private opponentLaunch?:string;
   get opposing(){return this.playerDirectory!==undefined;}
+  clearPendingOpening(){
+    if(this.opposing&&!this.opponentStarted&&!this.opponentLaunch){this.opponentBrief='';this.setState({briefing:''});}
+  }
   setPreparedOpening(brief:string){
     if(this.opposing&&!this.opponentStarted&&!this.opponentLaunch&&!this.opponentBrief){
       this.opponentBrief=brief;this.setState({briefing:brief});

@@ -307,10 +307,10 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         catch (Exception exception) when (!(exception is OutOfMemoryException))
         {link.CleanupConfirmed=false;link.CleanupException??=exception.GetType().Name;}
     }
-    private void BeforeMissionUnload(){foreach(var channel in new[]{player,opponent})if(channel.Active is {Selected:true,Drained:false} link)StopMain(link,"scene_changed");}
+    private void BeforeMissionUnload(){foreach(var channel in new[]{player,opponent})if(channel.Active is {Drained:false} link)StopMain(link,"scene_changed");}
     private void AfterMissionUnload(){
         player.Identity.Invalidate();opponent.Identity.Invalidate();missionUnloads++;
-        if(workshopMenu is {} ui){ui.InMission=false;ui.Refresh();}
+        if(workshopMenu is {} ui){ui.InMission=false;ui.Refresh();if(ui.Enabled)workshopHost!.Send(new{action="unload"});}
     }
     private void DrainStopping(Link link,bool force=false)
     {
@@ -373,6 +373,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 preview=new CompanionPreview(game,linkDirectory,BeforeMissionUnload,AfterMissionUnload,
                     ()=>player.Active is {PlayerMode:true,Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null},
                      ()=>player.Active is {AutoExitOnCompletion:true,Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null},packaged?MissionLoading:null);
+                if(packaged)preview.SelectedFile=path=>{if(workshopMenu is {Enabled:true,InMission:false})workshopHost!.Send(new{action="selection",path});};
                 string opponentDirectory=Path.Combine(linkDirectory,"opponent");Directory.CreateDirectory(opponentDirectory);
                 new Thread(()=>RunOffers(game,opponent,opponentDirectory,Attach.Automatic)) {IsBackground=true,Name="SeaPowerAi.OpponentBridge.Worker"}.Start();
                 try{scenario=CompanionScenario.Read(companionRoot,Paths.GameRootPath);}catch(Exception e) when(!(e is OutOfMemoryException)){Logger.LogWarning("companion_scenario_ticket_unavailable");}}

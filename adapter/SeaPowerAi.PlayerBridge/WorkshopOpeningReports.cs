@@ -17,6 +17,7 @@ internal sealed class WorkshopOpeningReports
     private readonly MethodInfo format;
     private readonly FieldInfo actor;
     private readonly Queue<MissionReport> reports=new Queue<MissionReport>();
+    internal bool Pending=>reports.Count!=0;
     internal WorkshopOpeningReports(Assembly game){
         popup=new NativeMissionPopup(game);
         format=AccessTools.DeclaredMethod(popup.Factory.DeclaringType,"FormatPopupMessageText");
