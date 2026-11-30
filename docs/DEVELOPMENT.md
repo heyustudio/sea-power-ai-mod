@@ -43,7 +43,20 @@ python3 workshop/package.py --game-dir "$SEA_POWER_GAME_DIR" --bepinex-dir "$BEP
 
 The host is bundled from the lockfile installation, with provider code loaded on demand. The QuickJS worker and WASM, Windows x64 credential addon, and dependency notices ship alongside the bundles. Staging requires no second npm install. The Windows CI smoke runs the staged Node executable, including a local provider tool round trip after restart.
 
-Use the development game’s **Mods → Create Mod** for an authorized upload. Stage the **release** folder, never the active `.commander-development` item. Select its `preview.jpg`, use [the item description](../workshop/description.txt), tag it **Scripting**, and set Keel (`3835527459`) as the required item. The game-facing DLL is built locally and no proprietary references are included in the item.
+### Updating the existing Workshop beta
+
+Exit Sea Power and log in to Steam as the owner of the [Commander item](https://steamcommunity.com/sharedfiles/filedetails/?id=3848399147). From the checkout to publish, use the configured Linux development environment:
+
+```sh
+npm run workshop:publish -- --dry-run
+npm run workshop:publish -- --submit --notes "Describe this release"
+```
+
+The default is a read-only Steam rehearsal. Each run stages a fresh release using the private game's references and cached Node archive, prints the commit, dirty flag, file count, size and digest, and starts a dedicated sandbox game. A temporary development-only helper checks the release digest and queries the fixed item through the game's logged-in Steam session. Both modes require the correct app, item owner, friends-only visibility and Keel (`3835527459`) dependency. `--submit` changes only content and change notes. Listing edits (including preview, tags or visibility) are separate operations. No password is passed to the script. The helper exits its own game when finished.
+
+Under `$SPAI_DEV_ROOT/publishes/<run-id>/` (default root above), `request.json` identifies the payload. `before.json` records the listing; `submitting.json` records entry into submission; `accepted.json` records Steam's success callback. `verified` in `result.json` means a subsequent read showed a newer update time on the same item with the listing and dependencies preserved. The digest identifies the **local** payload, not a byte-for-byte verification of a subscriber download. The run folder retains the release and the receipt; archive completed runs outside `publishes/` to reclaim sandbox space.
+
+An interruption, Steam I/O failure or missing readback does not trigger a retry. An outstanding submit ticket blocks further uploads, but a new `--dry-run` can read the current item. Close any remaining publisher game, compare the new observation with the old receipt, Steam change notes and, if necessary, the subscribed files. Only after resolving the outcome, move the **entire** unresolved run folder outside `publishes/` before making a new submission. For a startup failure inspect the run's `launcher.log` and the private game's `BepInEx/LogOutput.log`.
 
 ## Starting an authorized live smoke test
 
