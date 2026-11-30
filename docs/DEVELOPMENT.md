@@ -41,6 +41,8 @@ python3 workshop/package.py --game-dir "$SEA_POWER_GAME_DIR" --bepinex-dir "$BEP
   --node-zip "$HOME/Downloads/node-v24.22.3-win-x64.zip" --output dist/workshop/SeaPowerCommander
 ```
 
+The host is bundled from the lockfile installation, with provider code loaded on demand. The QuickJS worker and WASM, Windows x64 credential addon, and dependency notices ship alongside the bundles. Staging requires no second npm install. The Windows CI smoke runs the staged Node executable, including a local provider tool round trip after restart.
+
 Use the development game’s **Mods → Create Mod** for an authorized upload. Stage the **release** folder, never the active `.commander-development` item. Select its `preview.jpg`, use [the item description](../workshop/description.txt), tag it **Scripting**, and set Keel (`3835527459`) as the required item. The game-facing DLL is built locally and no proprietary references are included in the item.
 
 ## Starting an authorized live smoke test

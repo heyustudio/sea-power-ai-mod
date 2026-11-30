@@ -45,7 +45,7 @@ def stage(output, node_zip, game_dir, bepinex_dir, *, development=False):
             shutil.copy(ROOT / 'workshop/preview.jpg', item)
         shutil.copy(ROOT / 'workshop/NOTICE.txt', item)
         shutil.copy(ROOT / 'node_modules/fflate/LICENSE', item / 'fflate-LICENSE.txt')
-        subprocess.run(['node', 'node_modules/typescript/bin/tsc', '-p', 'workshop/tsconfig.json', '--outDir', str(app)], cwd=ROOT, check=True)
+        subprocess.run(['node', 'workshop/bundle-host.mjs', str(app)], cwd=ROOT, check=True)
         web_build = 'dist/development/companion' if development else 'dist/companion'
         shutil.copytree(ROOT / web_build, app / 'dist/companion')
         if development:
@@ -54,25 +54,7 @@ def stage(output, node_zip, game_dir, bepinex_dir, *, development=False):
         for catalog in ['native_actions.json', 'native_contact_info.json']:
             shutil.copy(ROOT / 'docs' / catalog, app / 'docs')
 
-        # Install only the host's runtime graph. Keep Node's normal ESM, worker,
-        # WASM and native-addon resolution; no post-install tooling on players' PCs.
-        manifest = json.loads((ROOT / 'package.json').read_text())
-        deps = {k: v for k, v in manifest['dependencies'].items() if k.startswith('@earendil-works/')}
-        deps['@primno/dpapi'] = manifest['optionalDependencies']['@primno/dpapi']
-        package = {'name': manifest['name'], 'version': manifest['version'], 'private': True, 'type': 'module', 'dependencies': deps}
-        (app / 'package.json').write_text(json.dumps(package))
-        shutil.copy(ROOT / 'package-lock.json', app)
-        flags = ['--ignore-scripts', '--omit=dev', '--os=win32', '--cpu=x64', '--no-audit', '--no-fund']
-        subprocess.run([npm, 'install', '--package-lock-only', *flags], cwd=app, check=True)
-        original_lock = json.loads((ROOT / 'package-lock.json').read_text())['packages']
-        runtime_lock = json.loads((app / 'package-lock.json').read_text())['packages']
-        for path, meta in runtime_lock.items():
-            if path and (not meta.get('integrity') or meta['integrity'] != original_lock.get(path, {}).get('integrity')):
-                raise SystemExit(f'Runtime dependency does not match the repository lock: {path}')
-        subprocess.run([npm, 'ci', '--no-bin-links', *flags], cwd=app, check=True)
-        shutil.copy(app / 'node_modules/@aws-sdk/core/LICENSE', item / 'AWS-SDK-LICENSE.txt')
-        if not (app / 'node_modules/@primno/dpapi/prebuilds/win32-x64/@primno+dpapi.node').is_file():
-            raise SystemExit('Missing x64 Windows credential protection.')
+        shutil.copy(ROOT / 'node_modules/@aws-sdk/core/LICENSE', item / 'AWS-SDK-LICENSE.txt')
         item.rename(output)
     print(f'Staged {"Workshop item" if game_dir else "host-only smoke fixture"}: {output}')
 

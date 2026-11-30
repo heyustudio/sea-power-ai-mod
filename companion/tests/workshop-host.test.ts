@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
+import {createRequire} from 'node:module';
+import {setTimeout as delay} from 'node:timers/promises';
 import {createServer} from 'node:http';
-import {mkdtemp,readFile,rm,writeFile,mkdir} from 'node:fs/promises';
+import {mkdtemp,readFile,readdir,rm,writeFile,mkdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {dirname,join,resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
+import {Worker} from 'node:worker_threads';
 import {encodePrivate,readPrivate} from '../host/private-config.ts';
 import {bridgeRevision} from '../host/live.ts';
 import {defaults} from '../shared/settings.ts';
@@ -22,7 +25,7 @@ test('Workshop: replay-only startup, native and browser controls, private origin
   const script=process.env.COMPANION_SMOKE_ENTRY??fileURLToPath(new URL('../host/server.ts',import.meta.url));
   const child=spawn(process.env.COMPANION_SMOKE_NODE??process.execPath,[script,'--workshop'],{
     env:{...process.env,COMPANION_PORT:'0',COMPANION_DATA_DIR:dir,COMPANION_CONFIG_DIR:join(dir,'config'),COMPANION_DISCOVERY_ROOT:root,SEA_POWER_GAME_DIR:game},
-    stdio:['pipe','pipe','inherit'],
+    cwd:dir,stdio:['pipe','pipe','inherit'],
   });
   const exited=once(child,'exit');t.after(async()=>{if(child.exitCode===null&&child.signalCode===null)child.kill();await exited;});
   const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
@@ -42,6 +45,12 @@ test('Workshop: replay-only startup, native and browser controls, private origin
   endpoint.listen(0,'127.0.0.1');await once(endpoint,'listening');t.after(()=>{endpoint.closeAllConnections();endpoint.close();});
   const addr=endpoint.address();assert.ok(addr&&typeof addr!=='string');
   const post=async(path:string,body:object)=>{const res=await fetch(origin+path,{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify(body)});assert.equal(res.status,200);return res.json();};
+  // This prompt is local and precedes any contact with GitHub. Reaching it
+  // requires the packaged provider's lazy OAuth import to have succeeded.
+  let login=await post('/api/providers',{action:'login',provider:'github-copilot',method:'oauth'});
+  while(login.state==='working'&&!login.prompt){await delay(10);login=await post('/api/providers',{action:'status',id:login.id});}
+  assert.match(login.prompt?.input.message??'',/GitHub Enterprise/);
+  await post('/api/providers',{action:'cancel',id:login.id});
   const {provider}=await post('/api/providers',{action:'save_endpoint',url:`http://127.0.0.1:${addr.port}`,contextWindow:32000,reasoning:'server'});
   const role={...defaults.theater,provider,model:'fixture',effort:'default'};
   const profile={id:crypto.randomUUID(),name:'Fixture',settings:{theater:role,subagents:role}};
@@ -55,6 +64,21 @@ test('Workshop: replay-only startup, native and browser controls, private origin
   send({action:'master',enabled:false});do{state=await next();}while(state.master);
   assert.equal((await put('/api/save-snapshots',{enabled:false})).status,409);
   child.stdin.end();assert.deepEqual(await exited,[0,null]);
+});
+
+test('staged host ships a compact payload and a working QuickJS worker', {skip:!process.env.COMPANION_SMOKE_ENTRY,timeout:10000},async t=>{
+  const entry=process.env.COMPANION_SMOKE_ENTRY!,app=resolve(dirname(entry),'../..');
+  const files=(await readdir(app,{recursive:true,withFileTypes:true})).filter(f=>f.isFile());
+  assert.ok(files.length<200,`Expected bundled host and web UI; found ${files.length} files in app/`);
+  const typeboxNotice=await readFile(new URL('../THIRD_PARTY_NOTICES/typebox-LICENSE',import.meta.resolve('@earendil-works/pi-schema')),'utf8');
+  assert.ok((await readFile(join(app,'HOST-LICENSES.txt'),'utf8')).includes(typeboxNotice.trimEnd()),'Missing bundled TypeBox license');
+  const wasmPath=createRequire(entry).resolve('quickjs-wasi/quickjs.wasm');
+  assert.equal(wasmPath,join(app,'node_modules/quickjs-wasi/quickjs.wasm'),'Worker must use the staged WASM');
+  const wasm=await WebAssembly.compile(await readFile(wasmPath));
+  const worker=new Worker(join(dirname(entry),'worker.js'),{workerData:{code:'return 6 * 7',tools:[],globals:[],store:{},interrupt:new SharedArrayBuffer(4),wasm}});
+  t.after(()=>worker.terminate());
+  const [result]=await once(worker,'message');
+  assert.equal(result.type,'done',JSON.stringify(result));assert.equal(result.ok,true);assert.equal(JSON.parse(result.value),42);
 });
 
 test('Windows provider secrets round-trip through user-scoped DPAPI', {skip:process.platform!=='win32'},async t=>{
