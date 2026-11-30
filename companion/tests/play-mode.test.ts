@@ -13,18 +13,18 @@ import { bridgeMarker } from '../host/desktop-launch.ts';
 import type { Row } from '../shared/replay.ts';
 import { connectFixtureOffer, fixtureReady, fixtureRendezvous } from './fixture-bridge.ts';
 
-async function withHost(dir:string,check:(origin:string)=>Promise<void>){
-    const script=fileURLToPath(new URL('../host/server.ts',import.meta.url));
-    const child=spawn(process.execPath,['--experimental-strip-types',script],{
+async function withHost(dir:string,check:(origin:string)=>Promise<void>,staged?:string){
+    const args=staged?[staged,'--workshop']:['--experimental-strip-types',fileURLToPath(new URL('../host/server.ts',import.meta.url))];
+    const child=spawn(process.env.COMPANION_SMOKE_NODE??process.execPath,args,{
       env:{...process.env,COPILOT_GITHUB_TOKEN:undefined,COMPANION_DATA_DIR:dir,COMPANION_CONFIG_DIR:join(dir,'config'),SEA_POWER_GAME_DIR:join(dir,'game'),XDG_CONFIG_HOME:dir,COMPANION_PORT:'0'},
-      stdio:['ignore','pipe','inherit'],
+      cwd:dir,stdio:['pipe','pipe','inherit'],
     });
     const exit=once(child,'exit'),log=createInterface({input:child.stdout});
     try{
       const [line]=await Promise.race([once(log,'line'),exit.then(()=>{throw Error('Host did not start');})]);
       const match=/^Sea Power Commander: (http:\/\/127\.0\.0\.1:\d+)\/$/.exec(line);assert.ok(match);
       await check(match[1]);
-    }finally{log.close();child.kill();await exit;}
+    }finally{log.close();if(staged)child.stdin.end();else child.kill();await exit;}
 }
 const putMode=(origin:string,enabled:boolean)=>fetch(origin+'/api/play',{method:'PUT',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({enabled})});
 const putSnapshots=(origin:string,enabled:boolean)=>fetch(origin+'/api/save-snapshots',{method:'PUT',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({enabled})});
@@ -89,7 +89,7 @@ test('a saved LAN-compatible endpoint lists models and completes a streamed tool
     assert.equal((await post(origin,'/api/providers',{...input,provider,url:url+'/other'})).status,409);
     assert.equal((await post(origin,'/api/providers',{...input,provider,contextWindow:16384})).status,200);
     assert.equal(calls.length,0);
-  });
+  },process.env.COMPANION_SMOKE_ENTRY);
   await withHost(dir,async origin=>{
     const catalog=await (await fetch(origin+'/api/providers')).text();assert.ok(!catalog.includes(key));
     const local=JSON.parse(catalog).find((p:Row)=>p.id===provider);assert.equal(local.configured,true);assert.equal(local.endpoint.url,url+'/v1');
@@ -101,7 +101,7 @@ test('a saved LAN-compatible endpoint lists models and completes a streamed tool
     redirectChat=true;
     assert.equal((await post(origin,'/api/providers',{action:'test',provider,model:'survey-model'})).status,409);
     assert.equal(redirectedRequests,0);
-  });
+  },process.env.COMPANION_SMOKE_ENTRY);
 });
 
 async function liveEvents(origin:string){

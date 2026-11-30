@@ -9,7 +9,7 @@ NTDS Icons by Peter Ellis Jones: see app/dist/companion/fonts/ntds/OFL.txt.
 Chart polygons are simplified from Natural Earth public domain data.
 Web dependency notices: app/dist/companion/THIRD-PARTY-NOTICES.md.
 The unmodified Windows Node.js runtime and its notices are in runtime/.
-Host dependencies retain their respective licenses under app/node_modules/.
+Bundled host dependency licenses and notices: app/HOST-LICENSES.txt.
 
 Additional MIT notices for components whose npm distributions omit a license
 file (and for browser assets):
@@ -23,6 +23,7 @@ Standard Webhooks — Copyright (c) 2023 Svix (https://www.svix.com).
 https://github.com/standard-webhooks/standard-webhooks/blob/daee8284cfe9d4e435ec16e3e68a8f30084d6aaf/libraries/LICENSE
 proxy-agent-negotiate — Nathan Rajlich <nathan@tootallnate.net>.
 https://github.com/TooTallNate/proxy-agents/tree/b7e5f7ccce1a3ac5b339cc4c587974e8989cbc16/packages/negotiate
+data-uri-to-buffer — Copyright (c) 2014 Nathan Rajlich <nathan@tootallnate.net>.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
