@@ -5,24 +5,23 @@ import { fileURLToPath } from 'node:url';
 
 if(process.platform!=='linux')throw Error('Desktop launcher installation is supported on Linux.');
 const root=resolve(fileURLToPath(new URL('../..',import.meta.url)));
-if(!(await stat(join(root,'dist/companion/index.html')).catch(()=>undefined))?.isFile())throw Error('Run npm run build before installing the desktop launcher.');
+if(!(await stat(join(root,'dist/development/companion/index.html')).catch(()=>undefined))?.isFile())throw Error('Run npm run build:dev before installing the development launcher.');
 
-// Desktop strings and Exec argument quoting are two separate escaping layers.
+// Path and Icon use desktop-entry string escaping; Exec has only fixed arguments.
 const desktopValue=(value:string)=>value.replaceAll('\\','\\\\').replaceAll('\n','\\n').replaceAll('\r','\\r').replaceAll('\t','\\t');
-const execNode=`"${process.execPath.replace(/["\\$`]/g,char=>'\\'+char).replaceAll('%','%%')}"`;
 const icon=`Icon=${desktopValue(join(root,'companion/web/icons/commander.svg'))}`;
 const entry=`[Desktop Entry]
 Type=Application
-Name=Sea Power Commander
-Comment=Open the Sea Power AI companion
-Exec=${desktopValue(execNode)} --experimental-strip-types companion/host/server.ts --open
+Name=Sea Power Commander (Development)
+Comment=Open the isolated development companion
+Exec=python3 workshop/development.py host --open
 Path=${desktopValue(root)}
 ${icon}
 Terminal=false
 Categories=Game;
 `;
 const dir=join(process.env.XDG_DATA_HOME||join(homedir(),'.local/share'),'applications');
-const file=join(dir,'sea-power-commander.desktop');
+const file=join(dir,'sea-power-commander-dev.desktop');
 await mkdir(dir,{recursive:true});
 try{await writeFile(file,entry,{flag:'wx'});}
 catch(e){
@@ -31,4 +30,4 @@ catch(e){
   if(existing===entry.replace(`\n${icon}\n`,'\nIcon=applications-games\n'))await writeFile(file,entry);
   else if(existing!==entry)throw Error(`Not replacing existing launcher: ${file}`);
 }
-console.log(`Sea Power Commander is available in the app list: ${file}`);
+console.log(`Sea Power Commander (Development) is available in the app list: ${file}`);

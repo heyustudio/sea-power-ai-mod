@@ -1,31 +1,21 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { once } from 'node:events';
-import { createServer } from 'node:http';
-import { test } from 'node:test';
-import { promisify } from 'node:util';
-import { companionHealth, steamLaunchOptions } from '../host/desktop-launch.ts';
+import {mkdir,mkdtemp,rename,rm,symlink,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {dirname,join} from 'node:path';
+import {test} from 'node:test';
+import {bridgeMarker,isDevelopmentGame,launchSeaPower} from '../host/desktop-launch.ts';
 
-const quote=(value:string)=>"'"+value.replaceAll("'","'\\''")+"'";
-const exec=promisify(execFile);
-test('Steam enables the bridge only when the running companion reports it installed', {skip:process.platform!=='linux'},async t=>{
-  let health=companionHealth(true);
-  const server=createServer((req,res)=>{
-    if(req.url!=='/api/health')res.writeHead(404).end();
-    else res.end(JSON.stringify(health));
-  });
-  t.after(()=>server.close());
-  await once(server.listen(0,'127.0.0.1'),'listening');
-  const addr=server.address();assert.ok(addr&&typeof addr!=='string');
-  const args=['path with spaces','',"don't expand $HOME"];
-  const command=[process.execPath,'-p','JSON.stringify([process.env.WINEDLLOVERRIDES,...process.argv.slice(1)])','--',...args];
-  const expanded=steamLaunchOptions(addr.port).replace('%command%',command.map(quote).join(' '));
-  const run=async()=>JSON.parse((await exec('/bin/sh',['-c',expanded],{env:{...process.env,WINEDLLOVERRIDES:'dxgi=n;winhttp=n'}})).stdout);
-  assert.deepEqual(await run(),['dxgi=n;winhttp=n;winhttp=n,b',...args]);
-  health=companionHealth(false);
-  assert.deepEqual(await run(),['dxgi=n;winhttp=n;winhttp=b',...args]);
-  health={app:'other',bridgeInstalled:true};
-  assert.deepEqual(await run(),['dxgi=n;winhttp=n;winhttp=b',...args]);
-  await once(server.close(),'close');
-  assert.deepEqual(await run(),['dxgi=n;winhttp=n;winhttp=b',...args]);
+test('only the registered private game can receive a development launch', {skip:process.platform!=='linux'},async t=>{
+  const root=await mkdtemp(join(tmpdir(),'Commander dev '));
+  const before=process.env.SPAI_DEV_ROOT;process.env.SPAI_DEV_ROOT=root;
+  t.after(async()=>{if(before===undefined)delete process.env.SPAI_DEV_ROOT;else process.env.SPAI_DEV_ROOT=before;await rm(root,{recursive:true,force:true});});
+  const game=join(root,'Sea Power'),marker=join(game,bridgeMarker);
+  await mkdir(dirname(marker),{recursive:true});await writeFile(marker,'enabled');
+  assert.equal(await isDevelopmentGame(game),false);
+  await writeFile(join(root,'commander-development.json'),JSON.stringify({version:1,root}));
+  assert.equal(await isDevelopmentGame(game),true);
+  const production=join(root,'steamapps/common/Sea Power');
+  assert.match((await launchSeaPower(production))!,/isolated/);
+  await mkdir(dirname(production),{recursive:true});await rename(game,production);await symlink(production,game);
+  assert.equal(await isDevelopmentGame(game),false,'a private game path redirected into Steam cannot launch');
 });

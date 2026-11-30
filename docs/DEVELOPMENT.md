@@ -1,6 +1,24 @@
 # Developer guide
 
-For first-time setup and bridge installation, see the [user guide](../README.md). For design decisions and prompt/tool writing, see [AGENTS.md](../AGENTS.md).
+For the player’s Workshop installation, see the [user guide](../README.md). For design decisions and prompt/tool writing, see [AGENTS.md](../AGENTS.md).
+
+## Isolated development environment
+
+On Linux, use the Steam game and subscribed Keel item as read-only sources. Install Node.js 22.19 or later, npm, Python 3.9+ and the .NET 10 SDK. Have Proton Experimental and Steam Linux Runtime 4 installed. From the checkout you want to test:
+
+```sh
+npm ci
+npm run dev:setup    # once per machine; reuses an existing sandbox
+npm run dev:game     # launch the private game via Proton
+```
+
+The default root is `~/.local/share/sea-power-commander-dev` (override with `SPAI_DEV_ROOT` outside Steam). Allow roughly 20 GB for a separate, writable game copy. Setup copies the game without production mods, user missions or logs, installs Keel locally in the copy, and stages the current checkout as a local mod. It caches the pinned BepInEx and Windows Node archives; `dev:setup -- --bepinex-zip PATH --node-zip PATH` uses local downloads. Use `--game-dir PATH` for another Steam library; `--steam`, `--runtime`, and `--proton` select non-default Steam/Proton tools. No Steam launch-option change is needed.
+
+**Iteration:** exit the development game and run `npm run dev:deploy` from the worktree under test, then `npm run dev:game`. Deployment replaces only the generated local Commander item. The game copy, loader, `compatdata/` prefix, saves, credentials and recordings persist. When the game baseline changes, create a fresh root rather than mixing game builds. To retire a sandbox, stop its game and host and archive that root; it contains the developer’s data.
+
+**Use the in-game menu** to exercise the shipped startup and settings flow. The packaged development host uses the private Proton profile and `http://127.0.0.1:34732/`. In its browser, **Play** shows the live map, both commanders and chat; **Catalog** shows the action catalog. Workshop releases expose **Commanders** and **Replays** only.
+
+**For source-host debugging**, use `npm start` instead of `dev:game`. Open the printed development URL and launch the private game from **Play** (scenario picker or **Open game menu**). This mode uses the native Linux Node host, `data/` for match files and `config/` for provider setup under the same sandbox root. Its profiles and credentials are separate from the Proton-hosted mode. Exit the game and stop the host before switching modes. Configure test providers there; do not copy production credentials. Offline CI does not need a Steam install or sandbox.
 
 ## Where to work
 
@@ -23,11 +41,11 @@ python3 workshop/package.py --game-dir "$SEA_POWER_GAME_DIR" --bepinex-dir "$BEP
   --node-zip "$HOME/Downloads/node-v24.22.3-win-x64.zip" --output dist/workshop/SeaPowerCommander
 ```
 
-Use a private local mod or friends-only subscriber test before public promotion. Stage exactly the generated folder for **Mods → Create Mod**, select its `preview.jpg`, use [the item description](../workshop/description.txt), tag it **Scripting**, and set Keel (`3835527459`) as the required item. Keep the prior Linux development host and its bridge installer separate from the Workshop install. The game-facing DLL is built locally and no proprietary references are included in the item.
+Use the development game’s **Mods → Create Mod** for an authorized upload. Stage the **release** folder, never the active `.commander-development` item. Select its `preview.jpg`, use [the item description](../workshop/description.txt), tag it **Scripting**, and set Keel (`3835527459`) as the required item. The game-facing DLL is built locally and no proprietary references are included in the item.
 
 ## Starting an authorized live smoke test
 
-With Sea Power closed, `GET /api/scenarios` lists stock scenario IDs and titles; `GET /api/scenarios/<id>` returns the opening briefing. Set `/api/play` and `/api/cinematic` with `PUT` and a JSON `{"enabled":false}` as appropriate, then send a same-origin `POST /api/scenarios/<id>/launch`. Use the companion's loopback address in the `Origin` header. HTTP `202` means Steam was asked to launch, not that the scenario loaded. Wait for a matching title and advancing observations on `/api/events` (or check `/api/status`). Do not reuse the game's private launch tickets or bypass the installed game's normal launch options. The companion never quits a running game to launch another mission.
+With the sandbox game closed and the development source host running, `GET /api/scenarios` lists stock scenario IDs and titles; `GET /api/scenarios/<id>` returns the opening briefing. Set `/api/play` and `/api/cinematic` with `PUT` and a JSON `{"enabled":false}` as appropriate, then send a same-origin `POST /api/scenarios/<id>/launch`. Use the companion’s loopback address in the `Origin` header. HTTP `202` means the sandbox launcher was dispatched. Press the native briefing’s **Play** button and verify advancing observations on `/api/events`. The companion never quits a running game to launch another mission.
 
 ## Checks and CI
 
@@ -45,7 +63,7 @@ dotnet build SeaPowerAi.slnx -c Release
 dotnet run --project adapter/SeaPowerAi.Experiment.Tests -c Release --no-build
 ```
 
-These checks use authored fixtures and scripted providers. They require neither game binaries nor model credentials. Build the [live plugin](../README.md#connect-the-game-one-time-setup) separately when that boundary changes; a build never installs it. Use the optional installed-build metadata probe described in the [adapter guide](../adapter/README.md) when changing native bindings.
+These checks use authored fixtures and scripted providers. They require neither game binaries nor model credentials. Build the live plugin against the development copy when that boundary changes; deploy with `npm run dev:deploy`. Use the optional installed-build metadata probe described in the [adapter guide](../adapter/README.md) when changing native bindings.
 
 For new native orders, exercise successful application through the broker and validate the encoded completion receipt, as in the [flight-deck fixture](../adapter/SeaPowerAi.Experiment.Tests/NativeFlightDeckQueueChecks.cs). Use the broker's `OrderOutcome` for an immediate native request: a command-only completion acknowledges the call, and a later observation establishes its effect.
 

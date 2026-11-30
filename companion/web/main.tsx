@@ -33,7 +33,9 @@ import {TrackCard} from './TrackCard.tsx';
 import type {DisplayMotion} from '../shared/contact-motion.ts';
 import {unitInventory,type UnitInventory} from '../shared/unit-inventory.ts';
 
-const pages=[['live','Play'],['replays','Replays'],['commanders','Commanders'],['catalog','Catalog']] as const;
+const development=import.meta.env.MODE==='development';
+const playerPages=[['replays','Replays'],['commanders','Commanders']] as const;
+const pages=development?[['live','Play'],...playerPages,['catalog','Catalog']] as const:playerPages;
 const clockKey='sea-power.clock-mode';
 type Page=typeof pages[number][0];
 const phaseLabel={waiting:'Waiting for game',menu:'Game menu',selected:'Scenario selected',briefing:'Briefing',live:'Live',paused:'Paused',disconnected:'Disconnected'};
@@ -44,7 +46,7 @@ const disconnectReason=(code?:string)=>{
     case 'scene_changed':return 'The game changed scenes.';
     case 'game_destroyed':return 'Sea Power closed.';
     case 'bridge_connection_timed_out':return 'The game bridge did not respond in time.';
-    case 'bridge_revision_mismatch':return 'The game bridge and companion versions differ. Close Sea Power, remove the old bridge, then rebuild and reinstall it from this checkout.';
+    case 'bridge_revision_mismatch':return 'The game bridge and companion versions differ. Close the development game and redeploy from this checkout.';
     case 'invalid bridge message':return 'The companion rejected an invalid bridge message.';
     default:return 'The connection to the game bridge ended.';
   }
@@ -80,7 +82,10 @@ function Workspace(props:{onStop:()=>void}){
   const [mapShown,setMapShown]=createSignal(explicitLayout?preference==='true':!narrow.matches),[chartError,setChartError]=createSignal(false),[mapFull,setMapFull]=createSignal(false);
   function toggleMap(){explicitLayout=true;setMapFull(false);setMapShown(v=>!v);try{localStorage.setItem(mapKey,String(mapShown()));}catch{/* Still works for this page. */}}
   const [source,setSource]=createSignal<'snapshot'|'tacview'>('snapshot'),[scene,setScene]=createSignal(0),[scenes,setScenes]=createSignal<number[]>([]),[counts,setCounts]=createSignal([0,0]);
-  const [page,setPage]=createSignal<Page>('live'),[time,setTime]=createSignal(0),[start,setStart]=createSignal(0),[end,setEnd]=createSignal(0),[playing,setPlaying]=createSignal(false),[speed,setSpeed]=createSignal(1);
+  const hash=location.hash;
+  const initialPage:Page=['#commanders','#providers','#profiles'].includes(hash)?'commanders':
+    development&&hash==='#catalog'?'catalog':development&&hash!=='#replays'?'live':'replays';
+  const [page,setPage]=createSignal<Page>(initialPage),[time,setTime]=createSignal(0),[start,setStart]=createSignal(0),[end,setEnd]=createSignal(0),[playing,setPlaying]=createSignal(false),[speed,setSpeed]=createSignal(1);
   let savedClock:string|null=null;try{savedClock=localStorage.getItem(clockKey);}catch{/* Browser storage is optional. */}
   const [clockMode,setClockMode]=createSignal<ClockMode>(savedClock==='zulu'||savedClock==='local'?savedClock:'elapsed');
   function changeClock(mode:ClockMode){setClockMode(mode);try{localStorage.setItem(clockKey,mode);}catch{/* Applies for this page. */}}
@@ -95,7 +100,7 @@ function Workspace(props:{onStop:()=>void}){
   const replayMode=createMemo(()=>replayModes().includes(clockMode())?clockMode():'elapsed');
   const replayTime=(t:number,sceneId=scene())=>formatMissionTime(t,replayMode(),replayMode()==='elapsed'?undefined:replayClockAt(t,sceneId));
   const referencePage=()=>page()==='commanders'||page()==='catalog';
-  const replayHasPicture=()=>page()!=='replays'||!match()||!indexed()||counts().some(Boolean);
+  const replayHasPicture=()=>page()!=='replays'||(match()?(!indexed()||counts().some(Boolean)):development);
   const showMap=()=>mapShown()&&!referencePage()&&!showSetup()&&replayHasPicture();
   const [marks,setMarks]=createSignal<Mark[]>([]),[thread,setThread]=createSignal(''),[liveThread,setLiveThread]=createSignal(''),[selected,setSelected]=createSignal<Mark>(),[detail,setDetail]=createSignal<Row>(),[object,setObject]=createSignal('');
   const [orderRecords,setOrderRecords]=createSignal<Row[]>([]);
@@ -170,7 +175,7 @@ function Workspace(props:{onStop:()=>void}){
       const r=await fetch(scenario?`/api/scenarios/${scenario}/launch${against?'?opponent=1':''}`:'/api/game/launch',{method:'POST'});
       if(r.status===409||r.status===404)setLaunchResult({text:await r.text(),error:true});
       else if(!r.ok)throw Error();
-      else if(!scenario&&showSetup())setLaunchResult({text:'Steam launch requested. If the bridge does not connect, check Sea Power’s Steam launch options.'});
+       else if(!scenario&&showSetup())setLaunchResult({text:'Development game launch requested. If the bridge does not connect, check the deployed development build.'});
     }catch{setLaunchResult({text:'Could not request the launch.',error:true});}
     finally{setLaunching(false);}
   }
@@ -248,12 +253,11 @@ function Workspace(props:{onStop:()=>void}){
     setOpponent(state);
   }
   onMount(async()=>{
-    if(location.hash==='#replays')navigate('replays');
-    if(['#commanders','#providers','#profiles'].includes(location.hash))navigate('commanders');
+    if(page()==='replays')void updateRecordings();
     narrow.addEventListener('change',adaptLayout);
     window.addEventListener('keydown',exitFull);
     const refreshLibrary=()=>{if(page()==='replays'&&!match())void updateRecordings();};
-    events=new EventSource('/api/events');events.addEventListener('state',e=>{const state:LiveState=JSON.parse(e.data);batch(()=>{liveState(state);if(state.phase!=='paused'&&state.phase!=='live')clearLivePicture();});refreshLibrary();});
+    events=new EventSource(development?'/api/events':'/api/events?view=library');events.addEventListener('state',e=>{const state:LiveState=JSON.parse(e.data);batch(()=>{liveState(state);if(state.phase!=='paused'&&state.phase!=='live')clearLivePicture();});refreshLibrary();});
     events.addEventListener('recordings',refreshLibrary);
     events.addEventListener('capture_mode',e=>{const state=JSON.parse(e.data);setCaptureEnabled(state.enabled);setWorkshop(state.workshop);});
     events.addEventListener('snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{liveState(state);setNative(snapshot);setLiveMotions(motions);setLiveLosses(losses??[]);});});
@@ -380,8 +384,8 @@ function Workspace(props:{onStop:()=>void}){
       <Show when={viewSnapshot()}>{n=><div class="session-clock"><ClockButton text={liveTime(n().simulation_s)} mode={liveMode()} modes={liveModes()} onChange={changeClock}/><span>{Number(n().simulation_rate.toFixed(2))}×</span></div>}</Show>
        <span class="phase" role="status" classList={{'phase-live':!streamDown()&&live().phase==='live','phase-held':streamDown()||['paused','disconnected'].includes(live().phase)}}>{streamIssue()||(reconnecting()&&disconnected()?'Reconnecting':phaseLabel[live().phase])}</span></Show>
        <Show when={!referencePage()&&!showSetup()&&replayHasPicture()}><IconButton class="map-toggle" controls="mission-map" label="Show map" pressed={mapShown()} onClick={toggleMap}><HugeiconsIcon icon={MapIcon} aria-hidden="true"/></IconButton></Show>
-      <Show when={!streamDown()&&disconnected()&&(reconnectAvailable()||reconnecting())}><button type="button" class="primary" disabled={reconnecting()} title="Connect to the running Sea Power game" onClick={()=>void reconnect()}>{reconnecting()?'Connecting…':'Connect'}</button></Show>
-       <CompanionMenu autoExit={streamDown()?undefined:autoExit()} gameManaged={workshop()} onStop={props.onStop}/></div>
+       {development&&<Show when={!streamDown()&&disconnected()&&(reconnectAvailable()||reconnecting())}><button type="button" class="primary" disabled={reconnecting()} title="Connect to the running Sea Power game" onClick={()=>void reconnect()}>{reconnecting()?'Connecting…':'Connect'}</button></Show>}
+       <CompanionMenu autoExit={streamDown()?undefined:autoExit()} gameManaged={!development||workshop()} onStop={props.onStop}/></div>
     <Show when={!streamDown()&&reconnectError()}><p class="companion-notice" role="alert">{reconnectError()}</p></Show>
   </header>
    <section class="desk" classList={{'chat-only':!showMap()}} style={{'--feed-width':feedWidth()===undefined?undefined:`${feedWidth()}%`}}><div class="ocean" id="mission-map" hidden={!showMap()}>
@@ -399,7 +403,7 @@ function Workspace(props:{onStop:()=>void}){
   </div>
      <Show when={showMap()&&!mapFull()}><PaneDivider onFeedWidth={setFeedWidth}/></Show>
      <aside class="workspace-pane">
-  <Show when={page()==='live'}>
+   {development&&<Show when={page()==='live'}>
     <Show when={showSetup()} fallback={<>
      <section class="session-bar" aria-label="Game session">
           <div class="session-heading">
@@ -436,15 +440,15 @@ function Workspace(props:{onStop:()=>void}){
            {session=><LiveChat session={session} opposing={viewOpponent()} enabled={(viewOpponent()?opponentEnabled()===true&&!opponentBusy():playEnabled()===true&&!savingPlay())&&!streamDown()} lines={viewOpponent()?opponentChat():chat()} thread={liveThread()} onThread={setLiveThread} actorNames={liveActorNames()} timeLabel={liveTime}/>}
      </Show>
        </>}><LiveSetup playerControl={playerControl()} cinemaControl={cinemaControl()} snapshotsControl={snapshotsControl()} optionError={playError()||filmError()||snapshotsError()} canLaunch={canLaunchGame()&&chooseBeforeGame()} busy={launching()||savingPlay()||savingFilm()||savingSnapshots()||playEnabled()===undefined||!film()} inGame={!chooseBeforeGame()} launch={scenarioLaunch()} feedback={launchResult()} onLaunch={(s,against)=>{setBrowsingScenarios(false);void launchGame(s,against);}}/></Show>
-  </Show>
-     <Show when={page()==='replays'&&match()}><ReplayFeed title={match()!.capture?match()!.title:replayMission()?.title??match()!.title} briefing={replayMission()} marks={marks()} time={time()} scene={scene()} multiScene={scenes().length>1} thread={thread()} timeLabel={replayTime}
+   </Show>}
+      <Show when={page()==='replays'&&match()}><ReplayFeed title={match()!.capture?match()!.title:replayMission()?.title??match()!.title} briefing={replayMission()} marks={marks()} time={time()} scene={scene()} multiScene={scenes().length>1} thread={thread()} timeLabel={replayTime}
         opposing={replaySide()==='opponent'} sideTabs={match()?.capture||match()?.trace?<SideTabs opposing={replaySide()==='opponent'} onChoose={recordingGroup()?.player&&recordingGroup()?.opponent?switchRecordingSide:undefined}/>:undefined}
       onThread={name=>{inspect();setThread(name);}} selected={selected()} detail={detail()} orderRecords={orderRecords()} onExpand={inspect}
        onBack={()=>{closeReplay();setNotice('');void updateRecordings();}} notice={notice()} logs={logs()} canAttach={indexed()&&counts()[1]===0&&!attachingTacview()&&!findingTacview()}
        findingTacview={indexed()&&findingTacview()&&!counts()[0]} missingTacview={indexed()&&!!match()?.capture&&!counts().some(Boolean)&&!attachingTacview()&&!findingTacview()}
      onAttach={()=>tacviewInput.click()}/></Show>
     <Show when={page()!=='live'&&!(page()==='replays'&&match())}><div class="scroll" classList={{'reference-scroll':referencePage()}}>
-  <Show when={page()==='catalog'}><ActionCatalog/></Show>
+   {development&&<Show when={page()==='catalog'}><ActionCatalog/></Show>}
     <Show when={page()==='replays'&&!match()}><header class="library-heading"><h1>Replay library</h1><button type="button" class="label-button" onClick={()=>fileInput.click()}><HugeiconsIcon icon={FileUploadIcon} aria-hidden="true"/>Import recording…</button></header>
        <Show when={!recordings.length&&!importedLibrary().length}><p class="empty">No recordings yet. Import a trace or Tacview recording to get started.</p></Show>
        <For each={recordings}>{m=><ReplayEntry title={m.title} created={m.created} ended={m.ended} player={m.player} opponent={m.opponent}
