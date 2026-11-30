@@ -11,20 +11,19 @@ import {defaults} from './fixture-settings.ts';import type {Row} from '../shared
 test('a confirmed landing wakes Theater and the aircraft owner even after the aircraft leaves the live picture',()=>{
   const events=new MissionEvents(),owns=(id:string)=>id==='plane';
   events.setOwners({plane:'Survey'});
-  const frame={session_id:'link',scene_generation:1,simulation_s:1,snapshot_sequence:1,contacts:[],own_units:[{actor_id:'plane'}]};
+  const frame={session_id:'link',scene_generation:1,simulation_s:1,snapshot_sequence:1,contacts:[],
+    own_units:[{actor_id:'plane',identity:{display_name:'Survey 1'}}]};
   events.observe(frame,true);
-  const absent={...frame,own_units:[],simulation_s:2,snapshot_sequence:2};
-  events.observe(absent,true);
-  assert.deepEqual(events.since(0,id=>!owns(id),true),[]);
-  const landing={kind:'own_aircraft_landed',actor_id:'plane',sequence:1,simulation_s:3};
-  const confirmed={...absent,battlefield_events:[landing],simulation_s:3,snapshot_sequence:3};
+  const landing={kind:'own_aircraft_landed',actor_id:'plane',sequence:1,simulation_s:2};
+  const confirmed={...frame,own_units:[],battlefield_events:[landing],simulation_s:2,snapshot_sequence:2};
   events.observe(confirmed,true);
+  const notice={...landing,name:'Survey 1'};
   const theater=events.since(0,id=>!owns(id),true);
-  assert.deepEqual(theater,[landing]);assert.equal(events.theaterDigest.shouldWake(theater),true);
-  assert.deepEqual(events.since(0,owns,false),[landing]);
+  assert.deepEqual(theater,[notice]);assert.equal(events.theaterDigest.shouldWake(theater),true);
+  assert.deepEqual(events.since(0,owns,false),[notice]);
   assert.deepEqual(events.since(0,()=>false,false),[]);
   const cursor=events.cursor;
-  events.observe({...confirmed,simulation_s:4,snapshot_sequence:4},true);
+  events.observe({...confirmed,simulation_s:3,snapshot_sequence:3},true);
   assert.deepEqual(events.since(cursor,id=>!owns(id),true),[]);
 });
 

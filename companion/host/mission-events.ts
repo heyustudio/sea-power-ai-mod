@@ -192,7 +192,12 @@ export class MissionEvents {
       }
       else if(event.kind==='own_unit_hit'&&event.actor_id&&event.launcher_id)add(event,{actors:[event.actor_id,event.launcher_id]});
       else if(event.task_id?.startsWith('route-')&&event.actor_id&&routeEvents.has(event.kind))add(event,{actors:[event.actor_id]});
-      else if(localEvents.has(event.kind))add(event,{actors:[event.actor_id,event.deck_actor_id].filter(Boolean),theater:strategicEvents.has(event.kind)});
+      else if(localEvents.has(event.kind)){
+        // Theater's event-only notice may arrive after recovery removes the aircraft.
+        const name=event.kind==='own_aircraft_landed'?(s.own_units.find((u:Row)=>u.actor_id===event.actor_id)?.identity?.display_name??
+          before?.own_units.find((u:Row)=>u.actor_id===event.actor_id)?.identity?.display_name):undefined;
+        add(name?{...event,name}:event,{actors:[event.actor_id,event.deck_actor_id].filter(Boolean),theater:strategicEvents.has(event.kind)});
+      }
     }
     this.trim();
   }
