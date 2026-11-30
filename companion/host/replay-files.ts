@@ -8,7 +8,7 @@ import type {Row,SavedRecording} from '../shared/replay.ts';
 
 const stockName=/^\d{4}-\d{2}-\d{2}_tacview(?:_\d+)?\.acmi$/i;
 const maxOpeningDelayMs=180_000;
-const maxStockFirstFrameS=0.1;
+const maxStockFirstFrameS=10;
 const captureId=/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
 type CaptureOpening={id:string;created:number;ended:number;title?:string;opponent:boolean;opened?:number;clock?:number;linkedPlayer?:string};
 
@@ -162,7 +162,7 @@ export async function matchingTacview(game:string,captureOpened:number){
       if(!/^0,DataSource=Sea Power\b/im.test(header))continue;
       // Sea Power can emit its first frame just after simulation time zero.
       const firstFrame=/^#([^\r\n]*)/m.exec(header)?.[1]??'';
-      if(!/^0(?:\.\d+)?$/.test(firstFrame)||Number(firstFrame)>maxStockFirstFrameS)continue;
+      if(!/^\d+(?:\.\d+)?$/.test(firstFrame)||Number(firstFrame)>maxStockFirstFrameS)continue;
       const recorded=Date.parse(/^0,RecordingTime=([^\r\n]+)/im.exec(header)?.[1]??'');
       if(!Number.isFinite(recorded)||recorded>captureOpened+2000||recorded<captureOpened-maxOpeningDelayMs)continue;
       if(match)return; // Ambiguous: leave import available instead of guessing.
