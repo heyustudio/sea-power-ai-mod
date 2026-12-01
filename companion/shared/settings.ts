@@ -12,7 +12,8 @@ export type Library={version:2;revision:number;profiles:NamedProfile[];assigned:
 export type Choice={id:string;name:string;efforts:string[]};
 export type AuthMethod='api_key'|'oauth';
 export type EndpointConfig={url:string;contextWindow?:number;reasoning:'server'|'openai'|'qwen'};
-export type ProviderChoice={id:string;name:string;configured:boolean;methods:{type:AuthMethod;label:string}[];models:Choice[];dynamic:boolean;endpoint?:EndpointConfig};
+export type ProviderChoice={id:string;name:string;configured:boolean;saved?:boolean;methods:{type:AuthMethod;label:string}[];models:Choice[];dynamic:boolean;endpoint?:EndpointConfig};
+export type AzureConfig={url:string;deploymentMap:string;apiVersion:string;hasKey:boolean;hasEnvironmentEndpoint:boolean};
 export const defaults:Settings={
   theater:{provider:'github-copilot',model:'gpt-6.2-sol',effort:'medium',context:'long',reviewIntervalSeconds:300,instructions:''},
   subagents:{provider:'github-copilot',model:'gpt-6.1-terra',effort:'medium',context:'long',reviewIntervalSeconds:120,instructions:''},

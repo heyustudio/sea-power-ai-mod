@@ -11,15 +11,16 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { bridgeMarker } from '../host/desktop-launch.ts';
 import { endpointProviders } from '../host/endpoint-providers.ts';
-import { companionModels } from '../host/providers.ts';
+import { companionModels, companionProviders } from '../host/providers.ts';
 import { encodePrivate } from '../host/private-config.ts';
 import type { Row } from '../shared/replay.ts';
 import { connectFixtureOffer, fixtureReady, fixtureRendezvous } from './fixture-bridge.ts';
 
-async function withHost(dir:string,check:(origin:string)=>Promise<void>,staged?:string,nativeSettingsKey?:string){
+async function withHost(dir:string,check:(origin:string)=>Promise<void>,staged?:string,nativeSettingsKey?:string,env:NodeJS.ProcessEnv={}){
     const args=staged?[staged,'--workshop']:['--experimental-strip-types',fileURLToPath(new URL('../host/server.ts',import.meta.url))];
     const child=spawn(process.env.COMPANION_SMOKE_NODE??process.execPath,args,{
-      env:{...process.env,COPILOT_GITHUB_TOKEN:undefined,SPAI_NATIVE_SETTINGS_KEY:nativeSettingsKey,COMPANION_DATA_DIR:dir,COMPANION_CONFIG_DIR:join(dir,'config'),SEA_POWER_GAME_DIR:join(dir,'game'),XDG_CONFIG_HOME:dir,COMPANION_PORT:'0'},
+      env:{...process.env,COPILOT_GITHUB_TOKEN:undefined,SPAI_NATIVE_SETTINGS_KEY:nativeSettingsKey,AZURE_OPENAI_API_KEY:undefined,AZURE_OPENAI_BASE_URL:undefined,AZURE_OPENAI_RESOURCE_NAME:undefined,
+        COMPANION_DATA_DIR:dir,COMPANION_CONFIG_DIR:join(dir,'config'),SEA_POWER_GAME_DIR:join(dir,'game'),XDG_CONFIG_HOME:dir,COMPANION_PORT:'0',...env},
       cwd:dir,stdio:['pipe','pipe','inherit'],
     });
     const exit=once(child,'exit'),log=createInterface({input:child.stdout});
@@ -75,6 +76,7 @@ test('provider setup persists Pi credentials privately and advertises the actual
     const denied=await fetch(origin+path,{method:'POST',headers:{Origin:'http://example.invalid','Content-Type':'application/json'},body:JSON.stringify(input)});assert.equal(denied.status,403);
     const start=await post(origin,path,input);assert.equal(start.status,200);const login=await start.json();assert.equal(login.prompt.input.type,'secret');
     const wrong=await post(origin,path,{action:'answer',id:login.id,step:login.prompt.step+1,answer:fixture});assert.equal(wrong.status,409);
+    const empty=await post(origin,path,{action:'answer',id:login.id,step:login.prompt.step,answer:' '});assert.equal(empty.status,409);
     const reply=await post(origin,path,{action:'answer',id:login.id,step:login.prompt.step,answer:fixture});assert.equal(reply.status,200);assert.ok(!(await reply.text()).includes(fixture));
     // The setup view can close after submitting its final answer. Read-only clients must
     // see the default without a final login status request (or a game restart).
@@ -95,11 +97,87 @@ test('provider setup persists Pi credentials privately and advertises the actual
   });
 });
 
+test('Azure adds an endpoint to an existing key and clears saved setup without changing profiles',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'commander-azure-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const config=join(dir,'config'),key='saved-azure-fixture',path='/api/providers';
+  await mkdir(config);await writeFile(join(config,'provider-azure.json'),await encodePrivate({type:'api_key',key}));
+  const url='https://example.openai.azure.com',modelId='gpt-6.1-terra',deployment='my-terra';
+  const azureConfig=(origin:string)=>post(origin,path,{action:'azure_config'});
+  const clear=(origin:string)=>post(origin,path,{action:'clear_provider',provider:'azure'});
+  const azureRow=async(origin:string)=>(await (await fetch(origin+path)).json()).find((p:Row)=>p.id==='azure');
+  const input={action:'save_azure',url,apiKey:'',apiVersion:'v1',deploymentMap:`${modelId}=${deployment}`};
+  await withHost(dir,async origin=>{
+    const row=await azureRow(origin);assert.equal(row.configured,false);assert.equal(row.saved,true);
+    const settings=await (await azureConfig(origin)).json();assert.deepEqual(settings,{url:'',deploymentMap:'',apiVersion:'',hasKey:true,hasEnvironmentEndpoint:false});
+    assert.equal((await post(origin,path,{...input,url:`${url}/?api-key=unexpected`})).status,409);
+    assert.equal((await post(origin,path,{...input,deploymentMap:'no-model'})).status,409);
+    const saved=await post(origin,path,input);assert.equal(saved.status,200,await saved.clone().text());assert.deepEqual(await saved.json(),{provider:'azure'});
+    assert.equal((await azureRow(origin)).configured,true);
+  });
+
+  const models=companionModels(config),model=models.getModel('azure',modelId);assert.ok(model);
+  const requests:{url:URL;key:string|null;model:string;redirect:RequestRedirect}[]=[];
+  await models.streamSimple(model,{messages:[]},{maxRetries:0,fetch:async(input,init)=>{
+    const request=new Request(input,init),body=await request.json();
+    requests.push({url:new URL(request.url),key:request.headers.get('api-key'),model:body.model,redirect:request.redirect});
+    return Response.json({error:{message:'fixture'}},{status:400});
+  }}).result();
+  assert.deepEqual(requests,[{url:new URL(`${url}/openai/v1/responses?api-version=v1`),key,model:deployment,redirect:'error'}]);
+
+  await withHost(dir,async origin=>{
+    assert.equal((await azureRow(origin)).configured,true);
+    const settings=await (await azureConfig(origin)).text();assert.ok(!settings.includes(key));assert.equal(JSON.parse(settings).deploymentMap,input.deploymentMap);
+    const profiles=await (await fetch(origin+'/api/commanders')).json();
+    const removed=await clear(origin);assert.equal(removed.status,200);assert.deepEqual(await removed.json(),{configured:true});
+    assert.equal((await azureRow(origin)).saved,false);
+    assert.equal((await clear(origin)).status,409);
+    assert.deepEqual(await (await fetch(origin+'/api/commanders')).json(),profiles);
+  },undefined,undefined,{AZURE_OPENAI_API_KEY:'host-fixture',AZURE_OPENAI_BASE_URL:url});
+  await withHost(dir,async origin=>assert.equal((await azureRow(origin)).configured,false));
+
+  const ambientKey=process.env.AZURE_OPENAI_API_KEY;
+  try{
+    process.env.AZURE_OPENAI_API_KEY='host-fixture';
+    const ambient=companionProviders(config);
+    await ambient.azure.save(input);
+    const auth=await ambient.models.getAuth('azure');
+    assert.equal(auth?.auth.apiKey,'host-fixture');assert.equal(auth.env?.AZURE_OPENAI_BASE_URL,url);
+    assert.ok(!(await readFile(join(config,'provider-azure.json'),'utf8')).includes('host-fixture'));
+  }finally{
+    if(ambientKey===undefined)delete process.env.AZURE_OPENAI_API_KEY;
+    else process.env.AZURE_OPENAI_API_KEY=ambientKey;
+  }
+});
+
+test('Radius restores a saved account catalog offline and resets it when its credentials are cleared',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'commander-radius-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  await writeFile(join(dir,'provider-radius.json'),await encodePrivate({type:'api_key',key:'radius-fixture'}));
+  const fixture={id:'account-chat',name:'Account chat',reasoning:false,input:['text'],cost:{input:0,output:0,cacheRead:0,cacheWrite:0},contextWindow:8192,maxTokens:1024};
+  const refresh=t.mock.method(globalThis,'fetch',async(input:URL,init:RequestInit)=>{
+    assert.equal(input.href,'https://radius.pi.dev/v1/config');assert.equal(new Headers(init.headers).get('authorization'),'Bearer radius-fixture');
+    return Response.json({baseUrl:'https://fixture.invalid/v1',models:[fixture]});
+  });
+  const first=companionProviders(dir);
+  const result=await first.models.refresh({providers:['radius']});assert.equal(result.errors.size,0);
+  assert.deepEqual((await first.models.getAvailable('radius')).map(m=>m.id),[fixture.id]);
+  const restored=companionProviders(dir);
+  await restored.models.refresh({allowNetwork:false});
+  assert.deepEqual((await restored.models.getAvailable('radius')).map(m=>m.id),[fixture.id]);
+  await writeFile(join(dir,'provider-radius.json'),await encodePrivate({type:'api_key',key:'other-account-fixture'}));
+  const changed=companionProviders(dir);
+  await changed.models.refresh({allowNetwork:false});
+  assert.equal(changed.models.getModel('radius',fixture.id),undefined);
+  await restored.resetCatalog('radius');await restored.models.logout('radius');
+  assert.equal(restored.models.getModel('radius',fixture.id),undefined);assert.equal(refresh.mock.callCount(),1);
+  await assert.rejects(readFile(join(dir,'catalog-radius.json')),{code:'ENOENT'});
+});
+
 test('an unfamiliar endpoint automatically assigns a chat model to both sides and keeps profile edits',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'commander-choose-model-'));t.after(()=>rm(dir,{recursive:true,force:true}));
   const endpoint=createServer((_req,res)=>res.end(JSON.stringify({data:[{id:'local-embed'},{id:'local-base'},{id:'local-instruct'}]})));
   endpoint.listen(0,'127.0.0.1');await once(endpoint,'listening');t.after(()=>{endpoint.closeAllConnections();endpoint.close();});
   const addr=endpoint.address();assert.ok(addr&&typeof addr!=='string');
+  let removedProvider='';
   await withHost(dir,async origin=>{
     const saved=await post(origin,'/api/providers',{action:'save_endpoint',url:`http://127.0.0.1:${addr.port}`,contextWindow:32000,reasoning:'server'});
     assert.equal(saved.status,200);const {provider}=await saved.json();
@@ -113,6 +191,13 @@ test('an unfamiliar endpoint automatically assigns a chat model to both sides an
     const edit={...profile,name:'My team'};await post(origin,'/api/commanders',{revision:created.revision,profile:edit});
     const reloaded=await post(origin,'/api/providers',{action:'save_endpoint',provider,url:`http://127.0.0.1:${addr.port}`,contextWindow:32000,reasoning:'server'});
     assert.equal(reloaded.status,200);assert.deepEqual((await (await fetch(origin+'/api/commanders')).json()).library.profiles,[edit]);
+    const removed=await post(origin,'/api/providers',{action:'clear_provider',provider});assert.equal(removed.status,200);assert.deepEqual(await removed.json(),{configured:false});
+    removedProvider=provider;
+  });
+  await withHost(dir,async origin=>{
+    assert.ok(!(await (await fetch(origin+'/api/providers')).json()).some((p:Row)=>p.id===removedProvider));
+    const library=(await (await fetch(origin+'/api/commanders')).json()).library;
+    assert.equal(library.profiles[0].name,'My team');assert.equal(library.profiles[0].settings.theater.provider,removedProvider);
   });
 });
 

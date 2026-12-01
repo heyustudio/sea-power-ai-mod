@@ -89,9 +89,18 @@ export async function endpointProviders(models:MutableModels,directory=configDir
     loadError='Could not read endpoints.json in the companion configuration directory. Repair the file before saving endpoints.';console.warn(loadError);
   }}
   let tail=Promise.resolve();
-  function save(input:Partial<EndpointConfig>&{provider?:string;apiKey?:string}){
+  function serial<T>(run:()=>Promise<T>){
     const operation=tail.then(async()=>{
       if(loadError)throw new EndpointError(loadError);
+      return run();
+    });tail=operation.then(()=>{},()=>{});return operation;
+  }
+  async function persist(next:Endpoint[]){
+    await mkdir(directory,{recursive:true,mode:0o700});const tmp=path+'.'+randomUUID();
+    try{await writeFile(tmp,await encodePrivate(next),{mode:0o600,flag:'wx'});await rename(tmp,path);}finally{await rm(tmp,{force:true});}
+  }
+  function save(input:Partial<EndpointConfig>&{provider?:string;apiKey?:string}){
+    return serial(async()=>{
       const config=parseConfig(input),old=entries.find(e=>e.url===config.url);
       if(input.provider!==undefined&&(!old||input.provider!==providerId(config.url)))throw new EndpointError('To use another server address, add a new endpoint and select it in your profile.');
       if(old&&input.provider===undefined)throw new EndpointError('Endpoint already configured. Open it under Configured to edit its settings.');
@@ -99,12 +108,18 @@ export async function endpointProviders(models:MutableModels,directory=configDir
       const apiKey=input.apiKey?.trim()||old?.apiKey;
       const endpoint={...config,apiKey,models:await discover(config.url,apiKey)};
       const next=[...entries.filter(e=>e!==old),endpoint];
-      await mkdir(directory,{recursive:true,mode:0o700});const tmp=path+'.'+randomUUID();
-      try{await writeFile(tmp,await encodePrivate(next),{mode:0o600,flag:'wx'});await rename(tmp,path);}finally{await rm(tmp,{force:true});}
+      await persist(next);
       register(models,endpoint);entries=next;return {provider:providerId(config.url)};
-    });tail=operation.then(()=>{},()=>{});return operation;
+    });
   }
-  return {save,config(id:string):EndpointConfig|undefined{
+  function remove(id:string){
+    return serial(async()=>{
+      const next=entries.filter(e=>providerId(e.url)!==id);
+      if(next.length===entries.length)return;
+      await persist(next);models.deleteProvider(id);entries=next;
+    });
+  }
+  return {save,remove,config(id:string):EndpointConfig|undefined{
     const e=entries.find(e=>providerId(e.url)===id);if(e)return {url:e.url,reasoning:e.reasoning,contextWindow:e.contextWindow};
   }};
 }
