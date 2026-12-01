@@ -22,6 +22,10 @@ internal static class CinemaFramingChecks
         tail.Start(150,false);Check(!tail.Advance(3,149),"An encounter that doesn't develop cannot pin the camera");
         Check(CinemaOutcomeHold.Near(93,20,.8f)&&!CinemaOutcomeHold.ClosingWithin(93,20,.8f)&&!CinemaOutcomeHold.ClosingWithin(93,20,2.4f),"The old floor would plant a slow torpedo more than four seconds too early");
         Check(CinemaOutcomeHold.ClosingWithin(93,20,7.5f)&&CinemaOutcomeHold.ClosingWithin(15,20,.8f)&&!CinemaOutcomeHold.ClosingWithin(15,-20,.8f),"Acquire on final approach, then plant only when the exact round is still closing");
+        Check(!CinemaOutcomeHold.Near(480,380,.8f)&&CinemaOutcomeHold.GroundCrossingWithin(480,246,350,.8f)&&
+            !CinemaOutcomeHold.GroundCrossingWithin(480,300,350,.8f)&&!CinemaOutcomeHold.GroundCrossingWithin(3000,246,350,.8f)&&
+            !CinemaOutcomeHold.GroundCrossingWithin(480,246,-350,.8f)&&!CinemaOutcomeHold.GroundCrossingWithin(480,float.NaN,350,.8f),
+            "A diving ground strike brakes for the terrain crossing even when the object centre is farther away; a far, climbing or unknown strike does not");
         Check(CinemaOutcomeHold.Passed(85,70)&&!CinemaOutcomeHold.Passed(72,70),"A miss outside the planting window can still end the chase once the round pulls away");
         var torpedo=CinemaFraming.Lens.For("torpedo-chase");
         Check(torpedo.At(0)==46&&torpedo.At(12)==46,"The underwater chase holds its wide lens through the ending");
@@ -68,7 +72,8 @@ internal static class CinemaFramingChecks
             Check(CinemaFraming.UsesSubjectLength(move)&&pose.Distance<3&&pose.Pitch>0&&lens.At(0)==lens.At(12)&&lens.Stabilized,"A stabilized close aircraft shot is scaled to its airframe and keeps one lens");}
         foreach(var move in new[]{"air-mount-under","air-mount-aft"})for(int take=0;take<CinemaFraming.MotionVariants;take++){
             var left=CinemaFraming.AirMount(move,-1,take);var right=CinemaFraming.AirMount(move,1,take);
-            bool station=move=="air-mount-under"?right.Y<-.19f&&right.Z<-.5f&&right.X<.10f&&right.Pitch>=16&&right.Yaw<0&&left.Yaw==-right.Yaw:Math.Abs(right.X)>.40f;
+            bool station=move=="air-mount-under"?right.Y<-.26f&&right.Z<-.5f&&right.X<.10f&&right.Pitch>=14&&right.Yaw<0&&left.Yaw==-right.Yaw:
+                right.X>=.73f&&right.Yaw>180&&right.Yaw<195&&right.Yaw+left.Yaw==360;
             Check(left.X==-right.X&&station&&left.Y==right.Y&&CinemaFraming.Lens.For(move).At(0)>=78,"Mounts use a wide mirrored view, tucked beneath the aircraft or outboard for look-back");}
         foreach(var move in new[]{"departure-right","air-landing"})for(int take=0;take<CinemaFraming.MotionVariants;take++)foreach(int side in new[]{-1,1}){
             var pose=CinemaFraming.Tracking(move,0,side,take);var pan=CinemaFraming.ScreenPan(move,0,side,take);var lens=CinemaFraming.Lens.For(move);
@@ -79,6 +84,10 @@ internal static class CinemaFramingChecks
                 "Takeoff and landing are close aft views with a fixed, level lens");
             Check(rise>.13&&rise<.18&&horizon>.55&&horizon<.72&&pose==CinemaFraming.Tracking(move,10,side,take),
                 "A fixed eye slightly above the pivot keeps the horizon in frame through takeoff and landing");}
+        var centred=CinemaFraming.Tracking("air-portrait",0,1,0);var broadside=CinemaFraming.Tracking("air-portrait",0,1,1);
+        var portraitRear=CinemaFraming.Tracking("air-portrait",0,1,2);var front=CinemaFraming.Tracking("air-portrait",0,1,3);
+        Check(centred.Yaw<8&&centred.Pitch<4&&broadside.Yaw>75&&broadside.Yaw<95&&broadside.Pitch<5&&portraitRear.Yaw>25&&portraitRear.Yaw<55&&portraitRear.Pitch>centred.Pitch&&front.Yaw>115&&front.Pitch>15,
+            "Close portraits alternate between low centered, shallow side, rear quarter and higher front quarter");
         Check(CinemaFraming.EvasionLead(0)>0&&CinemaFraming.EvasionLead(2.5f)==0,"An initial observed threat bias eases out instead of chasing the threat");
         CinemaGroupFraming.Hull Ship(float x,float z,float length=126)=>new CinemaGroupFraming.Hull(new CinemaGroupFraming.Point(x,0,z),0,length);
         var trio=new[]{Ship(0,0,156),Ship(-275,-350),Ship(310,-380)};
@@ -160,22 +169,26 @@ internal static class CinemaFramingChecks
         Check(wide.At(0)<wide.At(4)&&wide.At(4)<wide.At(10)&&wide.At(10)==wide.At(90),"Let the wake open out and settle");
         Check(CinemaFraming.Lens.For("tracking").At(0)==CinemaFraming.Lens.For("tracking").At(9),"Tracking scale comes from the camera position");
         foreach(var move in new[]{"bow-escort","wingman"}){
-            var lens=CinemaFraming.Lens.For(move);Check(lens.Stabilized&&lens.At(0)<=12&&lens.At(0)==lens.At(30),"Riding platform holds a long lens with all native shake suppressed");
+            var lens=CinemaFraming.Lens.For(move);Check(lens.Stabilized&&lens.At(0)==(move=="bow-escort"?10:26)&&lens.At(0)==lens.At(30),"Riding platform holds its lens with all native shake suppressed");
             static (double Ahead,double Across,double Up) Eye((float Yaw,float Pitch,float Distance) p){double yaw=p.Yaw*Math.PI/180,pitch=p.Pitch*Math.PI/180,r=p.Distance*Math.Cos(pitch);
                 return (-r*Math.Cos(yaw),-r*Math.Sin(yaw),p.Distance*Math.Sin(pitch));}
             var start=Eye(CinemaFraming.Tracking(move,0,1));var mid=Eye(CinemaFraming.Tracking(move,8,1));var endEye=Eye(CinemaFraming.Tracking(move,16,1));var mirror=Eye(CinemaFraming.Tracking(move,16,-1));
-            Check((move=="bow-escort"?start.Ahead>2:start.Ahead< -6)&&start.Across<0,"Forward bow and aft wingman stations both start off-axis");
-            Check(Math.Abs(start.Ahead-endEye.Ahead)<.00001&&endEye.Across<mid.Across&&mid.Across<start.Across&&start.Across-endEye.Across>.8,"Lateral parallax preserves fore/aft spacing");
+            Check((move=="bow-escort"?start.Ahead>2:start.Ahead< -2&&start.Ahead> -2.5)&&start.Across<0,"Forward bow and close aft wingman stations both start off-axis");
+            Check(Math.Abs(start.Ahead-endEye.Ahead)<.00001&&endEye.Across<mid.Across&&mid.Across<start.Across&&start.Across-endEye.Across>(move=="bow-escort"?.8:.4),"Lateral parallax preserves fore/aft spacing");
+            if(move=="wingman"){
+                double frameWidth=2*CinemaFraming.Tracking(move,16,1).Distance*Math.Tan(lens.At(0)*Math.PI/360)*16/9;
+                Check(.75/frameWidth>.34,"A full-span jet remains readable in the close rear-quarter chase at 16:9");}
             Check(Math.Abs(endEye.Across+mirror.Across)<.00001,"Slide is mirrored");
             for(int take=0;take<CinemaFraming.MotionVariants;take++){
                 double lo=10,hi=-10,prev=0;var atSea=move=="bow-escort";
                 for(int frame=0;frame<=90*30;frame++){float seconds=frame/30f;var eye=Eye(CinemaFraming.Tracking(move,CinemaFraming.MotionTime(seconds),1,take));
                     if(seconds>=30){lo=Math.Min(lo,eye.Up);hi=Math.Max(hi,eye.Up);}
-                    Check(eye.Up>0&&(frame==0||Math.Abs(eye.Up-prev)*30<(atSea?.004:.058)),"Vertical travel is slow, including at the long-hold wrap");prev=eye.Up;}
-                Check(hi-lo>(atSea?.008:.28)&&hi-lo<=(atSea?.0121:.441),"Gentle heave continues on a long hold, measured in subject lengths");
+                     Check(eye.Up>0&&(frame==0||Math.Abs(eye.Up-prev)*30<(atSea?.004:.014)),"Vertical travel is slow, including at the long-hold wrap");prev=eye.Up;}
+                 Check(hi-lo>(atSea?.008:.055)&&hi-lo<=(atSea?.0121:.091),"Gentle heave continues on a long hold, measured in subject lengths");
             }
         }
-        Check(!CinemaFraming.Lens.For("fly-by").Stabilized&&!CinemaFraming.Lens.For("tracking").Stabilized,"Shake suppression belongs only to the stable platform cuts");
+        Check(CinemaFraming.Lens.For("fly-by").Stabilized&&!CinemaFraming.Lens.For("pass").Stabilized&&!CinemaFraming.Lens.For("tracking").Stabilized,
+            "The planted tripod has no shake; stock passes and generic tracking are unchanged");
         foreach(string move in new[]{"trail","overhead","underside","waterline","pair","wake","tracking","bow","push","orbit","launch-wide","weapon-profile"}){
             var a=CinemaFraming.Tracking(move,30,1,1);var b=CinemaFraming.Tracking(move,38,1,1);var alternate=CinemaFraming.Tracking(move,38,1,3);
             Check(a.Pitch!=b.Pitch&&a.Distance!=b.Distance&&alternate!=b,"Following shots continue gently in elevation and position with deterministic take variation");}
@@ -192,27 +205,24 @@ internal static class CinemaFramingChecks
                 Check(lens.At(t)==10,"Stock and planted flybys hold maximum telephoto from acquisition through departure");}
         Check(!CinemaFraming.ShortFinal(400,18,125)&&!CinemaFraming.ShortFinal(120,40,125)&&CinemaFraming.ShortFinal(160,11,125)&&!CinemaFraming.ShortFinal(0,0,125),"Trigger low on the last leg, not high, far away, or on the ground");
         Check(!CinemaFraming.ShortFinal(1,25,5,true)&&CinemaFraming.ShortFinal(2,6,5,true),"A vertical arrival waits for the final metres of descent");
-        Check(CinemaFraming.FlybyShake(.5f,500,3,1)==default&&CinemaFraming.FlybyShake(.2f,50,3,1)==default&&CinemaFraming.FlybyShake(.2f,500,20,1)==default,"No flyby tremor on distant, slow or expired passes");
         var gain=CinemaFraming.ShakeGain(10);Check(gain>.23f&&gain<.25f&&CinemaFraming.ShakeGain(66)==1,"Telephoto dampens shake; wide coverage does not amplify it");
-        static double ImageOffset(float pitch,float fov)=>Math.Tan(pitch*Math.PI/180)/(2*Math.Tan(fov*Math.PI/360));
-        double peak=0;for(int i=0;i<600;i++){
-            float t=i/60f;var normal=CinemaFraming.FlybyShake(.16f,500,t,1);var tele=CinemaFraming.FlybyShake(.16f,500,t,gain);
-            var offset=ImageOffset(tele.Pitch,10);peak=Math.Max(peak,Math.Abs(offset));
-            Check(Math.Abs(offset-ImageOffset(normal.Pitch,40))<.00001,"Zoom must not magnify the buffet's screen displacement");}
-        Check(peak>.001&&peak<.01,"A close telephoto pass retains motion below one percent of picture height");
+        var tripod=new CinemaFraming.FlybyHead();tripod.Track(179.99f,0,0);
+        for(int i=0;i<120;i++){
+            var stabilized=tripod.Track(i%2==0?179.8f:-179.8f,i%2==0?-.22f:.22f,1f/60);
+            Check(Math.Abs(Math.Abs(stabilized.Yaw)-180)<.09f&&Math.Abs(stabilized.Pitch)<.09f,"A telephoto tripod filters noisy render samples even across the heading seam");}
         // Project a level fly-by through the pan and lens curves. Include aircraft half-span and
         // both screen edges on a 4:3 display, the slowest admitted crossing, and a compressed pass.
         foreach(var fps in new[]{20,60})foreach(var knots in new[]{40,350,750,900})foreach(var rate in new[]{1,2})foreach(var lengthM in new[]{15,60}){
             Check(CinemaFraming.Pass(true,knots,rate,1,out var pass,lengthM),"Admit a frameable test pass");double speed=knots*rate/3600.0,dt=1.0/fps;
             var lens=CinemaFraming.Lens.For("fly-by",(float)(pass.Ahead/speed));
             double Angle(double along)=>Math.Atan2(along,pass.Across)*180/Math.PI;
-            double pan=Angle(pass.LookAhead-pass.Ahead);var head=new CinemaFraming.FlybyPan();
+            var head=new CinemaFraming.FlybyHead();
             for(int i=0;i<18*fps;i++){var t=(float)(i*dt);double along=speed*t-pass.Ahead;
-                pan+=head.Step((float)(Angle(along+pass.LookAhead)-pan),0,(float)dt).Yaw;
+                double pan=head.Track((float)Angle(along+pass.LookAhead),0,(float)dt).Yaw;
                 double limit=Math.Atan(4/3.0*Math.Tan(lens.At(t)*Math.PI/360))*180/Math.PI;
                 foreach(var x in new[]{along,along+speed*dt}){ // through the next rendered frame, not just at the aim sample
                     var radius=Math.Atan2(Math.Max(.009,lengthM*.5/1852),Math.Sqrt(x*x+pass.Across*pass.Across))*180/Math.PI;
-                    Check(Math.Abs(Angle(x)-pan)+radius+.4<limit,"Whole aircraft fits through approach, crossing and departure");}
+                     Check(Math.Abs(Angle(x)-pan)+radius+.4<limit,$"Whole aircraft fits through approach, crossing and departure ({knots} kn, {rate}x, {fps} fps, length {lengthM}m, t={t:F2})");}
             }
         }
         // A much closer crossing (like the turning Rook 1 pass) *should* leave the frame.

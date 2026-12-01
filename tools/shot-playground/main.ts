@@ -15,7 +15,7 @@ function play(on:boolean){playing=on;button('play').textContent=on?'Pause':'Play
 function seek(t:number){time=Math.max(0,Math.min(end(),t));dirty=true;}
 function load(data:Reel,name:string){reel=data;el('status').textContent=`${name} · ${data.samples.toLocaleString()} snapshots${data.limited?' · bounded clip':''}${data.skipped?` · ${data.skipped} malformed lines`:''}`;
   options(sel('scene'),data.scenes.map((s,i)=>[String(i),s.label]));el<HTMLFieldSetElement>('controls').disabled=false;el<HTMLFieldSetElement>('transport').disabled=false;openScene();}
-function openScene(){play(false);time=manualStart=0;actorList='';manualSide=1;takes.clear();for(const k of ['A','B'])button('load'+k).disabled=true;sel('mode').value='director';const s=scene();input('timeline').max=String(end());
+function openScene(){play(false);time=manualStart=0;actorList='';manualSide=1;takes.clear();for(const k of ['A','B'])button('load'+k).disabled=true;sel('mode').value='director';sel('take').value='';const s=scene();input('timeline').max=String(end());
   options(sel('event'),s.cuts.map((c,i)=>[String(i),`${fmt(c.time)} · ${c.reason} / ${c.move}`]));
   options(sel('mark'),[['','Choose an event'],...s.events.map((e,i):[string,string]=>[String(i),`${fmt(e.time)} · ${e.kind.replaceAll('_',' ')}${e.subject?' / '+e.subject:''}`])]);
   if(!s.cuts.length)sel('mode').value='manual';dirty=true;}
@@ -24,18 +24,18 @@ sel('mode').onchange=()=>{manualStart=cutAt()?.time??time;manualSide=cutAt()?.di
 sel('event').onchange=()=>{sel('mode').value='director';seek(scene().cuts[+sel('event').value].time);};
 sel('mark').onchange=()=>{if(!sel('mark').value)return;const mark=scene().events[+sel('mark').value];play(false);seek(mark.time);sel('mode').value='director';draw();
   if(mark.subject){audition();manualStart=time;sel('actor').value=mark.subject;}dirty=true;};
-sel('actor').onchange=()=>{audition();manualStart=time;};sel('move').onchange=audition;sel('partner').onchange=()=>{audition();manualStart=time;};
+sel('actor').onchange=()=>{audition();manualStart=time;};sel('move').onchange=sel('take').onchange=audition;sel('partner').onchange=()=>{audition();manualStart=time;};
 input('timeline').oninput=()=>{seek(+input('timeline').value);if(manual())manualStart=time;};
 button('play').onclick=()=>{if(time>=end())seek(0);play(!playing);};button('restart').onclick=()=>{seek(manual()?manualStart:cutAt()?.time??0);play(true);};
 const trims=()=>({side:input('mirror').checked?-1:1,distance:+input('distance').value,zoom:+input('zoom').value,elevation:+input('elevation').value,shake:input('shake').checked});
 function updateTrims(){const k=trims();el('distanceValue').textContent=k.distance.toFixed(2)+'×';el('zoomValue').textContent=k.zoom+'°';el('elevationValue').textContent=k.elevation+' m';dirty=true;}
 for(const id of ['mirror','distance','zoom','elevation','shake'])input(id).oninput=updateTrims;
 button('reset').onclick=()=>{for(const id of ['zoom','elevation'])input(id).value='0';input('distance').value='1';input('mirror').checked=false;input('shake').checked=true;updateTrims();};
-type Take={time:number;start:number;side:number;auto:boolean;actor:string;partner:string;move:string;knobs:ReturnType<typeof trims>};const takes=new Map<string,Take>();
+type Take={time:number;start:number;side:number;auto:boolean;actor:string;partner:string;move:string;take:string;knobs:ReturnType<typeof trims>};const takes=new Map<string,Take>();
 for(const k of ['A','B']){button('save'+k).onclick=()=>{const cut=cutAt();takes.set(k,{time,start:manual()?manualStart:cut?.time??time,side:manual()?manualSide:cut?.direction??1,auto:!manual(),
-  actor:sel('actor').value,partner:sel('partner').value,move:sel('move').value,knobs:trims()});button('load'+k).disabled=false;button('load'+k).title=`${sel('move').value} at ${fmt(time)}`;};
+  actor:sel('actor').value,partner:sel('partner').value,move:sel('move').value,take:sel('take').value,knobs:trims()});button('load'+k).disabled=false;button('load'+k).title=`${sel('move').value} at ${fmt(time)}`;};
   button('load'+k).onclick=()=>{const v=takes.get(k)!;play(false);seek(v.time);sel('mode').value=v.auto?'director':'manual';manualStart=v.start;manualSide=v.side;draw();
-    for(const id of ['actor','partner','move'] as const)sel(id).value=v[id];for(const id of ['distance','elevation','zoom'] as const)input(id).value=String(v.knobs[id]);
+    for(const id of ['actor','partner','move','take'] as const)sel(id).value=v[id];for(const id of ['distance','elevation','zoom'] as const)input(id).value=String(v.knobs[id]);
     input('mirror').checked=v.knobs.side===-1;input('shake').checked=v.knobs.shake;updateTrims();};}
 input('file').onchange=()=>{const file=input('file').files?.[0];if(!file)return;loadId++;job?.terminate();play(false);el('status').textContent=`Reading ${file.name}…`;
   const worker=new Worker(new URL('./load.worker.ts',import.meta.url),{type:'module'});job=worker;worker.onmessage=({data})=>{worker.terminate();if(data.error)el('status').textContent=data.error;else load(data.reel,file.name);};worker.onerror=()=>{worker.terminate();el('status').textContent='Could not read this recording.';};worker.postMessage(file);};
@@ -57,11 +57,12 @@ function draw(){const s=scene(),f=sample(s,time),c=f.cut;const list=f.actors.map
   else{const eyeStart=planted?plantedAt:start;
     const initial=anchorAt(s,eyeStart,target);
     const partnerId=auto?(c?.formation?.[0]??(move==='tracking'||move==='torpedo-chase'||move==='air-evasion'?c?.secondary:c?.other)):sel('partner').value;
-    const keys=(auto?c:at(s.cuts,manualStart))?.motion??defaultMotion;
+    const motion=(auto?c:at(s.cuts,manualStart))?.motion??defaultMotion,take=sel('take').value;
+    const keys=!auto&&take?{...motion,path:Number(take)-1}:motion;
     const prior=auto&&c?.reason==='weapon-outcome'?s.cuts[s.cuts.indexOf(c)-1]:undefined;
     const flight=planted?c:prior&&prior.subject===id&&prior.move!=='weapon-lookback'&&(prior.reason==='weapon-follow'||prior.reason==='weapon-lock')?prior:undefined;
     const preview=stage.draw(s,f,target,initial.actor,move,auto?c?.direction??1:manualSide,age,eyeStart,initial.rate,initial.actor.knots??0,partnerId,trims(),keys,flight,auto?c?.formation:undefined);
-    const path=preview.move==='weapon-chase'?`action loop ${keys.path+1}`:preview.move==='weapon-chase-tele'?'rear-quarter drift':preview.move==='aftermath'?'hold':['L→R','R→L','fore→aft','aft→fore'][keys.path];
+    const path=preview.move==='weapon-chase'?`action loop ${keys.path+1}`:preview.move==='weapon-chase-tele'?'rear-quarter drift':preview.move==='aftermath'?'hold':preview.move==='air-portrait'?['low centered','shallow side','rear quarter','high front quarter'][keys.path]:['L→R','R→L','fore→aft','aft→fore'][keys.path];
     const hit=auto?c?.impact:undefined;
     const crossing=preview.mounted?'\nAirframe locked · bank and pitch estimated from the plot':hit&&time>=hit.fromTime?`\n${time<hit.at?'Reconstructed final approach':'Recorded hit · approximate marker'} · ${hit.target.label} (last reported pose)`:
       auto&&c?.dropStart&&time<c.dropStart.at?'\nRelease reconstructed from the recorded aircraft pose':'';
@@ -87,7 +88,8 @@ async function init(){try{const curves:Curves=await (await fetch('/curves.json')
       const move=query.get('move');if(reel&&move&&Object.hasOwn(curves.lenses,move)){
         const f=sample(scene(),time),id=query.get('actor');
         const actor=f.actors.find(a=>a.id===id)??f.actors.find(a=>a.id===f.cut?.subject&&a.domain==='aircraft')??f.actors.find(a=>a.domain==='aircraft');
-        if(actor){draw();audition();manualStart=time;sel('actor').value=actor.id;sel('move').value=move;sel('partner').value=query.get('partner')??'';}}
+        if(actor){draw();audition();manualStart=time;sel('actor').value=actor.id;sel('move').value=move;sel('partner').value=query.get('partner')??'';
+          const take=query.get('take');if(take&&/^[1-4]$/.test(take))sel('take').value=take;}}
     }
   }catch(e){el('status').textContent=`Playground unavailable: ${e}`;}}
 void init();

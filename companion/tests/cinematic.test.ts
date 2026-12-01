@@ -29,6 +29,37 @@ test('visible action wins regardless of event order, including a release no long
   for(const rows of [batch,[...batch].reverse()]){const s=frame(),e=new FilmEditor();e.observe(s,0);s.contacts=[contact()];s.battlefield_events=rows.map((v,i)=>({...v,sequence:i+1}));
     const shot=e.observe(s,3.2)!;assert.equal(shot.subject,'ship');assert.equal(shot.move,'bow');assert.equal(shot.reason,'launch');assert.equal(e.observe(s,25),undefined);}
 });
+test('one shot covers a close flight run-in and one covers its salvo; the release and terminal cut still earn their own pictures',()=>{
+  const s=frame(),e=new FilmEditor();
+  const jet=(actor_id:string,longitude_deg:number)=>({actor_id,kind:3,position:{latitude_deg:1,longitude_deg},tactical_state:{formation_id:'flight-a',height_m:400},platform_controls:{activity:'Navigate'}});
+  const lead=jet('air',2.01),wing=jet('air-wing',2.013);s.own_units=[s.own_units[0],lead,wing];
+  e.applied(e.observe(s,0)!.id,0);
+  s.own_units[1]={...lead,platform_controls:{activity:'EngageAirContact'}};const run=e.observe(s,4)!;assert.equal(run.reason,'run-in');e.applied(run.id,4);
+  s.own_units[2]={...wing,platform_controls:{activity:'EngageAirContact'}};assert.equal(e.observe(s,6.3),undefined);
+  const launch=e.detail('air-wing','missile-release','shot-71',7)!;
+  assert.deepEqual([launch.subject,launch.reason],['air-wing','launch']);e.applied(launch.id,7);
+  assert.equal(e.detail('air','missile-release','shot-72',9.3),undefined);
+  assert.equal(e.expire(12.1),undefined,'a suppressed launch is not a delayed recut');
+  const terminal=e.detail('shot-71','terminal-ready','air-wing',12.2)!;assert.deepEqual([terminal.subject,terminal.reason],['shot-71','weapon-terminal']);
+});
+test('only nearby ships in the same formation share a launch beat; a different weapon or threat can still cut',()=>{
+  for(const [group,lon,secondKind,suppressed] of [['screen',2.02,'missile',true],['other',2.02,'missile',false],['screen',2.2,'missile',false],['screen',2.02,'torpedo',false]] as const){
+    const s=frame(),e=new FilmEditor();s.own_units[0].tactical_state={formation_id:'screen'};
+    s.own_units.push({actor_id:'ship-b',kind:1,position:{latitude_deg:1,longitude_deg:lon},tactical_state:{formation_id:group}});
+    e.applied(e.observe(s,0)!.id,0);
+    const first=e.detail('ship','missile-release','shot-81',4)!;e.applied(first.id,4);
+    assert.equal(e.detail('ship-b',`${secondKind}-release`,'shot-82',6.3)?.subject,suppressed?undefined:'ship-b');
+    if(suppressed)assert.equal(e.detail('air','pressure','',7)?.reason,'warning');
+  }
+});
+test('a late selection still consumes a sibling launch observed inside the salvo window',()=>{
+  const s=frame(),e=new FilmEditor();s.own_units[0].tactical_state={formation_id:'screen'};
+  s.own_units.push({actor_id:'ship-b',kind:1,position:{latitude_deg:1,longitude_deg:2.02},tactical_state:{formation_id:'screen'}});
+  e.applied(e.observe(s,0)!.id,0);const first=e.detail('ship','missile-release','shot-81',4)!;e.applied(first.id,4);
+  e.collect(()=>e.detail('ship-b','missile-release','shot-82',8.9));
+  assert.equal(e.expire(9.2),undefined,'use the cue time, not the next clock tick');
+  assert.equal(e.detail('ship-b','missile-release','shot-83',10)?.action,'shot-83','a later salvo can earn a fresh cut');
+});
 test('fresh takeoff uses the right-rear follow; duplicate direct/snapshot observations do not recut',()=>{
   const s=frame(),e=new FilmEditor();e.observe(s,0);assert.equal(e.observe(s,70),undefined);
   const pass=e.native('air','takeoff',71,4,'ship')!;assert.deepEqual([pass.subject,pass.other,pass.move,pass.direction],['air','ship','departure-right',-1]);
@@ -278,6 +309,18 @@ test('missile waits for closing range and holds the exact round through the nati
   e.witness(chase.id,w.shot_id,15.1,false);
   assert.equal(e.expire(18),undefined);
   assert.equal(e.witness(chase.id,w.shot_id,18.3,true)?.move,'wreck');
+});
+test('a ground strike with horizontal closure gets the same terminal hold without a reported elevation',()=>{
+  const e=new FilmEditor(),s=frame(),target=contact();target.details.reported_type='land';s.contacts=[target];
+  e.applied(e.observe(s,0)!.id,0);
+  const w={shot_id:'shot-71',launcher_id:'air',name:'AGM-88A',weapon_domain:'missile',weapon_type:'ARM',target_track_id:target.track_id,position:{latitude_deg:2,longitude_deg:3.10},height_m:2400};
+  const launch=e.detail('air','missile-release',w.shot_id,4)!;e.applied(launch.id,4);
+  s.own_weapons_in_flight=[w];e.observe(s,5);
+  w.position.longitude_deg=3.09;assert.equal(e.observe(s,6),undefined);
+  w.position.longitude_deg=3.08;assert.equal(e.observe(s,7),undefined);
+  w.position.longitude_deg=3.07;const chase=e.observe(s,8)!;
+  assert.deepEqual([chase.subject,chase.reason,chase.move],[w.shot_id,'weapon-terminal','weapon-chase']);e.applied(chase.id,8);
+  assert.equal(e.detail('ship','gunfire','',9),undefined);
 });
 test('only an exact seeker lock can earn a telephoto opening on a terminal missile shot',()=>{
   const moves=new Set();

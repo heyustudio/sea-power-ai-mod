@@ -11,7 +11,7 @@ internal sealed class CinemaOutcomeCamera
 {
     private sealed class Round {
         internal WeaponBase Weapon=null!;internal string Id="",Launcher="";
-        internal ObjectBase? Partner;internal float Gap=float.PositiveInfinity,At,Closing,Closest;
+        internal ObjectBase? Partner;internal float Gap=float.PositiveInfinity,At,Closing,Closest,GroundClearance=float.NaN,GroundClosing;
         internal bool Offered,TerminalOffered,Sampled,Terminal;
     }
     private readonly Round?[] slots=new Round?[16];private int next;
@@ -47,13 +47,19 @@ internal sealed class CinemaOutcomeCamera
     }
     private void Sample(Round r){float dt=clock-r.At;if(r.Sampled&&dt<.025f)return;
         var partner=r.Weapon.CurrentIntendedTargetObject;var gap=Gap(r.Weapon,partner);
-        r.Closing=r.Sampled&&ReferenceEquals(partner,r.Partner)&&dt<1&&!float.IsInfinity(r.Gap)&&!float.IsInfinity(gap)?(r.Gap-gap)/dt:0;
+        bool continuous=r.Sampled&&ReferenceEquals(partner,r.Partner)&&dt<1;
+        r.Closing=continuous&&!float.IsInfinity(r.Gap)&&!float.IsInfinity(gap)?(r.Gap-gap)/dt:0;
+        float clear=float.NaN;
+        if(partner is LandUnit&&r.Weapon is Missile or Bomb){
+            float terrain=r.Weapon.TerrainHeightInMeters;
+            if(!float.IsNaN(terrain)&&!float.IsInfinity(terrain)&&terrain>-10000)clear=Math.Max(0,r.Weapon.getHeightInMeters()-terrain);}
+        r.GroundClosing=continuous?(r.GroundClearance-clear)/dt:0;r.GroundClearance=clear;
         r.Sampled=true;r.Partner=partner;r.Gap=gap;r.At=clock;
     }
     // Slow crossings use time-to-contact without the missile camera's minimum range.
-    private static bool Near(Round r,float lead)=>r.Weapon is Torpedo or Bomb
+    private static bool Near(Round r,float lead)=>CinemaOutcomeHold.GroundCrossingWithin(r.Gap,r.GroundClearance,r.GroundClosing,lead)||(r.Weapon is Torpedo or Bomb
         ? CinemaOutcomeHold.ClosingWithin(r.Gap,r.Closing,lead)
-        : CinemaOutcomeHold.Near(r.Gap,r.Closing,lead);
+        : CinemaOutcomeHold.Near(r.Gap,r.Closing,lead));
     internal bool CanReveal(Missile missile){
         if(!CinemaNativeCues.Locked(missile))return false;
         foreach(var r in slots)if(r!=null&&ReferenceEquals(r.Weapon,missile)&&r.Sampled&&clock-r.At<=.35f&&

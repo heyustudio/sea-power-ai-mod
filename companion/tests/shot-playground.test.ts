@@ -63,7 +63,7 @@ async function* rows(values:unknown[]){for(const v of values)yield JSON.stringif
 test('close flyby lags through a heading wrap, recovers, and seeks to the same pan regardless of browser FPS',()=>{
   const wrap=(x:number)=>((x+180)%360+360)%360-180;
   const aim=(t:number)=>({yaw:wrap(170+Math.atan2((t-2)*220,32)*180/Math.PI),pitch:5*Math.sin(t)});
-  const limits={yaw:90,pitch:65,acceleration:450,response:.035};const track=new FlybyTrack(aim,limits);
+  const limits={yaw:90,pitch:65,acceleration:450,response:.035,aimResponse:.025,aimLag:.12};const track=new FlybyTrack(aim,limits);
   const seek=track.at(2.375);let prev=track.at(0),peak=0,oldY=0,oldP=0;
   for(let i=1;i<=480;i++){const t=i/60,p=track.at(t),y=wrap(p.yaw-prev.yaw)*60,v=(p.pitch-prev.pitch)*60;
     assert.ok(Math.hypot(y,v)<=90.00001&&Math.hypot(y-oldY,v-oldP)<=450/60+.00001);oldY=y;oldP=v;
