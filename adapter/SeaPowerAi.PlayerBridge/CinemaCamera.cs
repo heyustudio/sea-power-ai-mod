@@ -138,9 +138,9 @@ internal sealed class CinemaCamera
             return;}
         if(move=="wreck"){if(!VisibleHull(subject as Vessel)){SubjectLost();return;}lens.Apply(cam,t);Aim(cam,WreckAim(subject!),Mathf.Min(.1f,Time.unscaledDeltaTime),18);return;}
         if(subject==null||subject.IsDestroyed||subject.IsDespawned||rp.getSelectedObject()!=subject){SubjectLost();return;}
-        if(CinemaFraming.IsShipGroup(move)){
-            if(subject is Vessel leader&&groupCamera.Tick(cam,rp,leader,t)){lens.Apply(cam,t);return;}
-            Repair(cam,subject,"bow-escort","Formation no longer fits");return;}
+        if(CinemaFraming.IsFormationShot(move)){
+            if(groupCamera.Tick(rp,subject,t)){lens.Apply(cam,t);return;}
+            Repair(cam,subject,move=="flight-quarter"?"wingman":"bow-escort","Formation no longer fits");return;}
         if(flybyPassed&&move=="pass"){Repair(cam,subject,subject is Aircraft?"trail":"bow","Pass complete");t=motionT=0;}
         if(now>=nextCheck){nextCheck=now+.35f;
             if(wingPair&&(partner==null||partner.IsDestroyed||partner.IsDespawned)){wingPair=false;partner=null;}
@@ -406,14 +406,14 @@ internal sealed class CinemaCamera
         if(move=="helo-lift"&&(actual is not Helicopter||partner is not Vessel||partner==null||partner.IsDestroyed||partner.IsDespawned||
             Vector3.Distance(actual.getUnityPosition(),partner.getUnityPosition())>Utils.heightInMeterToUnity(Mathf.Max(40,partner._obp?._length??0))))move="tracking";
         if(move=="sub-silhouette"){if(actual is not Submarine||now<nextBacklight||!TryLight(actual,true,out lightBearing))move="orbit";}
-        else if(!CinemaFraming.IsShipGroup(move)&&now>=nextBacklight&&keys.Path==1&&(shot.Reason is "opening" or "roster" or "arrival")&&shot.Secondary==null&&
+        else if(!CinemaFraming.IsFormationShot(move)&&now>=nextBacklight&&keys.Path==1&&(shot.Reason is "opening" or "roster" or "arrival")&&shot.Secondary==null&&
             (actual is Aircraft||actual is Vessel&&actual is not Submarine)&&TryLight(actual,false,out lightBearing)){backlitFallback=recipe;move="backlit";}
-        if(CinemaFraming.IsShipGroup(move)){
+        if(CinemaFraming.IsFormationShot(move)){
             var group=shot.Formation;
-            if(actual is not Vessel leader||group==null||group.Length<1||group.Length>2||string.IsNullOrEmpty(group[0])||
-               !groupCamera.Begin(cam,rp,leader,source.CameraSubject(scene,group[0]) as Vessel,
-                   group.Length==2&&!string.IsNullOrEmpty(group[1])?source.CameraSubject(scene,group[1]) as Vessel:null,move=="ship-line",direction,keys.Path))
-                BeginPlanned(cam,actual,"bow-escort");}
+            if(group==null||group.Length<1||group.Length>2||string.IsNullOrEmpty(group[0])||
+               !groupCamera.Begin(cam,rp,actual,source.CameraSubject(scene,group[0]) as ObjectBase,
+                   group.Length==2&&!string.IsNullOrEmpty(group[1])?source.CameraSubject(scene,group[1]) as ObjectBase:null,move,direction,keys.Path))
+                BeginPlanned(cam,actual,move=="flight-quarter"?"wingman":"bow-escort");}
         else if(CinemaFraming.IsLaunchDetail(move)){if(!PlantLaunch(cam,rp,actual,shot.Other,now))BeginPlanned(cam,actual,"bow");}
         else BeginPlanned(cam,actual,move);
         shotTime=0;lens.Cut(move,passSeconds);firingFov=18;
