@@ -247,7 +247,7 @@ def native_settings_key(root):
 
 
 def reopen(root):
-    # The pinned shortcut may be clicked again while either dev launch path is
+    # The Beta shortcut may be clicked again while either dev launch path is
     # running. Only reopen the companion belonging to this particular sandbox.
     connection = HTTPConnection('127.0.0.1', PORT, timeout=1)
     try:
