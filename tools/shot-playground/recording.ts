@@ -85,7 +85,12 @@ export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promi
     const frame={actors,time,sim:s.simulation_s,rate};if(scene.frames.at(-1)?.time===time)scene.frames.pop();scene.frames.push(frame);
     lastSeq=s.snapshot_sequence;
     const crossing=(witness??approach)?.cut;
-    if(crossing&&crossing.settledAt===undefined){const cut=crossing,a=actors.find(a=>a.id===cut.subject);
+    const waitingForDrop=crossing?.reason==='bomb-drop'&&!crossing.lastFix&&!actors.some(a=>a.id===crossing.subject);
+    if(waitingForDrop){
+      // Release cues can lead the first positioned snapshot. No picture yet does
+      // not mean the bomb has ended, and no position means there is no hold to show.
+      if(time-crossing.time>1.5){approach=undefined;record(editor.lostWeapon(crossing.id,crossing.subject,Math.max(time,clock)),Math.max(time,clock));}
+    }else if(crossing&&crossing.settledAt===undefined){const cut=crossing,a=actors.find(a=>a.id===cut.subject);
       const w=(s.own_weapons_in_flight??[]).find((w:Row)=>w.shot_id===cut.subject);
       if(cut.reason==='bomb-drop'&&a&&!cut.lastFix){
         if(actors.some(a=>a.id===w?.target_track_id))cut.secondary=w.target_track_id;

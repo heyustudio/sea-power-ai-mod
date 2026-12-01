@@ -51,16 +51,21 @@ test('manual preview never shows a newly appearing subject before its first fix;
 test('a short bomb drop starts at the native release, shows the launcher, and keeps one anchor through a salvo',async()=>{
   const first='shot-41',second='shot-42',launcher={...unit('air',5.998,90),kind:3};
   const samples=Array.from({length:10},(_,i)=>({...frame(i+1,100+i,2,45),simulation_rate:1,own_units:[unit('ship',2,45),launcher],
-    own_weapons_in_flight:i>=2&&i<5?[first,second].map((shot_id,j)=>({shot_id,launcher_id:'air',weapon_type:'Bomb',target_track_id:'estimated',
+    own_weapons_in_flight:i>=3&&i<5?[first,second].map((shot_id,j)=>({shot_id,launcher_id:'air',weapon_type:'Bomb',target_track_id:'estimated',
       speed_knots:240,position:{latitude_deg:4,longitude_deg:5.998+(i-1)*.0005-j*.0001},height_m:100-(i-1)*32})):[],
     battlefield_events:i<5?[]:[{sequence:1,kind:'weapon_hit',shot_id:first,track_id:'estimated',simulation_s:104.9}]}));
+  samples[2].simulation_s=101.8;samples[3].simulation_s=102.6;
   const release=(shot:string,sim:number)=>({event:'cinematic_director',stage:'cue',snapshot_sequence:2,reason:'bomb-release',subject:'air',other:shot,native_simulation_s:sim});
-  const {scenes:[s]}=await loadReel(rows([...samples.slice(0,2),release(first,101.2),release(second,101.3),...samples.slice(2)]));
+  const prefix=[...samples.slice(0,2),release(first,101.2),release(second,101.3)];
+  const {scenes:[s]}=await loadReel(rows([...prefix,...samples.slice(2)]));
   const cut=s.cuts.find(c=>c.reason==='bomb-drop')!;
   assert.equal(cut.subject,first);assert.ok(Math.abs(cut.time-1.2)<1e-8);assert.ok(cut.dropStart);
   assert.ok(sample(s,1.3).actors.some(a=>a.id===first));assert.ok(sample(s,1.3).actors.some(a=>a.id==='air'));
   assert.ok(sample(s,3).actors.some(a=>a.id===second));assert.equal(sample(s,5.5).cut,cut);
   assert.ok(!s.cuts.some(c=>c.subject===second));
+  const {scenes:[withoutFix]}=await loadReel(rows([...prefix,...samples.slice(2).map(s=>({...s,own_weapons_in_flight:[],battlefield_events:[]}))]));
+  const blank=withoutFix.cuts.find(c=>c.reason==='bomb-drop')!;
+  assert.equal(blank.plantedAt,undefined);assert.notEqual(sample(withoutFix,4.1).cut,blank);
 });
 test('a recorded torpedo waits past lock, uses the legacy closing cue and holds through the exact hit',async()=>{
   const shot='shot-7',w={shot_id:shot,launcher_id:'ship',weapon_type:'Torpedo',target_track_id:'unknown-target',position:{latitude_deg:4,longitude_deg:2},height_m:-40};
