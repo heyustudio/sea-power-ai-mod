@@ -48,9 +48,11 @@ async function discover(url:string,key?:string):Promise<EndpointModel[]>{
   }catch(e){if(e instanceof EndpointError)throw e;throw new EndpointError('Could not read the endpoint’s /models list. Check the URL and that the server is reachable from the companion.');}
   const found=new Map<string,EndpointModel>();
   for(const row of Array.isArray(data)?data:[]){
-    if(!validId(row?.id)||found.has(row.id))continue;
-    const contextWindow=[row.loaded_context_length,row.max_model_len,row.context_length,row.context_window,row.max_context_length].find(validWindow);
-    found.set(row.id,{id:row.id,contextWindow});
+    if(!validId(row?.id))continue;
+    const listed=[row.loaded_context_length,row.max_model_len,row.context_length,row.context_window,row.max_context_length].find(validWindow);
+    // A hosted route or another deployment of the same model can advertise a smaller window.
+    const limits=[listed,row.top_provider?.context_length,found.get(row.id)?.contextWindow].filter(validWindow);
+    found.set(row.id,{id:row.id,contextWindow:limits.length?Math.min(...limits):undefined});
   }
   if(!found.size)throw new EndpointError('No model IDs were returned. Load a tool-capable chat model on the server.');
   return [...found.values()];

@@ -199,7 +199,11 @@ export function CommandersPage(props:{sessions:string;beforeLeave?:BeforeLeave})
           <For each={state()!.library.profiles}>{profile=><option value={profile.id} selected={profile.id===p().id}>{profile.name}</option>}</For>
           <option value="">Customize…</option>
         </select></label>
-          <select aria-label={`${sideName[s]} mode for next mission`} disabled={saving()} onChange={e=>void setAssignment(s,{lite:e.currentTarget.value==='lite'})}><option value="standard" selected={!lite(s)}>Standard</option><option value="lite" selected={lite(s)}>Lite</option></select>
+          <select aria-label={`${sideName[s]} mode for next mission`} disabled={saving()} onChange={e=>{
+            const field=e.currentTarget,requested=field.value==='lite';
+            field.value=lite(s)?'lite':'standard';
+            void setAssignment(s,{lite:requested});
+          }}><option value="standard" selected={!lite(s)}>Standard</option><option value="lite" selected={lite(s)}>Lite</option></select>
         </div></article>;}}</For></div>
       <Show when={sides.some(lite)}><aside class="lite-banner"><div><strong>Lite mode is optimized for local LLMs.</strong><p>One Theater commander per enabled side, with fewer tools and batched updates. Hosted models work too.</p></div><button class="label-button" onClick={()=>open('endpoint')}><HugeiconsIcon icon={PlusSignIcon} aria-hidden="true"/>Add endpoint URL</button></aside></Show>
       </Show>

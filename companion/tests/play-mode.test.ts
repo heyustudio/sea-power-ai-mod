@@ -96,7 +96,10 @@ test('Play with AI defaults on and a saved off choice survives a host restart', 
 
 test('endpoint context windows preserve old overrides, detect per-model limits, and fall back after restart',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'commander-window-'));t.after(()=>rm(dir,{recursive:true,force:true}));
-  const endpoint=createServer((_req,res)=>res.end(JSON.stringify({data:[{id:'large',context_length:128000},{id:'local',loaded_context_length:8192,max_context_length:65536},{id:'unknown',context_window:-1}]})));
+  const data=[{id:'large',context_length:128000,top_provider:{context_length:64000}},
+    {id:'local',loaded_context_length:8192,max_context_length:65536},{id:'local',max_model_len:4096},
+    {id:'unknown',context_window:-1}];
+  const endpoint=createServer((_req,res)=>res.end(JSON.stringify({data})));
   endpoint.listen(0,'127.0.0.1');await once(endpoint,'listening');t.after(()=>{endpoint.closeAllConnections();endpoint.close();});
   const addr=endpoint.address();assert.ok(addr&&typeof addr!=='string');const input={url:`http://127.0.0.1:${addr.port}/v1`,reasoning:'server' as const};
   await writeFile(join(dir,'endpoints.json'),await encodePrivate([{...input,contextWindow:16384,modelIds:['large']}]));
@@ -104,9 +107,9 @@ test('endpoint context windows preserve old overrides, detect per-model limits, 
   const id=models.getProviders().find(p=>p.name===input.url)!.id;
   const limits=()=>models.getModels(id).map(m=>m.contextWindow);
   assert.deepEqual(limits(),[16384]);assert.equal(store.config(id)?.contextWindow,16384);
-  await store.save({...input,provider:id});assert.deepEqual(limits(),[128000,8192,32768]);
+  await store.save({...input,provider:id});assert.deepEqual(limits(),[64000,4096,32768]);
   models=companionModels(dir);store=await endpointProviders(models,dir);
-  assert.equal(store.config(id)?.contextWindow,undefined);assert.deepEqual(limits(),[128000,8192,32768]);
+  assert.equal(store.config(id)?.contextWindow,undefined);assert.deepEqual(limits(),[64000,4096,32768]);
   await store.save({...input,provider:id,contextWindow:65536});assert.deepEqual(limits(),[65536,65536,65536]);
   await assert.rejects(store.save({...input,provider:id,contextWindow:0}),/at least 2/);
 });
