@@ -11,7 +11,7 @@ import {trackFromPlantedEye} from './planted-eye.ts';
 export type Move=CinemaShot['move']|'aftermath';
 type Pass={placement:Record<string,number[]>;lenses:number[][]};
 type Detail={Ahead:number;Across:number;Height:number;LookHeight:number;aim:number[]};
-export type Curves={step:number;flybyPan:PanLimits;poses:Partial<Record<Move,number[][][]>>;pans:Partial<Record<Move,number[][][][]>>;holdBearing:Move[];cantLimit:Record<Move,number>;motionLead:number;motionPeriod:number;actionChase:{maxLengths:number;x:number;y:number;waterClearance:number};pairReach:number;pairStandoff:number;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;shakeGain:number[];lengthScaled:Move[];detailTravel:number;detailClearance:number};
+export type Curves={step:number;flybyPan:PanLimits;poses:Partial<Record<Move,number[][][]>>;pans:Partial<Record<Move,number[][][][]>>;holdBearing:Move[];cantLimit:Record<Move,number>;motionLead:number;motionPeriod:number;actionChase:{maxLengths:number;x:number;y:number;waterClearance:number};torpedoLead:number;pairReach:number;pairStandoff:number;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;shakeGain:number[];lengthScaled:Move[];detailTravel:number;detailClearance:number};
 export type Tuning={side:number;distance:number;zoom:number;elevation:number;shake:boolean};
 const size:Record<Domain,number>={surface:126,aircraft:15,helicopter:20,submarine:74,land:68,missile:4.5,torpedo:5,bomb:3,unknown:8};
 const meshes:Partial<Record<Domain,string>>={surface:'Watercraft.Frigate',aircraft:'FixedWing.A-7',helicopter:'Rotorcraft.UH-60',submarine:'Watercraft.Project 877',missile:'Core.Missile',torpedo:'Core.Torpedo'};
@@ -62,7 +62,7 @@ export class Stage{
     // Reconstruct the outgoing flight frame at detachment, including when scrubbing
     // directly to aftermath. The eye is world-fixed; mesh positions remain at the playhead.
     const pictured=target;
-    if(flight){target=anchor;partner=flight.other?sampleActor(scene,start,flight.other):undefined;
+    if(flight){const partnerId=flight.move==='torpedo-chase'?flight.secondary:flight.other;target=anchor;partner=partnerId?sampleActor(scene,start,partnerId):undefined;
       anchor=sampleActor(scene,flight.time,flight.subject)??target;t=start-flight.time;start=flight.time;
       keys=flight.motion??keys;side=flight.direction;move=flight.move;}
     const len=size[target.domain],base=len*1.28,pivot=target.domain==='surface'?len*.05:target.domain==='land'?len*.09:0;
@@ -96,6 +96,7 @@ export class Stage{
     }
     const fixedBearing=this.curve.holdBearing.includes(move),bearing=fixedBearing?(anchor.heading??0):head;
     let fov=sampleCurve(this.curve.lenses[move]);
+    if(flight?.move==='weapon-chase-reveal')fov=this.curve.lenses[move].at(-1)!;
     let flybyAim:Angles|undefined;
     const rows=this.curve.pans[move]?.[take][sign<0?1:0];
     const samplePan=()=>{if(!rows)return;const time=move==='weapon-chase'?motionT%this.curve.motionPeriod:motionT;
@@ -144,7 +145,7 @@ export class Stage{
           const lowX=climb>0?chase.x*1.13*this.camera.aspect*scale:0;
           loopLowPitch=-Math.asin(T.MathUtils.clamp(Math.sin(climb)*Math.hypot(1,lowX),-1,1))/rad-Math.atan(chase.y*1.13*scale)/rad;
           distance=Math.min(distance,chase.maxLengths*len*keys.range);
-        }else if(move==='weapon-pass'||move==='weapon-chase-tele'||move==='bomb-glide')pitch=T.MathUtils.clamp(pitch-(target.climb??0),-70,70);
+         }else if(move==='weapon-pass'||move==='weapon-chase-tele'||move==='weapon-chase-reveal'||move==='bomb-glide'||move==='torpedo-chase')pitch=T.MathUtils.clamp(pitch-(target.climb??0),-70,70);
         if(move==='tracking'&&partner?.domain==='aircraft'&&target.domain==='aircraft'){
           const other=sampleActor(scene,start,partner.id);if(other){const d=local(other,anchor);d.y-=anchor.height??0;
             if(d.length()>=15&&d.length()<=650){yaw=head+wrap(Math.atan2(d.x,-d.z)/rad-(anchor.heading??0))+sign*12;pitch=3;distance=len*3.5;}}}
@@ -164,7 +165,7 @@ export class Stage{
       else if(move==='wide'||move==='aftermath'||move==='pass'){pitch=move==='pass'?5:17;yaw=(anchor.heading??0)+sign*105;distance=base*(move==='pass'?5:2.8);}
       distance*=knobs.distance;const planted=['wide','pass','aftermath','outcome-wide'].includes(move);
       const origin=planted?local(anchor,target).add(new T.Vector3(0,pivot,0)):focus;
-      if(target.domain==='missile'&&(move==='weapon-chase'||move==='weapon-chase-tele')){
+       if(target.domain==='missile'&&(move==='weapon-chase'||move==='weapon-chase-tele'||move==='weapon-chase-reveal')){
         const rise=this.curve.actionChase.waterClearance-origin.y-knobs.elevation;distance=Math.max(distance,Math.SQRT2*rise);
         const minPitch=Math.asin(T.MathUtils.clamp(rise/distance,-1,1))/rad;
         pitch=Math.min(70,pitch+Math.max(0,minPitch-Math.min(pitch,loopLowPitch??pitch)));}
@@ -178,7 +179,9 @@ export class Stage{
     if(screen){let {sx,sy,along,cant}=screen;
       if(knobs.shake&&(move==='weapon-pass'||move==='weapon-chase-tele')){const w=T.MathUtils.smoothstep(t,0,.45)*(move==='weapon-pass'?.0035*Math.exp(-(((t-3.7)/1.35)**2)):.0016);sx+=w*Math.sin(15*t);sy+=w*(.7*Math.sin(19*t)+.3*Math.sin(26*t));}
       const tan=Math.tan(this.camera.fov*rad/2),aspect=this.camera.aspect;
-      const axis=forward(bearing).applyQuaternion(this.camera.quaternion.clone().invert()).multiplyScalar(len*along/Math.max(.01,focus.distanceTo(this.camera.position))),z=Math.max(.1,1-axis.z);
+      const axis=forward(bearing).multiplyScalar(len*along/Math.max(.01,focus.distanceTo(this.camera.position)));
+      if(move==='torpedo-chase'&&partner){const lead=local(partner,target);lead.y-=target.height??0;axis.addScaledVector(lead.normalize(),this.curve.torpedoLead);}
+      axis.applyQuaternion(this.camera.quaternion.clone().invert());const z=Math.max(.1,1-axis.z);
       const ray=new T.Vector3(T.MathUtils.clamp(axis.x/z-2*sx*aspect*tan,-.48*aspect*tan,.48*aspect*tan),T.MathUtils.clamp(axis.y/z-2*sy*tan,-.34*tan,.34*tan),-1);
       if(fixedBearing){const rotation=new T.Matrix4().lookAt(new T.Vector3(),ray,this.camera.up);this.camera.quaternion.multiply(new T.Quaternion().setFromRotationMatrix(rotation));}
       else this.camera.lookAt(this.camera.position.clone().add(ray.applyQuaternion(this.camera.quaternion)));

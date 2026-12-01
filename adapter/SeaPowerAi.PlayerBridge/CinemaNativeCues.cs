@@ -23,7 +23,7 @@ internal sealed class CinemaNativeCues
     private readonly ConditionalWeakTable<object,object> filmedFinals=new ConditionalWeakTable<object,object>();
     private readonly ConditionalWeakTable<ObjectBase,HashSet<(string Actor,string Track)>> identificationCues=new ConditionalWeakTable<ObjectBase,HashSet<(string,string)>>();
     private readonly Dictionary<WeaponBase,CinemaLink.Lock> locks=new Dictionary<WeaponBase,CinemaLink.Lock>();
-    private readonly List<(WeaponBase Shot,string Id,float At)> awaitingPlot=new List<(WeaponBase,string,float)>();
+    private readonly List<(WeaponBase Shot,string Id,string Launcher,float At)> awaitingPlot=new List<(WeaponBase,string,string,float)>();
     private readonly List<WeaponBase> expired=new List<WeaponBase>();
     private sealed class Burst { internal float RayAt, CueAt; }
     private readonly ConditionalWeakTable<ObjectBase,Burst> bursts=new ConditionalWeakTable<ObjectBase,Burst>();
@@ -122,7 +122,7 @@ internal sealed class CinemaNativeCues
         if(!own&&w.CurrentIntendedTargetObject is ObjectBase victim&&victim._taskforce==Globals._playerTaskforce&&p.Owned(victim) is string receiver)p.camera.Detail("pressure",receiver);
         if(p.Filmable(platform) is not string id)return;
         if(Store(w) is string kind){var release=p.camera.RecordDeparture(w,platform,id,kind);
-            if(!own&&p.awaitingPlot.Count<32)p.awaitingPlot.Add((w,release,Time.unscaledTime));}
+            if(!own&&p.awaitingPlot.Count<32)p.awaitingPlot.Add((w,release,id,Time.unscaledTime));}
         else if(!own)p.camera.Detail("release",id);
     }catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     private static void GunDischarged(ObjectBase ____launchPlatform,Vector3 __1){try{
@@ -144,14 +144,14 @@ internal sealed class CinemaNativeCues
             if(victim!=null&&victim._taskforce==Globals._playerTaskforce&&p.Owned(victim) is string id)p.camera.Detail("pressure",id);return;}
         if(!Locked(w)){p.locksChanged|=p.locks.Remove(w);return;}
         if(!p.locks.ContainsKey(w)&&p.Owned(w._launchPlatform) is string owner&&w._taskforce._taskforceWeapons.Contains(w)){
-            p.locks[w]=new CinemaLink.Lock{shot="shot-"+w.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture),launcher=owner};p.locksChanged=true;}
+            p.locks[w]=new CinemaLink.Lock{shot="shot-"+w.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture),launcher=owner,kind=w is Missile?"missile":"torpedo"};p.locksChanged=true;}
     }catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     internal void ResetLocks(){locks.Clear();expired.Clear();awaitingPlot.Clear();locksChanged=true;nextLockCheck=0;}
     internal void PublishLocks(CinemaLink link,int epoch,float now){
         if(now>=nextLockCheck){nextLockCheck=now+.25f;
             for(int i=awaitingPlot.Count-1;i>=0;i--){var r=awaitingPlot[i];var w=r.Shot;
                 if(w==null||w.IsDestroyed||w.IsDespawned||now-r.At>8){awaitingPlot.RemoveAt(i);continue;}
-                if(source.CinemaTrackId(w.GetMapVehicle(Globals._playerTaskforce)) is string track){camera.Detail("release-track",r.Id,track);awaitingPlot.RemoveAt(i);}}
+                if(source.CinemaTrackId(w.GetMapVehicle(Globals._playerTaskforce)) is string track){camera.Detail("release-track",r.Id,track);camera.RememberApproach(w,track,r.Launcher);awaitingPlot.RemoveAt(i);}}
             foreach(var row in locks){var w=row.Key;
             if(w==null||!Locked(w)||!w._taskforce._taskforceWeapons.Contains(w)||Owned(w._launchPlatform)!=row.Value.launcher)expired.Add(row.Key);}
             foreach(var w in expired)locksChanged|=locks.Remove(w);expired.Clear();}

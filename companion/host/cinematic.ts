@@ -48,7 +48,7 @@ export class Cinematic extends EventEmitter{
     if(!this.prefs.enabled)return;
     const now=this.now(),at=Number.isFinite(r.at)?r.at:undefined;
     if(r.kind==='locks'&&Array.isArray(r.locks)&&r.locks.every((l:Row)=>l&&typeof l.shot==='string'&&typeof l.launcher==='string'&&/^shot--?\d+$/.test(l.shot)&&/^actor-\d+$/.test(l.launcher))){
-      const locks:CinemaLock[]=r.locks.map((l:Row)=>({shot:l.shot,launcher:l.launcher}));this.log('lock_state',{locks});this.cue(()=>this.editor.weaponLocks(locks,now));return;}
+      const locks:CinemaLock[]=r.locks.map((l:Row)=>({shot:l.shot,launcher:l.launcher,kind:l.kind==='missile'||l.kind==='torpedo'?l.kind:undefined}));this.log('lock_state',{locks});this.cue(()=>this.editor.weaponLocks(locks,now));return;}
     if(r.kind==='beat'&&this.live.snapshot?.simulation_rate){this.log('beat',{subject:r.subject,reason:r.reason,sequence:r.sequence,other:r.other,native_simulation_s:at});this.cue(()=>this.editor.native(r.subject,r.reason,now,r.sequence,r.other));return;}
     if(r.kind==='detail'&&this.live.snapshot?.simulation_rate&&typeof r.subject==='string'&&typeof r.other==='string'){
       this.log('cue',{subject:r.subject,reason:r.reason,other:r.other,native_simulation_s:at});
@@ -60,7 +60,8 @@ export class Cinematic extends EventEmitter{
         this.editor.applied(r.id,now,actual);this.issue(this.editor.witness(r.id,r.subject,now,r.reason==='witness-end'),'crossing',at);this.armExpiry();}
       if(r.reason==='reframed'&&actual)this.editor.reframed(r.id,actual);
       if((r.reason==='applied'||r.reason==='last_position')&&this.editor.applied(r.id,now,r.reason==='last_position'?'aftermath':actual))this.armExpiry();
-      if(r.reason==='subject_lost'&&this.editor.shot?.reason==='weapon-lock')this.issue(this.editor.lostWeapon(r.id,r.subject,now),'weapon_gone',at);
+      const reason=this.editor.shot?.reason;
+      if(r.reason==='subject_lost'&&(reason==='weapon-lock'||reason==='weapon-terminal'))this.issue(this.editor.lostWeapon(r.id,r.subject,now),'weapon_gone',at);
       else if(r.reason==='subject_lost'||r.reason==='unavailable'||r.reason==='expired')this.cue(()=>this.editor.unavailable(r.id,r.subject,now,r.reason==='unavailable'));
       this.subject=String(r.text??'').slice(0,120);this.notify();}
   }

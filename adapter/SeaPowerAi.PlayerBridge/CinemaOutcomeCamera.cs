@@ -5,13 +5,14 @@ using UnityEngine;
 
 namespace SeaPowerAi.PlayerBridge;
 
-// Only rounds introduced to the audience are kept on standby. The current shot is
+// Only observed releases and admitted rounds are kept on standby. The current shot is
 // sampled each render update; the other slots share a cheap, low-frequency review.
 internal sealed class CinemaOutcomeCamera
 {
     private sealed class Round {
         internal WeaponBase Weapon=null!;internal string Id="",Launcher="";
-        internal ObjectBase? Partner;internal float Gap=float.PositiveInfinity,At,Closing;internal bool Offered,Sampled;
+        internal ObjectBase? Partner;internal float Gap=float.PositiveInfinity,At,Closing,Closest;
+        internal bool Offered,TerminalOffered,Sampled,Terminal,Reveal;
     }
     private readonly Round?[] slots=new Round?[16];private int next;
     private Round? following,planted;
@@ -28,10 +29,10 @@ internal sealed class CinemaOutcomeCamera
         renderedRay=following.Weapon.getUnityPosition()-renderedEye;}
     internal void Released(WeaponBase w){for(int i=0;i<slots.Length;i++)if(slots[i]!=null&&ReferenceEquals(slots[i]!.Weapon,w)){
         if(slots[i]==following)following=null;if(slots[i]==planted)hold.End();slots[i]=null;}}
-    internal void Remember(WeaponBase w,string id,string launcher,bool onAir){
+    internal void Remember(WeaponBase w,string id,string launcher,bool onAir,string? terminalMove=null){
         Round? r=null;foreach(var slot in slots)if(slot!=null&&ReferenceEquals(w,slot.Weapon)&&slot.Id==id){r=slot;break;}
         if(r==null){r=new Round{Weapon=w,Id=id,Launcher=launcher};if(following!=null&&slots[next]==following)next=(next+1)%slots.Length;slots[next]=r;next=(next+1)%slots.Length;}
-        if(onAir)following=r;
+        if(onAir){following=r;r.Terminal=terminalMove!=null;r.Reveal=terminalMove=="weapon-chase-reveal";r.Closest=float.PositiveInfinity;}
     }
     internal void Leave(){following=planted=renderedRound=null;hold.Clear();needsPlant=false;}
     internal void Reset(){Leave();Array.Clear(slots,0,slots.Length);next=0;nextReview=clock=0;}
@@ -53,13 +54,33 @@ internal sealed class CinemaOutcomeCamera
         r.Closing=r.Sampled&&ReferenceEquals(partner,r.Partner)&&dt<1&&!float.IsInfinity(r.Gap)&&!float.IsInfinity(gap)?(r.Gap-gap)/dt:0;
         r.Sampled=true;r.Partner=partner;r.Gap=gap;r.At=clock;
     }
+    // At torpedo speeds the 100 m minimum can start the planted camera well ahead of the crossing.
+    private static bool Near(Round r,float lead)=>r.Weapon is Torpedo
+        ? CinemaOutcomeHold.ClosingWithin(r.Gap,r.Closing,lead)
+        : CinemaOutcomeHold.Near(r.Gap,r.Closing,lead);
+    internal bool CanReveal(Missile missile){
+        if(!CinemaNativeCues.Locked(missile))return false;
+        foreach(var r in slots)if(r!=null&&ReferenceEquals(r.Weapon,missile)&&r.Sampled&&clock-r.At<=.35f&&
+            r.Partner!=null&&!r.Partner.IsDestroyed&&!r.Partner.IsDespawned&&ReferenceEquals(r.Partner,missile.CurrentIntendedTargetObject))
+            return CinemaOutcomeHold.ClosingWithin(r.Gap,r.Closing,8)&&!CinemaOutcomeHold.ClosingWithin(r.Gap,r.Closing,4.5f);
+        return false;
+    }
     internal void Review(float dt,CameraManager cam,Action<string,string,string> cue){clock+=dt;
-        if(!hold.Active&&following!=null&&Valid(following.Weapon)){
-            Sample(following);if(CinemaOutcomeHold.Near(following.Gap,following.Closing,.8f))Start(following,cam,false);}
+        if(!hold.Active&&following is Round current&&Valid(current.Weapon)){
+            var prior=current.Partner;Sample(current);
+            // A visible miss can turn away without ever entering the planted camera's short window.
+            if(current.Terminal){
+                if(!ReferenceEquals(prior,current.Partner))current.Closest=float.PositiveInfinity;
+                if(current.Partner!=null&&!current.Partner.IsDestroyed&&!current.Partner.IsDespawned&&!float.IsInfinity(current.Gap)){
+                    if(current.Closing>0)current.Closest=Math.Min(current.Closest,current.Gap);
+                    else if(CinemaOutcomeHold.Passed(current.Gap,current.Closest))Start(current,cam,true);}}
+            if(!hold.Active&&Near(current,.8f))Start(current,cam,false);}
         if(clock<nextReview)return;nextReview=clock+.16f;
         for(int i=0;i<slots.Length;i++){var r=slots[i];if(r==null)continue;if(!Valid(r.Weapon)){slots[i]=null;continue;}
             if(r==following||r.Offered)continue;Sample(r);
-            if(CinemaOutcomeHold.Near(r.Gap,r.Closing,2.4f)){r.Offered=true;cue("outcome-ready",r.Id,r.Launcher);}}
+            if(!r.TerminalOffered&&r.Weapon is Missile or Torpedo&&r.Partner!=null&&!r.Partner.IsDestroyed&&!r.Partner.IsDespawned&&
+                CinemaOutcomeHold.ClosingWithin(r.Gap,r.Closing,7.5f)){r.TerminalOffered=true;cue("terminal-ready",r.Id,r.Launcher);}
+            if(Near(r,2.4f)){r.Offered=true;cue("outcome-ready",r.Id,r.Launcher);}}
     }
     internal void Ending(WeaponBase w,CameraManager cam){
         if(planted!=null&&ReferenceEquals(planted.Weapon,w)){
@@ -78,6 +99,7 @@ internal sealed class CinemaOutcomeCamera
         // Looking along each new ray with this same offset keeps the round on its screen mark.
         composition=ray.sqrMagnitude>1e-12f?Quaternion.Inverse(Quaternion.LookRotation(ray))*rotation:Quaternion.identity;
         eye=pos;aim=fix;sight=rotation*Vector3.forward;entryFov=rendered?renderedFov:cam.CameraFOV;
+        if(r.Reveal)entryFov=Math.Max(entryFov,CinemaFraming.ActionChaseFov);
         Description="Free · tracking from flight eye";keepSight=false;planted=r;r.Offered=true;needsPlant=true;hold.Start(r.Gap,ended);
     }
     internal bool TryKeepView(WeaponBase w){

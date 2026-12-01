@@ -20,6 +20,13 @@ internal static class CinemaFramingChecks
         Check(tail.Advance(3f,80)&&!tail.Advance(.3f,120),"Hold more than three spectator seconds after the pass");
         tail.Start(150,false);tail.Advance(.9f,100);tail.End();tail.End();Check(tail.Advance(3,0)&&!tail.Advance(.3f,0),"Destruction starts one aftermath, not a timer from detachment");
         tail.Start(150,false);Check(!tail.Advance(3,149),"An encounter that doesn't develop cannot pin the camera");
+        Check(CinemaOutcomeHold.Near(93,20,.8f)&&!CinemaOutcomeHold.ClosingWithin(93,20,.8f)&&!CinemaOutcomeHold.ClosingWithin(93,20,2.4f),"The old floor would plant a slow torpedo more than four seconds too early");
+        Check(CinemaOutcomeHold.ClosingWithin(93,20,7.5f)&&CinemaOutcomeHold.ClosingWithin(15,20,.8f)&&!CinemaOutcomeHold.ClosingWithin(15,-20,.8f),"Acquire on final approach, then plant only when the exact round is still closing");
+        Check(CinemaOutcomeHold.Passed(85,70)&&!CinemaOutcomeHold.Passed(72,70),"A miss outside the planting window can still end the chase once the round pulls away");
+        var torpedo=CinemaFraming.Lens.For("torpedo-chase");
+        Check(torpedo.At(0)==46&&torpedo.At(12)==46,"The underwater chase holds its wide lens through the ending");
+        var reveal=CinemaFraming.Lens.For("weapon-chase-reveal");
+        Check(reveal.At(.8f)==10&&reveal.At(1.8f)>10&&reveal.At(1.8f)<32&&reveal.At(2.8f)==32&&reveal.At(12)==32,"Open the locked missile's lens once, before the impact hold");
         Check(CinemaFraming.Pass(false,20,1,1,out var ship)&&ship.Ahead>0&&ship.Across>0,"A ship sails past a camera placed ahead on one side");
         Check(CinemaFraming.Pass(true,350,1,1,out var air)&&air.Ahead>ship.Ahead&&air.Across>ship.Across,"An aircraft needs a wider angle with more lead");
         Check(CinemaFraming.Pass(true,350,1,-1,out var port)&&port.Across==-air.Across&&port.Ahead==air.Ahead,"Mirrored passes preserve their timing");

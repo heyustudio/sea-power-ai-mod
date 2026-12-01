@@ -44,22 +44,24 @@ function draw(){const s=scene(),f=sample(s,time),c=f.cut;const list=f.actors.map
       options(pick,rows);if(rows.some(([v])=>v===was))pick.value=was;else if(id==='actor'&&manual()&&was){pick.add(new Option(`${was} · unavailable`,was));pick.value=was;}}}
   const auto=!manual(),id=auto?c?.subject:sel('actor').value;
   let move:Move=auto?c?.move??'wide':sel('move').value as Move,target=f.actors.find(a=>a.id===id);
-  if(auto&&move==='outcome-wide'&&!target)target=c?.lastFix;
+  const plantedAt=auto?c?.plantedAt:undefined,planted=plantedAt!==undefined&&time>=plantedAt;
+  if(auto&&(move==='outcome-wide'||planted)&&!target)target=c?.lastFix;
   if(auto&&c?.lossFix&&!target){const fix=c.lossFix;target={id:c.subject,label:fix.label+' · last position',lat:fix.lat,lon:fix.lon,height:fix.heightM,domain:move==='wreck'?'surface':'unknown',estimated:true};if(move!=='wreck')move='aftermath';}
-  if(auto&&c){sel('actor').value=c.subject;sel('move').value=move;sel('partner').value=c.secondary??c.other??'';sel('event').value=String(s.cuts.indexOf(c));}
+  if(auto&&c){sel('actor').value=c.subject;sel('move').value=move;sel('partner').value=c.secondary??(move==='torpedo-chase'?'':c.other??'');sel('event').value=String(s.cuts.indexOf(c));}
   const desk=at(s.desk,time);el('program').textContent=c?`${c.narrative}  /  ${c.reason}  /  ${f.actors.find(a=>a.id===c.subject)?.label??c.lossFix?.label??c.subject}`:'No on-air subject';
   if(desk!==lastDesk){lastDesk=desk;el('decision').textContent=desk?.decision??'';el('standbys').replaceChildren(...(desk?.standby??[]).map(p=>{
-    const b=document.createElement('button');b.textContent=`${p.score} · ${f.actors.find(a=>a.id===p.subject)?.label??p.subject} / ${p.move}${p.secondary?' + wing':''}`;
+    const b=document.createElement('button');b.textContent=`${p.score} · ${f.actors.find(a=>a.id===p.subject)?.label??p.subject} / ${p.move}${p.secondary?(p.move==='torpedo-chase'?' + target':' + wing'):''}`;
     b.title=`Audition ${p.narrative}: ${p.reason} (${p.action})`;b.onclick=()=>{play(false);audition();manualStart=time;sel('actor').value=p.subject;sel('move').value=p.move;sel('partner').value=p.secondary??'';};return b;}));}
   const start=auto?c?.time??0:manualStart;const age=Math.max(0,time-start);
   if(!target){stage.clear();el('slate').textContent=`${id??'Subject'} · no positioned subject at this time`;}
-  else{const initial=anchorAt(s,start,target),partner=f.actors.find(a=>a.id===(auto&&move==='tracking'?c?.secondary:sel('partner').value));
+  else{const eyeStart=planted?plantedAt:start;
+    const initial=anchorAt(s,eyeStart,target),partner=f.actors.find(a=>a.id===(auto&&(move==='tracking'||move==='torpedo-chase')?c?.secondary:sel('partner').value));
     const keys=(auto?c:at(s.cuts,manualStart))?.motion??defaultMotion;
     const prior=auto&&c?.reason==='weapon-outcome'?s.cuts[s.cuts.indexOf(c)-1]:undefined;
-    const flight=prior&&prior.subject===id&&prior.move!=='weapon-lookback'&&(prior.reason==='weapon-follow'||prior.reason==='weapon-lock')?prior:undefined;
-    const preview=stage.draw(s,f,target,initial.actor,move,auto?c?.direction??1:manualSide,age,start,initial.rate,initial.actor.knots??0,partner,trims(),keys,flight);
+    const flight=planted?c:prior&&prior.subject===id&&prior.move!=='weapon-lookback'&&(prior.reason==='weapon-follow'||prior.reason==='weapon-lock')?prior:undefined;
+    const preview=stage.draw(s,f,target,initial.actor,move,auto?c?.direction??1:manualSide,age,eyeStart,initial.rate,initial.actor.knots??0,partner,trims(),keys,flight);
     const path=preview.move==='weapon-chase'?`action loop ${keys.path+1}`:preview.move==='weapon-chase-tele'?'rear-quarter drift':preview.move==='aftermath'?'hold':['L→R','R→L','fore→aft','aft→fore'][keys.path];
-    el('slate').textContent=`${target.label}${target.estimated?' · estimated':''}   /   ${preview.move}${preview.move!==move?' (fallback)':''}   /   ${preview.fov.toFixed(1)}° vertical\n${auto?c?.reason??'director':'manual audition'}  ·  shot +${age.toFixed(1)} s  ·  ${path}  ·  ${preview.model}${target.height==null?' · height unknown':''}`;}
+    el('slate').textContent=`${target.label}${target.estimated?' · estimated':''}   /   ${planted?'planted chase':preview.move+(preview.move!==move?' (fallback)':'')}   /   ${preview.fov.toFixed(1)}° vertical\n${auto?c?.reason??'director':'manual audition'}  ·  shot +${age.toFixed(1)} s  ·  ${planted?'hold':path}  ·  ${preview.model}${target.height==null?' · height unknown':''}`;}
   input('timeline').value=String(time);el('clock').textContent=`Preview ${fmt(time)} / ${fmt(end())}   ·   sim ${fmt(f.sim)}   ·   recorded rate ${f.rate}×`;
 }
 let cache:{scene:ReturnType<typeof scene>;start:number;id:string;actor:Actor;rate:number}|undefined;

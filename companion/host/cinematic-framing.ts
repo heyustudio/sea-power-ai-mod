@@ -16,7 +16,7 @@ const family=(m:Seen)=>{
   if(['fly-by','sail-by','pass'].includes(m))return 'pass';
   if(['wide','wake','launch-wide','aftermath','pair'].includes(m))return 'context';return m;
 };
-const primary:Record<FilmBeat,Move>={opening:'wide',reframe:'wide',roster:'wide',arrival:'wide',identification:'orbit',reveal:'orbit',station:'wide',mast:'waterline',surface:'waterline',refuel:'refuel-quarter',buoy:'trail',approach:'pair',takeoff:'pass','run-in':'fly-by','weapon-outcome':'outcome-wide','weapon-follow':'weapon-profile',launch:'launch-wide',intercept:'wide',gunfire:'launch-wide','under-fire':'wide','weapon-lock':'weapon-chase',loss:'wide',sinking:'wreck',damage:'wide',impact:'wide',reaction:'tracking',warning:'wide',jettison:'tracking',ingress:'tracking',deck:'wide'};
+const primary:Record<FilmBeat,Move>={opening:'wide',reframe:'wide',roster:'wide',arrival:'wide',identification:'orbit',reveal:'orbit',station:'wide',mast:'waterline',surface:'waterline',refuel:'refuel-quarter',buoy:'trail',approach:'pair',takeoff:'pass','run-in':'fly-by','weapon-outcome':'outcome-wide','weapon-follow':'weapon-profile','weapon-terminal':'weapon-chase',launch:'launch-wide',intercept:'wide',gunfire:'launch-wide','under-fire':'wide','weapon-lock':'weapon-chase',loss:'wide',sinking:'wreck',damage:'wide',impact:'wide',reaction:'tracking',warning:'wide',jettison:'tracking',ingress:'tracking',deck:'wide'};
 
 /** Choose among suitable framings only after a beat wins. */
 export function framing(reason:FilmBeat,profile:Profile|undefined,wallKnots:number|undefined,partner:boolean,take:number,history:Seen[],heightM?:number):Move{

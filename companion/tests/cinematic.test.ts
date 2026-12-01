@@ -154,7 +154,8 @@ test('angle memory remembers an acquired fallback and preserves side through a l
   const s=frame(),e=new FilmEditor();const a=e.observe(s,0)!;e.applied(a.id,0,'tracking');
   s.battlefield_events=[{sequence:1,kind:'waypoint_arrived',actor_id:'air'}];const b=e.observe(s,10)!;assert.equal(b.move,'fly-by');e.applied(b.id,10,'trail');
   const launch=e.native('air','launch',20,2,'shot-11')!;assert.equal(launch.direction,b.direction);e.applied(launch.id,20);
-  s.own_weapons_in_flight=[{shot_id:'shot-11',launcher_id:'air',weapon_type:'SAM'}];const follow=e.observe(s,25)!;assert.equal(follow.move,'weapon-profile');assert.equal(follow.direction,launch.direction);
+  s.own_weapons_in_flight=[{shot_id:'shot-11',launcher_id:'air',weapon_type:'SAM'}];assert.equal(e.observe(s,25),undefined);
+  const follow=e.detail('shot-11','terminal-ready','air',25)!;assert.equal(follow.move,'weapon-chase');assert.equal(follow.direction,launch.direction);
 });
 test('confirmed identification starts on the attributed observer, then reveals only a still-viewable track',()=>{
   const s=frame(),e=new FilmEditor();e.observe(s,0);e.detail('air','identification','track-3',10);
@@ -198,8 +199,8 @@ test('one shot lost to plot churn does not make a subsecond unrelated cut',()=>{
 test('one shot per buoy line, follow a still-live release, then film the consequence',()=>{
   const s=frame(),e=new FilmEditor();e.observe(s,0);
   assert.equal(e.native('air','buoy',10,1)?.reason,'buoy');assert.equal(e.native('air','buoy',30,2),undefined);assert.equal(e.native('air','buoy',70,3),undefined);
-  assert.equal(e.native('ship','launch',80,4,'shot-11')?.subject,'ship');s.own_weapons_in_flight=[{shot_id:'shot-11',launcher_id:'ship',weapon_type:'SAM'}];
-  const profile=e.observe(s,85)!;assert.deepEqual([profile.reason,profile.subject,profile.move],['weapon-follow','shot-11','weapon-profile']);
+  assert.equal(e.native('ship','launch',80,4,'shot-11')?.subject,'ship');s.own_weapons_in_flight=[{shot_id:'shot-11',launcher_id:'ship',weapon_type:'Bomb'}];
+  const profile=e.observe(s,85)!;assert.deepEqual([profile.reason,profile.subject,profile.move],['weapon-follow','shot-11','bomb-glide']);
   assert.equal(e.native('ship','launch',130,5,'shot-12')?.reason,'launch');s.own_weapons_in_flight=[{shot_id:'shot-12',launcher_id:'ship',weapon_type:'SAM'}];
   assert.equal(e.native('air','impact',134,6)?.subject,'air');assert.equal(e.observe(s,140),undefined);
   const gone=new FilmEditor();gone.observe(s,0);gone.native('ship','launch',10,1,'shot-12');s.own_weapons_in_flight=[];assert.equal(gone.observe(s,20),undefined);
@@ -210,19 +211,57 @@ test('seeded launch inserts vary, share a cooldown, and an opposing projectile n
     const e=new FilmEditor(),s=frame();s.session_id=`filmed-${i}`;s.contacts=[contact()];e.applied(e.observe(s,0)!.id,0);
     const launch=e.detail('track-3','missile-release','shot-44',10)!;e.applied(launch.id,10);moves.add(launch.move);
     e.detail('shot-44','release-track','track-4',11);const c=contact();c.track_id='track-4';c.details.reported_type='missile';c.details.identification=2;
-    s.contacts.push(c);assert.equal(e.observe(s,13),undefined);c.details.identification=3;
-    const follow=e.observe(s,14)!;assert.deepEqual([follow.subject,follow.other,follow.action],['track-4','track-3','shot-44']);moves.add(follow.move);
-    if(launch.move==='launch-close')assert.notEqual(follow.move,'weapon-lookback');e.applied(follow.id,14);
-    c.details.identification=2;assert.notEqual(e.observe(s,17)?.subject,'track-4');
+    s.contacts.push(c);assert.equal(e.observe(s,13),undefined);assert.equal(e.detail('track-4','terminal-ready','track-3',13),undefined);
+    c.details.identification=3;assert.equal(e.observe(s,14),undefined);
+    const follow=e.detail('track-4','terminal-ready','track-3',14)!;assert.deepEqual([follow.subject,follow.other,follow.action,follow.move],['track-4','track-3','shot-44','weapon-chase']);
   }
-  assert.ok(['launch-wide','launch-close','weapon-profile','weapon-lookback'].every(m=>moves.has(m)));
+  assert.ok(['launch-wide','launch-close'].every(m=>moves.has(m)));
 });
-test('a second missile cannot take the crossing away from a live chase',()=>{
-  const e=new FilmEditor(),s=frame();e.applied(e.observe(s,0)!.id,0);
-  const salvo=['shot-71','shot-72'].map(shot_id=>({shot_id,launcher_id:'ship',weapon_type:'SAM'}));s.own_weapons_in_flight=salvo;e.observe(s,1);
-  const chase=e.weaponLocks([{shot:'shot-71',launcher:'ship'}],5)!;assert.equal(chase.reason,'weapon-lock');e.applied(chase.id,5);
-  assert.equal(e.detail('shot-72','outcome-ready','ship',7),undefined);
-  const crossing=e.detail('shot-71','outcome-ready','ship',7.1)!;assert.deepEqual([crossing.subject,crossing.reason],['shot-71','weapon-outcome']);
+test('missile waits for closing range and holds the exact round through the native crossing',()=>{
+  const e=new FilmEditor(),s=frame();s.contacts=[contact()];e.applied(e.observe(s,0)!.id,0);
+  const w={shot_id:'shot-71',launcher_id:'ship',weapon_type:'SAM',target_track_id:'track-3',position:{latitude_deg:2,longitude_deg:3.10},height_m:20};
+  const launch=e.detail('ship','missile-release',w.shot_id,4)!;e.applied(launch.id,4);
+  assert.equal(e.weaponLocks([{shot:w.shot_id,launcher:'ship',kind:'missile'}],4.5),undefined);
+  s.own_weapons_in_flight=[w,{shot_id:'shot-72',launcher_id:'ship',weapon_type:'SAM'}];e.observe(s,5);
+  w.position.longitude_deg=3.09;assert.equal(e.observe(s,6),undefined); // about nine spectator seconds left
+  w.position.longitude_deg=3.08;assert.equal(e.observe(s,7),undefined);
+  w.position.longitude_deg=3.07;const chase=e.observe(s,8)!;
+  assert.deepEqual([chase.subject,chase.reason],[w.shot_id,'weapon-terminal']);
+  assert.equal(e.detail('air','gunfire','',8.5),undefined);e.applied(chase.id,9);
+  assert.equal(e.detail('shot-72','terminal-ready','ship',12),undefined);
+  assert.equal(e.detail(w.shot_id,'outcome-ready','ship',13),undefined);
+  s.own_weapons_in_flight=[];s.battlefield_events=[{sequence:1,kind:'contact_destroyed',track_id:'track-3'}];
+  assert.equal(e.observe(s,15),undefined); // the bridge can still be planting from its last rendered frame
+  e.witness(chase.id,w.shot_id,15.1,false);
+  assert.equal(e.expire(18),undefined);
+  assert.equal(e.witness(chase.id,w.shot_id,18.3,true)?.move,'wreck');
+});
+test('only an exact seeker lock can earn a telephoto opening on a terminal missile shot',()=>{
+  const moves=new Set();
+  for(let i=0;i<32;i++){
+    for(const scenario of ['no lock','no range','too late','ready']){
+      const e=new FilmEditor(),s=frame();s.session_id=`reveal-${i}`;e.applied(e.observe(s,0)!.id,0);
+      const id='shot-71';e.detail('ship','missile-release',id,4);
+      const lock={shot:scenario==='no lock'?'shot-72':id,launcher:'ship',kind:'missile'} as const;
+      assert.equal(e.weaponLocks([lock],5),undefined);
+      const target=contact(),lon=scenario==='too late'?3.02:3.07;
+      const round={shot_id:id,launcher_id:'ship',weapon_type:'SAM',target_track_id:target.track_id,position:{latitude_deg:2,longitude_deg:lon+.01},height_m:10};
+      if(scenario!=='no range')s.contacts=[target];s.own_weapons_in_flight=[round];e.observe(s,6);
+      round.position.longitude_deg=lon;const chase=e.observe(s,7)??e.detail(id,'terminal-ready','ship',7)!;
+      if(scenario==='ready')moves.add(chase.move);else assert.equal(chase.move,'weapon-chase');
+    }
+  }
+  assert.deepEqual(moves,new Set(['weapon-chase','weapon-chase-reveal']));
+});
+test('a terminal cue needs the exact launcher and a stalled chase releases the picture',()=>{
+  for(const applied of [true,false]){
+    const e=new FilmEditor(),s=frame();e.applied(e.observe(s,0)!.id,0);
+    e.detail('ship','missile-release','shot-73',4);
+    assert.equal(e.detail('shot-73','terminal-ready','air',7),undefined);
+    const shot=e.detail('shot-73','terminal-ready','ship',8)!;if(applied)e.applied(shot.id,8.5);
+    const deadline=applied?19.5:10;assert.equal(e.sceneDeadline,deadline);assert.equal(e.expire(deadline-.01),undefined);
+    assert.equal(e.expire(deadline)?.reason,'reframe');
+  }
 });
 test('a legacy guided bomb can return once for its crossing after the flight insert was spent',()=>{
   const e=new FilmEditor(),s=frame();s.contacts=[contact()];e.applied(e.observe(s,0)!.id,0);
@@ -243,16 +282,16 @@ test('an aircraft run-in can plant a pass before release; an airborne gun burst 
   assert.equal(e.detail('air','bomb-release','shot-21',12),undefined);s.own_weapons_in_flight=[{shot_id:'shot-21',launcher_id:'air',weapon_type:'Bomb'}];assert.equal(e.observe(s,15)?.move,'bomb-glide');
   assert.equal(e.detail('air','gunfire','',30)?.move,'firing-quarter');
 });
-test('a destroyed followed missile recovers to its exact launcher without an unrelated event',()=>{
+test('a vanished followed bomb recovers to its exact launcher without an unrelated event',()=>{
   const s=frame(),e=new FilmEditor();e.observe(s,0);
-  e.native('air','launch',10,1,'shot-11');s.own_weapons_in_flight=[{shot_id:'shot-11',launcher_id:'air',weapon_type:'ASM'}];
+  e.native('air','launch',10,1,'shot-11');s.own_weapons_in_flight=[{shot_id:'shot-11',launcher_id:'air',weapon_type:'Bomb'}];
   const follow=e.observe(s,15)!;assert.equal(follow.subject,'shot-11');assert.equal(follow.other,'air');e.applied(follow.id,16);
   s.own_weapons_in_flight=[];const reframe=e.observe(s,19)!;assert.equal(reframe.reason,'reframe');assert.equal(reframe.subject,'air');assert.equal(reframe.move,'tracking');assert.equal(e.observe(s,90),undefined);
 });
 test('subject-lost receipt is scoped to the current shot; confirmed destruction beats launcher fallback',()=>{
   const s=frame(),e=new FilmEditor();e.observe(s,0);s.contacts=[contact()];e.observe(s,3.5);
-  assert.equal(e.native('ship','launch',4,1,'shot-11')?.reason,'launch');s.own_weapons_in_flight=[{shot_id:'shot-11',launcher_id:'ship',weapon_type:'SAM'}];
-  const follow=e.observe(s,10)!;e.applied(follow.id,10);e.unavailable(follow.id-1,'shot-11',11,false);
+  assert.equal(e.detail('ship','missile-release','shot-11',4)?.reason,'launch');
+  const follow=e.detail('shot-11','terminal-ready','ship',10)!;e.applied(follow.id,10);e.unavailable(follow.id-1,'shot-11',11,false);
   assert.equal(e.observe(s,13),undefined); // a stale receipt must not tear down the new shot
   e.unavailable(follow.id,'shot-11',14,false);s.own_weapons_in_flight=[];
   s.battlefield_events=[{sequence:2,kind:'contact_destroyed',shot_id:'shot-11',track_id:'track-3'}];
@@ -286,7 +325,7 @@ test('stock under-fire warning can frame the threatened unit via fast cue or sna
     assert.equal(e.native('air','under-fire',10,2),undefined);assert.equal(e.expire(10),undefined);
   }
 });
-test('ready the missile actually shown leaving; a stable lock cannot pin or reclaim the camera',()=>{
+test('an untyped legacy lock follows the exact release and cannot pin or reclaim the camera',()=>{
   const e=new FilmEditor(),s=frame(),first=e.observe(s,0)!;e.applied(first.id,0);const a={shot:'shot--31',launcher:'ship'},b={shot:'shot-8',launcher:'air'};
   const launch=e.native('ship','launch',4,1,a.shot)!;e.applied(launch.id,4);
   assert.equal(e.weaponLocks([b,a],5),undefined);const chase=e.expire(6.21)!;e.applied(chase.id,6.21);

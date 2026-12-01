@@ -58,8 +58,8 @@ public static class CinemaFraming
 
     public static bool IsStablePlatform(string move)=>move is "bow-escort" or "wingman";
     public static bool IsDeckFollow(string move)=>move is "departure-right" or "landing-deck";
-    public static bool IsWeaponChase(string move)=>move is "weapon-chase" or "weapon-chase-tele";
-    public static bool UsesSubjectLength(string move)=>IsStablePlatform(move)||IsDeckFollow(move)||move is "weapon-chase-tele" or "weapon-lookback" or "helo-lift" or "firing-quarter" or "release-oblique" or "bomb-glide";
+    public static bool IsWeaponChase(string move)=>move is "weapon-chase" or "weapon-chase-tele" or "weapon-chase-reveal" or "torpedo-chase";
+    public static bool UsesSubjectLength(string move)=>IsStablePlatform(move)||IsDeckFollow(move)||move is "weapon-chase-tele" or "weapon-chase-reveal" or "torpedo-chase" or "weapon-lookback" or "helo-lift" or "firing-quarter" or "release-oblique" or "bomb-glide";
     public static bool HoldsBearing(string move)=>IsDeckFollow(move)||move is "overhead" or "underside";
     public static float Bearing(string move,float atCut,float current)=>HoldsBearing(move)?atCut:current;
     public static float CantLimit(string move)=>HoldsBearing(move)?0:move is "wingman" or "tracking" or "trail"?.60f:.25f;
@@ -84,7 +84,8 @@ public static class CinemaFraming
         if(move=="weapon-chase"){
             double phase=(path+.5)*Math.PI/2+((path&2)==0?1:-1)*(t%MotionPeriod)*(2*Math.PI/MotionPeriod);
             return (sign*ActionPanX*(float)Math.Cos(phase),ActionPanY*(float)Math.Sin(phase),0,0);}
-        if(move=="weapon-chase-tele")return (sign*.025f,-.045f,0,0);
+        if(move is "weapon-chase-tele" or "weapon-chase-reveal")return (sign*.025f,-.045f,0,0);
+        if(move=="torpedo-chase")return (sign*.055f,-.035f,0,0);
         if(move=="weapon-lookback")return (sign*.09f,-.075f,0,0);
         if(move=="helo-lift")return (sign*.04f,.075f,0,0);
         if(move=="firing-quarter")return (sign*.17f,-.085f,.34f,0);
@@ -110,6 +111,7 @@ public static class CinemaFraming
     public const float ActionChaseFov=32,ActionMaxLengths=2;
     public const float ActionPanX=.17f,ActionPanY=.11f;
     public const float ChaseWaterClearanceM=2;
+    public const float TorpedoLead=.22f;
     // Keep the horizon well within the fixed 29-degree lens. A short native zoom arm
     // may not clear a crest within that composition; use the planned establishing shot then.
     public static bool BacklitEye(float pitch,float range,float rise,out float clear){
@@ -158,8 +160,9 @@ public static class CinemaFraming
         // Compose once on the aircraft's cut bearing. The stock Follow pivot carries the shot
         // through the roll or flare; no deck transform, flight-axis rotation or distance pull.
         if(IsDeckFollow(move))return ((side<0?-1:1)*(move=="departure-right"?20f:145f),move=="departure-right"?5f:4f,9f);
-        if(move=="weapon-chase-tele")return ((side<0?-1:1)*(18f+6f*Ease(seconds/9)),4f,3.6f);
+        if(move is "weapon-chase-tele" or "weapon-chase-reveal")return ((side<0?-1:1)*(18f+6f*Ease(seconds/9)),4f,3.6f);
         if(move=="weapon-chase")return (0,0,1.35f); // ChaseEye sets angles from the actual viewport and take.
+        if(move=="torpedo-chase")return ((side<0?-1:1)*12f,3f,2.4f);
         if(IsStablePlatform(move))return Platform(move=="bow-escort",seconds,side<0?-1:1,take);
         if(IsRefuel(move)){bool aft=move=="refuel-aft";float slide=Ease(seconds/15);
             return (side*((aft?25:78)+4*(take&3)+5*slide),(aft?12:8)+2*(take&3)+slide,aft?2.7f:2.1f);}
@@ -230,6 +233,8 @@ public static class CinemaFraming
             "fly-by" or "pass"=>new Lens(TelephotoFov,TelephotoFov), "sail-by"=>new Lens(48,58,.5f,Clamp(passSeconds-.5f,2,16)),
             "tracking"=>new Lens(34,34), "trail"=>new Lens(38,46,2,7), "weapon-profile"=>new Lens(36,36),
             "weapon-chase-tele"=>new Lens(TelephotoFov,TelephotoFov,stabilized:true), "weapon-chase"=>new Lens(ActionChaseFov,ActionChaseFov,stabilized:true), "weapon-pass"=>new Lens(42,32,2,5),
+            "weapon-chase-reveal"=>new Lens(TelephotoFov,ActionChaseFov,.8f,2,stabilized:true),
+            "torpedo-chase"=>new Lens(46,46,stabilized:true),
             "departure-right" or "landing-deck"=>new Lens(TelephotoFov,TelephotoFov,stabilized:true), "approach-left"=>new Lens(18,18,stabilized:true),
             "launch-wide"=>new Lens(53,61,.5f,4), "push"=>new Lens(52,34,1,7),
             "aftermath"=>new Lens(48,58,2,7), "waterline"=>new Lens(42,42), _=>new Lens(46,46)
