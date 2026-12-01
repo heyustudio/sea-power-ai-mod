@@ -303,7 +303,11 @@ button.launch-game:hover:not(:disabled){background:color-mix(in srgb,var(--accen
 .endpoint-form{display:grid;gap:.7rem;padding:1rem 0}.endpoint-form h3,.endpoint-form p{margin:0}.endpoint-form>.label-button{justify-self:start}
 .team-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr));gap:1.25rem}
 .team-card{padding:1.2rem;border:1px solid var(--line);border-top:2px solid var(--side-ink);border-radius:5px;min-width:0;background:var(--surface)}
-.team-grid>.team-card{border-radius:0 0 5px 5px}
+.team-grid>.team-card{display:flex;flex-direction:column;border-radius:0 0 5px 5px}
+.team-card .team-selectors{margin-top:auto}
+.team-repair{align-self:flex-start}
+/* Reserve mode-dependent rows at their natural, wrapped height so the selectors stay put. */
+.team-reserved:not([open]){visibility:hidden}
 .team-card h2{display:flex;align-items:center;gap:.4rem;color:var(--side-ink);font-size:1.05rem;margin:0}
 .role-summary{margin:0 0 .9rem}.role-summary>div{display:grid;grid-template-columns:3.8rem minmax(0,1fr) auto;align-items:baseline;gap:.45rem;padding:.6rem 0;border-top:1px solid var(--line)}
 .role-summary dt,.role-summary .cadence{color:var(--muted);font-size:.86rem}.role-summary dd{margin:0;overflow-wrap:anywhere}.role-summary dd strong{font-weight:550}.role-summary .cadence{text-align:right}
@@ -319,7 +323,6 @@ button.launch-game:hover:not(:disabled){background:color-mix(in srgb,var(--accen
 .profile-index{display:flex;flex-direction:column;align-items:stretch;gap:.15rem;border-right:1px solid var(--line);padding:1rem;background:var(--desk)}
 .profile-index>*{flex-shrink:0}
 .provider-browser>h3{font-size:.92rem;margin:.9rem 0 .35rem}
-.profile-index .new-profile{align-self:flex-start;margin-bottom:.5rem;background:var(--control)}
 .profile-index button{text-align:left;background:transparent;overflow-wrap:anywhere}.profile-index button[aria-pressed=true]{background:var(--selected);color:var(--text)}
 .profile-picker form{min-width:0;padding:1.1rem}.profile-picker fieldset{padding:0;margin:0;border:0}.profile-name{width:100%;background:var(--inset);border:1px solid var(--line);border-radius:3px;padding:.4rem .65rem;font-size:1.15rem;font-weight:600}
 .profile-editor-heading{display:flex;align-items:center;flex-wrap:wrap;gap:.65rem}.profile-editor-heading .profile-name{flex:1 1 10rem;min-width:0}.profile-editor-heading .commander-actions{margin-left:auto;justify-content:flex-end}

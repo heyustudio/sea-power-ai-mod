@@ -12,12 +12,12 @@ import {commanderRequest} from './commander-request.ts';
 type Assignments={library:Library;current:Partial<Record<CommanderSide,MatchSettings>>;warning?:string};
 const interval=(s:number)=>s%60===0?`${s/60} min`:`${s} sec`;
 
-function RoleSummary(props:{settings:MatchSettings;providers:ProviderChoice[]}){
-  return <dl class="role-summary"><For each={activeRoles(props.settings)}>{role=>{
+function RoleSummary(props:{settings:MatchSettings;providers:ProviderChoice[];reserveTaskRow?:boolean}){
+  return <dl class="role-summary"><For each={props.reserveTaskRow?roles:activeRoles(props.settings)}>{role=>{
     const profile=()=>props.settings[role];
     const provider=()=>props.providers.find(p=>p.id===profile().provider);
     const model=()=>provider()?.models.find(m=>m.id===profile().model);
-    return <div><dt>{roleName[role]}</dt><dd><strong>{model()?.name??profile().model}</strong>
+    return <div classList={{'team-reserved':role==='subagents'&&props.settings.lite}}><dt>{roleName[role]}</dt><dd><strong>{model()?.name??profile().model}</strong>
       <small class="provider-identity"><ProviderBrand id={profile().provider}/>{provider()?.name??profile().provider}</small>
       <Show when={!model()}><small class="inline-error">Model unavailable</small></Show>
     </dd><dd class="cadence">Updates every {interval(profile().reviewIntervalSeconds)}</dd></div>;
@@ -41,7 +41,7 @@ function RoleFields(props:{role:Role;value:Profile;providers:ProviderChoice[];ch
   }
   return <section class="profile-role" aria-labelledby={`profile-role-${props.role}`}>
     <h3 id={`profile-role-${props.role}`}>{roleName[props.role]}</h3>
-    <p>{props.role==='theater'?'Sets priorities for the whole side. In Standard mode, it assigns units and objectives to Task commanders.':'Directs its assigned units to carry out the objective set by Theater.'}</p>
+    <p>{props.role==='theater'?'Sets priorities for the whole side and assigns units and objectives to Task.':'Directs its assigned units to carry out the objective set by Theater.'}</p>
     <div class="role-columns"><div class="profile-fields">
     <label>Provider<span class="provider-control"><ProviderBrand id={props.value.provider}/><select onChange={e=>{
       const field=e.currentTarget,id=field.value;
@@ -135,9 +135,9 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
   function item(p:NamedProfile){return <button type="button" aria-pressed={draft().id===p.id} disabled={busy()} onClick={()=>select(p)}>{p.name}</button>;}
   return <Dialog title="Commander Profiles" close={async()=>{if(await canLeave())props.onDismiss();}}>
     <div class="profile-picker"><nav aria-label="Profiles" class="profile-index">
-      <button type="button" class="label-button new-profile" disabled={busy()} onClick={()=>void create('new')}><HugeiconsIcon icon={PlusSignIcon} aria-hidden="true" size={15}/>New</button>
       <For each={props.library.profiles}>{item}</For>
       <Show when={!base()}><button type="button" aria-pressed="true" onClick={()=>nameInput.focus()}>{draft().name||'Untitled'}</button></Show>
+      <button type="button" class="label-button" disabled={busy()} onClick={()=>void create('new')}><HugeiconsIcon icon={PlusSignIcon} aria-hidden="true" size={15}/>New</button>
       </nav><form onSubmit={e=>{e.preventDefault();void flush();}}><fieldset disabled={busy()}>
        <header class="profile-editor-heading"><input class="profile-name" aria-label="Profile name" ref={nameInput} required maxLength={80} value={draft().name} onInput={e=>{setDraft({...draft(),name:e.currentTarget.value});schedule();}}/>
            <div class="commander-actions"><button type="button" class="label-button" onClick={()=>void create('duplicate')}><HugeiconsIcon icon={Copy01Icon} aria-hidden="true" size={15}/>Duplicate</button>
@@ -188,9 +188,9 @@ export function CommandersPage(props:{sessions:string;beforeLeave?:BeforeLeave})
         <label> Model <select value={pickedModel()} onChange={e=>setPickedModel(e.currentTarget.value)}><option value="">Choose a model…</option><For each={provider()?.models}>{m=><option value={m.id}>{m.name}</option>}</For></select></label>
         <button disabled={!pickedModel()||saving()} onClick={initialize}>Create default profile</button></Show></Show></article>}>
       <div class="team-grid"><For each={sides}>{s=>{const p=()=>assignedProfile(state()!.library,s)!,frozen=()=>state()!.current[s],ready=()=>readiness({...p().settings,lite:lite(s)},catalog());return <article class={`team-card side-${s}`}><h2><SideIcon side={s}/>{sideName[s]} AI</h2>
-        <Show when={ready()!=='ready'}><button class="team-repair" onClick={()=>open(ready()==='provider'?'providers':s)}>{ready()==='provider'?'Reconnect provider':'Choose another model'}</button></Show>
-        <RoleSummary settings={{...p().settings,lite:lite(s)}} providers={catalog()}/>
-        <Show when={frozen()&&(!!frozen()!.lite!==lite(s)||!sameSettings(frozen()!,p().settings))}><details><summary>Current mission settings · {frozen()!.lite?'Lite':'Standard'}</summary><RoleSummary settings={frozen()!} providers={catalog()}/><For each={activeRoles(frozen()!)}>{r=><small>{roleName[r]}: {frozen()![r].effort} effort · {frozen()![r].context} context · {frozen()![r].instructions||'No additional instructions'}</small>}</For></details></Show>
+        <Show when={readiness(p().settings,catalog())!=='ready'}><button class="team-repair" classList={{'team-reserved':ready()==='ready'}} onClick={()=>open(ready()==='provider'?'providers':s)}>{ready()==='provider'?'Reconnect provider':'Choose another model'}</button></Show>
+        <RoleSummary settings={{...p().settings,lite:lite(s)}} providers={catalog()} reserveTaskRow/>
+        <Show when={frozen()}><details classList={{'team-reserved':!!frozen()!.lite===lite(s)&&sameSettings(frozen()!,p().settings)}}><summary>Current mission settings · {frozen()!.lite?'Lite':'Standard'}</summary><RoleSummary settings={frozen()!} providers={catalog()}/><For each={activeRoles(frozen()!)}>{r=><small>{roleName[r]}: {frozen()![r].effort} effort · {frozen()![r].context} context · {frozen()![r].instructions||'No additional instructions'}</small>}</For></details></Show>
         <div class="team-selectors"><label class="team-profile">Profile <select aria-label={`${sideName[s]} profile for next mission`} disabled={saving()} onChange={e=>{
           const field=e.currentTarget,id=field.value;
           field.value=p().id;
