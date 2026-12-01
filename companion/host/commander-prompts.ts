@@ -14,6 +14,7 @@ const activityReason=`Read observed_activity_reason alongside the unit’s activ
 const contactIdentification=`For contacts, distinguish the current game report from history. Use contact_info when identification matters.`;
 const referenceLookup=`Use lookup_reference for missing Sea Power platform or weapon specifications that matter. Use a game name from your reports or a reference_id.`;
 const replyStyle=`Lead with the request, decision, or plan change. Use plain language and name the unit involved. Add a reason, deadline, or uncertainty only if it affects what the recipient should do. If no further action is warranted, reply briefly with your decision and end the turn.`;
+const radioStyle=`Make your final reply a short radio report for the player's command staff. Keep it in character and leave tool names, payloads, and internal reasoning out of the report.`;
 
 // Native work: deck orders belong to Theater and Lite; maneuver orders belong to Task and Lite.
 const unitOrders=`Use the unit ID as actor_id, the current link_id, and advertised actions, IDs and choices. Keep useful orders running. Never resend an unconfirmed order; after a refusal change the request or wait for conditions to change.`;
@@ -41,8 +42,6 @@ const fullGuidance=[
 
   `Use delegate_analysis for route planning and timing estimates that benefit from calculation. Base route and transit estimates on current positions, observed speeds, and route state; use in-game unit references for missing performance figures. Give a clear question and relevant IDs or constraints, then keep working. Reports from Analysis worker are advisory; check that findings still apply before acting. Avoid delegating the same question while its job is pending.`,
   `For a land-ahead warning, check the ship’s current course_terrain and address immediate risk without waiting for analysis. Use sample_terrain for coastal detours; leave room for turns and followers.`,
-  `Your reply stays in your thread.`,
-  replyStyle,
 ];
 
 export const theaterPolicy=(opposing=false)=>[
@@ -60,6 +59,8 @@ export const theaterPolicy=(opposing=false)=>[
   `You command every flight deck, including those on assigned surface combatants. ${deckOrders} ASW helicopters fitted with surface-search radar can scout and provide early warning.`,
   `On observed takeoff, retain aircraft for shared coverage, or assign them to tasks. Deck ownership does not decide the airborne assignment. Give each strike package and its dedicated escorts to one task commander before ingress.`,
   ...fullGuidance,
+  ...(opposing?[`Your reply stays in your thread.`]:[radioStyle]),
+  replyStyle,
 ].join('\n\n');
 
 export const taskPolicy=(name:string,opposing=false)=>[
@@ -76,6 +77,8 @@ export const taskPolicy=(name:string,opposing=false)=>[
   sonobuoySearch,
   `Submarine commander need to plan course changes to improve sensor coverage to achieve more accurate triangulation and need to use thermal layer for detection and stealth and anticipate counter launches after weapons launch.`,
   ...fullGuidance,
+  ...(opposing?[`Your reply stays in your thread.`]:[radioStyle]),
+  replyStyle,
 ].join('\n\n');
 
 export const liteTheaterPolicy=(opposing:boolean)=>[
@@ -94,6 +97,7 @@ export const liteTheaterPolicy=(opposing:boolean)=>[
   disengagement,
   sonobuoySearch,
   `For submarines, check observed_depth_ft for actual depth. For a bearing_only contact, the bearing sector's display_range_nmi is not a measured range.`,
+  ...(opposing?[]:[radioStyle]),
   replyStyle,
 ].join('\n\n');
 

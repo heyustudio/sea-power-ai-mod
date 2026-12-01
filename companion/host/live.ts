@@ -26,12 +26,14 @@ import {cancellableOnDeck,checkStandbySelection,forceRecoverableOnDeck,readyOnDe
 import type {ReferenceQuery} from './reference.ts';
 import {canOrderRefuel,type NativeRouteBody} from './native-route.ts';
 import type {Ownership} from '../shared/ownership.ts';
+import {commanderReportText,commanderReportTime} from './commander-traffic.ts';
+import {taskFeedColor,theaterColor} from '../shared/commander-colors.ts';
 
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(developmentRoot(),'Sea Power'));
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Keep in sync with SeaPowerAi.PlayerBridge/SurfaceBridgePlugin.cs.
-export const bridgeRevision='companion-18';
+export const bridgeRevision='companion-19';
 // Sea Power publishes valid player units at t=0 while the pre-play briefing is still on screen.
 // Once the native clock has advanced, a subsequent pause is an ordinary live pause.
 export function missionStarted(row:Row,previous:Row|undefined){return row.simulation_s>0 ||
@@ -72,8 +74,11 @@ export class LiveSession extends EventEmitter{
   private opponentStarted=false;
   private opponentLaunch?:string;
   get opposing(){return this.playerDirectory!==undefined;}
-  // The packaged host restores the user's switch after a mission. Source-host launch tickets stay per mission.
+  // The menu restores the saved switch after a mission; explicit launch tickets stay per mission.
   nextOpponentEnabled=()=>false;
+  restoreOpponentPreference(enabled:boolean){
+    if(!this.opponentLaunch&&this.playEnabled!==enabled)this.configureOpponent(enabled,'');
+  }
   clearPendingOpening(){
     if(this.opposing&&!this.opponentStarted&&!this.opponentLaunch){this.opponentBrief='';this.setState({briefing:''});}
   }
@@ -335,12 +340,25 @@ export class LiveSession extends EventEmitter{
   reportChat(line:ChatLine){if(line.session!==this.state.session)return;
     line={...line,feed_id:`${this.feedEpoch}:${++this.feedSequence}`};
     this.chat=updateChat(this.chat,line);if(line.event!=='agent_partial')this.record(line);this.emit('chat',line);}
+  reportCommanderTraffic(session:string,thread:string,output:string,to?:string){
+    const row=this.snapshot,wire=this.wire;
+    if(this.ended||this.opposing||!this.playEnabled||!wire?.authenticated||!row||this.state.session!==session||
+      !this.profile?.native_settings?.some((s:Row)=>s.code==='commander_reports'&&s.known===true&&s.value==='plain-text-v2'))return;
+    const text=commanderReportText(output);
+    if(!text)return;
+    const name=(group:string)=>commanderReportText(group.slice(0,80).replace(/\s+/g,' '))??'Task Command';
+    const color=(group:string)=>parseInt((taskFeedColor(group)??theaterColor).slice(1),16);
+    wire.sendCommanderReport({session_id:row.session_id,scene_generation:row.scene_generation,
+      time:commanderReportTime(row.simulation_s,row.mission_clock),sender:name(thread),sender_color:color(thread),text,
+      ...(to!==undefined?{recipient:name(to),recipient_color:color(to)}:{})});
+  }
   reportOwnership(session:string,owners:Ownership){
     if(session!==this.state.session||!this.snapshot)return;
     this.owners=owners;this.record({event:'commander_ownership',scene_generation:this.snapshot.scene_generation,simulation_s:this.snapshot.simulation_s,owners});
     this.emit('ownership',owners);
   }
   private readonly observeOpponent:boolean;
+  allowCapture=()=>true;
   constructor(game:string,data:string,playerDirectory?:()=>string,discoveryRoot=join(game,'BepInEx/config/SeaPowerCompanion'),observeOpponent=false){super();this.game=game;this.root=discoveryRoot;this.data=data;this.playerDirectory=playerDirectory;this.observeOpponent=observeOpponent;}
   start(){if(this.timer)return;void this.scan();this.timer=setInterval(()=>void this.scan(),900);this.timer.unref();}
   async stopCapture(){
@@ -435,7 +453,7 @@ export class LiveSession extends EventEmitter{
           ...(transition&&normalExit?{error:undefined}:{}),
            scenarioToken:/^[a-f0-9]{32}$/.test(token)?token:undefined,scenarioStage:token?phase:undefined});}
        if(this.state.error===discoveryError)this.setState({error:undefined});
-       if(this.wire?.authenticated||(!this.wire&&!this.canOffer()))return false;
+        if(!this.allowCapture()||this.wire?.authenticated||(!this.wire&&!this.canOffer()))return false;
        let textReady='';try{textReady=(await readFile(join(best,'ready'),'utf8')).trim();}catch{}if(this.ended)return false;
        const [ready,revision,mode,...extra]=textReady.split(/\r?\n/),manualReason=mode==='observation_encoding_failed'||mode==='native_capture_failed'?mode:undefined;
        const validTicket=/^[a-f0-9]{32}$/.test(ready);

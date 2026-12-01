@@ -18,7 +18,7 @@ The default root is `~/.local/share/sea-power-commander-dev` (override with `SPA
 
 **Use the in-game menu** to exercise the shipped startup and settings flow. The packaged development host uses the private Proton profile and `http://127.0.0.1:34732/`. Both builds have **Play** (live map and commander chat), **Commanders**, and **Replays**. Development also has **Catalog**; the external development host adds the scenario launcher to **Play**.
 
-**For source-host debugging**, use `npm start` instead of `dev:game`. Open the printed development URL and launch the private game from **Play** (scenario picker or **Open game menu**). This mode uses the native Linux Node host, `data/` for match files and `config/` for provider setup under the same sandbox root. Its profiles and credentials are separate from the Proton-hosted mode. Exit the game and stop the host before switching modes. Configure test providers there; do not copy production credentials. Offline CI does not need a Steam install or sandbox.
+**For source-host debugging**, use `npm start` instead of `dev:game`. Open the printed development URL and launch the private game from **Play** (scenario picker or **Open game menu**). The in-game **Commander** controls are the same in both modes. The source host uses Linux Node, `data/` for match files, and `config/` for provider setup under the same sandbox root; its settings and credentials are separate from the Proton-hosted mode. Exit the game and stop the host before switching modes. Configure test providers there; do not copy production credentials. Offline CI does not need a Steam install or sandbox.
 
 ## Where to work
 

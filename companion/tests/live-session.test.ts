@@ -69,6 +69,8 @@ test('a prepared opponent only takes a bridge offer from its own scenario ticket
   const preview=(phase:string,token:string)=>writeFile(join(parent,'preview'),[phase,'Fixture','Player-only opening','missions/Fixture.ini',token].join('\n'));
   await mkdir(rendezvous,{recursive:true});await fixtureReady(rendezvous,ticket);
   assert.ok(live.armOpponentLaunch(launch,'Opposing orders.'));
+  live.restoreOpponentPreference(false);
+  assert.equal(live.playEnabled,true,'refreshing native settings must not disarm the browser launch');
   await preview('loading','e'.repeat(32));assert.equal(await live.scan(),false);
   await preview('launch-failed',launch);assert.equal(await live.scan(),false);
   await preview('loading',launch);assert.equal(await live.scan(),true,'the native menu can attach before opening orders fire');

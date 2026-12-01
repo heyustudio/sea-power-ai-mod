@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -23,7 +24,7 @@ namespace SeaPowerAi.PlayerBridge;
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     // Keep in sync with companion/host/live.ts when changing the live bridge contract.
-    private const string CompanionBridgeRevision="companion-18";
+    private const string CompanionBridgeRevision="companion-19";
     private readonly Stopwatch lifetime=new Stopwatch();
     private readonly ManualResetEvent gameClosing=new ManualResetEvent(false);
     private readonly ManualResetEvent captureRequested=new ManualResetEvent(false);
@@ -37,6 +38,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private string? actorName;
     private bool radioEnabled,ownedPlatform;
     private string? companionRoot;
+    private bool externalDevelopment;
     private volatile CompanionPreview? preview;
     private volatile CompanionScenario? scenario;
     private WorkshopHost? workshopHost;
@@ -46,6 +48,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private bool watchingScenes;
     private bool CaptureEnabled=>!inEncyclopedia&&(workshopMenu?.Enabled??true);
     private NativeAirOperations? airOperations;
+    private CommanderTraffic? commanderTraffic;
     private readonly Channel player=new Channel(),opponent=new Channel(true);
     private ConfigEntry<KeyboardShortcut>? cinemaShortcut;
     private enum Attach { Stop, Automatic, ManualRead, ManualEncoding, NextMission }
@@ -86,6 +89,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public volatile bool StopRequested;
         public volatile bool PlayerMode;
         public volatile bool AutoExitOnCompletion;
+        public ConcurrentQueue<CommanderReport>? CommanderReports;
         public bool PublishedPause;
         // The worker replaces the whole side-local set; the game thread only reads it.
         public volatile HashSet<string>? CoastalShips;
@@ -166,6 +170,10 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         menu?.Start();
         workshopMenu?.Tick(lifetime.Elapsed.TotalSeconds,inEncyclopedia);
         menu?.SetWorking(CaptureEnabled);
+        if(menu!=null){
+            commanderTraffic??=new CommanderTraffic(Logger);
+            commanderTraffic.SetEnabled(CaptureEnabled);
+        }
         if(menu!=null && CaptureEnabled && airOperations==null){airOperations=new NativeAirOperations();airOperations.Start(ControlsAirOperations);}
         var playerLink=player.Active;
         // A player can still edit orders on the paused plot. Coalesce input edges into the next observation.
@@ -173,13 +181,17 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             (UnityEngine.Input.anyKeyDown || UnityEngine.Input.GetMouseButtonUp(0) || UnityEngine.Input.GetMouseButtonUp(1))){
             if(playerLink!=null)playerLink.PublishedPause=false;if(opposingLink!=null)opposingLink.PublishedPause=false;}
         TickLink(playerLink);
+        if(playerLink is {Drained:false,StopReason:null,WorkerStopReason:null,CommanderReports:{} reports}&&!reports.IsEmpty){
+            for(int i=0;i<4&&reports.TryDequeue(out var line);i++)commanderTraffic?.Receive(line);
+        }
         TickLink(opposingLink);
         if(menu!=null&&CaptureEnabled){
             double now=lifetime.Elapsed.TotalSeconds;
             menu.Briefings.Tick(now);menu.AutoExit.Tick(now);
-            // The first capture attempt installs the hooks even when the game is still at the menu.
-            scenario?.Tick(menu,opposingLink is {Drained:false,StopReason:null,WorkerStopReason:null,NextTick:>0});
         }
+        // A stock scenario can launch with capture switched off. Opposing AI still waits for its own link.
+        if(menu!=null&&(CaptureEnabled||externalDevelopment&&workshopHost?.State!=null))
+            scenario?.Tick(menu,opposingLink is {Drained:false,StopReason:null,WorkerStopReason:null,NextTick:>0});
     }
     private void SetCaptureEnabled(bool enabled){
         var ui=workshopMenu;if(ui==null||ui.Enabled==enabled)return;
@@ -199,10 +211,11 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         RefreshCapture();
     }
     private void MissionSceneLoaded(Scene scene,LoadSceneMode mode){if(scene.name=="mission")SetEncyclopedia(Globals._inMuseum);}
-    private void MissionSceneUnloaded(Scene scene){if(scene.name=="mission")SetEncyclopedia(false);}
+    private void MissionSceneUnloaded(Scene scene){if(scene.name=="mission"){commanderTraffic?.Reset();SetEncyclopedia(false);}}
     private bool MissionLoading(string path){
         SetEncyclopedia(Globals._inMuseum);
         if(inEncyclopedia)return false;
+        commanderTraffic?.Reset();
         var ui=workshopMenu;if(ui==null)return true;ui.InMission=true;ui.MissionPath=path;ui.Refresh();
         // A pre-mission master change can still be queued. The host checks it before consuming the mission path.
         if(ui.Enabled||workshopHost!.State!=null)workshopHost!.Send(new{action="mission",path});
@@ -334,7 +347,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         catch (Exception exception) when (!(exception is OutOfMemoryException))
         {link.CleanupConfirmed=false;link.CleanupException??=exception.GetType().Name;}
     }
-    private void BeforeMissionUnload(){foreach(var channel in new[]{player,opponent})if(channel.Active is {Drained:false} link)StopMain(link,"scene_changed");}
+    private void BeforeMissionUnload(){commanderTraffic?.Reset();foreach(var channel in new[]{player,opponent})if(channel.Active is {Drained:false} link)StopMain(link,"scene_changed");}
     private void AfterMissionUnload(){
         player.Identity.Invalidate();opponent.Identity.Invalidate();missionUnloads++;
         if(workshopMenu is {} ui){
@@ -369,6 +382,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         try{
             workshopMenu?.Detach();
             airOperations?.Stop();
+            commanderTraffic?.Stop();
             preview?.Stop();
         }finally{
             foreach(var channel in new[]{player,opponent})if(channel.Active is {Drained:false} link){StopMain(link,"game_destroyed");DrainStopping(link,force:true);}
@@ -388,7 +402,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             bool packaged=companionRoot!=null&&File.Exists(Path.Combine(package,"runtime","node.exe"));
             // Play in the source host can launch the sandbox with a scenario ticket.
             // Only the locally staged dev item may delegate to that existing host.
-            if(packaged&&Environment.GetEnvironmentVariable("SPAI_EXTERNAL_DEV_HOST")=="1"&&File.Exists(Path.Combine(package,".commander-development")))packaged=false;
+            externalDevelopment=packaged&&Environment.GetEnvironmentVariable("SPAI_EXTERNAL_DEV_HOST")=="1"&&File.Exists(Path.Combine(package,".commander-development"));
+            if(externalDevelopment)packaged=false;
             if(!packaged&&companionRoot!=null&&!File.Exists(Path.Combine(companionRoot,"enabled")))return;
             Logger.LogInfo("surface_bridge_worker_started"); // Bounded worker-only diagnostics; no secrets/payloads/native messages.
             string portText=Environment.GetEnvironmentVariable("SPAI_SURFACE_PORT") ?? "";
@@ -413,12 +428,23 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidCastException){}
                 workshopMenu=new WorkshopMenu(workshopHost,SetCaptureEnabled){Enabled=enabled};
                 if(enabled){captureRequested.Set();workshopHost.Send(new{action="status"});}
+            }else if(externalDevelopment){
+                string path=Path.Combine(companionRoot!,"native-settings.key");
+                var info=new FileInfo(path);
+                if(info.Length!=64||(info.Attributes&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("invalid_native_settings_key");
+                string key=File.ReadAllText(path);
+                if(!System.Text.RegularExpressions.Regex.IsMatch(key,"\\A[a-f0-9]{64}\\z")||
+                    !int.TryParse(Environment.GetEnvironmentVariable("COMPANION_PORT"),out int uiPort)||uiPort<1||uiPort>65535)
+                    throw new InvalidDataException("invalid_native_settings_bootstrap");
+                workshopHost=new WorkshopHost(package,Paths.GameRootPath,"","",key,uiPort);
+                workshopMenu=new WorkshopMenu(workshopHost,SetCaptureEnabled);
+                workshopHost.Send(new{action="status"});
             }
             if(companionRoot!=null){linkDirectory=Path.Combine(companionRoot,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(linkDirectory);
                 preview=new CompanionPreview(game,linkDirectory,BeforeMissionUnload,AfterMissionUnload,
                     ()=>player.Active is {PlayerMode:true,Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null},
-                     ()=>player.Active is {AutoExitOnCompletion:true,Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null},MissionLoading,packaged);
-                if(packaged)preview.SelectedFile=path=>{if(workshopMenu is {Enabled:true,InMission:false})workshopHost!.Send(new{action="selection",path});};
+                     ()=>player.Active is {AutoExitOnCompletion:true,Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null},MissionLoading,workshopMenu!=null);
+                if(workshopMenu!=null)preview.SelectedFile=path=>{if(workshopMenu is {Enabled:true,InMission:false})workshopHost!.Send(new{action="selection",path});};
                 string opponentDirectory=Path.Combine(linkDirectory,"opponent");Directory.CreateDirectory(opponentDirectory);
                 new Thread(()=>RunOffers(game,opponent,opponentDirectory,Attach.Automatic)) {IsBackground=true,Name="SeaPowerAi.OpponentBridge.Worker"}.Start();
                 try{scenario=CompanionScenario.Read(companionRoot,Paths.GameRootPath);}catch(Exception e) when(!(e is OutOfMemoryException)){Logger.LogWarning("companion_scenario_ticket_unavailable");}}
@@ -444,7 +470,11 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         try{
             var wake=new WaitHandle[]{gameClosing,captureRequested};
             while(mode!=Attach.Stop&&!gameClosing.WaitOne(0)){
-                while(!CaptureEnabled){if(WaitHandle.WaitAny(wake)==0)return;}
+                while(!CaptureEnabled){
+                    if(!externalDevelopment||channel.Opposing){if(WaitHandle.WaitAny(wake)==0)return;continue;}
+                    if(WaitHandle.WaitAny(wake,CommandTickMilliseconds)==0)return;
+                    preview?.Publish(lifetime.ElapsedMilliseconds);
+                }
                 int generation=captureGeneration;
                 var ticket=WaitForOffer(channel,directory,mode,generation);
                 if(ticket==null){if(gameClosing.WaitOne(0))return;mode=Attach.Automatic;continue;}
@@ -538,10 +568,15 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             if(companionRoot!=null&&link.Engagement is {PlatformCommand:true} engagement)
                 link.EngagementRange=new NativeEngagementRange(game,link.Source,engagement);
             phase="authenticated_transport_start";
+            if(!channel.Opposing&&preview!=null)link.CommanderReports=new ConcurrentQueue<CommanderReport>();
             try {publisher=new SurfaceBridgePublisher(port,key,link.Broker,()=>lifetime.ElapsedMilliseconds,
                  link.Reference==null&&link.EngagementRange==null&&!link.Navigation.HasTerrainMap?null:new Action<ReferenceRequest>(request=>Interlocked.CompareExchange(ref link.ReferencePending,request,null)),link.Navigation.HasTerrainMap,link.EngagementRange!=null,
                    companionRoot!=null?new Action<bool,bool>((commander,autoExit)=>{link.PlayerMode=commander;link.AutoExitOnCompletion=!channel.Opposing&&autoExit;}):null,
-                   link.Navigation.HasTerrainMap?new Action<HashSet<string>>(ids=>link.CoastalShips=ids):null,compressObservations:companionRoot!=null);}
+                    link.Navigation.HasTerrainMap?new Action<HashSet<string>>(ids=>link.CoastalShips=ids):null,compressObservations:companionRoot!=null,
+                    onCommanderReport:link.CommanderReports is {} reports?report=>{
+                        if(reports.Count>=16)reports.TryDequeue(out _);
+                        reports.Enqueue(report);
+                    }:null);}
             finally {Array.Clear(key,0,key.Length);}
             lock(linkActivation){
                 if (gameClosing.WaitOne(0)) return Attach.Stop;

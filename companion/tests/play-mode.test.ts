@@ -16,10 +16,10 @@ import { encodePrivate } from '../host/private-config.ts';
 import type { Row } from '../shared/replay.ts';
 import { connectFixtureOffer, fixtureReady, fixtureRendezvous } from './fixture-bridge.ts';
 
-async function withHost(dir:string,check:(origin:string)=>Promise<void>,staged?:string){
+async function withHost(dir:string,check:(origin:string)=>Promise<void>,staged?:string,nativeSettingsKey?:string){
     const args=staged?[staged,'--workshop']:['--experimental-strip-types',fileURLToPath(new URL('../host/server.ts',import.meta.url))];
     const child=spawn(process.env.COMPANION_SMOKE_NODE??process.execPath,args,{
-      env:{...process.env,COPILOT_GITHUB_TOKEN:undefined,COMPANION_DATA_DIR:dir,COMPANION_CONFIG_DIR:join(dir,'config'),SEA_POWER_GAME_DIR:join(dir,'game'),XDG_CONFIG_HOME:dir,COMPANION_PORT:'0'},
+      env:{...process.env,COPILOT_GITHUB_TOKEN:undefined,SPAI_NATIVE_SETTINGS_KEY:nativeSettingsKey,COMPANION_DATA_DIR:dir,COMPANION_CONFIG_DIR:join(dir,'config'),SEA_POWER_GAME_DIR:join(dir,'game'),XDG_CONFIG_HOME:dir,COMPANION_PORT:'0'},
       cwd:dir,stdio:['pipe','pipe','inherit'],
     });
     const exit=once(child,'exit'),log=createInterface({input:child.stdout});
@@ -32,6 +32,40 @@ async function withHost(dir:string,check:(origin:string)=>Promise<void>,staged?:
 const putMode=(origin:string,enabled:boolean)=>fetch(origin+'/api/play',{method:'PUT',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({enabled})});
 const putSnapshots=(origin:string,enabled:boolean)=>fetch(origin+'/api/save-snapshots',{method:'PUT',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({enabled})});
 const post=(origin:string,path:string,input:object)=>fetch(origin+path,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(input)});
+
+test('the external native menu uses authenticated receipts and can switch capture off without losing the launcher preview',{timeout:10000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'commander-native-settings-')),key=crypto.randomUUID().replaceAll('-','').repeat(2);
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  await writeFile(join(dir,'play-mode.json'),JSON.stringify({master:false}));
+  const discovery=fixtureRendezvous(join(dir,'game')),ticket='3'.repeat(32);
+  await mkdir(discovery,{recursive:true});await fixtureReady(discovery,ticket);
+  await writeFile(join(discovery,'preview'),'briefing-ready\nFixture\n\n');
+  await withHost(dir,async origin=>{
+    const url=origin+'/api/native-settings',headers={Authorization:'Bearer '+key,'Content-Type':'application/json'};
+    const settings=async(input?:object)=>{
+      const r=await fetch(url,input?{method:'POST',headers,body:JSON.stringify(input)}:{headers});
+      assert.equal(r.status,200);return r.json();
+    };
+    assert.equal((await fetch(url)).status,403);
+    assert.equal((await fetch(url,{headers:{...headers,Origin:origin}})).status,403);
+    assert.equal((await settings()).master,false);
+    for(let i=0;i<30;i++){
+      const state=await (await fetch(origin+'/api/status')).json();
+      if(state.title==='Fixture')break;
+      assert.ok(i<29,'preview was not observed with capture off');await delay(60);
+    }
+    const offer=join(discovery,'request-'+ticket);
+    await assert.rejects(readFile(offer),{code:'ENOENT'});
+    assert.equal((await settings({action:'master',enabled:true})).master,true);
+    for(let i=0;i<30;i++){
+      const request=await readFile(offer,'utf8').catch(()=>undefined);
+      if(request){assert.match(request,/companion-\d+\n$/);break;}
+      assert.ok(i<29,'enabled menu did not allow the offer');await delay(60);
+    }
+    assert.equal((await settings({action:'master',enabled:false})).master,false);
+    await assert.rejects(readFile(offer),{code:'ENOENT'});
+  },undefined,key);
+});
 
 test('provider setup persists Pi credentials privately and advertises the actual catalog without invoking a model',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'commander-providers-'));t.after(()=>rm(dir,{recursive:true,force:true}));

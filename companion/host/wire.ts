@@ -3,6 +3,7 @@ import {randomBytes,createHmac,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
 import {gunzip} from 'node:zlib';
 import type {Row} from '../shared/replay.ts';
+import type {CommanderReport} from './commander-traffic.ts';
 
 const magic=Buffer.from('SPAI\0\x01','binary');
 const decompress=promisify(gunzip),compressedObservation=10;
@@ -61,9 +62,10 @@ export async function receiveBridge(onFrame:(kind:number,row:Row)=>void,onClose:
   function close(){if(closed)return;closed=true;socket?.destroy();server.close();key.fill(0);markClosed();}
   await new Promise<void>((yes,no)=>{server.once('error',no);server.listen(0,'127.0.0.1',()=>{server.off('error',no);yes();});});
   const addr=server.address();if(!addr||typeof addr==='string')throw Error('bridge listener unavailable');
-  function send(kind:3|6|8|9,row:Row|number){
+  function send(kind:3|6|8|9|11,row:Row|number){
     if(closed||!authenticated||!socket?.writable)throw Error('Bridge is not connected');
     const body=Buffer.from(JSON.stringify(row));
+    if(kind===11&&body.length>8192)return;
     const header=Buffer.allocUnsafe(5);header.writeInt32BE(1+body.length);header[4]=kind;
     socket.cork();try{socket.write(header);socket.write(body);}finally{socket.uncork();}
   }
@@ -72,5 +74,9 @@ export async function receiveBridge(onFrame:(kind:number,row:Row)=>void,onClose:
       // The final buffered snapshot can finish decoding after the peer sends EOF.
       // A best-effort chart update must not interrupt delivery of the terminal frames.
       if(!closed&&authenticated&&socket?.writable&&!socket.readableEnded)send(9,watch);
+    },sendCommanderReport:(report:CommanderReport)=>{
+      // Presentation traffic is best effort. Leave space for orders on a slow link.
+      if(!socket?.writable||socket.readableEnded||socket.writableLength>=64*1024||!authenticated||closed)return;
+      try{send(11,report);}catch{/* The next native observation or command will handle link errors. */}
     }};
 }

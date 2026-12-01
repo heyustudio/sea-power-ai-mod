@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {structuredPrompt,type ChatLine} from '../shared/chat.ts';
-import {activity,collapseActivity,eventFact,messagePreview,reviewText} from '../web/chat-display.ts';
+import {activity,collapseActivity,eventFact,messagePreview,reviewText,taskFeedColors} from '../web/chat-display.ts';
+import {taskFeedColor} from '../shared/commander-colors.ts';
 import {indexTrace} from '../shared/replay.ts';
 import {activityCounts,receiptLabel,reportedReceipt} from '../shared/feed-display.ts';
 
 const prompt:ChatLine={event:'agent_prompt',thread:'Theater',session:'fixture',simulation_s:74,text:'Check the current report.\n{"scheduled_review_due":false}'};
+
+test('player task colors survive filtering and use the same palette as native reports',()=>{
+  const full=taskFeedColors(['Theater','Strike Group','Escort']);
+  const filtered=taskFeedColors(['Escort','Strike Group']);
+  assert.equal(full.get('Strike Group'),taskFeedColor('Strike Group'));
+  assert.equal(full.get('Strike Group'),filtered.get('Strike Group'));
+  assert.equal(full.get('Escort'),filtered.get('Escort'));
+  assert.equal(full.get('Theater'),undefined);
+});
 
 test('routine receipts give the same factual event to the commander and replay; a refusal retains its reason',()=>{
   for(const [reason_code,event] of [['native_recovery_ordered_not_landed','Recovery ordered'],['native_contact_request_admitted_not_launch','Engagement accepted'],['native_prepared_launch_authorized_not_airborne','Launch authorized']]){

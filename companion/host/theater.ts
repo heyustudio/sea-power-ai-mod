@@ -194,12 +194,16 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const answer=await c.commit(tx=>tx.entry(AssistantEntry,final.answer),ctx);
       if(stopped||lastAnswer.get(c.id)===final.answer)return;
       lastAnswer.set(c.id,final.answer);
+      const report=answer?.model?.at(-1);
+      if(playing(epoch)&&report?.role==='assistant'&&report.stopReason==='stop'){
+        live.reportCommanderTraffic(session,thread,report.content.filter(b=>b.type==='text').map(b=>b.text).join('\n'));
+      }
       const output=(answer?.model??[]).flatMap(m=>m.role==='assistant'?m.content.filter(b=>b.type==='text').map(b=>b.text):[]).join('\n');
       record('agent_reply',output||'(No text output)',meta(),thread);
     }catch{if(!stopped)record('agent_failure','Turn interrupted',meta(),thread);}
     finally{finished?.();settleTurn(c.id);}
   }
-  async function deliver(c:Conversation,thread:string,text:string,id:string,sender:string,epoch:number,details?:{triggers?:MissionEvent[];scheduled?:boolean;placed?:()=>void;recover?:boolean;message?:OutgoingMessage}){
+  async function deliver(c:Conversation,thread:string,text:string,id:string,sender:string,epoch:number,details?:{triggers?:MissionEvent[];scheduled?:boolean;placed?:()=>void;recover?:boolean;message?:OutgoingMessage;radioText?:string}){
     const context=requirePlay(epoch);fresh();
     const warnings=details?.triggers?.filter(isThreatWarning)??[];
     const priority=warnings.length?Symbol():undefined;
@@ -208,6 +212,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     const placed=()=>{
       missionEvents.acknowledgeWarnings(warnings,c.id===root.id?undefined:thread);
       release();details?.placed?.();
+      if(details?.radioText!==undefined&&playing(epoch))live.reportCommanderTraffic(session,sender,details.radioText,thread);
     };
     inFlight.set(c.id,(inFlight.get(c.id)??0)+1);
     try{
@@ -335,7 +340,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     if(!target||target===api.conversationId)throw Error('Unknown or self recipient');
     const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');
     const deliveryMode=mode??(api.conversationId===root.id?'steer':'queue');
-    const receipt=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name,epoch,{message:{senderId:api.conversationId,mode:deliveryMode,replaces_submission}});
+    const receipt=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name,epoch,{message:{senderId:api.conversationId,mode:deliveryMode,replaces_submission},radioText:text});
     record('agent_tool','send_message',{to,message:text,...receipt},name);
     return result(receipt);
   }).catch(error=>{
@@ -379,8 +384,11 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     const cursor=eventCursors.get(group?.id??root.id)??0;
     return {cursor,...missionEvents.pending(cursor,owns,!group,watch,group?.name)};
   }
-  async function notify(group:Assignment,text:string,key:string,epoch:number,placed?:()=>void){
-    try{if(!playing(epoch))return;const c=await harness.conversation(group.id,ctx);if(c)await deliver(c,group.name,text,key,'Theater',epoch,{placed});}
+  async function notify(group:Assignment,text:string,key:string,epoch:number,placed?:()=>void,order?:string){
+    try{
+      if(!playing(epoch))return;const c=await harness.conversation(group.id,ctx);
+      if(c)await deliver(c,group.name,text,key,'Theater',epoch,{placed,radioText:order===undefined?undefined:`Order: ${order}`});
+    }
     catch{if(playing(epoch))record('agent_failure','Assignment was transferred, but the prompt could not be delivered',undefined,group.name);}
   }
   const giveBack=defineTool({name:'release_units',description:'Return specified units and ongoing work to Theater; returning the last unit ends your assignment. Include the handoff here; Theater is notified.',parameters:obj({actors:arr(actorId,{minItems:1,uniqueItems:true,description:'Actor IDs in your current assignment. Return whole native formations.'}),handoff:str()}),replay:'unsafe',execute:async({actors,handoff},api)=>{
@@ -612,7 +620,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     },epoch);
     const r={name:args.name,actors:target?.actors??[],order:target?.order,active:!!target,changed:rosterChanged||orderChanged};record('agent_tool','assign_task_group',r);
     if(target&&r.changed)await notify(target,JSON.stringify({from:'Theater',assignment:{name:target.name,
-      ...(rosterChanged?{actors:target.actors}:{}),...(orderChanged?{order:target.order}:{})},...opening?.packet}),`assign-${api.taskId}`,epoch,opening?.placed);
+      ...(rosterChanged?{actors:target.actors}:{}),...(orderChanged?{order:target.order}:{})},...opening?.packet}),`assign-${api.taskId}`,epoch,opening?.placed,orderChanged?target.order:undefined);
     await Promise.all(after.filter(g=>g.id!==target?.id&&g.actors.length!==before.find(b=>b.id===g.id)?.actors.length).map(g=>notify(g,JSON.stringify({from:'Theater',assignment:{name:g.name,actors:g.actors}}),`transfer-${api.taskId}-${g.id}`,epoch)));
     return result(r);
   }});

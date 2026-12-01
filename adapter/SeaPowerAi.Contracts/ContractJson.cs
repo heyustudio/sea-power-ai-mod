@@ -35,7 +35,7 @@ public static class ContractJson
             type != typeof(NativeEngagementObservation) && type != typeof(NativeAutoEngagementDoctrine) &&
             type != typeof(FormationDetails) && type != typeof(FormationStationOffset) && type != typeof(FormationRouteEffect) &&
             type != typeof(AircraftInventory) && type != typeof(AircraftLoadout) && type != typeof(AircraftLoadoutStore) && type != typeof(VerticalPreset) &&
-            type != typeof(FlightDeckStatus) && type != typeof(PendingAircraftLaunch) && type != typeof(PendingAircraftGroup) && type != typeof(ReferenceRequest))
+            type != typeof(FlightDeckStatus) && type != typeof(PendingAircraftLaunch) && type != typeof(PendingAircraftGroup) && type != typeof(ReferenceRequest) && type != typeof(CommanderReport))
             throw new SerializationException("unsupported_contract_type");
         lock (CacheLock)
         {
@@ -69,7 +69,7 @@ public static class ContractJson
         Model(typeof(T));
         if (payload == null || payload.Length == 0) throw new SerializationException("invalid_root");
         SingleObject(payload);
-        var quotas = new XmlDictionaryReaderQuotas { MaxDepth = 12, MaxArrayLength = payload.Length, MaxStringContentLength = 128,
+        var quotas = new XmlDictionaryReaderQuotas { MaxDepth = 12, MaxArrayLength = payload.Length, MaxStringContentLength = StringLimit(typeof(T)),
             MaxNameTableCharCount = 8192, MaxBytesPerRead = 4096 };
         using (var reader = JsonReaderWriterFactory.CreateJsonReader(payload, quotas))
         {
@@ -230,7 +230,7 @@ public static class ContractJson
         if (depth > 12) throw new SerializationException("depth_limit");
         if (value == null) return;
         expected = Nullable.GetUnderlyingType(expected) ?? expected;
-        if (value is string text) { if (text.Length > 128) throw new SerializationException("string_limit"); return; }
+        if (value is string text) { if (text.Length > StringLimit(root)) throw new SerializationException("string_limit"); return; }
         if (value is double number && (double.IsNaN(number) || double.IsInfinity(number))) throw new SerializationException("invalid_number");
         if (expected.IsPrimitive || expected.IsEnum) return;
         if (expected.IsArray)
@@ -246,6 +246,8 @@ public static class ContractJson
         foreach (var member in Model(expected).Values) Walk(member.Property.GetValue(value, null), member.Property.PropertyType, clearExtensions, depth + 1,root);
     }
 
+    private static int StringLimit(Type root)=>root==typeof(CommanderReport)?CommanderReport.MaximumTextLength:128;
+
     private static void Visit(XmlDictionaryReader reader, Type expected, int depth,Type root)
     {
         if (depth > 12 || reader.NodeType != XmlNodeType.Element) throw new SerializationException("invalid_json_structure");
@@ -260,7 +262,7 @@ public static class ContractJson
         expected = nullable ?? expected;
         if (expected == typeof(string))
         {
-            if (actual != "string" || reader.ReadElementContentAsString().Length > 128) throw new SerializationException("invalid_string");
+            if (actual != "string" || reader.ReadElementContentAsString().Length > StringLimit(root)) throw new SerializationException("invalid_string");
             return;
         }
         if (expected == typeof(bool))

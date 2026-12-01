@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import {createInterface} from 'node:readline';
+import {timingSafeEqual} from 'node:crypto';
 import { mkdir, open, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve, extname, sep, join } from 'node:path';
@@ -26,6 +27,10 @@ import {SnapshotLossHistory} from '../shared/snapshot-losses.ts';
 import {companionHealth,companionHealthPath,defaultCompanionPort,developmentRoot,dispatchDesktop,hasBridge,isDevelopmentGame} from './desktop-launch.ts';
 
 const workshop=process.argv.includes('--workshop');
+const nativeKey=process.env.SPAI_NATIVE_SETTINGS_KEY;
+delete process.env.SPAI_NATIVE_SETTINGS_KEY;
+const nativeAuthorization=!workshop&&/^[a-f0-9]{64}$/.test(nativeKey??'')?Buffer.from('Bearer '+nativeKey):undefined;
+const nativeMenu=workshop||nativeAuthorization!==undefined;
 const root=fileURLToPath(new URL(workshop?'../../dist/companion/':'../../dist/development/companion/',import.meta.url));
 const port=Number(process.env.COMPANION_PORT??(workshop?defaultCompanionPort:34732)),openDesktop=process.argv.includes('--open');
 const instance=crypto.randomUUID();let stopping=false;
@@ -53,13 +58,15 @@ if(!workshop){
 }
 const live=new LiveSession(game,data,undefined,discovery);
 const opposing=new LiveSession(game,data,()=>live.presentationDirectory,discovery,workshop);
+live.allowCapture=()=>captureEnabled;
+opposing.allowCapture=()=>captureEnabled;
 const scenarios=new ScenarioCatalog(game),launch=new ScenarioLauncher(game,live);
 const cinema=new Cinematic(live,data);await cinema.start();
 const models=companionModels(),endpoints=await endpointProviders(models),library=await profileLibrary(data);
 const playPath=resolve(data,'play-mode.json');
 let saveSnapshots=false,preferOpponent=false;
 try{const saved=JSON.parse(await readFile(playPath,'utf8'));live.playEnabled=saved?.enabled===true;live.autoExitOnCompletion=saved?.autoExitOnCompletion===true;saveSnapshots=saved?.saveSnapshots===true;
-  if(workshop)captureEnabled=saved?.master===true;preferOpponent=saved?.opponent===true;}
+  if(nativeMenu&&typeof saved?.master==='boolean')captureEnabled=saved.master;preferOpponent=saved?.opponent===true;}
 catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')live.playEnabled=!workshop;else{saveSnapshots=true;console.warn('Could not read saved play mode; live AI is disabled and snapshots will be kept.');}}
 const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.geojson':'application/geo+json','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2'};
 const playMode=(side=live)=>({enabled:side.playEnabled,epoch:side.playEpoch});
@@ -157,9 +164,8 @@ function savePreference(key:Preference,enabled:boolean,brief=''){
   });playWrites=save.then(()=>{},()=>{});return save;
 }
 
-// The game's child-process pipe is independent of the public browser origin.
-// Only non-secret display fields cross it; profile edits use the same revision
-// check as the browser. EOF also works when Unity is terminated unexpectedly.
+// Both native menus use the same state and request handlers. Workshop uses its
+// child-process pipes; the development game authenticates to its external host.
 let nativeReady=false,lastNativeState='';
 let nativeWrites=Promise.resolve();
 function nativeState(error?:string){
@@ -173,7 +179,7 @@ function nativeState(error?:string){
     cinematic:cinema.prefs.enabled,snapshots:saveSnapshots,revision:lib.revision,assigned:lib.assigned,lite:lib.lite,
     profiles:lib.profiles.map(({id,name,settings})=>({id,name,model:modelName(settings.theater)})),
     providerConnected:catalogState.some(p=>p.configured),readiness:{player:sideReadiness('player'),opponent:sideReadiness('opponent')},error});
-  if(text!==lastNativeState){lastNativeState=text;process.stdout.write(text+'\n');}
+  if(text!==lastNativeState){lastNativeState=text;if(workshop)process.stdout.write(text+'\n');}
 }
 let catalogState:ProviderChoice[]=[];
 function sideReadiness(side:CommanderSide){
@@ -188,18 +194,17 @@ async function prepareMission(path:string){
 function preferredReady(side:CommanderSide){
   return (side==='player'?preferPlayer:preferOpponent)&&readiness(nextMatchSettings(library.value,side),catalogState)==='ready';
 }
-if(workshop)opposing.nextOpponentEnabled=()=>preferredReady('opponent');
+if(nativeMenu)opposing.nextOpponentEnabled=()=>preferredReady('opponent');
 function restoreTeams(){
-  if(!workshop)return;
+  if(!nativeMenu)return;
   live.playEnabled=preferredReady('player');
-  const enabled=preferredReady('opponent');
-  if(opposing.playEnabled!==enabled)opposing.configureOpponent(enabled,'');
+  opposing.restoreOpponentPreference(preferredReady('opponent'));
 }
 function restoreTeamsBeforeMission(){
   if(!nativeMissionLoaded&&!playerCommander.matchId&&!opponentCommander.matchId)restoreTeams();
 }
 async function validateWorkshopTeam(side:CommanderSide){
-  if(!workshop)return;
+  if(!nativeMenu)return;
   const runtime=side==='player'?playerCommander:opponentCommander;
   const match=runtime.matchId;
   const team=match?runtime.current:nextMatchSettings(library.value,side);
@@ -248,7 +253,10 @@ async function nativeRequest(line:string){
           restoreTeams();
           live.start();opposing.start();
         }
-        else await Promise.all([live.stopCapture(),opposing.stopCapture()]);
+        else{
+          await Promise.all([live.stopCapture(),opposing.stopCapture()]);
+          if(nativeAuthorization)live.start(); // Keep the development launcher informed while capture is off.
+        }
       }
       break;
     case 'profile':case 'lite':
@@ -267,6 +275,11 @@ async function nativeRequest(line:string){
   }
   nativeState();
 }
+function enqueueNativeRequest(line:string){
+  nativeWrites=nativeWrites.then(()=>{if(!stopping)return nativeRequest(line);})
+    .catch(e=>nativeState(e instanceof ProfileError||e instanceof CommanderConfigError?e.message:'Could not apply the Commander setting.'));
+  return nativeWrites;
+}
 const listener=createServer(async(req,res)=>{
   try{
     const addr=listener.address(),activePort=typeof addr==='object'&&addr?addr.port:port,host=`127.0.0.1:${activePort}`;
@@ -275,6 +288,18 @@ const listener=createServer(async(req,res)=>{
     const side=url.searchParams.get('side')==='opponent'?opposing:live,runtime=side===opposing?opponentCommander:playerCommander;
     const json=(v:unknown)=>{res.setHeader('Content-Type','application/json');res.setHeader('Cache-Control','no-store');res.end(JSON.stringify(v));};
     if(stopping){res.writeHead(503).end('Companion is shutting down');return;}
+    if(url.pathname==='/api/native-settings'){
+      if(!nativeAuthorization){res.writeHead(404).end();return;}
+      const presented=Buffer.from(req.headers.authorization??'');
+      if(req.headers.origin||presented.length!==nativeAuthorization.length||!timingSafeEqual(nativeAuthorization,presented)){res.writeHead(403).end();return;}
+      if(req.method==='POST'){
+        if(!req.headers['content-type']?.startsWith('application/json')){res.writeHead(415).end();return;}
+        const chunks:Buffer[]=[];let size=0;
+        for await(const chunk of req){size+=chunk.length;if(size>4096){res.writeHead(413).end();return;}chunks.push(chunk);}
+        await enqueueNativeRequest(Buffer.concat(chunks).toString());
+      }else if(req.method!=='GET'){res.writeHead(405).end();return;}
+      res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(lastNativeState);return;
+    }
     if(req.method==='POST'&&(url.pathname==='/api/game/launch'||/^\/api\/scenarios\/[^/]+\/launch$/.test(url.pathname))&&(workshop||!await isDevelopmentGame(game))){
       res.writeHead(409).end('Launch missions in Sea Power. Browser launch is available only in the isolated development environment.');return;
     }
@@ -310,6 +335,7 @@ const listener=createServer(async(req,res)=>{
       const selected=await scenarios.get(scenario[1],withOpponent);
       if(!selected){res.writeHead(404).end('Scenario not found');return;}
       if(stopping){res.writeHead(503).end('Companion is shutting down');return;}
+      if(withOpponent&&!captureEnabled){res.writeHead(409).end('Enable Commander in Sea Power before launching with an opposing commander.');return;}
       const error=await launch.start(selected,withOpponent?{channel:opposing,orders:selected.opposingOrders??''}:undefined);
       if(error){res.writeHead(409,{'Content-Type':'text/plain; charset=utf-8'}).end(error);return;}
       res.writeHead(202).end();return;
@@ -404,7 +430,7 @@ const listener=createServer(async(req,res)=>{
       if(side===opposing){
         const brief=typeof value.brief==='string'?value.brief:'';
         if(!opposing.acceptsOpponent(value.enabled,brief)){res.writeHead(400).end('Opposing orders are optional (up to 4,000 characters); an attached mission keeps its opening orders.');return;}
-        if(workshop)await savePreference('opponent',value.enabled,brief);else opposing.configureOpponent(value.enabled,brief);
+        if(nativeMenu)await savePreference('opponent',value.enabled,brief);else opposing.configureOpponent(value.enabled,brief);
         json(playMode(opposing));return;
       }
       json(await savePreference(changingAutoExit?'autoExitOnCompletion':changingSnapshots?'saveSnapshots':'enabled',value.enabled));return;
@@ -487,25 +513,30 @@ listener.on('error',async(e:NodeJS.ErrnoException)=>{
   process.exitCode=1;await desktopError(e.code==='EADDRINUSE'?`Port ${port} is already in use.`:`Companion could not listen: ${e.message}`);
 });
 listener.listen(port,'127.0.0.1',()=>{
-  if(captureEnabled){live.start();opposing.start();}const addr=listener.address(),url=`http://127.0.0.1:${typeof addr==='object'&&addr?.port}/`;
+  if(captureEnabled||nativeAuthorization)live.start();
+  if(captureEnabled)opposing.start();
+  const addr=listener.address(),url=`http://127.0.0.1:${typeof addr==='object'&&addr?.port}/`;
   console.log(`Sea Power Commander: ${url}`);if(openDesktop)void openBrowser(url);
-  if(workshop){
+  if(nativeMenu){
     nativeReady=true;nativeState();
     const changed=()=>nativeState();
     live.on('play_mode',changed);opposing.on('play_mode',changed);live.on('state',changed);opposing.on('state',changed);
     live.on('save_snapshots',changed);cinema.on('display',changed);
+  }
+  if(workshop){
     const input=createInterface({input:process.stdin});
-    input.on('line',line=>{nativeWrites=nativeWrites.then(()=>{if(!stopping)return nativeRequest(line);}).catch(e=>nativeState(e instanceof ProfileError||e instanceof CommanderConfigError?e.message:'Could not apply the Commander setting.'));});
-     input.once('close',()=>{void nativeWrites.then(async()=>{
-       if(stopping)return;
-       stopping=true;
-       await Promise.all([live.drainOnGameExit(),opposing.drainOnGameExit()]);
-       await shutdown();
-     });});
+    input.on('line',line=>void enqueueNativeRequest(line));
+    input.once('close',()=>{void nativeWrites.then(async()=>{
+      if(stopping)return;
+      stopping=true;
+      await Promise.all([live.drainOnGameExit(),opposing.drainOnGameExit()]);
+      await shutdown();
+    });});
   }
 });
 async function shutdown(restartPort?:number){
-  if(workshop){process.stdin.destroy();await nativeWrites;}
+  if(workshop)process.stdin.destroy();
+  await nativeWrites;
   // Closing the wire lets the game's bridge clean up only its own work. Do not stop Sea Power.
   launch.close();const filmSaved=cinema.close(),flushed=live.close(workshop),opponentFlushed=opposing.close(workshop);
   const closed=new Promise<void>(ok=>listener.close(()=>ok()));listener.closeAllConnections();
@@ -513,7 +544,8 @@ async function shutdown(restartPort?:number){
   if(restartPort!==undefined){
     try{
       // Replace this host on the same port, without --open (the existing tab reloads itself).
-      process.execve!(process.execPath,[process.execPath,...process.execArgv,fileURLToPath(import.meta.url),...process.argv.slice(2).filter(arg=>arg!=='--open')],{...process.env,COMPANION_PORT:String(restartPort)});
+       process.execve!(process.execPath,[process.execPath,...process.execArgv,fileURLToPath(import.meta.url),...process.argv.slice(2).filter(arg=>arg!=='--open')],
+         {...process.env,...(nativeAuthorization?{SPAI_NATIVE_SETTINGS_KEY:nativeKey}:{}),COMPANION_PORT:String(restartPort)});
     }catch{console.error('Could not restart the companion.');process.exitCode=1;}
   }
 }
