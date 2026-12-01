@@ -16,9 +16,24 @@ The default root is `~/.local/share/sea-power-commander-dev` (override with `SPA
 
 **Iteration:** exit the development game and run `npm run dev:deploy` from the worktree under test, then `npm run dev:game`. Deployment replaces only the generated local Commander item. The game copy, loader, `compatdata/` prefix, saves, credentials and recordings persist. When the game baseline changes, create a fresh root rather than mixing game builds. To retire a sandbox, stop its game and host and archive that root; it contains the developer’s data.
 
-**Use the in-game menu** to exercise the shipped startup and settings flow. The packaged development host uses the private Proton profile and `http://127.0.0.1:34732/`. Both builds have **Play** (live map and commander chat), **Commanders**, and **Replays**. Development also has **Catalog**; the external development host adds the scenario launcher to **Play**.
+**Use the in-game menu** to exercise the shipped startup and settings flow. The packaged development host uses the private Proton profile and `http://127.0.0.1:34732/`. Workshop and local builds have **Play** (live map and commander chat), **Commanders**, and **Replays**. Local builds also have **Catalog**; the external development host adds the scenario launcher to **Play**.
 
-**For source-host debugging**, use `npm start` instead of `dev:game`. Open the printed development URL and launch the private game from **Play** (scenario picker or **Open game menu**). The in-game **Commander** controls are the same in both modes. The source host uses Linux Node, `data/` for match files, and `config/` for provider setup under the same sandbox root; its settings and credentials are separate from the Proton-hosted mode. Exit the game and stop the host before switching modes. Configure test providers there; do not copy production credentials. Offline CI does not need a Steam install or sandbox.
+**For source-host debugging**, run `npm start` from the worktree you’re testing instead of `dev:game`. Open the printed development URL and launch the private game from **Play** (scenario picker or **Open game menu**). The in-game **Commander** controls are the same in both modes. The source host uses Linux Node, `data/` for match files, and `config/` for provider setup under the same sandbox root; its settings and credentials are separate from the Proton-hosted mode. Configure test providers there; do not copy production credentials. Offline CI does not need a Steam install or sandbox.
+
+### Local Beta launcher
+
+**Sea Power Commander Beta** is the GNOME shortcut for the local build from `main`. With the sandbox game and host stopped, run these commands from your main checkout to update Beta and its shortcut:
+
+```sh
+git pull --ff-only
+npm ci
+npm run dev:deploy
+npm run desktop:install
+```
+
+The shortcut opens the companion from the main checkout and uses the same isolated game copy as worktree builds by default. Exit the game and stop the host before switching builds or modes; clicking the shortcut while the sandbox companion is running reopens that companion. After deploying a worktree build, run `npm run dev:deploy` from `main` to switch the installed mod back to Beta. Steam Workshop updates are separate from this local Beta.
+
+If the shortcut already points at another checkout, set `Path=` in its existing `.desktop` file to your main checkout before running `desktop:install`. This keeps the existing GNOME pin.
 
 ## Where to work
 
