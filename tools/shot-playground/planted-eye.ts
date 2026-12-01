@@ -1,10 +1,18 @@
-import {Matrix4,PerspectiveCamera,Quaternion,Vector3} from 'three';
+import type {Vector3} from 'three';
 
-/** Pan the outgoing lens from a fixed eye, preserving the subject's screen position. */
-export function trackFromPlantedEye(camera:PerspectiveCamera,previous:Vector3,current:Vector3){
-  if(camera.position.distanceToSquared(previous)<1e-12||camera.position.distanceToSquared(current)<1e-12)return;
-  const rotation=new Matrix4().lookAt(camera.position,previous,camera.up);
-  const composition=new Quaternion().setFromRotationMatrix(rotation).invert().multiply(camera.quaternion);
-  rotation.lookAt(camera.position,current,camera.up);
-  camera.quaternion.setFromRotationMatrix(rotation).multiply(composition);
+export type BrakeCurve={seconds:number;maxMetres:number;travel:number[]};
+
+export function brakingEye(eye:Vector3,velocity:Vector3,age:number,curve:BrakeCurve,stopShortOf?:Vector3){
+  const speed=velocity.length();if(!(speed>.1&&age>0))return eye;
+  const direction=velocity.clone().divideScalar(speed);
+  let distance=curve.maxMetres;
+  if(stopShortOf){
+    const ray=stopShortOf.clone().sub(eye),ahead=ray.dot(direction);
+    // Leave room to pan when the recording holds the round at its last sampled position.
+    distance=Math.min(distance,.5*(ahead>0?ahead:ray.length()));}
+  if(eye.y*direction.y<0)distance=Math.min(distance,-.85*eye.y/direction.y);
+  const duration=Math.min(curve.seconds,2*distance/speed);if(!(duration>0))return eye;
+  const last=curve.travel.length-1,at=Math.min(1,age/duration)*last,i=Math.floor(at);
+  const travel=curve.travel[i]+(curve.travel[Math.min(i+1,last)]-curve.travel[i])*(at-i);
+  return eye.clone().addScaledVector(velocity,travel*duration);
 }

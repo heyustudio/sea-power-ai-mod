@@ -112,6 +112,18 @@ public static class CinemaFraming
     public const float ActionPanX=.17f,ActionPanY=.11f;
     public const float ChaseWaterClearanceM=2;
     public const float TorpedoLead=.22f;
+    public const float BrakeSeconds=.65f,BrakeMaxMetres=280;
+    // Integrate an eased fall from the outgoing velocity to rest.
+    public static float BrakeTravel(float elapsed,float duration){
+        if(!(duration>0))return 0;
+        float u=Clamp(elapsed/duration,0,1);
+        return duration*u*(1-u*u*(1-.5f*u));
+    }
+    public static bool InsideHeldView(float x,float y,float depth,float fov,float aspect){
+        if(!(depth>0&&fov>0&&fov<180&&aspect>0))return false;
+        var height=.82*depth*Math.Tan(fov*Math.PI/360); // Leave nine percent at each edge.
+        return Math.Abs(x)<height*aspect&&Math.Abs(y)<height;
+    }
     // Keep the horizon well within the fixed 29-degree lens. A short native zoom arm
     // may not clear a crest within that composition; use the planned establishing shot then.
     public static bool BacklitEye(float pitch,float range,float rise,out float clear){

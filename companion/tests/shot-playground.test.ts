@@ -1,18 +1,13 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {loadReel,sample} from '../../tools/shot-playground/recording.ts';
+import {loadReel,sample,sampleActor} from '../../tools/shot-playground/recording.ts';
 import {FlybyTrack} from '../../tools/shot-playground/flyby-pan.ts';
-import {PerspectiveCamera,Vector3} from 'three';
-import {trackFromPlantedEye} from '../../tools/shot-playground/planted-eye.ts';
-test('detachment keeps the off-centre projectile on its screen mark while it recedes and turns',()=>{
-  for(const lens of [10,32]){
-    const camera=new PerspectiveCamera(lens,16/9,.1,10000),eye=new Vector3(17,35,91);
-    camera.position.copy(eye);let point=new Vector3(20,36,80);camera.lookAt(point);camera.rotateY(.03);camera.rotateX(-.018);camera.updateMatrixWorld();
-    const mark=point.clone().project(camera);assert.ok(Math.abs(mark.x)>.05&&Math.abs(mark.y)>.05);
-    for(const next of [point,new Vector3(100,20,-300),new Vector3(-40,-150,-800)]){
-      trackFromPlantedEye(camera,point,next);camera.updateMatrixWorld();const p=next.clone().project(camera);
-      assert.ok(Math.hypot(p.x-mark.x,p.y-mark.y)<1e-9);assert.deepEqual(camera.position,eye);assert.equal(camera.fov,lens);point=next;
-    }
-  }
+import {Vector3} from 'three';
+import {brakingEye} from '../../tools/shot-playground/planted-eye.ts';
+test('a braking eye travels only along its outgoing velocity and stops short of an immediate hit',()=>{
+  const eye=new Vector3(2,5,0),mark=new Vector3(0,5,30),velocity=new Vector3(0,0,600),curve={seconds:.65,maxMetres:280,travel:[0,.5]};
+  const next=brakingEye(eye,velocity,.65,curve,mark);
+  assert.ok(next.z>0&&next.z<=mark.z*.5);assert.deepEqual(brakingEye(eye,velocity,1,curve,mark),next);
+  assert.deepEqual(next.clone().sub(eye).normalize(),velocity.clone().normalize());
 });
 async function* rows(values:unknown[]){for(const v of values)yield JSON.stringify(v);}
 test('close flyby lags through a heading wrap, recovers, and seeks to the same pan regardless of browser FPS',()=>{
@@ -53,16 +48,26 @@ test('a recorded torpedo waits past lock, uses the legacy closing cue and holds 
   assert.equal(chase.plantedAt,chase.settledAt);assert.equal(sample(s,15.3).cut,chase);assert.notEqual(sample(s,15.5).cut,chase);
   assert.equal(s.cuts.filter(c=>c.subject===shot).length,1);
 });
-test('a recorded missile impact plants and holds the same final-approach shot',async()=>{
+test('a recorded hit with an identified target bridges the last sample and holds the target through impact',async()=>{
   const shot='shot-9';
   const samples=Array.from({length:18},(_,i)=>({...frame(i+1,100+i,2,45),simulation_rate:1,
-    own_weapons_in_flight:i<12?[{shot_id:shot,launcher_id:'ship',weapon_type:'SAM',target_track_id:'estimated',
-      position:{latitude_deg:4,longitude_deg:6+.01*(12-i)},height_m:10}]:[],
-    battlefield_events:i<12?[]:[{sequence:1,kind:'weapon_hit',shot_id:shot,simulation_s:111.9}]}));
+    contacts:i<12?[contact('estimated',1,3)]:[],own_weapons_in_flight:i<12?[{shot_id:shot,launcher_id:'ship',weapon_type:'SAM',target_track_id:'estimated',
+      position:{latitude_deg:4,longitude_deg:6+.01*(12-i)-.004},height_m:10+(11-i)*12,speed_knots:1500}]:[],
+    battlefield_events:i<12?[]:[{sequence:1,kind:'weapon_hit',shot_id:shot,track_id:'estimated',simulation_s:111.9}]}));
   const {scenes:[s]}=await loadReel(rows(samples));
   const chase=s.cuts.find(c=>c.subject===shot)!;
   assert.equal(chase.reason,'weapon-terminal');assert.equal(chase.time,5);
-  assert.ok(Math.abs(chase.plantedAt!-11.9)<1e-8);assert.equal(chase.settledAt,chase.plantedAt);
+  assert.equal(chase.plantedAt,11);assert.ok(Math.abs(chase.settledAt!-11.9)<1e-8);
+  assert.equal(chase.impact?.at,chase.settledAt);
+  const outgoing=sampleActor(s,chase.plantedAt!,shot,true),level=sampleActor(s,chase.plantedAt!,shot);
+  assert.ok(outgoing!.climb!<0);assert.equal(level?.climb,0);assert.equal(outgoing?.height,level?.height);
+  assert.ok(sample(s,11.6).actors.find(a=>a.id===shot)!.lon < chase.lastFix!.lon);
+  assert.equal(sample(s,12.6).actors.find(a=>a.id===shot),undefined);
+  assert.equal(sample(s,12.6).actors.find(a=>a.id==='estimated')?.estimated,true);
   assert.equal(chase.lastFix?.id,shot);assert.equal(sample(s,15).cut,chase);
   assert.notEqual(sample(s,15.2).cut,chase);assert.equal(s.cuts.filter(c=>c.subject===shot).length,1);
+  assert.ok(!sample(s,15.2).actors.some(a=>a.id==='estimated'));
+  for(const s of samples)for(const contact of s.contacts)contact.details.identification=2;
+  const unidentified=await loadReel(rows(samples));
+  assert.equal(unidentified.scenes[0].cuts.find(c=>c.subject===shot)?.impact,undefined);
 });
