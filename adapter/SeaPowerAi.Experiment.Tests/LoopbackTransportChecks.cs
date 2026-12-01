@@ -31,6 +31,8 @@ public static class LoopbackTransportChecks
         }
         try {new WireMessage(WireKind.PlayerMode,new byte[2]);throw new Exception("Expected player mode shape refusal");}
         catch (ArgumentException) {Check(true,"player mode is one byte by definition");}
+        try {new WireMessage(WireKind.CommanderReport,new byte[8193]);throw new Exception("Expected commander report size refusal");}
+        catch (ArgumentException) {Check(true,"commander reports have a separate frame bound");}
         try {new WireMessage((WireKind)99,new byte[] {1});throw new Exception("Expected kind refusal");}
         catch (ArgumentException) {Check(true,"unknown kind rejected");}
         // Synthetic non-secret structural key only. Real interop keys arrive through stdin,
@@ -85,6 +87,15 @@ public static class LoopbackTransportChecks
             Check(client.WaitForCommand(5000) && client.TryTakeCommand(out var received) && received!.Kind==kind &&
                 received.CopyPayload().AsSpan().SequenceEqual(command),"managed receiver delivers the complete large "+kind);
         }
+        const string closing="\nClear";
+        var radio=new CommanderReport{SessionId="wire",SceneGeneration=1,Time="08:15:00 Z",Sender="Theater",SenderColor=0xe2e3e5,
+            Recipient="Røvær",RecipientColor=0x96bcff,Text=new string('é',CommanderReport.MaximumTextLength-closing.Length)+closing};
+        var payload=ContractJson.Encode(radio);var reportHeader=new byte[5];
+        BinaryPrimitives.WriteInt32BigEndian(reportHeader,payload.Length+1);reportHeader[4]=(byte)WireKind.CommanderReport;
+        stream.Write(reportHeader);stream.Write(payload);
+        Check(client.WaitForCommand(5000)&&client.TryTakeCommand(out var transmission)&&transmission!.Kind==WireKind.CommanderReport&&
+            ContractJson.Decode<CommanderReport>(transmission.CopyPayload()) is {} receivedRadio&&receivedRadio.Text==radio.Text&&
+            receivedRadio.Recipient==radio.Recipient&&receivedRadio.RecipientColor==radio.RecipientColor,"bounded addressed radio prose crosses the authenticated wire intact");
         var observation=new byte[1100000];Array.Fill(observation,(byte)'a');
         var compressed=WireMessage.FromWriter(WireKind.CompressedObservation,buffer=>{
             using var zip=new GZipStream(buffer,CompressionLevel.Fastest,true);zip.Write(observation);

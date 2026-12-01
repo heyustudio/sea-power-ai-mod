@@ -1,10 +1,11 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {mkdtemp,mkdir,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
-import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
+import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxText,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {openTheater,roleAgent,type ChatLine} from '../host/theater.ts';import {LiveSession} from '../host/live.ts';import {defaults} from './fixture-settings.ts';
 import {updateChat} from '../shared/chat.ts';
 import type {Row} from '../shared/replay.ts';
+import {fixtureBridge} from './fixture-bridge.ts';
 
 test('both Theaters can use identical actor handles without sharing orders, reports or memory',{timeout:8000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-two-theaters-'));await mkdir(join(dir,'matches'));
@@ -546,6 +547,36 @@ test('a two-part group reply streams to its own panel row and settles once',{tim
     assert.equal(events.filter(l=>l.thread==='Survey'&&l.event==='agent_reply').length,1);assert.deepEqual(live.chat,panel);
     t.diagnostic('Survey panel before settlement: “Survey standing.” After settlement: one “Survey standing. Orders checked.” row; no remaining draft.');
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('the native Event Log receives only the completed player report over the bridge',{timeout:10000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-command-traffic-')),live=new LiveSession(dir,dir);
+  const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+  fake.setResponses([
+    fauxAssistantMessage([fauxText('Checking with read_report.'),fauxToolCall('read_report',{})],{stopReason:'toolUse'}),
+    fauxAssistantMessage('```json\n{"snapshot_sequence":12}\n```\n**Bridge to Command:** Holding course.'),
+  ]);
+  const bridge=await fixtureBridge(live,dir,{native_settings:[{code:'commander_reports',known:true,value:'plain-text-v2'}]});
+  t.signal.addEventListener('abort',()=>bridge.socket.destroy());
+  let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
+  try{
+    await bridge.observation({session_id:'fixture-link',scene_generation:3,execution_profile_id:'fixture-profile',
+      simulation_s:12,simulation_rate:1,snapshot_sequence:12,mission_clock:{zulu_at_zero_s:21600},contacts:[],own_units:[]});
+    const session=live.state.session!;
+    live.playEnabled=true;theater=await openTheater(live,dir,models,defaults,session);
+    live.reportCommanderTraffic('old-match','Theater','This belongs to another mission.');
+    await theater.send('Report your position.','report-test');
+    assert.deepEqual(await bridge.commanderReport(),{session_id:'fixture-link',scene_generation:3,
+      time:'06:00:12 Z',sender:'Theater',sender_color:0xe2e3e5,text:'Bridge to Command: Holding course.'});
+    assert.ok(live.chat.some(line=>line.event==='agent_tool'&&line.text==='read_report'));
+    assert.match(live.chat.find(line=>line.event==='agent_reply')!.text,/snapshot_sequence/);
+    live.playEnabled=false;
+    live.reportCommanderTraffic(session,'Theater','This arrived after stand-down.');
+    live.playEnabled=true;
+    live.reportCommanderTraffic(session,'Theater','{"snapshot_sequence":12}');
+    assert.equal(await bridge.playerMode(),0);assert.equal(await bridge.playerMode(),1);
+    assert.equal(await bridge.playerMode(),0);assert.equal(await bridge.playerMode(),1);
+  }finally{await theater?.close();bridge.socket.destroy();await live.close();await rm(dir,{recursive:true,force:true});}
 });
 
 test('a follow-up to busy Theater moves from queued to placed on its existing prompt row',{timeout:10000},async t=>{

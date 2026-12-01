@@ -38,7 +38,7 @@ export async function connectFixtureOffer(live:EventEmitter,dir:string,ticket:st
     }
   }
   const publish=(row:Row)=>socket.write(wireFrame(2,row));
-  return {socket,publish,command:()=>request(3),playerMode:()=>request(8),coastalShips:()=>request(9),referenceRequest:()=>request(6),referenceAnswer:(row:Row)=>socket.write(wireFrame(7,row)),
+  return {socket,publish,command:()=>request(3),playerMode:()=>request(8),coastalShips:()=>request(9),commanderReport:()=>request(11),referenceRequest:()=>request(6),referenceAnswer:(row:Row)=>socket.write(wireFrame(7,row)),
     async assertNoMoreCommandsAfterClose(){
       const parts=[bytes];for await(const part of iter)parts.push(part);
       const trailing=Buffer.concat(parts);

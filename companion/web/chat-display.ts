@@ -1,14 +1,12 @@
 import type {ChatLine} from '../shared/chat.ts';
 import type {Row} from '../shared/replay.ts';
 import {receiptLabel,reviewActivity,toolTitle,type ActivityCount} from '../shared/feed-display.ts';
+import {taskFeedColor} from '../shared/commander-colors.ts';
 
-const taskPalette=['#96bcff','#b9a0ed','#98dbea','#a6a7ff','#bacddd','#78b5de'];
-const opponentPalette=['#ffaaa2','#df8baf','#e9a289','#f38c9a','#f0bab1','#e6a1a1'];
 export function taskFeedColors(threads:Iterable<string>,opposing=false){
-  const palette=opposing?opponentPalette:taskPalette;
+  const opponentPalette=['#ffaaa2','#df8baf','#e9a289','#f38c9a','#f0bab1','#e6a1a1'];
   const colors=new Map<string,string>();
-  for(const name of threads)if(name&&name!=='Theater'&&name!=='Unknown recipient'&&!colors.has(name))
-    colors.set(name,palette[colors.size%palette.length]);
+  for(const name of threads){const color=taskFeedColor(name);if(color&&!colors.has(name))colors.set(name,opposing?opponentPalette[colors.size%opponentPalette.length]:color);}
   return colors;
 }
 

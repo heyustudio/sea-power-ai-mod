@@ -7,8 +7,10 @@ from http.client import HTTPConnection, HTTPException
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -223,6 +225,27 @@ def instance_id(root):
     return hashlib.sha256(os.fsencode(root)).hexdigest()
 
 
+def native_settings_key(root):
+    # One private token per sandbox lets the running game reconnect after a host restart.
+    path = root/'Sea Power/BepInEx/config/SeaPowerCompanion/native-settings.key'
+    flags = os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | flags, 0o600)
+    except FileExistsError:
+        with os.fdopen(os.open(path, os.O_RDONLY | flags)) as token:
+            info = os.fstat(token.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                fail('The native settings key must be private and owned by you.')
+            key = token.read(65)
+            if len(key) != 64 or any(c not in '0123456789abcdef' for c in key):
+                fail('The native settings key is invalid.')
+            return key
+    key = secrets.token_hex(32)
+    with os.fdopen(fd, 'w') as token:
+        token.write(key)
+    return key
+
+
 def reopen(root):
     # The pinned shortcut may be clicked again while either dev launch path is
     # running. Only reopen the companion belonging to this particular sandbox.
@@ -271,6 +294,7 @@ def main():
                COMPANION_CONFIG_DIR=str(root/'config'), COMPANION_PORT=str(PORT), SPAI_DEV_INSTANCE=instance_id(root))
     env.pop('COMPANION_DISCOVERY_ROOT', None)
     with exclusive(root, 'host'):
+        env['SPAI_NATIVE_SETTINGS_KEY'] = native_settings_key(root)
         return subprocess.call(['node', '--experimental-strip-types', 'companion/host/server.ts', *(['--open'] if args.open else [])], cwd=ROOT, env=env)
 
 

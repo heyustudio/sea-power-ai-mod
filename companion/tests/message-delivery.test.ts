@@ -89,6 +89,8 @@ test('Theater sees its pending steer, replaces it at the task boundary, and rece
   live.snapshot={session_id:'link',scene_generation:1,snapshot_sequence:12,simulation_s:12,simulation_rate:1,contacts:[],own_units:[{actor_id:'A'}]};
   const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model}))});models.setProvider(fake.provider);
   const started=latch(),hold=latch(),lines:ChatLine[]=[],contexts:string[][]=[];live.on('chat',line=>lines.push(line));
+  const radio:string[][]=[];
+  live.reportCommanderTraffic=(_session,sender,text,to)=>{if(to)radio.push([sender,to,text]);};
   let replacement:number|undefined;
   fake.setResponses(Array.from({length:20},()=>async(request,_,__,model)=>{
     const last=request.messages.at(-1),inputs=request.messages.filter(m=>m.role==='user').map(m=>String(m.content)),text=inputs.at(-1);
@@ -114,11 +116,14 @@ test('Theater sees its pending steer, replaces it at the task boundary, and rece
   try{
     await send('Delegate.');await started.promise;await send('Send.');await send('Revise.');
     assert.ok(replacement);
+    assert.deepEqual(radio,[['Theater','Survey','Order: Inspect the harbor.']]);
     await assert.rejects(theater.send('Impersonate.','bad',{replaces_submission:replacement}),/own pending message/);
     hold.resolve();await until(l=>l.event==='agent_tool'&&l.thread==='Survey'&&l.text==='send_message');
     assert.equal(contexts[1].at(-1),'From Theater: Inspect the south pier.');
     assert.ok(!contexts.flat().includes('From Theater: Inspect the north pier.'));
     const receipts=lines.filter(l=>l.text==='send_message');assert.deepEqual(receipts.map(l=>l.data?.mode),['steer','steer','queue']);
+    await until(l=>l.thread==='Theater'&&l.data?.submission===receipts[2].data!.submission&&l.data?.placement==='placed');
+    assert.deepEqual(radio,[['Theater','Survey','Order: Inspect the harbor.'],['Theater','Survey','Inspect the south pier.'],['Survey','Theater','Request a survey boat.']]);
     await assert.rejects(theater.send('Rewrite the task request.','wrong-sender',{replaces_submission:receipts[2].data!.submission}),/own pending message/);
   }finally{hold.resolve();await theater.close();await live.close();await rm(dir,{recursive:true,force:true});}
 });

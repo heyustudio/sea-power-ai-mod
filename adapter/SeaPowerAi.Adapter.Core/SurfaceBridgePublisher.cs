@@ -30,6 +30,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
     private readonly Action<ReferenceRequest>? onReference;
     private readonly Action<bool,bool>? onPlayerMode;
     private readonly Action<HashSet<string>>? onCoastalShips;
+    private readonly Action<CommanderReport>? onCommanderReport;
     private readonly bool hasTerrainMap,hasEngagementRange,compressObservations;
     private WireMessage? blocked;
     private ObservationEnvelope? last;
@@ -39,10 +40,11 @@ public sealed class SurfaceBridgePublisher : IDisposable
     public bool TransportStopped=>disposed;
     // Blocking host/probe worker wait only; never call from Unity callbacks.
     public bool WaitForCommand(int milliseconds)=>client.WaitForCommand(milliseconds);
-    public SurfaceBridgePublisher(int port,byte[] key,SurfaceCommandBroker broker,Func<long> monotonicMilliseconds,Action<ReferenceRequest>? onReference=null,bool hasTerrainMap=false,bool hasEngagementRange=false,Action<bool,bool>? onPlayerMode=null,Action<HashSet<string>>? onCoastalShips=null,bool compressObservations=false)
+    public SurfaceBridgePublisher(int port,byte[] key,SurfaceCommandBroker broker,Func<long> monotonicMilliseconds,Action<ReferenceRequest>? onReference=null,bool hasTerrainMap=false,bool hasEngagementRange=false,Action<bool,bool>? onPlayerMode=null,Action<HashSet<string>>? onCoastalShips=null,bool compressObservations=false,Action<CommanderReport>? onCommanderReport=null)
     {
         this.broker=broker;milliseconds=monotonicMilliseconds;this.onReference=onReference;this.hasTerrainMap=hasTerrainMap;this.hasEngagementRange=hasEngagementRange;
-        this.onPlayerMode=onPlayerMode;this.onCoastalShips=onCoastalShips;this.compressObservations=compressObservations;client=new LoopbackClient(port,key);client.Start();
+        this.onPlayerMode=onPlayerMode;this.onCoastalShips=onCoastalShips;this.compressObservations=compressObservations;
+        this.onCommanderReport=onCommanderReport;client=new LoopbackClient(port,key);client.Start();
     }
     private void Check()
     {
@@ -93,6 +95,19 @@ public sealed class SurfaceBridgePublisher : IDisposable
                     onReference(request);
                 }
             }
+            else if(command.Kind==WireKind.CommanderReport)
+            {
+                if(onCommanderReport==null||last==null)continue;
+                CommanderReport report;
+                try{report=ContractJson.Decode<CommanderReport>(command.CopyPayload());}
+                catch(Exception e) when(e is SerializationException or System.Xml.XmlException){continue;}
+                if(report.SessionId==last.SessionId&&report.SceneGeneration==last.SceneGeneration&&
+                    ContractValidation.DisplayText(report.Time)&&report.Time!.Length<=24&&
+                    ContractValidation.DisplayText(report.Sender)&&report.Sender!.Length<=80&&report.SenderColor is >=0 and <=0xffffff&&
+                    (report.Recipient==null?report.RecipientColor==null:ContractValidation.DisplayText(report.Recipient)&&report.Recipient.Length<=80&&report.RecipientColor is >=0 and <=0xffffff)&&
+                    !string.IsNullOrWhiteSpace(report.Text))
+                    onCommanderReport(report);
+            }
             else if (!Send(broker.Submit(command.CopyPayload(),milliseconds()))) return false;
         }
         return true;
@@ -133,7 +148,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
             broker.RetainValidated(row,capture.CapturedWallMilliseconds);
             if (profile!=declaration.ProfileId)
             {
-                if(onReference!=null || onCoastalShips!=null)
+                if(onReference!=null || onCoastalShips!=null || onCommanderReport!=null)
                 {
                     // Advertise only to peers of the companion publisher; legacy profiles stay unchanged.
                     var settings=new List<NativeSetting>(declaration.NativeSettings);
@@ -144,6 +159,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
                         if(hasEngagementRange)settings.Add(new NativeSetting{Code="engagement_range",Known=true,Value="native-hover-v1"});
                     }
                     if(onCoastalShips!=null)settings.Add(new NativeSetting{Code="course_forecast",Known=true,Value="coastal-watch-v1"});
+                    if(onCommanderReport!=null)settings.Add(new NativeSetting{Code="commander_reports",Known=true,Value="plain-text-v2"});
                     declaration=new ExecutionProfileDeclaration {SchemaVersion=declaration.SchemaVersion,ProfileId=declaration.ProfileId,
                         ControlledSideId=declaration.ControlledSideId,GameAssemblySha256=declaration.GameAssemblySha256,Role=declaration.Role,Scope=declaration.Scope,
                         NativeSettings=settings.ToArray(),AutomaticBehaviors=declaration.AutomaticBehaviors};
