@@ -1,5 +1,5 @@
 import {EventEmitter} from 'node:events';import {randomUUID} from 'node:crypto';import {mkdir,readFile,rename,writeFile} from 'node:fs/promises';import {join} from 'node:path';
-import {cameraMoves,type CinemaLock,type CinemaPreferences,type CinemaDisplay,type CinemaShot} from '../shared/cinematic.ts';import type {Row} from '../shared/replay.ts';import type {LiveSession} from './live.ts';
+import {cameraMoves,holdThroughCrossing,type CinemaLock,type CinemaPreferences,type CinemaDisplay,type CinemaShot} from '../shared/cinematic.ts';import type {Row} from '../shared/replay.ts';import type {LiveSession} from './live.ts';
 import {FilmEditor} from './cinematic-editor.ts';import {cameraLink} from './cinematic-link.ts';
 
 export function validCinema(p:unknown):p is CinemaPreferences{return !!p&&typeof p==='object'&&typeof (p as Row).enabled==='boolean';}
@@ -52,7 +52,9 @@ export class Cinematic extends EventEmitter{
     if(r.kind==='beat'&&this.live.snapshot?.simulation_rate){this.log('beat',{subject:r.subject,reason:r.reason,sequence:r.sequence,other:r.other,native_simulation_s:at});this.cue(()=>this.editor.native(r.subject,r.reason,now,r.sequence,r.other));return;}
     if(r.kind==='detail'&&this.live.snapshot?.simulation_rate&&typeof r.subject==='string'&&typeof r.other==='string'){
       this.log('cue',{subject:r.subject,reason:r.reason,other:r.other,native_simulation_s:at});
-      this.cue(()=>this.editor.detail(r.subject,r.reason,r.other,now));return;}
+      if(r.reason==='bomb-release'){
+        this.issue(this.editor.detail(r.subject,r.reason,r.other,now),'release',at);this.armExpiry();}
+      else this.cue(()=>this.editor.detail(r.subject,r.reason,r.other,now));return;}
     if(r.kind==='shot'){const actual=cameraMoves.find(m=>m===r.move);this.log('camera',{id:r.id??null,subject:r.subject??null,result:r.reason||'status',move:actual,description:String(r.text??'').slice(0,120),native_simulation_s:at});
       if(r.id&&r.id!==this.editor.shot?.id)return;
       if(r.reason==='witness'||r.reason==='witness-end'){
@@ -61,7 +63,7 @@ export class Cinematic extends EventEmitter{
       if(r.reason==='reframed'&&actual)this.editor.reframed(r.id,actual);
       if((r.reason==='applied'||r.reason==='last_position')&&this.editor.applied(r.id,now,r.reason==='last_position'?'aftermath':actual))this.armExpiry();
       const reason=this.editor.shot?.reason;
-      if(r.reason==='subject_lost'&&(reason==='weapon-lock'||reason==='weapon-terminal'))this.issue(this.editor.lostWeapon(r.id,r.subject,now),'weapon_gone',at);
+      if(r.reason==='subject_lost'&&(reason==='weapon-lock'||holdThroughCrossing(reason)))this.issue(this.editor.lostWeapon(r.id,r.subject,now),'weapon_gone',at);
       else if(r.reason==='subject_lost'||r.reason==='unavailable'||r.reason==='expired')this.cue(()=>this.editor.unavailable(r.id,r.subject,now,r.reason==='unavailable'));
       this.subject=String(r.text??'').slice(0,120);this.notify();}
   }

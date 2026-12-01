@@ -2,13 +2,14 @@ import {FilmEditor} from '../../companion/host/cinematic-editor.ts';
 import {metres} from '../../companion/host/cinematic-desk.ts';
 import {reportedContactPoint} from '../../companion/host/contacts.ts';
 import {at,snapshotPlot,type Row} from '../../companion/shared/replay.ts';
-import {filmStore,type CinemaShot,type Standby} from '../../companion/shared/cinematic.ts';
+import {filmStore,holdThroughCrossing,type CinemaShot,type Standby} from '../../companion/shared/cinematic.ts';
 import type {Domain} from '../../companion/shared/ntds.ts';
 
 export type Actor={id:string;label:string;domain:Domain|'bomb';estimated:boolean;lat:number;lon:number;height?:number;heading?:number;knots?:number;climb?:number};
 export type Frame={time:number;sim:number;rate:number;actors:Actor[]};
 type Impact={at:number;fromTime:number;from:Actor;point:Actor;target:Actor};
-export type Cut=CinemaShot&{time:number;lastFix?:Actor;plantedAt?:number;settledAt?:number;impact?:Impact};
+type DropStart={from:Actor;first:Actor;at:number};
+export type Cut=CinemaShot&{time:number;lastFix?:Actor;plantedAt?:number;settledAt?:number;impact?:Impact;dropStart?:DropStart};
 export type Mark={time:number;sim:number;kind:string;subject?:string};
 export type Desk={time:number;decision:string;standby:Standby[]};
 export type Scene={label:string;frames:Frame[];cuts:Cut[];events:Mark[];desk:Desk[]};
@@ -22,10 +23,12 @@ function hitPreview(cut:Cut,hit:Row,previous:Frame,at:number):Impact|undefined{
   const span=at-previous.time;if(!(span>0&&span<=1.5))return;
   const from=previous.actors.find(a=>a.id===cut.subject),target=previous.actors.find(a=>a.id===hit.track_id);
   if(!from||!target||!from.knots||!previous.rate)return;
-  const range=metres({latitude_deg:from.lat,longitude_deg:from.lon},{latitude_deg:target.lat,longitude_deg:target.lon});
+  const horizontal=metres({latitude_deg:from.lat,longitude_deg:from.lon},{latitude_deg:target.lat,longitude_deg:target.lon});
+  const height=target.domain==='surface'?(from.domain==='bomb'?0:from.height):target.height??from.height;
+  const range=Math.hypot(horizontal,(height??0)-(from.height??0));
   const travel=from.knots*.514444*previous.rate*span;
   if(!(travel>0)||range>travel*1.35)return;
-  const point=interpolate(from,{...target,height:target.domain==='surface'?from.height:target.height},Math.min(1,travel/Math.max(range,.01)));
+  const point=interpolate(from,{...target,height},Math.min(1,travel/Math.max(range,.01)));
   return {at,fromTime:previous.time,from,point,target};
 }
 
@@ -40,8 +43,8 @@ export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promi
     const desk={decision:editor.decision,standby:editor.preview};const signature=JSON.stringify(desk);
     if(signature!==deskKey){deskKey=signature;scene.desk.push({...desk,time});}
     if(c){const cut:Cut={...c,time};scene.cuts.push(cut);editor.applied(c.id,time);witness=undefined;approach=undefined;
-      if(c.reason==='weapon-terminal'||c.reason==='weapon-outcome')cut.lastFix=scene.frames.at(-1)?.actors.find(a=>a.id===c.subject);
-      if(c.reason==='weapon-terminal')approach={cut,bestGap:Infinity,gap:Infinity};
+      if(holdThroughCrossing(c.reason)||c.reason==='weapon-outcome')cut.lastFix=scene.frames.at(-1)?.actors.find(a=>a.id===c.subject);
+      if(holdThroughCrossing(c.reason))approach={cut,bestGap:Infinity,gap:Infinity};
       if(c.reason==='weapon-outcome'){witness={cut,due:time+2.8,bestGap:Infinity};editor.witness(c.id,c.subject,time,false);}}}
   function advance(time:number){for(;;){const due=Math.min(...[editor.pendingDeadline,editor.sceneDeadline,switchAt,witness?.due].filter((d):d is number=>d!==undefined&&d>clock));
     if(due>=time||!Number.isFinite(due))return;if(due===switchAt)switchAt=Infinity;
@@ -56,7 +59,9 @@ export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promi
       if(!['cue','beat','lock_state'].includes(s.stage))continue;
       const sim=finite(s.native_simulation_s)??f.sim,now=Math.max(clock,f.time+Math.max(0,sim-f.sim)/f.rate);advance(now);clock=now;switchAt=Math.min(switchAt,now+.035);
       if((s.stage==='cue'||s.stage==='beat')&&typeof s.subject==='string'){
-        scene.events.push({time:now,sim,kind:s.reason,subject:s.subject});editor.collect(()=>s.stage==='cue'?editor.detail(s.subject,s.reason,s.other??'',now):editor.native(s.subject,s.reason,now,s.sequence,s.other));}
+        scene.events.push({time:now,sim,kind:s.reason,subject:s.subject});
+        if(s.stage==='cue'&&s.reason==='bomb-release')record(editor.detail(s.subject,s.reason,s.other??'',now),now);
+        else editor.collect(()=>s.stage==='cue'?editor.detail(s.subject,s.reason,s.other??'',now):editor.native(s.subject,s.reason,now,s.sequence,s.other));}
       if(s.stage==='lock_state'&&Array.isArray(s.locks)){
         const locks=s.locks.filter((l:Row)=>l&&typeof l.shot==='string'&&typeof l.launcher==='string').slice(0,64);
         editor.collect(()=>editor.weaponLocks(locks,now));}
@@ -80,8 +85,14 @@ export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promi
     const frame={actors,time,sim:s.simulation_s,rate};if(scene.frames.at(-1)?.time===time)scene.frames.pop();scene.frames.push(frame);
     lastSeq=s.snapshot_sequence;
     const crossing=(witness??approach)?.cut;
-    if(crossing&&crossing.settledAt===undefined){const cut=crossing,a=actors.find(a=>a.id===cut.subject);if(a)cut.lastFix=a;
+    if(crossing&&crossing.settledAt===undefined){const cut=crossing,a=actors.find(a=>a.id===cut.subject);
       const w=(s.own_weapons_in_flight??[]).find((w:Row)=>w.shot_id===cut.subject);
+      if(cut.reason==='bomb-drop'&&a&&!cut.lastFix){
+        if(actors.some(a=>a.id===w?.target_track_id))cut.secondary=w.target_track_id;
+        if(cut.other&&time>cut.time&&time-cut.time<=1.5){
+          const plane=sampleActor(scene,cut.time,cut.other);
+          if(plane)cut.dropStart={at:time,from:{...a,lat:plane.lat,lon:plane.lon,height:plane.height??a.height,heading:plane.heading??a.heading},first:a};}}
+      if(a)cut.lastFix=a;
       const contact=w?.target_track_id&&s.contacts.find((c:Row)=>c.track_id===w.target_track_id&&c.details?.track_state===1);
       let gap=Infinity,passed=false,near=false;
       if(contact&&Number.isFinite(w.height_m)){
@@ -93,12 +104,12 @@ export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promi
         passed=gap>sample.bestGap+Math.max(8,sample.bestGap*.16);
         sample.bestGap=Math.min(sample.bestGap,gap);
         if(approach){const closing=delta>0?(approach.gap-gap)/delta:0;
-          const window=cut.move==='torpedo-chase'?.8*closing:Math.min(2500,Math.max(100,.8*closing));
+          const window=cut.reason==='bomb-drop'?.35*closing:cut.move==='torpedo-chase'?.8*closing:Math.min(2500,Math.max(100,.8*closing));
           near=Number.isFinite(closing)&&closing>0&&gap<=window;approach.gap=gap;}}
       const ended=(s.battlefield_events??[]).find((e:Row)=>e.sequence>sequence&&e.shot_id===cut.action&&['weapon_hit','own_weapon_intercepted'].includes(e.kind));
       const endingSim=finite(ended?.simulation_s);
       const endingTime=endingSim===undefined?time:Math.max(cut.time,time-Math.max(0,s.simulation_s-endingSim)/Math.max(1,previous?.rate||rate));
-      const settled=!a||passed||!!ended;
+      const settled=!a||passed&&cut.reason!=='bomb-drop'||!!ended;
       if(approach&&(near||settled)){
         cut.plantedAt=endingTime;
         witness={cut,due:time+2.8,bestGap:approach.bestGap};approach=undefined;editor.witness(cut.id,cut.subject,Math.max(time,clock),false);}
@@ -129,12 +140,15 @@ function interpolate(x:Actor,y:Actor|undefined,f:number){if(!y)return x;
       heading:heading!=null&&y.heading!=null?heading+f*wrap(y.heading-heading):heading};
 }
 export function sampleActor(scene:Scene,t:number,id:string,outgoing=false){const {a,b,f}=interval(scene,t,outgoing),x=a.actors.find(v=>v.id===id);
-  const hit=at(scene.cuts,t)?.impact;
+  const cut=at(scene.cuts,t),hit=cut?.impact;
   if(hit?.from.id===id&&(t>hit.fromTime||t===hit.fromTime&&!outgoing)&&t<=hit.at)return interpolate(hit.from,hit.point,(t-hit.fromTime)/(hit.at-hit.fromTime));
+  if(cut?.subject===id&&cut.dropStart&&t<=cut.dropStart.at)return interpolate(cut.dropStart.from,cut.dropStart.first,(t-cut.time)/(cut.dropStart.at-cut.time));
   return x&&interpolate(x,b?.actors.find(v=>v.id===id),f);}
 export function sample(scene:Scene,t:number){const {i,a,b,f}=interval(scene,t);
   const next=new Map(b?.actors.map(x=>[x.id,x]));const actors=a.actors.map(x=>interpolate(x,next.get(x.id),f));
   const cut=at(scene.cuts,t),hit=cut?.impact;
+  if(cut?.dropStart&&t<cut.dropStart.at&&!actors.some(actor=>actor.id===cut.subject)){
+    actors.push(interpolate(cut.dropStart.from,cut.dropStart.first,(t-cut.time)/(cut.dropStart.at-cut.time)));}
   if(hit&&t>=hit.fromTime){
     const index=actors.findIndex(actor=>actor.id===hit.from.id);
     if(index>=0){if(t>=hit.at)actors.splice(index,1);else actors[index]=interpolate(hit.from,hit.point,(t-hit.fromTime)/(hit.at-hit.fromTime));}

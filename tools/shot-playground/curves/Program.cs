@@ -6,7 +6,7 @@ using System.Text.Json;
 using SeaPowerAi.Adapter.Core;
 
 // Bake the pure production functions at build time. No copy of the lens/pivot curves in JS.
-var moves="wide wake bow tracking trail orbit push waterline pair refuel-quarter refuel-aft sub-silhouette backlit wreck pass launch-wide launch-close firing-quarter release-oblique bomb-glide outcome-wide weapon-profile weapon-lookback helo-lift sail-by fly-by hull-close deck-rake overhead underside bow-escort wingman weapon-chase weapon-chase-tele weapon-chase-reveal torpedo-chase weapon-pass departure-right approach-left landing-deck aftermath".Split(' ');
+var moves="wide wake bow tracking trail orbit push waterline pair ship-formation ship-line refuel-quarter refuel-aft sub-silhouette backlit wreck pass launch-wide launch-quarter launch-close firing-quarter release-oblique bomb-glide outcome-wide weapon-profile weapon-lookback helo-lift sail-by fly-by hull-close deck-rake overhead underside bow-escort wingman weapon-chase weapon-chase-tele weapon-chase-reveal torpedo-chase weapon-pass departure-right approach-left landing-deck aftermath".Split(' ');
 var tracking=moves.Where(CinemaFraming.IsFollowComposition);
 float[] Sample(Func<float,float> f)=>Enumerable.Range(0,151).Select(i=>MathF.Round(f(i*.2f),4)).ToArray();
 var lenses=moves.ToDictionary(m=>m,m=>Sample(CinemaFraming.Lens.For(m).At));
@@ -15,6 +15,9 @@ var poses=tracking.ToDictionary(m=>m,m=>Enumerable.Range(0,CinemaFraming.MotionV
         var p=CinemaFraming.Tracking(m,i*.2f,1,take);return new[]{MathF.Round(p.Yaw,4),MathF.Round(p.Pitch,4),MathF.Round(p.Distance,5)};}).ToArray()).ToArray());
 var details=new[]{"hull-close","deck-rake"}.ToDictionary(m=>m,m=>{bool deck=m=="deck-rake";var p=CinemaFraming.ShipDetail(deck,0,1);
     return new {p.Ahead,p.Across,p.Height,p.LookHeight,aim=Sample(t=>CinemaFraming.ShipDetail(deck,t,1).LookAhead)};});
+var launchDetails=moves.Where(CinemaFraming.IsLaunchDetail).ToDictionary(m=>m,m=>Enumerable.Range(0,CinemaFraming.MotionVariants).Select(take=>{
+    bool quarter=m=="launch-quarter";var p=CinemaFraming.LaunchDetail(quarter,0,take);
+    return new {p.Across,p.Ahead,p.Rise,headroom=Sample(t=>CinemaFraming.LaunchDetail(quarter,t,take).Headroom),mix=Sample(t=>CinemaFraming.LaunchDetail(quarter,t,take).HullMix)};}).ToArray());
 var passes=new Dictionary<string,object>();
 var pans=moves.Where(m=>m!="aftermath").ToDictionary(m=>m,m=>Enumerable.Range(0,CinemaFraming.MotionVariants).Select(take=>
     new[]{1,-1}.Select(side=>Enumerable.Range(0,5*(m=="weapon-chase"?CinemaFraming.MotionPeriod:18)+1).Select(i=>{var p=CinemaFraming.ScreenPan(m,i*.2f,side,take);
@@ -31,4 +34,5 @@ var shakeGain=Enumerable.Range(0,106).Select(f=>CinemaFraming.ShakeGain(f)).ToAr
 var flybyPan=new {yaw=CinemaFraming.AirPanSpeed,pitch=CinemaFraming.AirPitchSpeed,acceleration=CinemaFraming.AirPanAcceleration,response=CinemaFraming.AirPanResponse};
 var actionChase=new {maxLengths=CinemaFraming.ActionMaxLengths,x=CinemaFraming.ActionPanX,y=CinemaFraming.ActionPanY,waterClearance=CinemaFraming.ChaseWaterClearanceM};
 var brake=new {seconds=CinemaFraming.BrakeSeconds,maxMetres=CinemaFraming.BrakeMaxMetres,travel=Enumerable.Range(0,101).Select(i=>CinemaFraming.BrakeTravel(i/100f,1))};
-File.WriteAllText(args[0],JsonSerializer.Serialize(new {step=.2,poses,pans,flybyPan,actionChase,brake,torpedoLead=CinemaFraming.TorpedoLead,holdBearing=moves.Where(CinemaFraming.HoldsBearing),cantLimit=moves.ToDictionary(m=>m,CinemaFraming.CantLimit),motionLead=CinemaFraming.MotionLead,motionPeriod=CinemaFraming.MotionPeriod,pairReach=CinemaFraming.PairReach,pairStandoff=CinemaFraming.PairStandoff,lenses,passes,details,shakeGain,lengthScaled=moves.Where(CinemaFraming.UsesSubjectLength),detailTravel=CinemaFraming.DetailTravelPerSecond,detailClearance=CinemaFraming.DetailClearance}));
+var bombGuide=new {yawLead=CinemaFraming.BombYawLead,pitchLimit=CinemaFraming.BombPitchLimit};
+File.WriteAllText(args[0],JsonSerializer.Serialize(new {step=.2,poses,pans,flybyPan,actionChase,brake,bombGuide,launchDetails,torpedoLead=CinemaFraming.TorpedoLead,holdBearing=moves.Where(CinemaFraming.HoldsBearing),cantLimit=moves.ToDictionary(m=>m,CinemaFraming.CantLimit),motionLead=CinemaFraming.MotionLead,motionPeriod=CinemaFraming.MotionPeriod,pairReach=CinemaFraming.PairReach,pairStandoff=CinemaFraming.PairStandoff,lenses,passes,details,shakeGain,lengthScaled=moves.Where(CinemaFraming.UsesSubjectLength),detailTravel=CinemaFraming.DetailTravelPerSecond,detailClearance=CinemaFraming.DetailClearance}));

@@ -3,11 +3,24 @@ import {loadReel,sample,sampleActor} from '../../tools/shot-playground/recording
 import {FlybyTrack} from '../../tools/shot-playground/flyby-pan.ts';
 import {Vector3} from 'three';
 import {brakingEye} from '../../tools/shot-playground/planted-eye.ts';
+import {shipGroupStation,shipGroupSlide} from '../../tools/shot-playground/ship-group.ts';
 test('a braking eye travels only along its outgoing velocity and stops short of an immediate hit',()=>{
   const eye=new Vector3(2,5,0),mark=new Vector3(0,5,30),velocity=new Vector3(0,0,600),curve={seconds:.65,maxMetres:280,travel:[0,.5]};
   const next=brakingEye(eye,velocity,.65,curve,mark);
   assert.ok(next.z>0&&next.z<=mark.z*.5);assert.deepEqual(brakingEye(eye,velocity,1,curve,mark),next);
   assert.deepEqual(next.clone().sub(eye).normalize(),velocity.clone().normalize());
+});
+test('formation framing keeps three compact hulls, compresses a column, and rejects scattered ships',()=>{
+  const hull=(x:number,z:number,length=126)=>({centre:new Vector3(x,0,z),heading:0,length});
+  const trio=[hull(0,0,156),hull(-275,350),hull(310,380)];
+  const high=shipGroupStation(trio,false,18,16/9,1,3)!;
+  assert.equal(high.count,3);assert.ok(high.eye.y>30);assert.ok(high.drift>0);
+  assert.notDeepEqual(shipGroupStation(trio,false,18,16/9,-1,0)?.eye,high.eye);
+  const column=[hull(0,0,250),hull(90,2943),hull(150,5750)];
+  const low=shipGroupStation(column,true,6,16/9,1,1)!;
+  assert.equal(low.count,2);assert.ok(low.eye.y<high.eye.y);assert.ok(low.eye.z<0);
+  assert.equal(shipGroupStation([trio[0],hull(8000,9000)],false,18,16/9,1,0),undefined);
+  assert.deepEqual([shipGroupSlide(0),shipGroupSlide(9),shipGroupSlide(18),shipGroupSlide(45)],[0,.5,1,1]);
 });
 async function* rows(values:unknown[]){for(const v of values)yield JSON.stringify(v);}
 test('close flyby lags through a heading wrap, recovers, and seeks to the same pan regardless of browser FPS',()=>{
@@ -28,12 +41,26 @@ test('preview uses released positions, shortest arc, spectator clock, and never 
   const r=await loadReel(rows([frame(1,100,179,350),frame(2,102,-179,10),{event:'recording_gap'},frame(4,110,12,0),frame(5,108,-8,90)]));
   assert.equal(r.scenes.length,3);const s=r.scenes[0],p=sample(s,.5);assert.deepEqual(p.actors.map(x=>x.id),['ship','estimated']);assert.equal(p.actors[1].estimated,true);
   assert.equal(Math.abs(p.actors[0].lon),180);assert.equal(p.actors[0].heading,360);assert.equal(p.sim,101);assert.equal(p.actors[0].height,undefined);
-  assert.equal(s.cuts[0].move,'wake');assert.equal(s.events.length,1);assert.equal(s.events[0].subject,'ship');assert.equal(r.scenes[1].frames[0].time,0);
+  assert.equal(s.cuts[0].move,'bow-escort');assert.equal(s.events.length,1);assert.equal(s.events[0].subject,'ship');assert.equal(r.scenes[1].frames[0].time,0);
 });
 test('manual preview never shows a newly appearing subject before its first fix; clip limit uses spectator time',async()=>{
   const first=frame(1,100,1,0),second=frame(2,102,2,0);second.own_units=[unit('air',3,0)];
   const r=await loadReel(rows([first,second,frame(3,104,4,0)]),1);assert.equal(r.samples,2);assert.equal(r.limited,true);
   assert.equal(sample(r.scenes[0],.99).actors[0].id,'ship');assert.equal(sample(r.scenes[0],1).actors[0].id,'air');
+});
+test('a short bomb drop starts at the native release, shows the launcher, and keeps one anchor through a salvo',async()=>{
+  const first='shot-41',second='shot-42',launcher={...unit('air',5.998,90),kind:3};
+  const samples=Array.from({length:10},(_,i)=>({...frame(i+1,100+i,2,45),simulation_rate:1,own_units:[unit('ship',2,45),launcher],
+    own_weapons_in_flight:i>=2&&i<5?[first,second].map((shot_id,j)=>({shot_id,launcher_id:'air',weapon_type:'Bomb',target_track_id:'estimated',
+      speed_knots:240,position:{latitude_deg:4,longitude_deg:5.998+(i-1)*.0005-j*.0001},height_m:100-(i-1)*32})):[],
+    battlefield_events:i<5?[]:[{sequence:1,kind:'weapon_hit',shot_id:first,track_id:'estimated',simulation_s:104.9}]}));
+  const release=(shot:string,sim:number)=>({event:'cinematic_director',stage:'cue',snapshot_sequence:2,reason:'bomb-release',subject:'air',other:shot,native_simulation_s:sim});
+  const {scenes:[s]}=await loadReel(rows([...samples.slice(0,2),release(first,101.2),release(second,101.3),...samples.slice(2)]));
+  const cut=s.cuts.find(c=>c.reason==='bomb-drop')!;
+  assert.equal(cut.subject,first);assert.ok(Math.abs(cut.time-1.2)<1e-8);assert.ok(cut.dropStart);
+  assert.ok(sample(s,1.3).actors.some(a=>a.id===first));assert.ok(sample(s,1.3).actors.some(a=>a.id==='air'));
+  assert.ok(sample(s,3).actors.some(a=>a.id===second));assert.equal(sample(s,5.5).cut,cut);
+  assert.ok(!s.cuts.some(c=>c.subject===second));
 });
 test('a recorded torpedo waits past lock, uses the legacy closing cue and holds through the exact hit',async()=>{
   const shot='shot-7',w={shot_id:shot,launcher_id:'ship',weapon_type:'Torpedo',target_track_id:'unknown-target',position:{latitude_deg:4,longitude_deg:2},height_m:-40};
