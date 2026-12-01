@@ -90,6 +90,16 @@ test('surface openings prefer readable own formation members, or stay on the lea
     assert.deepEqual(shot.formation,layout==='compact'?['near','third']:layout==='dispersed'?undefined:['near']);
   }
 });
+test('flight-quarter selects co-moving wingmates on a roster beat without replacing urgent action',()=>{
+  const s=frame(),e=new FilmEditor();
+  const jet=(actor_id:string,lon:number,heading_deg=90,group='flight')=>({actor_id,kind:3,speed_knots:320,position:{latitude_deg:1,longitude_deg:lon},tactical_state:{formation_id:group,heading_deg,height_m:2100}});
+  s.own_units[1]={...jet('air',2),tactical_state:{...jet('air',2).tactical_state,is_leader:true}};
+  s.own_units.push(jet('near',1.997),jet('far',1.992),jet('turning',1.998,145),jet('other-flight',1.996,90,'other'));
+  e.applied(e.observe(s,0)!.id,0);
+  const shot=e.expire(30)!;assert.equal(shot.move,'flight-quarter');assert.deepEqual(shot.formation,['near','far']);e.applied(shot.id,30);
+  const bomb=e.detail('air','bomb-release','shot-21',31)!;assert.equal(bomb.reason,'bomb-drop');
+  const fast=new FilmEditor();s.simulation_rate=5;fast.applied(fast.observe(s,0)!.id,0);assert.notEqual(fast.expire(30)?.move,'flight-quarter');
+});
 test('station coverage can ride with ships or airborne fixed-wing subjects without replacing deck or action shots',()=>{
   assert.equal(framing('station','surface',18,false,0,[]),'bow-escort');
   assert.equal(framing('station','air',300,false,0,[],1200),'wingman');

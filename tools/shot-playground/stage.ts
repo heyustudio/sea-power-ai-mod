@@ -7,8 +7,8 @@ import {elevationFits,type Profile} from '../../companion/host/cinematic-framing
 type Domain=Actor['domain'];
 import type {CinemaShot,MotionKeys} from '../../companion/shared/cinematic.ts';
 import {brakingEye,type BrakeCurve} from './planted-eye.ts';
-import {shipGroupStation,shipGroupSlide,type GroupStation} from './ship-group.ts';
-import {isShipGroup} from '../../companion/shared/cinematic.ts';
+import {groupStation,groupSlide,type GroupStation} from './group-framing.ts';
+import {isFormationShot,isShipGroup} from '../../companion/shared/cinematic.ts';
 
 export type Move=CinemaShot['move']|'aftermath';
 type Pass={placement:Record<string,number[]>;lenses:number[][]};
@@ -80,13 +80,14 @@ export class Stage{
       anchor=sampleActor(scene,flight.time,flight.subject)??target;t=start-flight.time;start=flight.time;
       keys=flight.motion??keys;side=flight.direction;move=flight.move;}
     let station:GroupStation|undefined;
-    if(isShipGroup(move)){
+    if(isFormationShot(move)){
       const peers=(formation.length?formation:partner?[partner.id]:[]).slice(0,2),aspect=this.camera.aspect;
       const fov=this.curve.lenses[move][0],key=JSON.stringify([move,start,anchor.id,peers,side,knobs.side,keys.path,aspect]);
+      const air=move==='flight-quarter',domain=air?'aircraft':'surface';
       if(this.group?.key!==key||this.group.scene!==scene){
-        const actors=[anchor,...peers.map(id=>sampleActor(scene,start,id)).filter((a):a is Actor=>a?.domain==='surface')];
-        this.group={key,scene,station:group?shipGroupStation(actors.map(a=>({centre:local(a,anchor).add(new T.Vector3(0,-(anchor.height??0),0)),heading:a.heading??anchor.heading??0,length:shipLength(a)})),move==='ship-line',fov,aspect,side*knobs.side,keys.path):undefined};}
-      station=this.group.station;if(!station)move=group?'bow-escort':'tracking';}
+        const height=anchor.height??0,actors=[anchor,...peers.map(id=>sampleActor(scene,start,id)).filter((a):a is Actor=>a?.domain===domain&&(!air||(a.height??0)>=100))];
+        this.group={key,scene,station:anchor.domain===domain&&(!air||height>=120)?groupStation(actors.map(a=>({centre:local(a,anchor).add(new T.Vector3(0,-height,0)),heading:a.heading??anchor.heading??0,length:air?size.aircraft:shipLength(a),air})),air?'flight':move==='ship-line'?'line':'ships',fov,aspect,side*knobs.side,keys.path,air?30-height:-Infinity):undefined};}
+      station=this.group.station;if(!station)move=group?'bow-escort':air&&target.domain==='aircraft'?'wingman':'tracking';}
     const len=group?shipLength(target):size[target.domain],base=len*1.28,pivot=target.domain==='surface'?len*.05:target.domain==='land'?len*.09:0;
     if((move==='departure-right'||move==='landing-deck')&&target.domain!=='aircraft')move='tracking';
     const focus=new T.Vector3(0,(target.height??0)+pivot,0);let sign=(move==='approach-left'?1:move==='departure-right'||move==='landing-deck'?-1:side)*knobs.side;
@@ -138,7 +139,7 @@ export class Stage{
     const screen=samplePan();
     const launch=this.curve.launchDetails[move]?.[take];
     if(station){
-      const ray=station.aim.clone().sub(station.eye),slide=new T.Vector3().crossVectors(ray,new T.Vector3(0,1,0)).normalize().multiplyScalar(station.drift*station.side*shipGroupSlide(t));
+      const ray=station.aim.clone().sub(station.eye),slide=new T.Vector3().crossVectors(ray,new T.Vector3(0,1,0)).normalize().multiplyScalar(station.drift*station.side*groupSlide(t));
       const origin=new T.Vector3(0,target.height??0,0);
       this.camera.position.copy(station.aim).addScaledVector(ray,-knobs.distance).add(origin).add(slide);
       this.camera.position.y+=knobs.elevation;

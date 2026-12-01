@@ -3,7 +3,7 @@ import {loadReel,sample,sampleActor} from '../../tools/shot-playground/recording
 import {FlybyTrack} from '../../tools/shot-playground/flyby-pan.ts';
 import {Vector3} from 'three';
 import {brakingEye} from '../../tools/shot-playground/planted-eye.ts';
-import {shipGroupStation,shipGroupSlide} from '../../tools/shot-playground/ship-group.ts';
+import {groupStation,groupSlide} from '../../tools/shot-playground/group-framing.ts';
 test('a braking eye travels only along its outgoing velocity and stops short of an immediate hit',()=>{
   const eye=new Vector3(2,5,0),mark=new Vector3(0,5,30),velocity=new Vector3(0,0,600),curve={seconds:.65,maxMetres:280,travel:[0,.5]};
   const next=brakingEye(eye,velocity,.65,curve,mark);
@@ -13,14 +13,25 @@ test('a braking eye travels only along its outgoing velocity and stops short of 
 test('formation framing keeps three compact hulls, compresses a column, and rejects scattered ships',()=>{
   const hull=(x:number,z:number,length=126)=>({centre:new Vector3(x,0,z),heading:0,length});
   const trio=[hull(0,0,156),hull(-275,350),hull(310,380)];
-  const high=shipGroupStation(trio,false,18,16/9,1,3)!;
+  const high=groupStation(trio,'ships',18,16/9,1,3)!;
   assert.equal(high.count,3);assert.ok(high.eye.y>30);assert.ok(high.drift>0);
-  assert.notDeepEqual(shipGroupStation(trio,false,18,16/9,-1,0)?.eye,high.eye);
+  assert.notDeepEqual(groupStation(trio,'ships',18,16/9,-1,0)?.eye,high.eye);
   const column=[hull(0,0,250),hull(90,2943),hull(150,5750)];
-  const low=shipGroupStation(column,true,6,16/9,1,1)!;
+  const low=groupStation(column,'line',6,16/9,1,1)!;
   assert.equal(low.count,2);assert.ok(low.eye.y<high.eye.y);assert.ok(low.eye.z<0);
-  assert.equal(shipGroupStation([trio[0],hull(8000,9000)],false,18,16/9,1,0),undefined);
-  assert.deepEqual([shipGroupSlide(0),shipGroupSlide(9),shipGroupSlide(18),shipGroupSlide(45)],[0,.5,1,1]);
+  assert.equal(groupStation([trio[0],hull(8000,9000)],'ships',18,16/9,1,0),undefined);
+  assert.deepEqual([groupSlide(0),groupSlide(9),groupSlide(18),groupSlide(45)],[0,.5,1,1]);
+});
+test('flight-quarter fits a three-jet echelon from the leader end and rejects unrecognizable aircraft',()=>{
+  const jet=(x:number,y:number,z:number)=>({centre:new Vector3(x,y,z),heading:0,length:17,air:true});
+  const echelon=[jet(0,0,0),jet(186,-5,92),jet(371,-10,187)];
+  const station=groupStation(echelon,'flight',7,16/9,1,1)!;
+  assert.equal(station.count,3);assert.ok(station.eye.x<0);
+  assert.equal(groupStation([echelon[0],jet(17000,0,8500)],'flight',7,16/9,1,1),undefined);
+  const obscured=jet(0,0,0); // Nearest wingmate crossed behind the lead before acquisition.
+  assert.equal(groupStation([echelon[0],obscured],'flight',7,16/9,1,1),undefined);
+  assert.deepEqual(groupStation([echelon[0],obscured,echelon[1]],'flight',7,16/9,1,1),
+    groupStation(echelon.slice(0,2),'flight',7,16/9,1,1));
 });
 async function* rows(values:unknown[]){for(const v of values)yield JSON.stringify(v);}
 test('close flyby lags through a heading wrap, recovers, and seeks to the same pan regardless of browser FPS',()=>{

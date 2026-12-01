@@ -57,8 +57,8 @@ public static class CinemaFraming
     public static bool CanPlantDetail(float lengthM,float wallKnots)=>lengthM>=DetailMinLength&&lengthM<=DetailMaxLength&&Math.Abs(wallKnots)*.514444f<=lengthM*DetailTravelPerSecond;
 
     public static bool IsStablePlatform(string move)=>move is "bow-escort" or "wingman";
-    public static bool IsShipGroup(string move)=>move is "ship-formation" or "ship-line";
-    public const float ShipFormationFov=18,ShipLineFov=6;
+    public static bool IsFormationShot(string move)=>move is "ship-formation" or "ship-line" or "flight-quarter";
+    public const float ShipFormationFov=18,ShipLineFov=6,FlightQuarterFov=7;
     public static bool IsLaunchDetail(string move)=>move is "launch-quarter" or "launch-close";
     public static (float Across,float Ahead,float Rise,float Headroom,float HullMix) LaunchDetail(bool quarter,float t,int take){
         float plume=Ease(t/3),settle=Ease((t-4)/4);
@@ -245,6 +245,7 @@ public static class CinemaFraming
             "bow-escort"=>new Lens(10,10,stabilized:true), "wingman"=>new Lens(12,12,stabilized:true),
             "ship-formation"=>new Lens(ShipFormationFov,ShipFormationFov,stabilized:true),
             "ship-line"=>new Lens(ShipLineFov,ShipLineFov,stabilized:true),
+            "flight-quarter"=>new Lens(FlightQuarterFov,FlightQuarterFov,stabilized:true),
             "overhead"=>new Lens(40,44,2,7), "underside"=>new Lens(36,36),
             "hull-close"=>new Lens(42,25,.8f,5), "deck-rake"=>new Lens(28,28),
             "wake"=>new Lens(46,66,1,8), "wide"=>new Lens(60,60), "pair"=>new Lens(58,58),
