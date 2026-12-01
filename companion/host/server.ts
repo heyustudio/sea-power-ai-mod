@@ -6,8 +6,9 @@ import {timingSafeEqual} from 'node:crypto';
 import { mkdir, open, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve, extname, sep, join } from 'node:path';
-import {companionModels,providerCatalog,checkTeam,CommanderConfigError} from './providers.ts';
+import {companionProviders,providerCatalog,checkTeam,CommanderConfigError} from './providers.ts';
 import {providerActions,ProviderError} from './provider-actions.ts';
+import {AzureSetupError} from './azure-setup.ts';
 import {endpointProviders,EndpointError} from './endpoint-providers.ts';
 import {profileLibrary,ProfileError} from './profile-library.ts';
 import {nextMatchSettings,activeRoles,readiness,type CommanderSide,type ProviderChoice} from '../shared/settings.ts';
@@ -62,7 +63,7 @@ live.allowCapture=()=>captureEnabled;
 opposing.allowCapture=()=>captureEnabled;
 const scenarios=new ScenarioCatalog(game),launch=new ScenarioLauncher(game,live);
 const cinema=new Cinematic(live,data);await cinema.start();
-const models=companionModels(),endpoints=await endpointProviders(models),library=await profileLibrary(data);
+const {models,azure,hasSavedCredentials,resetCatalog}=companionProviders(),endpoints=await endpointProviders(models),library=await profileLibrary(data);
 const playPath=resolve(data,'play-mode.json');
 let saveSnapshots=false,preferOpponent=false;
 try{const saved=JSON.parse(await readFile(playPath,'utf8'));live.playEnabled=saved?.enabled===true;live.autoExitOnCompletion=saved?.autoExitOnCompletion===true;saveSnapshots=saved?.saveSnapshots===true;
@@ -215,7 +216,7 @@ async function validateWorkshopTeam(side:CommanderSide){
 let catalogWrites=Promise.resolve();
 function refreshSetup(providerId?:string,modelId?:string){
   const task=catalogWrites.then(async()=>{
-    catalogState=(await providerCatalog(models)).map(p=>({...p,endpoint:endpoints.config(p.id)}));
+    catalogState=(await providerCatalog(models,hasSavedCredentials)).map(p=>({...p,endpoint:endpoints.config(p.id)}));
     if(library.value.profiles.length||library.warning&&!modelId)return;
     const connected=catalogState.filter(p=>p.configured&&(!providerId||p.id===providerId));
     const settings=defaultProfileSettings(connected,modelId);
@@ -225,11 +226,20 @@ function refreshSetup(providerId?:string,modelId?:string){
     if(modelId)throw new ProfileError(connected.length?'Choose an available model.':'Connect the provider first.');
   }).then(restoreTeamsBeforeMission);catalogWrites=task.catch(()=>{});return task;
 }
+await models.refresh({allowNetwork:false});
 await refreshSetup();
 const providers=providerActions(models,async provider=>{
   if(stopping)return;
+  let message:string|undefined;
+  if(!await models.checkAuth(provider).catch(()=>undefined))message='Settings saved. Check the provider’s credential requirements to finish connecting.';
+  else if(models.getProvider(provider)?.refreshModels){
+    await resetCatalog(provider);
+    const result=await models.refresh({providers:[provider],signal:AbortSignal.timeout(8000)});
+    if(result.aborted||result.errors.size)message='Credentials saved. Use Refresh models to retry loading your account’s model list.';
+  }
   await refreshSetup(provider);live.emit('capture_mode');nativeState();
-});
+  return message;
+},resetCatalog);
 async function nativeRequest(line:string){
   if(line.length>4096)throw Error('Settings request too large');
   const v=JSON.parse(line);
@@ -491,6 +501,17 @@ const listener=createServer(async(req,res)=>{
            else {const updated=await library.change(input);restoreTeamsBeforeMission();json(updated);}
         }else if(input.action==='save_endpoint'){
           const result=await endpoints.save(input);await refreshSetup(result.provider);json(result);
+        }else if(input.action==='azure_config'){
+          json(await azure.config());
+        }else if(input.action==='save_azure'){
+          const result=await azure.save(input);await refreshSetup(result.provider);json(result);
+        }else if(input.action==='clear_provider'){
+          const provider=input.provider;
+          if(typeof provider!=='string'||!models.getProvider(provider))throw new ProviderError('Choose a configured provider.');
+          if(endpoints.config(provider))await endpoints.remove(provider);
+          else if(await hasSavedCredentials(provider))await providers.run(input);
+          else throw new ProviderError('No saved settings to clear. Host credentials are managed outside Commander.');
+          await refreshSetup();json({configured:catalogState.some(p=>p.id===provider&&p.configured)});
         }else{
           const result=await providers.run(input);
           if(input.action==='refresh')await refreshSetup(input.provider);
@@ -498,7 +519,7 @@ const listener=createServer(async(req,res)=>{
         }
         if(revision!==library.value.revision)live.emit('capture_mode');nativeState();
       }
-      catch(e){if(!(e instanceof ProviderError||e instanceof ProfileError||e instanceof EndpointError))throw e;res.writeHead(409).end(e.message);}return;
+      catch(e){if(!(e instanceof ProviderError||e instanceof ProfileError||e instanceof EndpointError||e instanceof AzureSetupError))throw e;res.writeHead(409).end(e.message);}return;
     }
     if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405).end();return;}
     const path=resolve(root,'.'+decodeURIComponent(url.pathname==='/'?'/index.html':url.pathname));
