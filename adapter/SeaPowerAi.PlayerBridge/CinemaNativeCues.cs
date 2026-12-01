@@ -125,11 +125,11 @@ internal sealed class CinemaNativeCues
             if(!own&&p.awaitingPlot.Count<32)p.awaitingPlot.Add((w,release,id,Time.unscaledTime));}
         else if(!own)p.camera.Detail("release",id);
     }catch(Exception e) when(!(e is OutOfMemoryException)) {}}
-    private static void GunDischarged(ObjectBase ____launchPlatform,Vector3 __1){try{
+    private static void GunDischarged(ObjectBase ____launchPlatform,ObjectBase ____targetObject,Vector3 __1){try{
         if(Here() is not {} p||____launchPlatform==null)return;float now=Time.unscaledTime;var burst=p.bursts.GetOrCreateValue(____launchPlatform);
         if(now>=burst.RayAt){burst.RayAt=now+.12f;p.camera.FiringDirection(____launchPlatform,__1);}
         if(now<burst.CueAt)return;burst.CueAt=now+2.5f;
-        if(p.Filmable(____launchPlatform) is string actor)p.camera.Detail("gunfire",actor);
+        if(p.Filmable(____launchPlatform) is string actor)p.camera.Detail("gunfire",actor,p.Filmable(____targetObject)??"");
     }catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     private static void TracerEmitted(ObjectBase ____baseObject){try{if(Here() is {} p&&p.Owned(____baseObject) is string actor)p.camera.Detail("gunfire",actor);}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     internal static bool Locked(WeaponBase w){var seeker=w.getSeeker();return (w is Missile||w is Torpedo)&&launched(w)&&!w.IsDestroyed&&!w.IsDespawned&&w._taskforce!=null&&w._taskforce==Globals._playerTaskforce&&

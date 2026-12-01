@@ -73,8 +73,13 @@ internal static class CinemaFramingChecks
         foreach(var move in new[]{"air-mount-under","air-mount-aft"})for(int take=0;take<CinemaFraming.MotionVariants;take++){
             var left=CinemaFraming.AirMount(move,-1,take);var right=CinemaFraming.AirMount(move,1,take);
             bool station=move=="air-mount-under"?right.Y<-.26f&&right.Z<-.5f&&right.X<.10f&&right.Pitch>=14&&right.Yaw<0&&left.Yaw==-right.Yaw:
-                right.X>=.73f&&right.Yaw>180&&right.Yaw<195&&right.Yaw+left.Yaw==360;
+                right.X>=.73f&&right.Y>=.18f&&right.Yaw>180&&right.Yaw<195&&right.Yaw+left.Yaw==360;
             Check(left.X==-right.X&&station&&left.Y==right.Y&&CinemaFraming.Lens.For(move).At(0)>=78,"Mounts use a wide mirrored view, tucked beneath the aircraft or outboard for look-back");}
+        foreach(int take in new[]{0,1,2,3}){
+            var cockpit=CinemaFraming.AirMount("air-mount-cockpit",1,take);var mirror=CinemaFraming.AirMount("air-mount-cockpit",-1,take);
+            var lens=CinemaFraming.Lens.For("air-mount-cockpit");
+            Check(CinemaFraming.IsAirMount("air-mount-cockpit")&&cockpit.Y>.5f&&cockpit.Z>.6f&&cockpit.X==-mirror.X&&cockpit.Yaw+mirror.Yaw==360&&
+                cockpit.Pitch>=45&&cockpit.Pitch<55&&lens.Stabilized&&lens.At(0)==78&&lens.At(7)==78,"Cockpit insert uses a wide fixed look back from ahead of and above the nose");}
         foreach(var move in new[]{"departure-right","air-landing"})for(int take=0;take<CinemaFraming.MotionVariants;take++)foreach(int side in new[]{-1,1}){
             var pose=CinemaFraming.Tracking(move,0,side,take);var pan=CinemaFraming.ScreenPan(move,0,side,take);var lens=CinemaFraming.Lens.For(move);
             var tangent=Math.Tan(lens.At(0)*Math.PI/360);
@@ -88,6 +93,22 @@ internal static class CinemaFramingChecks
         var portraitRear=CinemaFraming.Tracking("air-portrait",0,1,2);var front=CinemaFraming.Tracking("air-portrait",0,1,3);
         Check(centred.Yaw<8&&centred.Pitch<4&&broadside.Yaw>75&&broadside.Yaw<95&&broadside.Pitch<5&&portraitRear.Yaw>25&&portraitRear.Yaw<55&&portraitRear.Pitch>centred.Pitch&&front.Yaw>115&&front.Pitch>15,
             "Close portraits alternate between low centered, shallow side, rear quarter and higher front quarter");
+        foreach(int take in new[]{0,1,2,3}){
+            var start=CinemaFraming.Tracking("firing-quarter",0,1,take);var mid=CinemaFraming.Tracking("firing-quarter",2,1,take);
+            var lens=CinemaFraming.Lens.For("firing-quarter");double frameWidth=2*start.Distance*Math.Tan(lens.At(0)*Math.PI/360)*16/9;
+            Check(1/frameWidth>.40&&lens.At(0)==lens.At(7)&&lens.Stabilized&&start!=mid&&Math.Abs(mid.Yaw-start.Yaw)<2.2&&Math.Abs(mid.Pitch-start.Pitch)<=.91,
+                "Firing Quarter keeps a larger silhouette and a fixed lens while the rear station sways gently");}
+        Check(CinemaFraming.FiringKeyWeight(.75f)==1&&CinemaFraming.FiringKeyWeight(2)>CinemaFraming.FiringKeyWeight(4)&&CinemaFraming.FiringKeyWeight(5.25f)==0,
+            "The opening firing key holds briefly, then settles without a target reframe");
+        foreach(int take in new[]{0,1,2,3}){
+            var medium=CinemaFraming.Tracking("air-profile",0,1,take);var wideRelease=CinemaFraming.Tracking("air-launch-wide",0,1,take);
+            double Width(string move,float distance)=>2*distance*Math.Tan(CinemaFraming.Lens.For(move).At(0)*Math.PI/360)*16/9;
+            Check(medium.Yaw>=80&&medium.Yaw<=98&&1/Width("air-launch-wide",wideRelease.Distance)>.16&&1/Width("air-profile",medium.Distance)>.30&&Width("air-launch-wide",wideRelease.Distance)>Width("air-profile",medium.Distance)*1.7,
+                "A shallow broadside keeps the whole aircraft readable; the wide release leaves substantially more room");
+            var chase=CinemaFraming.AirMount("air-maneuver",1,take);var mirrored=CinemaFraming.AirMount("air-maneuver",-1,take);
+            double offAxis=Math.Atan2(chase.X,-chase.Z)+chase.Yaw*Math.PI/180;
+            Check(CinemaFraming.UsesAirframePose("air-maneuver")&&!CinemaFraming.IsAirMount("air-maneuver")&&chase.X==-mirrored.X&&chase.Yaw==-mirrored.Yaw&&offAxis>.11&&offAxis<.17,
+                "The attitude-locked chase holds one mirrored rear station with the nose visibly off centre");}
         Check(CinemaFraming.EvasionLead(0)>0&&CinemaFraming.EvasionLead(2.5f)==0,"An initial observed threat bias eases out instead of chasing the threat");
         CinemaGroupFraming.Hull Ship(float x,float z,float length=126)=>new CinemaGroupFraming.Hull(new CinemaGroupFraming.Point(x,0,z),0,length);
         var trio=new[]{Ship(0,0,156),Ship(-275,-350),Ship(310,-380)};
