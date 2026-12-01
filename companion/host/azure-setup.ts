@@ -1,4 +1,5 @@
-import type {CredentialStore,Models} from '@earendil-works/pi-ai';
+import type {CredentialStore} from '@earendil-works/pi-ai';
+import type {MutableModels} from '@earendil-works/pi-ai/models';
 import type {AzureConfig} from '../shared/settings.ts';
 
 const provider='azure';
@@ -9,17 +10,24 @@ const hasEnvironmentEndpoint=()=>!!(process.env[baseUrl]?.trim()||process.env[re
 
 export class AzureSetupError extends Error{}
 
-export function azureSetup(models:Models,credentials:CredentialStore){
+const directFetch=(send:typeof fetch=fetch):typeof fetch=>(url,init)=>send(url,{...init,redirect:'error'});
+
+export function azureSetup(models:MutableModels,credentials:CredentialStore){
   const azure=models.getProvider(provider)!;
   const auth=azure.auth.apiKey!;
-  azure.auth.apiKey={name:auth.name,async resolve(input){
-    const result=await auth.resolve(input);
-    if(!result)return;
-    // Pi's API-key helper only forwards stored settings when it uses a stored key.
-    const env=input.credential?.env;
-    if(!(env?.[baseUrl]?.trim()||(await input.ctx.env(baseUrl))?.trim()||env?.[resource]||await input.ctx.env(resource)))return;
-    return {...result,env};
-  }};
+  models.setProvider({...azure,
+    auth:{apiKey:{name:auth.name,async resolve(input){
+      const result=await auth.resolve(input);
+      if(!result)return;
+      // Pi's API-key helper only forwards stored settings when it uses a stored key.
+      const env=input.credential?.env;
+      if(!(env?.[baseUrl]?.trim()||(await input.ctx.env(baseUrl))?.trim()||env?.[resource]||await input.ctx.env(resource)))return;
+      return {...result,env};
+    }}},
+    // Azure sends a custom api-key header that fetch would forward on a redirect.
+    stream:(model,context,options)=>azure.stream(model,context,Object.assign({},options,{fetch:directFetch(options?.fetch)})),
+    streamSimple:(model,context,options)=>azure.streamSimple(model,context,{...options,fetch:directFetch(options?.fetch)}),
+  });
 
   async function config():Promise<AzureConfig>{
     const saved=await credentials.read(provider).catch(()=>{throw new AzureSetupError('Could not read the saved Azure settings.');});

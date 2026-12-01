@@ -116,13 +116,13 @@ test('Azure adds an endpoint to an existing key and clears saved setup without c
   });
 
   const models=companionModels(config),model=models.getModel('azure',modelId);assert.ok(model);
-  const requests:{url:URL;key:string|null;model:string}[]=[];
+  const requests:{url:URL;key:string|null;model:string;redirect:RequestRedirect}[]=[];
   await models.streamSimple(model,{messages:[]},{maxRetries:0,fetch:async(input,init)=>{
     const request=new Request(input,init),body=await request.json();
-    requests.push({url:new URL(request.url),key:request.headers.get('api-key'),model:body.model});
+    requests.push({url:new URL(request.url),key:request.headers.get('api-key'),model:body.model,redirect:request.redirect});
     return Response.json({error:{message:'fixture'}},{status:400});
   }}).result();
-  assert.deepEqual(requests,[{url:new URL(`${url}/openai/v1/responses?api-version=v1`),key,model:deployment}]);
+  assert.deepEqual(requests,[{url:new URL(`${url}/openai/v1/responses?api-version=v1`),key,model:deployment,redirect:'error'}]);
 
   await withHost(dir,async origin=>{
     assert.equal((await azureRow(origin)).configured,true);
@@ -163,6 +163,10 @@ test('Radius restores a saved account catalog offline and resets it when its cre
   const restored=companionProviders(dir);
   await restored.models.refresh({allowNetwork:false});
   assert.deepEqual((await restored.models.getAvailable('radius')).map(m=>m.id),[fixture.id]);
+  await writeFile(join(dir,'provider-radius.json'),await encodePrivate({type:'api_key',key:'other-account-fixture'}));
+  const changed=companionProviders(dir);
+  await changed.models.refresh({allowNetwork:false});
+  assert.equal(changed.models.getModel('radius',fixture.id),undefined);
   await restored.resetCatalog('radius');await restored.models.logout('radius');
   assert.equal(restored.models.getModel('radius',fixture.id),undefined);assert.equal(refresh.mock.callCount(),1);
   await assert.rejects(readFile(join(dir,'catalog-radius.json')),{code:'ENOENT'});

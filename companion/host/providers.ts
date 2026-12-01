@@ -1,12 +1,37 @@
 import {configDirectory,encodePrivate,readPrivate} from './private-config.ts';
 import { join } from 'node:path';
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { builtinModels, radiusProvider } from '@earendil-works/pi-ai/providers/all';
 import { getSupportedThinkingLevels,type CreateModelsOptions,type Models } from '@earendil-works/pi-ai/models';
 import type {Credential, CredentialStore} from '@earendil-works/pi-ai';
 import {roleName,activeRoles,sideName,type AuthMethod,type CommanderSide,type MatchSettings,type ProviderChoice} from '../shared/settings.ts';
 import {azureSetup} from './azure-setup.ts';
+
+type ModelsStore=NonNullable<CreateModelsOptions['modelsStore']>;
+type AccountCatalog=Parameters<ModelsStore['write']>[1]&{account?:string};
+
+function catalogAccount(credential?:Credential){
+  if(credential?.type==='oauth'&&typeof credential.catalogAccount==='string')return credential.catalogAccount;
+  const secret=credential?.type==='api_key'?credential.key:credential?.refresh;
+  if(secret)return createHash('sha256').update(`${credential?.type}:${secret}`).digest('hex');
+}
+
+function accountRadiusProvider(){
+  const radius=radiusProvider();
+  const oauth=radius.auth.oauth!;
+  return {...radius,auth:{...radius.auth,oauth:{...oauth,async refresh(credential:Parameters<typeof oauth.refresh>[0],signal:AbortSignal){
+    // Refresh can rotate tokens without changing accounts.
+    return {...await oauth.refresh(credential,signal),catalogAccount:catalogAccount(credential)};
+  }}},async refreshModels(context:Parameters<NonNullable<typeof radius.refreshModels>>[0]){
+    const account=catalogAccount(context.credential);
+    await radius.refreshModels!({...context,publish(publication){
+      const persist=publication.persist;
+      const catalog:AccountCatalog|null|undefined=persist?{...persist,account}:persist;
+      return context.publish({...publication,persist:catalog});
+    }});
+  }};
+}
 
 export {configDirectory};
 export async function installationId(directory=configDirectory()){
@@ -37,18 +62,18 @@ export function companionProviders(directory=configDirectory()) {
     modify:(id,fn,opts)=>serial(async()=>{opts?.signal?.throwIfAborted();const before=await read(id),after=await fn(before);if(!after)return before;
       await writePrivate(file(id),after);return after;}),
     delete:(id,opts)=>serial(async()=>{opts?.signal?.throwIfAborted();await rm(file(id),{force:true});})};
-  const catalogs:NonNullable<CreateModelsOptions['modelsStore']>={
+  const catalogs:ModelsStore={
     async read(id,opts){
       opts?.signal?.throwIfAborted();
-      const saved=await read(id).catch(()=>undefined);
-      if(!saved)return undefined;
+      const account=catalogAccount(await read(id).catch(()=>undefined));
+      if(!account)return undefined;
       const catalog=await readPrivate(file(id,'catalog')).catch(()=>undefined);
-      return Array.isArray(catalog?.models)?catalog:undefined;
+      return catalog?.account===account&&Array.isArray(catalog.models)?catalog:undefined;
     },
-    write:(id,catalog,opts)=>serial(async()=>{
+    write:(id,catalog:AccountCatalog,opts)=>serial(async()=>{
       opts?.signal?.throwIfAborted();
-      // Ambient credentials can change outside Commander between launches.
-      if(await read(id))await writePrivate(file(id,'catalog'),catalog);
+      // Ignore a publication that completed after the signed-in account changed.
+      if(catalog.account&&catalog.account===catalogAccount(await read(id)))await writePrivate(file(id,'catalog'),catalog);
     }),
     delete:(id,opts)=>serial(async()=>{
       opts?.signal?.throwIfAborted();
@@ -56,11 +81,12 @@ export function companionProviders(directory=configDirectory()) {
     }),
   };
   const models=builtinModels({credentials,modelsStore:catalogs});
+  models.setProvider(accountRadiusProvider());
   const hasSavedCredentials=async(id:string)=>stat(file(id)).then(()=>true,()=>false);
   async function resetCatalog(id:string){
     if(id!=='radius')return;
     // Replacing Radius also cancels refreshes and restores the shipped catalog.
-    models.setProvider(radiusProvider());await catalogs.delete(id);
+    models.setProvider(accountRadiusProvider());await catalogs.delete(id);
   }
   return {models,azure:azureSetup(models,credentials),hasSavedCredentials,resetCatalog};
 }
