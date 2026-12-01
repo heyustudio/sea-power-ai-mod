@@ -22,6 +22,7 @@ internal static class CinemaFramingChecks
         tail.Start(150,false);Check(!tail.Advance(3,149),"An encounter that doesn't develop cannot pin the camera");
         Check(CinemaOutcomeHold.Near(93,20,.8f)&&!CinemaOutcomeHold.ClosingWithin(93,20,.8f)&&!CinemaOutcomeHold.ClosingWithin(93,20,2.4f),"The old floor would plant a slow torpedo more than four seconds too early");
         Check(CinemaOutcomeHold.ClosingWithin(93,20,7.5f)&&CinemaOutcomeHold.ClosingWithin(15,20,.8f)&&!CinemaOutcomeHold.ClosingWithin(15,-20,.8f),"Acquire on final approach, then plant only when the exact round is still closing");
+        Check(CinemaOutcomeHold.Passed(85,70)&&!CinemaOutcomeHold.Passed(72,70),"A miss outside the planting window can still end the chase once the round pulls away");
         var torpedo=CinemaFraming.Lens.For("torpedo-chase");
         Check(torpedo.At(0)==46&&torpedo.At(12)==46,"The underwater chase holds its wide lens through the ending");
         var reveal=CinemaFraming.Lens.For("weapon-chase-reveal");

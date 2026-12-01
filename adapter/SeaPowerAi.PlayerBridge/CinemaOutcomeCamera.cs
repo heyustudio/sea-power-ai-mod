@@ -11,7 +11,8 @@ internal sealed class CinemaOutcomeCamera
 {
     private sealed class Round {
         internal WeaponBase Weapon=null!;internal string Id="",Launcher="";
-        internal ObjectBase? Partner;internal float Gap=float.PositiveInfinity,At,Closing;internal bool Offered,TerminalOffered,Sampled,Reveal;
+        internal ObjectBase? Partner;internal float Gap=float.PositiveInfinity,At,Closing,Closest;
+        internal bool Offered,TerminalOffered,Sampled,Terminal,Reveal;
     }
     private readonly Round?[] slots=new Round?[16];private int next;
     private Round? following,planted;
@@ -28,10 +29,10 @@ internal sealed class CinemaOutcomeCamera
         renderedRay=following.Weapon.getUnityPosition()-renderedEye;}
     internal void Released(WeaponBase w){for(int i=0;i<slots.Length;i++)if(slots[i]!=null&&ReferenceEquals(slots[i]!.Weapon,w)){
         if(slots[i]==following)following=null;if(slots[i]==planted)hold.End();slots[i]=null;}}
-    internal void Remember(WeaponBase w,string id,string launcher,bool onAir,bool reveal=false){
+    internal void Remember(WeaponBase w,string id,string launcher,bool onAir,string? terminalMove=null){
         Round? r=null;foreach(var slot in slots)if(slot!=null&&ReferenceEquals(w,slot.Weapon)&&slot.Id==id){r=slot;break;}
         if(r==null){r=new Round{Weapon=w,Id=id,Launcher=launcher};if(following!=null&&slots[next]==following)next=(next+1)%slots.Length;slots[next]=r;next=(next+1)%slots.Length;}
-        if(onAir){following=r;r.Reveal=reveal;}
+        if(onAir){following=r;r.Terminal=terminalMove!=null;r.Reveal=terminalMove=="weapon-chase-reveal";r.Closest=float.PositiveInfinity;}
     }
     internal void Leave(){following=planted=renderedRound=null;hold.Clear();needsPlant=false;}
     internal void Reset(){Leave();Array.Clear(slots,0,slots.Length);next=0;nextReview=clock=0;}
@@ -65,8 +66,15 @@ internal sealed class CinemaOutcomeCamera
         return false;
     }
     internal void Review(float dt,CameraManager cam,Action<string,string,string> cue){clock+=dt;
-        if(!hold.Active&&following!=null&&Valid(following.Weapon)){
-            Sample(following);if(Near(following,.8f))Start(following,cam,false);}
+        if(!hold.Active&&following is Round current&&Valid(current.Weapon)){
+            var prior=current.Partner;Sample(current);
+            // A visible miss can turn away without ever entering the planted camera's short window.
+            if(current.Terminal){
+                if(!ReferenceEquals(prior,current.Partner))current.Closest=float.PositiveInfinity;
+                if(current.Partner!=null&&!current.Partner.IsDestroyed&&!current.Partner.IsDespawned&&!float.IsInfinity(current.Gap)){
+                    if(current.Closing>0)current.Closest=Math.Min(current.Closest,current.Gap);
+                    else if(CinemaOutcomeHold.Passed(current.Gap,current.Closest))Start(current,cam,true);}}
+            if(!hold.Active&&Near(current,.8f))Start(current,cam,false);}
         if(clock<nextReview)return;nextReview=clock+.16f;
         for(int i=0;i<slots.Length;i++){var r=slots[i];if(r==null)continue;if(!Valid(r.Weapon)){slots[i]=null;continue;}
             if(r==following||r.Offered)continue;Sample(r);

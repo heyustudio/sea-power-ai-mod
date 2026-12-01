@@ -18,7 +18,7 @@ public sealed class CinemaOutcomeHold
         if(!Active)return false;
         elapsed+=dt;
         if(!resolved){
-            if(gap>best+Math.Max(8,best*.16f))resolved=true;
+            if(Passed(gap,best))resolved=true;
             best=Math.Min(best,gap);
         }else after+=dt;
         if(resolved?after>=AfterSeconds:elapsed>=WaitSeconds)Clear();
@@ -26,4 +26,5 @@ public sealed class CinemaOutcomeHold
     }
     public static bool Near(float gap,float closingPerWallSecond,float lead)=>gap>=0&&closingPerWallSecond>0&&gap<=Math.Min(2500,Math.Max(100,closingPerWallSecond*lead));
     public static bool ClosingWithin(float gap,float closingPerWallSecond,float lead)=>gap>=0&&closingPerWallSecond>0&&gap/closingPerWallSecond<=lead;
+    public static bool Passed(float gap,float closest)=>gap>closest+Math.Max(8,closest*.16f);
 }

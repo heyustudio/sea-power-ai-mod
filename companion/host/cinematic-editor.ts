@@ -41,7 +41,7 @@ export class FilmEditor{
   preview:Standby[]=[];decision='Waiting for a picture';private nextReview?:number;private fastCuts:number[]=[];
   private collecting=false;
   private lastInsert=-Infinity;private releases=new Map<string,{kind:string;launcher:string;track?:string}>();
-  private distances=new Map<string,{target:string;gap:number}>();private outcomes=new Set<string>();private lastOutcome=-Infinity;private witnessUntil=-Infinity;
+  private distances=new Map<string,{target:string;gap:number;arrival?:number}>();private outcomes=new Set<string>();private lastOutcome=-Infinity;private witnessUntil=-Infinity;
   private passRelease?:{id:string;at:number};
   collect(work:()=>void){this.collecting=true;try{work();}finally{this.collecting=false;}}
   private missing=false;private rejected=new Map<string,number>();
@@ -148,8 +148,9 @@ export class FilmEditor{
     const profile=u?ownProfile(u):contact?contactProfile(contact):undefined;
     const kind=this.releases.get(best.action)?.kind;
     if(best.reason==='weapon-terminal'&&kind==='torpedo')return 'torpedo-chase';
-    if(best.reason==='weapon-terminal'&&this.locks.get(best.subject)===best.other&&
-      motionKeys(this.salt,motionSalt(best.action)).seed%3===0)return 'weapon-chase-reveal';
+    if(best.reason==='weapon-terminal'&&this.locks.get(best.subject)===best.other){
+      const remaining=(this.distances.get(best.subject)?.arrival??0)-now;
+      if(now-this.lastFrame<=1.5&&remaining>4.5&&remaining<=8&&motionKeys(this.salt,motionSalt(best.action)).seed%3===0)return 'weapon-chase-reveal';}
     if(best.reason==='weapon-follow'&&kind==='bomb')return 'bomb-glide';
     if(best.reason==='launch'&&(profile==='air'||profile==='helo')&&kind){
       const options:Move[]=kind==='rocket'?['firing-quarter','firing-quarter','trail']:kind==='bomb'?['release-oblique','trail','launch-wide']:['firing-quarter','tracking','launch-wide'];
@@ -316,19 +317,22 @@ export class FilmEditor{
     this.releases.set(id,{kind,launcher});if(this.releases.size>128)this.releases.delete(this.releases.keys().next().value!);}
   private refreshWeapons(s:Row,now:number,sampleAge:number){
     this.weapons.clear();
-    const contacts=new Map<string,Row>(s.contacts.map((c:Row)=>[c.track_id,c]));const ranges=new Map<string,{target:string;gap:number}>();
+    const contacts=new Map<string,Row>(s.contacts.map((c:Row)=>[c.track_id,c]));const ranges=new Map<string,{target:string;gap:number;arrival?:number}>();
     for(const w of s.own_weapons_in_flight??[]){const known=this.releases.get(w.shot_id);
       const kind=known&&known.launcher===w.launcher_id?known.kind:filmStore(w.weapon_domain,w.weapon_type);if(!kind)continue;
       this.rememberRelease(w.shot_id,w.launcher_id,kind);if(kind==='rocket')continue;this.weapons.set(w.shot_id,w);
       const c=contacts.get(w.target_track_id);if(!c||!w.position||!Number.isFinite(w.height_m)||c.details?.track_state!==1)continue;
       const altitude=Number.isFinite(c.details?.reported_height_ft)?c.details.reported_height_ft*.3048:c.details?.reported_type==='surface'?0:undefined;
       if(altitude===undefined)continue;const gap=Math.hypot(metres(w.position,reportedContactPoint(c)),w.height_m-altitude);
-      if(!Number.isFinite(gap))continue;ranges.set(w.shot_id,{target:w.target_track_id,gap});const prior=this.distances.get(w.shot_id);
+      if(!Number.isFinite(gap))continue;
+      const range:{target:string;gap:number;arrival?:number}={target:w.target_track_id,gap};ranges.set(w.shot_id,range);
+      const prior=this.distances.get(w.shot_id);
       if(!s.simulation_rate||!prior||prior.target!==w.target_track_id||gap>=prior.gap||sampleAge<=0||sampleAge>4)continue;
       // Edit from measured changes in picture separation, never future hit labels.
       const closing=(prior.gap-gap)/Math.max(.15,sampleAge);
       if(terminalStore(kind)){
-        if(gap<=closing*terminalLead)this.offer(w.shot_id,'weapon-terminal',now,undefined,w.launcher_id);
+        const remaining=gap/closing;range.arrival=now+remaining;
+        if(remaining<=terminalLead)this.offer(w.shot_id,'weapon-terminal',now,undefined,w.launcher_id);
       }else if(gap<=Math.min(2500,Math.max(100,2.4*closing)))this.offer(w.shot_id,'weapon-outcome',now,undefined,w.launcher_id);
     }
     this.distances=ranges;

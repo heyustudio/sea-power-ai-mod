@@ -357,7 +357,7 @@ internal sealed class CinemaCamera
         flybyPassed=false;separating=null;outcome.Leave();
         if(shot.Reason=="launch"&&shot.Other!=null&&departures.TryGetValue(shot.Other,out var released)&&ReferenceEquals(released.Launcher,actual)&&released.Shot!=null){
             separating=released.Shot;if(actual._taskforce==Globals._playerTaskforce&&CinemaNativeCues.Store(separating)!="rocket")outcome.Remember(separating,shot.Other,id,false);}
-        if((locked||filmRound)&&actual is WeaponBase onAir)outcome.Remember(onAir,id,shot.Other!,move!="weapon-lookback",move=="weapon-chase-reveal");
+        if((locked||filmRound)&&actual is WeaponBase onAir)outcome.Remember(onAir,id,shot.Other!,move!="weapon-lookback",terminal?move:null);
         if(CinemaFraming.IsRefuel(move))ComposeRefuel(actual);
         if(move=="weapon-lookback"&&!ValidLauncher(actual))move="weapon-profile";
         if(move=="helo-lift"&&(actual is not Helicopter||partner is not Vessel||partner==null||partner.IsDestroyed||partner.IsDespawned||

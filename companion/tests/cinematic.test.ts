@@ -239,13 +239,16 @@ test('missile waits for closing range and holds the exact round through the nati
 test('only an exact seeker lock can earn a telephoto opening on a terminal missile shot',()=>{
   const moves=new Set();
   for(let i=0;i<32;i++){
-    for(const locked of [false,true]){
+    for(const scenario of ['no lock','no range','too late','ready']){
       const e=new FilmEditor(),s=frame();s.session_id=`reveal-${i}`;e.applied(e.observe(s,0)!.id,0);
       const id='shot-71';e.detail('ship','missile-release',id,4);
-      const lock={shot:locked?id:'shot-72',launcher:'ship',kind:'missile'} as const;
+      const lock={shot:scenario==='no lock'?'shot-72':id,launcher:'ship',kind:'missile'} as const;
       assert.equal(e.weaponLocks([lock],5),undefined);
-      const chase=e.detail(id,'terminal-ready','ship',8)!;
-      if(locked)moves.add(chase.move);else assert.equal(chase.move,'weapon-chase');
+      const target=contact(),lon=scenario==='too late'?3.02:3.07;
+      const round={shot_id:id,launcher_id:'ship',weapon_type:'SAM',target_track_id:target.track_id,position:{latitude_deg:2,longitude_deg:lon+.01},height_m:10};
+      if(scenario!=='no range')s.contacts=[target];s.own_weapons_in_flight=[round];e.observe(s,6);
+      round.position.longitude_deg=lon;const chase=e.observe(s,7)??e.detail(id,'terminal-ready','ship',7)!;
+      if(scenario==='ready')moves.add(chase.move);else assert.equal(chase.move,'weapon-chase');
     }
   }
   assert.deepEqual(moves,new Set(['weapon-chase','weapon-chase-reveal']));
