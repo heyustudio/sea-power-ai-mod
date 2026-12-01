@@ -11,6 +11,7 @@
     <Reference Include="0Harmony"><HintPath>$(BepInExDir)/0Harmony.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine"><HintPath>$(GameDir)/Sea Power_Data/Managed/UnityEngine.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(GameDir)/Sea Power_Data/Managed/UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.PhysicsModule"><HintPath>$(GameDir)/Sea Power_Data/Managed/UnityEngine.PhysicsModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Unity.Entities"><HintPath>$(GameDir)/Sea Power_Data/Managed/Unity.Entities.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Unity.Collections"><HintPath>$(GameDir)/Sea Power_Data/Managed/Unity.Collections.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Seapower-Scripts"><HintPath>$(GameDir)/Sea Power_Data/Managed/Seapower-Scripts.dll</HintPath><Private>false</Private></Reference>

@@ -16,6 +16,8 @@ internal sealed class CinemaPan
     private (float X,float Y,float Along,float Cant) offset;
     private Vector3 forwardOverRange,focusOverRange;
     private Quaternion? heldView;
+    private Transform? mount;private Vector3 mountPoint,oldPosition,writtenPosition;
+    private Quaternion mountView;private bool writingPosition;
     private bool sample;private int misses;private Vector3 centre,extent,span;
     public bool Missed=>misses>=2;
     public void ResetSample(){sample=false;misses=0;}
@@ -25,16 +27,21 @@ internal sealed class CinemaPan
         world=CameraManager.Main;particles=AccessTools.Field(typeof(CameraManager),"_particleCamera")?.GetValue(cam) as Camera;
         offset=default;Camera.onPreCull+=Before;Camera.onPostRender+=After;active=true;
     }
-    public void Set((float X,float Y,float Along,float Cant) point,Vector3 unitForwardOverRange,Vector3 pairFocus=default){offset=point;forwardOverRange=unitForwardOverRange;focusOverRange=pairFocus;heldView=null;}
+    public void Set((float X,float Y,float Along,float Cant) point,Vector3 unitForwardOverRange,Vector3 pairFocus=default){offset=point;forwardOverRange=unitForwardOverRange;focusOverRange=pairFocus;heldView=null;mount=null;}
     public void BeginFixedView(CameraManager cam,Quaternion rotation){
         var angles=rotation.eulerAngles;
         cam.getCurrentCamera().setPivotAngles(Mathf.DeltaAngle(0,angles.x),angles.y);
         HoldView(rotation);
     }
     public void HoldView(Quaternion rotation){heldView=rotation;}
+    public void HoldMount(Transform actor,Vector3 point,Quaternion view){mount=actor;mountPoint=point;mountView=view;}
+    public void ClearMount(){mount=null;}
     private void Before(Camera c){
         if((c!=world&&c!=particles)||writing!=null)return;
-        if(heldView is Quaternion rotation){var tr=c.transform;original=tr.localRotation;tr.rotation=rotation;written=tr.localRotation;writing=c;}
+        if(mount!=null){var tr=c.transform;original=tr.localRotation;oldPosition=tr.localPosition;writingPosition=true;
+            tr.SetPositionAndRotation(mount.TransformPoint(mountPoint),mount.rotation*mountView);
+            written=tr.localRotation;writtenPosition=tr.localPosition;writing=c;}
+        else if(heldView is Quaternion rotation){var tr=c.transform;original=tr.localRotation;tr.rotation=rotation;written=tr.localRotation;writing=c;}
         else if(offset!=default){
         float tangent=Mathf.Tan(c.fieldOfView*Mathf.Deg2Rad*.5f);
         var tr=c.transform;var aim=tr.InverseTransformDirection(forwardOverRange*offset.Along+focusOverRange);float z=Mathf.Max(.1f,1+aim.z);
@@ -48,6 +55,9 @@ internal sealed class CinemaPan
             misses=readable?0:misses+1;}
     }
     private void After(Camera c){if(c==world)rendered(c);if(writing==c)Restore();}
-    public void Restore(){var c=writing;writing=null;if(c!=null&&c.transform.localRotation==written)c.transform.localRotation=original;}
-    public void Release(){if(!active)return;active=false;Camera.onPreCull-=Before;Camera.onPostRender-=After;Restore();world=particles=null;offset=default;heldView=null;}
+    public void Restore(){var c=writing;writing=null;if(c!=null){var tr=c.transform;
+        if(tr.localRotation==written)tr.localRotation=original;
+        if(writingPosition&&tr.localPosition==writtenPosition)tr.localPosition=oldPosition;}
+        writingPosition=false;}
+    public void Release(){if(!active)return;active=false;Camera.onPreCull-=Before;Camera.onPostRender-=After;Restore();world=particles=null;offset=default;heldView=null;mount=null;}
 }

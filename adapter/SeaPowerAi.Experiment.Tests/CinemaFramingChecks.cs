@@ -63,6 +63,23 @@ internal static class CinemaFramingChecks
         Check(quarterLaunch.Across>closeLaunch.Across&&quarterLaunch.HullMix>closeLaunch.HullMix&&quarterLaunch.Rise>closeLaunch.Rise,"A medium launcher view makes room for the hull and the plume");
         var bombStart=CinemaFraming.Tracking("bomb-glide",0,1);var bombEnd=CinemaFraming.Tracking("bomb-glide",40,1);
         Check(bombStart==bombEnd&&bombStart.Distance>2&&CinemaFraming.HoldsBearing("bomb-glide")&&CinemaFraming.Lens.For("bomb-glide").At(40)==46,"Follow one bomb at a fixed, aircraft-sized stand-off without chasing its tumble");
+        foreach(var move in new[]{"air-portrait","air-release","air-evasion"}){
+            var pose=CinemaFraming.Tracking(move,0,1,1);var lens=CinemaFraming.Lens.For(move);
+            Check(CinemaFraming.UsesSubjectLength(move)&&pose.Distance<3&&pose.Pitch>0&&lens.At(0)==lens.At(12)&&lens.Stabilized,"A stabilized close aircraft shot is scaled to its airframe and keeps one lens");}
+        foreach(var move in new[]{"air-mount-under","air-mount-aft"})for(int take=0;take<CinemaFraming.MotionVariants;take++){
+            var left=CinemaFraming.AirMount(move,-1,take);var right=CinemaFraming.AirMount(move,1,take);
+            bool station=move=="air-mount-under"?right.Y<-.19f&&right.Z<-.5f&&right.X<.10f&&right.Pitch>=16&&right.Yaw<0&&left.Yaw==-right.Yaw:Math.Abs(right.X)>.40f;
+            Check(left.X==-right.X&&station&&left.Y==right.Y&&CinemaFraming.Lens.For(move).At(0)>=78,"Mounts use a wide mirrored view, tucked beneath the aircraft or outboard for look-back");}
+        foreach(var move in new[]{"departure-right","air-landing"})for(int take=0;take<CinemaFraming.MotionVariants;take++)foreach(int side in new[]{-1,1}){
+            var pose=CinemaFraming.Tracking(move,0,side,take);var pan=CinemaFraming.ScreenPan(move,0,side,take);var lens=CinemaFraming.Lens.For(move);
+            var tangent=Math.Tan(lens.At(0)*Math.PI/360);
+            double horizon=.5+Math.Tan(pose.Pitch*Math.PI/180+Math.Atan(2*pan.Y*tangent))/(2*tangent);
+            double rise=pose.Distance*Math.Sin(pose.Pitch*Math.PI/180);
+            Check(pose.Yaw*side>0&&Math.Abs(pose.Yaw)<8&&pose.Distance<2.5&&pan.Cant==0&&pan.Along==0&&lens.Stabilized&&lens.At(0)==lens.At(10),
+                "Takeoff and landing are close aft views with a fixed, level lens");
+            Check(rise>.13&&rise<.18&&horizon>.55&&horizon<.72&&pose==CinemaFraming.Tracking(move,10,side,take),
+                "A fixed eye slightly above the pivot keeps the horizon in frame through takeoff and landing");}
+        Check(CinemaFraming.EvasionLead(0)>0&&CinemaFraming.EvasionLead(2.5f)==0,"An initial observed threat bias eases out instead of chasing the threat");
         CinemaGroupFraming.Hull Ship(float x,float z,float length=126)=>new CinemaGroupFraming.Hull(new CinemaGroupFraming.Point(x,0,z),0,length);
         var trio=new[]{Ship(0,0,156),Ship(-275,-350),Ship(310,-380)};
         Check(CinemaGroupFraming.TryFrame(trio,3,CinemaGroupFraming.Style.Ships,16/9f,1,3,out var groupShot)&&groupShot.Count==3&&groupShot.Eye.Y>30,"A close formation can fit three readable silhouettes at an elevated quarter");
@@ -125,10 +142,11 @@ internal static class CinemaFramingChecks
             }
             Check(Math.Abs(Math.Abs(winding)-4*Math.PI)<.001,"Every take makes two complete orbits");
         }
-        foreach(var move in new[]{"departure-right","landing-deck"}){
+        {
+            const string move="landing-deck";
             var start=CinemaFraming.Tracking(move,0,-1);var lens=CinemaFraming.Lens.For(move);
-            Check(CinemaFraming.IsFollowComposition(move)&&CinemaFraming.UsesSubjectLength(move)&&start.Pitch>0&&start.Pitch<8&&start.Yaw<0&&
-                (move=="departure-right"?start.Yaw>-90:start.Yaw< -90),"Deck-style views follow the aircraft from distinct, low starboard quarters");
+            Check(CinemaFraming.IsFollowComposition(move)&&CinemaFraming.UsesSubjectLength(move)&&start.Pitch>0&&start.Pitch<8&&start.Yaw< -90,
+                "The alternate deck view follows the aircraft from the starboard bow quarter");
             foreach(var t in new[]{0,2,5,30,90}){
                 var p=CinemaFraming.Tracking(move,t,-1);var pan=CinemaFraming.ScreenPan(move,t,-1,0);
                 Check(lens.Stabilized&&lens.At(t)==CinemaFraming.TelephotoFov&&p==start&&CinemaFraming.Bearing(move,350,12)==350&&pan.Cant==0,"A heading wrap or long hold must not drive the deck-style lens, pivot or horizon");
