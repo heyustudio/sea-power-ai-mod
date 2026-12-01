@@ -32,6 +32,8 @@ internal static class CinemaFramingChecks
             Check(Travel(0)==0&&Math.Abs(Travel(.01f)/(.01f*duration)-1)<.001f,"Detachment starts at the outgoing camera velocity");
             Check(Travel(1)==duration*.5f&&Travel(2)==Travel(1)&&Travel(1)-Travel(.99f)<.00001f,"The camera comes to rest without overshoot, including a shortened coast");
         }
+        Check(CinemaFraming.InsideHeldView(34,20,100,32,16/9f)&&!CinemaFraming.InsideHeldView(34,20,100,10,16/9f),"Check both subjects against the rendered lens before holding the picture");
+        Check(!CinemaFraming.InsideHeldView(42,0,100,32,16/9f)&&!CinemaFraming.InsideHeldView(0,0,-1,32,16/9f),"Reject subjects at the edge or behind the held camera");
         Check(CinemaFraming.Pass(false,20,1,1,out var ship)&&ship.Ahead>0&&ship.Across>0,"A ship sails past a camera placed ahead on one side");
         Check(CinemaFraming.Pass(true,350,1,1,out var air)&&air.Ahead>ship.Ahead&&air.Across>ship.Across,"An aircraft needs a wider angle with more lead");
         Check(CinemaFraming.Pass(true,350,1,-1,out var port)&&port.Across==-air.Across&&port.Ahead==air.Ahead,"Mirrored passes preserve their timing");

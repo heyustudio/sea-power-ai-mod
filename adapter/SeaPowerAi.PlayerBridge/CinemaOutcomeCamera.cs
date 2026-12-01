@@ -96,9 +96,13 @@ internal sealed class CinemaOutcomeCamera
     internal bool TryKeepView(WeaponBase w){
         if(!Valid(w)||w.CurrentIntendedTargetObject is not ObjectBase other||other==null)return false;
         var camera=CameraManager.Main;
-        bool InPicture(ObjectBase o){var p=camera.WorldToViewportPoint(o.getUnityPosition());return p.z>0&&p.x>.09f&&p.x<.91f&&p.y>.09f&&p.y<.91f;}
-        var range=Vector3.Distance(camera.transform.position,w.getUnityPosition());
-        return range<Utils.heightInMeterToUnity(2500)&&InPicture(w)&&InPicture(other);
+        var fix=motion.Sampled?motion.Fix:Utils.worldPositionFromUnityToLongLat(camera.transform.position,Globals._currentCenterTile);
+        if(fix.IsInvalid())return false;
+        var origin=fix.ToUnity();var inverse=Quaternion.Inverse(motion.Sampled?motion.Rotation:camera.transform.rotation);
+        var fov=motion.Sampled?motion.Fov:camera.fieldOfView;
+        bool InPicture(Vector3 ray){var p=inverse*ray;return CinemaFraming.InsideHeldView(p.x,p.y,p.z,fov,camera.aspect);}
+        var round=w.getUnityPosition()-origin;
+        return round.magnitude<Utils.heightInMeterToUnity(2500)&&InPicture(round)&&InPicture(other.getUnityPosition()-origin);
     }
     internal static bool StillNear(WeaponBase w,double rate){var gap=Gap(w,w.CurrentIntendedTargetObject);
         return gap<=Math.Min(3000,Math.Max(120,Math.Abs(w.getVelocityInKnots())*.514444*rate*3.5));}
@@ -126,7 +130,8 @@ internal sealed class CinemaOutcomeCamera
         brake.Advance(rp,dt);
         var w=planted.Weapon;float gap=planted.Gap;
         if(!hold.Resolved){if(Valid(w)){
-            gap=Gap(w,planted.Partner);var fix=w.getGeoPosition();if(!fix.IsInvalid())aim=fix;
+            gap=Gap(w,planted.Partner);
+            if(!fixedView){var fix=w.getGeoPosition();if(!fix.IsInvalid())aim=fix;}
         }else hold.End();}
         // A continuing shot keeps its outgoing orientation. Only a separate side
         // return aims from its new station as the round crosses.
