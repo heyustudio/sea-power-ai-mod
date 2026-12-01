@@ -178,6 +178,7 @@ test('gun and unguided rocket attacks use two rear views per medium side view',(
     assert.equal(e.detail('air','rocket-release','shot-71',8),undefined,'keep the same firing aircraft on screen');
     assert.equal(take(45,'rocket-release','shot-72'),'firing-quarter');
     assert.equal(take(85,'gunfire'),'air-profile');
+    assert.equal(e.detail('air','rocket-release','shot-75',88),undefined,'the broadside also covers the rest of the same pass');
     assert.equal(take(125,'rocket-release','shot-73'),'air-maneuver');
     assert.equal(take(165,'missile-release','shot-74'),'air-profile','strafing does not consume the guided launch rotation');
   }

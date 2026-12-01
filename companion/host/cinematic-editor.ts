@@ -71,9 +71,8 @@ export class FilmEditor{
     if(move==='air-mount-cockpit')this.lastCockpit=now;
     if(move==='air-maneuver')this.lastManeuver=now;
     const launchAngle=airLaunches[this.airLaunchTake];
-    const unit=this.units.get(this.shot.subject),track=this.tracks.get(this.shot.subject),profile=unit?ownProfile(unit):track?contactProfile(track):undefined;
     const strafing=strafe(this.shot.reason,this.releaseKind(this.shot.action??''));
-    if(strafing&&(profile==='air'||profile==='helo')&&(move==='air-maneuver'||move==='firing-quarter'||move==='air-profile'))this.strafeTake=(this.strafeTake+1)%3;
+    if(strafing&&(move==='air-maneuver'||move==='firing-quarter'||move==='air-profile'))this.strafeTake=(this.strafeTake+1)%3;
     if(!strafing&&this.shot.reason==='launch'&&(move===launchAngle||launchAngle==='air-maneuver'&&move==='air-release'))this.airLaunchTake=(this.airLaunchTake+1)%airLaunches.length;
     if(this.shot.move==='air-portrait'&&move==='air-portrait')this.portraitTake=(this.portraitTake+1)%4;
     if(this.proposedPassage!==undefined){this.lastAirArrival=now;if(this.proposedPassage)this.passages.set(this.proposedPassage,now);}
@@ -307,9 +306,11 @@ export class FilmEditor{
         (this.onAirMove==='fly-by'||this.onAirMove==='air-maneuver'&&['missile','rocket'].includes(this.releaseKind(b.action)??''))){
         // The release is already in frame. Retain its exact ID for later flight coverage.
         this.passRelease={id:b.other,at:now};this.candidates.delete(key);continue;}
-      if(!resolving&&sameActor&&strafe(r,this.releaseKind(b.action))&&this.onAirMove==='air-maneuver'&&age<6){this.candidates.delete(key);continue;}
       if(current?.move==='wreck'&&sameActor&&!this.missing&&(r==='sinking'||r==='loss')){this.candidates.delete(key);continue;}
-      if(!resolving&&sameActor&&this.onAirMove==='firing-quarter'&&strafe(r,this.releaseKind(b.action))){this.candidates.delete(key);continue;}
+      if(!resolving&&current&&sameActor&&strafe(r,this.releaseKind(b.action))){
+        const showingStrafe=this.onAirMove==='firing-quarter'||age<6&&(this.onAirMove==='air-maneuver'||
+          this.onAirMove==='air-profile'&&strafe(current.reason,this.releaseKind(current.action??'')));
+        if(showingStrafe){this.candidates.delete(key);continue;}}
       const handover=r==='refuel'&&current?.reason==='refuel'&&b.other!==current.other;
       if(!resolving&&sameActor&&(['station','arrival','warning','impact','reaction','ingress','jettison','deck'].includes(r)||r===current?.reason&&r!=='launch'&&!handover)){
         if(combat(r))this.liveNarrative=b.narrative;this.candidates.delete(key);continue;}

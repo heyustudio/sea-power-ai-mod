@@ -21,7 +21,7 @@ internal sealed class CinemaCamera
     private readonly CinemaPan pan;
     private static readonly AccessTools.FieldRef<RenderPosition,bool> moving=AccessTools.FieldRefAccess<RenderPosition,bool>("_isMovingToTarget");
     private static readonly AccessTools.FieldRef<WeaponBase,GeoPosition> launchFix=AccessTools.FieldRefAccess<WeaponBase,GeoPosition>("_launchPosition");
-    private readonly Dictionary<string,(WeaponBase Shot,ObjectBase Launcher,Vector3 Local,float At,double Sim)> departures=new Dictionary<string,(WeaponBase,ObjectBase,Vector3,float,double)>();
+    private readonly Dictionary<string,(WeaponBase Shot,ObjectBase Launcher,Vector3 Local,Vector3 LocalDirection,float At,double Sim)> departures=new Dictionary<string,(WeaponBase,ObjectBase,Vector3,Vector3,float,double)>();
     private Vector3 mountOffset,cutFocus;private float bombTilt,lookbackPitch,pairSpan;private string backlitFallback="wide";
     private readonly CinemaFormationCamera groupCamera=new CinemaFormationCamera();
     private readonly CinemaAirMount airMount=new CinemaAirMount();private string mountFallback="air-portrait";
@@ -56,7 +56,8 @@ internal sealed class CinemaCamera
         if(!departures.ContainsKey(id)&&departures.Count>=128){string? oldest=null;float at=float.PositiveInfinity;
             foreach(var item in departures)if(item.Value.At<at){at=item.Value.At;oldest=item.Key;}if(oldest!=null)departures.Remove(oldest);}
         var local=launcher.transform.InverseTransformPoint(launchFix(shot).ToUnity());
-        departures[id]=(shot,launcher,local,Time.unscaledTime,GameTime.missionElapsedTime);Detail(kind+"-release",actor,id);
+        var localDirection=kind=="rocket"?launcher.transform.InverseTransformDirection(shot.transform.forward):Vector3.zero;
+        departures[id]=(shot,launcher,local,localDirection,Time.unscaledTime,GameTime.missionElapsedTime);Detail(kind+"-release",actor,id);
         if(launcher._taskforce==Globals._playerTaskforce)RememberApproach(shot,id,actor);
         return id;
     }
@@ -405,14 +406,14 @@ internal sealed class CinemaCamera
             if(actual is Helicopter&&partner is Vessel deck&&Filmable(deck)&&
                Vector3.Distance(actual.getUnityPosition(),deck.getUnityPosition())<=Utils.heightInMeterToUnity(Mathf.Max(40,deck._obp?._length??0)))cutHeading=TravelYaw(deck);
             else move="tracking";}
-        flybyPassed=false;outcome.Leave();WeaponBase? rocket=null;
+        flybyPassed=false;outcome.Leave();WeaponBase? rocket=null;var rocketDirection=Vector3.zero;
         if(shot.Reason=="launch"&&shot.Other!=null&&departures.TryGetValue(shot.Other,out var released)&&ReferenceEquals(released.Launcher,actual)&&released.Shot!=null){
-            if(CinemaNativeCues.Store(released.Shot)=="rocket")rocket=released.Shot;
+            if(CinemaNativeCues.Store(released.Shot)=="rocket"){rocket=released.Shot;rocketDirection=released.LocalDirection;}
             if(move=="release-oblique"&&Filmable(released.Shot))
                 cutFocus=Vector3.ClampMagnitude((released.Shot.getUnityPosition()-actual.getUnityPosition())*.32f,panLength*.8f);
             if(actual._taskforce==Globals._playerTaskforce&&rocket==null)outcome.Remember(released.Shot,shot.Other,id,false);}
         if(move=="firing-quarter"||move=="air-maneuver"&&(shot.Reason=="gunfire"||rocket!=null))
-            ComposeFiringAim(actual,scene,shot.Reason=="gunfire"?shot.Other:null,rocket);
+            ComposeFiringAim(actual,scene,shot.Reason=="gunfire"?shot.Other:null,rocket,rocketDirection);
         if((locked||filmRound)&&actual is WeaponBase onAir)outcome.Remember(onAir,id,shot.Other!,move!="weapon-lookback",terminal);
         if(move=="sub-silhouette"){if(actual is not Submarine||now<nextBacklight||!TryLight(actual,true,out lightBearing))move="orbit";}
         else if(!CinemaFraming.IsFormationShot(move)&&now>=nextBacklight&&keys.Path==1&&(shot.Reason is "opening" or "roster" or "arrival")&&shot.Secondary==null&&
@@ -443,14 +444,15 @@ internal sealed class CinemaCamera
         if(Math.Abs(across)>panLength)direction=across>0?-1:1;
         cutFocus=ray.normalized;
     }
-    private void ComposeFiringAim(ObjectBase actor,long scene,string? targetId,WeaponBase? rocket){
+    private void ComposeFiringAim(ObjectBase actor,long scene,string? targetId,WeaponBase? rocket,Vector3 rocketDirection){
         var recipient=rocket!=null?FilmTarget(rocket):null;
         if(recipient==null&&targetId!=null){var admitted=source.CameraSubject(scene,targetId);
             recipient=admitted as ObjectBase;
             if(admitted is Vehicle plot&&Filmable(plot.BaseObject)&&ReferenceEquals(plot.BaseObject.GetMapVehicle(Globals._playerTaskforce),plot))recipient=plot.BaseObject;}
         var ray=Filmable(recipient)?recipient!.getUnityPosition()-actor.getUnityPosition():Vector3.zero;
         var forward=Quaternion.Euler(0,TravelYaw(actor),0)*Vector3.forward;
-        if(Vector3.Dot(ray,forward)<panLength*.5f)ray=rocket!=null?rocket.transform.forward:DischargeRay(actor);
+        if(Vector3.Dot(ray,forward)<panLength*.5f)
+            ray=rocketDirection.sqrMagnitude>.0001f?actor.transform.TransformDirection(rocketDirection):DischargeRay(actor);
         var heading=Mathf.Atan2(ray.x,ray.z)*Mathf.Rad2Deg;
         var pitch=Mathf.Atan2(ray.y,Mathf.Sqrt(ray.x*ray.x+ray.z*ray.z))*Mathf.Rad2Deg;
         firingAim=(Mathf.Clamp(Mathf.DeltaAngle(TravelYaw(actor),heading),-CinemaFraming.FiringYawLimit,CinemaFraming.FiringYawLimit),
