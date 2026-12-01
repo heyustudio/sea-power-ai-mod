@@ -1,5 +1,6 @@
 import type {FilmBeat} from '../shared/cinematic.ts';
 import type {Row} from '../shared/replay.ts';
+import {reportedContactPoint} from './contacts.ts';
 
 // Counts of shells, missiles or duplicate reports aren't votes.
 export const importance:Record<FilmBeat,number>={opening:12,reframe:12,roster:10,arrival:22,station:28,deck:31,ingress:36,identification:42,reveal:45,mast:44,surface:48,refuel:51,buoy:50,approach:54,takeoff:56,'run-in':55,jettison:50,'weapon-follow':64,'weapon-lock':66,'weapon-terminal':104,'weapon-outcome':94,'bomb-drop':96,warning:65,'under-fire':76,gunfire:70,launch:74,intercept:82,impact:79,reaction:75,damage:86,loss:90,sinking:89};
@@ -7,6 +8,14 @@ export const combat=(r:FilmBeat)=>['run-in','launch','bomb-drop','weapon-follow'
 export const lifetime=(r:FilmBeat)=>r==='damage'?12:r==='warning'||r==='ingress'?8:r==='loss'?3:r==='reframe'?2:combat(r)?3:5;
 export function metres(a?:Row,b?:Row){if(!a||!b)return Infinity;const lat=(a.latitude_deg+b.latitude_deg)*Math.PI/360;
   return 111195*Math.hypot(a.latitude_deg-b.latitude_deg,((a.longitude_deg-b.longitude_deg+540)%360-180)*Math.cos(lat));}
+export function reportedWeaponGap(weapon:Row,contact?:Row){
+  if(contact?.details?.track_state!==1||!Number.isFinite(weapon.height_m))return Infinity;
+  const horizontal=metres(weapon.position,reportedContactPoint(contact)),feet=contact.details.reported_height_ft;
+  if(Number.isFinite(feet))return Math.hypot(horizontal,weapon.height_m-feet*.3048);
+  if(contact.details.reported_type==='surface')return Math.hypot(horizontal,weapon.height_m);
+  // Land plots can give horizontal closure without reporting the terrain altitude.
+  return contact.details.reported_type==='land'?horizontal:Infinity;
+}
 type Context={actor:string;group?:string;point?:Row;air:boolean};
 type Story={id:string;family:string;at:number;actors:Set<string>;groups:Set<string>;point?:Row};
 export class StoryDesk{

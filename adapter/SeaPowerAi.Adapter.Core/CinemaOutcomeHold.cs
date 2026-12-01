@@ -26,5 +26,8 @@ public sealed class CinemaOutcomeHold
     }
     public static bool Near(float gap,float closingPerWallSecond,float lead)=>gap>=0&&closingPerWallSecond>0&&gap<=Math.Min(2500,Math.Max(100,closingPerWallSecond*lead));
     public static bool ClosingWithin(float gap,float closingPerWallSecond,float lead)=>gap>=0&&closingPerWallSecond>0&&gap/closingPerWallSecond<=lead;
+    // The terrain can meet a descending round before it reaches the centre of a land object.
+    public static bool GroundCrossingWithin(float targetGap,float clearance,float terrainClosing,float lead)=>
+        targetGap>=0&&targetGap<=2500&&ClosingWithin(clearance,terrainClosing,lead);
     public static bool Passed(float gap,float closest)=>gap>closest+Math.Max(8,closest*.16f);
 }

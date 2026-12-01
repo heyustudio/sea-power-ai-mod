@@ -8,7 +8,7 @@ public static class CinemaFraming
     private static float Clamp(float v,float min,float max)=>Math.Max(min,Math.Min(max,v));
     private static float Ease(float t){t=Clamp(t,0,1);return t*t*(3-2*t);}
 
-    public const float TelephotoFov=10, AirPanResponse=.035f, AirPanSpeed=90, AirPitchSpeed=65, AirPanAcceleration=450;
+    public const float TelephotoFov=10, AirAimResponse=.025f, AirAimLag=.12f, AirPanResponse=.035f, AirPanSpeed=90, AirPitchSpeed=65, AirPanAcceleration=450;
     // The tripod carries angular velocity between render frames. Both catching up and
     // braking use the same speed/acceleration budget; never snap to a departing aircraft.
     public struct FlybyPan {
@@ -23,6 +23,24 @@ public static class CinemaFraming
             float dy=y-yawRate,dp=p-pitchRate;double change=Math.Sqrt(dy*dy+dp*dp);
             float mix=change>0?(float)Math.Min(1,AirPanAcceleration*dt/change):1;
             yawRate+=dy*mix;pitchRate+=dp*mix;return (yawRate*dt,pitchRate*dt);
+        }
+    }
+    // The tripod owns its angles; never feed rendered shake or the stock pivot back
+    // into the controller. Filter short steps in the sampled aircraft bearing first.
+    public struct FlybyHead {
+        private FlybyPan pan;
+        private bool acquired;
+        private float yaw,pitch,aimYaw,aimPitch;
+        private static float Wrap(float angle)=>(float)(angle-360*Math.Floor((angle+180)/360));
+        public (float Yaw,float Pitch) Track(float targetYaw,float targetPitch,float dt){
+            if(!acquired){acquired=true;yaw=aimYaw=Wrap(targetYaw);pitch=aimPitch=targetPitch;return (yaw,pitch);}
+            if(!(dt>0))return (yaw,pitch);
+            // Filter fine steps without letting the filter itself lag a fast crossing out of frame.
+            float decay=(float)Math.Exp(-dt/AirAimResponse);
+            aimYaw=Wrap(targetYaw-Clamp(Wrap(targetYaw-aimYaw)*decay,-AirAimLag,AirAimLag));
+            aimPitch=targetPitch-Clamp((targetPitch-aimPitch)*decay,-AirAimLag,AirAimLag);
+            var step=pan.Step(Wrap(aimYaw-yaw),aimPitch-pitch,dt);
+            yaw=Wrap(yaw+step.Yaw);pitch+=step.Pitch;return (yaw,pitch);
         }
     }
     public static bool Pass(bool air,float knots,double rate,int side,out (float Ahead,float Across,float LookAhead) frame,float aircraftLengthM=0)
@@ -47,6 +65,7 @@ public static class CinemaFraming
         float drift=Ease(seconds/11);
         return ((side<0?-1:1)*(32+16*drift),9+4*drift,1.52f+.42f*drift);
     }
+    public static (float Yaw,float Pitch,float Distance) WideEye(int side)=>((side<0?-1:1)*105f,17f,2.8f);
 
     // Ship-local offsets in hull lengths, camera planted once; only the point of interest moves.
     // Positive direction means looking to starboard (observer on the port side), like Follow yaw.
@@ -64,9 +83,10 @@ public static class CinemaFraming
     // edge sells the mount without requiring a pylon or a cockpit attachment point.
     public static (float X,float Y,float Z,float Yaw,float Pitch) AirMount(string move,int side,int take){
         float s=side<0?-1:1,trim=(take&3)*.016f;
+        // Look less far inboard so the fuselage stays at the edge of the wide frame.
+        if(move=="air-mount-aft")return (s*(.73f+trim),.045f,.32f,180+s*12f,12);
         // Look forward from below and aft so more of the underside frames the top edge.
-        return move=="air-mount-aft"?(s*(.47f+trim),.045f,.32f,180+s*24f,12):
-            (s*(.05f+trim*.5f),-.22f,-.64f,-s*16f,18);
+        return (s*(.05f+trim*.5f),-.275f,-.64f,-s*16f,15);
     }
     public static float EvasionLead(float seconds)=>.28f*(1-Ease(seconds/2.5f));
     public const float ShipFormationFov=18,ShipLineFov=6,FlightQuarterFov=7;
@@ -114,10 +134,10 @@ public static class CinemaFraming
         if(move=="air-release")return (sign*.11f,.125f,.13f,0);
         if(IsRunwayChase(move))return (sign*.035f,.055f,0,0);
         if(move=="air-evasion")return (sign*.095f,-.035f,.09f,0);
-        if(move=="air-portrait")return (sign*(.063f+.023f*sweep),-.03f+.018f*(1-sweep*sweep),.04f,0);
+        if(move=="air-portrait")return (sign*(path==0?.015f+.01f*sweep:.063f+.023f*sweep),-.03f+.018f*(1-sweep*sweep),path==0?0:.04f,0);
         if(IsRefuel(move))return (sign*.02f*sweep,-.018f,0,0);
         if(IsLightShot(move))return (sign*.055f,-.025f,0,0);
-        float scale=move switch{"weapon-pass"=>.27f,"approach-left"=>.45f,"overhead" or "underside"=>.15f,"pair"=>.28f,"fly-by" or "pass"=>.20f,"hull-close" or "deck-rake"=>.31f,"sail-by" or "wide"=>.42f,"bow-escort"=>.53f,"waterline" or "push"=>.70f,_=>1f};
+        float scale=move switch{"weapon-pass"=>.27f,"approach-left"=>.45f,"overhead" or "underside"=>.15f,"pair"=>.28f,"fly-by" or "pass"=>.20f,"hull-close" or "deck-rake"=>.31f,"sail-by" or "wide"=>.42f,"bow-escort" or "wingman"=>.53f,"waterline" or "push"=>.70f,_=>1f};
         // Keep a little headroom even while crossing screen centre. Tilt the track diagonally
         // and give the horizon a small, slowly changing cant (degrees), not a roll oscillation.
         float arc=1-sweep*sweep; // Secondary axis bows through the interior of the sweep.
@@ -191,9 +211,9 @@ public static class CinemaFraming
         return ship?.70*Math.Sin(4*phase+offset)+.30*Math.Sin(3*phase-offset):.74*Math.Sin(2*phase+offset)+.26*Math.Sin(phase-offset);
     }
     private static (float Yaw,float Pitch,float Distance) Platform(bool ship,float t,int sign,int take){
-        float ahead=ship?2.45f:-8f,up=(ship?.035f:.35f)+(float)Swell(t,take,ship)*(ship?.006f:.22f);
+        float ahead=ship?2.45f:-2.12f,up=(ship?.035f:.14f)+(float)Swell(t,take,ship)*(ship?.006f:.045f);
         float slide=Ease(t/(14+2*(take&3)));if((take&2)!=0)slide=1-slide;
-        float across=(ship?1.1f:2.8f)+(ship?.9f:1.5f)*slide;
+        float across=(ship?1.1f:.94f)+(ship?.9f:.43f)*slide;
         var horizontal=Math.Sqrt(ahead*ahead+across*across);
         return (sign*(float)(Math.Atan2(across,-ahead)*180/Math.PI),(float)(Math.Atan2(up,horizontal)*180/Math.PI),(float)Math.Sqrt(horizontal*horizontal+up*up));
     }
@@ -222,7 +242,12 @@ public static class CinemaFraming
         if(IsAirFollow(move)){
             int cut=take&3;float ease=Ease(seconds/12),s=side<0?-1:1;
             return move switch{
-                "air-portrait"=>(s*(114+cut*9+5*ease),cut<2?19+cut*9:37+(cut-2)*9,2.05f+.10f*cut),
+                "air-portrait"=>cut switch{
+                    0=>(s*(4f+3*ease),2.1f+ease,2.12f), // nearly centered, low astern
+                    1=>(s*(86f-6*ease),3f+2*ease,2.32f), // shallow broadside
+                    2=>(s*(33f+8*ease),7f+2*ease,2.18f), // rear quarter
+                    _=>(s*(135f+6*ease),17f+4*ease,2.30f) // higher front quarter
+                },
                 "air-release"=>(s*(54+cut*5+4*ease),8+cut*2,2.25f+.08f*cut),
                 _=>(s*(78+cut*10+6*ease),9+cut*2,2.35f+.08f*cut)
             };}
@@ -240,7 +265,7 @@ public static class CinemaFraming
             "weapon-profile"=>(sign*(72+10*drift),12f,2.9f),
             // A moving pass: the subject overtakes the observation point; finish in a trailing station.
             "weapon-pass"=>(sign*(128-114*Ease(seconds/7)),5+2*drift,2.45f-.65f*(float)Math.Sin(Math.PI*Ease(seconds/7))),
-            "approach-left"=>(17+4*drift,5.5f+drift,5.8f),
+            "approach-left"=>(17+4*drift,5.5f+drift,3.8f),
             "launch-wide"=>(sign*99f,7f,2.2f),
             _=>throw new ArgumentOutOfRangeException(nameof(move))
         };
@@ -274,7 +299,7 @@ public static class CinemaFraming
         private Lens(float start,float end,float delay=0,float duration=0,bool stabilized=false){this.start=start;this.end=end;this.delay=delay;this.duration=duration;Stabilized=stabilized;
             from=1/Math.Tan(start*Math.PI/360);to=1/Math.Tan(end*Math.PI/360);}
         public static Lens For(string move,float passSeconds=4)=>move switch {
-            "bow-escort"=>new Lens(10,10,stabilized:true), "wingman"=>new Lens(12,12,stabilized:true),
+            "bow-escort"=>new Lens(10,10,stabilized:true), "wingman"=>new Lens(26,26,stabilized:true),
             "ship-formation"=>new Lens(ShipFormationFov,ShipFormationFov,stabilized:true),
             "ship-line"=>new Lens(ShipLineFov,ShipLineFov,stabilized:true),
             "flight-quarter"=>new Lens(FlightQuarterFov,FlightQuarterFov,stabilized:true),
@@ -289,7 +314,8 @@ public static class CinemaFraming
             "launch-close"=>new Lens(44,44),"launch-quarter"=>new Lens(39,39),"weapon-lookback"=>new Lens(37,37,stabilized:true),"helo-lift"=>new Lens(22,22,stabilized:true),
             "firing-quarter"=>new Lens(18,18,stabilized:true),"release-oblique"=>new Lens(32,32),"bomb-glide"=>new Lens(46,46,stabilized:true),"outcome-wide"=>new Lens(46,46),
             "bow"=>new Lens(50,35,1,7),
-            "fly-by" or "pass"=>new Lens(TelephotoFov,TelephotoFov), "sail-by"=>new Lens(48,58,.5f,Clamp(passSeconds-.5f,2,16)),
+            "fly-by"=>new Lens(TelephotoFov,TelephotoFov,stabilized:true), "pass"=>new Lens(TelephotoFov,TelephotoFov),
+            "sail-by"=>new Lens(48,58,.5f,Clamp(passSeconds-.5f,2,16)),
             "tracking"=>new Lens(34,34), "trail"=>new Lens(38,46,2,7), "weapon-profile"=>new Lens(36,36),
             "weapon-chase-tele"=>new Lens(TelephotoFov,TelephotoFov,stabilized:true), "weapon-chase"=>new Lens(ActionChaseFov,ActionChaseFov,stabilized:true), "weapon-pass"=>new Lens(42,32,2,5),
             "weapon-chase-reveal"=>new Lens(TelephotoFov,ActionChaseFov,.8f,2,stabilized:true),
@@ -310,12 +336,4 @@ public static class CinemaFraming
     public static float ShakeGain(float verticalFov)=>verticalFov>=40?1f:
         (float)(Math.Tan(Math.Max(0,verticalFov)*Math.PI/360)/Math.Tan(40*Math.PI/360));
 
-    // Short angular buffeting for the actual near field of a planted air pass. Absolute offsets in
-    // degrees: never integrate a tremor, and never feed the simulation random-number generator.
-    public static (float Pitch,float Yaw) FlybyShake(float distanceNm,float knots,float t,float gain)
-    {
-        if(!(distanceNm>=0&&distanceNm<.45f&&knots>100&&t>0&&t<10))return default;
-        float strength=gain*Ease((.45f-distanceNm)/.29f)*Ease((knots-100)/300)*Ease(t/.45f)*Ease((10-t)/1.5f);
-        return (strength*(float)(.26*Math.Sin(21*t)+.12*Math.Sin(33*t)),strength*(float)(.20*Math.Sin(16*t)+.08*Math.Sin(30*t)));
-    }
 }

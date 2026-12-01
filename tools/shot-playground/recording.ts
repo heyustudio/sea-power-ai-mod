@@ -1,6 +1,5 @@
 import {FilmEditor} from '../../companion/host/cinematic-editor.ts';
-import {metres} from '../../companion/host/cinematic-desk.ts';
-import {reportedContactPoint} from '../../companion/host/contacts.ts';
+import {metres,reportedWeaponGap} from '../../companion/host/cinematic-desk.ts';
 import {at,snapshotPlot,type Row} from '../../companion/shared/replay.ts';
 import {filmStore,holdThroughCrossing,type CinemaShot,type Standby} from '../../companion/shared/cinematic.ts';
 import type {Domain} from '../../companion/shared/ntds.ts';
@@ -99,10 +98,7 @@ export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promi
           if(plane)cut.dropStart={at:time,from:{...a,lat:plane.lat,lon:plane.lon,height:plane.height??a.height,heading:plane.heading??a.heading},first:a};}}
       if(a)cut.lastFix=a;
       const contact=w?.target_track_id&&s.contacts.find((c:Row)=>c.track_id===w.target_track_id&&c.details?.track_state===1);
-      let gap=Infinity,passed=false,near=false;
-      if(contact&&Number.isFinite(w.height_m)){
-        const height=finite(contact.details?.reported_height_ft),surface=contact.details?.reported_type==='surface';
-        if(height!==undefined||surface)gap=Math.hypot(metres(w.position,reportedContactPoint(contact)),w.height_m-(height??0)*.3048);}
+       const gap=w?reportedWeaponGap(w,contact||undefined):Infinity;let passed=false,near=false;
       if(approach&&approach.target!==w?.target_track_id){approach.target=w?.target_track_id;approach.bestGap=approach.gap=Infinity;}
       const sample=witness??approach;
       if(sample&&Number.isFinite(gap)){
