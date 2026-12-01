@@ -28,6 +28,10 @@ test('flight-quarter fits a three-jet echelon from the leader end and rejects un
   const station=groupStation(echelon,'flight',7,16/9,1,1)!;
   assert.equal(station.count,3);assert.ok(station.eye.x<0);
   assert.equal(groupStation([echelon[0],jet(17000,0,8500)],'flight',7,16/9,1,1),undefined);
+  const obscured=jet(0,0,0); // Nearest wingmate crossed behind the lead before acquisition.
+  assert.equal(groupStation([echelon[0],obscured],'flight',7,16/9,1,1),undefined);
+  assert.deepEqual(groupStation([echelon[0],obscured,echelon[1]],'flight',7,16/9,1,1),
+    groupStation(echelon.slice(0,2),'flight',7,16/9,1,1));
 });
 async function* rows(values:unknown[]){for(const v of values)yield JSON.stringify(v);}
 test('close flyby lags through a heading wrap, recovers, and seeks to the same pan regardless of browser FPS',()=>{

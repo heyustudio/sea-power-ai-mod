@@ -40,13 +40,20 @@ internal sealed class CinemaFormationCamera
         if(first!=null&&first!=leader&&Member(first,leader)){members[count]=first;hulls[count++]=Hull(first,origin);}
         if(second!=null&&second!=leader&&second!=first&&Member(second,leader)){members[count]=second;hulls[count++]=Hull(second,origin);}
         var aspect=CameraManager.Main.aspect;
-        for(int n=style==Groups.Style.ShipLine?Math.Min(count,2):count;n>=2;n--)for(int mirror=0;mirror<2;mirror++){
-            side=mirror==0?direction:-direction;
-            if(!Groups.TryFrame(hulls,n,style,aspect,side,take,out station)||
-               !SafeEye(origin+Unity(station.Eye),out var fix))continue;
-            CinemaEyeMotion.PlaceFree(cam,rp,fix,true);
-            Look(cam,Unity(station.Aim-station.Eye));nextCheck=.9f;misses=0;return true;
+        bool Place(int n){
+            for(int mirror=0;mirror<2;mirror++){
+                side=mirror==0?direction:-direction;
+                if(!Groups.TryFrame(hulls,n,style,aspect,side,take,out station)||
+                   !SafeEye(origin+Unity(station.Eye),out var fix))continue;
+                CinemaEyeMotion.PlaceFree(cam,rp,fix,true);
+                Look(cam,Unity(station.Aim-station.Eye));nextCheck=.9f;misses=0;return true;
+            }
+            return false;
         }
+        for(int n=style==Groups.Style.ShipLine?Math.Min(count,2):count;n>=2;n--)if(Place(n))return true;
+        if(style==Groups.Style.Flight&&count==3){
+            // The nearest wingmate can occlude the lead or fall outside the best station.
+            members[1]=members[2];hulls[1]=hulls[2];return Place(2);}
         return false;
     }
 

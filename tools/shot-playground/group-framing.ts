@@ -54,7 +54,11 @@ function frame(hulls:Hull[],style:Style,fov:number,aspect:number,side:number,tak
 
 export function groupStation(hulls:Hull[],style:Style,fov:number,aspect:number,side:number,take:number,minEyeY=-Infinity){
   if(!(aspect>=.5&&aspect<=4))return;
+  const place=(group:Hull[])=>{
+    for(const direction of [side,-side]){const result=frame(group,style,fov,aspect,direction,take);if(result&&result.eye.y>=minEyeY)return result;}
+  };
   for(let n=Math.min(hulls.length,style==='line'?2:3);n>=2;n--){const group=hulls.slice(0,n);
-    for(const direction of [side,-side]){const result=frame(group,style,fov,aspect,direction,take);if(result&&result.eye.y>=minEyeY)return result;}}
+    const result=place(group);if(result)return result;}
+  if(style==='flight'&&hulls.length>=3)return place([hulls[0],hulls[2]]);
 }
 export function groupSlide(seconds:number){const t=Math.max(0,Math.min(1,seconds/18));return t*t*(3-2*t);}
