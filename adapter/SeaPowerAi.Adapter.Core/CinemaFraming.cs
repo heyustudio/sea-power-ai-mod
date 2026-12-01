@@ -161,6 +161,14 @@ public static class CinemaFraming
         return ((float)(Math.Atan2(x,vertical*Math.Cos(a))/rad),Clamp((float)((-a-Math.Atan(y))/rad),-70,70));
     }
     public static float MotionTime(float t)=>t<MotionLead?t:MotionLead+(t-MotionLead)%MotionPeriod;
+    // At 7° a fraction of a degree is enough. Two slow rhythms make small optical
+    // corrections without translating the eye or reacting to formation members.
+    public static (float Yaw,float Pitch) FlightQuarterSway(float t,int take){
+        double phase=(t%MotionPeriod)*2*Math.PI/MotionPeriod,offset=(take&3)*1.7;
+        float fade=Ease(t/1.6f);
+        return (fade*(float)(.16*Math.Sin(3*phase+offset)+.06*Math.Sin(2*phase-.7*offset)),
+            fade*(float)(.085*Math.Sin(4*phase+.5*offset+.8)+.035*Math.Sin(2*phase+offset)));
+    }
     public const float PairReach=12, PairStandoff=2.6f;
     public static float PairDistance(float baseline,float span,float multiplier)=>Math.Max(baseline*multiplier,span<baseline*PairReach?PairStandoff*span:0);
     private static double Swell(float t,int take,bool ship){

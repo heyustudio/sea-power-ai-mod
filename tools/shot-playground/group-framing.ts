@@ -4,7 +4,7 @@ import {Vector3} from 'three';
 export type Hull={centre:Vector3;heading:number;length:number;air?:boolean};
 type Style='ships'|'line'|'flight';
 type Box={l:number;r:number;b:number;t:number};
-export type GroupStation={eye:Vector3;aim:Vector3;drift:number;count:number;side:number};
+export type GroupStation={eye:Vector3;aim:Vector3;count:number};
 const up=new Vector3(0,1,0),rad=Math.PI/180;
 const bearing=(a:number)=>new Vector3(Math.sin(a*rad),0,-Math.cos(a*rad));
 const size=({l,r,b,t}:Box)=>Math.max(r-l,t-b)*.5;
@@ -46,7 +46,7 @@ function frame(hulls:Hull[],style:Style,fov:number,aspect:number,side:number,tak
         line?Math.abs(a-(take+2))*.005+Math.abs(h-(take&1))*.012:Math.abs(h-take)*.016+(Math.floor(a/12)===(take>>1)?0:.012);
       const span=line?Math.max(boxes[0].r,boxes[1].r)-Math.min(boxes[0].l,boxes[1].l):0;
       const score=Math.min(...sizes)*1.6+sizes.reduce((a,b)=>a+b)*.27+sizes[0]*.22-prefer-span*.18;
-      if(score>high){high=score;best={eye,aim,drift:Math.min(range*.012,largest*.22),count:hulls.length,side};}
+      if(score>high){high=score;best={eye,aim,count:hulls.length};}
       break;
     }}
   return best;
@@ -61,4 +61,3 @@ export function groupStation(hulls:Hull[],style:Style,fov:number,aspect:number,s
     const result=place(group);if(result)return result;}
   if(style==='flight'&&hulls.length>=3)return place([hulls[0],hulls[2]]);
 }
-export function groupSlide(seconds:number){const t=Math.max(0,Math.min(1,seconds/18));return t*t*(3-2*t);}

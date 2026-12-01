@@ -7,14 +7,14 @@ import {elevationFits,type Profile} from '../../companion/host/cinematic-framing
 type Domain=Actor['domain'];
 import type {CinemaShot,MotionKeys} from '../../companion/shared/cinematic.ts';
 import {brakingEye,type BrakeCurve} from './planted-eye.ts';
-import {groupStation,groupSlide,type GroupStation} from './group-framing.ts';
+import {groupStation,type GroupStation} from './group-framing.ts';
 import {isFormationShot,isShipGroup} from '../../companion/shared/cinematic.ts';
 
 export type Move=CinemaShot['move']|'aftermath';
 type Pass={placement:Record<string,number[]>;lenses:number[][]};
 type Detail={Ahead:number;Across:number;Height:number;LookHeight:number;aim:number[]};
 type LaunchDetail={Across:number;Ahead:number;Rise:number;headroom:number[];mix:number[]};
-export type Curves={step:number;flybyPan:PanLimits;poses:Partial<Record<Move,number[][][]>>;pans:Partial<Record<Move,number[][][][]>>;holdBearing:Move[];cantLimit:Record<Move,number>;motionLead:number;motionPeriod:number;actionChase:{maxLengths:number;x:number;y:number;waterClearance:number};brake:BrakeCurve;bombGuide:{yawLead:number;pitchLimit:number};launchDetails:Partial<Record<Move,LaunchDetail[]>>;torpedoLead:number;pairReach:number;pairStandoff:number;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;shakeGain:number[];lengthScaled:Move[];detailTravel:number;detailClearance:number};
+export type Curves={step:number;flybyPan:PanLimits;poses:Partial<Record<Move,number[][][]>>;pans:Partial<Record<Move,number[][][][]>>;flightSway:number[][][];holdBearing:Move[];cantLimit:Record<Move,number>;motionLead:number;motionPeriod:number;actionChase:{maxLengths:number;x:number;y:number;waterClearance:number};brake:BrakeCurve;bombGuide:{yawLead:number;pitchLimit:number};launchDetails:Partial<Record<Move,LaunchDetail[]>>;torpedoLead:number;pairReach:number;pairStandoff:number;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;shakeGain:number[];lengthScaled:Move[];detailTravel:number;detailClearance:number};
 export type Tuning={side:number;distance:number;zoom:number;elevation:number;shake:boolean};
 const size:Record<Domain,number>={surface:126,aircraft:15,helicopter:20,submarine:74,land:68,missile:4.5,torpedo:5,bomb:3,unknown:8};
 // Rendering proxies are not the actual hulls. Give full-size flight decks honest scale.
@@ -39,7 +39,8 @@ export class Stage{
   private sea:T.Mesh;private paths:T.LineSegments;private curve:Curves;private fleet=new Map<string,T.Mesh>();
   private readonly impactMarker=new T.Mesh(new T.SphereGeometry(5,12,8),new T.MeshBasicMaterial({color:0xffbb60,wireframe:true,depthTest:false}));
   private geo=new Map<Domain,T.BufferGeometry>();private loaded=new Set<Domain>();private actors=new T.MeshStandardMaterial({color:0xaebdc4,roughness:.75});private estimate=new T.MeshStandardMaterial({color:0xdba572});
-  constructor(canvas:HTMLCanvasElement,curves:Curves,private redraw:()=>void){this.curve=curves;this.renderer=new T.WebGLRenderer({canvas,antialias:true});this.renderer.setPixelRatio(Math.min(2,devicePixelRatio));
+  private redraw:()=>void;
+  constructor(canvas:HTMLCanvasElement,curves:Curves,redraw:()=>void){this.redraw=redraw;this.curve=curves;this.renderer=new T.WebGLRenderer({canvas,antialias:true});this.renderer.setPixelRatio(Math.min(2,devicePixelRatio));
     this.world.background=new T.Color(0x99b9ce);this.world.fog=new T.FogExp2(0xa7c4cd,.000038);
     this.impactMarker.visible=false;this.impactMarker.renderOrder=1;this.world.add(this.impactMarker);
     this.world.add(new T.HemisphereLight(0xf2f6fc,0x507076,2));const sun=new T.DirectionalLight(0xffe7c3,2.2);sun.position.set(-2,3,-1);this.world.add(sun);
@@ -63,7 +64,7 @@ export class Stage{
     g.translate(-(box.min.x+box.max.x)/2,0,-(box.max.z+box.min.z)/2);g.scale(k,k,k);g.computeVertexNormals();this.geo.set(d,g);this.loaded.add(d);for(const p of parts)p.dispose();this.redraw();
   }catch{/* The procedural proxy remains available offline. */}}
   clear(){for(const mesh of this.fleet.values())this.world.remove(mesh);this.fleet.clear();this.paths.visible=false;this.impactMarker.visible=false;this.renderer.render(this.world,this.camera);}
-  draw(scene:Scene,frame:ReturnType<typeof sample>,target:Actor,anchor:Actor,move:Move,side:number,t:number,start:number,rate:number,startKnots:number,partner:Actor|undefined,knobs:Tuning,keys:MotionKeys,flight?:Cut,formation:readonly string[]=[]){
+  draw(scene:Scene,frame:ReturnType<typeof sample>,target:Actor,anchor:Actor,move:Move,side:number,t:number,start:number,rate:number,startKnots:number,partnerId:string|undefined,knobs:Tuning,keys:MotionKeys,flight?:Cut,formation:readonly string[]=[]){
     const group=isShipGroup(move)&&target.domain==='surface';
     const seen=new Set<string>();for(const a of frame.actors){const p=local(a,target);if(p.length()>90000)continue;seen.add(a.id);let mesh=this.fleet.get(a.id);
       if(!mesh){mesh=new T.Mesh();this.world.add(mesh);this.fleet.set(a.id,mesh);}mesh.geometry=this.geo.get(a.domain)!;mesh.material=a.estimated?this.estimate:this.actors;mesh.position.copy(p);mesh.rotation.set((a.climb??0)*rad,-(a.heading??0)*rad,0,'YXZ');
@@ -74,11 +75,12 @@ export class Stage{
     const pictured=target,handoff=start,hit=flight?frame.cut?.impact:undefined;
     this.impactMarker.visible=!!hit&&frame.time>=hit.at;
     if(hit&&this.impactMarker.visible)this.impactMarker.position.copy(local(hit.point,pictured));
-    if(flight){const partnerId=flight.move==='torpedo-chase'?flight.secondary:flight.other;
+    if(flight){partnerId=flight.move==='torpedo-chase'?flight.secondary:flight.other;
       // On an exact sample boundary the preceding segment supplies the outgoing flight angle.
-      target=sampleActor(scene,handoff,flight.subject,true)??anchor;partner=partnerId?sampleActor(scene,start,partnerId):undefined;
+      target=sampleActor(scene,handoff,flight.subject,true)??anchor;
       anchor=sampleActor(scene,flight.time,flight.subject)??target;t=start-flight.time;start=flight.time;
       keys=flight.motion??keys;side=flight.direction;move=flight.move;}
+    const partner=partnerId?sampleActor(scene,start,partnerId):undefined;
     let station:GroupStation|undefined;
     if(isFormationShot(move)){
       const peers=(formation.length?formation:partner?[partner.id]:[]).slice(0,2),aspect=this.camera.aspect;
@@ -95,14 +97,17 @@ export class Stage{
     if(move==='helo-lift'&&(target.domain!=='helicopter'||partner?.domain!=='surface'))move='tracking';
     if(this.curve.launchDetails[move]&&target.domain!=='surface')move='launch-wide';
     const refuel=move==='refuel-quarter'||move==='refuel-aft';let receiverOffset:T.Vector3|undefined;
-    if(refuel&&partner){receiverOffset=local(partner,target);receiverOffset.y-=target.height??0;
-      const across=receiverOffset.dot(forward((target.heading??0)+90));if(Math.abs(across)>.12*len)sign=-Math.sign(across)*knobs.side;}
+    // Partner is sampled at acquisition, in the primary subject's cut-relative space.
+    const cutOffset=partner?local(partner,anchor).add(new T.Vector3(0,-(anchor.height??0),0)):undefined;
+    if(refuel&&cutOffset){receiverOffset=cutOffset;
+      const across=receiverOffset.dot(forward((anchor.heading??0)+90));if(Math.abs(across)>.12*len)sign=-Math.sign(across)*knobs.side;}
     if(refuel&&(!receiverOffset||receiverOffset.length()>5*len))move='tracking';
     if(move==='sub-silhouette'&&(target.domain!=='submarine'||(target.height??0)>=0||(target.height??0)<-60))move='orbit';
     const sampleCurve=(values:number[])=>{const at=T.MathUtils.clamp(t/this.curve.step,0,values.length-1),i=Math.floor(at);return T.MathUtils.lerp(values[i],values[Math.min(i+1,values.length-1)],at-i);};
-    const motionT=t*keys.pace,take=keys.path;
-    const poseAt=(m:Move)=>{const takes=this.curve.poses[m];if(!takes)return;const rows=takes[take],{motionLead,motionPeriod,step}=this.curve;
-      const x=(motionT<motionLead?motionT:motionLead+(motionT-motionLead)%motionPeriod)/step,i=Math.floor(x),p=rows[i].map((v,k)=>T.MathUtils.lerp(v,rows[Math.min(rows.length-1,i+1)][k],x-i));p[1]+=keys.lift;p[2]*=keys.range;return p;};
+    const motionT=t*keys.pace,take=keys.path,{motionLead,motionPeriod,step}=this.curve;
+    const motionSample=(motionT<motionLead?motionT:motionLead+(motionT-motionLead)%motionPeriod)/step;
+    const poseAt=(m:Move)=>{const takes=this.curve.poses[m];if(!takes)return;const rows=takes[take];
+      const i=Math.floor(motionSample),p=rows[i].map((v,k)=>T.MathUtils.lerp(v,rows[Math.min(rows.length-1,i+1)][k],motionSample-i));p[1]+=keys.lift;p[2]*=keys.range;return p;};
     if((move==='bow-escort'&&target.domain!=='surface')||(move==='wingman'&&(target.domain!=='aircraft'||!(target.height!=null&&target.height>0))))
       move=target.domain==='aircraft'?'tracking':target.domain==='surface'?'bow':'orbit';
     if(move==='overhead'||move==='underside'){
@@ -139,11 +144,11 @@ export class Stage{
     const screen=samplePan();
     const launch=this.curve.launchDetails[move]?.[take];
     if(station){
-      const ray=station.aim.clone().sub(station.eye),slide=new T.Vector3().crossVectors(ray,new T.Vector3(0,1,0)).normalize().multiplyScalar(station.drift*station.side*groupSlide(t));
+      const ray=station.aim.clone().sub(station.eye);
       const origin=new T.Vector3(0,target.height??0,0);
-      this.camera.position.copy(station.aim).addScaledVector(ray,-knobs.distance).add(origin).add(slide);
+      this.camera.position.copy(station.aim).addScaledVector(ray,-knobs.distance).add(origin);
       this.camera.position.y+=knobs.elevation;
-      focus.copy(station.aim).add(origin).add(slide);
+      focus.copy(station.aim).add(origin);
     }else if(launch){
       // Archives have no mount transform. Plant beside the proxy deck and give the plume headroom.
       const heading=anchor.heading??head;this.camera.position.copy(local(anchor,target)).addScaledVector(forward(heading+90),sign*len*launch.Across*knobs.distance).addScaledVector(forward(heading),len*(.15+launch.Ahead*keys.left));
@@ -189,20 +194,20 @@ export class Stage{
           distance=Math.min(distance,chase.maxLengths*len*keys.range);
          }else if(move==='weapon-pass'||move==='weapon-chase-tele'||move==='weapon-chase-reveal'||move==='torpedo-chase')pitch=T.MathUtils.clamp(pitch-(target.climb??0),-70,70);
          if(move==='bomb-glide'){distance=bombLength*pose[2];pitch=Math.max(pitch,bombTilt);}
-        if(move==='tracking'&&partner?.domain==='aircraft'&&target.domain==='aircraft'){
-          const other=sampleActor(scene,start,partner.id);if(other){const d=local(other,anchor);d.y-=anchor.height??0;
-            if(d.length()>=15&&d.length()<=650){yaw=head+wrap(Math.atan2(d.x,-d.z)/rad-(anchor.heading??0))+sign*12;pitch=3;distance=len*3.5;}}}
-        if(refuel&&receiverOffset&&move!=='tracking'){
-          const horizontal=receiverOffset.dot(forward(yaw+90)),along=receiverOffset.dot(forward(yaw));
-          const up=receiverOffset.y*Math.cos(pitch*rad)+along*Math.sin(pitch*rad),depth=along*Math.cos(pitch*rad)-receiverOffset.y*Math.sin(pitch*rad);
-          const tan=Math.tan(fov*rad/2);distance=Math.max(len*pose[2],Math.max((.7*Math.abs(horizontal)+len*.6)/(Math.max(1,this.camera.aspect)*tan),(.7*Math.abs(up)+len*.24)/tan)+.6*Math.abs(depth));}
+         if(move==='tracking'&&partner?.domain==='aircraft'&&target.domain==='aircraft'&&cutOffset){
+           const d=cutOffset;if(d.length()>=15&&d.length()<=650){yaw=head+wrap(Math.atan2(d.x,-d.z)/rad-(anchor.heading??0))+sign*12;pitch=3;distance=len*3.5;}}
+         if(refuel&&receiverOffset&&move!=='tracking'){
+           const initial=this.curve.poses[move]![take][0],cutYaw=(anchor.heading??0)+sign*initial[0],cutPitch=(initial[1]+keys.lift)*rad;
+           const horizontal=receiverOffset.dot(forward(cutYaw+90)),along=receiverOffset.dot(forward(cutYaw));
+           const up=receiverOffset.y*Math.cos(cutPitch)+along*Math.sin(cutPitch),depth=along*Math.cos(cutPitch)-receiverOffset.y*Math.sin(cutPitch);
+           const tan=Math.tan(fov*rad/2);distance=Math.max(len*initial[2]*keys.range,Math.max((.7*Math.abs(horizontal)+len*.6)/(Math.max(1,this.camera.aspect)*tan),(.7*Math.abs(up)+len*.24)/tan)+.6*Math.abs(depth));}
         // The preview scene has a fixed directional light; recorded plots contain no weather.
         if(move==='sub-silhouette'||move==='backlit')yaw=Math.atan2(-2,1)/rad+sign*pose[0];
         if(move==='helo-lift'&&partner)yaw=(partner.heading??head)+sign*pose[0];
-        if(move==='weapon-lookback'&&partner){const ray=local(partner,target);ray.y+=size[partner.domain]*(partner.domain==='surface'?.05:0)-focus.y;
+         if(move==='weapon-lookback'&&partner&&cutOffset){const ray=cutOffset.clone();ray.y+=size[partner.domain]*(partner.domain==='surface'?.05:0);
           const flat=Math.hypot(ray.x,ray.z);yaw=(flat>len?Math.atan2(ray.x,-ray.z)/rad:(anchor.heading??head)+180)+sign*pose[0];
           pitch=T.MathUtils.clamp(-Math.atan2(ray.y,flat)/rad+pose[1],-84,84);}
-        if(move==='pair'&&partner){const delta=local(partner,target);delta.y-=target.height??0;const span=delta.length();if(span<base*this.curve.pairReach)distance=Math.max(distance,this.curve.pairStandoff*span);}}
+         if(move==='pair'&&cutOffset){const span=cutOffset.length();if(span<base*this.curve.pairReach)distance=Math.max(distance,this.curve.pairStandoff*span);}}
       else if(move==='wreck'){yaw=(anchor.heading??0)+180+sign*(62+7*take);pitch=5+take;distance=len*(1.55+.15*take)*keys.range;}
       else if(move==='outcome-wide'){yaw=(anchor.heading??head)-sign*75;pitch=target.domain==='torpedo'?4:18;distance=190;}
       else if(move==='wide'||move==='aftermath'||move==='pass'){pitch=move==='pass'?5:17;yaw=(anchor.heading??0)+sign*105;distance=base*(move==='pass'?5:2.8);}
@@ -215,15 +220,20 @@ export class Stage{
       this.camera.position.copy(origin).addScaledVector(forward(yaw),-distance*Math.cos(pitch*rad));this.camera.position.y+=distance*Math.sin(pitch*rad)+knobs.elevation;
       if(target.domain!=='submarine'&&target.domain!=='torpedo')this.camera.position.y=Math.max(1,this.camera.position.y);
       if(refuel&&receiverOffset&&move!=='tracking')focus.addScaledVector(receiverOffset,.38);
-      if(move==='release-oblique'&&partner?.domain==='bomb'){const d=local(partner,target);d.y-=target.height??0;focus.add(d.multiplyScalar(.32).clampLength(0,len*.8));}
+       if(move==='release-oblique'&&partner?.domain==='bomb'&&cutOffset)focus.add(cutOffset.clone().multiplyScalar(.32).clampLength(0,len*.8));
     }
     this.camera.fov=T.MathUtils.clamp(fov+knobs.zoom,station?5:10,105);this.camera.updateProjectionMatrix();
     if(flybyAim)this.camera.rotation.set(-flybyAim.pitch*rad,-flybyAim.yaw*rad,0,'YXZ');else this.camera.lookAt(focus);
+    if(station&&move==='flight-quarter'){
+      const sway=this.curve.flightSway[take],i=Math.floor(motionSample),next=sway[Math.min(i+1,sway.length-1)];
+      const yaw=T.MathUtils.lerp(sway[i][0],next[0],motionSample-i),pitch=T.MathUtils.lerp(sway[i][1],next[1],motionSample-i);
+      this.camera.rotateY(-yaw*rad);this.camera.rotateX(-pitch*rad);
+    }
     if(screen){let {sx,sy,along,cant}=screen;
       if(knobs.shake&&(move==='weapon-pass'||move==='weapon-chase-tele')){const w=T.MathUtils.smoothstep(t,0,.45)*(move==='weapon-pass'?.0035*Math.exp(-(((t-3.7)/1.35)**2)):.0016);sx+=w*Math.sin(15*t);sy+=w*(.7*Math.sin(19*t)+.3*Math.sin(26*t));}
       const tan=Math.tan(this.camera.fov*rad/2),aspect=this.camera.aspect;
       const axis=forward(bearing).multiplyScalar(len*along/Math.max(.01,focus.distanceTo(this.camera.position)));
-      if(move==='torpedo-chase'&&partner){const lead=local(partner,target);lead.y-=target.height??0;axis.addScaledVector(lead.normalize(),this.curve.torpedoLead);}
+      if(move==='torpedo-chase'&&cutOffset)axis.addScaledVector(cutOffset.clone().normalize(),this.curve.torpedoLead);
       axis.applyQuaternion(this.camera.quaternion.clone().invert());const z=Math.max(.1,1-axis.z);
       const ray=new T.Vector3(T.MathUtils.clamp(axis.x/z-2*sx*aspect*tan,-.48*aspect*tan,.48*aspect*tan),T.MathUtils.clamp(axis.y/z-2*sy*tan,-.34*tan,.34*tan),-1);
       if(fixedBearing){const rotation=new T.Matrix4().lookAt(new T.Vector3(),ray,this.camera.up);this.camera.quaternion.multiply(new T.Quaternion().setFromRotationMatrix(rotation));}

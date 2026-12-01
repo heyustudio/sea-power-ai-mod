@@ -35,9 +35,8 @@ public static class CinemaGroupFraming
     public readonly struct Station
     {
         public readonly Vector3 Eye,Aim;
-        public readonly float Drift;
         public readonly int Count;
-        public Station(Vector3 eye,Vector3 aim,float drift,int count){Eye=eye;Aim=aim;Drift=drift;Count=count;}
+        public Station(Vector3 eye,Vector3 aim,int count){Eye=eye;Aim=aim;Count=count;}
     }
     private readonly struct Rect
     {
@@ -107,7 +106,7 @@ public static class CinemaGroupFraming
                 // In the long shot, keep the escort near the leader rather than stretching
                 // the pair to the frame edges and losing the sense of a single column.
                 var score=smallest*1.6f+total*.27f+rects[0].Size*.22f-prefer-span*.18f;
-                if(score>highScore){highScore=score;best=new Station(eye,aim,Math.Min(range*.012f,largest*.22f),count);}
+                if(score>highScore){highScore=score;best=new Station(eye,aim,count);}
                 break; // The first suitable range gives the most readable picture here.
             }}
         return best.Count!=0;
@@ -120,14 +119,4 @@ public static class CinemaGroupFraming
             box.L>-1&&box.R<1&&box.B>-1&&box.T<1&&box.Size>(style==Style.Flight?.043f:.055f);
     }
 
-    internal static bool StillSeparated(Hull[] hulls,int count,Vector3 eye,Vector3 aim,float aspect){
-        var forward=Vector3.Normalize(aim-eye);var right=Vector3.Normalize(Vector3.Cross(Vector3.UnitY,forward));var up=Vector3.Cross(forward,right);
-        var tan=(float)Math.Tan(Fov(Style.Flight)*Rad*.5);
-        if(!Project(hulls[0],eye,right,up,forward,tan,aspect,out var lead)||!Project(hulls[1],eye,right,up,forward,tan,aspect,out var wing)||Crowded(lead,wing))return false;
-        return count==2||Project(hulls[2],eye,right,up,forward,tan,aspect,out var third)&&!Crowded(lead,third)&&!Crowded(wing,third);
-    }
-    private static bool Crowded(Rect a,Rect b)=>a.Overlap(b)>.26f*Math.Min(a.Area,b.Area);
-
-    // One slow lateral adjustment, not an orbit or a continuous zoom.
-    public static float Slide(float time){var t=Math.Min(1,Math.Max(0,time/18));return t*t*(3-2*t);}
 }

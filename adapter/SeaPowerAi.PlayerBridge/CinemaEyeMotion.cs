@@ -33,8 +33,16 @@ internal sealed class CinemaEyeMotion
 
     internal void Reset(){frame=-1;at=float.NegativeInfinity;velocity=Vector3.zero;}
 
+    internal static void SetDirectorMode(CameraManager cam,CameraManager.Mode mode,bool force=false){
+        bool leavingFlyby=cam.CurrentMode==CameraManager.Mode.Flyby&&mode!=CameraManager.Mode.Flyby;
+        cam.setCurrentMode(mode,true,force);
+        // Stock Flyby writes a LookAt to the shared camera transform. The next
+        // pivot-based shot must not inherit that local rotation, even on a fallback.
+        if(leavingFlyby)cam.getCurrentCamera().getCameraTransform().localRotation=Quaternion.identity;
+    }
+
     internal static void PlaceFree(CameraManager cam,RenderPosition rp,GeoPosition eye,bool force=false){
-        cam.setCurrentMode(CameraManager.Mode.Free,true,force);
+        SetDirectorMode(cam,CameraManager.Mode.Free,force);
         rp._freeCamVelocity=Vector3.zero; // Do not mix residual stock input with the brake.
         rp.setGlobalPosition(eye,true);
     }
