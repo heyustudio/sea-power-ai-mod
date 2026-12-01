@@ -27,6 +27,11 @@ internal static class CinemaFramingChecks
         Check(torpedo.At(0)==46&&torpedo.At(12)==46,"The underwater chase holds its wide lens through the ending");
         var reveal=CinemaFraming.Lens.For("weapon-chase-reveal");
         Check(reveal.At(.8f)==10&&reveal.At(1.8f)>10&&reveal.At(1.8f)<32&&reveal.At(2.8f)==32&&reveal.At(12)==32,"Open the locked missile's lens once, before the impact hold");
+        foreach(float duration in new[]{CinemaFraming.BrakeSeconds,.08f}){
+            float Travel(float fraction)=>CinemaFraming.BrakeTravel(fraction*duration,duration);
+            Check(Travel(0)==0&&Math.Abs(Travel(.01f)/(.01f*duration)-1)<.001f,"Detachment starts at the outgoing camera velocity");
+            Check(Travel(1)==duration*.5f&&Travel(2)==Travel(1)&&Travel(1)-Travel(.99f)<.00001f,"The camera comes to rest without overshoot, including a shortened coast");
+        }
         Check(CinemaFraming.Pass(false,20,1,1,out var ship)&&ship.Ahead>0&&ship.Across>0,"A ship sails past a camera placed ahead on one side");
         Check(CinemaFraming.Pass(true,350,1,1,out var air)&&air.Ahead>ship.Ahead&&air.Across>ship.Across,"An aircraft needs a wider angle with more lead");
         Check(CinemaFraming.Pass(true,350,1,-1,out var port)&&port.Across==-air.Across&&port.Ahead==air.Ahead,"Mirrored passes preserve their timing");

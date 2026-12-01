@@ -7,13 +7,27 @@ import type {Domain} from '../../companion/shared/ntds.ts';
 
 export type Actor={id:string;label:string;domain:Domain|'bomb';estimated:boolean;lat:number;lon:number;height?:number;heading?:number;knots?:number;climb?:number};
 export type Frame={time:number;sim:number;rate:number;actors:Actor[]};
-export type Cut=CinemaShot&{time:number;lastFix?:Actor;plantedAt?:number;settledAt?:number};
+type Impact={at:number;fromTime:number;from:Actor;point:Actor;target:Actor};
+export type Cut=CinemaShot&{time:number;lastFix?:Actor;plantedAt?:number;settledAt?:number;impact?:Impact};
 export type Mark={time:number;sim:number;kind:string;subject?:string};
 export type Desk={time:number;decision:string;standby:Standby[]};
 export type Scene={label:string;frames:Frame[];cuts:Cut[];events:Mark[];desk:Desk[]};
 export type Reel={scenes:Scene[];samples:number;skipped:number;limited:boolean;title?:string};
 const finite=(x:unknown):number|undefined=>typeof x==='number'&&Number.isFinite(x)?x:undefined;
 export const wrap=(angle:number)=>((angle+180)%360+360)%360-180;
+
+// Reconstruct only the missing fraction of an observed crossing. The hit supplies the
+// time and identity, never an exact strike position. Stay within observed weapon travel.
+function hitPreview(cut:Cut,hit:Row,previous:Frame,at:number):Impact|undefined{
+  const span=at-previous.time;if(!(span>0&&span<=1.5))return;
+  const from=previous.actors.find(a=>a.id===cut.subject),target=previous.actors.find(a=>a.id===hit.track_id);
+  if(!from||!target||!from.knots||!previous.rate)return;
+  const range=metres({latitude_deg:from.lat,longitude_deg:from.lon},{latitude_deg:target.lat,longitude_deg:target.lon});
+  const travel=from.knots*.514444*previous.rate*span;
+  if(!(travel>0)||range>travel*1.35)return;
+  const point=interpolate(from,{...target,height:target.domain==='surface'?from.height:target.height},Math.min(1,travel/Math.max(range,.01)));
+  return {at,fromTime:previous.time,from,point,target};
+}
 
 /** Stream the file once; retain geometry and preview cuts only. Reattachments, clock resets
  * and gaps start new segments. A clip limit is in inferred spectator seconds, not sim seconds. */
@@ -88,7 +102,9 @@ export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promi
       if(approach&&(near||settled)){
         cut.plantedAt=endingTime;
         witness={cut,due:time+2.8,bestGap:approach.bestGap};approach=undefined;editor.witness(cut.id,cut.subject,Math.max(time,clock),false);}
-      if(witness&&settled){cut.settledAt=Math.max(cut.plantedAt??cut.time,endingTime);witness.due=Math.max(cut.settledAt+3.2,Math.max(time,clock)+.001);}}
+      if(witness&&settled){
+        if(ended?.kind==='weapon_hit'&&previous)cut.impact=hitPreview(cut,ended,previous,endingTime);
+        cut.settledAt=Math.max(cut.plantedAt??cut.time,endingTime);witness.due=Math.max(cut.settledAt+3.2,Math.max(time,clock)+.001);}}
     for(const e of s.battlefield_events??[]){if(!Number.isSafeInteger(e.sequence)||e.sequence<=sequence)continue;sequence=e.sequence;
       if(typeof e.kind!=='string'||(e.simulation_s??s.simulation_s)<scene.frames[0].sim)continue;
       scene.events.push({time,sim:e.simulation_s??s.simulation_s,kind:e.kind,subject:[e.actor_id,e.launcher_id,e.track_id,e.deck_actor_id].find(id=>actors.some(a=>a.id===id))});}
@@ -99,8 +115,8 @@ export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promi
   return reel;
 }
 
-function interval(scene:Scene,t:number){
-  const frames=scene.frames;let lo=0,hi=frames.length;while(lo<hi){const m=(lo+hi)>>>1;if(frames[m].time<=t)lo=m+1;else hi=m;}
+function interval(scene:Scene,t:number,outgoing=false){
+  const frames=scene.frames;let lo=0,hi=frames.length;while(lo<hi){const m=(lo+hi)>>>1,at=frames[m].time;if(at<t||at===t&&!outgoing)lo=m+1;else hi=m;}
   const i=Math.max(0,lo-1),a=frames[i],b=frames[i+1];const f=b?Math.max(0,Math.min(1,(t-a.time)/(b.time-a.time))):0;
   return {i,a,b,f};
 }
@@ -112,9 +128,17 @@ function interpolate(x:Actor,y:Actor|undefined,f:number){if(!y)return x;
       climb:(x.domain==='missile'||x.domain==='torpedo'||x.domain==='bomb')&&x.height!=null&&y.height!=null?Math.atan2(y.height-x.height,horizontal)*180/Math.PI:undefined,
       heading:heading!=null&&y.heading!=null?heading+f*wrap(y.heading-heading):heading};
 }
-export function sampleActor(scene:Scene,t:number,id:string){const {a,b,f}=interval(scene,t),x=a.actors.find(v=>v.id===id);
+export function sampleActor(scene:Scene,t:number,id:string,outgoing=false){const {a,b,f}=interval(scene,t,outgoing),x=a.actors.find(v=>v.id===id);
+  const hit=at(scene.cuts,t)?.impact;
+  if(hit?.from.id===id&&(t>hit.fromTime||t===hit.fromTime&&!outgoing)&&t<=hit.at)return interpolate(hit.from,hit.point,(t-hit.fromTime)/(hit.at-hit.fromTime));
   return x&&interpolate(x,b?.actors.find(v=>v.id===id),f);}
 export function sample(scene:Scene,t:number){const {i,a,b,f}=interval(scene,t);
   const next=new Map(b?.actors.map(x=>[x.id,x]));const actors=a.actors.map(x=>interpolate(x,next.get(x.id),f));
-  return {actors,index:i,time:t,sim:a.sim+(b?f*(b.sim-a.sim):0),rate:a.rate,cut:at(scene.cuts,t)};
+  const cut=at(scene.cuts,t),hit=cut?.impact;
+  if(hit&&t>=hit.fromTime){
+    const index=actors.findIndex(actor=>actor.id===hit.from.id);
+    if(index>=0){if(t>=hit.at)actors.splice(index,1);else actors[index]=interpolate(hit.from,hit.point,(t-hit.fromTime)/(hit.at-hit.fromTime));}
+    if(!actors.some(actor=>actor.id===hit.target.id))actors.push({...hit.target,estimated:true});
+  }
+  return {actors,index:i,time:t,sim:a.sim+(b?f*(b.sim-a.sim):0),rate:a.rate,cut};
 }

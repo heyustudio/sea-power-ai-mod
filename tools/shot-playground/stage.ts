@@ -6,12 +6,12 @@ import {FlybyTrack,type Angles,type PanLimits} from './flyby-pan.ts';
 import {elevationFits,type Profile} from '../../companion/host/cinematic-framing.ts';
 type Domain=Actor['domain'];
 import type {CinemaShot,MotionKeys} from '../../companion/shared/cinematic.ts';
-import {trackFromPlantedEye} from './planted-eye.ts';
+import {brakingEye,type BrakeCurve} from './planted-eye.ts';
 
 export type Move=CinemaShot['move']|'aftermath';
 type Pass={placement:Record<string,number[]>;lenses:number[][]};
 type Detail={Ahead:number;Across:number;Height:number;LookHeight:number;aim:number[]};
-export type Curves={step:number;flybyPan:PanLimits;poses:Partial<Record<Move,number[][][]>>;pans:Partial<Record<Move,number[][][][]>>;holdBearing:Move[];cantLimit:Record<Move,number>;motionLead:number;motionPeriod:number;actionChase:{maxLengths:number;x:number;y:number;waterClearance:number};torpedoLead:number;pairReach:number;pairStandoff:number;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;shakeGain:number[];lengthScaled:Move[];detailTravel:number;detailClearance:number};
+export type Curves={step:number;flybyPan:PanLimits;poses:Partial<Record<Move,number[][][]>>;pans:Partial<Record<Move,number[][][][]>>;holdBearing:Move[];cantLimit:Record<Move,number>;motionLead:number;motionPeriod:number;actionChase:{maxLengths:number;x:number;y:number;waterClearance:number};brake:BrakeCurve;torpedoLead:number;pairReach:number;pairStandoff:number;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;shakeGain:number[];lengthScaled:Move[];detailTravel:number;detailClearance:number};
 export type Tuning={side:number;distance:number;zoom:number;elevation:number;shake:boolean};
 const size:Record<Domain,number>={surface:126,aircraft:15,helicopter:20,submarine:74,land:68,missile:4.5,torpedo:5,bomb:3,unknown:8};
 const meshes:Partial<Record<Domain,string>>={surface:'Watercraft.Frigate',aircraft:'FixedWing.A-7',helicopter:'Rotorcraft.UH-60',submarine:'Watercraft.Project 877',missile:'Core.Missile',torpedo:'Core.Torpedo'};
@@ -31,9 +31,11 @@ export class Stage{
   private renderer:T.WebGLRenderer;private world=new T.Scene();private camera=new T.PerspectiveCamera(50,1,.1,200000);
   private flyby?:{scene:Scene;anchor:Actor;key:string;track:FlybyTrack};
   private sea:T.Mesh;private paths:T.LineSegments;private curve:Curves;private fleet=new Map<string,T.Mesh>();
+  private readonly impactMarker=new T.Mesh(new T.SphereGeometry(5,12,8),new T.MeshBasicMaterial({color:0xffbb60,wireframe:true,depthTest:false}));
   private geo=new Map<Domain,T.BufferGeometry>();private loaded=new Set<Domain>();private actors=new T.MeshStandardMaterial({color:0xaebdc4,roughness:.75});private estimate=new T.MeshStandardMaterial({color:0xdba572});
   constructor(canvas:HTMLCanvasElement,curves:Curves,private redraw:()=>void){this.curve=curves;this.renderer=new T.WebGLRenderer({canvas,antialias:true});this.renderer.setPixelRatio(Math.min(2,devicePixelRatio));
     this.world.background=new T.Color(0x99b9ce);this.world.fog=new T.FogExp2(0xa7c4cd,.000038);
+    this.impactMarker.visible=false;this.impactMarker.renderOrder=1;this.world.add(this.impactMarker);
     this.world.add(new T.HemisphereLight(0xf2f6fc,0x507076,2));const sun=new T.DirectionalLight(0xffe7c3,2.2);sun.position.set(-2,3,-1);this.world.add(sun);
     this.sea=new T.Mesh(new T.PlaneGeometry(300000,300000),new T.ShaderMaterial({side:T.DoubleSide,transparent:true,uniforms:{phase:{value:new T.Vector2()},time:{value:0}},
       vertexShader:`varying vec3 p;void main(){vec4 w=modelMatrix*vec4(position,1.);p=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`,
@@ -54,15 +56,19 @@ export class Stage{
     const g=mergeGeometries(parts);if(!g)return;g.computeBoundingBox();const box=g.boundingBox!;const k=size[d]/(box.max.z-box.min.z);if(!Number.isFinite(k))return;
     g.translate(-(box.min.x+box.max.x)/2,0,-(box.max.z+box.min.z)/2);g.scale(k,k,k);g.computeVertexNormals();this.geo.set(d,g);this.loaded.add(d);for(const p of parts)p.dispose();this.redraw();
   }catch{/* The procedural proxy remains available offline. */}}
-  clear(){for(const mesh of this.fleet.values())this.world.remove(mesh);this.fleet.clear();this.paths.visible=false;this.renderer.render(this.world,this.camera);}
+  clear(){for(const mesh of this.fleet.values())this.world.remove(mesh);this.fleet.clear();this.paths.visible=false;this.impactMarker.visible=false;this.renderer.render(this.world,this.camera);}
   draw(scene:Scene,frame:ReturnType<typeof sample>,target:Actor,anchor:Actor,move:Move,side:number,t:number,start:number,rate:number,startKnots:number,partner:Actor|undefined,knobs:Tuning,keys:MotionKeys,flight?:Cut){
     const seen=new Set<string>();for(const a of frame.actors){const p=local(a,target);if(p.length()>90000)continue;seen.add(a.id);let mesh=this.fleet.get(a.id);
       if(!mesh){mesh=new T.Mesh();this.world.add(mesh);this.fleet.set(a.id,mesh);}mesh.geometry=this.geo.get(a.domain)!;mesh.material=a.estimated?this.estimate:this.actors;mesh.position.copy(p);mesh.rotation.set((a.climb??0)*rad,-(a.heading??0)*rad,0,'YXZ');}
     for(const [id,mesh] of this.fleet)if(!seen.has(id)){this.world.remove(mesh);this.fleet.delete(id);}
     // Reconstruct the outgoing flight frame at detachment, including when scrubbing
-    // directly to aftermath. The eye is world-fixed; mesh positions remain at the playhead.
-    const pictured=target;
-    if(flight){const partnerId=flight.move==='torpedo-chase'?flight.secondary:flight.other;target=anchor;partner=partnerId?sampleActor(scene,start,partnerId):undefined;
+    // directly to aftermath. Mesh positions remain at the playhead.
+    const pictured=target,handoff=start,hit=flight?frame.cut?.impact:undefined;
+    this.impactMarker.visible=!!hit&&frame.time>=hit.at;
+    if(hit&&this.impactMarker.visible)this.impactMarker.position.copy(local(hit.point,pictured));
+    if(flight){const partnerId=flight.move==='torpedo-chase'?flight.secondary:flight.other;
+      // On an exact sample boundary the preceding segment supplies the outgoing flight angle.
+      target=sampleActor(scene,handoff,flight.subject,true)??anchor;partner=partnerId?sampleActor(scene,start,partnerId):undefined;
       anchor=sampleActor(scene,flight.time,flight.subject)??target;t=start-flight.time;start=flight.time;
       keys=flight.motion??keys;side=flight.direction;move=flight.move;}
     const len=size[target.domain],base=len*1.28,pivot=target.domain==='surface'?len*.05:target.domain==='land'?len*.09:0;
@@ -96,7 +102,6 @@ export class Stage{
     }
     const fixedBearing=this.curve.holdBearing.includes(move),bearing=fixedBearing?(anchor.heading??0):head;
     let fov=sampleCurve(this.curve.lenses[move]);
-    if(flight?.move==='weapon-chase-reveal')fov=this.curve.lenses[move].at(-1)!;
     let flybyAim:Angles|undefined;
     const rows=this.curve.pans[move]?.[take][sign<0?1:0];
     const samplePan=()=>{if(!rows)return;const time=move==='weapon-chase'?motionT%this.curve.motionPeriod:motionT;
@@ -186,9 +191,11 @@ export class Stage{
       if(fixedBearing){const rotation=new T.Matrix4().lookAt(new T.Vector3(),ray,this.camera.up);this.camera.quaternion.multiply(new T.Quaternion().setFromRotationMatrix(rotation));}
       else this.camera.lookAt(this.camera.position.clone().add(ray.applyQuaternion(this.camera.quaternion)));
       this.camera.rotateZ(-cant*rad);}
-    if(flight){const shift=local(target,pictured);shift.y=0;this.camera.position.add(shift);focus.add(shift);
-      const mark=frame.cut?.settledAt!==undefined&&frame.time>=frame.cut.settledAt?frame.cut.lastFix??pictured:pictured;
-      trackFromPlantedEye(this.camera,focus,local(mark,pictured));
+    if(flight){const shift=local(target,pictured);shift.y=0;this.camera.position.add(shift);
+      const lastFix=hit?.point??frame.cut?.lastFix;
+      const previousTime=Math.max(flight.time,handoff-.2),previous=sampleActor(scene,previousTime,flight.subject);
+      if(previous&&handoff>previousTime){const travel=local(target,previous);travel.y=(target.height??0)-(previous.height??0);
+        this.camera.position.copy(brakingEye(this.camera.position,travel.divideScalar(handoff-previousTime),frame.time-handoff,this.curve.brake,lastFix&&local(lastFix,pictured)));}
       target=pictured;move='outcome-wide';}
     const sub=this.camera.position.y<0;const material=this.sea.material as T.ShaderMaterial;material.uniforms.time.value=frame.sim%1000;
     material.uniforms.phase.value.set(target.lon*111195*Math.cos(target.lat*rad),-target.lat*111195);
