@@ -30,10 +30,11 @@ internal sealed class WorkshopMenu
     internal WorkshopMenu(WorkshopHost host,Action<bool> setMaster){this.host=host;this.setMaster=setMaster;}
     internal void Refresh(){shape=null;}
     internal static void CreatedCampaign(LinearCampaignView __instance)=>campaignView=new WeakReference<LinearCampaignView>(__instance);
-    internal void Tick(double now){
+    internal void Tick(double now,bool inEncyclopedia){
         if(now<nextCheck)return;nextCheck=now+.2;
         var old=state;state=host.State;
         if(state?["master"]?.Value<bool>() is bool master)setMaster(master);
+        if(inEncyclopedia)return;
         var current=MenuSystemViewModel.InstanceExists(false)?MenuSystemViewModel.Instance.CurrentWindow as UserControl:null;
         if(!InMission&&current is BlankMenuView&&campaignView!=null&&campaignView.TryGetTarget(out var campaign)&&campaign.IsLoaded&&campaign.IsVisible)current=campaign;
         if(current is not (MainMenuView or PauseMenuView or MissionBriefView or ScenarioMenuView or CampaignMenuView or CampaignView or LinearCampaignView or InstantActionView or TutorialMenuView))current=null;

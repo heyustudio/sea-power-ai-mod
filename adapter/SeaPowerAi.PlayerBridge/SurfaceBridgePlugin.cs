@@ -10,6 +10,7 @@ using System.Threading;
 using BepInEx;
 using BepInEx.Configuration;
 using Newtonsoft.Json;
+using UnityEngine.SceneManagement;
 using SeaPowerAi.Adapter.Core;
 using SeaPowerAi.Contracts;
 using Globals = SeaPower.Globals;
@@ -40,7 +41,9 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private WorkshopHost? workshopHost;
     private volatile WorkshopMenu? workshopMenu;
     private volatile int captureGeneration;
-    private bool CaptureEnabled=>workshopMenu?.Enabled??true;
+    private volatile bool inEncyclopedia;
+    private bool watchingScenes;
+    private bool CaptureEnabled=>!inEncyclopedia&&(workshopMenu?.Enabled??true);
     private NativeAirOperations? airOperations;
     private readonly Channel player=new Channel(),opponent=new Channel(true);
     private ConfigEntry<KeyboardShortcut>? cinemaShortcut;
@@ -152,11 +155,17 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private void Update()
     {
         var menu=preview;var opposingLink=opponent.Active;
+        // Also cover a bridge that becomes ready after DoLoad, including a direct development link.
+        if(!watchingScenes&&(menu!=null||player.Active!=null||opposingLink!=null)){
+            watchingScenes=true;
+            SceneManager.sceneLoaded+=MissionSceneLoaded;SceneManager.sceneUnloaded+=MissionSceneUnloaded;
+            var mission=SceneManager.GetSceneByName("mission");
+            if(mission.IsValid()&&mission.isLoaded)SetEncyclopedia(Globals._inMuseum);
+        }
         menu?.Start();
-        workshopMenu?.Tick(lifetime.Elapsed.TotalSeconds);
+        workshopMenu?.Tick(lifetime.Elapsed.TotalSeconds,inEncyclopedia);
         menu?.SetWorking(CaptureEnabled);
         if(menu!=null && CaptureEnabled && airOperations==null){airOperations=new NativeAirOperations();airOperations.Start(ControlsAirOperations);}
-        if(!CaptureEnabled&&airOperations!=null){airOperations.Stop();airOperations=null;}
         var playerLink=player.Active;
         // A player can still edit orders on the paused plot. Coalesce input edges into the next observation.
         if((playerLink?.PublishedPause==true || opposingLink?.PublishedPause==true) &&
@@ -173,14 +182,30 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     }
     private void SetCaptureEnabled(bool enabled){
         var ui=workshopMenu;if(ui==null||ui.Enabled==enabled)return;
-        ui.Enabled=enabled;captureGeneration++;
-        if(enabled)captureRequested.Set();else captureRequested.Reset();
+        ui.Enabled=enabled;RefreshCapture();
+    }
+    private void RefreshCapture(){
+        captureGeneration++;
+        bool enabled=CaptureEnabled;
+        if(enabled)captureRequested.Set();
+        else{captureRequested.Reset();airOperations?.Stop();airOperations=null;}
         preview?.SetWorking(enabled);
     }
-    private void MissionLoading(string path){
-        var ui=workshopMenu;if(ui==null)return;ui.InMission=true;ui.Refresh();
+    private void SetEncyclopedia(bool value){
+        if(inEncyclopedia==value)return;
+        inEncyclopedia=value;
+        if(value){BeforeMissionUnload();workshopMenu?.Detach();}
+        RefreshCapture();
+    }
+    private void MissionSceneLoaded(Scene scene,LoadSceneMode mode){if(scene.name=="mission")SetEncyclopedia(Globals._inMuseum);}
+    private void MissionSceneUnloaded(Scene scene){if(scene.name=="mission")SetEncyclopedia(false);}
+    private bool MissionLoading(string path){
+        SetEncyclopedia(Globals._inMuseum);
+        if(inEncyclopedia)return false;
+        var ui=workshopMenu;if(ui==null)return true;ui.InMission=true;ui.Refresh();
         // A pre-mission master change can still be queued. The host checks it before consuming the mission path.
         if(ui.Enabled||workshopHost!.State!=null)workshopHost!.Send(new{action="mission",path});
+        return true;
     }
     private bool ControlsAirOperations(Taskforce side)=>
         ReferenceEquals(side,Globals._playerTaskforce)&&player.Active is {PlayerMode:true,Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null} ||
@@ -335,6 +360,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     {link.Drained=true;link.Mailbox.CloseAfterPending();link.MainDrained.Set();}
     private void OnDestroy()
     {
+        if(watchingScenes){SceneManager.sceneLoaded-=MissionSceneLoaded;SceneManager.sceneUnloaded-=MissionSceneUnloaded;}
         workshopMenu?.Detach();workshopHost?.Dispose();
         airOperations?.Stop();
         preview?.Stop();
@@ -383,7 +409,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             if(companionRoot!=null){linkDirectory=Path.Combine(companionRoot,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(linkDirectory);
                 preview=new CompanionPreview(game,linkDirectory,BeforeMissionUnload,AfterMissionUnload,
                     ()=>player.Active is {PlayerMode:true,Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null},
-                     ()=>player.Active is {AutoExitOnCompletion:true,Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null},packaged?MissionLoading:null);
+                     ()=>player.Active is {AutoExitOnCompletion:true,Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null},MissionLoading,packaged);
                 if(packaged)preview.SelectedFile=path=>{if(workshopMenu is {Enabled:true,InMission:false})workshopHost!.Send(new{action="selection",path});};
                 string opponentDirectory=Path.Combine(linkDirectory,"opponent");Directory.CreateDirectory(opponentDirectory);
                 new Thread(()=>RunOffers(game,opponent,opponentDirectory,Attach.Automatic)) {IsBackground=true,Name="SeaPowerAi.OpponentBridge.Worker"}.Start();
