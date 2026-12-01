@@ -62,7 +62,7 @@ function draw(){const s=scene(),f=sample(s,time),c=f.cut;const list=f.actors.map
     const prior=auto&&c?.reason==='weapon-outcome'?s.cuts[s.cuts.indexOf(c)-1]:undefined;
     const flight=planted?c:prior&&prior.subject===id&&prior.move!=='weapon-lookback'&&(prior.reason==='weapon-follow'||prior.reason==='weapon-lock')?prior:undefined;
     const preview=stage.draw(s,f,target,initial.actor,move,auto?c?.direction??1:manualSide,age,eyeStart,initial.rate,initial.actor.knots??0,partnerId,trims(),keys,flight,auto?c?.formation:undefined);
-    const path=preview.move==='weapon-chase'?`action loop ${keys.path+1}`:preview.move==='weapon-chase-tele'?'rear-quarter drift':preview.move==='aftermath'?'hold':preview.move==='air-portrait'?['low centered','shallow side','rear quarter','high front quarter'][keys.path]:['L→R','R→L','fore→aft','aft→fore'][keys.path];
+    const path=preview.move==='weapon-chase'?`action loop ${keys.path+1}`:preview.move==='weapon-chase-tele'?'rear-quarter drift':preview.move==='aftermath'?'hold':preview.move==='air-maneuver'?'off-center rear chase':preview.move==='air-portrait'?['low centered','shallow side','rear quarter','high front quarter'][keys.path]:['L→R','R→L','fore→aft','aft→fore'][keys.path];
     const hit=auto?c?.impact:undefined;
     const crossing=preview.mounted?'\nAirframe locked · bank and pitch estimated from the plot':hit&&time>=hit.fromTime?`\n${time<hit.at?'Reconstructed final approach':'Recorded hit · approximate marker'} · ${hit.target.label} (last reported pose)`:
       auto&&c?.dropStart&&time<c.dropStart.at?'\nRelease reconstructed from the recorded aircraft pose':'';

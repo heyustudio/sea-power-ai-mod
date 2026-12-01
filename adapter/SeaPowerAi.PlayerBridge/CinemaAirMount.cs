@@ -12,28 +12,35 @@ internal sealed class CinemaAirMount
     private float nextClearance;
     private bool canFollowRoll;
 
-    internal bool Begin(Aircraft plane,string move,float length,int side,int take,bool takeoff){
+    private static bool InFlight(ObjectBase actor)=>actor switch{Aircraft plane=>plane._isInFlight,Helicopter helo=>helo._isInFlight,_=>false};
+    private bool Eligible(ObjectBase actor,string move)=>move=="air-mount-cockpit"
+        ? actor is Aircraft plane&&plane._isInFlight&&plane.CurrentOrder?.Value?.OrderType!=Order.Type.Refuel&&plane._obp?._aerialRefuelingEquipment?.CanTanker!=true
+        : InFlight(actor)||canFollowRoll;
+    internal bool Begin(ObjectBase actor,string move,float length,int side,int take,bool takeoff){
         canFollowRoll=takeoff;
-        if(plane._taskforce!=Globals._playerTaskforce||!plane._isInFlight&&!canFollowRoll)return false;
+        if(actor._taskforce!=Globals._playerTaskforce||!Eligible(actor,move))return false;
         for(int i=0;i<2;i++){
             var pose=CinemaFraming.AirMount(move,i==0?side:-side,take);
             // Find clearance without turning the underwing view into a side view.
-            for(int offset=0;offset<3;offset++){
-                point=length*(move=="air-mount-under"?new Vector3(pose.X,pose.Y-offset*.055f,pose.Z):
-                    new Vector3(pose.X+Mathf.Sign(pose.X)*offset*.08f,pose.Y,pose.Z));
-                if(!Clear(plane))continue;
+            int attempts=move=="air-maneuver"?1:3;
+            for(int offset=0;offset<attempts;offset++){
+                point=length*(move switch{
+                    "air-mount-under"=>new Vector3(pose.X,pose.Y-offset*.055f,pose.Z),
+                    "air-mount-cockpit"=>new Vector3(pose.X,pose.Y+offset*.05f,pose.Z),
+                    _=>new Vector3(pose.X+Mathf.Sign(pose.X)*offset*.08f,pose.Y,pose.Z)});
+                if(!Clear(actor))continue;
                 view=Quaternion.Euler(pose.Pitch,pose.Yaw,0);nextClearance=0;return true;
             }
         }
         return false;
     }
-    internal bool Hold(Aircraft plane,CinemaPan pan,float now){
-        if(!plane._isInFlight&&!canFollowRoll)return false;
-        if(now>=nextClearance){nextClearance=now+.2f;if(!Clear(plane))return false;}
-        pan.HoldMount(plane.transform,point,view);return true;
+    internal bool Hold(ObjectBase actor,string move,CinemaPan pan,float now){
+        if(!Eligible(actor,move))return false;
+        if(now>=nextClearance){nextClearance=now+.2f;if(!Clear(actor))return false;}
+        pan.HoldMount(actor.transform,point,view);return true;
     }
-    private bool Clear(Aircraft plane){
-        var eye=plane.transform.TransformPoint(point);
+    private bool Clear(ObjectBase actor){
+        var eye=actor.transform.TransformPoint(point);
         var geo=Utils.worldPositionFromUnityToLongLat(eye,Globals._currentCenterTile);
         if(geo.IsInvalid())return false;
         var floor=TerrainUtils.GetHeightAt(geo,false,false,false);

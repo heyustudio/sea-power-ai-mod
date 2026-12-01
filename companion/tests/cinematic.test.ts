@@ -143,11 +143,97 @@ test('flight-quarter selects co-moving wingmates on a roster beat without replac
 });
 test('station coverage can ride with ships or airborne fixed-wing subjects without replacing deck or action shots',()=>{
   assert.equal(framing('station','surface',18,false,0,[]),'bow-escort');
-  assert.equal(framing('station','air',300,false,0,[],1200),'air-portrait');
+  assert.equal(framing('station','air',300,false,0,[],1200),'air-profile');
   for(const h of [undefined,0,-10])assert.notEqual(framing('station','air',0,false,0,[],h),'wingman');
-  assert.notEqual(framing('station','helo',80,false,0,[],300),'wingman');
+  assert.equal(framing('station','helo',80,false,0,[],300),'air-profile');
   assert.equal(framing('approach','surface',18,true,0,[]),'pair');
   assert.notEqual(framing('station','air',300,false,0,['bow-escort'],1200),'wingman');
+});
+test('aircraft and helicopter launches rotate through medium, wide and close views',()=>{
+  for(const profile of ['air','helo'] as const){
+    assert.deepEqual([0,1,2,3,4,5].map(take=>framing('launch',profile,200,false,take,[])),
+      ['air-profile','air-launch-wide','air-profile','air-release',profile==='air'?'air-maneuver':'air-release','air-profile']);
+  }
+  assert.equal(framing('buoy','helo',85,false,0,[]),'air-profile');
+});
+test('a turning jet can take a locked gun camera; a low jet keeps standard gun coverage',()=>{
+  for(const height of [420,55]){
+    const s=frame(),e=new FilmEditor();s.simulation_s=0;
+    const jet={...s.own_units[1],speed_knots:320,tactical_state:{height_m:height,heading_deg:358}};s.own_units[1]=jet;
+    e.applied(e.observe(s,0)!.id,0);
+    s.simulation_s=1;s.own_units[1]={...jet,tactical_state:{height_m:height,heading_deg:12}};e.observe(s,3);
+    assert.equal(e.detail('air','gunfire','',3.2)?.move,height>120?'air-maneuver':'firing-quarter');
+  }
+});
+test('gun and unguided rocket attacks use two rear views per medium side view',()=>{
+  for(const kind of [3,4]){
+    const s=frame(),e=new FilmEditor();s.simulation_s=0;
+    s.own_units[1]={...s.own_units[1],kind,speed_knots:320,tactical_state:{height_m:420,heading_deg:45}};
+    e.applied(e.observe(s,0)!.id,0);
+    const take=(now:number,reason:string,other='')=>{
+      s.simulation_s=now;e.collect(()=>e.observe(s,now));const shot=e.detail('air',reason,other,now+.1)!;
+      e.applied(shot.id,now+.1);return shot.move;
+    };
+    assert.equal(take(5,'gunfire'),'air-maneuver');
+    assert.equal(e.detail('air','rocket-release','shot-71',8),undefined,'keep the same firing aircraft on screen');
+    assert.equal(take(45,'rocket-release','shot-72'),'firing-quarter');
+    assert.equal(take(85,'gunfire'),'air-profile');
+    assert.equal(e.detail('air','rocket-release','shot-75',88),undefined,'the broadside also covers the rest of the same pass');
+    assert.equal(take(125,'rocket-release','shot-73'),'air-maneuver');
+    assert.equal(take(165,'missile-release','shot-74'),'air-profile','strafing does not consume the guided launch rotation');
+  }
+});
+test('gun cameras carry an initial aim reference only for an admitted target',()=>{
+  for(const [id,expected] of [['track-3','track-3'],['track-404',undefined]] as const){
+    const s=frame(),e=new FilmEditor();s.contacts=[contact()];e.applied(e.observe(s,0)!.id,0);
+    const shot=e.detail('air','gunfire',id,4)!;
+    assert.equal(shot.move,'firing-quarter');assert.equal(shot.other,expected);
+  }
+});
+test('confirmed fixed-wing missile launches include a locked chase after the medium, wide and close views',()=>{
+  for(const height of [420,55]){
+    const s=frame(),e=new FilmEditor();s.simulation_s=0;
+    s.own_units[1]={...s.own_units[1],speed_knots:320,tactical_state:{height_m:height,heading_deg:45}};
+    e.applied(e.observe(s,0)!.id,0);
+    const actual=[];
+    for(let i=0;i<20&&actual.length<6;i++){
+      const now=5+i*40;s.simulation_s=now;e.collect(()=>e.observe(s,now));
+      const shot=e.detail('air','missile-release',`shot-${70+i}`,now+.1)!;
+      assert.equal(shot.reason,'launch');e.applied(shot.id,now+.1);
+      if(shot.move!=='air-mount-under')actual.push(shot.move);
+    }
+    assert.deepEqual(actual,['air-profile','air-launch-wide','air-profile','air-release',height>120?'air-maneuver':'air-release','air-profile']);
+  }
+});
+test('cockpit close-ups are occasional airborne inserts and stay off a recent refueling participant',()=>{
+  let cockpit=0;
+  for(let seed=0;seed<32;seed++)for(const refueling of [false,true]){
+    const s=frame(),e=new FilmEditor();s.session_id=`cockpit-${seed}`;s.simulation_s=0;
+    s.own_units[1]={...s.own_units[1],speed_knots:320,tactical_state:{height_m:500}};
+    s.own_units.push({actor_id:'tanker',kind:3,speed_knots:260,tactical_state:{height_m:500,can_tanker:true}});
+    e.applied(e.observe(s,0)!.id,0);
+    if(refueling)e.collect(()=>e.detail('tanker','refuel','air',24));
+    s.simulation_s=31;const shot=e.observe(s,31)!;
+    assert.equal(shot.subject,'air');
+    if(shot.move==='air-mount-cockpit'){assert.equal(refueling,false);cockpit++;}
+  }
+  assert.ok(cockpit>0&&cockpit<16);
+});
+test('a fresh fixed-wing turn can earn the locked chase, while straight and low aircraft use normal coverage',()=>{
+  for(const [height,heading,expected] of [[420,12,'air-maneuver'],[420,1,'fly-by'],[55,12,'fly-by']] as const){
+    const s=frame(),e=new FilmEditor();s.simulation_s=0;
+    s.own_units[1]={...s.own_units[1],speed_knots:320,tactical_state:{height_m:height,heading_deg:358}};
+    e.applied(e.observe(s,0)!.id,0);
+    s.simulation_s=1;e.observe(s,3);
+    s.simulation_s=2;s.own_units[1]={...s.own_units[1],tactical_state:{height_m:height,heading_deg:heading===1?359:heading},platform_controls:{activity:'EngageAirContact'}};
+    const runIn=e.observe(s,4)!;assert.equal(runIn.move,expected);
+    if(expected==='air-maneuver'){
+      e.applied(runIn.id,4);
+      assert.equal(e.detail('air','gunfire','',6.3),undefined);
+      assert.equal(e.detail('air','missile-release','shot-71',6.7),undefined);
+      assert.equal(e.detail('shot-71','terminal-ready','air',8)?.subject,'shot-71');
+    }
+  }
 });
 test('producer pressure readies one admitted aircraft and uses an exact reported direction only when available',()=>{
   const s=frame(),e=new FilmEditor();for(const [id,lon] of [['air',2],['far',2.2],['wing',2.002]] as const){
@@ -201,7 +287,7 @@ test('paused and obsolete cues do not become a post-pause montage',()=>{
 test('confirmed waypoint and final-waypoint arrivals can end a quiet shot after its hold',()=>{
   for(const kind of ['waypoint_arrived','final_waypoint_reached']){
     const s=frame(),e=new FilmEditor(),opening=e.observe(s,0)!;e.applied(opening.id,0.5);
-    s.battlefield_events=[{sequence:1,kind,actor_id:'air'}];const arrival=e.observe(s,12);assert.equal(arrival?.subject,'air');assert.equal(arrival?.reason,'arrival');assert.equal(arrival?.move,'air-portrait');
+    s.battlefield_events=[{sequence:1,kind,actor_id:'air'}];const arrival=e.observe(s,12);assert.equal(arrival?.subject,'air');assert.equal(arrival?.reason,'arrival');assert.equal(arrival?.move,'air-profile');
     s.battlefield_events.push({sequence:2,kind,actor_id:'air'});assert.equal(e.observe(s,60),undefined);
   }
 });
@@ -219,7 +305,7 @@ test('filmed formation arrivals stay one passage, while an actual launch still c
   assert.notEqual(arrival('air',48)?.reason,'arrival','finishing the brief release shot must not reopen the passage');assert.equal(arrival('wing',125)?.reason,'arrival');
 });
 test('angle memory remembers an acquired fallback and preserves side through a launcher-to-missile cut',()=>{
-  const s=frame(),e=new FilmEditor();const a=e.observe(s,0)!;e.applied(a.id,0,'tracking');
+  const s=frame(),e=new FilmEditor();const a=e.observe(s,0)!;e.applied(a.id,0,'air-profile');
   s.battlefield_events=[{sequence:1,kind:'waypoint_arrived',actor_id:'air'}];const b=e.observe(s,10)!;assert.equal(b.move,'fly-by');e.applied(b.id,10,'trail');
   const launch=e.native('air','launch',20,2,'shot-11')!;assert.equal(launch.direction,b.direction);e.applied(launch.id,20);
   s.own_weapons_in_flight=[{shot_id:'shot-11',launcher_id:'air',weapon_type:'SAM'}];assert.equal(e.observe(s,25),undefined);
@@ -375,7 +461,7 @@ test('one exact bomb owns the whole drop until the native crossing or loss recei
   assert.equal(e.detail('ship','gunfire','',17),undefined);assert.equal(e.expire(38),undefined);
   assert.equal(e.observe(s,39),undefined); // Native ReportWeaponHit can arrive after the plot drops the bomb.
   const reframe=e.lostWeapon(follow.id,follow.subject,39.1)!;
-  assert.deepEqual([reframe.reason,reframe.subject,reframe.move],['reframe','air','air-portrait']);
+  assert.deepEqual([reframe.reason,reframe.subject,reframe.move],['reframe','air','air-profile']);
 });
 test('subject-lost receipt is scoped to the current shot; confirmed destruction beats launcher fallback',()=>{
   const s=frame(),e=new FilmEditor();e.observe(s,0);s.contacts=[contact()];e.observe(s,3.5);

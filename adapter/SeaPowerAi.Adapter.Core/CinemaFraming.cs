@@ -77,14 +77,19 @@ public static class CinemaFraming
 
     public static bool IsStablePlatform(string move)=>move is "bow-escort" or "wingman";
     public static bool IsFormationShot(string move)=>move is "ship-formation" or "ship-line" or "flight-quarter";
-    public static bool IsAirMount(string move)=>move is "air-mount-under" or "air-mount-aft";
-    public static bool IsAirFollow(string move)=>move is "air-portrait" or "air-release" or "air-landing" or "air-evasion";
+    public static bool IsAirMount(string move)=>move is "air-mount-under" or "air-mount-aft" or "air-mount-cockpit";
+    public static bool UsesAirframePose(string move)=>IsAirMount(move)||move=="air-maneuver";
+    public static bool IsAirFollow(string move)=>move is "air-profile" or "air-launch-wide" or "air-portrait" or "air-release" or "air-landing" or "air-evasion";
     // Positions are in airframe lengths. Put the eye outside the model; a visible wing
     // edge sells the mount without requiring a pylon or a cockpit attachment point.
     public static (float X,float Y,float Z,float Yaw,float Pitch) AirMount(string move,int side,int take){
         float s=side<0?-1:1,trim=(take&3)*.016f;
-        // Look less far inboard so the fuselage stays at the edge of the wide frame.
-        if(move=="air-mount-aft")return (s*(.73f+trim),.045f,.32f,180+s*12f,12);
+        // The rear chase carries the aircraft's attitude, with the aircraft framed off-centre.
+        if(move=="air-maneuver")return (s*(.55f+trim),.34f,-2.36f,-s*6f,4.5f);
+        // High and ahead of the nose, looking back over the canopy and wing roots.
+        if(move=="air-mount-cockpit")return (s*(.14f+trim*.5f),.54f,.66f,180+s*8f,54);
+        // Keep the fuselage at the edge of the wide frame and raise the eye for deck rolls.
+        if(move=="air-mount-aft")return (s*(.73f+trim),.18f,.32f,180+s*12f,12);
         // Look forward from below and aft so more of the underside frames the top edge.
         return (s*(.05f+trim*.5f),-.275f,-.64f,-s*16f,15);
     }
@@ -128,10 +133,12 @@ public static class CinemaFraming
         if(move=="torpedo-chase")return (sign*.055f,-.035f,0,0);
         if(move=="weapon-lookback")return (sign*.09f,-.075f,0,0);
         if(move=="helo-lift")return (sign*.04f,.075f,0,0);
-        if(move=="firing-quarter")return (sign*.17f,-.085f,.34f,0);
+        if(move=="firing-quarter")return (sign*.12f,-.065f,.22f,0);
         if(move=="release-oblique")return (sign*.10f,.11f,0,0);
         if(move=="bomb-glide")return (-sign*.055f,.065f,0,0);
         if(move=="air-release")return (sign*.11f,.125f,.13f,0);
+        if(move=="air-profile")return (sign*(.055f+.025f*sweep),.04f,.04f,0);
+        if(move=="air-launch-wide")return (sign*.16f,.09f,.48f,0);
         if(IsRunwayChase(move))return (sign*.035f,.055f,0,0);
         if(move=="air-evasion")return (sign*.095f,-.035f,.09f,0);
         if(move=="air-portrait")return (sign*(path==0?.015f+.01f*sweep:.063f+.023f*sweep),-.03f+.018f*(1-sweep*sweep),path==0?0:.04f,0);
@@ -156,6 +163,8 @@ public static class CinemaFraming
     public const float ChaseWaterClearanceM=2;
     public const float TorpedoLead=.22f;
     public const float BombYawLead=24,BombPitchLimit=30;
+    public const float FiringYawLimit=16,FiringPitchLimit=45;
+    public static float FiringKeyWeight(float t)=>1-Ease((t-.75f)/4.5f);
     public const float BrakeSeconds=.65f,BrakeMaxMetres=280;
     // Integrate an eased fall from the outgoing velocity to rest.
     public static float BrakeTravel(float elapsed,float duration){
@@ -236,12 +245,19 @@ public static class CinemaFraming
         if(move=="backlit")return (side*(27+6*(take&3)),2.3f+.5f*(take&3),2.4f);
         if(move=="weapon-lookback")return (side*(9+2*(take&3)+2*Ease(seconds/4)),0,2.6f+.18f*(take&3));
         if(move=="helo-lift")return (side*(165-4*(take&3)-3*Ease(seconds/6)),8+1.2f*(take&3),3.25f+.12f*(take&3));
-        if(move=="firing-quarter")return (side*(5+1.5f*(take&3)+Ease(seconds/5)),3f+.6f*(take&3),6.2f+.25f*(take&3));
+        if(move=="firing-quarter"){
+            int cut=take&3;float s=side<0?-1:1,settle=Ease(seconds/1.3f);
+            double phase=(seconds%MotionPeriod)*2*Math.PI/MotionPeriod,takePhase=cut*1.6;
+            return (s*(8+2*cut+settle*(float)(1.6*Math.Sin(6*phase+takePhase)+.5*Math.Sin(3*phase-takePhase))),
+                3.5f+.7f*cut+settle*(float)(.9*Math.Sin(5*phase+takePhase)),
+                3.28f+.10f*cut+settle*(float)(.065*Math.Sin(4*phase-takePhase)));}
         if(move=="release-oblique")return (side*(48+8*(take&3)),46+2*(take&3)+3*Ease(seconds/5),4.3f);
         if(move=="bomb-glide")return (side*(10+4*(take&3)),15+2*(take&3),2.35f+.17f*(take&3));
         if(IsAirFollow(move)){
             int cut=take&3;float ease=Ease(seconds/12),s=side<0?-1:1;
             return move switch{
+                "air-profile"=>(s*(80+cut*6+4*ease),3+cut*1.5f+ease,2.95f+.09f*cut),
+                "air-launch-wide"=>(s*(73+cut*7+4*ease),5+cut*1.5f,3.55f+.12f*cut),
                 "air-portrait"=>cut switch{
                     0=>(s*(4f+3*ease),2.1f+ease,2.12f), // nearly centered, low astern
                     1=>(s*(86f-6*ease),3f+2*ease,2.32f), // shallow broadside
@@ -304,15 +320,17 @@ public static class CinemaFraming
             "ship-line"=>new Lens(ShipLineFov,ShipLineFov,stabilized:true),
             "flight-quarter"=>new Lens(FlightQuarterFov,FlightQuarterFov,stabilized:true),
             "air-portrait"=>new Lens(27,27,stabilized:true), "air-release"=>new Lens(32,32,stabilized:true),
+            "air-profile"=>new Lens(30,30,stabilized:true), "air-launch-wide"=>new Lens(46,46,stabilized:true),
+            "air-maneuver"=>new Lens(34,34,stabilized:true),
             "air-landing"=>new Lens(30,30,stabilized:true), "air-evasion"=>new Lens(32,32,stabilized:true),
-            "air-mount-under"=>new Lens(82,82,stabilized:true), "air-mount-aft"=>new Lens(78,78,stabilized:true),
+            "air-mount-under"=>new Lens(82,82,stabilized:true), "air-mount-aft" or "air-mount-cockpit"=>new Lens(78,78,stabilized:true),
             "overhead"=>new Lens(40,44,2,7), "underside"=>new Lens(36,36),
             "hull-close"=>new Lens(42,25,.8f,5), "deck-rake"=>new Lens(28,28),
             "wake"=>new Lens(46,66,1,8), "wide"=>new Lens(60,60), "pair"=>new Lens(58,58),
             "refuel-quarter"=>new Lens(32,32,stabilized:true),"refuel-aft"=>new Lens(39,39,stabilized:true),
             "backlit"=>new Lens(29,29),"sub-silhouette"=>new Lens(44,44),"wreck"=>new Lens(38,38),
             "launch-close"=>new Lens(44,44),"launch-quarter"=>new Lens(39,39),"weapon-lookback"=>new Lens(37,37,stabilized:true),"helo-lift"=>new Lens(22,22,stabilized:true),
-            "firing-quarter"=>new Lens(18,18,stabilized:true),"release-oblique"=>new Lens(32,32),"bomb-glide"=>new Lens(46,46,stabilized:true),"outcome-wide"=>new Lens(46,46),
+            "firing-quarter"=>new Lens(22,22,stabilized:true),"release-oblique"=>new Lens(32,32),"bomb-glide"=>new Lens(46,46,stabilized:true),"outcome-wide"=>new Lens(46,46),
             "bow"=>new Lens(50,35,1,7),
             "fly-by"=>new Lens(TelephotoFov,TelephotoFov,stabilized:true), "pass"=>new Lens(TelephotoFov,TelephotoFov),
             "sail-by"=>new Lens(48,58,.5f,Clamp(passSeconds-.5f,2,16)),

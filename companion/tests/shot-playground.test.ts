@@ -34,24 +34,25 @@ test('flight-quarter fits a three-jet echelon from the leader end and rejects un
   assert.deepEqual(groupStation([echelon[0],obscured,echelon[1]],'flight',7,16/9,1,1),
     groupStation(echelon.slice(0,2),'flight',7,16/9,1,1));
 });
-test('a moving or lost wingmate never changes the rendered pose after acquisition',()=>{
+test('a moving or lost composition subject never changes the rendered pose after acquisition',()=>{
   // Use the real shot renderer without WebGL: only the camera transform is under test.
   const camera=new PerspectiveCamera(50,16/9,.1,200000),world=new World();world.background=new Color();
   const keys={...motionKeys(0,0),path:0};
-  const curve={step:10,poses:{'refuel-quarter':[[[25,8,2.1]]]},pans:{'refuel-quarter':[[[[.01,0,0,0]],[[.01,0,0,0]]]]},flightSway:[[[0,0],[.15,-.08]]],holdBearing:[],runwayChases:[],
-    cantLimit:{'refuel-quarter':0},motionLead:30,motionPeriod:48,launchDetails:{},lenses:{'refuel-quarter':[32],'flight-quarter':[7]},passes:{},details:{},lengthScaled:[]} as unknown as Curves;
+  const curve={step:10,poses:{'refuel-quarter':[[[25,8,2.1]]],'firing-quarter':[[[8,3.5,3.28]]]},pans:{'refuel-quarter':[[[[.01,0,0,0]],[[.01,0,0,0]]]]},flightSway:[[[0,0],[.15,-.08]]],holdBearing:[],runwayChases:[],
+    cantLimit:{'refuel-quarter':0},motionLead:30,motionPeriod:48,launchDetails:{},lenses:{'refuel-quarter':[32],'flight-quarter':[7],'firing-quarter':[22]},firingKey:{yawLimit:16,pitchLimit:45,weight:[1,0]},passes:{},details:{},lengthScaled:[]} as unknown as Curves;
   const stage:Stage=Object.assign(Object.create(Stage.prototype),{camera,world,curve,renderer:{render(){}},fleet:new Map(),geo:new Map(),loaded:new Set(),impactMarker:new Mesh(),
     sea:{material:{uniforms:{time:{},phase:{value:new Vector2()}}}},paths:new LineSegments(new BufferGeometry().setAttribute('position',new Float32BufferAttribute(new Float32Array(40*6),3)))});
   const jet=(id:string,lon:number,lat:number):Actor=>({id,label:id,domain:'aircraft',estimated:false,lat,lon,height:1200,heading:0,knots:260});
   const lead=jet('lead',0,0),leaderLater=jet('lead',.01,.01),trims={side:1,distance:1,zoom:0,elevation:0,shake:false};
-  for(const [move,peer] of [['refuel-quarter',jet('peer',.0004,0)],['flight-quarter',jet('peer',.0017,-.00085)]] as const){
-    const render=(actors:Actor[],time=5)=>{
+  for(const [move,peer] of [['refuel-quarter',jet('peer',.0004,0)],['flight-quarter',jet('peer',.0017,-.00085)],['firing-quarter',jet('peer',.0005,.004)]] as const){
+    const render=(actors:Actor[],time=5,partner:string|undefined=peer.id)=>{
       const scene:Scene={label:'test',cuts:[],events:[],desk:[],frames:[{time:0,sim:0,rate:1,actors:[lead,peer]},{time:5,sim:5,rate:1,actors:[leaderLater,...actors]}]};
-      const result=stage.draw(scene,sample(scene,time),sampleActor(scene,time,lead.id)!,lead,move,1,time,0,1,260,peer.id,trims,keys);
+      const result=stage.draw(scene,sample(scene,time),sampleActor(scene,time,lead.id)!,lead,move,1,time,0,1,260,partner,trims,keys);
       assert.equal(result.move,move);return {eye:camera.position.toArray(),aim:camera.quaternion.toArray(),fov:camera.fov};
     };
     const settled=render([]);
     assert.deepEqual(render([jet('peer',.05,.05)]),settled);
+    if(move==='firing-quarter')assert.notDeepEqual(render([],0),render([],0,''),'the initial target affects the shot before it is released');
     if(move==='flight-quarter'){
       const initial=render([],0);
       assert.deepEqual(initial.eye,settled.eye);assert.equal(initial.fov,settled.fov);
