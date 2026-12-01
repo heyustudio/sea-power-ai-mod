@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {once} from 'node:events';
+import {EventEmitter,once} from 'node:events';
+import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createServer} from 'node:http';
@@ -14,22 +15,30 @@ import {Worker} from 'node:worker_threads';
 import {encodePrivate,readPrivate} from '../host/private-config.ts';
 import {bridgeRevision} from '../host/live.ts';
 import {defaults} from '../shared/settings.ts';
+import {connectFixtureOffer,fixtureReady,wireFrame} from './fixture-bridge.ts';
+
+function startWorkshop(dir:string){
+  const script=process.env.COMPANION_SMOKE_ENTRY??fileURLToPath(new URL('../host/server.ts',import.meta.url));
+  return spawn(process.env.COMPANION_SMOKE_NODE??process.execPath,[script,'--workshop'],{
+    env:{...process.env,COMPANION_PORT:'0',COMPANION_DATA_DIR:dir,COMPANION_CONFIG_DIR:join(dir,'config'),
+      COMPANION_DISCOVERY_ROOT:join(dir,'discovery'),SEA_POWER_GAME_DIR:join(dir,'Game')},
+    cwd:dir,stdio:['pipe','pipe','inherit'],
+  });
+}
+function workshopStates(child:ReturnType<typeof startWorkshop>){
+  const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
+  return async()=>{for(;;){const {done,value}=await lines.next();if(done)throw Error('Host closed before acknowledging settings');if(value.startsWith('{'))return JSON.parse(value);}};
+}
 
 test('Workshop: replay-only startup, native and browser controls, private origin, parent exit', {timeout:20_000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'Commander Workshop '));
   t.after(()=>rm(dir,{recursive:true,force:true}));
-  const game=join(dir,'Game'),root=join(dir,'discovery'),offer=join(root,'1'.repeat(32));
+  const root=join(dir,'discovery'),offer=join(root,'1'.repeat(32));
   const ticket='a'.repeat(32);
   await mkdir(offer,{recursive:true});await writeFile(join(offer,'ready'),ticket+'\n'+bridgeRevision);
   await writeFile(join(offer,'preview'),'menu\n\n\n');
-  const script=process.env.COMPANION_SMOKE_ENTRY??fileURLToPath(new URL('../host/server.ts',import.meta.url));
-  const start=()=>spawn(process.env.COMPANION_SMOKE_NODE??process.execPath,[script,'--workshop'],{
-    env:{...process.env,COMPANION_PORT:'0',COMPANION_DATA_DIR:dir,COMPANION_CONFIG_DIR:join(dir,'config'),COMPANION_DISCOVERY_ROOT:root,SEA_POWER_GAME_DIR:game},
-    cwd:dir,stdio:['pipe','pipe','inherit'],
-  });
-  const child=start(),exited=once(child,'exit');t.after(async()=>{if(child.exitCode===null&&child.signalCode===null)child.kill();await exited;});
-  const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
-  const next=async()=>{for(;;){const {done,value}=await lines.next();if(done)throw Error('Host closed before acknowledging settings');if(value.startsWith('{'))return JSON.parse(value);}};
+  const child=startWorkshop(dir),exited=once(child,'exit');t.after(async()=>{if(child.exitCode===null&&child.signalCode===null)child.kill();await exited;});
+  const next=workshopStates(child);
   const send=(request:object)=>child.stdin.write(JSON.stringify(request)+'\n');
   let state=await next();assert.equal(state.master,false);assert.equal(state.player,false);assert.equal(state.opponent,false);
   const origin=`http://127.0.0.1:${state.port}`;
@@ -68,7 +77,7 @@ test('Workshop: replay-only startup, native and browser controls, private origin
   assert.equal((await put('/api/save-snapshots',{enabled:false})).status,409);
   send({action:'master',enabled:true}); // Exit right after a change, before reading its receipt.
   child.stdin.end();assert.deepEqual(await exited,[0,null]);
-  const again=start(),closed=once(again,'exit');
+  const again=startWorkshop(dir),closed=once(again,'exit');
   try{
     for await(const line of createInterface({input:again.stdout})){
       if(!line.startsWith('{'))continue;
@@ -77,6 +86,66 @@ test('Workshop: replay-only startup, native and browser controls, private origin
       assert.equal(restored.lite.player,true);assert.equal(restored.assigned.player,profile.id);assert.equal(restored.profiles.length,2);break;
     }
   }finally{again.stdin.end();assert.deepEqual(await closed,[0,null]);}
+});
+
+test('Workshop: provider repair restores the saved teams before a mission, never during it', {timeout:20_000},async t=>{
+  const endpoint=createServer((req,res)=>{assert.equal(req.url,'/v1/models');res.end(JSON.stringify({data:[{id:'fixture'}]}));});
+  endpoint.listen(0,'127.0.0.1');await once(endpoint,'listening');t.after(()=>{endpoint.closeAllConnections();endpoint.close();});
+  const addr=endpoint.address();assert.ok(addr&&typeof addr!=='string');
+  const url=`http://127.0.0.1:${addr.port}/v1`,provider='endpoint-'+createHash('sha256').update(url).digest('hex').slice(0,24);
+  const role={...defaults.theater,provider,model:'fixture',effort:'default'},id=crypto.randomUUID();
+  for(const loaded of [false,true])await t.test(loaded?'mission already loaded':'before mission load',async t=>{
+    const dir=await mkdtemp(join(tmpdir(),'sp-repair-'));
+    await writeFile(join(dir,'play-mode.json'),JSON.stringify({master:true,enabled:true,opponent:true}));
+    await writeFile(join(dir,'profiles.json'),JSON.stringify({version:2,revision:0,profiles:[{id,name:'Fixture',settings:{theater:role,subagents:role}}],assigned:{player:id,opponent:id}}));
+    const child=startWorkshop(dir),exited=once(child,'exit'),next=workshopStates(child);
+    t.after(async()=>{if(child.exitCode===null&&child.signalCode===null)child.kill();await exited;await rm(dir,{recursive:true,force:true});});
+    const send=(request:object)=>child.stdin.write(JSON.stringify(request)+'\n');
+    let state=await next();assert.equal(state.player,false);assert.equal(state.opponent,false);
+    assert.deepEqual(state.readiness,{player:'provider',opponent:'provider'});
+    if(loaded){
+      send({action:'mission',path:join(dir,'Game','missions','fixture.ini')});
+      send({action:'cinematic',enabled:true});assert.equal((await next()).cinematic,true);
+    }
+    const origin=`http://127.0.0.1:${state.port}`;
+    const repair=await fetch(origin+'/api/providers',{method:'POST',headers:{origin,'content-type':'application/json'},
+      body:JSON.stringify({action:'save_endpoint',url,contextWindow:32000,reasoning:'server'})});
+    assert.equal(repair.status,200);await repair.text();
+    send({action:'snapshots',enabled:true});do{state=await next();}while(!state.snapshots);
+    assert.deepEqual(state.readiness,{player:'ready',opponent:'ready'});
+    assert.equal(state.player,!loaded);assert.equal(state.opponent,!loaded);
+    if(loaded){send({action:'unload'});do{state=await next();}while(!state.player||!state.opponent);}
+    child.stdin.end();assert.deepEqual(await exited,[0,null]);
+  });
+});
+
+test('Workshop: parent EOF drains the final native receipts and invalidation before archiving', {timeout:12_000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-quit-')),offer=join(dir,'discovery','1'.repeat(32)),ticket='a'.repeat(32);
+  await mkdir(offer,{recursive:true});await fixtureReady(offer,ticket);await writeFile(join(offer,'preview'),'briefing\nFixture\n\n');
+  const child=startWorkshop(dir),exited=once(child,'exit'),next=workshopStates(child);
+  t.after(async()=>{if(child.exitCode===null&&child.signalCode===null)child.kill();await exited;await rm(dir,{recursive:true,force:true});});
+  const origin=`http://127.0.0.1:${(await next()).port}`;
+  child.stdin.write(JSON.stringify({action:'master',enabled:true,path:join(dir,'Game','missions','fixture.ini')})+'\n');
+  assert.equal((await next()).master,true);
+  const offerFile=join(offer,'request-'+ticket);
+  for(let i=0;i<150&&!await readFile(offerFile).then(()=>true,()=>false);i++)await delay(20);
+  const bridge=await connectFixtureOffer(new EventEmitter(),offer,ticket);
+  try{
+    bridge.publish({session_id:'fixture-wire',scene_generation:1,execution_profile_id:'fixture-profile',snapshot_sequence:1,
+      simulation_s:45,simulation_rate:0,contacts:[],own_units:[]});
+    let status;
+    do{status=await (await fetch(origin+'/api/status')).json();if(!status.session)await delay(10);}while(!status.session);
+    child.stdin.end();
+    // Wait until the host has handled stdin EOF while the authenticated wire stays open.
+    let code;
+    do{const reply=await fetch(origin+'/api/status');code=reply.status;await reply.text();}while(code===200);
+    assert.equal(code,503);
+    bridge.socket.end(Buffer.concat([wireFrame(5,{reason_code:'game_destroyed'}),wireFrame(4,{command_id:'fixture-final',stage:9})]));
+    assert.deepEqual(await exited,[0,null]);
+    const trace=await readFile(join(dir,'matches',status.session+'.jsonl'),'utf8');
+    assert.match(trace,/"event":"replay_archive"/);
+    assert.match(trace,/"reason_code":"game_destroyed"\}\n\{"command_id":"fixture-final","stage":9\}/);
+  }finally{bridge.socket.destroy();}
 });
 
 test('staged host ships a compact payload and a working QuickJS worker', {skip:!process.env.COMPANION_SMOKE_ENTRY,timeout:10000},async t=>{

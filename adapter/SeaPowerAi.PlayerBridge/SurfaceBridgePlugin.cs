@@ -27,6 +27,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private readonly Stopwatch lifetime=new Stopwatch();
     private readonly ManualResetEvent gameClosing=new ManualResetEvent(false);
     private readonly ManualResetEvent captureRequested=new ManualResetEvent(false);
+    private readonly object linkActivation=new object();
     private int commandActors=1;
     private int maximumSimulationRate=1;
     private const int CommandTickMilliseconds=250;
@@ -202,7 +203,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private bool MissionLoading(string path){
         SetEncyclopedia(Globals._inMuseum);
         if(inEncyclopedia)return false;
-        var ui=workshopMenu;if(ui==null)return true;ui.InMission=true;ui.Refresh();
+        var ui=workshopMenu;if(ui==null)return true;ui.InMission=true;ui.MissionPath=path;ui.Refresh();
         // A pre-mission master change can still be queued. The host checks it before consuming the mission path.
         if(ui.Enabled||workshopHost!.State!=null)workshopHost!.Send(new{action="mission",path});
         return true;
@@ -336,7 +337,10 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private void BeforeMissionUnload(){foreach(var channel in new[]{player,opponent})if(channel.Active is {Drained:false} link)StopMain(link,"scene_changed");}
     private void AfterMissionUnload(){
         player.Identity.Invalidate();opponent.Identity.Invalidate();missionUnloads++;
-        if(workshopMenu is {} ui){ui.InMission=false;ui.Refresh();if(ui.Enabled)workshopHost!.Send(new{action="unload"});}
+        if(workshopMenu is {} ui){
+            ui.InMission=false;ui.MissionPath=null;ui.Refresh();
+            if(ui.Enabled||workshopHost!.State!=null)workshopHost!.Send(new{action="unload"});
+        }
     }
     private void DrainStopping(Link link,bool force=false)
     {
@@ -361,11 +365,15 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private void OnDestroy()
     {
         if(watchingScenes){SceneManager.sceneLoaded-=MissionSceneLoaded;SceneManager.sceneUnloaded-=MissionSceneUnloaded;}
-        workshopMenu?.Detach();workshopHost?.Dispose();
-        airOperations?.Stop();
-        preview?.Stop();
-        gameClosing.Set();
-        foreach(var channel in new[]{player,opponent})if(channel.Active is {Drained:false} link){StopMain(link,"game_destroyed");DrainStopping(link,force:true);}
+        lock(linkActivation)gameClosing.Set();
+        try{
+            workshopMenu?.Detach();
+            airOperations?.Stop();
+            preview?.Stop();
+        }finally{
+            foreach(var channel in new[]{player,opponent})if(channel.Active is {Drained:false} link){StopMain(link,"game_destroyed");DrainStopping(link,force:true);}
+            workshopHost?.Dispose();
+        }
     }
     private static double Duration(string? text)=>text=="off" ? double.PositiveInfinity :
         double.TryParse(text,NumberStyles.Float,CultureInfo.InvariantCulture,out double seconds) &&
@@ -535,8 +543,11 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                    companionRoot!=null?new Action<bool,bool>((commander,autoExit)=>{link.PlayerMode=commander;link.AutoExitOnCompletion=!channel.Opposing&&autoExit;}):null,
                    link.Navigation.HasTerrainMap?new Action<HashSet<string>>(ids=>link.CoastalShips=ids):null,compressObservations:companionRoot!=null);}
             finally {Array.Clear(key,0,key.Length);}
-            if (gameClosing.WaitOne(0)) return Attach.Stop;
-            channel.Active=link;published=true;phase="capture_transport";
+            lock(linkActivation){
+                if (gameClosing.WaitOne(0)) return Attach.Stop;
+                channel.Active=link;published=true;
+            }
+            phase="capture_transport";
             long nextStopCheck=0;
             while (link.Mailbox.Take(out var capture,CommandTickMilliseconds))
             {
@@ -551,8 +562,9 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 }
                 if (capture==null)
                 {
-                    if (gameClosing.WaitOne(0)) break;
-                    publisher.Pump();continue;
+                    // Destruction closes every published mailbox after queuing its final capture.
+                    if (!gameClosing.WaitOne(0)) publisher.Pump();
+                    continue;
                 }
                 publisher.Publish(capture);
             }

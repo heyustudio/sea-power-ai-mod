@@ -100,7 +100,7 @@ function Workspace(props:{onStop:()=>void}){
   const replayMode=createMemo(()=>replayModes().includes(clockMode())?clockMode():'elapsed');
   const replayTime=(t:number,sceneId=scene())=>formatMissionTime(t,replayMode(),replayMode()==='elapsed'?undefined:replayClockAt(t,sceneId));
   const referencePage=()=>page()==='commanders'||page()==='catalog';
-  const replayHasPicture=()=>page()!=='replays'||(match()?(!indexed()||counts().some(Boolean)):development);
+  const replayHasPicture=()=>page()!=='replays'||!!match()&&(!indexed()||counts().some(Boolean));
   const showMap=()=>mapShown()&&!referencePage()&&!showSetup()&&replayHasPicture();
   const [marks,setMarks]=createSignal<Mark[]>([]),[thread,setThread]=createSignal(''),[liveThread,setLiveThread]=createSignal(''),[selected,setSelected]=createSignal<Mark>(),[detail,setDetail]=createSignal<Row>(),[object,setObject]=createSignal('');
   const [orderRecords,setOrderRecords]=createSignal<Row[]>([]);
@@ -162,7 +162,7 @@ function Workspace(props:{onStop:()=>void}){
     }catch{setOpponentError('Could not change opposing commander mode.');}finally{setOpponentBusy(false);}
   }
   const [canLaunchGame,setCanLaunchGame]=createSignal(false),[launching,setLaunching]=createSignal(false);
-  const [captureEnabled,setCaptureEnabled]=createSignal(true),[workshop,setWorkshop]=createSignal(false),[hasProfile,setHasProfile]=createSignal(false);
+  const [captureEnabled,setCaptureEnabled]=createSignal(true),[workshop,setWorkshop]=createSignal<boolean>(),[hasProfile,setHasProfile]=createSignal(false);
   const [launchResult,setLaunchResult]=createSignal<{text:string;error?:boolean}>();
   const [scenarioLaunch,setScenarioLaunch]=createSignal<ScenarioLaunchState>();
   const [browsingScenarios,setBrowsingScenarios]=createSignal(false);
@@ -253,7 +253,7 @@ function Workspace(props:{onStop:()=>void}){
     if(previous.briefing&&!state.briefing){setOpponentBrief('');setEditingOpponent(false);if(viewOpponent())chooseSide(false);}
     setOpponent(state);
   }
-  const needsLiveFeed=createMemo(()=>development||page()==='live');
+  const needsLiveFeed=createMemo(()=>page()==='live');
   createEffect(()=>{
     const full=needsLiveFeed();
     if(!full){setNative();setOpponentSnapshot();}
@@ -393,7 +393,7 @@ function Workspace(props:{onStop:()=>void}){
        <span class="phase" role="status" classList={{'phase-live':!streamDown()&&live().phase==='live','phase-held':streamDown()||['paused','disconnected'].includes(live().phase)}}>{streamIssue()||(reconnecting()&&disconnected()?'Reconnecting':phaseLabel[live().phase])}</span></Show>
        <Show when={!referencePage()&&!showSetup()&&replayHasPicture()}><IconButton class="map-toggle" controls="mission-map" label="Show map" pressed={mapShown()} onClick={toggleMap}><HugeiconsIcon icon={MapIcon} aria-hidden="true"/></IconButton></Show>
         <Show when={page()==='live'&&!streamDown()&&disconnected()&&(reconnectAvailable()||reconnecting())}><button type="button" class="primary" disabled={reconnecting()} title="Connect to the running Sea Power game" onClick={()=>void reconnect()}>{reconnecting()?'Connecting…':'Connect'}</button></Show>
-       <CompanionMenu autoExit={streamDown()?undefined:autoExit()} gameManaged={!development||workshop()} onStop={props.onStop}/></div>
+        <CompanionMenu autoExit={streamDown()?undefined:autoExit()} gameManaged={!development||workshop()!==false} onStop={props.onStop}/></div>
     <Show when={!streamDown()&&reconnectError()}><p class="companion-notice" role="alert">{reconnectError()}</p></Show>
   </header>
    <section class="desk" classList={{'chat-only':!showMap()}} style={{'--feed-width':feedWidth()===undefined?undefined:`${feedWidth()}%`}}><div class="ocean" id="mission-map" hidden={!showMap()}>
@@ -419,7 +419,7 @@ function Workspace(props:{onStop:()=>void}){
              <SideTabs opposing={viewOpponent()} onChoose={viewOpponent()||opponent().briefing||opponentSnapshot()?chooseSide:undefined}/>
           </div>
            <div class="session-controls">
-              <Show when={!captureEnabled()}><p>Enable Commander in Sea Power before starting the mission.</p></Show>
+               <Show when={!captureEnabled()}><p>Enable Commander in Sea Power.</p></Show>
               <div class="live-toggles" role="group" aria-label="Live controls"><Show when={hasProfile()} fallback={<button onClick={()=>navigate('commanders')}>Set up AI commanders</button>}>{playerControl()}{opponentControl()}</Show>{cinemaControl()}{snapshotsControl()}</div>
           </div>
            <Show when={editingOpponent()&&!opponent().briefing}><form class="opponent-controls side-opponent" onSubmit={e=>{e.preventDefault();void setOpponentPlay(true);}}>
@@ -481,21 +481,9 @@ function Workspace(props:{onStop:()=>void}){
     <input hidden ref={tacviewInput} type="file" accept=".acmi,.gz,.zip" onChange={e=>{const file=e.currentTarget.files?.[0];if(file&&!attachingTacview()){setAttachingTacview(true);setNotice('Opening Tacview…');worker?.postMessage({type:'attach-tacview',file});}e.currentTarget.value='';}}/></main>;
 }
 function App(){
-  if(new URLSearchParams(location.search).get('embedded')==='1')return <EmbeddedSetup/>;
   const [stopped,setStopped]=createSignal(false);
   return <Show when={!stopped()} fallback={<main class="companion-stopped"><h1>Companion stopped</h1><p>You can close this tab. Sea Power is left open.</p></main>}>
     <Workspace onStop={()=>setStopped(true)}/>
   </Show>;
-}
-function EmbeddedSetup(){
-  let canLeave:(()=>Promise<boolean>)|undefined;
-  const bridge=()=> (window as Window & {vuplex?:EventTarget & {postMessage:(message:string)=>void}}).vuplex;
-  const close=async()=>bridge()?.postMessage(!canLeave||await canLeave()?'commander-close':'commander-stay');
-  const request=(e:Event)=>{if((e as MessageEvent).data==='commander-leave')void close();};
-  const ready=()=>{bridge()?.addEventListener('message',request);bridge()?.postMessage('commander-ready');};
-  const key=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!document.querySelector('dialog[open]')){e.preventDefault();void close();}};
-  onMount(()=>{ready();window.addEventListener('vuplexready',ready);window.addEventListener('keydown',key);});
-  onCleanup(()=>{window.removeEventListener('vuplexready',ready);window.removeEventListener('keydown',key);bridge()?.removeEventListener('message',request);});
-  return <main class="embedded-setup" style={{'--player-ink':sideColors.player,'--opponent-ink':sideColors.opponent}}><CommandersPage sessions="setup" beforeLeave={handler=>{canLeave=handler;}}/></main>;
 }
 render(App,document.getElementById('root')!);
