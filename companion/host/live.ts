@@ -241,7 +241,7 @@ export class LiveSession extends EventEmitter{
     {kind:7;setting_id:'join-formation'|'merge-formation';setting_value:'start';formation_roster?:string[];target_formation_roster:string[];target_actor_id:string}|
     {kind:7;setting_id:'refuel-aircraft'|'force-recover-launch';setting_value:'start';target_actor_id:string}):Promise<Row>{
     const row=this.snapshot,unit=row?.own_units.find((u:Row)=>u.actor_id===actor);
-    if(!this.playEnabled||!this.wire||!row||this.state.session!==session||linkId!==row.session_id||row.simulation_rate===0||Date.now()-(this.state.capturedAt??0)>10000)throw Error('Live command session is not ready; read a fresh report');
+    if(this.ended||!this.playEnabled||!this.wire||!row||this.state.session!==session||linkId!==row.session_id||row.simulation_rate===0||Date.now()-(this.state.capturedAt??0)>10000)throw Error('Live command session is not ready; read a fresh report');
     if(this.compressionHeld)throw Error(`New AI orders are held above ${this.commandRateLimit}× time compression`);
     if(!unit)throw Error('Unit not currently owned');
     if(body.kind===2||body.kind===1&&body.route_legs.length)requireMovementScope(unit,body.movement_scope===1?'formation':'unit');
@@ -349,6 +349,14 @@ export class LiveSession extends EventEmitter{
     if(this.opposing)this.clearOpponent();this.disconnected('capture_disabled',{bridgeDetected:false,briefing:''});
     this.finishRecording();
   }
+  async drainOnGameExit(){
+    this.ended=true;clearInterval(this.timer);
+    const wire=this.wire;if(!wire?.authenticated)return;
+    // The control pipe can close before the authenticated socket delivers its final frames.
+    let timer:NodeJS.Timeout|undefined;
+    try{await Promise.race([wire.whenClosed,new Promise<void>(resolve=>{timer=setTimeout(resolve,1000);})]);}
+    finally{clearTimeout(timer);}
+  }
   close(finalize=false){this.ended=true;clearInterval(this.timer);
     const flushed=this.trace?finished(this.trace,{cleanup:true}).catch(()=>{}):Promise.resolve();this.drop();
     if(finalize){this.disconnected('game_destroyed');this.finishRecording();}return flushed;}
@@ -371,10 +379,10 @@ export class LiveSession extends EventEmitter{
     return this.readReference(session,{range_actor_id:actor,range_weapon_id:weapon,range_track_id:track,scene_generation:this.snapshot.scene_generation},'engagement_range','native-hover-v1',2000);
   }
   private readReference(session:string,q:Row,code:string,version:string,timeout:number):Promise<Row|undefined>{
-    const wire=this.wire;if(!wire||!this.profile?.native_settings?.some((s:Row)=>s.code===code&&s.known===true&&s.value===version))return Promise.resolve(undefined);
+    const wire=this.wire;if(this.ended||!wire||!this.profile?.native_settings?.some((s:Row)=>s.code===code&&s.known===true&&s.value===version))return Promise.resolve(undefined);
     if(this.referenceQueued>=8)return Promise.resolve({status:code==='terrain_map'?'terrain_busy':'reference_busy'});
     const read=()=>new Promise<Row|undefined>(resolve=>{
-      if(this.state.session!==session||this.wire!==wire||!this.snapshot||q.scene_generation!==undefined&&q.scene_generation!==this.snapshot.scene_generation){resolve(undefined);return;}
+      if(this.ended||this.state.session!==session||this.wire!==wire||!this.snapshot||q.scene_generation!==undefined&&q.scene_generation!==this.snapshot.scene_generation){resolve(undefined);return;}
       const id=randomUUID();
       const finish=(card?:Row)=>{clearTimeout(timer);this.referencePending=undefined;resolve(card);};
       const timer=setTimeout(()=>finish(),timeout);
@@ -457,8 +465,11 @@ export class LiveSession extends EventEmitter{
       await mkdir(join(this.data,'matches'),{recursive:true,mode:0o700});
       this.invalidationReason=undefined;
       const coast=new CoastalShips(await bundledLandDistance());
-      const wire=await receiveBridge((kind,row)=>this.frame(kind,row,coast),reason=>{if(this.wire!==wire)return;this.drop();
-          this.disconnected(reason==='disconnected'?(this.invalidationReason??(this.recordingUnloaded?'scene_changed':manualReason??reason)):reason);},()=>{
+       const wire=await receiveBridge((kind,row)=>this.frame(kind,row,coast),reason=>{if(this.wire!==wire)return;
+           const gameExited=this.invalidationReason==='game_destroyed';this.drop();
+           if(gameExited&&this.opposing)this.clearOpponent();
+           this.disconnected(reason==='disconnected'?(this.invalidationReason??(this.recordingUnloaded?'scene_changed':manualReason??reason)):reason);
+           if(gameExited)this.finishRecording();},()=>{
           this.syncPlayerMode();
           if(this.wire?.authenticated&&this.state.reconnect==='connecting')this.setState({phase:previewPhase(this.preview.split('\n',1)[0]),reconnect:undefined,error:undefined});
           else if(this.wire?.authenticated&&this.state.error===discoveryError)this.setState({error:undefined});
@@ -483,7 +494,7 @@ export class LiveSession extends EventEmitter{
       if(!Number.isSafeInteger(rate)||rate<1)throw Error('invalid bridge command rate');
       this.profile=row;this.offerPath=undefined;this.state={...this.state,commandRateLimit:rate};return;}
     if(kind===2){if(!this.profile||row.execution_profile_id!==this.profile.profile_id||!Number.isFinite(row.simulation_s)||!Array.isArray(row.own_units)||!Array.isArray(row.contacts))throw Error('observation without current side profile');
-      if(this.profile.native_settings?.some((s:Row)=>s.code==='course_forecast'&&s.known===true&&s.value==='coastal-watch-v1')){
+      if(!this.ended&&this.profile.native_settings?.some((s:Row)=>s.code==='course_forecast'&&s.known===true&&s.value==='coastal-watch-v1')){
         const watch=coast.update(row);if(watch)this.wire?.sendCoastalShips(watch);
       }
       if(!missionStarted(row,this.snapshot)){if(this.state.phase!=='briefing')this.setState({phase:'briefing',error:undefined,reconnect:undefined});return;}
@@ -510,8 +521,10 @@ export class LiveSession extends EventEmitter{
       if(this.pendingRecovery.length)this.pendingRecovery=this.pendingRecovery.filter(p=>p.command_id!==row.command_id);}
       this.emit('receipt',row);}
     if(kind===5){this.record(row);coast.reset();this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;
-      this.invalidationReason=typeof row.reason_code==='string'&&/^[a-z0-9_]{1,80}$/.test(row.reason_code)?row.reason_code:undefined;
-      const missionEnded=this.invalidationReason==='scene_changed'||this.invalidationReason==='mission_unavailable'||this.invalidationReason==='game_destroyed';
+       this.invalidationReason=typeof row.reason_code==='string'&&/^[a-z0-9_]{1,80}$/.test(row.reason_code)?row.reason_code:undefined;
+       // The publisher can flush terminal receipts after invalidation and before closing the socket.
+       if(this.invalidationReason==='game_destroyed')return;
+       const missionEnded=this.invalidationReason==='scene_changed'||this.invalidationReason==='mission_unavailable';
       this.trace?.end();this.trace=undefined;
       if(this.opposing&&missionEnded)this.clearOpponent();
       this.disconnected(this.invalidationReason??'disconnected',this.opposing?{briefing:this.opponentBrief}:{});

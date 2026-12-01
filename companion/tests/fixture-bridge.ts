@@ -5,7 +5,7 @@ import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';import {once,type EventEmitter} from 'node:events';
 import {bridgeRevision,LiveSession,stockHash} from '../host/live.ts';import type {Row} from '../shared/replay.ts';
 
-function wireFrame(kind:number,row:Row){const payload=Buffer.from(JSON.stringify(row)),header=Buffer.alloc(5);header.writeUInt32BE(payload.length+1);header[4]=kind;return Buffer.concat([header,payload]);}
+export function wireFrame(kind:number,row:Row){const payload=Buffer.from(JSON.stringify(row)),header=Buffer.alloc(5);header.writeUInt32BE(payload.length+1);header[4]=kind;return Buffer.concat([header,payload]);}
 export const fixtureRendezvous=(game:string)=>join(game,'BepInEx/config/SeaPowerCompanion','a'.repeat(32));
 export const fixtureReady=(dir:string,ticket:string,reason?:string)=>writeFile(join(dir,'ready'),[ticket,bridgeRevision,...(reason?[reason]:[])].join('\n'));
 

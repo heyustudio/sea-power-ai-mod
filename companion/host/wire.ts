@@ -32,6 +32,8 @@ function fromSocket(socket:Socket){
 // Partner of SeaPowerAi.Transport.LoopbackClient. The ticket is used once and never logged.
 export async function receiveBridge(onFrame:(kind:number,row:Row)=>void,onClose:(reason:string)=>void,onAuthenticated?:()=>void){
   const key=randomBytes(32);let socket:Socket|undefined,closed=false,authenticated=false;
+  let markClosed!:()=>void;
+  const whenClosed=new Promise<void>(resolve=>{markClosed=resolve;});
   const server=createServer(s=>{
     if(socket){s.destroy();return;}socket=s;const nonce=randomBytes(32);
     const mac=(role:string,peer:Buffer)=>createHmac('sha256',key).update(magic).update(role).update(nonce).update(peer).digest();
@@ -56,7 +58,7 @@ export async function receiveBridge(onFrame:(kind:number,row:Row)=>void,onClose:
       finally{if(!closed){close();onClose(reason);}}
     })();
   });
-  function close(){if(closed)return;closed=true;socket?.destroy();server.close();key.fill(0);}
+  function close(){if(closed)return;closed=true;socket?.destroy();server.close();key.fill(0);markClosed();}
   await new Promise<void>((yes,no)=>{server.once('error',no);server.listen(0,'127.0.0.1',()=>{server.off('error',no);yes();});});
   const addr=server.address();if(!addr||typeof addr==='string')throw Error('bridge listener unavailable');
   function send(kind:3|6|8|9,row:Row|number){
@@ -65,7 +67,7 @@ export async function receiveBridge(onFrame:(kind:number,row:Row)=>void,onClose:
     const header=Buffer.allocUnsafe(5);header.writeInt32BE(1+body.length);header[4]=kind;
     socket.cork();try{socket.write(header);socket.write(body);}finally{socket.uncork();}
   }
-  return {port:addr.port,key,close,get authenticated(){return authenticated&&!closed;},sendCommand:(row:Row)=>send(3,row),sendReference:(row:Row)=>send(6,row),
+  return {port:addr.port,key,close,whenClosed,get authenticated(){return authenticated&&!closed;},sendCommand:(row:Row)=>send(3,row),sendReference:(row:Row)=>send(6,row),
     sendPlayerMode:(commander:boolean,autoExit:boolean)=>send(8,(commander?1:0)|(autoExit?2:0)),sendCoastalShips:(watch:Row)=>{
       // The final buffered snapshot can finish decoding after the peer sends EOF.
       // A best-effort chart update must not interrupt delivery of the terminal frames.
