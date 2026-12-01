@@ -5,7 +5,7 @@ import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {profileLibrary} from '../host/profile-library.ts';
 import {freezeProfiles} from '../host/match-files.ts';
 import {assignedProfile as assigned,defaults,findProfile,nextMatchSettings,type Library,type CommanderSide} from '../shared/settings.ts';
-import {suggestModel} from '../host/default-profile.ts';
+import {suggestModel} from '../shared/default-profile.ts';
 function assignedProfile(l:Library,s:CommanderSide){const p=assigned(l,s);assert.ok(p);return p;}
 
 test('starter choice ranks stable families then falls back to an available chat model',()=>{

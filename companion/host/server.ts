@@ -10,7 +10,7 @@ import {providerActions,ProviderError} from './provider-actions.ts';
 import {endpointProviders,EndpointError} from './endpoint-providers.ts';
 import {profileLibrary,ProfileError} from './profile-library.ts';
 import {nextMatchSettings,activeRoles,readiness,type CommanderSide,type ProviderChoice} from '../shared/settings.ts';
-import {defaultProfile,suggestModel} from './default-profile.ts';
+import {defaultProfileSettings} from '../shared/default-profile.ts';
 import {LiveSession,gamePath} from './live.ts';
 import {browserEvents} from './browser-events.ts';
 import {Cinematic,validCinema} from './cinematic.ts';
@@ -196,9 +196,9 @@ function refreshSetup(providerId?:string,modelId?:string){
     catalogState=(await providerCatalog(models)).map(p=>({...p,endpoint:endpoints.config(p.id)}));
     if(library.value.profiles.length||library.warning&&!modelId)return;
     const connected=catalogState.filter(p=>p.configured&&(!providerId||p.id===providerId));
-    for(const provider of connected){
-      const model=modelId?provider.models.find(m=>m.id===modelId):suggestModel(provider.models);
-      if(model){await library.change({revision:library.value.revision,profile:defaultProfile(provider,model)});return;}
+    const settings=defaultProfileSettings(connected,modelId);
+    if(settings){
+      await library.change({revision:library.value.revision,profile:{id:crypto.randomUUID(),name:'Default',settings}});return;
     }
     if(modelId)throw new ProfileError(connected.length?'Choose an available model.':'Connect the provider first.');
   });catalogWrites=task.catch(()=>{});return task;

@@ -1,4 +1,4 @@
-import {defaults,type Choice,type NamedProfile,type ProviderChoice} from '../shared/settings.ts';
+import {defaults,type Choice,type Settings,type ProviderChoice} from './settings.ts';
 
 /** Local /models lists can include services that don't accept chat completions. */
 export function suggestModel(models:Choice[]){
@@ -19,7 +19,12 @@ export function suggestModel(models:Choice[]){
   const fallback=assistants.length?assistants:available;
   return fallback.find(m=>m.efforts.includes('medium'))??fallback[0];
 }
-export function defaultProfile(provider:ProviderChoice,model:Choice):NamedProfile{
-  const choice={provider:provider.id,model:model.id,effort:model.efforts.includes('medium')?'medium':'default',context:'long' as const};
-  return {id:crypto.randomUUID(),name:'Default',settings:{theater:{...defaults.theater,...choice},subagents:{...defaults.subagents,...choice}}};
+export function defaultProfileSettings(providers:ProviderChoice[],modelId?:string):Settings|undefined{
+  for(const provider of providers){
+    if(!provider.configured)continue;
+    const model=modelId?provider.models.find(m=>m.id===modelId):suggestModel(provider.models);
+    if(!model)continue;
+    const choice={provider:provider.id,model:model.id,effort:model.efforts.includes('medium')?'medium':'default',context:'long' as const};
+    return {theater:{...defaults.theater,...choice},subagents:{...defaults.subagents,...choice}};
+  }
 }

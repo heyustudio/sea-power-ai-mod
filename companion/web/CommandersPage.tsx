@@ -1,7 +1,8 @@
 import {createResource,createSignal,For,onCleanup,onMount,Show,type JSX} from 'solid-js';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
-import {LibraryIcon, PlugIcon, PlusSignIcon, Cancel01Icon} from '@hugeicons/core-free-icons';
-import {activeRoles,assignedProfile,readiness,roleName,roles,sameSettings,sideName,sides,validSettings,type CommanderSide,type Library,type MatchSettings,type NamedProfile,type Profile,type ProviderChoice,type Role} from '../shared/settings.ts';
+import {LibraryIcon, PlugIcon, PlusSignIcon, Copy01Icon, Cancel01Icon} from '@hugeicons/core-free-icons';
+import {activeRoles,assignedProfile,defaults,readiness,roleName,roles,sameSettings,sideName,sides,validSettings,type CommanderSide,type Library,type MatchSettings,type NamedProfile,type Profile,type ProviderChoice,type Role} from '../shared/settings.ts';
+import {defaultProfileSettings} from '../shared/default-profile.ts';
 import {SideIcon} from './SideIcon.tsx';
 import {LiveToggle} from './LiveToggle.tsx';
 import {ProvidersPanel} from './ProvidersPanel.tsx';
@@ -40,6 +41,7 @@ function RoleFields(props:{role:Role;value:Profile;providers:ProviderChoice[];ch
   }
   return <section class="profile-role" aria-labelledby={`profile-role-${props.role}`}>
     <h3 id={`profile-role-${props.role}`}>{roleName[props.role]}</h3>
+    <p>{props.role==='theater'?'Sets priorities for the whole side. In Standard mode, it assigns units and objectives to Task commanders.':'Directs its assigned units to carry out the objective set by Theater.'}</p>
     <div class="role-columns"><div class="profile-fields">
     <label>Provider<span class="provider-control"><ProviderBrand id={props.value.provider}/><select onChange={e=>{
       const field=e.currentTarget,id=field.value;
@@ -101,9 +103,12 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
     while(used.has((stem.slice(0,80-tail.length)+tail).toLowerCase()))tail=`${suffix} ${++n}`;
     return stem.slice(0,80-tail.length)+tail;
   }
-  async function create(){
-    if(!await canLeave())return;
-    load({id:crypto.randomUUID(),name:availableName(draft().name,' copy'),settings:structuredClone(draft().settings)},false);schedule();nameInput.focus();nameInput.select();
+  async function create(kind:'new'|'duplicate'){
+    if(busy()||!await flush())return;
+    const copy=kind==='duplicate';
+    const settings=copy?draft().settings:(defaultProfileSettings(props.providers)??defaults);
+    const name=copy?availableName(draft().name,' copy'):availableName('New profile','');
+    load({id:crypto.randomUUID(),name,settings},false);schedule();nameInput.focus();nameInput.select();
   }
   function change(role:Role,update:Partial<Profile>){setDraft(p=>({...p,settings:{...p.settings,[role]:{...p.settings[role],...update}}}));schedule();}
   async function assign(side:CommanderSide){
@@ -130,11 +135,12 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
   function item(p:NamedProfile){return <button type="button" aria-pressed={draft().id===p.id} disabled={busy()} onClick={()=>select(p)}>{p.name}</button>;}
   return <Dialog title="Commander Profiles" close={async()=>{if(await canLeave())props.onDismiss();}}>
     <div class="profile-picker"><nav aria-label="Profiles" class="profile-index">
-      <Show when={props.library.profiles.length||!base()}><h3>My profiles</h3></Show><For each={props.library.profiles}>{item}</For>
+      <button type="button" class="label-button new-profile" disabled={busy()} onClick={()=>void create('new')}><HugeiconsIcon icon={PlusSignIcon} aria-hidden="true" size={15}/>New</button>
+      <For each={props.library.profiles}>{item}</For>
       <Show when={!base()}><button type="button" aria-pressed="true" onClick={()=>nameInput.focus()}>{draft().name||'Untitled'}</button></Show>
       </nav><form onSubmit={e=>{e.preventDefault();void flush();}}><fieldset disabled={busy()}>
        <header class="profile-editor-heading"><input class="profile-name" aria-label="Profile name" ref={nameInput} required maxLength={80} value={draft().name} onInput={e=>{setDraft({...draft(),name:e.currentTarget.value});schedule();}}/>
-          <div class="commander-actions"><button type="button" class="label-button" onClick={create}><HugeiconsIcon icon={PlusSignIcon} aria-hidden="true" size={15}/>Duplicate profile</button>
+           <div class="commander-actions"><button type="button" class="label-button" onClick={()=>void create('duplicate')}><HugeiconsIcon icon={Copy01Icon} aria-hidden="true" size={15}/>Duplicate</button>
             <Show when={props.library.profiles.length>1}><button type="button" onClick={()=>void remove()}>Delete</button></Show></div>
       </header>
        <Show when={sides.every(s=>props.library.assigned[s]===draft().id)}><small>Both sides use this profile. Duplicate it to change just one.</small></Show>
