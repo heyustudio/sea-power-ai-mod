@@ -58,20 +58,24 @@ test('provider setup persists Pi credentials privately and advertises the actual
   });
 });
 
-test('ambiguous endpoint waits for one explicit starter choice and never replaces an edited profile',async t=>{
+test('an unfamiliar endpoint automatically assigns a chat model to both sides and keeps profile edits',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'commander-choose-model-'));t.after(()=>rm(dir,{recursive:true,force:true}));
-  const endpoint=createServer((_req,res)=>res.end(JSON.stringify({data:[{id:'local-a'},{id:'local-b'}]})));
+  const endpoint=createServer((_req,res)=>res.end(JSON.stringify({data:[{id:'local-embed'},{id:'local-base'},{id:'local-instruct'}]})));
   endpoint.listen(0,'127.0.0.1');await once(endpoint,'listening');t.after(()=>{endpoint.closeAllConnections();endpoint.close();});
   const addr=endpoint.address();assert.ok(addr&&typeof addr!=='string');
   await withHost(dir,async origin=>{
     const saved=await post(origin,'/api/providers',{action:'save_endpoint',url:`http://127.0.0.1:${addr.port}`,contextWindow:32000,reasoning:'server'});
-    const {provider}=await saved.json(),setup=()=>fetch(origin+'/api/commanders').then(r=>r.json());
-    assert.deepEqual((await setup()).library.profiles,[]);
-    const choose=(model:string)=>post(origin,'/api/commanders',{action:'initialize',provider,model});
-    assert.equal((await choose('missing')).status,409);
-    const created=await (await choose('local-b')).json();assert.equal(created.profiles[0].settings.theater.model,'local-b');
-    const edit={...created.profiles[0],name:'My team'};await post(origin,'/api/commanders',{revision:created.revision,profile:edit});
-    const repeat=await (await choose('local-a')).json();assert.deepEqual(repeat.profiles,[edit]);assert.equal(repeat.assigned.player,repeat.assigned.opponent);
+    assert.equal(saved.status,200);const {provider}=await saved.json();
+    const created=(await (await fetch(origin+'/api/commanders')).json()).library;
+    assert.equal(created.profiles.length,1);const profile=created.profiles[0];
+    for(const role of ['theater','subagents']){
+      assert.equal(profile.settings[role].provider,provider);assert.equal(profile.settings[role].model,'local-instruct');
+      assert.equal(profile.settings[role].effort,'default');
+    }
+    assert.deepEqual(created.assigned,{player:profile.id,opponent:profile.id});
+    const edit={...profile,name:'My team'};await post(origin,'/api/commanders',{revision:created.revision,profile:edit});
+    const reloaded=await post(origin,'/api/providers',{action:'save_endpoint',provider,url:`http://127.0.0.1:${addr.port}`,contextWindow:32000,reasoning:'server'});
+    assert.equal(reloaded.status,200);assert.deepEqual((await (await fetch(origin+'/api/commanders')).json()).library.profiles,[edit]);
   });
 });
 

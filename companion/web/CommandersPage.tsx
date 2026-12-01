@@ -18,7 +18,6 @@ function RoleSummary(props:{settings:MatchSettings;providers:ProviderChoice[]}){
     const model=()=>provider()?.models.find(m=>m.id===profile().model);
     return <div><dt>{roleName[role]}</dt><dd><strong>{model()?.name??profile().model}</strong>
       <small class="provider-identity"><ProviderBrand id={profile().provider}/>{provider()?.name??profile().provider}</small>
-      <small>{profile().effort} reasoning · {profile().context} context</small>
       <Show when={!model()}><small class="inline-error">Model unavailable</small></Show>
     </dd><dd class="cadence">Updates every {interval(profile().reviewIntervalSeconds)}</dd></div>;
   }}</For></dl>;
@@ -133,10 +132,10 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
     <div class="profile-picker"><nav aria-label="Profiles" class="profile-index">
       <Show when={props.library.profiles.length||!base()}><h3>My profiles</h3></Show><For each={props.library.profiles}>{item}</For>
       <Show when={!base()}><button type="button" aria-pressed="true" onClick={()=>nameInput.focus()}>{draft().name||'Untitled'}</button></Show>
-       <button type="button" class="new-profile label-button" disabled={busy()} onClick={create}><HugeiconsIcon icon={PlusSignIcon} aria-hidden="true" size={15}/>Duplicate profile</button>
       </nav><form onSubmit={e=>{e.preventDefault();void flush();}}><fieldset disabled={busy()}>
        <header class="profile-editor-heading"><input class="profile-name" aria-label="Profile name" ref={nameInput} required maxLength={80} value={draft().name} onInput={e=>{setDraft({...draft(),name:e.currentTarget.value});schedule();}}/>
-         <div class="commander-actions"><Show when={props.library.profiles.length>1}><button type="button" onClick={()=>void remove()}>Delete</button></Show></div>
+          <div class="commander-actions"><button type="button" class="label-button" onClick={create}><HugeiconsIcon icon={PlusSignIcon} aria-hidden="true" size={15}/>Duplicate profile</button>
+            <Show when={props.library.profiles.length>1}><button type="button" onClick={()=>void remove()}>Delete</button></Show></div>
       </header>
        <Show when={sides.every(s=>props.library.assigned[s]===draft().id)}><small>Both sides use this profile. Duplicate it to change just one.</small></Show>
       <For each={roles}>{r=><Show when={r==='theater'||!liteOnly()} fallback={<p>Task commander disabled in Lite mode. Its profile settings are kept.</p>}><RoleFields role={r} value={draft().settings[r]} providers={props.providers} change={update=>change(r,update)} addProviders={()=>setAddingProviders(true)}/></Show>}</For>
@@ -177,11 +176,12 @@ export function CommandersPage(props:{sessions:string;beforeLeave?:BeforeLeave})
     <Show when={state()?.warning}>{w=><p role="alert">{w()}</p>}</Show>
     <Show when={state()&&!providers.error&&providers()} fallback={<Show when={!teams.error&&!providers.error}><p role="status">Loading commanders…</p></Show>}>
       <Show when={profilesReady()} fallback={<article class="team-card"><Show when={connected().length} fallback={<><h2>Connect a model provider</h2><p>Connect an account or a local endpoint to enable AI play. Camera and replays work without one.</p><button class="primary" onClick={()=>open('providers')}>Connect a provider</button></>}>
+        <Show when={state()?.warning} fallback={<><h2>No available chat model</h2><p>Load a chat model on your endpoint and reload its model list, or connect another provider.</p><button class="primary" onClick={()=>open('providers')}>Manage providers</button></>}>
         <h2>Choose your starting model</h2><p>One editable profile for Player and Opponent, both in Standard mode.</p>
         <label>Provider <select value={provider()?.id} onChange={e=>{setPickedProvider(e.currentTarget.value);setPickedModel('');}}><For each={connected()}>{p=><option value={p.id}>{p.name}</option>}</For></select></label>
         <label> Model <select value={pickedModel()} onChange={e=>setPickedModel(e.currentTarget.value)}><option value="">Choose a model…</option><For each={provider()?.models}>{m=><option value={m.id}>{m.name}</option>}</For></select></label>
-        <button disabled={!pickedModel()||saving()} onClick={initialize}>Create default profile</button></Show></article>}>
-      <div class="team-grid"><For each={sides}>{s=>{const p=()=>assignedProfile(state()!.library,s)!,frozen=()=>state()!.current[s],ready=()=>readiness({...p().settings,lite:lite(s)},catalog());return <article class={`team-card side-${s}`}><div class="team-mode"><h2><SideIcon side={s}/>{sideName[s]} commanders</h2>
+        <button disabled={!pickedModel()||saving()} onClick={initialize}>Create default profile</button></Show></Show></article>}>
+      <div class="team-grid"><For each={sides}>{s=>{const p=()=>assignedProfile(state()!.library,s)!,frozen=()=>state()!.current[s],ready=()=>readiness({...p().settings,lite:lite(s)},catalog());return <article class={`team-card side-${s}`}><div class="team-mode"><h2><SideIcon side={s}/>{sideName[s]} AI</h2>
         <select aria-label={`${sideName[s]} mode for next mission`} disabled={saving()} onChange={e=>void setAssignment(s,{lite:e.currentTarget.value==='lite'})}><option value="standard" selected={!lite(s)}>Standard</option><option value="lite" selected={lite(s)}>Lite</option></select></div>
         <Show when={ready()!=='ready'}><button class="team-repair" onClick={()=>open(ready()==='provider'?'providers':s)}>{ready()==='provider'?'Reconnect provider':'Choose another model'}</button></Show>
         <RoleSummary settings={{...p().settings,lite:lite(s)}} providers={catalog()}/>
