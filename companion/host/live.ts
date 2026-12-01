@@ -74,8 +74,11 @@ export class LiveSession extends EventEmitter{
   private opponentStarted=false;
   private opponentLaunch?:string;
   get opposing(){return this.playerDirectory!==undefined;}
-  // The packaged host restores the user's switch after a mission. Source-host launch tickets stay per mission.
+  // The menu restores the saved switch after a mission; explicit launch tickets stay per mission.
   nextOpponentEnabled=()=>false;
+  restoreOpponentPreference(enabled:boolean){
+    if(!this.opponentLaunch&&this.playEnabled!==enabled)this.configureOpponent(enabled,'');
+  }
   clearPendingOpening(){
     if(this.opposing&&!this.opponentStarted&&!this.opponentLaunch){this.opponentBrief='';this.setState({briefing:''});}
   }

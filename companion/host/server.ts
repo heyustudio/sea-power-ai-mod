@@ -198,8 +198,7 @@ if(nativeMenu)opposing.nextOpponentEnabled=()=>preferredReady('opponent');
 function restoreTeams(){
   if(!nativeMenu)return;
   live.playEnabled=preferredReady('player');
-  const enabled=preferredReady('opponent');
-  if(opposing.playEnabled!==enabled)opposing.configureOpponent(enabled,'');
+  opposing.restoreOpponentPreference(preferredReady('opponent'));
 }
 function restoreTeamsBeforeMission(){
   if(!nativeMissionLoaded&&!playerCommander.matchId&&!opponentCommander.matchId)restoreTeams();

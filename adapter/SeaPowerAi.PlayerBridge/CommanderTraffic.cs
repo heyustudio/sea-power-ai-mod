@@ -53,22 +53,22 @@ internal sealed class CommanderTraffic
         {Time=report.Time+"   ";Sender=report.Sender!;Recipient=report.Recipient??"";Text=report.Text!;SenderInk=senderInk;RecipientInk=recipientInk;}
     }
 
-    internal CommanderTraffic(ManualLogSource log){this.log=log;}
+    internal CommanderTraffic(ManualLogSource log)
+    {
+        this.log=log;
+        // The Event Log can already be open when Commander is enabled from the pause menu.
+        try{
+            harmony.Patch(AccessTools.DeclaredMethod(typeof(EventWindow),nameof(EventWindow.OnInitialized)),
+                postfix:new HarmonyMethod(typeof(CommanderTraffic),nameof(WindowInitialized)));
+            current=this;
+        }catch(Exception e) when(e is not OutOfMemoryException){Unavailable(e);}
+    }
 
     internal void SetEnabled(bool value)
     {
         if(enabled==value)return;
         enabled=value;
-        if(value){
-            if(failed)return;
-            try{
-                harmony.Patch(AccessTools.DeclaredMethod(typeof(EventWindow),nameof(EventWindow.OnInitialized)),
-                    postfix:new HarmonyMethod(typeof(CommanderTraffic),nameof(WindowInitialized)));
-                current=this;
-            }catch(Exception e) when(e is not OutOfMemoryException){Unavailable(e);}
-        }else{
-            current=null;harmony.UnpatchSelf();Detach();Reset();
-        }
+        if(value)ShowTab();else{HideTab();Reset();}
     }
 
     private static void WindowInitialized(EventWindow __instance)
@@ -87,12 +87,20 @@ internal sealed class CommanderTraffic
     private void Attach(EventWindow owner,TabControl nativeTabs)
     {
         Detach();
-        var feed=(ListBox)GUI.ParseXaml(ListMarkup);
-        var item=new TabItem{Header="Command Traffic",Content=feed};
-        window=owner;tabs=nativeTabs;tab=item;list=feed;
-        tabs.Items.Add(item);
-        window.Unloaded+=WindowUnloaded;
-        tabs.SelectionChanged+=TabSelected;
+        window=owner;tabs=nativeTabs;window.Unloaded+=WindowUnloaded;
+        if(enabled)ShowTab();
+    }
+
+    private void ShowTab()
+    {
+        if(tabs==null||failed)return;
+        try{
+            var feed=(ListBox)GUI.ParseXaml(ListMarkup);
+            var item=new TabItem{Header="Command Traffic",Content=feed};
+            tab=item;list=feed;
+            tabs.Items.Add(item);
+            tabs.SelectionChanged+=TabSelected;
+        }catch(Exception e) when(e is not OutOfMemoryException){Unavailable(e);}
     }
 
     private void TabSelected(object sender,SelectionChangedEventArgs e)
@@ -105,14 +113,26 @@ internal sealed class CommanderTraffic
     private void Detach()
     {
         if(window!=null)window.Unloaded-=WindowUnloaded;
-        if(tabs!=null){tabs.SelectionChanged-=TabSelected;if(tab!=null)tabs.Items.Remove(tab);}
+        HideTab();window=null;tabs=null;
+    }
+
+    private void HideTab()
+    {
+        if(tab==null)return;
+        tabs!.SelectionChanged-=TabSelected;tabs.Items.Remove(tab);
         if(list!=null)list.ItemsSource=null;
-        window=null;tabs=null;tab=null;list=null;
+        tab=null;list=null;
+    }
+
+    internal void Stop()
+    {
+        current=null;
+        try{Detach();}finally{harmony.UnpatchSelf();}
     }
 
     internal void Receive(CommanderReport report)
     {
-        if(failed)return;
+        if(!enabled||failed)return;
         if(history.Count==1&&history[0]==Empty)history.RemoveAt(0);
         else if(history.Count==HistoryLimit)history.RemoveAt(history.Count-1);
         history.Insert(0,new Entry(report,Ink(report.SenderColor),report.RecipientColor is int color?Ink(color):null));

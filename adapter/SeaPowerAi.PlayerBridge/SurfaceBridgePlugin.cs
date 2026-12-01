@@ -170,7 +170,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         menu?.Start();
         workshopMenu?.Tick(lifetime.Elapsed.TotalSeconds,inEncyclopedia);
         menu?.SetWorking(CaptureEnabled);
-        if(menu!=null&&(CaptureEnabled||commanderTraffic!=null)){
+        if(menu!=null){
             commanderTraffic??=new CommanderTraffic(Logger);
             commanderTraffic.SetEnabled(CaptureEnabled);
         }
@@ -382,7 +382,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         try{
             workshopMenu?.Detach();
             airOperations?.Stop();
-            commanderTraffic?.SetEnabled(false);
+            commanderTraffic?.Stop();
             preview?.Stop();
         }finally{
             foreach(var channel in new[]{player,opponent})if(channel.Active is {Drained:false} link){StopMain(link,"game_destroyed");DrainStopping(link,force:true);}
