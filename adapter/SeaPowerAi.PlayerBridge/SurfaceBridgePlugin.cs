@@ -163,7 +163,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             if(mission.IsValid()&&mission.isLoaded)SetEncyclopedia(Globals._inMuseum);
         }
         menu?.Start();
-        if(!inEncyclopedia)workshopMenu?.Tick(lifetime.Elapsed.TotalSeconds);
+        workshopMenu?.Tick(lifetime.Elapsed.TotalSeconds,inEncyclopedia);
         menu?.SetWorking(CaptureEnabled);
         if(menu!=null && CaptureEnabled && airOperations==null){airOperations=new NativeAirOperations();airOperations.Start(ControlsAirOperations);}
         var playerLink=player.Active;
