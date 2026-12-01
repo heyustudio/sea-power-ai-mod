@@ -12,7 +12,7 @@ const terminalLead=7.5,terminalLimit=11;
 const bombReleaseWindow=1,bombWatchdog=90;
 const formationReach=2900,lineReach=6200;
 const terminalStore=(kind?:string)=>kind==='missile'||kind==='torpedo';
-const shortAir=(move?:Move)=>isAirMount(move)||move==='air-release'||move==='air-landing'||move==='air-evasion'||move==='firing-quarter';
+const shortAir=(move?:Move|'aftermath')=>isAirMount(move)||move==='air-release'||move==='air-landing'||move==='air-evasion'||move==='firing-quarter';
 type Beat=Pick<CinemaShot,'subject'|'reason'|'lossFix'|'other'>&{at:number;passage?:string;narrative:string;action:string;air:boolean;hull:boolean};
 const beatKey=(reason:FilmBeat,subject:string,other?:string)=>reason==='refuel'?`${reason}:${subject}:${other}`:`${reason}:${subject}`;
 const projectileBeat=(r:FilmBeat)=>holdThroughCrossing(r)||r==='weapon-lock'||r==='weapon-follow'||r==='weapon-outcome';
@@ -51,9 +51,10 @@ export class FilmEditor{
   private rosterCursor?:RosterMark;private proposedRoster?:RosterMark;private rosterTakes:Record<Profile,number>={air:0,helo:0,surface:0,sub:0,fixed:0};
   private shown:Array<{move:Move|'aftermath';shot:CinemaShot}>=[];private passages=new Map<string,number>();private proposedPassage?:string;private lastAirArrival=-Infinity;private rate=1;
 
+  private get onAirMove(){return this.shown[0]?.shot.id===this.shot?.id?this.shown[0]?.move:this.shot?.move;}
   get sceneDeadline(){
     if(this.shot&&holdThroughCrossing(this.shot.reason))return Math.max(this.witnessUntil,this.cutAt+(this.shot.id!==this.confirmed?2:this.shot.reason==='bomb-drop'?bombWatchdog:terminalLimit));
-    if(this.shot?.id===this.confirmed&&shortAir(this.shot?.move))return Math.max(this.witnessUntil,this.cutAt+(this.shot?.reason==='approach'?13:7));
+    if(this.shot?.id===this.confirmed&&shortAir(this.onAirMove))return Math.max(this.witnessUntil,this.cutAt+(this.shot?.reason==='approach'?13:7));
     return this.shot&&this.shot.id===this.confirmed?Math.max(this.witnessUntil,this.cutAt+(this.shot.reason==='weapon-outcome'?5:this.shot.move==='weapon-lookback'?5:this.shot.move==='wreck'?12:this.shot.reason==='refuel'?16:this.shot.reason==='loss'?(this.briefLoss?2.5:8):projectileBeat(this.shot.reason)?12:sceneLimit)):undefined;
   }
   get pendingDeadline(){return this.nextReview;}
@@ -165,7 +166,7 @@ export class FilmEditor{
     const insert=mounted&&motionKeys(this.salt,motionSalt(best.action)).seed%4===0;
     if(profile==='air'&&best.reason==='warning')return insert?'air-mount-aft':'air-evasion';
     if(profile==='air'&&best.reason==='launch')return insert&&!!kind?'air-mount-under':'air-release';
-    if(best.reason==='launch'&&(profile==='air'||profile==='helo')&&kind){
+    if(best.reason==='launch'&&profile==='helo'&&kind){
       const options:Move[]=kind==='rocket'?['firing-quarter','firing-quarter','trail']:kind==='bomb'?['release-oblique','trail','launch-wide']:['firing-quarter','tracking','launch-wide'];
       const draw=motionKeys(this.salt,motionSalt(best.action)).seed%options.length;
       return options[draw]===this.shown[0]?.move?options[(draw+1)%options.length]:options[draw];}
@@ -228,7 +229,7 @@ export class FilmEditor{
     const deadline=this.sceneDeadline,review=deadline!==undefined&&now>=deadline;
     // Let the bridge finish the exact round. The deadline only recovers a stalled acquisition or approach.
     if(current&&holdThroughCrossing(current.reason)&&!this.missing&&!review){this.nextReview=undefined;this.decision=current.reason==='bomb-drop'?'Hold · bomb in flight':'Hold · final approach';this.preview=[];return;}
-    const resolving=this.missing||review&&!!current&&(['refuel','loss','sinking'].includes(current.reason)||projectileBeat(current.reason)||shortAir(current.move));
+    const resolving=this.missing||review&&!!current&&(['refuel','loss','sinking'].includes(current.reason)||projectileBeat(current.reason)||shortAir(this.onAirMove));
     let roster:ReturnType<FilmEditor['nextRoster']>;
     const readyRoster=allowRoster&&deadline!==undefined&&now>=deadline-4&&!hot&&!sustained;
     if(current&&(resolving||allowRoster&&review||readyRoster)){

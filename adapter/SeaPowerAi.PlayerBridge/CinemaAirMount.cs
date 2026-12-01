@@ -14,7 +14,7 @@ internal sealed class CinemaAirMount
 
     internal bool Begin(Aircraft plane,string move,float length,int side,int take,bool takeoff){
         canFollowRoll=takeoff;
-        if(!plane._isInFlight&&!canFollowRoll)return false;
+        if(plane._taskforce!=Globals._playerTaskforce||!plane._isInFlight&&!canFollowRoll)return false;
         for(int i=0;i<2;i++){
             var pose=CinemaFraming.AirMount(move,i==0?side:-side,take);
             // Find clearance without turning the underwing view into a side view.

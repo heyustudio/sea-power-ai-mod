@@ -100,7 +100,7 @@ internal sealed class CinemaCamera
         if(shortcut.IsDown()){link.Report("toggle",epoch);if(state.On){Release(true);yielded=epoch;}return;}
         if(!state.On||yielded==epoch){Release(false);return;}
         var ui=Globals._mainGameViewModel;if(ui==null||!CameraManager.InstanceExists(false)||!RenderPosition.InstanceExists(false)){Release(false);return;}
-        if(ui.RollingReplayActive){ResetEye();return;}
+        if(ui.RollingReplayActive){pan.ClearMount();ResetEye();return;}
         var cam=CameraManager.Instance;var rp=RenderPosition.Instance;
         if(!held){
             if(cam.IsOpticalViewActive)cam.UpdateOpticalViewRequest(false);
@@ -415,7 +415,7 @@ internal sealed class CinemaCamera
             (actual is Aircraft||actual is Vessel&&actual is not Submarine)&&TryLight(actual,false,out lightBearing)){backlitFallback=recipe;move="backlit";}
         if(CinemaFraming.IsAirMount(move)){
             mountFallback=shot.Reason switch{"approach"=>"air-landing","takeoff"=>"departure-right","launch"=>"air-release","warning"=>"air-evasion",_=>"air-portrait"};
-            if(actual is Aircraft mounted&&airMount.Begin(mounted,move,panLength,direction,keys.Path,shot.Reason=="takeoff"))CinemaEyeMotion.SetDirectorMode(cam,Mode.Follow);
+            if(s is Aircraft mounted&&airMount.Begin(mounted,move,panLength,direction,keys.Path,shot.Reason=="takeoff"))CinemaEyeMotion.SetDirectorMode(cam,Mode.Follow);
             else{if(mountFallback=="air-evasion")ComposeEvasion(actual,scene,shot.Secondary);BeginPlanned(cam,actual,mountFallback);}}
         else if(CinemaFraming.IsFormationShot(move)){
             var group=shot.Formation;

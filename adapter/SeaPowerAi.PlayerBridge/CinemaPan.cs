@@ -35,6 +35,7 @@ internal sealed class CinemaPan
     }
     public void HoldView(Quaternion rotation){heldView=rotation;}
     public void HoldMount(Transform actor,Vector3 point,Quaternion view){mount=actor;mountPoint=point;mountView=view;}
+    public void ClearMount(){mount=null;}
     private void Before(Camera c){
         if((c!=world&&c!=particles)||writing!=null)return;
         if(mount!=null){var tr=c.transform;original=tr.localRotation;oldPosition=tr.localPosition;writingPosition=true;
