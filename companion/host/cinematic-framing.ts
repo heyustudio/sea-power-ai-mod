@@ -2,9 +2,9 @@ import {isWeaponChase,type FilmBeat,type Move} from '../shared/cinematic.ts';
 
 export type Profile='surface'|'air'|'helo'|'sub'|'fixed';
 type Seen=Move|'aftermath';
-export const departures=['departure-right','pass','trail'] as const;
-export const arrivals=['approach-left','pass','landing-deck'] as const;
-const roster:Record<Profile,Move[]>={surface:['hull-close','bow-escort','deck-rake','overhead','sail-by','bow'],air:['fly-by','wingman','overhead','tracking','underside','trail','pass'],helo:['tracking','wide','trail'],sub:['orbit','sub-silhouette','wide'],fixed:['orbit','push']};
+export const departures=['departure-right','pass','air-mount-aft'] as const;
+export const arrivals=['air-landing','approach-left','air-mount-under'] as const;
+const roster:Record<Profile,Move[]>={surface:['hull-close','bow-escort','deck-rake','overhead','sail-by','bow'],air:['air-portrait','wingman','overhead','air-portrait','underside','fly-by'],helo:['tracking','wide','trail'],sub:['orbit','sub-silhouette','wide'],fixed:['orbit','push']};
 export function elevationFits(move:'overhead'|'underside',profile:Profile|undefined,heightM?:number){
   if(move==='overhead')return profile==='surface'||profile==='air';
   return Number.isFinite(heightM)&&profile==='air'&&heightM!>0;
@@ -12,7 +12,7 @@ export function elevationFits(move:'overhead'|'underside',profile:Profile|undefi
 const family=(m:Seen)=>{
   if(m==='overhead'||m==='underside')return 'vertical';
   if(m==='bow-escort'||m==='wingman')return 'platform';
-  if(['deck-rake','hull-close','tracking','bow','push'].includes(m))return 'close';
+  if(['deck-rake','hull-close','tracking','bow','push','air-portrait','air-release','air-landing','air-evasion'].includes(m))return 'close';
   if(['fly-by','sail-by','pass'].includes(m))return 'pass';
   if(['wide','wake','launch-wide','aftermath','pair'].includes(m))return 'context';return m;
 };
@@ -23,20 +23,22 @@ export function framing(reason:FilmBeat,profile:Profile|undefined,wallKnots:numb
   const air=profile==='air',helo=profile==='helo',ship=profile==='surface';let choices:Move[]=[primary[reason]];
   if(reason==='roster'&&profile){const all=roster[profile],i=take%all.length;choices=[...all.slice(i),...all.slice(0,i)];}
   else if(reason==='refuel')choices=take%2?['refuel-aft','refuel-quarter']:['refuel-quarter','refuel-aft'];
-  else if(reason==='opening')choices=ship?['bow-escort','sail-by','bow']:air||helo?['tracking','trail']:['wide'];
-  else if(reason==='reframe')choices=ship?['bow','bow-escort','deck-rake','hull-close']:air||helo?['tracking','trail']:choices;
-  else if(reason==='arrival')choices=ship?['sail-by','deck-rake','overhead','wake','hull-close']:air?['tracking','fly-by','overhead','trail']:helo?['wide','tracking']:['wide'];
-  else if(reason==='reveal'||reason==='identification')choices=ship?['hull-close','deck-rake','sail-by','bow']:air||helo?['tracking','trail']:['orbit','wide'];
-  else if(reason==='station'&&(ship||air))choices=ship?['bow-escort','sail-by','bow']:['wingman','tracking','wide'];
+  else if(reason==='opening')choices=ship?['bow-escort','sail-by','bow']:air?['air-portrait','wingman']:helo?['tracking','trail']:['wide'];
+  else if(reason==='reframe')choices=ship?['bow','bow-escort','deck-rake','hull-close']:air?['air-portrait','wingman','tracking']:helo?['tracking','trail']:choices;
+  else if(reason==='arrival')choices=ship?['sail-by','deck-rake','overhead','wake','hull-close']:air?['air-portrait','fly-by','overhead','wingman']:helo?['wide','tracking']:['wide'];
+  else if(reason==='reveal'||reason==='identification')choices=ship?['hull-close','deck-rake','sail-by','bow']:air?['air-portrait','tracking']:helo?['tracking','trail']:['orbit','wide'];
+  else if(reason==='station'&&(ship||air))choices=ship?['bow-escort','sail-by','bow']:['air-portrait','wingman','tracking'];
   else if(reason==='gunfire')choices=air||helo?['firing-quarter','trail','tracking']:ship?['bow','deck-rake','launch-wide']:choices;
   else if(reason==='run-in')choices=air?['fly-by','firing-quarter','tracking']:['trail'];
-  else if(reason==='under-fire'||reason==='warning'||reason==='damage'||reason==='impact')choices=air||helo?['tracking','trail','wide']:ship?['bow','wide','hull-close']:['wide','orbit'];
+  else if(reason==='warning'&&air)choices=['air-evasion'];
+  else if(reason==='under-fire'||reason==='warning'||reason==='damage'||reason==='impact')choices=air?['air-portrait','tracking']:helo?['tracking','trail','wide']:ship?['bow','wide','hull-close']:['wide','orbit'];
   else if(reason==='weapon-lock'){
     const chase=take%2?'weapon-chase':'weapon-chase-tele';choices=[chase,'weapon-pass'];
     history=history.map(m=>isWeaponChase(m)?chase:m); // Keep the separate pass in rotation.
   }
   else if(air&&reason==='takeoff'){const i=take%departures.length;choices=[...departures.slice(i),...departures.slice(0,i)];}
-  else if(air&&reason==='approach'){const i=take%arrivals.length;choices=[...arrivals.slice(i),...arrivals.slice(0,i)].filter(m=>m!=='landing-deck'||partner);}
+  else if(air&&reason==='approach'){const i=take%arrivals.length;choices=[...arrivals.slice(i),...arrivals.slice(0,i)];}
+  else if(air&&reason==='launch')choices=['air-release','air-portrait'];
   else if(reason==='launch'&&ship)choices=partner?['launch-quarter','launch-close']:['bow','deck-rake','launch-wide'];
   else if(reason==='launch'&&history[0]==='launch-wide')choices=air?['overhead','launch-wide']:['wide'];
   else if(reason==='deck'&&ship)choices=['deck-rake','wide'];

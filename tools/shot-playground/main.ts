@@ -56,14 +56,14 @@ function draw(){const s=scene(),f=sample(s,time),c=f.cut;const list=f.actors.map
   if(!target){stage.clear();el('slate').textContent=`${id??'Subject'} · no positioned subject at this time`;}
   else{const eyeStart=planted?plantedAt:start;
     const initial=anchorAt(s,eyeStart,target);
-    const partnerId=auto?(c?.formation?.[0]??(move==='tracking'||move==='torpedo-chase'?c?.secondary:c?.other)):sel('partner').value;
+    const partnerId=auto?(c?.formation?.[0]??(move==='tracking'||move==='torpedo-chase'||move==='air-evasion'?c?.secondary:c?.other)):sel('partner').value;
     const keys=(auto?c:at(s.cuts,manualStart))?.motion??defaultMotion;
     const prior=auto&&c?.reason==='weapon-outcome'?s.cuts[s.cuts.indexOf(c)-1]:undefined;
     const flight=planted?c:prior&&prior.subject===id&&prior.move!=='weapon-lookback'&&(prior.reason==='weapon-follow'||prior.reason==='weapon-lock')?prior:undefined;
     const preview=stage.draw(s,f,target,initial.actor,move,auto?c?.direction??1:manualSide,age,eyeStart,initial.rate,initial.actor.knots??0,partnerId,trims(),keys,flight,auto?c?.formation:undefined);
     const path=preview.move==='weapon-chase'?`action loop ${keys.path+1}`:preview.move==='weapon-chase-tele'?'rear-quarter drift':preview.move==='aftermath'?'hold':['L→R','R→L','fore→aft','aft→fore'][keys.path];
     const hit=auto?c?.impact:undefined;
-    const crossing=hit&&time>=hit.fromTime?`\n${time<hit.at?'Reconstructed final approach':'Recorded hit · approximate marker'} · ${hit.target.label} (last reported pose)`:
+    const crossing=preview.mounted?'\nAirframe locked · bank and pitch estimated from the plot':hit&&time>=hit.fromTime?`\n${time<hit.at?'Reconstructed final approach':'Recorded hit · approximate marker'} · ${hit.target.label} (last reported pose)`:
       auto&&c?.dropStart&&time<c.dropStart.at?'\nRelease reconstructed from the recorded aircraft pose':'';
     el('slate').textContent=`${target.label}${target.estimated?' · estimated':''}   /   ${planted?'planted chase':preview.move+(preview.move!==move?' (fallback)':'')}   /   ${preview.fov.toFixed(1)}° vertical\n${auto?c?.reason??'director':'manual audition'}  ·  shot +${age.toFixed(1)} s  ·  ${planted?'hold':preview.group?`${preview.group} ${preview.move==='flight-quarter'?'aircraft':'hulls'} · leader anchor`:path}  ·  ${preview.model}${target.height==null?' · height unknown':''}${crossing}`;}
   input('timeline').value=String(time);el('clock').textContent=`Preview ${fmt(time)} / ${fmt(end())}   ·   sim ${fmt(f.sim)}   ·   recorded rate ${f.rate}×`;
@@ -82,6 +82,12 @@ async function init(){try{const curves:Curves=await (await fetch('/curves.json')
     options(sel('clips'),names.map((n,i)=>[String(i),n]));el('library').hidden=!names.length;
     const initialClip=Math.max(0,Math.min(names.length-1,Number(query.get('clip'))||0));sel('clips').value=String(initialClip);
     const review=async(t=0)=>{const id=++loadId;job?.terminate();play(false);const clip=await (await fetch(`/clip.json?i=${sel('clips').value}`)).json();if(id===loadId&&clip){load(clip.reel,clip.name);seek(t);}};
-    sel('clips').onchange=()=>void review();if(names.length&&!loadId)await review(Number(query.get('t'))||0);
+    sel('clips').onchange=()=>void review();if(names.length&&!loadId){
+      await review(Number(query.get('t'))||0);
+      const move=query.get('move');if(reel&&move&&Object.hasOwn(curves.lenses,move)){
+        const f=sample(scene(),time),id=query.get('actor');
+        const actor=f.actors.find(a=>a.id===id)??f.actors.find(a=>a.id===f.cut?.subject&&a.domain==='aircraft')??f.actors.find(a=>a.domain==='aircraft');
+        if(actor){draw();audition();manualStart=time;sel('actor').value=actor.id;sel('move').value=move;sel('partner').value=query.get('partner')??'';}}
+    }
   }catch(e){el('status').textContent=`Playground unavailable: ${e}`;}}
 void init();

@@ -44,7 +44,7 @@ test('distinct takeoffs rotate acquired deck-style follow, Flyby and chase views
       const shot=e.detail(id,'roll','ship',now)!;moves.push(shot.move);assert.deepEqual([shot.subject,shot.other],[id,'ship']);
       assert.ok(e.applied(shot.id,now));assert.ok(!e.applied(shot.id,now+.2));assert.equal(e.native(id,'takeoff',now+1,i+1,'ship'),undefined);
       const gun=e.detail('ship','gunfire','',now+5)!;e.applied(gun.id,now+5);
-    }assert.deepEqual(moves,['departure-right','pass','trail','departure-right']);
+    }assert.deepEqual(moves,['departure-right','pass','air-mount-aft','departure-right']);
   }
 });
 test('a rejected departure does not spend a take and a native fallback does not pin later roll shots',()=>{
@@ -102,19 +102,20 @@ test('flight-quarter selects co-moving wingmates on a roster beat without replac
 });
 test('station coverage can ride with ships or airborne fixed-wing subjects without replacing deck or action shots',()=>{
   assert.equal(framing('station','surface',18,false,0,[]),'bow-escort');
-  assert.equal(framing('station','air',300,false,0,[],1200),'wingman');
+  assert.equal(framing('station','air',300,false,0,[],1200),'air-portrait');
   for(const h of [undefined,0,-10])assert.notEqual(framing('station','air',0,false,0,[],h),'wingman');
   assert.notEqual(framing('station','helo',80,false,0,[],300),'wingman');
   assert.equal(framing('approach','surface',18,true,0,[]),'pair');
   assert.notEqual(framing('station','air',300,false,0,['bow-escort'],1200),'wingman');
 });
-test('producer pressure readies an admitted aircraft with a nearby visible wing, not the distant formation member',()=>{
+test('producer pressure readies one admitted aircraft and uses an exact reported direction only when available',()=>{
   const s=frame(),e=new FilmEditor();for(const [id,lon] of [['air',2],['far',2.2],['wing',2.002]] as const){
     const u={actor_id:id,kind:3,position:{latitude_deg:1,longitude_deg:lon},tactical_state:{height_m:100,formation_id:'flight'}};
     if(id==='air')s.own_units[1]=u;else s.own_units.push(u);}
   e.applied(e.observe(s,0)!.id,0);assert.equal(e.detail('unknown-shooter','pressure','',3),undefined);
-  const shot=e.detail('air','pressure','',3)!;assert.deepEqual([shot.subject,shot.move,shot.secondary],['air','tracking','wing']);
-  assert.ok(e.preview.some(p=>p.subject==='air'&&!p.secondary),'the single competes on the same desk');
+  const shot=e.detail('air','pressure','',3)!;assert.deepEqual([shot.subject,shot.move,shot.secondary],['air','air-evasion',undefined]);
+  const exact=new FilmEditor();exact.applied(exact.observe(s,0)!.id,0);
+  assert.equal(exact.detail('air','pressure','track-42',3)?.secondary,'track-42');
 });
 test('a live engagement beats the roster deadline and an unrelated departure',()=>{
   const s=frame(),e=new FilmEditor();s.own_units.push({actor_id:'air-2',kind:3,identity:{class_label:'A-7'}});
@@ -159,7 +160,7 @@ test('paused and obsolete cues do not become a post-pause montage',()=>{
 test('confirmed waypoint and final-waypoint arrivals can end a quiet shot after its hold',()=>{
   for(const kind of ['waypoint_arrived','final_waypoint_reached']){
     const s=frame(),e=new FilmEditor(),opening=e.observe(s,0)!;e.applied(opening.id,0.5);
-    s.battlefield_events=[{sequence:1,kind,actor_id:'air'}];const arrival=e.observe(s,12);assert.equal(arrival?.subject,'air');assert.equal(arrival?.reason,'arrival');assert.equal(arrival?.move,'tracking');
+    s.battlefield_events=[{sequence:1,kind,actor_id:'air'}];const arrival=e.observe(s,12);assert.equal(arrival?.subject,'air');assert.equal(arrival?.reason,'arrival');assert.equal(arrival?.move,'air-portrait');
     s.battlefield_events.push({sequence:2,kind,actor_id:'air'});assert.equal(e.observe(s,60),undefined);
   }
 });
@@ -174,7 +175,7 @@ test('filmed formation arrivals stay one passage, while an actual launch still c
   const e=new FilmEditor(),s=frame();s.own_units.push({actor_id:'wing',kind:3});for(const u of s.own_units.slice(1))u.tactical_state={formation_id:'flight-1'};
   const first=e.observe(s,0)!;e.applied(first.id,0);const arrival=(id:string,now:number)=>{s.battlefield_events=[{sequence:now,kind:'waypoint_arrived',actor_id:id}];return e.observe(s,now);};
   const a=arrival('air',10)!;e.applied(a.id,10);assert.equal(arrival('wing',23),undefined);const launch=e.native('wing','launch',24,24)!;assert.equal(launch.reason,'launch');e.applied(launch.id,24);
-  assert.equal(arrival('air',48),undefined);assert.equal(arrival('air',125)?.reason,'arrival');
+  assert.notEqual(arrival('air',48)?.reason,'arrival','finishing the brief release shot must not reopen the passage');assert.equal(arrival('wing',125)?.reason,'arrival');
 });
 test('angle memory remembers an acquired fallback and preserves side through a launcher-to-missile cut',()=>{
   const s=frame(),e=new FilmEditor();const a=e.observe(s,0)!;e.applied(a.id,0,'tracking');
@@ -196,7 +197,7 @@ test('look through the deck or tanker to the exact owned aircraft and reject abs
   const s=frame(),e=new FilmEditor();e.observe(s,0);
   assert.equal(e.detail('ship','short-final','not-admitted',10),undefined);
   assert.equal(e.detail('ship','approach','air',10),undefined); // Legacy circuit entry is too early for a cut.
-  const approach=e.detail('ship','short-final','air',11)!;assert.deepEqual([approach.subject,approach.other,approach.move,approach.direction],['air','ship','approach-left',1]);
+  const approach=e.detail('ship','short-final','air',11)!;assert.deepEqual([approach.subject,approach.other,approach.move,approach.direction],['air','ship','air-landing',1]);
   s.battlefield_events=[{sequence:1,kind:'own_aircraft_landed',actor_id:'air'}];assert.equal(e.observe(s,12),undefined);
   const transfer=e.detail('ship','refuel','air',35)!;assert.equal(transfer.reason,'refuel');assert.equal(transfer.other,'air');
   assert.equal(e.detail('ship','intercept','track-20',41),undefined);s.contacts=[{...contact(),track_id:'track-20',details:{reported_type:'missile',track_state:1}}];e.observe(s,41);
@@ -321,7 +322,7 @@ test('one exact bomb owns the whole drop until the native crossing or loss recei
   assert.equal(e.detail('ship','gunfire','',17),undefined);assert.equal(e.expire(38),undefined);
   assert.equal(e.observe(s,39),undefined); // Native ReportWeaponHit can arrive after the plot drops the bomb.
   const reframe=e.lostWeapon(follow.id,follow.subject,39.1)!;
-  assert.deepEqual([reframe.reason,reframe.subject,reframe.move],['reframe','air','tracking']);
+  assert.deepEqual([reframe.reason,reframe.subject,reframe.move],['reframe','air','air-portrait']);
 });
 test('subject-lost receipt is scoped to the current shot; confirmed destruction beats launcher fallback',()=>{
   const s=frame(),e=new FilmEditor();e.observe(s,0);s.contacts=[contact()];e.observe(s,3.5);
@@ -355,7 +356,7 @@ test('stock under-fire warning can frame the threatened unit via fast cue or sna
     e.native('track-3','under-fire',3.5,1);
     assert.equal(e.pendingDeadline,undefined,'a hostile contact is not the threatened own unit');
     s.battlefield_events=[warning];const cut=(direct?e.native('air','under-fire',4,2):e.observe(s,4))!;
-    assert.deepEqual([cut.reason,cut.subject,cut.move,cut.other],['under-fire','air','tracking',undefined]);e.applied(cut.id,4);
+    assert.deepEqual([cut.reason,cut.subject,cut.move,cut.other],['under-fire','air','air-portrait',undefined]);e.applied(cut.id,4);
     s.battlefield_events=[warning];assert.equal(e.observe(s,9),undefined);
     assert.equal(e.native('air','under-fire',10,2),undefined);assert.equal(e.expire(10),undefined);
   }
@@ -383,7 +384,7 @@ test('fixed-wing roll and approach keep the exact host and side, without recutti
   for(const kind of [1,5]){const s=frame();s.own_units[0].kind=kind;const e=new FilmEditor();e.observe(s,0);
     const dep=e.detail('air','roll','ship',5)!;assert.deepEqual([dep.subject,dep.other,dep.move,dep.direction],['air','ship','departure-right',-1]);e.applied(dep.id,5);
     assert.equal(e.native('air','takeoff',12,1,'ship'),undefined);const final=e.detail('ship','short-final','air',18)!;e.applied(final.id,18);
-    assert.deepEqual([final.subject,final.other,final.move,final.direction],['air','ship','approach-left',1]);assert.equal(e.native('air','landing',25,2),undefined);}
+    assert.deepEqual([final.subject,final.other,final.move,final.direction],['air','ship','air-landing',-1]);assert.equal(e.native('air','landing',25,2),undefined);}
 });
 test('rollout completion never cuts back to the aircraft after the director has moved on',()=>{
   for(const source of ['native','snapshot']){
@@ -402,7 +403,7 @@ test('short finals rotate across acquired aircraft, keeping the deck camera on c
     const moves=[];for(const [i,id] of ['air','b','c','d'].entries()){
       const t=10+10*i,shot=e.detail('ship','short-final',id,t)!;assert.deepEqual([shot.subject,shot.other],[id,'ship']);moves.push(shot.move);
       e.applied(shot.id,t);assert.equal(e.native(id,'landing',t+2,i+1,'ship'),undefined);
-    }assert.deepEqual(moves,kind===1?['approach-left','pass','landing-deck','approach-left']:['approach-left','pass','approach-left','pass']);
+    }assert.deepEqual(moves,['air-landing','approach-left','air-mount-under','air-landing']);
   }
 });
 test('legacy settings restore only the camera switch; chat has no director listener or output',async()=>{

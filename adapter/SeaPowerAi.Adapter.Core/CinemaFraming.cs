@@ -58,6 +58,17 @@ public static class CinemaFraming
 
     public static bool IsStablePlatform(string move)=>move is "bow-escort" or "wingman";
     public static bool IsFormationShot(string move)=>move is "ship-formation" or "ship-line" or "flight-quarter";
+    public static bool IsAirMount(string move)=>move is "air-mount-under" or "air-mount-aft";
+    public static bool IsAirFollow(string move)=>move is "air-portrait" or "air-release" or "air-landing" or "air-evasion";
+    // Positions are in airframe lengths. Put the eye outside the model; a visible wing
+    // edge sells the mount without requiring a pylon or a cockpit attachment point.
+    public static (float X,float Y,float Z,float Yaw,float Pitch) AirMount(string move,int side,int take){
+        float s=side<0?-1:1,trim=(take&3)*.016f;
+        // Look forward from below and aft so more of the underside frames the top edge.
+        return move=="air-mount-aft"?(s*(.47f+trim),.045f,.32f,180+s*24f,12):
+            (s*(.05f+trim*.5f),-.22f,-.64f,-s*16f,18);
+    }
+    public static float EvasionLead(float seconds)=>.28f*(1-Ease(seconds/2.5f));
     public const float ShipFormationFov=18,ShipLineFov=6,FlightQuarterFov=7;
     public static bool IsLaunchDetail(string move)=>move is "launch-quarter" or "launch-close";
     public static (float Across,float Ahead,float Rise,float Headroom,float HullMix) LaunchDetail(bool quarter,float t,int take){
@@ -66,8 +77,9 @@ public static class CinemaFraming
             (.56f+.04f*(take&3),.12f,0,(.06f+.06f*plume)*(1-.55f*settle),.18f*settle);
     }
     public static bool IsDeckFollow(string move)=>move is "departure-right" or "landing-deck";
+    public static bool IsRunwayChase(string move)=>move is "departure-right" or "air-landing";
     public static bool IsWeaponChase(string move)=>move is "weapon-chase" or "weapon-chase-tele" or "weapon-chase-reveal" or "torpedo-chase";
-    public static bool UsesSubjectLength(string move)=>IsStablePlatform(move)||IsDeckFollow(move)||move is "weapon-chase-tele" or "weapon-chase-reveal" or "torpedo-chase" or "weapon-lookback" or "helo-lift" or "firing-quarter" or "release-oblique" or "bomb-glide";
+    public static bool UsesSubjectLength(string move)=>IsStablePlatform(move)||IsDeckFollow(move)||IsAirFollow(move)||move is "weapon-chase-tele" or "weapon-chase-reveal" or "torpedo-chase" or "weapon-lookback" or "helo-lift" or "firing-quarter" or "release-oblique" or "bomb-glide";
     public static bool HoldsBearing(string move)=>IsDeckFollow(move)||move is "overhead" or "underside" or "bomb-glide";
     public static float Bearing(string move,float atCut,float current)=>HoldsBearing(move)?atCut:current;
     public static float CantLimit(string move)=>HoldsBearing(move)?0:move is "wingman" or "tracking" or "trail"?.60f:.25f;
@@ -99,6 +111,10 @@ public static class CinemaFraming
         if(move=="firing-quarter")return (sign*.17f,-.085f,.34f,0);
         if(move=="release-oblique")return (sign*.10f,.11f,0,0);
         if(move=="bomb-glide")return (-sign*.055f,.065f,0,0);
+        if(move=="air-release")return (sign*.11f,.125f,.13f,0);
+        if(IsRunwayChase(move))return (sign*.035f,.055f,0,0);
+        if(move=="air-evasion")return (sign*.095f,-.035f,.09f,0);
+        if(move=="air-portrait")return (sign*(.063f+.023f*sweep),-.03f+.018f*(1-sweep*sweep),.04f,0);
         if(IsRefuel(move))return (sign*.02f*sweep,-.018f,0,0);
         if(IsLightShot(move))return (sign*.055f,-.025f,0,0);
         float scale=move switch{"weapon-pass"=>.27f,"approach-left"=>.45f,"overhead" or "underside"=>.15f,"pair"=>.28f,"fly-by" or "pass"=>.20f,"hull-close" or "deck-rake"=>.31f,"sail-by" or "wide"=>.42f,"bow-escort"=>.53f,"waterline" or "push"=>.70f,_=>1f};
@@ -106,7 +122,6 @@ public static class CinemaFraming
         // and give the horizon a small, slowly changing cant (degrees), not a roll oscillation.
         float arc=1-sweep*sweep; // Secondary axis bows through the interior of the sweep.
         if(move=="approach-left")return (.11f+.03f*sweep,-.07f+.018f*arc,0,0); // leave the landing surface visible beside the aircraft
-        if(move=="departure-right")return (.035f+.025f*sweep,.025f+.02f*arc,0,0);
         if(move=="landing-deck")return (-.045f+.02f*sweep,-.055f+.012f*arc,0,0);
         float y=scale*(-.048f+sign*.031f*sweep+.017f*arc);
         float cant=sign*CantLimit(move)*scale*(.70f+.30f*sweep);
@@ -186,9 +201,11 @@ public static class CinemaFraming
     // Follow yaw is the direction of the lens: zero looks up the wake, 180 looks at the bow.
     public static (float Yaw,float Pitch,float Distance) Tracking(string move,float seconds,int side,int take=0)
     {
-        // Compose once on the aircraft's cut bearing. The stock Follow pivot carries the shot
-        // through the roll or flare; no deck transform, flight-axis rotation or distance pull.
-        if(IsDeckFollow(move))return ((side<0?-1:1)*(move=="departure-right"?20f:145f),move=="departure-right"?5f:4f,9f);
+        // A little elevation keeps the close rear eye above the jet's pivot on the roll.
+        if(IsRunwayChase(move)){
+            int cut=take&3;float s=side<0?-1:1;
+            return (s*(4f+cut*1.25f),move=="departure-right"?4f:3.5f,2.25f+cut*.06f);}
+        if(move=="landing-deck")return ((side<0?-1:1)*145f,4f,9f);
         if(move is "weapon-chase-tele" or "weapon-chase-reveal")return ((side<0?-1:1)*(18f+6f*Ease(seconds/9)),4f,3.6f);
         if(move=="weapon-chase")return (0,0,1.35f); // ChaseEye sets angles from the actual viewport and take.
         if(move=="torpedo-chase")return ((side<0?-1:1)*12f,3f,2.4f);
@@ -202,6 +219,13 @@ public static class CinemaFraming
         if(move=="firing-quarter")return (side*(5+1.5f*(take&3)+Ease(seconds/5)),3f+.6f*(take&3),6.2f+.25f*(take&3));
         if(move=="release-oblique")return (side*(48+8*(take&3)),46+2*(take&3)+3*Ease(seconds/5),4.3f);
         if(move=="bomb-glide")return (side*(10+4*(take&3)),15+2*(take&3),2.35f+.17f*(take&3));
+        if(IsAirFollow(move)){
+            int cut=take&3;float ease=Ease(seconds/12),s=side<0?-1:1;
+            return move switch{
+                "air-portrait"=>(s*(114+cut*9+5*ease),cut<2?19+cut*9:37+(cut-2)*9,2.05f+.10f*cut),
+                "air-release"=>(s*(54+cut*5+4*ease),8+cut*2,2.25f+.08f*cut),
+                _=>(s*(78+cut*10+6*ease),9+cut*2,2.35f+.08f*cut)
+            };}
         var drift=Ease(seconds/(move switch{"wake"=>14,"overhead"=>12,"tracking"=>10,"weapon-profile"=>6,_=>9}));var sign=side<0?-1:1;
         // Exact integral of the old orbit's ease-in, cruise and ease-out rates.
         float Sweep(){float u=Clamp(seconds/1.4f,0,1),v=Clamp((seconds-14)/4,0,1);return 1.4f*u*u*u*(1-.5f*u)+Clamp(seconds-1.4f,0,12.6f)+4*(v-v*v*v*(1-.5f*v));}
@@ -254,6 +278,9 @@ public static class CinemaFraming
             "ship-formation"=>new Lens(ShipFormationFov,ShipFormationFov,stabilized:true),
             "ship-line"=>new Lens(ShipLineFov,ShipLineFov,stabilized:true),
             "flight-quarter"=>new Lens(FlightQuarterFov,FlightQuarterFov,stabilized:true),
+            "air-portrait"=>new Lens(27,27,stabilized:true), "air-release"=>new Lens(32,32,stabilized:true),
+            "air-landing"=>new Lens(30,30,stabilized:true), "air-evasion"=>new Lens(32,32,stabilized:true),
+            "air-mount-under"=>new Lens(82,82,stabilized:true), "air-mount-aft"=>new Lens(78,78,stabilized:true),
             "overhead"=>new Lens(40,44,2,7), "underside"=>new Lens(36,36),
             "hull-close"=>new Lens(42,25,.8f,5), "deck-rake"=>new Lens(28,28),
             "wake"=>new Lens(46,66,1,8), "wide"=>new Lens(60,60), "pair"=>new Lens(58,58),
@@ -267,7 +294,7 @@ public static class CinemaFraming
             "weapon-chase-tele"=>new Lens(TelephotoFov,TelephotoFov,stabilized:true), "weapon-chase"=>new Lens(ActionChaseFov,ActionChaseFov,stabilized:true), "weapon-pass"=>new Lens(42,32,2,5),
             "weapon-chase-reveal"=>new Lens(TelephotoFov,ActionChaseFov,.8f,2,stabilized:true),
             "torpedo-chase"=>new Lens(46,46,stabilized:true),
-            "departure-right" or "landing-deck"=>new Lens(TelephotoFov,TelephotoFov,stabilized:true), "approach-left"=>new Lens(18,18,stabilized:true),
+            "departure-right"=>new Lens(28,28,stabilized:true), "landing-deck"=>new Lens(TelephotoFov,TelephotoFov,stabilized:true), "approach-left"=>new Lens(18,18,stabilized:true),
             "launch-wide"=>new Lens(53,61,.5f,4), "push"=>new Lens(52,34,1,7),
             "aftermath"=>new Lens(48,58,2,7), "waterline"=>new Lens(42,42), _=>new Lens(46,46)
         };

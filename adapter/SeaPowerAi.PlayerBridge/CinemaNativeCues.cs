@@ -141,7 +141,8 @@ internal sealed class CinemaNativeCues
         // recipient before its player alert. No hidden shooter/weapon handle leaves the bridge.
         if(w._taskforce!=Globals._playerTaskforce){var seeker=w.getSeeker();var victim=seeker!=null&&launched(w)&&seeker.isActive()&&seeker.getLockedOnCountermeasure()==null?lockTarget(seeker):null;
             var focus=p.incoming.GetOrCreateValue(w);if(ReferenceEquals(victim,focus.Target))return;focus.Target=victim;
-            if(victim!=null&&victim._taskforce==Globals._playerTaskforce&&p.Owned(victim) is string id)p.camera.Detail("pressure",id);return;}
+            if(victim!=null&&victim._taskforce==Globals._playerTaskforce&&p.Owned(victim) is string id)
+                p.camera.Detail("pressure",id,p.Filmable(w)??"");return;}
         if(!Locked(w)){p.locksChanged|=p.locks.Remove(w);return;}
         if(!p.locks.ContainsKey(w)&&p.Owned(w._launchPlatform) is string owner&&w._taskforce._taskforceWeapons.Contains(w)){
             p.locks[w]=new CinemaLink.Lock{shot="shot-"+w.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture),launcher=owner,kind=w is Missile?"missile":"torpedo"};p.locksChanged=true;}
