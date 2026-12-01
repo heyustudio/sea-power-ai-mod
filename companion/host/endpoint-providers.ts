@@ -7,7 +7,10 @@ import {openAICompletionsApi} from '@earendil-works/pi-ai/api/openai-completions
 import type {EndpointConfig} from '../shared/settings.ts';
 import {configDirectory,encodePrivate,readPrivate} from './private-config.ts';
 
-type Endpoint=EndpointConfig & {apiKey?:string;modelIds:string[]};
+type EndpointModel={id:string;contextWindow?:number};
+type Endpoint=EndpointConfig & {apiKey?:string;models:EndpointModel[]};
+const validWindow=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=2;
+const validId=(v:unknown):v is string=>typeof v==='string'&&!!v.trim()&&v.length<=256;
 export class EndpointError extends Error{}
 const providerId=(url:string)=>'endpoint-'+createHash('sha256').update(url).digest('hex').slice(0,24);
 
@@ -24,12 +27,12 @@ function parseConfig(input:Partial<EndpointConfig>):EndpointConfig{
   if(!['http:','https:'].includes(url.protocol)||url.username||url.password||url.search||url.hash)throw new EndpointError('Use an HTTP or HTTPS base URL without credentials, query, or fragment.');
   if(url.pathname==='/')url.pathname='/v1';
   const {contextWindow,reasoning}=input;
-  if(typeof contextWindow!=='number'||!Number.isSafeInteger(contextWindow)||contextWindow<2)throw new EndpointError('Enter the context window configured on the inference server.');
+  if(contextWindow!==undefined&&!validWindow(contextWindow))throw new EndpointError('Enter a whole number of at least 2 tokens, or leave the context window blank for Auto.');
   if(reasoning!=='server'&&reasoning!=='openai'&&reasoning!=='qwen')throw new EndpointError('Choose a supported reasoning format.');
   return {url:url.href.replace(/\/+$/,''),contextWindow,reasoning};
 }
 
-async function discover(url:string,key?:string):Promise<string[]>{
+async function discover(url:string,key?:string):Promise<EndpointModel[]>{
   let data:unknown;
   try{
     const r=await fetch(url+'/models',{headers:key?{Authorization:`Bearer ${key}`}:{},redirect:'error',signal:AbortSignal.timeout(8000)});
@@ -43,18 +46,28 @@ async function discover(url:string,key?:string):Promise<string[]>{
     }
     data=JSON.parse(Buffer.concat(chunks).toString('utf8')).data;
   }catch(e){if(e instanceof EndpointError)throw e;throw new EndpointError('Could not read the endpoint’s /models list. Check the URL and that the server is reachable from the companion.');}
-  const ids=Array.isArray(data)?data.map(row=>row?.id).filter((id):id is string=>typeof id==='string'&&!!id.trim()&&id.length<=256):[];
-  if(!ids.length)throw new EndpointError('No model IDs were returned. Load a tool-capable chat model on the server.');
-  return [...new Set(ids)];
+  const found=new Map<string,EndpointModel>();
+  for(const row of Array.isArray(data)?data:[]){
+    if(!validId(row?.id))continue;
+    const listed=[row.loaded_context_length,row.max_model_len,row.context_length,row.context_window,row.max_context_length].find(validWindow);
+    // A hosted route or another deployment of the same model can advertise a smaller window.
+    const limits=[listed,row.top_provider?.context_length,found.get(row.id)?.contextWindow].filter(validWindow);
+    found.set(row.id,{id:row.id,contextWindow:limits.length?Math.min(...limits):undefined});
+  }
+  if(!found.size)throw new EndpointError('No model IDs were returned. Load a tool-capable chat model on the server.');
+  return [...found.values()];
 }
 
 function register(models:MutableModels,e:Endpoint){
   const id=providerId(e.url);
-  const entries:Model<'openai-completions'>[]=e.modelIds.map(model=>({id:model,name:model,api:'openai-completions',provider:id,baseUrl:e.url,
-    input:['text'],reasoning:e.reasoning!=='server',contextWindow:e.contextWindow,maxTokens:Math.min(4096,Math.max(1,Math.floor(e.contextWindow/4))),
-    ...(e.reasoning==='qwen'?{thinkingLevelMap:{minimal:null,medium:null,high:null}}:{}),cost:{input:0,output:0,cacheRead:0,cacheWrite:0},
-    compat:{supportsStore:false,supportsDeveloperRole:false,supportsStrictMode:false,maxTokensField:'max_tokens',
-      supportsReasoningEffort:e.reasoning==='openai',thinkingFormat:e.reasoning==='qwen'?'qwen-chat-template':'openai'}}));
+  const entries=e.models.map((model):Model<'openai-completions'>=>{
+    const contextWindow=e.contextWindow??model.contextWindow??32768;
+    return {id:model.id,name:model.id,api:'openai-completions',provider:id,baseUrl:e.url,
+      input:['text'],reasoning:e.reasoning!=='server',contextWindow,maxTokens:Math.min(4096,Math.max(1,Math.floor(contextWindow/4))),
+      ...(e.reasoning==='qwen'?{thinkingLevelMap:{minimal:null,medium:null,high:null}}:{}),cost:{input:0,output:0,cacheRead:0,cacheWrite:0},
+      compat:{supportsStore:false,supportsDeveloperRole:false,supportsStrictMode:false,maxTokensField:'max_tokens',
+        supportsReasoningEffort:e.reasoning==='openai',thinkingFormat:e.reasoning==='qwen'?'qwen-chat-template':'openai'}};
+  });
   models.setProvider(createProvider({id,name:e.url,baseUrl:e.url,models:entries,api:endpointChat,
     auth:{apiKey:{name:'Endpoint API key',resolve:async()=>({auth:{apiKey:e.apiKey||'local'}})}}}));
 }
@@ -67,8 +80,9 @@ export async function endpointProviders(models:MutableModels,directory=configDir
     if(!Array.isArray(saved))throw Error();
     entries=saved.map(e=>{
       const config=parseConfig(e);
-      if(!Array.isArray(e.modelIds)||!e.modelIds.every((m:unknown)=>typeof m==='string'&&m.trim())||e.apiKey!==undefined&&typeof e.apiKey!=='string')throw Error();
-      return {...config,modelIds:e.modelIds,apiKey:e.apiKey};
+      const savedModels=e.models??e.modelIds?.map((id:string)=>({id})); // Older endpoint files stored only IDs.
+      if(!Array.isArray(savedModels)||!savedModels.every(m=>validId(m?.id)&&(m.contextWindow===undefined||validWindow(m.contextWindow)))||e.apiKey!==undefined&&typeof e.apiKey!=='string')throw Error();
+      return {...config,models:savedModels,apiKey:e.apiKey};
     });
     for(const entry of entries)register(models,entry);
   }catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT'){
@@ -83,7 +97,7 @@ export async function endpointProviders(models:MutableModels,directory=configDir
       if(old&&input.provider===undefined)throw new EndpointError('Endpoint already configured. Open it under Configured to edit its settings.');
       if(input.apiKey!==undefined&&typeof input.apiKey!=='string')throw new EndpointError('Invalid API key.');
       const apiKey=input.apiKey?.trim()||old?.apiKey;
-      const endpoint={...config,apiKey,modelIds:await discover(config.url,apiKey)};
+      const endpoint={...config,apiKey,models:await discover(config.url,apiKey)};
       const next=[...entries.filter(e=>e!==old),endpoint];
       await mkdir(directory,{recursive:true,mode:0o700});const tmp=path+'.'+randomUUID();
       try{await writeFile(tmp,await encodePrivate(next),{mode:0o600,flag:'wx'});await rename(tmp,path);}finally{await rm(tmp,{force:true});}

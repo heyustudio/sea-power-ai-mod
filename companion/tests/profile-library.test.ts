@@ -5,15 +5,19 @@ import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {profileLibrary} from '../host/profile-library.ts';
 import {freezeProfiles} from '../host/match-files.ts';
 import {assignedProfile as assigned,defaults,findProfile,nextMatchSettings,type Library,type CommanderSide} from '../shared/settings.ts';
-import {suggestModel} from '../host/default-profile.ts';
+import {suggestModel} from '../shared/default-profile.ts';
 function assignedProfile(l:Library,s:CommanderSide){const p=assigned(l,s);assert.ok(p);return p;}
 
-test('starter choice ranks stable versions within a family and asks for unknown alternatives',()=>{
+test('starter choice ranks stable families then falls back to an available chat model',()=>{
   const pick=(...ids:string[])=>suggestModel(ids.map(id=>({id,name:id,efforts:['default']})))?.id;
   assert.equal(pick('claude-sonnet-5.2','claude-sonnet-5.10','claude-sonnet-6-preview','claude-opus-6'),'claude-sonnet-5.10');
   assert.equal(pick('gpt-6.1-terra','gpt-6.2-sol','gpt-6.2-terra'),'gpt-6.2-terra');
   assert.equal(pick('gemini-3-flash-lite','gemini-2.5-flash','gemini-3-flash-preview'),'gemini-2.5-flash');
-  assert.equal(pick('local'),'local');assert.equal(pick('local-a','local-b'),undefined);
+  assert.equal(pick('local'),'local');assert.equal(pick('local-a','local-b'),'local-a');
+  assert.equal(pick('local-embed','local-base','local-chat-preview','local-instruct'),'local-instruct');
+  assert.equal(pick('local-chat-beta','local-chat-preview'),'local-chat-beta');
+  assert.equal(suggestModel([{id:'a',name:'A',efforts:['default']},{id:'b',name:'B',efforts:['default','medium']}])?.id,'b');
+  assert.equal(pick('text-embedding-3-small','bge-reranker-v2','whisper-1'),undefined);assert.equal(pick(),undefined);
 });
 
 test('migrate single-team and per-side files; preserve unavailable choices, assign independently, freeze per match',async t=>{

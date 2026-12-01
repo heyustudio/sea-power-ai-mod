@@ -120,8 +120,8 @@ internal sealed class WorkshopMenu
         else{
             if(!HasProfiles){
                 bool connected=(bool?)state["providerConnected"]==true;
-                Text(panel,connected?"Choose a model to finish AI setup.":"Connect a model provider to enable AI play.",15,16);
-                Button(panel,connected?"Choose a model…":"Connect a provider…",()=>Open(connected?"commanders":"providers"));
+                Text(panel,connected?"Check provider setup to finish your first AI profile.":"Connect a model provider to enable AI play.",15,16);
+                Button(panel,connected?"Review setup…":"Connect a provider…",()=>Open(connected?"commanders":"providers"));
             }else{
                 Text(panel,"AI Commanders",17,16);
                 // Match the friendly and opposing label colors in companion/shared/ntds.ts.

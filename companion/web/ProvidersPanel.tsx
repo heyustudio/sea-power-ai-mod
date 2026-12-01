@@ -22,7 +22,7 @@ function LoginField(props:{input:AuthPrompt;answer:string;onAnswer:(value:string
 function EndpointForm(props:{provider?:ProviderChoice;done:(id:string)=>Promise<void>;back:()=>void}){
   const initial=props.provider?.endpoint;
   const [url,setUrl]=createSignal(initial?.url??''),[key,setKey]=createSignal('');
-  const [windowSize,setWindowSize]=createSignal(initial?.contextWindow??32768),[reasoning,setReasoning]=createSignal<EndpointConfig['reasoning']>(initial?.reasoning??'server');
+  const [windowSize,setWindowSize]=createSignal(initial?.contextWindow),[reasoning,setReasoning]=createSignal<EndpointConfig['reasoning']>(initial?.reasoning??'server');
   const [busy,setBusy]=createSignal(false),[error,setError]=createSignal('');
   async function save(){
     if(busy())return;setBusy(true);setError('');
@@ -31,11 +31,11 @@ function EndpointForm(props:{provider?:ProviderChoice;done:(id:string)=>Promise<
     }catch(e){setError((e as Error).message);}finally{setBusy(false);}
   }
   return <form class="endpoint-form" onSubmit={e=>{e.preventDefault();void save();}}><button type="button" class="label-button" onClick={props.back} disabled={busy()}>← All providers</button>
-    <h3>{initial?'Endpoint settings':'Add endpoint URL'}</h3><p>{initial?'Profiles use this server address. To change servers, add a new endpoint and select it in the profile.':'Connect an OpenAI-compatible chat server on this computer or another machine. Saving reads its model list.'}</p>
+    <h3>{initial?'Endpoint settings':'Add endpoint URL'}</h3><p>{initial?'Profiles use this server address. To change servers, add a new endpoint and select it in the profile.':'Connect a local or hosted OpenAI-compatible endpoint. Saving reads its model list.'}</p>
     <label class="provider-field">API base URL<input required autofocus type="url" readOnly={!!initial} value={url()} placeholder="http://localhost:8080/v1" onInput={e=>setUrl(e.currentTarget.value)}/></label>
     <label class="provider-field">API key (optional)<input type="password" autocomplete="off" placeholder={initial?'Leave blank to keep the saved key':''} value={key()} onInput={e=>setKey(e.currentTarget.value)}/></label>
-    <label class="provider-field">Server context window (tokens)<input required type="number" min="2" step="1" value={windowSize()||''} onInput={e=>setWindowSize(e.currentTarget.valueAsNumber)}/></label>
-    <small>Use the per-request window configured on the inference server.</small>
+    <label class="provider-field">Context window (tokens)<input type="number" min="2" step="1" placeholder="Auto" value={windowSize()??''} onInput={e=>setWindowSize(e.currentTarget.value===''?undefined:e.currentTarget.valueAsNumber)}/></label>
+    <small>Auto uses each model’s reported limit, or 32,768 tokens if unknown.</small>
     <label class="provider-field">Reasoning control<select value={reasoning()} onChange={e=>setReasoning(e.currentTarget.value as EndpointConfig['reasoning'])}><option value="server">Server default</option><option value="openai">OpenAI reasoning effort</option><option value="qwen">Qwen chat template (off / low to enable)</option></select></label>
     <Show when={error()}><p role="alert">{error()}</p></Show><button class="primary" disabled={busy()}>{busy()?'Reading models…':'Save endpoint and load models'}</button>
   </form>;
