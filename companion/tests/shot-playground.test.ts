@@ -1,9 +1,11 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {loadReel,sample,sampleActor} from '../../tools/shot-playground/recording.ts';
+import {loadReel,sample,sampleActor,type Actor,type Scene} from '../../tools/shot-playground/recording.ts';
 import {FlybyTrack} from '../../tools/shot-playground/flyby-pan.ts';
-import {Vector3} from 'three';
+import {BufferGeometry,Color,Float32BufferAttribute,LineSegments,Mesh,PerspectiveCamera,Scene as World,Vector2,Vector3} from 'three';
+import {Stage,type Curves} from '../../tools/shot-playground/stage.ts';
+import {motionKeys} from '../shared/cinematic.ts';
 import {brakingEye} from '../../tools/shot-playground/planted-eye.ts';
-import {groupStation,groupSlide} from '../../tools/shot-playground/group-framing.ts';
+import {groupStation} from '../../tools/shot-playground/group-framing.ts';
 test('a braking eye travels only along its outgoing velocity and stops short of an immediate hit',()=>{
   const eye=new Vector3(2,5,0),mark=new Vector3(0,5,30),velocity=new Vector3(0,0,600),curve={seconds:.65,maxMetres:280,travel:[0,.5]};
   const next=brakingEye(eye,velocity,.65,curve,mark);
@@ -14,13 +16,12 @@ test('formation framing keeps three compact hulls, compresses a column, and reje
   const hull=(x:number,z:number,length=126)=>({centre:new Vector3(x,0,z),heading:0,length});
   const trio=[hull(0,0,156),hull(-275,350),hull(310,380)];
   const high=groupStation(trio,'ships',18,16/9,1,3)!;
-  assert.equal(high.count,3);assert.ok(high.eye.y>30);assert.ok(high.drift>0);
+  assert.equal(high.count,3);assert.ok(high.eye.y>30);
   assert.notDeepEqual(groupStation(trio,'ships',18,16/9,-1,0)?.eye,high.eye);
   const column=[hull(0,0,250),hull(90,2943),hull(150,5750)];
   const low=groupStation(column,'line',6,16/9,1,1)!;
   assert.equal(low.count,2);assert.ok(low.eye.y<high.eye.y);assert.ok(low.eye.z<0);
   assert.equal(groupStation([trio[0],hull(8000,9000)],'ships',18,16/9,1,0),undefined);
-  assert.deepEqual([groupSlide(0),groupSlide(9),groupSlide(18),groupSlide(45)],[0,.5,1,1]);
 });
 test('flight-quarter fits a three-jet echelon from the leader end and rejects unrecognizable aircraft',()=>{
   const jet=(x:number,y:number,z:number)=>({centre:new Vector3(x,y,z),heading:0,length:17,air:true});
@@ -32,6 +33,31 @@ test('flight-quarter fits a three-jet echelon from the leader end and rejects un
   assert.equal(groupStation([echelon[0],obscured],'flight',7,16/9,1,1),undefined);
   assert.deepEqual(groupStation([echelon[0],obscured,echelon[1]],'flight',7,16/9,1,1),
     groupStation(echelon.slice(0,2),'flight',7,16/9,1,1));
+});
+test('a moving or lost wingmate never changes the rendered pose after acquisition',()=>{
+  // Use the real shot renderer without WebGL: only the camera transform is under test.
+  const camera=new PerspectiveCamera(50,16/9,.1,200000),world=new World();world.background=new Color();
+  const keys={...motionKeys(0,0),path:0};
+  const curve={step:10,poses:{'refuel-quarter':[[[25,8,2.1]]]},pans:{'refuel-quarter':[[[[.01,0,0,0]],[[.01,0,0,0]]]]},flightSway:[[[0,0],[.15,-.08]]],holdBearing:[],
+    cantLimit:{'refuel-quarter':0},motionLead:30,motionPeriod:48,launchDetails:{},lenses:{'refuel-quarter':[32],'flight-quarter':[7]},passes:{},details:{},lengthScaled:[]} as unknown as Curves;
+  const stage=Object.assign(Object.create(Stage.prototype) as Stage,{camera,world,curve,renderer:{render(){}},fleet:new Map(),geo:new Map(),loaded:new Set(),impactMarker:new Mesh(),
+    sea:{material:{uniforms:{time:{},phase:{value:new Vector2()}}}},paths:new LineSegments(new BufferGeometry().setAttribute('position',new Float32BufferAttribute(new Float32Array(40*6),3)))});
+  const jet=(id:string,lon:number,lat:number):Actor=>({id,label:id,domain:'aircraft',estimated:false,lat,lon,height:1200,heading:0,knots:260});
+  const lead=jet('lead',0,0),leaderLater=jet('lead',.01,.01),trims={side:1,distance:1,zoom:0,elevation:0,shake:false};
+  for(const [move,peer] of [['refuel-quarter',jet('peer',.0004,0)],['flight-quarter',jet('peer',.0017,-.00085)]] as const){
+    const render=(actors:Actor[],time=5)=>{
+      const scene:Scene={label:'test',cuts:[],events:[],desk:[],frames:[{time:0,sim:0,rate:1,actors:[lead,peer]},{time:5,sim:5,rate:1,actors:[leaderLater,...actors]}]};
+      const result=stage.draw(scene,sample(scene,time),sampleActor(scene,time,lead.id)!,lead,move,1,time,0,1,260,peer.id,trims,keys);
+      assert.equal(result.move,move);return {eye:camera.position.toArray(),aim:camera.quaternion.toArray(),fov:camera.fov};
+    };
+    const settled=render([]);
+    assert.deepEqual(render([jet('peer',.05,.05)]),settled);
+    if(move==='flight-quarter'){
+      const initial=render([],0);
+      assert.deepEqual(initial.eye,settled.eye);assert.equal(initial.fov,settled.fov);
+      assert.notDeepEqual(initial.aim,settled.aim);
+    }
+  }
 });
 async function* rows(values:unknown[]){for(const v of values)yield JSON.stringify(v);}
 test('close flyby lags through a heading wrap, recovers, and seeks to the same pan regardless of browser FPS',()=>{

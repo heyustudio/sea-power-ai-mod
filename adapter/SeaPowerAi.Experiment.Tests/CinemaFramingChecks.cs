@@ -74,6 +74,20 @@ internal static class CinemaFramingChecks
         var echelon=new[]{Jet(0,0,0),Jet(186,-5,-92),Jet(371,-10,-187)};
         Check(CinemaGroupFraming.TryFrame(echelon,3,CinemaGroupFraming.Style.Flight,16/9f,1,1,out var flightShot)&&flightShot.Count==3&&flightShot.Eye.X<0,"Use a distant lead-quarter station for a readable loose echelon");
         foreach(var jet in echelon)Check(CinemaGroupFraming.StillFramed(jet,flightShot.Eye,flightShot.Aim,CinemaGroupFraming.Style.Flight,16/9f),"The telephoto frame contains every chosen aircraft");
+        for(int take=0;take<4;take++){
+            var start=CinemaFraming.FlightQuarterSway(0,take);
+            Check(start==(0f,0f),"The optical sway eases in from the composed frame");
+            var before=CinemaFraming.FlightQuarterSway(77.99f,take);
+            var after=CinemaFraming.FlightQuarterSway(CinemaFraming.MotionTime(78),take);
+            Check(Math.Abs(before.Yaw-after.Yaw)<.002f&&Math.Abs(before.Pitch-after.Pitch)<.002f,"The flight-quarter sway does not snap across the motion clock wrap");
+            float minYaw=0,maxYaw=0,minPitch=0,maxPitch=0;
+            for(int i=0;i<480;i++){
+                var sample=CinemaFraming.FlightQuarterSway(i*.1f,take);
+                minYaw=Math.Min(minYaw,sample.Yaw);maxYaw=Math.Max(maxYaw,sample.Yaw);
+                minPitch=Math.Min(minPitch,sample.Pitch);maxPitch=Math.Max(maxPitch,sample.Pitch);}
+            Check(minYaw<-.08f&&maxYaw>.08f&&minYaw>=-.221f&&maxYaw<=.221f&&minPitch<-.05f&&maxPitch>.05f&&minPitch>=-.121f&&maxPitch<=.121f,
+                "Both axes reverse within a subtle sub-degree range");
+        }
         Check(bow.Pitch<5&&wake.Pitch>35&&bow.Distance<wake.Distance,"Bow and wake show different elevations and scales");
         for(int take=0;take<4;take++){
             var sun=CinemaFraming.Tracking("backlit",0,1,take);Check(sun.Yaw>=25&&sun.Yaw<=50&&sun.Pitch>0,"Frame across the low sun with the horizon visible");
