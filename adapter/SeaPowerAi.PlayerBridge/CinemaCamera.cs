@@ -310,12 +310,8 @@ internal sealed class CinemaCamera
     }
     private void BeginFollow(CameraManager cam,ObjectBase actor){
         var rp=RenderPosition.Instance;
-        bool leavingFlyby=cam.CurrentMode==Mode.Flyby;
         if(!rp.IsCameraAttachedToTarget&&rp.getSelectedObject()==actor){rp.switchToObject(actor,false,false,false);moving(rp)=false;rp.setGlobalPosition(actor.getGeoPosition(),true);}
-        cam.setCurrentMode(Mode.Follow,true,false);
-        // Stock Flyby writes a LookAt to the shared camera transform. Follow uses the
-        // parent pivot for aim, and with shake off it never clears that local rotation.
-        if(leavingFlyby)cam.getCurrentCamera().getCameraTransform().localRotation=Quaternion.identity;
+        CinemaEyeMotion.SetDirectorMode(cam,Mode.Follow);
         if(CinemaFraming.IsStablePlatform(move)){
             bool suitable=move=="bow-escort"?actor is Vessel&&actor is not Submarine:actor is Aircraft plane&&plane._isInFlight;
             if(!suitable)move=ElevationFallback(actor);

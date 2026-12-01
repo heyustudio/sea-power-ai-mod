@@ -47,7 +47,7 @@ internal sealed class CinemaFormationCamera
                 // aim once; do not retain or sample other members while the shot is on air.
                 var arm=Vector3.up*leader.getCameraPivotHeight()-Unity(station.Eye);
                 float range=arm.magnitude;
-                cam.setCurrentMode(CameraManager.Mode.Follow,true,false);
+                CinemaEyeMotion.SetDirectorMode(cam,CameraManager.Mode.Follow);
                 cam.setDistanceToPivot(range);
                 if(Math.Abs(cam.getDistanceToPivot()-range)>range*.01f)continue;
                 cam.getCurrentCamera().getCameraTransform().localRotation=Quaternion.identity;
