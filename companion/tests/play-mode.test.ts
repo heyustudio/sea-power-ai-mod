@@ -10,6 +10,9 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { bridgeMarker } from '../host/desktop-launch.ts';
+import { endpointProviders } from '../host/endpoint-providers.ts';
+import { companionModels } from '../host/providers.ts';
+import { encodePrivate } from '../host/private-config.ts';
 import type { Row } from '../shared/replay.ts';
 import { connectFixtureOffer, fixtureReady, fixtureRendezvous } from './fixture-bridge.ts';
 
@@ -89,6 +92,23 @@ test('Play with AI defaults on and a saved off choice survives a host restart', 
     assert.equal(r.status,200);assert.equal((await r.json()).enabled,false);
   });
   await withHost(dir,async origin=>assert.equal(await get(origin),false));
+});
+
+test('endpoint context windows preserve old overrides, detect per-model limits, and fall back after restart',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'commander-window-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const endpoint=createServer((_req,res)=>res.end(JSON.stringify({data:[{id:'large',context_length:128000},{id:'local',loaded_context_length:8192,max_context_length:65536},{id:'unknown',context_window:-1}]})));
+  endpoint.listen(0,'127.0.0.1');await once(endpoint,'listening');t.after(()=>{endpoint.closeAllConnections();endpoint.close();});
+  const addr=endpoint.address();assert.ok(addr&&typeof addr!=='string');const input={url:`http://127.0.0.1:${addr.port}/v1`,reasoning:'server' as const};
+  await writeFile(join(dir,'endpoints.json'),await encodePrivate([{...input,contextWindow:16384,modelIds:['large']}]));
+  let models=companionModels(dir),store=await endpointProviders(models,dir);
+  const id=models.getProviders().find(p=>p.name===input.url)!.id;
+  const limits=()=>models.getModels(id).map(m=>m.contextWindow);
+  assert.deepEqual(limits(),[16384]);assert.equal(store.config(id)?.contextWindow,16384);
+  await store.save({...input,provider:id});assert.deepEqual(limits(),[128000,8192,32768]);
+  models=companionModels(dir);store=await endpointProviders(models,dir);
+  assert.equal(store.config(id)?.contextWindow,undefined);assert.deepEqual(limits(),[128000,8192,32768]);
+  await store.save({...input,provider:id,contextWindow:65536});assert.deepEqual(limits(),[65536,65536,65536]);
+  await assert.rejects(store.save({...input,provider:id,contextWindow:0}),/at least 2/);
 });
 
 test('a saved LAN-compatible endpoint lists models and completes a streamed tool round trip after restart', {timeout:15000},async t=>{

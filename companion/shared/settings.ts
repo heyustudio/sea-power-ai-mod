@@ -11,7 +11,7 @@ export type NamedProfile={id:string;name:string;settings:Settings};
 export type Library={version:2;revision:number;profiles:NamedProfile[];assigned:Partial<Record<CommanderSide,string>>;lite?:Record<CommanderSide,boolean>};
 export type Choice={id:string;name:string;efforts:string[]};
 export type AuthMethod='api_key'|'oauth';
-export type EndpointConfig={url:string;contextWindow:number;reasoning:'server'|'openai'|'qwen'};
+export type EndpointConfig={url:string;contextWindow?:number;reasoning:'server'|'openai'|'qwen'};
 export type ProviderChoice={id:string;name:string;configured:boolean;methods:{type:AuthMethod;label:string}[];models:Choice[];dynamic:boolean;endpoint?:EndpointConfig};
 export const defaults:Settings={
   theater:{provider:'github-copilot',model:'gpt-6.2-sol',effort:'medium',context:'long',reviewIntervalSeconds:300,instructions:''},
