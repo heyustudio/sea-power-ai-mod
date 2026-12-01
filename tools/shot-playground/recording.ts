@@ -7,7 +7,7 @@ import type {Domain} from '../../companion/shared/ntds.ts';
 
 export type Actor={id:string;label:string;domain:Domain|'bomb';estimated:boolean;lat:number;lon:number;height?:number;heading?:number;knots?:number;climb?:number};
 export type Frame={time:number;sim:number;rate:number;actors:Actor[]};
-export type Cut=CinemaShot&{time:number;lastFix?:Actor;settledAt?:number};
+export type Cut=CinemaShot&{time:number;lastFix?:Actor;plantedAt?:number;settledAt?:number};
 export type Mark={time:number;sim:number;kind:string;subject?:string};
 export type Desk={time:number;decision:string;standby:Standby[]};
 export type Scene={label:string;frames:Frame[];cuts:Cut[];events:Mark[];desk:Desk[]};
@@ -21,11 +21,14 @@ export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promi
   const reel:Reel={scenes:[],samples:0,skipped:0,limited:false};let key='',scene:Scene|undefined,editor=new FilmEditor(),points=0,total=0,sequence=0,lastSeq=-1;
   let clock=-Infinity,switchAt=Infinity,deskKey='';
   let witness:{cut:Cut;due:number;bestGap:number}|undefined;
+  let approach:{cut:Cut;target?:string;bestGap:number;gap:number}|undefined;
   function record(c:CinemaShot|undefined,time:number){if(!scene)return;clock=time;
     const desk={decision:editor.decision,standby:editor.preview};const signature=JSON.stringify(desk);
     if(signature!==deskKey){deskKey=signature;scene.desk.push({...desk,time});}
-    if(c){const cut:Cut={...c,time};scene.cuts.push(cut);editor.applied(c.id,time);witness=undefined;
-      if(c.reason==='weapon-outcome'){cut.lastFix=scene.frames.at(-1)?.actors.find(a=>a.id===c.subject);witness={cut,due:time+2.8,bestGap:Infinity};editor.witness(c.id,c.subject,time,false);}}}
+    if(c){const cut:Cut={...c,time};scene.cuts.push(cut);editor.applied(c.id,time);witness=undefined;approach=undefined;
+      if(c.reason==='weapon-terminal'||c.reason==='weapon-outcome')cut.lastFix=scene.frames.at(-1)?.actors.find(a=>a.id===c.subject);
+      if(c.reason==='weapon-terminal')approach={cut,bestGap:Infinity,gap:Infinity};
+      if(c.reason==='weapon-outcome'){witness={cut,due:time+2.8,bestGap:Infinity};editor.witness(c.id,c.subject,time,false);}}}
   function advance(time:number){for(;;){const due=Math.min(...[editor.pendingDeadline,editor.sceneDeadline,switchAt,witness?.due].filter((d):d is number=>d!==undefined&&d>clock));
     if(due>=time||!Number.isFinite(due))return;if(due===switchAt)switchAt=Infinity;
     if(witness&&due===witness.due){const {cut}=witness;witness=undefined;record(editor.witness(cut.id,cut.subject,due,true),due);}else record(editor.expire(due),due);}}
@@ -48,7 +51,7 @@ export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promi
     if(!s||!Number.isSafeInteger(s.snapshot_sequence)||!Array.isArray(s.own_units)||!Array.isArray(s.contacts)||finite(s.simulation_s)===undefined)continue;
     const nextKey=`${s.session_id}:${s.scene_generation}`,previous=scene?.frames.at(-1),rate=finite(s.simulation_rate)??1;
     const dt=previous?(s.simulation_s-previous.sim)/Math.max(1,previous.rate||rate):0;
-    if(!scene||nextKey!==key||dt<0||dt>5){key=nextKey;editor=new FilmEditor();sequence=0;clock=-Infinity;switchAt=Infinity;witness=undefined;deskKey='';scene={label:`Segment ${reel.scenes.length+1} · scene ${s.scene_generation}`,frames:[],cuts:[],events:[],desk:[]};reel.scenes.push(scene);}
+    if(!scene||nextKey!==key||dt<0||dt>5){key=nextKey;editor=new FilmEditor();sequence=0;clock=-Infinity;switchAt=Infinity;witness=undefined;approach=undefined;deskKey='';scene={label:`Segment ${reel.scenes.length+1} · scene ${s.scene_generation}`,frames:[],cuts:[],events:[],desk:[]};reel.scenes.push(scene);}
     const delta=scene.frames.length?dt:0,time=(scene.frames.at(-1)?.time??0)+delta;
     if(total+delta>limit||points>750_000){reel.limited=true;break;}total+=delta;
     if(previous?.rate)advance(time);
@@ -62,15 +65,30 @@ export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promi
     }
     const frame={actors,time,sim:s.simulation_s,rate};if(scene.frames.at(-1)?.time===time)scene.frames.pop();scene.frames.push(frame);
     lastSeq=s.snapshot_sequence;
-    if(witness&&witness.cut.settledAt===undefined){const cut=witness.cut,a=actors.find(a=>a.id===cut.subject);if(a)cut.lastFix=a;
+    const crossing=(witness??approach)?.cut;
+    if(crossing&&crossing.settledAt===undefined){const cut=crossing,a=actors.find(a=>a.id===cut.subject);if(a)cut.lastFix=a;
       const w=(s.own_weapons_in_flight??[]).find((w:Row)=>w.shot_id===cut.subject);
       const contact=w?.target_track_id&&s.contacts.find((c:Row)=>c.track_id===w.target_track_id&&c.details?.track_state===1);
-      let passed=false;
+      let gap=Infinity,passed=false,near=false;
       if(contact&&Number.isFinite(w.height_m)){
         const height=finite(contact.details?.reported_height_ft),surface=contact.details?.reported_type==='surface';
-        if(height!==undefined||surface){const gap=Math.hypot(metres(w.position,reportedContactPoint(contact)),w.height_m-(height??0)*.3048);
-          if(Number.isFinite(gap)){passed=gap>witness.bestGap+Math.max(8,witness.bestGap*.16);witness.bestGap=Math.min(witness.bestGap,gap);}}}
-      if(!a||passed||(s.battlefield_events??[]).some((e:Row)=>e.sequence>sequence&&e.kind==='weapon_hit'&&e.shot_id===cut.action)){cut.settledAt=time;witness.due=time+3.2;}}
+        if(height!==undefined||surface)gap=Math.hypot(metres(w.position,reportedContactPoint(contact)),w.height_m-(height??0)*.3048);}
+      if(approach&&approach.target!==w?.target_track_id){approach.target=w?.target_track_id;approach.bestGap=approach.gap=Infinity;}
+      const sample=witness??approach;
+      if(sample&&Number.isFinite(gap)){
+        passed=gap>sample.bestGap+Math.max(8,sample.bestGap*.16);
+        sample.bestGap=Math.min(sample.bestGap,gap);
+        if(approach){const closing=delta>0?(approach.gap-gap)/delta:0;
+          const window=cut.move==='torpedo-chase'?.8*closing:Math.min(2500,Math.max(100,.8*closing));
+          near=Number.isFinite(closing)&&closing>0&&gap<=window;approach.gap=gap;}}
+      const ended=(s.battlefield_events??[]).find((e:Row)=>e.sequence>sequence&&e.shot_id===cut.action&&['weapon_hit','own_weapon_intercepted'].includes(e.kind));
+      const endingSim=finite(ended?.simulation_s);
+      const endingTime=endingSim===undefined?time:Math.max(cut.time,time-Math.max(0,s.simulation_s-endingSim)/Math.max(1,previous?.rate||rate));
+      const settled=!a||passed||!!ended;
+      if(approach&&(near||settled)){
+        cut.plantedAt=endingTime;
+        witness={cut,due:time+2.8,bestGap:approach.bestGap};approach=undefined;editor.witness(cut.id,cut.subject,Math.max(time,clock),false);}
+      if(witness&&settled){cut.settledAt=Math.max(cut.plantedAt??cut.time,endingTime);witness.due=Math.max(cut.settledAt+3.2,Math.max(time,clock)+.001);}}
     for(const e of s.battlefield_events??[]){if(!Number.isSafeInteger(e.sequence)||e.sequence<=sequence)continue;sequence=e.sequence;
       if(typeof e.kind!=='string'||(e.simulation_s??s.simulation_s)<scene.frames[0].sim)continue;
       scene.events.push({time,sim:e.simulation_s??s.simulation_s,kind:e.kind,subject:[e.actor_id,e.launcher_id,e.track_id,e.deck_actor_id].find(id=>actors.some(a=>a.id===id))});}

@@ -40,11 +40,29 @@ test('manual preview never shows a newly appearing subject before its first fix;
   const r=await loadReel(rows([first,second,frame(3,104,4,0)]),1);assert.equal(r.samples,2);assert.equal(r.limited,true);
   assert.equal(sample(r.scenes[0],.99).actors[0].id,'ship');assert.equal(sample(r.scenes[0],1).actors[0].id,'air');
 });
-test('re-edit uses recorded spectator lock state, never the weapon’s assigned track',async()=>{
-  const w={shot_id:'shot-7',launcher_id:'ship',weapon_type:'Torpedo',target_track_id:'estimated',position:{latitude_deg:4,longitude_deg:2},height_m:-40};
-  const samples=Array.from({length:43},(_,i)=>({...frame(i+1,100+i,2,45),simulation_rate:1,own_weapons_in_flight:[w]}));
-  const old=await loadReel(rows(samples));assert.ok(old.scenes[0].cuts.every(c=>c.reason!=='weapon-lock'));
-  const cue=(snapshot_sequence:number,locks:unknown[])=>({event:'cinematic_director',stage:'lock_state',snapshot_sequence,locks});const r=await loadReel(rows([...samples.slice(0,2),cue(2,[{shot:w.shot_id,launcher:'ship'}]),...samples.slice(2,40),cue(40,[]),...samples.slice(40)]));
-  const cuts=r.scenes[0].cuts;const chase=cuts.find(c=>c.reason==='weapon-lock')!;assert.ok(chase.time>=2&&chase.time<3);assert.equal(chase.subject,w.shot_id);
-  assert.equal(cuts.filter(c=>c.subject===w.shot_id).length,1);assert.ok(cuts.find(c=>c.time>chase.time)!.time<=chase.time+12.01);
+test('a recorded torpedo waits past lock, uses the legacy closing cue and holds through the exact hit',async()=>{
+  const shot='shot-7',w={shot_id:shot,launcher_id:'ship',weapon_type:'Torpedo',target_track_id:'unknown-target',position:{latitude_deg:4,longitude_deg:2},height_m:-40};
+  const samples=Array.from({length:18},(_,i)=>({...frame(i+1,100+i,2,45),simulation_rate:1,own_weapons_in_flight:i<13?[w]:[],
+    battlefield_events:i<13?[]:[{sequence:1,kind:'weapon_hit',shot_id:shot,simulation_s:112.2}]}));
+  const lock={event:'cinematic_director',stage:'lock_state',snapshot_sequence:2,locks:[{shot,launcher:'ship'}]};
+  const closing={event:'cinematic_director',stage:'cue',snapshot_sequence:9,reason:'outcome-ready',subject:shot,other:'ship',native_simulation_s:108.1};
+  const {scenes:[s]}=await loadReel(rows([...samples.slice(0,2),lock,...samples.slice(2,9),closing,...samples.slice(9)]));
+  const chase=s.cuts.find(c=>c.subject===shot)!;
+  assert.deepEqual([chase.reason,chase.move,chase.secondary],['weapon-terminal','torpedo-chase',undefined]);
+  assert.ok(chase.time>8.1&&chase.time<9);assert.ok(Math.abs(chase.plantedAt!-12.2)<1e-8);
+  assert.equal(chase.plantedAt,chase.settledAt);assert.equal(sample(s,15.3).cut,chase);assert.notEqual(sample(s,15.5).cut,chase);
+  assert.equal(s.cuts.filter(c=>c.subject===shot).length,1);
+});
+test('a recorded missile impact plants and holds the same final-approach shot',async()=>{
+  const shot='shot-9';
+  const samples=Array.from({length:18},(_,i)=>({...frame(i+1,100+i,2,45),simulation_rate:1,
+    own_weapons_in_flight:i<12?[{shot_id:shot,launcher_id:'ship',weapon_type:'SAM',target_track_id:'estimated',
+      position:{latitude_deg:4,longitude_deg:6+.01*(12-i)},height_m:10}]:[],
+    battlefield_events:i<12?[]:[{sequence:1,kind:'weapon_hit',shot_id:shot,simulation_s:111.9}]}));
+  const {scenes:[s]}=await loadReel(rows(samples));
+  const chase=s.cuts.find(c=>c.subject===shot)!;
+  assert.equal(chase.reason,'weapon-terminal');assert.equal(chase.time,5);
+  assert.ok(Math.abs(chase.plantedAt!-11.9)<1e-8);assert.equal(chase.settledAt,chase.plantedAt);
+  assert.equal(chase.lastFix?.id,shot);assert.equal(sample(s,15).cut,chase);
+  assert.notEqual(sample(s,15.2).cut,chase);assert.equal(s.cuts.filter(c=>c.subject===shot).length,1);
 });
