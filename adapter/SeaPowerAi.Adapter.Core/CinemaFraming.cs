@@ -57,10 +57,18 @@ public static class CinemaFraming
     public static bool CanPlantDetail(float lengthM,float wallKnots)=>lengthM>=DetailMinLength&&lengthM<=DetailMaxLength&&Math.Abs(wallKnots)*.514444f<=lengthM*DetailTravelPerSecond;
 
     public static bool IsStablePlatform(string move)=>move is "bow-escort" or "wingman";
+    public static bool IsShipGroup(string move)=>move is "ship-formation" or "ship-line";
+    public const float ShipFormationFov=18,ShipLineFov=6;
+    public static bool IsLaunchDetail(string move)=>move is "launch-quarter" or "launch-close";
+    public static (float Across,float Ahead,float Rise,float Headroom,float HullMix) LaunchDetail(bool quarter,float t,int take){
+        float plume=Ease(t/3),settle=Ease((t-4)/4);
+        return quarter?(.86f+.04f*(take&3),.20f,.22f,(.09f+.07f*plume)*(1-.55f*settle),.24f+.20f*settle):
+            (.56f+.04f*(take&3),.12f,0,(.06f+.06f*plume)*(1-.55f*settle),.18f*settle);
+    }
     public static bool IsDeckFollow(string move)=>move is "departure-right" or "landing-deck";
     public static bool IsWeaponChase(string move)=>move is "weapon-chase" or "weapon-chase-tele" or "weapon-chase-reveal" or "torpedo-chase";
     public static bool UsesSubjectLength(string move)=>IsStablePlatform(move)||IsDeckFollow(move)||move is "weapon-chase-tele" or "weapon-chase-reveal" or "torpedo-chase" or "weapon-lookback" or "helo-lift" or "firing-quarter" or "release-oblique" or "bomb-glide";
-    public static bool HoldsBearing(string move)=>IsDeckFollow(move)||move is "overhead" or "underside";
+    public static bool HoldsBearing(string move)=>IsDeckFollow(move)||move is "overhead" or "underside" or "bomb-glide";
     public static float Bearing(string move,float atCut,float current)=>HoldsBearing(move)?atCut:current;
     public static float CantLimit(string move)=>HoldsBearing(move)?0:move is "wingman" or "tracking" or "trail"?.60f:.25f;
     public static bool IsRefuel(string move)=>move is "refuel-quarter" or "refuel-aft";
@@ -90,7 +98,7 @@ public static class CinemaFraming
         if(move=="helo-lift")return (sign*.04f,.075f,0,0);
         if(move=="firing-quarter")return (sign*.17f,-.085f,.34f,0);
         if(move=="release-oblique")return (sign*.10f,.11f,0,0);
-        if(move=="bomb-glide")return (-sign*.075f,.045f,0,0);
+        if(move=="bomb-glide")return (-sign*.055f,.065f,0,0);
         if(IsRefuel(move))return (sign*.02f*sweep,-.018f,0,0);
         if(IsLightShot(move))return (sign*.055f,-.025f,0,0);
         float scale=move switch{"weapon-pass"=>.27f,"approach-left"=>.45f,"overhead" or "underside"=>.15f,"pair"=>.28f,"fly-by" or "pass"=>.20f,"hull-close" or "deck-rake"=>.31f,"sail-by" or "wide"=>.42f,"bow-escort"=>.53f,"waterline" or "push"=>.70f,_=>1f};
@@ -112,6 +120,7 @@ public static class CinemaFraming
     public const float ActionPanX=.17f,ActionPanY=.11f;
     public const float ChaseWaterClearanceM=2;
     public const float TorpedoLead=.22f;
+    public const float BombYawLead=24,BombPitchLimit=30;
     public const float BrakeSeconds=.65f,BrakeMaxMetres=280;
     // Integrate an eased fall from the outgoing velocity to rest.
     public static float BrakeTravel(float elapsed,float duration){
@@ -184,7 +193,7 @@ public static class CinemaFraming
         if(move=="helo-lift")return (side*(165-4*(take&3)-3*Ease(seconds/6)),8+1.2f*(take&3),3.25f+.12f*(take&3));
         if(move=="firing-quarter")return (side*(5+1.5f*(take&3)+Ease(seconds/5)),3f+.6f*(take&3),6.2f+.25f*(take&3));
         if(move=="release-oblique")return (side*(48+8*(take&3)),46+2*(take&3)+3*Ease(seconds/5),4.3f);
-        if(move=="bomb-glide")return (side*(38+6*(take&3)+4*Ease(seconds/6)),8+1.2f*(take&3),4.4f);
+        if(move=="bomb-glide")return (side*(10+4*(take&3)),15+2*(take&3),2.35f+.17f*(take&3));
         var drift=Ease(seconds/(move switch{"wake"=>14,"overhead"=>12,"tracking"=>10,"weapon-profile"=>6,_=>9}));var sign=side<0?-1:1;
         // Exact integral of the old orbit's ease-in, cruise and ease-out rates.
         float Sweep(){float u=Clamp(seconds/1.4f,0,1),v=Clamp((seconds-14)/4,0,1);return 1.4f*u*u*u*(1-.5f*u)+Clamp(seconds-1.4f,0,12.6f)+4*(v-v*v*v*(1-.5f*v));}
@@ -234,13 +243,15 @@ public static class CinemaFraming
             from=1/Math.Tan(start*Math.PI/360);to=1/Math.Tan(end*Math.PI/360);}
         public static Lens For(string move,float passSeconds=4)=>move switch {
             "bow-escort"=>new Lens(10,10,stabilized:true), "wingman"=>new Lens(12,12,stabilized:true),
+            "ship-formation"=>new Lens(ShipFormationFov,ShipFormationFov,stabilized:true),
+            "ship-line"=>new Lens(ShipLineFov,ShipLineFov,stabilized:true),
             "overhead"=>new Lens(40,44,2,7), "underside"=>new Lens(36,36),
             "hull-close"=>new Lens(42,25,.8f,5), "deck-rake"=>new Lens(28,28),
             "wake"=>new Lens(46,66,1,8), "wide"=>new Lens(60,60), "pair"=>new Lens(58,58),
             "refuel-quarter"=>new Lens(32,32,stabilized:true),"refuel-aft"=>new Lens(39,39,stabilized:true),
             "backlit"=>new Lens(29,29),"sub-silhouette"=>new Lens(44,44),"wreck"=>new Lens(38,38),
-            "launch-close"=>new Lens(44,44),"weapon-lookback"=>new Lens(37,37,stabilized:true),"helo-lift"=>new Lens(22,22,stabilized:true),
-            "firing-quarter"=>new Lens(18,18,stabilized:true),"release-oblique"=>new Lens(32,32),"bomb-glide"=>new Lens(26,26),"outcome-wide"=>new Lens(46,46),
+            "launch-close"=>new Lens(44,44),"launch-quarter"=>new Lens(39,39),"weapon-lookback"=>new Lens(37,37,stabilized:true),"helo-lift"=>new Lens(22,22,stabilized:true),
+            "firing-quarter"=>new Lens(18,18,stabilized:true),"release-oblique"=>new Lens(32,32),"bomb-glide"=>new Lens(46,46,stabilized:true),"outcome-wide"=>new Lens(46,46),
             "bow"=>new Lens(50,35,1,7),
             "fly-by" or "pass"=>new Lens(TelephotoFov,TelephotoFov), "sail-by"=>new Lens(48,58,.5f,Clamp(passSeconds-.5f,2,16)),
             "tracking"=>new Lens(34,34), "trail"=>new Lens(38,46,2,7), "weapon-profile"=>new Lens(36,36),

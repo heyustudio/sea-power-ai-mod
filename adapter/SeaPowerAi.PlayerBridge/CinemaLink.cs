@@ -16,7 +16,7 @@ internal sealed class CinemaLink
     internal sealed class Fix { public double Lat {get;set;} public double Lon {get;set;} public double HeightM {get;set;} public string Label {get;set;}=""; }
     internal sealed class Keys {public int Path {get;set;} public float Pace {get;set;}=1;public float Left {get;set;}=1;public float Right {get;set;}=1;public float Headroom {get;set;}=1;public float Cant {get;set;}=1;public float Lift {get;set;} public float Range {get;set;}=1;
         public bool Valid=>Path>=0&&Path<4&&Pace>=.85f&&Pace<=1.15f&&Left>=.77f&&Left<=1.13f&&Right>=.77f&&Right<=1.13f&&Headroom>=.79f&&Headroom<=1.13f&&Cant>=.71f&&Cant<=1.13f&&Math.Abs(Lift)<=.29f&&Range>=.97f&&Range<=1.03f;}
-    internal sealed class Shot { public int Id {get;set;} public string Subject {get;set;}="";public string? Other {get;set;} public string? Secondary {get;set;} public string Move {get;set;}="";public int Direction {get;set;} public string Reason {get;set;}="";public Fix? LossFix {get;set;}public Keys? Motion {get;set;} }
+    internal sealed class Shot { public int Id {get;set;} public string Subject {get;set;}="";public string? Other {get;set;} public string? Secondary {get;set;} public string[]? Formation {get;set;} public string Move {get;set;}="";public int Direction {get;set;} public string Reason {get;set;}="";public Fix? LossFix {get;set;}public Keys? Motion {get;set;} }
     internal sealed class State {public bool On {get;set;} public int Epoch {get;set;} public Shot? Shot {get;set;} }
     internal sealed class Lock {public string shot="",launcher="",kind="";}
     private sealed class LockSet {public string kind="locks";public int epoch;public Lock[] locks=Array.Empty<Lock>();}

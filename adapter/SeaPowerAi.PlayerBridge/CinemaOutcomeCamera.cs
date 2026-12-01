@@ -50,8 +50,8 @@ internal sealed class CinemaOutcomeCamera
         r.Closing=r.Sampled&&ReferenceEquals(partner,r.Partner)&&dt<1&&!float.IsInfinity(r.Gap)&&!float.IsInfinity(gap)?(r.Gap-gap)/dt:0;
         r.Sampled=true;r.Partner=partner;r.Gap=gap;r.At=clock;
     }
-    // At torpedo speeds the 100 m minimum can start the planted camera well ahead of the crossing.
-    private static bool Near(Round r,float lead)=>r.Weapon is Torpedo
+    // Slow crossings use time-to-contact without the missile camera's minimum range.
+    private static bool Near(Round r,float lead)=>r.Weapon is Torpedo or Bomb
         ? CinemaOutcomeHold.ClosingWithin(r.Gap,r.Closing,lead)
         : CinemaOutcomeHold.Near(r.Gap,r.Closing,lead);
     internal bool CanReveal(Missile missile){
@@ -70,7 +70,7 @@ internal sealed class CinemaOutcomeCamera
                 if(current.Partner!=null&&!current.Partner.IsDestroyed&&!current.Partner.IsDespawned&&!float.IsInfinity(current.Gap)){
                     if(current.Closing>0)current.Closest=Math.Min(current.Closest,current.Gap);
                     else if(CinemaOutcomeHold.Passed(current.Gap,current.Closest))Start(current,cam,true);}}
-            if(!hold.Active&&Near(current,.8f))Start(current,cam,false);}
+            if(!hold.Active&&Near(current,current.Weapon is Bomb?.35f:.8f))Start(current,cam,false);}
         if(clock<nextReview)return;nextReview=clock+.16f;
         for(int i=0;i<slots.Length;i++){var r=slots[i];if(r==null)continue;if(!Valid(r.Weapon)){slots[i]=null;continue;}
             if(r==following||r.Offered)continue;Sample(r);

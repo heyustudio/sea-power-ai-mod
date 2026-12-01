@@ -59,6 +59,17 @@ internal static class CinemaFramingChecks
         Check(hull.Across<-.54f&&deck.Across>.54f&&deck.Height>3*hull.Height,"Plant outside the hull on the requested side at distinct elevations");
         Check(deck.Across==finish.Across&&deck.Ahead==finish.Ahead&&deck.LookAhead>0&&finish.LookAhead<0,"The deck camera stays put as its aim travels from fore to aft");
         Check(CinemaFraming.CanPlantDetail(126,20)&&CinemaFraming.CanPlantDetail(40,0)&&!CinemaFraming.CanPlantDetail(40,100)&&!CinemaFraming.CanPlantDetail(float.NaN,4),"Allow a stationary close-up, reject unknown hull dimensions and unframeable travel");
+        var closeLaunch=CinemaFraming.LaunchDetail(false,0,1);var quarterLaunch=CinemaFraming.LaunchDetail(true,0,1);
+        Check(quarterLaunch.Across>closeLaunch.Across&&quarterLaunch.HullMix>closeLaunch.HullMix&&quarterLaunch.Rise>closeLaunch.Rise,"A medium launcher view makes room for the hull and the plume");
+        var bombStart=CinemaFraming.Tracking("bomb-glide",0,1);var bombEnd=CinemaFraming.Tracking("bomb-glide",40,1);
+        Check(bombStart==bombEnd&&bombStart.Distance>2&&CinemaFraming.HoldsBearing("bomb-glide")&&CinemaFraming.Lens.For("bomb-glide").At(40)==46,"Follow one bomb at a fixed, aircraft-sized stand-off without chasing its tumble");
+        CinemaShipGroup.Hull Ship(float x,float z,float length=126)=>new CinemaShipGroup.Hull(new CinemaShipGroup.Point(x,0,z),0,length);
+        var trio=new[]{Ship(0,0,156),Ship(-275,-350),Ship(310,-380)};
+        Check(CinemaShipGroup.TryFrame(trio,3,false,16/9f,1,3,out var groupShot)&&groupShot.Count==3&&groupShot.Eye.Y>30,"A close formation can fit three readable silhouettes at an elevated quarter");
+        foreach(var member in trio)Check(CinemaShipGroup.StillFramed(member,groupShot.Eye,groupShot.Aim,false,16/9f),"Each selected hull stays inside the formation frame");
+        var column=new[]{Ship(0,0,250),Ship(90,-2943),Ship(150,-5750)};
+        Check(CinemaShipGroup.TryFrame(column,3,true,16/9f,1,1,out var lineShot)&&lineShot.Count==2&&lineShot.Eye.Y<groupShot.Eye.Y&&lineShot.Eye.Z>0,"The long lens looks from the leader's end of an aligned column");
+        Check(!CinemaShipGroup.TryFrame(new[]{Ship(0,0),Ship(8000,-9000)},2,false,16/9f,1,0,out _),"Do not widen to fit scattered ships that would turn into specks");
         Check(bow.Pitch<5&&wake.Pitch>35&&bow.Distance<wake.Distance,"Bow and wake show different elevations and scales");
         for(int take=0;take<4;take++){
             var sun=CinemaFraming.Tracking("backlit",0,1,take);Check(sun.Yaw>=25&&sun.Yaw<=50&&sun.Pitch>0,"Frame across the low sun with the horizon visible");

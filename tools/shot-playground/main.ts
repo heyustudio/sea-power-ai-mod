@@ -47,11 +47,11 @@ function draw(){const s=scene(),f=sample(s,time),c=f.cut;const list=f.actors.map
   const plantedAt=auto?c?.plantedAt:undefined,planted=plantedAt!==undefined&&time>=plantedAt;
   if(auto&&(move==='outcome-wide'||planted)&&!target)target=c?.impact?.point??c?.lastFix;
   if(auto&&c?.lossFix&&!target){const fix=c.lossFix;target={id:c.subject,label:fix.label+' · last position',lat:fix.lat,lon:fix.lon,height:fix.heightM,domain:move==='wreck'?'surface':'unknown',estimated:true};if(move!=='wreck')move='aftermath';}
-  if(auto&&c){sel('actor').value=c.subject;sel('move').value=move;sel('partner').value=c.secondary??(move==='torpedo-chase'?'':c.other??'');sel('event').value=String(s.cuts.indexOf(c));}
+  if(auto&&c){sel('actor').value=c.subject;sel('move').value=move;sel('partner').value=c.formation?.[0]??c.secondary??(move==='torpedo-chase'?'':c.other??'');sel('event').value=String(s.cuts.indexOf(c));}
   const desk=at(s.desk,time);el('program').textContent=c?`${c.narrative}  /  ${c.reason}  /  ${f.actors.find(a=>a.id===c.subject)?.label??c.lossFix?.label??c.subject}`:'No on-air subject';
   if(desk!==lastDesk){lastDesk=desk;el('decision').textContent=desk?.decision??'';el('standbys').replaceChildren(...(desk?.standby??[]).map(p=>{
-    const b=document.createElement('button');b.textContent=`${p.score} · ${f.actors.find(a=>a.id===p.subject)?.label??p.subject} / ${p.move}${p.secondary?(p.move==='torpedo-chase'?' + target':' + wing'):''}`;
-    b.title=`Audition ${p.narrative}: ${p.reason} (${p.action})`;b.onclick=()=>{play(false);audition();manualStart=time;sel('actor').value=p.subject;sel('move').value=p.move;sel('partner').value=p.secondary??'';};return b;}));}
+    const b=document.createElement('button');b.textContent=`${p.score} · ${f.actors.find(a=>a.id===p.subject)?.label??p.subject} / ${p.move}${p.formation?` · ${1+p.formation.length} hulls`:p.secondary?(p.move==='torpedo-chase'?' + target':' + wing'):''}`;
+    b.title=`Audition ${p.narrative}: ${p.reason} (${p.action})`;b.onclick=()=>{play(false);audition();manualStart=time;sel('actor').value=p.subject;sel('move').value=p.move;sel('partner').value=p.formation?.[0]??p.secondary??'';};return b;}));}
   const start=auto?c?.time??0:manualStart;const age=Math.max(0,time-start);
   if(!target){stage.clear();el('slate').textContent=`${id??'Subject'} · no positioned subject at this time`;}
   else{const eyeStart=planted?plantedAt:start;
@@ -59,11 +59,12 @@ function draw(){const s=scene(),f=sample(s,time),c=f.cut;const list=f.actors.map
     const keys=(auto?c:at(s.cuts,manualStart))?.motion??defaultMotion;
     const prior=auto&&c?.reason==='weapon-outcome'?s.cuts[s.cuts.indexOf(c)-1]:undefined;
     const flight=planted?c:prior&&prior.subject===id&&prior.move!=='weapon-lookback'&&(prior.reason==='weapon-follow'||prior.reason==='weapon-lock')?prior:undefined;
-    const preview=stage.draw(s,f,target,initial.actor,move,auto?c?.direction??1:manualSide,age,eyeStart,initial.rate,initial.actor.knots??0,partner,trims(),keys,flight);
+    const preview=stage.draw(s,f,target,initial.actor,move,auto?c?.direction??1:manualSide,age,eyeStart,initial.rate,initial.actor.knots??0,partner,trims(),keys,flight,auto?c?.formation:undefined);
     const path=preview.move==='weapon-chase'?`action loop ${keys.path+1}`:preview.move==='weapon-chase-tele'?'rear-quarter drift':preview.move==='aftermath'?'hold':['L→R','R→L','fore→aft','aft→fore'][keys.path];
     const hit=auto?c?.impact:undefined;
-    const crossing=hit&&time>=hit.fromTime?`\n${time<hit.at?'Reconstructed final approach':'Recorded hit · approximate marker'} · ${hit.target.label} (last reported pose)`:'';
-    el('slate').textContent=`${target.label}${target.estimated?' · estimated':''}   /   ${planted?'planted chase':preview.move+(preview.move!==move?' (fallback)':'')}   /   ${preview.fov.toFixed(1)}° vertical\n${auto?c?.reason??'director':'manual audition'}  ·  shot +${age.toFixed(1)} s  ·  ${planted?'hold':path}  ·  ${preview.model}${target.height==null?' · height unknown':''}${crossing}`;}
+    const crossing=hit&&time>=hit.fromTime?`\n${time<hit.at?'Reconstructed final approach':'Recorded hit · approximate marker'} · ${hit.target.label} (last reported pose)`:
+      auto&&c?.dropStart&&time<c.dropStart.at?'\nRelease reconstructed from the recorded aircraft pose':'';
+    el('slate').textContent=`${target.label}${target.estimated?' · estimated':''}   /   ${planted?'planted chase':preview.move+(preview.move!==move?' (fallback)':'')}   /   ${preview.fov.toFixed(1)}° vertical\n${auto?c?.reason??'director':'manual audition'}  ·  shot +${age.toFixed(1)} s  ·  ${planted?'hold':preview.group?`${preview.group} hulls · slow slide`:path}  ·  ${preview.model}${target.height==null?' · height unknown':''}${crossing}`;}
   input('timeline').value=String(time);el('clock').textContent=`Preview ${fmt(time)} / ${fmt(end())}   ·   sim ${fmt(f.sim)}   ·   recorded rate ${f.rate}×`;
 }
 let cache:{scene:ReturnType<typeof scene>;start:number;id:string;actor:Actor;rate:number}|undefined;
