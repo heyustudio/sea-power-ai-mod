@@ -295,10 +295,10 @@ button.launch-game:hover:not(:disabled){background:color-mix(in srgb,var(--accen
 .reference-empty{color:var(--muted);margin:.75rem 0}
 .reference-note{color:var(--muted);font-size:.85rem;margin-top:1rem}
 .commander-actions{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
-.lite-banner,.team-mode{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
-.lite-banner{padding:.8rem 1rem;margin-top:1rem;background:var(--selected);border:1px solid var(--line);border-radius:5px}.lite-banner p{margin:.25rem 0 0}
-.team-mode,.team-repair{margin-bottom:.85rem}
-.team-profile{display:flex;align-items:center;gap:.65rem;color:var(--muted)}
+.lite-banner{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap;padding:.8rem 1rem;margin-top:1rem;background:var(--selected);border:1px solid var(--line);border-radius:5px}.lite-banner p{margin:.25rem 0 0}
+.team-grid .team-card h2,.team-repair{margin-bottom:.85rem}
+.team-selectors,.team-profile{display:flex;align-items:center;gap:.65rem}
+.team-profile{flex:1;min-width:0;color:var(--muted)}
 .team-profile select{flex:1;min-width:0;color:var(--text)}
 .endpoint-form{display:grid;gap:.7rem;padding:1rem 0}.endpoint-form h3,.endpoint-form p{margin:0}.endpoint-form>.label-button{justify-self:start}
 .team-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr));gap:1.25rem}
@@ -396,5 +396,5 @@ button.launch-game:hover:not(:disabled){background:color-mix(in srgb,var(--accen
 :root:has(.embedded-setup){font-size:clamp(14px,1.72vw,32px)}
 .embedded-setup{height:100vh;overflow:auto;background:var(--surface)}
 .embedded-setup .reference-page{width:100%}
-.embedded-setup .team-mode h2 .side-icon{font-size:1.3em;transform:translateY(.12em)}
+.embedded-setup .team-card h2 .side-icon{font-size:1.3em;transform:translateY(.12em)}
 .embedded-setup .commander-dialog:has(.profile-picker) :is(h2,h3,.profile-name){font-variant-ligatures:none}
