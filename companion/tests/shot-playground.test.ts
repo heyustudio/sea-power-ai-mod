@@ -40,7 +40,7 @@ test('a moving or lost wingmate never changes the rendered pose after acquisitio
   const keys={...motionKeys(0,0),path:0};
   const curve={step:10,poses:{'refuel-quarter':[[[25,8,2.1]]]},pans:{'refuel-quarter':[[[[.01,0,0,0]],[[.01,0,0,0]]]]},flightSway:[[[0,0],[.15,-.08]]],holdBearing:[],
     cantLimit:{'refuel-quarter':0},motionLead:30,motionPeriod:48,launchDetails:{},lenses:{'refuel-quarter':[32],'flight-quarter':[7]},passes:{},details:{},lengthScaled:[]} as unknown as Curves;
-  const stage=Object.assign(Object.create(Stage.prototype) as Stage,{camera,world,curve,renderer:{render(){}},fleet:new Map(),geo:new Map(),loaded:new Set(),impactMarker:new Mesh(),
+  const stage:Stage=Object.assign(Object.create(Stage.prototype),{camera,world,curve,renderer:{render(){}},fleet:new Map(),geo:new Map(),loaded:new Set(),impactMarker:new Mesh(),
     sea:{material:{uniforms:{time:{},phase:{value:new Vector2()}}}},paths:new LineSegments(new BufferGeometry().setAttribute('position',new Float32BufferAttribute(new Float32Array(40*6),3)))});
   const jet=(id:string,lon:number,lat:number):Actor=>({id,label:id,domain:'aircraft',estimated:false,lat,lon,height:1200,heading:0,knots:260});
   const lead=jet('lead',0,0),leaderLater=jet('lead',.01,.01),trims={side:1,distance:1,zoom:0,elevation:0,shake:false};
