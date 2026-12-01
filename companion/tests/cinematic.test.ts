@@ -52,6 +52,14 @@ test('only nearby ships in the same formation share a launch beat; a different w
     if(suppressed)assert.equal(e.detail('air','pressure','',7)?.reason,'warning');
   }
 });
+test('a late selection still consumes a sibling launch observed inside the salvo window',()=>{
+  const s=frame(),e=new FilmEditor();s.own_units[0].tactical_state={formation_id:'screen'};
+  s.own_units.push({actor_id:'ship-b',kind:1,position:{latitude_deg:1,longitude_deg:2.02},tactical_state:{formation_id:'screen'}});
+  e.applied(e.observe(s,0)!.id,0);const first=e.detail('ship','missile-release','shot-81',4)!;e.applied(first.id,4);
+  e.collect(()=>e.detail('ship-b','missile-release','shot-82',8.9));
+  assert.equal(e.expire(9.2),undefined,'use the cue time, not the next clock tick');
+  assert.equal(e.detail('ship-b','missile-release','shot-83',10)?.action,'shot-83','a later salvo can earn a fresh cut');
+});
 test('fresh takeoff uses the right-rear follow; duplicate direct/snapshot observations do not recut',()=>{
   const s=frame(),e=new FilmEditor();e.observe(s,0);assert.equal(e.observe(s,70),undefined);
   const pass=e.native('air','takeoff',71,4,'ship')!;assert.deepEqual([pass.subject,pass.other,pass.move,pass.direction],['air','ship','departure-right',-1]);

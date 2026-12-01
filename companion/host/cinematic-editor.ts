@@ -224,13 +224,13 @@ export class FilmEditor{
     peers.sort((a,b)=>a.distance-b.distance||a.id.localeCompare(b.id));
     if(peers.length)return {move:'flight-quarter',formation:peers.slice(0,2).map(p=>p.id)};
   }
-  private repeatedBurst(current:CinemaShot,b:Beat,age:number){
+  private repeatedBurst(current:CinemaShot,b:Beat){
     // Cover a nearby formation's run-in or salvo once. A release after a run-in,
     // a distinct known attack, or an imminent crossing is still a new picture.
-    if(current.id!==this.confirmed||age>=5||current.subject===b.subject||current.reason!==b.reason||b.reason!=='launch'&&b.reason!=='run-in')return false;
+    if(current.id!==this.confirmed||b.at-this.cutAt>=5||current.subject===b.subject||current.reason!==b.reason||b.reason!=='launch'&&b.reason!=='run-in')return false;
     const first=this.units.get(current.subject),next=this.units.get(b.subject),group=first?.tactical_state?.formation_id;
     if(!first||!next||!group||group!==next.tactical_state?.formation_id||first.kind!==next.kind||first.kind!==1&&first.kind!==3)return false;
-    if(metres(first.position,next.position)>(first.kind===3?1600:lineReach))return false;
+    if(!(metres(first.position,next.position)<=(first.kind===3?1600:lineReach)))return false;
     if(b.reason==='launch'){
       const firstKind=this.releaseKind(current.action??''),nextKind=this.releaseKind(b.action);
       const firstTarget=this.weapons.get(current.action??'')?.target_track_id,nextTarget=this.weapons.get(b.action)?.target_track_id;
@@ -271,7 +271,7 @@ export class FilmEditor{
       if(outcome&&holdThroughCrossing(current?.reason)&&sameActor)continue;
       if(!resolving&&current?.reason==='weapon-outcome'&&age<5)continue;
       if(!resolving&&current?.reason==='approach'&&age<8&&!combat(r))continue;
-      if(!resolving&&current&&this.repeatedBurst(current,b,age)){this.candidates.delete(key);continue;}
+      if(!resolving&&current&&this.repeatedBurst(current,b)){this.candidates.delete(key);continue;}
       if(b.hull&&sameActor&&!resolving&&current?.reason==='launch'&&current.id===this.confirmed&&age<5&&(r==='gunfire'||r==='launch')&&
         ['launch-quarter','launch-close','launch-wide'].includes(this.shown[0]?.move)){this.candidates.delete(key);continue;}
       if(!resolving&&current?.reason==='run-in'&&sameActor&&r==='launch'&&b.other&&this.shown[0]?.move==='fly-by'&&age<6){
