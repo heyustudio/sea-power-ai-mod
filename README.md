@@ -10,7 +10,7 @@ Let an AI command either side in *Sea Power: Naval Combat in the Missile Age*, f
 
 ## Play from the game
 
-Open **Commander OFF** or **Commander ON** on the main menu. The button shows the current setting; use **Enable Commander** inside the panel to change it before loading a mission. Commander remembers this switch, both AI switches, **Cinematic camera**, and **Save snapshots** when you restart. With Commander off, the mission is not captured or recorded. Camera and replays need no provider.
+Open **Commander OFF** or **Commander ON** on the main menu and choose **Enable Commander**. Commander remembers this switch, both AI switches, **Cinematic camera**, and **Save snapshots** when you restart. With Commander off, there is no Commander capture or recording. Camera and replays need no provider.
 
 Commander stays inactive in the **Encyclopedia**. Browsing units does not start AI, take over the camera, or create a recording. Your settings still apply to the next playable mission.
 
@@ -20,7 +20,7 @@ Commander automatically chooses an available chat model and creates an editable 
 
 An exact-match stock mission can supply prepared opposing orders. Other missions can run with only the opponent’s own picture, existing assignments, and messages released to its side. Sea Power decides the result.
 
-Open **Commander** in the pause menu to change the AI or camera during play. At briefing and pause, provider and profile editing opens in the system browser; a running mission keeps its profile. Suspending a commander prevents new orders without cancelling orders already issued. Suspending the opponent does not hand its assignments back to the stock commander. The cinematic camera follows the player’s side and can also be toggled with **Ctrl+F11** by default.
+Open **Commander** at briefing or in the pause menu to enable it or change the AI or camera. Enabling during play starts capture from the current picture. At briefing and pause, provider and profile editing opens in the system browser; a running mission keeps its profile. Suspending a commander prevents new orders without cancelling orders already issued. Suspending the opponent does not hand its assignments back to the stock commander. The cinematic camera follows the player’s side and can also be toggled with **Ctrl+F11** by default.
 
 In the companion browser, choose **Play** to follow the live map and message the active commander for either side. Select and launch missions in Sea Power itself.
 

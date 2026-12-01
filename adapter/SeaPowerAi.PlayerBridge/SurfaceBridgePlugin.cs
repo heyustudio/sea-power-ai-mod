@@ -202,7 +202,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private bool MissionLoading(string path){
         SetEncyclopedia(Globals._inMuseum);
         if(inEncyclopedia)return false;
-        var ui=workshopMenu;if(ui==null)return true;ui.InMission=true;ui.Refresh();
+        var ui=workshopMenu;if(ui==null)return true;ui.InMission=true;ui.MissionPath=path;ui.Refresh();
         // A pre-mission master change can still be queued. The host checks it before consuming the mission path.
         if(ui.Enabled||workshopHost!.State!=null)workshopHost!.Send(new{action="mission",path});
         return true;
@@ -336,7 +336,10 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private void BeforeMissionUnload(){foreach(var channel in new[]{player,opponent})if(channel.Active is {Drained:false} link)StopMain(link,"scene_changed");}
     private void AfterMissionUnload(){
         player.Identity.Invalidate();opponent.Identity.Invalidate();missionUnloads++;
-        if(workshopMenu is {} ui){ui.InMission=false;ui.Refresh();if(ui.Enabled)workshopHost!.Send(new{action="unload"});}
+        if(workshopMenu is {} ui){
+            ui.InMission=false;ui.MissionPath=null;ui.Refresh();
+            if(ui.Enabled||workshopHost!.State!=null)workshopHost!.Send(new{action="unload"});
+        }
     }
     private void DrainStopping(Link link,bool force=false)
     {

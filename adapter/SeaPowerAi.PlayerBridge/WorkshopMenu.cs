@@ -27,6 +27,7 @@ internal sealed class WorkshopMenu
     private double nextCheck;
     internal volatile bool Enabled;
     internal bool InMission;
+    internal string? MissionPath;
     internal WorkshopMenu(WorkshopHost host,Action<bool> setMaster){this.host=host;this.setMaster=setMaster;}
     internal void Refresh(){shape=null;}
     internal static void CreatedCampaign(LinearCampaignView __instance)=>campaignView=new WeakReference<LinearCampaignView>(__instance);
@@ -115,7 +116,10 @@ internal sealed class WorkshopMenu
         frame.Margin=new Thickness(12);frame.Width=expanded?320:150;Attach(frame,100);
         if(!expanded)return;
         // Read a fresh receipt before enabling a control; opening this panel never writes a preference.
-        Check(panel,"Enable Commander",()=>Enabled,()=>state!=null&&!InMission&&window is not (MissionBriefView or PauseMenuView),v=>host.Send(new{action="master",enabled=v}));
+        bool OutsideMission()=>!InMission&&window is not (MissionBriefView or PauseMenuView);
+        Check(panel,"Enable Commander",()=>Enabled,()=>state!=null&&(!Enabled||OutsideMission()),v=>{
+            if(v||OutsideMission())host.Send(new{action="master",enabled=v,path=MissionPath});
+        });
         if(state==null){Text(panel,host.Error??"Starting companion…",14,6);if(host.Error!=null)Button(panel,"Retry",()=>host.Send(new{action="status"}));}
         else{
             if(!HasProfiles){

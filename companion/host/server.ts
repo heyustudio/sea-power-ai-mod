@@ -181,6 +181,10 @@ function sideReadiness(side:CommanderSide){
   return readiness(runtime.matchId?runtime.current:nextMatchSettings(library.value,side),catalogState);
 }
 let nativeMission='';
+async function prepareMission(path:string){
+  if(nativeMission&&nativeMission!==path)opposing.clearPendingOpening();
+  nativeMission=path;opposing.setPreparedOpening(await scenarios.opposingOrdersForFile(path)??'');
+}
 async function validateWorkshopTeam(side:CommanderSide){
   if(!workshop)return;
   const runtime=side==='player'?playerCommander:opponentCommander;
@@ -226,14 +230,12 @@ async function nativeRequest(line:string){
       if(v.path!==nativeMission){nativeMission=v.path;opposing.clearPendingOpening();}
       break;
     case 'mission':
-      if(captureEnabled&&typeof v.path==='string'){
-        if(nativeMission&&nativeMission!==v.path)opposing.clearPendingOpening();
-        nativeMission=v.path;opposing.setPreparedOpening(await scenarios.opposingOrdersForFile(v.path)??'');
-      }
+      if(captureEnabled&&typeof v.path==='string')await prepareMission(v.path);
       break;
     case 'master':
       if(typeof v.enabled!=='boolean')throw Error('Invalid capture setting');
       if(captureEnabled!==v.enabled){
+        if(v.enabled&&typeof v.path==='string')await prepareMission(v.path);
         await savePreference('master',v.enabled);live.emit('capture_mode');
         if(captureEnabled){
           restoreTeams();
