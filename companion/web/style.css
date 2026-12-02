@@ -1186,7 +1186,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 .feed-content{--chat-row-padding:.7rem;--chat-row-rail:3px;max-width:62rem;margin-inline:auto}
 .replay-scroll .chat-line{content-visibility:auto;contain-intrinsic-size:auto 48px}
 .chat-line:not(.activity-group,.chat-activity),.activity-summary,.chat-record-toggle,.reply-state{padding:var(--chat-row-padding)}
-.chat-line,.reply-state{border-inline-start:var(--chat-row-rail) solid transparent}
+:where(.live-chat) .chat-line,.reply-state{border-inline-start:var(--chat-row-rail) solid transparent}
 .chat-line{min-width:0;border-bottom:1px solid var(--crt-line)}
 .chat-meta{color:var(--crt-muted);font:.82rem/1.35 var(--mono);flex-wrap:wrap;overflow-wrap:anywhere}
 .chat-meta strong{color:#f0f7f2;font:700 .94rem/1.2 var(--font-panel);letter-spacing:.04em}
@@ -1198,7 +1198,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 }
 .chat-timestamp:hover:not(:disabled){background:rgba(57,238,78,.18);color:#8dff9b}
 .chat-timestamp:active:not(:disabled){transform:none;box-shadow:none}
-.chat-line.at-playhead{border-inline-start-color:var(--amber-bright);background:rgba(48,104,158,.24)}
+.chat-line.at-playhead{background:rgba(48,104,158,.24)}
 .activity-group{margin:0}
 .activity-summary{list-style:none;cursor:pointer}
 .activity-summary:hover{background:var(--crt-hover)}
@@ -1213,7 +1213,9 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 .chat-input{border-inline-start-color:var(--player-ink);background:rgba(92,158,214,.07)}
 .opponent-view .chat-input{border-inline-start-color:var(--opponent-ink);background:rgba(235,136,131,.07)}
 .chat-issue{border-inline-start-color:var(--amber);background:rgba(255,156,42,.09)}
-.chat-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:.36rem 0 0;max-width:76ch;line-height:1.58;font:.88rem/1.58 var(--mono);color:var(--crt-text)}
+.chat-text,.chat-packet>strong{font:.88rem/1.58 var(--mono)}
+.chat-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:.36rem 0 0;max-width:76ch;color:var(--crt-text)}
+.chat-packet>strong{font-weight:700}
 .expand-message{
   padding:0;background:transparent;border:0;box-shadow:none;text-shadow:none;
   color:var(--amber-bright);font:.83rem var(--mono);text-decoration:underline;text-underline-offset:.18em;letter-spacing:0;text-transform:none;
@@ -1365,7 +1367,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 .replay-entry:last-child{border-bottom:0}
 .replay-entry:hover,.replay-entry:focus-within{
   background-color:#173147;
-  box-shadow:inset 4px 0 0 var(--amber-bright),inset 0 1px 0 rgba(126,192,240,.32),inset 0 -1px 0 rgba(126,192,240,.22);
+  box-shadow:inset 0 1px 0 rgba(126,192,240,.32),inset 0 -1px 0 rgba(126,192,240,.22);
 }
 .entry{
   display:grid;flex:1;min-width:0;grid-template-columns:minmax(0,1fr);gap:.24rem;
