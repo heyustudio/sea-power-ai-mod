@@ -361,7 +361,7 @@ export class LiveSession extends EventEmitter{
   }
   private syncCommanderPrompt(){
     const row=this.snapshot,wire=this.wire;
-    if(this.ended||this.opposing||!this.onCommanderPrompt||!this.allowCapture()||!this.playEnabled||!wire?.authenticated||!row)return;
+    if(this.ended||this.recordingUnloaded||this.opposing||!this.onCommanderPrompt||!this.allowCapture()||!this.playEnabled||!wire?.authenticated||!row)return;
     if(this.promptScope?.session_id===row.session_id&&this.promptScope?.scene_generation===row.scene_generation)return;
     if(!this.profile?.native_settings?.some((s:Row)=>s.code==='commander_prompt'&&s.known===true&&s.value==='theater-v1'))return;
     const scope={session_id:row.session_id,scene_generation:row.scene_generation,play_epoch:this.playEpoch};
@@ -376,7 +376,8 @@ export class LiveSession extends EventEmitter{
     const reply=(result:{time:string}|CommanderPromptRejection)=>{
       if(this.wire===wire)wire.sendCommanderPromptStatus({session_id,scene_generation,play_epoch,request_id,...result});
     };
-    const current=()=>!this.ended&&this.wire===wire&&this.allowCapture()&&this.playEnabled&&this.playEpoch===play_epoch&&
+    // The native menu can acknowledge unload before the bridge flushes its invalidation.
+    const current=()=>!this.ended&&!this.recordingUnloaded&&this.wire===wire&&this.allowCapture()&&this.playEnabled&&this.playEpoch===play_epoch&&
       this.promptScope===scope&&!!scope&&this.snapshot?.session_id===session_id&&this.snapshot?.scene_generation===scene_generation;
     if(!current()){reply({reason:'Player AI or the live mission changed.'});return;}
     const text=typeof row.text==='string'&&row.text.length<=commanderPromptTextLimit?row.text.trim():'';

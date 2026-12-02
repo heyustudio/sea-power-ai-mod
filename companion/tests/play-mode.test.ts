@@ -440,6 +440,7 @@ test('a saved-off host offers an indefinite bridge, records a running match, and
 test('native prompts reach only the current player Theater and retry through the same inbox', {timeout:15000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'commander-native-prompt-'));t.after(()=>rm(dir,{recursive:true,force:true}));
   const rendezvous=fixtureRendezvous(join(dir,'game')),ticket='a'.repeat(32),match=crypto.randomUUID();
+  const nativeKey=crypto.randomUUID().replaceAll('-','').repeat(2);
   await mkdir(rendezvous,{recursive:true});await fixtureReady(rendezvous,ticket);
   await writeFile(join(rendezvous,'preview'),'briefing\nFixture\n\n');
   await writeFile(join(dir,'play-mode.json'),'{"enabled":false}');
@@ -490,9 +491,15 @@ test('native prompts reach only the current player Theater and retry through the
       const resumed=await bridge.commanderPromptStatus();assert.equal(resumed.play_epoch,3);
       assert.match((await send()).reason,/changed/);
       assert.match((await send({...resumed,request_id:crypto.randomUUID(),text:'  '})).reason,/Enter a message/);
+
+      // The control channel can report unload before the old wire flushes its final frames.
+      const unloaded=await fetch(origin+'/api/native-settings',{method:'POST',headers:{Authorization:'Bearer '+nativeKey,'Content-Type':'application/json'},
+        body:JSON.stringify({action:'unload'})});
+      assert.equal(unloaded.status,200);assert.equal((await unloaded.json()).player,true);
+      assert.match((await send({...resumed,request_id:crypto.randomUUID(),text:'Do not deliver after unload.'})).reason,/changed/);
       assert.equal(calls.length,1);
     }finally{bridge.socket.destroy();}
-  });
+  },undefined,nativeKey);
   const trace=(await readFile(join(dir,'matches',match+'.jsonl'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
   const messages=trace.filter(row=>row.event==='agent_prompt'&&row.data?.player_message);
   assert.deepEqual(messages.map(row=>[row.thread,row.text]),[['Theater','Inspect the Røvær harbor.']]);
