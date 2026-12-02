@@ -399,8 +399,8 @@ function Workspace(props:{onStop:()=>void}){
     <div ref={node} class="chart"/>
      <Show when={!chartError()} fallback={<p class="map-error">The map requires WebGL. Messages and replays are still available.</p>}><Show when={showMap()}>
        <div class="mapbar"><Show when={match()&&counts()[0]>0&&counts()[1]>0}><div class="map-sources" role="group" aria-label="Map source">
-        <button aria-pressed={source()==='snapshot'} classList={{active:source()==='snapshot'}} onClick={()=>{setObject('');setSource('snapshot');}}>Snapshot</button>
-        <button aria-pressed={source()==='tacview'} classList={{active:source()==='tacview'}} onClick={()=>{setObject('');setSource('tacview');}}>Tacview</button>
+         <button type="button" aria-pressed={source()==='snapshot'} onClick={()=>{setObject('');setSource('snapshot');}}>Snapshot</button>
+         <button type="button" aria-pressed={source()==='tacview'} onClick={()=>{setObject('');setSource('tacview');}}>Tacview</button>
       </div></Show><IconButton label="Fit tracks" disabled={!mapRows().length} onClick={()=>map?.fit()}><HugeiconsIcon icon={FocusIcon} aria-hidden="true"/></IconButton>
         <IconButton label={mapFull()?'Exit fullscreen map':'Fullscreen map'} onClick={()=>setMapFull(v=>!v)}><Show when={mapFull()} fallback={<HugeiconsIcon icon={FullScreenIcon} aria-hidden="true"/>}><HugeiconsIcon icon={SquareArrowShrink01Icon} aria-hidden="true"/></Show></IconButton>
       </div>
