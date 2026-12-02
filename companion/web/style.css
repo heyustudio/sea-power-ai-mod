@@ -459,9 +459,9 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
     linear-gradient(180deg,var(--blue-hi) 0%,var(--blue-mid) 50%,var(--blue-lo) 100%);
   color:var(--amber-bright);
   border-color:#0b1426;
-  box-shadow:var(--bevel-blue-key),0 1px 0 rgba(240,246,250,.5);
   text-shadow:none;
 }
+.map-toggle[aria-pressed="true"]{box-shadow:var(--bevel-blue-key),0 1px 0 rgba(240,246,250,.5)}
 :is(.map-toggle,.map-sources button)[aria-pressed="true"]:hover:not(:disabled){
   background:
     radial-gradient(ellipse 82% 65% at 50% 40%,rgba(155,206,255,.5),transparent 72%),
@@ -878,6 +878,8 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 .mapbar .icon-button,.symbol-key summary.icon-button{
   background:linear-gradient(180deg,#bac2c8 0%,#98a0a6 46%,#818990 90%,#747c83 100%);
   color:var(--plate-ink);border:1px solid #141a1f;border-radius:var(--r-key);
+}
+.mapbar .icon-button,.mapbar .map-sources button,.symbol-key summary.icon-button{
   box-shadow:inset 1px 1px 0 rgba(248,251,254,.86),inset 2px 2px 0 rgba(255,255,255,.22),inset -1px -2px 0 rgba(18,23,28,.92),0 1px 2px rgba(0,0,0,.58);
 }
 .mapbar .icon-button:hover:not(:disabled),.symbol-key summary.icon-button:hover{
