@@ -3,6 +3,8 @@ It is not affiliated with Triassic Games, MicroProse, Keel or the model provider
 Keel is a required Workshop item, distributed separately by its authors.
 
 NTDS Icons by Peter Ellis Jones: see app/dist/companion/fonts/ntds/OFL.txt.
+Archivo Narrow, IBM Plex Mono, IBM Plex Sans, and Share Tech Mono:
+see the SIL Open Font License notices in app/dist/companion/fonts/coldwar/.
 Chart polygons are simplified from Natural Earth public domain data.
 Web dependency notices: app/dist/companion/THIRD-PARTY-NOTICES.md.
 The unmodified Windows Node.js runtime and its notices are in runtime/.

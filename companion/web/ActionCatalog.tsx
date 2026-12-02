@@ -42,7 +42,7 @@ export function ActionCatalog(){
     </div>
     <Show when={book.loading}><p class="reference-empty" role="status">Loading catalog…</p></Show>
     <Show when={book.error&&!book.loading}><p class="reference-empty" role="alert">Could not load the catalog. <button type="button" onClick={()=>void refetch()}>Try again</button></p></Show>
-    <Show when={!book.error&&book()}>{b=><>
+    <Show when={!book.error&&book()}>{b=><div class="catalog-console">
       <Show when={view()!=='events'} fallback={
         <div class="catalog-list"><For each={b().events}>{e=><CatalogRow title={e.title} category="Player alert" access="Task commander">
           <p>{e.trigger}</p><dl class="fact-list"><div><dt>Event ID</dt><dd><code>{e.id}</code></dd></div>
@@ -82,6 +82,6 @@ export function ActionCatalog(){
         </Show></div>
       </Show>
       </Show>
-    </>}</Show>
+    </div>}</Show>
   </section>;
 }
