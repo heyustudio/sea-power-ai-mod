@@ -106,18 +106,49 @@ test('a takeoff mount uses its short hold only while it is actually on air',()=>
     if(!failsAtCut){e.reframed(mount.id,'departure-quarter');assert.equal(e.sceneDeadline,145);}
   }
 });
-test('quiet shots rotate at 30 seconds from acquisition, deduping across own and hostile classes in plot order',()=>{
+test('quiet shots review at 20 seconds and give unpictured classes room across both sides',()=>{
   const s=frame(),e=new FilmEditor();
   s.own_units[0].identity.class_label='Spruance';s.own_units[1].identity={class_label:'F-14'};
   s.own_units.push({actor_id:'air-2',kind:3,identity:{class_label:'F‑14'}},{actor_id:'air-3',kind:3,identity:{class_label:'A-7'}});
   s.contacts=[{...contact(),track_id:'track-1',classification:{label:'F-14'}},{...contact(),track_id:'track-2',classification:{label:'Kashin'}},{...contact(),track_id:'track-3',classification:{label:'Udaloy'}}];
   const opening=e.observe(s,0)!;assert.equal(opening.move,'bow-escort');assert.equal(e.observe(s,45),undefined); // not acquired yet
-  e.applied(opening.id,46);assert.equal(e.sceneDeadline,76);assert.equal(e.observe(s,75.99),undefined);
-  const expected=['air','air-3','track-2','track-3','ship','air','air-3','track-2','track-3'];const angles:string[]=[];
-  for(let i=0;i<expected.length;i++){
-    const now=76+30*i,shot=e.expire(now)!;assert.equal(shot.reason,'roster');assert.equal(shot.subject,expected[i]);angles.push(shot.move);e.applied(shot.id,now);
+  e.applied(opening.id,46);assert.equal(e.sceneDeadline,66);assert.equal(e.observe(s,65.99),undefined);
+  const classes:Record<string,string>={ship:'Spruance',air:'F-14','air-2':'F-14','track-1':'F-14','air-3':'A-7','track-2':'Kashin','track-3':'Udaloy'};
+  const covered=new Set(['Spruance']),angles=new Set<string>();
+  for(let i=0;i<4;i++){
+    const now=66+20*i,shot=e.expire(now)!;assert.equal(shot.reason,'roster');assert.ok(!covered.has(classes[shot.subject]));
+    covered.add(classes[shot.subject]);angles.add(shot.move);e.applied(shot.id,now);
   }
-  assert.ok(angles.some(a=>a==='deck-rake'||a==='hull-close'));assert.ok(angles.includes('fly-by'));
+  assert.equal(covered.size,5);assert.ok(angles.size>=3);
+});
+test('quiet follow-ups vary subjects and angles without mandating an aircraft after ship shots',()=>{
+  const secondSubjects=new Set(),secondAngles=new Set(),thirdKinds=new Set();
+  const edit=(seed:number)=>{
+    const s=frame(),e=new FilmEditor();
+    s.session_id=`quiet-${seed}`;
+    s.own_units=[s.own_units[0],{actor_id:'escort',kind:1,speed_knots:18},{actor_id:'other-ship',kind:1,speed_knots:22}];
+    e.applied(e.observe(s,0)!.id,0);
+    const second=e.observe(s,20)!;e.applied(second.id,20);
+    s.own_units.push({actor_id:'air',kind:3,speed_knots:250,tactical_state:{height_m:800}});
+    assert.equal(e.observe(s,39.99),undefined);
+    return [second,e.observe(s,40)!];
+  };
+  for(let seed=0;seed<24;seed++){
+    const [second,third]=edit(seed);assert.deepEqual(edit(seed),[second,third]);
+    secondSubjects.add(second.subject);secondAngles.add(second.move);thirdKinds.add(third.subject==='air'?'air':'ship');
+  }
+  assert.equal(secondSubjects.size,2);assert.ok(secondAngles.size>=3);assert.equal(thirdKinds.size,2);
+});
+test('a fresh quiet picture competes with a recently shown formation peer even while the engagement is warm',()=>{
+  const s=frame(),e=new FilmEditor();
+  s.own_units[0].tactical_state={formation_id:'screen'};
+  s.own_units=[s.own_units[0],{actor_id:'escort',kind:1,tactical_state:{formation_id:'screen'}}];
+  e.applied(e.observe(s,0)!.id,0);
+  assert.equal(e.detail('ship','pressure','',12),undefined);
+  const covering=e.observe(s,20)!;assert.equal(covering.subject,'escort');e.applied(covering.id,20);
+  s.own_units.push({actor_id:'new-ship',kind:1});
+  const next=e.observe(s,40)!;
+  assert.equal(next.subject,'new-ship','a fresh ship can beat the recently shown one without a cross-domain rule');
 });
 test('steep angles match the subject, require a height for underside, and have breathing room between cuts',()=>{
   const choices=(p:Profile,h?:number,last:('overhead'|'underside')[]=[])=>new Set(Array.from({length:8},(_,i)=>framing('roster',p,20,false,i,last,h)));
@@ -144,7 +175,7 @@ test('surface openings prefer readable own formation members, or stay on the lea
   }
 });
 test('flight-quarter selects co-moving wingmates on a roster beat without replacing urgent action',()=>{
-  const s=frame(),e=new FilmEditor();
+  const s=frame(),e=new FilmEditor();s.session_id='flight-case-0';
   const jet=(actor_id:string,lon:number,heading_deg=90,group='flight')=>({actor_id,kind:3,speed_knots:320,position:{latitude_deg:1,longitude_deg:lon},tactical_state:{formation_id:group,heading_deg,height_m:2100}});
   s.own_units[1]={...jet('air',2),tactical_state:{...jet('air',2).tactical_state,is_leader:true}};
   s.own_units.push(jet('near',1.997),jet('far',1.992),jet('turning',1.998,145),jet('other-flight',1.996,90,'other'));
@@ -226,8 +257,7 @@ test('cockpit close-ups are occasional airborne inserts and stay off a recent re
     e.applied(e.observe(s,0)!.id,0);
     if(refueling)e.collect(()=>e.detail('tanker','refuel','air',24));
     s.simulation_s=31;const shot=e.observe(s,31)!;
-    assert.equal(shot.subject,'air');
-    if(shot.move==='air-mount-cockpit'){assert.equal(refueling,false);cockpit++;}
+    if(shot.move==='air-mount-cockpit'){assert.equal(shot.subject,'air');assert.equal(refueling,false);cockpit++;}
   }
   assert.ok(cockpit>0&&cockpit<16);
 });
@@ -279,13 +309,14 @@ test('an admitted formation leader under fire can show the flight instead of ano
   const shot=e.native('air','under-fire',3,1)!;
   assert.deepEqual([shot.subject,shot.move,shot.formation],['air','flight-quarter',['wing']]);
 });
-test('a live engagement beats the roster deadline and an unrelated departure',()=>{
+test('fresh engagement action beats an unrelated departure at the surface review',()=>{
   const s=frame(),e=new FilmEditor();s.own_units.push({actor_id:'air-2',kind:3,identity:{class_label:'A-7'}});
   const first=e.observe(s,0)!;e.applied(first.id,0);
   s.battlefield_events=[{sequence:1,kind:'weapon_launched',launcher_id:'ship'}];const launch=e.observe(s,30)!;assert.equal(launch.reason,'launch');e.applied(launch.id,30);
-  assert.equal(e.observe(s,60),undefined);assert.equal(e.native('air-2','takeoff',61,3),undefined);
-  const firing=e.detail('ship','gunfire','',62)!;e.applied(firing.id,62);assert.equal(firing.narrative,launch.narrative);
-  assert.equal(e.observe(s,108)?.subject,'air');
+  assert.equal(e.observe(s,36.9),undefined);
+  e.collect(()=>{e.native('air-2','takeoff',36.95,3);e.detail('ship','gunfire','',37);});
+  const firing=e.expire(37)!;assert.equal(firing.reason,'gunfire');e.applied(firing.id,37);assert.equal(firing.narrative,launch.narrative);
+  assert.equal(e.observe(s,44)?.reason,'roster');
 });
 test('the cinematic snapshot distinguishes tank jettison from sonobuoy deployment',()=>{
   const s=frame(),e=new FilmEditor();e.applied(e.observe(s,0)!.id,0);
@@ -297,22 +328,22 @@ test('the cinematic snapshot distinguishes tank jettison from sonobuoy deploymen
   s.battlefield_events=[{sequence:3,kind:'sonobuoy_deployed',launcher_id:'air',shot_id:'shot-1'}];
   assert.equal(buoyEditor.observe(s,19)?.reason,'buoy');
 });
-test('roster cursor survives an event cut and a disappearing class, and rejects duplicate-only cuts',()=>{
+test('quiet review picks a remaining unpictured class after an event cut and rejects duplicate-only cuts',()=>{
   const s=frame(),e=new FilmEditor();s.own_units[0].identity.class_label='Spruance';s.own_units[1].identity={class_label:'F-14'};
   s.own_units.push({actor_id:'last',kind:1,identity:{class_label:'Leahy'}});
-  e.applied(e.observe(s,0)!.id,0);const first=e.observe(s,30)!;assert.equal(first.subject,'air');e.applied(first.id,30);
+  e.applied(e.observe(s,0)!.id,0);const first=e.observe(s,30)!;e.applied(first.id,30);
   const firing=e.detail('ship','gunfire','',35)!;e.applied(firing.id,35);
-  s.own_units.splice(1,1);const next=e.observe(s,80)!;assert.equal(next.subject,'last');
+  s.own_units=s.own_units.filter((u:Row)=>u.actor_id!==first.subject);
+  assert.equal(e.observe(s,80)?.subject,first.subject==='air'?'last':'air');
   const single=new FilmEditor(),one=frame();one.own_units[0].identity.class_label='Spruance';one.own_units[1]={...one.own_units[0],actor_id:'duplicate'};
   single.applied(single.observe(one,0)!.id,0);assert.equal(single.expire(30),undefined);assert.equal(single.observe(one,60),undefined);
 });
-test('an unacquired roster proposal does not advance the last shown slot',()=>{
+test('an unacquired quiet proposal remains unpictured after its rejection expires',()=>{
   const s=frame(),e=new FilmEditor();s.own_units.push({actor_id:'last',kind:3});
-  e.applied(e.observe(s,0)!.id,0);const shown=e.observe(s,30)!;e.applied(shown.id,30);assert.equal(shown.subject,'air');
-  const failed=e.observe(s,60)!;assert.equal(failed.subject,'last');e.unavailable(failed.id,'last',60.1,true);
+  e.applied(e.observe(s,0)!.id,0);const shown=e.observe(s,30)!;e.applied(shown.id,30);
+  const failed=e.observe(s,60)!;assert.notEqual(failed.subject,shown.subject);e.unavailable(failed.id,failed.subject,60.1,true);
   const recovery=e.observe(s,65)!;assert.equal(recovery.reason,'reframe');assert.equal(recovery.subject,shown.subject);e.applied(recovery.id,80);
-  // The rejection has expired, and `last` is still next after the last acquired roster slot, not after the failed proposal.
-  assert.equal(e.observe(s,110)?.subject,'last');
+  assert.equal(e.observe(s,110)?.subject,failed.subject);
 });
 test('paused and obsolete cues do not become a post-pause montage',()=>{
   const s=frame(),e=new FilmEditor();e.observe(s,0);e.native('air','takeoff',1,1);assert.equal(e.observe(s,20),undefined);
@@ -321,7 +352,7 @@ test('paused and obsolete cues do not become a post-pause montage',()=>{
 });
 test('confirmed waypoint and final-waypoint arrivals can end a quiet shot after its hold',()=>{
   for(const kind of ['waypoint_arrived','final_waypoint_reached']){
-    const s=frame(),e=new FilmEditor(),opening=e.observe(s,0)!;e.applied(opening.id,0.5);
+    const s=frame(),e=new FilmEditor();s.own_units[1].speed_knots=0;const opening=e.observe(s,0)!;e.applied(opening.id,0.5);
     s.battlefield_events=[{sequence:1,kind,actor_id:'air'}];const arrival=e.observe(s,12);assert.equal(arrival?.subject,'air');assert.equal(arrival?.reason,'arrival');assert.equal(arrival?.move,'air-profile');
     s.battlefield_events.push({sequence:2,kind,actor_id:'air'});assert.equal(e.observe(s,60),undefined);
   }
@@ -476,11 +507,11 @@ test('a legacy guided bomb can still get a crossing after a missed release',()=>
   const release=e.native('air','launch',6,1,w.shot_id)!;e.applied(release.id,6);s.own_weapons_in_flight=[w];
   assert.equal(e.observe(s,9),undefined);
   const other=e.detail('ship','gunfire','',15)!;e.applied(other.id,15);
-  w.position.longitude_deg=3.012;e.observe(s,25);w.position.longitude_deg=3.005;
-  const crossing=e.observe(s,26)!;assert.deepEqual([crossing.reason,crossing.action,crossing.other],['weapon-outcome',w.shot_id,'air']);
-  e.applied(crossing.id,26);e.witness(crossing.id,w.shot_id,26,false);
-  s.own_weapons_in_flight=[];s.battlefield_events=[{sequence:2,kind:'contact_destroyed',track_id:'track-3'}];assert.equal(e.observe(s,27),undefined);
-  assert.equal(e.witness(crossing.id,w.shot_id,30.3,true)?.move,'wreck');
+  w.position.longitude_deg=3.012;e.observe(s,20);w.position.longitude_deg=3.005;
+  const crossing=e.observe(s,21)!;assert.deepEqual([crossing.reason,crossing.action,crossing.other],['weapon-outcome',w.shot_id,'air']);
+  e.applied(crossing.id,21);e.witness(crossing.id,w.shot_id,21,false);
+  s.own_weapons_in_flight=[];s.battlefield_events=[{sequence:2,kind:'contact_destroyed',track_id:'track-3'}];assert.equal(e.observe(s,22),undefined);
+  assert.equal(e.witness(crossing.id,w.shot_id,25.3,true)?.move,'wreck');
   assert.equal(filmStore('unknown','Bomb'),'bomb');for(const label of ['Sonobuoy','Fuel Tank','Flare','Paratrooper'])assert.equal(filmStore('unknown',label),undefined);
 });
 test('an aircraft run-in can plant a pass; the exact owned bomb bypasses the normal cut wait',()=>{
@@ -522,6 +553,16 @@ test('physical submarine cues and stable station arrival remain below immediate 
 test('a hit burst on the pictured ship holds; a new consequence on a different ship can cut',()=>{
   const e=new FilmEditor(),s=frame();s.contacts=[contact()];e.observe(s,0);s.battlefield_events=[{kind:'own_unit_hit',actor_id:'ship',sequence:1}];
   assert.equal(e.observe(s,8),undefined);s.battlefield_events.push({kind:'weapon_hit',track_id:'track-3',sequence:2});assert.equal(e.observe(s,9)?.subject,'track-3');
+});
+test('ordinary surface launch, gunfire and impact shots can move on after seven spectator seconds',()=>{
+  for(const subject of ['ship','track-3'])for(const reason of ['launch','gunfire','impact']){
+    const s=frame(),e=new FilmEditor();s.contacts=[contact()];s.own_units.unshift({actor_id:'flagship',kind:1});e.applied(e.observe(s,0)!.id,0);
+    const action=reason==='gunfire'?e.detail(subject,'gunfire','',4):e.native(subject,reason,4,1);
+    assert.ok(action);e.applied(action.id,5);
+    assert.equal(e.sceneDeadline,12);
+    assert.equal(e.expire(11.99),undefined);
+    assert.notEqual(e.expire(12)?.subject,undefined,'the next picture can cut at the review, not at the quiet-shot limit');
+  }
 });
 test('stock under-fire warning can frame the threatened unit via fast cue or snapshot, but not twice',()=>{
   for(const direct of [false,true]){
