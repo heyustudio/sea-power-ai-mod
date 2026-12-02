@@ -1407,7 +1407,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
   color:var(--plate-ink);
 }
 .transport,.transport-timeline,.transport-buttons{display:flex;align-items:center;gap:.45rem}
-.transport-buttons{padding:2px;background:#080c10;border:1px solid #151c22;border-radius:var(--r-well);box-shadow:var(--bevel-well)}
+.transport-buttons{gap:1px;padding:2px;background:#080c10;border:1px solid #151c22;border-radius:var(--r-well);box-shadow:var(--bevel-well)}
 .transport-buttons .icon-button{
   height:1.95rem;width:2.15rem;border-radius:var(--r-key);
   box-shadow:inset 1px 1px 0 rgba(248,251,254,.84),inset -1px -2px 0 rgba(18,23,28,.92);
@@ -1428,7 +1428,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 }
 .transport input[type=range]{flex:1}
 .transport time{white-space:nowrap;color:var(--led-green);font:400 13px var(--font-led);letter-spacing:.05em;text-shadow:var(--led-green-glow)}
-.transport select{height:2.15rem;font:400 .9rem var(--font-led);font-variant-numeric:tabular-nums}
+.transport select{align-self:stretch;height:auto;font:400 .9rem var(--font-led);font-variant-numeric:tabular-nums}
 
 /* REFERENCE PAGES: COMMANDERS & CATALOG */
 .chat-only .reference-scroll{max-width:none;padding:0;scrollbar-gutter:stable both-edges}
