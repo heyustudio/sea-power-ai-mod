@@ -172,11 +172,10 @@ internal static class CinemaFramingChecks
             }
             Check(Math.Abs(Math.Abs(winding)-4*Math.PI)<.001,"Every take makes two complete orbits");
         }
-        {
-            const string move="landing-deck";
+        foreach(var move in new[]{"departure-quarter","landing-deck"}){
             var start=CinemaFraming.Tracking(move,0,-1);var lens=CinemaFraming.Lens.For(move);
-            Check(CinemaFraming.IsFollowComposition(move)&&CinemaFraming.UsesSubjectLength(move)&&start.Pitch>0&&start.Pitch<8&&start.Yaw< -90,
-                "The alternate deck view follows the aircraft from the starboard bow quarter");
+            Check(CinemaFraming.IsFollowComposition(move)&&CinemaFraming.UsesSubjectLength(move)&&start==
+                (move=="departure-quarter"?(-20f,5f,9f):(-145f,4f,9f)),"The telephoto deck views use distinct starboard rear and bow quarters");
             foreach(var t in new[]{0,2,5,30,90}){
                 var p=CinemaFraming.Tracking(move,t,-1);var pan=CinemaFraming.ScreenPan(move,t,-1,0);
                 Check(lens.Stabilized&&lens.At(t)==CinemaFraming.TelephotoFov&&p==start&&CinemaFraming.Bearing(move,350,12)==350&&pan.Cant==0,"A heading wrap or long hold must not drive the deck-style lens, pivot or horizon");

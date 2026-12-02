@@ -343,7 +343,7 @@ export class FilmEditor{
     this.missing=false;this.cutAt=now;this.nextReview=undefined;this.recent.set(winner.key,now);
     if(this.recent.size>256)this.recent.delete(this.recent.keys().next().value!);
     const related=last&&(last.shot.subject===best.subject||last.shot.other===best.subject||last.shot.subject===best.other);
-    const direction=angle==='departure-right'||angle==='landing-deck'?-1:angle==='approach-left'?1:last?(related?last.shot.direction:-last.shot.direction):1;
+    const direction=angle==='departure-right'||angle==='departure-quarter'||angle==='landing-deck'?-1:angle==='approach-left'?1:last?(related?last.shot.direction:-last.shot.direction):1;
     const id=++this.seq,motion=motionKeys(this.salt,id);
     if(angle==='air-portrait')motion.path=this.portraitTake;
     return this.shot={id,subject:best.subject,reason:best.reason,move:angle,direction,motion,narrative:p.narrative,action:p.action,secondary:p.secondary,...(p.formation?{formation:p.formation}:{}),...(best.other?{other:best.other}:{}),...(best.lossFix?{lossFix:best.lossFix}:{})};

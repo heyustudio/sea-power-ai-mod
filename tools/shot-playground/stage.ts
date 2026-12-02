@@ -104,9 +104,10 @@ export class Stage{
         this.group={key,scene,station:anchor.domain===domain&&(!air||height>=120)?groupStation(actors.map(a=>({centre:local(a,anchor).add(new T.Vector3(0,-height,0)),heading:a.heading??anchor.heading??0,length:air?size.aircraft:shipLength(a),air})),air?'flight':move==='ship-line'?'line':'ships',fov,aspect,side*knobs.side,keys.path,air?30-height:-Infinity):undefined};}
       station=this.group.station;if(!station)move=group?'bow-escort':air&&target.domain==='aircraft'?'wingman':'tracking';}
     const len=group?shipLength(target):size[target.domain],base=len*1.28,pivot=target.domain==='surface'?len*.05:target.domain==='land'?len*.09:0;
-    if((this.curve.runwayChases.includes(move)||move==='landing-deck')&&target.domain!=='aircraft')move='tracking';
+    const deckFollow=move==='departure-right'||move==='departure-quarter'||move==='landing-deck';
+    if((deckFollow||this.curve.runwayChases.includes(move))&&target.domain!=='aircraft')move='tracking';
     const runway=this.curve.runwayChases.includes(move);
-    const focus=new T.Vector3(0,(target.height??0)+pivot,0);let sign=(move==='approach-left'?1:move==='departure-right'||move==='landing-deck'?-1:side)*knobs.side;
+    const focus=new T.Vector3(0,(target.height??0)+pivot,0);let sign=(move==='approach-left'?1:deckFollow&&move!=='tracking'?-1:side)*knobs.side;
     if(move==='weapon-lookback'&&(!partner||!['torpedo','missile'].includes(target.domain)))move='weapon-profile';
     if(move==='helo-lift'&&(target.domain!=='helicopter'||partner?.domain!=='surface'))move='tracking';
     if(this.curve.launchDetails[move]&&target.domain!=='surface')move='launch-wide';

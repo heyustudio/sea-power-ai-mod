@@ -101,7 +101,7 @@ public static class CinemaFraming
         return quarter?(.86f+.04f*(take&3),.20f,.22f,(.09f+.07f*plume)*(1-.55f*settle),.24f+.20f*settle):
             (.56f+.04f*(take&3),.12f,0,(.06f+.06f*plume)*(1-.55f*settle),.18f*settle);
     }
-    public static bool IsDeckFollow(string move)=>move is "departure-right" or "landing-deck";
+    public static bool IsDeckFollow(string move)=>move is "departure-right" or "departure-quarter" or "landing-deck";
     public static bool IsRunwayChase(string move)=>move is "departure-right" or "air-landing";
     public static bool IsWeaponChase(string move)=>move is "weapon-chase" or "weapon-chase-tele" or "weapon-chase-reveal" or "torpedo-chase";
     public static bool UsesSubjectLength(string move)=>IsStablePlatform(move)||IsDeckFollow(move)||IsAirFollow(move)||move is "weapon-chase-tele" or "weapon-chase-reveal" or "torpedo-chase" or "weapon-lookback" or "helo-lift" or "firing-quarter" or "release-oblique" or "bomb-glide";
@@ -149,6 +149,7 @@ public static class CinemaFraming
         // and give the horizon a small, slowly changing cant (degrees), not a roll oscillation.
         float arc=1-sweep*sweep; // Secondary axis bows through the interior of the sweep.
         if(move=="approach-left")return (.11f+.03f*sweep,-.07f+.018f*arc,0,0); // leave the landing surface visible beside the aircraft
+        if(move=="departure-quarter")return (.035f+.025f*sweep,.025f+.02f*arc,0,0);
         if(move=="landing-deck")return (-.045f+.02f*sweep,-.055f+.012f*arc,0,0);
         float y=scale*(-.048f+sign*.031f*sweep+.017f*arc);
         float cant=sign*CantLimit(move)*scale*(.70f+.30f*sweep);
@@ -234,6 +235,7 @@ public static class CinemaFraming
         if(IsRunwayChase(move)){
             int cut=take&3;float s=side<0?-1:1;
             return (s*(4f+cut*1.25f),move=="departure-right"?4f:3.5f,2.25f+cut*.06f);}
+        if(move=="departure-quarter")return ((side<0?-1:1)*20f,5f,9f);
         if(move=="landing-deck")return ((side<0?-1:1)*145f,4f,9f);
         if(move is "weapon-chase-tele" or "weapon-chase-reveal")return ((side<0?-1:1)*(18f+6f*Ease(seconds/9)),4f,3.6f);
         if(move=="weapon-chase")return (0,0,1.35f); // ChaseEye sets angles from the actual viewport and take.
@@ -338,7 +340,7 @@ public static class CinemaFraming
             "weapon-chase-tele"=>new Lens(TelephotoFov,TelephotoFov,stabilized:true), "weapon-chase"=>new Lens(ActionChaseFov,ActionChaseFov,stabilized:true), "weapon-pass"=>new Lens(42,32,2,5),
             "weapon-chase-reveal"=>new Lens(TelephotoFov,ActionChaseFov,.8f,2,stabilized:true),
             "torpedo-chase"=>new Lens(46,46,stabilized:true),
-            "departure-right"=>new Lens(28,28,stabilized:true), "landing-deck"=>new Lens(TelephotoFov,TelephotoFov,stabilized:true), "approach-left"=>new Lens(18,18,stabilized:true),
+            "departure-right"=>new Lens(28,28,stabilized:true), "departure-quarter" or "landing-deck"=>new Lens(TelephotoFov,TelephotoFov,stabilized:true), "approach-left"=>new Lens(18,18,stabilized:true),
             "launch-wide"=>new Lens(53,61,.5f,4), "push"=>new Lens(52,34,1,7),
             "aftermath"=>new Lens(48,58,2,7), "waterline"=>new Lens(42,42), _=>new Lens(46,46)
         };
