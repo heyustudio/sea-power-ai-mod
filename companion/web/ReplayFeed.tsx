@@ -2,7 +2,7 @@ import {createEffect,createMemo,createSignal,For,Show,onCleanup,type JSX} from '
 import {nearest,promptPlacementAt,type Mark,type Row} from '../shared/replay.ts';
 import {messageStatus,withoutPeerEchoes,type ChatLine} from '../shared/chat.ts';
 import type {MissionBriefing} from '../shared/mission-briefing.ts';
-import {activity,collapseActivity,taskFeedColors} from './chat-display.ts';
+import {activity,collapseActivity} from './chat-display.ts';
 import {ActivityRow,ChatRow,ReviewDetails,SentMessage} from './ChatFeed.tsx';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {ArrowLeft02Icon} from '@hugeicons/core-free-icons';
@@ -21,7 +21,6 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
     const names=new Set(props.marks.map(m=>m.thread));
     return names.delete('Theater')?['Theater',...names]:[...names];
   });
-  const colors=createMemo(()=>taskFeedColors(threads(),props.opposing));
   const visible=createMemo(()=>props.thread?sceneMarks().filter(m=>m.thread===props.thread):withoutPeerEchoes(sceneMarks(),mark=>mark.kind,mark=>mark.peerKey));
   const rows=createMemo(()=>collapseActivity(visible(),mark=>mark.activity,mark=>mark.scene));
   const activityOffsets=createMemo(()=>{
@@ -57,6 +56,8 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
   function ReplayRow(row:{mark:Mark}){
     const m=row.mark,prompt=m.kind==='agent_prompt',issue=m.kind==='agent_failure';
     const sent=m.kind==='agent_tool'&&!m.activity,inline=!!m.message||sent;
+    const address=inline?m.address:undefined;
+    const detail=issue?'Issue':m.kind==='agent_status'?'Model status':undefined;
     const label=issue?`${m.thread} · Issue`:m.label;
     const open=()=>props.selected?.offset===m.offset;
     const seek=(button:HTMLButtonElement)=>expand(button,open()?undefined:m);
@@ -64,7 +65,7 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
     const placement=()=>prompt||m.delivery?messageStatus(m.delivery,promptPlacementAt(m,props.time),m.placements?.findLast(p=>p.time<=props.time)?.superseded_by):undefined;
     const context=()=>[m.kind==='command'?'Order sent':m.kind==='agent_tool'?'Tool result':undefined,!prompt&&m.preview,update()].filter(Boolean).join(' · ');
     onCleanup(()=>elements.delete(m.offset));
-    return <ChatRow label={inline?label:m.thread} color={colors().get(m.thread)} time={formatTime(m)} status={placement()}
+    return <ChatRow sender={address?.sender??m.thread} recipient={address?.recipient} detail={inline?detail:undefined} opposing={props.opposing} time={formatTime(m)} status={placement()}
       input={prompt&&inline} issue={issue} current={near()?.offset===m.offset}
       rowRef={el=>elements.set(m.offset,el)} onTime={inline?seek:undefined} recordOpen={open()}
       disclosure={inline?undefined:{title:prompt?m.activity?.[0]?.label??label:label,context:context(),open:open(),onToggle:seek}}>
@@ -100,18 +101,18 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
       <h1 title={props.title}>{props.title}</h1>
     </div>{props.sideTabs}</div></header>
     <div class="feed-bar">
-      <FeedTabs threads={threads()} active={props.thread} colors={colors()} onChoose={props.onThread}/>
+      <FeedTabs threads={threads()} active={props.thread} opposing={props.opposing} onChoose={props.onThread}/>
       <ReplayMenu title={props.title} briefing={props.briefing} canLocate={!!near()} onLocate={locate} canAttach={props.canAttach} onAttach={props.onAttach}/>
     </div>
     <div class="feed-scroll replay-scroll" ref={viewport} tabIndex={0} role="region" aria-label={`${props.thread||'All feeds'} timeline`}>
-      <div class="feed-content" classList={{'all-feeds':!props.thread}}>
+      <div class="feed-content">
         <Show when={props.notice}><p class="notice" role="status">{props.notice}</p></Show>
         <Show when={props.findingTacview}><p class="notice" role="status">Loading Tacview…</p></Show>
         <Show when={props.missingTacview}><p class="notice"><button type="button" onClick={props.onAttach}>Import Tacview…</button> No Tacview recording was found. Enable Tacview recording in Sea Power’s settings for future games.</p></Show>
         <For each={rows()}>{({first,group})=>{
           if(!group)return <ReplayRow mark={first}/>;
           onCleanup(()=>groupElements.delete(first.offset));
-          return <ActivityRow group={group} time={formatTime(first)} colors={colors()} current={nearGroup()===first.offset}
+          return <ActivityRow group={group} time={formatTime(first)} opposing={props.opposing} current={nearGroup()===first.offset}
             rowRef={el=>groupElements.set(first.offset,el)}>
             <For each={group.records}>{mark=><ReplayRow mark={mark}/>}</For>
           </ActivityRow>;

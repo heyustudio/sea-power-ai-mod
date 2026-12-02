@@ -3,7 +3,13 @@ import type {Row} from './replay.ts';
 export type MessageMode='queue'|'steer';
 export type PromptPlacement='queued'|'placed'|'not placed'|'superseded';
 export type ChatLine={event:'agent_prompt'|'agent_prompt_status'|'agent_tool'|'agent_partial'|'agent_reply'|'agent_failure'|'agent_status';thread:string;session:string;simulation_s:number;text:string;data?:Row;feed_id?:string};
-export const chatActorLabel=(name:string)=>name==='Operator'?'Player':name;
+const chatActorLabel=(name:string)=>name==='Operator'?'Player':name;
+export type ChatAddress={sender:string;recipient:string};
+export const addressTitle=({sender,recipient}:ChatAddress)=>`${sender} → ${recipient}`;
+
+export function promptAddress(thread:string,sender:unknown):ChatAddress{
+  return {sender:typeof sender==='string'&&sender.trim()?chatActorLabel(sender):'Unknown sender',recipient:thread};
+}
 
 export function messageStatus(data:Row|undefined,status?:string,supersededBy?:number){
   if(!data?.mode||!status||status==='not yet submitted')return status;
@@ -11,9 +17,13 @@ export function messageStatus(data:Row|undefined,status?:string,supersededBy?:nu
   return `${data.mode==='steer'?'Steer':'Queue'} #${data.submission} · ${state}${data.replaces_submission?` · replaces #${data.replaces_submission}`:''}`;
 }
 
-export function sentMessageTitle(row:Row){
+export function sentMessageAddress(row:Row):ChatAddress|undefined{
   if(row.event==='agent_tool'&&row.text==='send_message'&&typeof row.thread==='string'&&typeof row.data?.to==='string')
-    return `${row.thread} → ${row.data.to}`;
+    return {sender:row.thread,recipient:row.data.to};
+}
+
+export function sentMessageTitle(row:Row){
+  const address=sentMessageAddress(row);return address&&addressTitle(address);
 }
 
 export function promptKey(row:Row){
@@ -21,10 +31,9 @@ export function promptKey(row:Row){
   if(typeof row.session==='string'&&typeof row.thread==='string'&&(typeof id==='string'||Number.isSafeInteger(id)))return JSON.stringify([row.session,row.thread,id]);
 }
 
-export function replyTitle(thread:string,sender?:string){
+export function replyAddress(thread:string,sender?:string):ChatAddress|undefined{
   // Review clocks and game events are inputs, not conversation participants.
-  if(sender&&!['Mission clock','Review clock','Game events','Recovery'].includes(sender))return `${thread} → ${chatActorLabel(sender)}`;
-  return `${thread} · Reply`;
+  if(sender&&!['Mission clock','Review clock','Game events','Recovery'].includes(sender))return {sender:thread,recipient:chatActorLabel(sender)};
 }
 
 /** Older sender receipts only carry a submission ID. Match the exact recipient prompt. */

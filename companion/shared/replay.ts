@@ -1,7 +1,7 @@
 // Recorded data is never a source of live agent knowledge. Keep archive formats at this boundary.
 import {ownedDomain,reportedDomain,sideAffiliation,sideColors,snapshotAffiliation,weaponDomain,type Domain,type Affiliation} from './ntds.ts';
 import type {CommanderSide} from './settings.ts';
-import {chatActorLabel,chatMessage,peerMessageKey,promptKey,replyTitle,structuredPrompt,type ChatMessage,type PromptPlacement} from './chat.ts';
+import {addressTitle,chatMessage,peerMessageKey,promptAddress,promptKey,replyAddress,sentMessageAddress,structuredPrompt,type ChatAddress,type ChatMessage,type PromptPlacement} from './chat.ts';
 import {activityCounts,orderAction,orderSummary,orderTitle,receiptLabel,toolTitle,type ActivityCount} from './feed-display.ts';
 import {ownershipUpdate,type Ownership} from './ownership.ts';
 import {ContactMotionHistory,displayContactMotion,estimatedContactMotions,type DisplayMotion} from './contact-motion.ts';
@@ -16,7 +16,7 @@ export type Plot = { id: string; label: string; position?: Coord; color: string;
   actorId?:string;identity?:string;dimmed?:boolean;destroyedAt?:number;details?:TrackDetails;electronicWarfare?:ElectronicWarfare;route?: Coord[]; bearing?: { origin: Coord; degrees: number; halfWidthDeg?:number; displayRangeNmi?:number }; ellipse?: { major: number; minor: number; angle: number } };
 type PlacementChange={time:number;placement:PromptPlacement;superseded_by?:number};
 export type OrderUpdate={time:number;label:string;offset:number;length:number};
-export type Mark = { time: number; scene: number; label: string; kind: string; offset: number; length: number; thread: string; preview?:string; peerText?:string;
+export type Mark = { time: number; scene: number; label: string; kind: string; offset: number; length: number; thread: string; preview?:string; peerText?:string; address?:ChatAddress;
   placements?:PlacementChange[];delivery?:{mode:string;submission:number;replaces_submission?:number};updates?:OrderUpdate[];message?:ChatMessage;activity?:ActivityCount[];peerKey?:string };
 export type Snapshot = Pick<Mark, 'time'|'scene'|'offset'|'length'> & {motions?:Record<string,DisplayMotion>};
 type RecordedMission=MissionBriefing & {title?:string};
@@ -125,10 +125,11 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
       const feedback = row.feedback ?? row;
       const kind = row.command ? 'command' : feedback.stage != null ? 'receipt' : row.event ?? 'metadata';
       const thread=typeof row.thread==='string'&&row.thread.trim()?row.thread:kind==='agent_prompt'?'Unknown recipient':'Theater';
-      const label = kind === 'receipt' ? `${actors.get(feedback.actor_id)??'Game bridge'} · ${receiptLabel(feedback)}` :
+      const address=kind==='agent_prompt'?promptAddress(thread,row.data?.sender):kind==='agent_tool'?sentMessageAddress(row):undefined;
+      const label = address ? addressTitle(address) : kind === 'receipt' ? `${actors.get(feedback.actor_id)??'Game bridge'} · ${receiptLabel(feedback)}` :
         kind === 'command' ? orderTitle(row.command,row.actor_name??actors.get(row.command.actor_id)) :
         kind === 'agent_tool' ? toolTitle(row,row.actor_name??actors.get(row.data?.requested?.actor_id??row.data?.actor_id))! :
-        kind === 'agent_prompt' ? `${typeof row.data?.sender==='string'&&row.data.sender.trim()?chatActorLabel(row.data.sender):'Unknown sender'} → ${thread}` : String(kind).replaceAll('_',' ');
+        kind === 'agent_reply' ? thread : String(kind).replaceAll('_',' ');
       if(row.event==='commander_ownership')authoritative=true;
       if(!authoritative||row.event==='commander_ownership'){
         const next=ownershipUpdate(owners,row);
@@ -141,6 +142,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
       const mark:Mark={time,scene,offset,length,kind,label,thread,preview};
       mark.activity=kind==='command'?[{label:orderAction(row.command),count:1}]:kind==='receipt'?[{label:'Bridge receipts',count:1}]:activityCounts(row);
       if(text!==undefined&&!mark.activity)mark.message=chatMessage(row,actors,packet);
+      if(address&&!mark.activity)mark.address=address;
       if(kind==='agent_status')mark.label=`${thread} · Model status`;
       if(kind==='command'){
         mark.preview=orderSummary(row.command,id=>contacts.get(id));
@@ -151,7 +153,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
         toolOrders.set(mark,commandKey({...receipt,session_id:receipt.session_id??row.data.requested?.link_id},scene));
       }
       if(kind==='agent_reply'){
-        const key=promptKey(row);mark.label=replyTitle(thread);if(key)replies.set(mark,key);
+        const key=promptKey(row);if(key)replies.set(mark,key);
       }
       const peerId=peerMessageKey(row),peer=peerId&&JSON.stringify([scene,peerId]);
       if(peer)mark.peerKey=peer;
@@ -186,7 +188,10 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
       mark.placements=initial&&initial.time<prompt.placements[0].time?[initial,...prompt.placements]:prompt.placements;
     }
   }
-  for(const [mark,key] of replies)mark.label=replyTitle(mark.thread,senders.get(key));
+  for(const [mark,key] of replies){
+    const address=replyAddress(mark.thread,senders.get(key));
+    if(address){mark.address=address;mark.label=addressTitle(address);}
+  }
   // Keep the dispatch and tool result inspectable, but count their shared action once per summary.
   for(const [mark,key] of toolOrders){
     const order=orders.get(key),action=mark.activity?.[0];

@@ -1,20 +1,32 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {structuredPrompt,type ChatLine} from '../shared/chat.ts';
-import {activity,collapseActivity,eventFact,messagePreview,reviewText,taskFeedColors} from '../web/chat-display.ts';
-import {taskFeedColor} from '../shared/commander-colors.ts';
+import {promptAddress,replyAddress,sentMessageAddress,structuredPrompt,type ChatLine} from '../shared/chat.ts';
+import {activity,collapseActivity,eventFact,messagePreview,reviewText} from '../web/chat-display.ts';
+import {commanderNameColor,taskFeedColor} from '../shared/commander-colors.ts';
 import {indexTrace} from '../shared/replay.ts';
 import {activityCounts,receiptLabel,reportedReceipt} from '../shared/feed-display.ts';
 
 const prompt:ChatLine={event:'agent_prompt',thread:'Theater',session:'fixture',simulation_s:74,text:'Check the current report.\n{"scheduled_review_due":false}'};
 
-test('player task colors survive filtering and use the same palette as native reports',()=>{
-  const full=taskFeedColors(['Theater','Strike Group','Escort']);
-  const filtered=taskFeedColors(['Escort','Strike Group']);
-  assert.equal(full.get('Strike Group'),taskFeedColor('Strike Group'));
-  assert.equal(full.get('Strike Group'),filtered.get('Strike Group'));
-  assert.equal(full.get('Escort'),filtered.get('Escort'));
-  assert.equal(full.get('Theater'),undefined);
+test('message participants keep their own colors in live and replay, independent of the receiving thread',async()=>{
+  const group='Sovremennyy Strike Group';
+  const message={...prompt,simulation_s:63,text:`From ${group}: Holding position.`,data:{sender:group,submission:5}};
+  const sent={...message,event:'agent_tool',thread:group,text:'send_message',data:{to:'Theater',submission:5,message:'Holding position.'}};
+  const player={...prompt,simulation_s:64,text:'Report status.',data:{sender:'Operator',submission:6}};
+  const reply={...player,event:'agent_reply',simulation_s:65,text:'Holding position.',data:{submission:6}};
+  const live=[sentMessageAddress(sent),promptAddress(message.thread,message.data.sender),promptAddress(player.thread,player.data.sender),replyAddress(reply.thread,player.data.sender)];
+  assert.deepEqual(live,[{sender:group,recipient:'Theater'},{sender:group,recipient:'Theater'},
+    {sender:'Player',recipient:'Theater'},{sender:'Theater',recipient:'Player'}]);
+  const {marks}=await indexTrace(new Blob([sent,message,player,reply].map(row=>JSON.stringify(row)+'\n')));
+  assert.deepEqual(marks.map(mark=>mark.address),live);
+  assert.equal(commanderNameColor(group),taskFeedColor(group));
+  assert.equal(commanderNameColor(group,true),taskFeedColor(group,true));
+  assert.notEqual(commanderNameColor(group),commanderNameColor(group,true));
+  for(const opposing of [false,true]){
+    assert.equal(commanderNameColor('Theater',opposing),'#e2e3e5');
+    assert.equal(commanderNameColor('Player',opposing),'#94c6e8');
+    assert.equal(commanderNameColor('Unknown sender',opposing),undefined);
+  }
 });
 
 test('routine receipts give the same factual event to the commander and replay; a refusal retains its reason',()=>{

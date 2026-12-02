@@ -140,7 +140,7 @@ test('reply titles reverse the matching prompt without inventing a recipient for
   const rows=[prompt,{...prompt,session:'other',data:{submission:5,sender:'Operator'}},
     {...prompt,simulation_s:2,data:{submission:6,sender:'Game events'}},reply,{...reply,data:{submission:6}},{...reply,data:{submission:99}}];
   const {marks}=await indexTrace(new Blob(rows.map(r=>JSON.stringify(r)+'\n')));
-  assert.deepEqual(marks.filter(m=>m.kind==='agent_reply').map(m=>m.label),['Survey → Theater','Survey · Reply','Survey · Reply']);
+  assert.deepEqual(marks.filter(m=>m.kind==='agent_reply').map(m=>m.label),['Survey → Theater','Survey','Survey']);
 });
 test('sparse ACMI transforms and deletion seek identically in text, gzip and ZIP',async()=>{
   const bytes=strToU8('FileType=text/acmi/tacview\nFileVersion=2.2\n0,ReferenceLongitude=10\n#0\nA,T=1|2|300,Name=First\\, flight,Color=Blue\n#2\nA,T=|3\n#4\n-A\n');
