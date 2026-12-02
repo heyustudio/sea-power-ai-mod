@@ -18,7 +18,7 @@ By default, a scored victory or defeat keeps the recording and side links open. 
 
 The bridge publishes the pause edge on each attached side. While the clock and scene are unchanged, it skips the full observation and serialization. A new report, native event, applied command, local input or changed clock can refresh the picture. The transport worker continues to handle disconnects, stop requests and reference answers without new snapshots. It compresses each live snapshot independently off the Unity thread and keeps only the newest pending snapshot. The host publishes a snapshot only once its frame is complete and decoded. Frame readers grow from bytes received; the wire length and runtime representations set the size ceiling. Command validation still checks the current side and the complete cited roster.
 
-The host and bridge check the live revision in the discovery ticket before either side attaches. The player link supplies the independent **Player commanders** and **Auto-exit on completion** settings as soon as it authenticates, before the first live observation. On build 261116 the relevant UI paths are:
+The host and bridge check the live revision in the discovery ticket before either side attaches. The player link supplies the independent **Player AI** and **Auto-exit on completion** settings as soon as it authenticates, before the first live observation. On build 261116 the relevant UI paths are:
 
 | Native path | What the bridge does |
 |---|---|
