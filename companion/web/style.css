@@ -369,7 +369,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 
 /* Workspace tabs */
 .topbar nav{
-  display:flex;align-items:stretch;gap:3px;padding:3px;
+  display:flex;align-items:stretch;gap:1px;padding:1px;
   height:var(--topbar-bay-h);
   background:#080c10;
   border:1px solid #13191f;
@@ -377,7 +377,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
   box-shadow:var(--bevel-well);
 }
 .topbar nav button{
-  height:100%;padding:0 1rem;
+  height:100%;padding:0 calc(1rem + 1px);
   background:
     radial-gradient(ellipse 80% 62% at 50% 42%,rgba(108,166,255,.32),transparent 72%),
     linear-gradient(180deg,var(--blue-hi) 0%,var(--blue-mid) 48%,var(--blue-lo) 90%,#142854 100%);
