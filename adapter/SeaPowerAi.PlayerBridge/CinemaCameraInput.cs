@@ -23,12 +23,12 @@ internal sealed class CinemaCameraInput
     private static CinemaCameraInput? owner;
     private bool installed;
     private readonly Action beforeReplay;
-    private readonly Func<bool> finishFlyby;
+    private readonly Func<bool> skipFlybyPlacement;
     private readonly CinemaLens lens;
     private readonly CinemaSelectionIdle selectionIdle=new CinemaSelectionIdle();
     private CompositeDisposable? selectionSubscriptions;
     private bool publishingSelection;
-    internal CinemaCameraInput(Action beforeReplay,CinemaLens lens,Func<bool> finishFlyby){this.beforeReplay=beforeReplay;this.lens=lens;this.finishFlyby=finishFlyby;}
+    internal CinemaCameraInput(Action beforeReplay,CinemaLens lens,Func<bool> skipFlybyPlacement){this.beforeReplay=beforeReplay;this.lens=lens;this.skipFlybyPlacement=skipFlybyPlacement;}
     [ThreadStatic] internal static bool DirectorWrite;
     private static bool AllowCameraWrite()=>owner==null||DirectorWrite;
 
@@ -99,7 +99,7 @@ internal sealed class CinemaCameraInput
     internal void Stop(){Release();if(installed){installed=false;hooks.UnpatchSelf();}}
     private void Guard(Type type,params string[] methods){foreach(var name in methods)hooks.Patch(AccessTools.DeclaredMethod(type,name),prefix:Patch(nameof(AllowCameraWrite)));}
     private static HarmonyMethod Patch(string name)=>new HarmonyMethod(typeof(CinemaCameraInput),name);
-    private static bool BeforeFlybyPlacement()=>DirectorWrite||owner==null||!owner.finishFlyby();
+    private static bool BeforeFlybyPlacement()=>DirectorWrite||owner==null||!owner.skipFlybyPlacement();
     private static void BeforeReplay(){try{owner?.beforeReplay();}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     private static void AfterShake(ref Vector3 __1,ref Vector3 __2){var gain=owner?.lens.ShakeGain??1f;if(gain<1){__1*=gain;__2*=gain;}}
     private static void BeforeZoom(CameraBase __instance,out bool __state){__state=!AllowCameraWrite()&&__instance.IsMouseInteractionPossible;if(__state)__instance.IsMouseInteractionPossible=false;}

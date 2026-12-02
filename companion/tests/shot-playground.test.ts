@@ -1,6 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {loadReel,sample,sampleActor,type Actor,type Scene} from '../../tools/shot-playground/recording.ts';
-import {FlybyTrack} from '../../tools/shot-playground/flyby-pan.ts';
 import {BufferGeometry,Color,Float32BufferAttribute,LineSegments,Mesh,PerspectiveCamera,Scene as World,Vector2,Vector3} from 'three';
 import {Stage,type Curves} from '../../tools/shot-playground/stage.ts';
 import {motionKeys} from '../shared/cinematic.ts';
@@ -79,16 +78,29 @@ test('the preview keeps a submarine close underwater, a mast above water, and a 
   }
 });
 async function* rows(values:unknown[]){for(const v of values)yield JSON.stringify(v);}
-test('close flyby lags through a heading wrap, recovers, and seeks to the same pan regardless of browser FPS',()=>{
-  const wrap=(x:number)=>((x+180)%360+360)%360-180;
-  const aim=(t:number)=>({yaw:wrap(170+Math.atan2((t-2)*220,32)*180/Math.PI),pitch:5*Math.sin(t)});
-  const limits={yaw:90,pitch:65,acceleration:450,response:.035,aimResponse:.025,aimLag:.12};const track=new FlybyTrack(aim,limits);
-  const seek=track.at(2.375);let prev=track.at(0),peak=0,oldY=0,oldP=0;
-  for(let i=1;i<=480;i++){const t=i/60,p=track.at(t),y=wrap(p.yaw-prev.yaw)*60,v=(p.pitch-prev.pitch)*60;
-    assert.ok(Math.hypot(y,v)<=90.00001&&Math.hypot(y-oldY,v-oldP)<=450/60+.00001);oldY=y;oldP=v;
-    peak=Math.max(peak,Math.abs(wrap(aim(t).yaw-p.yaw)));prev=p;}
-  assert.ok(peak>10&&Math.abs(wrap(aim(8).yaw-prev.yaw))<.2);assert.deepEqual(track.at(2.375),seek);
-  const replay=new FlybyTrack(aim,limits);for(let i=0;i<=40;i++)replay.at(i/20);assert.deepEqual(replay.at(2.375),seek);
+test('the planted flyby preview holds its eye and lens while aiming directly at the aircraft',()=>{
+  const camera=new PerspectiveCamera(50,16/9,.1,200000),world=new World();world.background=new Color();
+  const curve={step:.2,poses:{},pans:{},holdBearing:[],runwayChases:[],motionLead:30,motionPeriod:48,launchDetails:{},details:{},
+    lenses:{'fly-by':[10]},passes:{'fly-by':{placement:{400:[.4,.15,0]},lenses:Array.from({length:41},()=>[10])}}} as unknown as Curves;
+  const stage:Stage=Object.assign(Object.create(Stage.prototype),{camera,world,curve,renderer:{render(){}},fleet:new Map(),geo:new Map(),loaded:new Set(),impactMarker:new Mesh(),
+    sea:{material:{uniforms:{time:{},phase:{value:new Vector2()}}}},paths:new LineSegments(new BufferGeometry().setAttribute('position',new Float32BufferAttribute(new Float32Array(40*6),3)))});
+  const jet:Actor={id:'jet',label:'Jet',domain:'aircraft',estimated:false,lat:0,lon:0,height:1200,heading:90,knots:400};
+  const scene:Scene={label:'flyby',cuts:[],events:[],desk:[],frames:[{time:0,sim:0,rate:1,actors:[jet]},
+    {time:5,sim:5,rate:1,actors:[{...jet,lon:.009,height:1360,heading:115}]}]};
+  const render=(time:number)=>{
+    const frame=sample(scene,time),target=frame.actors[0];
+    const shot=stage.draw(scene,frame,target,jet,'fly-by',1,time,0,1,400,undefined,
+      {side:1,distance:1,zoom:0,elevation:0,shake:false},motionKeys(0,0));
+    assert.equal(shot.move,'fly-by');assert.equal(shot.fov,10);
+    const aim=camera.getWorldDirection(new Vector3());
+    assert.ok(aim.distanceTo(new Vector3(0,target.height,0).sub(camera.position).normalize())<1e-10);
+    const eye=camera.position.clone().add(new Vector3(target.lon*111195,0,0));
+    return {eye,aim};
+  };
+  const crossing=render(3.5),departure=render(5),initial=render(0);
+  assert.ok(initial.eye.distanceTo(crossing.eye)<1e-6&&initial.eye.distanceTo(departure.eye)<1e-6);
+  assert.ok(initial.aim.distanceTo(departure.aim)>.5);
+  assert.deepEqual(render(3.5),crossing);
 });
 const unit=(id:string,lon:number,heading:number)=>({actor_id:id,kind:1,position:{latitude_deg:4,longitude_deg:lon},tactical_state:{heading_deg:heading}});
 const contact=(id:string,location_kind:number,identification:number)=>({track_id:id,affiliation:3,location_kind,position_estimate:{latitude_deg:4,longitude_deg:6},details:{identification,track_state:1,reported_type:'surface'}});

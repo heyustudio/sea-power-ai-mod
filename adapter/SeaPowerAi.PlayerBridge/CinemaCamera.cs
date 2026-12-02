@@ -21,6 +21,7 @@ internal sealed class CinemaCamera
     private readonly CinemaPan pan;
     private static readonly AccessTools.FieldRef<RenderPosition,bool> moving=AccessTools.FieldRefAccess<RenderPosition,bool>("_isMovingToTarget");
     private static readonly AccessTools.FieldRef<WeaponBase,GeoPosition> launchFix=AccessTools.FieldRefAccess<WeaponBase,GeoPosition>("_launchPosition");
+    private static readonly AccessTools.FieldRef<FlybyCamera,float> flybyVerticalMotion=AccessTools.FieldRefAccess<FlybyCamera,float>("_upDownMovement");
     private readonly Dictionary<string,(WeaponBase Shot,ObjectBase Launcher,Vector3 Local,Vector3 LocalDirection,float At,double Sim)> departures=new Dictionary<string,(WeaponBase,ObjectBase,Vector3,Vector3,float,double)>();
     private Vector3 mountOffset,cutFocus;private float bombTilt,lookbackPitch,pairSpan;private string backlitFallback="wide";
     private readonly CinemaFormationCamera groupCamera=new CinemaFormationCamera();
@@ -28,8 +29,6 @@ internal sealed class CinemaCamera
     private bool flybyPassed;private float refuelRange,lightBearing,nextBacklight;private long sceneId=-1;
     private readonly Dictionary<string,Vessel> wrecks=new Dictionary<string,Vessel>();
     private float nextListCheck;private readonly HashSet<string> listed=new HashSet<string>();private readonly List<string> goneHulls=new List<string>();
-    private CinemaFraming.FlybyHead flybyHead;
-    private Quaternion flybyView;private int flybyFrame=-1;
     private readonly CinemaEyeMotion eyeMotion=new CinemaEyeMotion();private CinemaBrake brake;
     private readonly CinemaOutcomeCamera outcome;private readonly Action<string,string,string> outcomeCue;private readonly Action<bool> witnessReceipt;
     private readonly Dictionary<ObjectBase,(Vector3 Local,float At)> firing=new Dictionary<ObjectBase,(Vector3,float)>();
@@ -41,14 +40,19 @@ internal sealed class CinemaCamera
     private readonly Queue<(string Reason,string Subject,string Other,double At,float Wall)> detail=new Queue<(string,string,string,double,float)>();
     private readonly Dictionary<string,float> recentDetail=new Dictionary<string,float>();
     private Dictionary<string,(bool Surface,bool Mast)> subs=new Dictionary<string,(bool,bool)>();
-    public CinemaCamera(CinemaLink link,NativePlayerObservationSource source,NativeBattlefieldTelemetry telemetry){this.link=link;this.source=source;this.telemetry=telemetry;native=new CinemaNativeCues(source,this);input=new CinemaCameraInput(()=>Release(true),lens,FinishFlyby);outcome=new CinemaOutcomeCamera(eyeMotion);pan=new CinemaPan(Rendered,TrackFlybyView);outcomeCue=Detail;witnessReceipt=ReportWitness;}
+    public CinemaCamera(CinemaLink link,NativePlayerObservationSource source,NativeBattlefieldTelemetry telemetry){this.link=link;this.source=source;this.telemetry=telemetry;native=new CinemaNativeCues(source,this);input=new CinemaCameraInput(()=>Release(true),lens,SkipFlybyPlacement);outcome=new CinemaOutcomeCamera(eyeMotion);pan=new CinemaPan(Rendered);outcomeCue=Detail;witnessReceipt=ReportWitness;}
     private void Rendered(Camera camera){
         if(!held||reportedLost||subject==null||outcome.Shooting||GameTime.IsPaused()||framingOwner?.IsRenderingPaused==true||
             Globals._mainGameViewModel?.RollingReplayActive==true||!eyeMotion.Observe(camera))return;
         if(subject is Aircraft){airEyeSubject=target;airMark=subject.getUnityPosition();}
     }
     private void ResetEye(){eyeMotion.Reset();brake=default;airEyeSubject="";lostAirView=false;}
-    private bool FinishFlyby(){if(!held||move!="pass"||reportedLost)return false;flybyPassed=true;return true;}
+    private bool SkipFlybyPlacement(){
+        if(!held||reportedLost)return false;
+        if(move=="fly-by")return true; // Keep the composed eye through the departure.
+        if(move!="pass")return false;
+        flybyPassed=true;return true;
+    }
     public bool AcceptsDetails=>held&&link.Latest?.On==true;
     public string RecordDeparture(WeaponBase shot,ObjectBase launcher,string actor,string kind){
         outcome.Released(shot);
@@ -200,7 +204,6 @@ internal sealed class CinemaCamera
             }
         }
         ApplyPan(cam,subject,t,motionT);
-        if(move=="fly-by"&&cam.CurrentMode==Mode.Free)pan.TrackTripod();
     }
     private void ApplyPan(CameraManager cam,ObjectBase actor,float t,float motionT){
         var offset=PanAt(motionT);
@@ -333,7 +336,7 @@ internal sealed class CinemaCamera
     private void BeginFollow(CameraManager cam,ObjectBase actor){
         var rp=RenderPosition.Instance;
         if(CinemaFraming.IsDeckFollow(move))direction=-1;
-        if(!rp.IsCameraAttachedToTarget&&rp.getSelectedObject()==actor){rp.switchToObject(actor,false,false,false);moving(rp)=false;rp.setGlobalPosition(actor.getGeoPosition(),true);}
+        if(!rp.IsCameraAttachedToTarget&&rp.getSelectedObject()==actor){CinemaEyeMotion.SelectDirectorSubject(cam,rp,actor);moving(rp)=false;rp.setGlobalPosition(actor.getGeoPosition(),true);}
         CinemaEyeMotion.SetDirectorMode(cam,Mode.Follow);
         if(actor is Aircraft&&!wingPair&&(move is "trail" or "tracking"))move="wingman";
         if(actor is Helicopter&&(move is "wide" or "trail" or "tracking"))move="air-profile";
@@ -394,7 +397,7 @@ internal sealed class CinemaCamera
         if(actor==null||actor.IsDestroyed||actor.IsDespawned)return false;
         if(terminal&&(recipe=="torpedo-chase"?actor is not Torpedo:recipe is not ("weapon-chase" or "weapon-chase-reveal")||actor is not Missile))return false;
         if(terminal&&recipe=="weapon-chase-reveal"&&actor is Missile missile&&!outcome.CanReveal(missile))recipe="weapon-chase";
-        rp.switchToObject(actor,false,false,false);
+        CinemaEyeMotion.SelectDirectorSubject(cam,rp,actor);
         var actual=rp.getSelectedObject();if(actual!=actor)return false;
         // switchToObject changes SelectedObject immediately but normally leaves the pivot's
         // move pending for OnUpdate. Finish just that camera move before composing this cut.
@@ -525,30 +528,28 @@ internal sealed class CinemaCamera
         var point=actor.getGeoPosition();float heading=Utils.UnityYawToTrueHeading(TravelYaw(actor),point);
         var vantage=point.GeoOffsetByDistanceOnHeading(frame.Ahead,heading).GeoOffsetByDistanceOnHeading(Math.Abs(frame.Across),heading+(frame.Across<0?-90:90));
         if(vantage.IsInvalid())return false;
-        // Same terrain query as stock FreeCamera, once when placing the camera. Never plant below the surface.
-        float terrain=TerrainUtils.GetHeightAt(vantage,false,false,false);if(float.IsNaN(terrain)||float.IsInfinity(terrain))return false;
+        // Native Flyby won't correct its height if terrain data is missing when we plant it.
+        float terrain=TerrainUtils.GetHeightAt(vantage,false,false,false);
+        if(float.IsNaN(terrain)||float.IsInfinity(terrain)||(air&&terrain==-10000f&&Globals._isTerrainEnabled))return false;
         float floor=Math.Max(0,terrain)+Utils.heightInFeetToUnity(air?150f:28f);
         float sideHeight=air?point.y-Utils.heightInFeetToUnity(65):point.y+Utils.heightInFeetToUnity(27);
         vantage.SetHeightUnity(Math.Max(floor,sideHeight));passLead=frame.LookAhead;passSeconds=(float)(3600*frame.Ahead/(Math.Abs(knots)*rate));
         CinemaEyeMotion.PlaceFree(cam,rp,vantage,true);
-        AimAt(cam,point.GeoOffsetByDistanceOnHeading(passLead,heading).ToUnity()+Vector3.up*actor.getCameraPivotHeight());
-        if(air){flybyHead=default;flybyFrame=-1;flybyView=CameraManager.Main.transform.rotation;}return true;
+        if(air){
+            // Stock Flyby consumes a marked Free-camera position during activation.
+            try{
+                cam.setFlybyCamPosition();
+                cam.setCurrentMode(Mode.Flyby,true,false);
+            }
+            finally{cam.HasSetFlybyCamPosition=false;}
+            flybyVerticalMotion((FlybyCamera)cam.getCurrentCamera())=0; // Discard residual vertical pan from manual Flyby.
+        }else AimAt(cam,point.GeoOffsetByDistanceOnHeading(passLead,heading).ToUnity()+Vector3.up*actor.getCameraPivotHeight());
+        return true;
     }
     private static float TravelYaw(ObjectBase actor)=>actor.getHeading()+(actor.getVelocityInKnots()< -1?180:0);
     private static void Aim(CameraManager cam,Vector3 position,float dt,float yawSpeed){var look=position-cam.getCameraUnityPosition();if(look.sqrMagnitude<.000001f)return;
         var e=Quaternion.LookRotation(look).eulerAngles;var c=cam.getCurrentCamera();float response=yawSpeed>20?.09f:.28f;
         c.rotateXY(CinemaFraming.PanStep(Mathf.DeltaAngle(-c.getCameraPitch(),e.x),dt,response,16),CinemaFraming.PanStep(Mathf.DeltaAngle(c.getCameraHeading(),e.y),dt,response,yawSpeed));}
-    private Quaternion TrackFlybyView(){
-        if(flybyFrame==Time.frameCount||GameTime.IsPaused()||!Filmable(subject))return flybyView;
-        flybyFrame=Time.frameCount;var plane=subject!;var camera=CameraManager.Main;
-        // Both render cameras use one head sample, after the aircraft and floating origin have moved.
-        var ray=plane.transform.position-camera.transform.position;
-        var lead=Quaternion.Euler(0,TravelYaw(plane),0)*Vector3.forward*Utils.heightInMeterToUnity(passLead*1852f);
-        var look=ray+lead+Vector3.up*plane.getCameraPivotHeight();if(look.sqrMagnitude<.000001f)return flybyView;
-        var e=Quaternion.LookRotation(look).eulerAngles;
-        var aim=flybyHead.Track(e.y,Mathf.DeltaAngle(0,e.x),Mathf.Min(.1f,Time.unscaledDeltaTime));
-        return flybyView=Quaternion.Euler(aim.Pitch,aim.Yaw,0);
-    }
     private static void AimAt(CameraManager cam,Vector3 position){
         var look=position-cam.getCameraUnityPosition();if(look.sqrMagnitude<.000001f)return;
         CinemaPan.SetPivotRotation(cam,Quaternion.LookRotation(look));
@@ -638,8 +639,8 @@ internal sealed class CinemaCamera
             if(cam==null||!CameraManager.InstanceExists(false)||CameraManager.Instance!=cam)return;
             // Restore the camera before releasing the guard so the handoff does not select a unit on the plot.
             if(restore&&RenderPosition.InstanceExists(false)){var rp=RenderPosition.Instance;
-                if(saved!=null&&!saved.IsDestroyed&&!saved.IsDespawned)rp.switchToObject(saved,false,false,false);else rp.deselectObjectAndDetachCamera();
-                cam.setCurrentMode(savedMode,true,false);if(!savedAttached){rp.detachCameraFromTarget();rp.setGlobalPosition(savedPosition,false);}
+                if(saved!=null&&!saved.IsDestroyed&&!saved.IsDespawned)CinemaEyeMotion.SelectDirectorSubject(cam,rp,saved);else rp.deselectObjectAndDetachCamera();
+                CinemaEyeMotion.SetDirectorMode(cam,savedMode);if(!savedAttached){rp.detachCameraFromTarget();rp.setGlobalPosition(savedPosition,false);}
                 if(savedDistance>0)cam.setDistanceToPivot(savedDistance);cam.getCurrentCamera().setPivotAngles(savedPitch,savedYaw);
             }
             if(savedSmooth)cam.SetFollowCamSmoothRotation(true);

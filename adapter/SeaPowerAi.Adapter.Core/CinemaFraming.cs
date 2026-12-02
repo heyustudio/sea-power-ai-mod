@@ -8,41 +8,7 @@ public static class CinemaFraming
     private static float Clamp(float v,float min,float max)=>Math.Max(min,Math.Min(max,v));
     private static float Ease(float t){t=Clamp(t,0,1);return t*t*(3-2*t);}
 
-    public const float TelephotoFov=10, AirAimResponse=.025f, AirAimLag=.12f, AirPanResponse=.035f, AirPanSpeed=90, AirPitchSpeed=65, AirPanAcceleration=450;
-    // The tripod carries angular velocity between render frames. Both catching up and
-    // braking use the same speed/acceleration budget; never snap to a departing aircraft.
-    public struct FlybyPan {
-        private float yawRate,pitchRate;
-        public (float Yaw,float Pitch) Step(float yawError,float pitchError,float dt){
-            if(!(dt>0))return default;
-            double d=Math.Sqrt(yawError*yawError+pitchError*pitchError);
-            // Allow a frame of braking distance: v²/(2a) + v*dt/2 <= remaining angle.
-            double brake=2*d/(Math.Sqrt(dt*dt/4+2*d/AirPanAcceleration)+dt/2);
-            double speed=Math.Min(AirPanSpeed,Math.Min(brake,d*(1-Math.Exp(-dt/AirPanResponse))/dt));
-            float y=d>0?(float)(speed*yawError/d):0,p=d>0?Clamp((float)(speed*pitchError/d),-AirPitchSpeed,AirPitchSpeed):0;
-            float dy=y-yawRate,dp=p-pitchRate;double change=Math.Sqrt(dy*dy+dp*dp);
-            float mix=change>0?(float)Math.Min(1,AirPanAcceleration*dt/change):1;
-            yawRate+=dy*mix;pitchRate+=dp*mix;return (yawRate*dt,pitchRate*dt);
-        }
-    }
-    // The tripod owns its angles; never feed rendered shake or the stock pivot back
-    // into the controller. Filter short steps in the sampled aircraft bearing first.
-    public struct FlybyHead {
-        private FlybyPan pan;
-        private bool acquired;
-        private float yaw,pitch,aimYaw,aimPitch;
-        private static float Wrap(float angle)=>(float)(angle-360*Math.Floor((angle+180)/360));
-        public (float Yaw,float Pitch) Track(float targetYaw,float targetPitch,float dt){
-            if(!acquired){acquired=true;yaw=aimYaw=Wrap(targetYaw);pitch=aimPitch=targetPitch;return (yaw,pitch);}
-            if(!(dt>0))return (yaw,pitch);
-            // Filter fine steps without letting the filter itself lag a fast crossing out of frame.
-            float decay=(float)Math.Exp(-dt/AirAimResponse);
-            aimYaw=Wrap(targetYaw-Clamp(Wrap(targetYaw-aimYaw)*decay,-AirAimLag,AirAimLag));
-            aimPitch=targetPitch-Clamp((targetPitch-aimPitch)*decay,-AirAimLag,AirAimLag);
-            var step=pan.Step(Wrap(aimYaw-yaw),aimPitch-pitch,dt);
-            yaw=Wrap(yaw+step.Yaw);pitch+=step.Pitch;return (yaw,pitch);
-        }
-    }
+    public const float TelephotoFov=10;
     public static bool Pass(bool air,float knots,double rate,int side,out (float Ahead,float Across,float LookAhead) frame,float aircraftLengthM=0)
     {
         frame=default;
@@ -52,10 +18,9 @@ public static class CinemaFraming
         float travel=(float)(speed/3600);
         var ahead=Clamp(travel*(air?3.5f:6f),air?.14f:.018f,air?1.6f:.40f);
         var across=air?Clamp(travel*1.3f,.12f,.72f):Clamp(travel*1.75f,.065f,.22f);
-        // A long lens makes lead room expensive. Back the tripod away for larger airframes,
-        // and aim near the fuselage rather than at the open sky ahead of it.
+        // Back the tripod away for larger airframes. Native Flyby aims at the aircraft itself.
         if(air&&aircraftLengthM>0&&aircraftLengthM<=150)across=Math.Max(across,10*aircraftLengthM/1852);
-        var lead=air?Math.Min(across*.022f,travel*.07f):Math.Min(across*.18f,travel*.65f);
+        var lead=air?0:Math.Min(across*.18f,travel*.65f);
         frame=(ahead,(side<0?-1:1)*across,lead);return true;
     }
 
@@ -124,7 +89,7 @@ public static class CinemaFraming
     // X/Y place the pivot in the frame. Along moves the point of interest in subject lengths
     // (+ = bow/nose). The wide chase keeps circling for the lifetime of the shot.
     public static (float X,float Y,float Along,float Cant) ScreenPan(string move,float t,int side,int take){
-        if(!IsFollowComposition(move)&&move is not ("wide" or "sail-by" or "fly-by" or "pass" or "hull-close" or "deck-rake"))return default;
+        if(!IsFollowComposition(move)&&move is not ("wide" or "sail-by" or "pass" or "hull-close" or "deck-rake"))return default;
         int path=take&3;float sweep=2*Ease(t/(12+2*path))-1,sign=side<0?-1:1;
         if(move=="weapon-chase"){
             double phase=(path+.5)*Math.PI/2+((path&2)==0?1:-1)*(t%MotionPeriod)*(2*Math.PI/MotionPeriod);
@@ -144,7 +109,7 @@ public static class CinemaFraming
         if(move=="air-portrait")return (sign*(path==0?.015f+.01f*sweep:.063f+.023f*sweep),-.03f+.018f*(1-sweep*sweep),path==0?0:.04f,0);
         if(IsRefuel(move))return (sign*.02f*sweep,-.018f,0,0);
         if(IsLightShot(move))return (sign*.055f,-.025f,0,0);
-        float scale=move switch{"weapon-pass"=>.27f,"approach-left"=>.45f,"overhead" or "underside"=>.15f,"pair"=>.28f,"fly-by" or "pass"=>.20f,"hull-close" or "deck-rake"=>.31f,"sail-by" or "wide"=>.42f,"bow-escort" or "wingman"=>.53f,"waterline" or "push"=>.70f,_=>1f};
+        float scale=move switch{"weapon-pass"=>.27f,"approach-left"=>.45f,"overhead" or "underside"=>.15f,"pair"=>.28f,"pass"=>.20f,"hull-close" or "deck-rake"=>.31f,"sail-by" or "wide"=>.42f,"bow-escort" or "wingman"=>.53f,"waterline" or "push"=>.70f,_=>1f};
         // Keep a little headroom even while crossing screen centre. Tilt the track diagonally
         // and give the horizon a small, slowly changing cant (degrees), not a roll oscillation.
         float arc=1-sweep*sweep; // Secondary axis bows through the interior of the sweep.

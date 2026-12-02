@@ -12,12 +12,10 @@ internal sealed class CinemaPan
     private Quaternion original,written;
     private bool active;
     private readonly System.Action<Camera> rendered;
-    private readonly System.Func<Quaternion> tripodView;
-    public CinemaPan(System.Action<Camera> rendered,System.Func<Quaternion> tripodView){this.rendered=rendered;this.tripodView=tripodView;}
+    public CinemaPan(System.Action<Camera> rendered){this.rendered=rendered;}
     private (float X,float Y,float Along,float Cant) offset;
     private Vector3 worldAimOverRange;
     private Quaternion? heldView;
-    private bool tripod;
     private Transform? mount;private Vector3 mountPoint,oldPosition,writtenPosition;
     private Quaternion mountView;private bool writingPosition;
     private bool sample;private int misses;private float minSize;private Vector3 centre,extent,span;
@@ -40,16 +38,15 @@ internal sealed class CinemaPan
     }
     public void HoldView(Quaternion rotation){heldView=rotation;}
     public void HoldMount(Transform actor,Vector3 point,Quaternion view){mount=actor;mountPoint=point;mountView=view;}
-    public void TrackTripod(){tripod=true;}
-    public void ClearTrackingView(){mount=null;tripod=false;}
+    public void ClearTrackingView(){mount=null;}
     private void Before(Camera c){
         if((c!=world&&c!=particles)||writing!=null)return;
         if(mount!=null){var tr=c.transform;original=tr.localRotation;oldPosition=tr.localPosition;writingPosition=true;
             tr.SetPositionAndRotation(mount.TransformPoint(mountPoint),mount.rotation*mountView);
             written=tr.localRotation;writtenPosition=tr.localPosition;writing=c;}
-        else if(tripod||heldView.HasValue||offset!=default){
+        else if(heldView.HasValue||offset!=default){
             var tr=c.transform;original=tr.localRotation;
-            if(tripod)tr.rotation=tripodView();else if(heldView is Quaternion rotation)tr.rotation=rotation;
+            if(heldView is Quaternion rotation)tr.rotation=rotation;
             if(!heldView.HasValue&&offset!=default){
                 float tangent=Mathf.Tan(c.fieldOfView*Mathf.Deg2Rad*.5f),aspect=c.aspect;
                 var aim=worldAimOverRange.Equals(Vector3.zero)?Vector3.zero:tr.InverseTransformDirection(worldAimOverRange);
