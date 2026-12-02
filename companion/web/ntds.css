@@ -19,7 +19,7 @@
 .symbol-panel strong{
   display:block;margin:0 0 6px;padding:.15rem .55rem;
   color:var(--plate-ink);text-shadow:var(--deboss-text);
-  font:700 13px/1.15 var(--font-panel);letter-spacing:.1em;text-transform:uppercase;
+  font:600 13px/1.15 var(--font-panel);letter-spacing:.1em;text-transform:uppercase;
 }
 .symbol-panel div{
   display:flex;align-items:center;gap:.45rem;padding:.18rem .55rem;
