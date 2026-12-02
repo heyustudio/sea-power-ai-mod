@@ -2,12 +2,17 @@ import {createMemo,createSignal,For,Show,untrack,type JSX} from 'solid-js';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {Tick01Icon, ArrowRight01Icon, Clock01Icon} from '@hugeicons/core-free-icons';
 import type {ChatLine} from '../shared/chat.ts';
+import {commanderNameColor} from '../shared/commander-colors.ts';
 import type {TimeLabel} from '../shared/mission-clock.ts';
 import type {Row} from '../shared/replay.ts';
 import {eventFact,reviewText,type ChatItem} from './chat-display.ts';
 import {MessageText} from './MessageBody.tsx';
 
-export function ChatRow(props:{label:string;time:string;color?:string;status?:string;issue?:boolean;input?:boolean;
+function CommanderName(props:{name:string;opposing?:boolean}){
+  return <span class="chat-name" style={{'--commander-ink':commanderNameColor(props.name,props.opposing)}}>{props.name}</span>;
+}
+
+export function ChatRow(props:{sender:string;recipient?:string;detail?:string;opposing?:boolean;time:string;status?:string;issue?:boolean;input?:boolean;
   disclosure?:{title?:string;context?:string;open:boolean;onToggle:(button:HTMLButtonElement)=>void};
   current?:boolean;recordOpen?:boolean;rowRef?:(el:HTMLElement)=>void;onTime?:(button:HTMLButtonElement)=>void;children:JSX.Element}){
   const meta=(seek:boolean)=><span class="chat-meta">
@@ -15,9 +20,10 @@ export function ChatRow(props:{label:string;time:string;color?:string;status?:st
         <button type="button" class="chat-timestamp" title="Seek and inspect record" aria-label={`Seek to ${props.time} and inspect record`}
           aria-expanded={props.recordOpen} onClick={e=>props.onTime?.(e.currentTarget)}><time>{props.time}</time></button>
       </Show>
-      <strong>{props.label}</strong><FeedStatus value={props.status}/>
+      <strong><CommanderName name={props.sender} opposing={props.opposing}/><Show when={props.recipient}>{name=><>{' → '}<CommanderName name={name()} opposing={props.opposing}/></>}</Show>
+        <Show when={props.detail}>{detail=>` · ${detail()}`}</Show></strong><FeedStatus value={props.status}/>
     </span>;
-  return <article ref={el=>props.rowRef?.(el)} class="chat-line" style={{'--task-ink':props.color}}
+  return <article ref={el=>props.rowRef?.(el)} class="chat-line"
     classList={{'chat-activity':!!props.disclosure,'chat-issue':props.issue,'chat-input':props.input,'at-playhead':props.current}}
     aria-current={props.current?'time':undefined}>
     <Show when={props.disclosure} fallback={<>{meta(true)}{props.children}</>}>{record=><>
@@ -32,7 +38,7 @@ export function ChatRow(props:{label:string;time:string;color?:string;status?:st
   </article>;
 }
 
-export function ActivityRow<T>(props:{group:NonNullable<ChatItem<T>['group']>;time:string;colors:ReadonlyMap<string,string>;
+export function ActivityRow<T>(props:{group:NonNullable<ChatItem<T>['group']>;time:string;opposing?:boolean;
   current?:boolean;initialOpen?:boolean;onUserToggle?:(open:boolean)=>void;rowRef?:(el:HTMLElement)=>void;children:JSX.Element}){
   const initialOpen=untrack(()=>props.initialOpen??false);
   const [open,setOpen]=createSignal(initialOpen);
@@ -43,7 +49,7 @@ export function ActivityRow<T>(props:{group:NonNullable<ChatItem<T>['group']>;ti
       onClick={()=>props.onUserToggle?.(!details.open)}>
       <span class="chat-meta activity-meta"><time>{props.time}</time><span>
         <For each={[...props.group.names]}>{(name,index)=><>
-          {index()>0?', ':''}<strong style={{color:props.colors.get(name)??(name==='Theater'?'var(--accent)':undefined)}}>{name}</strong>
+          {index()>0?', ':''}<strong><CommanderName name={name} opposing={props.opposing}/></strong>
         </>}</For>
       </span><HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true"/></span>
       <span class="activity-counts"><For each={[...props.group.counts]}>{([label,count],index)=><>

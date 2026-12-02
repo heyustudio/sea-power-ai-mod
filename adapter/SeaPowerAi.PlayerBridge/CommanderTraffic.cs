@@ -200,7 +200,7 @@ internal sealed class CommanderTraffic
         if(!ready)ReleaseComposerFocus();
         composer.Visibility=promptEnabled?Visibility.Visible:Visibility.Collapsed;
         input!.IsEnabled=ready;input.IsReadOnly=Sending;
-        placeholder!.Text=ready?"Message Theater…":"Waiting for Theater…";
+        placeholder!.Text=ready?"Order theater commander...":"Waiting for Theater…";
         placeholder.Visibility=draft.Length==0?Visibility.Visible:Visibility.Collapsed;
         send!.IsEnabled=ready&&!Sending&&!string.IsNullOrWhiteSpace(draft);
         send.ToolTip=Sending?"Sending…":promptError??"Send (Enter)";

@@ -1,8 +1,8 @@
 import {createEffect,createMemo,createSignal,For,Show,onCleanup,onMount} from 'solid-js';
 import type {ChatLine} from '../shared/chat.ts';
-import {chatActorLabel,chatMessage,messageStatus,peerMessageKey,promptKey,receivedPeerText,replyTitle,sentMessageTitle,withoutPeerEchoes} from '../shared/chat.ts';
+import {chatMessage,messageStatus,peerMessageKey,promptAddress,promptKey,receivedPeerText,replyAddress,sentMessageAddress,withoutPeerEchoes} from '../shared/chat.ts';
 import {activityCounts} from '../shared/feed-display.ts';
-import {activity,collapseActivity,taskFeedColors,type ChatItem} from './chat-display.ts';
+import {activity,collapseActivity,type ChatItem} from './chat-display.ts';
 import type {TimeLabel} from '../shared/mission-clock.ts';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {ArrowUp02Icon} from '@hugeicons/core-free-icons';
@@ -13,16 +13,21 @@ import {ActivityRow,ChatRow,ReviewDetails,SentMessage} from './ChatFeed.tsx';
 type FeedRowKey=string|ChatLine;
 type FeedRows={thread:string;items:Map<FeedRowKey,ChatItem<ChatLine>>;latestActivity?:FeedRowKey;incoming:Set<FeedRowKey>};
 
-function LiveRow(props:{line:ChatLine;color?:string;peerText?:string;received?:ChatLine;promptSender?:string;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel}){
+function LiveRow(props:{line:ChatLine;opposing?:boolean;peerText?:string;received?:ChatLine;promptSender?:string;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel}){
   const actorName=()=>props.line.data?.actor_name??props.actorNames.get(props.line.data?.requested?.actor_id??props.line.data?.actor_id);
   const sent=()=>props.line.event==='agent_tool'&&props.line.text==='send_message';
   const [open,setOpen]=createSignal(false),entry=createMemo(()=>sent()?undefined:activity(props.line,actorName()));
-  const label=()=>sent()?sentMessageTitle(props.line)??props.line.thread:props.line.event==='agent_prompt'&&!entry()?`${chatActorLabel(props.line.data?.sender??'Unknown sender')} → ${props.line.thread}`:
-    props.line.event==='agent_reply'||props.line.event==='agent_partial'?replyTitle(props.line.thread,props.promptSender):props.line.thread;
+  const address=createMemo(()=>{
+    const line=props.line;
+    if(sent())return sentMessageAddress(line);
+    if(line.event==='agent_prompt'&&!entry())return promptAddress(line.thread,line.data?.sender);
+    if(line.event==='agent_reply'||line.event==='agent_partial')return replyAddress(line.thread,props.promptSender);
+  });
   const status=()=>{const data=sent()?(props.received?.data??props.line.data):props.line.data;
     return props.line.event==='agent_prompt'||sent()?messageStatus(data,data?.placement,data?.superseded_by):props.line.event==='agent_failure'?'Issue':undefined;};
   const toggle=()=>setOpen(value=>!value);
-  return <ChatRow label={label()} time={props.timeLabel(props.line.simulation_s)} color={props.color} status={status()}
+  return <ChatRow sender={address()?.sender??props.line.thread} recipient={address()?.recipient} opposing={props.opposing}
+    time={props.timeLabel(props.line.simulation_s)} status={status()}
     issue={props.line.event==='agent_failure'} input={props.line.event==='agent_prompt'&&!entry()}
     disclosure={entry()&&{title:entry()?.title,context:entry()?.context,open:open(),onToggle:toggle}}>
     <Show when={entry()} fallback={<Show when={sent()} fallback={<MessageBody message={chatMessage(props.line,props.actorNames)} original={props.line.text}/>}>
@@ -66,7 +71,6 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
     return groups;
   });
   const names=createMemo(()=>[...threads().keys()]);
-  const colors=createMemo(()=>taskFeedColors(names(),props.opposing));
   const lines=createMemo(()=>thread()?threads().get(thread())??[]:
     withoutPeerEchoes(props.lines.filter(line=>line.session===props.session),line=>line.event,peerMessageKey));
   const replying=()=>lines().some(line=>line.event==='agent_partial');
@@ -83,7 +87,7 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
     return {thread:tab,items:new Map(entries),latestActivity,incoming:new Set(newTail.map(([key])=>key))};
   });
   function row(line:()=>ChatLine){
-    return <LiveRow line={line()} timeLabel={props.timeLabel} color={colors().get(line().thread)} peerText={sentText(line())}
+    return <LiveRow line={line()} timeLabel={props.timeLabel} opposing={props.opposing} peerText={sentText(line())}
       received={receivedMessage(line())} promptSender={promptSender(line())} actorNames={props.actorNames}/>;
   }
   function pin(){if(!following())return;viewport.scrollTop=viewport.scrollHeight;pinnedTop=viewport.scrollTop;}
@@ -135,14 +139,14 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
   function showFeed(name:string){setFollowing(true);props.onThread(name);}
   return <section class="live-chat" aria-label="Commander messages">
     <div class="feed-bar">
-      <FeedTabs threads={names()} active={thread()} colors={colors()} onChoose={showFeed}/>
+      <FeedTabs threads={names()} active={thread()} opposing={props.opposing} onChoose={showFeed}/>
     </div>
     <div class="feed-body">
       <div class="feed-scroll" ref={viewport} classList={{following:following()}} onScroll={trackScroll} tabIndex={0} role="region" aria-label={`${thread()||'All'} feed`}>
-        <div class="feed-content" ref={content} classList={{'all-feeds':!thread()}}><Show when={lines().length} fallback={<p class="empty">No messages in this feed yet.</p>}>
+        <div class="feed-content" ref={content}><Show when={lines().length} fallback={<p class="empty">No messages in this feed yet.</p>}>
            <For each={[...rows().items.keys()]}>{key=>{
              const item=()=>rows().items.get(key)!;
-             return <Show when={item().group} fallback={row(()=>item().first)}>{group=><ActivityRow group={group()} time={props.timeLabel(item().first.simulation_s)} colors={colors()}
+              return <Show when={item().group} fallback={row(()=>item().first)}>{group=><ActivityRow group={group()} time={props.timeLabel(item().first.simulation_s)} opposing={props.opposing}
                 initialOpen={expandNewActivity&&(key===rows().latestActivity||rows().incoming.has(key))}
                 onUserToggle={open=>{if(key===rows().latestActivity)expandNewActivity=open;}}>
                <For each={group().records}>{line=>row(()=>line)}</For>
