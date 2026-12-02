@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,open,readFile,readdir,rm,stat,writeFile} from 'node:fs/promises';
+import {mkdtemp,mkdir,open,readFile,readdir,rename,rm,stat,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import { gzipSync, strToU8, zipSync } from 'fflate';
 import { indexTrace, original, promptPlacementAt, snapshotPlot, at, nearest, logEntries, replayOpening } from '../shared/replay.ts';
 import { readAcmi, acmiPlot } from '../shared/acmi.ts';
 import {focusPlots} from '../shared/ownership.ts';
-import {compactRecording,deleteRecording,linkRecordingSides,listRecordings,matchingTacview,recordedTacview,recordedChat} from '../host/replay-files.ts';
+import {compactRecording,deleteRecording,listRecordings,recordedChat} from '../host/replay-files.ts';
+import {recordedTacview,saveReplayMetadata,tacviewBytes} from '../host/tacview-replay.ts';
+import {nativeTacviewFixture} from './fixture-tacview.ts';
 import {mergeChatHistory,peerMessageKey,withoutPeerEchoes,type ChatLine} from '../shared/chat.ts';
 import {unitInventory} from '../shared/unit-inventory.ts';
 import {jammingBadge,trackMarker,trackOverlays} from '../web/track-overlays.ts';
@@ -360,20 +362,13 @@ test('recorded catch-up keeps live-only feed rows before their next shared entry
   assert.deepEqual(mergeChatHistory([a,b,d],[b,c,d,e]),[a,b,c,d,e]);
 });
 
-test('local capture pairs only with a unique overlapping stock Tacview and streams chat separately',async()=>{
-  const root=await mkdtemp(join(tmpdir(),'sea-power-replay-')),logs=join(root,'Sea Power_Data','Logs');
+test('local captures stream chat separately',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'sea-power-replay-'));
   try{
-    await mkdir(logs,{recursive:true});
     const trace=join(root,'trace.jsonl');
     const prompt={event:'agent_prompt',session:'mission',thread:'Theater',simulation_s:0,text:'Test',data:{submission:4,placement:'queued'}} as const;
     await writeFile(trace,[{snapshot_sequence:1,own_units:[]},prompt].map(r=>JSON.stringify(r)+'\n').join(''));
-    const info=await stat(trace),opened=info.birthtimeMs;
-    const acmi=(name:string,delay:number,frame=0)=>writeFile(join(logs,`2026-11-23_tacview_${name}.acmi`),
-      `FileType=text/acmi/tacview\n0,RecordingTime=${new Date(opened-delay).toISOString()}\n0,DataSource=Sea Power fixture\n#${frame.toFixed(2)}\n`);
-    await Promise.all([acmi('1',400_000),acmi('2',100,20),acmi('3',100),acmi('5',100,10.01)]);
-    assert.equal((await matchingTacview(root,opened))?.file,join(logs,'2026-11-23_tacview_3.acmi'));
-    await acmi('4',100,10);
-    assert.equal(await matchingTacview(root,opened),undefined,'a second candidate starting at 10 seconds is also eligible');
+    const info=await stat(trace);
     const fd=await open(trace,'r'),lines=[];
     try{for await(const line of recordedChat(fd,info.size,new AbortController().signal))lines.push(JSON.parse(line));}finally{await fd.close();}
     assert.deepEqual(lines,[prompt]);
@@ -383,7 +378,7 @@ test('local capture pairs only with a unique overlapping stock Tacview and strea
   }finally{await rm(root,{recursive:true,force:true});}
 });
 
-test('recording library groups both sides without guessing ambiguous opening times',async t=>{
+test('recording library groups both sides by the native mission instance',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-replay-names-'));t.after(()=>rm(dir,{recursive:true,force:true}));
   const capture=(seq:number)=>`00000000-0000-0000-0000-${String(seq).padStart(12,'0')}`;
   async function write(seq:number,title:string,role:string,time:number,clock:number){
@@ -394,14 +389,16 @@ test('recording library groups both sides without guessing ambiguous opening tim
   await Promise.all([write(1,'Baltim','player',1,20),write(2,'Opposing side','opponent',1,20),write(3,'Denmark Strait','opponent',2,30),
     write(4,'Opposing side','opponent',1,30),write(5,'','player',3,40)]);
   const groups=async()=>Object.fromEntries((await listRecordings(dir)).map(({id,created,ended,...r})=>[id,r]));
-  assert.deepEqual(await groups(),{[capture(1)]:{title:'Baltim',player:capture(1),opponent:capture(2)},
+  assert.deepEqual(await groups(),{[capture(1)]:{title:'Baltim',player:capture(1)},[capture(2)]:{title:'Untitled recording',opponent:capture(2)},
     [capture(3)]:{title:'Denmark Strait',opponent:capture(3)},[capture(4)]:{title:'Untitled recording',opponent:capture(4)},
     [capture(5)]:{title:'Untitled recording',player:capture(5)}});
   await write(6,'Another mission','player',1,20);
   assert.equal((await groups())[capture(2)].title,'Untitled recording');
-  await linkRecordingSides(dir,capture(1),capture(2));
+  await saveReplayMetadata(dir,capture(1),{mission:capture(10)});
+  await saveReplayMetadata(dir,capture(2),{mission:capture(10)});
   await write(7,'Denmark Strait','player',1,30);
-  await linkRecordingSides(dir,capture(7),capture(3));
+  await saveReplayMetadata(dir,capture(7),{mission:capture(11)});
+  await saveReplayMetadata(dir,capture(3),{mission:capture(11)});
   const linked=await groups();
   assert.equal(linked[capture(1)].opponent,capture(2));assert.equal(linked[capture(2)],undefined);
   assert.equal(linked[capture(7)].opponent,capture(3),'an explicit pair works for an opponent that joined later');
@@ -417,14 +414,14 @@ test('deleting a recording checks the selected sides and removes both traces wit
   const acmi='FileType=text/acmi/tacview\n0,DataSource=Sea Power fixture\n#0.00\n';
   await Promise.all([writeFile(tacview,acmi),...[player,opponent,other].map(id=>writeFile(join(dir,id+'.jsonl'),
     JSON.stringify({event:'companion_session',control_role:id===opponent?'opponent':'player'})+'\n'))]);
-  await linkRecordingSides(dir,player,opponent);
+  await Promise.all([player,opponent].map(id=>saveReplayMetadata(dir,id,{mission:player})));
 
   const selection={id:player,player,opponent};
   const inactive=()=>false;
   assert.equal(await deleteRecording(dir,{id:player,player},inactive),'changed');
   assert.equal(await deleteRecording(dir,{...selection,opponent:other},inactive),'changed');
   assert.equal(await deleteRecording(dir,selection,id=>id===opponent),'active');
-  assert.deepEqual((await readdir(dir)).sort(),[player+'.jsonl',opponent+'.jsonl',opponent+'.player',other+'.jsonl']);
+  assert.deepEqual((await readdir(dir)).sort(),[player+'.jsonl',player+'.mission',opponent+'.jsonl',opponent+'.mission',other+'.jsonl']);
   assert.equal(await deleteRecording(dir,selection,inactive),'deleted');
   assert.equal(await deleteRecording(dir,selection,inactive),'missing');
   assert.deepEqual(await readdir(dir),[other+'.jsonl']);
@@ -434,16 +431,16 @@ test('deleting a recording checks the selected sides and removes both traces wit
 
 test('compaction keeps a seekable transcript, recorded clock and Tacview association without map frames',async t=>{
   const root=await mkdtemp(join(tmpdir(),'sp-replay-transcript-'));t.after(()=>rm(root,{recursive:true,force:true}));
-  const dir=join(root,'matches'),logs=join(root,'Sea Power_Data','Logs'),id='00000000-0000-0000-0000-000000000001';
-  await Promise.all([mkdir(dir),mkdir(logs,{recursive:true})]);
-  const file=join(dir,id+'.jsonl'),acmi=join(logs,'2026-11-29_tacview.acmi');
+  const dir=join(root,'matches'),id='00000000-0000-0000-0000-000000000001';
+  await mkdir(dir);
+  const file=join(dir,id+'.jsonl'),native=await nativeTacviewFixture(root,12);
   const snapshot={snapshot_sequence:1,scene_generation:4,simulation_s:12,own_units:[{actor_id:'A',identity:{display_name:'Lookout'},position:{latitude_deg:3,longitude_deg:8}}],contacts:[],
     mission_clock:{zulu_at_zero_s:20},mission_briefing:{known:true,source:'native_start_orders',text_chunks:['Watch the harbor.']},padding:'x'.repeat(100_000)};
   const reply={event:'agent_reply',thread:'Theater',text:'Watching the harbor.',simulation_s:17};
   const rows=[{event:'companion_session',title:'Harbor',control_role:'player',simulation_s:12},snapshot,reply,{...snapshot,snapshot_sequence:2,simulation_s:60}];
   await writeFile(file,rows.map(row=>JSON.stringify(row)+'\n').join(''));
   const [before]=await listRecordings(dir);
-  await writeFile(acmi,`FileType=text/acmi/tacview\n0,RecordingTime=${new Date(before.created).toISOString()}\n0,DataSource=Sea Power fixture\n#0.07\n`);
+  await saveReplayMetadata(dir,id,{mission:id,file:native.file});
 
   await compactRecording(file,()=>true);
   assert.ok((await stat(file)).size>200_000,'an active writer prevents replacement');
@@ -458,6 +455,73 @@ test('compaction keeps a seekable transcript, recorded clock and Tacview associa
   assert.equal(mark.scene,4);assert.deepEqual(await original(blob,mark),reply);
   assert.deepEqual(replayOpening(trace,undefined,45),{source:'snapshot',scene:4,time:45,start:12});
   assert.deepEqual(replayOpening(trace,0,45,65),{source:'tacview',scene:4,time:45,start:0});
-  const fd=await open(file,'r');
-  try{assert.equal((await recordedTacview(root,fd,(await fd.stat()).birthtimeMs))?.file,acmi);}finally{await fd.close();}
+  const source=await recordedTacview(root,dir,id);assert.ok(source);
+  try{assert.equal(source.size,Buffer.byteLength(native.acmi));}finally{await source.handle.close();}
+});
+
+test('verified Tacview fails closed on same-path reuse, replacement and missing identity',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'sp-tacview-generation-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const dir=join(root,'matches'),[old,late,next]=[crypto.randomUUID(),crypto.randomUUID(),crypto.randomUUID()];
+  const native=await nativeTacviewFixture(root);await mkdir(dir);
+  const at=(id:string)=>recordedTacview(root,dir,id);
+  assert.equal(await at(old),undefined,'a plausible stock name alone never attaches');
+  await saveReplayMetadata(dir,old,{mission:old,file:native.file});
+  await saveReplayMetadata(dir,late,{mission:old});
+  const lateSource=await at(late);assert.ok(lateSource);
+  try{
+    const bytes=[];for await(const chunk of tacviewBytes(lateSource))bytes.push(chunk);
+    assert.equal(Buffer.concat(bytes).toString(),native.acmi);
+  }finally{await lateSource.handle.close();}
+
+  const racing=await at(old);assert.ok(racing);
+  const newer=crypto.randomUUID();
+  try{
+    await writeFile(native.marker,newer); // acknowledged append open precedes new frames
+    await writeFile(native.path,native.acmi.replace('#947.07','#960.01'));
+    const reused=await stat(native.path,{bigint:true});
+    assert.equal(reused.ino,native.info.ino);
+    const stream=tacviewBytes(racing);
+    await assert.rejects(stream.next(),/changed during read/);
+  }finally{await racing.handle.close();}
+  assert.equal(await at(old),undefined,'identical header and inode cannot outlive a new generation');
+  await saveReplayMetadata(dir,next,{mission:next,file:{...native.file,generation:newer}});
+  const opened=await at(next);assert.ok(opened);await opened.handle.close();
+  await writeFile(native.path,native.acmi.replace('00.01Z','00.02Z'));
+  assert.equal(await at(next),undefined,'an in-place rewrite without marker update changes the header bytes');
+  await rename(native.path,native.path+'.old');await writeFile(native.path,native.acmi);
+  assert.equal(await at(next),undefined,'a replacement with identical bytes still has a different file index');
+  await rm(native.path);
+  assert.equal(await at(next),undefined);
+});
+
+test('a late native Tacview download cannot replace a manual attachment',{timeout:5000},async t=>{
+  let downloaded!:(response:Response)=>void,transcriptOpened!:()=>void,openFailed!:(reason:Error)=>void;
+  const nativeDownload=new Promise<Response>(resolve=>{downloaded=resolve;});
+  const opened=new Promise<void>((resolve,reject)=>{transcriptOpened=resolve;openFailed=reject;});
+  const messages:Row[]=[];
+  const worker={
+    onmessage:(_: {data:Row})=>Promise.resolve(),
+    postMessage(message:Row){
+      messages.push(message);
+      if(message.type==='opened')transcriptOpened();
+      if(message.type==='error')openFailed(Error(message.message));
+    },
+  };
+  const self=Object.getOwnPropertyDescriptor(globalThis,'self');
+  Object.defineProperty(globalThis,'self',{value:worker,configurable:true});
+  t.after(()=>{if(self)Object.defineProperty(globalThis,'self',self);else Reflect.deleteProperty(globalThis,'self');});
+  t.mock.method(globalThis,'fetch',(path:string)=>{
+    assert.equal(path,'/api/matches/player/tacview');return nativeDownload;
+  });
+  await import('../web/replay.worker.ts');
+  const trace=new Blob(['{"event":"agent_reply","simulation_s":0,"thread":"Theater","text":"Ready."}\n']);
+  const launch=worker.onmessage({data:{type:'open',capture:'player',tacviewCaptures:['player'],trace}});
+  await opened;
+  const acmi=(name:string)=>`FileType=text/acmi/tacview\n#0\n1,T=1|2,Name=${name},Type=Sea\n`;
+  await worker.onmessage({data:{type:'attach-tacview',file:new Blob([acmi('Manual')])}});
+  downloaded(new Response(acmi('Native')));
+  await launch;
+  await worker.onmessage({data:{type:'seek',id:1,scene:0,time:0,source:'tacview'}});
+  assert.deepEqual(messages.map(m=>m.type),['opened','attached-tacview','frame']);
+  assert.equal(messages.at(-1)?.rows[0].label,'Manual');
 });

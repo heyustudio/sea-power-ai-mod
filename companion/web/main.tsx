@@ -325,7 +325,7 @@ function Workspace(props:{onStop:()=>void}){
       const saved=group?{id:group.id,created:group.created,title:group.title,acmi:d.file,capture:true}:{...m,acmi:d.file};
       setLibrary(list=>[...list.filter(entry=>entry.id!==saved.id),saved].sort((a,b)=>b.created-a.created));
       void saveMatch(saved).catch(()=>{if(worker===next)setNotice('Tacview is open; browser storage could not retain the imported file.');});
-      setTacviewClock(d.tacviewClock);setCounts([counts()[0],d.acmiCount]);setStart(Math.min(start(),d.start));setEnd(Math.max(end(),d.end));setSource('tacview');setObject('');setAttachingTacview(false);setNotice('');
+       setTacviewClock(d.tacviewClock);setCounts([counts()[0],d.acmiCount]);setStart(Math.min(start(),d.start));setEnd(Math.max(end(),d.end));setSource('tacview');setObject('');setAttachingTacview(false);setFindingTacview(false);setNotice('');
     }else if(d.type==='attach-error'){setAttachingTacview(false);setNotice(d.message);
     }else if(d.type==='frame'&&id===d.id)setReplayFrame(d);else if(d.type==='detail'&&selected()?.offset===d.offset)batch(()=>{setDetail(d.row);setOrderRecords(d.updates);});else if(d.type==='error')setNotice(d.message);};
     next.postMessage({type:'open',trace:m.trace,acmi,logs:m.logs,capture:m.capture?m.id:undefined,tacviewCaptures,resumeAt,side});

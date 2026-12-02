@@ -22,7 +22,8 @@ import {catalog} from './catalog.ts';
 import {freezeProfiles} from './match-files.ts';
 import {openTheater,type ChatLine} from './theater.ts';
 import {ReplacementError} from './message-inbox.ts';
-import {chatRange,compactRecording,deleteRecording,linkRecordingSides,listRecordings,recordedTacview,recordedChat} from './replay-files.ts';
+import {chatRange,compactRecording,deleteRecording,listRecordings,recordedChat} from './replay-files.ts';
+import {captureId,recordedTacview,tacviewBytes} from './tacview-replay.ts';
 import {estimatedContactMotions} from '../shared/contact-motion.ts';
 import {SnapshotLossHistory} from '../shared/snapshot-losses.ts';
 import {companionHealth,companionHealthPath,defaultCompanionPort,developmentRoot,dispatchDesktop,hasBridge,isDevelopmentGame} from './desktop-launch.ts';
@@ -124,18 +125,7 @@ live.on('snapshot',()=>{startAgent(true);});
 return {startAgent,get current(){return matchId?matchProfiles:undefined;},get matchId(){return matchId;},get agent(){return agent;},close(){startup?.abort();const old=agent;agent=undefined;return previousClose.then(()=>old).then(x=>x?.close()).catch(()=>{});}};
 }
 const playerCommander=commanderFor(live,'player'),opponentCommander=commanderFor(opposing,'opponent');
-let linkedOpponent:string|undefined;
-function linkReplayPair(){
-  const player=live.state.session,opponent=opposing.state.session,a=live.snapshot,b=opposing.snapshot;
-  if(!player||!opponent||opponent===linkedOpponent||!a||!b||!live.presentationDirectory||
-    join(live.presentationDirectory,'opponent')!==opposing.presentationDirectory||live.state.scenarioToken!==opposing.state.scenarioToken)return;
-  const clock=a.mission_clock?.zulu_at_zero_s,spread=Math.max(3,2*Math.max(a.simulation_rate,b.simulation_rate));
-  if(!Number.isFinite(clock)||clock!==b.mission_clock?.zulu_at_zero_s||Math.abs(a.simulation_s-b.simulation_s)>spread||
-    Math.abs((live.state.capturedAt??0)-(opposing.state.capturedAt??0))>2000)return;
-  linkedOpponent=opponent;
-  void linkRecordingSides(matches,player,opponent).catch(()=>{if(linkedOpponent===opponent)linkedOpponent=undefined;});
-}
-live.on('snapshot',linkReplayPair);opposing.on('snapshot',linkReplayPair);
+opposing.on('recordings',()=>live.emit('recordings'));
 function displayLosses(side:LiveSession){
   const history=new SnapshotLossHistory();let session:string|undefined;
   // Keep the side's map evidence even when no browser is listening.
@@ -447,6 +437,7 @@ const listener=createServer(async(req,res)=>{
     }
     if(req.method==='GET'&&url.pathname==='/api/matches'){json(await listRecordings(matches,recordingActive));return;}
     const replay=/^\/api\/matches\/([\da-f-]{36})(?:\/(tacview|chat))?$/.exec(url.pathname);
+    if(replay&&!captureId.test(replay[1])){res.writeHead(404).end();return;}
     if(req.method==='DELETE'&&replay&&!replay[2]){
       if(req.headers.origin!==`http://${host}`){res.writeHead(403).end();return;}
       const selection={id:replay[1],player:url.searchParams.get('player')??undefined,opponent:url.searchParams.get('opponent')??undefined};
@@ -474,13 +465,19 @@ const listener=createServer(async(req,res)=>{
           if(start===end){res.end();return;}
           await pipeline(recordedChat(trace,end,abort.signal,start),res).catch(()=>res.destroy());return;
         }
-        const tacview=replay[2]==='tacview';
-        const source=tacview?await recordedTacview(game,trace,info.birthtimeMs):undefined;
-        const size=tacview?source?.size:info.size;
-        if(!size||res.destroyed){res.writeHead(404).end();return;}
-        res.writeHead(200,{'Content-Type':tacview?'application/octet-stream':'application/x-ndjson','Content-Length':size,'Cache-Control':'no-store'});
-        const stream=source?createReadStream(source.file,{end:size-1}):trace.createReadStream({start:0,end:size-1,autoClose:false});
-        await pipeline(stream,res).catch(()=>res.destroy());return;
+        if(replay[2]==='tacview'){
+          const source=await recordedTacview(game,matches,replay[1]);
+          if(!source){res.writeHead(404).end();return;}
+          try{
+            if(res.destroyed)return;
+            res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':source.size,'Cache-Control':'no-store'});
+            await pipeline(tacviewBytes(source),res).catch(()=>res.destroy());
+          }finally{await source.handle.close();}
+          return;
+        }
+        if(!info.size||res.destroyed){res.writeHead(404).end();return;}
+        res.writeHead(200,{'Content-Type':'application/x-ndjson','Content-Length':info.size,'Cache-Control':'no-store'});
+        await pipeline(trace.createReadStream({start:0,end:info.size-1,autoClose:false}),res).catch(()=>res.destroy());return;
       }finally{await trace.close();}
     }
     if(url.pathname==='/api/settings'&&req.method==='GET'){json({playEnabled:live.playEnabled,autoExitOnCompletion:live.autoExitOnCompletion,saveSnapshots,canLaunchGame:!workshop&&await isDevelopmentGame(game)});return;}

@@ -1,16 +1,13 @@
-import {open,readdir,lstat,writeFile,readFile,rm,type FileHandle} from 'node:fs/promises';
+import {open,readdir,rm,type FileHandle} from 'node:fs/promises';
 import {createReadStream,createWriteStream,lstatSync,renameSync,unlinkSync} from 'node:fs';
 import {createInterface} from 'node:readline';
 import {join} from 'node:path';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import type {Row,SavedRecording} from '../shared/replay.ts';
+import {captureId,recordedMission} from './tacview-replay.ts';
 
-const stockName=/^\d{4}-\d{2}-\d{2}_tacview(?:_\d+)?\.acmi$/i;
-const maxOpeningDelayMs=180_000;
-const maxStockFirstFrameS=10;
-const captureId=/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
-type CaptureOpening={id:string;created:number;ended:number;title?:string;opponent:boolean;opened?:number;clock?:number;linkedPlayer?:string};
+type CaptureOpening={id:string;created:number;ended:number;title?:string;opponent:boolean;mission?:string};
 
 async function openingRows(fd:FileHandle){
   const buffer=Buffer.alloc(64*1024),{bytesRead}=await fd.read(buffer,0,buffer.length,0);
@@ -23,12 +20,6 @@ async function openingRows(fd:FileHandle){
 
 function recordingStart(first:Row|undefined,birthtime:number,mtime:number):number{
   return (first?.event==='replay_archive'||first?.event==='companion_session')&&Number.isFinite(first.created_ms)&&first.created_ms>0&&first.created_ms<=8.64e15?first.created_ms:birthtime||mtime;
-}
-
-/** Record an observed pairing without rewriting either capture. */
-export async function linkRecordingSides(dir:string,player:string,opponent:string){
-  if(player===opponent||!captureId.test(player)||!captureId.test(opponent))return;
-  await writeFile(join(dir,opponent+'.player'),player+'\n',{flag:'wx',mode:0o600}).catch(e=>{if(e.code!=='EEXIST')throw e;});
 }
 
 /** Index only the beginning of each capture; the full recording may be gigabytes. */
@@ -45,29 +36,24 @@ export async function listRecordings(dir:string,isRecording:(id:string)=>boolean
         if(row.event==='companion_session'||row.event==='companion_reattach'){
           capture.opponent=row.control_role==='opponent'||row.title==='Opposing side';
           if(typeof row.title==='string'&&row.title.trim()&&row.title!=='Opposing side')capture.title=row.title.trim().slice(0,200);
-          if(Number.isFinite(row.simulation_s))capture.opened=row.simulation_s;
         }
-        if(row.event==='replay_context'||Number.isFinite(row.snapshot_sequence)){
-          if(Number.isFinite(row.mission_clock?.zulu_at_zero_s))capture.clock=row.mission_clock.zulu_at_zero_s;
-          break;
-        }
+        if(row.event==='replay_context'||Number.isFinite(row.snapshot_sequence))break;
       }
-      if(capture.opponent){
-        const path=join(dir,capture.id+'.player'),link=await lstat(path).catch(()=>undefined);
-        if(link?.isFile()&&link.size<=40){const peer=await readFile(path,'utf8').catch(()=>undefined);if(peer&&captureId.test(peer.trim()))capture.linkedPlayer=peer.trim();}
-      }
+      capture.mission=await recordedMission(dir,capture.id);
       return capture;
     }catch{return undefined;}
   }))).filter((r):r is CaptureOpening=>!!r);
   const players=captures.filter(c=>!c.opponent),opponents=captures.filter(c=>c.opponent);
   const groups=new Map(players.map(c=>[c.id,{id:c.id,created:c.created,ended:c.ended,title:c.title??'Untitled recording',player:c.id} as SavedRecording]));
-  const legacyMatch=(p:CaptureOpening,o:CaptureOpening)=>p.clock!==undefined&&p.opened!==undefined&&p.clock===o.clock&&p.opened===o.opened&&
-    Math.abs(p.created-o.created)<2000&&(!p.title||!o.title||p.title===o.title);
-  for(const c of [...opponents.filter(o=>o.linkedPlayer),...opponents.filter(o=>!o.linkedPlayer)]){
-    const candidates=c.linkedPlayer?[]:players.filter(p=>legacyMatch(p,c));
-    const legacy=candidates.length===1&&opponents.filter(o=>!o.linkedPlayer&&legacyMatch(candidates[0],o)).length===1?candidates[0].id:undefined;
-    const group=groups.get(c.linkedPlayer??legacy??'');
-    if(group&&!group.opponent){group.opponent=c.id;group.created=Math.min(group.created,c.created);group.ended=Math.max(group.ended??0,c.ended);if(group.title==='Untitled recording'&&c.title)group.title=c.title;}
+  const playerMissions=new Map<string,string|undefined>(),opponentMissions=new Map<string,string|undefined>();
+  for(const c of captures)if(c.mission){
+    const side=c.opponent?opponentMissions:playerMissions;
+    side.set(c.mission,side.has(c.mission)?undefined:c.id);
+  }
+  for(const c of opponents){
+    const player=c.mission&&opponentMissions.get(c.mission)===c.id?playerMissions.get(c.mission):undefined;
+    const group=player?groups.get(player):undefined;
+    if(group){group.opponent=c.id;group.created=Math.min(group.created,c.created);group.ended=Math.max(group.ended??0,c.ended);if(group.title==='Untitled recording'&&c.title)group.title=c.title;}
     else groups.set(c.id,{id:c.id,created:c.created,ended:c.ended,title:c.title??'Untitled recording',opponent:c.id});
   }
   for(const group of groups.values())if((group.player&&isRecording(group.player))||(group.opponent&&isRecording(group.opponent)))delete group.ended;
@@ -87,10 +73,8 @@ export async function deleteRecording(dir:string,selection:RecordingSelection,is
   // so the group keeps its library ID if removing the player trace fails.
   for(const side of sides){
     unlinkSync(join(dir,side+'.jsonl'));
-    if(side===group.opponent){
-      try{unlinkSync(join(dir,side+'.player'));}
-      catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
-    }
+    try{unlinkSync(join(dir,side+'.mission'));}
+    catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
   }
   return 'deleted';
 }
@@ -139,40 +123,6 @@ export async function compactRecording(file:string,isRecording:()=>boolean){
     const current=lstatSync(file,{throwIfNoEntry:false});
     if(!isRecording()&&current?.ino===info.ino&&current.dev===info.dev&&current.size===info.size&&current.mtimeMs===info.mtimeMs)renameSync(temp,file);
   }finally{await fd.close();await rm(temp,{force:true});}
-}
-
-export async function recordedTacview(game:string,fd:FileHandle,birthtime:number){
-  const [first]=await openingRows(fd);
-  return matchingTacview(game,recordingStart(first,birthtime,0));
-}
-
-/** Captures don't record an association. Only pair a unique stock recording whose
- * header and write window overlap the opening of this capture. Never use suffix order. */
-export async function matchingTacview(game:string,captureOpened:number){
-  if(!Number.isFinite(captureOpened)||captureOpened<=0)return;
-  const dir=join(game,'Sea Power_Data','Logs');let entries;
-  try{entries=await readdir(dir,{withFileTypes:true});}catch{return;}
-  let match:{file:string;size:number}|undefined;
-  for(const e of entries){
-    if(!e.isFile()||!stockName.test(e.name))continue;
-    const file=join(dir,e.name);
-    try{
-      const info=await lstat(file);if(!info.isFile()||info.mtimeMs<captureOpened||
-        info.birthtimeMs>captureOpened+2000||info.birthtimeMs>0&&info.birthtimeMs<captureOpened-maxOpeningDelayMs)continue;
-      const fd=await open(file,'r');let header:string;
-      try{const buffer=Buffer.alloc(2048);const {bytesRead}=await fd.read(buffer);header=buffer.toString('utf8',0,bytesRead);}finally{await fd.close();}
-      if(!/^\uFEFF?FileType=text\/acmi\/tacview\r?$/i.test(header.split('\n',1)[0]))continue;
-      if(!/^0,DataSource=Sea Power\b/im.test(header))continue;
-      // Sea Power can emit its first frame just after simulation time zero.
-      const firstFrame=/^#([^\r\n]*)/m.exec(header)?.[1]??'';
-      if(!/^\d+(?:\.\d+)?$/.test(firstFrame)||Number(firstFrame)>maxStockFirstFrameS)continue;
-      const recorded=Date.parse(/^0,RecordingTime=([^\r\n]+)/im.exec(header)?.[1]??'');
-      if(!Number.isFinite(recorded)||recorded>captureOpened+2000||recorded<captureOpened-maxOpeningDelayMs)continue;
-      if(match)return; // Ambiguous: leave import available instead of guessing.
-      match={file,size:info.size};
-    }catch{/* A missing recording does not prevent opening the trace. */}
-  }
-  return match;
 }
 
 /** Byte cursors cover complete JSONL records; an append in progress belongs to the next read. */
