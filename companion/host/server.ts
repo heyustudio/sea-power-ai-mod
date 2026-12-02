@@ -69,7 +69,7 @@ let saveSnapshots=false,preferOpponent=false;
 try{const saved=JSON.parse(await readFile(playPath,'utf8'));live.playEnabled=saved?.enabled===true;live.autoExitOnCompletion=saved?.autoExitOnCompletion===true;saveSnapshots=saved?.saveSnapshots===true;
   if(nativeMenu&&typeof saved?.master==='boolean')captureEnabled=saved.master;preferOpponent=saved?.opponent===true;}
 catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')live.playEnabled=!workshop;else{saveSnapshots=true;console.warn('Could not read saved play mode; live AI is disabled and snapshots will be kept.');}}
-const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.geojson':'application/geo+json','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2'};
+const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.geojson':'application/geo+json','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.woff2':'font/woff2'};
 const playMode=(side=live)=>({enabled:side.playEnabled,epoch:side.playEpoch});
 let preferPlayer=live.playEnabled,playWrites=Promise.resolve();
 let replayDeletes=Promise.resolve();

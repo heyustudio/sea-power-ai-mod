@@ -15,10 +15,10 @@ const graticule:GeoJSON.MultiLineString={type:'MultiLineString',coordinates:[
 export function chart(container:HTMLElement,select:(id:string)=>void) {
   const map=new maplibregl.Map({container,center:[135,15],zoom:3,trackResize:false,attributionControl:false,style:{version:8,sources:{
     world:{type:'geojson',data:'/charts/world.geojson'},grid:{type:'geojson',data:graticule},lines:{type:'geojson',data:empty()}},layers:[
-    {id:'water',type:'background',paint:{'background-color':'#1b2024'}},
-    ...([['slope','#0e1114'],['deep','#000000'],['land','#303338']] as const).map(([band,color])=>({id:band,type:'fill' as const,source:'world',filter:['==',['get','band'],band] as maplibregl.FilterSpecification,paint:{'fill-color':color}})),
-    {id:'graticule',type:'line',source:'grid',paint:{'line-color':'#70767c','line-width':1,'line-opacity':.28}},
-    {id:'coast',type:'line',source:'world',filter:['==',['get','band'],'land'],paint:{'line-color':'#888e94','line-width':1}},
+    {id:'water',type:'background',paint:{'background-color':'#0f2247'}},
+    ...([['slope','#091633'],['deep','#050d22'],['land','#1c2d2d']] as const).map(([band,color])=>({id:band,type:'fill' as const,source:'world',filter:['==',['get','band'],band] as maplibregl.FilterSpecification,paint:{'fill-color':color}})),
+    {id:'graticule',type:'line',source:'grid',paint:{'line-color':'#4b86c9','line-width':1,'line-opacity':.32}},
+    {id:'coast',type:'line',source:'world',filter:['==',['get','band'],'land'],paint:{'line-color':'#44aa77','line-width':1.15}},
     {id:'routes',type:'line',source:'lines',filter:['!=',['get','kind'],'uncertainty'],paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':['match',['get','kind'],'bearing',1.2,0.5],'line-dasharray':[4,3]}},
     {id:'uncertainty',type:'line',source:'lines',filter:['==',['get','kind'],'uncertainty'],layout:{'line-cap':'round'},paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':0.5,'line-dasharray':[0,6]}}
   ]}});

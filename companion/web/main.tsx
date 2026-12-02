@@ -386,8 +386,8 @@ function Workspace(props:{onStop:()=>void}){
   return <main style={{'--player-ink':sideColors.player,'--opponent-ink':sideColors.opponent}} classList={{'map-fullscreen':mapFull(),'opponent-view':activeSide()==='opponent'}}><header class="topbar"><strong class="app-brand"><i class="app-icon" aria-hidden="true"/><span>SEA POWER COMMANDER</span></strong>
     <nav aria-label="Workspace"><For each={pages}>{([key,label])=><button aria-current={page()===key?'page':undefined} classList={{active:page()===key}} onClick={()=>navigate(key)}>{label}</button>}</For></nav>
     <div class="topbar-actions">
-      <Show when={showSetup()&&browsingScenarios()&&!chooseBeforeGame()}><button type="button" class="label-button live-return"
-        aria-label="Return to live feed" title="Return to live feed" onClick={()=>setBrowsingScenarios(false)}><HugeiconsIcon icon={ArrowLeft02Icon} aria-hidden="true"/><span>Return to live feed</span></button></Show>
+      <Show when={showSetup()&&browsingScenarios()&&!chooseBeforeGame()}><button type="button" class="live-return"
+        aria-label="Return to live feed" title="Return to live feed" onClick={()=>setBrowsingScenarios(false)}>Return to live feed</button></Show>
       <Show when={page()==='live'&&!showSetup()}>
       <Show when={viewSnapshot()}>{n=><div class="session-clock"><ClockButton text={liveTime(n().simulation_s)} mode={liveMode()} modes={liveModes()} onChange={changeClock}/><span>{Number(n().simulation_rate.toFixed(2))}×</span></div>}</Show>
        <span class="phase" role="status" classList={{'phase-live':!streamDown()&&live().phase==='live','phase-held':streamDown()||['paused','disconnected'].includes(live().phase)}}>{streamIssue()||(reconnecting()&&disconnected()?'Reconnecting':phaseLabel[live().phase])}</span></Show>
@@ -415,7 +415,7 @@ function Workspace(props:{onStop:()=>void}){
     <Show when={showSetup()} fallback={<>
      <section class="session-bar" aria-label="Game session">
           <div class="session-heading">
-               <div class="mission-title"><Show when={hasScenarioLauncher()}><IconButton label="Back to scenario selection" onClick={()=>{setMapFull(false);setBrowsingScenarios(true);}}><HugeiconsIcon icon={ArrowLeft01Icon} aria-hidden="true"/></IconButton></Show><h1 title={liveTitle()}>{liveTitle()}</h1></div>
+               <div class="mission-title"><Show when={hasScenarioLauncher()}><IconButton label="Back to scenario selection" onClick={()=>{setMapFull(false);setBrowsingScenarios(true);}}><HugeiconsIcon icon={ArrowLeft02Icon} aria-hidden="true"/></IconButton></Show><h1 title={liveTitle()}>{liveTitle()}</h1></div>
              <SideTabs opposing={viewOpponent()} onChoose={viewOpponent()||opponent().briefing||opponentSnapshot()?chooseSide:undefined}/>
           </div>
            <div class="session-controls">
@@ -458,11 +458,13 @@ function Workspace(props:{onStop:()=>void}){
     <Show when={page()!=='live'&&!(page()==='replays'&&match())}><div class="scroll" classList={{'reference-scroll':referencePage()}}>
    {development&&<Show when={page()==='catalog'}><ActionCatalog/></Show>}
     <Show when={page()==='replays'&&!match()}><header class="library-heading"><h1>Replay library</h1><button type="button" class="label-button" onClick={()=>fileInput.click()}><HugeiconsIcon icon={FileUploadIcon} aria-hidden="true"/>Import recording…</button></header>
-       <Show when={!recordings.length&&!importedLibrary().length}><p class="empty">No recordings yet. Import a trace or Tacview recording to get started.</p></Show>
+       <Show when={recordings.length||importedLibrary().length} fallback={<p class="empty">No recordings yet. Import a trace or Tacview recording to get started.</p>}>
+       <div class="replay-library"><div class="replay-list">
        <For each={recordings}>{m=><ReplayEntry title={m.title} created={m.created} ended={m.ended} player={m.player} opponent={m.opponent}
          deleting={deletingReplay()===m.id} onOpen={()=>openRecording(m)} onDelete={()=>void removeReplay(m)}/>}</For>
        <For each={importedLibrary()}>{m=><ReplayEntry title={m.title} created={m.created} deleting={deletingReplay()===m.id}
-         onOpen={()=>load(m)} onDelete={()=>void removeReplay(m)}/>}</For></Show>
+         onOpen={()=>load(m)} onDelete={()=>void removeReplay(m)}/>}</For>
+       </div></div></Show></Show>
       <Show when={page()==='commanders'}><CommandersPage sessions={`${live().session??''}:${opponent().session??''}`}/></Show>
     <Show when={notice()}><p class="notice" role="status">{notice()}</p></Show>
     </div></Show></aside></section>
