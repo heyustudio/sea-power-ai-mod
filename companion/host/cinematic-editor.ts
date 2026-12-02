@@ -208,7 +208,7 @@ export class FilmEditor{
     const partner=best.reason==='approach'&&profile==='air'?this.units.get(best.other??'')?.kind===1:best.reason==='launch'&&profile==='surface'?kind==='missile':!!best.other;
     const move=framing(best.reason,profile,Number.isFinite(speed)?Math.abs(speed)*this.rate:undefined,partner,take,this.shown.map(x=>x.move),height);
     if(move==='air-maneuver'&&(!locked||kind!=='missile'))return 'air-release';
-    return isAirMount(move)&&!mounted?(best.reason==='approach'?'air-landing':'departure-right'):move;
+    return isAirMount(move)&&!mounted?(best.reason==='approach'?'air-landing':'departure-quarter'):move;
   }
   private refueling(subject:string,now:number){
     if(this.shot?.reason==='refuel'&&(this.shot.subject===subject||this.shot.other===subject))return true;
@@ -343,7 +343,7 @@ export class FilmEditor{
     this.missing=false;this.cutAt=now;this.nextReview=undefined;this.recent.set(winner.key,now);
     if(this.recent.size>256)this.recent.delete(this.recent.keys().next().value!);
     const related=last&&(last.shot.subject===best.subject||last.shot.other===best.subject||last.shot.subject===best.other);
-    const direction=angle==='departure-right'||angle==='landing-deck'?-1:angle==='approach-left'?1:last?(related?last.shot.direction:-last.shot.direction):1;
+    const direction=angle==='departure-right'||angle==='departure-quarter'||angle==='landing-deck'?-1:angle==='approach-left'?1:last?(related?last.shot.direction:-last.shot.direction):1;
     const id=++this.seq,motion=motionKeys(this.salt,id);
     if(angle==='air-portrait')motion.path=this.portraitTake;
     return this.shot={id,subject:best.subject,reason:best.reason,move:angle,direction,motion,narrative:p.narrative,action:p.action,secondary:p.secondary,...(p.formation?{formation:p.formation}:{}),...(best.other?{other:best.other}:{}),...(best.lossFix?{lossFix:best.lossFix}:{})};

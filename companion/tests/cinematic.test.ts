@@ -66,16 +66,17 @@ test('fresh takeoff uses the right-rear follow; duplicate direct/snapshot observ
   s.battlefield_events=[{sequence:4,kind:'own_aircraft_took_off',actor_id:'air'}];assert.equal(e.observe(s,72),undefined);assert.equal(e.native('air','takeoff',90,4),undefined);
   s.contacts=[contact()];const reveal=e.observe(s,91)!;assert.equal(reveal.reason,'identification');assert.equal(reveal.subject,'track-3');
 });
-test('distinct takeoffs rotate acquired deck-style follow, Flyby and chase views across intervening cuts',()=>{
+test('distinct takeoffs rotate close chase, Flyby, aft mount and telephoto quarter across intervening cuts',()=>{
   for(const hostKind of [1,5]){
     const s=frame(),e=new FilmEditor();s.own_units[0].kind=hostKind;
-    for(let i=0;i<4;i++)s.own_units.push({actor_id:`plane-${i}`,kind:3});
+    for(let i=0;i<5;i++)s.own_units.push({actor_id:`plane-${i}`,kind:3});
     e.applied(e.observe(s,0)!.id,0);
-    const moves=[];for(let i=0;i<4;i++){const now=5+55*i,id=`plane-${i}`;
+    const moves=[];for(let i=0;i<5;i++){const now=5+55*i,id=`plane-${i}`;
       const shot=e.detail(id,'roll','ship',now)!;moves.push(shot.move);assert.deepEqual([shot.subject,shot.other],[id,'ship']);
+      if(shot.move==='departure-quarter')assert.equal(shot.direction,-1);
       assert.ok(e.applied(shot.id,now));assert.ok(!e.applied(shot.id,now+.2));assert.equal(e.native(id,'takeoff',now+1,i+1,'ship'),undefined);
       const gun=e.detail('ship','gunfire','',now+5)!;e.applied(gun.id,now+5);
-    }assert.deepEqual(moves,['departure-right','pass','air-mount-aft','departure-right']);
+    }assert.deepEqual(moves,['departure-right','pass','air-mount-aft','departure-quarter','departure-right']);
   }
 });
 test('a rejected departure does not spend a take and a native fallback does not pin later roll shots',()=>{
@@ -84,14 +85,25 @@ test('a rejected departure does not spend a take and a native fallback does not 
   const b=e.detail('air-b','roll','ship',11)!;assert.equal(b.move,'departure-right');e.applied(b.id,11,'tracking');
   assert.equal(e.detail('air-c','roll','ship',17)?.move,'pass');
 });
+test('compressed takeoffs use the telephoto quarter when the aft mount is ineligible',()=>{
+  const s=frame(),e=new FilmEditor();s.simulation_rate=5;
+  s.own_units.push({actor_id:'air-b',kind:3},{actor_id:'air-c',kind:3},{actor_id:'air-d',kind:3});
+  e.applied(e.observe(s,0)!.id,0);
+  const moves=[];
+  for(const [id,now] of [['air',5],['air-b',60],['air-c',115],['air-d',170]] as const){
+    const shot=e.detail(id,'roll','ship',now)!;moves.push(shot.move);assert.ok(e.applied(shot.id,now));
+    assert.ok(e.applied(e.detail('ship','gunfire','',now+5)!.id,now+5));
+  }
+  assert.deepEqual(moves,['departure-right','pass','departure-quarter','departure-right']);
+});
 test('a takeoff mount uses its short hold only while it is actually on air',()=>{
   for(const failsAtCut of [false,true]){
     const s=frame(),e=new FilmEditor();for(const id of ['air-b','air-c'])s.own_units.push({actor_id:id,kind:3});e.applied(e.observe(s,0)!.id,0);
     for(const [id,now] of [['air',5],['air-b',60]] as const){const shot=e.detail(id,'roll','ship',now)!;assert.ok(e.applied(shot.id,now));
       assert.ok(e.applied(e.detail('ship','gunfire','',now+5)!.id,now+5));}
     const mount=e.detail('air-c','roll','ship',115)!;assert.equal(mount.move,'air-mount-aft');
-    e.applied(mount.id,115,failsAtCut?'departure-right':undefined);assert.equal(e.sceneDeadline,failsAtCut?145:122);
-    if(!failsAtCut){e.reframed(mount.id,'departure-right');assert.equal(e.sceneDeadline,145);}
+    e.applied(mount.id,115,failsAtCut?'departure-quarter':undefined);assert.equal(e.sceneDeadline,failsAtCut?145:122);
+    if(!failsAtCut){e.reframed(mount.id,'departure-quarter');assert.equal(e.sceneDeadline,145);}
   }
 });
 test('quiet shots rotate at 30 seconds from acquisition, deduping across own and hostile classes in plot order',()=>{
