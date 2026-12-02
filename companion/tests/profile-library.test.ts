@@ -4,7 +4,7 @@ import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {profileLibrary} from '../host/profile-library.ts';
 import {freezeProfiles} from '../host/match-files.ts';
-import {assignedProfile as assigned,defaults,findProfile,nextMatchSettings,type Library,type CommanderSide} from '../shared/settings.ts';
+import {assignedProfile as assigned,defaults,findProfile,nextMatchSettings,sameSettings,type Library,type CommanderSide,type NamedProfile} from '../shared/settings.ts';
 import {suggestModel} from '../shared/default-profile.ts';
 function assignedProfile(l:Library,s:CommanderSide){const p=assigned(l,s);assert.ok(p);return p;}
 
@@ -60,6 +60,28 @@ test('apply a custom profile to both sides atomically; deleting it replaces only
   const persisted=(await profileLibrary(dir)).value;
   assert.deepEqual(persisted.assigned,{player:other.id,opponent:other.id});
   assert.equal(findProfile(persisted,profile.id),undefined);
+});
+
+test('versioned profiles load without their retired context preference and save in the current shape',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'commander-profile-context-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const path=join(dir,'profiles.json'),profile={id:crypto.randomUUID(),name:'Existing team',settings:defaults};
+  const saved={version:2,revision:7,assigned:{player:profile.id,opponent:profile.id},profiles:[{...profile,settings:{
+    theater:{...defaults.theater,context:'standard'},subagents:{...defaults.subagents,context:'long'},
+  }}],lite:{player:true,opponent:false}};
+  await writeFile(path,JSON.stringify(saved));
+  const store=await profileLibrary(dir);
+  assert.equal(store.warning,undefined);
+  assert.deepEqual(store.value,{...saved,profiles:[profile]});
+  assert.equal(await readFile(path,'utf8'),JSON.stringify(saved));
+  await store.change({revision:7,profile:{...saved.profiles[0],name:'Renamed team'}});
+  assert.deepEqual(JSON.parse(await readFile(path,'utf8')),{...saved,revision:8,profiles:[{...profile,name:'Renamed team'}]});
+  const configured:NamedProfile={...profile,settings:{...defaults,theater:{...defaults.theater,model:'gemini-4-neon',maxOutputTokens:8192,toolSchema:'original'}}};
+  await store.change({revision:8,profile:configured});
+  const reloaded=(await profileLibrary(dir)).value;
+  assert.deepEqual(assignedProfile(reloaded,'player'),configured);
+  assert.ok(!sameSettings(configured.settings,{...configured.settings,theater:{...configured.settings.theater,toolSchema:'typed'}}));
+  freezeProfiles(dir,'compatibility',nextMatchSettings(reloaded,'player'));
+  assert.deepEqual(freezeProfiles(dir,'compatibility',defaults),{...configured.settings,lite:true});
 });
 
 test('Lite belongs to the side, survives restart and stays frozen with the mission',async t=>{

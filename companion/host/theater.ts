@@ -30,6 +30,7 @@ import {electronicWarfare} from '../shared/electronic-warfare.ts';
 import {commanderReceipt,reportedReceipt} from '../shared/feed-display.ts';
 import {ReportReads,reportToolArgs,reportChangesArgs,scopedReport} from './report-reads.ts';
 import {requestDeadlineMs,withModelDeadline} from './model-deadline.ts';
+import {applyModelCompatibility} from './model-compatibility.ts';
 import {referenceToolArgs} from './reference.ts';
 import {actorId,reportedId,trackId,unitArgs,withInputChecks} from './tool-inputs.ts';
 import {analysisPolicy,liteTheaterPolicy,openingMarker,reviewPrompt,taskPolicy,theaterPolicy} from './commander-prompts.ts';
@@ -70,15 +71,14 @@ function availableActions(u:Row,r:Row,lite:boolean){
     [native?.includes('cease_fire'),'cease_fire'],[leader&&native?.includes('formation_cease_fire'),'formation_cease_fire'],
   ].filter(([available])=>available).map(([,name])=>name as string);
 }
-function workingCompaction(context:Settings[keyof Settings]['context'],window:number){
-  const target=Math.min(window,context==='standard'?272000:window);
-  const reserve=Math.min(16384,Math.floor(target/8));
-  return {reserveTokens:window-target+reserve,backgroundTokens:target-reserve-Math.floor(target*0.8),keepRecentTokens:Math.min(32000,Math.floor(target/4))};
+function workingCompaction(window:number){
+  const reserve=Math.min(16384,Math.floor(window/8));
+  return {reserveTokens:reserve,backgroundTokens:window-reserve-Math.floor(window*0.8),keepRecentTokens:Math.min(32000,Math.floor(window/4))};
 }
 export function roleAgent(settings:Settings,role:keyof Settings,window:number,instructions:string):AgentChange{
   const p=settings[role];
-  return {model:{provider:p.provider,modelId:p.model},thinkingLevel:p.effort==='default'?undefined:p.effort as AgentChange['thinkingLevel'],instructions,
-    compaction:workingCompaction(p.context,window)};
+  return {model:{provider:p.provider,modelId:p.model},thinkingLevel:p.effort==='default'?null:p.effort as AgentChange['thinkingLevel'],instructions,
+    compaction:workingCompaction(window)};
 }
 function missionAreas(areas?:Row){
   if(!areas)return null;
@@ -408,7 +408,10 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const registry=createRegistry();
   const rangeAvailable=live.profile?.native_settings?.some((s:Row)=>s.code==='engagement_range'&&s.known===true&&s.value==='native-hover-v1');
   const readTools=defineExtension({name:'player-read',tools:[inspect,changes,inspectContact,fuelRange,lookupReference,
-    ...(rangeAvailable?[engagementRange]:[]),...(lite?[]:[terrainMap])]});registry.install(readTools);
+    ...(rangeAvailable?[engagementRange]:[]),...(lite?[]:[terrainMap])],hooks:[hook(GenerationTask,{
+      // This extension is shared by every role, including analysis workers restored from an older recording.
+      beforeProviderRequest:({model,payload},api)=>applyModelCompatibility(model,payload,settings[api.conversationId===root.id?'theater':'subagents']),
+    })]});registry.install(readTools);
   const editFormation=defineTool({name:'formation',description:'Inspect or edit one native formation. inspect reads one member’s assigned station, or the leader’s whole formation, without changing orders or the report cursor. change_station edits an eligible ship follower using its reported bearing_frame: heading rotates with the leader; chart stays fixed on the map. reform uses the flight leader’s advertised pattern and spacing choices. native_receipt.formation_route_effects identifies observed removals. Check inspect for the new assignment and on_station. Use plan to maneuver temporarily or return to an assigned station.',parameters:formationToolArgs,replay:'unsafe',execute:async({actor_id,action},api)=>{
     const a={...action,actor_id};
     if(a.op==='inspect')return withLease(async()=>{
@@ -578,7 +581,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const delegation=analysisJobs({
     agent:()=>{
       const profile=role('subagents',analysisPolicy,false);
-      return {...profile,thinkingLevel:profile.thinkingLevel??null,extensions:code?[readTools,code]:[readTools],tools:null,modelTools:null};
+      return {...profile,extensions:code?[readTools,code]:[readTools],tools:null,modelTools:null};
     },
     active:async id=>(await requester(id))!==undefined,
     finished:id=>{cursors.delete(id);reads.forget(id);},

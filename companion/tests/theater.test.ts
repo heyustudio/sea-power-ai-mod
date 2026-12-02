@@ -307,16 +307,19 @@ test('a failed turn drains queued follow-ups and does not stall automatic review
   }finally{release();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 
-test('both commander roles start background compaction at 80% of their working windows',()=>{
-  const window=1_050_000;
-  for(const role of ['theater','subagents'] as const){
-    const policy=roleAgent(defaults,role,window,'').compaction!;
-    assert.equal(window-policy.reserveTokens!-policy.backgroundTokens!,840_000);
-    assert.equal(window-policy.reserveTokens!,1_033_616);
+test('both commander roles start background compaction at 80% of the model window',()=>{
+  for(const [window,threshold,reserve,keepRecent] of [[1_050_000,840_000,16_384,32_000],[8192,6553,1024,2048]]){
+    for(const role of ['theater','subagents'] as const){
+      assert.deepEqual(roleAgent(defaults,role,window,'').compaction,{
+        backgroundTokens:window-reserve-threshold,reserveTokens:reserve,keepRecentTokens:keepRecent,
+      });
+    }
   }
-  const standard=structuredClone(defaults);standard.subagents.context='standard';
-  const policy=roleAgent(standard,'subagents',window,'').compaction!;
-  assert.equal(window-policy.reserveTokens!-policy.backgroundTokens!,217_600);
+});
+
+test('model default explicitly clears a previously saved reasoning effort',()=>{
+  const settings={...defaults,theater:{...defaults.theater,effort:'default'}};
+  assert.equal(roleAgent(settings,'theater',1_050_000,'').thinkingLevel,null);
 });
 
 test('after a failed summarization, local compaction lets the commander recover the live report',{timeout:10000},async()=>{

@@ -7,6 +7,7 @@ import { getSupportedThinkingLevels,type CreateModelsOptions,type Models } from 
 import type {Credential, CredentialStore} from '@earendil-works/pi-ai';
 import {roleName,activeRoles,sideName,type AuthMethod,type CommanderSide,type MatchSettings,type ProviderChoice} from '../shared/settings.ts';
 import {azureSetup} from './azure-setup.ts';
+import {compatibilityChoices} from './model-compatibility.ts';
 
 type ModelsStore=NonNullable<CreateModelsOptions['modelsStore']>;
 type AccountCatalog=Parameters<ModelsStore['write']>[1]&{account?:string};
@@ -102,7 +103,7 @@ export async function providerCatalog(models:Models,hasSavedCredentials:(id:stri
     if(p.auth.oauth)methods.push({type:'oauth',label:p.auth.oauth.loginLabel??`Sign in with ${p.name}`});
     if(p.auth.apiKey?.login)methods.push({type:'api_key',label:`Set up ${p.auth.apiKey.name}`});
     return {id:p.id,name:p.name,configured,saved,methods,dynamic:!!p.refreshModels,models:choices.map(m=>({id:m.id,name:m.name,
-      efforts:m.reasoning?['default',...getSupportedThinkingLevels(m)]:['default']}))};
+      efforts:m.reasoning?['default',...getSupportedThinkingLevels(m)]:['default'],...compatibilityChoices(m)}))};
   }));return rows.filter(p=>p.dynamic||p.models.length||models.getModels(p.id).length).sort((a,b)=>Number(b.configured)-Number(a.configured)||a.name.localeCompare(b.name));
 }
 

@@ -1,6 +1,6 @@
 import {closeSync,existsSync,mkdirSync,openSync,readFileSync,readSync,readdirSync,renameSync,rmSync,statSync,writeFileSync,writeSync} from 'node:fs';
 import {join} from 'node:path';
-import {withReviewDefaults,type MatchSettings} from '../shared/settings.ts';
+import {normalizeSavedSettings,type MatchSettings} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
 
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -13,7 +13,7 @@ export function freezeProfiles(dir:string,id:string,defaults:MatchSettings|undef
   const path=join(dir,id+'.profiles.json');if(existsSync(path)){
     const saved=JSON.parse(readFileSync(path,'utf8'));
     if(saved===null)return;
-    return {...withReviewDefaults(saved),...(saved.lite===true?{lite:true}:{})};
+    return {...normalizeSavedSettings(saved),...(saved.lite===true?{lite:true}:{})};
   }
   const tmp=path+'.tmp';writeFileSync(tmp,JSON.stringify(defaults??null),{mode:0o600});renameSync(tmp,path);return structuredClone(defaults);
 }

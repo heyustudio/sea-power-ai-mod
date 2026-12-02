@@ -1,6 +1,6 @@
 import {copyFile,mkdir,readFile,rename,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {defaults,findProfile,sideName,sides,validSettings,withReviewDefaults,type CommanderSide,type Library,type NamedProfile} from '../shared/settings.ts';
+import {defaults,findProfile,normalizeSavedSettings,sideName,sides,validSettings,type CommanderSide,type Library,type NamedProfile} from '../shared/settings.ts';
 
 export class ProfileError extends Error{}
 const customId=(id:unknown)=>typeof id==='string'&&/^(?:imported-(?:player|opponent|balanced|economy)|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(id);
@@ -15,17 +15,20 @@ function readLibrary(raw:string):Library{
         const id=`imported-${old}`;
         if(!findProfile(saved,id))saved.profiles.push({id,name:old==='balanced'?'Balanced':'Economy',settings:old==='balanced'?defaults:{
           theater:{...defaults.theater,model:'gpt-6.1-terra',reviewIntervalSeconds:600},
-          subagents:{...defaults.subagents,model:'gpt-6-luna',effort:'low',context:'standard',reviewIntervalSeconds:300}}});
+          subagents:{...defaults.subagents,model:'gpt-6-luna',effort:'low',reviewIntervalSeconds:300}}});
         saved.assigned[side]=id;
       }
       saved.version=2;
     }
-    if(saved.version===2&&Number.isSafeInteger(saved.revision)&&Array.isArray(saved.profiles)&&saved.profiles.every(validProfile)&&sides.every(s=>findProfile(saved,saved.assigned?.[s])&&(saved.lite===undefined||typeof saved.lite?.[s]==='boolean')))return saved;
+    if(saved.version===2&&Number.isSafeInteger(saved.revision)&&Array.isArray(saved.profiles)&&saved.profiles.every(validProfile)&&sides.every(s=>findProfile(saved,saved.assigned?.[s])&&(saved.lite===undefined||typeof saved.lite?.[s]==='boolean'))){
+      for(const profile of saved.profiles)profile.settings=normalizeSavedSettings(profile.settings);
+      return saved;
+    }
     throw Error('Unrecognized commander profile library');
   }
   const library=emptyLibrary();
   for(const side of sides){
-    const settings=withReviewDefaults('player' in saved?saved[side]:saved);
+    const settings=normalizeSavedSettings('player' in saved?saved[side]:saved);
     if(!validSettings(settings))throw Error('Invalid legacy commander settings');
     const id=`imported-${side}`;library.profiles.push({id,name:`Imported ${sideName[side]}`,settings});library.assigned[side]=id;
   }
@@ -60,7 +63,8 @@ export async function profileLibrary(directory:string){
         const name=p.name.trim();if(next.profiles.some(other=>other.id!==p.id&&other.name.toLowerCase()===name.toLowerCase()))throw new ProfileError('Choose a distinct profile name.');
         if(!next.profiles.length)next.assigned={player:p.id,opponent:p.id};
         const index=next.profiles.findIndex(other=>other.id===p.id);
-        if(index<0)next.profiles.push({...p,name});else next.profiles[index]={...p,name};
+        const profile={...p,name,settings:normalizeSavedSettings(p.settings)};
+        if(index<0)next.profiles.push(profile);else next.profiles[index]=profile;
       }else if(!targets.length)throw new ProfileError('Choose a profile and side.');
       if(targets.length&&input.lite===undefined){
         const id=input.profile?.id??input.id;if(!id||!findProfile(next,id))throw new ProfileError('Choose an existing commander profile.');
