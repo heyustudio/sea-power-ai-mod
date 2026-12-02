@@ -146,6 +146,7 @@ test('a fresh quiet picture competes with a recently shown formation peer even w
   e.applied(e.observe(s,0)!.id,0);
   assert.equal(e.detail('ship','pressure','',12),undefined);
   const covering=e.observe(s,20)!;assert.equal(covering.subject,'escort');e.applied(covering.id,20);
+  assert.equal(e.preview.filter(p=>p.subject==='escort').length,1,'the quiet roster offers an alternative rather than duplicating the continuation');
   s.own_units.push({actor_id:'new-ship',kind:1});
   const next=e.observe(s,40)!;
   assert.equal(next.subject,'new-ship','a fresh ship can beat the recently shown one without a cross-domain rule');

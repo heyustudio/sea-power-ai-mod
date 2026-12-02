@@ -318,7 +318,7 @@ export class FilmEditor{
       const continuation=(resolving||hot)?local:undefined;
       if(continuation)this.offer(continuation,'reframe',now);
       if(quietReviewDue||!continuation&&(!hot&&!sustained||resolving)){
-        roster=this.nextRoster(now);if(roster)this.offer(roster,'roster',now);
+        roster=this.nextRoster(now,continuation);if(roster)this.offer(roster,'roster',now);
       }
     }
     const options:Array<{key:string;b:Beat;p:Standby;wait:number}>=[];this.nextReview=undefined;
@@ -410,11 +410,12 @@ export class FilmEditor{
     const freshness=seen===undefined?4:Math.min((now-seen)/100,1)*3;
     return freshness+motionSeed(this.salt,`picture:${this.shot?.id??0}:${id}`)/4294967296-(alreadyInFrame ? .55 : 0);
   }
-  private nextRoster(now:number){
+  private nextRoster(now:number,continuation?:string){
     const visible=this.shot?.subject,visibleClass=visible?this.pictureClass(visible):undefined;
+    const continuationClass=continuation?this.pictureClass(continuation):undefined;
     let best:string|undefined,high=-Infinity;
     const consider=(id:string,key:string)=>{
-      if(id===visible||key===visibleClass||this.shownLoss.has(id)||(this.rejected.get(id)??0)>now)return;
+      if(id===visible||key===visibleClass||key===continuationClass||this.shownLoss.has(id)||(this.rejected.get(id)??0)>now)return;
       const score=this.pictureScore(id,key,now);
       if(score>high){high=score;best=id;}
     };
