@@ -17,10 +17,8 @@
   padding:8px;font:12px/1.45 var(--mono);
 }
 .symbol-panel strong{
-  display:block;margin:0 0 6px;padding:.3rem .65rem;
-  background:linear-gradient(180deg,#181e23 0%,#080b0e 100%);color:var(--dymo-ink);
-  border:1px solid #050709;border-radius:var(--r-key);
-  box-shadow:var(--bevel-well);
+  display:block;margin:0 0 6px;padding:.15rem .55rem;
+  color:var(--plate-ink);text-shadow:var(--emboss-text);
   font:700 13px/1.15 var(--font-panel);letter-spacing:.1em;text-transform:uppercase;
 }
 .symbol-panel div{

@@ -35,15 +35,15 @@ export function ActionCatalog(){
     <header class="reference-heading"><h1 id="catalog-title">Catalog</h1>
       <Show when={!book.error&&book()}>{b=><small class="catalog-version">Sea Power {b().version} · Build {b().build}</small>}</Show>
     </header>
-    <div class="catalog-switch" role="group" aria-label="Catalog section">
-      <button type="button" classList={{active:actions()}} aria-pressed={actions()} onClick={()=>setView('actions')}>Actions</button>
-      <button type="button" classList={{active:view()==='contacts'}} aria-pressed={view()==='contacts'} onClick={()=>setView('contacts')}>Contact information</button>
-      <button type="button" classList={{active:view()==='events'}} aria-pressed={view()==='events'} onClick={()=>setView('events')}>Events</button>
-    </div>
-    <Show when={book.loading}><p class="reference-empty" role="status">Loading catalog…</p></Show>
-    <Show when={book.error&&!book.loading}><p class="reference-empty" role="alert">Could not load the catalog. <button type="button" onClick={()=>void refetch()}>Try again</button></p></Show>
-    <Show when={!book.error&&book()}>{b=><div class="catalog-console">
-      <Show when={view()!=='events'} fallback={
+    <div class="catalog-console">
+      <div class="section-tabs" role="group" aria-label="Catalog section">
+        <button type="button" aria-pressed={actions()} onClick={()=>setView('actions')}>Actions</button>
+        <button type="button" aria-pressed={view()==='contacts'} onClick={()=>setView('contacts')}>Contact information</button>
+        <button type="button" aria-pressed={view()==='events'} onClick={()=>setView('events')}>Events</button>
+      </div>
+      <Show when={book.loading}><p class="reference-empty" role="status">Loading catalog…</p></Show>
+      <Show when={book.error&&!book.loading}><p class="reference-empty" role="alert">Could not load the catalog. <button type="button" onClick={()=>void refetch()}>Try again</button></p></Show>
+      <Show when={!book.error&&book()}>{b=><Show when={view()!=='events'} fallback={
         <div class="catalog-list"><For each={b().events}>{e=><CatalogRow title={e.title} category="Player alert" access="Task commander">
           <p>{e.trigger}</p><dl class="fact-list"><div><dt>Event ID</dt><dd><code>{e.id}</code></dd></div>
             <div><dt>Routing</dt><dd>{e.routing}</dd></div><div><dt>Camera</dt><dd>{e.camera}</dd></div>
@@ -81,7 +81,7 @@ export function ActionCatalog(){
           </CatalogRow>}</For>
         </Show></div>
       </Show>
-      </Show>
-    </div>}</Show>
+      </Show>}</Show>
+    </div>
   </section>;
 }
