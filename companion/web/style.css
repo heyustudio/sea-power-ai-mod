@@ -28,7 +28,7 @@
   --plate-sheen:linear-gradient(180deg,rgba(255,255,255,.12) 0%,rgba(255,255,255,.02) 32%,rgba(0,0,0,.02) 72%,rgba(0,0,0,.1) 100%);
   --plate-ink:#0f1419;
   --plate-muted:#263038;
-  --emboss-text:0 -1px 0 rgba(249,252,255,.7),0 1px 1px rgba(18,24,29,.35);
+  --deboss-text:0 1px 0 rgba(255,255,255,.36);
 
   /* Displays */
   --crt-bg:#080f11;
@@ -565,7 +565,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 .scenario-group+.scenario-group{padding-block-start:.7rem}
 .scenario-group h2{
   margin:.25rem 0 .45rem;padding:.24rem .35rem;
-  color:var(--plate-ink);text-shadow:var(--emboss-text);
+  color:var(--plate-ink);text-shadow:var(--deboss-text);
   font:700 .84rem/1.15 var(--font-panel);letter-spacing:.11em;text-transform:uppercase;
 }
 .scenario-group ul{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:3px}
@@ -578,7 +578,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
   box-shadow:none;
   text-align:start;padding:.46rem .35rem;line-height:1.25;overflow-wrap:anywhere;
   font:700 .96rem/1.2 var(--font-panel);letter-spacing:.03em;text-transform:none;text-box-trim:none;
-  text-shadow:0 1px 0 rgba(255,255,255,.36);
+  text-shadow:var(--deboss-text);
   transition:color .08s ease,text-shadow .08s ease;
 }
 /* Scenario choice */
@@ -704,7 +704,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
   border:0;
   border-radius:var(--r-key);
   box-shadow:none;
-  text-shadow:0 1px 0 rgba(255,255,255,.36);
+  text-shadow:var(--deboss-text);
   font:700 .88rem/1.1 var(--font-panel);letter-spacing:.04em;text-transform:uppercase;text-box-trim:none;white-space:nowrap;
   transition:color .08s ease,text-shadow .08s ease;
 }
@@ -959,7 +959,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
   border-radius:var(--r-key);
   box-shadow:inset 1px 1px 0 rgba(244,248,252,.78),inset -1px -1px 0 rgba(18,22,26,.9);
 }
-.track-card h2{margin:0 0 .12rem;font:700 1.02rem/1.15 var(--font-panel);letter-spacing:.07em;text-transform:uppercase;text-shadow:var(--emboss-text)}
+.track-card h2{margin:0 0 .12rem;font:700 1.02rem/1.15 var(--font-panel);letter-spacing:.07em;text-transform:uppercase;text-shadow:var(--deboss-text)}
 .track-card header small{color:var(--plate-muted);font-size:.76rem}
 .fact-list{display:grid;gap:.26rem;margin:.6rem 0;font-size:.84rem}
 .fact-list>div{display:grid;grid-template-columns:minmax(0,8.2rem) minmax(0,1fr);gap:.6rem;align-items:baseline}
@@ -1076,7 +1076,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 .mission-title h1{min-width:0}
 .mission-title .icon-button{width:1.95rem;height:1.95rem}
 .session-heading h1{
-  color:var(--plate-ink);text-shadow:var(--emboss-text);
+  color:var(--plate-ink);text-shadow:var(--deboss-text);
   font:700 .98rem/1.2 var(--font-panel);letter-spacing:.08em;text-transform:uppercase;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
@@ -1352,7 +1352,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
   color:var(--plate-ink);
 }
 .setup-heading h1,.library-heading h1,.reference-heading h1{
-  color:var(--plate-ink);text-shadow:var(--emboss-text);
+  color:var(--plate-ink);text-shadow:var(--deboss-text);
   font:700 1.12rem/1 var(--font-panel);letter-spacing:.11em;text-transform:uppercase;
   text-box-trim:trim-both;
   text-box-edge:cap alphabetic;
@@ -1476,7 +1476,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 .team-grid>.team-card{display:flex;flex-direction:column}
 .team-card h2{
   display:flex;align-items:center;gap:.45rem;margin:0 0 .85rem;
-  color:var(--plate-ink);text-shadow:var(--emboss-text);
+  color:var(--plate-ink);text-shadow:var(--deboss-text);
   font:700 1.02rem/1.15 var(--font-panel);letter-spacing:.09em;text-transform:uppercase;
 }
 .team-card h2 .side-icon{color:color-mix(in srgb,var(--side-ink) 35%,var(--plate-ink))}
@@ -1552,7 +1552,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 }
 .briefing-dialog header{position:sticky;top:0}
 .briefing-dialog h2,.commander-dialog>header h2{
-  margin:0;font:700 1.08rem/1.15 var(--font-panel);letter-spacing:.1em;text-transform:uppercase;text-shadow:var(--emboss-text);
+  margin:0;font:700 1.08rem/1.15 var(--font-panel);letter-spacing:.1em;text-transform:uppercase;text-shadow:var(--deboss-text);
 }
 .commander-dialog>footer{
   display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex:none;
@@ -1591,7 +1591,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
   box-shadow:none;
   text-align:start;padding:.46rem .35rem;line-height:1.25;overflow-wrap:anywhere;
   font:700 .96rem/1.2 var(--font-panel);letter-spacing:.03em;text-transform:none;text-box-trim:none;
-  text-shadow:0 1px 0 rgba(255,255,255,.36);
+  text-shadow:var(--deboss-text);
   transition:color .08s ease,text-shadow .08s ease;
 }
 .profile-index button:not(.label-button)::before{
