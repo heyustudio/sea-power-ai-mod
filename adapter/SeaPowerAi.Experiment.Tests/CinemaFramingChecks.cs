@@ -46,8 +46,8 @@ internal static class CinemaFramingChecks
         }
         Check(CinemaFraming.InsideHeldView(34,20,100,32,16/9f)&&!CinemaFraming.InsideHeldView(34,20,100,10,16/9f),"Check both subjects against the rendered lens before holding the picture");
         Check(!CinemaFraming.InsideHeldView(42,0,100,32,16/9f)&&!CinemaFraming.InsideHeldView(0,0,-1,32,16/9f),"Reject subjects at the edge or behind the held camera");
-        Check(CinemaFraming.Pass(false,20,1,1,out var ship)&&ship.Ahead>0&&ship.Across>0,"A ship sails past a camera placed ahead on one side");
-        Check(CinemaFraming.Pass(true,350,1,1,out var air)&&air.Ahead>ship.Ahead&&air.Across>ship.Across,"An aircraft needs a wider angle with more lead");
+        Check(CinemaFraming.Pass(false,20,1,1,out var ship)&&ship.Ahead>0&&ship.Across>0&&ship.LookAhead>0,"A ship sails past a camera placed ahead on one side, with room in the direction of travel");
+        Check(CinemaFraming.Pass(true,350,1,1,out var air)&&air.Ahead>ship.Ahead&&air.Across>ship.Across&&air.LookAhead==0,"Place the aircraft tripod farther out and let native Flyby center the aircraft");
         Check(CinemaFraming.Pass(true,350,1,-1,out var port)&&port.Across==-air.Across&&port.Ahead==air.Ahead,"Mirrored passes preserve their timing");
         Check(CinemaFraming.Pass(false,20,5,1,out var compressed)&&compressed.Ahead>ship.Ahead,"Scale placement by wall-clock travel, not just simulation velocity");
         Check(!CinemaFraming.Pass(false,1,1,1,out _)&&!CinemaFraming.Pass(true,750,50,1,out _)&&!CinemaFraming.Pass(true,float.NaN,1,1,out _),"Reject slow, unframeable and invalid passes");
@@ -220,7 +220,7 @@ internal static class CinemaFramingChecks
         foreach(string move in new[]{"trail","overhead","underside","waterline","pair","wake","tracking","bow","push","orbit","launch-wide","weapon-profile"}){
             var a=CinemaFraming.Tracking(move,30,1,1);var b=CinemaFraming.Tracking(move,38,1,1);var alternate=CinemaFraming.Tracking(move,38,1,3);
             Check(a.Pitch!=b.Pitch&&a.Distance!=b.Distance&&alternate!=b,"Following shots continue gently in elevation and position with deterministic take variation");}
-        foreach(string move in new[]{"wingman","bow-escort","tracking","trail","pair","waterline","overhead","weapon-profile","wide","fly-by","sail-by","deck-rake"})for(int take=0;take<4;take++){
+        foreach(string move in new[]{"wingman","bow-escort","tracking","trail","pair","waterline","overhead","weapon-profile","wide","pass","sail-by","deck-rake"})for(int take=0;take<4;take++){
             var first=CinemaFraming.ScreenPan(move,0,1,take);var panEnd=CinemaFraming.ScreenPan(move,22,1,take);
             float last=0;for(int i=0;i<=84*20;i++){var t=CinemaFraming.MotionTime(i/20f);var p=CinemaFraming.ScreenPan(move,t,1,take);float v=take<2?p.X:p.Along;
                 Check(Math.Abs(p.X)<=.20&&p.Y<0&&p.Y>-.09&&Math.Abs(p.Cant)<=CinemaFraming.CantLimit(move),"Keep a little headroom and restrained cant at all points of the pan");
@@ -234,32 +234,15 @@ internal static class CinemaFramingChecks
         Check(!CinemaFraming.ShortFinal(400,18,125)&&!CinemaFraming.ShortFinal(120,40,125)&&CinemaFraming.ShortFinal(160,11,125)&&!CinemaFraming.ShortFinal(0,0,125),"Trigger low on the last leg, not high, far away, or on the ground");
         Check(!CinemaFraming.ShortFinal(1,25,5,true)&&CinemaFraming.ShortFinal(2,6,5,true),"A vertical arrival waits for the final metres of descent");
         var gain=CinemaFraming.ShakeGain(10);Check(gain>.23f&&gain<.25f&&CinemaFraming.ShakeGain(66)==1,"Telephoto dampens shake; wide coverage does not amplify it");
-        var tripod=new CinemaFraming.FlybyHead();tripod.Track(179.99f,0,0);
-        for(int i=0;i<120;i++){
-            var stabilized=tripod.Track(i%2==0?179.8f:-179.8f,i%2==0?-.22f:.22f,1f/60);
-            Check(Math.Abs(Math.Abs(stabilized.Yaw)-180)<.09f&&Math.Abs(stabilized.Pitch)<.09f,"A telephoto tripod filters noisy render samples even across the heading seam");}
-        // Project a level fly-by through the pan and lens curves. Include aircraft half-span and
-        // both screen edges on a 4:3 display, the slowest admitted crossing, and a compressed pass.
-        foreach(var fps in new[]{20,60})foreach(var knots in new[]{40,350,750,900})foreach(var rate in new[]{1,2})foreach(var lengthM in new[]{15,60}){
-            Check(CinemaFraming.Pass(true,knots,rate,1,out var pass,lengthM),"Admit a frameable test pass");double speed=knots*rate/3600.0,dt=1.0/fps;
-            var lens=CinemaFraming.Lens.For("fly-by",(float)(pass.Ahead/speed));
-            double Angle(double along)=>Math.Atan2(along,pass.Across)*180/Math.PI;
-            var head=new CinemaFraming.FlybyHead();
-            for(int i=0;i<18*fps;i++){var t=(float)(i*dt);double along=speed*t-pass.Ahead;
-                double pan=head.Track((float)Angle(along+pass.LookAhead),0,(float)dt).Yaw;
-                double limit=Math.Atan(4/3.0*Math.Tan(lens.At(t)*Math.PI/360))*180/Math.PI;
-                foreach(var x in new[]{along,along+speed*dt}){ // through the next rendered frame, not just at the aim sample
-                    var radius=Math.Atan2(Math.Max(.009,lengthM*.5/1852),Math.Sqrt(x*x+pass.Across*pass.Across))*180/Math.PI;
-                     Check(Math.Abs(Angle(x)-pan)+radius+.4<limit,$"Whole aircraft fits through approach, crossing and departure ({knots} kn, {rate}x, {fps} fps, length {lengthM}m, t={t:F2})");}
-            }
+        for(int take=0;take<4;take++)foreach(float t in new[]{0,2,5,12,30})
+            Check(CinemaFraming.ScreenPan("fly-by",t,1,take)==default,"Leave the planted flyby's aim entirely to native tracking");
+        // The widest apparent span is at closest approach on a level, straight run.
+        foreach(var knots in new[]{40,350,750,900})foreach(var rate in new[]{1,2})foreach(var lengthM in new[]{15,60}){
+            Check(CinemaFraming.Pass(true,knots,rate,1,out var pass,lengthM),"Admit a frameable test pass");
+            var halfSpan=Math.Max(.009,lengthM*.5/1852);
+            var visibleHalfWidth=pass.Across*(4/3.0)*Math.Tan(CinemaFraming.TelephotoFov*Math.PI/360);
+            Check(halfSpan<visibleHalfWidth,$"The centered aircraft fits at closest approach on a 4:3 display ({knots} kn, {rate}x, length {lengthM}m)");
         }
-        // A much closer crossing (like the turning Rook 1 pass) *should* leave the frame.
-        foreach(int fps in new[]{20,60,144}){float dt=1f/fps,pan=-85,pitch=0,vy=0,vp=0,maxLag=0,error=0;var head=new CinemaFraming.FlybyPan();
-            for(int i=0;i<=8*fps;i++){float t=i*dt,bearing=(float)(Math.Atan2((t-2)*220,32)*180/Math.PI);
-                var step=head.Step(bearing-pan,5*(float)Math.Sin(t)-pitch,dt);float y=step.Yaw/dt,p=step.Pitch/dt;
-                Check(Math.Sqrt(y*y+p*p)<=90.0001&&Math.Abs(p)<=65.0001&&Math.Sqrt((y-vy)*(y-vy)+(p-vp)*(p-vp))<=450*dt+.001,"Pan speed and acceleration remain bounded even during catch-up");
-                vy=y;vp=p;pan+=step.Yaw;pitch+=step.Pitch;error=Math.Abs(bearing-pan);maxLag=Math.Max(maxLag,error);}
-            Check(maxLag>10&&error<.2,"Close crossing falls behind and recovers smoothly on departure");}
         Console.WriteLine("Cinema framing checks passed: pass geometry and projected framing, bounded shake, lens pulls and subject-specific tracking (offline).");
     }
 }

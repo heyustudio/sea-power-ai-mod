@@ -24,7 +24,7 @@ That form reads the named recording and serves a compact projection in memory; t
 
 For a scale comparison, store **wake** on a surface ship, then try **hull-close** or **deck-rake** at the same instant. Both use a planted Free camera scaled to the proxy hull; `deck-rake` holds its lens and pans its aim aft. Start with neutral trims.
 
-To see the telephoto pass, choose an aircraft **fly-by** cut, reset trims, and replay it. The tripod stays planted at a constant 10° field of view. Its pan eases up to 90°/s: a close aircraft can outrun the frame, then come back into view as it recedes. Scrubbing or replaying the crossing reproduces the same lag. Stock **pass** uses its own tracking and the same fixed lens.
+To see the telephoto pass, choose an aircraft **fly-by** cut, reset trims, and replay it. The tripod stays planted at a constant 10° field of view, and the preview aims directly at the aircraft to match live native Flyby tracking. Stock **pass** uses the same fixed lens with its own placement.
 
 On a ship missile release, compare **launch-quarter** with **launch-close**. The quarter view leaves room for the hull and plume; the close view puts the eye beside the firing mount. The live game supplies the exact mount position at release; the preview uses the proxy deck. For **weapon-lookback**, choose a missile or torpedo and its launching platform as the second subject: the body stays in the foreground while the platform recedes. On a ship-launched helicopter, **helo-lift** looks aft across its departure deck. These inserts vary by action and yield to normal coverage when the subjects cannot be framed.
 

@@ -19,7 +19,7 @@ var launchDetails=moves.Where(CinemaFraming.IsLaunchDetail).ToDictionary(m=>m,m=
     bool quarter=m=="launch-quarter";var p=CinemaFraming.LaunchDetail(quarter,0,take);
     return new {p.Across,p.Ahead,p.Rise,headroom=Sample(t=>CinemaFraming.LaunchDetail(quarter,t,take).Headroom),mix=Sample(t=>CinemaFraming.LaunchDetail(quarter,t,take).HullMix)};}).ToArray());
 var passes=new Dictionary<string,object>();
-var pans=moves.Where(m=>m!="aftermath").ToDictionary(m=>m,m=>Enumerable.Range(0,CinemaFraming.MotionVariants).Select(take=>
+var pans=moves.Where(m=>m is not ("aftermath" or "fly-by")).ToDictionary(m=>m,m=>Enumerable.Range(0,CinemaFraming.MotionVariants).Select(take=>
     new[]{1,-1}.Select(side=>Enumerable.Range(0,5*(m=="weapon-chase"?CinemaFraming.MotionPeriod:18)+1).Select(i=>{var p=CinemaFraming.ScreenPan(m,i*.2f,side,take);
         return new[]{MathF.Round(p.X,5),MathF.Round(p.Y,5),MathF.Round(p.Along,5),MathF.Round(p.Cant,4)};}).ToArray()).ToArray()).ToArray());
 foreach(bool air in new[]{false,true}){
@@ -30,7 +30,6 @@ foreach(bool air in new[]{false,true}){
     passes[m]=new {placement,lenses=Enumerable.Range(0,41).Select(i=>Sample(CinemaFraming.Lens.For(m,i*.5f).At)).ToArray()};
 }
 Directory.CreateDirectory(Path.GetDirectoryName(args[0])!);
-var flybyPan=new {yaw=CinemaFraming.AirPanSpeed,pitch=CinemaFraming.AirPitchSpeed,acceleration=CinemaFraming.AirPanAcceleration,response=CinemaFraming.AirPanResponse,aimResponse=CinemaFraming.AirAimResponse,aimLag=CinemaFraming.AirAimLag};
 var actionChase=new {maxLengths=CinemaFraming.ActionMaxLengths,x=CinemaFraming.ActionPanX,y=CinemaFraming.ActionPanY,waterClearance=CinemaFraming.ChaseWaterClearanceM};
 var waterView=new {underwaterClearance=CinemaFraming.UnderwaterEyeClearanceM,subMaxRange=CinemaFraming.SubmergedMaxRangeM,subRangeLengths=CinemaFraming.SubmergedRangeLengths};
 var brake=new {seconds=CinemaFraming.BrakeSeconds,maxMetres=CinemaFraming.BrakeMaxMetres,travel=Enumerable.Range(0,101).Select(i=>CinemaFraming.BrakeTravel(i/100f,1))};
@@ -42,4 +41,4 @@ var flightSway=Enumerable.Range(0,CinemaFraming.MotionVariants).Select(take=>
 var airMounts=moves.Where(CinemaFraming.UsesAirframePose).ToDictionary(m=>m,m=>Enumerable.Range(0,CinemaFraming.MotionVariants).Select(take=>{
     var p=CinemaFraming.AirMount(m,1,take);return new[]{p.X,p.Y,p.Z,p.Yaw,p.Pitch};}).ToArray());
 var wide=CinemaFraming.WideEye(1);var wideEye=new[]{wide.Yaw,wide.Pitch,wide.Distance};
-File.WriteAllText(args[0],JsonSerializer.Serialize(new {step=.2,poses,pans,flybyPan,actionChase,waterView,brake,bombGuide,firingKey,launchDetails,flightSway,airMounts,wideEye,runwayChases=moves.Where(CinemaFraming.IsRunwayChase),evasionLead=Sample(CinemaFraming.EvasionLead),torpedoLead=CinemaFraming.TorpedoLead,holdBearing=moves.Where(CinemaFraming.HoldsBearing),cantLimit=moves.ToDictionary(m=>m,CinemaFraming.CantLimit),motionLead=CinemaFraming.MotionLead,motionPeriod=CinemaFraming.MotionPeriod,pairReach=CinemaFraming.PairReach,pairStandoff=CinemaFraming.PairStandoff,lenses,passes,details,lengthScaled=moves.Where(CinemaFraming.UsesSubjectLength),detailTravel=CinemaFraming.DetailTravelPerSecond,detailClearance=CinemaFraming.DetailClearance}));
+File.WriteAllText(args[0],JsonSerializer.Serialize(new {step=.2,poses,pans,actionChase,waterView,brake,bombGuide,firingKey,launchDetails,flightSway,airMounts,wideEye,runwayChases=moves.Where(CinemaFraming.IsRunwayChase),evasionLead=Sample(CinemaFraming.EvasionLead),torpedoLead=CinemaFraming.TorpedoLead,holdBearing=moves.Where(CinemaFraming.HoldsBearing),cantLimit=moves.ToDictionary(m=>m,CinemaFraming.CantLimit),motionLead=CinemaFraming.MotionLead,motionPeriod=CinemaFraming.MotionPeriod,pairReach=CinemaFraming.PairReach,pairStandoff=CinemaFraming.PairStandoff,lenses,passes,details,lengthScaled=moves.Where(CinemaFraming.UsesSubjectLength),detailTravel=CinemaFraming.DetailTravelPerSecond,detailClearance=CinemaFraming.DetailClearance}));

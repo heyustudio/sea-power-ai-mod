@@ -2,7 +2,6 @@ import * as T from 'three';
 import {OBJLoader} from 'three/addons/loaders/OBJLoader.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {wrap,type Actor,type Cut,type Scene,sample,sampleActor} from './recording.ts';
-import {FlybyTrack,type Angles,type PanLimits} from './flyby-pan.ts';
 import {elevationFits,type Profile} from '../../companion/host/cinematic-framing.ts';
 type Domain=Actor['domain'];
 import type {CinemaShot,MotionKeys} from '../../companion/shared/cinematic.ts';
@@ -14,7 +13,7 @@ export type Move=CinemaShot['move']|'aftermath';
 type Pass={placement:Record<string,number[]>;lenses:number[][]};
 type Detail={Ahead:number;Across:number;Height:number;LookHeight:number;aim:number[]};
 type LaunchDetail={Across:number;Ahead:number;Rise:number;headroom:number[];mix:number[]};
-export type Curves={step:number;flybyPan:PanLimits;poses:Partial<Record<Move,number[][][]>>;pans:Partial<Record<Move,number[][][][]>>;flightSway:number[][][];airMounts?:Partial<Record<Move,number[][]>>;wideEye:[number,number,number];runwayChases:Move[];evasionLead?:number[];holdBearing:Move[];cantLimit:Record<Move,number>;motionLead:number;motionPeriod:number;actionChase:{maxLengths:number;x:number;y:number;waterClearance:number};waterView:{underwaterClearance:number;subMaxRange:number;subRangeLengths:number};brake:BrakeCurve;bombGuide:{yawLead:number;pitchLimit:number};firingKey:{yawLimit:number;pitchLimit:number;weight:number[]};launchDetails:Partial<Record<Move,LaunchDetail[]>>;torpedoLead:number;pairReach:number;pairStandoff:number;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;lengthScaled:Move[];detailTravel:number;detailClearance:number};
+export type Curves={step:number;poses:Partial<Record<Move,number[][][]>>;pans:Partial<Record<Move,number[][][][]>>;flightSway:number[][][];airMounts?:Partial<Record<Move,number[][]>>;wideEye:[number,number,number];runwayChases:Move[];evasionLead?:number[];holdBearing:Move[];cantLimit:Record<Move,number>;motionLead:number;motionPeriod:number;actionChase:{maxLengths:number;x:number;y:number;waterClearance:number};waterView:{underwaterClearance:number;subMaxRange:number;subRangeLengths:number};brake:BrakeCurve;bombGuide:{yawLead:number;pitchLimit:number};firingKey:{yawLimit:number;pitchLimit:number;weight:number[]};launchDetails:Partial<Record<Move,LaunchDetail[]>>;torpedoLead:number;pairReach:number;pairStandoff:number;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;lengthScaled:Move[];detailTravel:number;detailClearance:number};
 export type Tuning={side:number;distance:number;zoom:number;elevation:number;shake:boolean};
 const size:Record<Domain,number>={surface:126,aircraft:15,helicopter:20,submarine:74,land:68,missile:4.5,torpedo:5,bomb:3,unknown:8};
 // Rendering proxies are not the actual hulls. Give full-size flight decks honest scale.
@@ -44,7 +43,6 @@ function fallback(d:Domain){const len=size[d];
 }
 export class Stage{
   private renderer:T.WebGLRenderer;private world=new T.Scene();private camera=new T.PerspectiveCamera(50,1,.1,200000);
-  private flyby?:{scene:Scene;anchor:Actor;key:string;track:FlybyTrack};
   private group?:{scene:Scene;key:string;station?:GroupStation};
   private sea:T.Mesh;private paths:T.LineSegments;private curve:Curves;private fleet=new Map<string,T.Mesh>();
   private readonly impactMarker=new T.Mesh(new T.SphereGeometry(5,12,8),new T.MeshBasicMaterial({color:0xffbb60,wireframe:true,depthTest:false}));
@@ -156,7 +154,6 @@ export class Stage{
         if(range>bombLength&&Math.abs(delta)<90)bearing+=T.MathUtils.clamp(delta,-yawLead,yawLead);
         bombTilt=T.MathUtils.clamp(-.8*Math.atan2(ray.y,range)/rad,0,pitchLimit);}}
     let fov=sampleCurve(this.curve.lenses[move]);
-    let flybyAim:Angles|undefined;
     const rows=this.curve.pans[move]?.[take][sign<0?1:0];
     const samplePan=()=>{if(!rows)return;const time=move==='weapon-chase'?motionT%this.curve.motionPeriod:motionT;
       const x=Math.min(rows.length-1,time/this.curve.step),i=Math.floor(x);
@@ -190,18 +187,6 @@ export class Stage{
       focus.addScaledVector(forward(head),lead*NM);
       const crossing=T.MathUtils.clamp(2*ahead*3600/Math.max(1,Math.abs(startKnots)*rate),0,40),i=Math.floor(crossing);
       fov=T.MathUtils.lerp(sampleCurve(pass.lenses[i]),sampleCurve(pass.lenses[Math.min(40,i+1)]),crossing-i);
-      if(move==='fly-by'){
-        const eyeOffset=forward(h).multiplyScalar(ahead*NM).addScaledVector(forward(h+90),-sign*across*NM*knobs.distance),eyeY=this.camera.position.y;
-         const key=[start,sign,knobs.distance,eyeY].join(':');
-        if(this.flyby?.scene!==scene||this.flyby.anchor!==anchor||this.flyby.key!==key){
-          const aim=(age:number)=>{const a=age===0?anchor:sampleActor(scene,start+age,anchor.id);if(!a)return;
-            const eye=local(anchor,a).add(eyeOffset);eye.y=eyeY;
-            const diff=forward(a.heading??0).multiplyScalar(lead*NM);diff.y=(a.height??0)+pivot;diff.sub(eye);
-             return {pitch:-Math.atan2(diff.y,Math.hypot(diff.x,diff.z))/rad,yaw:Math.atan2(diff.x,-diff.z)/rad};};
-          this.flyby={scene,anchor,key,track:new FlybyTrack(aim,this.curve.flybyPan)};
-        }
-        flybyAim=this.flyby.track.at(t);
-      }
     }else{
       let yaw=head+sign*62,pitch=9,distance=base*1.25,loopLowPitch:number|undefined;const pose=poseAt(move);
       if(pose){yaw=bearing+sign*pose[0];pitch=pose[1];distance=(this.curve.lengthScaled.includes(move)?len:base)*pose[2];
@@ -259,7 +244,7 @@ export class Stage{
        if(move==='release-oblique'&&partner?.domain==='bomb'&&cutOffset)focus.add(cutOffset.clone().multiplyScalar(.32).clampLength(0,len*.8));
     }
     this.camera.fov=T.MathUtils.clamp(fov+knobs.zoom,station?5:10,105);this.camera.updateProjectionMatrix();
-    if(mountView)this.camera.quaternion.copy(mountView);else if(flybyAim)this.camera.rotation.set(-flybyAim.pitch*rad,-flybyAim.yaw*rad,0,'YXZ');else this.camera.lookAt(focus);
+    if(mountView)this.camera.quaternion.copy(mountView);else this.camera.lookAt(focus);
     if(station&&move==='flight-quarter'){
       const sway=this.curve.flightSway[take],i=Math.floor(motionSample),next=sway[Math.min(i+1,sway.length-1)];
       const yaw=T.MathUtils.lerp(sway[i][0],next[0],motionSample-i),pitch=T.MathUtils.lerp(sway[i][1],next[1],motionSample-i);
