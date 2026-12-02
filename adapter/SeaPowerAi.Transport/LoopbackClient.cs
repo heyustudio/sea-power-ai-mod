@@ -9,7 +9,7 @@ using System.Threading;
 
 namespace SeaPowerAi.Transport;
 
-public enum WireKind : byte { Profile=1, Observation=2, Command=3, Feedback=4, Invalidate=5, ReferenceRequest=6, ReferenceResult=7, PlayerMode=8, CoastalShips=9, CompressedObservation=10, CommanderReport=11, ReplayMetadata=12 }
+public enum WireKind : byte { Profile=1, Observation=2, Command=3, Feedback=4, Invalidate=5, ReferenceRequest=6, ReferenceResult=7, PlayerMode=8, CoastalShips=9, CompressedObservation=10, CommanderReport=11, ReplayMetadata=12, CommanderPrompt=13, CommanderPromptStatus=14 }
 
 /// <summary>Immutable opaque bytes. This is NOT contract decoding, information filtering or command admission.</summary>
 public sealed class WireMessage
@@ -34,6 +34,8 @@ public sealed class WireMessage
             throw new ArgumentException("invalid_frame_length");
         if (kind==WireKind.CommanderReport && length>8192)throw new ArgumentException("commander_report_too_large");
         if (kind==WireKind.ReplayMetadata && length>1024)throw new ArgumentException("replay_metadata_too_large");
+        if (kind==WireKind.CommanderPrompt && length>8192)throw new ArgumentException("commander_prompt_too_large");
+        if (kind==WireKind.CommanderPromptStatus && length>1024)throw new ArgumentException("commander_prompt_status_too_large");
     }
     /// <summary>Serialize directly into the frame's owned buffer. The writer borrows the stream for this call.</summary>
     public static WireMessage FromWriter(WireKind kind,Action<Stream> write)
@@ -102,7 +104,7 @@ public sealed class LoopbackClient : IDisposable
     public bool TryPublish(WireMessage message)
     {
         if (message==null) throw new ArgumentNullException(nameof(message));
-        if (message.Kind is WireKind.Command or WireKind.ReferenceRequest or WireKind.PlayerMode or WireKind.CoastalShips or WireKind.CommanderReport) throw new ArgumentException("wrong_message_direction");
+        if (message.Kind is WireKind.Command or WireKind.ReferenceRequest or WireKind.PlayerMode or WireKind.CoastalShips or WireKind.CommanderReport or WireKind.CommanderPromptStatus) throw new ArgumentException("wrong_message_direction");
         lock (gate)
         {
             if (closed || disposed) return false;
@@ -255,9 +257,10 @@ public sealed class LoopbackClient : IDisposable
                 int length=(header[0]<<24)|(header[1]<<16)|(header[2]<<8)|header[3];
                 if (length<2) throw new IOException("invalid_frame_length");
                 var kind=(WireKind)header[4];
-                if (kind is not (WireKind.Command or WireKind.ReferenceRequest or WireKind.PlayerMode or WireKind.CoastalShips or WireKind.CommanderReport)) throw new IOException("wrong_message_direction");
+                if (kind is not (WireKind.Command or WireKind.ReferenceRequest or WireKind.PlayerMode or WireKind.CoastalShips or WireKind.CommanderReport or WireKind.CommanderPromptStatus)) throw new IOException("wrong_message_direction");
                 if (kind==WireKind.PlayerMode && length!=2) throw new IOException("invalid_player_mode_frame");
                 if (kind==WireKind.CommanderReport && length>8193)throw new IOException("commander_report_too_large");
+                if (kind==WireKind.CommanderPromptStatus && length>1025)throw new IOException("commander_prompt_status_too_large");
                 WireMessage command;
                 // Grow only for bytes the authenticated peer actually sends. A length
                 // prefix alone cannot allocate a full message or enter the work queue.

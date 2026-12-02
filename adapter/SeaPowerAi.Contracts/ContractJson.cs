@@ -35,7 +35,8 @@ public static class ContractJson
             type != typeof(NativeEngagementObservation) && type != typeof(NativeAutoEngagementDoctrine) &&
             type != typeof(FormationDetails) && type != typeof(FormationStationOffset) && type != typeof(FormationRouteEffect) &&
             type != typeof(AircraftInventory) && type != typeof(AircraftLoadout) && type != typeof(AircraftLoadoutStore) && type != typeof(VerticalPreset) &&
-            type != typeof(FlightDeckStatus) && type != typeof(PendingAircraftLaunch) && type != typeof(PendingAircraftGroup) && type != typeof(ReferenceRequest) && type != typeof(CommanderReport))
+            type != typeof(FlightDeckStatus) && type != typeof(PendingAircraftLaunch) && type != typeof(PendingAircraftGroup) && type != typeof(ReferenceRequest) &&
+            type != typeof(CommanderReport) && type != typeof(CommanderPrompt) && type != typeof(CommanderPromptStatus))
             throw new SerializationException("unsupported_contract_type");
         lock (CacheLock)
         {
@@ -246,7 +247,8 @@ public static class ContractJson
         foreach (var member in Model(expected).Values) Walk(member.Property.GetValue(value, null), member.Property.PropertyType, clearExtensions, depth + 1,root);
     }
 
-    private static int StringLimit(Type root)=>root==typeof(CommanderReport)?CommanderReport.MaximumTextLength:128;
+    private static int StringLimit(Type root)=>root==typeof(CommanderReport)?CommanderReport.MaximumTextLength:
+        root==typeof(CommanderPrompt)?CommanderPrompt.MaximumTextLength:128;
 
     private static void Visit(XmlDictionaryReader reader, Type expected, int depth,Type root)
     {

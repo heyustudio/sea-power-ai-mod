@@ -33,6 +33,8 @@ public static class LoopbackTransportChecks
         catch (ArgumentException) {Check(true,"player mode is one byte by definition");}
         try {new WireMessage(WireKind.CommanderReport,new byte[8193]);throw new Exception("Expected commander report size refusal");}
         catch (ArgumentException) {Check(true,"commander reports have a separate frame bound");}
+        try {new WireMessage(WireKind.CommanderPrompt,new byte[8193]);throw new Exception("Expected commander prompt size refusal");}
+        catch (ArgumentException) {Check(true,"commander prompts have a separate frame bound");}
         try {new WireMessage((WireKind)99,new byte[] {1});throw new Exception("Expected kind refusal");}
         catch (ArgumentException) {Check(true,"unknown kind rejected");}
         // Synthetic non-secret structural key only. Real interop keys arrive through stdin,
@@ -96,6 +98,20 @@ public static class LoopbackTransportChecks
         Check(client.WaitForCommand(5000)&&client.TryTakeCommand(out var transmission)&&transmission!.Kind==WireKind.CommanderReport&&
             ContractJson.Decode<CommanderReport>(transmission.CopyPayload()) is {} receivedRadio&&receivedRadio.Text==radio.Text&&
             receivedRadio.Recipient==radio.Recipient&&receivedRadio.RecipientColor==radio.RecipientColor,"bounded addressed radio prose crosses the authenticated wire intact");
+        var prompt=new CommanderPrompt{SessionId="wire",SceneGeneration=1,PlayEpoch=2,RequestId=Guid.NewGuid().ToString("D"),
+            Text=new string('ø',CommanderPrompt.MaximumTextLength-2)+"🚢"};
+        Check(client.TryPublish(new WireMessage(WireKind.CommanderPrompt,ContractJson.Encode(prompt))),"managed sender accepts a bounded commander prompt");
+        var promptHeader=Read(5);
+        var receivedPrompt=ContractJson.Decode<CommanderPrompt>(Read(BinaryPrimitives.ReadInt32BigEndian(promptHeader)-1));
+        Check(promptHeader[4]==(byte)WireKind.CommanderPrompt&&receivedPrompt.Text==prompt.Text&&receivedPrompt.RequestId==prompt.RequestId,
+            "commander prompt preserves Unicode text and the request ID");
+        var status=new CommanderPromptStatus{SessionId=prompt.SessionId,SceneGeneration=1,PlayEpoch=2,RequestId=prompt.RequestId,Time="08:15:00 Z"};
+        var statusBytes=ContractJson.Encode(status);
+        BinaryPrimitives.WriteInt32BigEndian(reportHeader,statusBytes.Length+1);reportHeader[4]=(byte)WireKind.CommanderPromptStatus;
+        stream.Write(reportHeader);stream.Write(statusBytes);
+        Check(client.WaitForCommand(5000)&&client.TryTakeCommand(out var acknowledgment)&&acknowledgment!.Kind==WireKind.CommanderPromptStatus&&
+            ContractJson.Decode<CommanderPromptStatus>(acknowledgment.CopyPayload()) is {} receivedStatus&&receivedStatus.Matches(prompt)&&
+            receivedStatus.RequestId==prompt.RequestId&&receivedStatus.Time==status.Time,"prompt outcome crosses the authenticated wire with its original scope");
         var observation=new byte[1100000];Array.Fill(observation,(byte)'a');
         var compressed=WireMessage.FromWriter(WireKind.CompressedObservation,buffer=>{
             using var zip=new GZipStream(buffer,CompressionLevel.Fastest,true);zip.Write(observation);

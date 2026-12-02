@@ -436,3 +436,64 @@ test('a saved-off host offers an indefinite bridge, records a running match, and
   assert.equal(rows.filter(r=>r.event==='companion_session'||r.event==='companion_reattach').length,1);
   await withHost(dir,async origin=>assert.equal((await (await fetch(origin+'/api/settings')).json()).saveSnapshots,true));
 });
+
+test('native prompts reach only the current player Theater and retry through the same inbox', {timeout:15000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'commander-native-prompt-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const rendezvous=fixtureRendezvous(join(dir,'game')),ticket='a'.repeat(32),match=crypto.randomUUID();
+  await mkdir(rendezvous,{recursive:true});await fixtureReady(rendezvous,ticket);
+  await writeFile(join(rendezvous,'preview'),'briefing\nFixture\n\n');
+  await writeFile(join(dir,'play-mode.json'),'{"enabled":false}');
+  const calls:Row[]=[];
+  const endpoint=createServer(async(req,res)=>{
+    if(req.url==='/v1/models'){res.end(JSON.stringify({data:[{id:'survey-model'}]}));return;}
+    if(req.url!=='/v1/chat/completions'){res.writeHead(404).end();return;}
+    const chunks:Buffer[]=[];for await(const chunk of req)chunks.push(chunk);calls.push(JSON.parse(Buffer.concat(chunks).toString()));
+    const chunk={id:'fixture',object:'chat.completion.chunk',model:'survey-model',choices:[{index:0,delta:{content:'Received your survey message.'},finish_reason:'stop'}]};
+    res.writeHead(200,{'content-type':'text/event-stream'}).end(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`);
+  });
+  endpoint.listen(0,'127.0.0.1');await once(endpoint,'listening');t.after(()=>{endpoint.closeAllConnections();endpoint.close();});
+  const addr=endpoint.address();assert.ok(addr&&typeof addr!=='string');
+  await withHost(dir,async origin=>{
+    const saved=await post(origin,'/api/providers',{action:'save_endpoint',url:`http://127.0.0.1:${addr.port}`,contextWindow:32000,reasoning:'server'});
+    assert.equal(saved.status,200,await saved.text());
+    const offer=join(rendezvous,'request-'+ticket);
+    for(let i=0;i<100&&!await readFile(offer).then(()=>true,()=>false);i++)await delay(20);
+    const bridge=await connectFixtureOffer(new EventEmitter(),rendezvous,ticket,{native_settings:[
+      {code:'companion_match_id',known:true,value:match},{code:'commander_prompt',known:true,value:'theater-v1'},
+      {code:'commander_reports',known:true,value:'plain-text-v2'}]});
+    try{
+      assert.equal(await bridge.playerMode(),0);
+      bridge.publish({session_id:'fixture-link',scene_generation:7,execution_profile_id:'fixture-profile',snapshot_sequence:1,
+        simulation_s:8,simulation_rate:0,contacts:[],own_units:[]});
+      assert.equal((await putMode(origin,true)).status,200);
+      assert.equal(await bridge.playerMode(),1);
+      const scope=await bridge.commanderPromptStatus();
+      assert.deepEqual(scope,{session_id:'fixture-link',scene_generation:7,play_epoch:1});
+      const prompt={...scope,request_id:crypto.randomUUID(),text:'Inspect the Røvær harbor.'};
+      // An old link or scene cannot reach the inbox, even with a current epoch.
+      bridge.commanderPrompt({...prompt,session_id:'previous-link',request_id:crypto.randomUUID()});
+      bridge.commanderPrompt({...prompt,scene_generation:6,request_id:crypto.randomUUID()});
+      const send=async(row=prompt)=>{bridge.commanderPrompt(row);return bridge.commanderPromptStatus();};
+      const receipt=await send();
+      assert.equal(receipt.request_id,prompt.request_id);assert.equal(typeof receipt.time,'string');
+      const reply=await bridge.commanderReport();
+      assert.equal(reply.sender,'Theater');assert.equal(reply.text,'Received your survey message.');
+      assert.deepEqual(await send(),receipt);
+      const browserRetry=await post(origin,'/api/theater/prompt',{session:match,text:prompt.text,request_id:prompt.request_id});
+      assert.equal(browserRetry.status,202,await browserRetry.text());
+      assert.equal(calls.length,1);
+      assert.ok(calls[0].messages.some((message:Row)=>message.role==='user'&&JSON.stringify(message.content).includes(prompt.text)));
+
+      assert.equal((await putMode(origin,false)).status,200);assert.equal(await bridge.playerMode(),0);
+      assert.match((await send()).reason,/changed/);
+      assert.equal((await putMode(origin,true)).status,200);assert.equal(await bridge.playerMode(),1);
+      const resumed=await bridge.commanderPromptStatus();assert.equal(resumed.play_epoch,3);
+      assert.match((await send()).reason,/changed/);
+      assert.match((await send({...resumed,request_id:crypto.randomUUID(),text:'  '})).reason,/Enter a message/);
+      assert.equal(calls.length,1);
+    }finally{bridge.socket.destroy();}
+  });
+  const trace=(await readFile(join(dir,'matches',match+'.jsonl'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  const messages=trace.filter(row=>row.event==='agent_prompt'&&row.data?.player_message);
+  assert.deepEqual(messages.map(row=>[row.thread,row.text]),[['Theater','Inspect the Røvær harbor.']]);
+});

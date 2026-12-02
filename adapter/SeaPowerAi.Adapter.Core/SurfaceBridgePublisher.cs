@@ -31,6 +31,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
     private readonly Action<bool,bool>? onPlayerMode;
     private readonly Action<HashSet<string>>? onCoastalShips;
     private readonly Action<CommanderReport>? onCommanderReport;
+    private readonly Action<CommanderPromptStatus>? onCommanderPromptStatus;
     private readonly bool hasTerrainMap,hasEngagementRange,compressObservations;
     private WireMessage? blocked;
     private ObservationEnvelope? last;
@@ -40,11 +41,12 @@ public sealed class SurfaceBridgePublisher : IDisposable
     public bool TransportStopped=>disposed;
     // Blocking host/probe worker wait only; never call from Unity callbacks.
     public bool WaitForCommand(int milliseconds)=>client.WaitForCommand(milliseconds);
-    public SurfaceBridgePublisher(int port,byte[] key,SurfaceCommandBroker broker,Func<long> monotonicMilliseconds,Action<ReferenceRequest>? onReference=null,bool hasTerrainMap=false,bool hasEngagementRange=false,Action<bool,bool>? onPlayerMode=null,Action<HashSet<string>>? onCoastalShips=null,bool compressObservations=false,Action<CommanderReport>? onCommanderReport=null)
+    public SurfaceBridgePublisher(int port,byte[] key,SurfaceCommandBroker broker,Func<long> monotonicMilliseconds,Action<ReferenceRequest>? onReference=null,bool hasTerrainMap=false,bool hasEngagementRange=false,Action<bool,bool>? onPlayerMode=null,Action<HashSet<string>>? onCoastalShips=null,bool compressObservations=false,Action<CommanderReport>? onCommanderReport=null,Action<CommanderPromptStatus>? onCommanderPromptStatus=null)
     {
         this.broker=broker;milliseconds=monotonicMilliseconds;this.onReference=onReference;this.hasTerrainMap=hasTerrainMap;this.hasEngagementRange=hasEngagementRange;
         this.onPlayerMode=onPlayerMode;this.onCoastalShips=onCoastalShips;this.compressObservations=compressObservations;
-        this.onCommanderReport=onCommanderReport;client=new LoopbackClient(port,key);client.Start();
+        this.onCommanderReport=onCommanderReport;this.onCommanderPromptStatus=onCommanderPromptStatus;
+        client=new LoopbackClient(port,key);client.Start();
     }
     private void Check()
     {
@@ -108,6 +110,19 @@ public sealed class SurfaceBridgePublisher : IDisposable
                     !string.IsNullOrWhiteSpace(report.Text))
                     onCommanderReport(report);
             }
+            else if(command.Kind==WireKind.CommanderPromptStatus)
+            {
+                if(onCommanderPromptStatus==null||last==null)continue;
+                CommanderPromptStatus status;
+                try{status=ContractJson.Decode<CommanderPromptStatus>(command.CopyPayload());}
+                catch(Exception e) when(e is SerializationException or System.Xml.XmlException){continue;}
+                if(status.SessionId!=last.SessionId||status.SceneGeneration!=last.SceneGeneration||status.PlayEpoch<0)continue;
+                bool valid=status.RequestId==null?status.Time==null&&status.Reason==null&&!status.NewRequest:
+                    Guid.TryParseExact(status.RequestId,"D",out _)&&(status.Reason==null?
+                        !status.NewRequest&&ContractValidation.DisplayText(status.Time)&&status.Time!.Length<=24:
+                        status.Time==null&&ContractValidation.DisplayText(status.Reason));
+                if(valid)onCommanderPromptStatus(status);
+            }
             else if (!Send(broker.Submit(command.CopyPayload(),milliseconds()))) return false;
         }
         return true;
@@ -119,6 +134,9 @@ public sealed class SurfaceBridgePublisher : IDisposable
         client.TryPublish(WireMessage.FromWriter(WireKind.ReferenceResult,write));
     }
     public bool TryPublishReplayMetadata(Action<Stream> write)=>client.TryPublish(WireMessage.FromWriter(WireKind.ReplayMetadata,write));
+    public bool TryPublishCommanderPrompt(CommanderPrompt prompt)=>onCommanderPromptStatus!=null&&
+        last!=null&&last.SessionId==prompt.SessionId&&last.SceneGeneration==prompt.SceneGeneration&&
+        client.TryPublish(WireMessage.FromWriter(WireKind.CommanderPrompt,stream=>ContractJson.Write(stream,prompt)));
     public void Publish(PlayerCapture capture)
     {
         Check();
@@ -149,7 +167,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
             broker.RetainValidated(row,capture.CapturedWallMilliseconds);
             if (profile!=declaration.ProfileId)
             {
-                if(onReference!=null || onCoastalShips!=null || onCommanderReport!=null)
+                if(onReference!=null || onCoastalShips!=null || onCommanderReport!=null || onCommanderPromptStatus!=null)
                 {
                     // Advertise only to peers of the companion publisher; legacy profiles stay unchanged.
                     var settings=new List<NativeSetting>(declaration.NativeSettings);
@@ -161,6 +179,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
                     }
                     if(onCoastalShips!=null)settings.Add(new NativeSetting{Code="course_forecast",Known=true,Value="coastal-watch-v1"});
                     if(onCommanderReport!=null)settings.Add(new NativeSetting{Code="commander_reports",Known=true,Value="plain-text-v2"});
+                    if(onCommanderPromptStatus!=null)settings.Add(new NativeSetting{Code="commander_prompt",Known=true,Value="theater-v1"});
                     declaration=new ExecutionProfileDeclaration {SchemaVersion=declaration.SchemaVersion,ProfileId=declaration.ProfileId,
                         ControlledSideId=declaration.ControlledSideId,GameAssemblySha256=declaration.GameAssemblySha256,Role=declaration.Role,Scope=declaration.Scope,
                         NativeSettings=settings.ToArray(),AutomaticBehaviors=declaration.AutomaticBehaviors};

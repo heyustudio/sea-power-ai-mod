@@ -3,12 +3,14 @@ import {randomBytes,createHmac,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
 import {gunzip} from 'node:zlib';
 import type {Row} from '../shared/replay.ts';
-import type {CommanderReport} from './commander-traffic.ts';
+import type {CommanderPromptStatus,CommanderReport} from './commander-traffic.ts';
 
 const magic=Buffer.from('SPAI\0\x01','binary');
 const decompress=promisify(gunzip),compressedObservation=10;
 export const replayMetadataFrame=12;
-const incoming=new Set([1,2,4,5,7,compressedObservation,replayMetadataFrame]);
+export const commanderPromptFrame=13;
+export const commanderPromptStatusFrame=14;
+const incoming=new Set([1,2,4,5,7,compressedObservation,replayMetadataFrame,commanderPromptFrame]);
 
 /** Hold received chunks until the frame is complete; only coalesce its bytes once. */
 function fromSocket(socket:Socket){
@@ -51,7 +53,7 @@ export async function receiveBridge(onFrame:(kind:number,row:Row)=>void,onClose:
         while(!closed){
           const header=await read(5,true);if(!header)break;
           const length=header.readInt32BE(),kind=header[4];
-          if(!incoming.has(kind)||length<2||kind===replayMetadataFrame&&length>1025)throw Error('invalid bridge frame');
+          if(!incoming.has(kind)||length<2||kind===replayMetadataFrame&&length>1025||kind===commanderPromptFrame&&length>8193)throw Error('invalid bridge frame');
           const body=(await read(length-1))!;
           const json=kind===compressedObservation?await decompress(body):body;
           if(!closed)onFrame(kind===compressedObservation?2:kind,JSON.parse(json.toString('utf8')));
@@ -63,10 +65,11 @@ export async function receiveBridge(onFrame:(kind:number,row:Row)=>void,onClose:
   function close(){if(closed)return;closed=true;socket?.destroy();server.close();key.fill(0);markClosed();}
   await new Promise<void>((yes,no)=>{server.once('error',no);server.listen(0,'127.0.0.1',()=>{server.off('error',no);yes();});});
   const addr=server.address();if(!addr||typeof addr==='string')throw Error('bridge listener unavailable');
-  function send(kind:3|6|8|9|11,row:Row|number){
+  function send(kind:3|6|8|9|11|14,row:Row|number){
     if(closed||!authenticated||!socket?.writable)throw Error('Bridge is not connected');
     const body=Buffer.from(JSON.stringify(row));
     if(kind===11&&body.length>8192)return;
+    if(kind===commanderPromptStatusFrame&&body.length>1024)throw Error('Commander prompt status too large');
     const header=Buffer.allocUnsafe(5);header.writeInt32BE(1+body.length);header[4]=kind;
     socket.cork();try{socket.write(header);socket.write(body);}finally{socket.uncork();}
   }
@@ -79,5 +82,9 @@ export async function receiveBridge(onFrame:(kind:number,row:Row)=>void,onClose:
       // Presentation traffic is best effort. Leave space for orders on a slow link.
       if(!socket?.writable||socket.readableEnded||socket.writableLength>=64*1024||!authenticated||closed)return;
       try{send(11,report);}catch{/* The next native observation or command will handle link errors. */}
+    },sendCommanderPromptStatus:(status:CommanderPromptStatus)=>{
+      // Readiness is sent once per mode epoch, even when a paused link has no more pictures to send.
+      if(!socket?.writable||socket.readableEnded||status.request_id!==undefined&&socket.writableLength>=64*1024)return false;
+      try{send(commanderPromptStatusFrame,status);return true;}catch{return false;}
     }};
 }

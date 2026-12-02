@@ -3,7 +3,7 @@ import {finished} from 'node:stream/promises';
 import {readdir,readFile,link,rm,writeFile,stat,lstat,mkdir} from 'node:fs/promises';import {dirname,join,resolve} from 'node:path';import {randomUUID} from 'node:crypto';
 import {briefingPane} from './scenarios.ts';
 import {developmentRoot} from './desktop-launch.ts';
-import {receiveBridge,replayMetadataFrame} from './wire.ts';import type {Row} from '../shared/replay.ts';
+import {receiveBridge,replayMetadataFrame,commanderPromptFrame} from './wire.ts';import type {Row} from '../shared/replay.ts';
 import {updateChat,type ChatLine} from '../shared/chat.ts';
 import {PendingOrders,matchIdForProfile,reconnectTrace} from './match-files.ts';
 import {presetsFor,verticalSetting,type VerticalAction} from './vertical.ts';
@@ -26,7 +26,7 @@ import {cancellableOnDeck,checkStandbySelection,forceRecoverableOnDeck,readyOnDe
 import type {ReferenceQuery} from './reference.ts';
 import {canOrderRefuel,type NativeRouteBody} from './native-route.ts';
 import type {Ownership} from '../shared/ownership.ts';
-import {commanderReportText,commanderReportTime} from './commander-traffic.ts';
+import {commanderReportText,commanderReportTime,commanderPromptTextLimit,promptRequestId,type CommanderPromptRejection,type CommanderPromptScope} from './commander-traffic.ts';
 import {taskFeedColor,theaterColor} from '../shared/commander-colors.ts';
 import {replayMetadata,saveReplayMetadata,type ReplayMetadata} from './tacview-replay.ts';
 
@@ -34,7 +34,7 @@ export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(developme
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Keep in sync with SeaPowerAi.PlayerBridge/SurfaceBridgePlugin.cs.
-export const bridgeRevision='companion-25';
+export const bridgeRevision='companion-26';
 // Sea Power publishes valid player units at t=0 while the pre-play briefing is still on screen.
 // Once the native clock has advanced, a subsequent pause is an ordinary live pause.
 export function missionStarted(row:Row,previous:Row|undefined){return row.simulation_s>0 ||
@@ -64,6 +64,9 @@ export class LiveSession extends EventEmitter{
   chat:ChatLine[]=[];
   owners:Ownership={};
   private enabled=false;
+  private promptScope?:CommanderPromptScope;
+  private promptInFlight?:LiveSession['wire'];
+  onCommanderPrompt?: (text:string,id:string,current:()=>boolean)=>Promise<CommanderPromptRejection|undefined>;
   private autoExit=false;
   get autoExitOnCompletion(){return this.autoExit;}
   set autoExitOnCompletion(enabled:boolean){
@@ -119,7 +122,8 @@ export class LiveSession extends EventEmitter{
   get playEnabled(){return this.enabled;}
   set playEnabled(enabled:boolean){
     if(enabled===this.enabled)return;
-    this.enabled=enabled;this.playRevision++;this.syncPlayerMode();this.emit('play_mode');
+    this.enabled=enabled;this.playRevision++;this.promptScope=undefined;
+    this.syncPlayerMode();this.emit('play_mode');this.syncCommanderPrompt();
   }
   get playEpoch(){return this.playRevision;}
   get presentationDirectory(){return this.directory;}
@@ -355,6 +359,38 @@ export class LiveSession extends EventEmitter{
       time:commanderReportTime(row.simulation_s,row.mission_clock),sender:name(thread),sender_color:color(thread),text,
       ...(to!==undefined?{recipient:name(to),recipient_color:color(to)}:{})});
   }
+  private syncCommanderPrompt(){
+    const row=this.snapshot,wire=this.wire;
+    if(this.ended||this.opposing||!this.onCommanderPrompt||!this.allowCapture()||!this.playEnabled||!wire?.authenticated||!row)return;
+    if(this.promptScope?.session_id===row.session_id&&this.promptScope?.scene_generation===row.scene_generation)return;
+    if(!this.profile?.native_settings?.some((s:Row)=>s.code==='commander_prompt'&&s.known===true&&s.value==='theater-v1'))return;
+    const scope={session_id:row.session_id,scene_generation:row.scene_generation,play_epoch:this.playEpoch};
+    if(wire.sendCommanderPromptStatus(scope))this.promptScope=scope;
+  }
+  private async receiveCommanderPrompt(row:Row){
+    const wire=this.wire,scope=this.promptScope,snapshot=this.snapshot,submit=this.onCommanderPrompt;
+    if(this.ended||this.opposing||!wire?.authenticated||!submit||!snapshot||!row||
+      typeof row.request_id!=='string'||!promptRequestId.test(row.request_id)||!Number.isSafeInteger(row.play_epoch)||row.play_epoch<0||
+      row.session_id!==snapshot.session_id||row.scene_generation!==snapshot.scene_generation)return;
+    const {request_id,session_id,scene_generation,play_epoch}=row;
+    const reply=(result:{time:string}|CommanderPromptRejection)=>{
+      if(this.wire===wire)wire.sendCommanderPromptStatus({session_id,scene_generation,play_epoch,request_id,...result});
+    };
+    const current=()=>!this.ended&&this.wire===wire&&this.allowCapture()&&this.playEnabled&&this.playEpoch===play_epoch&&
+      this.promptScope===scope&&!!scope&&this.snapshot?.session_id===session_id&&this.snapshot?.scene_generation===scene_generation;
+    if(!current()){reply({reason:'Player AI or the live mission changed.'});return;}
+    const text=typeof row.text==='string'&&row.text.length<=commanderPromptTextLimit?row.text.trim():'';
+    if(!text){reply({reason:'Enter a message within the text limit.'});return;}
+    if(this.promptInFlight===wire){reply({reason:'Theater is still admitting a message. Try again.'});return;}
+    this.promptInFlight=wire;
+    try{
+      const time=commanderReportTime(snapshot.simulation_s,snapshot.mission_clock);
+      const error=await submit(text,request_id,current);
+      if(error)reply({...error,reason:error.reason.replace(/[\p{Cc}\p{Cf}]/gu,' ').slice(0,128).replace(/[\uD800-\uDBFF]$/,'').trim()||'Theater unavailable.'});
+      else reply({time});
+    }catch{reply({reason:'Theater unavailable. Retry the same text to check delivery.'});}
+    finally{if(this.promptInFlight===wire)this.promptInFlight=undefined;}
+  }
   reportOwnership(session:string,owners:Ownership){
     if(session!==this.state.session||!this.snapshot)return;
     this.owners=owners;this.record({event:'commander_ownership',scene_generation:this.snapshot.scene_generation,simulation_s:this.snapshot.simulation_s,owners});
@@ -382,7 +418,7 @@ export class LiveSession extends EventEmitter{
     const flushed=this.trace?finished(this.trace,{cleanup:true}).catch(()=>{}):Promise.resolve();this.drop();
     if(finalize){this.disconnected('game_destroyed');this.finishRecording();}return Promise.all([flushed,...this.replayWrites.values()]).then(()=>{});}
   private setState(change:Partial<LiveState>){this.state={...this.state,...change};this.emit('state',this.state);}
-  private drop(){this.wire?.close();this.wire=undefined;this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;this.trace?.end();this.trace=undefined;this.traceGap=0;this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();this.wakeCommandWaiters();
+  private drop(){this.wire?.close();this.wire=undefined;this.promptScope=undefined;this.promptInFlight=undefined;this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;this.trace?.end();this.trace=undefined;this.traceGap=0;this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();this.wakeCommandWaiters();
     const offer=this.offerPath;this.offerPath=undefined;if(offer)return rm(offer,{force:true}).catch(()=>{});}
   private disconnected(error:string,change:Partial<LiveState>={}){
     this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined,commandRateLimit:undefined,reconnect:undefined,error,...change});
@@ -494,7 +530,7 @@ export class LiveSession extends EventEmitter{
       await mkdir(join(this.data,'matches'),{recursive:true,mode:0o700});
       this.invalidationReason=undefined;
       const coast=new CoastalShips(await bundledLandDistance());
-       const wire=await receiveBridge((kind,row)=>this.frame(kind,row,coast),reason=>{if(this.wire!==wire)return;
+        const wire=await receiveBridge((kind,row)=>{if(this.wire===wire)this.frame(kind,row,coast);},reason=>{if(this.wire!==wire)return;
            const gameExited=this.invalidationReason==='game_destroyed';this.drop();
            if(gameExited&&this.opposing)this.clearOpponent();
            this.disconnected(reason==='disconnected'?(this.invalidationReason??(this.recordingUnloaded?'scene_changed':manualReason??reason)):reason);
@@ -517,6 +553,7 @@ export class LiveSession extends EventEmitter{
     }catch{if(!this.wire?.authenticated&&!this.state.error)this.setState({error:discoveryError});return false;}
   }
   private frame(kind:number,row:Row,coast:CoastalShips){
+    if(kind===commanderPromptFrame){void this.receiveCommanderPrompt(row);return;}
     if(kind===replayMetadataFrame){
       const profile=this.profile;if(!profile||row?.profile_id!==profile.profile_id)return;
       const incoming=replayMetadata(row.mission_id,row.recording);if(!incoming)return;
@@ -552,12 +589,13 @@ export class LiveSession extends EventEmitter{
         this.setState({session,error:undefined,reconnect:undefined,phase:row.simulation_rate===0?'paused':'live',side:this.profile.controlled_side_id});}
       for(const [key,req] of this.deckRequests){const unit=row.own_units.find((u:Row)=>u.actor_id===req.actor),entries=unit?.tactical_state?.flight_deck?.[req.list];
         if(!unit||(Array.isArray(entries)&&!entries.some((p:Row|string)=>(typeof p==='string'?p:p.launch_id)===req.id)))this.deckRequests.delete(key);}
-      this.contactHistory.observe(row);this.snapshot=row;this.record(row);this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};this.emit('snapshot',row);return;}
+       this.contactHistory.observe(row);this.snapshot=row;this.record(row);this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};
+       this.syncCommanderPrompt();this.emit('snapshot',row);return;}
     if(kind===4){this.record(row);if(row.stage>2){this.journal?.settle(row.command_id);const pending=this.outstanding.get(row.command_id);
        if(pending){this.contactHistory.recordReceipt(pending.order,row);pending.resolve(row);this.outstanding.delete(row.command_id);this.wakeCommandWaiters();}
       if(this.pendingRecovery.length)this.pendingRecovery=this.pendingRecovery.filter(p=>p.command_id!==row.command_id);}
       this.emit('receipt',row);}
-    if(kind===5){this.record(row);coast.reset();this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;
+    if(kind===5){this.record(row);coast.reset();this.snapshot=undefined;this.promptScope=undefined;this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;
        this.invalidationReason=typeof row.reason_code==='string'&&/^[a-z0-9_]{1,80}$/.test(row.reason_code)?row.reason_code:undefined;
        // The publisher can flush terminal receipts after invalidation and before closing the socket.
        if(this.invalidationReason==='game_destroyed')return;
