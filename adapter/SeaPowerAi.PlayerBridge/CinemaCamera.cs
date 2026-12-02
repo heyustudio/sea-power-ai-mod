@@ -320,6 +320,7 @@ internal sealed class CinemaCamera
     }
     private void BeginFollow(CameraManager cam,ObjectBase actor){
         var rp=RenderPosition.Instance;
+        if(CinemaFraming.IsDeckFollow(move))direction=-1;
         if(!rp.IsCameraAttachedToTarget&&rp.getSelectedObject()==actor){rp.switchToObject(actor,false,false,false);moving(rp)=false;rp.setGlobalPosition(actor.getGeoPosition(),true);}
         CinemaEyeMotion.SetDirectorMode(cam,Mode.Follow);
         if(actor is Aircraft&&!wingPair&&(move is "trail" or "tracking"))move="wingman";
@@ -427,7 +428,7 @@ internal sealed class CinemaCamera
         else if(!CinemaFraming.IsFormationShot(move)&&now>=nextBacklight&&keys.Path==1&&(shot.Reason is "opening" or "roster" or "arrival")&&shot.Secondary==null&&
             (actual is Aircraft||actual is Vessel&&actual is not Submarine)&&TryLight(actual,false,out lightBearing)){backlitFallback=recipe;move="backlit";}
         if(CinemaFraming.UsesAirframePose(move)){
-            mountFallback=shot.Reason switch{"approach"=>"air-landing","takeoff"=>"departure-right","launch" when rocket!=null=>"firing-quarter",
+            mountFallback=shot.Reason switch{"approach"=>"air-landing","takeoff"=>"departure-quarter","launch" when rocket!=null=>"firing-quarter",
                 "launch"=>"air-release","gunfire"=>"firing-quarter","warning"=>"air-evasion",_=>"air-profile"};
             if(shot.Reason!="refuel"&&(s is Aircraft||s is Helicopter&&move=="air-maneuver")&&airMount.Begin(actual,move,panLength,direction,keys.Path,shot.Reason=="takeoff"))CinemaEyeMotion.SetDirectorMode(cam,Mode.Follow);
             else{if(mountFallback=="air-evasion")ComposeEvasion(actual,scene,shot.Secondary);BeginPlanned(cam,actual,mountFallback);}}

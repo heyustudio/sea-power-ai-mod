@@ -208,7 +208,7 @@ export class FilmEditor{
     const partner=best.reason==='approach'&&profile==='air'?this.units.get(best.other??'')?.kind===1:best.reason==='launch'&&profile==='surface'?kind==='missile':!!best.other;
     const move=framing(best.reason,profile,Number.isFinite(speed)?Math.abs(speed)*this.rate:undefined,partner,take,this.shown.map(x=>x.move),height);
     if(move==='air-maneuver'&&(!locked||kind!=='missile'))return 'air-release';
-    return isAirMount(move)&&!mounted?(best.reason==='approach'?'air-landing':'departure-right'):move;
+    return isAirMount(move)&&!mounted?(best.reason==='approach'?'air-landing':'departure-quarter'):move;
   }
   private refueling(subject:string,now:number){
     if(this.shot?.reason==='refuel'&&(this.shot.subject===subject||this.shot.other===subject))return true;
