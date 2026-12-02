@@ -256,6 +256,27 @@ test('producer pressure readies one admitted aircraft and uses an exact reported
   const exact=new FilmEditor();exact.applied(exact.observe(s,0)!.id,0);
   assert.equal(exact.detail('air','pressure','track-42',3)?.secondary,'track-42');
 });
+test('warning review is brief at any scale and a flight does not recut for the same threat',()=>{
+  const s=frame(),e=new FilmEditor();
+  s.own_units[1]={...s.own_units[1],tactical_state:{formation_id:'flight-a'}};
+  s.own_units.push({actor_id:'wing',kind:3,tactical_state:{formation_id:'flight-a'}});
+  e.applied(e.observe(s,0)!.id,0);
+  const warning=e.detail('air','pressure','track-42',3)!;e.applied(warning.id,3,'air-profile');
+  assert.equal(e.sceneDeadline,7.5);
+  assert.equal(e.detail('wing','pressure','track-42',6),undefined);
+  assert.equal(e.detail('wing','pressure','',6.5),undefined);
+  const second=e.detail('wing','pressure','track-43',7)!;
+  assert.deepEqual([second.subject,second.reason,second.other],['wing','warning','track-43']);
+});
+test('an admitted formation leader under fire can show the flight instead of another isolated portrait',()=>{
+  const s=frame(),e=new FilmEditor();
+  const jet=(actor_id:string,longitude_deg:number,is_leader:boolean)=>({actor_id,kind:3,speed_knots:270,position:{latitude_deg:1,longitude_deg},
+    tactical_state:{is_leader,formation_id:'flight-a',heading_deg:0,height_m:420}});
+  s.own_units[1]=jet('air',2,true);s.own_units.push(jet('wing',2.004,false));
+  e.applied(e.observe(s,0)!.id,0);
+  const shot=e.native('air','under-fire',3,1)!;
+  assert.deepEqual([shot.subject,shot.move,shot.formation],['air','flight-quarter',['wing']]);
+});
 test('a live engagement beats the roster deadline and an unrelated departure',()=>{
   const s=frame(),e=new FilmEditor();s.own_units.push({actor_id:'air-2',kind:3,identity:{class_label:'A-7'}});
   const first=e.observe(s,0)!;e.applied(first.id,0);
