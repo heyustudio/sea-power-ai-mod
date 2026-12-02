@@ -528,16 +528,19 @@ internal sealed class CinemaCamera
         var point=actor.getGeoPosition();float heading=Utils.UnityYawToTrueHeading(TravelYaw(actor),point);
         var vantage=point.GeoOffsetByDistanceOnHeading(frame.Ahead,heading).GeoOffsetByDistanceOnHeading(Math.Abs(frame.Across),heading+(frame.Across<0?-90:90));
         if(vantage.IsInvalid())return false;
-        // Same terrain query as stock FreeCamera, once when placing the camera. Never plant below the surface.
-        float terrain=TerrainUtils.GetHeightAt(vantage,false,false,false);if(float.IsNaN(terrain)||float.IsInfinity(terrain))return false;
+        // Native Flyby won't correct its height if terrain data is missing when we plant it.
+        float terrain=TerrainUtils.GetHeightAt(vantage,false,false,false);
+        if(float.IsNaN(terrain)||float.IsInfinity(terrain)||(air&&terrain==-10000f&&Globals._isTerrainEnabled))return false;
         float floor=Math.Max(0,terrain)+Utils.heightInFeetToUnity(air?150f:28f);
         float sideHeight=air?point.y-Utils.heightInFeetToUnity(65):point.y+Utils.heightInFeetToUnity(27);
         vantage.SetHeightUnity(Math.Max(floor,sideHeight));passLead=frame.LookAhead;passSeconds=(float)(3600*frame.Ahead/(Math.Abs(knots)*rate));
         CinemaEyeMotion.PlaceFree(cam,rp,vantage,true);
         if(air){
             // Stock Flyby consumes a marked Free-camera position during activation.
-            cam.setFlybyCamPosition();
-            try{cam.setCurrentMode(Mode.Flyby,true,false);}
+            try{
+                cam.setFlybyCamPosition();
+                cam.setCurrentMode(Mode.Flyby,true,false);
+            }
             finally{cam.HasSetFlybyCamPosition=false;}
             flybyVerticalMotion((FlybyCamera)cam.getCurrentCamera())=0; // Discard residual vertical pan from manual Flyby.
         }else AimAt(cam,point.GeoOffsetByDistanceOnHeading(passLead,heading).ToUnity()+Vector3.up*actor.getCameraPivotHeight());
