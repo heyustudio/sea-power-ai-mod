@@ -144,8 +144,7 @@ internal sealed class CinemaOutcomeCamera
         if(fixedView)pan.HoldView(view);
         else{
             var ray=aim.ToUnity()-cam.getCameraUnityPosition();
-            if(ray.sqrMagnitude>1e-12f){var angles=Quaternion.LookRotation(ray).eulerAngles;
-                cam.getCurrentCamera().setPivotAngles(Mathf.DeltaAngle(0,angles.x),angles.y);}}
+            if(ray.sqrMagnitude>1e-12f)CinemaPan.SetPivotRotation(cam,Quaternion.LookRotation(ray));}
         if(hold.Advance(dt,gap))return;
         Leave();report(true);
     }

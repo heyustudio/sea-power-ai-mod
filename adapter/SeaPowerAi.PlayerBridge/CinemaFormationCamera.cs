@@ -51,7 +51,7 @@ internal sealed class CinemaFormationCamera
                 cam.setDistanceToPivot(range);
                 if(Math.Abs(cam.getDistanceToPivot()-range)>range*.01f)continue;
                 cam.getCurrentCamera().getCameraTransform().localRotation=Quaternion.identity;
-                Look(cam,arm);anchoredView=Quaternion.LookRotation(Unity(station.Aim-station.Eye));
+                CinemaPan.SetPivotRotation(cam,Quaternion.LookRotation(arm));anchoredView=Quaternion.LookRotation(Unity(station.Aim-station.Eye));
                 nextCheck=.9f;return true;
             }
             return false;
@@ -71,9 +71,5 @@ internal sealed class CinemaFormationCamera
             pan.HoldView(anchoredView*Quaternion.Euler(sway.Pitch,sway.Yaw,0));}
         else pan.HoldView(anchoredView);
         return true;
-    }
-    private static void Look(CameraManager cam,Vector3 ray){
-        var angles=Quaternion.LookRotation(ray).eulerAngles;
-        cam.getCurrentCamera().setPivotAngles(Mathf.DeltaAngle(0,angles.x),angles.y);
     }
 }

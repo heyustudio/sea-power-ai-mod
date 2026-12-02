@@ -15,7 +15,7 @@ internal sealed class CinemaPan
     private readonly System.Func<Quaternion> tripodView;
     public CinemaPan(System.Action<Camera> rendered,System.Func<Quaternion> tripodView){this.rendered=rendered;this.tripodView=tripodView;}
     private (float X,float Y,float Along,float Cant) offset;
-    private Vector3 forwardOverRange,focusOverRange;
+    private Vector3 worldAimOverRange;
     private Quaternion? heldView;
     private bool tripod;
     private Transform? mount;private Vector3 mountPoint,oldPosition,writtenPosition;
@@ -29,10 +29,13 @@ internal sealed class CinemaPan
         world=CameraManager.Main;particles=AccessTools.Field(typeof(CameraManager),"_particleCamera")?.GetValue(cam) as Camera;
         offset=default;Camera.onPreCull+=Before;Camera.onPostRender+=After;active=true;
     }
-    public void Set((float X,float Y,float Along,float Cant) point,Vector3 unitForwardOverRange,Vector3 pairFocus=default){offset=point;forwardOverRange=unitForwardOverRange;focusOverRange=pairFocus;heldView=null;ClearTrackingView();}
-    public void BeginFixedView(CameraManager cam,Quaternion rotation){
+    public void Set((float X,float Y,float Along,float Cant) point,Vector3 aimOverRange=default){offset=point;worldAimOverRange=aimOverRange;heldView=null;ClearTrackingView();}
+    internal static void SetPivotRotation(CameraManager cam,Quaternion rotation){
         var angles=rotation.eulerAngles;
         cam.getCurrentCamera().setPivotAngles(Mathf.DeltaAngle(0,angles.x),angles.y);
+    }
+    public void BeginFixedView(CameraManager cam,Quaternion rotation){
+        SetPivotRotation(cam,rotation);
         HoldView(rotation);
     }
     public void HoldView(Quaternion rotation){heldView=rotation;}
@@ -48,9 +51,10 @@ internal sealed class CinemaPan
             var tr=c.transform;original=tr.localRotation;
             if(tripod)tr.rotation=tripodView();else if(heldView is Quaternion rotation)tr.rotation=rotation;
             if(!heldView.HasValue&&offset!=default){
-                float tangent=Mathf.Tan(c.fieldOfView*Mathf.Deg2Rad*.5f);
-                var aim=tr.InverseTransformDirection(forwardOverRange*offset.Along+focusOverRange);float z=Mathf.Max(.1f,1+aim.z);
-                float x=Mathf.Clamp(aim.x/z-2*offset.X*c.aspect*tangent,-.48f*c.aspect*tangent,.48f*c.aspect*tangent);
+                float tangent=Mathf.Tan(c.fieldOfView*Mathf.Deg2Rad*.5f),aspect=c.aspect;
+                var aim=worldAimOverRange.Equals(Vector3.zero)?Vector3.zero:tr.InverseTransformDirection(worldAimOverRange);
+                float z=Mathf.Max(.1f,1+aim.z);
+                float x=Mathf.Clamp(aim.x/z-2*offset.X*aspect*tangent,-.48f*aspect*tangent,.48f*aspect*tangent);
                 float y=Mathf.Clamp(aim.y/z-2*offset.Y*tangent,-.34f*tangent,.34f*tangent);
                 tr.localRotation=tr.localRotation*Quaternion.LookRotation(new Vector3(x,y,1),Vector3.up)*Quaternion.AngleAxis(offset.Cant,Vector3.forward);}
             written=tr.localRotation;writing=c;}
@@ -64,5 +68,5 @@ internal sealed class CinemaPan
         if(tr.localRotation==written)tr.localRotation=original;
         if(writingPosition&&tr.localPosition==writtenPosition)tr.localPosition=oldPosition;}
         writingPosition=false;}
-    public void Release(){if(!active)return;active=false;Camera.onPreCull-=Before;Camera.onPostRender-=After;Restore();world=particles=null;Set(default,Vector3.zero);}
+    public void Release(){if(!active)return;active=false;Camera.onPreCull-=Before;Camera.onPostRender-=After;Restore();world=particles=null;Set(default);}
 }
