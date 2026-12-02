@@ -1,7 +1,7 @@
 import {createResource,createSignal,For,onCleanup,onMount,Show,type JSX} from 'solid-js';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {LibraryIcon, PlugIcon, PlusSignIcon, Copy01Icon, Cancel01Icon} from '@hugeicons/core-free-icons';
-import {activeRoles,assignedProfile,defaults,readiness,roleName,roles,sameSettings,sideName,sides,validSettings,type CommanderSide,type Library,type MatchSettings,type NamedProfile,type Profile,type ProviderChoice,type Role} from '../shared/settings.ts';
+import {activeRoles,assignedProfile,defaults,minTurnOutputTokens,readiness,roleName,roles,sameSettings,sideName,sides,validSettings,type CommanderSide,type Library,type MatchSettings,type NamedProfile,type Profile,type ProviderChoice,type Role,type ToolSchemaMode} from '../shared/settings.ts';
 import {defaultProfileSettings} from '../shared/default-profile.ts';
 import {SideIcon} from './SideIcon.tsx';
 import {LiveToggle} from './LiveToggle.tsx';
@@ -11,6 +11,7 @@ import {commanderRequest} from './commander-request.ts';
 
 type Assignments={library:Library;current:Partial<Record<CommanderSide,MatchSettings>>;warning?:string};
 const interval=(s:number)=>s%60===0?`${s/60} min`:`${s} sec`;
+const schemaLabel:Record<ToolSchemaMode,string>={original:'Original',typed:'Typed enums and constants'};
 
 function RoleSummary(props:{settings:MatchSettings;providers:ProviderChoice[];reserveTaskRow?:boolean}){
   return <dl class="role-summary"><For each={props.reserveTaskRow?roles:activeRoles(props.settings)}>{role=>{
@@ -36,8 +37,9 @@ function Dialog(props:{title:string;close:()=>void;children:JSX.Element}){
 function RoleFields(props:{role:Role;value:Profile;providers:ProviderChoice[];change:(p:Partial<Profile>)=>void;addProviders:()=>void}){
   const provider=()=>props.providers.find(p=>p.id===props.value.provider),model=()=>provider()?.models.find(m=>m.id===props.value.model);
   function select(providerId:string,modelId:string){
+    if(providerId===props.value.provider&&modelId===props.value.model)return;
     const choice=props.providers.find(p=>p.id===providerId)?.models.find(m=>m.id===modelId);
-    props.change({provider:providerId,model:modelId,effort:choice?.efforts.includes(props.value.effort)?props.value.effort:'default'});
+    props.change({provider:providerId,model:modelId,effort:choice?.efforts.includes(props.value.effort)?props.value.effort:'default',maxOutputTokens:undefined,toolSchema:undefined});
   }
   return <section class="profile-role" aria-labelledby={`profile-role-${props.role}`}>
     <h3 id={`profile-role-${props.role}`}>{roleName[props.role]}</h3>
@@ -53,10 +55,24 @@ function RoleFields(props:{role:Role;value:Profile;providers:ProviderChoice[];ch
       <option value="">Add providers…</option></select></span></label>
     <label>Model<select required onChange={e=>select(props.value.provider,e.currentTarget.value)}><Show when={!model()}><option value={props.value.model} selected>{props.value.model?`${props.value.model} (unavailable)`:'No models available'}</option></Show>
       <For each={provider()?.models}>{m=><option value={m.id} selected={props.value.model===m.id}>{m.name}</option>}</For></select></label>
-    <label>Review interval (sec)<input type="number" min="1" step="1" required title="Real time between routine reviews" value={props.value.reviewIntervalSeconds||''} onInput={e=>props.change({reviewIntervalSeconds:e.currentTarget.valueAsNumber})}/></label>
     <label>Reasoning effort<select onChange={e=>props.change({effort:e.currentTarget.value})}>
       <Show when={!model()?.efforts.includes(props.value.effort)}><option value={props.value.effort} selected>{props.value.effort} (unavailable)</option></Show><For each={model()?.efforts}>{v=><option value={v} selected={props.value.effort===v}>{v==='default'?'Model default':v}</option>}</For></select></label>
-    <label>Working context<select onChange={e=>props.change({context:e.currentTarget.value==='long'?'long':'standard'})}><option selected={props.value.context==='standard'} value="standard">Standard</option><option selected={props.value.context==='long'} value="long">Long</option></select></label>
+    <label>Review interval (sec)<input type="number" min="1" step="1" required title="Real time between routine reviews" value={props.value.reviewIntervalSeconds||''} onInput={e=>props.change({reviewIntervalSeconds:e.currentTarget.valueAsNumber})}/></label>
+    <Show when={model()?.maxOutputTokens||model()?.toolSchema}>
+      <details class="profile-advanced"><summary>Advanced</summary><div class="profile-fields">
+        <Show when={model()?.maxOutputTokens}>{max=><label>Max output tokens<input type="number" min={minTurnOutputTokens} max={max()} step="1"
+          title="Cap each model response during a turn. Leave blank to use the model limit."
+          placeholder={`Auto (${max().toLocaleString()})`} value={props.value.maxOutputTokens??''}
+          onInput={e=>props.change({maxOutputTokens:e.currentTarget.value===''?undefined:e.currentTarget.valueAsNumber})}/></label>}</Show>
+        <Show when={model()?.toolSchema}>{mode=><label>Tool schema<select title="Changes how tool parameters are declared. Both formats use the same argument validation." onChange={e=>{
+          const value=e.currentTarget.value;props.change({toolSchema:value==='typed'||value==='original'?value:undefined});
+        }}>
+          <option value="" selected={!props.value.toolSchema}>{`Auto (${schemaLabel[mode()].toLowerCase()})`}</option>
+          <option value="original" selected={props.value.toolSchema==='original'}>{schemaLabel.original}</option>
+          <option value="typed" selected={props.value.toolSchema==='typed'}>{schemaLabel.typed}</option>
+        </select></label>}</Show>
+      </div></details>
+    </Show>
     </div><textarea class="role-instructions" aria-label={`${roleName[props.role]} additional instructions`} placeholder="Additional instructions" rows={4} maxLength={4000} value={props.value.instructions} onInput={e=>props.change({instructions:e.currentTarget.value})}/></div>
   </section>;
 }
@@ -78,9 +94,16 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
   async function flush():Promise<boolean>{
     clearTimeout(timer);
     while(writing)if(!await writing)return false;
-    if(!dirty())return true;
+    if(!dirty()){if(message()==='Editing…')setMessage('');return true;}
     const snapshot=draft(),p={...snapshot,name:snapshot.name.trim()};
-    if(!p.name||!validSettings(p.settings)){setMessage('Enter a profile name, a model and a positive review interval.');return false;}
+    if(!p.name||!validSettings(p.settings)){setMessage(`Enter a profile name, a model, a positive review interval and, if set, a whole output limit of at least ${minTurnOutputTokens}.`);return false;}
+    for(const role of roles){
+      const {provider,model,maxOutputTokens}=p.settings[role];
+      const previous=base()?.settings[role];
+      if(maxOutputTokens===undefined||(previous?.provider===provider&&previous.model===model&&previous.maxOutputTokens===maxOutputTokens))continue;
+      const limit=props.providers.find(p=>p.id===provider)?.models.find(m=>m.id===model)?.maxOutputTokens;
+      if(limit!==undefined&&maxOutputTokens>limit){setMessage(`${roleName[role]} max output tokens must be ${limit.toLocaleString()} or lower.`);return false;}
+    }
     writing=(async()=>{
       try{
         const lib=await commanderRequest<Library>('commanders',{revision:revision(),profile:p});
@@ -190,7 +213,16 @@ export function CommandersPage(props:{sessions:string;beforeLeave?:BeforeLeave})
       <div class="team-grid"><For each={sides}>{s=>{const p=()=>assignedProfile(state()!.library,s)!,frozen=()=>state()!.current[s],ready=()=>readiness({...p().settings,lite:lite(s)},catalog());return <article class={`team-card side-${s}`}><h2><SideIcon side={s}/>{sideName[s]} AI</h2>
         <Show when={readiness(p().settings,catalog())!=='ready'}><button class="team-repair" classList={{'team-reserved':ready()==='ready'}} onClick={()=>open(ready()==='provider'?'providers':s)}>{ready()==='provider'?'Reconnect provider':'Choose another model'}</button></Show>
         <RoleSummary settings={{...p().settings,lite:lite(s)}} providers={catalog()} reserveTaskRow/>
-        <Show when={frozen()}><details classList={{'team-reserved':!!frozen()!.lite===lite(s)&&sameSettings(frozen()!,p().settings)}}><summary>Current mission settings · {frozen()!.lite?'Lite':'Standard'}</summary><RoleSummary settings={frozen()!} providers={catalog()}/><For each={activeRoles(frozen()!)}>{r=><small>{roleName[r]}: {frozen()![r].effort} effort · {frozen()![r].context} context · {frozen()![r].instructions||'No additional instructions'}</small>}</For></details></Show>
+        <Show when={frozen()}>{team=><details classList={{'team-reserved':!!team().lite===lite(s)&&sameSettings(team(),p().settings)}}>
+          <summary>Current mission settings · {team().lite?'Lite':'Standard'}</summary><RoleSummary settings={team()} providers={catalog()}/>
+          <For each={activeRoles(team())}>{role=>{
+            const profile=()=>team()[role];
+            return <small>{roleName[role]}: {profile().effort} effort
+              <Show when={profile().maxOutputTokens}>{limit=>` · ${limit().toLocaleString()} max output tokens`}</Show>
+              <Show when={profile().toolSchema}>{mode=>` · Tool schema: ${schemaLabel[mode()]}`}</Show>
+              {` · ${profile().instructions||'No additional instructions'}`}</small>;
+          }}</For>
+        </details>}</Show>
         <div class="team-selectors"><label class="team-profile">Profile <select aria-label={`${sideName[s]} profile for next mission`} disabled={saving()} onChange={e=>{
           const field=e.currentTarget,id=field.value;
           field.value=p().id;

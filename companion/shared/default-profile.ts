@@ -24,7 +24,7 @@ export function defaultProfileSettings(providers:ProviderChoice[],modelId?:strin
     if(!provider.configured)continue;
     const model=modelId?provider.models.find(m=>m.id===modelId):suggestModel(provider.models);
     if(!model)continue;
-    const choice={provider:provider.id,model:model.id,effort:model.efforts.includes('medium')?'medium':'default',context:'long' as const};
+    const choice={provider:provider.id,model:model.id,effort:model.efforts.includes('medium')?'medium':'default'};
     return {theater:{...defaults.theater,...choice},subagents:{...defaults.subagents,...choice}};
   }
 }

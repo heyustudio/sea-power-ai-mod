@@ -1648,6 +1648,9 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 .profile-fields{display:grid;gap:.45rem}
 .profile-fields label{display:grid;grid-template-columns:minmax(0,8.5rem) minmax(0,1fr);gap:.6rem;align-items:center;margin:0;color:var(--crt-muted);font-size:.84rem}
 .profile-fields :is(select,input,textarea){width:100%;min-width:0}
+.profile-advanced{padding:.35rem 0;border-top:1px solid var(--crt-line)}
+.profile-advanced summary{cursor:pointer;color:var(--amber-bright);font-size:.84rem}
+.profile-advanced .profile-fields{margin-top:.45rem}
 
 .commander-dialog:has(>.provider-browser){max-width:35rem}
 .provider-browser{
