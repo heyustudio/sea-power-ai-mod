@@ -132,11 +132,11 @@ internal sealed class CommanderTraffic
         input=new TextBox{Text=draft,MaxLength=CommanderPrompt.MaximumTextLength,MaxLines=1,AcceptsReturn=false,TextWrapping=TextWrapping.NoWrap,
             VerticalContentAlignment=VerticalAlignment.Center,ToolTip="Message Theater"};
         Interaction.GetBehaviors(input).Add(new TextInputCaptureBehavior());
-        input.TextChanged+=DraftChanged;row.Children.Add(input);
+        input.TextChanged+=DraftChanged;input.KeyDown+=PromptKeyDown;row.Children.Add(input);
         placeholder=new TextBlock{IsHitTestVisible=false,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(6,0,0,0),Opacity=.6f};
         row.Children.Add(placeholder);
         send=new Button{Content="Send",Margin=new Thickness(5,0,0,0)};
-        send.Click+=SendPrompt;Grid.SetColumn(send,1);row.Children.Add(send);
+        send.Click+=SendClicked;Grid.SetColumn(send,1);row.Children.Add(send);
         composer=row;UpdateComposer();return row;
     }
 
@@ -160,8 +160,8 @@ internal sealed class CommanderTraffic
     {
         if(tab==null)return;
         ReleaseComposerFocus();
-        if(input!=null)input.TextChanged-=DraftChanged;
-        if(send!=null)send.Click-=SendPrompt;
+        if(input!=null){input.TextChanged-=DraftChanged;input.KeyDown-=PromptKeyDown;}
+        if(send!=null)send.Click-=SendClicked;
         tabs!.SelectionChanged-=TabSelected;tabs.Items.Remove(tab);
         if(list!=null)list.ItemsSource=null;
         tab=null;list=null;composer=null;input=null;placeholder=null;send=null;
@@ -203,7 +203,7 @@ internal sealed class CommanderTraffic
         placeholder!.Text=ready?"Message Theater…":"Waiting for Theater…";
         placeholder.Visibility=draft.Length==0?Visibility.Visible:Visibility.Collapsed;
         send!.IsEnabled=ready&&!Sending&&!string.IsNullOrWhiteSpace(draft);
-        send.ToolTip=Sending?"Sending…":promptError;
+        send.ToolTip=Sending?"Sending…":promptError??"Send (Enter)";
     }
 
     private void ReleaseComposerFocus()
@@ -212,7 +212,16 @@ internal sealed class CommanderTraffic
         else if(send?.IsKeyboardFocusWithin==true)send.Keyboard?.ClearFocus();
     }
 
-    private void SendPrompt(object sender,RoutedEventArgs e)
+    private void PromptKeyDown(object sender,KeyEventArgs e)
+    {
+        if(e.Key!=Key.Return||input?.Keyboard?.Modifiers!=ModifierKeys.None)return;
+        e.Handled=true;
+        if(!e.IsRepeat)SendPrompt();
+    }
+
+    private void SendClicked(object sender,RoutedEventArgs e)=>SendPrompt();
+
+    private void SendPrompt()
     {
         string text=draft.Trim();
         if(!promptEnabled||promptScope is not {} scope||Sending||text.Length==0)return;

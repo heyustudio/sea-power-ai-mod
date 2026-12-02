@@ -22,7 +22,7 @@ An exact-match stock mission can supply prepared opposing orders. Other missions
 
 Open **Commander** at briefing or in the pause menu to enable it or change the AI or camera. Enabling during play starts capture from the current picture. At briefing and pause, provider and profile editing opens in the system browser; a running mission keeps its profile. Suspending a commander prevents new orders without cancelling orders already issued. Suspending the opponent does not hand its assignments back to the stock commander. The cinematic camera follows the player’s side and can also be toggled with **Ctrl+F11** by default.
 
-During a mission, open **Event Log → Command Traffic** to read the player side’s reports and messages such as **Theater → Strike Group**. With **Player AI** on, enter a message above the list and click **Send** to reach your Theater commander. Commander colors match the live and replay feeds. In the companion browser, choose **Play** to follow the live map and message the active commander for either side. Select and launch missions in Sea Power itself.
+During a mission, open **Event Log → Command Traffic** to read the player side’s reports and messages such as **Theater → Strike Group**. With **Player AI** on, enter a message above the list and press **Enter** or click **Send** to reach your Theater commander. Commander colors match the live and replay feeds. In the companion browser, choose **Play** to follow the live map and message the active commander for either side. Select and launch missions in Sea Power itself.
 
 ## Review a recording
 
