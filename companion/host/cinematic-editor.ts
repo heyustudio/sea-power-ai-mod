@@ -499,10 +499,13 @@ export class FilmEditor{
     const scene=`${s.session_id}:${s.scene_generation}`,first=this.scene!==scene;
     const units=new Map<string,Row>(),tracks=new Map<string,Row>();
     const weaponContacts=new Map<string,Row>(),inbound=new Set<string>();
-    const needWeaponContacts=s.own_weapons_in_flight?.length||this.releases.size;
+    // Weapon review looks up reported targets and plot-linked releases, including non-platform contacts.
+    const weaponTrackIds=new Set<string>();
+    for(const w of s.own_weapons_in_flight??[])if(w.target_track_id)weaponTrackIds.add(w.target_track_id);
+    for(const release of this.releases.values())if(release.track)weaponTrackIds.add(release.track);
     for(const unit of s.own_units)units.set(unit.actor_id,unit);
     for(const c of s.contacts){
-      if(needWeaponContacts)weaponContacts.set(c.track_id,c);
+      if(weaponTrackIds.has(c.track_id))weaponContacts.set(c.track_id,c);
       if(platform(c))tracks.set(c.track_id,c);
       if(c.affiliation===3&&c.details?.reported_type==='missile'&&c.details.track_state===1)inbound.add(c.track_id);
     }
