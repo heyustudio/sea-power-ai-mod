@@ -5,6 +5,7 @@
 .track b{display:block;min-width:16px;pointer-events:none}
 .track-card-glyph{font-size:20px}
 .symbol-key{position:absolute;right:1.5rem;top:1.5rem;margin:0;z-index:3}
+.symbol-key[open]{z-index:4}
 .symbol-key summary{list-style:none}
 .symbol-key summary::-webkit-details-marker{display:none}
 .symbol-panel{

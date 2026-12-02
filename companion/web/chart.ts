@@ -92,5 +92,6 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
   map.on('load',()=>draw(last));map.on('rotateend',()=>draw(last));map.on('move',queueLabels);
   map.on('zoom',resetPlacement);map.on('rotate',resetPlacement);map.on('pitch',resetPlacement);
   const pane=container.parentElement!;pane.addEventListener('toggle',queueLabels,true);
-  return {draw:(rows:Plot[],id:string,tacview:boolean)=>{selected=id;recordedColors=tacview;draw(rows);},reset:()=>{needsFit=true;resetPlacement();},fit:()=>draw(last,true),destroy:()=>{observer.disconnect();pane.removeEventListener('toggle',queueLabels,true);map.remove();cancelAnimationFrame(frame);}};
+  document.fonts.addEventListener('loadingdone',queueLabels);
+  return {draw:(rows:Plot[],id:string,tacview:boolean)=>{selected=id;recordedColors=tacview;draw(rows);},reset:()=>{needsFit=true;resetPlacement();},fit:()=>draw(last,true),destroy:()=>{observer.disconnect();pane.removeEventListener('toggle',queueLabels,true);document.fonts.removeEventListener('loadingdone',queueLabels);map.remove();cancelAnimationFrame(frame);}};
 }

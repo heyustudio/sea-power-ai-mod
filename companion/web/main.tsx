@@ -8,7 +8,6 @@ import { deleteMatch, listMatches, saveMatch, type MatchFiles } from './library.
 import type { Mark, Plot, Row, SavedRecording, Trace } from '../shared/replay.ts';
 import type {CommanderSide} from '../shared/settings.ts';
 import './style.css';
-import './ntds.css';
 import {ntdsGlyph,sideAffiliation,sideColors,symbolLabel} from '../shared/ntds.ts';
 import {at,colors,snapshotPlot} from '../shared/replay.ts';
 import {destroyedColor,snapshotWithLosses,type SnapshotLoss} from '../shared/snapshot-losses.ts';
