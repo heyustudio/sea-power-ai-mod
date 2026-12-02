@@ -1,4 +1,4 @@
-import {filmStore,holdThroughCrossing,isAirMount,isShipGroup,isWeaponChase,motionSalt,motionKeys,type CinemaLock,type CinemaShot,type FilmBeat,type Move,type Standby} from '../shared/cinematic.ts';
+import {filmStore,holdThroughCrossing,isAirMount,isShipGroup,isWeaponChase,motionSalt,motionSeed,motionKeys,type CinemaLock,type CinemaShot,type FilmBeat,type Move,type Standby} from '../shared/cinematic.ts';
 import {StoryDesk,combat,importance,lifetime,metres,reportedWeaponGap} from './cinematic-desk.ts';
 import {airLaunches,arrivals,departures,framing,type Profile} from './cinematic-framing.ts';
 import type {Row} from '../shared/replay.ts';
@@ -170,10 +170,10 @@ export class FilmEditor{
     if(best.reason==='weapon-terminal'&&kind==='torpedo')return 'torpedo-chase';
     if(best.reason==='weapon-terminal'&&this.locks.get(best.subject)===best.other){
       const remaining=(this.distances.get(best.subject)?.arrival??0)-now;
-      if(now-this.lastFrame<=1.5&&remaining>4.5&&remaining<=8&&motionKeys(this.salt,motionSalt(best.action)).seed%3===0)return 'weapon-chase-reveal';}
+      if(now-this.lastFrame<=1.5&&remaining>4.5&&remaining<=8&&motionSeed(this.salt,best.action)%3===0)return 'weapon-chase-reveal';}
     if(best.reason==='weapon-follow'&&kind==='bomb')return 'bomb-glide';
     const mounted=profile==='air'&&!!u&&this.rate<=2&&now-this.lastMount>=35;
-    const variation=motionKeys(this.salt,motionSalt(best.action)).seed;
+    const variation=motionSeed(this.salt,best.action);
     const insert=mounted&&variation%4===0;
     const airborne=profile==='air'&&!!u&&this.rate<=2&&now-this.lastFrame<=1.5&&u.tactical_state?.height_m>=120&&u.speed_knots>=150;
     const locked=airborne&&now-this.lastManeuver>=35;
@@ -195,7 +195,7 @@ export class FilmEditor{
     // between specialty shots even when several launchers fire in the same engagement.
     const exactLock=best.reason==='weapon-lock'&&this.shot?.reason==='launch'&&this.shot.other===best.subject;
     const draw=exactLock?'weapon-follow':best.reason;
-    if(now-this.lastInsert>=24&&['launch','weapon-follow','takeoff'].includes(draw)&&motionKeys(this.salt,motionSalt(`${draw}:${best.action}`)).seed%4===0){
+    if(now-this.lastInsert>=24&&['launch','weapon-follow','takeoff'].includes(draw)&&motionSeed(this.salt,`${draw}:${best.action}`)%4===0){
        if(best.reason==='launch'&&profile==='surface'&&kind==='missile'&&this.shown[0]?.move!=='launch-close')return 'launch-close';
       const launcher=best.other&&(this.units.get(best.other)??this.tracks.get(best.other));
       if(draw==='weapon-follow'&&launcher&&!lost(launcher))return 'weapon-lookback';
@@ -235,7 +235,7 @@ export class FilmEditor{
     const p=lead.position,q=nearest.unit.position,east=((q.longitude_deg-p.longitude_deg+540)%360-180)*Math.cos(p.latitude_deg*Math.PI/180);
     const bearing=Math.atan2(east,q.latitude_deg-p.latitude_deg)*180/Math.PI;
     const aligned=Math.abs(Math.sin((bearing-state.heading_deg)*Math.PI/90))<.55;
-    const draw=motionKeys(this.salt,motionSalt(beat.action)).seed;
+    const draw=motionSeed(this.salt,beat.action);
     if(nearest.distance>900&&aligned&&(beat.reason==='opening'||draw%4===0))return {move:'ship-line',formation:[nearest.id]};
     const formation=nearby.filter(p=>p.distance<=formationReach).slice(0,2).map(p=>p.id);
     if(formation.length)return {move:'ship-formation',formation};
@@ -426,9 +426,9 @@ export class FilmEditor{
     if([...this.candidates.values()].some(b=>b.reason==='bomb-drop'&&now-b.at<=bombReleaseWindow))return;
     this.offer(id,'bomb-drop',now,undefined,launcher);
   }
-  private refreshWeapons(s:Row,now:number,sampleAge:number){
+  private refreshWeapons(s:Row,contacts:ReadonlyMap<string,Row>,now:number,sampleAge:number){
     this.weapons.clear();
-    const contacts=new Map<string,Row>(s.contacts.map((c:Row)=>[c.track_id,c]));const ranges=new Map<string,{target:string;gap:number;arrival?:number}>();
+    const ranges=new Map<string,{target:string;gap:number;arrival?:number}>();
     for(const w of s.own_weapons_in_flight??[]){const known=this.releases.get(w.shot_id);
       const kind=known&&known.launcher===w.launcher_id?known.kind:filmStore(w.weapon_domain,w.weapon_type);if(!kind)continue;
       this.rememberRelease(w.shot_id,w.launcher_id,kind);if(kind==='rocket')continue;this.weapons.set(w.shot_id,w);
@@ -458,9 +458,16 @@ export class FilmEditor{
     if(observers.size===1&&!c.details?.detections_truncated&&!c.details?.detections_scan_limited)this.offer(observers.values().next().value,'identification',now,undefined,id);
     else this.offer(id,'identification',now,c);
   }
-  private establish(now:number,skip?:string,preferred?:string){
-    const live=[...this.units.values()].filter(u=>u.actor_id!==skip&&!lost(u)&&!sinking(u)&&(this.rejected.get(u.actor_id)??0)<=now);
-    return live.find(u=>u.actor_id===preferred)??live.find(u=>u.kind===1&&u.tactical_state?.is_leader)??live.find(u=>u.kind===1)??live[0];
+  private establish(now:number,skip?:string){
+    let first:Row|undefined,ship:Row|undefined;
+    for(const unit of this.units.values()){
+      if(unit.actor_id===skip||lost(unit)||sinking(unit)||(this.rejected.get(unit.actor_id)??0)>now)continue;
+      first??=unit;
+      if(unit.kind!==1)continue;
+      if(unit.tactical_state?.is_leader)return unit;
+      ship??=unit;
+    }
+    return ship??first;
   }
   private successor(now:number,current:CinemaShot,s:ReturnType<StoryDesk['get']>,launcher?:string){
     const live=(id:string)=>id!==current.subject&&!this.shownLoss.has(id)&&(this.rejected.get(id)??0)<=now&&(this.units.has(id)?!lost(this.units.get(id)!):this.tracks.has(id));
@@ -474,12 +481,36 @@ export class FilmEditor{
       for(const [id,u] of this.units)consider(id,u.position);for(const [id,c] of this.tracks)consider(id,reportedContactPoint(c));if(near)return near;}
     return this.missing||current.reason==='loss'?this.establish(now,current.subject)?.actor_id:undefined;
   }
+  private beginScene(scene:string,sequence:number){
+    this.scene=scene;this.salt=motionSalt(scene+':'+sequence);this.cursor=0;
+    this.cutAt=-Infinity;this.shot=undefined;this.shown=[];this.missing=false;
+    this.identified.clear();this.recent.clear();this.direct.clear();this.shownLoss.clear();this.candidates.clear();
+    this.attribution.clear();this.stations.clear();this.buoyLines.clear();this.inbound.clear();this.rejected.clear();
+    this.rosterCursor=this.proposedRoster=undefined;this.rosterTakes={air:0,helo:0,surface:0,sub:0,fixed:0};
+    this.passages.clear();this.proposedPassage=undefined;this.lastAirArrival=this.lastManeuver=-Infinity;
+    this.departureTake=this.arrivalTake=this.chaseTake=this.portraitTake=this.airLaunchTake=this.strafeTake=0;
+    this.locks.clear();this.desk=new StoryDesk();this.liveNarrative=undefined;this.covered.clear();
+    this.fastCuts=[];this.preview=[];this.nextReview=undefined;
+    this.transfers.clear();this.hulls.clear();this.casualties.clear();
+    this.lastCockpit=this.lastMount=this.lastFlightQuarter=this.lastFormation=this.lastInsert=this.witnessUntil=this.lastOutcome=-Infinity;
+    this.releases.clear();this.outcomes.clear();this.distances.clear();this.passRelease=undefined;
+  }
   observe(s:Row,now:number){
     const scene=`${s.session_id}:${s.scene_generation}`,first=this.scene!==scene;
-    const units=new Map<string,Row>(s.own_units.map((u:Row)=>[u.actor_id,u])),tracks=new Map<string,Row>((s.contacts as Row[]).filter(platform).map(c=>[c.track_id,c]));
-    if(first){this.scene=scene;this.cursor=0;this.cutAt=-Infinity;this.shot=undefined;this.identified.clear();this.recent.clear();this.direct.clear();this.shownLoss.clear();this.candidates.clear();this.attribution.clear();this.stations.clear();this.buoyLines.clear();this.inbound.clear();this.missing=false;this.rejected.clear();this.rosterCursor=this.proposedRoster=undefined;this.rosterTakes={air:0,helo:0,surface:0,sub:0,fixed:0};this.shown=[];this.passages.clear();this.proposedPassage=undefined;}
-    if(first){this.departureTake=this.arrivalTake=this.chaseTake=this.portraitTake=this.airLaunchTake=this.strafeTake=0;this.locks.clear();this.desk=new StoryDesk();this.liveNarrative=undefined;this.covered.clear();this.fastCuts=[];this.preview=[];this.nextReview=undefined;this.lastAirArrival=this.lastManeuver=-Infinity;this.salt=motionSalt(scene+':'+s.snapshot_sequence);}
-    if(first){this.transfers.clear();this.hulls.clear();this.casualties.clear();this.lastCockpit=this.lastMount=this.lastFlightQuarter=this.lastFormation=this.lastInsert=this.witnessUntil=this.lastOutcome=-Infinity;this.releases.clear();this.outcomes.clear();this.distances.clear();this.passRelease=undefined;}
+    const units=new Map<string,Row>(),tracks=new Map<string,Row>();
+    const weaponContacts=new Map<string,Row>(),inbound=new Set<string>();
+    // Weapon review looks up reported targets and plot-linked releases, including non-platform contacts.
+    const weaponTrackIds=new Set<string>();
+    for(const w of s.own_weapons_in_flight??[])if(w.target_track_id)weaponTrackIds.add(w.target_track_id);
+    for(const release of this.releases.values())if(release.track)weaponTrackIds.add(release.track);
+    for(const unit of s.own_units)units.set(unit.actor_id,unit);
+    for(const c of s.contacts){
+      if(weaponTrackIds.has(c.track_id))weaponContacts.set(c.track_id,c);
+      if(platform(c))tracks.set(c.track_id,c);
+      if(c.affiliation===3&&c.details?.reported_type==='missile'&&c.details.track_state===1)inbound.add(c.track_id);
+    }
+    if(first)this.beginScene(scene,s.snapshot_sequence);
+    this.priorInbound=this.inbound;this.inbound=inbound;
     for(const [id,u] of units)if(u.kind===1&&!lost(u))this.hulls.set(id,{plot:u,seen:now});
     for(const [id,c] of tracks)if(c.details.reported_type==='surface')this.hulls.set(id,{plot:c,seen:now});
     for(const [id,h] of this.hulls)if(now-h.seen>300)this.hulls.delete(id);
@@ -488,7 +519,6 @@ export class FilmEditor{
     const simStep=s.simulation_s-this.lastSimulation;this.lastSimulation=s.simulation_s;this.turning.clear();
     this.rate=s.simulation_rate;for(const [group,last] of this.passages)if(now-last>=75)this.passages.delete(group);
     if(now-this.lastFrame>4)this.stations.clear();this.lastFrame=now;
-    this.priorInbound=this.inbound;this.inbound=new Set(s.contacts.filter((c:Row)=>c.affiliation===3&&c.details?.reported_type==='missile'&&c.details?.track_state===1).map((c:Row)=>c.track_id));
     for(const [id,c] of tracks){if(!first&&!this.identified.has(id))this.identification(id,c,units,now);this.identified.add(id);}
     for(const id of this.stations.keys())if(units.get(id)?.tactical_state?.on_station!==true)this.stations.delete(id);
     if(!first)for(const [id,u] of units){const prior=this.units.get(id);if(!prior)continue;
@@ -533,7 +563,7 @@ export class FilmEditor{
         this.offer(e.actor_id,'arrival',now,undefined,undefined,[3,4].includes(unit.kind)?(typeof group==='string'?group:''):undefined);
       }
     }
-    this.units=units;this.tracks=tracks;this.refreshWeapons(s,now,now-lastSample);
+    this.units=units;this.tracks=tracks;this.refreshWeapons(s,weaponContacts,now,now-lastSample);
     if(!s.simulation_rate){for(const [key,b] of this.candidates)if(!b.hull||b.reason!=='loss'&&b.reason!=='sinking')this.candidates.delete(key);
       this.stations.clear();this.attribution.clear();return;}
     const current=this.shot,age=now-this.cutAt;
