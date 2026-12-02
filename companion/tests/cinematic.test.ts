@@ -555,14 +555,25 @@ test('a hit burst on the pictured ship holds; a new consequence on a different s
   const e=new FilmEditor(),s=frame();s.contacts=[contact()];e.observe(s,0);s.battlefield_events=[{kind:'own_unit_hit',actor_id:'ship',sequence:1}];
   assert.equal(e.observe(s,8),undefined);s.battlefield_events.push({kind:'weapon_hit',track_id:'track-3',sequence:2});assert.equal(e.observe(s,9)?.subject,'track-3');
 });
-test('ordinary surface launch, gunfire and impact shots can move on after seven spectator seconds',()=>{
-  for(const subject of ['ship','track-3'])for(const reason of ['launch','gunfire','impact']){
-    const s=frame(),e=new FilmEditor();s.contacts=[contact()];s.own_units.unshift({actor_id:'flagship',kind:1});e.applied(e.observe(s,0)!.id,0);
+test('ordinary surface, ground and submarine action shots review after seven spectator seconds',()=>{
+  for(const [kind,domain] of [[1,'surface'],[2,'submarine'],[5,'land']] as const)
+    for(const subject of ['ship','track-3'])for(const reason of ['launch','gunfire','impact']){
+    const s=frame(),e=new FilmEditor(),target=contact();target.details.reported_type=domain;s.contacts=[target];
+    s.own_units[0]={...s.own_units[0],kind};s.own_units.unshift({actor_id:'flagship',kind:1});e.applied(e.observe(s,0)!.id,0);
     const action=reason==='gunfire'?e.detail(subject,'gunfire','',4):e.native(subject,reason,4,1);
     assert.ok(action);e.applied(action.id,5);
+    if(domain==='land')assert.ok(['orbit','push'].includes(action.move));
+    if(domain==='submarine')assert.ok(['orbit','tracking'].includes(action.move));
     assert.equal(e.sceneDeadline,12);
     assert.equal(e.expire(11.99),undefined);
     assert.notEqual(e.expire(12)?.subject,undefined,'the next picture can cut at the review, not at the quiet-shot limit');
+  }
+});
+test('a submarine mast or surfacing reveal uses the waterline and a brief review',()=>{
+  for(const cue of ['mast','surface']){
+    const s=frame(),e=new FilmEditor();s.own_units.push({kind:2,actor_id:'sub'});e.applied(e.observe(s,0)!.id,0);
+    const shot=e.detail('sub',cue,'',5)!;assert.equal(shot.move,'waterline');e.applied(shot.id,6);
+    assert.equal(e.sceneDeadline,13);
   }
 });
 test('stock under-fire warning can frame the threatened unit via fast cue or snapshot, but not twice',()=>{

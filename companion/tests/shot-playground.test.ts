@@ -60,6 +60,24 @@ test('a moving or lost composition subject never changes the rendered pose after
     }
   }
 });
+test('the preview keeps a submarine close underwater, a mast above water, and a shallow torpedo underwater',()=>{
+  const camera=new PerspectiveCamera(50,16/9,.1,200000),world=new World();world.background=new Color();
+  const curve={step:10,wideEye:[105,17,2.8],holdBearing:[],runwayChases:[],poses:{orbit:[[[62,9,1.25]]],waterline:[[[62,3,1.25]]],'torpedo-chase':[[[12,3,2.4]]]},
+    pans:{},motionLead:30,motionPeriod:48,launchDetails:{},lenses:{orbit:[46],waterline:[42],'torpedo-chase':[46]},passes:{},details:{},lengthScaled:['torpedo-chase'],
+    actionChase:{waterClearance:2},waterView:{underwaterClearance:.45,subMaxRange:75,subRangeLengths:.85}} as unknown as Curves;
+  const stage:Stage=Object.assign(Object.create(Stage.prototype),{camera,world,curve,renderer:{render(){}},fleet:new Map(),geo:new Map(),loaded:new Set(),impactMarker:new Mesh(),
+    sea:{material:{uniforms:{time:{},phase:{value:new Vector2()}}}},paths:new LineSegments(new BufferGeometry().setAttribute('position',new Float32BufferAttribute(new Float32Array(40*6),3)))});
+  for(const [domain,requested,depth,above] of [['submarine','wide',-2,false],['submarine','waterline',-8,true],['torpedo','torpedo-chase',-.3,false]] as const){
+    const subject:Actor={id:'primary',domain,label:domain,lat:0,lon:0,height:depth,heading:0,estimated:false};
+    const scene:Scene={label:'water',cuts:[],events:[],desk:[],frames:[{time:0,sim:0,rate:1,actors:[subject]}]};
+    const shot=stage.draw(scene,sample(scene,0),subject,subject,requested,1,0,0,1,20,undefined,
+      {side:1,distance:1,zoom:0,elevation:0,shake:false},{...motionKeys(0,0),path:0});
+    assert.equal(camera.position.y>0,above);
+    if(requested==='wide'){
+      assert.equal(shot.move,'orbit');assert.ok(camera.position.distanceTo(new Vector3(0,depth,0))<=74*.85+1e-6);
+    }
+  }
+});
 async function* rows(values:unknown[]){for(const v of values)yield JSON.stringify(v);}
 test('close flyby lags through a heading wrap, recovers, and seeks to the same pan regardless of browser FPS',()=>{
   const wrap=(x:number)=>((x+180)%360+360)%360-180;

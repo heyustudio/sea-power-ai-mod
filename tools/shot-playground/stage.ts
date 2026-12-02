@@ -14,7 +14,7 @@ export type Move=CinemaShot['move']|'aftermath';
 type Pass={placement:Record<string,number[]>;lenses:number[][]};
 type Detail={Ahead:number;Across:number;Height:number;LookHeight:number;aim:number[]};
 type LaunchDetail={Across:number;Ahead:number;Rise:number;headroom:number[];mix:number[]};
-export type Curves={step:number;flybyPan:PanLimits;poses:Partial<Record<Move,number[][][]>>;pans:Partial<Record<Move,number[][][][]>>;flightSway:number[][][];airMounts?:Partial<Record<Move,number[][]>>;wideEye:[number,number,number];runwayChases:Move[];evasionLead?:number[];holdBearing:Move[];cantLimit:Record<Move,number>;motionLead:number;motionPeriod:number;actionChase:{maxLengths:number;x:number;y:number;waterClearance:number};brake:BrakeCurve;bombGuide:{yawLead:number;pitchLimit:number};firingKey:{yawLimit:number;pitchLimit:number;weight:number[]};launchDetails:Partial<Record<Move,LaunchDetail[]>>;torpedoLead:number;pairReach:number;pairStandoff:number;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;lengthScaled:Move[];detailTravel:number;detailClearance:number};
+export type Curves={step:number;flybyPan:PanLimits;poses:Partial<Record<Move,number[][][]>>;pans:Partial<Record<Move,number[][][][]>>;flightSway:number[][][];airMounts?:Partial<Record<Move,number[][]>>;wideEye:[number,number,number];runwayChases:Move[];evasionLead?:number[];holdBearing:Move[];cantLimit:Record<Move,number>;motionLead:number;motionPeriod:number;actionChase:{maxLengths:number;x:number;y:number;waterClearance:number};waterView:{underwaterClearance:number;subMaxRange:number;subRangeLengths:number};brake:BrakeCurve;bombGuide:{yawLead:number;pitchLimit:number};firingKey:{yawLimit:number;pitchLimit:number;weight:number[]};launchDetails:Partial<Record<Move,LaunchDetail[]>>;torpedoLead:number;pairReach:number;pairStandoff:number;lenses:Record<Move,number[]>;passes:Partial<Record<Move,Pass>>;details:Partial<Record<Move,Detail>>;lengthScaled:Move[];detailTravel:number;detailClearance:number};
 export type Tuning={side:number;distance:number;zoom:number;elevation:number;shake:boolean};
 const size:Record<Domain,number>={surface:126,aircraft:15,helicopter:20,submarine:74,land:68,missile:4.5,torpedo:5,bomb:3,unknown:8};
 // Rendering proxies are not the actual hulls. Give full-size flight decks honest scale.
@@ -116,6 +116,8 @@ export class Stage{
     const cutOffset=partner?local(partner,anchor).add(new T.Vector3(0,-(anchor.height??0),0)):undefined;
     if(target.domain==='aircraft'&&(move==='trail'||move==='tracking'&&(partner?.domain!=='aircraft'||!cutOffset||cutOffset.length()<15||cutOffset.length()>650)))move='wingman';
     if(target.domain==='helicopter'&&(move==='wide'||move==='trail'||move==='tracking'))move='air-profile';
+    const submergedSub=target.domain==='submarine'&&(target.height??0)<0&&move!=='waterline';
+    if(submergedSub&&move==='wide')move='orbit';
     if(move==='air-evasion'&&partner?.domain==='missile'&&cutOffset){const across=cutOffset.dot(forward((anchor.heading??0)+90));
       if(Math.abs(across)>len)sign=(across>0?-1:1)*knobs.side;}
     if(refuel&&cutOffset){receiverOffset=cutOffset;
@@ -237,12 +239,20 @@ export class Stage{
       else if(move==='outcome-wide'){yaw=(anchor.heading??head)-sign*75;pitch=target.domain==='torpedo'?4:18;distance=190;}
        else if(move==='wide'||move==='aftermath'||move==='pass'){const [rear,up,range]=this.curve.wideEye;
          pitch=move==='pass'?5:up;yaw=(anchor.heading??0)+sign*rear;distance=base*(move==='pass'?5:range);}
-      distance*=knobs.distance;const planted=['wide','pass','aftermath','outcome-wide'].includes(move);
+       distance*=knobs.distance;
+       if(submergedSub)distance=Math.min(distance,len*this.curve.waterView.subRangeLengths,this.curve.waterView.subMaxRange);
+       const planted=['wide','pass','aftermath','outcome-wide'].includes(move);
       const origin=planted?local(anchor,target).add(new T.Vector3(0,pivot,0)):focus;
        if(target.domain==='missile'&&(move==='weapon-chase'||move==='weapon-chase-tele'||move==='weapon-chase-reveal')){
         const rise=this.curve.actionChase.waterClearance-origin.y-knobs.elevation;distance=Math.max(distance,Math.SQRT2*rise);
         const minPitch=Math.asin(T.MathUtils.clamp(rise/distance,-1,1))/rad;
-         pitch=Math.min(70,pitch+Math.max(0,minPitch-Math.min(pitch,loopLowPitch??pitch)));}
+          pitch=Math.min(70,pitch+Math.max(0,minPitch-Math.min(pitch,loopLowPitch??pitch)));}
+       if((target.domain==='submarine'||target.domain==='torpedo'&&move==='torpedo-chase')&&target.height!==undefined){
+         const submerged=submergedSub||target.domain==='torpedo'&&target.height<0;
+         const bound=submerged?-this.curve.waterView.underwaterClearance:this.curve.actionChase.waterClearance;
+         const limit=Math.asin(T.MathUtils.clamp((bound-origin.y-knobs.elevation)/distance,-1,1))/rad;
+         pitch=submerged?Math.min(pitch,limit):Math.max(pitch,limit);
+       }
       this.camera.position.copy(origin).addScaledVector(forward(yaw),-distance*Math.cos(pitch*rad));this.camera.position.y+=distance*Math.sin(pitch*rad)+knobs.elevation;
       if(target.domain!=='submarine'&&target.domain!=='torpedo')this.camera.position.y=Math.max(1,this.camera.position.y);
       if(refuel&&receiverOffset&&move!=='tracking')focus.addScaledVector(receiverOffset,.38);
