@@ -165,6 +165,11 @@ public static class CinemaFraming
     public const float UnderwaterEyeClearanceM=.45f;
     public const float SubmergedMaxRangeM=75,SubmergedRangeLengths=.85f;
     public const float TorpedoLead=.22f;
+    public static bool TryUnderwaterHeight(float desired,float seabed,float clearance,out float height){
+        height=desired;
+        if(!(seabed+clearance< -clearance))return false;
+        height=Clamp(desired,seabed+clearance,-clearance);return true;
+    }
     // Keep an eye on the correct side of the waterline while native Follow changes its arm.
     public static float WaterEyePitch(float pitch,float currentRange,float wantedRange,float pivot,float floor,float ceiling){
         float shortArm=Math.Max(.000001f,Math.Min(currentRange,wantedRange)),longArm=Math.Max(shortArm,Math.Max(currentRange,wantedRange));

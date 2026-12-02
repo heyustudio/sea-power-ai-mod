@@ -597,6 +597,7 @@ internal sealed class CinemaCamera
             var terrain=TerrainUtils.GetHeightAt(point,false,false,false);
             if(!float.IsNaN(terrain)&&!float.IsInfinity(terrain)&&terrain>point.y)point.SetHeightUnity(terrain);
             var vantage=point.GeoOffsetByDistanceOnHeading(.3f,135);
+            if(vantage.IsInvalid())return false;
             var ground=TerrainUtils.GetHeightAt(vantage,false,false,false);
             float floor=!float.IsNaN(ground)&&!float.IsInfinity(ground)?Mathf.Max(point.y,ground):point.y;
             vantage.SetHeightUnity(floor+Utils.heightInFeetToUnity(260));

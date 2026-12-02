@@ -247,7 +247,7 @@ export class Stage{
         const rise=this.curve.actionChase.waterClearance-origin.y-knobs.elevation;distance=Math.max(distance,Math.SQRT2*rise);
         const minPitch=Math.asin(T.MathUtils.clamp(rise/distance,-1,1))/rad;
           pitch=Math.min(70,pitch+Math.max(0,minPitch-Math.min(pitch,loopLowPitch??pitch)));}
-       if((target.domain==='submarine'||target.domain==='torpedo'&&move==='torpedo-chase')&&target.height!==undefined){
+       if((target.domain==='submarine'||target.domain==='torpedo'&&(move==='torpedo-chase'||move==='outcome-wide'))&&target.height!==undefined){
          const submerged=submergedSub||target.domain==='torpedo'&&target.height<0;
          const bound=submerged?-this.curve.waterView.underwaterClearance:this.curve.actionChase.waterClearance;
          const limit=Math.asin(T.MathUtils.clamp((bound-origin.y-knobs.elevation)/distance,-1,1))/rad;

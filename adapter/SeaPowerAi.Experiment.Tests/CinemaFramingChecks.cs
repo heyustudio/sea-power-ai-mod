@@ -33,6 +33,8 @@ internal static class CinemaFramingChecks
                 double eye=pivot+arm*Math.Sin(pitch*Math.PI/180);
                 Check(eye>=floor-.00001&&eye<=ceiling+.00001,"Submarine and torpedo eyes stay on the selected side of the waterline as native Follow changes range");}
         }
+        Check(CinemaFraming.TryUnderwaterHeight(.1f,-2,.45f,out float torpedoEye)&&torpedoEye==-.45f&&
+            !CinemaFraming.TryUnderwaterHeight(.1f,-.5f,.45f,out _),"A shallow torpedo outcome stays below water or declines a station with no usable water column");
         var torpedo=CinemaFraming.Lens.For("torpedo-chase");
         Check(torpedo.At(0)==46&&torpedo.At(12)==46,"The underwater chase holds its wide lens through the ending");
         var reveal=CinemaFraming.Lens.For("weapon-chase-reveal");
