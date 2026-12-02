@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using BepInEx.Logging;
 using HarmonyLib;
 using Noesis;
+using Noesis.Interactivity;
 using SeapowerUI.ViewModels;
 using SeaPowerAi.Contracts;
 using EventWindow=SeapowerUI.Window;
@@ -29,12 +31,24 @@ internal sealed class CommanderTraffic
     private static CommanderTraffic? current;
     private readonly Harmony harmony=new Harmony("studio.heyu.seapower.companion.traffic");
     private readonly ManualLogSource log;
+    private readonly Func<CommanderPrompt,bool> queuePrompt;
     private readonly ObservableCollection<Entry> history=new ObservableCollection<Entry>{Empty};
     private readonly Dictionary<int,Brush> inks=new Dictionary<int,Brush>();
     private EventWindow? window;
     private TabControl? tabs;
     private TabItem? tab;
     private ListBox? list;
+    private Grid? composer;
+    private TextBox? input;
+    private TextBlock? placeholder;
+    private Button? send;
+    private string draft="";
+    private string? promptError;
+    private CommanderPromptStatus? promptScope;
+    private CommanderPrompt? attempt;
+    private long receiptDeadline;
+    private bool Sending=>receiptDeadline!=0;
+    private bool promptEnabled;
     private bool enabled,failed;
 
     public sealed class Entry
@@ -50,12 +64,14 @@ internal sealed class CommanderTraffic
 
         internal Entry(string text){Text=text;}
         internal Entry(CommanderReport report,Brush senderInk,Brush? recipientInk)
-        {Time=report.Time+"   ";Sender=report.Sender!;Recipient=report.Recipient??"";Text=report.Text!;SenderInk=senderInk;RecipientInk=recipientInk;}
+            :this(report.Time!,report.Sender!,report.Recipient??"",report.Text!,senderInk,recipientInk){}
+        internal Entry(string time,string sender,string recipient,string text,Brush senderInk,Brush? recipientInk)
+        {Time=time+"   ";Sender=sender;Recipient=recipient;Text=text;SenderInk=senderInk;RecipientInk=recipientInk;}
     }
 
-    internal CommanderTraffic(ManualLogSource log)
+    internal CommanderTraffic(ManualLogSource log,Func<CommanderPrompt,bool> queuePrompt)
     {
-        this.log=log;
+        this.log=log;this.queuePrompt=queuePrompt;
         // The Event Log can already be open when Commander is enabled from the pause menu.
         try{
             harmony.Patch(AccessTools.DeclaredMethod(typeof(EventWindow),nameof(EventWindow.OnInitialized)),
@@ -96,16 +112,40 @@ internal sealed class CommanderTraffic
         if(tabs==null||failed)return;
         try{
             var feed=(ListBox)GUI.ParseXaml(ListMarkup);
-            var item=new TabItem{Header="Command Traffic",Content=feed};
+            var content=new Grid();
+            content.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+            content.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
+            content.Children.Add(BuildComposer());
+            Grid.SetRow(feed,1);content.Children.Add(feed);
+            var item=new TabItem{Header="Command Traffic",Content=content};
             tab=item;list=feed;
-            tabs.Items.Add(item);
             tabs.SelectionChanged+=TabSelected;
+            tabs.Items.Add(item);
         }catch(Exception e) when(e is not OutOfMemoryException){Unavailable(e);}
+    }
+
+    private Grid BuildComposer()
+    {
+        var row=new Grid{Margin=new Thickness(0,0,0,5)};
+        row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+        row.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+        input=new TextBox{Text=draft,MaxLength=CommanderPrompt.MaximumTextLength,MaxLines=1,AcceptsReturn=false,TextWrapping=TextWrapping.NoWrap,
+            VerticalContentAlignment=VerticalAlignment.Center,ToolTip="Message Theater"};
+        Interaction.GetBehaviors(input).Add(new TextInputCaptureBehavior());
+        input.TextChanged+=DraftChanged;row.Children.Add(input);
+        placeholder=new TextBlock{IsHitTestVisible=false,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(6,0,0,0),Opacity=.6f};
+        row.Children.Add(placeholder);
+        send=new Button{Content="Send",Margin=new Thickness(5,0,0,0)};
+        send.Click+=SendPrompt;Grid.SetColumn(send,1);row.Children.Add(send);
+        composer=row;UpdateComposer();return row;
     }
 
     private void TabSelected(object sender,SelectionChangedEventArgs e)
     {
-        if(ReferenceEquals(e.Source,tabs)&&list!=null)list.ItemsSource=ReferenceEquals(tabs!.SelectedItem,tab)?history:null;
+        if(!ReferenceEquals(e.Source,tabs)||list==null)return;
+        bool selected=ReferenceEquals(tabs!.SelectedItem,tab);
+        if(!selected)ReleaseComposerFocus();
+        list.ItemsSource=selected?history:null;
     }
 
     private void WindowUnloaded(object sender,RoutedEventArgs e)=>Detach();
@@ -119,9 +159,12 @@ internal sealed class CommanderTraffic
     private void HideTab()
     {
         if(tab==null)return;
+        ReleaseComposerFocus();
+        if(input!=null)input.TextChanged-=DraftChanged;
+        if(send!=null)send.Click-=SendPrompt;
         tabs!.SelectionChanged-=TabSelected;tabs.Items.Remove(tab);
         if(list!=null)list.ItemsSource=null;
-        tab=null;list=null;
+        tab=null;list=null;composer=null;input=null;placeholder=null;send=null;
     }
 
     internal void Stop()
@@ -133,9 +176,79 @@ internal sealed class CommanderTraffic
     internal void Receive(CommanderReport report)
     {
         if(!enabled||failed)return;
+        AddEntry(new Entry(report,Ink(report.SenderColor),report.RecipientColor is int color?Ink(color):null));
+    }
+
+    internal void UpdatePrompt(bool playerAi,CommanderPromptStatus? scope)
+    {
+        if(promptEnabled!=playerAi||!ReferenceEquals(promptScope,scope)){
+            promptEnabled=playerAi;promptScope=scope;UpdateComposer();
+        }
+        if(Sending&&(scope==null||!scope.Matches(attempt!)||Stopwatch.GetTimestamp()>=receiptDeadline))
+            PromptFailed("No send receipt. Retry the same text to check delivery.");
+    }
+
+    private void DraftChanged(object sender,TextChangedEventArgs e)
+    {
+        draft=input!.Text;promptError=null;UpdateComposer();
+    }
+
+    private void UpdateComposer()
+    {
+        if(composer==null)return;
+        bool ready=promptEnabled&&promptScope!=null;
+        if(!ready)ReleaseComposerFocus();
+        composer.Visibility=promptEnabled?Visibility.Visible:Visibility.Collapsed;
+        input!.IsEnabled=ready;input.IsReadOnly=Sending;
+        placeholder!.Text=ready?"Message Theater…":"Waiting for Theater…";
+        placeholder.Visibility=draft.Length==0?Visibility.Visible:Visibility.Collapsed;
+        send!.IsEnabled=ready&&!Sending&&!string.IsNullOrWhiteSpace(draft);
+        send.ToolTip=Sending?"Sending…":promptError;
+    }
+
+    private void ReleaseComposerFocus()
+    {
+        if(input?.IsKeyboardFocusWithin==true)input.Keyboard?.ClearFocus();
+        else if(send?.IsKeyboardFocusWithin==true)send.Keyboard?.ClearFocus();
+    }
+
+    private void SendPrompt(object sender,RoutedEventArgs e)
+    {
+        string text=draft.Trim();
+        if(!promptEnabled||promptScope is not {} scope||Sending||text.Length==0)return;
+        var prompt=new CommanderPrompt{SessionId=scope.SessionId,SceneGeneration=scope.SceneGeneration,PlayEpoch=scope.PlayEpoch,
+            RequestId=attempt?.Text==text?attempt.RequestId:Guid.NewGuid().ToString("D"),Text=text};
+        if(!queuePrompt(prompt)){PromptFailed("Theater is not ready to receive messages. Try again.");return;}
+        attempt=prompt;promptError=null;
+        receiptDeadline=Stopwatch.GetTimestamp()+15*Stopwatch.Frequency;UpdateComposer();
+    }
+
+    internal void ReceivePromptStatus(CommanderPromptStatus status)
+    {
+        // A late receipt can still settle the draft after a timeout, until a different message is sent.
+        if(attempt is not {} prompt||status.RequestId!=prompt.RequestId||!status.Matches(prompt))return;
+        if(status.Reason is string reason){
+            if(status.NewRequest)attempt=null;
+            PromptFailed(reason);return;
+        }
+        attempt=null;receiptDeadline=0;promptError=null;
+        if(draft.Trim()==prompt.Text){draft="";if(input!=null)input.Text="";}
+        AddEntry(new Entry(status.Time!,"Player","Theater",prompt.Text!,Ink(0x94c6e8),Ink(0xe2e3e5)));
+        UpdateComposer();
+    }
+
+    private void PromptFailed(string reason)
+    {
+        receiptDeadline=0;
+        if(promptError!=reason)AddEntry(new Entry(reason));
+        promptError=reason;UpdateComposer();
+    }
+
+    private void AddEntry(Entry entry)
+    {
         if(history.Count==1&&history[0]==Empty)history.RemoveAt(0);
         else if(history.Count==HistoryLimit)history.RemoveAt(history.Count-1);
-        history.Insert(0,new Entry(report,Ink(report.SenderColor),report.RecipientColor is int color?Ink(color):null));
+        history.Insert(0,entry);
     }
 
     private Brush Ink(int color)
@@ -146,7 +259,14 @@ internal sealed class CommanderTraffic
         return brush;
     }
 
-    internal void Reset(){if(history.Count==1&&history[0]==Empty)return;history.Clear();history.Add(Empty);}
+    internal void Reset()
+    {
+        draft="";promptError=null;attempt=null;receiptDeadline=0;promptScope=null;promptEnabled=false;
+        if(input!=null)input.Text="";
+        UpdateComposer();
+        if(history.Count==1&&history[0]==Empty)return;
+        history.Clear();history.Add(Empty);
+    }
 
     private void Unavailable(Exception e){failed=true;log.LogWarning("Command Traffic unavailable: "+e.GetType().Name);}
 }

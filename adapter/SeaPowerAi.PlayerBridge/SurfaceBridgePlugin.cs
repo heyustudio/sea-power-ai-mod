@@ -24,7 +24,7 @@ namespace SeaPowerAi.PlayerBridge;
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     // Keep in sync with companion/host/live.ts when changing the live bridge contract.
-    private const string CompanionBridgeRevision="companion-25";
+    private const string CompanionBridgeRevision="companion-26";
     private readonly Stopwatch lifetime=new Stopwatch();
     private readonly ManualResetEvent gameClosing=new ManualResetEvent(false);
     private readonly ManualResetEvent captureRequested=new ManualResetEvent(false);
@@ -92,6 +92,9 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public volatile bool AutoExitOnCompletion;
         public volatile NativeTacviewReplay.MissionRecording? ReplayMission;
         public ConcurrentQueue<CommanderReport>? CommanderReports;
+        public volatile CommanderPromptStatus? PromptScope;
+        public CommanderPrompt? PromptToSend;
+        public ConcurrentQueue<CommanderPromptStatus>? PromptReplies;
         public bool PublishedPause;
         // The worker replaces the whole side-local set; the game thread only reads it.
         public volatile HashSet<string>? CoastalShips;
@@ -100,7 +103,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public bool Selected,Drained,CleanupConfirmed;
         public int Generation;
         public long SelectedScene;
-        public string? StopReason,StopDetail,CleanupException;
+        public volatile string? StopReason;
+        public string? StopDetail,CleanupException;
         public PlayerCapture? StopCapture;
         public CaptureFaultDiagnostic? CaptureFault;
         public bool CanReattach=>CleanupConfirmed && StopReason is ("operator_stop" or "transport_disconnected" or "watchdog_expired");
@@ -174,7 +178,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         workshopMenu?.Tick(lifetime.Elapsed.TotalSeconds,inEncyclopedia);
         menu?.SetWorking(CaptureEnabled);
         if(menu!=null){
-            commanderTraffic??=new CommanderTraffic(Logger);
+            commanderTraffic??=new CommanderTraffic(Logger,QueueCommanderPrompt);
             commanderTraffic.SetEnabled(CaptureEnabled);
         }
         if(menu!=null && CaptureEnabled && airOperations==null){airOperations=new NativeAirOperations();airOperations.Start(ControlsAirOperations);}
@@ -184,8 +188,16 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             (UnityEngine.Input.anyKeyDown || UnityEngine.Input.GetMouseButtonUp(0) || UnityEngine.Input.GetMouseButtonUp(1))){
             if(playerLink!=null)playerLink.PublishedPause=false;if(opposingLink!=null)opposingLink.PublishedPause=false;}
         TickLink(playerLink);
-        if(playerLink is {Drained:false,StopReason:null,WorkerStopReason:null,CommanderReports:{} reports}&&!reports.IsEmpty){
-            for(int i=0;i<4&&reports.TryDequeue(out var line);i++)commanderTraffic?.Receive(line);
+        if(commanderTraffic is {} traffic&&CaptureEnabled){
+            var livePlayer=TrafficLink(playerLink);
+            if(livePlayer?.PromptReplies is {} replies&&!replies.IsEmpty){
+                for(int i=0;i<4&&replies.TryDequeue(out var receipt);i++)traffic.ReceivePromptStatus(receipt);
+            }
+            if(livePlayer?.CommanderReports is {} reports&&!reports.IsEmpty){
+                for(int i=0;i<4&&reports.TryDequeue(out var line);i++)traffic.Receive(line);
+            }
+            bool playerAi=livePlayer?.PlayerMode??((bool?)workshopHost?.State?["player"]==true);
+            traffic.UpdatePrompt(playerAi,livePlayer?.PromptScope);
         }
         TickLink(opposingLink);
         if(menu!=null&&CaptureEnabled){
@@ -196,6 +208,11 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         if(menu!=null&&(CaptureEnabled||externalDevelopment&&workshopHost?.State!=null))
             scenario?.Tick(menu,opposingLink is {Drained:false,StopReason:null,WorkerStopReason:null,NextTick:>0});
     }
+    private static Link? TrafficLink(Link? link)=>link is {Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null}?link:null;
+    private bool QueueCommanderPrompt(CommanderPrompt prompt)=>CaptureEnabled&&
+        TrafficLink(player.Active) is {PlayerMode:true,PromptScope:{} scope} link&&scope.Matches(prompt)&&
+        Interlocked.CompareExchange(ref link.PromptToSend,prompt,null)==null;
+
     private void SetCaptureEnabled(bool enabled){
         var ui=workshopMenu;if(ui==null||ui.Enabled==enabled)return;
         ui.Enabled=enabled;RefreshCapture();
@@ -336,6 +353,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     {
         if (link.StopReason!=null) return;
         link.StopReason=reason;link.StopDetail=detail;
+        link.PromptScope=null;Interlocked.Exchange(ref link.PromptToSend,null);
         link.Cinema?.Stop(reason!="scene_changed"&&reason!="game_destroyed");
         bool hooksStopped=true;
         try {link.CleanupConfirmed=link.Broker.TryStop(out _);}
@@ -578,15 +596,25 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             if(companionRoot!=null&&link.Engagement is {PlatformCommand:true} engagement)
                 link.EngagementRange=new NativeEngagementRange(game,link.Source,engagement);
             phase="authenticated_transport_start";
-            if(!channel.Opposing&&preview!=null)link.CommanderReports=new ConcurrentQueue<CommanderReport>();
+            if(!channel.Opposing&&preview!=null){
+                link.CommanderReports=new ConcurrentQueue<CommanderReport>();
+                link.PromptReplies=new ConcurrentQueue<CommanderPromptStatus>();
+            }
             try {publisher=new SurfaceBridgePublisher(port,key,link.Broker,()=>lifetime.ElapsedMilliseconds,
                  link.Reference==null&&link.EngagementRange==null&&!link.Navigation.HasTerrainMap?null:new Action<ReferenceRequest>(request=>Interlocked.CompareExchange(ref link.ReferencePending,request,null)),link.Navigation.HasTerrainMap,link.EngagementRange!=null,
-                   companionRoot!=null?new Action<bool,bool>((commander,autoExit)=>{link.PlayerMode=commander;link.AutoExitOnCompletion=!channel.Opposing&&autoExit;}):null,
-                    link.Navigation.HasTerrainMap?new Action<HashSet<string>>(ids=>link.CoastalShips=ids):null,compressObservations:companionRoot!=null,
-                    onCommanderReport:link.CommanderReports is {} reports?report=>{
-                        if(reports.Count>=16)reports.TryDequeue(out _);
-                        reports.Enqueue(report);
-                    }:null);}
+                   companionRoot!=null?new Action<bool,bool>((commander,autoExit)=>{
+                       if(!commander)link.PromptScope=null;
+                       link.PlayerMode=commander;link.AutoExitOnCompletion=!channel.Opposing&&autoExit;
+                   }):null,
+                     link.Navigation.HasTerrainMap?new Action<HashSet<string>>(ids=>link.CoastalShips=ids):null,compressObservations:companionRoot!=null,
+                     onCommanderReport:link.CommanderReports is {} reports?report=>{
+                         if(reports.Count>=16)reports.TryDequeue(out _);
+                         reports.Enqueue(report);
+                     }:null,
+                     onCommanderPromptStatus:link.PromptReplies!=null?status=>{
+                         if(status.RequestId!=null)QueuePromptReceipt(link,status);
+                         else if(link.PlayerMode&&link.StopReason==null)link.PromptScope=status;
+                     }:null);}
             finally {Array.Clear(key,0,key.Length);}
             lock(linkActivation){
                 if (gameClosing.WaitOne(0)) return Attach.Stop;
@@ -631,6 +659,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                     publisher.Publish(capture);
                     replayProfile=null;
                 }
+                if(Interlocked.Exchange(ref link.PromptToSend,null) is {} prompt&&TrafficLink(link)!=null)
+                    PublishCommanderPrompt(link,publisher,prompt);
             }
             phase="terminal_drain";publisher.Complete();
         }
@@ -675,5 +705,25 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 next=link.StopReason=="observation_encoding_failed" ? Attach.ManualEncoding : Attach.ManualRead;
         }
         channel.Active=null;link.Dispose();return next;
+    }
+
+    private static void PublishCommanderPrompt(Link link,SurfaceBridgePublisher publisher,CommanderPrompt prompt)
+    {
+        string reason="Player AI or the live mission changed.";
+        if(link.PlayerMode&&link.PromptScope?.Matches(prompt)==true){
+            try{
+                if(publisher.TryPublishCommanderPrompt(prompt))return;
+                reason="Theater is not ready to receive messages. Try again.";
+            }catch(System.Runtime.Serialization.SerializationException){reason="Could not send this text.";}
+        }
+        QueuePromptReceipt(link,new CommanderPromptStatus{SessionId=prompt.SessionId,SceneGeneration=prompt.SceneGeneration,
+            PlayEpoch=prompt.PlayEpoch,RequestId=prompt.RequestId,Reason=reason});
+    }
+
+    private static void QueuePromptReceipt(Link link,CommanderPromptStatus receipt)
+    {
+        var replies=link.PromptReplies!;
+        if(replies.Count>=4)replies.TryDequeue(out _);
+        replies.Enqueue(receipt);
     }
 }

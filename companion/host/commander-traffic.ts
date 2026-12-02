@@ -1,6 +1,11 @@
 import {formatMissionTime,readMissionClock} from '../shared/mission-clock.ts';
 
 export type CommanderReport={session_id:string;scene_generation:number;time:string;sender:string;sender_color:number;recipient?:string;recipient_color?:number;text:string};
+export type CommanderPromptScope={session_id:string;scene_generation:number;play_epoch:number};
+export type CommanderPromptRejection={reason:string;new_request?:true};
+export type CommanderPromptStatus=CommanderPromptScope & ({request_id?:undefined}|{request_id:string;time:string}|({request_id:string}&CommanderPromptRejection));
+export const commanderPromptTextLimit=1200;
+export const promptRequestId=/^([\da-f]{8}-)([\da-f]{4}-){3}[\da-f]{12}$/i;
 
 /** Render model prose as plain text. Drop code blocks and structured payloads. */
 export function commanderReportText(input:string){
