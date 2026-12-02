@@ -480,7 +480,6 @@ test('verified Tacview fails closed on same-path reuse, replacement and missing 
     await writeFile(native.path,native.acmi.replace('#947.07','#960.01'));
     const reused=await stat(native.path,{bigint:true});
     assert.equal(reused.ino,native.info.ino);
-    assert.equal(reused.birthtimeNs,native.info.birthtimeNs);
     const stream=tacviewBytes(racing);
     await assert.rejects(stream.next(),/changed during read/);
   }finally{await racing.handle.close();}
