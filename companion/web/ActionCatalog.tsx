@@ -64,7 +64,7 @@ export function ActionCatalog(){
         </Show>
       </div>
       <div class="catalog-results"><small role="status">{count()} {actions()?(count()===1?'action':'actions'):(count()===1?'field':'fields')}</small>
-        <Show when={filtered()}><button class="clear-filters" type="button" onClick={clear}>Clear filters</button></Show>
+        <button class="clear-filters" type="button" disabled={!filtered()} onClick={clear}>Clear filters</button>
       </div>
       <Show when={count()} fallback={<p class="reference-empty">No matches. Try another search or clear the filters.</p>}>
         <div class="catalog-list"><Show when={actions()} fallback={<For each={fields()}>{f=><CatalogRow title={title(f.id)} category={f.family} access={sourceLabels[f.lane]??title(f.lane)}>
