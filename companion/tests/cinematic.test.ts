@@ -267,6 +267,8 @@ test('warning review is brief at any scale and a flight does not recut for the s
   assert.equal(e.detail('wing','pressure','',6.5),undefined);
   const second=e.detail('wing','pressure','track-43',7)!;
   assert.deepEqual([second.subject,second.reason,second.other],['wing','warning','track-43']);
+  e.applied(second.id,7);
+  assert.equal(e.detail('air','pressure','track-42',10.4),undefined,'a new missile must not reopen an earlier warning');
 });
 test('an admitted formation leader under fire can show the flight instead of another isolated portrait',()=>{
   const s=frame(),e=new FilmEditor();

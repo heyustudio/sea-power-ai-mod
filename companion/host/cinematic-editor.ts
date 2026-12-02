@@ -67,7 +67,7 @@ export class FilmEditor{
   applied(id:number,now:number,actual?:Move|'aftermath'){if(id===this.shot?.id&&this.confirmed!==id){
     this.shown.unshift({move:actual??this.shot.move,shot:this.shot});this.shown.length=Math.min(2,this.shown.length);
     const move=this.shown[0].move;if(this.shot.reason==='weapon-lock'&&isWeaponChase(move))this.chaseTake=move==='weapon-chase-tele'?1:0;
-    if(this.shot.reason==='warning')for(const key of this.warningKeys(this.shot.subject,this.shot.narrative)){
+    if(this.shot.reason==='warning')for(const key of this.warningKeys(this.shot.subject,this.shot.narrative,this.shot.other)){
       this.shownWarnings.delete(key);this.shownWarnings.set(key,{at:now,threat:this.shot.other});
       if(this.shownWarnings.size>64)this.shownWarnings.delete(this.shownWarnings.keys().next().value!);
     }
@@ -260,14 +260,15 @@ export class FilmEditor{
     peers.sort((a,b)=>a.distance-b.distance||a.id.localeCompare(b.id));
     if(peers.length)return {move:'flight-quarter',formation:peers.slice(0,2).map(p=>p.id)};
   }
-  private warningKeys(subject:string,narrative?:string){
+  private warningKeys(subject:string,narrative?:string,threat?:string){
     const group=this.units.get(subject)?.tactical_state?.formation_id;
     const keys=narrative?[`story:${narrative}`]:[];
     if(group)keys.push(`formation:${group}`);
+    if(threat)keys.push(`missile:${threat}`);
     return keys;
   }
   private repeatWarning(beat:Beat,now:number){
-    return this.warningKeys(beat.subject,beat.narrative).some(key=>{
+    return this.warningKeys(beat.subject,beat.narrative,beat.other).some(key=>{
       const seen=this.shownWarnings.get(key);
       return seen&&now-seen.at<warningRepeat&&(!beat.other||!seen.threat||beat.other===seen.threat);
     });
