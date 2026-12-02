@@ -118,7 +118,10 @@ internal sealed class CinemaOutcomeCamera
         var station=fix.GeoOffsetByDistanceOnHeading(span/1852,Utils.UnityYawToTrueHeading(w.getHeading()+side*105,fix));
         if(station.IsInvalid())return;var floor=TerrainUtils.GetHeightAt(station,false,false,false);if(float.IsNaN(floor)||float.IsInfinity(floor)||floor==-10000f)return;
         float rise=Utils.heightInMeterToUnity(span*.33f),clear=Utils.heightInMeterToUnity(4);
-        if(w is Torpedo&&fix.y<0)station.SetHeightUnity(Mathf.Max(floor+clear,Mathf.Min(-clear,fix.y+rise*.2f)));
+        if(w is Torpedo&&fix.y<0){
+            float underwaterClearance=Utils.heightInMeterToUnity(CinemaFraming.UnderwaterEyeClearanceM);
+            if(!CinemaFraming.TryUnderwaterHeight(fix.y+rise*.2f,floor,underwaterClearance,out float height))return;
+            station.SetHeightUnity(height);}
         else station.SetHeightUnity(Mathf.Max(Mathf.Max(0,floor)+clear,fix.y+rise));eye=station;Description="Free · side return";
     }
     internal void Render(CameraManager cam,RenderPosition rp,CinemaLens lens,CinemaPan pan,float dt,Action<bool> report){

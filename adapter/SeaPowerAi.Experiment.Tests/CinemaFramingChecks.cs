@@ -27,6 +27,14 @@ internal static class CinemaFramingChecks
             !CinemaOutcomeHold.GroundCrossingWithin(480,246,-350,.8f)&&!CinemaOutcomeHold.GroundCrossingWithin(480,float.NaN,350,.8f),
             "A diving ground strike brakes for the terrain crossing even when the object centre is farther away; a far, climbing or unknown strike does not");
         Check(CinemaOutcomeHold.Passed(85,70)&&!CinemaOutcomeHold.Passed(72,70),"A miss outside the planting window can still end the chase once the round pulls away");
+        foreach(var (requested,pivot,floor,ceiling) in new[]{(13f,-2f,-90f,-.45f),(-24f,-48f,-50f,-.45f),(3f,-8f,2f,float.PositiveInfinity)}){
+            float pitch=CinemaFraming.WaterEyePitch(requested,42,61,pivot,floor,ceiling);
+            foreach(float arm in new[]{42f,50f,61f}){
+                double eye=pivot+arm*Math.Sin(pitch*Math.PI/180);
+                Check(eye>=floor-.00001&&eye<=ceiling+.00001,"Submarine and torpedo eyes stay on the selected side of the waterline as native Follow changes range");}
+        }
+        Check(CinemaFraming.TryUnderwaterHeight(.1f,-2,.45f,out float torpedoEye)&&torpedoEye==-.45f&&
+            !CinemaFraming.TryUnderwaterHeight(.1f,-.5f,.45f,out _),"A shallow torpedo outcome stays below water or declines a station with no usable water column");
         var torpedo=CinemaFraming.Lens.For("torpedo-chase");
         Check(torpedo.At(0)==46&&torpedo.At(12)==46,"The underwater chase holds its wide lens through the ending");
         var reveal=CinemaFraming.Lens.For("weapon-chase-reveal");

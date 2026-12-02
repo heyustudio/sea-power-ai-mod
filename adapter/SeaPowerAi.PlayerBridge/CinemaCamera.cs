@@ -225,6 +225,8 @@ internal sealed class CinemaCamera
         if(move=="tracking"&&wingPair)return panLength*3.5f;
         if(move=="pair")return CinemaFraming.PairDistance(baseDistance,pairSpan,multiplier);
         float distance=(CinemaFraming.UsesSubjectLength(move)?panLength:baseDistance)*multiplier;
+        if(subject is Submarine sub&&!sub.IsFullySurfaced&&move!="waterline")
+            return Math.Min(distance,Math.Min(panLength*CinemaFraming.SubmergedRangeLengths,Utils.heightInMeterToUnity(CinemaFraming.SubmergedMaxRangeM)));
         return move=="weapon-chase"?Math.Min(distance,CinemaFraming.ActionMaxLengths*panLength*keys.Range):distance;}
     private (float Yaw,float Pitch,float Distance) FollowingPose(float t){var pose=CinemaFraming.Tracking(move,t,direction,keys.Path);if(!CinemaFraming.IsRunwayChase(move))pose.Pitch+=keys.Lift;pose.Distance*=keys.Range;
         if(wingPair&&move=="tracking")return (wingBearing,3f,1f);
@@ -246,6 +248,16 @@ internal sealed class CinemaCamera
         var waves=Constants.WAVE_HEIGHTS;int state=SeaPower.Environment.InstanceExists(false)?SeaPower.Environment.Instance.SeaState:0;
         return waves[Mathf.Clamp(state,0,waves.Length-1)]+Utils.heightInMeterToUnity(CinemaFraming.ChaseWaterClearanceM);}
     private (float Pitch,float Range) TrackingEye(CameraManager cam,ObjectBase actor,float pitch,float range){
+        if(actor is Submarine||actor is Torpedo&&move=="torpedo-chase"){
+            float height=actor.getUnityPosition().y,pivot=height+actor.getCameraPivotHeight();
+            bool above=height>=0||actor is Submarine sub&&(move=="waterline"||sub.IsFullySurfaced);
+            float clearance=Utils.heightInMeterToUnity(CinemaFraming.UnderwaterEyeClearanceM);
+            float bottom=actor.TerrainHeightInMeters;
+            float floor=above?WaveFloor():bottom< -2*CinemaFraming.UnderwaterEyeClearanceM&&bottom> -10000
+                ?Utils.heightInMeterToUnity(bottom)+clearance:float.NegativeInfinity;
+            float ceiling=above?float.PositiveInfinity:-clearance;
+            return (CinemaFraming.WaterEyePitch(pitch,cam.getDistanceToPivot(),range,pivot,floor,ceiling),range);
+        }
         if(move!="backlit"&&move!="firing-quarter"&&(actor is not Missile||!CinemaFraming.IsWeaponChase(move)&&move!="weapon-lookback"))return (pitch,range);
         float rise=WaveFloor()-(actor.getUnityPosition().y+actor.getCameraPivotHeight()),nativeRange=cam.getDistanceToPivot();
         if(move=="backlit"){bool fits=CinemaFraming.BacklitEye(pitch,Math.Min(nativeRange,range),rise,out float safe);return (fits?safe:90,range);}
@@ -325,6 +337,7 @@ internal sealed class CinemaCamera
         CinemaEyeMotion.SetDirectorMode(cam,Mode.Follow);
         if(actor is Aircraft&&!wingPair&&(move is "trail" or "tracking"))move="wingman";
         if(actor is Helicopter&&(move is "wide" or "trail" or "tracking"))move="air-profile";
+        if(actor is Submarine submerged&&!submerged.IsFullySurfaced&&move=="wide")move="orbit";
         if(CinemaFraming.IsStablePlatform(move)){
             bool suitable=move=="bow-escort"?actor is Vessel&&actor is not Submarine:actor is Aircraft plane&&plane._isInFlight;
             if(!suitable)move=ElevationFallback(actor);
@@ -332,7 +345,7 @@ internal sealed class CinemaCamera
         if(move=="overhead"&&!(actor is Aircraft||actor is Vessel&&actor is not Submarine))move=ElevationFallback(actor);
         if(move=="underside"&&actor is Submarine)move="orbit";
         if(move=="underside"||move=="sub-silhouette"){
-            cam.setDistanceToPivot(baseDistance*FollowingPose(0).Distance);
+            cam.setDistanceToPivot(TrackingDistance(FollowingPose(0).Distance));
             if(!CanShootUnder(actor,0,cam.getDistanceToPivot()))move=ElevationFallback(actor);
         }
         if(CinemaFraming.IsFollowComposition(move))SetTracking(cam,actor,0);
@@ -577,9 +590,17 @@ internal sealed class CinemaCamera
     private bool Aftermath(CinemaLink.Shot shot){var fix=shot.LossFix;
         if(fix==null||!(Math.Abs(fix.Lat)<=90&&Math.Abs(fix.Lon)<=180&&Math.Abs(fix.HeightM)<=100000))return false;
         var point=new GeoPosition(fix.Lat,fix.Lon,Utils.heightInFeetToUnity((float)Math.Max(0,fix.HeightM)*3.28084f));
-        var vantage=point.GeoOffsetByDistanceOnHeading(.3f,135);vantage.SetHeightUnity(point.y+Utils.heightInFeetToUnity(260));var rp=RenderPosition.Instance;var cam=CameraManager.Instance;
+        var rp=RenderPosition.Instance;var cam=CameraManager.Instance;
         bool continuing=airEyeSubject==shot.Subject&&eyeMotion.Sampled;
         if(!continuing||!lostAirView&&!ContinueAirEye(cam,rp,point)){
+            // Land reports can have a position but no altitude. Keep both the aim and eye above native terrain.
+            var terrain=TerrainUtils.GetHeightAt(point,false,false,false);
+            if(!float.IsNaN(terrain)&&!float.IsInfinity(terrain)&&terrain>point.y)point.SetHeightUnity(terrain);
+            var vantage=point.GeoOffsetByDistanceOnHeading(.3f,135);
+            if(vantage.IsInvalid())return false;
+            var ground=TerrainUtils.GetHeightAt(vantage,false,false,false);
+            float floor=!float.IsNaN(ground)&&!float.IsInfinity(ground)?Mathf.Max(point.y,ground):point.y;
+            vantage.SetHeightUnity(floor+Utils.heightInFeetToUnity(260));
             brake=default;aftermathFov=0;rp.deselectObjectAndDetachCamera();CinemaEyeMotion.PlaceFree(cam,rp,vantage);AimAt(cam,point.ToUnity());}
         eyeMotion.Reset();airEyeSubject="";lostAirView=false;
         outcome.Leave();subject=null;target=shot.Subject;acquired=shot.Id;reportedLost=false;lockShot=false;move="aftermath";shotTime=0;lens.Cut(move);cut=Time.unscaledTime;ReportCurrentShot("last_position",fix.Label+" · last position");return true;

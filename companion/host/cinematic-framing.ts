@@ -5,7 +5,7 @@ type Seen=Move|'aftermath';
 export const departures=['departure-right','pass','air-mount-aft','departure-quarter'] as const;
 export const arrivals=['air-landing','approach-left','air-mount-under'] as const;
 export const airLaunches=['air-profile','air-launch-wide','air-profile','air-release','air-maneuver'] as const;
-const roster:Record<Profile,Move[]>={surface:['hull-close','bow-escort','deck-rake','overhead','sail-by','bow'],air:['air-profile','fly-by','air-portrait','air-profile','overhead','wingman','underside'],helo:['air-profile','air-portrait'],sub:['orbit','sub-silhouette','wide'],fixed:['orbit','push']};
+const roster:Record<Profile,Move[]>={surface:['hull-close','bow-escort','deck-rake','overhead','sail-by','bow'],air:['air-profile','fly-by','air-portrait','air-profile','overhead','wingman','underside'],helo:['air-profile','air-portrait'],sub:['orbit','sub-silhouette','tracking'],fixed:['orbit','push']};
 export function elevationFits(move:'overhead'|'underside',profile:Profile|undefined,heightM?:number){
   if(move==='overhead')return profile==='surface'||profile==='air';
   return Number.isFinite(heightM)&&profile==='air'&&heightM!>0;
@@ -23,6 +23,8 @@ const primary:Record<FilmBeat,Move>={opening:'wide',reframe:'wide',roster:'wide'
 export function framing(reason:FilmBeat,profile:Profile|undefined,wallKnots:number|undefined,partner:boolean,take:number,history:Seen[],heightM?:number,variation?:number):Move{
   const air=profile==='air',helo=profile==='helo',ship=profile==='surface';let choices:Move[]=[primary[reason]];
   if(reason==='roster'&&profile){const all=roster[profile],i=(variation??take)%all.length;choices=[...all.slice(i),...all.slice(0,i)];}
+  else if(profile==='fixed'&&['opening','reframe','arrival','station','identification','reveal','launch','gunfire','impact','damage','under-fire'].includes(reason))choices=['orbit','push'];
+  else if(profile==='sub'&&['opening','reframe','arrival','station','identification','reveal','launch','gunfire','impact','damage','under-fire','warning'].includes(reason))choices=['orbit','tracking','sub-silhouette'];
   else if(reason==='refuel')choices=take%2?['refuel-aft','refuel-quarter']:['refuel-quarter','refuel-aft'];
   else if(reason==='opening')choices=ship?['bow-escort','sail-by','bow']:air||helo?['air-profile','air-portrait']:['wide'];
   else if(reason==='reframe')choices=ship?['bow','bow-escort','deck-rake','hull-close']:air||helo?['air-profile','air-portrait']:choices;
