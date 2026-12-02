@@ -15,6 +15,7 @@ import { companionModels, companionProviders } from '../host/providers.ts';
 import { encodePrivate } from '../host/private-config.ts';
 import type { Row } from '../shared/replay.ts';
 import { connectFixtureOffer, fixtureReady, fixtureRendezvous } from './fixture-bridge.ts';
+import { nativeTacviewFixture } from './fixture-tacview.ts';
 
 async function withHost(dir:string,check:(origin:string)=>Promise<void>,staged?:string,nativeSettingsKey?:string,env:NodeJS.ProcessEnv={}){
     const args=staged?[staged,'--workshop']:['--experimental-strip-types',fileURLToPath(new URL('../host/server.ts',import.meta.url))];
@@ -297,6 +298,8 @@ test('a browser joins a large two-side match and continues receiving updates aft
   const dir=await mkdtemp(join(tmpdir(),'sp-two-side-events-'));t.after(()=>rm(dir,{recursive:true,force:true}));
   const game=join(dir,'game'),parent=fixtureRendezvous(game),red=join(parent,'opponent');
   await mkdir(red,{recursive:true});await writeFile(join(parent,'preview'),'briefing\nFixture\n\n');
+  const native=await nativeTacviewFixture(game);
+  const replay={profile_id:'fixture-profile',mission_id:crypto.randomUUID()};
   await writeFile(join(dir,'play-mode.json'),'{"enabled":false}');
   await writeFile(join(dir,'cinematic.json'),'{"enabled":true}');
   await withHost(dir,async origin=>{
@@ -311,7 +314,9 @@ test('a browser joins a large two-side match and continues receiving updates aft
     const row=(seq:number)=>({session_id:'fixture-wire',scene_generation:1,execution_profile_id:'fixture-profile',snapshot_sequence:seq,simulation_s:seq*20,simulation_rate:20,mission_clock:{zulu_at_zero_s:20},contacts:[],own_units:[],padding:'x'.repeat(650000)});
     const first=await liveEvents(origin);
     try{
-      await first.take('scenario_launch');blue.publish(row(1));await first.take('snapshot');opponent.publish(row(1));await first.take('opponent_snapshot');
+      await first.take('scenario_launch');
+      blue.replayMetadata(replay);blue.publish(row(1));await first.take('snapshot');await first.take('recordings');
+      opponent.publish(row(1));await first.take('opponent_snapshot');opponent.replayMetadata({...replay,recording:native.file});await first.take('recordings');
       const joined=await liveEvents(origin);
       try{
         assert.equal((await joined.take('opponent_play_mode')).enabled,true);
@@ -329,10 +334,13 @@ test('a browser joins a large two-side match and continues receiving updates aft
       await first.take('recordings');await first.take('recordings');bridgeEvents.emit('state');await Promise.all(ending);
       const [saved]=await (await fetch(origin+'/api/matches')).json();
       assert.ok(saved.player&&saved.opponent&&saved.ended>=saved.created);
-      for(const id of [saved.player,saved.opponent]){
-        const trace=await (await fetch(`${origin}/api/matches/${id}`)).text();
-        assert.match(trace,/"event":"replay_archive"/);assert.doesNotMatch(trace,/snapshot_sequence|padding/);
-      }
+       for(const id of [saved.player,saved.opponent]){
+         const trace=await (await fetch(`${origin}/api/matches/${id}`)).text();
+         assert.match(trace,/"event":"replay_archive"/);assert.doesNotMatch(trace,/snapshot_sequence|padding|tacview|header_sha256|mission_id/);
+         const acmi=await fetch(`${origin}/api/matches/${id}/tacview`);assert.equal(acmi.status,200);assert.equal(await acmi.text(),native.acmi);
+       }
+       await writeFile(native.marker,crypto.randomUUID());
+       const missing=await fetch(`${origin}/api/matches/${saved.player}/tacview`);assert.equal(missing.status,404);
     }finally{await first.close();blue.socket.destroy();opponent.socket.destroy();}
   });
 });

@@ -34,28 +34,32 @@ self.onmessage=async({data:d})=>{try{
       for(const s of trace.snapshots){const rows=snapshots.get(s.scene);if(rows)rows.push(s);else snapshots.set(s.scene,[s]);}
       for(const s of trace.ownership){const rows=owners.get(s.scene);if(rows)rows.push(s);else owners.set(s.scene,[s]);}
     };
-    const loadTacview=async()=>{
+    const loadTacview=async():Promise<{map?:Recording;warning?:string}>=>{
       try{
         let acmi=d.acmi;
         for(const capture of d.tacviewCaptures??[]){
           if(acmi)break;
           acmi=await captureFile(`/api/matches/${capture}/tacview`,true);
         }
-        if(acmi)recording=await readAcmi(acmi);
+        return {map:acmi?await readAcmi(acmi):undefined};
       }
-      catch(e){if(!d.trace&&!d.capture)throw e;return 'Tacview could not be opened';}
+      catch(e){if(!d.trace&&!d.capture)throw e;return {warning:'Tacview could not be opened'};}
     };
     // A companion transcript is usable while a larger Tacview file is still loading.
     const pendingTacview=d.capture?loadTacview():undefined;
-    const [,warning]=await Promise.all([loadTrace(),pendingTacview?undefined:loadTacview()]);
+    const [,initial]=await Promise.all([loadTrace(),pendingTacview?undefined:loadTacview()]);
     side=d.side??trace?.side??'player';
     const logs=[];for(const f of d.logs??[])logs.push(...logEntries(await f.text()));
-    const initialMap=pendingTacview?undefined:recording;
+    const initialMap=initial?.map;
+    if(initialMap)recording=initialMap;
     self.postMessage({type:'opened',marks:trace?.marks??[],scenes:trace?.scenes??[],clocks:trace?.clocks??{},missions:trace?.missions??{},tacviewClock:initialMap?.clock,skipped:trace?.skipped??0,snapshotCount:trace?.snapshots.length??0,
        acmiCount:initialMap?.tracks.size??0,opening:replayOpening(trace,initialMap?.start,d.resumeAt,initialMap?.end),side,
-       end:Math.max(trace?.end??0,initialMap?.end??0),logs,warning});
+        end:Math.max(trace?.end??0,initialMap?.end??0),logs,warning:initial?.warning});
     if(pendingTacview){
-      const warning=await pendingTacview;
+      const {map,warning}=await pendingTacview;
+      // The transcript can already accept a manual attachment while the download runs.
+      if(recording)return;
+      recording=map;
       self.postMessage({type:'tacview-loaded',acmiCount:recording?.tracks.size??0,start:recording?.start,end:recording?.end,tacviewClock:recording?.clock,warning});
     }
   }else if(d.type==='attach-tacview'){

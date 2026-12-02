@@ -4,6 +4,7 @@ import {createHmac,randomBytes,randomUUID} from 'node:crypto';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';import {once,type EventEmitter} from 'node:events';
 import {bridgeRevision,LiveSession,stockHash} from '../host/live.ts';import type {Row} from '../shared/replay.ts';
+import {replayMetadataFrame} from '../host/wire.ts';
 
 export function wireFrame(kind:number,row:Row){const payload=Buffer.from(JSON.stringify(row)),header=Buffer.alloc(5);header.writeUInt32BE(payload.length+1);header[4]=kind;return Buffer.concat([header,payload]);}
 export const fixtureRendezvous=(game:string)=>join(game,'BepInEx/config/SeaPowerCompanion','a'.repeat(32));
@@ -38,7 +39,7 @@ export async function connectFixtureOffer(live:EventEmitter,dir:string,ticket:st
     }
   }
   const publish=(row:Row)=>socket.write(wireFrame(2,row));
-  return {socket,publish,command:()=>request(3),playerMode:()=>request(8),coastalShips:()=>request(9),commanderReport:()=>request(11),referenceRequest:()=>request(6),referenceAnswer:(row:Row)=>socket.write(wireFrame(7,row)),
+  return {socket,publish,replayMetadata:(row:Row)=>socket.write(wireFrame(replayMetadataFrame,row)),command:()=>request(3),playerMode:()=>request(8),coastalShips:()=>request(9),commanderReport:()=>request(11),referenceRequest:()=>request(6),referenceAnswer:(row:Row)=>socket.write(wireFrame(7,row)),
     async assertNoMoreCommandsAfterClose(){
       const parts=[bytes];for await(const part of iter)parts.push(part);
       const trailing=Buffer.concat(parts);

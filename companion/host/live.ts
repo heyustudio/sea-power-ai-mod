@@ -3,7 +3,7 @@ import {finished} from 'node:stream/promises';
 import {readdir,readFile,link,rm,writeFile,stat,lstat,mkdir} from 'node:fs/promises';import {dirname,join,resolve} from 'node:path';import {randomUUID} from 'node:crypto';
 import {briefingPane} from './scenarios.ts';
 import {developmentRoot} from './desktop-launch.ts';
-import {receiveBridge} from './wire.ts';import type {Row} from '../shared/replay.ts';
+import {receiveBridge,replayMetadataFrame} from './wire.ts';import type {Row} from '../shared/replay.ts';
 import {updateChat,type ChatLine} from '../shared/chat.ts';
 import {PendingOrders,matchIdForProfile,reconnectTrace} from './match-files.ts';
 import {presetsFor,verticalSetting,type VerticalAction} from './vertical.ts';
@@ -28,12 +28,13 @@ import {canOrderRefuel,type NativeRouteBody} from './native-route.ts';
 import type {Ownership} from '../shared/ownership.ts';
 import {commanderReportText,commanderReportTime} from './commander-traffic.ts';
 import {taskFeedColor,theaterColor} from '../shared/commander-colors.ts';
+import {replayMetadata,saveReplayMetadata,type ReplayMetadata} from './tacview-replay.ts';
 
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(developmentRoot(),'Sea Power'));
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Keep in sync with SeaPowerAi.PlayerBridge/SurfaceBridgePlugin.cs.
-export const bridgeRevision='companion-24';
+export const bridgeRevision='companion-25';
 // Sea Power publishes valid player units at t=0 while the pre-play briefing is still on screen.
 // Once the native clock has advanced, a subsequent pause is an ordinary live pause.
 export function missionStarted(row:Row,previous:Row|undefined){return row.simulation_s>0 ||
@@ -51,6 +52,8 @@ export class LiveSession extends EventEmitter{
   private scenarioTitle='';
   private wire?:Awaited<ReturnType<typeof receiveBridge>>;private trace?:WriteStream;private traceGap=0;
   private readonly traceWriters=new Map<WriteStream,string>();
+  private readonly replayWrites=new Map<string,Promise<void>>();
+  private pendingReplay?:ReplayMetadata;
   private recordingSession?:string;
   private recordingUnloaded=false;
   private offerPath?:string;
@@ -120,7 +123,7 @@ export class LiveSession extends EventEmitter{
   }
   get playEpoch(){return this.playRevision;}
   get presentationDirectory(){return this.directory;}
-  isRecording(id:string){return this.state.session===id||[...this.traceWriters.values()].includes(id);}
+  isRecording(id:string){return this.state.session===id||this.replayWrites.has(id)||[...this.traceWriters.values()].includes(id);}
   get commandRateLimit(){return this.state.commandRateLimit??10;}
   get compressionHeld(){return (this.snapshot?.simulation_rate??0)>this.commandRateLimit;}
   private journal?:PendingOrders;
@@ -377,9 +380,9 @@ export class LiveSession extends EventEmitter{
   }
   close(finalize=false){this.ended=true;clearInterval(this.timer);
     const flushed=this.trace?finished(this.trace,{cleanup:true}).catch(()=>{}):Promise.resolve();this.drop();
-    if(finalize){this.disconnected('game_destroyed');this.finishRecording();}return flushed;}
+    if(finalize){this.disconnected('game_destroyed');this.finishRecording();}return Promise.all([flushed,...this.replayWrites.values()]).then(()=>{});}
   private setState(change:Partial<LiveState>){this.state={...this.state,...change};this.emit('state',this.state);}
-  private drop(){this.wire?.close();this.wire=undefined;this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.trace?.end();this.trace=undefined;this.traceGap=0;this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();this.wakeCommandWaiters();
+  private drop(){this.wire?.close();this.wire=undefined;this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;this.trace?.end();this.trace=undefined;this.traceGap=0;this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();this.wakeCommandWaiters();
     const offer=this.offerPath;this.offerPath=undefined;if(offer)return rm(offer,{force:true}).catch(()=>{});}
   private disconnected(error:string,change:Partial<LiveState>={}){
     this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined,commandRateLimit:undefined,reconnect:undefined,error,...change});
@@ -411,11 +414,19 @@ export class LiveSession extends EventEmitter{
   }
   private record(row:Row){const out=this.trace;if(!out)return;if(out.writableNeedDrain){this.traceGap++;return;}
     if(this.traceGap){out.write(JSON.stringify({event:'recording_gap',omitted:this.traceGap,simulation_s:row.simulation_s})+'\n');this.traceGap=0;}out.write(JSON.stringify(row)+'\n');}
+  private persistReplay(id:string){
+    const metadata=this.pendingReplay;if(!metadata)return;
+    this.pendingReplay=undefined;
+    const write=Promise.resolve(this.replayWrites.get(id)).then(()=>saveReplayMetadata(join(this.data,'matches'),id,metadata))
+      .then(()=>{this.emit('recordings');},()=>{console.warn('Could not save replay metadata.');})
+      .finally(()=>{if(this.replayWrites.get(id)===write)this.replayWrites.delete(id);});
+    this.replayWrites.set(id,write);
+  }
   private finishRecording(){
     const session=this.recordingSession;this.recordingSession=undefined;this.recordingUnloaded=false;
     if(!session)return;
     const writers=[...this.traceWriters].filter(([,id])=>id===session).map(([out])=>finished(out,{cleanup:true}));
-    this.emit('recording_ended',session,Promise.all(writers).then(()=>true,()=>false));
+    this.emit('recording_ended',session,Promise.all([...writers,this.replayWrites.get(session)]).then(()=>true,()=>false));
   }
   recordDirector(detail:Row){if(this.snapshot)this.record({...detail,event:'cinematic_director',wall_ms:Date.now(),simulation_s:this.snapshot.simulation_s,snapshot_sequence:this.snapshot.snapshot_sequence,scene_generation:this.snapshot.scene_generation});}
   async reconnect(){
@@ -506,11 +517,18 @@ export class LiveSession extends EventEmitter{
     }catch{if(!this.wire?.authenticated&&!this.state.error)this.setState({error:discoveryError});return false;}
   }
   private frame(kind:number,row:Row,coast:CoastalShips){
+    if(kind===replayMetadataFrame){
+      const profile=this.profile;if(!profile||row?.profile_id!==profile.profile_id)return;
+      const incoming=replayMetadata(row.mission_id,row.recording);if(!incoming)return;
+      const id=matchIdForProfile(profile);this.pendingReplay=incoming;
+      if(this.state.session===id)this.persistReplay(id);
+      return;
+    }
     if(kind===7){if(this.referencePending&&row.request_id===this.referencePending.id){const {request_id,...card}=row;this.referencePending.finish(card);}return;}
     if(kind===1){if(row.game_assembly_sha256!==stockHash||row.role!==(this.opposing?2:1)||!row.controlled_side_id)throw Error('unexpected game profile');
       const rate=Number(row.native_settings?.find((s:Row)=>s.code==='command_max_simulation_rate'&&s.known===true)?.value);
       if(!Number.isSafeInteger(rate)||rate<1)throw Error('invalid bridge command rate');
-      this.profile=row;this.offerPath=undefined;this.state={...this.state,commandRateLimit:rate};return;}
+      this.pendingReplay=undefined;this.profile=row;this.offerPath=undefined;this.state={...this.state,commandRateLimit:rate};return;}
     if(kind===2){if(!this.profile||row.execution_profile_id!==this.profile.profile_id||!Number.isFinite(row.simulation_s)||!Array.isArray(row.own_units)||!Array.isArray(row.contacts))throw Error('observation without current side profile');
       if(!this.ended&&this.profile.native_settings?.some((s:Row)=>s.code==='course_forecast'&&s.known===true&&s.value==='coastal-watch-v1')){
         const watch=coast.update(row);if(watch)this.wire?.sendCoastalShips(watch);
@@ -529,6 +547,7 @@ export class LiveSession extends EventEmitter{
           created_ms:resumed?undefined:Date.now(),
           side:this.profile.controlled_side_id,control_role:this.opposing?'opponent':'player',native_settings:this.profile.native_settings,
           wire_session:row.session_id,command_rate_limit:this.commandRateLimit,uncertain_orders:this.pendingRecovery,simulation_s:row.simulation_s});
+        this.persistReplay(session);
         // The server needs the match ID before snapshot dispatch. Publish a coherent first state.
         this.setState({session,error:undefined,reconnect:undefined,phase:row.simulation_rate===0?'paused':'live',side:this.profile.controlled_side_id});}
       for(const [key,req] of this.deckRequests){const unit=row.own_units.find((u:Row)=>u.actor_id===req.actor),entries=unit?.tactical_state?.flight_deck?.[req.list];
@@ -538,7 +557,7 @@ export class LiveSession extends EventEmitter{
        if(pending){this.contactHistory.recordReceipt(pending.order,row);pending.resolve(row);this.outstanding.delete(row.command_id);this.wakeCommandWaiters();}
       if(this.pendingRecovery.length)this.pendingRecovery=this.pendingRecovery.filter(p=>p.command_id!==row.command_id);}
       this.emit('receipt',row);}
-    if(kind===5){this.record(row);coast.reset();this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;
+    if(kind===5){this.record(row);coast.reset();this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;
        this.invalidationReason=typeof row.reason_code==='string'&&/^[a-z0-9_]{1,80}$/.test(row.reason_code)?row.reason_code:undefined;
        // The publisher can flush terminal receipts after invalidation and before closing the socket.
        if(this.invalidationReason==='game_destroyed')return;

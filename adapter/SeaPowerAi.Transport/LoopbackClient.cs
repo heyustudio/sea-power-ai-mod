@@ -9,7 +9,7 @@ using System.Threading;
 
 namespace SeaPowerAi.Transport;
 
-public enum WireKind : byte { Profile=1, Observation=2, Command=3, Feedback=4, Invalidate=5, ReferenceRequest=6, ReferenceResult=7, PlayerMode=8, CoastalShips=9, CompressedObservation=10, CommanderReport=11 }
+public enum WireKind : byte { Profile=1, Observation=2, Command=3, Feedback=4, Invalidate=5, ReferenceRequest=6, ReferenceResult=7, PlayerMode=8, CoastalShips=9, CompressedObservation=10, CommanderReport=11, ReplayMetadata=12 }
 
 /// <summary>Immutable opaque bytes. This is NOT contract decoding, information filtering or command admission.</summary>
 public sealed class WireMessage
@@ -33,6 +33,7 @@ public sealed class WireMessage
         if (length==0 || length==int.MaxValue || kind==WireKind.PlayerMode && length!=1)
             throw new ArgumentException("invalid_frame_length");
         if (kind==WireKind.CommanderReport && length>8192)throw new ArgumentException("commander_report_too_large");
+        if (kind==WireKind.ReplayMetadata && length>1024)throw new ArgumentException("replay_metadata_too_large");
     }
     /// <summary>Serialize directly into the frame's owned buffer. The writer borrows the stream for this call.</summary>
     public static WireMessage FromWriter(WireKind kind,Action<Stream> write)

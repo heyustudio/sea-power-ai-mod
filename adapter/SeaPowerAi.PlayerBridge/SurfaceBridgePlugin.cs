@@ -24,7 +24,7 @@ namespace SeaPowerAi.PlayerBridge;
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     // Keep in sync with companion/host/live.ts when changing the live bridge contract.
-    private const string CompanionBridgeRevision="companion-24";
+    private const string CompanionBridgeRevision="companion-25";
     private readonly Stopwatch lifetime=new Stopwatch();
     private readonly ManualResetEvent gameClosing=new ManualResetEvent(false);
     private readonly ManualResetEvent captureRequested=new ManualResetEvent(false);
@@ -46,6 +46,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private volatile int captureGeneration;
     private volatile bool inEncyclopedia;
     private bool watchingScenes;
+    private volatile NativeTacviewReplay? tacviewReplay;
     private bool CaptureEnabled=>!inEncyclopedia&&(workshopMenu?.Enabled??true);
     private NativeAirOperations? airOperations;
     private CommanderTraffic? commanderTraffic;
@@ -89,6 +90,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public volatile bool StopRequested;
         public volatile bool PlayerMode;
         public volatile bool AutoExitOnCompletion;
+        public volatile NativeTacviewReplay.MissionRecording? ReplayMission;
         public ConcurrentQueue<CommanderReport>? CommanderReports;
         public bool PublishedPause;
         // The worker replaces the whole side-local set; the game thread only reads it.
@@ -161,11 +163,12 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     {
         var menu=preview;var opposingLink=opponent.Active;
         // Also cover a bridge that becomes ready after DoLoad, including a direct development link.
-        if(!watchingScenes&&(menu!=null||player.Active!=null||opposingLink!=null)){
+        if(!watchingScenes&&(tacviewReplay!=null||menu!=null||player.Active!=null||opposingLink!=null)){
             watchingScenes=true;
+            tacviewReplay?.Start();
             SceneManager.sceneLoaded+=MissionSceneLoaded;SceneManager.sceneUnloaded+=MissionSceneUnloaded;
             var mission=SceneManager.GetSceneByName("mission");
-            if(mission.IsValid()&&mission.isLoaded)SetEncyclopedia(Globals._inMuseum);
+            if(mission.IsValid()&&mission.isLoaded)MissionSceneLoaded(mission,LoadSceneMode.Additive);
         }
         menu?.Start();
         workshopMenu?.Tick(lifetime.Elapsed.TotalSeconds,inEncyclopedia);
@@ -210,8 +213,12 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         if(value){BeforeMissionUnload();workshopMenu?.Detach();}
         RefreshCapture();
     }
-    private void MissionSceneLoaded(Scene scene,LoadSceneMode mode){if(scene.name=="mission")SetEncyclopedia(Globals._inMuseum);}
-    private void MissionSceneUnloaded(Scene scene){if(scene.name=="mission"){commanderTraffic?.Reset();SetEncyclopedia(false);}}
+    private void MissionSceneLoaded(Scene scene,LoadSceneMode mode){if(scene.name=="mission"){
+        SetEncyclopedia(Globals._inMuseum);if(!inEncyclopedia)tacviewReplay?.Enter(scene);
+    }}
+    private void MissionSceneUnloaded(Scene scene){if(scene.name=="mission"){
+        tacviewReplay?.Exit(scene);commanderTraffic?.Reset();SetEncyclopedia(false);
+    }}
     private bool MissionLoading(string path){
         SetEncyclopedia(Globals._inMuseum);
         if(inEncyclopedia)return false;
@@ -315,6 +322,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                     }
                 }
                 link.Cinema?.Observe(capture.Observation!);
+                link.ReplayMission??=tacviewReplay?.Mission;
                 link.Mailbox.Publish(capture);
                 link.PublishedPause=companionRoot!=null && capture.Observation!.SimulationRate==0;
             }
@@ -384,6 +392,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             airOperations?.Stop();
             commanderTraffic?.Stop();
             preview?.Stop();
+            tacviewReplay?.Stop();
         }finally{
             foreach(var channel in new[]{player,opponent})if(channel.Active is {Drained:false} link){StopMain(link,"game_destroyed");DrainStopping(link,force:true);}
             workshopHost?.Dispose();
@@ -441,6 +450,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 workshopHost.Send(new{action="status"});
             }
             if(companionRoot!=null){linkDirectory=Path.Combine(companionRoot,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(linkDirectory);
+                tacviewReplay=new NativeTacviewReplay(Paths.GameRootPath,Logger);
                 preview=new CompanionPreview(game,linkDirectory,BeforeMissionUnload,AfterMissionUnload,
                     ()=>player.Active is {PlayerMode:true,Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null},
                      ()=>player.Active is {AutoExitOnCompletion:true,Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null},MissionLoading,workshopMenu!=null);
@@ -584,6 +594,17 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             }
             phase="capture_transport";
             long nextStopCheck=0;
+            string? replayProfile=null,sentReplayProfile=null;
+            object? sentReplayFile=null;
+            void OfferReplayMetadata(){
+                if(replayProfile is not {} profile||link.ReplayMission is not {} mission)return;
+                var file=mission.File;
+                if(profile==sentReplayProfile&&ReferenceEquals(file,sentReplayFile))return;
+                if(publisher.TryPublishReplayMetadata(stream=>{
+                    using var text=new StreamWriter(stream,new UTF8Encoding(false),1024,true);
+                    JsonSerializer.CreateDefault().Serialize(text,new{profile_id=profile,mission_id=mission.Id,recording=file});
+                })){sentReplayProfile=profile;sentReplayFile=file;}
+            }
             while (link.Mailbox.Take(out var capture,CommandTickMilliseconds))
             {
                 long ms=lifetime.ElapsedMilliseconds;
@@ -595,13 +616,21 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                         using(var text=new StreamWriter(stream,new UTF8Encoding(false),4096,true)) JsonSerializer.CreateDefault().Serialize(text,answer);
                     });
                 }
-                if (capture==null)
-                {
+                if(capture==null){
                     // Destruction closes every published mailbox after queuing its final capture.
-                    if (!gameClosing.WaitOne(0)) publisher.Pump();
-                    continue;
+                    if(!gameClosing.WaitOne(0))publisher.Pump();
+                    OfferReplayMetadata();
+                }else if(capture.State==CaptureState.Snapshot){
+                    publisher.Publish(capture);
+                    replayProfile=capture.Profile!.ProfileId;
+                    OfferReplayMetadata();
+                }else{
+                    // The writer may have opened since the last paused observation.
+                    // Flush that association while the host still has the side profile.
+                    OfferReplayMetadata();
+                    publisher.Publish(capture);
+                    replayProfile=null;
                 }
-                publisher.Publish(capture);
             }
             phase="terminal_drain";publisher.Complete();
         }

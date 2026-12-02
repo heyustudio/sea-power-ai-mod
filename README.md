@@ -28,7 +28,7 @@ During a mission, open **Event Log → Command Traffic** to read the player side
 
 Choose **Commander → Open Replays**, even with capture off. Closing the browser tab leaves the companion running; exiting Sea Power stops it. **Save snapshots** keeps the side-specific map for replay. With it off, a completed mission keeps its transcript. Sea Power’s own Tacview recording is controlled separately in its settings.
 
-In **Replays**, choose a saved match or **Import recording** for a `.jsonl` trace or a Tacview `.acmi`, `.zip`, or `.gz`. **Snapshot** shows the recorded side’s picture; **Tacview** shows the recorder’s perspective. A match with both sides appears once. Switch between **Player** and **Opponent**, or select a message timestamp to seek. **⋯** beside the feed tabs opens the recorded briefing or attaches Tacview.
+In **Replays**, choose a saved match or **Import recording** for a `.jsonl` trace or a Tacview `.acmi`, `.zip`, or `.gz`. **Snapshot** shows the recorded side’s picture; **Tacview** shows the recorder’s perspective. Commander attaches the mission’s native Tacview recording when it can verify the file. A match with both sides appears once. Switch between **Player** and **Opponent**, or select a message timestamp to seek. **⋯** beside the feed tabs opens the recorded briefing or lets you attach Tacview manually.
 
 ## Update or remove
 

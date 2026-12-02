@@ -118,6 +118,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
         // A dropped best-effort lookup times out at the host; it never blocks command feedback.
         client.TryPublish(WireMessage.FromWriter(WireKind.ReferenceResult,write));
     }
+    public bool TryPublishReplayMetadata(Action<Stream> write)=>client.TryPublish(WireMessage.FromWriter(WireKind.ReplayMetadata,write));
     public void Publish(PlayerCapture capture)
     {
         Check();

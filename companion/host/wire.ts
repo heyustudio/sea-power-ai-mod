@@ -7,7 +7,8 @@ import type {CommanderReport} from './commander-traffic.ts';
 
 const magic=Buffer.from('SPAI\0\x01','binary');
 const decompress=promisify(gunzip),compressedObservation=10;
-const incoming=new Set([1,2,4,5,7,compressedObservation]);
+export const replayMetadataFrame=12;
+const incoming=new Set([1,2,4,5,7,compressedObservation,replayMetadataFrame]);
 
 /** Hold received chunks until the frame is complete; only coalesce its bytes once. */
 function fromSocket(socket:Socket){
@@ -50,7 +51,7 @@ export async function receiveBridge(onFrame:(kind:number,row:Row)=>void,onClose:
         while(!closed){
           const header=await read(5,true);if(!header)break;
           const length=header.readInt32BE(),kind=header[4];
-          if(!incoming.has(kind)||length<2)throw Error('invalid bridge frame');
+          if(!incoming.has(kind)||length<2||kind===replayMetadataFrame&&length>1025)throw Error('invalid bridge frame');
           const body=(await read(length-1))!;
           const json=kind===compressedObservation?await decompress(body):body;
           if(!closed)onFrame(kind===compressedObservation?2:kind,JSON.parse(json.toString('utf8')));

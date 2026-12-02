@@ -14,8 +14,11 @@ import {fileURLToPath} from 'node:url';
 import {Worker} from 'node:worker_threads';
 import {encodePrivate,readPrivate} from '../host/private-config.ts';
 import {bridgeRevision} from '../host/live.ts';
+import {recordedTacview} from '../host/tacview-replay.ts';
+import {replayMetadataFrame} from '../host/wire.ts';
 import {defaults} from '../shared/settings.ts';
 import {connectFixtureOffer,fixtureReady,wireFrame} from './fixture-bridge.ts';
+import {nativeTacviewFixture} from './fixture-tacview.ts';
 
 function startWorkshop(dir:string){
   const script=process.env.COMPANION_SMOKE_ENTRY??fileURLToPath(new URL('../host/server.ts',import.meta.url));
@@ -119,9 +122,10 @@ test('Workshop: provider repair restores the saved teams before a mission, never
   });
 });
 
-test('Workshop: parent EOF drains the final native receipts and invalidation before archiving', {timeout:12_000},async t=>{
+test('Workshop: parent EOF drains native replay metadata, invalidation and final receipts before archiving', {timeout:12_000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-quit-')),offer=join(dir,'discovery','1'.repeat(32)),ticket='a'.repeat(32);
   await mkdir(offer,{recursive:true});await fixtureReady(offer,ticket);await writeFile(join(offer,'preview'),'briefing\nFixture\n\n');
+  const game=join(dir,'Game'),matches=join(dir,'matches'),native=await nativeTacviewFixture(game);
   const child=startWorkshop(dir),exited=once(child,'exit'),next=workshopStates(child);
   t.after(async()=>{if(child.exitCode===null&&child.signalCode===null)child.kill();await exited;await rm(dir,{recursive:true,force:true});});
   const origin=`http://127.0.0.1:${(await next()).port}`;
@@ -140,11 +144,14 @@ test('Workshop: parent EOF drains the final native receipts and invalidation bef
     let code;
     do{const reply=await fetch(origin+'/api/status');code=reply.status;await reply.text();}while(code===200);
     assert.equal(code,503);
-    bridge.socket.end(Buffer.concat([wireFrame(5,{reason_code:'game_destroyed'}),wireFrame(4,{command_id:'fixture-final',stage:9})]));
+    bridge.socket.end(Buffer.concat([wireFrame(replayMetadataFrame,{profile_id:'fixture-profile',mission_id:crypto.randomUUID(),recording:native.file}),
+      wireFrame(5,{reason_code:'game_destroyed'}),wireFrame(4,{command_id:'fixture-final',stage:9})]));
     assert.deepEqual(await exited,[0,null]);
-    const trace=await readFile(join(dir,'matches',status.session+'.jsonl'),'utf8');
+    const trace=await readFile(join(matches,status.session+'.jsonl'),'utf8');
     assert.match(trace,/"event":"replay_archive"/);
     assert.match(trace,/"reason_code":"game_destroyed"\}\n\{"command_id":"fixture-final","stage":9\}/);
+    const source=await recordedTacview(game,matches,status.session);assert.ok(source);
+    try{assert.equal(source.size,Buffer.byteLength(native.acmi));}finally{await source.handle.close();}
   }finally{bridge.socket.destroy();}
 });
 
