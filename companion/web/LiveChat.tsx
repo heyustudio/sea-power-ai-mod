@@ -141,7 +141,7 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
     <div class="feed-bar">
       <FeedTabs threads={names()} active={thread()} opposing={props.opposing} onChoose={showFeed}/>
     </div>
-    <div class="feed-body">
+    <div class="feed-body crt-screen">
       <div class="feed-scroll" ref={viewport} classList={{following:following()}} onScroll={trackScroll} tabIndex={0} role="region" aria-label={`${thread()||'All'} feed`}>
         <div class="feed-content" ref={content}><Show when={lines().length} fallback={<p class="empty">No messages in this feed yet.</p>}>
            <For each={[...rows().items.keys()]}>{key=>{

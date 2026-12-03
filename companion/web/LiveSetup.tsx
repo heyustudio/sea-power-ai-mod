@@ -1,6 +1,7 @@
 import {createEffect,createMemo,createResource,createSignal,For,Show,type JSX} from 'solid-js';
 import type {Scenario,ScenarioBriefing,ScenarioLaunchState} from '../shared/scenarios.ts';
 import {LiveToggle} from './LiveToggle.tsx';
+import {PageHeading} from './PageHeading.tsx';
 
 async function get<T>(path:string):Promise<T>{const r=await fetch(path);if(!r.ok)throw Error('Request failed');return r.json();}
 const scenarioKey='sea-power.scenario';
@@ -36,22 +37,22 @@ export function LiveSetup(props:{playerControl:JSX.Element;cinemaControl:JSX.Ele
   function select(id:string){choose(id);try{localStorage.setItem(scenarioKey,id);}catch{/* Apply for this page. */}}
   const pending=()=>props.launch?.phase==='starting'||props.launch?.phase==='loading';
   return <section class="live-setup scroll" aria-labelledby="setup-title">
-    <header class="setup-heading"><h1 id="setup-title">Choose a scenario</h1></header>
-    <div class="setup-browser">
-      <nav class="scenario-picker" aria-label="Installed scenarios">
+    <PageHeading id="setup-title" title="Choose a scenario"/>
+    <div class="setup-browser bolted-panel">
+      <nav class="scenario-picker inset-panel" aria-label="Installed scenarios">
         <div class="scenario-search"><input type="search" aria-label="Search scenarios" value={query()} onInput={e=>search(e.currentTarget.value)} placeholder="Search scenarios" disabled={pending()}/></div>
         <div class="scenario-list" ref={list} aria-busy={catalog.loading}>
           <Show when={catalog.loading}><p class="muted" role="status">Reading installed scenarios…</p></Show>
           <Show when={catalog.error}><p class="inline-error">Could not read the scenario list.</p><button type="button" onClick={()=>void refetch()}>Retry</button></Show>
           <Show when={!catalog.loading&&!catalog.error}>
             <For each={groups()}>{([name,items])=><section class="scenario-group" aria-label={name}>
-              <h2>{name}</h2><ul><For each={items}>{s=><li><button type="button" aria-current={selected()?.id===s.id?'true':undefined} disabled={pending()} onClick={()=>select(s.id)}>{s.title}</button></li>}</For></ul>
+              <h2>{name}</h2><ul><For each={items}>{s=><li><button class="picker-choice" type="button" aria-current={selected()?.id===s.id?'true':undefined} disabled={pending()} onClick={()=>select(s.id)}>{s.title}</button></li>}</For></ul>
             </section>}</For>
              <Show when={!visible().length}><p class="muted">{query()?'No matching scenarios.':'No installed stock scenarios found.'}</p></Show>
           </Show>
         </div>
       </nav>
-      <section class="setup-brief" ref={details} aria-labelledby="preview-title" tabIndex={0}>
+      <section class="setup-brief crt-screen" ref={details} aria-labelledby="preview-title" tabIndex={0}>
         <Show when={selected()} keyed fallback={<h2 id="preview-title">Select a scenario</h2>}>{scenario=><>
           <h2 id="preview-title">{scenario.title}</h2>
           <Show when={scenario.description}><p class="mission-description">{scenario.description}</p></Show>
@@ -60,7 +61,7 @@ export function LiveSetup(props:{playerControl:JSX.Element;cinemaControl:JSX.Ele
           <Show when={!brief.loading&&fullBriefing()&&fullBriefing()!==scenario.description.trim()}><p class="scenario-briefing">{fullBriefing()}</p></Show>
         </>}</Show>
       </section>
-      <footer class="setup-controls" aria-label="Launch options">
+      <footer class="setup-controls inset-panel" aria-label="Launch options">
         <div class="setup-toolbar">
           <div class="live-toggles">{props.playerControl}
             <LiveToggle control="opponent" pressed={opponent()} disabled={props.busy||pending()} onToggle={setOpponent}/>{props.cinemaControl}{props.snapshotsControl}</div>

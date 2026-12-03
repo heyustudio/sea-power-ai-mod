@@ -1,10 +1,12 @@
-import {createResource,createSignal,For,onCleanup,onMount,Show,type JSX} from 'solid-js';
+import {createResource,createSignal,For,onCleanup,onMount,Show} from 'solid-js';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
-import {LibraryIcon, PlugIcon, PlusSignIcon, Copy01Icon, Cancel01Icon} from '@hugeicons/core-free-icons';
+import {LibraryIcon, PlugIcon, PlusSignIcon, Copy01Icon} from '@hugeicons/core-free-icons';
 import {activeRoles,assignedProfile,defaults,minTurnOutputTokens,readiness,roleName,roles,sameSettings,sideName,sides,validSettings,type CommanderSide,type Library,type MatchSettings,type NamedProfile,type Profile,type ProviderChoice,type Role,type ToolSchemaMode} from '../shared/settings.ts';
 import {defaultProfileSettings} from '../shared/default-profile.ts';
 import {SideIcon} from './SideIcon.tsx';
 import {LiveToggle} from './LiveToggle.tsx';
+import {ModalDialog} from './ModalDialog.tsx';
+import {PageHeading} from './PageHeading.tsx';
 import {ProvidersPanel} from './ProvidersPanel.tsx';
 import {ProviderBrand} from './ProviderBrand.tsx';
 import {commanderRequest} from './commander-request.ts';
@@ -14,7 +16,7 @@ const interval=(s:number)=>s%60===0?`${s/60} min`:`${s} sec`;
 const schemaLabel:Record<ToolSchemaMode,string>={original:'Original',typed:'Typed enums and constants'};
 
 function RoleSummary(props:{settings:MatchSettings;providers:ProviderChoice[];reserveTaskRow?:boolean}){
-  return <dl class="role-summary"><For each={props.reserveTaskRow?roles:activeRoles(props.settings)}>{role=>{
+  return <dl class="role-summary crt-screen"><For each={props.reserveTaskRow?roles:activeRoles(props.settings)}>{role=>{
     const profile=()=>props.settings[role];
     const provider=()=>props.providers.find(p=>p.id===profile().provider);
     const model=()=>provider()?.models.find(m=>m.id===profile().model);
@@ -23,15 +25,6 @@ function RoleSummary(props:{settings:MatchSettings;providers:ProviderChoice[];re
       <Show when={!model()}><small class="inline-error">Model unavailable</small></Show>
     </dd><dd class="cadence">Updates every {interval(profile().reviewIntervalSeconds)}</dd></div>;
   }}</For></dl>;
-}
-
-function Dialog(props:{title:string;close:()=>void;children:JSX.Element}){
-  let el!:HTMLDialogElement;const titleId=crypto.randomUUID();
-  onMount(()=>{el.showModal();onCleanup(()=>el.close());});
-  return <dialog class="commander-dialog" ref={el} aria-labelledby={titleId} onCancel={e=>{e.preventDefault();props.close();}}>
-    <header><h2 id={titleId}>{props.title}</h2><button class="icon-button" aria-label="Close dialog" onClick={props.close}><HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" size={18}/></button></header>
-    {props.children}
-  </dialog>;
 }
 
 function RoleFields(props:{role:Role;value:Profile;providers:ProviderChoice[];change:(p:Partial<Profile>)=>void;addProviders:()=>void}){
@@ -155,13 +148,13 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
     try{const library=await commanderRequest<Library>('commanders',{revision:revision(),deleteId:saved.id});props.update(library);load(library.profiles[0],true);setMessage(`Deleted ${saved.name}.`);}
     catch(e){setMessage((e as Error).message);}finally{setBusy(false);}
   }
-  function item(p:NamedProfile){return <button type="button" aria-pressed={draft().id===p.id} disabled={busy()} onClick={()=>select(p)}>{p.name}</button>;}
-  return <Dialog title="Commander Profiles" close={async()=>{if(await canLeave())props.onDismiss();}}>
-    <div class="profile-picker"><nav aria-label="Profiles" class="profile-index">
+  function item(p:NamedProfile){return <button class="picker-choice" type="button" aria-pressed={draft().id===p.id} disabled={busy()} onClick={()=>select(p)}>{p.name}</button>;}
+  return <ModalDialog title="Commander Profiles" close={async()=>{if(await canLeave())props.onDismiss();}}>
+    <div class="profile-picker"><nav aria-label="Profiles" class="profile-index inset-panel">
       <For each={props.library.profiles}>{item}</For>
-      <Show when={!base()}><button type="button" aria-pressed="true" onClick={()=>nameInput.focus()}>{draft().name||'Untitled'}</button></Show>
+      <Show when={!base()}><button class="picker-choice" type="button" aria-pressed="true" onClick={()=>nameInput.focus()}>{draft().name||'Untitled'}</button></Show>
       <button type="button" class="label-button" disabled={busy()} onClick={()=>void create('new')}><HugeiconsIcon icon={PlusSignIcon} aria-hidden="true" size={15}/>New</button>
-      </nav><form onSubmit={e=>{e.preventDefault();void flush();}}><fieldset disabled={busy()}>
+      </nav><form class="crt-screen" onSubmit={e=>{e.preventDefault();void flush();}}><fieldset disabled={busy()}>
        <header class="profile-editor-heading"><input class="profile-name" aria-label="Profile name" ref={nameInput} required maxLength={80} value={draft().name} onInput={e=>{setDraft({...draft(),name:e.currentTarget.value});schedule();}}/>
            <div class="commander-actions"><button type="button" class="label-button" onClick={()=>void create('duplicate')}><HugeiconsIcon icon={Copy01Icon} aria-hidden="true" size={15}/>Duplicate</button>
             <Show when={props.library.profiles.length>1}><button type="button" onClick={()=>void remove()}>Delete</button></Show></div>
@@ -173,8 +166,8 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
       <div class="live-toggles" role="group" aria-label="Assign profile for next mission"><For each={sides}>{s=><LiveToggle control={s} label={`Use for ${s}`} pressed={targets().includes(s)} disabled={busy()||targets().includes(s)} onToggle={()=>void assign(s)}/>}</For></div>
       <button class="primary apply-profile" type="button" disabled={busy()} onClick={async()=>{if(await canLeave())props.onDismiss();}}>Done</button>
     </footer>
-    <Show when={addingProviders()}><Dialog title="Add providers" close={()=>setAddingProviders(false)}><ProvidersPanel providers={props.providers} reload={props.reloadProviders}/></Dialog></Show>
-  </Dialog>;
+    <Show when={addingProviders()}><ModalDialog title="Add providers" close={()=>setAddingProviders(false)}><ProvidersPanel providers={props.providers} reload={props.reloadProviders}/></ModalDialog></Show>
+  </ModalDialog>;
 }
 
 export function CommandersPage(props:{sessions:string;beforeLeave?:BeforeLeave}){
@@ -199,19 +192,19 @@ export function CommandersPage(props:{sessions:string;beforeLeave?:BeforeLeave})
     }catch(e){setMessage((e as Error).message);await refetch();}finally{setSaving(false);}
   }
   function open(panel:CommanderSide|'library'|'providers'|'endpoint'){setMessage('');setPanel(panel);}
-  return <section class="reference-page commander-page" aria-labelledby="commanders-heading"><header class="reference-heading"><h1 id="commanders-heading">Commanders</h1>
-    <div class="commander-actions"><Show when={profilesReady()}><button class="label-button" onClick={()=>open('library')}><HugeiconsIcon icon={LibraryIcon} aria-hidden="true"/>Profiles</button></Show><Show when={connected().length||profilesReady()}><button class="label-button" onClick={()=>open('providers')}><HugeiconsIcon icon={PlugIcon} aria-hidden="true"/>Model providers</button></Show></div></header>
-    <Show when={teams.error||providers.error}><p role="alert">Could not load commanders. <button onClick={()=>void Promise.all([refetch(),reloadProviders()])}>Retry</button></p></Show>
+  return <section class="reference-page commander-page" aria-labelledby="commanders-heading"><PageHeading id="commanders-heading" title="Commanders">
+    <div class="commander-actions"><Show when={profilesReady()}><button type="button" class="label-button" onClick={()=>open('library')}><HugeiconsIcon icon={LibraryIcon} aria-hidden="true"/>Profiles</button></Show><Show when={connected().length||profilesReady()}><button type="button" class="label-button" onClick={()=>open('providers')}><HugeiconsIcon icon={PlugIcon} aria-hidden="true"/>Model providers</button></Show></div></PageHeading>
+    <Show when={teams.error||providers.error}><p role="alert">Could not load commanders. <button type="button" onClick={()=>void Promise.all([refetch(),reloadProviders()])}>Retry</button></p></Show>
     <Show when={state()?.warning}>{w=><p role="alert">{w()}</p>}</Show>
     <Show when={state()&&!providers.error&&providers()} fallback={<Show when={!teams.error&&!providers.error}><p role="status">Loading commanders…</p></Show>}>
-      <Show when={profilesReady()} fallback={<article class="team-card"><Show when={connected().length} fallback={<><h2>Connect a model provider</h2><p>Connect an account or a local endpoint to enable AI play. Camera and replays work without one.</p><button class="primary" onClick={()=>open('providers')}>Connect a provider</button></>}>
-        <Show when={state()?.warning} fallback={<><h2>No available chat model</h2><p>Load a chat model on your endpoint and reload its model list, or connect another provider.</p><button class="primary" onClick={()=>open('providers')}>Manage providers</button></>}>
+      <Show when={profilesReady()} fallback={<article class="team-card bolted-panel"><Show when={connected().length} fallback={<><h2>Connect a model provider</h2><p>Connect an account or a local endpoint to enable AI play. Camera and replays work without one.</p><button type="button" class="primary" onClick={()=>open('providers')}>Connect a provider</button></>}>
+        <Show when={state()?.warning} fallback={<><h2>No available chat model</h2><p>Load a chat model on your endpoint and reload its model list, or connect another provider.</p><button type="button" class="primary" onClick={()=>open('providers')}>Manage providers</button></>}>
         <h2>Choose your starting model</h2><p>One editable profile for Player and Opponent, both in Standard mode.</p>
         <label>Provider <select value={provider()?.id} onChange={e=>{setPickedProvider(e.currentTarget.value);setPickedModel('');}}><For each={connected()}>{p=><option value={p.id}>{p.name}</option>}</For></select></label>
         <label> Model <select value={pickedModel()} onChange={e=>setPickedModel(e.currentTarget.value)}><option value="">Choose a model…</option><For each={provider()?.models}>{m=><option value={m.id}>{m.name}</option>}</For></select></label>
-        <button disabled={!pickedModel()||saving()} onClick={initialize}>Create default profile</button></Show></Show></article>}>
-      <div class="team-grid"><For each={sides}>{s=>{const p=()=>assignedProfile(state()!.library,s)!,frozen=()=>state()!.current[s],ready=()=>readiness({...p().settings,lite:lite(s)},catalog());return <article class={`team-card side-${s}`}><h2><SideIcon side={s}/>{sideName[s]} AI</h2>
-        <Show when={readiness(p().settings,catalog())!=='ready'}><button class="team-repair" classList={{'team-reserved':ready()==='ready'}} onClick={()=>open(ready()==='provider'?'providers':s)}>{ready()==='provider'?'Reconnect provider':'Choose another model'}</button></Show>
+        <button type="button" disabled={!pickedModel()||saving()} onClick={initialize}>Create default profile</button></Show></Show></article>}>
+      <div class="team-grid"><For each={sides}>{s=>{const p=()=>assignedProfile(state()!.library,s)!,frozen=()=>state()!.current[s],ready=()=>readiness({...p().settings,lite:lite(s)},catalog());return <article class={`team-card bolted-panel side-${s}`}><h2><SideIcon side={s}/>{sideName[s]} AI</h2>
+        <Show when={readiness(p().settings,catalog())!=='ready'}><button type="button" class="team-repair" classList={{'team-reserved':ready()==='ready'}} onClick={()=>open(ready()==='provider'?'providers':s)}>{ready()==='provider'?'Reconnect provider':'Choose another model'}</button></Show>
         <RoleSummary settings={{...p().settings,lite:lite(s)}} providers={catalog()} reserveTaskRow/>
         <Show when={frozen()}>{team=><details classList={{'team-reserved':!!team().lite===lite(s)&&sameSettings(team(),p().settings)}}>
           <summary>Current mission settings · {team().lite?'Lite':'Standard'}</summary><RoleSummary settings={team()} providers={catalog()}/>
@@ -237,9 +230,9 @@ export function CommandersPage(props:{sessions:string;beforeLeave?:BeforeLeave})
             void setAssignment(s,{lite:requested});
           }}><option value="standard" selected={!lite(s)}>Standard</option><option value="lite" selected={lite(s)}>Lite</option></select>
         </div></article>;}}</For></div>
-      <Show when={sides.some(lite)}><aside class="lite-banner"><div><strong>Lite mode is optimized for local LLMs.</strong><p>One Theater commander per enabled side, with fewer tools and batched updates. Hosted models work too.</p></div><button class="label-button" onClick={()=>open('endpoint')}><HugeiconsIcon icon={PlusSignIcon} aria-hidden="true"/>Add endpoint URL</button></aside></Show>
+      <Show when={sides.some(lite)}><aside class="lite-banner bolted-panel"><div><strong>Lite mode is optimized for local LLMs.</strong><p>One Theater commander per enabled side, with fewer tools and batched updates. Hosted models work too.</p></div><button type="button" class="label-button" onClick={()=>open('endpoint')}><HugeiconsIcon icon={PlusSignIcon} aria-hidden="true"/>Add endpoint URL</button></aside></Show>
       </Show>
-      <Show when={panel()==='providers'||panel()==='endpoint'}><Dialog title="Model Providers" close={()=>setPanel(undefined)}><ProvidersPanel startEndpoint={panel()==='endpoint'} providers={catalog()} reload={reload} completed={async id=>{setPickedProvider(id);await reload();setPanel(undefined);}}/></Dialog></Show>
+      <Show when={panel()==='providers'||panel()==='endpoint'}><ModalDialog title="Model Providers" close={()=>setPanel(undefined)}><ProvidersPanel startEndpoint={panel()==='endpoint'} providers={catalog()} reload={reload} completed={async id=>{setPickedProvider(id);await reload();setPanel(undefined);}}/></ModalDialog></Show>
       <Show when={profilesReady()&&(panel()==='library'||panel()==='player'||panel()==='opponent')}><ProfilePicker library={state()!.library} providers={catalog()} reloadProviders={reload} side={panel()==='player'||panel()==='opponent'?panel() as CommanderSide:undefined}
         update={library=>mutate(v=>v&&({...v,library,warning:undefined}))} beforeLeave={props.beforeLeave} onDismiss={()=>setPanel(undefined)}/></Show>
     </Show><Show when={message()}><p role="status">{message()}</p></Show>

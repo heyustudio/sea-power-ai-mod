@@ -5,11 +5,13 @@
 .track b{display:block;min-width:16px;pointer-events:none}
 .track-card-glyph{font-size:20px}
 .symbol-key{position:absolute;right:1.5rem;top:1.5rem;margin:0;z-index:3}
-.symbol-key[open]{z-index:4}
+.symbol-key[open]{z-index:4;bottom:1.5rem;pointer-events:none}
+.symbol-key[open]>summary,.symbol-panel{pointer-events:auto}
 .symbol-key summary{list-style:none}
 .symbol-key summary::-webkit-details-marker{display:none}
 .symbol-panel{
-  position:absolute;right:0;top:calc(100% + .45rem);white-space:nowrap;
+  position:absolute;right:0;top:calc(var(--control-size) + .45rem);
+  max-height:calc(100% - var(--control-size) - .45rem);overflow:auto;overscroll-behavior:contain;white-space:nowrap;
   background-color:var(--plate-bg);background-image:var(--plate-sheen),var(--plate-tex);background-size:100% 100%,256px 256px;
   color:var(--crt-text);
   border:1.5px solid #161c21;border-radius:var(--r-panel);

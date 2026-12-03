@@ -4,6 +4,7 @@ import type {LoginView} from '../host/provider-actions.ts';
 import type {AzureConfig,EndpointConfig,ProviderChoice} from '../shared/settings.ts';
 import {commanderRequest,CommanderRequestError} from './commander-request.ts';
 import {ProviderBrand} from './ProviderBrand.tsx';
+import {IconButton} from './IconButton.tsx';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {ArrowLeft02Icon,ArrowRight01Icon,MoreHorizontalIcon} from '@hugeicons/core-free-icons';
 
@@ -30,7 +31,7 @@ function EndpointForm(props:{provider?:ProviderChoice;done:(id:string)=>Promise<
       setKey('');await props.done(saved.provider);
     }catch(e){setError((e as Error).message);}finally{setBusy(false);}
   }
-  return <form class="endpoint-form" onSubmit={e=>{e.preventDefault();void save();}}><button type="button" class="label-button" onClick={props.back} disabled={busy()}>← All providers</button>
+  return <form class="endpoint-form" onSubmit={e=>{e.preventDefault();void save();}}><button type="button" class="label-button" onClick={props.back} disabled={busy()}><HugeiconsIcon icon={ArrowLeft02Icon} aria-hidden="true"/>All providers</button>
     <h3>{initial?'Endpoint settings':'Add endpoint URL'}</h3><p>{initial?'Profiles use this server address. To change servers, add a new endpoint and select it in the profile.':'Connect a local or hosted OpenAI-compatible endpoint. Saving reads its model list.'}</p>
     <label class="provider-field">API base URL<input required autofocus type="url" readOnly={!!initial} value={url()} placeholder="http://localhost:8080/v1" onInput={e=>setUrl(e.currentTarget.value)}/></label>
     <label class="provider-field">API key (optional)<input type="password" autocomplete="off" placeholder={initial?'Leave blank to keep the saved key':''} value={key()} onInput={e=>setKey(e.currentTarget.value)}/></label>
@@ -83,9 +84,9 @@ function ProviderRow(props:{provider:ProviderChoice;locked:boolean;open:()=>void
       <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" size={15}/>
     </button>
     <Show when={props.provider.configured||removable()}>
-      <button class="icon-button" type="button" disabled={props.locked} title="Provider actions" aria-label={`Actions for ${props.provider.name}`} popovertarget={menuId}>
+      <IconButton label={`Actions for ${props.provider.name}`} disabled={props.locked} popoverTarget={menuId}>
         <HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true"/>
-      </button>
+      </IconButton>
       <div id={menuId} class="provider-row-menu" popover="auto" ref={menu} onToggle={e=>{if(e.newState==='closed')setConfirming(false);}}>
         <Show when={removable()} fallback={<p>Disconnect this provider at its external credential source, such as a host environment variable or credential file.</p>}>
           <Show when={confirming()} fallback={<button type="button" onClick={()=>{setConfirming(true);confirmButton.focus();}}>{props.provider.endpoint?'Remove endpoint…':'Clear saved setup…'}</button>}>
@@ -153,23 +154,23 @@ export function ProvidersPanel(props:{providers:ProviderChoice[];reload:()=>Prom
   window.addEventListener('pagehide',leavePage);onCleanup(()=>window.removeEventListener('pagehide',leavePage));
   const locked=()=>busy()||!!login();
   const link=(url:string)=>/^https?:\/\//i.test(url)?url:undefined;
-  return <section class="provider-browser" aria-label="Manage providers">
+  return <section class="provider-browser crt-screen" aria-label="Manage providers">
     <Show when={!editingEndpoint()} fallback={<EndpointForm provider={provider()} back={()=>{choose('');setEditingEndpoint(false);}} done={async id=>{if(props.completed){await props.completed(id);return;}await props.reload();if(!mounted)return;choose(id);setModel('');setEditingEndpoint(false);setMessage('Endpoint saved.');}}/>}>
     <Show when={provider()} fallback={<><div class="provider-search"><input type="search" aria-label="Search providers" placeholder="Search providers…" value={query()} onInput={e=>search(e.currentTarget.value)}/></div>
-      <button class="label-button" onClick={()=>{clear();setEditingEndpoint(true);}}>Add endpoint URL</button>
+      <button type="button" class="label-button" onClick={()=>{clear();setEditingEndpoint(true);}}>Add endpoint URL</button>
       <For each={[true,false]}>{configured=><Show when={filtered().some(p=>p.configured===configured)}><h3>{configured?'Configured':'Available providers'}</h3><div class="provider-list"><For each={filtered().filter(p=>p.configured===configured)}>{p=><ProviderRow provider={p} locked={locked()} open={()=>{clear();choose(p.id);setModel('');}} clear={()=>void clearProvider(p.id)}/>}</For></div></Show>}</For><Show when={!filtered().length&&!busy()}><p>No matching providers.</p></Show></>}>{p=><>
-      <div class="provider-heading"><button class="label-button" disabled={locked()} onClick={()=>{choose('');clear();}}><HugeiconsIcon icon={ArrowLeft02Icon} aria-hidden="true"/>All providers</button>
+      <div class="provider-heading"><button type="button" class="label-button" disabled={locked()} onClick={()=>{choose('');clear();}}><HugeiconsIcon icon={ArrowLeft02Icon} aria-hidden="true"/>All providers</button>
         <h3 class="provider-identity"><ProviderBrand id={p().id}/>{p().name}</h3></div>
       <Show when={login()} fallback={<>
-        <Show when={p().id==='azure'} fallback={<div class="provider-methods"><For each={p().methods}>{m=><button disabled={busy()} onClick={()=>{clear();void run('login',{method:m.type});}}>{m.label}<HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" size={15}/></button>}</For>
-          <Show when={p().endpoint}><button onClick={()=>{clear();setEditingEndpoint(true);}}>Edit endpoint and reload models</button></Show>
+        <Show when={p().id==='azure'} fallback={<div class="provider-methods"><For each={p().methods}>{m=><button type="button" disabled={busy()} onClick={()=>{clear();void run('login',{method:m.type});}}>{m.label}<HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" size={15}/></button>}</For>
+          <Show when={p().endpoint}><button type="button" onClick={()=>{clear();setEditingEndpoint(true);}}>Edit endpoint and reload models</button></Show>
           <Show when={!p().methods.length&&!p().endpoint}><p>Configure credentials in the companion host’s environment.</p></Show></div>}>
           <AzureForm done={async id=>{if(props.completed){await props.completed(id);return;}await props.reload();if(mounted)setMessage('Azure settings saved.');}}/>
         </Show>
         <details class="provider-test"><summary>Test a model</summary>
           <label class="provider-field">Model<select disabled={busy()} onChange={e=>{setModel(e.currentTarget.value);clear();}}><For each={p().models}>{m=><option value={m.id} selected={selectedModel()===m.id}>{m.name}</option>}</For></select></label>
-          <small>Runs a live tool check with no mission data.</small><div class="provider-actions"><Show when={p().dynamic}><button disabled={busy()||!p().configured} onClick={()=>void run('refresh')}>Refresh models</button></Show>
-          <button disabled={busy()||!p().configured||!selectedModel()} onClick={()=>void run('test')}>Test model</button></div></details>
+          <small>Runs a live tool check with no mission data.</small><div class="provider-actions"><Show when={p().dynamic}><button type="button" disabled={busy()||!p().configured} onClick={()=>void run('refresh')}>Refresh models</button></Show>
+          <button type="button" disabled={busy()||!p().configured||!selectedModel()} onClick={()=>void run('test')}>Test model</button></div></details>
         <Show when={!p().endpoint}><a class="setup-help" href="https://www.npmjs.com/package/@earendil-works/pi-ai/v/1.6.0#environment-variables" target="_blank" rel="noreferrer">Endpoint and environment setup ↗</a></Show>
       </>}>{s=><form class="login-steps" onSubmit={e=>{e.preventDefault();const prompt=s().prompt;if(prompt&&!busy())void run('answer',{step:prompt.step,answer:answer()});}}>
         {(()=>{const event=s().event;if(!event)return;

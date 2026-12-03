@@ -2,6 +2,7 @@ import {createUniqueId,Show} from 'solid-js';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {Delete02Icon,MoreHorizontalIcon} from '@hugeicons/core-free-icons';
 import {SideIcon} from './SideIcon.tsx';
+import {IconButton} from './IconButton.tsx';
 
 const date=new Intl.DateTimeFormat(undefined,{year:'numeric',month:'short',day:'numeric'});
 const time=new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
@@ -20,8 +21,7 @@ export function ReplayEntry(props:{title:string;created:number;ended?:number;pla
         </span></Show>
       </small>
     </button>
-    <button class="icon-button replay-entry-actions" type="button" title="Recording actions" aria-label={`Actions for ${props.title}`}
-      disabled={props.deleting} popovertarget={menuId}><HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true"/></button>
+    <IconButton class="replay-entry-actions" label={`Actions for ${props.title}`} disabled={props.deleting} popoverTarget={menuId}><HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true"/></IconButton>
     <div id={menuId} class="replay-menu" popover="auto" ref={menu}>
       <button type="button" onClick={()=>{menu.hidePopover();props.onDelete();}}><HugeiconsIcon icon={Delete02Icon} aria-hidden="true"/>Delete recording…</button>
     </div>
