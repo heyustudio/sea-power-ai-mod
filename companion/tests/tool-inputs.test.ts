@@ -3,7 +3,7 @@ import test from 'node:test';
 import {compile,union,type Schema} from '@earendil-works/pi-schema';
 import {flightDeckToolArgs,validateFlightDeckInput} from '../host/deck.ts';
 import {weaponActions} from '../host/native-orders.ts';
-import {nativeWaypointOptions,routeCommand,validatePlanInput,waypointToolArgs} from '../host/native-route.ts';
+import {movementActions,nativeWaypointOptions,routeCommand,validatePlanInput,waypointToolArgs} from '../host/native-route.ts';
 import {formationToolArgs,validateFormationInput} from '../host/formation.ts';
 import {referenceToolArgs,validateReferenceInput} from '../host/reference.ts';
 import {reportToolArgs,reportChangesArgs,validateReportInput} from '../host/report-reads.ts';
@@ -15,7 +15,6 @@ import {join} from 'node:path';
 import {fixtureBridge} from './fixture-bridge.ts';
 
 const unit={actor_id:'A',link_id:'link'},point={latitude_deg:3,longitude_deg:5};
-const relative={reference_actor_id:'B',bearing_deg:20,distance_nmi:3,rotate_with_reference:false,hold_station:false};
 
 function check<T>(schema:Schema<T>,accepted:unknown[],rejected:(unknown|[unknown,RegExp])[],validate?:(value:T)=>void){
   const validator=compile(schema,{coerce:true}); // Same coercion used at the live tool boundary.
@@ -39,61 +38,63 @@ function check<T>(schema:Schema<T>,accepted:unknown[],rejected:(unknown|[unknown
   }
 }
 
-test('plan separates immediate orders, route edits, and waypoint effects with clear errors',()=>{
+test('plan validates routes and movementActions validates immediate movement orders cleanly',()=>{
   check(waypointToolArgs,[
     {...unit,legs:[{point}]},
     {...unit,keep_active_leg:true,legs:[]},
     {...unit,keep_active_leg:true,legs:[{point}]},
-    {...unit,edit:{leg_id:'leg-1',placement:'after'},legs:[{point}]},
     {...unit,loop:true,legs:[{point},{point}]},
-    {...unit,op:'release_route'},
-    {...unit,op:'release_route',route_id:'route-1',movement_scope:'formation'},
-    {...unit,op:'refuel',tanker_id:'B'},
     {...unit,legs:[{point,altitude_ft:1000,finish:'refuel',tanker_id:'B'}]},
     {...unit,legs:[{point,vertical:'above_layer'}]},
-    {...unit,legs:[{point,depth_ft:300}]},
-    {...unit,legs:[{point,attack:{track_id:'track-1',weapon_id:'store',rounds:1}}]},
-    {...unit,legs:[{point,towed_sonar:true,towed_duration_s:60}]},
-    {...unit,legs:[{relative,finish:'refuel',tanker_id:'B'}]},
-    {...unit,legs:[{relative:{...relative,hold_station:true},speed:'slow'}]},
+    {...unit,legs:[{point,attack:{track_id:'track-1',weapon_id:'store',rounds:1,salvo:'total'}}]},
+    {...unit,legs:[{sonobuoy_line:{start:point,end:point,weapon_id:'buoy',spacing_nmi:4}}]},
   ],[
-    [unit,/Provide legs for a route, or op/],
+    [unit,/legs/],
     [{...unit,legs:[]},/Provide at least one leg/],
-    [{...unit,edit:{leg_id:'leg-1',placement:'after'},keep_active_leg:true,legs:[{point}]},/Use either edit or keep_active_leg/],
+    [{...unit,edit:{leg_id:'leg-1',placement:'after'},legs:[{point}]},/edit: unknown field/],
+    [{...unit,op:'return_to_base'},/op: unknown field/],
     [{...unit,loop:true,legs:[{point}]},/at least two navigation legs/],
-    [{...unit,loop:true,legs:[{point,finish:'return_to_base'},{point}]},/loop: true only allows absolute navigation legs/],
-    [{...unit,op:'return_to_station',legs:[{point}]},/Use either op or route legs/],
-    [{...unit,op:'return_to_base',movement_scope:'formation'},/omit movement_scope or use unit/],
-    [{...unit,op:'refuel'},/refuel requires tanker_id/],
-    [{...unit,legs:[{point,altitude_ft:1000,depth_ft:12}]},/at most one of altitude_ft/],
-    [{...unit,legs:[{point,vertical:'shallow',depth_ft:12}]},/at most one of altitude_ft/],
+    [{...unit,loop:true,legs:[{point,finish:'return_to_base'},{point}]},/loop: true only allows navigation legs/],
+    [{...unit,legs:[{point,altitude_ft:1000,vertical:'shallow'}]},/at most one of altitude_ft/],
+    [{...unit,legs:[{point,depth_ft:300}]},/depth_ft: unknown field/],
     [{...unit,legs:[{point,vertical:'high'}]},/expected one of/],
-    [{...unit,legs:[{point,relative}]},/either point or relative, not both/],
-    [{...unit,legs:[{speed:'half'}]},/either point or relative/],
-    [{...unit,legs:[{relative,vertical:'shallow'}]},/relative legs do not support/],
-    [{...unit,legs:[{relative,towed_duration_s:60}]},/towed_duration_s requires towed_sonar: true/],
+    [{...unit,legs:[{speed:'half'}]},/point|sonobuoy_line/],
+    [{...unit,legs:[{relative:{reference_actor_id:'B',bearing_deg:20,distance_nmi:3,rotate_with_reference:false,hold_station:true}}]},/relative/],
+    [{...unit,legs:[{point,finish:'return_to_station'}]},/finish/],
     [{...unit,legs:[{point,finish:'refuel'}]},/finish: refuel requires tanker_id/],
     [{...unit,legs:[{point,tanker_id:'B'}]},/tanker_id is only allowed when finish is refuel/],
     [{...unit,legs:[{point,attack:{track_id:'track-1',weapon_id:'store',rounds:1.5}}]},/multiple of 1/],
+    [{...unit,legs:[{point,attack:{track_id:'track-1',weapon_id:'store',rounds:1,salvo:'per_target'}}]},/expected one of/],
     [{...unit,legs:[{point,attack:{area:point,radius_nmi:5}}]},/attack\/area: unknown field/],
     [{...unit,legs:[{point,attack:{weapon_id:'store',rounds:1}}]},/attack requires exactly one target: track_id or point/],
-    [{...unit,legs:[{point,towed_sonar:false,towed_duration_s:60}]},/towed_duration_s requires towed_sonar: true/],
-    [{...unit,legs:[{relative:{...relative,hold_station:true},posture:'tight'}]},/hold_station: true cannot include arrival actions/],
+    [{...unit,legs:[{point,towed_sonar:true}]},/towed_sonar: unknown field/],
+    [{...unit,legs:[{point,visual_track_id:'track-1'}]},/visual_track_id: unknown field/],
   ],validatePlanInput);
+  check(union(movementActions),[
+    {op:'return_to_base'},
+    {op:'return_to_station'},
+    {op:'cancel_rtb'},
+    {op:'refuel',tanker_id:'B'},
+    {op:'release_route'},
+    {op:'release_route',route_id:'route-1'},
+  ],[
+    [{op:'refuel'},/tanker_id/],
+    [{op:'return_to_base',movement_scope:'formation'},/unknown field/],
+  ]);
 });
 
-test('aircraft waypoints use altitude_ft while submarines keep depth bands and depth_ft',()=>{
-  const airOpts=nativeWaypointOptions({kind:3},{});
-  assert.equal(airOpts.vertical,null);assert.equal(airOpts.altitude_ft,true);assert.equal(airOpts.depth_ft,false);
+test('aircraft waypoints use altitude_ft while submarines keep vertical depth bands',()=>{
+  const airOpts=nativeWaypointOptions({kind:3,native_waypoint_sensors:['air_radar','towed_sonar']},{});
+  assert.equal(airOpts.vertical,null);assert.equal(airOpts.altitude_ft,true);
+  assert.deepEqual(airOpts.sensors,['air_radar']);
   const subOpts=nativeWaypointOptions({kind:2},{});
   assert.deepEqual(subOpts.vertical,['surface','periscope','shallow','above_layer','below_layer','deep','very_deep']);
-  assert.equal(subOpts.altitude_ft,false);assert.equal(subOpts.depth_ft,true);
+  assert.equal(subOpts.altitude_ft,false);
   const airSnap={own_units:[{actor_id:'A',kind:3}]};
   assert.deepEqual(routeCommand(airSnap,{...unit,legs:[{point,altitude_ft:0}]}).route_legs,[{point,altitude_ft:0}]);
   assert.throws(()=>routeCommand(airSnap,{...unit,legs:[{point,vertical:'shallow'}]}),/submarines; use altitude_ft for aircraft/);
-  assert.throws(()=>routeCommand(airSnap,{...unit,legs:[{point,depth_ft:100}]}),/submarines; use altitude_ft for aircraft/);
   const subSnap={own_units:[{actor_id:'A',kind:2}]};
-  assert.deepEqual(routeCommand(subSnap,{...unit,legs:[{point,vertical:'shallow'},{point,depth_ft:100}]}).route_legs,[{point,vertical:'shallow'},{point,depth_ft:100}]);
+  assert.deepEqual(routeCommand(subSnap,{...unit,legs:[{point,vertical:'shallow'}]}).route_legs,[{point,vertical:'shallow'}]);
   assert.throws(()=>routeCommand(subSnap,{...unit,legs:[{point,altitude_ft:1000}]}),/altitude_ft applies only to aircraft/);
   assert.throws(()=>routeCommand({own_units:[{actor_id:'A'}]},{...unit,legs:[{point,altitude_ft:1000}]}),/altitude_ft applies only to aircraft/);
 });

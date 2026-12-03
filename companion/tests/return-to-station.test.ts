@@ -23,7 +23,7 @@ test('delegated station return addresses only an eligible follower and observes 
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     let markAdmitted!:()=>void;const admitted=new Promise<void>(resolve=>{markAdmitted=resolve;});const rejected:string[]=[];let root=0,child=0;
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const station=(id:string)=>call('plan',{op:'return_to_station',actor_id:id,link_id:link});
+    const station=(id:string)=>call('act',{actor_id:id,link_id:link,action:{op:'return_to_station'}});
     const plan={actor_id:wing,link_id:link,legs:[{point:pt(6)}]};
     fake.setResponses(Array.from({length:16},()=>async(request,_,__,model)=>{
       if(model.id===defaults.theater.model)return root++===0?call('assign_task_group',{name:'Survey',actors:[leader,wing],order:'Return the eligible follower to station.'}):fauxAssistantMessage('Delegated');
@@ -52,7 +52,7 @@ test('delegated station return addresses only an eligible follower and observes 
     // The authored game replaces the addressed queue with its station approach. Receipts do not update side observations.
     routes[cmd.actor_id]=[pt(9)];await bridge.receipt(feedback(cmd,8,'native_station_ordered_waypoint_released'));await done;
     const stationReport=()=>playerReport(live.snapshot!).own_units.find((u:Row)=>u.id===wing)!;
-    const log=live.chat.filter(l=>l.thread==='Survey'&&l.text==='plan'&&l.data?.requested.op==='return_to_station');assert.equal(log.length,1);assert.equal(log[0].data?.native_receipt.stage,8);
+    const log=live.chat.filter(l=>l.thread==='Survey'&&l.text==='act'&&l.data?.requested.op==='return_to_station');assert.equal(log.length,1);assert.equal(log[0].data?.native_receipt.stage,8);
     assert.deepEqual(stationReport().queued_waypoints,[pt(6),pt(2),pt(3)]);assert.equal(stationReport().formation.on_station,false);
     await bridge.observation(snapshot(5,true,true,false));assert.equal(stationReport().formation.following_formation,true);assert.equal(stationReport().formation.on_station,false);
     const roster=playerReport(live.snapshot!).own_units;assert.deepEqual(roster.map((u:Row)=>u.queued_waypoints),[[pt(1)],[pt(9)],[pt(4)]]);

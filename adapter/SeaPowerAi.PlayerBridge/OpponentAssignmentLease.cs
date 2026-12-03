@@ -4,7 +4,7 @@ using SeaPower;
 
 namespace SeaPowerAi.PlayerBridge;
 
-/// <summary>Leave unit reactions and scenario scripts running. Replace the three stock assignment producers.</summary>
+/// <summary>Leave unit reactions and scenario scripts running. Replace stock assignment producers and start opponent launches on Weapons Tight.</summary>
 internal sealed class OpponentAssignmentLease
 {
     private readonly Harmony harmony=new Harmony("SeaPowerAi.PlayerBridge.OpponentAssignment");
@@ -19,6 +19,9 @@ internal sealed class OpponentAssignmentLease
         Patch(typeof(Taskforce),"CheckAI",nameof(TaskforceAssignment));
         Patch(typeof(UnitFormation),"CheckAI",nameof(FormationAssignment));
         Patch(typeof(AI),"HandleCarrierFunctions",nameof(CarrierAssignment));
+        harmony.Patch(AccessTools.DeclaredMethod(typeof(FlightDeck),"launchVehicle")
+            ?? throw new MissingMethodException(typeof(FlightDeck).FullName,"launchVehicle"),
+            postfix:new HarmonyMethod(typeof(OpponentAssignmentLease),nameof(AfterOpponentLaunch)));
     }
     private void Patch(Type type,string method,string prefix)=>harmony.Patch(AccessTools.DeclaredMethod(type,method)
         ?? throw new MissingMethodException(type.FullName,method),prefix:new HarmonyMethod(typeof(OpponentAssignmentLease),prefix));
@@ -27,6 +30,12 @@ internal sealed class OpponentAssignmentLease
     private static bool TaskforceAssignment(Taskforce __instance)=>NativeAssignment(__instance);
     private static bool FormationAssignment(UnitFormation __instance)=>NativeAssignment(__instance._taskforce);
     private static bool CarrierAssignment(ObjectBase ____baseObject)=>NativeAssignment(____baseObject?._taskforce);
+    private static void AfterOpponentLaunch(ObjectBase? __result)
+    {
+        if(__result==null || NativeAssignment(__result._taskforce))return;
+        if(__result.TacticalDoctrine?.AutoAttackSurface is { } surface){surface.IsSet=true;surface.Value=false;}
+        __result.SetWeaponStatus(ObjectBase.WeaponStatus.Tight,false);
+    }
 
     public void Stop()
     {

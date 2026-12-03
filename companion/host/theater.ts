@@ -38,7 +38,7 @@ import {analysisJobs,workerOwner} from './analysis-worker.ts';
 import {ReviewClock} from './review-clock.ts';
 import {admitMessage,outstandingMessages,pendingMessages,ReplacementError,type MessageOptions,type OutgoingMessage} from './message-inbox.ts';
 import {isThreatWarning,MissionEvents,reportedObjectiveState,type MissionEvent} from './mission-events.ts';
-import {canOrderRefuel,waypointToolArgs,nativeWaypointOptions,routeCommand,validatePlanInput} from './native-route.ts';
+import {canOrderRefuel,movementActions,waypointToolArgs,nativeWaypointOptions,routeCommand,validatePlanInput} from './native-route.ts';
 import type {MatchSettings,Settings} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
 import type {LiveSession} from './live.ts';
@@ -347,20 +347,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     if(error instanceof ReplacementError)return result({status:error.status,reason:error.message,replaces_submission});
     throw error;
   })});
-  const plan=defineTool({name:'plan',description:'Set or replace a unit’s native route with legs (immediately replacing any active commander route unless keep_active_leg: true or edit is set), or issue an immediate movement order with op. For an attack waypoint, put point and attack on the same leg. Use waypoint_queue for edit anchors. For a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>{validatePlanInput(a);return assignedOrder(api.conversationId,'plan',a,name=>{
+  const plan=defineTool({name:'plan',description:'Set or replace a unit’s native route with legs (immediately replacing any active commander route unless keep_active_leg: true). For an attack waypoint, put point and attack on the same leg. For a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>{validatePlanInput(a);return assignedOrder(api.conversationId,'plan',a,name=>{
     const s=fresh();
-    if(a.op){
-      if(a.op==='release_route'){
-        const unit=s.own_units.find((u:Row)=>u.actor_id===a.actor_id);
-        const owned=unit?.owned_tasks?.find((t:Row)=>t.kind===1&&(!a.route_id||t.task_id===a.route_id));
-        if(!owned)throw Error(a.route_id?'Use an exact owned route ID':'Unit has no active commander route to release');
-        return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),{kind:3,target_task_id:owned.task_id});
-      }
-      if(a.op==='refuel')
-        return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),{kind:7,setting_id:'refuel-aircraft',setting_value:'start',target_actor_id:a.tanker_id});
-      if(a.op==='cancel_rtb')return live.cancelRtb(session,a.actor_id,name,a.link_id);
-      return a.op==='return_to_base'?live.returnToBase(session,a.actor_id,name,a.link_id):live.returnToStation(session,a.actor_id,name,a.link_id);
-    }
     return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),routeCommand(s,a,formationMembers(s,a.actor_id)));
   });}});
   function syncHandoffs(before:Assignment[],after:Assignment[]){
@@ -407,7 +395,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       // This extension is shared by every role, including analysis workers restored from an older recording.
       beforeProviderRequest:({model,payload},api)=>applyModelCompatibility(model,payload,settings[api.conversationId===root.id?'theater':'subagents']),
     })]});registry.install(readTools);
-  const editFormation=defineTool({name:'formation',description:'Inspect or edit one native formation. inspect reads one member’s assigned station, or the leader’s whole formation, without changing orders or the report cursor. change_station edits an eligible ship follower using its reported bearing_frame: heading rotates with the leader; chart stays fixed on the map. reform uses the flight leader’s advertised pattern and spacing choices. native_receipt.formation_route_effects identifies observed removals. Check inspect for the new assignment and on_station. Use plan to maneuver temporarily or return to an assigned station.',parameters:formationToolArgs,replay:'unsafe',execute:async(args,api)=>{
+  const editFormation=defineTool({name:'formation',description:'Inspect or edit one native formation. inspect reads one member’s assigned station, or the leader’s whole formation, without changing orders or the report cursor. change_station edits an eligible ship follower using its reported bearing_frame: heading rotates with the leader; chart stays fixed on the map. reform uses the flight leader’s advertised pattern and spacing choices. native_receipt.formation_route_effects identifies observed removals. Check inspect for the new assignment and on_station. Use plan to maneuver temporarily, or act with return_to_station to return to an assigned station.',parameters:formationToolArgs,replay:'unsafe',execute:async(args,api)=>{
     validateFormationInput(args);
     const {actor_id,action}=args,a={...action,actor_id};
     if(a.op==='inspect')return withLease(async()=>{
@@ -453,11 +441,12 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     obj({op:lit('set_towed_array'),system_id:reportedId('System ID from this unit’s towed_arrays.'),state:oneOf(arrayActions)}),
     obj({op:lit('set_sonobuoy_mode'),mode:oneOf(sonobuoyModes)}),
     ...weaponActions,
+    ...movementActions,
     obj({op:lit('release_engagement'),task_id:exactEngagementId}),
     obj({op:union([
       lit('cease_fire',{description:'Clear this unit’s attack work, including attack waypoints; stop offensive jamming and laser guidance; set Weapons Tight.'}),
       lit('formation_cease_fire',{description:'Address the leader to stop native formation attacks without recall. Independent members may continue.'}),
-    ],{description:'Use plan to order withdrawal or recovery.'})}),
+    ],{description:'Use plan to order withdrawal, or act with return_to_base for recovery.'})}),
   ])}),replay:'unsafe',execute:async(args,api)=>{
     const action={...args.action,actor_id:args.actor_id,link_id:args.link_id};
     if(action.op==='cease_fire'||action.op==='formation_cease_fire')return assignedOrder(api.conversationId,'act',action,name=>{
@@ -465,6 +454,17 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const roster=formationMembers(fresh(),action.actor_id);if(!roster)throw Error('Current native formation required');
       return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,setting_id:'formation-cease-fire',setting_value:'start',formation_roster:roster});
     });
+    if(action.op==='release_route')return assignedOrder(api.conversationId,'act',action,name=>{
+      const unit=fresh().own_units.find((u:Row)=>u.actor_id===action.actor_id);
+      const owned=unit?.owned_tasks?.find((t:Row)=>t.kind===1&&(!action.route_id||t.task_id===action.route_id));
+      if(!owned)throw Error(action.route_id?'Use an exact owned route ID':'Unit has no active commander route to release');
+      return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:3,target_task_id:owned.task_id});
+    });
+    if(action.op==='refuel')return assignedOrder(api.conversationId,'act',action,name=>
+      live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,setting_id:'refuel-aircraft',setting_value:'start',target_actor_id:action.tanker_id}));
+    if(action.op==='cancel_rtb')return assignedOrder(api.conversationId,'act',action,name=>live.cancelRtb(session,action.actor_id,name,action.link_id));
+    if(action.op==='return_to_base'||action.op==='return_to_station')return assignedOrder(api.conversationId,'act',action,name=>
+      action.op==='return_to_base'?live.returnToBase(session,action.actor_id,name,action.link_id):live.returnToStation(session,action.actor_id,name,action.link_id));
     if(action.op==='release_engagement')return assignedOrder(api.conversationId,'act',action,name=>{
       const unit=fresh().own_units.find((u:Row)=>u.actor_id===action.actor_id);
       if(!unit?.owned_tasks?.some((t:Row)=>t.kind===5&&t.task_id===action.task_id))throw Error('Use an exact owned engagement ID');
