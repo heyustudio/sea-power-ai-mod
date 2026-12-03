@@ -67,7 +67,6 @@ export function TrackCard(props:{
     for(const eff of t().details?.effects??[]){const text=humanize(eff);if(text)list.push(text);}
     const u=unitInfo();
     if(u?.landAheadNmi!==undefined)list.push(`Land ahead in ${u.landAheadNmi.toFixed(1)} nmi`);
-    if(u?.airDefenseBusy)list.push('Air defense active');
     return list;
   });
 
@@ -128,7 +127,7 @@ export function TrackCard(props:{
           add('Fuel',parts.join(' · '));
         }
       }
-      if(u?.homeBase)rows.push({label:u.homeBase.estimated?'Recorded launch deck':'Home / recovery base',link:{id:u.homeBase.actorId,text:u.homeBase.label}});
+      if(u?.homeBase)rows.push({label:u.homeBase.estimated?'Recorded launch deck':'Base',link:{id:u.homeBase.actorId,text:u.homeBase.label}});
       add('Posture',u?.posture);
       add('EMCON',humanize(u?.emcon));
       add('Radars',u?.radars);

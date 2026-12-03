@@ -25,7 +25,6 @@ export type UnitInspection={
   homeBase?:{actorId:string;label:string;estimated?:true};
   activityTarget?:{trackId:string;label:string;reason?:string};
   engagements?:{trackId:string;label:string;phases:string[]}[];
-  airDefenseBusy?:boolean;
   landAheadNmi?:number;
   movementOwner?:string;
   canCancelRtb?:boolean;
@@ -179,7 +178,6 @@ export function trackInspection(snapshot:Row,id:string,launchDecks?:ReadonlyMap<
       ...(homeBase?{homeBase}:{}),
       ...(activityTarget?{activityTarget}:{}),
       ...(engagements.length?{engagements}:{}),
-      ...(u.air_defense_busy===true?{airDefenseBusy:true}:{}),
       ...(landAheadNmi!==undefined?{landAheadNmi}:{}),
       ...(movementOwner?{movementOwner}:{}),
       ...(t.native_actions?.includes('cancel_rtb')===true?{canCancelRtb:true}:{}),

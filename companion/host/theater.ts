@@ -135,7 +135,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   let leaseTail=Promise.resolve();function withLease<T>(fn:(epoch:number)=>Promise<T>,epoch=live.playEpoch){
     const op=leaseTail.then(()=>{requirePlay(epoch);return fn(epoch);});leaseTail=op.then(()=>{},()=>{});return op;
   }
-  const clock=new ReviewClock(),inFlight=new Map<ConversationId,number>(),missionEvents=new MissionEvents(),eventCursors=new Map<ConversationId,number>();let stopped=false,dispatching=false;
+  const baseReviewInterval=lite?settings.theater.reviewIntervalSeconds:Math.min(settings.theater.reviewIntervalSeconds,settings.subagents.reviewIntervalSeconds);
+  const clock=new ReviewClock(live.opposing?0.5:0),inFlight=new Map<ConversationId,number>(),missionEvents=new MissionEvents(),eventCursors=new Map<ConversationId,number>();let stopped=false,dispatching=false;
   let playRun=withCancel(ctx),quiescing:Promise<void>|undefined,pauseFailed=false;
   const admitting=new Set<Promise<unknown>>();
   const playing=(epoch=live.playEpoch)=>!stopped&&!quiescing&&!pauseFailed&&live.playEnabled&&epoch===live.playEpoch&&live.state.session===session&&live.snapshot?.session_id===link;
@@ -556,7 +557,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           const settled=await withLease(async()=>{
             const all=await current();if(!active()||signal.aborted||id!==root.id&&!all.some(g=>g.id===id))return true;
             const s=fresh();if(!(s.simulation_rate>0)||live.compressionHeld)return false;
-            const latest=missionEvents.cursor,update=prepareReport(id,s,all);
+            const latest=missionEvents.cursor,update=prepareReport(id,s,all),generation=clock.generation;
             const {cursor,immediate,deferred}=pendingAlerts(s,all,all.find(g=>g.id===id));
             const triggers=queuedWarnings.has(id)?immediate.filter(e=>!isThreatWarning(e)):immediate;
             const facts={...missionEvents.recoveryFacts(cursor,id===root.id?undefined:w.name),triggering_events:triggers,deferred_events:deferred};
@@ -564,7 +565,9 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
             // boundary. This is a durable new input; no retry can run against the old cutoff.
             await deliver(c,w.name,`Recovery review\n${JSON.stringify({reason:'model_request_interrupted',...facts,...update.packet})}`,
               `recover-${api.taskId}`,'Recovery',w.epoch,{recover:true,triggers,placed:()=>{
-                if(!active())return;update.placed();eventCursors.set(id,latest);clock.schedule(id,wallSeconds(),settings[id===root.id?'theater':'subagents'].reviewIntervalSeconds);
+                if(!active())return;update.placed();eventCursors.set(id,latest);
+                if(clock.generation===generation)
+                  clock.schedule(id,wallSeconds(),settings[id===root.id?'theater':'subagents'].reviewIntervalSeconds,s.simulation_s,baseReviewInterval,all.length+1);
               }});
             return true;
           },w.epoch);
@@ -613,8 +616,12 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         return {before,after,target,first:!prev,rosterChanged,orderChanged};},requirePlay(epoch));
       if(change.rosterChanged)syncHandoffs(change.before,change.after);
       const g=change.target;if(!g||!change.first||!playing(epoch))return {...change,opening:undefined};
-      const s=fresh();clock.schedule(g.id,wallSeconds(),settings.subagents.reviewIntervalSeconds);eventCursors.set(g.id,missionEvents.cursor);
-      return {...change,opening:prepareReport(g.id,s,change.after)};
+      const s=fresh(),report=prepareReport(g.id,s,change.after),latest=missionEvents.cursor,generation=clock.generation;
+      return {...change,opening:{packet:report.packet,placed:()=>{
+        if(!playing(epoch))return;
+        report.placed();eventCursors.set(g.id,latest);
+        if(clock.generation===generation)clock.schedule(g.id,wallSeconds(),settings.subagents.reviewIntervalSeconds,s.simulation_s,baseReviewInterval,change.after.length+1);
+      }}};
     },epoch);
     const r={name:args.name,actors:target?.actors??[],order:target?.order,active:!!target,changed:rosterChanged||orderChanged};record('agent_tool','assign_task_group',r);
     if(target&&r.changed)await notify(target,JSON.stringify({from:'Theater',assignment:{name:target.name,
@@ -723,6 +730,18 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           if(ownerView===live.owners)return false;
           tickAgain=true;return true;
         };
+        const now=wallSeconds(),activeCount=roster.length+1,generation=clock.generation;
+        let routineWinner:ConversationId|undefined,earliestDue=Infinity;
+        for(const group of [undefined,...roster]){
+          const id=group?.id??root.id,isTheater=!group;
+          if(queuedWarnings.has(id)||inFlight.has(id)||(isTheater&&snap.simulation_s<theaterOpeningSimS))continue;
+          const interval=settings[isTheater?'theater':'subagents'].reviewIntervalSeconds;
+          if(!clock.due(id,now,snap.simulation_s,interval))continue;
+          const dueAt=clock.overdueAt(id);
+          // With equal deadlines, Theater is first. Older work wins once already overdue.
+          if(routineWinner===undefined||dueAt<earliestDue){routineWinner=id;earliestDue=dueAt;}
+        }
+        if(routineWinner!==undefined&&!clock.slotReady(now,baseReviewInterval,activeCount))routineWinner=undefined;
         for(const group of [undefined,...roster]){
           if(rosterChanged())break;
           const id=group?.id??root.id,isTheater=!group;if(queuedWarnings.has(id))continue;
@@ -735,7 +754,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           // Keep one event batch for the next available Lite turn; operator messages steer independently.
           if(lite&&warningsOnly)continue;
           if(warningsOnly&&!triggers.some(isThreatWarning))continue;
-          const routine=!warningsOnly&&clock.due(id,wallSeconds());
+          const routine=!warningsOnly&&id===routineWinner&&clock.generation===generation&&clock.due(id,wallSeconds(),s.simulation_s,interval);
           if(lite&&!routine&&wallSeconds()<nextLiteNotice)continue;
           if(!triggers.length&&!routine&&!gap){if(!deferred.length)eventCursors.set(id,latest);continue;}
           if(isTheater&&!routine&&!gap&&!missionEvents.theaterDigest.shouldWake(triggers))continue;
@@ -757,13 +776,19 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
             const includeReport=lite||routine||!isTheater||gap;
             const update=includeReport?prepareReport(id,s,roster,gap?undefined:cursors.get(id)?.sequence):undefined;
             const packet=gap?{...missionEvents.recoveryFacts(cursor,group?.name),...update?.packet}:update?.packet;
-            await deliver(c,name,reviewPrompt(isTheater,routine,eligible,packet,deferred,reviewMode),eligible.length?`event-${id}-${s.snapshot_sequence}-${latest}`:`review-${id}-${s.snapshot_sequence}`,
-              eligible.length?'Game events':'Review clock',epoch,{triggers:eligible.length?eligible:undefined,scheduled:routine,placed:update?.placed});
+            const receipt=await deliver(c,name,reviewPrompt(isTheater,routine,eligible,packet,deferred,reviewMode),eligible.length?`event-${id}-${s.snapshot_sequence}-${latest}`:`review-${id}-${s.snapshot_sequence}`,
+              eligible.length?'Game events':'Review clock',epoch,{triggers:eligible.length?eligible:undefined,scheduled:routine,placed:()=>{
+                if(!playing(epoch))return;
+                update?.placed();
+                if(isTheater)missionEvents.theaterDigest.delivered(eligible,s.simulation_s);
+                eventCursors.set(id,latest);
+                const placedAt=wallSeconds();
+                if(lite)nextLiteNotice=placedAt+5;
+                if(includeReport&&clock.generation===generation)clock.schedule(id,placedAt,interval,s.simulation_s,baseReviewInterval,activeCount);
+              }});
             if(!playing(epoch))break;
-            if(isTheater)missionEvents.theaterDigest.delivered(eligible,s.simulation_s);
-            eventCursors.set(id,latest);
-            if(lite)nextLiteNotice=wallSeconds()+5;
-            if(routine)clock.schedule(id,wallSeconds(),interval);
+            if(routine&&clock.generation===generation&&(receipt.placement==='placed'||receipt.placement==='queued'))
+              clock.consumeSlot(wallSeconds(),baseReviewInterval,activeCount);
           }catch{if(playing(epoch))record('agent_failure','Mission review deferred',undefined,name);}
         }
       }finally{
