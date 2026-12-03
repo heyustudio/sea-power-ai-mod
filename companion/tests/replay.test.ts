@@ -341,9 +341,9 @@ test('ownership follows the playhead and dims only friendly units outside the se
   ].map(r=>JSON.stringify(r)+'\n')));
   const first=ownership.filter(r=>r.scene===1),ownersAt=(time:number)=>at(first,time)?.owners;
   assert.deepEqual([10,15,21,10].map(t=>focusPlots(snapshots,'Survey',ownersAt(t)).map(p=>p.dimmed)),
-    [[false,true,false,false,false],[true,true,false,false,false],[true,false,false,false,false],[false,true,false,false,false]]);
+    [[false,true,false,false,true],[true,true,false,false,true],[true,false,false,false,false],[false,true,false,false,true]]);
   assert.deepEqual([10,15,21,10].map(t=>focusPlots(snapshots,'Theater',ownersAt(t)).map(p=>p.dimmed)),
-    [[true,false,false,false,false],[false,false,false,false,false],[false,true,false,false,false],[true,false,false,false,false]]);
+    [[true,false,false,false,false],[false,false,false,false,false],[false,true,false,false,true],[true,false,false,false,false]]);
   assert.equal(focusPlots(snapshots,'',ownersAt(21)),snapshots);
   assert.deepEqual(ownership.filter(r=>r.scene===2).map(r=>r.owners),[{a:'Survey'}]);
   assert.equal(marks.length,4);

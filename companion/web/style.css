@@ -192,11 +192,11 @@ small{display:block;color:var(--crt-muted);font-size:.8rem}
 }
 button:not(:disabled),select,summary,input[type=checkbox]{cursor:pointer}
 button:disabled{opacity:.46;filter:saturate(.38)}
-:where(button:not(.track)):hover:not(:disabled){
+:where(button:not(.track,.waypoint,.card-unit-link,.fact-link)):hover:not(:disabled){
   background:linear-gradient(180deg,#ccd4da 0%,#a9b1b8 46%,#9199a1 90%,#838b93 100%);
   color:#05080b;
 }
-:where(button:not(.track)):active:not(:disabled){
+:where(button:not(.track,.waypoint,.card-unit-link,.fact-link)):active:not(:disabled){
   box-shadow:var(--bevel-key-down);
   transform:translateY(1px);
 }
@@ -936,6 +936,11 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
   box-shadow:inset 1px 1px 0 rgba(244,248,252,.78),inset -1px -1px 0 rgba(18,22,26,.9);
 }
 .track-card h2{margin:0 0 .12rem;font:600 1.02rem/1.15 var(--font-panel);letter-spacing:.07em;text-transform:uppercase;text-shadow:var(--deboss-text)}
+.card-unit-link{
+  padding:0;background:transparent;border:0;box-shadow:none;color:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;text-shadow:inherit;
+  text-align:start;text-decoration:underline dotted;text-underline-offset:.18em;text-box-trim:none;
+}
+.card-unit-link:hover:not(:disabled){color:#042b52}
 .track-card header small{color:var(--plate-muted);font-size:.76rem}
 .fact-list{display:grid;gap:.26rem;margin:.6rem 0;font-size:.84rem}
 .fact-list>div{display:grid;grid-template-columns:minmax(0,8.2rem) minmax(0,1fr);gap:.6rem;align-items:baseline}
@@ -950,15 +955,48 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 .track-card .fact-list>div:last-child{border-bottom:0}
 .track-card .fact-list dt{color:#8eb09b;font:700 .82rem/1.3 var(--font-panel);text-transform:uppercase;letter-spacing:.05em}
 .track-card dd{text-align:end;color:var(--led-green);font:400 .9rem/1.3 var(--font-led);letter-spacing:.03em;text-shadow:0 0 5px rgba(57,238,78,.32)}
-.track-source{
-  margin-top:.55rem;padding:.28rem .52rem;
-  background:#090f11;color:#8cb09a;border:1px solid #161e24;border-radius:var(--r-key);box-shadow:var(--bevel-well);
-  font:400 12px/1.3 var(--font-led);letter-spacing:.03em;
+.fact-link{
+  display:inline;padding:0 .12rem;background:transparent;border:0;box-shadow:none;text-shadow:inherit;
+  color:inherit;font:inherit;letter-spacing:inherit;text-transform:none;text-box-trim:none;
+  text-decoration:underline dotted;text-underline-offset:.18em;
 }
+.fact-link:hover:not(:disabled){background:rgba(57,238,78,.16);color:#9dffaa}
 .track-effects{
   margin:.45rem 0;padding:.35rem .55rem;
   background:#1c1205;border:1px solid #6b4110;border-radius:var(--r-key);color:var(--amber);
   font:400 .86rem/1.35 var(--font-led);letter-spacing:.04em;
+}
+.track-section{
+  margin-top:.55rem;padding:.45rem .6rem;
+  background-color:var(--crt-bg);background-image:var(--crt-glass),var(--scanlines);color:var(--crt-text);
+  border:1.5px solid #141a1f;border-radius:var(--r-sub);box-shadow:var(--bevel-crt);font-size:.83rem;
+}
+.track-section h3{margin:0 0 .32rem;color:#8eb09b;font:700 .82rem/1.2 var(--font-panel);text-transform:uppercase;letter-spacing:.06em}
+.track-compact-list{margin:0;padding:0;list-style:none}
+.track-compact-list li{display:flex;justify-content:space-between;align-items:baseline;gap:.45rem;padding:.16rem 0;border-bottom:1px solid rgba(40,68,62,.3);color:var(--led-green);font:400 .86rem/1.3 var(--font-led)}
+.track-compact-list li:last-child{border-bottom:0}
+.track-compact-list li>span:last-child{flex:none;color:#8eb09b;font-size:.78rem}
+.route-switcher{
+  display:flex;align-items:center;gap:.35rem;margin:.55rem 0 0;padding:.28rem;
+  background:#080c10;border:1px solid #151c22;border-radius:var(--r-well);box-shadow:var(--bevel-well);
+}
+.route-switcher .route-nav{width:1.75rem;height:1.75rem}
+.route-steps{display:flex;flex:1;min-width:0;flex-wrap:wrap;gap:3px;align-items:center}
+.route-step{
+  min-width:1.75rem;height:1.75rem;padding:0 .42rem;position:relative;
+  background:linear-gradient(180deg,#2d3842 0%,#1d252c 100%);
+  color:#d3e2ea;border:1px solid #0d1318;border-radius:var(--r-key);
+  box-shadow:inset 1px 1px 0 rgba(255,255,255,.16),inset -1px -1px 0 rgba(0,0,0,.85);
+  text-shadow:0 1px 0 rgba(0,0,0,.85);
+  font:400 .82rem/1 var(--font-led);letter-spacing:.03em;text-transform:uppercase;
+}
+.route-step:hover:not(:disabled){background:linear-gradient(180deg,#3e4f5f 0%,#293642 100%);color:#ffffff}
+.route-step.is-attack::after{content:'';position:absolute;top:2px;right:2px;width:4px;height:4px;border-radius:50%;background:#f0b857}
+.route-step[aria-pressed="true"],.route-step[aria-pressed="true"]:hover:not(:disabled){
+  background:radial-gradient(ellipse 80% 62% at 50% 42%,rgba(128,184,255,.42),transparent 72%),linear-gradient(180deg,var(--blue-hi) 0%,var(--blue-mid) 50%,var(--blue-lo) 100%);
+  color:var(--amber-bright);border-color:#0b1528;
+  box-shadow:var(--bevel-blue-key),inset 0 -2px 0 var(--amber-bright);
+  text-shadow:0 0 6px rgba(255,228,77,.55),0 1px 0 rgba(0,0,0,.85);
 }
 .track-inventory{
   margin-top:.55rem;padding:.45rem .6rem;
@@ -973,14 +1011,14 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 .track-inventory li>span{flex:none;color:var(--led-green);font-family:var(--font-led)}
 .map-error{position:relative;z-index:2;margin:1.4rem;color:var(--amber);font-family:var(--mono)}
 
-/* Map Track Markers (Preserve NTDS Clarity) */
-.track{padding:0!important;background:none!important;border:0!important;box-shadow:none!important;text-shadow:0 1px 2px #000,0 0 5px #000;white-space:nowrap;line-height:1}
+/* Map Track & Waypoint Markers (Preserve NTDS Clarity) */
+.track{z-index:2;padding:0!important;background:none!important;border:0!important;box-shadow:none!important;text-shadow:0 1px 2px #000,0 0 5px #000;white-space:nowrap;line-height:1}
 .track-label{
   position:absolute;left:50%;top:50%;width:max-content;z-index:1;
   font:400 13px/1.2 var(--sans);letter-spacing:normal;text-transform:none;pointer-events:none;
   text-shadow:0 1px 2px #000,0 0 4px #000;
 }
-.track[aria-pressed="true"]{z-index:2}
+.track[aria-pressed="true"]{z-index:4}
 .track[aria-pressed="true"]::before,.track[aria-pressed="true"]::after{content:'';position:absolute;inset-block:-4px;width:4px;border-block:1.5px solid var(--amber-bright);pointer-events:none}
 .track[aria-pressed="true"]::before{left:-4px;border-left:1.5px solid var(--amber-bright)}
 .track[aria-pressed="true"]::after{right:-4px;border-right:1.5px solid var(--amber-bright)}
@@ -994,6 +1032,33 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 .track-jam-bearings i{position:absolute;top:50%;left:50%;width:0;height:0}
 .track-jam-bearings i::before{content:'';position:absolute;top:-21px;left:-5px;width:10px;height:7px;border-top:2px solid currentColor;border-radius:50%}
 .track-jam-bearings.estimated i::before{border-top-style:dashed}
+
+.waypoint{
+  z-index:1;display:grid;place-items:center;width:12px;height:12px;
+  padding:0!important;background:none!important;border:0!important;box-shadow:none!important;text-shadow:none!important;
+  line-height:1;text-transform:none;letter-spacing:0;text-box-trim:none;
+}
+.waypoint>i{
+  display:block;width:4px;height:4px;border-radius:50%;
+  background:currentColor;box-shadow:0 0 2px rgba(0,0,0,.95);
+  transition:transform .08s ease,box-shadow .08s ease;
+}
+.waypoint.waypoint-attack>i{width:5px;height:5px}
+.waypoint.waypoint-relative>i{width:5px;height:5px;background:#07122b;border:1.2px solid currentColor}
+.waypoint:hover{z-index:3}
+.waypoint:hover>i{transform:scale(1.5)}
+.waypoint-num{
+  display:none;position:absolute;left:9px;top:-6px;pointer-events:none;
+  padding:0 3px;border-radius:2px;background:rgba(6,12,20,.9);border:1px solid currentColor;
+  color:currentColor;font:600 10px/1.25 var(--font-led);white-space:nowrap;
+  box-shadow:0 1px 3px rgba(0,0,0,.85);
+}
+.waypoint:hover .waypoint-num,.waypoint[aria-pressed="true"] .waypoint-num{display:block}
+.waypoint-dimmed>i,.waypoint-dimmed>.waypoint-num{opacity:.25}
+.waypoint[aria-pressed="true"]{z-index:4}
+.waypoint[aria-pressed="true"]>i{background:var(--amber-bright);box-shadow:0 0 0 2px rgba(255,228,77,.45),0 0 4px #000;transform:scale(1.5)}
+.waypoint.waypoint-relative[aria-pressed="true"]>i{background:#07122b;border-color:var(--amber-bright)}
+.waypoint[aria-pressed="true"] .waypoint-num{border-color:var(--amber-bright);color:var(--amber-bright);background:#060c14}
 
 /* PANE DIVIDER & RIGHT COMMAND CONSOLE RACK (Plane 1 Bolted Module) */
 .pane-divider{

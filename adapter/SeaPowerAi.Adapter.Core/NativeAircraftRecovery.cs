@@ -7,13 +7,13 @@ namespace SeaPowerAi.Adapter.Core;
 /// <summary>Stock aircraft recovery order, without UI selection or alternate-base search.</summary>
 internal sealed class NativeAircraftRecovery
 {
-    private readonly Member currentOrder,orderValue,orderType,landing,flightDeckState,virtualRecovery,virtualAvailable;
+    private readonly Member currentOrder,orderValue,orderType,orderTarget,landing,flightDeckState,virtualRecovery,virtualAvailable;
     private readonly MethodInfo homeBase,setOrder;
     private readonly object returnToBase,noOrder;
 
     public NativeAircraftRecovery(Type actor)
     {
-        currentOrder=Bind(actor,"CurrentOrder");orderValue=Bind(currentOrder.ValueType,"Value");orderType=Bind(orderValue.ValueType,"OrderType");
+        currentOrder=Bind(actor,"CurrentOrder");orderValue=Bind(currentOrder.ValueType,"Value");orderType=Bind(orderValue.ValueType,"OrderType");orderTarget=Bind(orderValue.ValueType,"TargetUnit");
         returnToBase=Enum.Parse(orderType.ValueType,"ReturnToBase");
         noOrder=Enum.Parse(orderType.ValueType,"None");
         landing=Bind(actor,"IsLanding");flightDeckState=Bind(actor,"_flightDeckState");
@@ -35,6 +35,14 @@ internal sealed class NativeAircraftRecovery
         // Stock order clearing cancels virtual recovery; an en-route deck task exits on its own tick.
         setOrder.Invoke(actor,new[]{noOrder,null,(object)false});
         return !Returning(actor);
+    }
+
+    public object? RecoveryBase(object actor)
+    {
+        if (currentOrder.Read(actor) is object current && orderValue.Read(current) is object order &&
+            Equals(orderType.Read(order),returnToBase) && orderTarget.Read(order) is object target)
+            return target;
+        return homeBase.Invoke(actor,null);
     }
 
     public bool TryDestination(object actor,Func<object,bool> ownedDeck,out object? destination)

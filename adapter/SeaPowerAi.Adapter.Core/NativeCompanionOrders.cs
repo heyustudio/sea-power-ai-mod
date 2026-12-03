@@ -90,6 +90,9 @@ public sealed class NativeCompanionOrders
                     if (state.FlightDeck.ForceRecoverableAircraft is {Length:>0}) operations.Add("force_recover_launch");
                 }
             }
+            if (!(bool)destroyed.Read(actor)! && InFlight(actor) &&
+                recovery.RecoveryBase(actor) is object recoveryBase && !(bool)destroyed.Read(recoveryBase)!)
+                state.HomeBaseActorId=source.OwnActorId(recoveryBase);
             if (Ready(actor))
             {
                 if (InFlight(actor))

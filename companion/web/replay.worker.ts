@@ -2,6 +2,7 @@ import { indexTrace,at,original,snapshotPlot,logEntries,lines,replayOpening,type
 import {readAcmi,acmiPlot,type Recording} from '../shared/acmi.ts';
 import type {ChatLine} from '../shared/chat.ts';
 import {unitInventory} from '../shared/unit-inventory.ts';
+import {trackInspection} from '../shared/track-inspection.ts';
 import type {Row,Plot} from '../shared/replay.ts';
 import type {CommanderSide} from '../shared/settings.ts';
 import {snapshotWithLosses} from '../shared/snapshot-losses.ts';
@@ -69,12 +70,15 @@ self.onmessage=async({data:d})=>{try{
     }catch(e){self.postMessage({type:'attach-error',message:String(e)});}
   }else if(d.type==='seek'){
     const frame=at(snapshots.get(d.scene)??[],d.time);
-    if(frame!==cachedFrame){cachedFrame=frame;cachedRead=frame&&blob?original(blob,frame).then(row=>({row,plots:snapshotPlot(row,frame.motions,side)})):undefined;}
+    const sceneHomes=trace?.homeBases[d.scene];
+    if(frame!==cachedFrame){cachedFrame=frame;cachedRead=frame&&blob?original(blob,frame).then(row=>({row,plots:snapshotPlot(row,frame.motions,side,sceneHomes)})):undefined;}
     const picture=await cachedRead,playerRows=picture?.plots??[];
     const rows=d.source==='snapshot'?snapshotWithLosses(playerRows,trace?.losses[d.scene]??[],d.time,side):recording?acmiPlot(recording,d.time):[];
     const roster=owners.get(d.scene);
-    const inventory=picture&&d.source==='snapshot'&&d.object?unitInventory(picture.row,d.object):undefined;
-    self.postMessage({type:'frame',id:d.id,rows,playerRows:d.source==='tacview'?playerRows:undefined,snapshotTime:frame?.time,inventory,object:d.object,
+    const trackId=typeof d.object==='string'&&!d.object.startsWith('wp:')?d.object:'';
+    const inventory=picture&&d.source==='snapshot'&&trackId?unitInventory(picture.row,trackId):undefined;
+    const inspection=picture&&d.source==='snapshot'&&trackId?trackInspection(picture.row,trackId,sceneHomes):undefined;
+    self.postMessage({type:'frame',id:d.id,rows,playerRows:d.source==='tacview'?playerRows:undefined,snapshotTime:frame?.time,inventory,inspection,object:d.object,
       owners:roster?(at(roster,d.time)?.owners??{}):undefined});
   }else if(d.type==='detail'&&blob){const mark:Mark=d.mark,source=blob;
     const [row,updates]=await Promise.all([original(source,mark),Promise.all((mark.updates??[]).map(update=>original(source,update)))]);

@@ -5,13 +5,13 @@ import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {MapIcon, FullScreenIcon, SquareArrowShrink01Icon, FocusIcon, HelpCircleIcon, PlayIcon, PauseIcon, ArrowLeft01Icon, ArrowRight01Icon, ArrowLeft02Icon, FileUploadIcon} from '@hugeicons/core-free-icons';
 import { chart } from './chart.ts';
 import { deleteMatch, listMatches, saveMatch, type MatchFiles } from './library.ts';
-import type { Mark, Plot, Row, SavedRecording, Trace } from '../shared/replay.ts';
+import type { Coord, Mark, Plot, PlotWaypoint, Row, SavedRecording, Trace } from '../shared/replay.ts';
 import type {CommanderSide} from '../shared/settings.ts';
 import './style.css';
 import {ntdsGlyph,sideAffiliation,sideColors,symbolLabel} from '../shared/ntds.ts';
-import {at,colors,snapshotPlot} from '../shared/replay.ts';
+import {at,colors,recordHomeBases,snapshotPlot} from '../shared/replay.ts';
 import {destroyedColor,snapshotWithLosses,type SnapshotLoss} from '../shared/snapshot-losses.ts';
-import {focusPlots,type Ownership} from '../shared/ownership.ts';
+import {focusPlots,focusSelection,type Ownership} from '../shared/ownership.ts';
 import type {LiveState} from '../host/live.ts';
 import {mergeChatHistory,updateChat,type ChatLine} from '../shared/chat.ts';
 import {LiveChat} from './LiveChat.tsx';
@@ -29,8 +29,10 @@ import {clockModes,clockName,formatMissionTime,readMissionClock,sameMissionClock
 import {IconButton} from './IconButton.tsx';
 import {CompanionMenu} from './CompanionMenu.tsx';
 import {TrackCard} from './TrackCard.tsx';
+import {WaypointCard} from './WaypointCard.tsx';
 import type {DisplayMotion} from '../shared/contact-motion.ts';
 import {unitInventory,type UnitInventory} from '../shared/unit-inventory.ts';
+import {trackInspection,type TrackInspection} from '../shared/track-inspection.ts';
 
 const development=import.meta.env.MODE==='development';
 const playerPages=[['live','Play'],['replays','Replays'],['commanders','Commanders']] as const;
@@ -57,7 +59,10 @@ function SymbolKey(props:{side:CommanderSide;truth:boolean}){
   return <details class="symbol-key"><summary class="icon-button" aria-label="NTDS symbols" title="NTDS symbols"><HugeiconsIcon icon={HelpCircleIcon} aria-hidden="true"/></summary>
     <div class="symbol-panel"><strong>{props.truth?'NTDS symbols · Tacview':'NTDS symbols'}</strong><For each={examples}>{e=><div><i aria-hidden="true" style={{color:colors[e[1]]}}>{ntdsGlyph(e[0],e[1])}</i>{symbolLabel(e[1],props.truth)} · {e[0]==='unknown'?'class unknown':e[0]}</div>}</For>
       <Show when={!props.truth}><div><i aria-hidden="true" style={{color:colors[own()]}}>{ntdsGlyph('surface',own(),undefined,true)}</i>Own surface formation leader</div>
-        <div><i aria-hidden="true" style={{color:destroyedColor}}>{ntdsGlyph('surface',own())}</i>Confirmed destroyed</div></Show>
+        <div><i aria-hidden="true" style={{color:destroyedColor}}>{ntdsGlyph('surface',own())}</i>Confirmed destroyed</div>
+        <div class="symbol-legend-line"><span class="legend-swatch swatch-engage-current" aria-hidden="true"/>Current attack target</div>
+        <div class="symbol-legend-line"><span class="legend-swatch swatch-engage-planned" aria-hidden="true"/>Planned attack target</div>
+        <div class="symbol-legend-line"><span class="legend-swatch swatch-route" style={{color:colors[own()]}} aria-hidden="true"/>Waypoint route (click nodes)</div></Show>
     </div></details>;
 }
 function ClockButton(props:{text:string;mode:ClockMode;modes:readonly ClockMode[];onChange:(mode:ClockMode)=>void}){
@@ -103,7 +108,7 @@ function Workspace(props:{onStop:()=>void}){
   const showMap=()=>mapShown()&&!referencePage()&&!showSetup()&&replayHasPicture();
   const [marks,setMarks]=createSignal<Mark[]>([]),[thread,setThread]=createSignal(''),[liveThread,setLiveThread]=createSignal(''),[selected,setSelected]=createSignal<Mark>(),[detail,setDetail]=createSignal<Row>(),[object,setObject]=createSignal('');
   const [orderRecords,setOrderRecords]=createSignal<Row[]>([]);
-  const [replayFrame,setReplayFrame]=createSignal<{rows:Plot[];playerRows?:Plot[];owners?:Ownership;snapshotTime?:number;inventory?:UnitInventory;object?:string}>({rows:[]}),[liveOwners,setLiveOwners]=createSignal<Ownership>({});
+  const [replayFrame,setReplayFrame]=createSignal<{rows:Plot[];playerRows?:Plot[];owners?:Ownership;snapshotTime?:number;inventory?:UnitInventory;inspection?:TrackInspection;object?:string}>({rows:[]}),[liveOwners,setLiveOwners]=createSignal<Ownership>({});
   const [indexed,setIndexed]=createSignal(false);
   const [logs,setLogs]=createSignal<{label:string;time:number|null}[]>([]);
   async function loadSettings(){
@@ -114,6 +119,19 @@ function Workspace(props:{onStop:()=>void}){
   const [opponent,setOpponent]=createSignal<LiveState>({phase:'waiting',title:'Opposing side',description:'',briefing:''}),[opponentSnapshot,setOpponentSnapshot]=createSignal<Row>();
   const [opponentMotions,setOpponentMotions]=createSignal<Record<string,DisplayMotion>>(),[opponentOwners,setOpponentOwners]=createSignal<Ownership>({});
   const [liveLosses,setLiveLosses]=createSignal<SnapshotLoss[]>([]),[opponentLosses,setOpponentLosses]=createSignal<SnapshotLoss[]>([]);
+  const [liveHomeBases,setLiveHomeBases]=createSignal<Record<string,string>>({}),[opponentHomeBases,setOpponentHomeBases]=createSignal<Record<string,string>>({});
+  const viewHomeBases=()=>viewOpponent()?opponentHomeBases():liveHomeBases();
+  function mergeHomeBases(setter:typeof setLiveHomeBases,snapshot:Row|undefined){
+    if(!snapshot)return;
+    setter(prev=>{
+      const next={...prev};let changed=recordHomeBases(snapshot.battlefield_events,next);
+      for(const u of snapshot.own_units??[]){
+        const id=u.tactical_state?.home_base_actor_id;
+        if(typeof id==='string'&&next[u.actor_id]!==id){next[u.actor_id]=id;changed=true;}
+      }
+      return changed?next:prev;
+    });
+  }
   const [opponentChat,setOpponentChat]=createSignal<ChatLine[]>([]),[opponentEnabled,setOpponentEnabled]=createSignal<boolean>(),[opponentBrief,setOpponentBrief]=createSignal('');
   const [opponentBusy,setOpponentBusy]=createSignal(false),[opponentError,setOpponentError]=createSignal(''),[viewOpponent,setViewOpponent]=createSignal(false);
   const [editingOpponent,setEditingOpponent]=createSignal(false);
@@ -190,17 +208,30 @@ function Workspace(props:{onStop:()=>void}){
   }
   const livePicture=createMemo(()=>{
     const snapshot=viewSnapshot();if(!snapshot)return [];
-    const side=liveSide(),opposing=viewOpponent(),plots=snapshotPlot(snapshot,opposing?opponentMotions():liveMotions(),side);
+    const side=liveSide(),opposing=viewOpponent(),plots=snapshotPlot(snapshot,opposing?opponentMotions():liveMotions(),side,viewHomeBases());
     return snapshotWithLosses(plots,opposing?opponentLosses():liveLosses(),snapshot.simulation_s,side);
   });
   const liveActorNames=createMemo(()=>new Map<string,string>(viewSnapshot()?.own_units?.filter((u:Row)=>u.identity?.display_name)
     .map((u:Row)=>[u.actor_id,u.identity.display_name])));
   const mapRows=createMemo(()=>{
     if(!showMap())return [];
-    if(match()){const f=replayFrame();return focusPlots(f.rows,thread(),f.owners,f.playerRows);}
-    return focusPlots(livePicture(),liveThread(),viewOwners());
+    const focused=match()
+      ? focusPlots(replayFrame().rows,thread(),replayFrame().owners,replayFrame().playerRows)
+      : focusPlots(livePicture(),liveThread(),viewOwners());
+    return focusSelection(focused,object());
   });
-  const selectedTrack=createMemo(()=>object()?mapRows().find(p=>p.id===object()):undefined);
+  const selectedTrack=createMemo(()=>{
+    const id=object();if(!id||id.startsWith('wp:'))return;
+    return mapRows().find(p=>p.id===id);
+  });
+  const selectedWaypoint=createMemo(():{plot:Plot;waypoint:PlotWaypoint}|undefined=>{
+    const id=object();if(!id||!id.startsWith('wp:'))return;
+    for(const plot of mapRows()){
+      const waypoint=plot.waypoints?.find(w=>w.id===id);
+      if(waypoint)return {plot,waypoint};
+    }
+  });
+  const targetPositions=createMemo(()=>new Map<string,Coord>(mapRows().filter((p):p is Plot&{position:Coord}=>!!p.position).map(p=>[p.id,p.position])));
   const truth=()=>!!match()&&source()==='tacview';
   function trackTime(){const t=selectedTrack()?.destroyedAt??(match()?(truth()?time():replayFrame().snapshotTime):viewSnapshot()?.simulation_s);
     return t==null?undefined:match()?replayTime(t):liveTime(t);}
@@ -208,6 +239,11 @@ function Workspace(props:{onStop:()=>void}){
     const p=selectedTrack();if(p?.kind!=='Owned'||truth())return;
     if(match()){const f=replayFrame();return f.object===p.id?f.inventory:undefined;}
     const s=viewSnapshot();return s&&unitInventory(s,p.id);
+  });
+  const inspection=createMemo(()=>{
+    const p=selectedTrack();if(!p||truth()||p.destroyedAt!==undefined)return;
+    if(match()){const f=replayFrame();return f.object===p.id?f.inspection:undefined;}
+    const s=viewSnapshot();return s&&trackInspection(s,p.id,viewHomeBases());
   });
   function commander(plot:Plot){
     if(truth()||plot.kind!=='Owned')return;
@@ -225,7 +261,11 @@ function Workspace(props:{onStop:()=>void}){
   });
   const playingTimer=window.setInterval(()=>{if(playing()){setTime(t=>Math.min(end(),t+.25*speed()));if(time()>=end())setPlaying(false);}},250);
   const adaptLayout=(e:MediaQueryListEvent)=>{if(!explicitLayout&&!mapFull())setMapShown(!e.matches);};
-  const exitFull=(e:KeyboardEvent)=>{if(e.key==='Escape'&&mapFull()){e.preventDefault();setMapFull(false);}};
+  const exitFull=(e:KeyboardEvent)=>{
+    if(e.key!=='Escape')return;
+    if(mapFull()){e.preventDefault();setMapFull(false);}
+    else if(object()){e.preventDefault();setObject('');}
+  };
   const playerHistory=new LiveHistory(history=>setChat(lines=>mergeChatHistory(history,lines)));
   const opponentHistory=new LiveHistory(history=>setOpponentChat(lines=>mergeChatHistory(history,lines)));
   createEffect(()=>{
@@ -240,14 +280,14 @@ function Workspace(props:{onStop:()=>void}){
     if(!match()){setObject('');if(page()==='live')setMapFull(false);}
   }
   function liveState(state:LiveState){
-    if(state.session!==live().session){playerHistory.reset();clearLivePicture();setLiveThread('');setLiveOwners({});setChat([]);}
+    if(state.session!==live().session){playerHistory.reset();clearLivePicture();setLiveThread('');setLiveOwners({});setLiveHomeBases({});setChat([]);}
     if(state.phase!=='disconnected'||state.reconnect!==live().reconnect||state.error!==live().error)setReconnectError('');
     setStreamIssue('');setLive(state);
     if(!showSetup())setLaunchResult();
   }
   function opponentState(state:LiveState){
     const previous=opponent();
-    if(previous.session!==state.session){opponentHistory.reset();setOpponentSnapshot();setOpponentMotions();setOpponentOwners({});setOpponentChat([]);if(viewOpponent()){setLiveThread('');setObject('');}}
+    if(previous.session!==state.session){opponentHistory.reset();setOpponentSnapshot();setOpponentMotions();setOpponentOwners({});setOpponentHomeBases({});setOpponentChat([]);if(viewOpponent()){setLiveThread('');setObject('');}}
     if(state.phase!=='live'&&state.phase!=='paused'){setOpponentSnapshot();setOpponentMotions();}
     if(previous.briefing&&!state.briefing){setOpponentBrief('');setEditingOpponent(false);if(viewOpponent())chooseSide(false);}
     setOpponent(state);
@@ -262,7 +302,7 @@ function Workspace(props:{onStop:()=>void}){
     events.addEventListener('state',e=>{const state:LiveState=JSON.parse(e.data);batch(()=>{liveState(state);if(state.phase!=='paused'&&state.phase!=='live')clearLivePicture();});refreshLibrary();});
     events.addEventListener('recordings',refreshLibrary);
     events.addEventListener('capture_mode',e=>{const state=JSON.parse(e.data);setCaptureEnabled(state.enabled);setWorkshop(state.workshop);setHasProfile(state.hasProfile);});
-    events.addEventListener('snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{liveState(state);setNative(snapshot);setLiveMotions(motions);setLiveLosses(losses??[]);});});
+    events.addEventListener('snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{liveState(state);setNative(snapshot);setLiveMotions(motions);setLiveLosses(losses??[]);mergeHomeBases(setLiveHomeBases,snapshot);});});
     events.addEventListener('chat_history',e=>{
       setChat(lines=>mergeChatHistory(lines.filter(l=>l.event!=='agent_partial'),JSON.parse(e.data)));
     });events.addEventListener('chat',e=>setChat(lines=>updateChat(lines,JSON.parse(e.data),Infinity)));
@@ -273,7 +313,7 @@ function Workspace(props:{onStop:()=>void}){
     events.addEventListener('auto_exit',e=>setAutoExit(JSON.parse(e.data).enabled===true));
     events.addEventListener('save_snapshots',e=>setSaveSnapshots(JSON.parse(e.data).enabled===true));
     events.addEventListener('opponent_state',e=>batch(()=>opponentState(JSON.parse(e.data))));
-    events.addEventListener('opponent_snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{opponentState(state);setOpponentSnapshot(snapshot);setOpponentMotions(motions);setOpponentLosses(losses??[]);});});
+    events.addEventListener('opponent_snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{opponentState(state);setOpponentSnapshot(snapshot);setOpponentMotions(motions);setOpponentLosses(losses??[]);mergeHomeBases(setOpponentHomeBases,snapshot);});});
     events.addEventListener('opponent_chat_history',e=>setOpponentChat(lines=>mergeChatHistory(lines.filter(l=>l.event!=='agent_partial'),JSON.parse(e.data))));
     events.addEventListener('opponent_chat',e=>setOpponentChat(lines=>updateChat(lines,JSON.parse(e.data),Infinity)));
     events.addEventListener('opponent_ownership',e=>setOpponentOwners(JSON.parse(e.data)));
@@ -405,7 +445,8 @@ function Workspace(props:{onStop:()=>void}){
         <IconButton label={mapFull()?'Exit fullscreen map':'Fullscreen map'} onClick={()=>setMapFull(v=>!v)}><Show when={mapFull()} fallback={<HugeiconsIcon icon={FullScreenIcon} aria-hidden="true"/>}><HugeiconsIcon icon={SquareArrowShrink01Icon} aria-hidden="true"/></Show></IconButton>
       </div>
        <SymbolKey side={activeSide()} truth={truth()}/>
-       <Show when={selectedTrack()}>{p=><TrackCard track={p()} inventory={inventory()} commander={commander(p())} side={activeSide()} truth={truth()} timeLabel={trackTime()} onClose={()=>setObject('')}/>}</Show>
+       <Show when={selectedTrack()}>{p=><TrackCard track={p()} inspection={inspection()} inventory={inventory()} commander={commander(p())} truth={truth()} timeLabel={trackTime()} onSelect={setObject} onClose={()=>setObject('')}/>}</Show>
+       <Show when={selectedWaypoint()}>{item=><WaypointCard plot={item().plot} waypoint={item().waypoint} commander={commander(item().plot)} targetPositions={targetPositions()} onSelect={setObject} onClose={()=>setObject('')}/>}</Show>
     </Show></Show>
   </div>
      <Show when={showMap()&&!mapFull()}><PaneDivider onFeedWidth={setFeedWidth}/></Show>
