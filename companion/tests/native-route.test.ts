@@ -70,7 +70,7 @@ test('intact formation receives native waypoint plans and separate immediate act
   const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(p=>({id:p.model,reasoning:true}))});models.setProvider(fake.provider);
   const tool=(name:string,args:Parameters<typeof fauxToolCall>[1])=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
   const roleInputs=new Map<string,{instructions:string;tools:string[]}>();
-  let theaterCalls=0,taskCalls=0,partialRejected=false,followerCeaseFireRejected=false,landReceipt:Row|undefined;
+  let theaterCalls=0,taskCalls=-1,partialRejected=false,followerCeaseFireRejected=false,landReceipt:Row|undefined,attackError='';
   fake.setResponses(Array.from({length:16},()=> (context,_,__,model)=>{
     if(!roleInputs.has(model.id)){
       const system=context.messages.filter(m=>m.role==='system');
@@ -85,7 +85,10 @@ test('intact formation receives native waypoint plans and separate immediate act
       }
     }
     switch(taskCalls++){
-      case 0:return tool('plan',{actor_id:'leader',link_id:'link',movement_scope:'formation',legs:[{point,surface_radar:true},{point,attack:{point:area,weapon_id:'weapon-1',rounds:2}},{point:area}]});
+      case -1:return tool('plan',{actor_id:'leader',link_id:'link',movement_scope:'formation',legs:[{point,attack:{point:area,track_id:'track-1',weapon_id:'weapon-1',rounds:2}}]});
+      case 0:
+        if(last?.role==='toolResult'&&last.isError)attackError=last.content.find(c=>c.type==='text')?.text??'';
+        return tool('plan',{actor_id:'leader',link_id:'link',movement_scope:'formation',legs:[{point,surface_radar:true},{point,attack:{point:area,weapon_id:'weapon-1',rounds:2}},{point:area}]});
        case 1:{
          const text=last?.role==='toolResult'?last.content.find(c=>c.type==='text'):undefined;
          if(text)landReceipt=JSON.parse(text.text).native_receipt;
@@ -117,6 +120,7 @@ test('intact formation receives native waypoint plans and separate immediate act
       const timer=setTimeout(()=>fail(Error(`No command: ${JSON.stringify(live.chat.map(x=>[x.thread,x.event,x.text.slice(0,55)]))}`)),2000);timer.unref();
     })]);
     const route=await nextCommand();assert.equal(partialRejected,true);assert.deepEqual(route.formation_roster,members);
+    assert.match(attackError,/Leg 1: attack requires exactly one target: track_id or point/);
     assert.deepEqual(route.route_legs,[{point,surface_radar:true},{point,attack:{point:area,weapon_id:'weapon-1',rounds:2}},{point:area}]);
     const intersection={leg_number:3,point:{latitude_deg:4,longitude_deg:5.5}};
     await bridge.receipt({...route,stage:10,reason_code:'native_route_crosses_land',route_land_intersection:intersection});

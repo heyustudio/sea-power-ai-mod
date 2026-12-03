@@ -352,15 +352,15 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     if(a.op){
       if(a.op==='release_route'){
         const unit=s.own_units.find((u:Row)=>u.actor_id===a.actor_id);
-        if(!a.route_id||!unit?.owned_tasks?.some((t:Row)=>t.kind===1&&t.task_id===a.route_id))throw Error('Use an exact owned route ID');
+        if(!unit?.owned_tasks?.some((t:Row)=>t.kind===1&&t.task_id===a.route_id))throw Error('Use an exact owned route ID');
         return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),{kind:3,target_task_id:a.route_id});
       }
       if(a.op==='refuel')
-        return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),{kind:7,setting_id:'refuel-aircraft',setting_value:'start',target_actor_id:a.tanker_id!});
+        return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),{kind:7,setting_id:'refuel-aircraft',setting_value:'start',target_actor_id:a.tanker_id});
       if(a.op==='cancel_rtb')return live.cancelRtb(session,a.actor_id,name,a.link_id);
       return a.op==='return_to_base'?live.returnToBase(session,a.actor_id,name,a.link_id):live.returnToStation(session,a.actor_id,name,a.link_id);
     }
-    return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),routeCommand(s,{...a,legs:a.legs!},formationMembers(s,a.actor_id)));
+    return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),routeCommand(s,a,formationMembers(s,a.actor_id)));
   });}});
   function syncHandoffs(before:Assignment[],after:Assignment[]){
     for(const group of before)if(!after.some(g=>g.id===group.id)){clock.forget(group.id);cursors.delete(group.id);eventCursors.delete(group.id);reads.forget(group.id);forgetRequest(group.id);}
@@ -594,7 +594,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const assign=defineTool({name:'assign_task_group',description:'Create a task group with the full actors roster and one short order. For an existing group, actors replaces the full roster; order replaces the objective and limits. Omitted fields stay as they are. Added units transfer; removed units return to Theater. An empty roster ends the group. Existing native orders continue.',parameters:obj({name:str({pattern:'\\S'}),actors:opt(arr(actorId,{uniqueItems:true})),order:opt(str({pattern:'\\S'}))}),replay:'unsafe',execute:async(args,api)=>{
     if(api.conversationId!==root.id||args.name==='Theater'||!args.name.trim())throw Error('Invalid assignment');
     const epoch=live.playEpoch,roster=args.actors===undefined?undefined:[...new Set(args.actors)],directive=args.order?.trim();
-    if((roster===undefined&&directive===undefined)||directive==='')throw Error('Supply a roster or a nonblank order');
+    if((roster===undefined&&directive===undefined)||directive==='')throw Error('Provide actors or a nonblank order');
     const {before,after,target,opening,rosterChanged,orderChanged}=await withLease(async()=>{
       const snap=fresh();if(roster?.some(id=>!snap.own_units.some((u:Row)=>u.actor_id===id)))throw Error('Only currently owned units can be assigned');
       const change=await root.commit(async tx=>{const state=await tx.doc(assignments,root.id);const before=copyRoster(state.items),prev=before.find(a=>a.name===args.name);

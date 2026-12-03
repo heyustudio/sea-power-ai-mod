@@ -50,6 +50,7 @@ test('plan separates immediate orders, route edits, and waypoint effects with cl
     {...unit,legs:[{point,altitude_ft:1000,finish:'refuel',tanker_id:'B'}]},
     {...unit,legs:[{point,vertical:'above_layer'}]},
     {...unit,legs:[{point,depth_ft:300}]},
+    {...unit,legs:[{point,attack:{track_id:'track-1',weapon_id:'store',rounds:1}}]},
     {...unit,legs:[{point,towed_sonar:true,towed_duration_s:60}]},
     {...unit,legs:[{relative,finish:'refuel',tanker_id:'B'}]},
     {...unit,legs:[{relative:{...relative,hold_station:true},speed:'slow'}]},
@@ -73,7 +74,8 @@ test('plan separates immediate orders, route edits, and waypoint effects with cl
     [{...unit,legs:[{point,finish:'refuel'}]},/finish: refuel requires tanker_id/],
     [{...unit,legs:[{point,tanker_id:'B'}]},/tanker_id is only allowed when finish is refuel/],
     [{...unit,legs:[{point,attack:{track_id:'track-1',weapon_id:'store',rounds:1.5}}]},/multiple of 1/],
-    {...unit,legs:[{point,attack:{area:point,radius_nmi:5}}]},
+    [{...unit,legs:[{point,attack:{area:point,radius_nmi:5}}]},/attack\/area: unknown field/],
+    [{...unit,legs:[{point,attack:{weapon_id:'store',rounds:1}}]},/attack requires exactly one target: track_id or point/],
     [{...unit,legs:[{point,towed_sonar:false,towed_duration_s:60}]},/towed_duration_s requires towed_sonar: true/],
     [{...unit,legs:[{relative:{...relative,hold_station:true},posture:'tight'}]},/hold_station: true cannot include arrival actions/],
   ],validatePlanInput);
@@ -86,10 +88,13 @@ test('aircraft waypoints use altitude_ft while submarines keep depth bands and d
   assert.deepEqual(subOpts.vertical,['surface','periscope','shallow','above_layer','below_layer','deep','very_deep']);
   assert.equal(subOpts.altitude_ft,false);assert.equal(subOpts.depth_ft,true);
   const airSnap={own_units:[{actor_id:'A',kind:3}]};
+  assert.deepEqual(routeCommand(airSnap,{...unit,legs:[{point,altitude_ft:0}]}).route_legs,[{point,altitude_ft:0}]);
   assert.throws(()=>routeCommand(airSnap,{...unit,legs:[{point,vertical:'shallow'}]}),/submarines; use altitude_ft for aircraft/);
   assert.throws(()=>routeCommand(airSnap,{...unit,legs:[{point,depth_ft:100}]}),/submarines; use altitude_ft for aircraft/);
   const subSnap={own_units:[{actor_id:'A',kind:2}]};
+  assert.deepEqual(routeCommand(subSnap,{...unit,legs:[{point,vertical:'shallow'},{point,depth_ft:100}]}).route_legs,[{point,vertical:'shallow'},{point,depth_ft:100}]);
   assert.throws(()=>routeCommand(subSnap,{...unit,legs:[{point,altitude_ft:1000}]}),/altitude_ft applies only to aircraft/);
+  assert.throws(()=>routeCommand({own_units:[{actor_id:'A'}]},{...unit,legs:[{point,altitude_ft:1000}]}),/altitude_ft applies only to aircraft/);
 });
 
 test('deck and immediate engagement schemas require whole counts before dispatch',()=>{
