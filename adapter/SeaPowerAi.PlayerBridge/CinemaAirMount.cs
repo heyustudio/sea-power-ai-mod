@@ -19,9 +19,11 @@ internal sealed class CinemaAirMount
     internal bool Begin(ObjectBase actor,string move,float length,int side,int take,bool takeoff){
         canFollowRoll=takeoff;
         if(actor._taskforce!=Globals._playerTaskforce||!Eligible(actor,move))return false;
-        int sides=move=="air-mount-aft"?1:2;
+        bool centered=move=="air-mount-aft";
+        int sides=centered?1:2;
         for(int i=0;i<sides;i++){
             var pose=CinemaFraming.AirMount(move,i==0?side:-side,take);
+            view=Quaternion.Euler(pose.Pitch,pose.Yaw,0);
             // Find clearance without turning centered or underwing views into side views.
             int attempts=move=="air-maneuver"?1:3;
             for(int offset=0;offset<attempts;offset++){
@@ -29,24 +31,30 @@ internal sealed class CinemaAirMount
                     "air-mount-under"=>new Vector3(pose.X,pose.Y-offset*.055f,pose.Z),
                     "air-mount-cockpit" or "air-mount-aft"=>new Vector3(pose.X,pose.Y+offset*.05f,pose.Z),
                     _=>new Vector3(pose.X+Mathf.Sign(pose.X)*offset*.08f,pose.Y,pose.Z)});
-                if(!Clear(actor))continue;
-                view=Quaternion.Euler(pose.Pitch,pose.Yaw,0);nextClearance=0;return true;
+                if(!Clear(actor,centered))continue;
+                nextClearance=0;return true;
             }
         }
         return false;
     }
     internal bool Hold(ObjectBase actor,string move,CinemaPan pan,float now){
         if(!Eligible(actor,move))return false;
-        if(now>=nextClearance){nextClearance=now+.2f;if(!Clear(actor))return false;}
+        if(now>=nextClearance){nextClearance=now+.2f;if(!Clear(actor,move=="air-mount-aft"))return false;}
         pan.HoldMount(actor.transform,point,view);return true;
     }
-    private bool Clear(ObjectBase actor){
-        var eye=actor.transform.TransformPoint(point);
+    private bool Clear(ObjectBase actor,bool centered){
+        var transform=actor.transform;
+        var eye=transform.TransformPoint(point);
         var geo=Utils.worldPositionFromUnityToLongLat(eye,Globals._currentCenterTile);
         if(geo.IsInvalid())return false;
         var floor=TerrainUtils.GetHeightAt(geo,false,false,false);
         var clearance=Utils.heightInMeterToUnity(1);
-        return !float.IsNaN(floor)&&!float.IsInfinity(floor)&&eye.y>=Math.Max(0,floor)+clearance&&
-            !Physics.CheckSphere(eye,clearance*.65f,~0,QueryTriggerInteraction.Ignore);
+        if(float.IsNaN(floor)||float.IsInfinity(floor)||!(eye.y>=Math.Max(0,floor)+clearance))return false;
+        float radius=clearance*.65f;
+        if(!centered)return !Physics.CheckSphere(eye,radius,~0,QueryTriggerInteraction.Ignore);
+        // Check the lens and the first metre of its view as one probe. The tail
+        // farther down the frame is part of the shot, not a clearance failure.
+        var forward=transform.rotation*view*Vector3.forward;
+        return !Physics.CheckCapsule(eye,eye+forward*clearance,radius,~0,QueryTriggerInteraction.Ignore);
     }
 }

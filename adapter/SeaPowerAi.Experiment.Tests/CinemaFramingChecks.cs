@@ -78,12 +78,17 @@ internal static class CinemaFramingChecks
         foreach(var move in new[]{"air-portrait","air-release","air-evasion"}){
             var pose=CinemaFraming.Tracking(move,0,1,1);var lens=CinemaFraming.Lens.For(move);
             Check(CinemaFraming.UsesSubjectLength(move)&&pose.Distance<3&&pose.Pitch>0&&lens.At(0)==lens.At(12)&&lens.Stabilized,"A stabilized close aircraft shot is scaled to its airframe and keeps one lens");}
-        foreach(var move in new[]{"air-mount-under","air-mount-aft"})for(int take=0;take<CinemaFraming.MotionVariants;take++){
-            var left=CinemaFraming.AirMount(move,-1,take);var right=CinemaFraming.AirMount(move,1,take);
-            var lens=CinemaFraming.Lens.For(move);
-            bool station=move=="air-mount-under"?left.X==-right.X&&right.Y<-.26f&&right.Z<-.5f&&right.X<.10f&&right.Pitch>=14&&right.Yaw<0&&left.Yaw==-right.Yaw:
-                left==right&&right.X==0&&right.Y>=.36f&&right.Z>.2f&&right.Yaw==180&&right.Pitch>=10&&right.Pitch<=16;
-            Check(station&&left.Y==right.Y&&lens.Stabilized&&lens.At(0)>=78,"Mounts use a fixed wide view, mirrored beneath the aircraft or centered above the spine for look-back");}
+        for(int take=0;take<CinemaFraming.MotionVariants;take++){
+            var under=CinemaFraming.AirMount("air-mount-under",1,take);var mirror=CinemaFraming.AirMount("air-mount-under",-1,take);
+            var underLens=CinemaFraming.Lens.For("air-mount-under");
+            Check(under.X==-mirror.X&&under.Y==mirror.Y&&under.Y<-.26f&&under.Z<-.5f&&under.X<.10f&&under.Pitch>=14&&
+                under.Yaw<0&&under.Yaw==-mirror.Yaw&&underLens.Stabilized&&underLens.At(0)==82&&underLens.At(12)==82,
+                "The mirrored underwing view keeps its fixed wide lens below and behind the aircraft");
+            var aft=CinemaFraming.AirMount("air-mount-aft",1,take);var aftLens=CinemaFraming.Lens.For("air-mount-aft");
+            Check(aft==CinemaFraming.AirMount("air-mount-aft",-1,take)&&aft.X==0&&aft.Y>=.36f&&aft.Z>.2f&&aft.Yaw==180&&
+                aft.Pitch>=10&&aft.Pitch<=16&&aftLens.Stabilized&&aftLens.At(0)==78&&aftLens.At(12)==78,
+                "The look-back keeps a centered dorsal station and a fixed 78-degree lens");
+        }
         foreach(int take in new[]{0,1,2,3}){
             var cockpit=CinemaFraming.AirMount("air-mount-cockpit",1,take);var mirror=CinemaFraming.AirMount("air-mount-cockpit",-1,take);
             var lens=CinemaFraming.Lens.For("air-mount-cockpit");
