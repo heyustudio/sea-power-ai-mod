@@ -303,6 +303,7 @@ public sealed partial class NativeSurfaceNavigation
         var links=RootConnections(item.Root);
         var pending=previous==null ? new List<QueuedLeg>() : PresentLegs(previous);
         bool edit=command.AnchorLegId!=null;
+        bool replaceActive=!edit&&previous!=null&&command.ReplaceActiveLeg;
         bool replaceScenario=!edit&&previous==null&&legs.Length>0&&legs[0].Attack!=null;
         var remove=new List<object>();int insertion=0;
         if(edit){
@@ -321,6 +322,14 @@ public sealed partial class NativeSurfaceNavigation
                 if(routeBinding.IsAttack(selected)&&routeBinding.Triggered(selected)){reason="waypoint_already_triggered";return false;}
                 if(!CanRemoveLeg(actor,selected)){reason="native_active_leg_not_editable";return false;}
                 remove.Add(selected);
+            }
+        }else if(replaceActive){
+            if(Preflight(actor,out _,true)!=null){reason="native_active_leg_not_editable";return false;}
+            insertion=pending.Count>0?Math.Max(0,IndexOf(links,pending[0].Task)):0;
+            foreach(var leg in pending){
+                if(routeBinding.IsAttack(leg.Task)&&routeBinding.Triggered(leg.Task)){reason="waypoint_already_triggered";return false;}
+                if(!CanRemoveLeg(actor,leg.Task)){reason="native_active_leg_not_editable";return false;}
+                remove.Add(leg.Task);
             }
         }else if(replaceScenario){
             for(int i=0;i<links.Count;i++){
@@ -486,7 +495,7 @@ public sealed partial class NativeSurfaceNavigation
         {
             // Stock move-to publishes CommandPosition after inserting the first leg. The
             // aircraft's exact Loitering -> Default predicate needs it to leave orbit.
-            if((previous==null||edit) && AircraftLoitering(actor) && commandPosition.Read(actor)==null &&
+            if((previous==null||edit||replaceActive) && AircraftLoitering(actor) && commandPosition.Read(actor)==null &&
                 item.Legs.Count>0 && ReferenceEquals(TaskAt(links,0),item.Legs[0].Task) &&
                 routeBinding.WaypointPosition(item.Legs[0].Task) is object destination)
                 commandPosition.Write(actor,destination);
@@ -498,7 +507,7 @@ public sealed partial class NativeSurfaceNavigation
         }
         catch (Exception ex) when (!(ex is OutOfMemoryException))
         {item.Interrupted=true;reason="native_independent_maneuver_unconfirmed";if (StopRoute(item,out _)) taskId="";return false;}
-        reason=edit?"native_waypoint_edited":previous==null?"native_route_queued":"native_route_future_revised";return true;
+        reason=edit?"native_waypoint_edited":previous==null?"native_route_queued":replaceActive?"native_route_replaced":"native_route_future_revised";return true;
     }
 
     private void RollbackStaged(QueuedRoute item,QueuedRoute? previous,List<QueuedLeg> staged,ref string taskId)

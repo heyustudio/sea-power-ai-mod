@@ -103,16 +103,63 @@ test('a documented class threat can become relevant later; a visual observation 
   assert.equal(frame(visual).length,1);
 });
 
-test('Theater groups comparable air notices only after two delivered turns; quiet time alone adds no turn',()=>{
+test('Theater groups comparable air and surface notices after two delivered turns; upgrades and close contacts still wake',()=>{
   const e=new MissionEvents(),s={session_id:'link',scene_generation:1,simulation_s:0,contacts:[],own_units:[unit('own',0)]};e.observe(s,true);
-  const batch=(at:number,ids:string[],lon=1)=>{const cursor=e.cursor;e.observe({...s,simulation_s:at,contacts:ids.map(id=>({...contact(id,lon),age_sim_s:1,uncertainty_radius_nmi:.1}))},true);
+  const batch=(at:number,entries:Row[])=>{const cursor=e.cursor;e.observe({...s,simulation_s:at,contacts:entries},true);
     return e.pending(cursor,()=>true,true).immediate;};
-  const first=batch(1,['one','two']);assert.ok(e.theaterDigest.shouldWake(first));e.theaterDigest.delivered(first,1);
-  const second=batch(8,['three']);assert.ok(e.theaterDigest.shouldWake(second));e.theaterDigest.delivered(second,8);
-  const third=batch(18,['four']);assert.equal(e.theaterDigest.shouldWake(third),false);
-  assert.ok(e.theaterDigest.shouldWake([...third,...batch(34,['five'])]));
-  assert.ok(e.theaterDigest.shouldWake(batch(35,['near'],.1)));
-  assert.ok(e.theaterDigest.shouldWake(batch(70,['later'])));
+  const air=(id:string,lon=1,aff=0,ident=1,label?:string,err=.1)=>({...contact(id,lon,aff,ident),age_sim_s:1,uncertainty_radius_nmi:err,
+    ...(label?{classification:{label}}:{})});
+  const first=batch(1,[air('one'),air('two')]);assert.ok(e.theaterDigest.shouldWake(first));e.theaterDigest.delivered(first,1);
+  const second=batch(8,[air('three')]);assert.ok(e.theaterDigest.shouldWake(second));e.theaterDigest.delivered(second,8);
+  const third=batch(18,[air('four')]);assert.equal(e.theaterDigest.shouldWake(third),false);
+  assert.equal(e.theaterDigest.shouldWake([...third,...batch(100,[air('five')])]),false,'short churn window stays suppressed');
+  assert.ok(e.theaterDigest.shouldWake([...third,...batch(200,[air('six')])]),'sustained churn reopens after 180s');
+  assert.ok(e.theaterDigest.shouldWake(batch(35,[air('near',.1)])),'close contact within 20 nmi wakes immediately');
+  assert.ok(e.theaterDigest.shouldWake(batch(320,[air('later')])),'retention expires after 300s');
+
+  // Hostile identified air tracks cover subsequent unknown/detected blips in the same sector.
+  const e2=new MissionEvents();e2.observe(s,true);
+  const b2=(at:number,entries:Row[])=>{const c=e2.cursor;e2.observe({...s,simulation_s:at,contacts:entries},true);return e2.pending(c,()=>true,true).immediate;};
+  const h1=b2(1,[air('f1',2,3,3,'FRS.1',35)]);assert.ok(e2.theaterDigest.shouldWake(h1));e2.theaterDigest.delivered(h1,1);
+  const h2=b2(10,[air('f2',2.05,3,3,'FRS.1',35)]);assert.ok(e2.theaterDigest.shouldWake(h2));e2.theaterDigest.delivered(h2,10);
+  assert.equal(e2.theaterDigest.shouldWake(b2(20,[air('u1',2.02,0,1,undefined,35)])),false,'wide ESM unknown blip covered by heard FRS.1');
+  assert.equal(e2.theaterDigest.shouldWake(b2(25,[air('f3',2.03,3,3,'FRS.1',35)])),false,'wide ESM FRS.1 churn suppressed');
+  assert.ok(e2.theaterDigest.shouldWake(b2(30,[air('f4',2.03,3,3,'FRS.1',.1)])),'tight fix upgrade still wakes Theater');
+
+  // Surface contacts are also grouped, while a new class label (e.g. Invincible near Type 42) wakes immediately.
+  const surf=(id:string,lon=2,aff=3,ident=3,label='Type 42',err=.5)=>({...contact(id,lon,aff,ident),age_sim_s:1,uncertainty_radius_nmi:err,
+    details:{identification:ident,track_state:1,reported_type:'surface'},classification:{label}});
+  const s1=b2(40,[surf('s1')]);assert.ok(e2.theaterDigest.shouldWake(s1));e2.theaterDigest.delivered(s1,40);
+  const s2=b2(50,[surf('s2')]);assert.ok(e2.theaterDigest.shouldWake(s2));e2.theaterDigest.delivered(s2,50);
+  assert.equal(e2.theaterDigest.shouldWake(b2(60,[surf('s3')])),false,'repeat distant surface contact suppressed');
+  assert.ok(e2.theaterDigest.shouldWake(b2(65,[surf('s4',2,3,3,'Invincible')])), 'distinct surface class wakes immediately');
+
+  // Missile salvo churn suppresses after one wake in the same engagement zone when units there are delegated.
+  const e3=new MissionEvents(),s3={session_id:'link',scene_generation:1,simulation_s:0,contacts:[],own_units:[unit('striker',2)]};
+  e3.setOwners({striker:'Strike'});e3.observe(s3,true);
+  const b3=(at:number,id:string)=>{const c=e3.cursor;e3.observe({...s3,simulation_s:at,contacts:[{...contact(id,2.05,3,3),age_sim_s:1,
+    uncertainty_radius_nmi:.1,details:{identification:3,track_state:1,reported_type:'missile'}}]},true);return e3.pending(c,()=>false,true).immediate;};
+  const m1=b3(1,'sam-1');assert.ok(e3.theaterDigest.shouldWake(m1));e3.theaterDigest.delivered(m1,1);
+  assert.equal(e3.theaterDigest.shouldWake(b3(5,'sam-2')),false,'subsequent SAMs in delegated strike zone do not flood Theater');
+});
+
+test('missiles do not wake aircraft via visual detection or guns; deck-spotting aircraft wait for takeoff',()=>{
+  const events=new MissionEvents();
+  const bomber={actor_id:'bomber',kind:3,position:point(0),surface_weapons:{known:true,entries:[
+    {weapon_id:'gun',available_rounds:200,weapon_type:'Projectile',target_roles:'AAW,ASuW',reference_aa_range_nmi:2,reference_range_nmi:2},
+  ]}};
+  events.setOwners({bomber:'Strike'});
+  events.observe({session_id:'link',scene_generation:1,simulation_s:1,snapshot_sequence:1,own_units:[bomber],contacts:[]},true);
+  const cursor=events.cursor;
+  const sam={track_id:'sam-1',affiliation:3,location_kind:1,position_estimate:point(.01),age_sim_s:0.5,
+    details:{identification:3,track_state:1,reported_type:'missile',detections_known:true,
+      detections:[{source:'local',observer_actor_id:'bomber',sensor_label:'Visual',age_sim_s:0}]}};
+  const spotting={actor_id:'deck-jet',kind:3,position:point(0),tactical_state:{activity:'NoMotionController'}};
+  const airborne={actor_id:'reinforcement',kind:3,position:point(0),tactical_state:{activity:'Loitering'}};
+  events.observe({session_id:'link',scene_generation:1,simulation_s:2,snapshot_sequence:2,own_units:[bomber,spotting,airborne],contacts:[sam]},true);
+  assert.deepEqual(events.pending(cursor,id=>id==='bomber',false,new Set(),'Strike').immediate,[],'SAM visual sighting and aircraft gun do not trigger contact_became_relevant');
+  assert.deepEqual(events.pending(cursor,id=>id!=='bomber',true).immediate.filter(e=>e.kind==='owned_unit_added').map(e=>e.actor_id),['reinforcement'],
+    'deck-spotting NoMotionController aircraft skip owned_unit_added while airborne additions still wake Theater');
 });
 
 test('exact watched tracks still wake outside the bubble or with a bearing only',()=>{

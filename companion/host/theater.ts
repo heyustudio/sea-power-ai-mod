@@ -347,13 +347,14 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     if(error instanceof ReplacementError)return result({status:error.status,reason:error.message,replaces_submission});
     throw error;
   })});
-  const plan=defineTool({name:'plan',description:'Queue or revise a native route with legs, or issue an immediate movement order with op. For an attack waypoint, put point and attack on the same leg. Use waypoint_queue for edit anchors. For a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>{validatePlanInput(a);return assignedOrder(api.conversationId,'plan',a,name=>{
+  const plan=defineTool({name:'plan',description:'Set or replace a unit’s native route with legs (immediately replacing any active commander route unless keep_active_leg: true or edit is set), or issue an immediate movement order with op. For an attack waypoint, put point and attack on the same leg. Use waypoint_queue for edit anchors. For a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>{validatePlanInput(a);return assignedOrder(api.conversationId,'plan',a,name=>{
     const s=fresh();
     if(a.op){
       if(a.op==='release_route'){
         const unit=s.own_units.find((u:Row)=>u.actor_id===a.actor_id);
-        if(!unit?.owned_tasks?.some((t:Row)=>t.kind===1&&t.task_id===a.route_id))throw Error('Use an exact owned route ID');
-        return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),{kind:3,target_task_id:a.route_id});
+        const owned=unit?.owned_tasks?.find((t:Row)=>t.kind===1&&(!a.route_id||t.task_id===a.route_id));
+        if(!owned)throw Error(a.route_id?'Use an exact owned route ID':'Unit has no active commander route to release');
+        return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),{kind:3,target_task_id:owned.task_id});
       }
       if(a.op==='refuel')
         return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),{kind:7,setting_id:'refuel-aircraft',setting_value:'start',target_actor_id:a.tanker_id});

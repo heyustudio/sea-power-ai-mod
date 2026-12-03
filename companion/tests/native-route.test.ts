@@ -20,6 +20,19 @@ test('an anchored edit cites the reported leg and current owned route; a retired
   unit.waypoint_queue=[];assert.throws(()=>routeCommand(s,request),/no longer in reported queue/);
 });
 
+test('plan replaces an existing commander route immediately by default, or keeps the active leg when requested',()=>{
+  const point={latitude_deg:4,longitude_deg:5},owned={actor_id:'A',owned_tasks:[{kind:1,task_id:'route-3'}]},idle={actor_id:'A',owned_tasks:[]};
+  assert.deepEqual(routeCommand({own_units:[owned]},{actor_id:'A',link_id:'wire',legs:[{point}]}),
+    {kind:1,navigation_policy:1,target_task_id:'route-3',replace_active_leg:true,route_legs:[{point}]});
+  assert.deepEqual(routeCommand({own_units:[owned]},{actor_id:'A',link_id:'wire',keep_active_leg:true,legs:[{point}]}),
+    {kind:1,navigation_policy:1,target_task_id:'route-3',route_legs:[{point}]});
+  assert.deepEqual(routeCommand({own_units:[owned]},{actor_id:'A',link_id:'wire',keep_active_leg:true,legs:[]}),
+    {kind:1,navigation_policy:1,target_task_id:'route-3',route_legs:[]});
+  assert.deepEqual(routeCommand({own_units:[idle]},{actor_id:'A',link_id:'wire',legs:[{point}]}),
+    {kind:1,navigation_policy:1,route_legs:[{point}]});
+  assert.throws(()=>routeCommand({own_units:[idle]},{actor_id:'A',link_id:'wire',keep_active_leg:true,legs:[{point}]}),/no active commander route/);
+});
+
 test('formation inspection reads current geometry without sending an order or advancing the report cursor',{timeout:8000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-formation-')),live=new LiveSession(dir,dir);
   const bridge=await fixtureBridge(live,dir);let commander:Awaited<ReturnType<typeof openTheater>>|undefined;

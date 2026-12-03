@@ -88,7 +88,7 @@ const outcomes:Record<string,string>={
   native_point_request_absent_not_launch_proof:'Engagement left queue',exact_point_request_absent_handoff_may_continue:'Engagement released',
   native_request_handed_off_not_launch_proof:'Handed off to game',native_route_absent_unconfirmed:'Route left queue',
   native_route_finished_not_effect_proof:'Route finished',exact_native_route_absence_confirmed:'Route cleared',native_sonobuoy_route_finished_not_deployment_proof:'Route finished',
-  native_waypoint_edited:'Waypoint queue updated',native_route_future_revised:'Future legs revised',native_route_queued:'Route queued',
+  native_waypoint_edited:'Waypoint queue updated',native_route_replaced:'Route replaced',native_route_future_revised:'Future legs revised',native_route_queued:'Route queued',
   native_route_future_cleared:'Future legs cleared',native_running_not_actuator_proof:'Task running',owned_task_absent_not_completion_proof:'Task left queue',
   worker_checked_not_applied:'Queued for game',
   unsupported_time_compression:'Time compression exceeded bridge limit',
