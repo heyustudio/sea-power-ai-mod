@@ -26,7 +26,7 @@ test('late enable and mid-turn disable keep the wire; Theater and Survey catch u
     return new Promise<ChatLine>(ok=>{function listen(next:ChatLine){if(predicate(next)){live.off('chat',listen);ok(next);}}live.on('chat',listen);});}
   const reply=(thread:string,text:string)=>seen(line=>line.event==='agent_reply'&&line.thread===thread&&line.text===text);
   const reviews=()=>lines.filter(l=>l.event==='agent_prompt'&&l.data?.review_interval_wall_s!==undefined);
-  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
   const calls=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
   const hold=latch();
   const turns=Object.fromEntries(['Theater','Survey','Worker'].map(name=>[name,{started:latch(),aborted:latch()}]));
@@ -54,7 +54,7 @@ test('late enable and mid-turn disable keep the wire; Theater and Survey catch u
     await frame(2,14400,7);
     assert.equal(live.state.session,session);assert.equal(fake.state.callCount,0);
     live.playEnabled=true;
-    let wall=0;const profiles=structuredClone(defaults);profiles.theater.reviewIntervalSeconds=60;profiles.subagents.reviewIntervalSeconds=20;
+    let wall=0;const profiles=structuredClone(defaults);profiles.theater.reviewIntervalSeconds=60;profiles.fleet.reviewIntervalSeconds=20;
     theater=await openTheater(live,dir,models,profiles,session,()=>wall);
     await frame(3,14401,8);await Promise.all([reply('Theater','Ready.'),reply('Survey','Ready.')]);
     const initial=JSON.parse(reviews()[0].text.split('\n')[1]).battlefield_baseline;

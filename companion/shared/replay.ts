@@ -1,7 +1,7 @@
 // Recorded data is never a source of live agent knowledge. Keep archive formats at this boundary.
 import {ownedDomain,reportedDomain,sideAffiliation,sideColors,snapshotAffiliation,weaponDomain,type Domain,type Affiliation} from './ntds.ts';
 import type {CommanderSide} from './settings.ts';
-import {addressTitle,chatMessage,peerMessageKey,promptAddress,promptKey,replyAddress,sentMessageAddress,structuredPrompt,type ChatAddress,type ChatMessage,type PromptPlacement} from './chat.ts';
+import {addressTitle,chatMessage,feedTaskRole,peerMessageKey,promptAddress,promptKey,replyAddress,sentMessageAddress,structuredPrompt,type ChatAddress,type ChatMessage,type FeedTaskRole,type PromptPlacement} from './chat.ts';
 import {activityCounts,orderAction,orderSummary,orderTitle,receiptLabel,toolTitle,type ActivityCount} from './feed-display.ts';
 import {ownershipUpdate,type Ownership} from './ownership.ts';
 import {ContactMotionHistory,displayContactMotion,estimatedContactMotions,type DisplayMotion} from './contact-motion.ts';
@@ -37,7 +37,7 @@ export type Plot = { id: string; label: string; position?: Coord; color: string;
 type PlacementChange={time:number;placement:PromptPlacement;superseded_by?:number};
 export type OrderUpdate={time:number;label:string;offset:number;length:number};
 export type Mark = { time: number; scene: number; label: string; kind: string; offset: number; length: number; thread: string; preview?:string; peerText?:string; address?:ChatAddress;
-  placements?:PlacementChange[];delivery?:{mode:string;submission:number;replaces_submission?:number};updates?:OrderUpdate[];message?:ChatMessage;activity?:ActivityCount[];peerKey?:string };
+  placements?:PlacementChange[];delivery?:{mode:string;submission:number;replaces_submission?:number};updates?:OrderUpdate[];message?:ChatMessage;activity?:ActivityCount[];peerKey?:string;taskRole?:FeedTaskRole };
 export type Snapshot = Pick<Mark, 'time'|'scene'|'offset'|'length'> & {motions?:Record<string,DisplayMotion>;launchDecks?:ReadonlyMap<string,string>};
 type RecordedMission=MissionBriefing & {title?:string};
 export type Trace = { snapshots: Snapshot[]; marks: Mark[]; ownership:{time:number;scene:number;owners:Ownership}[]; clocks:Record<number,ClockChange[]>; missions:Record<number,RecordedMission>; losses:Record<number,SnapshotLoss[]>; skipped: number; end: number; scenes: number[]; side?:CommanderSide };
@@ -176,6 +176,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
       const packet=structuredPrompt(row);
       const preview=packet?.kind==='assignment'?'Assignment update':packet?.kind==='analysis'?'Analysis result':text?.split('\n',1)[0].slice(0,200);
       const mark:Mark={time,scene,offset,length,kind,label,thread,preview};
+      const taskRole=feedTaskRole(row);if(taskRole)mark.taskRole=taskRole;
       mark.activity=kind==='command'?[{label:orderAction(row.command),count:1}]:kind==='receipt'?[{label:'Bridge receipts',count:1}]:activityCounts(row);
       if(text!==undefined&&!mark.activity)mark.message=chatMessage(row,actors,packet);
       if(address&&!mark.activity)mark.address=address;

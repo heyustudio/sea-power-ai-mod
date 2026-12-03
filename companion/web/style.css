@@ -1407,9 +1407,11 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 .team-reserved:not([open]){visibility:hidden}
 
 /* Role assignments */
-.role-summary{margin:0 0 .85rem;padding:.58rem .72rem;border-width:1.5px}
+:is(.role-summary dt,.profile-role h3,.task-role-tabs button,.feed-tabs button){display:flex;align-items:center;gap:.4rem}
+.commander-role-icon{flex:none;width:1em;height:1em}
+.role-summary{display:grid;grid-template-columns:max-content minmax(0,1fr) auto;column-gap:.5rem;margin:0 0 .85rem;padding:.58rem .72rem;border-width:1.5px}
 .role-summary>div{
-  display:grid;grid-template-columns:4.5rem minmax(0,1fr) auto;align-items:baseline;gap:.5rem;
+  display:grid;grid-column:1 / -1;grid-template-columns:subgrid;align-items:baseline;
   padding:.52rem 0;border-top:1px solid var(--crt-line);
 }
 .role-summary>div:first-child{border-top:0;padding-top:.15rem}
@@ -1417,7 +1419,9 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 .role-summary dt{color:var(--amber-bright);font:700 .88rem/1.25 var(--font-panel);text-transform:uppercase;letter-spacing:.07em}
 .role-summary dd{margin:0;overflow-wrap:anywhere;font-family:var(--mono)}
 .role-summary dd strong{font-weight:700;color:#eef8f0}
-.role-summary .cadence{text-align:right;color:var(--led-green);font:400 .84rem var(--font-led);letter-spacing:.03em;text-shadow:0 0 5px rgba(66,224,91,.3)}
+.role-summary .cadence{display:flex;align-items:center;justify-content:flex-end;gap:.35rem;color:var(--led-green);font:400 .84rem var(--font-led);letter-spacing:.03em;text-shadow:0 0 5px rgba(66,224,91,.3)}
+.role-summary .cadence svg{flex:none;width:1em;height:1em}
+.role-summary .role-summary-status{grid-column:2 / -1;text-align:start;color:var(--crt-muted);font-size:.84rem}
 .team-card details{
   margin:.4rem 0 .75rem;padding:.42rem .62rem;
   background:#090f11;color:var(--crt-text);border:1px solid #161d22;border-radius:var(--r-key);box-shadow:var(--bevel-well);
@@ -1491,9 +1495,23 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 .profile-role{border-top:1px solid var(--crt-line);margin-top:1rem;padding-top:.8rem}
 .profile-role h3{margin:0;color:var(--amber-bright);font:700 1.02rem/1.15 var(--font-panel);text-transform:uppercase;letter-spacing:.08em}
 .profile-role>p{margin:.25rem 0 .75rem;color:var(--crt-muted);font-size:.86rem}
+.task-role-tabs{width:fit-content;margin-bottom:1rem}
+.task-role-tabs button{position:relative;min-height:1.75rem;padding:.2rem .75rem .24rem;font-size:.82rem}
+.task-role-tabs button.tab-error{padding-right:1.25rem}
+.task-role-tabs button.tab-error::after{
+  content:'';position:absolute;top:50%;right:.45rem;transform:translateY(-50%);width:5px;height:5px;border-radius:50%;
+  background:var(--amber-bright);box-shadow:0 0 5px rgba(245,203,82,.65);
+}
+.task-role-heading{display:flex;align-items:center;flex-wrap:wrap;gap:.35rem 1rem}
+fieldset label.inherit-toggle{
+  display:inline-flex;flex-direction:row;align-items:center;gap:.5rem;margin:0;
+  color:var(--crt-text);font:600 .82rem var(--font-panel);letter-spacing:.05em;text-transform:uppercase;
+}
 .role-columns{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:1.1rem}
+.role-columns > .profile-fields{min-width:0}
 .role-instructions{width:100%;min-width:0;align-self:stretch;resize:none}
 .profile-fields{display:grid;gap:.45rem}
+.profile-fields[disabled]{opacity:.55}
 .profile-fields label{display:grid;grid-template-columns:minmax(0,8.5rem) minmax(0,1fr);gap:.6rem;align-items:center;margin:0;color:var(--crt-muted);font-size:.84rem}
 .profile-fields :is(select,input,textarea){width:100%;min-width:0}
 .profile-advanced{padding:.35rem 0;border-top:1px solid var(--crt-line)}

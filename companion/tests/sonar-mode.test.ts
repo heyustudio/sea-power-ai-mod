@@ -17,7 +17,7 @@ test('assigned sonar mode uses group and device choices and waits for observed m
         {...row('mode-sensor-1','active',['active','passive']),covered_by_sensor_group:true},row('sensor-group-sonar','on',['on','off'])]),
         unit(peer,[row(device,'passive',['active','passive'])])]});
     await bridge.observation(frame(1));live.playEnabled=true;
-    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     const set=(setting_id:string,mode:string,actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:'set_sonar_mode',setting_id,mode}});
     let parents=0,child=0;const refused:string[]=[];

@@ -27,7 +27,7 @@ test('commander receives same-count track updates and never retains a position f
     await bridge.observation(frame(1,[plot,bearing]));
     await bridge.observation(frame(11,[{...plot,position_estimate:{...estimate,longitude_deg:2.102}},{...bearing,age_sim_s:4}]));live.playEnabled=true;
 
-    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     let parents=0,child=0;const received:Row[]=[];let rootView:Row={};
     fake.setResponses(Array.from({length:15},()=>async(context,_,__,model)=>{

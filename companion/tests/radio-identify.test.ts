@@ -15,7 +15,7 @@ test('assigned radio caller refuses a vanished track and returns the bridge outc
       contacts:[{track_id:current,affiliation:0,location_kind:2,bearing_from_actor_id:actor,bearing_deg:90,
         details:{identification:1,...(seq>=5?{hail_attempted:true}:{})}},...(seq===1?[{track_id:gone,location_kind:0,affiliation:0}]:[])]});
     await bridge.observation(frame(1));live.playEnabled=true;
-    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     const hail=(track_ids:string[],actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:'radio_identify',track_ids}});
     let parents=0,child=0;const refused:string[]=[],received:Row[]=[];

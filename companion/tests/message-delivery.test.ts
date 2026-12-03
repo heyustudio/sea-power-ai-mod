@@ -87,7 +87,7 @@ test('Theater sees its pending steer, replaces it at the task boundary, and rece
   const live=new LiveSession(dir,dir),session='task-message-test';
   live.state={phase:'live',title:'Fixture',briefing:'',description:'',session};live.playEnabled=true;
   live.snapshot={session_id:'link',scene_generation:1,snapshot_sequence:12,simulation_s:12,simulation_rate:1,contacts:[],own_units:[{actor_id:'A'}]};
-  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model}))});models.setProvider(fake.provider);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model}))});models.setProvider(fake.provider);
   const started=latch(),hold=latch(),lines:ChatLine[]=[],contexts:string[][]=[];live.on('chat',line=>lines.push(line));
   const radio:string[][]=[];
   live.reportCommanderTraffic=(_session,sender,text,to)=>{if(to)radio.push([sender,to,text]);};

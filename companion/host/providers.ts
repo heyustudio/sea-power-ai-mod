@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { builtinModels, radiusProvider } from '@earendil-works/pi-ai/providers/all';
 import { getSupportedThinkingLevels,type CreateModelsOptions,type Models } from '@earendil-works/pi-ai/models';
 import type {Credential, CredentialStore} from '@earendil-works/pi-ai';
-import {roleName,activeRoles,sideName,type AuthMethod,type CommanderSide,type MatchSettings,type ProviderChoice} from '../shared/settings.ts';
+import {roleName,configuredRoles,resolveProfile,sideName,type AuthMethod,type CommanderSide,type MatchSettings,type ProviderChoice} from '../shared/settings.ts';
 import {azureSetup} from './azure-setup.ts';
 import {compatibilityChoices} from './model-compatibility.ts';
 
@@ -109,12 +109,16 @@ export async function providerCatalog(models:Models,hasSavedCredentials:(id:stri
 
 export class CommanderConfigError extends Error{}
 export async function checkTeam(models:Models,settings:MatchSettings,side:CommanderSide,signal:AbortSignal){
-  for(const role of activeRoles(settings)){
-    const p=settings[role],label=`${sideName[side]} ${roleName[role]}: ${p.provider} / ${p.model}`;
+  const checked=new Set<string>();
+  for(const role of configuredRoles(settings)){
+    const p=resolveProfile(settings,role),key=`${p.provider}\0${p.model}\0${p.effort}`;
+    if(checked.has(key))continue;
+    const label=`${sideName[side]} ${roleName[role]}: ${p.provider} / ${p.model}`;
     if(!await models.checkAuth(p.provider,{signal}))throw new CommanderConfigError(`${label} — configure the provider in Commanders.`);
     if(!models.getModel(p.provider,p.model)&&models.getProvider(p.provider)?.refreshModels)await models.refresh({providers:[p.provider],signal});
     const model=(await models.getAvailable(p.provider,{signal})).find(m=>m.id===p.model);
     if(!model)throw new CommanderConfigError(`${label} — model unavailable. Check the provider account or choose another model for the next mission.`);
     if(p.effort!=='default'&&!getSupportedThinkingLevels(model).some(e=>e===p.effort))throw new CommanderConfigError(`${label} — unsupported reasoning effort: ${p.effort}.`);
+    checked.add(key);
   }
 }

@@ -11,7 +11,7 @@ import {providerActions,ProviderError} from './provider-actions.ts';
 import {AzureSetupError} from './azure-setup.ts';
 import {endpointProviders,EndpointError} from './endpoint-providers.ts';
 import {profileLibrary,ProfileError} from './profile-library.ts';
-import {nextMatchSettings,activeRoles,readiness,type CommanderSide,type ProviderChoice} from '../shared/settings.ts';
+import {nextMatchSettings,activeRoles,readiness,resolveProfile,type CommanderSide,type ProviderChoice} from '../shared/settings.ts';
 import {defaultProfileSettings} from '../shared/default-profile.ts';
 import {LiveSession,gamePath} from './live.ts';
 import {browserEvents} from './browser-events.ts';
@@ -383,7 +383,7 @@ const listener=createServer(async(req,res)=>{
     if(req.method==='GET' && url.pathname==='/api/status'){
       const team=runtime.matchId?runtime.current:nextMatchSettings(library.value,side===live?'player':'opponent');
       const commanderModels=Object.fromEntries(await Promise.all((team?activeRoles(team):[]).map(async role=>{
-        const {provider,model}=team![role];return [role,{provider,model,configured:!!await models.checkAuth(provider)}];
+        const {provider,model}=resolveProfile(team!,role);return [role,{provider,model,configured:!!await models.checkAuth(provider)}];
       })));
       json({...side.state,liveBridge:!!side.profile,commanderModels,snapshotSequence:side.snapshot?.snapshot_sequence});return;
     }

@@ -59,7 +59,7 @@ test('simultaneous opening tasks stagger routine reviews, defer during slow sim,
       own_units:[{actor_id:'A'},{actor_id:'B'},{actor_id:'C'}],battlefield_events};
     live.emit('snapshot',live.snapshot);
   };advance(10);
-  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
   let openingStep=0;
   fake.setResponses(Array.from({length:20},()=>(_,__,___,model)=>{
     if(model.id===defaults.theater.model&&openingStep<3){

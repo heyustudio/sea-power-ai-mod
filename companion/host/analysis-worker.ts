@@ -1,4 +1,4 @@
-import {AssistantEntry,configure,defineDoc,defineExtension,defineTask,defineTool,type AgentChange,type ConversationId,type TaskId} from '@earendil-works/pi-durable';
+import {AssistantEntry,configure,defineDoc,defineExtension,defineTask,defineTool,type AgentChange,type ConversationId,type TaskId,type Tx} from '@earendil-works/pi-durable';
 import {obj,str} from '@earendil-works/pi-schema';
 
 export const workerOwner=defineDoc<{requester?:ConversationId}>({kind:'commander.analysis-owner',version:1,scope:'conversation',history:'latest',fork:'initial',initial:()=>({}),checkpointWhen:()=>false});
@@ -6,6 +6,20 @@ const launchedJob=defineDoc<{id?:TaskId<null>}>({kind:'commander.analysis-launch
 
 type Job={question:string};
 type Phase={phase:'start'}|{phase:'analyze';worker:ConversationId}|{phase:'report';text:string};
+const analysisKind='commander.analysis';
+
+/** Restore the worker's model settings before a pending analysis turn can resume. */
+export async function restoreAnalysisWorkers(tx:Tx,agent:AgentChange){
+  const query={kind:analysisKind};
+  for(let page=await tx.scanTasks(query,32);;page=await tx.scanTasks(query,32,page.next)){
+    for(const job of page.items){
+      if(job.state.status==='terminal'||job.abortRequested)continue;
+      const {items:[worker]}=await tx.scanConversations({ownerTaskId:job.id},1);
+      if(worker)await configure(tx,worker.id,agent);
+    }
+    if(!page.next)break;
+  }
+}
 
 export function analysisJobs(options:{
   agent:()=>AgentChange;
@@ -15,7 +29,7 @@ export function analysisJobs(options:{
   launched:(requester:ConversationId,jobId:TaskId<null>,question:string)=>Promise<void>;
 }){
   const task=defineTask<Job,Phase,null>({
-    name:'commander.analysis',version:1,initial:()=>({phase:'start'}),
+    name:analysisKind,version:1,initial:()=>({phase:'start'}),
     phases:{
       start:async(job,run,context)=>{
         const active=await options.active(run.conversationId);

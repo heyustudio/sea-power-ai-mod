@@ -28,7 +28,7 @@ test('both commanders can keep taking turns while read-only analysis runs past t
     const frame=(seq:number)=>({schema_version:1,session_id:'analysis-link',scene_generation:1,objective_generation:1,execution_profile_id:'fixture-profile',
       simulation_s:seq,snapshot_sequence:seq,simulation_rate:1,own_units:[{actor_id:'survey-unit',kind:1,speed_knots:seq}],contacts:[]});
     await bridge.observation(frame(1));live.playEnabled=true;
-    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     const delegate=(question:string)=>fauxToolCall('delegate_analysis',{question});
     const workerEvidence:Record<string,string[]>={};
@@ -42,7 +42,7 @@ test('both commanders can keep taking turns while read-only analysis runs past t
         const tool=last?.role==='toolResult'?last:undefined;
         const output=tool?.content.flatMap(b=>b.type==='text'?[b.text]:[]).join('')??'';
         if(text.startsWith('Worker question ')){
-          assert.equal(model.id,defaults.subagents.model);
+          assert.equal(model.id,defaults.theater.model);
            assert.deepEqual(tools,['codemode','contact_info','lookup_reference','read_changes','read_fuel_range','read_report','sample_terrain']);
           await hold;
           if(!tool)return call('codemode',{code:"const r = JSON.parse(await tools.read_report({})); return r.snapshot_sequence * 7;"});

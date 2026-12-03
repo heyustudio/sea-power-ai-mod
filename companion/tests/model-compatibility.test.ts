@@ -47,31 +47,40 @@ test('turn compatibility follows the Theater and Task profiles, including analys
   const fake=createModels(),fixture=fauxProvider({models:[{id:'fixture'}]});fake.setProvider(fixture.provider);
   models.streamSimple=(_model,context,options)=>fake.streamSimple(fake.getModel('faux','fixture')!,context,options);
   const settings={theater:{...defaults.theater,model:neon,maxOutputTokens:8192},
-    subagents:{...defaults.subagents,model:neon,maxOutputTokens:4096,toolSchema:'original' as const}};
+    fleet:{...defaults.fleet,model:neon,maxOutputTokens:4096,toolSchema:'original' as const},
+    strike:{...defaults.fleet,model:neon,maxOutputTokens:2048,toolSchema:'typed' as const},
+    submarine:{inheritFleet:true as const,instructions:''}};
   const requests=new Map<string,unknown>();
-  fixture.setResponses(Array.from({length:10},()=>async(context,options)=>{
+  fixture.setResponses(Array.from({length:12},()=>async(context,options)=>{
     const result=await options?.onPayload?.(payload,copilot)??payload;
+    const system=context.messages.filter(m=>m.role==='system').map(m=>m.sections?.instructions??'').join('\n');
     const last=context.messages.at(-1),text=last?.role==='user'?String(last.content):'';
     if(text==='Open fixture'){
       requests.set('Theater',result);
-      return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'Survey',actors:['A'],order:'Measure the fixture.'}),{stopReason:'toolUse'});
+      return fauxAssistantMessage([
+        fauxToolCall('assign_task_group',{name:'Survey',actors:['A'],order:'Measure the fixture.'}),
+        fauxToolCall('assign_task_group',{name:'StrikeOne',role:'strike',actors:['B'],order:'Strike the fixture.'}),
+      ],{stopReason:'toolUse'});
     }
     if(last?.role==='toolResult'&&last.toolName==='assign_task_group'){
       return fauxAssistantMessage(fauxToolCall('delegate_analysis',{question:'Analyze the fixture.'}),{stopReason:'toolUse'});
     }
-    if(text.includes('Measure the fixture.'))requests.set('Task',result);
+    if(system.includes('You command "Survey"'))requests.set('Fleet',result);
+    if(system.includes('You command "StrikeOne"'))requests.set('Strike',result);
     if(text==='Analyze the fixture.')requests.set('Analysis',result);
     return fauxAssistantMessage('Fixture answered.');
   }));
+  live.snapshot.own_units.push({actor_id:'B',kind:3});
   const theater=await openTheater(live,dir,models,settings,'fixture');
   try{
     await theater.send('Open fixture','open');
     const deadline=AbortSignal.timeout(3500);
-    while(!live.chat.some(row=>row.event==='agent_prompt'&&row.data?.sender==='Analysis worker')||!requests.has('Task')){
+    while(!live.chat.some(row=>row.event==='agent_prompt'&&row.data?.sender==='Analysis worker')||!requests.has('Fleet')||!requests.has('Strike')){
       await once(live,'chat',{signal:deadline});
     }
     assert.deepEqual(requests.get('Theater'),{...payload,max_completion_tokens:8192,tools:typedTools});
-    assert.deepEqual(requests.get('Task'),{...payload,max_completion_tokens:4096});
-    assert.deepEqual(requests.get('Analysis'),requests.get('Task'));
+    assert.deepEqual(requests.get('Fleet'),{...payload,max_completion_tokens:4096});
+    assert.deepEqual(requests.get('Strike'),{...payload,max_completion_tokens:2048,tools:typedTools});
+    assert.deepEqual(requests.get('Analysis'),requests.get('Theater'));
   }finally{await theater.close();await live.close();}
 });

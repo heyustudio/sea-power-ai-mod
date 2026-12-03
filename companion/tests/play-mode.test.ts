@@ -184,10 +184,12 @@ test('an unfamiliar endpoint automatically assigns a chat model to both sides an
     assert.equal(saved.status,200);const {provider}=await saved.json();
     const created=(await (await fetch(origin+'/api/commanders')).json()).library;
     assert.equal(created.profiles.length,1);const profile=created.profiles[0];
-    for(const role of ['theater','subagents']){
+    for(const role of ['theater','fleet']){
       assert.equal(profile.settings[role].provider,provider);assert.equal(profile.settings[role].model,'local-instruct');
       assert.equal(profile.settings[role].effort,'default');
     }
+    assert.deepEqual(profile.settings.strike,{inheritFleet:true,instructions:''});
+    assert.deepEqual(profile.settings.submarine,{inheritFleet:true,instructions:''});
     assert.deepEqual(created.assigned,{player:profile.id,opponent:profile.id});
     const edit={...profile,name:'My team'};await post(origin,'/api/commanders',{revision:created.revision,profile:edit});
     const reloaded=await post(origin,'/api/providers',{action:'save_endpoint',provider,url:`http://127.0.0.1:${addr.port}`,contextWindow:32000,reasoning:'server'});

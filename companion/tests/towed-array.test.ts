@@ -17,7 +17,7 @@ test('assigned array dispatches only a current choice; deploy and retract receip
         tow(id,physical[seq-1],seq===4||seq===5,seq===2?['retract']:both),tow(second,'unknown',false),
         {setting_id:'sensor-1',label:'Sensor',value:'on',choices:['on','off']}]),unit(peer,[tow(id,'stowed',false)])]});
     await bridge.observation(frame(1));live.playEnabled=true;
-    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     const set=(state:string,system_id=id,actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:'set_towed_array',system_id,state}});
     let parents=0,child=0;const refused:string[]=[];

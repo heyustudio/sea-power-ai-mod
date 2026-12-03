@@ -8,7 +8,7 @@ import {withModelDeadline,requestDeadlineMs} from './model-deadline.ts';
 
 // Probe uses authored counters only. A successful answer without a tool call is not a pass.
 export async function profileProbe(models:Models,provider:string,path:string){
-  return probeModels(models,path,[defaults.theater,defaults.subagents,defaults.subagents].map(p=>({provider,modelId:p.model})));
+  return probeModels(models,path,[defaults.theater,defaults.fleet,defaults.fleet].map(p=>({provider,modelId:p.model})));
 }
 export async function probeModels(models:Models,path:string,selected:{provider:string;modelId:string}[]){
   const toolCalls=new Set<number>();

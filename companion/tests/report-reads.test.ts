@@ -22,7 +22,7 @@ test('direct and nested scoped reads survive a large side picture; only a comple
   const frame=(seq:number,big=false)=>{live.snapshot={session_id:'report-link',simulation_s:seq,snapshot_sequence:seq,scene_generation:1,execution_profile_id:'same',simulation_rate:1,own_units:big?large:small,contacts:[],
     ...(big?{mission_reports:[{kind:'message',text_chunks:[longText]}]}:{})};};
   live.state={phase:'live',title:'Fixture',briefing:'',description:'',session:'report-fixture'};live.playEnabled=true;frame(1);
-  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model}))});models.setProvider(fake.provider);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model}))});models.setProvider(fake.provider);
   const action=(tool:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(tool,args),{stopReason:'toolUse'});
   const checks:unknown[]=[],scope={actor_ids:['unit-33','missing'],section:'movement'};let nested='';
   const joined:Row={},delta:Row={};let wholeUnitSeen=false,appendSeen=false;

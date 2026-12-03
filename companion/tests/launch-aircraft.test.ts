@@ -25,7 +25,7 @@ test('Theater creates a standby request from stock and cancels its observed ID',
         flight_deck:{pending_groups:queue.map(g=>({...g,stores})),owned_pending:[...owned.values()]}}},
         {actor_id:other,kind:1,tactical_state:{native_actions:['launch_aircraft'],aircraft:[stock(true,6)],flight_deck:{pending_groups:[],owned_pending:[]}}}]};}
     await bridge.observation(frame(1));live.playEnabled=true;
-    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'}),read=()=>call('read_report',{});
     const launch=(count:number,actor_id=deck)=>call('flight_deck',{actor_id,link_id:link,action:{op:'launch',aircraft_id:aircraft,loadout_id:fit,count}});
     let step=0;const refused:string[]=[];
@@ -90,7 +90,7 @@ test('Theater controls all decks, including a delegated escort without a deck ki
        ...(n>1?[{actor_id:aircraft,kind:4}]:[])],battlefield_events:n>1?[{kind:'own_aircraft_took_off',actor_id:aircraft,deck_actor_id:escort,simulation_s:n,sequence:n}]:[]});
   try{
     await bridge.observation(frame(1));live.playEnabled=true;
-    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(p=>({id:p.model,reasoning:true}))});models.setProvider(fake.provider);
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(p=>({id:p.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     const deckOrder=(op:string,actor_id:string,args:Row)=>call('flight_deck',{actor_id,link_id:link,action:{op,...args}});
     const standby=(id:string)=>deckOrder('launch',id,{aircraft_id:aircraft,loadout_id:'fit',count:1});

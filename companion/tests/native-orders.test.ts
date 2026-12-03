@@ -26,7 +26,7 @@ test('delegated actions carry native orders, receipts and shared observations',{
       {order:{op:'engage_point',destination:{kind:'contact_estimate',track_id:track},weapon_id:fixtureStore,rounds:1},body:{kind:5,weapon_id:fixtureStore,rounds:1,waypoints:[point]},handle:'admitted-3'},
       {order:{op:'deploy_store',weapon_id:buoy},body:{kind:5,weapon_id:buoy,rounds:1},handle:'admitted-4'},
     ];
-    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     const order=(action:Row,actor_id=actor)=>call('act',{actor_id,link_id:link,action});
     let parents=0,child=0;const refused:string[]=[];
