@@ -10,7 +10,7 @@ const rounds=num({minimum:1,maximum:32,multipleOf:1,description:'Use 1 for one n
 export const weaponActions=[
   obj({op:lit('attack_track',{description:'Let Sea Power choose the weapon. Alignment and release can take time.'}),track_id:track}),
   obj({op:lit('engage_track',{description:'Engage a track with the selected weapon. Alignment and release can take time.'}),track_id:track,weapon_id:weapon,rounds}),
-  obj({op:lit('engage_point',{description:'Engage a point with the selected weapon. Alignment and release can take time.'}),destination:pointRef,weapon_id:weapon,rounds}),
+  obj({op:lit('engage_point',{description:'Engage a point with the selected weapon. Aim at a confirmed track’s contact_estimate or coordinates rather than a search area_center when a tight fix exists. Alignment and release can take time.'}),destination:pointRef,weapon_id:weapon,rounds}),
   obj({op:lit('deploy_store',{description:'Release one fitted untargeted expendable.'}),weapon_id:weapon}),
 ] as const;
 export type NativeOrder=Static<typeof weaponActions[number]>&{actor_id:string;link_id:string};

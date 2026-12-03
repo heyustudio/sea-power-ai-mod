@@ -3,16 +3,18 @@ import {pointRef,resolvePoint,type Point} from './point-ref.ts';
 import {reportedContactPoint} from './contacts.ts';
 import {movementScope,movementScopes,wireMovementScope} from './formation.ts';
 import {sonobuoyDropPoints} from './sonobuoy.ts';
-import {actorId,reportedId,trackId,unitArgs,withInputChecks,withoutFields} from './tool-inputs.ts';
+import {actorId,reportedId,trackId,unitArgs} from './tool-inputs.ts';
 import type {Row} from '../shared/replay.ts';
 
 const tankerId=reportedId('Actor id of a compatible owned airborne tanker with can_tanker.');
 const weaponId=reportedId('Fitted weapon_id from this unit’s weapons.');
+const subDepthBands=['surface','periscope','shallow','above_layer','below_layer','deep','very_deep'] as const;
 const relative=obj({reference_actor_id:actorId,bearing_deg:num({minimum:0,exclusiveMaximum:360}),distance_nmi:num({exclusiveMinimum:0,maximum:100}),
   rotate_with_reference:bool({description:'Rotate the offset with the reference unit’s heading.'}),
   hold_station:bool({description:'Hold the offset indefinitely on the final leg. Put arrival actions on an earlier leg.'})});
-const salvo={weapon_id:weaponId,rounds:num({minimum:1,maximum:32,multipleOf:1}),salvo:opt(oneOf(['per_launcher','per_target','total']))};
-const attack=union([obj({track_id:trackId,...salvo}),obj({point:pointRef,...salvo}),obj({area:pointRef,radius_nmi:num({exclusiveMinimum:0,maximum:200})})],
+const salvo={weapon_id:weaponId,rounds:num({minimum:1,maximum:32,multipleOf:1}),
+  salvo:opt(oneOf(['per_launcher','per_target','total'],{description:'Defaults to per_launcher (each aircraft in a formation fires rounds). Use total to cap rounds across the formation.'}))};
+const attack=union([obj({track_id:trackId,...salvo}),obj({point:pointRef,...salvo})],
   {description:'A new unanchored attack-first plan replaces scenario waypoints.'});
 const returnToBase=lit('return_to_base',{description:'Start recovery. New routes are blocked during recovery.'});
 const returnToStation=lit('return_to_station',{description:'Return an eligible formation follower to its assigned station.'});
@@ -23,39 +25,18 @@ const arrival={emcon:opt(bool()),air_radar:opt(bool()),surface_radar:opt(bool())
   visual_track_id:opt(trackId),finish:opt(union([returnToBase,returnToStation,refuel],{description:'Final-leg arrival order.'})),tanker_id:opt(tankerId)};
 const options={speed:opt(oneOf(['stop','slow','half','standard','full','flank','reverse'])),...arrival};
 const absoluteOptions={attack:opt(attack),
-  vertical:opt(oneOf(['surface','periscope','shallow','above_layer','below_layer','deep','very_deep','very_low','low','medium','high','very_high','cruise','ceiling'])),
-  altitude_ft:opt(num({minimum:0,maximum:100000})),depth_ft:opt(num({minimum:0,maximum:10000}))};
-const waypoint=withInputChecks(obj({point:opt(pointRef),...absoluteOptions,...options,relative:opt(relative)}),
-  {if:{required:['towed_duration_s']},then:{required:['towed_sonar'],properties:{towed_sonar:{const:true}}}},
-  {if:{required:['finish'],properties:{finish:{const:'refuel'}}},then:{required:['tanker_id']},else:withoutFields('tanker_id')},
-  {not:{anyOf:[{required:['vertical','altitude_ft']},{required:['vertical','depth_ft']},{required:['altitude_ft','depth_ft']}]}},
-  {if:{required:['relative']},then:{allOf:[
-    withoutFields('point',...Object.keys(absoluteOptions)),
-    {if:{properties:{relative:{properties:{hold_station:{const:true}}}}},then:withoutFields(...Object.keys(arrival))},
-  ]},else:{required:['point']}},
-);
+  vertical:opt(oneOf(subDepthBands,{description:'Submarine depth band only; use altitude_ft for aircraft.'})),
+  altitude_ft:opt(num({minimum:0,maximum:100000,description:'Aircraft altitude in feet.'})),
+  depth_ft:opt(num({minimum:0,maximum:10000,description:'Submarine depth in feet (positive down).'}))};
+const waypoint=obj({point:opt(pointRef),...absoluteOptions,...options,relative:opt(relative)});
 const line=obj({sonobuoy_line:obj({start:pointRef,end:pointRef,weapon_id:weaponId,spacing_nmi:union([lit(1),lit(2),lit(4),lit(5),lit(8),lit(10)])},
   {description:'The approach and each drop count toward the leg limit.'})});
-// The conditional above enforces the geometry union; obj() alone infers two optional fields.
 type AbsoluteLeg=StaticObject<typeof options & typeof absoluteOptions>&{point:Static<typeof pointRef>};
 type RelativeLeg=StaticObject<typeof options>&{relative:Static<typeof relative>};
 type SingleLeg=AbsoluteLeg|RelativeLeg;
 const leg=union([unsafe<SingleLeg>(waypoint),line]);
 const routeId=reportedId('Exact owned navigation task ID from active_tasks.');
-const immediateRequirements={allOf:[
-  withoutFields('legs','replace_route_id','edit','loop'),
-  {if:{properties:{op:{const:'release_route'}}},then:{required:['route_id']},
-    else:{...withoutFields('route_id'),properties:{movement_scope:{const:'unit'}}}},
-  {if:{properties:{op:{const:'refuel'}}},then:{required:['tanker_id']},else:withoutFields('tanker_id')},
-]};
-const routeRequirements={required:['legs'],allOf:[
-  withoutFields('route_id','tanker_id'),
-  {if:{not:{required:['replace_route_id']}},then:{properties:{legs:{minItems:1}}}},
-  {if:{required:['edit']},then:{allOf:[withoutFields('replace_route_id'),{properties:{loop:{const:false}}}]}},
-  {if:{required:['loop'],properties:{loop:{const:true}}},then:{properties:{legs:{minItems:2,
-    items:{required:['point'],...withoutFields('attack','visual_track_id','finish')}}}}},
-]};
-export const waypointToolArgs=withInputChecks(obj({...unitArgs,movement_scope:opt(oneOf(movementScopes,{description:'Use formation on a leader; otherwise use navigation_scope. Roster changes invalidate plans submitted to the previous roster.'})),
+export const waypointToolArgs=obj({...unitArgs,movement_scope:opt(oneOf(movementScopes,{description:'Use formation on a leader; otherwise use navigation_scope. Roster changes invalidate plans submitted to the previous roster.'})),
   replace_route_id:opt({...routeId,description:'Exact owned navigation task ID from active_tasks. Revises unstarted legs.'}),
   edit:opt(obj({placement:oneOf(['before','after','replace']),leg_id:reportedId('Leg ID from waypoint_queue.',64)})),
   legs:opt(arr(leg,{maxItems:8,description:'Route legs instead of op. An empty list requires replace_route_id. During ship flight operations, waypoints queue while the deck retains steering.'})),
@@ -64,25 +45,72 @@ export const waypointToolArgs=withInputChecks(obj({...unitArgs,movement_scope:op
     lit('cancel_rtb',{description:'Use can_cancel_rtb to clear en-route recovery before rerouting or engaging. BingoFuel cannot cancel. Set Weapons Free after cancel_rtb for self-defense.'}),
     lit('release_route',{description:'Release the exact owned route specified by route_id.'}),
   ],{description:'Immediate operation instead of legs.'})),
-  route_id:opt(routeId),tanker_id:opt(tankerId)}),
-  {if:{required:['op']},then:immediateRequirements,else:routeRequirements},
-);
-type RoutePlan=Static<typeof waypointToolArgs>&{legs:Leg[]};
+  route_id:opt(routeId),tanker_id:opt(tankerId)});
+type WaypointToolInput=Static<typeof waypointToolArgs>;
+type RoutePlan=WaypointToolInput&{legs:Leg[]};
 type Leg=Static<typeof leg>;
 type Attack=Static<typeof attack>;
-type WireAttack=Exclude<Attack,{area:unknown}|{point:unknown}>|{point:Point;radius_nmi:number}|{point:Point;weapon_id:string;rounds:number;salvo?:'per_launcher'|'per_target'|'total'};
+type WireAttack=Exclude<Attack,{point:unknown}>|{point:Point;weapon_id:string;rounds:number;salvo?:'per_launcher'|'per_target'|'total'};
 type ResolvedLeg=Omit<AbsoluteLeg,'point'|'attack'>&{point:Point;attack?:WireAttack}|RelativeLeg;
 export type NativeRouteBody={kind:1;navigation_policy:1;route_legs:ResolvedLeg[];route_loop?:true;movement_scope?:1;formation_roster?:string[];target_task_id?:string;anchor_leg_id?:string;placement?:'before'|'after'|'replace'};
+
+const arrivalFields=Object.keys(arrival);
+const absoluteFields=Object.keys(absoluteOptions);
+
+export function validatePlanInput(a:WaypointToolInput){
+  if(a.op){
+    if(a.legs!==undefined||a.replace_route_id!==undefined||a.edit!==undefined||a.loop!==undefined)
+      throw Error('Use either op or route legs, not both');
+    if(a.op==='release_route'){
+      if(!a.route_id)throw Error('op: release_route requires route_id');
+    }else{
+      if(a.route_id!==undefined)throw Error('route_id is only used with op: release_route');
+      if(a.movement_scope==='formation')throw Error('Recovery, station return, and refuel address one actor; omit movement_scope or use unit');
+    }
+    if(a.op==='refuel'){
+      if(!a.tanker_id)throw Error('op: refuel requires tanker_id');
+    }else if(a.tanker_id!==undefined)throw Error('tanker_id is only used with op: refuel');
+    return;
+  }
+  if(a.route_id!==undefined||a.tanker_id!==undefined)throw Error('route_id and tanker_id are only used with op (use leg.tanker_id for a planned refuel)');
+  if(a.legs===undefined)throw Error('Provide legs for a route, or op for an immediate movement order');
+  if(!a.replace_route_id&&a.legs.length===0)throw Error('Provide at least one leg, or supply replace_route_id with legs: [] to clear unstarted legs');
+  if(a.edit&&a.replace_route_id!==undefined)throw Error('Use either edit or replace_route_id, not both');
+  if(a.edit&&a.loop)throw Error('edit cannot be combined with loop: true; revise a loop with replace_route_id');
+  if(a.loop&&a.legs.length<2)throw Error('loop: true requires at least two navigation legs');
+  for(let i=0;i<a.legs.length;i++){
+    const entry=a.legs[i] as Record<string,unknown>,n=i+1;
+    if('sonobuoy_line' in entry){
+      if(a.loop)throw Error(`Leg ${n}: loop: true only allows absolute navigation legs (no sonobuoy_line)`);
+      continue;
+    }
+    const hasPoint=entry.point!==undefined,hasRelative=entry.relative!==undefined;
+    if(hasPoint&&hasRelative)throw Error(`Leg ${n}: specify either point or relative, not both`);
+    if(!hasPoint&&!hasRelative)throw Error(`Leg ${n}: specify either point or relative`);
+    if(hasRelative){
+      if(absoluteFields.some(f=>entry[f]!==undefined))
+        throw Error(`Leg ${n}: relative legs do not support attack, vertical, altitude_ft, or depth_ft`);
+      if((entry.relative as {hold_station?:boolean}).hold_station&&arrivalFields.some(f=>entry[f]!==undefined))
+        throw Error(`Leg ${n}: hold_station: true cannot include arrival actions; put them on an earlier leg`);
+    }
+    const verticalCount=[entry.vertical,entry.altitude_ft,entry.depth_ft].filter(v=>v!==undefined).length;
+    if(verticalCount>1)throw Error(`Leg ${n}: specify at most one of altitude_ft (aircraft), vertical (submarine depth band), or depth_ft (submarine)`);
+    if(entry.towed_duration_s!==undefined&&entry.towed_sonar!==true)throw Error(`Leg ${n}: towed_duration_s requires towed_sonar: true`);
+    if(entry.finish==='refuel'&&!entry.tanker_id)throw Error(`Leg ${n}: finish: refuel requires tanker_id`);
+    if(entry.finish!=='refuel'&&entry.tanker_id!==undefined)throw Error(`Leg ${n}: tanker_id is only allowed when finish is refuel`);
+    if(a.loop&&(hasRelative||entry.attack!==undefined||entry.visual_track_id!==undefined||entry.finish!==undefined))
+      throw Error(`Leg ${n}: loop: true only allows absolute navigation legs (no relative, attack, visual_track_id, or finish)`);
+  }
+}
 
 export const canOrderRefuel=(unit:Row)=>unit.tactical_state?.native_actions?.includes('refuel')===true;
 
 export function nativeWaypointOptions(unit:Row,report:Row){
   const air=unit.kind===3||unit.kind===4,sub=unit.kind===2;
-  return {speed:true,relative:true,vertical:air?['very_low','low','medium','high','very_high','cruise','ceiling']:
-    sub?['surface','periscope','shallow','above_layer','below_layer','deep','very_deep']:null,altitude_ft:air,depth_ft:sub,
+  return {speed:true,relative:true,vertical:sub?[...subDepthBands]:null,altitude_ft:air,depth_ft:sub,
     sensors:unit.native_waypoint_sensors??null,posture:report.can_set_doctrine??false,
     explicit_weapon:!!report.weapons?.length,sonobuoy_line:air&&report.navigation_scope==='unit'&&!!report.weapons?.some((w:Row)=>w.weapon_type==='Sonobuoy'&&w.available_rounds>0),
-    auto_attack_area:true,return_to_base:report.can_return_to_base??false,visual_identify:report.can_visual_identify??false,
+    return_to_base:report.can_return_to_base??false,visual_identify:report.can_visual_identify??false,
     return_to_station:report.formation?.can_return_to_station??false};
 }
 
@@ -121,19 +149,20 @@ export function routeCommand(s:Row,a:RoutePlan,roster?:string[]):NativeRouteBody
       return leg;
     }
     const {attack,...rest}=leg;let payload:WireAttack|undefined;
+    if(unit.kind!==undefined){
+      if(rest.altitude_ft!==undefined&&![3,4].includes(unit.kind))throw Error('altitude_ft applies only to aircraft');
+      if((rest.vertical!==undefined||rest.depth_ft!==undefined)&&unit.kind!==2)throw Error('vertical and depth_ft apply only to submarines; use altitude_ft for aircraft');
+    }
     if(attack){
-      if('area' in attack)payload={point:fix(attack.area),radius_nmi:attack.radius_nmi};
-      else {
-        const item=fitted(attack.weapon_id);
-        if(!item)throw Error('Waypoint weapon is not in this unit’s fitted inventory');
-        if(item.weapon_type==='Sonobuoy'){
-          const count=(buoys.get(attack.weapon_id)??0)+attack.rounds;
-          if(!(count<=item.available_rounds))throw Error('Queued sonobuoy drops exceed the fitted stock');
-          buoys.set(attack.weapon_id,count);
-        }
-        if('track_id' in attack){track(attack.track_id);payload=attack;}
-        else {if(!item.accepts_point)throw Error('Waypoint weapon requires a target');payload={...attack,point:fix(attack.point)};}
+      const item=fitted(attack.weapon_id);
+      if(!item)throw Error('Waypoint weapon is not in this unit’s fitted inventory');
+      if(item.weapon_type==='Sonobuoy'){
+        const count=(buoys.get(attack.weapon_id)??0)+attack.rounds;
+        if(!(count<=item.available_rounds))throw Error('Queued sonobuoy drops exceed the fitted stock');
+        buoys.set(attack.weapon_id,count);
       }
+      if('track_id' in attack){track(attack.track_id);payload=attack;}
+      else {if(!item.accepts_point)throw Error('Waypoint weapon requires a target');payload={...attack,point:fix(attack.point)};}
     }
     return {...rest,point:fix(leg.point),...(payload?{attack:payload}:{})};
   });

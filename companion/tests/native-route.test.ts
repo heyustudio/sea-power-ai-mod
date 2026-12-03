@@ -64,7 +64,7 @@ test('intact formation receives native waypoint plans and separate immediate act
     resolved_auto_engagement:{auto_attack_surface:false},
     tactical_state:{formation_id:'formation-1',formation_leader_id:'leader',following_formation:false,
       native_actions:['set_doctrine','return_to_station','cease_fire',...(index===0?['formation_cease_fire']:[])]},
-    surface_weapons:{known:true,remaining_request_budget:4,entries:[{weapon_id:'weapon-1',available_rounds:4}]}});
+    surface_weapons:{known:true,remaining_request_budget:4,entries:[{weapon_id:'weapon-1',available_rounds:4,accepts_point:true}]}});
   const snapshot={session_id:'link',scene_generation:1,execution_profile_id:'fixture-profile',snapshot_sequence:1,simulation_s:12,simulation_rate:1,contacts:[],own_units:members.map(unit)};
   await bridge.observation(snapshot);
   const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(p=>({id:p.model,reasoning:true}))});models.setProvider(fake.provider);
@@ -85,7 +85,7 @@ test('intact formation receives native waypoint plans and separate immediate act
       }
     }
     switch(taskCalls++){
-      case 0:return tool('plan',{actor_id:'leader',link_id:'link',movement_scope:'formation',legs:[{point,surface_radar:true},{point,attack:{area,radius_nmi:5}},{point:area}]});
+      case 0:return tool('plan',{actor_id:'leader',link_id:'link',movement_scope:'formation',legs:[{point,surface_radar:true},{point,attack:{point:area,weapon_id:'weapon-1',rounds:2}},{point:area}]});
        case 1:{
          const text=last?.role==='toolResult'?last.content.find(c=>c.type==='text'):undefined;
          if(text)landReceipt=JSON.parse(text.text).native_receipt;
@@ -117,7 +117,7 @@ test('intact formation receives native waypoint plans and separate immediate act
       const timer=setTimeout(()=>fail(Error(`No command: ${JSON.stringify(live.chat.map(x=>[x.thread,x.event,x.text.slice(0,55)]))}`)),2000);timer.unref();
     })]);
     const route=await nextCommand();assert.equal(partialRejected,true);assert.deepEqual(route.formation_roster,members);
-    assert.deepEqual(route.route_legs,[{point,surface_radar:true},{point,attack:{point:area,radius_nmi:5}},{point:area}]);
+    assert.deepEqual(route.route_legs,[{point,surface_radar:true},{point,attack:{point:area,weapon_id:'weapon-1',rounds:2}},{point:area}]);
     const intersection={leg_number:3,point:{latitude_deg:4,longitude_deg:5.5}};
     await bridge.receipt({...route,stage:10,reason_code:'native_route_crosses_land',route_land_intersection:intersection});
     const detour=await nextCommand();

@@ -256,6 +256,12 @@ export class LiveSession extends EventEmitter{
     if(this.ended||!this.playEnabled||!this.wire||!row||this.state.session!==session||linkId!==row.session_id||row.simulation_rate===0||Date.now()-(this.state.capturedAt??0)>10000)throw Error('Live command session is not ready; read a fresh report');
     if(this.compressionHeld)throw Error(`New AI orders are held above ${this.commandRateLimit}× time compression`);
     if(!unit)throw Error('Unit not currently owned');
+    if(body.kind===2&&(unit.speed?.availability!==2||!Number.isFinite(body.speed_knots)))throw Error('Speed control unavailable for this unit');
+    if(body.kind===1){
+      if(body.target_task_id){
+        if(!unit.owned_tasks?.some((t:Row)=>t.task_id===body.target_task_id&&t.kind===1))throw Error('Native route no longer present');
+      }else if(unit.navigation?.availability!==2||!(unit.maximum_waypoints>=1))throw Error('Waypoint unavailable for this unit');
+    }
     if(body.kind===2||body.kind===1&&body.route_legs.length)requireMovementScope(unit,body.movement_scope===1?'formation':'unit');
     if(body.kind===6){
       if(!canRadioIdentify(unit))throw Error('Radio identification unavailable for this caller');
@@ -323,12 +329,6 @@ export class LiveSession extends EventEmitter{
         if(this.deckRequests.has(deckKey)||this.pendingRecovery.some(o=>o.actor_id===actor&&o.setting_id===body.setting_id&&(force?o.target_actor_id:o.setting_value)===target))
           throw Error(`${force?'Force Recover':cancel?'Cancellation':'Authorization'} already sent; inspect deck observations`);
       }else if(!presetsFor(unit,body.setting_id==='height-preset'?'set_height':'set_depth').some(p=>p.preset_id===body.setting_value))throw Error('Preset is not currently advertised for this action on this unit');
-    }
-    if(body.kind===2&&(unit.speed?.availability!==2||!Number.isFinite(body.speed_knots)))throw Error('Speed control unavailable for this unit');
-    if(body.kind===1){
-      if(body.target_task_id){
-        if(!unit.owned_tasks?.some((t:Row)=>t.task_id===body.target_task_id&&t.kind===1))throw Error('Native route no longer present');
-      }else if(unit.navigation?.availability!==2||!(unit.maximum_waypoints>=1))throw Error('Waypoint unavailable for this unit');
     }
     if(body.kind===3&&(unit.cancel_own_task?.availability!==2||!unit.owned_tasks_known||!unit.owned_tasks?.some((t:Row)=>[1,5].includes(t.kind)&&t.task_id===body.target_task_id)))throw Error('Exact owned task is not currently releasable');
     if(this.outstanding.size>=4)throw Error('Native command queue busy');

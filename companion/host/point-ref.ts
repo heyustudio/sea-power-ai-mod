@@ -4,8 +4,8 @@ import {reportedContactPoint} from './contacts.ts';
 
 const coordinates={latitude_deg:num({minimum:-90,maximum:90}),longitude_deg:num({minimum:-180,maximum:180})};
 export const point=obj(coordinates);
-export const areaCenter=obj({kind:lit('area_center'),area_id:str()});
-export const contactEstimate=obj({kind:lit('contact_estimate'),track_id:str()});
+export const areaCenter=obj({kind:lit('area_center'),area_id:str()},{description:'Center of a mission area, not a specific contact.'});
+export const contactEstimate=obj({kind:lit('contact_estimate'),track_id:str()},{description:'Current plot position of a track.'});
 export const pointRef=union([obj({kind:opt(lit('coordinates')),...coordinates}),areaCenter,contactEstimate]);
 export type Point=Static<typeof point>;
 export type PointRef=Static<typeof pointRef>;
