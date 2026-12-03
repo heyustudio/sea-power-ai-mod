@@ -13,12 +13,18 @@ import {defaults} from './fixture-settings.ts';
 
 test('ReviewClock staggers co-created groups, separates opposing phase, and enforces simulated-time progress',()=>{
   const blue=new ReviewClock(0),red=new ReviewClock(0.5);
-  assert.equal(blue.schedule(1,0,300,30,120,1,true),300);
-  const blueTasks=[2,3,4,5].map((id,i)=>blue.schedule(id,0,120,30,120,i+2,false));
+  assert.equal(blue.slotReady(0,120,1),true);
+  assert.equal(red.slotReady(0,120,1),false);
+  assert.equal(red.slotReady(9,120,1),false);
+  assert.equal(red.slotReady(10,120,1),true);
+  assert.equal(blue.schedule(1,0,300,30,120,1),300);
+  blue.consumeSlot(0,120,1);
+  const blueTasks=[2,3,4,5].map((id,i)=>blue.schedule(id,0,120,30,120,i+2));
   assert.deepEqual(blueTasks,[120,140,160,180]);
 
-  assert.equal(red.schedule(1,0,300,30,120,1,true),310);
-  const redTasks=[2,3,4].map((id,i)=>red.schedule(id,0,120,30,120,i+2,false));
+  assert.equal(red.schedule(1,10,300,30,120,1),310);
+  red.consumeSlot(10,120,1);
+  const redTasks=[2,3,4].map((id,i)=>red.schedule(id,10,120,30,120,i+2));
   assert.deepEqual(redTasks,[130,150,170]);
 
   // Wall time reached 120s, but only 4 simulated seconds passed: routine review waits.
@@ -26,15 +32,21 @@ test('ReviewClock staggers co-created groups, separates opposing phase, and enfo
   assert.equal(blue.due(2,120,59,120),false);
   assert.equal(blue.due(2,120,60,120),true);
   // Consuming the slot paces the next group even if wall jumped past both.
-  blue.schedule(2,145,120,200,120,5,true);
+  blue.schedule(2,145,120,200,120,5);
+  blue.consumeSlot(145,120,5);
   assert.equal(blue.due(3,145,200,120),false);
   assert.equal(blue.due(3,164,200,120),false);
   assert.equal(blue.due(3,165,200,120),true);
 
   // Reset allows immediate catch-up without simulated-time floor, paced one per slot.
   blue.reset();
+  red.reset();
+  assert.equal(blue.slotReady(500,120,5),true);
+  assert.equal(red.slotReady(500,120,5),false);
+  assert.equal(red.slotReady(510,120,5),true);
   assert.equal(blue.due(1,500,200,300),true);
-  blue.schedule(1,500,300,200,120,5,true);
+  blue.schedule(1,500,300,200,120,5);
+  blue.consumeSlot(500,120,5);
   assert.equal(blue.due(2,500,200,120),false);
   assert.equal(blue.due(2,520,200,120),true);
 });
@@ -82,5 +94,9 @@ test('simultaneous opening tasks stagger routine reviews, defer during slow sim,
     // Charlie still fires cleanly at its staggered wall=160 slot.
     const charlieReview=nextReply('Charlie');wall=160;advance(130);await charlieReview;
     assert.deepEqual(routinePrompts(),[['Theater',30],['Alpha',70],['Charlie',130]]);
+
+    // Both roles are now due; Theater cannot jump an older task deadline on a delayed tick.
+    const overdueTask=nextReply('Alpha');wall=1000;advance(230);await overdueTask;
+    assert.deepEqual(routinePrompts().at(-1),['Alpha',230]);
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });

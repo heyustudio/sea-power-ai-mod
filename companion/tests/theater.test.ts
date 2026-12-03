@@ -429,14 +429,18 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
     const [routineHeading,routinePacket]=taskTick.text.split('\n');assert.equal(routineHeading,'Scheduled review');
     assert.equal(JSON.parse(routinePacket).battlefield_delta.base_snapshot_sequence,37);
     assert.deepEqual(JSON.parse(routinePacket).deferred_events,[arrival]);
-    const combined=next('Theater','agent_prompt'),settled=Promise.all([next('Theater','agent_reply'),next('Survey','agent_reply')]);wall=300;advance(330,[hit],3);
+    const pacedNotice=next('Theater','agent_prompt'),pacedReplies=Promise.all([next('Theater','agent_reply'),next('Survey','agent_reply')]);
+    wall=300;advance(330,[hit],3);
+    assert.equal((await pacedNotice).text.split('\n')[0],'Event notice','an event bypasses the routine slot taken by the older task deadline');
+    await pacedReplies;
+    const combined=next('Theater','agent_prompt'),settled=next('Theater','agent_reply');wall=320;advance(340,[hit],4);
     const combinedWake=await combined;await settled;
     const [combinedHeading,combinedPacket]=combinedWake.text.split('\n');assert.equal(combinedHeading,'Scheduled review');
     const tick=JSON.parse(combinedPacket);
     assert.equal(combinedWake.data?.review_interval_wall_s,defaults.theater.reviewIntervalSeconds);
     assert.equal(tick.scheduled_review_due,true);assert.equal(tick.battlefield_delta.base_snapshot_sequence,30);
-    assert.equal(tick.battlefield_delta.state_changes.set.objectives[0].reported_state,'failed');
-    assert.equal(tick.triggering_events[0].state,'failed');assert.equal(live.chat.filter(l=>l.thread==='Theater'&&l.event==='agent_prompt'&&l.simulation_s===330).length,1);
+    assert.equal(tick.battlefield_delta.state_changes.set.objectives[0].reported_state,'cancelled');
+    assert.equal(tick.triggering_events[0].state,'cancelled');assert.equal(live.chat.filter(l=>l.thread==='Theater'&&l.event==='agent_prompt'&&l.simulation_s===340).length,1);
   }finally{release();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 

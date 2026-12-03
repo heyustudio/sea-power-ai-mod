@@ -6,8 +6,8 @@ type Entry={nextWall:number;lastSim?:number};
 /** Monotonic wall-time scheduler with staggered slots and a simulated-time progress floor. */
 export class ReviewClock {
   private entries=new Map<number,Entry>();
-  private nextSlotWall=-Infinity;
-  private freshReset=true;
+  private nextSlotWall?:number;
+  private resetCount=0;
   private readonly phaseFraction:number;
 
   constructor(phaseFraction=0){
@@ -25,7 +25,7 @@ export class ReviewClock {
   }
 
   due(id:number,now:number,simS:number,interval:number){
-    if(now<this.nextSlotWall)return false;
+    if(this.nextSlotWall!==undefined&&now<this.nextSlotWall)return false;
     const entry=this.entries.get(id);
     if(!entry)return true;
     if(now<entry.nextWall)return false;
@@ -37,36 +37,38 @@ export class ReviewClock {
     return this.entries.get(id)?.nextWall??-Infinity;
   }
 
-  /**
-   * Schedule the next routine review for `id`, staggering it away from other scheduled reviews.
-   * When `consumeSlot` is true (a routine review was just dispatched), also advances the side's
-   * pacing slot so another routine review waits at least `gap` seconds.
-   */
-  schedule(id:number,now:number,interval:number,simS:number,baseInterval=interval,activeCount=1,consumeSlot=false){
+  get generation(){return this.resetCount;}
+
+  /** Start the phase when there is eligible routine work, not while the opening or pause blocks it. */
+  slotReady(now:number,baseInterval:number,activeCount:number){
+    this.nextSlotWall??=now+this.gap(baseInterval,activeCount)*this.phaseFraction;
+    return now>=this.nextSlotWall;
+  }
+
+  consumeSlot(now:number,baseInterval:number,activeCount:number){
+    this.nextSlotWall=now+this.gap(baseInterval,activeCount);
+  }
+
+  /** Schedule the next routine review after the conversation receives a battlefield report. */
+  schedule(id:number,now:number,interval:number,simS:number,baseInterval=interval,activeCount=1){
     const count=Math.max(activeCount,this.entries.size+(this.entries.has(id)?0:1));
     const spacing=this.gap(baseInterval,count);
-    const isNew=!this.entries.has(id);
-    let candidate=now+interval+(isNew?spacing*this.phaseFraction:0);
+    let candidate=now+interval;
     const others=[...this.entries.entries()]
       .filter(([otherId])=>otherId!==id)
       .map(([,e])=>e.nextWall)
       .sort((a,b)=>a-b);
     for(const wall of others){
-      if(candidate>=wall-spacing&&candidate<wall+spacing)candidate=wall+spacing;
+      if(candidate>wall-spacing&&candidate<wall+spacing)candidate=wall+spacing;
     }
     this.entries.set(id,{nextWall:candidate,lastSim:simS});
-    if(consumeSlot){
-      const slotStep=this.freshReset&&this.phaseFraction>0?spacing*(1-this.phaseFraction):spacing;
-      this.freshReset=false;
-      this.nextSlotWall=Math.max(this.nextSlotWall,now+slotStep);
-    }
     return candidate;
   }
 
   reset(){
     this.entries.clear();
-    this.nextSlotWall=-Infinity;
-    this.freshReset=true;
+    this.nextSlotWall=undefined;
+    this.resetCount++;
   }
 
   forget(id:number){
