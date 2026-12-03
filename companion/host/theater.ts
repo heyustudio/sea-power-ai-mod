@@ -34,18 +34,19 @@ import {applyModelCompatibility} from './model-compatibility.ts';
 import {referenceToolArgs,validateReferenceInput} from './reference.ts';
 import {actorId,reportedId,trackId,unitArgs} from './tool-inputs.ts';
 import {analysisPolicy,liteTheaterPolicy,openingMarker,reviewPrompt,taskPolicy,theaterPolicy} from './commander-prompts.ts';
-import {analysisJobs,workerOwner} from './analysis-worker.ts';
+import {analysisJobs,restoreAnalysisWorkers,workerOwner} from './analysis-worker.ts';
 import {ReviewClock} from './review-clock.ts';
 import {admitMessage,outstandingMessages,pendingMessages,ReplacementError,type MessageOptions,type OutgoingMessage} from './message-inbox.ts';
 import {isThreatWarning,MissionEvents,reportedObjectiveState,type MissionEvent} from './mission-events.ts';
 import {canOrderRefuel,movementActions,waypointToolArgs,nativeWaypointOptions,routeCommand,validatePlanInput} from './native-route.ts';
-import type {MatchSettings,Settings} from '../shared/settings.ts';
+import {resolveProfile,taskRoles,type MatchSettings,type Role,type Settings,type TaskRole} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
 import type {LiveSession} from './live.ts';
 
 import type {ChatLine,PromptPlacement} from '../shared/chat.ts';
 export type {ChatLine} from '../shared/chat.ts';
-type Assignment={name:string;id:ConversationId;actors:string[];order:string};
+type Assignment={name:string;id:ConversationId;role?:TaskRole;actors:string[];order:string};
+const assignmentRole=(a:Pick<Assignment,'role'>):TaskRole=>a.role??'fleet';
 const theaterOpeningSimS=30;
 const assignments=defineDoc<{items:Assignment[]}>({kind:'commander.assignments',version:1,scope:'conversation',history:'latest',fork:'initial',initial:()=>({items:[]}),checkpointWhen:()=>false});
 const exactEngagementId=reportedId('Exact owned engagement task_id from active_tasks.');
@@ -75,8 +76,8 @@ function workingCompaction(window:number){
   const reserve=Math.min(16384,Math.floor(window/8));
   return {reserveTokens:reserve,backgroundTokens:window-reserve-Math.floor(window*0.8),keepRecentTokens:Math.min(32000,Math.floor(window/4))};
 }
-export function roleAgent(settings:Settings,role:keyof Settings,window:number,instructions:string):AgentChange{
-  const p=settings[role];
+export function roleAgent(settings:Settings,role:Role,window:number,instructions:string):AgentChange{
+  const p=resolveProfile(settings,role);
   return {model:{provider:p.provider,modelId:p.model},thinkingLevel:p.effort==='default'?null:p.effort as AgentChange['thinkingLevel'],instructions,
     compaction:workingCompaction(window)};
 }
@@ -125,27 +126,30 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const link=live.snapshot?.session_id,openingEpoch=live.playEpoch;
   const lite=settings.lite===true;
   const reviewMode=lite?'lite':live.opposing?'opponent':'player';
-  const theaterInstructions=lite?liteTheaterPolicy(live.opposing):theaterPolicy(live.opposing),taskInstructions=(name:string)=>taskPolicy(name,live.opposing);
+  const theaterInstructions=lite?liteTheaterPolicy(live.opposing):theaterPolicy(live.opposing),taskInstructions=(name:string,taskRole:TaskRole)=>taskPolicy(name,taskRole,live.opposing);
   const fresh=()=>{if(live.state.session!==session||!live.snapshot||live.snapshot.session_id!==link)throw Error('Match is no longer attached');return live.snapshot;};
   const record=(event:ChatLine['event'],text:string,data?:Row,thread='Theater')=>{if(live.state.session!==session)return;live.reportChat({event,text,data,session,thread,simulation_s:live.snapshot?.simulation_s??0});};
   const result=(data:unknown)=>({output:[{type:'text' as const,text:JSON.stringify(data)}]});
   let harness:Harness,root:Conversation;
+  const conversationRoles=new Map<ConversationId,Role>();
+  const roleFor=(id:ConversationId):Role=>conversationRoles.get(id)??'theater';
   // Admission and roster transfer touch the same ownership boundary. Serialize only
   // these short operations, never the trip, native feedback or another model turn.
   let leaseTail=Promise.resolve();function withLease<T>(fn:(epoch:number)=>Promise<T>,epoch=live.playEpoch){
     const op=leaseTail.then(()=>{requirePlay(epoch);return fn(epoch);});leaseTail=op.then(()=>{},()=>{});return op;
   }
-  const baseReviewInterval=lite?settings.theater.reviewIntervalSeconds:Math.min(settings.theater.reviewIntervalSeconds,settings.subagents.reviewIntervalSeconds);
+  const reviewInterval=(role:Role)=>resolveProfile(settings,role).reviewIntervalSeconds;
+  const rosterInterval=(groups:Assignment[])=>groups.reduce((min,g)=>Math.min(min,reviewInterval(assignmentRole(g))),settings.theater.reviewIntervalSeconds);
   const clock=new ReviewClock(live.opposing?0.5:0),inFlight=new Map<ConversationId,number>(),missionEvents=new MissionEvents(),eventCursors=new Map<ConversationId,number>();let stopped=false,dispatching=false;
   let playRun=withCancel(ctx),quiescing:Promise<void>|undefined,pauseFailed=false;
   const admitting=new Set<Promise<unknown>>();
   const playing=(epoch=live.playEpoch)=>!stopped&&!quiescing&&!pauseFailed&&live.playEnabled&&epoch===live.playEpoch&&live.state.session===session&&live.snapshot?.session_id===link;
   function requirePlay(epoch:number){if(!playing(epoch))throw Error('AI Commander is off or changing mode');return playRun.context;}
-  function customInstructions(key:keyof Settings){
-    const text=settings[key].instructions.trim();return text?`\n\nAdditional commander instructions:\n${text}`:'';
+  function customInstructions(key:Role){
+    const text=resolveProfile(settings,key).instructions.trim();return text?`\n\nAdditional commander instructions:\n${text}`:'';
   }
-  function role(key:keyof Settings,instructions:string,custom=true){
-    const p=settings[key],model=models.getModel(p.provider,p.model);
+  function role(key:Role,instructions:string,custom=true){
+    const p=resolveProfile(settings,key),model=models.getModel(p.provider,p.model);
     if(!model)throw Error(`Selected ${key} model unavailable: ${p.provider} / ${p.model}`);
     return roleAgent(settings,key,model.contextWindow,instructions+(custom?customInstructions(key):'')+missionOpening);
   }
@@ -154,7 +158,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     const members=formationMembers(fresh(),actor)??[actor];
     if(members.some(id=>ownerOf(all,id)!==owner))throw Error('Unit or native formation belongs to a different commander');
   }
-  const copyRoster=(items:Assignment[])=>items.map(({id,name,order,actors})=>({id,name,order,actors:[...actors]}));
+  const copyRoster=(items:Assignment[])=>items.map(({id,name,role:taskRole,order,actors})=>({id,name,role:assignmentRole({role:taskRole}),order,actors:[...actors]}));
   async function scope(id:ConversationId){const all=await current();const assignment=all.find(g=>g.id===id);if(!assignment&&id!==root.id)throw Error('Assignment ended');return {all,assignment,name:assignment?.name??'Theater'};}
   async function readScope(id:ConversationId){
     const epoch=live.playEpoch;requirePlay(epoch);
@@ -230,7 +234,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       if(duplicate){settleTurn(c.id);return receipt;}
       if(placement==='placed')placed();
       if(message?.replaces_submission!==undefined)record('agent_prompt_status','',{submission:message.replaces_submission,placement:'superseded',superseded_by:submitted.id},thread);
-      const config=settings[c.id===root.id?'theater':'subagents'];record('agent_prompt',text,{sender,submission:submitted.id,placement,...delivery,...(message?.senderId==='operator'?{player_message:true}:{}),model:config.model,effort:config.effort,
+      const assignedRole=roleFor(c.id),config=resolveProfile(settings,assignedRole);record('agent_prompt',text,{sender,submission:submitted.id,placement,...delivery,...(message?.senderId==='operator'?{player_message:true}:{}),role:assignedRole,model:config.model,effort:config.effort,
         ...(priority?{priority:'urgent'}:{}),...(details?.scheduled?{review_interval_wall_s:config.reviewIntervalSeconds}:{}),...(details?.triggers?{triggering_events:details.triggers}:{})},thread);
       void relayReply(c,thread,submitted,config.model,placement,epoch,placed,release);return receipt;
     }catch(e){release();settleTurn(c.id);throw e;}
@@ -247,7 +251,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     }),...storeObservations(s),recent_observed_takeoffs:takeoffReports(s),recent_observed_landings:landingReports(s),
       recent_unit_events:s.battlefield_events?.filter((e:Row)=>['own_unit_hit','own_unit_destroyed','waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed','attack_waypoint_triggered'].includes(e.kind))??null,
       battlefield_events_degraded:s.battlefield_events_degraded??false,
-       assignments:Object.fromEntries(all.map(({name,actors,order})=>[name,{actors,order}])),play_enabled:live.playEnabled,command_rate_limit:live.commandRateLimit,unconfirmed_orders:live.unconfirmedOrders()};
+       assignments:Object.fromEntries(all.map(g=>[g.name,{role:assignmentRole(g),actors:g.actors,order:g.order}])),play_enabled:live.playEnabled,command_rate_limit:live.commandRateLimit,unconfirmed_orders:live.unconfirmedOrders()};
   }
   const reads=new ReportReads<ConversationId>();
   async function outbound(id:ConversationId,context=ctx,all?:Assignment[]){
@@ -394,7 +398,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const readTools=defineExtension({name:'player-read',tools:[inspect,changes,inspectContact,fuelRange,lookupReference,
     ...(rangeAvailable?[engagementRange]:[]),...(lite?[]:[terrainMap])],hooks:[hook(GenerationTask,{
       // This extension is shared by every role, including analysis workers restored from an older recording.
-      beforeProviderRequest:({model,payload},api)=>applyModelCompatibility(model,payload,settings[api.conversationId===root.id?'theater':'subagents']),
+      beforeProviderRequest:({model,payload},api)=>applyModelCompatibility(model,payload,resolveProfile(settings,roleFor(api.conversationId))),
     })]});registry.install(readTools);
   const editFormation=defineTool({name:'formation',description:'Inspect or edit one native formation. inspect reads one member’s assigned station, or the leader’s whole formation, without changing orders or the report cursor. change_station edits an eligible ship follower using its reported bearing_frame: heading rotates with the leader; chart stays fixed on the map. reform uses the flight leader’s advertised pattern and spacing choices. native_receipt.formation_route_effects identifies observed removals. Check inspect for the new assignment and on_station. Use plan to maneuver temporarily, or act with return_to_station to return to an assigned station.',parameters:formationToolArgs,replay:'unsafe',execute:async(args,api)=>{
     validateFormationInput(args);
@@ -567,7 +571,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
               `recover-${api.taskId}`,'Recovery',w.epoch,{recover:true,triggers,placed:()=>{
                 if(!active())return;update.placed();eventCursors.set(id,latest);
                 if(clock.generation===generation)
-                  clock.schedule(id,wallSeconds(),settings[id===root.id?'theater':'subagents'].reviewIntervalSeconds,s.simulation_s,baseReviewInterval,all.length+1);
+                  clock.schedule(id,wallSeconds(),reviewInterval(roleFor(id)),s.simulation_s,rosterInterval(all),all.length+1);
               }});
             return true;
           },w.epoch);
@@ -577,11 +581,9 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       finally{if(watches.get(id)===w)watches.delete(id);}
     }
   })]});registry.install(requestHealth);
+  const analysisAgent=()=>({...role('theater',analysisPolicy,false),extensions:code?[readTools,code]:[readTools],tools:null,modelTools:null});
   const delegation=analysisJobs({
-    agent:()=>{
-      const profile=role('subagents',analysisPolicy,false);
-      return {...profile,extensions:code?[readTools,code]:[readTools],tools:null,modelTools:null};
-    },
+    agent:analysisAgent,
     active:async id=>(await requester(id))!==undefined,
     finished:id=>{cursors.delete(id);reads.forget(id);},
     launched:async(id,jobId,question)=>{const name=await requester(id);if(name)record('agent_tool','delegate_analysis',{job_id:jobId,question},name);},
@@ -595,36 +597,43 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   });if(!lite)registry.install(delegation);
   const taskTools=defineExtension({name:'task-control',tools:[giveBack]});if(!lite)registry.install(taskTools);
   const taskExtensions=[readTools,groupTools,taskTools,delegation,contextRecovery,requestHealth];
-  const assign=defineTool({name:'assign_task_group',description:'Create a task group with the full actors roster and one short order. For an existing group, actors replaces the full roster; order replaces the objective and limits. Omitted fields stay as they are. Added units transfer; removed units return to Theater. An empty roster ends the group. Existing native orders continue.',parameters:obj({name:str({pattern:'\\S'}),actors:opt(arr(actorId,{uniqueItems:true})),order:opt(str({pattern:'\\S'}))}),replay:'unsafe',execute:async(args,api)=>{
+  const assign=defineTool({name:'assign_task_group',description:'Create a task group with a full roster and one short order. For an existing group, actors replaces the full roster; order replaces the objective and limits. Omitted fields stay as they are. Added units transfer; removed units return to Theater. An empty roster ends the group. Existing native orders continue.',parameters:obj({name:str({pattern:'\\S'}),role:opt(oneOf(taskRoles,{description:'Commander specialty, fixed at creation. When omitted for a new group, defaults to submarine for an all-submarine roster or fleet otherwise.'})),actors:opt(arr(actorId,{uniqueItems:true})),order:opt(str({pattern:'\\S'}))}),replay:'unsafe',execute:async(args,api)=>{
     if(api.conversationId!==root.id||args.name==='Theater'||!args.name.trim())throw Error('Invalid assignment');
     const epoch=live.playEpoch,roster=args.actors===undefined?undefined:[...new Set(args.actors)],directive=args.order?.trim();
     if((roster===undefined&&directive===undefined)||directive==='')throw Error('Provide actors or a nonblank order');
-    const {before,after,target,opening,rosterChanged,orderChanged}=await withLease(async()=>{
+    const {before,after,target,prevRole,opening,rosterChanged,orderChanged}=await withLease(async()=>{
       const snap=fresh();if(roster?.some(id=>!snap.own_units.some((u:Row)=>u.actor_id===id)))throw Error('Only currently owned units can be assigned');
       const change=await root.commit(async tx=>{const state=await tx.doc(assignments,root.id);const before=copyRoster(state.items),prev=before.find(a=>a.name===args.name);
         if(!prev&&(roster===undefined||(roster.length>0&&directive===undefined)))throw Error('A new assignment requires a roster and an order');
+        if(prev&&args.role!==undefined&&args.role!==assignmentRole(prev))throw Error('Create a new task group to use a different commander role');
         const actors=roster??prev?.actors??[],order=directive??prev?.order??'';
         const rosterChanged=prev?prev.actors.length!==actors.length||actors.some(a=>!prev.actors.includes(a)):actors.length>0;
         const orderChanged=actors.length>0&&order!==prev?.order;
-        if(!rosterChanged&&!orderChanged)return {before,after:before,target:prev,first:false,rosterChanged,orderChanged};
+        const prevRole=prev&&assignmentRole(prev);
+        if(!rosterChanged&&!orderChanged)return {before,after:before,target:prev,prevRole,first:false,rosterChanged,orderChanged};
         const after=before.filter(g=>g!==prev).map(g=>({...g,actors:g.actors.filter(a=>!actors.includes(a))})).filter(g=>g.actors.length);
         requireWholeFormations(snap,actors.length?[...after,{id:prev?.id??-1,actors}]:after);
         const id=actors.length?(prev?.id??(await tx.createConversation({ownership:{kind:'ownerless'}})).id):undefined;
-        const target=id===undefined?undefined:{id,name:args.name,actors,order};
-        if(target&&!prev)await configure(tx,target.id,{...role('subagents',taskInstructions(target.name)),extensions:taskExtensions});
+        const taskRole=prevRole??args.role??(actors.length>0&&actors.every(id=>snap.own_units.find((u:Row)=>u.actor_id===id)?.kind===2)?'submarine':'fleet');
+        const target=id===undefined?undefined:{id,name:args.name,role:taskRole,actors,order};
+        if(target&&!prev)await configure(tx,target.id,{...role(taskRole,taskInstructions(target.name,taskRole)),extensions:taskExtensions});
         requirePlay(epoch);if(target)after.push(target);state.items=after;
-        return {before,after,target,first:!prev,rosterChanged,orderChanged};},requirePlay(epoch));
+        return {before,after,target,prevRole,first:!prev,rosterChanged,orderChanged};},requirePlay(epoch));
+      const g=change.target;
+      if(g&&change.first)conversationRoles.set(g.id,assignmentRole(g));
       if(change.rosterChanged)syncHandoffs(change.before,change.after);
-      const g=change.target;if(!g||!change.first||!playing(epoch))return {...change,opening:undefined};
+      if(!g||!change.first||!playing(epoch))return {...change,opening:undefined};
       const s=fresh(),report=prepareReport(g.id,s,change.after),latest=missionEvents.cursor,generation=clock.generation;
+      const interval=reviewInterval(assignmentRole(g));
       return {...change,opening:{packet:report.packet,placed:()=>{
         if(!playing(epoch))return;
         report.placed();eventCursors.set(g.id,latest);
-        if(clock.generation===generation)clock.schedule(g.id,wallSeconds(),settings.subagents.reviewIntervalSeconds,s.simulation_s,baseReviewInterval,change.after.length+1);
+        if(clock.generation===generation)clock.schedule(g.id,wallSeconds(),interval,s.simulation_s,rosterInterval(change.after),change.after.length+1);
       }}};
     },epoch);
-    const r={name:args.name,actors:target?.actors??[],order:target?.order,active:!!target,changed:rosterChanged||orderChanged};record('agent_tool','assign_task_group',r);
-    if(target&&r.changed)await notify(target,JSON.stringify({from:'Theater',assignment:{name:target.name,
+    const groupRole=target?assignmentRole(target):prevRole;
+    const r={name:args.name,...(groupRole?{role:groupRole}:{}),actors:target?.actors??[],order:target?.order,active:!!target,changed:rosterChanged||orderChanged};record('agent_tool','assign_task_group',r);
+    if(target&&r.changed)await notify(target,JSON.stringify({from:'Theater',assignment:{name:target.name,...(opening?{role:assignmentRole(target)}:{}),
       ...(rosterChanged?{actors:target.actors}:{}),...(orderChanged?{order:target.order}:{})},...opening?.packet}),`assign-${api.taskId}`,epoch,opening?.placed,orderChanged?target.order:undefined);
     await Promise.all(after.filter(g=>g.id!==target?.id&&g.actors.length!==before.find(b=>b.id===g.id)?.actors.length).map(g=>notify(g,JSON.stringify({from:'Theater',assignment:{name:g.name,actors:g.actors}}),`transfer-${api.taskId}-${g.id}`,epoch)));
     return result(r);
@@ -679,9 +688,14 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       // The briefing and custom text can both quote the opening marker. Match the frozen prefix once.
       const index=old?.indexOf(extra+openingMarker)??-1;
       if(old&&index>=0)missionOpening=old.slice(index+extra.length);
+      conversationRoles.set(root.id,'theater');
       await configure(tx,root.id,{...role('theater',theaterInstructions),extensions:theaterExtensions,modelTools:null});
-      for(const a of (await tx.doc(assignments,root.id)).items)
-        await configure(tx,a.id,{...role('subagents',taskInstructions(a.name)),extensions:taskExtensions,modelTools:null});
+      for(const a of (await tx.doc(assignments,root.id)).items){
+        const taskRole=assignmentRole(a);
+        conversationRoles.set(a.id,taskRole);
+        await configure(tx,a.id,{...role(taskRole,taskInstructions(a.name,taskRole)),extensions:taskExtensions,modelTools:null});
+      }
+      if(!lite)await restoreAnalysisWorkers(tx,analysisAgent());
     },ctx);
     publishOwnership(await current());
     missionEvents.observe(fresh(),live.playEnabled);
@@ -730,12 +744,12 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           if(ownerView===live.owners)return false;
           tickAgain=true;return true;
         };
-        const now=wallSeconds(),activeCount=roster.length+1,generation=clock.generation;
+        const now=wallSeconds(),activeCount=roster.length+1,baseReviewInterval=rosterInterval(roster),generation=clock.generation;
         let routineWinner:ConversationId|undefined,earliestDue=Infinity;
         for(const group of [undefined,...roster]){
           const id=group?.id??root.id,isTheater=!group;
           if(queuedWarnings.has(id)||inFlight.has(id)||(isTheater&&snap.simulation_s<theaterOpeningSimS))continue;
-          const interval=settings[isTheater?'theater':'subagents'].reviewIntervalSeconds;
+          const interval=reviewInterval(isTheater?'theater':assignmentRole(group));
           if(!clock.due(id,now,snap.simulation_s,interval))continue;
           const dueAt=clock.overdueAt(id);
           // With equal deadlines, Theater is first. Older work wins once already overdue.
@@ -745,7 +759,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         for(const group of [undefined,...roster]){
           if(rosterChanged())break;
           const id=group?.id??root.id,isTheater=!group;if(queuedWarnings.has(id))continue;
-          const name=group?.name??'Theater',interval=settings[isTheater?'theater':'subagents'].reviewIntervalSeconds;
+          const name=group?.name??'Theater',interval=reviewInterval(isTheater?'theater':assignmentRole(group));
           if(!playing(epoch)||live.compressionHeld)break;
           const s=fresh();if(s.simulation_rate<=0)break;
           const latest=missionEvents.cursor;
@@ -788,7 +802,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
               }});
             if(!playing(epoch))break;
             if(routine&&clock.generation===generation&&(receipt.placement==='placed'||receipt.placement==='queued'))
-              clock.consumeSlot(wallSeconds(),baseReviewInterval,activeCount);
+              clock.consumeSlot(wallSeconds());
           }catch{if(playing(epoch))record('agent_failure','Mission review deferred',undefined,name);}
         }
       }finally{
@@ -816,7 +830,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       for(const {c,thread,submitted,placed} of resumed){
         if(placed)record('agent_prompt_status','',{submission:submitted.id,placement:'placed'},thread);
         inFlight.set(c.id,(inFlight.get(c.id)??0)+1);
-        void relayReply(c,thread,submitted,settings[c.id===root.id?'theater':'subagents'].model,placed?'placed':'queued',openingEpoch);
+        void relayReply(c,thread,submitted,resolveProfile(settings,roleFor(c.id)).model,placed?'placed':'queued',openingEpoch);
       }
       harness.resume();
     }

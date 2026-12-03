@@ -73,7 +73,7 @@ test('intact formation receives native waypoint plans and separate immediate act
     surface_weapons:{known:true,remaining_request_budget:4,entries:[{weapon_id:'weapon-1',available_rounds:4,accepts_point:true}]}});
   const snapshot={session_id:'link',scene_generation:1,execution_profile_id:'fixture-profile',snapshot_sequence:1,simulation_s:12,simulation_rate:1,contacts:[],own_units:members.map(unit)};
   await bridge.observation(snapshot);
-  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(p=>({id:p.model,reasoning:true}))});models.setProvider(fake.provider);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(p=>({id:p.model,reasoning:true}))});models.setProvider(fake.provider);
   const tool=(name:string,args:Parameters<typeof fauxToolCall>[1])=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
   const roleInputs=new Map<string,{instructions:string;tools:string[]}>();
   let theaterCalls=0,taskCalls=-1,partialRejected=false,followerCeaseFireRejected=false,landReceipt:Row|undefined,attackError='';
@@ -152,7 +152,7 @@ test('intact formation receives native waypoint plans and separate immediate act
       assert.ok(tools.includes('plan')&&tools.includes('act'));
       assert.ok(!tools.includes('plan_waypoints')&&!tools.includes('take_action'));
     }
-    const theaterInstructions=roleInputs.get(defaults.theater.model)!.instructions,taskInstructions=roleInputs.get(defaults.subagents.model)!.instructions;
+    const theaterInstructions=roleInputs.get(defaults.theater.model)!.instructions,taskInstructions=roleInputs.get(defaults.fleet.model)!.instructions;
     assert.match(taskInstructions,/with plan\..*queue the approach, target-bound attack leg, and exit together.*Use act for immediate orders\./);
     assert.doesNotMatch(theaterInstructions,/queue the approach, target-bound attack leg, and exit together/);
     const reported=live.chat.find(r=>r.thread==='Surface'&&r.text==='read_report')?.data?.result.own_units;

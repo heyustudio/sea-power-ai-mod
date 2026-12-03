@@ -66,6 +66,15 @@ test('assignment messages use the unit names recorded in their own scene',async(
   assert.deepEqual(cropped.marks[0].message?.assignmentUnits,['Tarbox 3-1','unrecorded']);
 });
 
+test('replay feed roles come from recorded evidence and distinguish reused group names',async()=>{
+  const prompt={event:'agent_prompt',thread:'Screen',text:'Report status.',simulation_s:12,data:{role:'strike'}};
+  const assignment={event:'agent_tool',thread:'Theater',text:'assign_task_group',simulation_s:18,data:{name:'Screen',active:true,role:'fleet'}};
+  const rows=[{...prompt,thread:'Submarine Patrol',data:{}},prompt,
+    {...assignment,simulation_s:17,data:{...assignment.data,active:false,role:'strike'}},assignment];
+  const {marks}=await indexTrace(new Blob(rows.map(row=>JSON.stringify(row)+'\n')));
+  assert.deepEqual(marks.map(mark=>mark.taskRole),[undefined,{name:'Screen',role:'strike'},undefined,{name:'Screen',role:'fleet'}]);
+});
+
 test('replay seeks prompt placement by session, thread and submission without changing the original row',async t=>{
   const prompt={event:'agent_prompt',session:'match-a',thread:'Theater',text:'Inspect the harbor.',simulation_s:12,data:{submission:7,sender:'Operator',placement:'queued'}};
   const update={...prompt,event:'agent_prompt_status',text:'',data:{submission:7,placement:'placed'}};

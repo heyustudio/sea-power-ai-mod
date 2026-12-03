@@ -1,8 +1,19 @@
 import type {Row} from './replay.ts';
+import type {TaskRole} from './settings.ts';
 
 export type MessageMode='queue'|'steer';
 export type PromptPlacement='queued'|'placed'|'not placed'|'superseded';
 export type ChatLine={event:'agent_prompt'|'agent_prompt_status'|'agent_tool'|'agent_partial'|'agent_reply'|'agent_failure'|'agent_status';thread:string;session:string;simulation_s:number;text:string;data?:Row;feed_id?:string};
+export type FeedTaskRole={name:string;role:TaskRole};
+
+/** Use the recorded assignment or prompt metadata; names are only labels. */
+export function feedTaskRole(row:Row):FeedTaskRole|undefined{
+  const role=row.data?.role;
+  if(role!=='fleet'&&role!=='strike'&&role!=='submarine')return;
+  const name=row.event==='agent_prompt'?row.thread:
+    row.event==='agent_tool'&&row.text==='assign_task_group'&&row.data.active===true?row.data.name:undefined;
+  if(typeof name==='string'&&name.trim()&&name!=='Theater')return {name,role};
+}
 const chatActorLabel=(name:string)=>name==='Operator'?'Player':name;
 export type ChatAddress={sender:string;recipient:string};
 export const addressTitle=({sender,recipient}:ChatAddress)=>`${sender} → ${recipient}`;

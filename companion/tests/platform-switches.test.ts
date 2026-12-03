@@ -20,7 +20,7 @@ test(`assigned ${spec.id} rechecks the fitted choice and observes both changes a
         unit(actor,[{setting_id:'sensor-0',label:'Sensor',value:'on',choices:['on','off']},...(seq===2?[]:[setting(seq===6?spec.after:spec.before,seq===3?[second]:spec.choices)])]),
         unit(other,[setting(spec.before,spec.choices)])]});
     await bridge.observation(frame(1));live.playEnabled=true;
-    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     const set=(state:string,actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:spec.tool,...(spec.id==='snorkel'?{action:state}:{state})}});
     let parents=0,child=0;const refused:string[]=[];

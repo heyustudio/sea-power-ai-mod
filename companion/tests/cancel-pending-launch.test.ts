@@ -24,7 +24,7 @@ test('Theater cancels an exact pending launch or Force Recovers one eligible air
         {actor_id:other,kind:1,tactical_state:{native_actions:['cancel_launch'],flight_deck:{owned_pending:[request('other-deck-id')],force_recoverable_aircraft:[otherAircraft]}}},
         {actor_id:grounded,kind:3},{actor_id:otherAircraft,kind:3}]};}
     await bridge.observation(frame(1));live.playEnabled=true;
-    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'}),read=()=>call('read_report',{});
     const cancel=(id:string)=>call('flight_deck',{actor_id:deck,link_id:link,action:{op:'cancel_launch',launch_id:id}});
     const recover=(id:string)=>call('flight_deck',{actor_id:deck,link_id:link,action:{op:'cancel_launch',aircraft_actor_id:id}});

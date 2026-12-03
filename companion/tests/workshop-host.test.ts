@@ -68,7 +68,7 @@ test('Workshop: replay-only startup, native and browser controls, private origin
   assert.equal(state.profiles.length,1);assert.equal(state.profiles[0].name,'Default');assert.equal(state.assigned.player,state.assigned.opponent);
   assert.equal(state.readiness.player,'ready');assert.equal(state.player,false);assert.equal(state.opponent,false);
   const role={...defaults.theater,provider,model:'fixture',effort:'default'};
-  const profile={id:crypto.randomUUID(),name:'Fixture',settings:{theater:role,subagents:role}};
+  const profile={id:crypto.randomUUID(),name:'Fixture',settings:{theater:role,fleet:role,strike:{inheritFleet:true as const,instructions:''},submarine:{inheritFleet:true as const,instructions:''}}};
   await post('/api/commanders',{revision:state.revision,profile,side:'opponent'});
   do{state=await next();}while(state.assigned.opponent!==profile.id);
   send({action:'opponent',enabled:true});assert.equal((await next()).opponent,true);

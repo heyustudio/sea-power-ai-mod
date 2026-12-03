@@ -4,7 +4,7 @@ import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {profileLibrary} from '../host/profile-library.ts';
 import {freezeProfiles} from '../host/match-files.ts';
-import {assignedProfile as assigned,defaults,findProfile,nextMatchSettings,sameSettings,type Library,type CommanderSide,type NamedProfile} from '../shared/settings.ts';
+import {assignedProfile as assigned,defaults,findProfile,nextMatchSettings,readiness,resolveProfile,sameSettings,type Library,type CommanderSide,type NamedProfile} from '../shared/settings.ts';
 import {suggestModel} from '../shared/default-profile.ts';
 function assignedProfile(l:Library,s:CommanderSide){const p=assigned(l,s);assert.ok(p);return p;}
 
@@ -22,14 +22,21 @@ test('starter choice ranks stable families then falls back to an available chat 
 
 test('migrate single-team and per-side files; preserve unavailable choices, assign independently, freeze per match',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'commander-library-'));t.after(()=>rm(dir,{recursive:true,force:true}));
-  const path=join(dir,'profiles.json'),old={theater:{model:'retired',effort:'high',context:'standard'},subagents:defaults.subagents};
+  const path=join(dir,'profiles.json'),old={theater:{model:'retired',effort:'high',context:'standard'},subagents:{...defaults.fleet,instructions:'Keep it short.'}};
   await writeFile(path,JSON.stringify(old));let store=await profileLibrary(dir);
   assert.deepEqual(assignedProfile(store.value,'player').settings,assignedProfile(store.value,'opponent').settings);
   assert.equal(assignedProfile(store.value,'player').settings.theater.provider,'github-copilot');
-  await writeFile(path,JSON.stringify({player:defaults,opponent:old}));store=await profileLibrary(dir);
+  assert.deepEqual(assignedProfile(store.value,'player').settings.strike,{inheritFleet:true,instructions:'Keep it short.'});
+  assert.deepEqual(assignedProfile(store.value,'player').settings.submarine,{inheritFleet:true,instructions:'Keep it short.'});
+  await writeFile(path,JSON.stringify({player:{theater:defaults.theater,subagents:defaults.fleet},opponent:old}));store=await profileLibrary(dir);
   assert.equal(assignedProfile(store.value,'opponent').settings.theater.model,'retired');
   assert.equal(assignedProfile(store.value,'opponent').settings.theater.reviewIntervalSeconds,300);
-  const profile={id:crypto.randomUUID(),name:'Mixed team',settings:{theater:defaults.theater,subagents:{...defaults.subagents,provider:'azure',instructions:'Use short reports.'}}};
+  const profile:NamedProfile={id:crypto.randomUUID(),name:'Mixed team',settings:{
+    theater:defaults.theater,
+    fleet:{...defaults.fleet,provider:'azure',instructions:'Use short reports.'},
+    strike:{...defaults.fleet,provider:'azure',model:'gpt-6.2-sol',reviewIntervalSeconds:90,instructions:'Sync TOT.'},
+    submarine:{inheritFleet:true,instructions:'Stay below layer.'},
+  }};
   await store.change({revision:0,profile});assert.equal(assignedProfile(store.value,'player').name,'Imported Player');
   for(const side of ['player','opponent'] as const)await store.change({revision:store.value.revision,id:profile.id,side});
   const frozen=freezeProfiles(dir,'running',assignedProfile(store.value,'player').settings);
@@ -62,24 +69,38 @@ test('apply a custom profile to both sides atomically; deleting it replaces only
   assert.equal(findProfile(persisted,profile.id),undefined);
 });
 
-test('versioned profiles load without their retired context preference and save in the current shape',async t=>{
+test('version 2 profiles migrate cleanly to version 3 without retired context and preserve specialty inheritance',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'commander-profile-context-'));t.after(()=>rm(dir,{recursive:true,force:true}));
   const path=join(dir,'profiles.json'),profile={id:crypto.randomUUID(),name:'Existing team',settings:defaults};
   const saved={version:2,revision:7,assigned:{player:profile.id,opponent:profile.id},profiles:[{...profile,settings:{
-    theater:{...defaults.theater,context:'standard'},subagents:{...defaults.subagents,context:'long'},
+    theater:{...defaults.theater,context:'standard'},subagents:{...defaults.fleet,context:'long'},
   }}],lite:{player:true,opponent:false}};
   await writeFile(path,JSON.stringify(saved));
   const store=await profileLibrary(dir);
   assert.equal(store.warning,undefined);
-  assert.deepEqual(store.value,{...saved,profiles:[profile]});
+  assert.deepEqual(store.value,{...saved,version:3,profiles:[profile]});
   assert.equal(await readFile(path,'utf8'),JSON.stringify(saved));
-  await store.change({revision:7,profile:{...saved.profiles[0],name:'Renamed team'}});
-  assert.deepEqual(JSON.parse(await readFile(path,'utf8')),{...saved,revision:8,profiles:[{...profile,name:'Renamed team'}]});
-  const configured:NamedProfile={...profile,settings:{...defaults,theater:{...defaults.theater,model:'gemini-4-neon',maxOutputTokens:8192,toolSchema:'original'}}};
+  await store.change({revision:7,profile:{...profile,name:'Renamed team'}});
+  assert.deepEqual(JSON.parse(await readFile(path,'utf8')),{...saved,version:3,revision:8,profiles:[{...profile,name:'Renamed team'}]});
+  const configured:NamedProfile={...profile,settings:{...defaults,
+    theater:{...defaults.theater,model:'gemini-4-neon',maxOutputTokens:8192,toolSchema:'original'},
+    strike:{inheritFleet:true,instructions:'Coordinate SEAD first.'},
+    submarine:{...defaults.fleet,model:'gpt-6.2-sol',reviewIntervalSeconds:180,instructions:'Prefer below_layer.'},
+  }};
   await store.change({revision:8,profile:configured});
   const reloaded=(await profileLibrary(dir)).value;
   assert.deepEqual(assignedProfile(reloaded,'player'),configured);
+  assert.equal(resolveProfile(configured.settings,'strike').model,defaults.fleet.model);
+  assert.equal(resolveProfile(configured.settings,'strike').instructions,'Coordinate SEAD first.');
+  assert.equal(resolveProfile(configured.settings,'submarine').model,'gpt-6.2-sol');
+  assert.equal(resolveProfile(configured.settings,'submarine').reviewIntervalSeconds,180);
   assert.ok(!sameSettings(configured.settings,{...configured.settings,theater:{...configured.settings.theater,toolSchema:'typed'}}));
+  assert.ok(!sameSettings(configured.settings,{...configured.settings,strike:{inheritFleet:true,instructions:'Different.'}}));
+  const catalog=[{id:'github-copilot',name:'GitHub Copilot',configured:true,methods:[],dynamic:false,models:[
+    {id:'gemini-4-neon',name:'Neon',efforts:['default','medium']},{id:'gpt-6.1-terra',name:'Terra',efforts:['default','medium']},
+  ]}];
+  assert.equal(readiness(configured.settings,catalog),'model','custom unavailable submarine model is caught by readiness');
+  assert.equal(readiness({...configured.settings,submarine:{inheritFleet:true,instructions:'Prefer below_layer.'}},catalog),'ready');
   freezeProfiles(dir,'compatibility',nextMatchSettings(reloaded,'player'));
   assert.deepEqual(freezeProfiles(dir,'compatibility',defaults),{...configured.settings,lite:true});
 });

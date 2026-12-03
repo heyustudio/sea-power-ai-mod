@@ -17,7 +17,7 @@ test('a resolved encyclopedia lookup crosses its own wire path and leaves comman
   let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
   try{
     await bridge.observation({execution_profile_id:'fixture-profile',session_id:'link',scene_generation:1,simulation_s:12,simulation_rate:1,snapshot_sequence:12,own_units:[{actor_id:'A'}],contacts:[]});live.playEnabled=true;
-    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     let parent=0,child=0;
     fake.setResponses(Array.from({length:10},()=>async(_,__,___,model)=>{
@@ -58,7 +58,7 @@ for(const lite of [false,true])test(`${lite?'Lite':'Full'} commander can read co
     const snapshot={execution_profile_id:'fixture-profile',session_id:'link',scene_generation:1,simulation_s:12,simulation_rate:1,snapshot_sequence:12,
       own_units:[{actor_id:'A',kind:3,tactical_state:{fuel_range:{basis:'recovery_margin',estimate_nmi:25}}}],contacts:[{track_id:'track-7001'}]};
     await bridge.observation(snapshot);live.playEnabled=true;
-    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const args={actor_id:'A',weapon_id:'weapon-2',track_id:'track-7001'};
     fake.setResponses([fauxAssistantMessage([
       fauxToolCall('contact_info',{track_id:'track-7001'}),

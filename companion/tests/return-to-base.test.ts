@@ -38,7 +38,7 @@ test('delegated aircraft requests stock recovery once and observes its own landi
         {actor_id:sibling,kind:4,tactical_state:{native_actions:['return_to_base']}},
         {actor_id:'base',kind:5,tactical_state:{flight_deck:{landing_in_progress:true}}}]});
     await bridge.observation(frame(1,true));live.playEnabled=true;
-    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     let parents=0,child=0;const refused:string[]=[];
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     const recover=(id:string)=>call('act',{actor_id:id,link_id:link,action:{op:'return_to_base'}});const read=()=>call('read_report',{});

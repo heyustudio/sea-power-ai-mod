@@ -15,7 +15,7 @@ test('assigned radar roles recheck the selected choice and observe role power se
         row(air,seq>=5?'on':'mixed',seq===2?['off']:both),row(surface,seq>=6?'off':'on'),row('sensor-group-optics','on')]}},
         {actor_id:other,kind:1,platform_controls:{settings:[row(air,'off')]}}]});
     await bridge.observation(frame(1));live.playEnabled=true;
-    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     const set=(role:string,state:string,actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:'set_radar_role',role,state}});
     let parents=0,child=0;const refused:string[]=[];

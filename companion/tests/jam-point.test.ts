@@ -16,7 +16,7 @@ test('assigned jam_point rechecks can_jam and cancels the bridge-owned jam on th
       mission_areas:{known:true,reason_code:'native_side_area_centers',entries:[{area_id:area.area_id,label:'Survey',moving:true,completed:false,center:center(seq)}]},
       contacts:[{track_id:'track-1',location_kind:2,bearing_from_actor_id:actor,bearing_deg:90}]});
     await bridge.observation(frame(1));live.playEnabled=true;
-    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     const request=(destination:Row,actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:'jam_point',destination}});
     const cancel=(actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:'cancel_action',action:'jam'}});

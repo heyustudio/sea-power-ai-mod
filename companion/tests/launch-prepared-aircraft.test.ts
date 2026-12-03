@@ -17,7 +17,7 @@ test('Theater authorizes one exact ready group; a later takeoff names the deck a
     const frame=(seq:number,groups:Row[],events:Row[]=[])=>({schema_version:1,session_id:link,scene_generation:1,objective_generation:1,execution_profile_id:'fixture-profile',
       simulation_s:seq,snapshot_sequence:seq,simulation_rate:1,contacts:[],battlefield_events:events,own_units:[host(deck,groups),host(other,[group(otherId,'ready')]),...(seq>=4?[{actor_id:'survey-plane',kind:3}]:[])]});
     await bridge.observation(frame(1,[group(id,'ready')]));live.playEnabled=true;
-    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     let step=0;const refused:string[]=[];
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     const authorize=(actor_id=deck,launch_id=id)=>call('flight_deck',{actor_id,link_id:link,action:{op:'authorize_launch',launch_id}});const read=()=>call('read_report',{});

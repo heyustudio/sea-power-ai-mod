@@ -23,7 +23,7 @@ for(const side of ['player','opponent'] as const)test(`Lite ${side} loads only i
       mission_briefing:{initial_orders_chunks:['Survey at noon.'],text_chunks:['Dockside briefing.']},mission_reports:reports};
     live.emit('snapshot',live.snapshot);
   };frame(1,[]);
-  const settings={...defaults,lite:true,theater:{...defaults.theater,instructions:'Name the pier.'},subagents:{...defaults.subagents,provider:'not-configured'}};
+  const settings={...defaults,lite:true,theater:{...defaults.theater,instructions:'Name the pier.'},fleet:{...defaults.fleet,provider:'not-configured'}};
   const models=createModels(),fake=fauxProvider({models:[{id:settings.theater.model,reasoning:true}]});models.setProvider(fake.provider);
   await checkTeam(models,settings,side,new AbortController().signal);
   let start!:()=>void,release!:()=>void;const started=new Promise<void>(r=>start=r),hold=new Promise<void>(r=>release=r);

@@ -20,7 +20,7 @@ test(`assigned ${spec.tool}: capability rechecked, receipt and observed setting 
         {actor_id:actor,kind:spec.kind,...surfaceDoctrine(seq),tactical_state:seq===2?{native_actions:[]}:{native_actions:[spec.tool],[spec.field]:seq===6?spec.observations[1]:seq===5?spec.observations[0]:spec.initial}},
         {actor_id:other,kind:spec.tool==='set_doctrine'?5:spec.kind,...surfaceDoctrine(1),tactical_state:{native_actions:[spec.tool],[spec.field]:spec.initial}}]});
     await bridge.observation(frame(1));live.playEnabled=true;
-    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     const select=(value:string,actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:spec.tool,[spec.arg]:value}});
     const refusals:string[]=[];let parent=0,child=0;

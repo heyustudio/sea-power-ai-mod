@@ -6,7 +6,8 @@ type Entry={nextWall:number;lastSim?:number};
 /** Monotonic wall-time scheduler with staggered slots and a simulated-time progress floor. */
 export class ReviewClock {
   private entries=new Map<number,Entry>();
-  private nextSlotWall?:number;
+  private firstEligibleWall?:number;
+  private lastDispatchWall?:number;
   private resetCount=0;
   private readonly phaseFraction:number;
 
@@ -25,7 +26,6 @@ export class ReviewClock {
   }
 
   due(id:number,now:number,simS:number,interval:number){
-    if(this.nextSlotWall!==undefined&&now<this.nextSlotWall)return false;
     const entry=this.entries.get(id);
     if(!entry)return true;
     if(now<entry.nextWall)return false;
@@ -41,12 +41,14 @@ export class ReviewClock {
 
   /** Start the phase when there is eligible routine work, not while the opening or pause blocks it. */
   slotReady(now:number,baseInterval:number,activeCount:number){
-    this.nextSlotWall??=now+this.gap(baseInterval,activeCount)*this.phaseFraction;
-    return now>=this.nextSlotWall;
+    const spacing=this.gap(baseInterval,activeCount);
+    if(this.lastDispatchWall!==undefined)return now>=this.lastDispatchWall+spacing;
+    this.firstEligibleWall??=now;
+    return now>=this.firstEligibleWall+spacing*this.phaseFraction;
   }
 
-  consumeSlot(now:number,baseInterval:number,activeCount:number){
-    this.nextSlotWall=now+this.gap(baseInterval,activeCount);
+  consumeSlot(now:number){
+    this.lastDispatchWall=now;
   }
 
   /** Schedule the next routine review after the conversation receives a battlefield report. */
@@ -67,7 +69,8 @@ export class ReviewClock {
 
   reset(){
     this.entries.clear();
-    this.nextSlotWall=undefined;
+    this.firstEligibleWall=undefined;
+    this.lastDispatchWall=undefined;
     this.resetCount++;
   }
 

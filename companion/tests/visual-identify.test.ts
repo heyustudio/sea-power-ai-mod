@@ -19,7 +19,7 @@ test('assigned visual identification rechecks the plot fix, observes identificat
         {location_kind:0,bearing_sector:{origin_estimate:point,bearing_true_deg:40,half_width_deg:6,display_range_nmi:12}}:
         {location_kind:1,position_estimate:point})},{track_id:seq===1?gone:'track-3',affiliation:0,location_kind:1,position_estimate:point}]});
     await bridge.observation(frame(1));live.playEnabled=true;
-    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     const identify=(track_id:string,actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:'visual_identify',track_id}});
     const cancel=(actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:'cancel_action',action:'visual_identify'}});

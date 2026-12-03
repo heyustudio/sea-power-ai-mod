@@ -20,7 +20,7 @@ for(const spec of [
         simulation_s:seq,snapshot_sequence:seq,simulation_rate:1,contacts:[],own_units:[{actor_id:actor,kind:spec.kind,tactical_state:{height_m:height,native_actions:[spec.action],vertical_presets:seq===1?[spec.withdrawn,spec.valid]:[spec.valid]}},
           {actor_id:'other-unit',kind:spec.kind,tactical_state:{native_actions:[spec.action],vertical_presets:[spec.withdrawn]}}]};}
       await bridge.observation(frame(1,spec.before));live.playEnabled=true;
-      const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+      const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
       const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
       const preset=(id:string)=>call('act',{actor_id:actor,link_id:link,action:{op:'set_vertical_preset',action:spec.action,preset_id:id}});
       let child=0,root=0;let rejected=false;

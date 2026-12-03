@@ -17,7 +17,7 @@ test('assigned sensor power uses the exact group or device choice and observes c
         {...row('sensor-3','Towed system','stowed',['deploy','retract']),powered:false},row('radar-air-search','Radar role','on'),row('emcon','Emission control','off')]}},
         {actor_id:other,kind:5,platform_controls:{settings:[row(group,'Optics','off'),row('sensor-9','Peer device','off')]}}]});
     await bridge.observation(frame(1));live.playEnabled=true;
-    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     const set=(setting_id:string,state:string,actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:'set_sensor_power',setting_id,state}});
     let parents=0,child=0;const refused:string[]=[];

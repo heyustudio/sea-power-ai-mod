@@ -39,11 +39,11 @@ test('a timeout places one fresh review with a queued directive; other roles and
   const frame=(seq:number,rate=1,events:Row[]=[])=>{live.snapshot={session_id:'link',scene_generation:1,snapshot_sequence:seq,simulation_s:seq,simulation_rate:rate,contacts:[],
     own_units:[{actor_id:'A',speed:{availability:2},owned_tasks:[{task_id:'existing',kind:1}]},...(seq===1?[{actor_id:'B'}]:[])],battlefield_events:events};live.emit('snapshot',live.snapshot);};frame(1);
   const sends:string[]=[];live.setUnitSpeed=async(_,id)=>{sends.push(id);return {stage:8};};live.unconfirmedOrders=()=>[{command_id:'already-sent',outcome:'unknown'}];
-  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model}))});models.setProvider(fake.provider);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model}))});models.setProvider(fake.provider);
   let release!:()=>void,begin!:()=>void;const hold=new Promise<void>(r=>release=r),started=new Promise<void>(r=>begin=r);
   let step=0,taskCalls=0;const recoveries:Row[]=[],instructions:string[]=[];
   fake.setResponses(Array.from({length:16},()=>async(context,_,__,model)=>{
-    if(model.id===defaults.subagents.model){taskCalls++;return fauxAssistantMessage('Survey current.');}
+    if(model.id===defaults.fleet.model){taskCalls++;return fauxAssistantMessage('Survey current.');}
     switch(step++){
       case 0:return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'Survey',actors:['B'],order:'Record water level.'}),{stopReason:'toolUse'});
       case 1:return fauxAssistantMessage(fauxToolCall('act',{actor_id:'A',link_id:'link',action:{op:'set_unit_speed',speed_knots:8}}),{stopReason:'toolUse'});

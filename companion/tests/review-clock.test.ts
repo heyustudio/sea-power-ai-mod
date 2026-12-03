@@ -18,12 +18,12 @@ test('ReviewClock staggers co-created groups, separates opposing phase, and enfo
   assert.equal(red.slotReady(9,120,1),false);
   assert.equal(red.slotReady(10,120,1),true);
   assert.equal(blue.schedule(1,0,300,30,120,1),300);
-  blue.consumeSlot(0,120,1);
+  blue.consumeSlot(0);
   const blueTasks=[2,3,4,5].map((id,i)=>blue.schedule(id,0,120,30,120,i+2));
   assert.deepEqual(blueTasks,[120,140,160,180]);
 
   assert.equal(red.schedule(1,10,300,30,120,1),310);
-  red.consumeSlot(10,120,1);
+  red.consumeSlot(10);
   const redTasks=[2,3,4].map((id,i)=>red.schedule(id,10,120,30,120,i+2));
   assert.deepEqual(redTasks,[130,150,170]);
 
@@ -33,10 +33,11 @@ test('ReviewClock staggers co-created groups, separates opposing phase, and enfo
   assert.equal(blue.due(2,120,60,120),true);
   // Consuming the slot paces the next group even if wall jumped past both.
   blue.schedule(2,145,120,200,120,5);
-  blue.consumeSlot(145,120,5);
-  assert.equal(blue.due(3,145,200,120),false);
-  assert.equal(blue.due(3,164,200,120),false);
-  assert.equal(blue.due(3,165,200,120),true);
+  blue.consumeSlot(145);
+  assert.equal(blue.due(3,145,200,120),true);
+  assert.equal(blue.slotReady(145,120,5),false);
+  assert.equal(blue.slotReady(164,120,5),false);
+  assert.equal(blue.slotReady(165,120,5),true);
 
   // Reset allows immediate catch-up without simulated-time floor, paced one per slot.
   blue.reset();
@@ -46,9 +47,10 @@ test('ReviewClock staggers co-created groups, separates opposing phase, and enfo
   assert.equal(red.slotReady(510,120,5),true);
   assert.equal(blue.due(1,500,200,300),true);
   blue.schedule(1,500,300,200,120,5);
-  blue.consumeSlot(500,120,5);
-  assert.equal(blue.due(2,500,200,120),false);
-  assert.equal(blue.due(2,520,200,120),true);
+  blue.consumeSlot(500);
+  assert.equal(blue.slotReady(500,120,5),false);
+  assert.equal(blue.slotReady(502,10,5),true,'a newly active short-interval role need not wait for the old gap');
+  assert.equal(blue.slotReady(520,120,5),true);
 });
 
 test('simultaneous opening tasks stagger routine reviews, defer during slow sim, and reset timers after full-report event turns',{timeout:10000},async()=>{
@@ -59,7 +61,7 @@ test('simultaneous opening tasks stagger routine reviews, defer during slow sim,
       own_units:[{actor_id:'A'},{actor_id:'B'},{actor_id:'C'}],battlefield_events};
     live.emit('snapshot',live.snapshot);
   };advance(10);
-  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
   let openingStep=0;
   fake.setResponses(Array.from({length:20},()=>(_,__,___,model)=>{
     if(model.id===defaults.theater.model&&openingStep<3){
@@ -72,7 +74,9 @@ test('simultaneous opening tasks stagger routine reviews, defer during slow sim,
     const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`No reply from ${thread}`));},4000);
     function listen(l:ChatLine){if(l.thread===thread&&l.event==='agent_reply'){clearTimeout(timer);live.off('chat',listen);ok();}}live.on('chat',listen);
   });
-  let wall=0;const theater=await openTheater(live,dir,models,defaults,session,()=>wall);try{
+  // An unused specialty's interval must not narrow the slots for these three Fleet groups.
+  const settings={...defaults,strike:{...defaults.fleet,reviewIntervalSeconds:1}};
+  let wall=0;const theater=await openTheater(live,dir,models,settings,session,()=>wall);try{
     live.playEnabled=true;
     const opened=Promise.all([nextReply('Theater'),nextReply('Alpha'),nextReply('Bravo'),nextReply('Charlie')]);
     advance(30);await opened;

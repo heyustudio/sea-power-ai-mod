@@ -184,12 +184,20 @@ test('an unfamiliar endpoint automatically assigns a chat model to both sides an
     assert.equal(saved.status,200);const {provider}=await saved.json();
     const created=(await (await fetch(origin+'/api/commanders')).json()).library;
     assert.equal(created.profiles.length,1);const profile=created.profiles[0];
-    for(const role of ['theater','subagents']){
+    for(const role of ['theater','fleet']){
       assert.equal(profile.settings[role].provider,provider);assert.equal(profile.settings[role].model,'local-instruct');
       assert.equal(profile.settings[role].effort,'default');
     }
+    assert.deepEqual(profile.settings.strike,{inheritFleet:true,instructions:''});
+    assert.deepEqual(profile.settings.submarine,{inheritFleet:true,instructions:''});
     assert.deepEqual(created.assigned,{player:profile.id,opponent:profile.id});
-    const edit={...profile,name:'My team'};await post(origin,'/api/commanders',{revision:created.revision,profile:edit});
+    const edit={...profile,name:'My team',settings:structuredClone(profile.settings)};
+    for(const role of Object.values(edit.settings) as Row[])role.instructions='界'.repeat(4000);
+    // Clients may serialize non-ASCII instructions as six-byte JSON escapes.
+    const body=JSON.stringify({revision:created.revision,profile:edit}).replaceAll('界','\\u754c');
+    assert.ok(Buffer.byteLength(body)>65536);
+    const save=await fetch(origin+'/api/commanders',{method:'POST',headers:{origin,'Content-Type':'application/json'},body});
+    assert.equal(save.status,200);
     const reloaded=await post(origin,'/api/providers',{action:'save_endpoint',provider,url:`http://127.0.0.1:${addr.port}`,contextWindow:32000,reasoning:'server'});
     assert.equal(reloaded.status,200);assert.deepEqual((await (await fetch(origin+'/api/commanders')).json()).library.profiles,[edit]);
     const removed=await post(origin,'/api/providers',{action:'clear_provider',provider});assert.equal(removed.status,200);assert.deepEqual(await removed.json(),{configured:false});

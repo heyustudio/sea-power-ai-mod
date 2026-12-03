@@ -10,7 +10,7 @@ import {fixtureBridge} from './fixture-bridge.ts';
 test('both Theaters can use identical actor handles without sharing orders, reports or memory',{timeout:8000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-two-theaters-'));await mkdir(join(dir,'matches'));
   const blue=new LiveSession(dir,dir),red=new LiveSession(dir,dir,()=>blue.presentationDirectory);
-  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
   const calls:string[]=[];
   fake.setResponses(Array.from({length:8},()=>context=>{
     calls.push(JSON.stringify(context.messages.filter(m=>m.role==='system')));
@@ -49,7 +49,7 @@ test('a delegated Pi group inherits a native route and sees all units without ga
   ]};
   live.playEnabled=true;
   const writes:string[]=[];live.setUnitSpeed=async(_,actor)=>{writes.push(actor);return {stage:8};};live.issueMovement=async()=>{writes.push('route-order');return {stage:8};};
-  const models=createModels(),faux=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(faux.provider);
+  const models=createModels(),faux=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(faux.provider);
   const calls=(name:string,args:Parameters<typeof fauxToolCall>[1])=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
   const unit={actor_id:'A',link_id:'wire-current'};
   const speed=(speed_knots:number,address=unit)=>calls('act',{...address,action:{op:'set_unit_speed',speed_knots}});
@@ -91,22 +91,22 @@ test('a delegated Pi group inherits a native route and sees all units without ga
       assert.ok(!instructions.includes('A later preview.')&&!instructions.includes('Changed preview.'));
       assert.match(instructions,/Use delegate_analysis for route planning and timing estimates that benefit from calculation\./);
       assert.match(instructions,/Use contact_info when identification matters\./);
-      assert.match(instructions,/Order close visual identification only when the risk is acceptable\. Otherwise rely on attack force's own sensors to identify and engage in the same run\./);
       assert.match(instructions,/clearly fast \(>500 kts\) alone or moving in formation at any speed/);
     }
-    const theaterInstructions=roleInputs.get(defaults.theater.model)!,taskInstructions=roleInputs.get(defaults.subagents.model)!;
+    const theaterInstructions=roleInputs.get(defaults.theater.model)!,taskInstructions=roleInputs.get(defaults.fleet.model)!;
     assert.match(theaterInstructions,/Assign and release whole native formations/);
     assert.doesNotMatch(taskInstructions,/Assign and release whole native formations/);
-     assert.match(taskInstructions,/with plan\./);assert.match(taskInstructions,/Use act for immediate orders/);
-     for(const instructions of roleInputs.values()){
-       assert.match(instructions,/"name":"act"/);assert.match(instructions,/"name":"plan"/);
-       assert.doesNotMatch(instructions,/"name":"(submit_waypoint_program|set_doctrine|set_unit_speed)"/);
-     }
-    for (const instructions of [taskInstructions,theaterInstructions]) {
-      assert.match(instructions,/Use cease_fire \+ waypoints to force disengage but keep the unit ready for tasking\./);
-      assert.match(instructions,/Use return_to_base only when recovery is needed\./);
-      assert.doesNotMatch(instructions,/cannot accept a withdrawal waypoint, request return_to_base/);
+    assert.match(taskInstructions,/Order close visual identification only when the risk is acceptable\. Otherwise rely on attack force's own sensors to identify and engage in the same run\./);
+    assert.match(taskInstructions,/with plan\./);assert.match(taskInstructions,/Use act for immediate orders/);
+    for(const instructions of roleInputs.values()){
+      assert.match(instructions,/"name":"act"/);assert.match(instructions,/"name":"plan"/);
+      assert.doesNotMatch(instructions,/"name":"(submit_waypoint_program|set_doctrine|set_unit_speed)"/);
     }
+    assert.match(taskInstructions,/Use cease_fire \+ waypoints to force disengage but keep the unit ready for tasking\./);
+    assert.match(taskInstructions,/Use return_to_base only when recovery is needed\./);
+    assert.doesNotMatch(taskInstructions,/cannot accept a withdrawal waypoint, request return_to_base/);
+    assert.doesNotMatch(theaterInstructions,/Use cease_fire \+ waypoints to force disengage/);
+    assert.doesNotMatch(theaterInstructions,/prefer Weapons Free vs Air \(free_air\) where advertised/);
     assert.match(theaterInstructions,/You command every flight deck/);
     assert.match(theaterInstructions,/ASW helicopters fitted with surface-search radar can scout/);
     assert.match(theaterInstructions,/On observed takeoff, retain aircraft for shared coverage, or assign them to tasks/);
@@ -149,7 +149,7 @@ test('roster handoffs and order revisions update independently; messages go thro
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'',description:'',session};
   live.snapshot={session_id:'link',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],own_units:['A','B','C'].map(actor_id=>({actor_id}))};live.playEnabled=true;
   const ownership:Row[]=[];live.on('ownership',owners=>ownership.push(owners));
-  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
   const commands=[
     fauxToolCall('assign_task_group',{name:'Survey',actors:['A','B'],order:'Survey the northern passage.'}),
     fauxToolCall('assign_task_group',{name:'Screen',actors:['C'],order:'Guard the convoy.'}),
@@ -191,7 +191,7 @@ test('roster handoffs and order revisions update independently; messages go thro
     await run('Reject missing order');assert.equal(rejected,true);
     await run('Inspect assignments');
     assert.deepEqual(live.chat.find(l=>l.text==='read_report')?.data?.result.assignments,{
-      Survey:{actors:['A'],order:'Survey the northern passage.'},Screen:{actors:['C','B'],order:'Escort the convoy to port.'},
+      Survey:{role:'fleet',actors:['A'],order:'Survey the northern passage.'},Screen:{role:'fleet',actors:['C','B'],order:'Escort the convoy to port.'},
     });
     await run('Check messaging','Survey');
     assert.match(peerError,/Task commanders can message Theater only/);
@@ -208,13 +208,13 @@ test('a formation over 64 units can be assigned and released intact',async()=>{
   const formation=Array.from({length:96},(_,i)=>`actor-${i+1}`),last='actor-97';
   live.snapshot={session_id:'link',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],
     own_units:[...formation.map(actor_id=>({actor_id,tactical_state:{formation_id:'formation-1'}})),{actor_id:last}]};
-  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
   let assigned=false,released=false;
   fake.setResponses(Array.from({length:12},()=> (context,_,__,model)=>{
     if(context.messages.at(-1)?.role==='user'){
       if(model.id===defaults.theater.model&&!assigned){assigned=true;return fauxAssistantMessage(fauxToolCall('assign_task_group',
         {name:'Survey',actors:[...formation,last],order:'Survey.'}),{stopReason:'toolUse'});}
-      if(model.id===defaults.subagents.model&&!released){released=true;return fauxAssistantMessage(fauxToolCall('release_units',
+      if(model.id===defaults.fleet.model&&!released){released=true;return fauxAssistantMessage(fauxToolCall('release_units',
         {actors:formation,handoff:'Returning the formation.'}),{stopReason:'toolUse'});}
     }
     return fauxAssistantMessage('Done.');
@@ -257,12 +257,12 @@ test('Theater and task reviews follow separate match profile intervals',async()=
   const dir=await mkdtemp(join(tmpdir(),'sp-profile-clock-')),session='profile-clock';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Clock fixture',briefing:'',description:'',session};
   const advance=(t:number)=>{live.snapshot={session_id:'link',simulation_s:t,simulation_rate:1,snapshot_sequence:t,contacts:[],own_units:[{actor_id:'A'}]};live.emit('snapshot',live.snapshot);};advance(10);
-  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
   let assigned=false;fake.setResponses(Array.from({length:6},()=>()=>{
     if(assigned)return fauxAssistantMessage('Review complete.');assigned=true;
     return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'Survey',actors:['A'],order:'Inspect current plan.'}),{stopReason:'toolUse'});
   }));
-  const settings=structuredClone(defaults);settings.theater.reviewIntervalSeconds=45;settings.subagents.reviewIntervalSeconds=20;
+  const settings=structuredClone(defaults);settings.theater.reviewIntervalSeconds=45;settings.fleet.reviewIntervalSeconds=20;
   const nextReply=(thread:string)=>new Promise<void>((ok,fail)=>{
     const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`No reply from ${thread}`));},4000);
     function listen(l:ChatLine){if(l.thread===thread&&l.event==='agent_reply'){clearTimeout(timer);live.off('chat',listen);ok();}}live.on('chat',listen);
@@ -308,9 +308,9 @@ test('a failed turn drains queued follow-ups and does not stall automatic review
   }finally{release();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 
-test('both commander roles start background compaction at 80% of the model window',()=>{
+test('all commander roles start background compaction at 80% of the model window',()=>{
   for(const [window,threshold,reserve,keepRecent] of [[1_050_000,840_000,16_384,32_000],[8192,6553,1024,2048]]){
-    for(const role of ['theater','subagents'] as const){
+    for(const role of ['theater','fleet','strike','submarine'] as const){
       assert.deepEqual(roleAgent(defaults,role,window,'').compaction,{
         backgroundTokens:window-reserve-threshold,reserveTokens:reserve,keepRecentTokens:keepRecent,
       });
@@ -377,14 +377,14 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
     live.snapshot={session_id:'link',scene_generation:1,simulation_s:t,simulation_rate:1,snapshot_sequence:t,contacts:[],own_units:[{actor_id:'A'}],battlefield_events,
       player_objectives:{known:true,entries:[{objective_id:'goal',state,text_chunks:['Survey']}]}};live.emit('snapshot',live.snapshot);
   };advance(10);
-  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
   let theaterTurns=0,taskTurns=0,release!:()=>void,startTask!:()=>void;
   const busy=new Promise<void>(ok=>release=ok),started=new Promise<void>(ok=>startTask=ok);
   const roleInputs=new Map<string,string>();
   fake.setResponses(Array.from({length:12},()=>async(context,_,__,model)=>{
     roleInputs.set(model.id,JSON.stringify(context.messages.filter(m=>m.role==='system')));
     if(model.id===defaults.theater.model&&theaterTurns++===0)return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'Survey',actors:['A'],order:'Survey.'}),{stopReason:'toolUse'});
-    if(model.id===defaults.subagents.model&&taskTurns++===0){startTask();await busy;}
+    if(model.id===defaults.fleet.model&&taskTurns++===0){startTask();await busy;}
     return fauxAssistantMessage('Reviewed.');
   }));
   const next=(thread:string,event:ChatLine['event'])=>new Promise<ChatLine>((ok,fail)=>{
@@ -416,15 +416,13 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
     assert.deepEqual(update.battlefield_delta.state_changes.set.recent_unit_events,[hit]);
     assert.deepEqual(update.battlefield_delta.state_changes.set.recent_contact_events,[destroyed]);
     assert.match(roleInputs.get(defaults.theater.model)??'',/On an event-only turn, intervene only if Theater needs to make a decision/);
-    for(const input of roleInputs.values()){
-      assert.match(input,/prefer Weapons Free vs Air \(free_air\) where advertised/);
-      assert.match(input,/Let the game auto-engage the threat, then return units to Tight when the threat passes/);
-    }
+    assert.match(roleInputs.get(defaults.fleet.model)??'',/prefer Weapons Free vs Air \(free_air\) where advertised/);
+    assert.match(roleInputs.get(defaults.fleet.model)??'',/Let the game auto-engage the threat, then return units to Tight when the threat passes/);
     const arrival={sequence:5,kind:'waypoint_arrived',actor_id:'A',task_id:'route-1',simulation_s:40};
     const promptCount=live.chat.filter(l=>l.event==='agent_prompt').length;
     advance(40,[hit,arrival],2);await new Promise<void>(ok=>setImmediate(ok));
     assert.equal(live.chat.filter(l=>l.event==='agent_prompt').length,promptCount);
-    const routine=next('Survey','agent_prompt'),routineReply=next('Survey','agent_reply');wall=defaults.subagents.reviewIntervalSeconds;advance(150,[],2);
+    const routine=next('Survey','agent_prompt'),routineReply=next('Survey','agent_reply');wall=defaults.fleet.reviewIntervalSeconds;advance(150,[],2);
     const taskTick=await routine;assert.equal(taskTick.data?.sender,'Review clock');await routineReply;
     const [routineHeading,routinePacket]=taskTick.text.split('\n');assert.equal(routineHeading,'Scheduled review');
     assert.equal(JSON.parse(routinePacket).battlefield_delta.base_snapshot_sequence,37);
@@ -489,7 +487,7 @@ test('a task receives documented entry evidence and the fresh plot; Theater rece
       {actor_id:'ship',kind:1,position:point(0),surface_weapons:{known:true,entries:[{weapon_id:'fixture',weapon_type:'Missile',target_roles:'AAW',available_rounds:1,reference_range_nmi:5}]}},{actor_id:'hawkeye',position:point(3)}]};
     live.emit('snapshot',live.snapshot);
   };advance(10);
-  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
   let opening=true;
   fake.setResponses(Array.from({length:6},()=> (_context,_,__,model)=>{
     if(model.id===defaults.theater.model&&opening){opening=false;return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'Transit',actors:['ship'],order:'Transit.'}),{stopReason:'toolUse'});}
@@ -533,7 +531,7 @@ test('a two-part group reply streams to its own panel row and settles once',{tim
   const dir=await mkdtemp(join(tmpdir(),'sp-chat-')),session='stream-fixture';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'',description:'',session};
   live.snapshot={session_id:'fixture-link',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],own_units:[{actor_id:'A'}]};live.playEnabled=true;
-  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true})),
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true})),
     tokenSize:{min:4,max:4},tokensPerSecond:16});models.setProvider(fake.provider);
   const first='Survey standing.',answer=first+' Orders checked.';let root=0;
   fake.setResponses(Array.from({length:3},()=> (_request,_,__,model)=>model.id===defaults.theater.model?
@@ -611,4 +609,97 @@ test('a follow-up to busy Theater moves from queued to placed on its existing pr
     const answered=next(l=>l.event==='agent_reply'&&l.data?.submission===id);releaseSecond();await answered;
     assert.equal(prompts().length,1);t.diagnostic('Second prompt queued during first reply; placed before its own reply; same submission, timestamp and row index.');
   }finally{releaseFirst();releaseSecond();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('task commander specialties route prompts, auto-select submarine for all-sub rosters, inherit Fleet or override, and reject role changes',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-specialties-')),session='specialties';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Specialties fixture',briefing:'Coordinate forces.',description:'',session};
+  live.snapshot={session_id:'spec-link',simulation_s:12,simulation_rate:1,snapshot_sequence:12,contacts:[],own_units:[
+    {actor_id:'ship',kind:1},{actor_id:'bomber',kind:3},{actor_id:'sub1',kind:2},{actor_id:'sub2',kind:2},{actor_id:'ship2',kind:1},{actor_id:'sub3',kind:2},
+  ]};
+  live.playEnabled=true;
+  const subModel='sub-model';
+  const settings={
+    theater:{...defaults.theater,instructions:'Theater priority note.'},
+    fleet:{...defaults.fleet,instructions:'Fleet screen note.'},
+    strike:{inheritFleet:true as const,instructions:'Strike ingress note.'},
+    submarine:{...defaults.fleet,model:subModel,reviewIntervalSeconds:180,instructions:'Submarine stealth note.'},
+  };
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater.model,defaults.fleet.model,subModel].map(id=>({id,reasoning:true}))});models.setProvider(fake.provider);
+  const promptsByThread=new Map<string,{model:string;system:string}>();
+  let roleChangeError='';
+  let theaterStep=0;
+  fake.setResponses(Array.from({length:16},()=> (context,_,__,model)=>{
+    const system=context.messages.filter(m=>m.role==='system').map(m=>m.sections?.instructions??'').join('\n');
+    const last=context.messages.at(-1);
+    if(system.includes('You are Theater.')){
+      promptsByThread.set('Theater',{model:model.id,system});
+      if(last?.role==='toolResult'&&last.isError)roleChangeError=last.content.flatMap(b=>b.type==='text'?[b.text]:[]).join('\n');
+      switch(theaterStep++){
+        case 0:return fauxAssistantMessage([
+          fauxToolCall('assign_task_group',{name:'SurfaceGroup',actors:['ship'],order:'Escort the convoy.'}),
+          fauxToolCall('assign_task_group',{name:'StrikeGroup',role:'strike',actors:['bomber'],order:'Strike the carrier.'}),
+          fauxToolCall('assign_task_group',{name:'SubGroup',actors:['sub1','sub2'],order:'Ambush the strait.'}),
+          fauxToolCall('assign_task_group',{name:'MixedGroup',actors:['ship2','sub3'],order:'Hold the barrier.'}),
+        ],{stopReason:'toolUse'});
+        case 1:return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'StrikeGroup',role:'fleet',order:'Switch specialty.'}),{stopReason:'toolUse'});
+        default:return fauxAssistantMessage('All groups tasked.');
+      }
+    }
+    const match=/You command "([^"]+)"/.exec(system);
+    if(match)promptsByThread.set(match[1],{model:model.id,system});
+    return fauxAssistantMessage('Acknowledged.');
+  }));
+  const theater=await openTheater(live,dir,models,settings,session);
+  try{
+    const done=new Promise<void>((ok,fail)=>{
+      const timer=setTimeout(()=>fail(Error('Timed out waiting for specialty replies')),5000);
+      const replied=new Set<string>();
+      live.on('chat',(l:ChatLine)=>{
+        if(l.event==='agent_reply')replied.add(l.thread);
+        if(['Theater','SurfaceGroup','StrikeGroup','SubGroup','MixedGroup'].every(t=>replied.has(t))){clearTimeout(timer);ok();}
+      });
+    });
+    await theater.send('Assign specialized groups.','spec-open');await done;
+    assert.match(roleChangeError,/Create a new task group to use a different commander role/);
+    const assignLogs=live.chat.filter(l=>l.event==='agent_tool'&&l.text==='assign_task_group').map(l=>[l.data?.name,l.data?.role]);
+    assert.deepEqual(assignLogs,[['SurfaceGroup','fleet'],['StrikeGroup','strike'],['SubGroup','submarine'],['MixedGroup','fleet']]);
+
+    const tPrompt=promptsByThread.get('Theater')!;
+    const fPrompt=promptsByThread.get('SurfaceGroup')!;
+    const sPrompt=promptsByThread.get('StrikeGroup')!;
+    const uPrompt=promptsByThread.get('SubGroup')!;
+    const mPrompt=promptsByThread.get('MixedGroup')!;
+
+    assert.equal(fPrompt.model,defaults.fleet.model);
+    assert.equal(sPrompt.model,defaults.fleet.model,'Strike inherits Fleet model when inheritFleet is true');
+    assert.equal(uPrompt.model,subModel,'Submarine uses its custom overridden model');
+    assert.equal(mPrompt.model,defaults.fleet.model,'Mixed surface+sub roster stays Fleet');
+
+    assert.ok(tPrompt.system.includes('Theater priority note.'));
+    assert.ok(fPrompt.system.includes('Fleet screen note.')&&!fPrompt.system.includes('Strike ingress note.'));
+    assert.ok(sPrompt.system.includes('Strike ingress note.')&&!sPrompt.system.includes('Fleet screen note.'));
+    assert.ok(uPrompt.system.includes('Submarine stealth note.')&&!uPrompt.system.includes('Fleet screen note.'));
+
+    // Theater prompt stays strategic and omits domain-specific tactical rules.
+    assert.match(tPrompt.system,/Choose the group's role at creation/);
+    assert.doesNotMatch(tPrompt.system,/sonobuoy line|observed_depth_ft|Weapons Hold|prefer Weapons Free vs Air/);
+    // Fleet prompt has AAW/ASW and omits submarine depth and bomber Weapons Hold.
+    assert.match(fPrompt.system,/Fleet commander/);
+    assert.match(fPrompt.system,/sonobuoy line/);
+    assert.match(fPrompt.system,/prefer Weapons Free vs Air/);
+    assert.doesNotMatch(fPrompt.system,/observed_depth_ft|thermal layer|Weapons Hold/);
+    // Strike prompt has saturation strike / Weapons Hold / escort handling and omits ASW / submarine depth.
+    assert.match(sPrompt.system,/Strike commander/);
+    assert.match(sPrompt.system,/coordinated saturation strikes/);
+    assert.match(sPrompt.system,/Weapons Hold/);
+    assert.match(sPrompt.system,/dedicated fighter escorts/);
+    assert.doesNotMatch(sPrompt.system,/sonobuoy line|observed_depth_ft|thermal layer/);
+    // Submarine prompt has depth/layer/triangulation/counter-launch and omits air defense, sonobuoys, RTB, and saturation strikes.
+    assert.match(uPrompt.system,/Submarine commander/);
+    assert.match(uPrompt.system,/observed_depth_ft/);
+    assert.match(uPrompt.system,/thermal layer/);
+    assert.match(uPrompt.system,/counter-launches/);
+    assert.doesNotMatch(uPrompt.system,/sonobuoy line|Weapons Free vs Air|return_to_base|coordinated saturation strikes/);
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });

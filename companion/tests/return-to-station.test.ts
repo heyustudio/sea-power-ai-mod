@@ -20,7 +20,7 @@ test('delegated station return addresses only an eligible follower and observes 
          platform_controls:{waypoints:routes[id]},tactical_state:{formation_leader_id:id===peer?'other-leader':leader,following_formation:id===wing?following:undefined,
           on_station:id===wing?onStation:undefined,native_actions:id===wing&&!advertised?[]:['return_to_station']}}))});
     await bridge.observation(snapshot(1,true));live.playEnabled=true;
-    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.subagents].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     let markAdmitted!:()=>void;const admitted=new Promise<void>(resolve=>{markAdmitted=resolve;});const rejected:string[]=[];let root=0,child=0;
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
     const station=(id:string)=>call('act',{actor_id:id,link_id:link,action:{op:'return_to_station'}});

@@ -1,11 +1,14 @@
 import {copyFile,mkdir,readFile,rename,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {defaults,findProfile,normalizeSavedSettings,sideName,sides,validSettings,type CommanderSide,type Library,type NamedProfile} from '../shared/settings.ts';
+import {defaults,findProfile,normalizeSavedSettings,sideName,sides,validLegacySettings,validSettings,type CommanderSide,type Library,type NamedProfile} from '../shared/settings.ts';
 
 export class ProfileError extends Error{}
 const customId=(id:unknown)=>typeof id==='string'&&/^(?:imported-(?:player|opponent|balanced|economy)|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(id);
-function validProfile(p:NamedProfile){return p&&Object.keys(p).length===3&&customId(p.id)&&typeof p.name==='string'&&p.name.trim()&&p.name.length<=80&&validSettings(p.settings);}
-function emptyLibrary():Library{return {version:2,revision:0,profiles:[],assigned:{}};}
+function validProfileShape(p:NamedProfile,allowLegacy=false){
+  return p&&Object.keys(p).length===3&&customId(p.id)&&typeof p.name==='string'&&p.name.trim()&&p.name.length<=80
+    &&(validSettings(p.settings)||(allowLegacy&&validLegacySettings(p.settings)));
+}
+function emptyLibrary():Library{return {version:3,revision:0,profiles:[],assigned:{}};}
 function readLibrary(raw:string):Library{
   const saved=JSON.parse(raw);
   if('version' in saved){
@@ -15,12 +18,16 @@ function readLibrary(raw:string):Library{
         const id=`imported-${old}`;
         if(!findProfile(saved,id))saved.profiles.push({id,name:old==='balanced'?'Balanced':'Economy',settings:old==='balanced'?defaults:{
           theater:{...defaults.theater,model:'gpt-6.1-terra',reviewIntervalSeconds:600},
-          subagents:{...defaults.subagents,model:'gpt-6-luna',effort:'low',reviewIntervalSeconds:300}}});
+          fleet:{...defaults.fleet,model:'gpt-6-luna',effort:'low',reviewIntervalSeconds:300},
+          strike:{inheritFleet:true,instructions:''},
+          submarine:{inheritFleet:true,instructions:''}}});
         saved.assigned[side]=id;
       }
       saved.version=2;
     }
-    if(saved.version===2&&Number.isSafeInteger(saved.revision)&&Array.isArray(saved.profiles)&&saved.profiles.every(validProfile)&&sides.every(s=>findProfile(saved,saved.assigned?.[s])&&(saved.lite===undefined||typeof saved.lite?.[s]==='boolean'))){
+    const legacyVersion=saved.version===2;
+    if((saved.version===2||saved.version===3)&&Number.isSafeInteger(saved.revision)&&Array.isArray(saved.profiles)&&saved.profiles.every((p:NamedProfile)=>validProfileShape(p,legacyVersion))&&sides.every(s=>findProfile(saved,saved.assigned?.[s])&&(saved.lite===undefined||typeof saved.lite?.[s]==='boolean'))){
+      saved.version=3;
       for(const profile of saved.profiles)profile.settings=normalizeSavedSettings(profile.settings);
       return saved;
     }
@@ -59,7 +66,7 @@ export async function profileLibrary(directory:string){
         next.profiles=next.profiles.filter(p=>p.id!==input.deleteId);
         for(const side of sides)if(next.assigned[side]===input.deleteId)next.assigned[side]=next.profiles[0].id;
       }else if(input.profile){
-        const p=input.profile;if(!validProfile(p))throw new ProfileError('Invalid custom profile. Check its name, intervals and instructions.');
+        const p=input.profile;if(!validProfileShape(p))throw new ProfileError('Invalid custom profile. Check its name, intervals and instructions.');
         const name=p.name.trim();if(next.profiles.some(other=>other.id!==p.id&&other.name.toLowerCase()===name.toLowerCase()))throw new ProfileError('Choose a distinct profile name.');
         if(!next.profiles.length)next.assigned={player:p.id,opponent:p.id};
         const index=next.profiles.findIndex(other=>other.id===p.id);
