@@ -325,10 +325,15 @@ public sealed partial class NativeSurfaceNavigation
             }
         }else if(replaceActive){
             if(Preflight(actor,out _,true)!=null){reason="native_active_leg_not_editable";return false;}
-            insertion=pending.Count>0?Math.Max(0,IndexOf(links,pending[0].Task)):0;
+            // A commander route can have been inserted after a stock waypoint. Do not
+            // admit an "immediate" reroute behind a different task that already steers.
+            if(links.Count>0 && (TaskAt(links,0) is not object first ||
+                (!pending.Exists(l=>ReferenceEquals(l.Task,first)) && (Status(first)=="Running" || commandPosition.Read(actor)!=null))))
+            {reason="native_active_leg_not_editable";return false;}
             foreach(var leg in pending){
                 if(routeBinding.IsAttack(leg.Task)&&routeBinding.Triggered(leg.Task)){reason="waypoint_already_triggered";return false;}
-                if(!CanRemoveLeg(actor,leg.Task)){reason="native_active_leg_not_editable";return false;}
+                if(!CanRemoveLeg(actor,leg.Task)||Status(leg.Task)=="Running"&&MovementState(actor)==vesselAirOps)
+                {reason="native_active_leg_not_editable";return false;}
                 remove.Add(leg.Task);
             }
         }else if(replaceScenario){
@@ -426,6 +431,15 @@ public sealed partial class NativeSurfaceNavigation
                 int next=insertion+(command.Placement=="replace"?1:0);
                 if(next<links.Count && FixedDestination(TaskAt(links,next)) is object end && routeTerrain.FirstLand(origin,end)!=null)
                 {reason="waypoint_edit_exit_crosses_land";return false;}
+            }
+            else if(replaceActive && !command.RouteLoop && legs[legs.Length-1].Finish==null){
+                for(int next=0;next<links.Count;next++){
+                    var task=TaskAt(links,next);
+                    if(task!=null && remove.Contains(task))continue;
+                    if(FixedDestination(task) is object end && routeTerrain.FirstLand(origin,end)!=null)
+                    {reason="waypoint_edit_exit_crosses_land";return false;}
+                    break;
+                }
             }
         }
 

@@ -495,6 +495,30 @@ internal static class NativeRouteChecks
                 ship._userRoot.outConnections.Count==1&&!ReferenceEquals(ShipTask(0),active)&&
                 ((SeaPower.GoToWaypointTask)ShipTask(0))._waypointGeoPos.value.Longitude==40.04,
                 "immediate replacement atomically replaces running leg and suffix from current ship position");
+
+            var owned=ShipTask(0);
+            var scenario=new SeaPower.GoToWaypointTask {_baseObject=ship};
+            scenario._waypointGeoPos.value=new SeaPower.GeoPosition(30.02,40.04);
+            scenario.status=NodeCanvas.Framework.Status.Running;
+            ship._userRoot.AddTaskNow(scenario);ship.CommandPosition=scenario._waypointGeoPos.value;
+            var behindScenario=Plan("replace-behind-active-scenario",0,Leg(40.008,30.02));
+            behindScenario.TargetTaskId=replaced.TaskId;behindScenario.ReplaceActiveLeg=true;
+            Check(Apply(behindScenario).ReasonCode=="native_active_leg_not_editable" && ship._userRoot.outConnections.Count==2 &&
+                ReferenceEquals(ShipTask(0),scenario) && ReferenceEquals(ShipTask(1),owned),
+                "an active scenario waypoint ahead of the commander route cannot be displaced by an immediate reroute");
+            scenario.status=NodeCanvas.Framework.Status.Resting;ship.CommandPosition=null;
+            var blockedExit=Plan("replace-with-blocked-inherited-exit",0,Leg(40.008,30.02));
+            blockedExit.TargetTaskId=replaced.TaskId;blockedExit.ReplaceActiveLeg=true;
+            Check(Apply(blockedExit).ReasonCode=="waypoint_edit_exit_crosses_land" && ship._userRoot.outConnections.Count==2 &&
+                ReferenceEquals(ShipTask(0),scenario) && ReferenceEquals(ShipTask(1),owned),
+                "a reroute checks the exit into retained scenario work before changing the queue");
+            SeaPower.TerrainUtils.RouteHeight=_=>-1;
+            var clearExit=Plan("replace-with-clear-inherited-exit",0,Leg(40.008,30.02));
+            clearExit.TargetTaskId=replaced.TaskId;clearExit.ReplaceActiveLeg=true;
+            Check(Apply(clearExit).Stage==FeedbackStage.TaskAdmitted && ship._userRoot.outConnections.Count==2 &&
+                !ReferenceEquals(ShipTask(0),owned) && ReferenceEquals(ShipTask(1),scenario),
+                "a safe immediate reroute starts ahead of a resting scenario waypoint and preserves it");
+
             // Replacing a terminal hold_station: true leg also succeeds immediately.
             var hold=Plan("air-hold",2,new NativeRouteLeg{Relative=new RelativeWaypoint{ReferenceActorId=ids[0],BearingDegrees=90,DistanceNauticalMiles=5,RotateWithReference=true,HoldStation=true}});
             hold.TargetTaskId=airFirst.TaskId;hold.ReplaceActiveLeg=true;

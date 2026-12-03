@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {MissionEvents} from '../host/mission-events.ts';
+import {TheaterContactDigest} from '../host/theater-contact-digest.ts';
 import type {Row} from '../shared/replay.ts';
 
 const point=(longitude_deg:number)=>({latitude_deg:0,longitude_deg});
@@ -160,6 +161,30 @@ test('missiles do not wake aircraft via visual detection or guns; deck-spotting 
   assert.deepEqual(events.pending(cursor,id=>id==='bomber',false,new Set(),'Strike').immediate,[],'SAM visual sighting and aircraft gun do not trigger contact_became_relevant');
   assert.deepEqual(events.pending(cursor,id=>id!=='bomber',true).immediate.filter(e=>e.kind==='owned_unit_added').map(e=>e.actor_id),['reinforcement'],
     'deck-spotting NoMotionController aircraft skip owned_unit_added while airborne additions still wake Theater');
+  bomber.surface_weapons.entries.push({weapon_id:'shorter-missile',available_rounds:2,weapon_type:'Missile',target_roles:'AAW',reference_aa_range_nmi:1,reference_range_nmi:1});
+  const afterGunOnly=events.cursor;
+  events.observe({session_id:'link',scene_generation:1,simulation_s:3,snapshot_sequence:3,own_units:[bomber,spotting,airborne],contacts:[sam]},true);
+  assert.deepEqual(events.pending(afterGunOnly,id=>id==='bomber',false,new Set(),'Strike').immediate[0]?.reasons,
+    [{kind:'potential_target',basis:'stocked_reference_range',own_weapons:[{actor_id:'bomber',weapon_id:'shorter-missile'}]}]);
+});
+
+test('distant wide fixes group only against fresh evidence using the same reference unit',()=>{
+  const digest=new TheaterContactDigest();
+  const notice=(at:number,anchor:string,age:number)=>{
+    const c={...contact(`contact-${at}`,2),age_sim_s:age,uncertainty_ellipse:{semi_major_nmi:35}};
+    const e={kind:'contact_new',simulation_s:at,track_id:c.track_id};
+    digest.capture(e,c,{own_units:[unit(anchor,0)],contacts:[c]},{});
+    return [e];
+  };
+  digest.delivered(notice(1,'first',1),1);
+  digest.delivered(notice(2,'first',1),2);
+  assert.equal(digest.shouldWake(notice(3,'first',1)),false);
+  assert.equal(digest.shouldWake(notice(4,'second',1)),true);
+  assert.equal(digest.shouldWake(notice(5,'first',30)),true);
+  digest.clear();
+  digest.delivered(notice(6,'first',30),6);
+  digest.delivered(notice(7,'first',30),7);
+  assert.equal(digest.shouldWake(notice(8,'first',1)),true);
 });
 
 test('exact watched tracks still wake outside the bubble or with a bearing only',()=>{

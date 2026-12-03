@@ -1,7 +1,6 @@
 import type {Row} from '../shared/replay.ts';
 import type {Ownership} from '../shared/ownership.ts';
 import type {MissionEvent} from './mission-events.ts';
-import {reportedContactPoint} from './contacts.ts';
 import {freshFix} from './contact-wakes.ts';
 import {distanceNmi,type Point} from './point-ref.ts';
 
@@ -16,7 +15,7 @@ const retentionSimS=300;
 const reopenSimS=180;
 
 function sameSector(a:Notice,b:Notice){
-  if(a.type!==b.type)return false;
+  if(a.nearestId!==b.nearestId||a.type!==b.type)return false;
   if(Math.abs((a.direction-b.direction+540)%360-180)>45)return false;
   return distanceNmi(a.point,b.point)<=(a.tight&&b.tight?15:30);
 }
@@ -42,10 +41,10 @@ export class TheaterContactDigest {
   capture(e:MissionEvent,c:Row,s:Row,owners:Ownership){
     const type=c.details?.reported_type;
     if(!trackedTypes.has(type))return;
-    const fresh=freshFix(c),point=fresh??reportedContactPoint(c);
+    const point=freshFix(c);
     if(!point)return;
     const error=c.uncertainty_ellipse?.semi_major_nmi??c.uncertainty_radius_nmi;
-    const tight=fresh!==undefined&&(!Number.isFinite(error)||(error>=0&&error<=10));
+    const tight=Number.isFinite(error)&&error>=0&&error<=10;
     let nearest:Row|undefined,distance=Infinity,ownedByTheater=false;
     // Prefer a Theater-held unit. If all live units are delegated, the side's
     // nearest assigned unit is still a valid anchor for Theater's global feed.
@@ -65,7 +64,7 @@ export class TheaterContactDigest {
     let count=0;
     for(const other of s.contacts){
       if(other.affiliation===1||other.affiliation===2||other.details?.reported_type!==type)continue;
-      const p=freshFix(other)??reportedContactPoint(other);
+      const p=freshFix(other);
       if(p&&distanceNmi(point,p)<=radius)count++;
     }
     const origin=nearest.position,rad=Math.PI/180,lon=((point.longitude_deg-origin.longitude_deg+540)%360)-180;
