@@ -8,13 +8,14 @@ import {engagementColor,jammingBadge,trackMarker,trackOverlays,waypointBadge,way
 import {layoutTrackLabels,type LabelPoint} from './track-labels.ts';
 
 const empty=():GeoJSON.FeatureCollection=>({type:'FeatureCollection',features:[]});
-// Geographic graticule, anchored to the chart as it pans and rotates.
+// Geographic graticule, anchored to the chart as it pans and zooms.
 const graticule:GeoJSON.MultiLineString={type:'MultiLineString',coordinates:[
   ...Array.from({length:36},(_,i)=>[[-180+i*10,-85],[-180+i*10,85]]),
   ...Array.from({length:17},(_,i)=>[[-180,-80+i*10],[0,-80+i*10],[180,-80+i*10]])
 ]};
 export function chart(container:HTMLElement,select:(id:string)=>void) {
-  const map=new maplibregl.Map({container,center:[135,15],zoom:3,trackResize:false,attributionControl:false,style:{version:8,sources:{
+  const map=new maplibregl.Map({container,center:[135,15],zoom:3,trackResize:false,attributionControl:false,
+    dragRotate:false,touchPitch:false,style:{version:8,sources:{
     world:{type:'geojson',data:'/charts/world.geojson'},grid:{type:'geojson',data:graticule},lines:{type:'geojson',data:empty()}},layers:[
     {id:'water',type:'background',paint:{'background-color':'#0f2247'}},
     ...([['slope','#091633'],['deep','#050d22'],['land','#1c2d2d']] as const).map(([band,color])=>({id:band,type:'fill' as const,source:'world',filter:['==',['get','band'],band] as maplibregl.FilterSpecification,paint:{'fill-color':color}})),
@@ -26,6 +27,8 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     {id:'engage-current',type:'line',source:'lines',filter:['==',['get','kind'],'engage-current'],paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':0.5}},
     {id:'uncertainty',type:'line',source:'lines',filter:['==',['get','kind'],'uncertainty'],layout:{'line-cap':'round'},paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':0.5,'line-dasharray':[0,6]}}
   ]}});
+  map.touchZoomRotate.disableRotation();
+  map.keyboard.disableRotation();
   map.addControl(new maplibregl.NavigationControl({showCompass:false}),'bottom-left');map.addControl(new maplibregl.ScaleControl({unit:'nautical'}),'bottom-right');
   let last:Plot[]=[],selected='',recordedColors=false;let needsFit=true;
   type CaptionNode={plot:Plot;text:string;marker:maplibregl.Marker;span:HTMLElement};
