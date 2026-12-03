@@ -264,8 +264,8 @@ namespace SeaPower
     }
 }
 namespace VesselStates {public sealed class Default {} public sealed class Loitering {} public sealed class PerformingAirOps {}}
-namespace SubmarineStates {public sealed class Loitering {}}
-namespace AircraftStates {public sealed class Loitering {} public sealed class BingoFuel {} public sealed class AdvancedMissileEvasion {}}
+namespace SubmarineStates {public sealed class Loitering {} public sealed class Sprint {} public sealed class Drift {}}
+namespace AircraftStates {public sealed class Loitering {} public sealed class CAP {} public sealed class MPA {} public sealed class BingoFuel {} public sealed class AdvancedMissileEvasion {}}
 namespace UnityEngine {public static class Input {public static bool Shift;public static bool GetKey(string key)=>Shift&&key=="left shift";}}
 namespace SeapowerUI.ViewModels {public enum WaypointCompletionOrder {None,ReturnToBase,RefuelFrom}
     public static class ObjectSpeed {public enum SpeedSettings {AllStop,Ahead_1_3,Ahead_2_3,Ahead_Standard,Ahead_Full,Ahead_Flank}}}

@@ -52,6 +52,7 @@ public sealed partial class NativeSurfaceNavigation
         public NativeRouteLeg Order=null!;
         public NativePlayerObservationSource.ActorCleanupAuthority? Anchor;
         public object? Target;
+        public object? LastRelativeCommand;
         public bool RefuelRequested;
         public bool Started,Finished,OutcomeSeen;
     }
@@ -286,7 +287,8 @@ public sealed partial class NativeSurfaceNavigation
         var legs=command.RouteLegs!;
         nativeRoutes.TryGetValue(command.ActorId,out var previous);
         if (previous?.Id!=command.TargetTaskId) {reason="native_route_identity_changed";return false;}
-        if (previous!=null && (!CanEditRoute(previous)||previous.Interrupted&&(command.RouteLegs?.Length??0)>0)) {reason="native_route_not_editable";return false;}
+        bool fullReplace=command.AnchorLegId==null && command.ReplaceActiveLeg && legs.Length>0;
+        if (previous!=null && (!CanEditRoute(previous)||previous.Interrupted&&!fullReplace&&legs.Length>0)) {reason="native_route_not_editable";return false;}
         var item=new QueuedRoute {ActorId=command.ActorId,Scene=command.SceneGeneration,Authority=authority,Formation=group,FormationScope=command.MovementScope==MovementScope.Formation};
         item.Loop=command.RouteLoop?legs:null;
         if (legs.Length>0 && (!MoveScopeAllowed(binding.Role,command.MovementScope) || !BindFormationRoster(item,command.FormationRoster,item.FormationScope)))
@@ -609,7 +611,10 @@ public sealed partial class NativeSurfaceNavigation
     {
         if (Status(task)!="Running") return true;
         object? current=commandPosition.Read(actor);
-        return current==null || PointMatches(current,platformMovement!.IsRelative(task)?platformMovement.LastRelativePosition.Read(task):point.Read(task));
+        if (current==null) return true;
+        if (!platformMovement!.IsRelative(task)) return PointMatches(current,point.Read(task));
+        // A reactive target can keep moving after this task stops writing steering.
+        return PointMatches(current,plannedTasks.TryGetValue(task,out var work)?work.Leg.LastRelativeCommand:platformMovement.LastRelativePosition.Read(task));
     }
     private bool RemoveLegs(QueuedRoute r,List<QueuedLeg> legs,out string reason)
     {
@@ -676,6 +681,13 @@ public sealed partial class NativeSurfaceNavigation
         {work.Route.Interrupted=true;return false;}
         if(starting)work.Leg.Started=true;
         return true;
+    }
+    public void ObserveRelativeWaypointCommand(object task,bool starting)
+    {
+        if (FindLeg(task) is not { } work || work.Leg.Order.Relative==null || work.Route.Interrupted) return;
+        var target=starting?routeBinding!.WaypointPosition(task):platformMovement!.LastRelativePosition.Read(task);
+        var current=commandPosition.Read(work.Route.Authority.Actor);
+        if (PointMatches(current,target)) work.Leg.LastRelativeCommand=current;
     }
     private bool FormationMatchesAtTrigger(QueuedRoute route)
     {

@@ -11,10 +11,9 @@ const contactBook:{fields:ContactField[]}=JSON.parse(await readFile(new URL('../
 const tools=new Map<string,string>();
 for(const id of ['set_speed','set_height','set_depth','silent_running','set_weapon_posture','set_emcon','set_submarine_mast','set_sensor_power','set_radar_role','set_sonar_mode','set_towed_array','radio_identify','mark_contact','visual_identify','cancel_platform_action','jam_point','attack','engage_contact','engage_point','launch_weapon'])tools.set(id,'act');
 for(const id of ['launch_aircraft','launch_prepared_aircraft','cancel_pending_launch'])tools.set(id,'flight_deck');
-for(const id of ['navigate','relative_route','configure_waypoint','attack_at_waypoint','drop_sonobuoy_at_waypoint','aerial_refuel','route_loop'])tools.set(id,'plan');
-for(const id of ['release_engagement','cease_fire','formation_cease_fire'])tools.set(id,'act');
+for(const id of ['navigate','configure_waypoint','attack_at_waypoint','drop_sonobuoy_at_waypoint','aerial_refuel','route_loop'])tools.set(id,'plan');
+for(const id of ['release_engagement','cease_fire','formation_cease_fire','return_to_station','return_to_base','cancel_rtb','release_waypoint'])tools.set(id,'act');
 for(const id of ['inspect_formation','change_formation_membership','disband_formation','set_formation_control_mode','change_station','set_formation_pattern'])tools.set(id,'formation');
-for(const id of ['return_to_station','return_to_base','cancel_rtb','release_waypoint'])tools.set(id,'plan');
 tools.set('sonobuoy_line','plan');
 tools.set('set_sonobuoy_mode','act');
 export const catalog={build:source.game.build,version:source.game.version,families:source.families,contactFields:contactBook.fields,events:source.native_events,

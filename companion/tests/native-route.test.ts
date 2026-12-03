@@ -13,13 +13,6 @@ import {MissionEvents} from '../host/mission-events.ts';
 import {routeCommand} from '../host/native-route.ts';
 import type {Row} from '../shared/replay.ts';
 
-test('an anchored edit cites the reported leg and current owned route; a retired ID cannot fall back to append',()=>{
-  const point={latitude_deg:4,longitude_deg:5},unit={actor_id:'A',owned_tasks:[{kind:1,task_id:'route-1'}],waypoint_queue:[{leg_id:'leg-3',source:'scenario'}]};
-  const request={actor_id:'A',link_id:'wire',edit:{placement:'before' as const,leg_id:'leg-3'},legs:[{point}]};
-  const s={own_units:[unit]};assert.deepEqual(routeCommand(s,request),{kind:1,navigation_policy:1,anchor_leg_id:'leg-3',placement:'before',target_task_id:'route-1',route_legs:[{point}]});
-  unit.waypoint_queue=[];assert.throws(()=>routeCommand(s,request),/no longer in reported queue/);
-});
-
 test('plan replaces an existing commander route immediately by default, or keeps the active leg when requested',()=>{
   const point={latitude_deg:4,longitude_deg:5},owned={actor_id:'A',owned_tasks:[{kind:1,task_id:'route-3'}]},idle={actor_id:'A',owned_tasks:[]};
   assert.deepEqual(routeCommand({own_units:[owned]},{actor_id:'A',link_id:'wire',legs:[{point}]}),
@@ -108,9 +101,9 @@ test('intact formation receives native waypoint plans and separate immediate act
          return tool('plan',{actor_id:'leader',link_id:'link',movement_scope:'formation',legs:[{point},{point:area}]});
        }
        case 2:return tool('act',{actor_id:'wing',link_id:'link',action:{op:'set_doctrine',value:'free_air'}});
-       case 3:return tool('plan',{op:'return_to_station',actor_id:'wing',link_id:'link'});
+       case 3:return tool('act',{actor_id:'wing',link_id:'link',action:{op:'return_to_station'}});
        case 4:return tool('formation',{actor_id:'leader',action:{op:'set_control_mode',link_id:'link',mode:'synchronized'}});
-       case 5:return tool('plan',{op:'release_route',actor_id:'leader',link_id:'link',route_id:'route-1'});
+       case 5:return tool('act',{actor_id:'leader',link_id:'link',action:{op:'release_route',route_id:'route-1'}});
        case 6:return tool('act',{actor_id:'wing',link_id:'link',action:{op:'formation_cease_fire'}});
        case 7:followerCeaseFireRejected=last?.role==='toolResult'&&last.isError;return tool('act',{actor_id:'wing',link_id:'link',action:{op:'cease_fire'}});
        case 8:return tool('act',{actor_id:'leader',link_id:'link',action:{op:'formation_cease_fire'}});
@@ -122,11 +115,9 @@ test('intact formation receives native waypoint plans and separate immediate act
   try{
     const done=new Promise<void>(ok=>{const listener=(r:ChatLine)=>{if(r.event==='agent_reply'&&r.thread==='Surface'){live.off('chat',listener);ok();}};live.on('chat',listener);});
     live.playEnabled=true;
-    const session=live.state.session!,relative={reference_actor_id:'wing',bearing_deg:90,distance_nmi:3,rotate_with_reference:false,hold_station:true};
-    for(const leg of [{point},{relative}]){
-      const body=routeCommand(snapshot,{actor_id:'leader',link_id:'link',legs:[leg]},members);
-      await assert.rejects(live.issueMovement(session,'leader','Theater','link','scope-check',body),/requires movement_scope: formation/);
-    }
+    const session=live.state.session!;
+    const body=routeCommand(snapshot,{actor_id:'leader',link_id:'link',legs:[{point}]},members);
+    await assert.rejects(live.issueMovement(session,'leader','Theater','link','scope-check',body),/requires movement_scope: formation/);
     await assert.rejects(live.setUnitSpeed(session,'leader',12,'Theater','link'),/requires movement_scope: formation/);
     await commander.send('Assign the formation.','fixture');
     const nextCommand=()=>Promise.race([bridge.command(),new Promise<never>((_,fail)=>{
@@ -183,7 +174,7 @@ test('refuel uses current receiver order availability, not equipment fit',{timeo
     await bridge.observation(frame(1,false));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const refuel=()=>call('plan',{op:'refuel',actor_id:receiver,tanker_id:tanker,link_id:link});
+    const refuel=()=>call('act',{actor_id:receiver,link_id:link,action:{op:'refuel',tanker_id:tanker}});
     let refused:unknown;
     fake.setResponses([
       ()=>call('read_report',{}),
@@ -199,7 +190,7 @@ test('refuel uses current receiver order availability, not equipment fit',{timeo
     assert.match(JSON.stringify(refused)??'',/Receiver cannot currently accept a refuel order/);
     const reports=live.chat.filter(l=>l.text==='read_report').map(l=>l.data!.result.own_units[0]);
     assert.deepEqual(reports.map(u=>[u.can_receive_fuel,u.available_actions.includes('refuel')]),[[true,true],[true,false]]);
-    assert.equal(live.chat.filter(l=>l.text==='plan').length,1);
+    assert.equal(live.chat.filter(l=>l.text==='act'&&l.data?.requested.op==='refuel').length,1);
   }finally{await commander?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });
 

@@ -77,31 +77,25 @@ For surface ships and submarines, the bridge samples fixed movement legs against
 | --- | --- | --- |
 | `actor_id`, `link_id` | Yes | Address an owned unit using its current ID and link. For a formation route, address its leader. |
 | `movement_scope` | On a leader | `formation` for a leader; `unit` is the default otherwise. The host supplies the formation roster; it is not a model operand. |
-| `legs` | When planning a route | One to eight legs. Replaces the commander route now unless `keep_active_leg: true` or `edit` is set. If another native task is steering, use `keep_active_leg: true` to revise future commander legs. Combine it with `[]` to clear only unstarted legs. A retained running leg counts toward the eight-leg limit. |
+| `legs` | Yes | One to eight legs (or `[]` with `keep_active_leg: true`). Replaces the commander route now unless `keep_active_leg: true`. If another native task is steering, use `keep_active_leg: true` to revise future commander legs. A retained running leg counts toward the eight-leg limit. |
 | `keep_active_leg` | Optional | Set `true` to keep the current running leg and revise only unstarted owned legs, including while native steering makes the active leg unsafe to release. |
-| `edit` | For a change at one waypoint | Supply `legs` and `{ "placement": "before", "leg_id": "leg-3" }`. Use `before` or `after` to insert, or `replace` to substitute legs for the named waypoint. `waypoint_queue` gives execution order, IDs, source and started state. `queued_waypoints` carries the coordinate list when the editable queue is unavailable or shows different geometry. Scenario and commander legs can be replaced; other native legs can serve as anchors. For a loop, replace the circuit with `legs` and `loop: true`. |
-| `loop` | Optional | `true` repeats two to eight absolute navigation legs after verified completion. No attacks, visual ID, relative hold, or terminal action inside a loop. |
-| `op` | Instead of `legs` | `return_to_base`, `cancel_rtb`, `return_to_station`, `refuel`, or `release_route`. These issue an order now. |
-| `tanker_id` | For immediate `refuel` | Owned compatible airborne tanker. The receiver must advertise `refuel`; `can_receive_fuel` only describes an airborne receiver's fit. |
-| `route_id` | Optional for `release_route` | Exact owned navigation task ID from `active_tasks` to verify a match; omit to release the unit's current owned route. |
+| `loop` | Optional | `true` repeats two to eight navigation legs after verified completion. No attacks, `sonobuoy_line`, or terminal action inside a loop. |
 
-For example, `{ "op": "return_to_base", "actor_id": "actor-8", "link_id": "current-link" }` starts stock recovery now. A final leg with `finish: "return_to_base"` requests recovery after that leg instead. Recovery blocks new routes, can reset weapons posture, and can prevent attack alignment. Use `cancel_rtb` on an aircraft advertising `can_cancel_rtb` to clear en-route recovery before the landing circuit. Check a fresh `navigation_scope` and `waypoint_queue` before replanning; cancellation itself gives no new course. `BingoFuel` is locked out. `return_to_station` replaces the addressed follower's route with a native station approach. Exact release does not recall launched weapons.
+Immediate movement orders (`return_to_base`, `cancel_rtb`, `return_to_station`, `refuel`, `release_route`) live under `act`. A final leg with `finish: "return_to_base"` or `finish: "refuel"` schedules recovery or refueling on arrival instead.
 
 ### Fields on each leg
 
 | When | Fields | Meaning |
 | --- | --- | --- |
-| Destination | **Exactly one of** `point`, `relative`, or `sonobuoy_line` | A point can be coordinates, a published area center, or a current contact estimate. A relative leg follows another owned actor. A buoy line is a separate leg form. |
+| Destination | **Either** a waypoint leg (`point`) **or** `sonobuoy_line` | A point can be coordinates, a published area center, or a current contact estimate. A buoy line is a separate leg form. |
 | Leg start | `speed` | `stop`, `slow`, `half`, `standard`, `full`, `flank`, `reverse`. |
-| Absolute leg start | One of `vertical`, `altitude_ft`, `depth_ft` | Submarine depth presets (`vertical`): `surface`, `periscope`, `shallow`, `above_layer`, `below_layer`, `deep`, `very_deep`. Aircraft use numeric `altitude_ft` (0–100,000 ft); submarines also accept positive-down `depth_ft` (0–10,000 ft). These are input bounds, not a promise of platform performance. |
-| Leg completion | `air_radar`, `surface_radar`, `active_sonar`, `towed_sonar`, `emcon` | Optional booleans. The four fitted sensor fields explicitly switch on or off. `emcon: true` requests native silence; `false` does not automatically enable emitters. Use explicit sensor settings for that. `towed_duration_s` is optional when deploying towed sonar: greater than 0, at most 86,400 simulated seconds. |
-| Leg completion | `posture`, `visual_track_id` | Stock weapons posture `hold`, `tight`, or `free`, without changing the surface auto-attack override; optional visual identification of a current positioned track. Put sensor/posture preparation on an earlier leg if it must precede the attack. |
-| Final leg only | `finish` | `return_to_base`, `return_to_station`, or `refuel` with `tanker_id`. Refuel must still be available at arrival; `BingoFuel` locks out new orders. An order is not observed fuel transfer. |
-| Native attack trigger | `attack` | Absolute legs only. Choose one form below. The game's attack trigger can differ from ordinary waypoint arrival. |
+| Leg start | `altitude_ft` or `vertical` | Aircraft use numeric `altitude_ft` (0–100,000 ft); submarines use depth presets (`vertical`): `surface`, `periscope`, `shallow`, `above_layer`, `below_layer`, `deep`, `very_deep`. These are input bounds, not a promise of platform performance. |
+| Leg completion | `air_radar`, `surface_radar`, `active_sonar`, `emcon` | Optional booleans. The fitted sensor fields explicitly switch on or off. `emcon: true` requests native silence; `false` does not automatically enable emitters. Use explicit sensor settings for that. |
+| Leg completion | `posture` | Stock weapons posture `hold`, `tight`, or `free`, without changing the surface auto-attack override. Put sensor/posture preparation on an earlier leg if it must precede the attack. |
+| Final leg only | `finish` | `return_to_base`, or `refuel` with `tanker_id`. Refuel must still be available at arrival; `BingoFuel` locks out new orders. An order is not observed fuel transfer. |
+| Native attack trigger | `attack` | Choose one form below. The game's attack trigger can differ from ordinary waypoint arrival. |
 
 **Point forms:** `{ "latitude_deg": 14.8, "longitude_deg": 142.3 }` (optional `kind: "coordinates"`); `{ "kind": "area_center", "area_id": "area-3" }`; `{ "kind": "contact_estimate", "track_id": "track-7006" }`. These resolve to fixed points at submission; a `track_id` inside `attack` instead binds a native target.
-
-**Relative form:** `{ "reference_actor_id": "actor-4", "bearing_deg": 90, "distance_nmi": 3, "rotate_with_reference": true, "hold_station": false }`. Bearing is 0 to less than 360 degrees; distance is greater than 0 and at most 100 nmi. `hold_station: true` is final-leg only. Set sensors, posture, or other arrival actions on an earlier leg before an indefinite hold.
 
 ### Single units and formations
 
@@ -111,9 +105,9 @@ An eligible independent unit or follower can take its own waypoint plan with `mo
 | --- | --- |
 | Route and pace | Sets the leader’s route and pace. Following ships keep station through native behavior. |
 | Altitude/depth | Sets the leader’s leg intent. Do not assume every follower uses the same altitude or depth. |
-| Sensors and weapons posture | The waypoint uses stock setters. Search radar and active sonar can propagate to following members where fitted; weapons posture follows the native control mode. Towed sonar and EMCON follow their own stock rules. The companion does not copy the fields to followers. |
+| Sensors and weapons posture | The waypoint uses stock setters. Search radar and active sonar can propagate to following members where fitted; weapons posture follows the native control mode. EMCON follows its own stock rules. The companion does not copy the fields to followers. |
 | Explicit attack | Lets the game recruit eligible native participants. An explicit fitted-weapon formation attack requires a non-`local` mode and suitable matching ammunition. A single-unit attack does not request formation participation. |
-| Visual ID, terminal RTB, station return | Addresses the selected actor, not all followers. Station return is follower-only. |
+| Terminal RTB / refuel | Addresses the selected actor, not all followers. |
 
 ### Two `attack` forms
 
@@ -122,7 +116,7 @@ An eligible independent unit or follower can take its own waypoint plan with `mo
 | Fitted weapon against a reported track | `{ "track_id": "track-7006", "weapon_id": "weapon-2", "rounds": 2 }` |
 | Fitted weapon or compatible store against a point | `{ "point": { "latitude_deg": 14.8, "longitude_deg": 142.3 }, "weapon_id": "weapon-2", "rounds": 2 }` |
 
-Both forms accept 1–32 `rounds` and optional `salvo`: `per_launcher` (default — each participating launcher in a formation fires `rounds`), `per_target`, or `total` (cap `rounds` across the formation). Native fit and salvo constraints still apply. An explicit formation attack needs a non-`local` formation mode.
+Both forms accept 1–32 `rounds` and optional `salvo`: `per_launcher` (default — each participating launcher in a formation fires `rounds`) or `total` (cap `rounds` across the formation). Native fit and salvo constraints still apply. An explicit formation attack needs a non-`local` formation mode.
 
 **Sonobuoy line.** When `native_waypoint_options.sonobuoy_line` is true on a unit-scope aircraft, provide a leg with `sonobuoy_line: { start, end, weapon_id, spacing_nmi }`. Start and end are point references; spacing takes a stock choice (1, 2, 4, 5, 8, or 10 nmi). The companion queues an approach to the start, then individual native point drops, using the stock interval and endpoint rule. The approach and each drop count as legs in the eight-leg limit; a line cannot be part of a navigation loop. `native_route` lists the expanded legs. Watch `sonobuoy_deployed` for actual drops. The aircraft's mode at release determines depth.
 
@@ -164,6 +158,11 @@ Pass the unit's `actor_id` and the current report's `link_id` at the top level. 
 | `visual_identify` | `track_id`: a current positioned track. |
 | `mark_contact` | `track_id`; `affiliation`: `friendly`, `neutral`, or `hostile`. |
 | `cancel_action` | `action`: `visual_identify` or `jam`. |
+| `return_to_base` | Start stock recovery now. Recovery blocks new routes and can reset weapons posture. |
+| `cancel_rtb` | Clear en-route recovery when `can_cancel_rtb` is true. `BingoFuel` cannot cancel; check `navigation_scope` before replanning. |
+| `return_to_station` | Address an eligible formation follower to replace its route with a native station approach. |
+| `refuel` | `tanker_id`: owned compatible airborne tanker (receiver must advertise `refuel` before `BingoFuel`). |
+| `release_route` | Optional `route_id`: exact owned navigation task ID from `active_tasks` to verify a match; omit to release the current owned route. |
 | `release_engagement` | `task_id`: exact owned engagement in `active_tasks`. |
 | `cease_fire` | Address one unit. Clears its attack work, including attack waypoints; stops offensive jamming and laser guidance; sets Weapons Tight. |
 | `formation_cease_fire` | Address the current native leader. Applies the stock formation stop without recall or a posture change; independently maneuvering members may continue. |
@@ -186,7 +185,7 @@ For edits, pass `actor_id` at the top level and put the current `link_id` inside
 | `detach`, `disband` | Address the member for detach or the leader for disband. Read back the membership or successor before routing. |
 | `join`, `merge` | Address an independent unit or the source leader, respectively, and pass destination `leader_id`. Both formations must have the same commander. |
 
-`native_receipt.formation_route_effects` reports observed waypoint removals and any exact owned route displaced by the edit. Use `inspect` after a fresh observation to verify the layout and later station arrival. Use `plan` for temporary maneuvers and return to an existing station; use `act` for formation cease-fire.
+`native_receipt.formation_route_effects` reports observed waypoint removals and any exact owned route displaced by the edit. Use `inspect` after a fresh observation to verify the layout and later station arrival. Use `plan` for temporary maneuvers; use `act` for `return_to_station` and formation cease-fire.
 
 ## `flight_deck` — order aircraft launches
 
@@ -200,7 +199,7 @@ Use `read_report` with `section: "deck"` and the deck's `actor_id` in `actor_ids
 | `authorize_launch` | `launch_id` of a ready, held group in `flight_deck.pending_groups`. |
 | `cancel_launch` | Use `launch_id` from `flight_deck.owned_pending` to cancel aircraft still pending spawn. Use `aircraft_actor_id` from `flight_deck.force_recoverable_aircraft` to Force Recover one eligible grounded aircraft already in the launch workflow. |
 
-`pending_groups[].count` is the number still waiting to spawn; `launch_task_count` counts aircraft already in the launch workflow. After a Force Recover request, check the deck and other aircraft for clearance or renewed movement. Takeoff is a separate observation. For recovery of airborne aircraft, the aircraft commander uses `plan` with `op: "return_to_base"`; `landing_in_progress` reports an active landing sequence. A confirmed landing goes to both Theater and the aircraft commander. Check current standby availability before relaunching.
+`pending_groups[].count` is the number still waiting to spawn; `launch_task_count` counts aircraft already in the launch workflow. After a Force Recover request, check the deck and other aircraft for clearance or renewed movement. Takeoff is a separate observation. For recovery of airborne aircraft, the aircraft commander uses `act` with `op: "return_to_base"`; `landing_in_progress` reports an active landing sequence. A confirmed landing goes to both Theater and the aircraft commander. Check current standby availability before relaunching.
 
 ## Assignment tools
 

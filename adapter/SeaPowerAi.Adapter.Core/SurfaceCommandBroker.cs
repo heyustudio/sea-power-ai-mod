@@ -486,12 +486,26 @@ public sealed class SurfaceCommandBroker
         foreach (var entry in engagementEntries) changed=PollEngagement(entry) || changed;
         foreach (var entry in entries)
         {
+            bool cleanupUnconfirmed;
             lock (gate)
             {
                 if (feedback.Count==ContractValidation.MaximumCommandQueue) return changed;
                 // An unresolved member interruption is reported once. Do not retry its
-                // native deletion each tick or stop unrelated members from making progress.
-                if (entry.Latest.Stage==FeedbackStage.Interrupted && entry.Latest.ReasonCode=="native_interruption_cleanup_unconfirmed") continue;
+                // native deletion each tick or stop unrelated members from making progress,
+                // but refresh read-only inspection so explicit release/replace sees recovered safety.
+                cleanupUnconfirmed=entry.Latest.Stage==FeedbackStage.Interrupted && entry.Latest.ReasonCode=="native_interruption_cleanup_unconfirmed";
+            }
+            if (cleanupUnconfirmed)
+            {
+                string actor=entry.Command.ActorId;
+                var refreshed=native.Inspect(actor);
+                bool retired=refreshed.NativeTaskPresenceKnown&&!refreshed.NativeTaskPresent&&native.TryRetireAbsent(actor,out _);
+                lock (gate)
+                {
+                    if (retired) {owned.Remove(actor);activeNavigations.Remove(actor);}
+                    else owned[actor]=refreshed;
+                }
+                continue;
             }
             changed=PollMember(entry) || changed;
         }

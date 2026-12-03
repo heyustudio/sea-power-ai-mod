@@ -274,10 +274,15 @@ public sealed partial class NativeSurfaceNavigation
 
     private bool RouteController(object actor,bool platform,Type? state)
     {
-        // Stock waypoints set CommandPosition, which lets both ships and submarines
-        // leave Loitering through their own native transition.
+        // Stock waypoints set CommandPosition, which lets ships and submarines leave Loitering
+        // and steer directly through Sprint/Drift transit states; CAP/MPA followers leave their
+        // station state when MakeUnitActIndependently runs during route admission.
         return state==defaultState || (platform && (state==vesselLoitering || state==submarineLoitering || state?.Name is "Default" or "MovingInFormation" ||
-            state?.FullName=="AircraftStates.Loitering" || platformMovement!.LandMobile(actor)));
+            state?.FullName is "AircraftStates.Loitering" or "SubmarineStates.Sprint" or "SubmarineStates.Drift" or "SubmarineStates.ClearBafflesListening" ||
+            state?.FullName is "VesselStates.Sprint" or "VesselStates.Drift" or "VesselStates.FormationSprint" or "VesselStates.FormationDrift" or "VesselStates.ClearBafflesListening" or "VesselStates.FormationClearBafflesListening" ||
+            (state?.FullName is "AircraftStates.CAP" or "AircraftStates.MPA" &&
+                platformMovement!.Read(actor,formation.Read(actor)).Role==FormationControl.Follower) ||
+            platformMovement!.LandMobile(actor)));
     }
 
     private bool AircraftLoitering(object actor)=>MovementState(actor)?.FullName=="AircraftStates.Loitering";
