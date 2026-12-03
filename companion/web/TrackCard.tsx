@@ -67,7 +67,6 @@ export function TrackCard(props:{
     for(const eff of t().details?.effects??[]){const text=humanize(eff);if(text)list.push(text);}
     const u=unitInfo();
     if(u?.landAheadNmi!==undefined)list.push(`Land ahead in ${u.landAheadNmi.toFixed(1)} nmi`);
-    if(u?.airDefenseBusy)list.push('Air defense active');
     return list;
   });
 
