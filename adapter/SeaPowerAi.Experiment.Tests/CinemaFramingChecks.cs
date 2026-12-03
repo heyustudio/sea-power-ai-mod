@@ -80,9 +80,10 @@ internal static class CinemaFramingChecks
             Check(CinemaFraming.UsesSubjectLength(move)&&pose.Distance<3&&pose.Pitch>0&&lens.At(0)==lens.At(12)&&lens.Stabilized,"A stabilized close aircraft shot is scaled to its airframe and keeps one lens");}
         foreach(var move in new[]{"air-mount-under","air-mount-aft"})for(int take=0;take<CinemaFraming.MotionVariants;take++){
             var left=CinemaFraming.AirMount(move,-1,take);var right=CinemaFraming.AirMount(move,1,take);
-            bool station=move=="air-mount-under"?right.Y<-.26f&&right.Z<-.5f&&right.X<.10f&&right.Pitch>=14&&right.Yaw<0&&left.Yaw==-right.Yaw:
-                right.X>=.73f&&right.Y>=.18f&&right.Yaw>180&&right.Yaw<195&&right.Yaw+left.Yaw==360;
-            Check(left.X==-right.X&&station&&left.Y==right.Y&&CinemaFraming.Lens.For(move).At(0)>=78,"Mounts use a wide mirrored view, tucked beneath the aircraft or outboard for look-back");}
+            var lens=CinemaFraming.Lens.For(move);
+            bool station=move=="air-mount-under"?left.X==-right.X&&right.Y<-.26f&&right.Z<-.5f&&right.X<.10f&&right.Pitch>=14&&right.Yaw<0&&left.Yaw==-right.Yaw:
+                left==right&&right.X==0&&right.Y>=.36f&&right.Z>.2f&&right.Yaw==180&&right.Pitch>=10&&right.Pitch<=16;
+            Check(station&&left.Y==right.Y&&lens.Stabilized&&lens.At(0)>=78,"Mounts use a fixed wide view, mirrored beneath the aircraft or centered above the spine for look-back");}
         foreach(int take in new[]{0,1,2,3}){
             var cockpit=CinemaFraming.AirMount("air-mount-cockpit",1,take);var mirror=CinemaFraming.AirMount("air-mount-cockpit",-1,take);
             var lens=CinemaFraming.Lens.For("air-mount-cockpit");

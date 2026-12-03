@@ -19,14 +19,15 @@ internal sealed class CinemaAirMount
     internal bool Begin(ObjectBase actor,string move,float length,int side,int take,bool takeoff){
         canFollowRoll=takeoff;
         if(actor._taskforce!=Globals._playerTaskforce||!Eligible(actor,move))return false;
-        for(int i=0;i<2;i++){
+        int sides=move=="air-mount-aft"?1:2;
+        for(int i=0;i<sides;i++){
             var pose=CinemaFraming.AirMount(move,i==0?side:-side,take);
-            // Find clearance without turning the underwing view into a side view.
+            // Find clearance without turning centered or underwing views into side views.
             int attempts=move=="air-maneuver"?1:3;
             for(int offset=0;offset<attempts;offset++){
                 point=length*(move switch{
                     "air-mount-under"=>new Vector3(pose.X,pose.Y-offset*.055f,pose.Z),
-                    "air-mount-cockpit"=>new Vector3(pose.X,pose.Y+offset*.05f,pose.Z),
+                    "air-mount-cockpit" or "air-mount-aft"=>new Vector3(pose.X,pose.Y+offset*.05f,pose.Z),
                     _=>new Vector3(pose.X+Mathf.Sign(pose.X)*offset*.08f,pose.Y,pose.Z)});
                 if(!Clear(actor))continue;
                 view=Quaternion.Euler(pose.Pitch,pose.Yaw,0);nextClearance=0;return true;
