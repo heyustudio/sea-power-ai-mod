@@ -2,7 +2,7 @@ import type {AssistantMessage} from '@earendil-works/pi-ai';
 import type {Models} from '@earendil-works/pi-ai/models';
 import {AssistantMessageEventStream} from '@earendil-works/pi-ai/utils/event-stream';
 
-export const requestDeadlineMs=60_000;
+export const requestDeadlineMs=120_000;
 export const deadlineError='Commander model request timed out';
 
 /** Bound one inference, including credential resolution and the body after HTTP headers.
