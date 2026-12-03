@@ -2,6 +2,7 @@ import {createSignal,createResource,createMemo,For,Show,type JSX} from 'solid-js
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {ArrowRight01Icon, Search01Icon} from '@hugeicons/core-free-icons';
 import type {Catalog} from '../host/catalog.ts';
+import {PageHeading} from './PageHeading.tsx';
 
 type View='actions'|'contacts'|'events';
 const readable=(text:string)=>text.replaceAll('_',' ');
@@ -32,10 +33,10 @@ export function ActionCatalog(){
   function clear(){if(actions()){query('');setFamily('');setCallable(false);}else{searchContacts('');setLane('');}}
 
   return <section class="reference-page" aria-labelledby="catalog-title">
-    <header class="reference-heading"><h1 id="catalog-title">Catalog</h1>
+    <PageHeading id="catalog-title" title="Catalog">
       <Show when={!book.error&&book()}>{b=><small class="catalog-version">Sea Power {b().version} · Build {b().build}</small>}</Show>
-    </header>
-    <div class="catalog-console">
+    </PageHeading>
+    <div class="catalog-console bolted-panel">
       <div class="section-tabs" role="group" aria-label="Catalog section">
         <button type="button" aria-pressed={actions()} onClick={()=>setView('actions')}>Actions</button>
         <button type="button" aria-pressed={view()==='contacts'} onClick={()=>setView('contacts')}>Contact information</button>
@@ -44,7 +45,7 @@ export function ActionCatalog(){
       <Show when={book.loading}><p class="reference-empty" role="status">Loading catalog…</p></Show>
       <Show when={book.error&&!book.loading}><p class="reference-empty" role="alert">Could not load the catalog. <button type="button" onClick={()=>void refetch()}>Try again</button></p></Show>
       <Show when={!book.error&&book()}>{b=><Show when={view()!=='events'} fallback={
-        <div class="catalog-list"><For each={b().events}>{e=><CatalogRow title={e.title} category="Player alert" access="Task commander">
+        <div class="catalog-list crt-screen"><For each={b().events}>{e=><CatalogRow title={e.title} category="Player alert" access="Task commander">
           <p>{e.trigger}</p><dl class="fact-list"><div><dt>Event ID</dt><dd><code>{e.id}</code></dd></div>
             <div><dt>Routing</dt><dd>{e.routing}</dd></div><div><dt>Camera</dt><dd>{e.camera}</dd></div>
             <div><dt>Source</dt><dd>{e.source}</dd></div></dl>
@@ -67,7 +68,7 @@ export function ActionCatalog(){
         <button class="clear-filters" type="button" disabled={!filtered()} onClick={clear}>Clear filters</button>
       </div>
       <Show when={count()} fallback={<p class="reference-empty">No matches. Try another search or clear the filters.</p>}>
-        <div class="catalog-list"><Show when={actions()} fallback={<For each={fields()}>{f=><CatalogRow title={title(f.id)} category={f.family} access={sourceLabels[f.lane]??title(f.lane)}>
+        <div class="catalog-list crt-screen"><Show when={actions()} fallback={<For each={fields()}>{f=><CatalogRow title={title(f.id)} category={f.family} access={sourceLabels[f.lane]??title(f.lane)}>
           <p>{f.notes}</p><dl class="fact-list"><div><dt>Commander report</dt><dd>{f.report?<code>{f.report}</code>:'Not exposed'}</dd></div>
             <div><dt>Source</dt><dd>{f.source}</dd></div><div><dt>Bridge</dt><dd>{title(f.bridge)}</dd></div><div><dt>Evidence</dt><dd>{title(f.evidence)}</dd></div></dl>
         </CatalogRow>}</For>}>

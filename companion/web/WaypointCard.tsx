@@ -1,22 +1,15 @@
-import {createMemo,For,Show} from 'solid-js';
+import {createMemo} from 'solid-js';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {ArrowLeft01Icon,ArrowRight01Icon,Cancel01Icon} from '@hugeicons/core-free-icons';
-import {ntdsGlyph} from '../shared/ntds.ts';
 import type {Coord,Plot,PlotWaypoint} from '../shared/replay.ts';
 import {coordDisplacement} from '../shared/ground-motion.ts';
 import {IconButton} from './IconButton.tsx';
-import {waypointBadge} from './track-overlays.ts';
+import {FactList,formatNumber,formatPoint,humanize,RouteSteps,TrackGlyph,type FactRow} from './card-parts.tsx';
 
-const formatNumber=new Intl.NumberFormat(undefined,{maximumFractionDigits:0});
-const coordinate=(value:number,positive:string,negative:string)=>`${Math.abs(value).toFixed(3)}° ${value<0?negative:positive}`;
-const formatPoint=(p:Coord)=>`${coordinate(p[1],'N','S')}, ${coordinate(p[0],'E','W')}`;
-const humanize=(value:string|undefined)=>value?.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
 const formatNmi=(value:number)=>`${value>=10?value.toFixed(1):value.toFixed(2)} nmi`;
 const sourceLabels:Record<PlotWaypoint['source'],string>={
   commander:'Commander plan',scenario:'Scenario route',native:'Native route',rtb:'Recovery',
 };
-
-type FactRow={label:string;text:string;selectId?:string;suffix?:string};
 
 export function WaypointCard(props:{
   plot:Plot;
@@ -45,7 +38,10 @@ export function WaypointCard(props:{
 
   const facts=createMemo(():FactRow[]=>{
     const w=wp(),list=wps(),rows:FactRow[]=[];
-    const add=(label:string,text?:string,selectId?:string,suffix?:string)=>{if(text)rows.push({label,text,selectId,suffix});};
+    const add=(label:string,text?:string,linkId?:string,suffix?:string)=>{
+      if(!text)return;
+      rows.push(linkId?{label,link:{id:linkId,text},suffix}:{label,text});
+    };
     add('Commander',props.commander);
     add('Status',w.started?(w.relative?.holdStation?'Active · Holding station':'Active · En route'):'Queued');
     const fromUnit=w.index===0||w.kind==='rtb'&&w.started;
@@ -105,9 +101,9 @@ export function WaypointCard(props:{
     return rows;
   });
 
-  return <section class="object track-card waypoint-card" aria-label="Selected waypoint">
+  return <section class="object track-card waypoint-card bolted-panel" aria-label="Selected waypoint">
     <header>
-      <i class="track-card-glyph" aria-hidden="true" style={{color:props.plot.color}}>{ntdsGlyph(props.plot.domain,props.plot.affiliation,undefined,props.plot.commandShip)}</i>
+      <TrackGlyph plot={props.plot}/>
       <div>
         <h2><button type="button" class="card-unit-link" title={`Inspect ${props.plot.label}`} onClick={()=>props.onSelect(props.plot.id)}>{props.plot.label}</button></h2>
         <small>{subtitle()}</small>
@@ -116,17 +112,9 @@ export function WaypointCard(props:{
     </header>
     <div class="route-switcher" role="navigation" aria-label="Route waypoints">
       <IconButton class="route-nav" label="Previous waypoint" disabled={!hasPrev()} onClick={()=>step(-1)}><HugeiconsIcon icon={ArrowLeft01Icon} aria-hidden="true"/></IconButton>
-      <div class="route-steps">
-        <For each={wps()}>{item=><button type="button" class="route-step"
-          classList={{'is-attack':item.kind==='attack','is-rtb':item.kind==='rtb'}}
-          aria-pressed={item.id===wp().id}
-          title={item.kind==='rtb'?`${item.rtbReason??'Return to base'}${item.baseLabel?` → ${item.baseLabel}`:''}`:`Waypoint ${item.index+1}${item.started?' · Active':''}${item.attack?' · Attack':''}`}
-          onClick={()=>props.onSelect(item.id)}>{waypointBadge(item)}</button>}</For>
-      </div>
+      <RouteSteps waypoints={wps()} selectedId={wp().id} onSelect={props.onSelect}/>
       <IconButton class="route-nav" label="Next waypoint" disabled={!hasNext()} onClick={()=>step(1)}><HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true"/></IconButton>
     </div>
-    <Show when={facts().length}><dl class="fact-list"><For each={facts()}>{row=><div><dt>{row.label}</dt><dd>
-      <Show when={row.selectId} fallback={row.text}><button type="button" class="fact-link" onClick={()=>props.onSelect(row.selectId!)}>{row.text}</button>{row.suffix??''}</Show>
-    </dd></div>}</For></dl></Show>
+    <FactList rows={facts()} onSelect={props.onSelect}/>
   </section>;
 }

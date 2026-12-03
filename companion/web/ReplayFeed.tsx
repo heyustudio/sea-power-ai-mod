@@ -104,7 +104,7 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
       <FeedTabs threads={threads()} active={props.thread} opposing={props.opposing} onChoose={props.onThread}/>
       <ReplayMenu title={props.title} briefing={props.briefing} canLocate={!!near()} onLocate={locate} canAttach={props.canAttach} onAttach={props.onAttach}/>
     </div>
-    <div class="feed-scroll replay-scroll" ref={viewport} tabIndex={0} role="region" aria-label={`${props.thread||'All feeds'} timeline`}>
+    <div class="feed-scroll replay-scroll crt-screen" ref={viewport} tabIndex={0} role="region" aria-label={`${props.thread||'All feeds'} timeline`}>
       <div class="feed-content">
         <Show when={props.notice}><p class="notice" role="status">{props.notice}</p></Show>
         <Show when={props.findingTacview}><p class="notice" role="status">Loading Tacview…</p></Show>

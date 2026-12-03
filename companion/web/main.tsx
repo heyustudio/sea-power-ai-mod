@@ -23,6 +23,7 @@ import {PaneDivider} from './PaneDivider.tsx';
 import type {ScenarioLaunchState} from '../shared/scenarios.ts';
 import {ReplayFeed} from './ReplayFeed.tsx';
 import {ReplayEntry} from './ReplayEntry.tsx';
+import {PageHeading} from './PageHeading.tsx';
 import {ActionCatalog} from './ActionCatalog.tsx';
 import {CommandersPage} from './CommandersPage.tsx';
 import {clockModes,clockName,formatMissionTime,readMissionClock,sameMissionClock,type ClockMode,type ClockChange,type MissionClock} from '../shared/mission-clock.ts';
@@ -57,7 +58,7 @@ function SymbolKey(props:{side:CommanderSide;truth:boolean}){
   const examples=[['surface','friendly'],['surface','hostile'],['aircraft','hostile'],['helicopter','friendly'],['submarine','unknown'],['land','neutral'],['missile','hostile'],['torpedo','friendly'],['unknown','unknown']] as const;
   const own=()=>sideAffiliation(props.side);
   return <details class="symbol-key"><summary class="icon-button" aria-label="NTDS symbols" title="NTDS symbols"><HugeiconsIcon icon={HelpCircleIcon} aria-hidden="true"/></summary>
-    <div class="symbol-panel"><strong>{props.truth?'NTDS symbols · Tacview':'NTDS symbols'}</strong><For each={examples}>{e=><div><i aria-hidden="true" style={{color:colors[e[1]]}}>{ntdsGlyph(e[0],e[1])}</i>{symbolLabel(e[1],props.truth)} · {e[0]==='unknown'?'class unknown':e[0]}</div>}</For>
+    <div class="symbol-panel" role="region" aria-label="Map legend" tabIndex={0}><strong>{props.truth?'NTDS symbols · Tacview':'NTDS symbols'}</strong><For each={examples}>{e=><div><i aria-hidden="true" style={{color:colors[e[1]]}}>{ntdsGlyph(e[0],e[1])}</i>{symbolLabel(e[1],props.truth)} · {e[0]==='unknown'?'class unknown':e[0]}</div>}</For>
       <Show when={!props.truth}><div><i aria-hidden="true" style={{color:colors[own()]}}>{ntdsGlyph('surface',own(),undefined,true)}</i>Own surface formation leader</div>
         <div><i aria-hidden="true" style={{color:destroyedColor}}>{ntdsGlyph('surface',own())}</i>Confirmed destroyed</div>
         <div class="symbol-legend-line"><span class="legend-swatch swatch-engage-current" aria-hidden="true"/>Current attack target</div>
@@ -249,7 +250,8 @@ function Workspace(props:{onStop:()=>void}){
   const playingTimer=window.setInterval(()=>{if(playing()){setTime(t=>Math.min(end(),t+.25*speed()));if(time()>=end())setPlaying(false);}},250);
   const adaptLayout=(e:MediaQueryListEvent)=>{if(!explicitLayout&&!mapFull())setMapShown(!e.matches);};
   const exitFull=(e:KeyboardEvent)=>{
-    if(e.key!=='Escape')return;
+    // Let the browser dismiss the top-layer control before handling map shortcuts.
+    if(e.key!=='Escape'||e.defaultPrevented||!showMap()||document.querySelector('dialog:modal,:popover-open'))return;
     if(mapFull()){e.preventDefault();setMapFull(false);}
     else if(object()){e.preventDefault();setObject('');}
   };
@@ -409,7 +411,7 @@ function Workspace(props:{onStop:()=>void}){
     title="Save side-specific battlefield picture for replay (~300 MB/hr per recorded side)" onToggle={snapshotPreference}/>;
    const opponentControl=()=><LiveToggle control="opponent" pressed={captureEnabled()&&opponentEnabled()} disabled={!captureEnabled()||streamDown()||opponentBusy()}
     onToggle={enabled=>{if(enabled&&!opponent().briefing){setOpponentError('');setEditingOpponent(v=>!v);}else void setOpponentPlay(enabled);}}/>;
-  return <main style={{'--player-ink':sideColors.player,'--opponent-ink':sideColors.opponent}} classList={{'map-fullscreen':mapFull(),'opponent-view':activeSide()==='opponent'}}><header class="topbar"><strong class="app-brand"><i class="app-icon" aria-hidden="true"/><span>SEA POWER COMMANDER</span></strong>
+  return <main style={{'--player-ink':sideColors.player,'--opponent-ink':sideColors.opponent}} classList={{'map-fullscreen':mapFull(),'opponent-view':activeSide()==='opponent'}}><header class="topbar bolted-panel"><strong class="app-brand"><i class="app-icon" aria-hidden="true"/><span>SEA POWER COMMANDER</span></strong>
     <nav aria-label="Workspace"><For each={pages}>{([key,label])=><button aria-current={page()===key?'page':undefined} classList={{active:page()===key}} onClick={()=>navigate(key)}>{label}</button>}</For></nav>
     <div class="topbar-actions">
       <Show when={showSetup()&&browsingScenarios()&&!chooseBeforeGame()}><button type="button" class="live-return"
@@ -422,7 +424,7 @@ function Workspace(props:{onStop:()=>void}){
         <CompanionMenu autoExit={streamDown()?undefined:autoExit()} gameManaged={!development||workshop()!==false} onStop={props.onStop}/></div>
     <Show when={!streamDown()&&reconnectError()}><p class="companion-notice" role="alert">{reconnectError()}</p></Show>
   </header>
-   <section class="desk" classList={{'chat-only':!showMap()}} style={{'--feed-width':feedWidth()===undefined?undefined:`${feedWidth()}%`}}><div class="ocean" id="mission-map" hidden={!showMap()}>
+   <section class="desk" classList={{'chat-only':!showMap()}} style={{'--feed-width':feedWidth()===undefined?undefined:`${feedWidth()}%`}}><div class="ocean bolted-panel" id="mission-map" hidden={!showMap()}>
     <div ref={node} class="chart"/>
      <Show when={!chartError()} fallback={<p class="map-error">The map requires WebGL. Messages and replays are still available.</p>}><Show when={showMap()}>
        <div class="mapbar"><Show when={match()&&counts()[0]>0&&counts()[1]>0}><div class="map-sources" role="group" aria-label="Map source">
@@ -484,9 +486,9 @@ function Workspace(props:{onStop:()=>void}){
      onAttach={()=>tacviewInput.click()}/></Show>
     <Show when={page()!=='live'&&!(page()==='replays'&&match())}><div class="scroll" classList={{'reference-scroll':referencePage()}}>
    {development&&<Show when={page()==='catalog'}><ActionCatalog/></Show>}
-    <Show when={page()==='replays'&&!match()}><header class="library-heading"><h1>Replay library</h1><button type="button" class="label-button" onClick={()=>fileInput.click()}><HugeiconsIcon icon={FileUploadIcon} aria-hidden="true"/>Import recording…</button></header>
+    <Show when={page()==='replays'&&!match()}><PageHeading title="Replay library"><button type="button" class="label-button" onClick={()=>fileInput.click()}><HugeiconsIcon icon={FileUploadIcon} aria-hidden="true"/>Import recording…</button></PageHeading>
        <Show when={recordings.length||importedLibrary().length} fallback={<p class="empty">No recordings yet. Import a trace or Tacview recording to get started.</p>}>
-       <div class="replay-library"><div class="replay-list">
+        <div class="replay-library bolted-panel"><div class="replay-list crt-screen">
        <For each={recordings}>{m=><ReplayEntry title={m.title} created={m.created} ended={m.ended} player={m.player} opponent={m.opponent}
          deleting={deletingReplay()===m.id} onOpen={()=>openRecording(m)} onDelete={()=>void removeReplay(m)}/>}</For>
        <For each={importedLibrary()}>{m=><ReplayEntry title={m.title} created={m.created} deleting={deletingReplay()===m.id}
@@ -495,7 +497,7 @@ function Workspace(props:{onStop:()=>void}){
       <Show when={page()==='commanders'}><CommandersPage sessions={`${live().session??''}:${opponent().session??''}`}/></Show>
     <Show when={notice()}><p class="notice" role="status">{notice()}</p></Show>
     </div></Show></aside></section>
-    <Show when={page()==='replays'&&match()}><footer class="replay-footer"><div class="transport">
+     <Show when={page()==='replays'&&match()}><footer class="replay-footer bolted-panel"><div class="transport">
       <div class="transport-buttons" role="group" aria-label="Playback">
         <IconButton label={stepLabel('Back')} disabled={!playbackReady()||time()<=start()} onClick={()=>movePlayhead(time()-speed())}><HugeiconsIcon icon={ArrowLeft01Icon} aria-hidden="true"/></IconButton>
         <IconButton class="playback-main" label={playing()?'Pause':'Play'} disabled={!playbackReady()} onClick={togglePlaying}><Show when={playing()} fallback={<HugeiconsIcon icon={PlayIcon} aria-hidden="true"/>}><HugeiconsIcon icon={PauseIcon} aria-hidden="true"/></Show></IconButton>

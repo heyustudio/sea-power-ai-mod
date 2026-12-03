@@ -1,6 +1,7 @@
 import {createSignal,Show} from 'solid-js';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {CheckmarkSquare02Icon, MoreHorizontalIcon, ReloadIcon, SquareIcon, StopIcon} from '@hugeicons/core-free-icons';
+import {IconButton} from './IconButton.tsx';
 
 async function waitForReplacement(instance:string){
   const deadline=performance.now()+20000;
@@ -39,7 +40,7 @@ export function CompanionMenu(props:{autoExit?:boolean;gameManaged?:boolean;onSt
     }catch(e){setError(true);setNotice(e instanceof Error?e.message:'Companion request failed');setBusy(false);}
   }
   return <>
-    <button class="icon-button menu-toggle" type="button" title="Companion menu" aria-label="Companion menu" popovertarget="companion-menu" disabled={busy()}><HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true"/></button>
+    <IconButton class="menu-toggle" label="Companion menu" popoverTarget="companion-menu" disabled={busy()}><HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true"/></IconButton>
     <div id="companion-menu" class="companion-menu" popover="auto" ref={menu}>
       <button type="button" aria-pressed={props.autoExit===true} disabled={props.autoExit===undefined||saving()} onClick={()=>void toggleAutoExit()}
         title={props.gameManaged?'Quit Sea Power and its companion after victory or defeat':'Quit Sea Power after victory or defeat and leave the companion running'}><HugeiconsIcon icon={props.autoExit?CheckmarkSquare02Icon:SquareIcon} aria-hidden="true"/>Auto-exit on completion</button>
