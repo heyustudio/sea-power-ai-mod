@@ -53,8 +53,8 @@ public static class CinemaFraming
         if(move=="air-maneuver")return (s*(.55f+trim),.34f,-2.36f,-s*6f,4.5f);
         // High and ahead of the nose, looking back over the canopy and wing roots.
         if(move=="air-mount-cockpit")return (s*(.14f+trim*.5f),.54f,.66f,180+s*8f,54);
-        // Keep the fuselage at the edge of the wide frame and raise the eye for deck rolls.
-        if(move=="air-mount-aft")return (s*(.73f+trim),.18f,.32f,180+s*12f,12);
+        // Centered above the spine looking straight aft over the tail toward the deck or runway.
+        if(move=="air-mount-aft")return (0,.38f+trim*.5f,.28f,180,13);
         // Look forward from below and aft so more of the underside frames the top edge.
         return (s*(.05f+trim*.5f),-.275f,-.64f,-s*16f,15);
     }
