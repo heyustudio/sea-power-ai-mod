@@ -11,7 +11,7 @@ import {createCodemodeExtension} from '@earendil-works/pi-durable/codemode';
 import {CodemodeSandbox} from '@earendil-works/pi-codemode';
 import {obj,str,num,arr,opt,oneOf,lit,union} from '@earendil-works/pi-schema';
 import {verticalReport} from './vertical.ts';
-import {formationReport,movementScope,movementScopes,ownerOf,formationMembers,requireWholeFormations,formationConflicts,formationToolArgs,inspectFormation} from './formation.ts';
+import {formationReport,movementScope,movementScopes,ownerOf,formationMembers,requireWholeFormations,formationConflicts,formationToolArgs,inspectFormation,validateFormationInput} from './formation.ts';
 import {canCancelRtb,canReturnToBase,landingReports} from './recovery.ts';
 import {silentRunningReport} from './silent-running.ts';
 import {doctrineReport,doctrineValues} from './doctrine.ts';
@@ -21,24 +21,24 @@ import {sensorPowerReport,radarRoleReport,radarRoles,powerStates} from './sensor
 import {sonarModeReport,sonarModes} from './sonar-mode.ts';
 import {sonobuoyModeReport,sonobuoyModes} from './sonobuoy.ts';
 import {towedArrayReport,arrayActions} from './towed-array.ts';
-import {deckReport,flightDeckToolArgs,takeoffReports} from './deck.ts';
+import {deckReport,flightDeckToolArgs,takeoffReports,validateFlightDeckInput} from './deck.ts';
 import {canCancelAction,canMarkContact,canVisualIdentify,contactInfo,contactsByTrack,knownAffiliations} from './contacts.ts';
 import {canRadioIdentify,radioBatchLimit,radioResult} from './radio.ts';
 import {weaponActions,storeReport,storeObservations} from './native-orders.ts';
 import {ReportCursor} from '../shared/report-delta.ts';
 import {electronicWarfare} from '../shared/electronic-warfare.ts';
 import {commanderReceipt,reportedReceipt} from '../shared/feed-display.ts';
-import {ReportReads,reportToolArgs,reportChangesArgs,scopedReport} from './report-reads.ts';
+import {ReportReads,reportToolArgs,reportChangesArgs,scopedReport,validateReportInput} from './report-reads.ts';
 import {requestDeadlineMs,withModelDeadline} from './model-deadline.ts';
 import {applyModelCompatibility} from './model-compatibility.ts';
-import {referenceToolArgs} from './reference.ts';
-import {actorId,reportedId,trackId,unitArgs,withInputChecks} from './tool-inputs.ts';
+import {referenceToolArgs,validateReferenceInput} from './reference.ts';
+import {actorId,reportedId,trackId,unitArgs} from './tool-inputs.ts';
 import {analysisPolicy,liteTheaterPolicy,openingMarker,reviewPrompt,taskPolicy,theaterPolicy} from './commander-prompts.ts';
 import {analysisJobs,workerOwner} from './analysis-worker.ts';
 import {ReviewClock} from './review-clock.ts';
 import {admitMessage,outstandingMessages,pendingMessages,ReplacementError,type MessageOptions,type OutgoingMessage} from './message-inbox.ts';
 import {isThreatWarning,MissionEvents,reportedObjectiveState,type MissionEvent} from './mission-events.ts';
-import {canOrderRefuel,waypointToolArgs,nativeWaypointOptions,routeCommand} from './native-route.ts';
+import {canOrderRefuel,waypointToolArgs,nativeWaypointOptions,routeCommand,validatePlanInput} from './native-route.ts';
 import type {MatchSettings,Settings} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
 import type {LiveSession} from './live.ts';
@@ -255,16 +255,16 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   }
   const readScopeKey=(s:Row)=>JSON.stringify([s.session_id,s.scene_generation,s.execution_profile_id]);
   const inspect=defineTool({name:'read_report',description:'Inspect your side. Select actor_ids and/or a section for a scoped read without moving your report cursor. The deck section includes stores per aircraft for standby loadouts and pending groups; null means unknown. A complete unscoped read resets your cursor. In report_page, each entry gives a value at path (keys or zero-based indices). If append_text is true, append to that field. Continue with page_token alone until next_page is null.',parameters:reportToolArgs,replay:'safe',
-    execute:({actor_ids,section,page_token},api)=>withLease(async epoch=>{const id=api.conversationId,{all,name,worker}=await readScope(id);requirePlay(epoch);const s=fresh(),key=readScopeKey(s);
+    execute:(args,api)=>{validateReportInput(args);const {actor_ids,section,page_token}=args;return withLease(async epoch=>{const id=api.conversationId,{all,name,worker}=await readScope(id);requirePlay(epoch);const s=fresh(),key=readScopeKey(s);
       let packet:Row;
-      if(page_token){if(actor_ids||section)throw Error('Use page_token alone');packet=reads.next(id,key,page_token);}
+      if(page_token){packet=reads.next(id,key,page_token);}
       else{const shared=sharedReport(s,all,section==='deck');
         if(actor_ids||section)packet=reads.start(id,key,s,scopedReport(shared,actor_ids,section));
         else{
           const pending=worker?[]:await outbound(id,ctx,all);
           packet=reads.start(id,key,s,pending.length?{...shared,pending_messages:pending}:shared,prepareReport(id,s,all,undefined,shared).placed);
         }}
-       if(!worker)record('agent_tool','read_report',{result:packet},name);return result(packet);})});
+       if(!worker)record('agent_tool','read_report',{result:packet},name);return result(packet);});}});
   const cursors=new Map<ConversationId,ReportCursor>();
   function prepareReport(id:ConversationId,s:Row,all:Assignment[],since?:number,report=sharedReport(s,all)){
     const {own_units,snapshot_sequence,simulation_s,...shared}=report;
@@ -296,7 +296,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const card={snapshot_sequence:s.snapshot_sequence,observed_simulation_s:s.simulation_s,results};
       if(!worker)record('agent_tool','read_fuel_range',{result:card},name);return result(card);}});
   const lookupReference=defineTool({name:'lookup_reference',description:'Read nominal specifications from Sea Power’s encyclopedia. Request the section you need, or omit section for the full card. For ambiguous names, choose a returned reference_id.',parameters:referenceToolArgs,replay:'safe',
-    execute:async({query},api)=>{const epoch=live.playEpoch,{name,worker}=await readScope(api.conversationId);requirePlay(epoch);const card=await live.referenceLookup(session,query)??{status:'reference_unavailable'};requirePlay(epoch);
+    execute:async(args,api)=>{validateReferenceInput(args);const {query}=args;const epoch=live.playEpoch,{name,worker}=await readScope(api.conversationId);requirePlay(epoch);const card=await live.referenceLookup(session,query)??{status:'reference_unavailable'};requirePlay(epoch);
        if(!worker)record('agent_tool','lookup_reference',{args:query,result:card},name);return result(card);}});
   const terrainMap=defineTool({name:'sample_terrain',description:'Sample Sea Power’s terrain around center for coastal route planning. Returns 15 north-to-south rows of west-to-east samples: . water, # land, ? unknown. Pixel centers: latitude = north_latitude_deg - row * latitude_step_deg; longitude = west_longitude_deg + column * longitude_step_deg (wrap to ±180). Zero-based indices. spacing_nmi defaults to 1. Water samples do not certify clearance between samples or depth.',
     parameters:obj({center:{...point,description:'Explicit coordinates. Keep the whole grid below 89.5° absolute latitude.'},
@@ -306,7 +306,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const scene=fresh().scene_generation,card=await live.terrainMap(session,center,spacing_nmi);requirePlay(epoch);
       const map=fresh().scene_generation===scene&&card&&(card.status!=='ok'||card.scene_generation===scene)?card:{status:'terrain_unavailable'};
       if(!worker)record('agent_tool','sample_terrain',{center,spacing_nmi,status:map.status},name);return result(map);}});
-  const engagementRange=defineTool({name:'preview_engagement_range',description:'Preview the stock range envelope for a fitted weapon against a current positioned track. Compare estimated_contact_distance_nmi with min_range_nmi and max_range_nmi; check limiting_factor and observed_simulation_s.',
+  const engagementRange=defineTool({name:'preview_engagement_range',description:'Preview the stock range envelope for a fitted weapon against a current positioned track. Compare estimated_contact_distance_nmi with min_range_nmi and max_range_nmi; check limiting_factor and observed_simulation_s. Skip calling this when the unit is already well beyond the weapon’s known max_range_nmi.',
     parameters:obj({actor_id:actorId,weapon_id:fittedWeaponId,track_id:positionedTrackId}),replay:'safe',
     execute:async(args,api)=>{const epoch=live.playEpoch,{name,worker}=await readScope(api.conversationId);requirePlay(epoch);
       const scene=fresh().scene_generation,card=await live.engagementRange(session,args.actor_id,args.weapon_id,args.track_id);requirePlay(epoch);
@@ -347,27 +347,21 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     if(error instanceof ReplacementError)return result({status:error.status,reason:error.message,replaces_submission});
     throw error;
   })});
-  const plan=defineTool({name:'plan',description:'Queue or revise a native route with legs, or issue an immediate movement order with op. For an attack waypoint, put point and attack on the same leg. Use waypoint_queue for edit anchors. For a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>assignedOrder(api.conversationId,'plan',a,name=>{
+  const plan=defineTool({name:'plan',description:'Queue or revise a native route with legs, or issue an immediate movement order with op. For an attack waypoint, put point and attack on the same leg. Use waypoint_queue for edit anchors. For a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>{validatePlanInput(a);return assignedOrder(api.conversationId,'plan',a,name=>{
     const s=fresh();
     if(a.op){
-      if(a.legs!==undefined||a.edit||a.replace_route_id!==undefined||a.loop!==undefined||a.tanker_id!==undefined&&a.op!=='refuel')throw Error('Use a movement op or route legs, not both');
       if(a.op==='release_route'){
         const unit=s.own_units.find((u:Row)=>u.actor_id===a.actor_id);
-        if(!a.route_id||!unit?.owned_tasks?.some((t:Row)=>t.kind===1&&t.task_id===a.route_id))throw Error('Use an exact owned route ID');
+        if(!unit?.owned_tasks?.some((t:Row)=>t.kind===1&&t.task_id===a.route_id))throw Error('Use an exact owned route ID');
         return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),{kind:3,target_task_id:a.route_id});
       }
-      if(a.route_id!==undefined)throw Error('route_id is only used to release a route');
-      if(a.movement_scope==='formation')throw Error('Recovery, station return and refuel address one actor; omit formation scope');
-      if(a.op==='refuel'){
-        if(!a.tanker_id)throw Error('Provide an owned airborne tanker_id');
+      if(a.op==='refuel')
         return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),{kind:7,setting_id:'refuel-aircraft',setting_value:'start',target_actor_id:a.tanker_id});
-      }
       if(a.op==='cancel_rtb')return live.cancelRtb(session,a.actor_id,name,a.link_id);
       return a.op==='return_to_base'?live.returnToBase(session,a.actor_id,name,a.link_id):live.returnToStation(session,a.actor_id,name,a.link_id);
     }
-    if(!a.legs||a.route_id!==undefined||a.tanker_id!==undefined)throw Error('Provide route legs or a movement op');
-    return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),routeCommand(s,{...a,legs:a.legs},formationMembers(s,a.actor_id)));
-  })});
+    return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),routeCommand(s,a,formationMembers(s,a.actor_id)));
+  });}});
   function syncHandoffs(before:Assignment[],after:Assignment[]){
     for(const group of before)if(!after.some(g=>g.id===group.id)){clock.forget(group.id);cursors.delete(group.id);eventCursors.delete(group.id);reads.forget(group.id);forgetRequest(group.id);}
     publishOwnership(after);
@@ -412,8 +406,9 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       // This extension is shared by every role, including analysis workers restored from an older recording.
       beforeProviderRequest:({model,payload},api)=>applyModelCompatibility(model,payload,settings[api.conversationId===root.id?'theater':'subagents']),
     })]});registry.install(readTools);
-  const editFormation=defineTool({name:'formation',description:'Inspect or edit one native formation. inspect reads one member’s assigned station, or the leader’s whole formation, without changing orders or the report cursor. change_station edits an eligible ship follower using its reported bearing_frame: heading rotates with the leader; chart stays fixed on the map. reform uses the flight leader’s advertised pattern and spacing choices. native_receipt.formation_route_effects identifies observed removals. Check inspect for the new assignment and on_station. Use plan to maneuver temporarily or return to an assigned station.',parameters:formationToolArgs,replay:'unsafe',execute:async({actor_id,action},api)=>{
-    const a={...action,actor_id};
+  const editFormation=defineTool({name:'formation',description:'Inspect or edit one native formation. inspect reads one member’s assigned station, or the leader’s whole formation, without changing orders or the report cursor. change_station edits an eligible ship follower using its reported bearing_frame: heading rotates with the leader; chart stays fixed on the map. reform uses the flight leader’s advertised pattern and spacing choices. native_receipt.formation_route_effects identifies observed removals. Check inspect for the new assignment and on_station. Use plan to maneuver temporarily or return to an assigned station.',parameters:formationToolArgs,replay:'unsafe',execute:async(args,api)=>{
+    validateFormationInput(args);
+    const {actor_id,action}=args,a={...action,actor_id};
     if(a.op==='inspect')return withLease(async()=>{
       const {name}=await readScope(api.conversationId),view=inspectFormation(fresh(),a.actor_id);
       record('agent_tool','formation',{requested:a,result:view},name);return result(view);
@@ -596,11 +591,10 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   });if(!lite)registry.install(delegation);
   const taskTools=defineExtension({name:'task-control',tools:[giveBack]});if(!lite)registry.install(taskTools);
   const taskExtensions=[readTools,groupTools,taskTools,delegation,contextRecovery,requestHealth];
-  const assign=defineTool({name:'assign_task_group',description:'Create a task group with the full actors roster and one short order. For an existing group, actors replaces the full roster; order replaces the objective and limits. Omitted fields stay as they are. Added units transfer; removed units return to Theater. An empty roster ends the group. Existing native orders continue.',parameters:withInputChecks(obj({name:str({pattern:'\\S'}),actors:opt(arr(actorId,{uniqueItems:true})),order:opt(str({pattern:'\\S'}))}),
-    {anyOf:[{required:['actors']},{required:['order']}]}),replay:'unsafe',execute:async(args,api)=>{
+  const assign=defineTool({name:'assign_task_group',description:'Create a task group with the full actors roster and one short order. For an existing group, actors replaces the full roster; order replaces the objective and limits. Omitted fields stay as they are. Added units transfer; removed units return to Theater. An empty roster ends the group. Existing native orders continue.',parameters:obj({name:str({pattern:'\\S'}),actors:opt(arr(actorId,{uniqueItems:true})),order:opt(str({pattern:'\\S'}))}),replay:'unsafe',execute:async(args,api)=>{
     if(api.conversationId!==root.id||args.name==='Theater'||!args.name.trim())throw Error('Invalid assignment');
     const epoch=live.playEpoch,roster=args.actors===undefined?undefined:[...new Set(args.actors)],directive=args.order?.trim();
-    if((roster===undefined&&directive===undefined)||directive==='')throw Error('Supply a roster or a nonblank order');
+    if((roster===undefined&&directive===undefined)||directive==='')throw Error('Provide actors or a nonblank order');
     const {before,after,target,opening,rosterChanged,orderChanged}=await withLease(async()=>{
       const snap=fresh();if(roster?.some(id=>!snap.own_units.some((u:Row)=>u.actor_id===id)))throw Error('Only currently owned units can be assigned');
       const change=await root.commit(async tx=>{const state=await tx.doc(assignments,root.id);const before=copyRoster(state.items),prev=before.find(a=>a.name===args.name);
@@ -627,15 +621,17 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     await Promise.all(after.filter(g=>g.id!==target?.id&&g.actors.length!==before.find(b=>b.id===g.id)?.actors.length).map(g=>notify(g,JSON.stringify({from:'Theater',assignment:{name:g.name,actors:g.actors}}),`transfer-${api.taskId}-${g.id}`,epoch)));
     return result(r);
   }});
-  const flightDeck=defineTool({name:'flight_deck',description:'Issue one deck order. Check the addressed deck’s flight_deck status. launch queues standby aircraft and authorize_launch releases a ready, held group. Use cancel_launch with launch_id for aircraft still waiting to spawn, or aircraft_actor_id to Force Recover one eligible grounded aircraft blocking the deck. Check launch_task_count and later motion or takeoff to verify clearance.',parameters:flightDeckToolArgs,replay:'unsafe',execute:({actor_id,link_id,action:a},api)=>
-    assignedOrder(api.conversationId,'flight_deck',{...a,actor_id,link_id},name=>{
+  const flightDeck=defineTool({name:'flight_deck',description:'Issue one deck order. Check the addressed deck’s flight_deck status. launch queues standby aircraft and authorize_launch releases a ready, held group. Use cancel_launch with launch_id for aircraft still waiting to spawn, or aircraft_actor_id to Force Recover one eligible grounded aircraft blocking the deck. Check launch_task_count and later motion or takeoff to verify clearance.',parameters:flightDeckToolArgs,replay:'unsafe',execute:(args,api)=>{
+    validateFlightDeckInput(args);
+    const {actor_id,link_id,action:a}=args;
+    return assignedOrder(api.conversationId,'flight_deck',{...a,actor_id,link_id},name=>{
       switch(a.op){
         case 'launch':return live.launchAircraft(session,actor_id,a.aircraft_id,a.loadout_id,a.count,name,link_id);
         case 'authorize_launch':return live.launchPreparedAircraft(session,actor_id,a.launch_id,name,link_id);
-        case 'cancel_launch':return 'aircraft_actor_id' in a?live.forceRecoverLaunch(session,actor_id,a.aircraft_actor_id,name,link_id):
-          live.cancelPendingLaunch(session,actor_id,a.launch_id,name,link_id);
+        case 'cancel_launch':return a.aircraft_actor_id!==undefined?live.forceRecoverLaunch(session,actor_id,a.aircraft_actor_id,name,link_id):
+          live.cancelPendingLaunch(session,actor_id,a.launch_id!,name,link_id);
       }
-    },undefined,'deck')});
+    },undefined,'deck');}});
   const theaterTools=defineExtension({name:'theater-control',tools:lite?[flightDeck]:[assign,flightDeck]});registry.install(theaterTools);
   const theaterExtensions=[readTools,groupTools,theaterTools,...(lite?[]:[delegation]),contextRecovery,requestHealth];
   async function reconcileFormations(s:Row,epoch:number,sendNotices:boolean){

@@ -1,14 +1,16 @@
 import {randomUUID} from 'node:crypto';
-import {arr,num,obj,oneOf,opt} from '@earendil-works/pi-schema';
-import {actorId,reportedId,withInputChecks,withoutFields} from './tool-inputs.ts';
+import {arr,num,obj,oneOf,opt,type Static} from '@earendil-works/pi-schema';
+import {actorId,reportedId} from './tool-inputs.ts';
 import type {Row} from '../shared/replay.ts';
 
 // Below Pi's 50 KiB tool result boundary, including the JSON envelope and UTF-8 escaping.
 const byteLimit=48*1024;
 export const reportSections=['summary','movement','formation','deck'] as const;
-export const reportToolArgs=withInputChecks(obj({actor_ids:opt(arr(actorId,{minItems:1,maxItems:16,uniqueItems:true})),
-  section:opt(oneOf(reportSections)),page_token:opt(reportedId('next_page from the preceding report_page. Pass it by itself.',64))}),
-  {if:{required:['page_token']},then:withoutFields('actor_ids','section')});
+export const reportToolArgs=obj({actor_ids:opt(arr(actorId,{minItems:1,maxItems:16,uniqueItems:true})),
+  section:opt(oneOf(reportSections)),page_token:opt(reportedId('next_page from the preceding report_page. Pass it by itself.',64))});
+export function validateReportInput(a:Static<typeof reportToolArgs>){
+  if(a.page_token!==undefined&&(a.actor_ids!==undefined||a.section!==undefined))throw Error('Use page_token alone without actor_ids or section');
+}
 // Integer schemas coerce fractional input by truncation. A cursor must match exactly.
 export const reportChangesArgs=obj({since:opt(num({minimum:1,maximum:Number.MAX_SAFE_INTEGER,multipleOf:1,
   description:'Positive integer snapshot_sequence from the last complete battlefield report.'}))});

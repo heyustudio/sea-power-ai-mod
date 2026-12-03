@@ -1,4 +1,4 @@
-import {lit,num,obj,union} from '@earendil-works/pi-schema';
+import {lit,num,obj,opt,union,type Static} from '@earendil-works/pi-schema';
 import type {Row} from '../shared/replay.ts';
 import {reportedId,unitArgs} from './tool-inputs.ts';
 
@@ -7,9 +7,14 @@ export const flightDeckToolArgs=obj({...unitArgs,action:union([
   obj({op:lit('launch'),aircraft_id:reportedId('Aircraft ID from flight_deck.standby_aircraft.'),
     loadout_id:reportedId('Available loadout ID for the selected standby aircraft.'),count:num({minimum:1,maximum:wireLaunchLimit,multipleOf:1})}),
   obj({op:lit('authorize_launch'),launch_id:reportedId('Exact ready launch_id from flight_deck.pending_groups.')}),
-  obj({op:lit('cancel_launch'),launch_id:reportedId('Exact cancellable launch_id from flight_deck.owned_pending. Cancels aircraft still pending spawn.')}),
-  obj({op:lit('cancel_launch'),aircraft_actor_id:reportedId('One grounded aircraft ID from flight_deck.force_recoverable_aircraft. Force Recover clears its active launch.')}),
+  obj({op:lit('cancel_launch'),
+    launch_id:opt(reportedId('Exact cancellable launch_id from flight_deck.owned_pending. Cancels aircraft still pending spawn.')),
+    aircraft_actor_id:opt(reportedId('One grounded aircraft ID from flight_deck.force_recoverable_aircraft. Force Recover clears its active launch.'))}),
 ])});
+export function validateFlightDeckInput(a:Static<typeof flightDeckToolArgs>){
+  if(a.action.op==='cancel_launch'&&(a.action.launch_id!==undefined)===(a.action.aircraft_actor_id!==undefined))
+    throw Error('Provide either launch_id or aircraft_actor_id for cancel_launch, not both');
+}
 export function checkStandbySelection(unit:Row,aircraftId:string,loadoutId:string,count:number){
   const state=unit.tactical_state;
   if(!state?.native_actions?.includes('launch_aircraft'))throw Error('Standby launch is not currently available on this deck');

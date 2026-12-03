@@ -22,7 +22,7 @@ Theater hears global contact changes and batches comparable repeated air notices
 | `read_report` | Inspect the full current side picture, or select `actor_ids` and/or a `section` (`summary`, `movement`, `formation`, `deck`). Scoped reads leave the conversation’s full-report cursor alone. |
 | `read_fuel_range` | Pass `actor_ids` (1–16 unique aircraft or helicopter IDs from your side’s report) to inspect the stock range rings from one observation. Leaves the report cursor alone. |
 | `lookup_reference` | Read the game’s encyclopedia for nominal equipment capabilities. Use `query: { reference_id }` or `query: { name, kind? }`. Request the `section` you need inside `query`. |
-| `preview_engagement_range` | Read Sea Power’s stock weapon-hover envelope for an owned `actor_id`, its fitted `weapon_id`, and a live, positioned `track_id`. Compare `estimated_contact_distance_nmi` with `min_range_nmi` and `max_range_nmi`; check `limiting_factor` and `observed_simulation_s`. This is a preview, not launch authorization. |
+| `preview_engagement_range` | Read Sea Power’s stock weapon-hover envelope for an owned `actor_id`, its fitted `weapon_id`, and a live, positioned `track_id`. Compare `estimated_contact_distance_nmi` with `min_range_nmi` and `max_range_nmi`; check `limiting_factor` and `observed_simulation_s`. Skip calling when already well beyond the weapon’s known `max_range_nmi`. This is a preview, not launch authorization. |
 | `sample_terrain` | Sample a 15×15 local grid of the game’s terrain at explicit `center` coordinates. Choose `spacing_nmi` from 0.25 to 5 (default 1). Keep the whole grid below 89.5° absolute latitude. Rows run north to south, columns west to east: `.` water, `#` land, `?` unknown. Coordinates and step sizes come with the samples. |
 | `delegate_analysis` | Give a read-only worker one question. The caller continues its turn and receives the result later. The worker can use `sample_terrain` and calculate detour waypoints, but cannot issue orders. |
 | `codemode` | Analysis workers use `codemode` to combine read-only calls and calculate in JavaScript. |
@@ -53,7 +53,7 @@ Routine reports include `last_detection_sim_s` when the track's detection time i
 
 For surface ships and submarines, the bridge samples fixed movement legs against native terrain before changing the queue. A land rejection (`native_route_crosses_land`) leaves the previous route intact and returns `native_receipt.route_land_intersection` with the one-based `leg_number` from the submitted `legs` and `point` (`latitude_deg`, `longitude_deg`) near the first sampled intersection in travel order. For a loop's closing leg, the number is `1` (the return to the first waypoint). Use that point to plan a detour. Only land blocks a route, not shallow water or the submarine's requested depth. Unavailable terrain or an unknown leg origin does not block a route; a fixed destination can still be checked on its own. Admission is not a clearance guarantee: sampling can miss small obstacles, and doesn't cover turns or formation width.
 
-**Example: approach with radar activation, native formation area attack, then continue.**
+**Example: approach with radar activation, native formation track attack, then continue.**
 
 ```json
 {
@@ -64,7 +64,7 @@ For surface ships and submarines, the bridge samples fixed movement legs against
     { "point": { "latitude_deg": 14.6, "longitude_deg": 142.7 }, "speed": "full", "surface_radar": true },
     {
       "point": { "latitude_deg": 14.8, "longitude_deg": 142.3 },
-      "attack": { "area": { "kind": "area_center", "area_id": "area-3" }, "radius_nmi": 12 }
+      "attack": { "track_id": "track-7006", "weapon_id": "weapon-2", "rounds": 4, "salvo": "total" }
     },
     { "point": { "latitude_deg": 14.6, "longitude_deg": 142.9 }, "posture": "tight" }
   ]
@@ -93,7 +93,7 @@ For example, `{ "op": "return_to_base", "actor_id": "actor-8", "link_id": "curre
 | --- | --- | --- |
 | Destination | **Exactly one of** `point`, `relative`, or `sonobuoy_line` | A point can be coordinates, a published area center, or a current contact estimate. A relative leg follows another owned actor. A buoy line is a separate leg form. |
 | Leg start | `speed` | `stop`, `slow`, `half`, `standard`, `full`, `flank`, `reverse`. |
-| Absolute leg start | One of `vertical`, `altitude_ft`, `depth_ft` | Aircraft presets: `very_low`, `low`, `medium`, `high`, `very_high`, `cruise`, `ceiling`. Submarine presets: `surface`, `periscope`, `shallow`, `above_layer`, `below_layer`, `deep`, `very_deep`. Numeric altitude: 0–100,000 ft; positive-down depth: 0–10,000 ft. These are input bounds, not a promise of platform performance. |
+| Absolute leg start | One of `vertical`, `altitude_ft`, `depth_ft` | Submarine depth presets (`vertical`): `surface`, `periscope`, `shallow`, `above_layer`, `below_layer`, `deep`, `very_deep`. Aircraft use numeric `altitude_ft` (0–100,000 ft); submarines also accept positive-down `depth_ft` (0–10,000 ft). These are input bounds, not a promise of platform performance. |
 | Leg completion | `air_radar`, `surface_radar`, `active_sonar`, `towed_sonar`, `emcon` | Optional booleans. The four fitted sensor fields explicitly switch on or off. `emcon: true` requests native silence; `false` does not automatically enable emitters. Use explicit sensor settings for that. `towed_duration_s` is optional when deploying towed sonar: greater than 0, at most 86,400 simulated seconds. |
 | Leg completion | `posture`, `visual_track_id` | Stock weapons posture `hold`, `tight`, or `free`, without changing the surface auto-attack override; optional visual identification of a current positioned track. Put sensor/posture preparation on an earlier leg if it must precede the attack. |
 | Final leg only | `finish` | `return_to_base`, `return_to_station`, or `refuel` with `tanker_id`. Refuel must still be available at arrival; `BingoFuel` locks out new orders. An order is not observed fuel transfer. |
@@ -112,18 +112,17 @@ An eligible independent unit or follower can take its own waypoint plan with `mo
 | Route and pace | Sets the leader’s route and pace. Following ships keep station through native behavior. |
 | Altitude/depth | Sets the leader’s leg intent. Do not assume every follower uses the same altitude or depth. |
 | Sensors and weapons posture | The waypoint uses stock setters. Search radar and active sonar can propagate to following members where fitted; weapons posture follows the native control mode. Towed sonar and EMCON follow their own stock rules. The companion does not copy the fields to followers. |
-| Explicit attack or Auto Attack Area | Lets the game recruit eligible native participants. An explicit fitted-weapon formation attack requires a non-`local` mode and suitable matching ammunition. A single-unit attack does not request formation participation. |
+| Explicit attack | Lets the game recruit eligible native participants. An explicit fitted-weapon formation attack requires a non-`local` mode and suitable matching ammunition. A single-unit attack does not request formation participation. |
 | Visual ID, terminal RTB, station return | Addresses the selected actor, not all followers. Station return is follower-only. |
 
-### Three `attack` forms
+### Two `attack` forms
 
 | Intent | Example `attack` object |
 | --- | --- |
 | Fitted weapon against a reported track | `{ "track_id": "track-7006", "weapon_id": "weapon-2", "rounds": 2 }` |
 | Fitted weapon or compatible store against a point | `{ "point": { "latitude_deg": 14.8, "longitude_deg": 142.3 }, "weapon_id": "weapon-2", "rounds": 2 }` |
-| Stock detected-only Auto Attack Area | `{ "area": { "kind": "area_center", "area_id": "area-3" }, "radius_nmi": 12 }` |
 
-Fitted-weapon forms accept 1–32 `rounds` and optional `salvo`: `per_launcher` (default), `per_target`, or `total`. Native fit and salvo constraints still apply. The explicit formation attack needs a non-`local` formation mode. Auto Attack Area accepts a radius greater than 0 and at most 200 nmi. Detected-only means an entry in the side’s native plot table, not necessarily a fresh reported fix; Sea Power also uses native positions for the area check. The model does not receive those positions or the internal candidate list.
+Both forms accept 1–32 `rounds` and optional `salvo`: `per_launcher` (default — each participating launcher in a formation fires `rounds`), `per_target`, or `total` (cap `rounds` across the formation). Native fit and salvo constraints still apply. An explicit formation attack needs a non-`local` formation mode.
 
 **Sonobuoy line.** When `native_waypoint_options.sonobuoy_line` is true on a unit-scope aircraft, provide a leg with `sonobuoy_line: { start, end, weapon_id, spacing_nmi }`. Start and end are point references; spacing takes a stock choice (1, 2, 4, 5, 8, or 10 nmi). The companion queues an approach to the start, then individual native point drops, using the stock interval and endpoint rule. The approach and each drop count as legs in the eight-leg limit; a line cannot be part of a navigation loop. `native_route` lists the expanded legs. Watch `sonobuoy_deployed` for actual drops. The aircraft's mode at release determines depth.
 
