@@ -65,9 +65,13 @@ public static class NativeBindingProbe
                 surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode,companionIdentity:new CompanionMatchIdentity(),opposing:true);
             _=new NativeSurfaceNavigation(game,opposing,requireExplicitSelection:true);
             foreach(var (type,method) in new[]{("Trigger","TryActionTrigger"),("RichMissionMessages","FormatPopupMessageText"),
-                ("Taskforce","CheckAI"),("UnitFormation","CheckAI"),("AI","HandleCarrierFunctions")})
+                 ("Taskforce","CheckAI"),("UnitFormation","CheckAI"),("AI","HandleCarrierFunctions")})
                 _=game.GetType("SeaPower."+type,true)!.GetMethod(method,BindingFlags.DeclaredOnly|BindingFlags.Static|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)
                     ?? throw new MissingMethodException(type,method);
+            var launch=game.GetType("SeaPower.FlightDeck",true)!.GetMethod("launchVehicle",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,
+                null,new[]{game.GetType("SeaPower.Elevator",true)!,typeof(int),typeof(int),typeof(int),typeof(int),
+                    game.GetType("SeaPower.UnitFormation",true)!.MakeByRefType(),typeof(bool),game.GetType("SeaPower.LaunchTaskParameters",true)!},null);
+            if(launch?.ReturnType!=game.GetType("SeaPower.ObjectBase",true))throw new MissingMethodException("FlightDeck","launchVehicle");
             phase="resolved_reference_metadata";_=new NativeReferenceBook(game);
             phase="radio_identification_constructor";_=new NativeRadioIdentification(game,source);
             Console.WriteLine("native_metadata_bindings_ok; no_capture_tasks_or_unity_methods_invoked");return 0;

@@ -287,8 +287,8 @@ public sealed partial class NativeSurfaceNavigation
         var legs=command.RouteLegs!;
         nativeRoutes.TryGetValue(command.ActorId,out var previous);
         if (previous?.Id!=command.TargetTaskId) {reason="native_route_identity_changed";return false;}
-        bool fullReplace=command.AnchorLegId==null && command.ReplaceActiveLeg && (command.RouteLegs?.Length??0)>0;
-        if (previous!=null && (!CanEditRoute(previous)||previous.Interrupted&&!fullReplace&&(command.RouteLegs?.Length??0)>0)) {reason="native_route_not_editable";return false;}
+        bool fullReplace=command.AnchorLegId==null && command.ReplaceActiveLeg && legs.Length>0;
+        if (previous!=null && (!CanEditRoute(previous)||previous.Interrupted&&!fullReplace&&legs.Length>0)) {reason="native_route_not_editable";return false;}
         var item=new QueuedRoute {ActorId=command.ActorId,Scene=command.SceneGeneration,Authority=authority,Formation=group,FormationScope=command.MovementScope==MovementScope.Formation};
         item.Loop=command.RouteLoop?legs:null;
         if (legs.Length>0 && (!MoveScopeAllowed(binding.Role,command.MovementScope) || !BindFormationRoster(item,command.FormationRoster,item.FormationScope)))
@@ -613,8 +613,8 @@ public sealed partial class NativeSurfaceNavigation
         object? current=commandPosition.Read(actor);
         if (current==null) return true;
         if (!platformMovement!.IsRelative(task)) return PointMatches(current,point.Read(task));
-        return PointMatches(current,platformMovement.LastRelativePosition.Read(task)) ||
-            (plannedTasks.TryGetValue(task,out var work) && work.Leg.LastRelativeCommand!=null && PointMatches(current,work.Leg.LastRelativeCommand));
+        // A reactive target can keep moving after this task stops writing steering.
+        return PointMatches(current,plannedTasks.TryGetValue(task,out var work)?work.Leg.LastRelativeCommand:platformMovement.LastRelativePosition.Read(task));
     }
     private bool RemoveLegs(QueuedRoute r,List<QueuedLeg> legs,out string reason)
     {
@@ -680,11 +680,14 @@ public sealed partial class NativeSurfaceNavigation
             work.Leg.Anchor is { } anchor && !platformMovement.IsAlive(anchor.Actor))
         {work.Route.Interrupted=true;return false;}
         if(starting)work.Leg.Started=true;
-        // Record the relative point actually written while unblocked; native UniRx keeps updating
-        // targetPosition after interruption stops OnUpdate, which would otherwise break CanRemoveLeg.
-        if (platformMovement!.IsRelative(task) && platformMovement.LastRelativePosition.Read(task) is object relPos)
-            work.Leg.LastRelativeCommand=relPos;
         return true;
+    }
+    public void ObserveRelativeWaypointCommand(object task,bool starting)
+    {
+        if (FindLeg(task) is not { } work || work.Leg.Order.Relative==null || work.Route.Interrupted) return;
+        var target=starting?routeBinding!.WaypointPosition(task):platformMovement!.LastRelativePosition.Read(task);
+        var current=commandPosition.Read(work.Route.Authority.Actor);
+        if (PointMatches(current,target)) work.Leg.LastRelativeCommand=current;
     }
     private bool FormationMatchesAtTrigger(QueuedRoute route)
     {

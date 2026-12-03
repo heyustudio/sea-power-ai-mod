@@ -526,6 +526,7 @@ internal static class NativeRouteChecks
             Check(holdReceipt.Stage==FeedbackStage.TaskAdmitted&&holdReceipt.ReasonCode=="native_route_replaced","aircraft replaces route with relative hold_station leg");
             var holdTask=(SeaPower.GoToRelativePoint)((NodeCanvas.BehaviourTrees.ActionNode)air._userRoot.outConnections[0].targetNode).task;
             holdTask.status=NodeCanvas.Framework.Status.Running;holdTask.targetPosition.value=new SeaPower.GeoPosition(30,40.05);air.CommandPosition=holdTask.targetPosition.value;
+            nav.ObserveRelativeWaypointCommand(holdTask,starting:false);
             var breakHold=Plan("air-break-hold",2,Leg(40.04,30.05));breakHold.TargetTaskId=holdReceipt.TaskId;breakHold.ReplaceActiveLeg=true;
             var broke=Apply(breakHold);
             Check(broke.Stage==FeedbackStage.TaskAdmitted&&broke.ReasonCode=="native_route_replaced"&&air._userRoot.outConnections.Count==1&&
@@ -546,13 +547,20 @@ internal static class NativeRouteChecks
             Check(driftReceipt.Stage==FeedbackStage.TaskAdmitted,"formation relative hold admitted");
             var driftTask=(SeaPower.GoToRelativePoint)((NodeCanvas.BehaviourTrees.ActionNode)air._userRoot.outConnections[0].targetNode).task;
             driftTask.status=NodeCanvas.Framework.Status.Running;
+            driftTask.targetPosition.value=new SeaPower.GeoPosition(30,40.04);
+            Check(nav.AllowPlannedWaypointUpdate(driftTask),"relative update is unblocked before the native write");
             driftTask.targetPosition.value=new SeaPower.GeoPosition(30,40.05);
-            Check(nav.AllowPlannedWaypointUpdate(driftTask,true),"unblocked relative update records last written position");
             air.CommandPosition=driftTask.targetPosition.value;
+            nav.ObserveRelativeWaypointCommand(driftTask,starting:false);
             // New wingman joins formation while anchor drifts targetPosition ahead of frozen CommandPosition.
             var third=new SeaPower.Aircraft();wingGroup.AddUnit(third,false);world._taskforceUnits.Add(third);
+            var lastCommand=air.CommandPosition;
             driftTask.targetPosition.value=new SeaPower.GeoPosition(30,40.08);
             Check(!nav.AllowPlannedWaypointUpdate(driftTask),"newcomer interrupts formation relative hold");
+            air.CommandPosition=driftTask.targetPosition.value;
+            Check(!nav.TryStopOwned(ids[2],out _)&&air._userRoot.outConnections.Count==1,
+                "an unrelated steering command matching the drifted target cannot authorize deletion");
+            air.CommandPosition=lastCommand;
             Check(broker.PollNative()&&broker.TryTakeFeedback(out var driftStop)&&driftStop!.Stage==FeedbackStage.Interrupted&&
                 driftStop.ReasonCode=="native_route_interrupted_exact_tasks_released"&&air._userRoot.outConnections.Count==0,
                 "interrupted relative hold cleans up cleanly despite drifted targetPosition");
@@ -580,6 +588,19 @@ internal static class NativeRouteChecks
             Check(recovered.Stage==FeedbackStage.TaskAdmitted&&recovered.ReasonCode=="native_route_replaced"&&air._userRoot.outConnections.Count==1,
                 "full replacement recovers an interrupted route once removable: "+recovered.ReasonCode);
 
+            var lostTask=(SeaPower.GoToWaypointTask)((NodeCanvas.BehaviourTrees.ActionNode)air._userRoot.outConnections[0].targetNode).task;
+            lostTask.status=NodeCanvas.Framework.Status.Running;
+            air.CommandPosition=new SeaPower.GeoPosition(30.9,40.9);air._playerCommandOverride=true;
+            Check(broker.PollNative()&&broker.TryTakeFeedback(out var unresolved)&&unresolved!.ReasonCode=="native_interruption_cleanup_unconfirmed",
+                "competing steering fences cleanup while the owned task is still present");
+            int deletesBeforeAbsence=air._userRoot.DeleteCalls;
+            air._userRoot.outConnections.Clear();air.CommandPosition=null;air._playerCommandOverride=false;
+            Check(!broker.PollNative()&&!broker.TryTakeFeedback(out _)&&nav.Inspect(ids[2]).TaskId==""&&air._userRoot.DeleteCalls==deletesBeforeAbsence,
+                "the broker retires a proven-absent interrupted route without retrying deletion or emitting another interruption");
+            var afterAbsence=Grab();
+            Check(afterAbsence.OwnUnits[2].Navigation.Availability==Availability.Eligible,
+                "a fresh route can be planned after the old native tasks disappear");
+
             // Opposing-side submarine Sprint/Drift and formation CAP follower states admit commander routes.
             var sprintSub=new SeaPower.Submarine();sprintSub.StateMachine.CurrentState=new SubmarineStates.Sprint();
             world._taskforceUnits.Add(sprintSub);
@@ -600,6 +621,10 @@ internal static class NativeRouteChecks
             var capReceipt=Apply(capMove);
             Check(capReceipt.Stage==FeedbackStage.TaskAdmitted&&cvGroup.GetStationForUnit(capFollower)!.UnitActsIndependently.Value,
                 "routing a CAP follower detaches it for independent maneuver: "+capReceipt.ReasonCode);
+            var capLeader=new SeaPower.Aircraft();var patrol=new SeaPower.UnitFormation();patrol.AddUnit(capLeader,true);
+            capLeader.StateMachine.CurrentState=new AircraftStates.CAP();world._taskforceUnits.Add(capLeader);
+            Check(Grab().OwnUnits[^1].Navigation.Availability==Availability.Unavailable,
+                "the follower exception does not admit a CAP leader that cannot leave station through independent maneuver");
         }
         finally {SeaPower.TerrainUtils.RouteHeight=null;}
     }

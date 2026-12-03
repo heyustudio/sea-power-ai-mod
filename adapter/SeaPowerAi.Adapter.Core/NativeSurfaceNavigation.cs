@@ -280,7 +280,8 @@ public sealed partial class NativeSurfaceNavigation
         return state==defaultState || (platform && (state==vesselLoitering || state==submarineLoitering || state?.Name is "Default" or "MovingInFormation" ||
             state?.FullName is "AircraftStates.Loitering" or "SubmarineStates.Sprint" or "SubmarineStates.Drift" or "SubmarineStates.ClearBafflesListening" ||
             state?.FullName is "VesselStates.Sprint" or "VesselStates.Drift" or "VesselStates.FormationSprint" or "VesselStates.FormationDrift" or "VesselStates.ClearBafflesListening" or "VesselStates.FormationClearBafflesListening" ||
-            (state?.FullName is "AircraftStates.CAP" or "AircraftStates.MPA" && formation.Read(actor)!=null) ||
+            (state?.FullName is "AircraftStates.CAP" or "AircraftStates.MPA" &&
+                platformMovement!.Read(actor,formation.Read(actor)).Role==FormationControl.Follower) ||
             platformMovement!.LandMobile(actor)));
     }
 

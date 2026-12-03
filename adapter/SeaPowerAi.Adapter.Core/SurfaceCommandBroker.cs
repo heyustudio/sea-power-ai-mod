@@ -486,7 +486,7 @@ public sealed class SurfaceCommandBroker
         foreach (var entry in engagementEntries) changed=PollEngagement(entry) || changed;
         foreach (var entry in entries)
         {
-            bool cleanupUnconfirmed=false;
+            bool cleanupUnconfirmed;
             lock (gate)
             {
                 if (feedback.Count==ContractValidation.MaximumCommandQueue) return changed;
@@ -497,8 +497,14 @@ public sealed class SurfaceCommandBroker
             }
             if (cleanupUnconfirmed)
             {
-                var refreshed=native.Inspect(entry.Command.ActorId);
-                lock (gate) owned[entry.Command.ActorId]=refreshed;
+                string actor=entry.Command.ActorId;
+                var refreshed=native.Inspect(actor);
+                bool retired=refreshed.NativeTaskPresenceKnown&&!refreshed.NativeTaskPresent&&native.TryRetireAbsent(actor,out _);
+                lock (gate)
+                {
+                    if (retired) {owned.Remove(actor);activeNavigations.Remove(actor);}
+                    else owned[actor]=refreshed;
+                }
                 continue;
             }
             changed=PollMember(entry) || changed;

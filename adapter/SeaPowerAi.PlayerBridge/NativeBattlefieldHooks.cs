@@ -81,8 +81,9 @@ internal sealed class NativeBattlefieldHooks
             Hook(waypointFinish,nameof(BeforeWaypointFinish),true);
             Hook(relativeFinish,nameof(BeforeRelativeFinish),true);
             Hook(waypointFinish,nameof(AfterWaypointFinish));Hook(relativeFinish,nameof(AfterWaypointFinish));
-            Hook(waypointUpdate,nameof(BeforeWaypointUpdate),true);Hook(relativeUpdate,nameof(BeforeWaypointUpdate),true);
-            Hook(waypointStart,nameof(BeforeWaypointStart),true);Hook(relativeStart,nameof(BeforeWaypointStart),true);
+            Hook(waypointUpdate,nameof(BeforeWaypointUpdate),true);Hook(waypointStart,nameof(BeforeWaypointStart),true);
+            Hook(relativeStart,nameof(BeforeRelativeWaypoint),true);Hook(relativeUpdate,nameof(BeforeRelativeWaypoint),true);
+            Hook(relativeStart,nameof(AfterRelativeWaypoint));Hook(relativeUpdate,nameof(AfterRelativeWaypoint));
             Hook(attackUpdate,nameof(BeforeAttackWaypointUpdate),true);
             if(landings!=null)foreach(var exit in landings.Exits){Hook(exit,nameof(BeforeLandingExit),true);Hook(exit,nameof(AfterLandingExit));}
             if(takeoffs!=null)foreach(var exit in takeoffs.Exits){Hook(exit,nameof(BeforeTakeoffExit),true);Hook(exit,nameof(AfterTakeoffExit));}
@@ -201,6 +202,24 @@ internal sealed class NativeBattlefieldHooks
     private static bool BeforeWaypointUpdate(object __instance)=>AllowWaypoint(__instance,false);
     private static bool BeforeWaypointStart(object __instance)=>AllowWaypoint(__instance,false,starting:true);
     private static bool BeforeAttackWaypointUpdate(object __instance)=>AllowWaypoint(__instance,true);
+    private static bool BeforeRelativeWaypoint(object __instance,MethodBase __originalMethod,out NativeBattlefieldHooks? __state)
+    {
+        __state=null;
+        foreach(var hooks in active)
+        {
+            if(!hooks.navigation.IsPlannedWaypoint(__instance))continue;
+            bool allowed=false;
+            TryOne(hooks,h=>allowed=h.navigation.AllowPlannedWaypointUpdate(__instance,__originalMethod.Name=="OnExecute"));
+            if(allowed)__state=hooks;
+            return allowed;
+        }
+        return true;
+    }
+    private static void AfterRelativeWaypoint(object __instance,MethodBase __originalMethod,NativeBattlefieldHooks? __state,bool __runOriginal)
+    {
+        if(__runOriginal&&__state!=null)
+            TryOne(__state,h=>h.navigation.ObserveRelativeWaypointCommand(__instance,__originalMethod.Name=="OnExecute"));
+    }
     private static bool AllowWaypoint(object task,bool attack,bool starting=false)
     {
         foreach(var hooks in active)

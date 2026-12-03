@@ -290,7 +290,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         string phase="native_dispatch";
         try
         {
-            if(link.Selected&&link.PlayerMode&&link.OpponentLease is {Installed:false} lease)lease.Start();
+            if(link.Selected&&link.PlayerMode&&link.OpponentLease is {Installed:false} lease)lease.Start(()=>link.PlayerMode);
             if (commandDue)
             {
                 double rate=reader.CurrentSimulationRate;
