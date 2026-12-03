@@ -582,7 +582,7 @@ export class LiveSession extends EventEmitter{
         this.journal=new PendingOrders(dir,session);this.pendingRecovery=this.journal.uncertain();
         out.on('error',()=>{if(this.trace===out){this.trace=undefined;this.setState({error:'Recording unavailable; live view continues'});}});
         this.record({terra_trace_format:1,event:resumed?'companion_reattach':'companion_session',title:this.scenarioTitle||this.state.title,description:this.state.description||undefined,briefing:this.state.briefing||undefined,
-          created_ms:resumed?undefined:Date.now(),
+           created_ms:resumed?undefined:Date.now(),recovery_destinations_recorded:true,
           side:this.profile.controlled_side_id,control_role:this.opposing?'opponent':'player',native_settings:this.profile.native_settings,
           wire_session:row.session_id,command_rate_limit:this.commandRateLimit,uncertain_orders:this.pendingRecovery,simulation_s:row.simulation_s});
         this.persistReplay(session);

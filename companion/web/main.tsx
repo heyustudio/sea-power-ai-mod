@@ -9,7 +9,7 @@ import type { Coord, Mark, Plot, PlotWaypoint, Row, SavedRecording, Trace } from
 import type {CommanderSide} from '../shared/settings.ts';
 import './style.css';
 import {ntdsGlyph,sideAffiliation,sideColors,symbolLabel} from '../shared/ntds.ts';
-import {at,colors,recordHomeBases,snapshotPlot} from '../shared/replay.ts';
+import {at,colors,snapshotPlot} from '../shared/replay.ts';
 import {destroyedColor,snapshotWithLosses,type SnapshotLoss} from '../shared/snapshot-losses.ts';
 import {focusPlots,focusSelection,type Ownership} from '../shared/ownership.ts';
 import type {LiveState} from '../host/live.ts';
@@ -119,19 +119,6 @@ function Workspace(props:{onStop:()=>void}){
   const [opponent,setOpponent]=createSignal<LiveState>({phase:'waiting',title:'Opposing side',description:'',briefing:''}),[opponentSnapshot,setOpponentSnapshot]=createSignal<Row>();
   const [opponentMotions,setOpponentMotions]=createSignal<Record<string,DisplayMotion>>(),[opponentOwners,setOpponentOwners]=createSignal<Ownership>({});
   const [liveLosses,setLiveLosses]=createSignal<SnapshotLoss[]>([]),[opponentLosses,setOpponentLosses]=createSignal<SnapshotLoss[]>([]);
-  const [liveHomeBases,setLiveHomeBases]=createSignal<Record<string,string>>({}),[opponentHomeBases,setOpponentHomeBases]=createSignal<Record<string,string>>({});
-  const viewHomeBases=()=>viewOpponent()?opponentHomeBases():liveHomeBases();
-  function mergeHomeBases(setter:typeof setLiveHomeBases,snapshot:Row|undefined){
-    if(!snapshot)return;
-    setter(prev=>{
-      const next={...prev};let changed=recordHomeBases(snapshot.battlefield_events,next);
-      for(const u of snapshot.own_units??[]){
-        const id=u.tactical_state?.home_base_actor_id;
-        if(typeof id==='string'&&next[u.actor_id]!==id){next[u.actor_id]=id;changed=true;}
-      }
-      return changed?next:prev;
-    });
-  }
   const [opponentChat,setOpponentChat]=createSignal<ChatLine[]>([]),[opponentEnabled,setOpponentEnabled]=createSignal<boolean>(),[opponentBrief,setOpponentBrief]=createSignal('');
   const [opponentBusy,setOpponentBusy]=createSignal(false),[opponentError,setOpponentError]=createSignal(''),[viewOpponent,setViewOpponent]=createSignal(false);
   const [editingOpponent,setEditingOpponent]=createSignal(false);
@@ -208,7 +195,7 @@ function Workspace(props:{onStop:()=>void}){
   }
   const livePicture=createMemo(()=>{
     const snapshot=viewSnapshot();if(!snapshot)return [];
-    const side=liveSide(),opposing=viewOpponent(),plots=snapshotPlot(snapshot,opposing?opponentMotions():liveMotions(),side,viewHomeBases());
+    const side=liveSide(),opposing=viewOpponent(),plots=snapshotPlot(snapshot,opposing?opponentMotions():liveMotions(),side);
     return snapshotWithLosses(plots,opposing?opponentLosses():liveLosses(),snapshot.simulation_s,side);
   });
   const liveActorNames=createMemo(()=>new Map<string,string>(viewSnapshot()?.own_units?.filter((u:Row)=>u.identity?.display_name)
@@ -243,7 +230,7 @@ function Workspace(props:{onStop:()=>void}){
   const inspection=createMemo(()=>{
     const p=selectedTrack();if(!p||truth()||p.destroyedAt!==undefined)return;
     if(match()){const f=replayFrame();return f.object===p.id?f.inspection:undefined;}
-    const s=viewSnapshot();return s&&trackInspection(s,p.id,viewHomeBases());
+    const s=viewSnapshot();return s&&trackInspection(s,p.id);
   });
   function commander(plot:Plot){
     if(truth()||plot.kind!=='Owned')return;
@@ -280,14 +267,14 @@ function Workspace(props:{onStop:()=>void}){
     if(!match()){setObject('');if(page()==='live')setMapFull(false);}
   }
   function liveState(state:LiveState){
-    if(state.session!==live().session){playerHistory.reset();clearLivePicture();setLiveThread('');setLiveOwners({});setLiveHomeBases({});setChat([]);}
+    if(state.session!==live().session){playerHistory.reset();clearLivePicture();setLiveThread('');setLiveOwners({});setChat([]);}
     if(state.phase!=='disconnected'||state.reconnect!==live().reconnect||state.error!==live().error)setReconnectError('');
     setStreamIssue('');setLive(state);
     if(!showSetup())setLaunchResult();
   }
   function opponentState(state:LiveState){
     const previous=opponent();
-    if(previous.session!==state.session){opponentHistory.reset();setOpponentSnapshot();setOpponentMotions();setOpponentOwners({});setOpponentHomeBases({});setOpponentChat([]);if(viewOpponent()){setLiveThread('');setObject('');}}
+    if(previous.session!==state.session){opponentHistory.reset();setOpponentSnapshot();setOpponentMotions();setOpponentOwners({});setOpponentChat([]);if(viewOpponent()){setLiveThread('');setObject('');}}
     if(state.phase!=='live'&&state.phase!=='paused'){setOpponentSnapshot();setOpponentMotions();}
     if(previous.briefing&&!state.briefing){setOpponentBrief('');setEditingOpponent(false);if(viewOpponent())chooseSide(false);}
     setOpponent(state);
@@ -302,7 +289,7 @@ function Workspace(props:{onStop:()=>void}){
     events.addEventListener('state',e=>{const state:LiveState=JSON.parse(e.data);batch(()=>{liveState(state);if(state.phase!=='paused'&&state.phase!=='live')clearLivePicture();});refreshLibrary();});
     events.addEventListener('recordings',refreshLibrary);
     events.addEventListener('capture_mode',e=>{const state=JSON.parse(e.data);setCaptureEnabled(state.enabled);setWorkshop(state.workshop);setHasProfile(state.hasProfile);});
-    events.addEventListener('snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{liveState(state);setNative(snapshot);setLiveMotions(motions);setLiveLosses(losses??[]);mergeHomeBases(setLiveHomeBases,snapshot);});});
+    events.addEventListener('snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{liveState(state);setNative(snapshot);setLiveMotions(motions);setLiveLosses(losses??[]);});});
     events.addEventListener('chat_history',e=>{
       setChat(lines=>mergeChatHistory(lines.filter(l=>l.event!=='agent_partial'),JSON.parse(e.data)));
     });events.addEventListener('chat',e=>setChat(lines=>updateChat(lines,JSON.parse(e.data),Infinity)));
@@ -313,7 +300,7 @@ function Workspace(props:{onStop:()=>void}){
     events.addEventListener('auto_exit',e=>setAutoExit(JSON.parse(e.data).enabled===true));
     events.addEventListener('save_snapshots',e=>setSaveSnapshots(JSON.parse(e.data).enabled===true));
     events.addEventListener('opponent_state',e=>batch(()=>opponentState(JSON.parse(e.data))));
-    events.addEventListener('opponent_snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{opponentState(state);setOpponentSnapshot(snapshot);setOpponentMotions(motions);setOpponentLosses(losses??[]);mergeHomeBases(setOpponentHomeBases,snapshot);});});
+    events.addEventListener('opponent_snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{opponentState(state);setOpponentSnapshot(snapshot);setOpponentMotions(motions);setOpponentLosses(losses??[]);});});
     events.addEventListener('opponent_chat_history',e=>setOpponentChat(lines=>mergeChatHistory(lines.filter(l=>l.event!=='agent_partial'),JSON.parse(e.data))));
     events.addEventListener('opponent_chat',e=>setOpponentChat(lines=>updateChat(lines,JSON.parse(e.data),Infinity)));
     events.addEventListener('opponent_ownership',e=>setOpponentOwners(JSON.parse(e.data)));

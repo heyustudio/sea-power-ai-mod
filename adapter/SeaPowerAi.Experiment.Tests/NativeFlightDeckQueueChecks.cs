@@ -154,9 +154,12 @@ namespace SeaPowerAi.Experiment.Tests
             var duringRtb=Capture(1012);
             Check(duringRtb.OwnUnits[1].TacticalState!.HomeBaseActorId==duringRtb.OwnUnits[2].ActorId,
                 "active RTB reports the current recovery order target base");
+            blocker.CurrentOrder.Value.Target=null;
+            Check(Capture(1013).OwnUnits[1].TacticalState!.HomeBaseActorId==null,
+                "active virtual recovery does not report a route back to the aircraft's home base");
             blocker.CurrentOrder.Value.Target=baseUnit;
-            cmd.SourceSnapshotSequence=Capture(1013).SnapshotSequence;cmd.CommandId="cancel-rtb";cmd.SettingId="cancel-rtb";
-            ExpectCompletion(ContractJson.Encode(cmd),1014,"native_rtb_cancel_requested_check_observation");
+            cmd.SourceSnapshotSequence=Capture(1014).SnapshotSequence;cmd.CommandId="cancel-rtb";cmd.SettingId="cancel-rtb";
+            ExpectCompletion(ContractJson.Encode(cmd),1015,"native_rtb_cancel_requested_check_observation");
             Check(blocker.CurrentOrder.Value.OrderType==SeaPower.Order.Type.None,"Cancel RTB clears the native order");
         }
     }

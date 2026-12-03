@@ -48,13 +48,14 @@ export function WaypointCard(props:{
     const add=(label:string,text?:string,selectId?:string,suffix?:string)=>{if(text)rows.push({label,text,selectId,suffix});};
     add('Commander',props.commander);
     add('Status',w.started?(w.relative?.holdStation?'Active · Holding station':'Active · En route'):'Queued');
-    const prev=w.index===0?props.plot.position:list[w.index-1]?.position;
+    const fromUnit=w.index===0||w.kind==='rtb'&&w.started;
+    const prev=fromUnit?props.plot.position:list[w.index-1]?.position;
     if(prev){
       const {distance,course}=coordDisplacement(prev,w.position);
-      add(w.index===0?'From unit':`From WP ${w.index}`,`${String(course).padStart(3,'0')}° · ${formatNmi(distance)}`);
+      add(fromUnit?'From unit':`From WP ${w.index}`,`${String(course).padStart(3,'0')}° · ${formatNmi(distance)}`);
     }
     if(w.kind==='rtb'){
-      add('Recovery base',w.baseLabel??w.baseActorId,w.baseActorId);
+      add(w.baseEstimated?'Estimated base (launch deck)':'Recovery base',w.baseLabel??w.baseActorId,w.baseActorId);
       add('Reason',w.rtbReason??'Return to base');
       add('Base position',formatPoint(w.position));
       return rows;
@@ -87,7 +88,7 @@ export function WaypointCard(props:{
     add('Speed',humanize(w.speed));
     if(w.altitudeFt!=null)add('Altitude',`${formatNumber.format(w.altitudeFt)} ft`);
     if(w.depthFt!=null)add('Depth',`${formatNumber.format(w.depthFt)} ft`);
-    else if(w.vertical)add('Depth band',humanize(w.vertical));
+    else if(w.vertical)add(props.plot.domain==='submarine'?'Depth band':'Altitude band',humanize(w.vertical));
     if(w.posture)add('Posture',`Weapons ${w.posture}`);
     if(w.emcon!==undefined)add('EMCON',w.emcon?'On':'Off');
     const sensors=[

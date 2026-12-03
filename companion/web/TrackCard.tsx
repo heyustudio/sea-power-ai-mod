@@ -132,7 +132,7 @@ export function TrackCard(props:{
           add('Fuel',parts.join(' · '));
         }
       }
-      if(u?.homeBase)rows.push({label:'Home base',link:{id:u.homeBase.actorId,text:u.homeBase.label}});
+      if(u?.homeBase)rows.push({label:u.homeBase.estimated?'Recorded launch deck':'Home / recovery base',link:{id:u.homeBase.actorId,text:u.homeBase.label}});
       add('Posture',u?.posture);
       add('EMCON',humanize(u?.emcon));
       add('Radars',u?.radars);

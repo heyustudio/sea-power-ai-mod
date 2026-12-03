@@ -22,7 +22,7 @@ export type PlotWaypoint={
   posture?:string;visualTrackId?:string;visualTargetLabel?:string;
   finish?:'return_to_base'|'return_to_station'|'refuel';tankerId?:string;tankerLabel?:string;
   attack?:WaypointAttack;relative?:WaypointRelative;
-  baseActorId?:string;baseLabel?:string;rtbReason?:string;
+  baseActorId?:string;baseLabel?:string;rtbReason?:string;baseEstimated?:true;
 };
 export type PlotEngagement={
   kind:'current'|'planned';from:Coord;to:Coord;
@@ -38,9 +38,9 @@ type PlacementChange={time:number;placement:PromptPlacement;superseded_by?:numbe
 export type OrderUpdate={time:number;label:string;offset:number;length:number};
 export type Mark = { time: number; scene: number; label: string; kind: string; offset: number; length: number; thread: string; preview?:string; peerText?:string; address?:ChatAddress;
   placements?:PlacementChange[];delivery?:{mode:string;submission:number;replaces_submission?:number};updates?:OrderUpdate[];message?:ChatMessage;activity?:ActivityCount[];peerKey?:string };
-export type Snapshot = Pick<Mark, 'time'|'scene'|'offset'|'length'> & {motions?:Record<string,DisplayMotion>};
+export type Snapshot = Pick<Mark, 'time'|'scene'|'offset'|'length'> & {motions?:Record<string,DisplayMotion>;launchDecks?:ReadonlyMap<string,string>};
 type RecordedMission=MissionBriefing & {title?:string};
-export type Trace = { snapshots: Snapshot[]; marks: Mark[]; ownership:{time:number;scene:number;owners:Ownership}[]; clocks:Record<number,ClockChange[]>; missions:Record<number,RecordedMission>; losses:Record<number,SnapshotLoss[]>; homeBases:Record<number,Record<string,string>>; skipped: number; end: number; scenes: number[]; side?:CommanderSide };
+export type Trace = { snapshots: Snapshot[]; marks: Mark[]; ownership:{time:number;scene:number;owners:Ownership}[]; clocks:Record<number,ClockChange[]>; missions:Record<number,RecordedMission>; losses:Record<number,SnapshotLoss[]>; skipped: number; end: number; scenes: number[]; side?:CommanderSide };
 export type SavedRecording={id:string;created:number;ended?:number;title:string;player?:string;opponent?:string};
 
 export function replayOpening(trace?:Trace,tacviewStart?:number,resumeAt?:number,tacviewEnd?:number){
@@ -95,7 +95,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
   let actors=new Map<string,string>(),contacts=new Map<string,string>();
   const motion=new ContactMotionHistory();
   const lossHistory=new SnapshotLossHistory(),losses:Trace['losses']={};
-  const homeBases:Trace['homeBases']={};
+  let launchDecks:ReadonlyMap<string,string>|undefined,takeoffSequence=0,recoveryDestinationsRecorded=false;
   let scene = 0, clock = 0, end = 0, skipped = 0;
   let side:CommanderSide|undefined,archived=false;
   for await (const [line, offset, length] of lines(blob)) {
@@ -108,7 +108,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
     // Snapshot and explicit roster rows establish the scene; invalidation/feedback may
     // cite a different generation and must not move later transcript entries into it.
     if (Number.isFinite(row.scene_generation) && (Array.isArray(row.own_units)||row.event==='commander_ownership')&&scene!==row.scene_generation){
-      scene=row.scene_generation;owners={};authoritative=false;actors.clear();contacts.clear();
+      scene=row.scene_generation;owners={};authoritative=false;actors.clear();contacts.clear();launchDecks=undefined;takeoffSequence=0;
     }
     const time = [row.simulation_s, row.feedback?.simulation_s, row.context?.battlefield?.simulation_s, clock].find(Number.isFinite);
     end = Math.max(end, time);
@@ -127,20 +127,31 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
       if(sample){const changes=clocks[scene]??=[];if(!sameMissionClock(changes.at(-1)?.clock,sample))changes.push({time,clock:sample});}
       for(const unit of row.own_units){
         if(unit.identity?.display_name)actors.set(unit.actor_id,unit.identity.display_name);
-        if(typeof unit.tactical_state?.home_base_actor_id==='string')(homeBases[scene]??={})[unit.actor_id]=unit.tactical_state.home_base_actor_id;
       }
-      if(Array.isArray(row.battlefield_events))recordHomeBases(row.battlefield_events,homeBases[scene]??={});
       contacts=new Map((row.contacts??[]).filter((c:Row)=>c.classification?.label||c.details?.class_label)
         .map((c:Row)=>[c.track_id,c.classification?.label??c.details.class_label]));
       clock = time; scenes.add(scene);
       if(context)continue;
+      // Pin the latest observed launch deck to each frame. Never project a later
+      // takeoff or recovery order backwards when seeking through an old trace.
+      let updatedDecks:Map<string,string>|undefined;
+      const lastTakeoff=takeoffSequence;
+      for(const event of !recoveryDestinationsRecorded&&Array.isArray(row.battlefield_events)?row.battlefield_events:[]){
+        if(event?.kind!=='own_aircraft_took_off'||typeof event.actor_id!=='string'||typeof event.deck_actor_id!=='string'||
+          !Number.isSafeInteger(event.sequence)||event.sequence<=lastTakeoff)continue;
+        (updatedDecks??=new Map(launchDecks)).set(event.actor_id,event.deck_actor_id);
+        takeoffSequence=Math.max(takeoffSequence,event.sequence);
+      }
+      launchDecks=updatedDecks??launchDecks;
       motion.observe(row);
       const confirmed=lossHistory.observe(row);
       if(confirmed.length)(losses[scene]??=[]).push(...confirmed);
       const motions=estimatedContactMotions(motion,row);
-      snapshots.push({time, scene, offset, length,motions});
+      snapshots.push({time, scene, offset, length,motions,launchDecks});
     } else {
       if(row.event==='companion_session'||row.event==='companion_reattach'){
+        launchDecks=undefined;takeoffSequence=0;
+        recoveryDestinationsRecorded=row.recovery_destinations_recorded===true;
         if(row.control_role==='player'||row.control_role==='opponent')side??=row.control_role;
         else if(row.title==='Opposing side')side??='opponent';
         nextMission={};for(const key of ['title','description','briefing'] as const)
@@ -233,7 +244,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
   timeline.sort((a,b)=>a.time-b.time||a.offset-b.offset);
   // Assignment receipts may share the exact same timestamp; keep append order for ties.
   ownership.sort((a,b)=>a.time-b.time);
-  return {snapshots, marks:timeline, ownership, clocks, missions, losses, homeBases, scenes:[...scenes], skipped, end, side};
+  return {snapshots, marks:timeline, ownership, clocks, missions, losses, scenes:[...scenes], skipped, end, side};
 }
 function commandKey(c:Row,scene:number){return JSON.stringify([c.session_id??'',c.scene_generation??scene,c.command_id]);}
 export async function original(blob: Blob, r: Pick<Snapshot, 'offset'|'length'>): Promise<Row> {
@@ -251,38 +262,24 @@ export function nearest<T extends {time:number}>(rows:T[],time:number):T|undefin
   if(!previous)return next;
   return next&&next.time-time<time-previous.time?next:previous;
 }
-export function recordHomeBases(events:readonly Row[]|undefined,target:Record<string,string>){
-  if(!Array.isArray(events))return false;
-  let changed=false;
-  for(const e of events){
-    if(e?.kind==='own_aircraft_took_off'&&typeof e.actor_id==='string'&&typeof e.deck_actor_id==='string'&&target[e.actor_id]!==e.deck_actor_id){
-      target[e.actor_id]=e.deck_actor_id;changed=true;
-    }
-  }
-  return changed;
-}
 function coord(v?: Row): Coord|undefined { return v && Number.isFinite(v.longitude_deg) && Number.isFinite(v.latitude_deg) ? [v.longitude_deg,v.latitude_deg] : undefined; }
 const feet=(metres:unknown)=>typeof metres==='number'&&Number.isFinite(metres)?metres/0.3048:undefined;
 export const colors = {unknown:'#e9cd71', hostile:sideColors.opponent, neutral:'#89dbac', friendly:sideColors.player};
 
-export function resolveHomeBaseId(unit:Row,row:Row,homeBases?:Record<string,string>):string|undefined{
+export function recoveryBase(unit:Row,launchDecks?:ReadonlyMap<string,string>):{id:string;estimated?:true}|undefined{
   if(unit.kind!==3&&unit.kind!==4)return;
-  const own=row.own_units??[];
-  const alive=(id:unknown)=>typeof id==='string'&&own.some((u:Row)=>u.actor_id===id)?id:undefined;
-  const direct=alive(unit.tactical_state?.home_base_actor_id)||alive(homeBases?.[unit.actor_id]);
-  if(direct)return direct;
-  const takeoff=Array.isArray(row.battlefield_events)?row.battlefield_events.find((e:Row)=>e?.kind==='own_aircraft_took_off'&&e.actor_id===unit.actor_id):undefined;
-  if(alive(takeoff?.deck_actor_id))return takeoff.deck_actor_id;
-  const decks=own.filter((u:Row)=>u.tactical_state?.flight_deck&&coord(u.position));
-  return decks.length===1?decks[0].actor_id:undefined;
+  const direct=unit.tactical_state?.home_base_actor_id;
+  if(typeof direct==='string')return {id:direct};
+  const launch=launchDecks?.get(unit.actor_id);
+  if(launch)return {id:launch,estimated:true};
 }
 
 const isRtbActivity=(activity:unknown)=>typeof activity==='string'&&/^(?:returntobase|returningtobase|bingofuel)$/i.test(activity.replace(/[\s_-]+/g,''));
-const isReturningToBase=(u:Row)=>isRtbActivity(u.platform_controls?.activity??u.tactical_state?.activity)||u.tactical_state?.native_actions?.includes('cancel_rtb')===true;
+const isReturningToBase=(u:Row)=>isRtbActivity(u.platform_controls?.activity)||isRtbActivity(u.tactical_state?.activity)||u.tactical_state?.native_actions?.includes('cancel_rtb')===true;
 const isEngagementActivity=(activity:unknown)=>typeof activity==='string'&&/^(?:aligning|attack(?:ing)?)$/i.test(activity.replace(/[\s_-]+/g,''));
 const samePoint=(a:Coord,b:Coord)=>Math.abs(a[0]-b[0])<1e-5&&Math.abs(a[1]-b[1])<1e-5;
 
-export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>,side:CommanderSide='player',homeBases?:Record<string,string>): Plot[] {
+export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>,side:CommanderSide='player',launchDecks?:ReadonlyMap<string,string>): Plot[] {
   // Snapshots report affiliation relative to their observer. The chart keeps colors fixed by side.
   const own=sideAffiliation(side);
   const rawUnits:Row[]=row.own_units??[],rawContacts:Row[]=row.contacts??[],rawWeapons:Row[]=row.own_weapons_in_flight??[];
@@ -318,7 +315,8 @@ export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>,side
         const refPos=ownedPos.get(rel.reference_actor_id);
         if(refPos){
           const refHeading=ownedHeading.get(rel.reference_actor_id);
-          const bearing=rel.rotate_with_reference&&Number.isFinite(refHeading)?(refHeading!+rel.bearing_deg)%360:rel.bearing_deg;
+          if(rel.rotate_with_reference&&refHeading===undefined)return;
+          const bearing=rel.bearing_deg+(rel.rotate_with_reference?(refHeading??0):0);
           return destinationCoord(refPos,bearing,rel.distance_nmi);
         }
       }
@@ -396,7 +394,7 @@ export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>,side
       }
     }
 
-    const homeBaseId=resolveHomeBaseId(u,row,homeBases);
+    const base=recoveryBase(u,launchDecks),homeBaseId=base&&ownedLabel.has(base.id)?base.id:undefined;
     const rtbActive=isReturningToBase(u);
     const rtbPlanned=!rtbActive&&waypoints.at(-1)?.finish==='return_to_base';
     if(rtbActive||rtbPlanned){
@@ -404,9 +402,9 @@ export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>,side
       if(homeBaseId&&basePos){
         waypoints.push({
           id:`wp:${u.actor_id}:rtb`,actorId:u.actor_id,index:waypoints.length,position:basePos,
-          source:'rtb',kind:'rtb',started:rtbActive&&waypoints.length===0,
+          source:'rtb',kind:'rtb',started:rtbActive,baseEstimated:base?.estimated,
           baseActorId:homeBaseId,baseLabel:ownedLabel.get(homeBaseId)??homeBaseId,
-          rtbReason:rtbPlanned?'Planned recovery':/bingo/i.test(String(activity??''))?'Bingo fuel':'Return to base',
+          rtbReason:rtbPlanned?'Planned recovery':/bingo/i.test(u.tactical_state?.activity??activity??'')?'Bingo fuel':'Return to base',
         });
       }
     }

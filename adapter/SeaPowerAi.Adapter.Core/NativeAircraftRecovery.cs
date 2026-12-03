@@ -40,8 +40,8 @@ internal sealed class NativeAircraftRecovery
     public object? RecoveryBase(object actor)
     {
         if (currentOrder.Read(actor) is object current && orderValue.Read(current) is object order &&
-            Equals(orderType.Read(order),returnToBase) && orderTarget.Read(order) is object target)
-            return target;
+            Equals(orderType.Read(order),returnToBase))
+            return orderTarget.Read(order); // Virtual recovery has no map destination.
         return homeBase.Invoke(actor,null);
     }
 

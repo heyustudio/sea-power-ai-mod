@@ -111,6 +111,9 @@ test('clickable waypoints preserve commander orders, relative fixes, patrol loop
   assert.equal(leg2.tankerLabel,'KA-6D 1');
   // Carrier heading 90° + relative bearing 90° = 180° (due south ~10 nmi = ~0.167° lat).
   assert.ok(leg2.position[1]<carrierPos.latitude_deg-.1&&Math.abs(leg2.position[0]-carrierPos.longitude_deg)<.02);
+  const [carrier,...otherUnits]=first.own_units;
+  const withoutHeading=snapshotPlot({...first,own_units:[{...carrier,tactical_state:{}},...otherUnits]}).find(p=>p.id==='cap-1');
+  assert.ok(!withoutHeading?.waypoints?.some(w=>w.id===leg2.id),'cannot resolve a heading-relative waypoint without a heading');
 
   assert.equal(leg3.source,'scenario');
   assert.equal(waypointBadge(leg1),'1');
@@ -143,7 +146,8 @@ test('return to base plots an RTB waypoint route pointing to the base for live, 
     own_units:[
       {actor_id:'cv-1',kind:1,identity:{display_name:'USS Enterprise'},position:carrierPos,tactical_state:{flight_deck:{pending_count:0,launch_task_count:0,landing_in_progress:false}}},
       {actor_id:'base-2',kind:5,identity:{display_name:'Andersen'},position:airfieldPos,tactical_state:{flight_deck:{pending_count:0,launch_task_count:0,landing_in_progress:false}}},
-      {actor_id:'rtb-1',kind:3,identity:{display_name:'Strike 1'},position:planePos,tactical_state:{activity:'BingoFuel',home_base_actor_id:'cv-1'}},
+      {actor_id:'rtb-1',kind:3,identity:{display_name:'Strike 1'},position:planePos,tactical_state:{activity:'BingoFuel',home_base_actor_id:'cv-1'},
+        platform_controls:{activity:'Heading to waypoint',waypoints:[wpPos]}},
       {actor_id:'plan-1',kind:3,identity:{display_name:'Scout 1'},position:planePos,tactical_state:{home_base_actor_id:'base-2'},
         waypoint_queue:[{leg_id:'leg-1',source:'commander',kind:'navigate',started:true,point:wpPos}],
         native_route:[{point:wpPos,started:true,finish:'return_to_base'}]},
@@ -152,12 +156,14 @@ test('return to base plots an RTB waypoint route pointing to the base for live, 
   });
 
   const rtbUnit=direct.find(p=>p.id==='rtb-1')!;
-  assert.equal(rtbUnit.waypoints?.length,1);
-  assert.equal(rtbUnit.waypoints?.[0].kind,'rtb');
-  assert.equal(rtbUnit.waypoints?.[0].baseActorId,'cv-1');
-  assert.equal(rtbUnit.waypoints?.[0].baseLabel,'USS Enterprise');
-  assert.equal(rtbUnit.waypoints?.[0].rtbReason,'Bingo fuel');
-  assert.deepEqual(rtbUnit.waypoints?.[0].position,[40,30]);
+  assert.equal(rtbUnit.waypoints?.length,2);
+  const rtb=rtbUnit.waypoints?.at(-1);
+  assert.equal(rtb?.kind,'rtb');
+  assert.equal(rtb?.started,true);
+  assert.equal(rtb?.baseActorId,'cv-1');
+  assert.equal(rtb?.baseLabel,'USS Enterprise');
+  assert.equal(rtb?.rtbReason,'Bingo fuel');
+  assert.deepEqual(rtb?.position,[40,30]);
 
   const plannedUnit=direct.find(p=>p.id==='plan-1')!;
   assert.equal(plannedUnit.waypoints?.length,2);
@@ -186,20 +192,31 @@ test('return to base plots an RTB waypoint route pointing to the base for live, 
       {actor_id:'unknown-base',kind:3,identity:{display_name:'Unknown 1'},position:planePos,tactical_state:{activity:'ReturnToBase'}},
     ],contacts:[]},
   ];
-  const blob=new Blob(rows.map(r=>JSON.stringify(r)+'\n'));
+  const moved={...rows[1],snapshot_sequence:3,simulation_s:60,battlefield_events:[
+    {kind:'own_aircraft_took_off',actor_id:'legacy-1',deck_actor_id:'base-2',simulation_s:60,sequence:2},
+    {kind:'own_aircraft_took_off',actor_id:'unknown-base',deck_actor_id:'base-2',simulation_s:60,sequence:3},
+  ]};
+  const modern={...moved,snapshot_sequence:4,simulation_s:70};
+  const blob=new Blob([...rows,moved,{event:'companion_reattach',recovery_destinations_recorded:true},modern].map(r=>JSON.stringify(r)+'\n'));
   const trace=await indexTrace(blob);
-  const frame=at(trace.snapshots,50)!;
-  const legacyPlots=snapshotPlot(await original(blob,frame),frame.motions,'player',trace.homeBases[1]);
-  assert.equal(legacyPlots.find(p=>p.id==='legacy-1')?.waypoints?.[0].baseActorId,'cv-1');
-  // With two decks and no takeoff/home_base_actor_id, do not guess a base.
+  const plotsAt=async(time:number)=>{
+    const frame=at(trace.snapshots,time)!;
+    return snapshotPlot(await original(blob,frame),frame.motions,'player',frame.launchDecks);
+  };
+  assert.equal((await plotsAt(60)).find(p=>p.id==='legacy-1')?.waypoints?.[0].baseActorId,'base-2');
+  const legacyPlots=await plotsAt(50);
+  const estimated=legacyPlots.find(p=>p.id==='legacy-1')?.waypoints?.[0];
+  assert.equal(estimated?.baseActorId,'cv-1');
+  assert.equal(estimated?.baseEstimated,true);
   assert.equal(legacyPlots.find(p=>p.id==='unknown-base')?.waypoints,undefined);
+  assert.equal((await plotsAt(70)).find(p=>p.id==='legacy-1')?.waypoints,undefined,'modern traces preserve an unreported destination');
 
-  // 3. Sole flight deck fallback when unambiguous.
+  // 3. A visible flight deck is not evidence that an aircraft is recovering there.
   const sole=snapshotPlot({own_units:[
     {actor_id:'cv-1',kind:1,identity:{display_name:'USS Enterprise'},position:carrierPos,tactical_state:{flight_deck:{pending_count:0,launch_task_count:0,landing_in_progress:false}}},
     {actor_id:'solo-1',kind:3,position:planePos,tactical_state:{activity:'ReturnToBase'}},
   ],contacts:[]});
-  assert.equal(sole.find(p=>p.id==='solo-1')?.waypoints?.[0].baseActorId,'cv-1');
+  assert.equal(sole.find(p=>p.id==='solo-1')?.waypoints,undefined);
 });
 
 test('trackInspection projects audited commander details for units, contacts and owned weapons',()=>{

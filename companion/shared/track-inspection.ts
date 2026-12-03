@@ -1,4 +1,4 @@
-import {resolveHomeBaseId,type Row} from './replay.ts';
+import {recoveryBase,type Row} from './replay.ts';
 
 export type UnitInspection={
   kind:'unit';
@@ -22,7 +22,7 @@ export type UnitInspection={
     pct?:number;basis?:string;rangeNmi?:number;
     canTanker?:boolean;canReceiveFuel?:boolean;
   };
-  homeBase?:{actorId:string;label:string};
+  homeBase?:{actorId:string;label:string;estimated?:true};
   activityTarget?:{trackId:string;label:string;reason?:string};
   engagements?:{trackId:string;label:string;phases:string[]}[];
   airDefenseBusy?:boolean;
@@ -93,7 +93,7 @@ function summarizeSonar(settingsList:Row[],settings:Map<string,Row>):string|unde
 }
 
 /** Project rich commander/tactical details only for the currently selected track. */
-export function trackInspection(snapshot:Row,id:string,homeBases?:Record<string,string>):TrackInspection|undefined{
+export function trackInspection(snapshot:Row,id:string,launchDecks?:ReadonlyMap<string,string>):TrackInspection|undefined{
   const ownUnits:Row[]=snapshot.own_units??[];
   const contacts:Row[]=snapshot.contacts??[];
   const weaponsInFlight:Row[]=snapshot.own_weapons_in_flight??[];
@@ -142,8 +142,8 @@ export function trackInspection(snapshot:Row,id:string,homeBases?:Record<string,
       }
     }
 
-    const baseId=resolveHomeBaseId(u,snapshot,homeBases);
-    const homeBase=baseId?{actorId:baseId,label:unitName(baseId)}:undefined;
+    const base=recoveryBase(u,launchDecks);
+    const homeBase=base&&ownUnits.some(u=>u.actor_id===base.id)?{actorId:base.id,label:unitName(base.id),estimated:base.estimated}:undefined;
     const activityTarget=typeof t.activity_target_track_id==='string'?{
       trackId:t.activity_target_track_id,label:contactName(t.activity_target_track_id),
       ...(typeof t.activity_reason==='string'?{reason:t.activity_reason}:{}),

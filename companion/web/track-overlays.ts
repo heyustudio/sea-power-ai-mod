@@ -32,7 +32,7 @@ export function waypointBadge(wp:PlotWaypoint){
 
 export function waypointDescription(p:Plot,wp:PlotWaypoint){
   const total=p.waypoints?.length??1;
-  if(wp.kind==='rtb')return `${p.label} · ${wp.rtbReason??'Return to base'}${wp.baseLabel?` → ${wp.baseLabel}`:''}`;
+  if(wp.kind==='rtb')return `${p.label} · ${wp.rtbReason??'Return to base'}${wp.baseLabel?` → ${wp.baseLabel}`:''}${wp.baseEstimated?' (estimated)':''}`;
   const parts=[p.label,`Waypoint ${wp.index+1}/${total}`];
   if(wp.attack){
     const target=wp.attack.targetLabel??'point';
@@ -86,19 +86,19 @@ export function trackOverlays<M extends {remove():void},W extends {remove():void
       seen.add(p.id);includeInFit?.(pos);markers.set(p.id,place(p,pos,markers.get(p.id)));
       if(p.waypoints?.length){
         const mission=p.waypoints.filter(w=>w.kind!=='rtb');
-        const rtb=p.waypoints.filter(w=>w.kind==='rtb');
+        const rtb=p.waypoints.find(w=>w.kind==='rtb');
         if(mission.length){
           const coords:Coord[]=[pos,...mission.map(w=>w.position)];
           if(p.routeLoop&&mission.length>=2)coords.push(mission[0].position);
           line(coords,p.color,routeDim?.22:activeUnit?1:.85,'route',activeUnit);
         }
-        if(rtb.length){
-          const origin=mission.length?mission.at(-1)!.position:pos;
-          line([origin,...rtb.map(w=>w.position)],p.color,routeDim?.22:activeUnit?1:.88,'rtb',activeUnit);
+        if(rtb){
+          const origin=rtb.started?pos:mission.at(-1)?.position??pos;
+          line([origin,rtb.position],p.color,routeDim?.22:activeUnit?1:.88,'rtb',activeUnit);
         }
         if(placeWaypoint){
           for(let i=0;i<p.waypoints.length;i++){
-            const wp=p.waypoints[i],prevPos=i===0?pos:p.waypoints[i-1].position;
+            const wp=p.waypoints[i],prevPos=i===0||wp.kind==='rtb'&&wp.started?pos:p.waypoints[i-1].position;
             seenWaypoints.add(wp.id);
             waypointMarkers.set(wp.id,placeWaypoint(p,wp,prevPos,activeUnit,waypointMarkers.get(wp.id)));
           }
