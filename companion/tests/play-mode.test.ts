@@ -191,7 +191,13 @@ test('an unfamiliar endpoint automatically assigns a chat model to both sides an
     assert.deepEqual(profile.settings.strike,{inheritFleet:true,instructions:''});
     assert.deepEqual(profile.settings.submarine,{inheritFleet:true,instructions:''});
     assert.deepEqual(created.assigned,{player:profile.id,opponent:profile.id});
-    const edit={...profile,name:'My team'};await post(origin,'/api/commanders',{revision:created.revision,profile:edit});
+    const edit={...profile,name:'My team',settings:structuredClone(profile.settings)};
+    for(const role of Object.values(edit.settings) as Row[])role.instructions='界'.repeat(4000);
+    // Clients may serialize non-ASCII instructions as six-byte JSON escapes.
+    const body=JSON.stringify({revision:created.revision,profile:edit}).replaceAll('界','\\u754c');
+    assert.ok(Buffer.byteLength(body)>65536);
+    const save=await fetch(origin+'/api/commanders',{method:'POST',headers:{origin,'Content-Type':'application/json'},body});
+    assert.equal(save.status,200);
     const reloaded=await post(origin,'/api/providers',{action:'save_endpoint',provider,url:`http://127.0.0.1:${addr.port}`,contextWindow:32000,reasoning:'server'});
     assert.equal(reloaded.status,200);assert.deepEqual((await (await fetch(origin+'/api/commanders')).json()).library.profiles,[edit]);
     const removed=await post(origin,'/api/providers',{action:'clear_provider',provider});assert.equal(removed.status,200);assert.deepEqual(await removed.json(),{configured:false});

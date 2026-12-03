@@ -508,7 +508,9 @@ const listener=createServer(async(req,res)=>{
       if(req.method==='GET'){json(catalog?catalogState:{library:library.value,warning:library.warning,current:{player:playerCommander.current,opponent:opponentCommander.current}});return;}
       if(req.method!=='POST'){res.writeHead(405).end();return;}
       if(req.headers.origin!==`http://${host}`||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403).end();return;}
-      const chunks:Buffer[]=[];let bytes=0;for await(const chunk of req){bytes+=chunk.length;if(bytes>65536){res.writeHead(413).end();return;}chunks.push(chunk);}
+      // Four role profiles can each include 4,000 UTF-16 code units encoded as JSON escapes.
+      const byteLimit=catalog?64*1024:128*1024;
+      const chunks:Buffer[]=[];let bytes=0;for await(const chunk of req){bytes+=chunk.length;if(bytes>byteLimit){res.writeHead(413).end();return;}chunks.push(chunk);}
       let input;try{input=JSON.parse(Buffer.concat(chunks).toString());}catch{}if(!input||typeof input!=='object'){res.writeHead(400).end('Expected a JSON object');return;}
       try{
         const revision=library.value.revision;

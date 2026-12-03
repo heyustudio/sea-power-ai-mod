@@ -39,7 +39,7 @@ import {ReviewClock} from './review-clock.ts';
 import {admitMessage,outstandingMessages,pendingMessages,ReplacementError,type MessageOptions,type OutgoingMessage} from './message-inbox.ts';
 import {isThreatWarning,MissionEvents,reportedObjectiveState,type MissionEvent} from './mission-events.ts';
 import {canOrderRefuel,movementActions,waypointToolArgs,nativeWaypointOptions,routeCommand,validatePlanInput} from './native-route.ts';
-import {resolveProfile,roles,taskRoles,type MatchSettings,type Role,type Settings,type TaskRole} from '../shared/settings.ts';
+import {resolveProfile,taskRoles,type MatchSettings,type Role,type Settings,type TaskRole} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
 import type {LiveSession} from './live.ts';
 
@@ -138,7 +138,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   let leaseTail=Promise.resolve();function withLease<T>(fn:(epoch:number)=>Promise<T>,epoch=live.playEpoch){
     const op=leaseTail.then(()=>{requirePlay(epoch);return fn(epoch);});leaseTail=op.then(()=>{},()=>{});return op;
   }
-  const baseReviewInterval=lite?settings.theater.reviewIntervalSeconds:Math.min(...roles.map(r=>resolveProfile(settings,r).reviewIntervalSeconds));
+  const reviewInterval=(role:Role)=>resolveProfile(settings,role).reviewIntervalSeconds;
+  const rosterInterval=(groups:Assignment[])=>groups.reduce((min,g)=>Math.min(min,reviewInterval(assignmentRole(g))),settings.theater.reviewIntervalSeconds);
   const clock=new ReviewClock(live.opposing?0.5:0),inFlight=new Map<ConversationId,number>(),missionEvents=new MissionEvents(),eventCursors=new Map<ConversationId,number>();let stopped=false,dispatching=false;
   let playRun=withCancel(ctx),quiescing:Promise<void>|undefined,pauseFailed=false;
   const admitting=new Set<Promise<unknown>>();
@@ -570,7 +571,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
               `recover-${api.taskId}`,'Recovery',w.epoch,{recover:true,triggers,placed:()=>{
                 if(!active())return;update.placed();eventCursors.set(id,latest);
                 if(clock.generation===generation)
-                  clock.schedule(id,wallSeconds(),resolveProfile(settings,roleFor(id)).reviewIntervalSeconds,s.simulation_s,baseReviewInterval,all.length+1);
+                  clock.schedule(id,wallSeconds(),reviewInterval(roleFor(id)),s.simulation_s,rosterInterval(all),all.length+1);
               }});
             return true;
           },w.epoch);
@@ -623,11 +624,11 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       if(change.rosterChanged)syncHandoffs(change.before,change.after);
       if(!g||!change.first||!playing(epoch))return {...change,opening:undefined};
       const s=fresh(),report=prepareReport(g.id,s,change.after),latest=missionEvents.cursor,generation=clock.generation;
-      const interval=resolveProfile(settings,assignmentRole(g)).reviewIntervalSeconds;
+      const interval=reviewInterval(assignmentRole(g));
       return {...change,opening:{packet:report.packet,placed:()=>{
         if(!playing(epoch))return;
         report.placed();eventCursors.set(g.id,latest);
-        if(clock.generation===generation)clock.schedule(g.id,wallSeconds(),interval,s.simulation_s,baseReviewInterval,change.after.length+1);
+        if(clock.generation===generation)clock.schedule(g.id,wallSeconds(),interval,s.simulation_s,rosterInterval(change.after),change.after.length+1);
       }}};
     },epoch);
     const groupRole=target?assignmentRole(target):prevRole;
@@ -743,12 +744,12 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           if(ownerView===live.owners)return false;
           tickAgain=true;return true;
         };
-        const now=wallSeconds(),activeCount=roster.length+1,generation=clock.generation;
+        const now=wallSeconds(),activeCount=roster.length+1,baseReviewInterval=rosterInterval(roster),generation=clock.generation;
         let routineWinner:ConversationId|undefined,earliestDue=Infinity;
         for(const group of [undefined,...roster]){
           const id=group?.id??root.id,isTheater=!group;
           if(queuedWarnings.has(id)||inFlight.has(id)||(isTheater&&snap.simulation_s<theaterOpeningSimS))continue;
-          const interval=resolveProfile(settings,isTheater?'theater':assignmentRole(group)).reviewIntervalSeconds;
+          const interval=reviewInterval(isTheater?'theater':assignmentRole(group));
           if(!clock.due(id,now,snap.simulation_s,interval))continue;
           const dueAt=clock.overdueAt(id);
           // With equal deadlines, Theater is first. Older work wins once already overdue.
@@ -758,7 +759,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         for(const group of [undefined,...roster]){
           if(rosterChanged())break;
           const id=group?.id??root.id,isTheater=!group;if(queuedWarnings.has(id))continue;
-          const name=group?.name??'Theater',interval=resolveProfile(settings,isTheater?'theater':assignmentRole(group)).reviewIntervalSeconds;
+          const name=group?.name??'Theater',interval=reviewInterval(isTheater?'theater':assignmentRole(group));
           if(!playing(epoch)||live.compressionHeld)break;
           const s=fresh();if(s.simulation_rate<=0)break;
           const latest=missionEvents.cursor;
@@ -801,7 +802,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
               }});
             if(!playing(epoch))break;
             if(routine&&clock.generation===generation&&(receipt.placement==='placed'||receipt.placement==='queued'))
-              clock.consumeSlot(wallSeconds(),baseReviewInterval,activeCount);
+              clock.consumeSlot(wallSeconds());
           }catch{if(playing(epoch))record('agent_failure','Mission review deferred',undefined,name);}
         }
       }finally{
