@@ -6,7 +6,7 @@ import {distanceNmi,type Point} from './point-ref.ts';
 
 type Notice={
   nearestId:string;type:string;affiliation:number;identification:number;label:string|null;band:string|null;
-  tight:boolean;error:number;point:Point;distance:number;direction:number;count:number;
+  tight:boolean;timed:boolean;error:number;point:Point;distance:number;direction:number;count:number;
 };
 type Heard=Notice & {turn:number;at:number};
 
@@ -15,18 +15,17 @@ const retentionSimS=300;
 const reopenSimS=180;
 const freshAge=(v:unknown):boolean=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=10;
 
-/** Position fix usable for Theater churn grouping, including live ESM ellipses whose track_state is 0/2 or age_sim_s is null. */
+/** An undated retained ellipse can match an earlier notice, but cannot establish fresh evidence. */
 function digestFix(c:Row){
-  if(c.bearing_sector||c.details?.track_state===3)return undefined;
+  const state=c.details?.track_state;
+  if(c.bearing_sector||state===3)return;
   const point=reportedContactPoint(c);
-  if(!point)return undefined;
-  if(typeof c.age_sim_s==='number'){
-    if(freshAge(c.age_sim_s))return point;
-    const freshDetection=c.details?.detections_known===true&&Array.isArray(c.details.detections)&&
-      c.details.detections.some((d:Row)=>freshAge(d.age_sim_s));
-    return freshDetection?point:undefined;
-  }
-  return point;
+  if(!point)return;
+  const freshPosition=state===1&&freshAge(c.age_sim_s);
+  const timed=freshPosition||c.details?.detections_known===true&&Array.isArray(c.details.detections)&&
+    c.details.detections.some((d:Row)=>d.source==='local'&&freshAge(d.age_sim_s));
+  const extent=c.uncertainty_ellipse?.semi_major_nmi;
+  if(timed||c.age_sim_s==null&&(state===0||state===2)&&Number.isFinite(extent)&&extent>0)return {point,timed,freshPosition};
 }
 
 function sameSector(a:Notice,b:Notice){
@@ -57,10 +56,11 @@ export class TheaterContactDigest {
   capture(e:MissionEvent,c:Row,s:Row,owners:Ownership){
     const type=c.details?.reported_type;
     if(!trackedTypes.has(type))return;
-    const point=digestFix(c);
-    if(!point)return;
+    const fix=digestFix(c);
+    if(!fix)return;
+    const {point,timed}=fix;
     const rawError=c.uncertainty_ellipse?.semi_major_nmi??c.uncertainty_radius_nmi;
-    const tight=Number.isFinite(rawError)&&rawError>=0&&rawError<=10;
+    const tight=fix.freshPosition&&Number.isFinite(rawError)&&rawError>=0&&rawError<=10;
     const error=Number.isFinite(rawError)&&rawError>=0?rawError:30;
     let nearest:Row|undefined,distance=Infinity,ownedByTheater=false;
     // Prefer a Theater-held unit. If all live units are delegated, the side's
@@ -82,15 +82,15 @@ export class TheaterContactDigest {
     let count=0;
     for(const other of s.contacts){
       if(other.affiliation===1||other.affiliation===2||other.details?.reported_type!==type||other.details?.track_state===2)continue;
-      const p=digestFix(other);
-      if(p&&distanceNmi(point,p)<=radius)count++;
+      const otherFix=digestFix(other);
+      if(otherFix?.timed&&distanceNmi(point,otherFix.point)<=radius)count++;
     }
     const origin=nearest.position,rad=Math.PI/180,lon=((point.longitude_deg-origin.longitude_deg+540)%360)-180;
     const direction=Math.atan2(lon*Math.cos((point.latitude_deg+origin.latitude_deg)*rad/2),point.latitude_deg-origin.latitude_deg)/rad;
     const identification=c.details?.identification??0;
     const label=identification>=2&&typeof c.classification?.label==='string'?c.classification.label:null;
     const anchor=ownedByTheater?nearest.actor_id:`group:${owners[nearest.actor_id]}`;
-    this.facts.set(e,{nearestId:anchor,type,affiliation:c.affiliation??0,identification,label,band,tight,error,point,distance,direction,count});
+    this.facts.set(e,{nearestId:anchor,type,affiliation:c.affiliation??0,identification,label,band,tight,timed,error,point,distance,direction,count});
   }
   private repeat(f:Notice,at:number){
     const requiredTurns=f.type==='missile'?1:2;
@@ -122,7 +122,7 @@ export class TheaterContactDigest {
     this.history=this.history.filter(h=>at-h.at<retentionSimS);this.turn++;
     for(const e of events){
       const f=this.facts.get(e);
-      if(f)this.history.push({...f,at,turn:this.turn});
+      if(f?.timed)this.history.push({...f,at,turn:this.turn});
     }
     if(this.history.length>256)this.history.splice(0,this.history.length-256);
   }

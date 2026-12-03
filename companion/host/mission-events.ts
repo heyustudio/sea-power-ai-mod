@@ -8,8 +8,9 @@ import {reportedReceipt} from '../shared/feed-display.ts';
 export type MissionEvent=Row & {kind:string;simulation_s:number};
 const objectiveStates=['active','completed','failed','cancelled'] as const;
 export const reportedObjectiveState=(code:number):typeof objectiveStates[number]|'unknown'=>objectiveStates[code-1]??'unknown';
-type Routing={actors?:string[];theater?:boolean;taskOnly?:boolean;plotWake?:'watched'|'task-watch';owner?:string;plannedActors?:string[];loopStep?:boolean;warningGroup?:string};
+type Routing={actors?:string[];theater?:boolean;taskOnly?:boolean;plotWake?:'watched'|'task-watch';owner?:string;plannedActors?:string[];loopStep?:boolean};
 type Alert=Routing & {event:MissionEvent};
+type Warning={key:string;deferredFor?:string|null};
 const localEvents=new Set(['own_unit_hit','own_unit_destroyed','own_aircraft_took_off','own_aircraft_landed','final_waypoint_reached','waypoint_finished_unconfirmed']);
 const routeEvents=new Set(['waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed','attack_waypoint_triggered']);
 const strategicEvents=new Set(['own_unit_destroyed','own_aircraft_took_off','own_aircraft_landed']);
@@ -25,7 +26,18 @@ function activeTargetTracks(unit:Row):string[]{
     ...(unit.native_engagements??[]).map((e:Row)=>e.track_id)].filter(id=>typeof id==='string');
 }
 
-function waypointHasAction(event:MissionEvent){return Array.isArray(event.waypoint_actions)&&event.waypoint_actions.length>0;}
+function deferredWaypoint({event,loopStep}:Alert){
+  return loopStep||event.kind==='waypoint_arrived'&&!(Array.isArray(event.waypoint_actions)&&event.waypoint_actions.length);
+}
+
+function loopArrival(event:MissionEvent,current:Row,previous:Row|undefined){
+  if(event.kind!=='waypoint_arrived'&&event.kind!=='final_waypoint_reached')return false;
+  const owner=(frame?:Row)=>frame?.own_units?.find((u:Row)=>u.actor_id===event.actor_id&&
+    u.owned_tasks?.some((task:Row)=>task.kind===1&&task.task_id===event.task_id));
+  const now=owner(current),before=owner(previous);
+  // Routes can keep their ID across revisions. Wake if the snapshots disagree about looping.
+  return !!(now||before)&&(!now||now.native_route_loop===true)&&(!before||before.native_route_loop===true);
+}
 
 /** Compare consecutive player-side observations, not agent reads. Retain short-lived facts while a turn is busy. */
 export class MissionEvents {
@@ -35,20 +47,20 @@ export class MissionEvents {
   setOwners(next:Ownership){
     const changed=new Set<string>();
     for(const id of new Set([...Object.keys(next),...Object.keys(this.owners)]))if(this.owners[id]!==next[id]){
+      this.lastWarningAt.delete(this.owners[id]);this.lastWarningAt.delete(next[id]);
       if(this.owners[id])changed.add(this.owners[id]);if(next[id])changed.add(next[id]);
     }
     if(changed.size){this.bubbles.retainOwners(next,changed);
       this.alerts=this.alerts.flatMap(a=>{
+        const warning=this.warnings.get(a.event),actor=a.event.actor_id;
+        if(warning&&next[actor]!==this.owners[actor])warning.deferredFor=undefined;
         if(!a.owner||!changed.has(a.owner))return [a];
         const event=retainContactEvidence(a.event,id=>next[id]===a.owner);
         return event?[{...a,event}]:[];
       });
       const active=new Set(Object.values(next));
       for(const owner of this.taskEvictions.keys())if(!active.has(owner))this.taskEvictions.delete(owner);
-      for(const key of this.lastWarningAt.keys()){
-        const owner=key.slice(0,key.indexOf(':'));
-        if(!owner||changed.has(owner))this.lastWarningAt.delete(key);
-      }}
+    }
     this.owners=next;
   }
   private previous?:Row;
@@ -60,23 +72,26 @@ export class MissionEvents {
   private nativeSequence=0;
   private alerts:(Alert & {id:number})[]=[];
   private heardWarnings=new WeakSet<MissionEvent>();
-  private warningGroups=new WeakMap<MissionEvent,string>();
-  private lastWarningAt=new Map<string,number>();
-  private warningKey(owner:string|undefined,group:string){return `${owner??''}:${group}`;}
-  private warningThrottled(a:Alert,owner?:string){
-    const group=a.warningGroup;if(!group)return false;
-    const last=this.lastWarningAt.get(this.warningKey(owner,group));
-    return last!==undefined&&a.event.simulation_s-last<warningCooldownSimS;
+  private warnings=new WeakMap<MissionEvent,Warning>();
+  private lastWarningAt=new Map<string|undefined,Map<string,number>>();
+  private warningThrottled(event:MissionEvent,owner?:string){
+    const warning=this.warnings.get(event);if(!warning)return false;
+    if(warning.deferredFor===(owner??null))return true;
+    const last=this.lastWarningAt.get(owner)?.get(warning.key);
+    if(last===undefined||event.simulation_s<last||event.simulation_s-last>=warningCooldownSimS)return false;
+    warning.deferredFor=owner??null;
+    return true;
   }
   warningOwnedBy(e:MissionEvent,owner?:string){return this.owners[e.actor_id]===owner;}
   acknowledgeWarnings(events:MissionEvent[],owner?:string){
     for(const e of events)if(this.warningOwnedBy(e,owner)){
       this.heardWarnings.add(e);
-      const group=this.warningGroups.get(e);
-      if(group){
-        const key=this.warningKey(owner,group);
-        const prev=this.lastWarningAt.get(key);
-        if(prev===undefined||e.simulation_s>prev)this.lastWarningAt.set(key,e.simulation_s);
+      const warning=this.warnings.get(e);
+      if(warning){
+        let last=this.lastWarningAt.get(owner);
+        if(!last){last=new Map();this.lastWarningAt.set(owner,last);}
+        const prev=last.get(warning.key);
+        if(prev===undefined||e.simulation_s>prev)last.set(warning.key,e.simulation_s);
       }
     }
   }
@@ -93,8 +108,7 @@ export class MissionEvents {
     // Recovery is itself a wake. Count lost alerts for their recipients, not
     // every commander sharing the ring (and not rows invalidated by a handoff).
     for(const a of this.alerts.splice(0,this.alerts.length-bufferSize)){
-      if(this.heardWarnings.has(a.event))continue;
-      if(isThreatWarning(a.event)&&this.warningThrottled(a,this.owners[a.event.actor_id]))continue;
+      if(this.heardWarnings.has(a.event)||deferredWaypoint(a)||this.warningThrottled(a.event,this.owners[a.event.actor_id]))continue;
       if(!a.taskOnly&&a.plotWake!=='task-watch'&&(!a.actors||a.theater||a.event.kind==='contact_destroyed'||a.actors.some(id=>!this.owners[id])))this.theaterEviction=a.id;
       if(a.owner)this.taskEvictions.set(a.owner,a.id);
       else if(a.plotWake){for(const actor of a.plannedActors??[]){const owner=this.owners[actor];if(owner)this.taskEvictions.set(owner,a.id);}}
@@ -108,12 +122,14 @@ export class MissionEvents {
   observe(s:Row,enabled:boolean){
     const before=this.previous;this.previous=s;
     const same=!!before&&before.session_id===s.session_id&&before.scene_generation===s.scene_generation;
-    if(!same){this.objectives.clear();this.objectivesKnown=false;this.reports.clear();this.lastAffiliation.clear();this.nativeSequence=0;this.alerts=[];this.losses=[];this.landWarnings.clear();this.lastWarningAt.clear();}
-    const discontinuity=!same||!enabled||s.simulation_s<before.simulation_s||s.snapshot_sequence<before.snapshot_sequence||s.snapshot_sequence>before.snapshot_sequence+1;
+    if(!same){this.objectives.clear();this.objectivesKnown=false;this.reports.clear();this.lastAffiliation.clear();this.nativeSequence=0;this.alerts=[];this.losses=[];this.landWarnings.clear();}
+    const rewind=same&&(s.simulation_s<before.simulation_s||s.snapshot_sequence<before.snapshot_sequence);
+    const discontinuity=!same||!enabled||rewind||s.snapshot_sequence>before.snapshot_sequence+1;
     if(discontinuity){
       this.bubbles.clear();this.theaterDigest.clear();
     }
-    if(!same||!enabled){this.taskEvictions.clear();this.theaterEviction=this.allTasksEviction=this.serial;this.lastWarningAt.clear();}
+    if(!same||!enabled){this.taskEvictions.clear();this.theaterEviction=this.allTasksEviction=this.serial;}
+    if(!same||!enabled||rewind)this.lastWarningAt.clear();
     if(!enabled){this.alerts=[];this.landWarnings.clear();}
     const add=(event:MissionEvent,routing:Routing={})=>{
       if(same&&enabled)this.alerts.push({id:++this.serial,event,...routing});
@@ -214,16 +230,16 @@ export class MissionEvents {
       else if(isThreatWarning(event)){
         if(typeof event.actor_id==='string'&&event.actor_id&&!this.losses.some(loss=>loss.actor_id===event.actor_id)){
           const unit=s.own_units?.find((u:Row)=>u.actor_id===event.actor_id)??before?.own_units?.find((u:Row)=>u.actor_id===event.actor_id);
-          const warningGroup=typeof unit?.tactical_state?.formation_id==='string'?unit.tactical_state.formation_id:event.actor_id;
-          this.warningGroups.set(event,warningGroup);
-          add(event,{actors:[event.actor_id],warningGroup});
+          const state=unit?.tactical_state;
+          const subject=state?.formation_id&&state.following_formation!==false?`formation:${state.formation_id}`:`actor:${event.actor_id}`;
+          this.warnings.set(event,{key:`${event.kind}:${subject}`});
+          this.warningThrottled(event,this.owners[event.actor_id]);
+          add(event,{actors:[event.actor_id]});
         }
       }
       else if(event.kind==='own_unit_hit'&&event.actor_id&&event.launcher_id)add(event,{actors:[event.actor_id,event.launcher_id]});
       else if(event.task_id?.startsWith('route-')&&event.actor_id&&routeEvents.has(event.kind)){
-        const loopStep=(event.kind==='waypoint_arrived'||event.kind==='final_waypoint_reached')&&
-          [s,before].some(frame=>frame?.own_units?.some((u:Row)=>u.actor_id===event.actor_id&&u.native_route_loop===true));
-        add(event,{actors:[event.actor_id],...(loopStep?{loopStep:true}:{})});
+        add(event,{actors:[event.actor_id],loopStep:loopArrival(event,s,same?before:undefined)});
       }
       else if(localEvents.has(event.kind)){
         // Theater's event-only notice may arrive after recovery removes the aircraft.
@@ -246,16 +262,17 @@ export class MissionEvents {
     for(const a of this.alerts){
       // Warnings follow their actor until placed; repeat warnings for the same
       // formation/unit within the cooldown window stay deferred background facts.
-      if(isThreatWarning(a.event)&&this.heardWarnings.has(a.event))continue;
-      const throttled=isThreatWarning(a.event)&&this.warningThrottled(a,owner);
-      if((!isThreatWarning(a.event)||throttled)&&a.id<=cursor)continue;
+      const warning=isThreatWarning(a.event);
+      if(warning?this.heardWarnings.has(a.event):a.id<=cursor)continue;
       if(theater&&a.taskOnly||a.owner&&a.owner!==owner)continue;
       const e=a.event,owned=!a.actors||(theater&&a.theater)||a.actors.some(owns);
       if(e.kind==='contact_destroyed'){
         (owned||watch?.has(e.track_id)?immediate:deferred).push(e);
       }else if(owned){
         if(a.plotWake&&!(theater?a.plotWake!=='task-watch':watch?.has(e.track_id)||a.plannedActors?.some(owns)))continue;
-        ((throttled||a.loopStep||e.kind==='waypoint_arrived'&&!waypointHasAction(e))?deferred:immediate).push(e);
+        const throttled=warning&&this.warningThrottled(e,owner);
+        if(throttled&&a.id<=cursor)continue;
+        (throttled||deferredWaypoint(a)?deferred:immediate).push(e);
       }
     }
     // An entry already includes the same observation's identification and plot facts.

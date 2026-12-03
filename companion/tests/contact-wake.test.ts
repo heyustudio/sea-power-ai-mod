@@ -113,7 +113,7 @@ test('Theater groups wide ESM tracks with null age and track_state 0/2 without g
   const esm=(id:string,lon:number,track_state=0)=>({track_id:id,affiliation:3,location_kind:1,age_sim_s:null,
     position_estimate:point(lon),uncertainty_ellipse:{semi_major_nmi:38,semi_minor_nmi:10},
     details:{identification:3,track_state,reported_type:'aircraft',detections_known:true,
-      detections:track_state===2?[]:[{observer_actor_id:'cap-1',sensor_label:'ESM',age_sim_s:0.5}]},
+      detections:track_state===2?[]:[{source:'local',observer_actor_id:'cap-1',sensor_label:'ESM',age_sim_s:0.5}]},
     classification:{label:'FRS.1'}});
   const step=(at:number,contacts:Row[],own_units=units)=>{
     const c=events.cursor;events.observe({...base,simulation_s:at,own_units,contacts},true);
@@ -129,12 +129,27 @@ test('Theater groups wide ESM tracks with null age and track_state 0/2 without g
   const swapped=[{...unit('cap-1',0.05),kind:3},{...unit('cap-2',0),kind:3}];
   const fourth=step(40,[esm('e1',2,2),esm('e2',2.2,2),esm('e3',2.4,2),esm('e4',2.1,2)],swapped);
   assert.equal(events.theaterDigest.shouldWake(fourth),false,'dormant-on-arrival ESM blip stays grouped under same delegated group');
+
+  const stale={...esm('stale-local',2.2),age_sim_s:90};
+  assert.equal(events.theaterDigest.shouldWake(step(50,[stale])),false,'a current local detection backs the stale top-level age');
+  const shared={...stale,track_id:'stale-shared',details:{...stale.details,detections:[{source:'shared',age_sim_s:1}]}};
+  assert.equal(events.theaterDigest.shouldWake(step(60,[shared])),true,'a fresh report carried by the shared plot alone does not date this fix');
+
+  events.theaterDigest.clear();
+  for(const [at,id] of [[70,'undated-1'],[80,'undated-2']] as const)
+    events.theaterDigest.delivered(step(at,[esm(id,2,2)]),at);
+  assert.equal(events.theaterDigest.shouldWake(step(90,[esm('fresh',2)])),true,'undated retained ellipses cannot establish the history that suppresses a fresh notice');
+
+  for(const [at,id] of [[100,'loose-1'],[110,'loose-2']] as const)
+    events.theaterDigest.delivered(step(at,[{...esm(id,2,1),age_sim_s:90,uncertainty_ellipse:{semi_major_nmi:1}}]),at);
+  const tight={...esm('dated-position',2,1),age_sim_s:1,uncertainty_ellipse:{semi_major_nmi:1}};
+  assert.equal(events.theaterDigest.shouldWake(step(120,[tight])),true,'a fresh detection does not turn a stale position into a tight fix');
 });
 
 test('looping patrol waypoint arrivals and final waypoints stay deferred while non-looping routes still wake',()=>{
   const events=new MissionEvents();
-  const loopUnit={...unit('patrol',0),kind:3,native_route_loop:true};
-  const strikeUnit={...unit('strike',0),kind:3,native_route_loop:false};
+  const loopUnit={...unit('patrol',0),kind:3,native_route_loop:true,owned_tasks:[{kind:1,task_id:'route-1'}]};
+  const strikeUnit={...unit('strike',0),kind:3,native_route_loop:false,owned_tasks:[{kind:1,task_id:'route-2'}]};
   events.setOwners({patrol:'CAP',strike:'Strike'});
   const base={session_id:'link',scene_generation:1,simulation_s:1,own_units:[loopUnit,strikeUnit],contacts:[]};
   events.observe(base,true);
@@ -145,6 +160,15 @@ test('looping patrol waypoint arrivals and final waypoints stay deferred while n
   events.observe({...base,simulation_s:20,battlefield_events:[wpLoop,finalLoop,wpStrike]},true);
   assert.deepEqual(events.pending(c0,id=>id==='patrol',false,undefined,'CAP'),{immediate:[],deferred:[wpLoop,finalLoop]});
   assert.deepEqual(events.pending(c0,id=>id==='strike',false,undefined,'Strike'),{immediate:[wpStrike],deferred:[]});
+
+  const periodic=Array.from({length:135},(_,i)=>({...wpLoop,sequence:i+4,simulation_s:i+21}));
+  events.observe({...base,simulation_s:155,battlefield_events:periodic},true);
+  assert.equal(events.hasGap(c0,'CAP'),false,'expired patrol context does not create an immediate review gap');
+  assert.equal(events.hasGap(c0,'Strike'),true,'evicting a decision-relevant arrival is still a gap');
+
+  const cursor=events.cursor,other={...finalLoop,sequence:139,task_id:'route-3',simulation_s:156};
+  events.observe({...base,simulation_s:156,battlefield_events:[other]},true);
+  assert.deepEqual(events.pending(cursor,id=>id==='patrol',false,undefined,'CAP').immediate,[other],'another route is not covered by the current patrol');
 });
 
 test('threat warnings coalesce per formation within cooldown while keeping distinct formations and hits immediate',()=>{
@@ -152,28 +176,36 @@ test('threat warnings coalesce per formation within cooldown while keeping disti
   const f1a={...unit('a1',0),tactical_state:{formation_id:'formation-5'}};
   const f1b={...unit('a2',0.01),tactical_state:{formation_id:'formation-5'}};
   const f2={...unit('b1',0.1),tactical_state:{formation_id:'formation-6'}};
-  events.setOwners({a1:'Strike',a2:'Strike',b1:'Strike'});
-  const base={session_id:'link',scene_generation:1,simulation_s:1,own_units:[f1a,f1b,f2],contacts:[]};
+  const independent={...unit('a3',0.2),tactical_state:{formation_id:'formation-5',following_formation:false}};
+  const owner='Strike:West';
+  events.setOwners({a1:owner,a2:owner,a3:owner,b1:owner});
+  const base={session_id:'link',scene_generation:1,simulation_s:1,own_units:[f1a,f1b,f2,independent],contacts:[]};
   events.observe(base,true);
   const w1={sequence:1,kind:'own_unit_missile_inbound',actor_id:'a1',simulation_s:100};
   const c0=events.cursor;
   events.observe({...base,simulation_s:100,battlefield_events:[w1]},true);
-  const p1=events.pending(c0,()=>true,false,undefined,'Strike');
+  const p1=events.pending(c0,()=>true,false,undefined,owner);
   assert.deepEqual(p1.immediate,[w1]);
-  events.acknowledgeWarnings(p1.immediate,'Strike');
+  events.acknowledgeWarnings(p1.immediate,owner);
   const c1=events.cursor;
   // Same formation within 45s is deferred; a hit on the same formation and a warning on a second formation stay immediate.
   const w2={sequence:2,kind:'own_unit_missile_inbound',actor_id:'a2',simulation_s:120};
   const hit={sequence:3,kind:'own_unit_hit',actor_id:'a1',simulation_s:121};
   const wOther={sequence:4,kind:'own_unit_missile_inbound',actor_id:'b1',simulation_s:122};
-  events.observe({...base,simulation_s:122,battlefield_events:[w2,hit,wOther]},true);
-  assert.deepEqual(events.pending(c1,()=>true,false,undefined,'Strike'),{immediate:[hit,wOther],deferred:[w2]});
-  events.acknowledgeWarnings([wOther],'Strike');
+  const gunfire={sequence:5,kind:'own_unit_under_fire',actor_id:'a2',simulation_s:123};
+  const wIndependent={sequence:6,kind:'own_unit_missile_inbound',actor_id:'a3',simulation_s:124};
+  events.observe({...base,simulation_s:124,battlefield_events:[w2,hit,wOther,gunfire,wIndependent]},true);
+  assert.deepEqual(events.pending(c1,()=>true,false,undefined,owner),{immediate:[hit,wOther,gunfire,wIndependent],deferred:[w2]});
+  events.acknowledgeWarnings([wOther,gunfire,wIndependent],owner);
   const c2=events.cursor;
   // After 45s cooldown, formation-5 wakes immediately again.
-  const w3={sequence:5,kind:'own_unit_missile_inbound',actor_id:'a2',simulation_s:146};
+  const w3={sequence:7,kind:'own_unit_missile_inbound',actor_id:'a2',simulation_s:146};
   events.observe({...base,simulation_s:146,battlefield_events:[w3]},true);
-  assert.deepEqual(events.pending(c2,()=>true,false,undefined,'Strike'),{immediate:[w3],deferred:[]});
+  assert.deepEqual(events.pending(c2,()=>true,false,undefined,owner),{immediate:[w3],deferred:[]});
+  events.acknowledgeWarnings([w3],owner);
+  assert.deepEqual(events.pending(events.cursor,()=>true,false,undefined,owner).immediate,[],'a later acknowledgement does not revive an old deferred warning');
+  events.setOwners({a1:owner,a2:'CAP',a3:owner,b1:owner});
+  assert.deepEqual(events.pending(events.cursor,id=>id==='a2',false,undefined,'CAP').immediate,[w2],'a deferred warning can still follow its actor to a new owner');
 });
 
 test('Theater groups comparable air and surface notices after two delivered turns; upgrades and close contacts still wake',()=>{
