@@ -58,7 +58,7 @@ function SymbolKey(props:{side:CommanderSide;truth:boolean}){
   const examples=[['surface','friendly'],['surface','hostile'],['aircraft','hostile'],['helicopter','friendly'],['submarine','unknown'],['land','neutral'],['missile','hostile'],['torpedo','friendly'],['unknown','unknown']] as const;
   const own=()=>sideAffiliation(props.side);
   return <details class="symbol-key"><summary class="icon-button" aria-label="NTDS symbols" title="NTDS symbols"><HugeiconsIcon icon={HelpCircleIcon} aria-hidden="true"/></summary>
-    <div class="symbol-panel"><strong>{props.truth?'NTDS symbols · Tacview':'NTDS symbols'}</strong><For each={examples}>{e=><div><i aria-hidden="true" style={{color:colors[e[1]]}}>{ntdsGlyph(e[0],e[1])}</i>{symbolLabel(e[1],props.truth)} · {e[0]==='unknown'?'class unknown':e[0]}</div>}</For>
+    <div class="symbol-panel" role="region" aria-label="Map legend" tabIndex={0}><strong>{props.truth?'NTDS symbols · Tacview':'NTDS symbols'}</strong><For each={examples}>{e=><div><i aria-hidden="true" style={{color:colors[e[1]]}}>{ntdsGlyph(e[0],e[1])}</i>{symbolLabel(e[1],props.truth)} · {e[0]==='unknown'?'class unknown':e[0]}</div>}</For>
       <Show when={!props.truth}><div><i aria-hidden="true" style={{color:colors[own()]}}>{ntdsGlyph('surface',own(),undefined,true)}</i>Own surface formation leader</div>
         <div><i aria-hidden="true" style={{color:destroyedColor}}>{ntdsGlyph('surface',own())}</i>Confirmed destroyed</div>
         <div class="symbol-legend-line"><span class="legend-swatch swatch-engage-current" aria-hidden="true"/>Current attack target</div>
@@ -250,7 +250,8 @@ function Workspace(props:{onStop:()=>void}){
   const playingTimer=window.setInterval(()=>{if(playing()){setTime(t=>Math.min(end(),t+.25*speed()));if(time()>=end())setPlaying(false);}},250);
   const adaptLayout=(e:MediaQueryListEvent)=>{if(!explicitLayout&&!mapFull())setMapShown(!e.matches);};
   const exitFull=(e:KeyboardEvent)=>{
-    if(e.key!=='Escape')return;
+    // Let the browser dismiss the top-layer control before handling map shortcuts.
+    if(e.key!=='Escape'||e.defaultPrevented||!showMap()||document.querySelector('dialog:modal,:popover-open'))return;
     if(mapFull()){e.preventDefault();setMapFull(false);}
     else if(object()){e.preventDefault();setObject('');}
   };
