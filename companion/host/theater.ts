@@ -120,7 +120,7 @@ export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined,l
     reported_contacts:snapshot.contacts.length,contacts:contactsByTrack(snapshot.contacts,snapshot.simulation_s,motion),
    recent_contact_events:snapshot.battlefield_events?.filter((e:Row)=>e.kind==='contact_destroyed'&&e.track_id)??null};}
 
-const defaultTiming={deadlineMs:requestDeadlineMs,delayedMs:30_000,backoffMs:2000};
+const defaultTiming={deadlineMs:requestDeadlineMs,delayedMs:60_000,backoffMs:2000};
 export async function openTheater(live:LiveSession,data:string,models:Models,settings:MatchSettings,session:string,wallSeconds=()=>performance.now()/1000,timing=defaultTiming){
   const link=live.snapshot?.session_id,openingEpoch=live.playEpoch;
   const lite=settings.lite===true;
