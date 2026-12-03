@@ -6,7 +6,8 @@ import type {MissionEvent} from './mission-events.ts';
 
 const factor=1.2, exitFactor=factor*1.1;
 const unitRoles:Record<number,string>={1:'ASuW',2:'ASW',3:'AAW',4:'AAW',5:'Land'};
-const plotRoles:Record<string,string>={surface:'ASuW',submarine:'ASW',aircraft:'AAW',helicopter:'AAW',missile:'AAW',land:'Land'};
+const missileRole='intercept_missile';
+const plotRoles:Record<string,string>={surface:'ASuW',submarine:'ASW',aircraft:'AAW',helicopter:'AAW',missile:missileRole,land:'Land'};
 const supportedStores=new Set(['Missile','Torpedo','Projectile','ASROC','Bomb','AerialRocket','RBU']);
 const positive=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>0;
 const freshAge=(v:unknown):boolean=>typeof v==='number'&&v>=0&&v<=10;
@@ -21,13 +22,17 @@ export function plotEvent(kind:string,s:Row,c:Row):MissionEvent{
 function member(u:Row){
   const reach=new Map<string,{nmi:number;weapon_id:string}>();
   const unknown=new Set<string>();
+  const air=u.kind===3||u.kind===4;
   const inventory=u.surface_weapons;
   if(inventory?.known)for(const w of inventory.entries){
     if(w.available_rounds===0||!supportedStores.has(w.weapon_type))continue;
     for(const role of (w.target_roles??'').split(',')){
       const nmi=role==='AAW'&&w.weapon_type==='Projectile'?(w.reference_aa_range_nmi??w.reference_range_nmi):w.reference_range_nmi;
       if(!positive(nmi)||!positive(w.available_rounds)){unknown.add(w.weapon_id);continue;}
-      if(nmi>(reach.get(role)?.nmi??0))reach.set(role,{nmi,weapon_id:w.weapon_id});
+      const store={nmi,weapon_id:w.weapon_id};
+      if(nmi>(reach.get(role)?.nmi??0))reach.set(role,store);
+      // Pick the best eligible store independently of the aircraft's longest-range gun.
+      if(role==='AAW'&&!(air&&w.weapon_type==='Projectile')&&nmi>(reach.get(missileRole)?.nmi??0))reach.set(missileRole,store);
     }
   }
   return {id:u.actor_id as string,position:u.position,role:unitRoles[u.kind],reach,unknown,inventoryKnown:inventory?.known===true};
@@ -64,11 +69,14 @@ function retainMembers(entry:Entry,owns:(actor:string)=>boolean){
 
 function groupEvidence(units:Member[],c:Row,observers:Set<string>,entry:Entry,role:string,fix:ReturnType<typeof freshFix>){
   const evidence:Evidence={own_weapons:[],exposed:new Map(),visual:[]};
+  const missile=c.details?.reported_type==='missile';
   const possible:Row[]=c.details?.identification===3?c.classification?.possible_weapon_ranges??[]:[];
   for(const u of units){
-    if(observers.has(u.id))evidence.visual.push(u.id);
+    // Missiles alert threatened units via own_unit_missile_inbound; visual sightings of SAMs are not scout discoveries.
+    if(!missile&&observers.has(u.id))evidence.visual.push(u.id);
     if(!fix||!validPoint(u.position))continue;
-    const own=u.reach.get(role),other=possible.find(w=>w.target_role===u.role&&positive(w.range_nmi));
+    const own=u.reach.get(role);
+    const other=possible.find(w=>w.target_role===u.role&&positive(w.range_nmi));
     const distance=own||other?distanceNmi(u.position,fix):Infinity;
     const ownRatio=own?distance/own.nmi:Infinity,otherRatio=other?distance/other.range_nmi:Infinity;
     // Missing data on the store that caused the notice is not an exit. A missing

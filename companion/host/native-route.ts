@@ -34,13 +34,13 @@ const line=obj({sonobuoy_line:obj({start:pointRef,end:pointRef,weapon_id:weaponI
 const leg=union([waypoint,line]);
 const routeId=reportedId('Exact owned navigation task ID from active_tasks.');
 export const waypointToolArgs=obj({...unitArgs,movement_scope:opt(oneOf(movementScopes,{description:'Use formation on a leader; otherwise use navigation_scope. Roster changes invalidate plans submitted to the previous roster.'})),
-  replace_route_id:opt({...routeId,description:'Exact owned navigation task ID from active_tasks. Revises unstarted legs.'}),
+  keep_active_leg:opt(bool({description:'Keep the current running leg and revise only unstarted future legs (or pass legs: [] to clear unstarted legs). Omit to replace any active commander route immediately.'})),
   edit:opt(obj({placement:oneOf(['before','after','replace']),leg_id:reportedId('Leg ID from waypoint_queue.',64)})),
-  legs:opt(arr(leg,{maxItems:8,description:'Route legs instead of op. An empty list requires replace_route_id. During ship flight operations, waypoints queue while the deck retains steering.'})),
+  legs:opt(arr(leg,{maxItems:8,description:'Route legs instead of op. Replaces any existing commander route immediately unless keep_active_leg: true or edit is set. An empty list requires keep_active_leg: true. During ship flight operations, waypoints queue while the deck retains steering.'})),
   loop:opt(bool({description:'Repeat an absolute navigation circuit.'})),
   op:opt(union([returnToBase,returnToStation,refuel,
     lit('cancel_rtb',{description:'Use can_cancel_rtb to clear en-route recovery before rerouting or engaging. BingoFuel cannot cancel. Set Weapons Free after cancel_rtb for self-defense.'}),
-    lit('release_route',{description:'Release the exact owned route specified by route_id.'}),
+    lit('release_route',{description:'Cancel the unit’s current owned commander route. Optional route_id checks an exact match.'}),
   ],{description:'Immediate operation instead of legs.'})),
   route_id:opt(routeId),tanker_id:opt(tankerId)});
 type WaypointToolInput=Static<typeof waypointToolArgs>;
@@ -50,22 +50,20 @@ type AbsoluteLeg=Omit<Static<typeof waypoint>,'attack'|'point'|'relative'>&{poin
 type RelativeLeg=StaticObject<typeof options>&{relative:Static<typeof relative>};
 type SingleLeg=AbsoluteLeg|RelativeLeg;
 type RoutePlan=WaypointToolInput&{op?:never;legs:(SingleLeg|Static<typeof line>)[]};
-type MovementOp=WaypointToolInput&({op:'release_route';route_id:string}|{op:'refuel';tanker_id:string}|
+type MovementOp=WaypointToolInput&({op:'release_route';route_id?:string}|{op:'refuel';tanker_id:string}|
   {op:'return_to_base'|'return_to_station'|'cancel_rtb'});
 type WireAttack=StaticObject<typeof salvo>&Target<Point>;
 type ResolvedLeg=Omit<AbsoluteLeg,'point'|'attack'>&{point:Point;attack?:WireAttack}|RelativeLeg;
-export type NativeRouteBody={kind:1;navigation_policy:1;route_legs:ResolvedLeg[];route_loop?:true;movement_scope?:1;formation_roster?:string[];target_task_id?:string;anchor_leg_id?:string;placement?:'before'|'after'|'replace'};
+export type NativeRouteBody={kind:1;navigation_policy:1;route_legs:ResolvedLeg[];route_loop?:true;replace_active_leg?:true;movement_scope?:1;formation_roster?:string[];target_task_id?:string;anchor_leg_id?:string;placement?:'before'|'after'|'replace'};
 
 const arrivalFields=Object.keys(arrival);
 const absoluteFields=Object.keys(absoluteOptions);
 
 export function validatePlanInput(a:WaypointToolInput):asserts a is RoutePlan|MovementOp{
   if(a.op){
-    if(a.legs!==undefined||a.replace_route_id!==undefined||a.edit!==undefined||a.loop!==undefined)
+    if(a.legs!==undefined||a.keep_active_leg!==undefined||a.edit!==undefined||a.loop!==undefined)
       throw Error('Use either op or route legs, not both');
-    if(a.op==='release_route'){
-      if(!a.route_id)throw Error('op: release_route requires route_id');
-    }else{
+    if(a.op!=='release_route'){
       if(a.route_id!==undefined)throw Error('route_id is only used with op: release_route');
       if(a.movement_scope==='formation')throw Error('Recovery, station return, and refuel address one actor; omit movement_scope or use unit');
     }
@@ -76,9 +74,9 @@ export function validatePlanInput(a:WaypointToolInput):asserts a is RoutePlan|Mo
   }
   if(a.route_id!==undefined||a.tanker_id!==undefined)throw Error('route_id and tanker_id are only used with op (use leg.tanker_id for a planned refuel)');
   if(a.legs===undefined)throw Error('Provide legs for a route, or op for an immediate movement order');
-  if(!a.replace_route_id&&a.legs.length===0)throw Error('Provide at least one leg, or supply replace_route_id with legs: [] to clear unstarted legs');
-  if(a.edit&&a.replace_route_id!==undefined)throw Error('Use either edit or replace_route_id, not both');
-  if(a.edit&&a.loop)throw Error('edit cannot be combined with loop: true; revise a loop with replace_route_id');
+  if(!a.keep_active_leg&&a.legs.length===0)throw Error('Provide at least one leg, or supply keep_active_leg: true with legs: [] to clear unstarted legs');
+  if(a.edit&&a.keep_active_leg)throw Error('Use either edit or keep_active_leg, not both');
+  if(a.edit&&a.loop)throw Error('edit cannot be combined with loop: true; replace the route with legs and loop: true');
   if(a.loop&&a.legs.length<2)throw Error('loop: true requires at least two navigation legs');
   for(const [i,entry] of a.legs.entries()){
     const n=i+1;
@@ -120,14 +118,20 @@ export function nativeWaypointOptions(unit:Row,report:Row){
 
 export function routeCommand(s:Row,a:RoutePlan,roster?:string[]):NativeRouteBody{
   const unit=s.own_units.find((u:Row)=>u.actor_id===a.actor_id);if(!unit)throw Error('Unit not currently owned');
-  let routeId=a.replace_route_id;
+  const existing=unit.owned_tasks?.find((t:Row)=>t.kind===1)?.task_id as string|undefined;
+  let routeId:string|undefined,replaceActive=false;
   if(a.edit){
-    if(routeId||a.loop||!a.legs.length)throw Error('Use edit with new legs, or replace_route_id to revise the route');
+    if(a.keep_active_leg||a.loop||!a.legs.length)throw Error('Use edit with new legs, or legs without edit to replace the route');
     const anchor=unit.waypoint_queue?.find((w:Row)=>w.leg_id===a.edit!.leg_id);if(!anchor)throw Error('Waypoint no longer in reported queue');
     if(a.edit.placement==='replace'&&anchor.source==='native')throw Error('Use native waypoints as insertion anchors');
-    routeId=unit.owned_tasks?.find((t:Row)=>t.kind===1)?.task_id;
+    routeId=existing;
+  }else if(a.keep_active_leg){
+    if(!existing)throw Error('Unit has no active commander route to keep');
+    routeId=existing;
+  }else{
+    if(!a.legs.length)throw Error('Provide legs, or keep_active_leg: true with legs: [] to clear future legs');
+    if(existing){routeId=existing;replaceActive=true;}
   }
-  if(!a.replace_route_id&&!a.legs.length)throw Error('Provide legs, or an exact route ID to clear future legs');
   if(a.loop&&(a.legs.length<2||a.legs.some(l=>!('point' in l)||l.attack||l.finish||l.visual_track_id)))throw Error('A loop needs at least two absolute navigation legs, with no attack, identification or terminal order');
   const fix=(ref:Parameters<typeof resolvePoint>[1])=>{const p=resolvePoint(s,ref);if(!p)throw Error('Waypoint requires a current published point');return p;};
   const track=(id:string)=>{if(!reportedContactPoint(s.contacts.find((c:Row)=>c.track_id===id)))throw Error('Waypoint action requires a current positioned track');};
@@ -168,6 +172,6 @@ export function routeCommand(s:Row,a:RoutePlan,roster?:string[]):NativeRouteBody
     }
     return {...rest,point:fix(leg.point),...(payload?{attack:payload}:{})};
   });
-  return {kind:1,navigation_policy:1,route_legs:legs,...(a.loop?{route_loop:true as const}:{}),...wireMovementScope(a.movement_scope),
+  return {kind:1,navigation_policy:1,route_legs:legs,...(a.loop?{route_loop:true as const}:{}),...(replaceActive?{replace_active_leg:true as const}:{}),...wireMovementScope(a.movement_scope),
     ...(roster?{formation_roster:roster}:{}),...(routeId?{target_task_id:routeId}:{}),...(a.edit?{anchor_leg_id:a.edit.leg_id,placement:a.edit.placement}:{})};
 }

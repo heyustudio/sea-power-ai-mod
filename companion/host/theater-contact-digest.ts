@@ -4,63 +4,107 @@ import type {MissionEvent} from './mission-events.ts';
 import {freshFix} from './contact-wakes.ts';
 import {distanceNmi,type Point} from './point-ref.ts';
 
-type AirNotice={key:string;point:Point;distance:number;direction:number;count:number};
-type Heard=AirNotice & {turn:number;at:number};
-const comparable=(a:AirNotice,b:AirNotice)=>a.key===b.key&&Math.abs((a.direction-b.direction+540)%360-180)<=45&&distanceNmi(a.point,b.point)<=15;
+type Notice={
+  nearestId:string;type:string;affiliation:number;identification:number;label:string|null;band:string|null;
+  tight:boolean;point:Point;distance:number;direction:number;count:number;
+};
+type Heard=Notice & {turn:number;at:number};
+
+const trackedTypes=new Set(['aircraft','helicopter','surface','missile']);
+const retentionSimS=300;
+const reopenSimS=180;
+
+function sameSector(a:Notice,b:Notice){
+  if(a.nearestId!==b.nearestId||a.type!==b.type)return false;
+  if(Math.abs((a.direction-b.direction+540)%360-180)>45)return false;
+  return distanceNmi(a.point,b.point)<=(a.tight&&b.tight?15:30);
+}
+
+/** True when a previously delivered notice already conveyed at least as much plot information. */
+function coversInfo(heard:Notice,next:Notice){
+  if(!sameSector(heard,next))return false;
+  if(next.band!==null&&heard.band!==next.band)return false;
+  if(next.affiliation===3&&heard.affiliation!==3)return false;
+  if(heard.identification<next.identification)return false;
+  if(next.identification>=2&&next.label&&heard.label!==next.label)return false;
+  if(next.tight&&!heard.tight)return false;
+  return true;
+}
 
 /** Global plot notifications only. Remember pictures actually delivered on distinct Theater turns. */
 export class TheaterContactDigest {
-  private facts=new WeakMap<MissionEvent,AirNotice>();
+  private facts=new WeakMap<MissionEvent,Notice>();
   private history:Heard[]=[];
   private turn=0;
   clear(){this.history=[];this.facts=new WeakMap();}
 
   capture(e:MissionEvent,c:Row,s:Row,owners:Ownership){
     const type=c.details?.reported_type;
-    if(type!=='aircraft'&&type!=='helicopter')return;
-    const point=freshFix(c),error=c.uncertainty_ellipse?.semi_major_nmi??c.uncertainty_radius_nmi;
-    if(!point||!Number.isFinite(error)||error<0||error>10)return;
-    let nearest:Row|undefined,distance=Infinity;
+    if(!trackedTypes.has(type))return;
+    const point=freshFix(c);
+    if(!point)return;
+    const error=c.uncertainty_ellipse?.semi_major_nmi??c.uncertainty_radius_nmi;
+    const tight=Number.isFinite(error)&&error>=0&&error<=10;
+    let nearest:Row|undefined,distance=Infinity,ownedByTheater=false;
     // Prefer a Theater-held unit. If all live units are delegated, the side's
     // nearest assigned unit is still a valid anchor for Theater's global feed.
     for(const assigned of [false,true]){
       for(const u of s.own_units){
         if(Boolean(owners[u.actor_id])!==assigned||u.tactical_state?.damage_state==='destroyed')continue;
         const gap=distanceNmi(u.position,point);
-        if(gap<distance){nearest=u;distance=gap;}
+        if(gap<distance){nearest=u;distance=gap;ownedByTheater=!assigned;}
       }
       if(nearest)break;
     }
-    if(!nearest||distance<=20)return;
-    const height=c.details.reported_height_ft;
-    const band=!Number.isFinite(height)?null:height<1000?'low':height<10000?'middle':'high';
+    if(!nearest)return;
+    if(distance<=20&&(type!=='missile'||ownedByTheater))return;
+    const height=c.details?.reported_height_ft;
+    const band=(type==='aircraft'||type==='helicopter')&&Number.isFinite(height)?(height<1000?'low':height<10000?'middle':'high'):null;
+    const radius=tight?15:30;
     let count=0;
-    for(const other of s.contacts){if(other.affiliation===1||other.affiliation===2||other.details?.reported_type!==type)continue;
-      const p=freshFix(other);if(p&&distanceNmi(point,p)<=15)count++;}
+    for(const other of s.contacts){
+      if(other.affiliation===1||other.affiliation===2||other.details?.reported_type!==type)continue;
+      const p=freshFix(other);
+      if(p&&distanceNmi(point,p)<=radius)count++;
+    }
     const origin=nearest.position,rad=Math.PI/180,lon=((point.longitude_deg-origin.longitude_deg+540)%360)-180;
     const direction=Math.atan2(lon*Math.cos((point.latitude_deg+origin.latitude_deg)*rad/2),point.latitude_deg-origin.latitude_deg)/rad;
-    this.facts.set(e,{key:JSON.stringify([nearest.actor_id,type,c.affiliation,c.details.identification,c.classification?.label,band]),point,distance,direction,count});
+    const identification=c.details?.identification??0;
+    const label=identification>=2&&typeof c.classification?.label==='string'?c.classification.label:null;
+    this.facts.set(e,{nearestId:nearest.actor_id,type,affiliation:c.affiliation??0,identification,label,band,tight,point,distance,direction,count});
   }
-  private repeat(f:AirNotice,at:number){
-    let last:Heard|undefined;
-    for(let i=this.history.length-1;i>=0;i--){const h=this.history[i];if(at-h.at>=60)break;
-      if(!comparable(f,h))continue;
-      if(!last){if(f.count>h.count||f.distance<h.distance-10)return false;last=h;}
-      else if(last.turn!==h.turn)return true;
+  private repeat(f:Notice,at:number){
+    const requiredTurns=f.type==='missile'?1:2;
+    const turns=new Set<number>();
+    let maxCount=0,minDistance=Infinity;
+    for(let i=this.history.length-1;i>=0;i--){
+      const h=this.history[i];
+      if(at-h.at>=retentionSimS)break;
+      if(!coversInfo(h,f))continue;
+      turns.add(h.turn);
+      if(h.count>maxCount)maxCount=h.count;
+      if(h.distance<minDistance)minDistance=h.distance;
     }
-    return false;
+    if(turns.size<requiredTurns)return false;
+    return f.count<=maxCount&&f.distance>=minDistance-10;
   }
   shouldWake(events:MissionEvent[]){
     if(!events.length)return false;
     let first=Infinity,last=-Infinity;
-    for(const e of events){const f=this.facts.get(e);if(!f||!this.repeat(f,e.simulation_s))return true;
-      first=Math.min(first,e.simulation_s);last=Math.max(last,e.simulation_s);}
+    for(const e of events){
+      const f=this.facts.get(e);
+      if(!f||!this.repeat(f,e.simulation_s))return true;
+      first=Math.min(first,e.simulation_s);last=Math.max(last,e.simulation_s);
+    }
     // Continued activity can open a turn. A clock tick alone never releases a digest.
-    return last-first>=15;
+    return last-first>=reopenSimS;
   }
   delivered(events:MissionEvent[],at:number){
-    this.history=this.history.filter(h=>at-h.at<60);this.turn++;
-    for(const e of events){const f=this.facts.get(e);if(f&&!this.repeat(f,at))this.history.push({...f,at,turn:this.turn});}
+    this.history=this.history.filter(h=>at-h.at<retentionSimS);this.turn++;
+    for(const e of events){
+      const f=this.facts.get(e);
+      if(f)this.history.push({...f,at,turn:this.turn});
+    }
     if(this.history.length>256)this.history.splice(0,this.history.length-256);
   }
 }

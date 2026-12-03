@@ -42,9 +42,11 @@ function check<T>(schema:Schema<T>,accepted:unknown[],rejected:(unknown|[unknown
 test('plan separates immediate orders, route edits, and waypoint effects with clear errors',()=>{
   check(waypointToolArgs,[
     {...unit,legs:[{point}]},
-    {...unit,replace_route_id:'route-1',legs:[]},
+    {...unit,keep_active_leg:true,legs:[]},
+    {...unit,keep_active_leg:true,legs:[{point}]},
     {...unit,edit:{leg_id:'leg-1',placement:'after'},legs:[{point}]},
     {...unit,loop:true,legs:[{point},{point}]},
+    {...unit,op:'release_route'},
     {...unit,op:'release_route',route_id:'route-1',movement_scope:'formation'},
     {...unit,op:'refuel',tanker_id:'B'},
     {...unit,legs:[{point,altitude_ft:1000,finish:'refuel',tanker_id:'B'}]},
@@ -57,11 +59,10 @@ test('plan separates immediate orders, route edits, and waypoint effects with cl
   ],[
     [unit,/Provide legs for a route, or op/],
     [{...unit,legs:[]},/Provide at least one leg/],
-    [{...unit,edit:{leg_id:'leg-1',placement:'after'},replace_route_id:'route-1',legs:[{point}]},/Use either edit or replace_route_id/],
+    [{...unit,edit:{leg_id:'leg-1',placement:'after'},keep_active_leg:true,legs:[{point}]},/Use either edit or keep_active_leg/],
     [{...unit,loop:true,legs:[{point}]},/at least two navigation legs/],
     [{...unit,loop:true,legs:[{point,finish:'return_to_base'},{point}]},/loop: true only allows absolute navigation legs/],
     [{...unit,op:'return_to_station',legs:[{point}]},/Use either op or route legs/],
-    [{...unit,op:'release_route'},/release_route requires route_id/],
     [{...unit,op:'return_to_base',movement_scope:'formation'},/omit movement_scope or use unit/],
     [{...unit,op:'refuel'},/refuel requires tanker_id/],
     [{...unit,legs:[{point,altitude_ft:1000,depth_ft:12}]},/at most one of altitude_ft/],

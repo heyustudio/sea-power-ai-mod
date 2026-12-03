@@ -132,6 +132,7 @@ public sealed class CommandEnvelope : StampedMessage
     [DataMember(Name = "waypoints", EmitDefaultValue = false)] public GeoPoint[]? Waypoints { get; set; }
     [DataMember(Name="route_legs",EmitDefaultValue=false)] public NativeRouteLeg[]? RouteLegs {get;set;}
     [DataMember(Name="route_loop",EmitDefaultValue=false)] public bool RouteLoop {get;set;}
+    [DataMember(Name="replace_active_leg",EmitDefaultValue=false)] public bool ReplaceActiveLeg {get;set;}
     [DataMember(Name="anchor_leg_id",EmitDefaultValue=false)] public string? AnchorLegId {get;set;}
     [DataMember(Name="placement",EmitDefaultValue=false)] public string? Placement {get;set;}
     [DataMember(Name="formation_roster",EmitDefaultValue=false)] public string[]? FormationRoster {get;set;}

@@ -154,7 +154,11 @@ export class MissionEvents {
           this.landWarnings.add(id);
           add({kind:'own_unit_land_ahead',simulation_s:terrain.observed_simulation_s??at,actor_id:id,name,course_terrain:terrain},{actors:[id]});
         }else if(!terrain||terrain.status==='clear')this.landWarnings.delete(id);
-        if(!prior){add({kind:'owned_unit_added',simulation_s:at,actor_id:id,name},{actors:[id],theater:true});continue;}
+        if(!prior){
+          // Aircraft/helicopters spotting on deck emit own_aircraft_took_off once airborne.
+          if((u.kind===3||u.kind===4)&&u.tactical_state?.activity==='NoMotionController')continue;
+          add({kind:'owned_unit_added',simulation_s:at,actor_id:id,name},{actors:[id],theater:true});continue;
+        }
         const state=u.tactical_state,old=prior.tactical_state;
         const band=state?.damage_state,oldBand=old?.damage_state,effects=state?.critical_effects as string[]|undefined;
         const added=effects?.filter(e=>!old?.critical_effects?.includes(e))??[];

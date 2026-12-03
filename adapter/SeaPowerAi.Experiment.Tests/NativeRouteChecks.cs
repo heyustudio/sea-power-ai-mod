@@ -459,7 +459,8 @@ internal static class NativeRouteChecks
             Check(Apply(subCross).RouteLandIntersection?.LegNumber==1&&sub._userRoot.outConnections.Count==1,"land blocks a sub revision without removing its existing leg");
 
             int airReads=0;SeaPower.TerrainUtils.RouteHeight=_=>{airReads++;return 2;};
-            Check(Apply(Plan("air-over-land",2,Leg(40.04))).Stage==FeedbackStage.TaskAdmitted&&airReads==0,"aircraft do not query route terrain");
+            var airFirst=Apply(Plan("air-over-land",2,Leg(40.04)));
+            Check(airFirst.Stage==FeedbackStage.TaskAdmitted&&airReads==0,"aircraft do not query route terrain");
             SeaPower.TerrainUtils.RouteHeight=p=>p.Longitude>=40.022&&p.Longitude<=40.027&&p.Latitude>=30.013&&p.Latitude<=30.019 ? 2 : -1;
             var loop=Plan("land-on-loop-closure",0,Leg(40.008),Leg(40.008,30.03),Leg(40.04,30.03));loop.RouteLoop=true;
             var closure=Apply(loop).RouteLandIntersection;
@@ -475,6 +476,61 @@ internal static class NativeRouteChecks
             var refusal=Apply(revise);
             Check(refusal.RouteLandIntersection?.Point.LatitudeDegrees>30.019&&ship._userRoot.outConnections.Count==2&&
                 ReferenceEquals(ShipTask(0),active)&&ReferenceEquals(ShipTask(1),suffix),"revision checks from active destination and preserves the exact old queue on rejection");
+
+            // Immediate route replacement checks land from the ship's current position (30,40), not the old active leg (30.02,40.008).
+            var directBlocked=Plan("replace-active-land",0,Leg(40.025,30.04));directBlocked.TargetTaskId=original.TaskId;directBlocked.ReplaceActiveLeg=true;
+            Check(Apply(directBlocked).ReasonCode=="native_route_crosses_land"&&ship._userRoot.outConnections.Count==2&&
+                ReferenceEquals(ShipTask(0),active)&&ReferenceEquals(ShipTask(1),suffix),"immediate replacement preserves running route when new leg crosses land");
+            // Native steering blocks immediate active-leg replacement before touching any leg.
+            ship.CommandPosition=new SeaPower.GeoPosition(30.01,40.004);
+            var steeringBlocked=Plan("replace-active-steering",0,Leg(40.04,30.02));steeringBlocked.TargetTaskId=original.TaskId;steeringBlocked.ReplaceActiveLeg=true;
+            Check(Apply(steeringBlocked).ReasonCode=="native_active_leg_not_editable"&&ship._userRoot.outConnections.Count==2&&
+                ReferenceEquals(ShipTask(0),active),"native steering refuses immediate active-leg replacement");
+            // When safe to remove, immediate replacement swaps the running leg and suffix atomically under the same route ID,
+            // and passes south of the Lat>=30.018 barrier that blocked suffix revision from the old active leg.
+            ship.CommandPosition=active._waypointGeoPos.value;
+            var immediate=Plan("replace-active-now",0,Leg(40.04,30.02));immediate.TargetTaskId=original.TaskId;immediate.ReplaceActiveLeg=true;
+            var replaced=Apply(immediate);
+            Check(replaced.Stage==FeedbackStage.TaskAdmitted&&replaced.ReasonCode=="native_route_replaced"&&replaced.TaskId==original.TaskId&&
+                ship._userRoot.outConnections.Count==1&&!ReferenceEquals(ShipTask(0),active)&&
+                ((SeaPower.GoToWaypointTask)ShipTask(0))._waypointGeoPos.value.Longitude==40.04,
+                "immediate replacement atomically replaces running leg and suffix from current ship position");
+
+            var owned=ShipTask(0);
+            var scenario=new SeaPower.GoToWaypointTask {_baseObject=ship};
+            scenario._waypointGeoPos.value=new SeaPower.GeoPosition(30.02,40.04);
+            scenario.status=NodeCanvas.Framework.Status.Running;
+            ship._userRoot.AddTaskNow(scenario);ship.CommandPosition=scenario._waypointGeoPos.value;
+            var behindScenario=Plan("replace-behind-active-scenario",0,Leg(40.008,30.02));
+            behindScenario.TargetTaskId=replaced.TaskId;behindScenario.ReplaceActiveLeg=true;
+            Check(Apply(behindScenario).ReasonCode=="native_active_leg_not_editable" && ship._userRoot.outConnections.Count==2 &&
+                ReferenceEquals(ShipTask(0),scenario) && ReferenceEquals(ShipTask(1),owned),
+                "an active scenario waypoint ahead of the commander route cannot be displaced by an immediate reroute");
+            scenario.status=NodeCanvas.Framework.Status.Resting;ship.CommandPosition=null;
+            var blockedExit=Plan("replace-with-blocked-inherited-exit",0,Leg(40.008,30.02));
+            blockedExit.TargetTaskId=replaced.TaskId;blockedExit.ReplaceActiveLeg=true;
+            Check(Apply(blockedExit).ReasonCode=="waypoint_edit_exit_crosses_land" && ship._userRoot.outConnections.Count==2 &&
+                ReferenceEquals(ShipTask(0),scenario) && ReferenceEquals(ShipTask(1),owned),
+                "a reroute checks the exit into retained scenario work before changing the queue");
+            SeaPower.TerrainUtils.RouteHeight=_=>-1;
+            var clearExit=Plan("replace-with-clear-inherited-exit",0,Leg(40.008,30.02));
+            clearExit.TargetTaskId=replaced.TaskId;clearExit.ReplaceActiveLeg=true;
+            Check(Apply(clearExit).Stage==FeedbackStage.TaskAdmitted && ship._userRoot.outConnections.Count==2 &&
+                !ReferenceEquals(ShipTask(0),owned) && ReferenceEquals(ShipTask(1),scenario),
+                "a safe immediate reroute starts ahead of a resting scenario waypoint and preserves it");
+
+            // Replacing a terminal hold_station: true leg also succeeds immediately.
+            var hold=Plan("air-hold",2,new NativeRouteLeg{Relative=new RelativeWaypoint{ReferenceActorId=ids[0],BearingDegrees=90,DistanceNauticalMiles=5,RotateWithReference=true,HoldStation=true}});
+            hold.TargetTaskId=airFirst.TaskId;hold.ReplaceActiveLeg=true;
+            var holdReceipt=Apply(hold);
+            Check(holdReceipt.Stage==FeedbackStage.TaskAdmitted&&holdReceipt.ReasonCode=="native_route_replaced","aircraft replaces route with relative hold_station leg");
+            var holdTask=(SeaPower.GoToRelativePoint)((NodeCanvas.BehaviourTrees.ActionNode)air._userRoot.outConnections[0].targetNode).task;
+            holdTask.status=NodeCanvas.Framework.Status.Running;holdTask.targetPosition.value=new SeaPower.GeoPosition(30,40.05);air.CommandPosition=holdTask.targetPosition.value;
+            var breakHold=Plan("air-break-hold",2,Leg(40.04,30.05));breakHold.TargetTaskId=holdReceipt.TaskId;breakHold.ReplaceActiveLeg=true;
+            var broke=Apply(breakHold);
+            Check(broke.Stage==FeedbackStage.TaskAdmitted&&broke.ReasonCode=="native_route_replaced"&&air._userRoot.outConnections.Count==1&&
+                ((NodeCanvas.BehaviourTrees.ActionNode)air._userRoot.outConnections[0].targetNode).task is SeaPower.GoToWaypointTask,
+                "immediate replacement can break out of an active hold_station: true leg");
         }
         finally {SeaPower.TerrainUtils.RouteHeight=null;}
     }

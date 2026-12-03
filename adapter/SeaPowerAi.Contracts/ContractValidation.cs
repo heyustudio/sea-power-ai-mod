@@ -295,10 +295,10 @@ public static class ContractValidation
              command.FormationPattern!=null || command.FormationSpacing!=null) return "invalid_formation_reform";
         bool refuel=command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="refuel-aircraft";
         bool forceRecover=command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="force-recover-launch";
-        if(command.RouteLoop&&command.RouteLegs==null || command.TargetFormationRoster!=null&&!combineFormation ||
+        if(command.RouteLoop&&command.RouteLegs==null || command.ReplaceActiveLeg&&command.RouteLegs==null || command.TargetFormationRoster!=null&&!combineFormation ||
             (combineFormation||refuel||forceRecover ? !Token(command.TargetActorId)||command.TargetActorId==command.ActorId||!context.ControlledActorIds.Contains(command.TargetActorId!) : command.TargetActorId!=null))return "unexpected_body";
         if (command.RouteLegs==null && command.FormationRoster!=null && !formationOrder || command.RouteLegs!=null && command.Kind!=CommandKind.Navigate) return "unexpected_body";
-        if ((command.AnchorLegId!=null || command.Placement!=null) && (command.RouteLegs==null || command.RouteLegs.Length==0 || command.RouteLoop ||
+        if ((command.AnchorLegId!=null || command.Placement!=null) && (command.RouteLegs==null || command.RouteLegs.Length==0 || command.RouteLoop || command.ReplaceActiveLeg ||
             !Token(command.AnchorLegId) || command.Placement is not ("before" or "after" or "replace"))) return "invalid_waypoint_edit";
         if (command.FormationRoster is string[] roster)
         {
@@ -331,7 +331,8 @@ public static class ContractValidation
                 {
                     if (!context.PlatformCommand || command.Waypoints!=null || command.RelativeWaypoint!=null || command.SonobuoyWeaponId!=null || command.SpeedKnots!=null ||
                         command.NavigationPolicy!=NavigationPolicy.AllowNativeTacticalDeviations || legs.Length>MaximumWaypoints ||
-                        (command.TargetTaskId==null ? legs.Length==0 : !Token(command.TargetTaskId)) || command.RouteLoop&&legs.Length<2) return "invalid_native_route";
+                        (command.TargetTaskId==null ? legs.Length==0 || command.ReplaceActiveLeg : !Token(command.TargetTaskId)) ||
+                        command.ReplaceActiveLeg&&legs.Length==0 || command.RouteLoop&&legs.Length<2) return "invalid_native_route";
                     if (command.TargetTaskId==null) {error=Action(context.Navigation);if(error!=null)return error;}
                     else if (command.TargetTaskId!=context.ActorOwnedRouteId) return "foreign_task";
                     if (!MovementAllowed(command,context) && command.TargetTaskId==null) return "unsupported_formation_control";
