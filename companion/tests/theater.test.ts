@@ -272,9 +272,10 @@ test('Theater and task reviews follow separate match profile intervals',async()=
     advance(130);await new Promise<void>(ok=>setImmediate(ok));
     assert.equal(live.chat.filter(l=>l.event==='agent_prompt').length,2);
     const firstTask=nextReply('Survey');wall=20;advance(150);await firstTask;
-    const both=Promise.all([nextReply('Theater'),nextReply('Survey')]);wall=45;advance(275);await both;
+    const secondTheater=nextReply('Theater');wall=45;advance(275);await secondTheater;
+    const secondTask=nextReply('Survey');wall=55;advance(290);await secondTask;
     assert.deepEqual(live.chat.filter(l=>l.event==='agent_prompt'&&l.data?.sender==='Review clock').map(l=>[l.thread,l.simulation_s,l.data?.review_interval_wall_s]),
-      [['Theater',30,45],['Survey',150,20],['Theater',275,45],['Survey',275,20]]);
+      [['Theater',30,45],['Survey',150,20],['Theater',275,45],['Survey',290,20]]);
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 

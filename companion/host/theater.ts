@@ -135,7 +135,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   let leaseTail=Promise.resolve();function withLease<T>(fn:(epoch:number)=>Promise<T>,epoch=live.playEpoch){
     const op=leaseTail.then(()=>{requirePlay(epoch);return fn(epoch);});leaseTail=op.then(()=>{},()=>{});return op;
   }
-  const clock=new ReviewClock(),inFlight=new Map<ConversationId,number>(),missionEvents=new MissionEvents(),eventCursors=new Map<ConversationId,number>();let stopped=false,dispatching=false;
+  const baseReviewInterval=lite?settings.theater.reviewIntervalSeconds:Math.min(settings.theater.reviewIntervalSeconds,settings.subagents.reviewIntervalSeconds);
+  const clock=new ReviewClock(live.opposing?0.5:0),inFlight=new Map<ConversationId,number>(),missionEvents=new MissionEvents(),eventCursors=new Map<ConversationId,number>();let stopped=false,dispatching=false;
   let playRun=withCancel(ctx),quiescing:Promise<void>|undefined,pauseFailed=false;
   const admitting=new Set<Promise<unknown>>();
   const playing=(epoch=live.playEpoch)=>!stopped&&!quiescing&&!pauseFailed&&live.playEnabled&&epoch===live.playEpoch&&live.state.session===session&&live.snapshot?.session_id===link;
@@ -564,7 +565,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
             // boundary. This is a durable new input; no retry can run against the old cutoff.
             await deliver(c,w.name,`Recovery review\n${JSON.stringify({reason:'model_request_interrupted',...facts,...update.packet})}`,
               `recover-${api.taskId}`,'Recovery',w.epoch,{recover:true,triggers,placed:()=>{
-                if(!active())return;update.placed();eventCursors.set(id,latest);clock.schedule(id,wallSeconds(),settings[id===root.id?'theater':'subagents'].reviewIntervalSeconds);
+                if(!active())return;update.placed();eventCursors.set(id,latest);
+                clock.schedule(id,wallSeconds(),settings[id===root.id?'theater':'subagents'].reviewIntervalSeconds,s.simulation_s,baseReviewInterval,all.length+1);
               }});
             return true;
           },w.epoch);
@@ -613,7 +615,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         return {before,after,target,first:!prev,rosterChanged,orderChanged};},requirePlay(epoch));
       if(change.rosterChanged)syncHandoffs(change.before,change.after);
       const g=change.target;if(!g||!change.first||!playing(epoch))return {...change,opening:undefined};
-      const s=fresh();clock.schedule(g.id,wallSeconds(),settings.subagents.reviewIntervalSeconds);eventCursors.set(g.id,missionEvents.cursor);
+      const s=fresh();clock.schedule(g.id,wallSeconds(),settings.subagents.reviewIntervalSeconds,s.simulation_s,baseReviewInterval,change.after.length+1);eventCursors.set(g.id,missionEvents.cursor);
       return {...change,opening:prepareReport(g.id,s,change.after)};
     },epoch);
     const r={name:args.name,actors:target?.actors??[],order:target?.order,active:!!target,changed:rosterChanged||orderChanged};record('agent_tool','assign_task_group',r);
@@ -723,6 +725,17 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           if(ownerView===live.owners)return false;
           tickAgain=true;return true;
         };
+        const now=wallSeconds(),activeCount=roster.length+1;
+        let routineWinner:ConversationId|undefined,earliestDue=Infinity;
+        for(const group of [undefined,...roster]){
+          const id=group?.id??root.id,isTheater=!group;
+          if(queuedWarnings.has(id)||inFlight.has(id)||(isTheater&&snap.simulation_s<theaterOpeningSimS))continue;
+          const interval=settings[isTheater?'theater':'subagents'].reviewIntervalSeconds;
+          if(!clock.due(id,now,snap.simulation_s,interval))continue;
+          if(isTheater){routineWinner=id;break;} // Let Theater take the slot first when due (e.g., opening or post-resume).
+          const dueAt=clock.overdueAt(id);
+          if(routineWinner===undefined||dueAt<earliestDue){routineWinner=id;earliestDue=dueAt;}
+        }
         for(const group of [undefined,...roster]){
           if(rosterChanged())break;
           const id=group?.id??root.id,isTheater=!group;if(queuedWarnings.has(id))continue;
@@ -735,7 +748,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           // Keep one event batch for the next available Lite turn; operator messages steer independently.
           if(lite&&warningsOnly)continue;
           if(warningsOnly&&!triggers.some(isThreatWarning))continue;
-          const routine=!warningsOnly&&clock.due(id,wallSeconds());
+          const routine=!warningsOnly&&id===routineWinner&&clock.due(id,wallSeconds(),s.simulation_s,interval);
           if(lite&&!routine&&wallSeconds()<nextLiteNotice)continue;
           if(!triggers.length&&!routine&&!gap){if(!deferred.length)eventCursors.set(id,latest);continue;}
           if(isTheater&&!routine&&!gap&&!missionEvents.theaterDigest.shouldWake(triggers))continue;
@@ -763,7 +776,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
             if(isTheater)missionEvents.theaterDigest.delivered(eligible,s.simulation_s);
             eventCursors.set(id,latest);
             if(lite)nextLiteNotice=wallSeconds()+5;
-            if(routine)clock.schedule(id,wallSeconds(),interval);
+            if(includeReport)clock.schedule(id,wallSeconds(),interval,s.simulation_s,baseReviewInterval,activeCount,routine);
           }catch{if(playing(epoch))record('agent_failure','Mission review deferred',undefined,name);}
         }
       }finally{

@@ -60,7 +60,7 @@ test('late enable and mid-turn disable keep the wire; Theater and Survey catch u
     const initial=JSON.parse(reviews()[0].text.split('\n')[1]).battlefield_baseline;
     assert.equal(initial.snapshot_sequence,3);assert.equal(initial.state.units.A.speed_knots,8);
     await theater.send('Start analysis','analysis');await Promise.all([reply('Theater','Analysis started.'),turns.Worker.started.promise]);
-    wall=20;await frame(4,14402,9);await turns.Survey.started.promise;
+    wall=20;await frame(4,14415,9);await turns.Survey.started.promise;
     await theater.send('Queue a note','peer');await reply('Theater','Note sent.');
     const peer=await seen(l=>l.event==='agent_prompt'&&l.thread==='Survey'&&l.data?.sender==='Theater'&&l.text.includes('Note for later.'));
     assert.equal(peer.data?.placement,'queued');
@@ -82,8 +82,10 @@ test('late enable and mid-turn disable keep the wire; Theater and Survey catch u
     catchUp=true;live.playEnabled=true;live.playEnabled=false;live.playEnabled=true;
     await frame(7,16200,18,0);await turn();assert.equal(fake.state.callCount,count);
     await frame(8,16201,19);
-    await Promise.all([reply('Theater','Caught up.'),reply('Survey','Caught up.')]);
-    await frame(9,16202,19);await turn();
+    await reply('Theater','Caught up.');
+    wall=6010;await frame(9,16202,19);
+    await reply('Survey','Caught up.');
+    await frame(10,16203,19);await turn();
     const resumed=reviews().slice(2);assert.equal(resumed.length,2);
     for(const l of resumed){const {battlefield_delta:delta}=JSON.parse(l.text.split('\n')[1]);
       assert.equal(delta.base_snapshot_sequence,l.thread==='Theater'?3:4);assert.equal(delta.state_changes.patch.units.patch.A.set.speed_knots,19);}
