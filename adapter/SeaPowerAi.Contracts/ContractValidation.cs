@@ -556,6 +556,8 @@ public static class ContractValidation
                     (e.Phase!="queued" && e.Phase!="mount" && e.Phase!="in_flight"))))) return "invalid_native_engagements";
             if (unit.TacticalState?.ActivityReason is string activityReason &&
                 (!Token(unit.TacticalState.ActivityTargetTrackId) || (activityReason!="target_too_far" && activityReason!="target_too_close"))) return "invalid_activity_reason";
+            if (unit.TacticalState?.HomeBaseActorId is string homeBase &&
+                (unit.Kind is not (UnitKind.Aircraft or UnitKind.Helicopter) || !Token(homeBase))) return "invalid_home_base";
             if (unit.TacticalState?.CourseTerrain is CourseTerrain terrain &&
                 (unit.Kind!=UnitKind.Surface || terrain.ExtensionData!=null || (terrain.Status switch {
                     "land_ahead"=>terrain.DistanceNauticalMiles is not double distance || !Finite(distance) || distance<0 || distance>10 ||

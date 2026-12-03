@@ -1,7 +1,7 @@
 import type {Row} from './replay.ts';
 
 export type UnitInventory={
-  weapons?:{label:string;rounds?:number}[];
+  weapons?:{label:string;rounds?:number;rangeNmi?:number}[];
   aircraft?:{name:string;count:number;loadouts:string[]}[];
   deck?:{pending:number;launchTasks:number;recovering:boolean;groups:{name:string;loadout:string;count:number;phase:string}[]};
 };
@@ -10,7 +10,8 @@ export type UnitInventory={
 export function unitInventory(snapshot:Row,id:string):UnitInventory|undefined{
   const u=snapshot.own_units?.find((unit:Row)=>unit.actor_id===id);if(!u)return;
   const w=u.surface_weapons,t=u.tactical_state,d=t?.flight_deck;
-  const weapons=w?.known===true&&Array.isArray(w.entries)?w.entries.map((entry:Row)=>({label:entry.label||entry.weapon_type||'Unnamed weapon',rounds:entry.available_rounds})):undefined;
+  const weapons=w?.known===true&&Array.isArray(w.entries)?w.entries.map((entry:Row)=>({label:entry.label||entry.weapon_type||'Unnamed weapon',rounds:entry.available_rounds,
+    ...(Number.isFinite(entry.reference_range_nmi)?{rangeNmi:entry.reference_range_nmi}:{})})) : undefined;
   const aircraft=Array.isArray(t?.aircraft)?t.aircraft.map((a:Row)=>({name:a.name,count:a.count,
     loadouts:(a.loadouts??[]).filter((l:Row)=>l.available!==false).map((l:Row)=>l.name).filter(Boolean)})):undefined;
   const deck=d&&{pending:d.pending_count,launchTasks:d.launch_task_count,recovering:d.landing_in_progress,

@@ -142,13 +142,24 @@ namespace SeaPowerAi.Experiment.Tests
                 "fresh observation shows eligibility withdrawn while the launch task is still present");
 
             blocker._isInFlight=true;blocker.HomeBase=baseUnit;
+            var beforeRtb=Capture(1010);
+            Check(beforeRtb.OwnUnits[1].TacticalState!.HomeBaseActorId==beforeRtb.OwnUnits[0].ActorId && ContractValidation.Observation(beforeRtb,true)==null,
+                "airborne aircraft reports its live home base actor id");
             cmd.ActorId=aircraft;cmd.TargetActorId=null;
-            cmd.SourceSnapshotSequence=Capture(1010).SnapshotSequence;cmd.CommandId="return-to-base";cmd.SettingId="return-to-base";
+            cmd.SourceSnapshotSequence=beforeRtb.SnapshotSequence;cmd.CommandId="return-to-base";cmd.SettingId="return-to-base";
             ExpectCompletion(ContractJson.Encode(cmd),1011,"native_recovery_ordered_not_landed");
             Check(blocker.CurrentOrder.Value!.OrderType==SeaPower.Order.Type.ReturnToBase && blocker.CurrentOrder.Value.Target==baseUnit,
                 "return to base sets the native order for the home deck");
-            cmd.SourceSnapshotSequence=Capture(1013).SnapshotSequence;cmd.CommandId="cancel-rtb";cmd.SettingId="cancel-rtb";
-            ExpectCompletion(ContractJson.Encode(cmd),1014,"native_rtb_cancel_requested_check_observation");
+            blocker.CurrentOrder.Value.Target=carrier;
+            var duringRtb=Capture(1012);
+            Check(duringRtb.OwnUnits[1].TacticalState!.HomeBaseActorId==duringRtb.OwnUnits[2].ActorId,
+                "active RTB reports the current recovery order target base");
+            blocker.CurrentOrder.Value.Target=null;
+            Check(Capture(1013).OwnUnits[1].TacticalState!.HomeBaseActorId==null,
+                "active virtual recovery does not report a route back to the aircraft's home base");
+            blocker.CurrentOrder.Value.Target=baseUnit;
+            cmd.SourceSnapshotSequence=Capture(1014).SnapshotSequence;cmd.CommandId="cancel-rtb";cmd.SettingId="cancel-rtb";
+            ExpectCompletion(ContractJson.Encode(cmd),1015,"native_rtb_cancel_requested_check_observation");
             Check(blocker.CurrentOrder.Value.OrderType==SeaPower.Order.Type.None,"Cancel RTB clears the native order");
         }
     }

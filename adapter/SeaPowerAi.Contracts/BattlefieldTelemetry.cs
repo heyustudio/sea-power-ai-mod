@@ -40,6 +40,7 @@ public sealed class UnitTacticalState : StrictMessage
     [DataMember(Name="following_formation",EmitDefaultValue=false)] public bool? FollowingFormation {get;set;}
     [DataMember(Name="activity_target_track_id",EmitDefaultValue=false)] public string? ActivityTargetTrackId {get;set;}
     [DataMember(Name="activity_reason",EmitDefaultValue=false)] public string? ActivityReason {get;set;}
+    [DataMember(Name="home_base_actor_id",EmitDefaultValue=false)] public string? HomeBaseActorId {get;set;}
     [DataMember(Name="native_actions",EmitDefaultValue=false)] public string[]? NativeActions {get;set;}
     [DataMember(Name="aircraft",EmitDefaultValue=false)] public AircraftInventory[]? Aircraft {get;set;}
     [DataMember(Name="silent_running",EmitDefaultValue=false)] public bool? SilentRunning {get;set;}

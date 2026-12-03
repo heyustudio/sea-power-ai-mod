@@ -3,7 +3,8 @@ import type * as GeoJSON from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type {Plot} from '../shared/replay.ts';
 import {symbolLabel} from '../shared/ntds.ts';
-import {jammingBadge,trackMarker,trackOverlays} from './track-overlays.ts';
+import {coordDisplacement} from '../shared/ground-motion.ts';
+import {engagementColor,jammingBadge,trackMarker,trackOverlays,waypointBadge,waypointDescription} from './track-overlays.ts';
 import {layoutTrackLabels,type LabelPoint} from './track-labels.ts';
 
 const empty=():GeoJSON.FeatureCollection=>({type:'FeatureCollection',features:[]});
@@ -19,7 +20,10 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     ...([['slope','#091633'],['deep','#050d22'],['land','#1c2d2d']] as const).map(([band,color])=>({id:band,type:'fill' as const,source:'world',filter:['==',['get','band'],band] as maplibregl.FilterSpecification,paint:{'fill-color':color}})),
     {id:'graticule',type:'line',source:'grid',paint:{'line-color':'#4b86c9','line-width':1,'line-opacity':.32}},
     {id:'coast',type:'line',source:'world',filter:['==',['get','band'],'land'],paint:{'line-color':'#44aa77','line-width':1.15}},
-    {id:'routes',type:'line',source:'lines',filter:['!=',['get','kind'],'uncertainty'],paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':['match',['get','kind'],'bearing',1.2,0.5],'line-dasharray':[4,3]}},
+    {id:'routes',type:'line',source:'lines',filter:['in',['get','kind'],['literal',['route','rtb']]],paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':0.5,'line-dasharray':[4,3]}},
+    {id:'bearings',type:'line',source:'lines',filter:['==',['get','kind'],'bearing'],paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':1.2,'line-dasharray':[4,3]}},
+    {id:'engage-planned',type:'line',source:'lines',filter:['==',['get','kind'],'engage-planned'],layout:{'line-cap':'round'},paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':0.5,'line-dasharray':[0.5,4]}},
+    {id:'engage-current',type:'line',source:'lines',filter:['==',['get','kind'],'engage-current'],paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':0.5}},
     {id:'uncertainty',type:'line',source:'lines',filter:['==',['get','kind'],'uncertainty'],layout:{'line-cap':'round'},paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':0.5,'line-dasharray':[0,6]}}
   ]}});
   map.addControl(new maplibregl.NavigationControl({showCompass:false}),'bottom-left');map.addControl(new maplibregl.ScaleControl({unit:'nautical'}),'bottom-right');
@@ -54,7 +58,7 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     if(!marker){const el=document.createElement('button');el.type='button';el.className='track';const icon=document.createElement('b'),label=document.createElement('span');
       const bearings=document.createElement('span'),badge=document.createElement('span');bearings.className='track-jam-bearings';badge.className='track-jam-badge';
       bearings.setAttribute('aria-hidden','true');badge.setAttribute('aria-hidden','true');
-      label.className='track-label';label.hidden=true;el.append(icon,bearings,badge,label);el.onclick=()=>select(p.id);
+      label.className='track-label';label.hidden=true;el.append(icon,bearings,badge,label);el.onclick=e=>{e.stopPropagation();select(p.id);};
       marker=new maplibregl.Marker({element:el,anchor:'center',subpixelPositioning:true}).setLngLat(pos).addTo(map);}
     const mapBearing=map.getBearing(),dot=p.marker==='dot',{glyph,label,motionLabel}=trackMarker(p,mapBearing);
     // Offset a bearing-only badge toward its fan so it doesn't cover the observing
@@ -83,9 +87,45 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     el.firstElementChild!.textContent=glyph;const span=el.lastElementChild as HTMLElement;
     if(p.position)captions.push({plot:p,text:label,marker,span});else span.hidden=true;
     return marker;
+  },(p,wp,prevPos,activeRoute,marker)=>{
+    if(!marker){
+      const el=document.createElement('button');el.type='button';el.className='waypoint';
+      const pip=document.createElement('i'),num=document.createElement('span');
+      pip.setAttribute('aria-hidden','true');num.className='waypoint-num';
+      el.append(pip,num);
+      el.onclick=e=>{e.stopPropagation();if(el.dataset.id)select(el.dataset.id);};
+      marker=new maplibregl.Marker({element:el,anchor:'center',subpixelPositioning:true}).setLngLat(wp.position).addTo(map);
+    }
+    const mapBearing=map.getBearing();
+    let ox=0,oy=0;
+    if(wp.kind==='rtb'){
+      // Offset the RTB node slightly along the inbound leg so it never covers the base's NTDS icon.
+      const {distance,course}=coordDisplacement(wp.position,prevPos);
+      const angle=((distance>1e-4?course:0)-mapBearing)*Math.PI/180;
+      ox=12*Math.sin(angle);oy=-12*Math.cos(angle);
+    }
+    const offset=marker.getOffset();
+    if(Math.abs(offset.x-ox)>.5||Math.abs(offset.y-oy)>.5)marker.setOffset([ox,oy]);
+    marker.setLngLat(wp.position);
+    const el=marker.getElement();
+    el.dataset.id=wp.id;
+    el.style.color=wp.kind==='attack'?engagementColor:p.color;
+    el.classList.toggle('waypoint-attack',wp.kind==='attack');
+    el.classList.toggle('waypoint-relative',wp.kind==='relative');
+    el.classList.toggle('waypoint-rtb',wp.kind==='rtb');
+    el.classList.toggle('waypoint-started',wp.started===true);
+    el.classList.toggle('waypoint-active-route',activeRoute);
+    el.classList.toggle('waypoint-dimmed',!!(p.dimmed||p.routeDimmed));
+    el.setAttribute('aria-pressed',String(wp.id===selected));
+    const description=waypointDescription(p,wp);
+    el.title=description;el.setAttribute('aria-label',description);
+    const num=el.lastElementChild as HTMLElement;
+    const badge=waypointBadge(wp);
+    if(num.textContent!==badge)num.textContent=badge;
+    return marker;
   });
   function draw(rows:Plot[],focus=false){last=rows;const source=map.getSource<GeoJSONSource>('lines');if(!source)return;
-    const bounds=new maplibregl.LngLatBounds();captions.length=0;source.setData(overlays(rows,focus||needsFit?pos=>bounds.extend(pos):undefined));queueLabels();
+    const bounds=new maplibregl.LngLatBounds();captions.length=0;source.setData(overlays(rows,focus||needsFit?pos=>bounds.extend(pos):undefined,selected));queueLabels();
     if(!bounds.isEmpty()&&container.clientWidth&&container.clientHeight){map.resize();map.fitBounds(bounds,{padding:62,maxZoom:8,duration:0});needsFit=false;}
   }
   function resetPlacement(){placement=undefined;}

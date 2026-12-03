@@ -34,7 +34,7 @@ export function focusPlots(rows:Plot[],thread:string,owners?:Ownership,playerRow
   if(!owners||!thread)return rows;
   // The ownership map stores delegations; units without an assignment remain with Theater.
   const outsideRoster=(id:string)=>(owners[id]??'Theater')!==thread;
-  if(!playerRows)return rows.map(p=>({...p,dimmed:p.kind==='Owned'&&outsideRoster(p.id)}));
+  if(!playerRows)return rows.map(p=>({...p,dimmed:p.kind==='Owned'&&outsideRoster(p.id)||p.kind==='Owned weapon'&&(!p.actorId||outsideRoster(p.actorId))}));
   const ownUnits=playerRows.filter(p=>p.kind==='Owned');
   const snapshotNames=counts(ownUnits),tacviewNames=counts(rows);
   // Tacview IDs and actor IDs are unrelated, and the player can be on either side.
@@ -44,5 +44,28 @@ export function focusPlots(rows:Plot[],thread:string,owners?:Ownership,playerRow
   return rows.map(p=>{
     const name=p.identity?.toLowerCase(),unit=name&&tacviewNames.get(name)===1?playerUnits.get(name):undefined;
     return {...p,dimmed:!!unit&&(p.domain===unit.domain||p.domain==='unknown'||unit.domain==='unknown')&&outsideRoster(unit.id)};
+  });
+}
+
+/** When an owned unit (or one of its waypoints) is selected, dim all other owned units and routes
+ * except the selected unit, its formation siblings, its own or leader's routes, and its home base. */
+export function focusSelection(rows:Plot[],selected:string):Plot[]{
+  if(!selected)return rows;
+  const target=selected.startsWith('wp:')
+    ? rows.find(p=>p.kind==='Owned'&&p.waypoints?.some(w=>w.id===selected))
+    : rows.find(p=>p.kind==='Owned'&&p.id===selected);
+  if(!target)return rows;
+  const leaderId=target.formationLeaderId;
+  const baseId=target.homeBaseId??target.waypoints?.find(w=>w.kind==='rtb')?.baseActorId;
+  const isSibling=(p:Plot)=>
+    (!!target.formationId&&p.formationId===target.formationId)||
+    (!!leaderId&&(p.id===leaderId||p.formationLeaderId===leaderId))||
+    p.formationLeaderId===target.id;
+  return rows.map(p=>{
+    if(p.kind==='Owned weapon')return {...p,dimmed:p.actorId!==target.id,routeDimmed:p.actorId!==target.id};
+    if(p.kind!=='Owned')return p;
+    const keepUnit=p.id===target.id||isSibling(p)||(!!baseId&&p.id===baseId);
+    const keepRoute=p.id===target.id||(!!leaderId&&p.id===leaderId);
+    return {...p,dimmed:!keepUnit,routeDimmed:!keepRoute};
   });
 }
