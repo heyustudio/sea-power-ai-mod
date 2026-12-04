@@ -32,14 +32,14 @@ test('parsePositionNm converts both geo and arc-minute NM offsets accurately',()
   assert.equal(parsePositionNm('10,0,10',undefined),undefined);
 });
 
-test('parseEnemyTriggerSummary extracts own arrival/survival/victory triggers without leaking player unit names or player areas',()=>{
+test('parseEnemyTriggerSummary keeps victory, loss, and area trigger details intact for the brief writer',()=>{
   const ini=`[Language_en]
 Name=Strait Passage
 Description=Escort the convoy through the strait.
-Taskforce1Vessel1NameOverride=USS Secret Flagship
+Taskforce1Vessel1NameOverride=USS Yorktown
 Taskforce2Vessel3NameOverride=Kiev
 EscapeLabel=Bosporus exit
-PlayerSafeLabel=Secret Player Harbor
+PlayerSafeLabel=Player Harbor
 
 [Environment]
 MapCenterLatitude=37.44
@@ -50,7 +50,7 @@ PlayerTaskforce=Taskforce1
 EnemyTaskforce=Taskforce2
 
 [Taskforce1Vessel1]
-Type=usn_cg_secret_cruiser
+Type=usn_cg_ticonderoga
 Waypoints=geo,38.0,25.0,0
 
 [Taskforce2Vessel3]
@@ -91,17 +91,15 @@ Action_Victory=Taskforce2
   const summary=parseEnemyTriggerSummary(ini);
   assert.ok(summary);
   assert.equal(summary.hasNativeOpposingOpening,false);
-  assert.equal(summary.triggers.length,4);
+  assert.equal(summary.triggers.length,5);
   const serialized=JSON.stringify(summary);
   assert.ok(serialized.includes('Kiev (wp_cvhg_kiev)'));
+  assert.ok(serialized.includes('USS Yorktown (usn_cg_ticonderoga)'));
   assert.ok(serialized.includes('40.0318° N, 26.2046° E'));
   assert.ok(serialized.includes('Bosporus exit'));
+  assert.ok(serialized.includes('Player Harbor'));
+  assert.ok(serialized.includes('39.0000° N, 24.0000° E'));
   assert.ok(serialized.includes('30 min (1800s)'));
-  assert.ok(serialized.includes('1 opposing vessel'));
-  assert.ok(!serialized.includes('USS Secret Flagship'),'never leaks player unit override');
-  assert.ok(!serialized.includes('usn_cg_secret_cruiser'),'never leaks player unit type');
-  assert.ok(!serialized.includes('PlayerSafeLabel')&&!serialized.includes('39.0000'),'never leaks player-only area');
-  assert.ok(!JSON.stringify(parseEnemyTriggerSummary(ini.replace('Condition_Condition1_Units=Taskforce2Vessel3','Condition_Condition1_Units=Taskforce2Vessel3,Taskforce1Vessel1'))).includes('Bosporus exit'));
   assert.equal(parseEnemyTriggerSummary(ini.replace('EnemyTaskforce=Taskforce2','EnemyTaskforce=Taskforce1')),undefined);
 });
 
@@ -363,13 +361,12 @@ Action_Victory=Taskforce2
   for(let i=0;i<100&&calls.length<2;i++)await delay(50);
   assert.equal(calls.length,2,'Opponent Theater runs with the generated brief');
 
-  // Call 1: sandboxed brief writer — no tools, receives sanitized INI trigger + live player objectives, never player INI unit names
+  // Call 1: sandboxed brief writer — no tools, receives intact INI trigger + opening player objectives only
   assert.equal(calls[0].tools,undefined,'brief writer sends zero tools');
   const writerPayload=JSON.stringify(calls[0].messages);
   assert.ok(writerPayload.includes('40.0318° N, 26.2046° E'));
   assert.ok(writerPayload.includes('Intercept Kiev with secret player squadron Alpha'));
   assert.ok(!writerPayload.includes('Later objective update')&&!writerPayload.includes('Later intelligence update'));
-  assert.ok(!writerPayload.includes('USS Classified Escort'));
 
   // Call 2: Opponent Theater — receives ONLY the generated brief, never raw player objectives or player briefing
   assert.ok(Array.isArray(calls[1].tools)&&calls[1].tools.length>0,'Opponent Theater has commander tools');
@@ -377,4 +374,5 @@ Action_Victory=Taskforce2
   assert.ok(theaterPayload.includes(generatedBrief),'Opponent Theater receives the generated opposing brief');
   assert.ok(!theaterPayload.includes('Player-only secret intel'),'raw player briefing stays sandboxed out of Opponent Theater');
   assert.ok(!theaterPayload.includes('secret player squadron Alpha'),'raw player objectives stay sandboxed out of Opponent Theater');
+  assert.ok(!theaterPayload.includes('USS Classified Escort'),'raw INI details stay sandboxed out of Opponent Theater');
 });
