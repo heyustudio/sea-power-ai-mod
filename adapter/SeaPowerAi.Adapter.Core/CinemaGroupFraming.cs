@@ -62,7 +62,7 @@ public static class CinemaGroupFraming
         rect=new Rect(l,r,b,t);return true;
     }
     private static float Fov(Style style)=>style==Style.Flight?CinemaFraming.FlightQuarterFov:style==Style.ShipLine?CinemaFraming.ShipLineFov:CinemaFraming.ShipFormationFov;
-    public static bool TryFrame(Hull[] hulls,int count,Style style,float aspect,int side,int take,out Station best){
+    public static bool TryFrame(Hull[] hulls,int count,Style style,float aspect,int side,int take,out Station best,float minEyeY=float.NegativeInfinity){
         best=default;if(count<2||count>3||count>hulls.Length||!(aspect>=.5f&&aspect<=4))return false;
         bool air=style==Style.Flight,line=style==Style.ShipLine;
         if(line)count=2;
@@ -75,7 +75,7 @@ public static class CinemaGroupFraming
         var rects=new Rect[3];
         side=side<0?-1:1;take&=3;
         // The drawn take prefers one quarter/elevation. Geometry can veto it.
-        for(int a=0;a<(air?12:line?8:24);a++)for(int h=0;h<(air?5:line?2:4);h++){
+        for(int a=0;a<(air?12:line?8:24);a++)for(int h=0;h<(air?7:line?2:4);h++){
             float angle=air?axis+side*(1+a*1.35f):line?axis+side*(1+a*.62f):axis+side*(a<12?5+a*7.5f:185+(a-12)*7.5f);
             float pitch=air?(float)(Math.Atan2(-delta.Y,Math.Sqrt(delta.X*delta.X+delta.Z*delta.Z))/Rad)-5+h*2.5f:
                 line?1.15f+h*.85f:5+5*h;
@@ -83,7 +83,7 @@ public static class CinemaGroupFraming
             float maxRange=air?Math.Max(2200,largest*95):line?7000:5100;
             for(float range=Math.Max(air?65:90,largest*.9f);range<=maxRange;range*=1.13f){
                 var eye=centre+offset*range;
-                if(!air&&eye.Y<(line?8:22))continue;
+                if(!air&&eye.Y<(line?8:22)||eye.Y<minEyeY)continue;
                 var aim=centre;bool valid=true;
                 for(int pass=0;pass<3;pass++){
                     var forward=Vector3.Normalize(aim-eye);var right=Vector3.Normalize(Vector3.Cross(Vector3.UnitY,forward));var up=Vector3.Cross(forward,right);

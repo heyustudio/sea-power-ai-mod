@@ -160,7 +160,7 @@ internal sealed class CinemaCamera
             Repair(cam,subject,mountFallback,"Airframe mount clearance");return;}
         if(CinemaFraming.IsFormationShot(move)){
             if(groupCamera.Tick(cam,rp,pan,subject,t,motionT,keys.Path)){lens.Apply(cam,t);return;}
-            Repair(cam,subject,move=="flight-quarter"?"wingman":"bow-escort","Formation camera clearance or attachment");return;}
+            Repair(cam,subject,move=="flight-quarter"?"air-wide":"bow-escort","Formation camera clearance or attachment");return;}
         if(flybyPassed&&move=="pass"){Repair(cam,subject,subject is Aircraft?"wingman":"bow","Pass complete");t=motionT=0;}
         if(check){
             if((subject is Aircraft or Helicopter)&&(move=="wide"&&t>1||move=="pass"&&t>2&&!(subject is Aircraft rolling&&!rolling._isInFlight)||move=="fly-by"&&t>passSeconds+2.5f)){
@@ -286,7 +286,7 @@ internal sealed class CinemaCamera
         cam.setDistanceToPivot(range); // read back this subject's native zoom limit, not the outgoing shot's arm
         var eye=TrackingEye(cam,actor,pose.Pitch,range);if(move=="backlit"&&eye.Pitch>7){BeginPlanned(cam,actor,backlitFallback);return;}if(eye.Range>range)cam.setDistanceToPivot(eye.Range);
         cam.getCurrentCamera().setPivotAngles(eye.Pitch,TrackingBearing(actor)+pose.Yaw);}
-    private static string ElevationFallback(ObjectBase actor)=>actor is Aircraft?"air-portrait":actor is Vessel&&actor is not Submarine?"bow":"orbit";
+    private static string ElevationFallback(ObjectBase actor)=>actor is Aircraft?"air-profile":actor is Vessel&&actor is not Submarine?"bow":"orbit";
     private void Repair(CameraManager cam,ObjectBase actor,string replacement,string why){
         move=replacement;ResetEye();wingPair=flybyPassed=false;cutFocus=Vector3.zero;pan.ResetSample();BeginFollow(cam,actor);lens.Cut(move);lens.Apply(cam,0);shotTime=motionClock=0;
         ReportCurrentShot("reframed",why+" · "+move,move);
@@ -352,7 +352,7 @@ internal sealed class CinemaCamera
         if(CinemaFraming.IsDeckFollow(move))direction=-1;
         if(!rp.IsCameraAttachedToTarget&&rp.getSelectedObject()==actor){CinemaEyeMotion.SelectDirectorSubject(cam,rp,actor);moving(rp)=false;rp.setGlobalPosition(actor.getGeoPosition(),true);}
         CinemaEyeMotion.SetDirectorMode(cam,Mode.Follow);
-        if(actor is Aircraft&&!wingPair&&(move is "trail" or "tracking"))move="wingman";
+        if(actor is Aircraft&&!wingPair&&(move is "trail" or "tracking"))move="air-wide";
         if(actor is Helicopter&&(move is "wide" or "trail" or "tracking"))move="air-profile";
         if(CinemaFraming.IsStablePlatform(move)){
             bool suitable=move=="bow-escort"?actor is Vessel&&actor is not Submarine:actor is Aircraft plane&&plane._isInFlight;
@@ -477,7 +477,7 @@ internal sealed class CinemaCamera
                     second==null?null:source.CameraSubject(scene,second) as ObjectBase,move,direction,keys.Path);
             }
             if(!framed)
-                BeginPlanned(cam,actual,move=="flight-quarter"?"wingman":"bow-escort");}
+                BeginPlanned(cam,actual,move=="flight-quarter"?"air-wide":"bow-escort");}
         else if(CinemaFraming.IsLaunchDetail(move)){if(!PlantLaunch(cam,rp,actual,shot.Other,now))BeginPlanned(cam,actual,"bow");}
         else BeginPlanned(cam,actual,move);
         shotTime=0;lens.Cut(move,passSeconds);

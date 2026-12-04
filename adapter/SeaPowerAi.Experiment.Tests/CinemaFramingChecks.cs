@@ -82,9 +82,16 @@ internal static class CinemaFramingChecks
         Check(quarterLaunch.Across>closeLaunch.Across&&quarterLaunch.HullMix>closeLaunch.HullMix&&quarterLaunch.Rise>closeLaunch.Rise,"A medium launcher view makes room for the hull and the plume");
         var bombStart=CinemaFraming.Tracking("bomb-glide",0,1);var bombEnd=CinemaFraming.Tracking("bomb-glide",40,1);
         Check(bombStart==bombEnd&&bombStart.Distance>2&&CinemaFraming.HoldsBearing("bomb-glide")&&CinemaFraming.Lens.For("bomb-glide").At(40)==46,"Follow one bomb at a fixed, aircraft-sized stand-off without chasing its tumble");
-        foreach(var move in new[]{"air-portrait","air-release","air-evasion"}){
+        foreach(var move in new[]{"air-portrait","air-release"}){
             var pose=CinemaFraming.Tracking(move,0,1,1);var lens=CinemaFraming.Lens.For(move);
             Check(CinemaFraming.UsesSubjectLength(move)&&pose.Distance<3&&pose.Pitch>0&&lens.At(0)==lens.At(12)&&lens.Stabilized,"A stabilized close aircraft shot is scaled to its airframe and keeps one lens");}
+        foreach(var move in new[]{"air-evasion","air-wide"}){
+            var lens=CinemaFraming.Lens.For(move);
+            for(int take=0;take<CinemaFraming.MotionVariants;take++){
+                var pose=CinemaFraming.Tracking(move,0,1,take);
+                double width=2*pose.Distance*Math.Tan(lens.At(0)*Math.PI/360)*16/9;
+                Check(CinemaFraming.UsesSubjectLength(move)&&pose.Distance>=5&&pose.Pitch>=9&&width>=7.5&&lens.At(0)==lens.At(12)&&lens.Stabilized,
+                    "Wider air combat views keep a fixed lens above the subject with room for surrounding action");}}
         for(int take=0;take<CinemaFraming.MotionVariants;take++){
             var under=CinemaFraming.AirMount("air-mount-under",1,take);var mirror=CinemaFraming.AirMount("air-mount-under",-1,take);
             var underLens=CinemaFraming.Lens.For("air-mount-under");
@@ -142,6 +149,8 @@ internal static class CinemaFramingChecks
         var echelon=new[]{Jet(0,0,0),Jet(186,-5,-92),Jet(371,-10,-187)};
         Check(CinemaGroupFraming.TryFrame(echelon,3,CinemaGroupFraming.Style.Flight,16/9f,1,1,out var flightShot)&&flightShot.Count==3&&flightShot.Eye.X<0,"Use a distant lead-quarter station for a readable loose echelon");
         foreach(var jet in echelon)Check(CinemaGroupFraming.StillFramed(jet,flightShot.Eye,flightShot.Aim,CinemaGroupFraming.Style.Flight,16/9f),"The telephoto frame contains every chosen aircraft");
+        var seaSkim=new[]{Jet(0,0,0),Jet(186,0,-92),Jet(371,0,-187)};
+        Check(CinemaGroupFraming.TryFrame(seaSkim,3,CinemaGroupFraming.Style.Flight,16/9f,1,0,out var lowFlight,-3f)&&lowFlight.Count==3&&lowFlight.Eye.Y>=-3f,"A sea-skimming flight selects an elevated station above the water floor instead of failing");
         var bombers=new[]{new CinemaGroupFraming.Hull(new CinemaGroupFraming.Point(0,0,0),0,48.5f,true,56.4f),new CinemaGroupFraming.Hull(new CinemaGroupFraming.Point(320,-12,-280),0,48.5f,true,56.4f)};
         var fighterProxy=new[]{Jet(0,0,0),Jet(320,-12,-280)};
         Check(CinemaGroupFraming.TryFrame(fighterProxy,2,CinemaGroupFraming.Style.Flight,16/9f,1,1,out var smallShot),"Fighter-sized proxy frames closer");

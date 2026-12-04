@@ -98,9 +98,9 @@ export class Stage{
       const fov=this.curve.lenses[move][0],key=JSON.stringify([move,start,anchor.id,peers,side,knobs.side,keys.path,aspect]);
       const air=move==='flight-quarter',domain=air?'aircraft':'surface';
       if(this.group?.key!==key||this.group.scene!==scene){
-        const height=anchor.height??0,actors=[anchor,...peers.map(id=>sampleActor(scene,start,id)).filter((a):a is Actor=>a?.domain===domain&&(!air||(a.height??0)>=100))];
-        this.group={key,scene,station:anchor.domain===domain&&(!air||height>=120)?groupStation(actors.map(a=>({centre:local(a,anchor).add(new T.Vector3(0,-height,0)),heading:a.heading??anchor.heading??0,length:air?size.aircraft:shipLength(a),air})),air?'flight':move==='ship-line'?'line':'ships',fov,aspect,side*knobs.side,keys.path,air?30-height:-Infinity):undefined};}
-      station=this.group.station;if(!station)move=group?'bow-escort':air&&target.domain==='aircraft'?'wingman':'tracking';}
+        const height=anchor.height??0,actors=[anchor,...peers.map(id=>sampleActor(scene,start,id)).filter((a):a is Actor=>a?.domain===domain&&(!air||(a.height??0)>=10))];
+        this.group={key,scene,station:anchor.domain===domain&&(!air||height>=10)?groupStation(actors.map(a=>({centre:local(a,anchor).add(new T.Vector3(0,-height,0)),heading:a.heading??anchor.heading??0,length:air?size.aircraft:shipLength(a),air})),air?'flight':move==='ship-line'?'line':'ships',fov,aspect,side*knobs.side,keys.path,air?12-height:-Infinity):undefined};}
+      station=this.group.station;if(!station)move=group?'bow-escort':air&&target.domain==='aircraft'?'air-wide':'tracking';}
     const len=group?shipLength(target):size[target.domain],base=len*1.28,pivot=target.domain==='surface'?len*.05:target.domain==='land'?len*.09:0;
     const deckFollow=move==='departure-right'||move==='departure-quarter'||move==='landing-deck';
     if((deckFollow||this.curve.runwayChases.includes(move))&&target.domain!=='aircraft')move='tracking';
@@ -112,7 +112,7 @@ export class Stage{
     const refuel=move==='refuel-quarter'||move==='refuel-aft';let receiverOffset:T.Vector3|undefined;
     // Partner is sampled at acquisition, in the primary subject's cut-relative space.
     const cutOffset=partner?local(partner,anchor).add(new T.Vector3(0,-(anchor.height??0),0)):undefined;
-    if(target.domain==='aircraft'&&(move==='trail'||move==='tracking'&&(partner?.domain!=='aircraft'||!cutOffset||cutOffset.length()<15||cutOffset.length()>650)))move='wingman';
+    if(target.domain==='aircraft'&&(move==='trail'||move==='tracking'&&(partner?.domain!=='aircraft'||!cutOffset||cutOffset.length()<15||cutOffset.length()>650)))move='air-wide';
     if(target.domain==='helicopter'&&(move==='wide'||move==='trail'||move==='tracking'))move='air-profile';
     const submergedSub=target.domain==='submarine'&&(target.height??0)<0&&move!=='waterline';
     const submergedAtCut=anchor.domain==='submarine'&&(anchor.height??0)<0;
@@ -128,11 +128,11 @@ export class Stage{
     const poseAt=(m:Move)=>{const takes=this.curve.poses[m];if(!takes)return;const rows=takes[take];
       const i=Math.floor(motionSample),p=rows[i].map((v,k)=>T.MathUtils.lerp(v,rows[Math.min(rows.length-1,i+1)][k],motionSample-i));if(!runway)p[1]+=keys.lift;p[2]*=keys.range;return p;};
     if((move==='bow-escort'&&target.domain!=='surface')||(move==='wingman'&&(target.domain!=='aircraft'||!(target.height!=null&&target.height>0))))
-      move=target.domain==='aircraft'?'air-portrait':target.domain==='surface'?'bow':'orbit';
+      move=target.domain==='aircraft'?'air-profile':target.domain==='surface'?'bow':'orbit';
     if(move==='overhead'||move==='underside'){
       const pose=poseAt(move)!;const eye=focus.y+base*pose[2]*knobs.distance*Math.sin(pose[1]*rad)+knobs.elevation;
       if(!elevationFits(move,profiles[target.domain],target.height)||(move==='underside'&&(eye>=focus.y||(target.domain==='aircraft'&&eye<5))))
-        move=target.domain==='aircraft'?'air-portrait':target.domain==='surface'?'bow':'orbit';
+        move=target.domain==='aircraft'?'air-profile':target.domain==='surface'?'bow':'orbit';
     }
     let pass=this.curve.passes[move],placement=pass?.placement[Math.round(Math.abs(startKnots)*rate)];
     if(pass&&!placement){move=move==='fly-by'?(target.domain==='aircraft'&&(target.height??0)>0?'wingman':'air-portrait'):'wide';pass=undefined;}
