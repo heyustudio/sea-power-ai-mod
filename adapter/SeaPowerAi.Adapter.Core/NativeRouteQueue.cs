@@ -15,6 +15,10 @@ public sealed partial class NativeSurfaceNavigation
     private readonly ConditionalWeakTable<object,string> waypointIds=new ConditionalWeakTable<object,string>();
     private long nextWaypoint;
     private string LegId(object task)=>waypointIds.GetValue(task,_=>"leg-"+(++nextWaypoint).ToString(CultureInfo.InvariantCulture));
+    // The stock RemoveWaypoints operation clears the unit's user root. DeleteTask accepts
+    // VisualActionTasks, including orders we do not project as individual waypoint legs.
+    private bool CanReplaceUserTask(object task,object actor)=>baseObject.DeclaringType!.IsInstanceOfType(task) &&
+        ReferenceEquals(baseObject.GetValue(task),actor);
     private bool IsWaypointOf(object task,object actor)=>(task.GetType()==waypointType || platformMovement!.IsRelative(task) || routeBinding!.IsAttack(task)) &&
         ReferenceEquals(baseObject.GetValue(task),actor);
     private QueuedWaypoint[]? WaypointQueue(object actor)
@@ -325,7 +329,7 @@ public sealed partial class NativeSurfaceNavigation
             if(previous!=null && Preflight(actor,out _,true)!=null){reason="native_active_leg_not_editable";return false;}
             for(int i=0;i<links.Count;i++){
                 var task=TaskAt(links,i);
-                if(task==null||!IsWaypointOf(task,actor)){reason="unsupported_existing_native_work";return false;}
+                if(task==null||!CanReplaceUserTask(task,actor)){reason="unsupported_existing_native_work";return false;}
                 if(routeBinding.IsAttack(task)&&routeBinding.Triggered(task)){reason="waypoint_already_triggered";return false;}
                 remove.Add(task);
             }

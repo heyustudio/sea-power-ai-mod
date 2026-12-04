@@ -15,26 +15,27 @@ public sealed class NativeFlightDeckQueue
     private const int MaximumQueueScan=128;
     private const int MaximumLoadoutStores=64;
     private static readonly Regex AircraftIdPattern=new Regex(@"\A[A-Za-z0-9_.:-]{1,128}\z");
-    private readonly Member tasks,landing,taskVehicle,uid,launchAllowed,cancelled,vehicleType,fitIndex,launchCount,
+    private readonly Member tasks,tasksToRemove,landing,taskVehicle,taskCommands,uid,launchAllowed,cancelled,vehicleType,fitIndex,launchCount,
         machine,stateName,aircraftFile,aircraftName,loadouts,loadoutName,loadoutAmmunition,inventory,launchesDisabled,aircraftCount,
-        squadrons,squadronCount,callsigns,vehicleIndex,squadronIndex,loadoutIndex,requestedCount;
+        squadrons,squadronCount,callsigns,vehicleIndex,squadronIndex,loadoutIndex,requestedCount,pendingVehicleIndex,pendingSquadronIndex;
     private readonly Type pendingType,launchType,parametersType;
     private readonly MethodInfo create,allow,abort,canLaunch,canForceRecover,tryForceRecover;
-    private readonly ConditionalWeakTable<object,object> cancelRequested=new();
     private readonly ConditionalWeakTable<Dictionary<string,int>,AircraftLoadoutStore[]> storesByFit=new();
 
     public NativeFlightDeckQueue(Assembly game,Type deck,Type vehicle,Type fit,Type squadron,Type parameters)
     {
-        tasks=Bind(deck,"FlightDeckTasks");landing=Bind(deck,"LandingInProgress");
+        tasks=Bind(deck,"FlightDeckTasks");tasksToRemove=Bind(deck,"_flightDeckTasksToRemove");landing=Bind(deck,"LandingInProgress");
         inventory=Bind(deck,"_vehiclesOnBoard");launchesDisabled=Bind(deck,"LaunchesDisabled");
         aircraftCount=Bind(vehicle,"Numbers");squadrons=Bind(vehicle,"Squadrons");
         squadronCount=Bind(squadron,"Numbers");callsigns=Bind(squadron,"Callsigns");
         parametersType=parameters;vehicleIndex=Bind(parameters,"_vehicleIndex");squadronIndex=Bind(parameters,"_squadronIndex");
         loadoutIndex=Bind(parameters,"_loadoutIndex");requestedCount=Bind(parameters,"_launchCount");
         pendingType=game.GetType("SeaPower.PendingLaunchTask",true)!;launchType=game.GetType("SeaPower.LaunchTask",true)!;
-        taskVehicle=Bind(game.GetType("SeaPower.FlightDeckTask",true)!,"Vehicle");
+        var deckTask=game.GetType("SeaPower.FlightDeckTask",true)!;
+        taskVehicle=Bind(deckTask,"Vehicle");taskCommands=Bind(deckTask,"Commands");
         uid=Bind(pendingType,"_uid");launchAllowed=Bind(pendingType,"launchAllowed");cancelled=Bind(pendingType,"_isCancelled");
         vehicleType=Bind(pendingType,"VehicleType");fitIndex=Bind(pendingType,"_loadoutIndex");launchCount=Bind(pendingType,"LaunchCount");
+        pendingVehicleIndex=Bind(pendingType,"_vehicleIndex");pendingSquadronIndex=Bind(pendingType,"_squadronIndex");
         machine=Bind(pendingType,"_stateMachine");stateName=Bind(machine.ValueType,"CurrentStateName");
         aircraftFile=Bind(vehicle,"_fileName");aircraftName=Bind(vehicle,"DisplayName");loadouts=Bind(vehicle,"Loadouts");loadoutName=Bind(fit,"DisplayName");
         loadoutAmmunition=Bind(fit,"AmmunitionAmounts");
@@ -54,9 +55,17 @@ public sealed class NativeFlightDeckQueue
     private static bool ValidId(string? value)=>value!=null && AircraftIdPattern.IsMatch(value);
     private string? Callsign(object group)=>callsigns.Read(group) is IList calls && calls.Count>0 ? calls[0] as string : null;
     private string? Id(object task)=>uid.Read(task) is Guid guid && guid!=Guid.Empty ? "deck-launch-"+guid.ToString("N") : null;
-    private string Phase(object task)=>cancelRequested.TryGetValue(task,out _) ? "cancelling" : (machine.Read(task) is object state ? stateName.Read(state) as string : null) switch {
+    private static object? EntryAt(object? entries,object? index)=>entries is IList list && index is int i && i>=0 && i<list.Count ? list[i] : null;
+    // Stock abort refunds the indexed squadron before accessing the loadout. Check both before calling it.
+    private bool HasAbortOperands(object deck,object task)=>EntryAt(inventory.Read(deck),pendingVehicleIndex.Read(task)) is object type &&
+        EntryAt(squadrons.Read(type),pendingSquadronIndex.Read(task))!=null && vehicleType.Read(task) is object groupType &&
+        EntryAt(loadouts.Read(groupType),fitIndex.Read(task))!=null;
+    private string Phase(object task)=>(machine.Read(task) is object state ? stateName.Read(state) as string : null) switch {
         "HandleAwaitDeckSpaceTask"=>"awaiting_deck_space", "HandleAwaitGroundCrewTask"=>"awaiting_ground_crew",
-        "HandleReadyUpTask"=>"preparing", "HandleAwaitSpawnTask"=>"ready", "HandlePendingLaunchTask"=>"spawning", _=>"unknown"};
+        "HandleReadyUpTask"=>"preparing",
+        // Stock AllowLaunchFunc removes Commands[1] before setting launchAllowed.
+        "HandleAwaitSpawnTask"=>(bool)launchAllowed.Read(task)! || taskCommands.Read(task) is IList {Count:>=2} ? "ready" : "awaiting_spawn",
+        "HandlePendingLaunchTask"=>"spawning", _=>"unknown"};
 
     private AircraftLoadoutStore[]? Stores(object fit)
     {
@@ -162,7 +171,7 @@ public sealed class NativeFlightDeckQueue
 
     public FlightDeckStatus? Observe(object deck,long scene,string actorId,Func<object,string?>? recoverableActorId=null)
     {
-        if (Queue(deck) is not IList queue) return null;
+        if (Queue(deck) is not IList queue || tasksToRemove.Read(deck) is not IList removing) return null;
         var result=new FlightDeckStatus {LandingInProgress=(bool)landing.Read(deck)!};
         int pendingCount=0;
         var groups=new List<PendingAircraftGroup>();
@@ -175,11 +184,13 @@ public sealed class NativeFlightDeckQueue
             {
                 pendingCount++;
                 if ((bool)cancelled.Read(task)! || Id(task) is not string id) continue;
+                bool retiring=removing.Contains(task);
+                if (!retiring&&(int)launchCount.Read(task)!<=0) continue;
                 var group=groups.Count<64?Describe(task,id):null;
                 if(group!=null)groups.Add(group);
                 // Cancellation needs the pending task's identity, even when its fit cannot be described.
-                if(active.Count<64)active.Add(new PendingAircraftLaunch {LaunchId=id,AircraftId=group?.AircraftId,
-                    LoadoutId=group?.LoadoutId,Count=group?.Count,CancelRequested=cancelRequested.TryGetValue(task,out _)});
+                if(active.Count<64&&(retiring||HasAbortOperands(deck,task)))active.Add(new PendingAircraftLaunch {LaunchId=id,AircraftId=group?.AircraftId,
+                    LoadoutId=group?.LoadoutId,Count=group?.Count,CancelRequested=retiring});
             }
             else if (launchType.IsInstanceOfType(task))
             {
@@ -213,7 +224,7 @@ public sealed class NativeFlightDeckQueue
         if (!LaunchEnabled(deck) || Queue(deck) is not IList queue) return false;
         foreach (object? task in queue)
             if (task!=null && pendingType.IsInstanceOfType(task) && Id(task)==launchId &&
-                !(bool)cancelled.Read(task)! && !(bool)launchAllowed.Read(task)! && Phase(task)=="ready")
+                !(bool)cancelled.Read(task)! && (int)launchCount.Read(task)!>0 && !(bool)launchAllowed.Read(task)! && Phase(task)=="ready")
             {
                 // Stock Launch button in HandleAwaitSpawnTask, not a toggle or a new task.
                 allow.Invoke(task,new object?[]{null});return true;
@@ -223,14 +234,13 @@ public sealed class NativeFlightDeckQueue
 
     public bool Cancel(object deck,CommandEnvelope command)
     {
-        if (Queue(deck) is not IList queue) return false;
+        if (Queue(deck) is not IList queue || tasksToRemove.Read(deck) is not IList removing) return false;
         foreach (object? task in queue)
         {
             if (task==null || !pendingType.IsInstanceOfType(task) || (bool)cancelled.Read(task)! || Id(task)!=command.SettingValue ||
-                cancelRequested.TryGetValue(task,out _) || uid.Read(task) is not Guid guid || guid==Guid.Empty) continue;
-            cancelRequested.Add(task,new object()); // Stock removal may be deferred; don't submit it twice.
+                removing.Contains(task) || (int)launchCount.Read(task)!<=0 || !HasAbortOperands(deck,task) || uid.Read(task) is not Guid guid || guid==Guid.Empty) continue;
             abort.Invoke(deck,new object[]{guid,false});
-            return true;
+            return !queue.Contains(task) || removing.Contains(task) || (bool)cancelled.Read(task)! || (int)launchCount.Read(task)! == 0;
         }
         return false;
     }

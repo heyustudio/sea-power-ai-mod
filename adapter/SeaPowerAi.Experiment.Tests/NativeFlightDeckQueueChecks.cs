@@ -20,8 +20,9 @@ namespace SeaPowerAi.Experiment.Tests
             plane.Loadouts.Add(new SeaPower.Loadout {DisplayName="Unreported",AmmunitionAmounts=null});
             for (int i=0;i<40;i++) deck._vehiclesOnBoard.Add(new SeaPower.VehicleTypeOnBoard("empty-"+i,"Empty type",0));
             deck._vehiclesOnBoard.Add(plane);
-            var prepared=new SeaPower.PendingLaunchTask(plane,2,"HandleAwaitSpawnTask");
-            var preparing=new SeaPower.PendingLaunchTask(plane,1,"HandleReadyUpTask");
+            var planeIndex=deck._vehiclesOnBoard.IndexOf(plane);
+            var prepared=new SeaPower.PendingLaunchTask(plane,2,"HandleAwaitSpawnTask"){_vehicleIndex=planeIndex};
+            var preparing=new SeaPower.PendingLaunchTask(plane,1,"HandleReadyUpTask"){_vehicleIndex=planeIndex};
             deck.FlightDeckTasks.Add(prepared);deck.FlightDeckTasks.Add(preparing);
             var queue=new NativeFlightDeckQueue(Assembly.GetExecutingAssembly(),typeof(SeaPower.DeckQueueFixture),typeof(SeaPower.VehicleTypeOnBoard),
                 typeof(SeaPower.Loadout),typeof(SeaPower.Squadron),typeof(SeaPower.LaunchTaskParameters));
@@ -60,19 +61,30 @@ namespace SeaPowerAi.Experiment.Tests
             Check(!queue.Launch(deck,command)&&deck.FlightDeckTasks.Count==2,"stale squadron stock cannot exceed the remaining aircraft inventory");
             plane.Numbers=6;
             command.SettingValue=groups[1].LaunchId;
-            deck.DeferAbort=true;
-            Check(!queue.Cancel(other,command) && queue.Cancel(deck,command) && !queue.Cancel(deck,command),
-                "pre-existing pending launch can be cancelled once on its own deck, never on a foreign deck");
             preparing._stateMachine.CurrentStateName="HandleAwaitSpawnTask";
-            var cancelling=queue.Observe(deck,1,"actor-1")!;
-            Check(cancelling.PendingGroups![1].Phase=="cancelling"&&cancelling.OwnedPending[1].CancelRequested&&
-                !queue.LaunchPrepared(deck,groups[1].LaunchId)&&!preparing.launchAllowed,"a deferred abort cannot race with a ready-group authorization");
-            deck.DeferAbort=false;deck.FlightDeckTasks.Remove(preparing);
-            var unknownFit=new SeaPower.PendingLaunchTask(plane,1,"HandleReadyUpTask"){_loadoutIndex=-1};
+            deck.IgnoreAbort=true;
+            Check(!queue.Cancel(deck,command)&&!queue.LaunchPrepared(deck,groups[1].LaunchId),"no-op abort is not acknowledged, and stock launch needs its command slot");
+            preparing.Commands.Add(new object());
+            var stillReady=queue.Observe(deck,1,"actor-1")!;
+            Check(stillReady.PendingGroups![1].Phase=="ready"&&!stillReady.OwnedPending[1].CancelRequested&&queue.LaunchPrepared(deck,groups[1].LaunchId),
+                "an earlier abort request does not prevent authorizing a group the game still offers for launch");
+            deck.IgnoreAbort=false;
+            Check(!queue.Cancel(other,command)&&queue.Cancel(deck,command)&&!queue.Cancel(deck,command),"cancel the named pending group only on its deck");
+            var draining=new SeaPower.PendingLaunchTask(plane,1,"HandleAwaitSpawnTask");deck.FlightDeckTasks.Add(draining);
+            string drainingId=queue.Observe(deck,1,"actor-1")!.PendingGroups![1].LaunchId;
+            deck.abortLaunchTask(draining._uid,true);command.SettingValue=drainingId;
+            Check(queue.Observe(deck,1,"actor-1")!.OwnedPending[1].CancelRequested&&!queue.Cancel(deck,command)&&!queue.LaunchPrepared(deck,drainingId),
+                "an aborted group awaiting native removal has no aircraft left to authorize");
+            deck.FlightDeckTasks.Remove(draining);deck._flightDeckTasksToRemove.Clear();
+            var unknownFit=new SeaPower.PendingLaunchTask(plane,1,"HandleReadyUpTask"){_vehicleIndex=planeIndex,_loadoutIndex=-1};
             deck.FlightDeckTasks.Add(unknownFit);
-            var missing=queue.Observe(deck,1,"actor-1")!;command.SettingValue=missing.OwnedPending[1].LaunchId;
-            Check(missing.PendingGroups!.Length==1&&missing.OwnedPending[1].LoadoutId==null&&queue.Cancel(deck,command),
-                "an unknown loadout does not hide an exact cancellable pending task");
+            command.SettingValue="deck-launch-"+unknownFit._uid.ToString("N");
+            Check(queue.Observe(deck,1,"actor-1")!.OwnedPending.Length==1&&!queue.Cancel(deck,command),"stock abort cannot index a missing fit");
+            unknownFit._loadoutIndex=0;string savedLabel=plane.Loadouts[0].DisplayName;plane.Loadouts[0].DisplayName="";
+            var missing=queue.Observe(deck,1,"actor-1")!;
+            Check(missing.PendingGroups!.Length==0&&missing.OwnedPending[1].LoadoutId==null&&queue.Cancel(deck,command),
+                "a missing label does not hide an exact cancellable pending task");
+            plane.Loadouts[0].DisplayName=savedLabel;
             Check(queue.Launch(deck,command),"stock launch path returns exact pending task");
             var report=queue.Observe(deck,1,"actor-1")!;
             var created=Array.Find(report.OwnedPending,p=>p.LaunchId!=groups[0].LaunchId&&p.LaunchId!=groups[1].LaunchId)!;
@@ -214,13 +226,13 @@ namespace SeaPower
     {
         public Guid _uid=Guid.NewGuid();
         public bool launchAllowed,_isCancelled;
-        public int _loadoutIndex;
+        public int _loadoutIndex,_vehicleIndex,_squadronIndex;
         public VehicleTypeOnBoard VehicleType {get;}
-        public int LaunchCount {get;}
+        public int LaunchCount {get;set;}
         public DeckPhaseFixture _stateMachine;
         public PendingLaunchTask(VehicleTypeOnBoard type,int count,string state)
-        {VehicleType=type;LaunchCount=count;_stateMachine=new DeckPhaseFixture {CurrentStateName=state};}
-        public void AllowLaunchFunc(object? unused) {if (launchAllowed) throw new Exception("repeat launch");launchAllowed=true;}
+        {VehicleType=type;LaunchCount=count;_stateMachine=new DeckPhaseFixture {CurrentStateName=state};Commands.Add(new object());if(state=="HandleAwaitSpawnTask")Commands.Add(new object());}
+        public void AllowLaunchFunc(object? unused) {Commands.RemoveAt(1);launchAllowed=true;}
     }
     public sealed class LaunchTask : FlightDeckTask { public bool CanRecover=true; }
     public sealed class RecoveryTask : FlightDeckTask {}
@@ -251,7 +263,8 @@ namespace SeaPower
         public List<object> FlightDeckTasks {get;}=new List<object>();
         public List<VehicleTypeOnBoard> _vehiclesOnBoard=new List<VehicleTypeOnBoard>();
         public bool LaunchesDisabled {get;set;}
-        public bool DeferAbort;
+        public List<object> _flightDeckTasksToRemove=new();
+        public bool IgnoreAbort;
         public bool LandingInProgress {get;set;}
         public ObjectBase? LastRecovered {get;private set;}
         public Dictionary<Loadout,int> MaxLaunchByLoadout {get;}=new Dictionary<Loadout,int>();
@@ -272,12 +285,14 @@ namespace SeaPower
             if (!launch || !float.IsNaN(delay) || !ReferenceEquals(vehicle,_vehiclesOnBoard[parameters._vehicleIndex]) ||
                 !ReferenceEquals(squadron,vehicle.Squadrons[parameters._squadronIndex]) || !ReferenceEquals(fit,vehicle.Loadouts[parameters._loadoutIndex]))
                 throw new Exception("not the stock explicit launch parameters");
-            var task=new PendingLaunchTask(vehicle,parameters._launchCount,"HandleReadyUpTask") {launchAllowed=true};FlightDeckTasks.Add(task);return task;
+            var task=new PendingLaunchTask(vehicle,parameters._launchCount,"HandleReadyUpTask") {launchAllowed=true,
+                _vehicleIndex=parameters._vehicleIndex,_squadronIndex=parameters._squadronIndex,_loadoutIndex=parameters._loadoutIndex};FlightDeckTasks.Add(task);return task;
         }
-        public void abortLaunchTask(Guid uid,bool bulk)
+        public void abortLaunchTask(Guid uid,bool deferRemoval)
         {
-            if (bulk) throw new Exception("bulk abort");
-            if(!DeferAbort)FlightDeckTasks.RemoveAll(t=>t is PendingLaunchTask launch && launch._uid==uid);
+            if(IgnoreAbort||FlightDeckTasks.Find(t=>t is PendingLaunchTask launch&&launch._uid==uid) is not PendingLaunchTask group)return;
+            group.LaunchCount=0;
+            if(deferRemoval)_flightDeckTasksToRemove.Add(group);else FlightDeckTasks.Remove(group);
         }
     }
 }

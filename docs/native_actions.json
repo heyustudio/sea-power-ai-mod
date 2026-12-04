@@ -426,7 +426,7 @@
       "arguments": {"actor_id": "owned_deck_host", "launch_id": "exact_ready_held_native_pending_group"},
       "native": {"evidence": "inspected", "members": ["SeaPower.FlightDeck.get_FlightDeckTasks", "SeaPower.HandleAwaitSpawnTask.onEnter", "SeaPower.PendingLaunchTask.AllowLaunchFunc"], "notes": "Use the one-way Launch action in the ready state. Do not toggle launch permission, create another task, or replace the prepared loadout."},
       "effect": "Authorize an exact already-prepared group to enter the stock launch sequence.", "observe": ["group ID, count, native preparation phase, and loaded fit", "launch authorization", "actual airborne actor IDs"],
-      "lifecycle": "Recheck ready, still held, and on the owned deck at execution. A pending cancellation prevents authorization. Authorization alone is not airborne.",
+      "lifecycle": "Use current native readiness. A ready, held group with aircraft remaining can be authorized even after an unsuccessful abort request. A completed abort has released those aircraft; launch from standby for a new sortie. Authorization alone is not airborne.",
       "bridge": {"operations": ["authorize_launch"], "evidence": {"surface": "live", "installation": "live"}, "notes": "Guam v4: native authorization on three shipborne SH-2F groups and three Andersen groups. At Andersen two B-52Gs, one P-3C and one E-3A became airborne. Terra issued follow-up orders to aircraft from each Andersen group. This is not a recovery or mission-result claim."}
     },
     {

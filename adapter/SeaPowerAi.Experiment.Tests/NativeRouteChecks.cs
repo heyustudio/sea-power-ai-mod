@@ -103,8 +103,7 @@ internal static class NativeRouteChecks
         Check(Apply(mode).Stage==FeedbackStage.Completed && ship.Formation==null,"stock disband leaves no formation");
 
         var unrelated=new SeaPower.VisualActionTask {_baseObject=ship};ship._userRoot.AddTask(unrelated);
-        Check(Capture().OwnUnits[0].Navigation.Availability!=Availability.Eligible,"a non-waypoint native task cannot be claimed as navigation");
-        ship._userRoot.DeleteTask(unrelated);
+        Check(Capture().OwnUnits[0].Navigation.Availability==Availability.Eligible,"an inherited user task does not block a full replan");
         // Untagged pre-existing waypoints (including pre-existing AttackAtWaypoint when Commander is enabled late) remain eligible and replaceable.
         var lateAttack=new SeaPower.AttackAtWaypoint {_baseObject=ship};lateAttack._waypointGeoPos.value=new SeaPower.GeoPosition(31,42);
         ship._userRoot.AddTask(lateAttack);
@@ -117,10 +116,13 @@ internal static class NativeRouteChecks
             "new plan replaces untagged pre-existing waypoints including attack waypoints");
         var mixed=SurfaceCommandBrokerChecks.Command(Capture(),"route-queue-changed");mixed.Waypoints=null;
         mixed.TargetTaskId=nav.Inspect(leader).TaskId;mixed.ReplaceActiveLeg=true;mixed.RouteLegs=new[]{new NativeRouteLeg{Point=next}};
-        var before=Task(0);ship._userRoot.AddTask(unrelated);
+        var before=Task(0);var foreign=new SeaPower.VisualActionTask {_baseObject=wing};ship._userRoot.AddTask(foreign);
         Check(Apply(mixed).ReasonCode=="unsupported_existing_native_work"&&ship._userRoot.outConnections.Count==2&&
-            ReferenceEquals(Task(0),before)&&ReferenceEquals(Task(1),unrelated),"a replacement rechecks the live queue before staging or deleting anything");
-        ship._userRoot.DeleteTask(unrelated);
+            ReferenceEquals(Task(0),before)&&ReferenceEquals(Task(1),foreign),"a stale replacement cannot remove another actor's task");
+        ship._userRoot.DeleteTask(foreign);ship._userRoot.AddTask(unrelated);
+        mixed.CommandId="replace-mixed-user-queue";mixed.SourceSnapshotSequence=Capture().SnapshotSequence;
+        Check(Apply(mixed).Stage==FeedbackStage.TaskAdmitted&&ship._userRoot.outConnections.Count==1&&!ReferenceEquals(Task(0),before)&&
+            !ReferenceEquals(Task(0),unrelated),"explicit replan replaces the old user tasks, including non-waypoint tasks");
         var cancelLate=SurfaceCommandBrokerChecks.Command(Capture(),"cancel-late-route");cancelLate.Kind=CommandKind.CancelOwnTask;
         cancelLate.Waypoints=null;cancelLate.NavigationPolicy=NavigationPolicy.Unspecified;cancelLate.TargetTaskId=nav.Inspect(leader).TaskId;
         Check(Apply(cancelLate).Stage==FeedbackStage.Cancelled && ship._userRoot.outConnections.Count==0,"cancel clears the replaced route");
