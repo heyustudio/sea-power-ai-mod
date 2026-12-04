@@ -5,7 +5,7 @@ import {briefingPane} from './scenarios.ts';
 import {developmentRoot} from './desktop-launch.ts';
 import {receiveBridge,replayMetadataFrame,commanderPromptFrame} from './wire.ts';import type {Row} from '../shared/replay.ts';
 import {updateChat,type ChatLine} from '../shared/chat.ts';
-import {PendingOrders,matchIdForProfile,reconnectTrace} from './match-files.ts';
+import {PendingOrders,matchIdForProfile,reconnectTrace,saveGeneratedOpening,savedGeneratedOpening} from './match-files.ts';
 import {presetsFor,verticalSetting,type VerticalAction} from './vertical.ts';
 import {canReturnToStation,requireMovementScope,wireMovementScope,type FlightPattern,type FlightSpacing,type FormationStationOffset,type MovementScope} from './formation.ts';
 import {canCancelRtb,canReturnToBase} from './recovery.ts';
@@ -54,6 +54,7 @@ export class LiveSession extends EventEmitter{
   private readonly traceWriters=new Map<WriteStream,string>();
   private readonly replayWrites=new Map<string,Promise<void>>();
   private pendingReplay?:ReplayMetadata;
+  private missionId?:string;
   private recordingSession?:string;
   private recordingUnloaded=false;
   private offerPath?:string;
@@ -93,6 +94,18 @@ export class LiveSession extends EventEmitter{
       this.opponentBrief=brief;this.setState({briefing:brief});
     }
   }
+  applyGeneratedOpening(session:string,brief:string){
+    const opening=brief.trim();
+    if(!this.opposing||!opening||opening.length>4000||this.state.session!==session||this.opponentBrief||
+      !this.snapshot||this.recordingUnloaded||this.snapshot.mission_reports?.length)return false;
+    saveGeneratedOpening(join(this.data,'matches'),session,opening);
+    this.publishOpening(opening,this.snapshot);
+    return true;
+  }
+  private publishOpening(briefing:string,row:Row){
+    this.opponentBrief=briefing;this.setState({briefing});
+    this.record({event:'companion_briefing',briefing,scene_generation:row.scene_generation,simulation_s:row.simulation_s},true);
+  }
   private clearOpponent(){this.opponentBrief='';this.opponentStarted=false;this.opponentLaunch=undefined;this.playEnabled=this.nextOpponentEnabled();}
   missionUnloaded(){
     if(this.opposing){this.clearOpponent();this.setState({briefing:''});}
@@ -127,6 +140,8 @@ export class LiveSession extends EventEmitter{
   }
   get playEpoch(){return this.playRevision;}
   get presentationDirectory(){return this.directory;}
+  get previewPath(){return this.previewFile;}
+  get currentMissionId(){return this.profile&&this.snapshot&&!this.recordingUnloaded?this.missionId:undefined;}
   isRecording(id:string){return this.state.session===id||this.replayWrites.has(id)||[...this.traceWriters.values()].includes(id);}
   get commandRateLimit(){return this.state.commandRateLimit??10;}
   get compressionHeld(){return (this.snapshot?.simulation_rate??0)>this.commandRateLimit;}
@@ -449,7 +464,7 @@ export class LiveSession extends EventEmitter{
     this.referenceQueued++;
     const task=this.referenceTail.then(read);this.referenceTail=task.then(()=>{this.referenceQueued--;});return task;
   }
-  private record(row:Row){const out=this.trace;if(!out)return;if(out.writableNeedDrain){this.traceGap++;return;}
+  private record(row:Row,required=false){const out=this.trace;if(!out)return;if(out.writableNeedDrain&&!required){this.traceGap++;return;}
     if(this.traceGap){out.write(JSON.stringify({event:'recording_gap',omitted:this.traceGap,simulation_s:row.simulation_s})+'\n');this.traceGap=0;}out.write(JSON.stringify(row)+'\n');}
   private persistReplay(id:string){
     const metadata=this.pendingReplay;if(!metadata)return;
@@ -557,7 +572,8 @@ export class LiveSession extends EventEmitter{
     if(kind===commanderPromptFrame){void this.receiveCommanderPrompt(row);return;}
     if(kind===replayMetadataFrame){
       const profile=this.profile;if(!profile||row?.profile_id!==profile.profile_id)return;
-      const incoming=replayMetadata(row.mission_id,row.recording);if(!incoming)return;
+       const incoming=replayMetadata(row.mission_id,row.recording);if(!incoming)return;
+       this.missionId=incoming.mission;
       const id=matchIdForProfile(profile);this.pendingReplay=incoming;
       if(this.state.session===id)this.persistReplay(id);
       return;
@@ -566,7 +582,7 @@ export class LiveSession extends EventEmitter{
     if(kind===1){if(row.game_assembly_sha256!==stockHash||row.role!==(this.opposing?2:1)||!row.controlled_side_id)throw Error('unexpected game profile');
       const rate=Number(row.native_settings?.find((s:Row)=>s.code==='command_max_simulation_rate'&&s.known===true)?.value);
       if(!Number.isSafeInteger(rate)||rate<1)throw Error('invalid bridge command rate');
-      this.pendingReplay=undefined;this.profile=row;this.offerPath=undefined;this.state={...this.state,commandRateLimit:rate};return;}
+      this.pendingReplay=undefined;this.missionId=undefined;this.profile=row;this.offerPath=undefined;this.state={...this.state,commandRateLimit:rate};return;}
     if(kind===2){if(!this.profile||row.execution_profile_id!==this.profile.profile_id||!Number.isFinite(row.simulation_s)||!Array.isArray(row.own_units)||!Array.isArray(row.contacts))throw Error('observation without current side profile');
       if(!this.ended&&this.profile.native_settings?.some((s:Row)=>s.code==='course_forecast'&&s.known===true&&s.value==='coastal-watch-v1')){
         const watch=coast.update(row);if(watch)this.wire?.sendCoastalShips(watch);
@@ -574,6 +590,10 @@ export class LiveSession extends EventEmitter{
       if(!missionStarted(row,this.snapshot)){if(this.state.phase!=='briefing')this.setState({phase:'briefing',error:undefined,reconnect:undefined});return;}
       if(this.opposing)this.opponentStarted=true;
       if(!this.trace&&!this.snapshot){this.chat=[];this.owners={};this.emit('ownership',this.owners);this.deckRequests.clear();const session=matchIdForProfile(this.profile),dir=join(this.data,'matches'),path=join(dir,session+'.jsonl');const resumed=reconnectTrace(path);
+        if(this.opposing&&!this.opponentBrief){
+          this.opponentBrief=savedGeneratedOpening(dir,session);
+          this.state={...this.state,briefing:this.opponentBrief};
+        }
         // A single observation can exceed the stream default. Keep nearby command and
         // receipt rows between disk writes without allowing unbounded recording pressure.
         const out=createWriteStream(path,{flags:'a',mode:0o600,highWaterMark:1024*1024});this.trace=out;
@@ -590,7 +610,12 @@ export class LiveSession extends EventEmitter{
         this.setState({session,error:undefined,reconnect:undefined,phase:row.simulation_rate===0?'paused':'live',side:this.profile.controlled_side_id});}
       for(const [key,req] of this.deckRequests){const unit=row.own_units.find((u:Row)=>u.actor_id===req.actor),entries=unit?.tactical_state?.flight_deck?.[req.list];
         if(!unit||(Array.isArray(entries)&&!entries.some((p:Row|string)=>(typeof p==='string'?p:p.launch_id)===req.id)))this.deckRequests.delete(key);}
-       this.contactHistory.observe(row);this.snapshot=row;this.record(row);this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};
+        this.contactHistory.observe(row);this.snapshot=row;this.record(row);this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};
+       if(this.opposing&&!this.opponentBrief){
+         const intro=row.mission_reports?.find((r:Row)=>r.kind==='briefing');
+         const briefing=intro?.text_chunks?.join('').trim();
+         if(briefing)this.publishOpening(briefing,row);
+       }
        this.syncCommanderPrompt();this.emit('snapshot',row);return;}
     if(kind===4){this.record(row);if(row.stage>2){this.journal?.settle(row.command_id);const pending=this.outstanding.get(row.command_id);
        if(pending){this.contactHistory.recordReceipt(pending.order,row);pending.resolve(row);this.outstanding.delete(row.command_id);this.wakeCommandWaiters();}

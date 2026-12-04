@@ -20,7 +20,7 @@ Commander automatically chooses an available chat model and creates an editable 
 
 Each role’s **Advanced** section shows compatibility settings available for its model. In the provider list, open the row’s **⋯** menu to clear saved credentials or remove a custom endpoint. At the briefing, review your choices and press the game’s **Play** button. **Test model** checks a tool round trip without mission data. During play the provider receives that side’s reports and your instructions; hosted usage may incur charges.
 
-An exact-match stock mission can supply prepared opposing orders. Other missions can run with only the opponent’s own picture, existing assignments, and messages released to its side. Sea Power decides the result.
+When **Opponent AI** needs opening orders, its provider receives one separate, tool-free request to write them. Even with **Player AI** off, this request can include the player’s opening briefing and objective text, the opponent’s own force and routes, and selected victory, survival and arrival conditions from the mission file. Opponent Theater receives the resulting orders. Custom orders or a detected mission-authored opposing opening take precedence. If the writer is unavailable, the opponent continues from its own picture, assignments and released messages. Sea Power decides the result.
 
 Open **Commander** at briefing or in the pause menu to enable it or change the AI or camera. Enabling during play starts capture from the current picture. At briefing and pause, provider and profile editing opens in the system browser; a running mission keeps its profile. Suspending a commander prevents new orders without cancelling orders already issued. Suspending the opponent does not hand its assignments back to the stock commander. The cinematic camera follows the player’s side and can also be toggled with **Ctrl+F11** by default.
 
@@ -30,7 +30,7 @@ During a mission, open **Event Log → Command Traffic** to read the player side
 
 Choose **Commander → Open Replays**, even with capture off. Closing the browser tab leaves the companion running; exiting Sea Power stops it. **Save snapshots** keeps the side-specific map for replay. With it off, a completed mission keeps its transcript. Sea Power’s own Tacview recording is controlled separately in its settings.
 
-In **Replays**, choose a saved match or **Import recording** for a `.jsonl` trace or a Tacview `.acmi`, `.zip`, or `.gz`. **Snapshot** shows the recorded side’s picture; **Tacview** shows the recorder’s perspective. Commander attaches the mission’s native Tacview recording when it can verify the file. A match with both sides appears once. Switch between **Player** and **Opponent**, or select a message timestamp to seek. **⋯** beside the feed tabs opens the recorded briefing or lets you attach Tacview manually.
+In **Replays**, choose a saved match or **Import recording** for a `.jsonl` trace or a Tacview `.acmi`, `.zip`, or `.gz`. **Snapshot** shows the recorded side’s picture; **Tacview** shows the recorder’s perspective. Commander attaches the mission’s native Tacview recording when it can verify the file. A match with both sides appears once. Switch between **Player** and **Opponent**, or select a message timestamp to seek. Click the scenario title in **Play** or **Replays** to view the active side’s briefing; **⋯** on the replay bar lets you jump to the playhead or attach Tacview manually.
 
 ## Update or remove
 
