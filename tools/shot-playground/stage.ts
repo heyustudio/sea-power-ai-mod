@@ -115,6 +115,7 @@ export class Stage{
     if(target.domain==='aircraft'&&(move==='trail'||move==='tracking'&&(partner?.domain!=='aircraft'||!cutOffset||cutOffset.length()<15||cutOffset.length()>650)))move='wingman';
     if(target.domain==='helicopter'&&(move==='wide'||move==='trail'||move==='tracking'))move='air-profile';
     const submergedSub=target.domain==='submarine'&&(target.height??0)<0&&move!=='waterline';
+    const submergedAtCut=anchor.domain==='submarine'&&(anchor.height??0)<0;
     if(move==='air-evasion'&&partner?.domain==='missile'&&cutOffset){const across=cutOffset.dot(forward((anchor.heading??0)+90));
       if(Math.abs(across)>len)sign=(across>0?-1:1)*knobs.side;}
     if(refuel&&cutOffset){receiverOffset=cutOffset;
@@ -137,7 +138,7 @@ export class Stage{
     if(pass&&!placement){move=move==='fly-by'?(target.domain==='aircraft'&&(target.height??0)>0?'wingman':'air-portrait'):'wide';pass=undefined;}
     const head=target.heading??0;let detail=this.curve.details[move];
     let subDetail=move==='sub-launch'?this.curve.subLaunch?.[take]:undefined;
-    if(subDetail){const h=anchor.heading??head,scale=submergedSub?Math.min(len,this.curve.waterView.subMaxRange/.88):len;
+    if(subDetail){const h=anchor.heading??0,scale=submergedAtCut?Math.min(len,this.curve.waterView.subMaxRange/.88):len;
       this.camera.position.copy(local(anchor,target)).addScaledVector(forward(h),scale*subDetail.Ahead).addScaledVector(forward(h+90),scale*subDetail.Across*sign*knobs.distance);
       if(target.domain!=='submarine'||Math.abs(startKnots)*rate*.514444>len*this.curve.detailTravel||Math.hypot(this.camera.position.x,this.camera.position.z)<len*.45){move='bow';subDetail=undefined;}
     }
@@ -183,17 +184,17 @@ export class Stage{
       this.camera.position.y=Math.max(2,(anchor.height??0)+len*(.05+launch.Rise)+knobs.elevation);
       const forwardDeck=1-sampleCurve(launch.mix);
       focus.setY((target.height??0)+len*(.05*forwardDeck+sampleCurve(launch.headroom))).addScaledVector(forward(head),.15*len*forwardDeck);
-    }else if(subDetail){const scale=submergedSub?Math.min(len,this.curve.waterView.subMaxRange/.88):len;
+    }else if(subDetail){const scale=submergedAtCut?Math.min(len,this.curve.waterView.subMaxRange/.88):len;
       this.camera.position.y=(anchor.height??0)+scale*subDetail.Height+knobs.elevation;
-      if(submergedSub)this.camera.position.y=Math.min(-this.curve.waterView.underwaterClearance,this.camera.position.y);
-      else this.camera.position.y=Math.max(4,this.camera.position.y);
+      if(submergedAtCut)this.camera.position.y=Math.min(-this.curve.waterView.underwaterClearance,this.camera.position.y);
+      else this.camera.position.y=Math.max(4,(anchor.height??0)+Math.max(.06,subDetail.Height)*scale+knobs.elevation);
       focus.y=(target.height??0)+len*subDetail.LookHeight;focus.addScaledVector(forward(head),len*sampleCurve(subDetail.aim));
     }else if(detail){this.camera.position.y=Math.max(4,(anchor.height??0)+len*detail.Height+knobs.elevation);
       focus.y=(target.height??0)+len*detail.LookHeight;focus.addScaledVector(forward(head),len*sampleCurve(detail.aim));
-    }else if(pass&&placement){let [ahead,across,lead]=placement;const h=anchor.heading??head;
-      if(submergedSub){const r=Math.hypot(ahead,across),cap=65/NM;if(r>cap&&r>0){const k=cap/r;ahead*=k;across*=k;lead*=k;}}
+    }else if(pass&&placement){let [ahead,across,lead]=placement;const h=anchor.heading??0;
+      if(submergedAtCut){const r=Math.hypot(ahead,across),cap=65/NM;if(r>cap&&r>0){const k=cap/r;ahead*=k;across*=k;lead*=k;}}
       this.camera.position.copy(local(anchor,target)).addScaledVector(forward(h),ahead*NM).addScaledVector(forward(h+90),-sign*across*NM*knobs.distance);
-      this.camera.position.y=submergedSub?Math.min(-this.curve.waterView.underwaterClearance,(anchor.height??0)+knobs.elevation):Math.max(move==='fly-by'?45.7:8.5,(anchor.height??0)+(move==='fly-by'?-19.8:8.2))+knobs.elevation;
+      this.camera.position.y=submergedAtCut?Math.min(-this.curve.waterView.underwaterClearance,(anchor.height??0)+knobs.elevation):Math.max(move==='fly-by'?45.7:8.5,(anchor.height??0)+(move==='fly-by'?-19.8:8.2))+knobs.elevation;
       focus.addScaledVector(forward(head),lead*NM);
       const crossing=T.MathUtils.clamp(2*ahead*3600/Math.max(1,Math.abs(startKnots)*rate),0,40),i=Math.floor(crossing);
       fov=T.MathUtils.lerp(sampleCurve(pass.lenses[i]),sampleCurve(pass.lenses[Math.min(40,i+1)]),crossing-i);
@@ -228,23 +229,25 @@ export class Stage{
         if(move==='helo-lift'&&partner)yaw=(partner.heading??head)+sign*pose[0];
          if(move==='weapon-lookback'&&partner&&cutOffset){const ray=cutOffset.clone();ray.y+=size[partner.domain]*(partner.domain==='surface'?.05:0);
           const flat=Math.hypot(ray.x,ray.z);yaw=(flat>len?Math.atan2(ray.x,-ray.z)/rad:(anchor.heading??head)+180)+sign*pose[0];
-          pitch=T.MathUtils.clamp(-Math.atan2(ray.y,flat)/rad+pose[1],-84,84);}
+           const atCut=-Math.atan2(ray.y,flat)/rad;
+           pitch=T.MathUtils.clamp((anchor.domain==='missile'&&(anchor.height??0)<0?T.MathUtils.clamp(atCut,6,45):atCut)+pose[1],-84,84);}
          if(move==='pair'&&cutOffset){const span=cutOffset.length();if(span<base*this.curve.pairReach)distance=Math.max(distance,this.curve.pairStandoff*span);}}
       else if(move==='wreck'){yaw=(anchor.heading??0)+180+sign*(62+7*take);pitch=5+take;distance=len*(1.55+.15*take)*keys.range;}
       else if(move==='outcome-wide'){yaw=(anchor.heading??head)-sign*75;pitch=target.domain==='torpedo'?4:18;distance=190;}
        else if(move==='wide'||move==='aftermath'||move==='pass'){const [rear,up,range]=move==='wide'&&target.domain==='submarine'&&this.curve.subWideEye?this.curve.subWideEye:this.curve.wideEye;
          pitch=move==='pass'?5:up;yaw=(anchor.heading??0)+sign*rear;distance=(move==='wide'&&target.domain==='submarine'?len:base)*(move==='pass'?5:range);}
        distance*=knobs.distance;
-       if(submergedSub)distance=Math.min(distance,len*this.curve.waterView.subRangeLengths,this.curve.waterView.subMaxRange);
        const planted=['wide','pass','aftermath','outcome-wide'].includes(move);
+       const subUnderwater=planted?submergedAtCut:submergedSub;
+       if(subUnderwater)distance=Math.min(distance,len*this.curve.waterView.subRangeLengths,this.curve.waterView.subMaxRange);
       const origin=planted?local(anchor,target).add(new T.Vector3(0,pivot,0)):focus;
        const submergedWeapon=(target.domain==='torpedo'&&(move==='torpedo-chase'||move==='outcome-wide')||target.domain==='missile')&&target.height!==undefined&&target.height<0;
        if(target.domain==='missile'&&!submergedWeapon&&(move==='weapon-chase'||move==='weapon-chase-tele'||move==='weapon-chase-reveal'||move==='weapon-profile'||move==='weapon-lookback')){
         const rise=this.curve.actionChase.waterClearance-origin.y-knobs.elevation;distance=Math.max(distance,Math.SQRT2*rise);
         const minPitch=Math.asin(T.MathUtils.clamp(rise/distance,-1,1))/rad;
           pitch=Math.min(70,pitch+Math.max(0,minPitch-Math.min(pitch,loopLowPitch??pitch)));}
-       if((target.domain==='submarine'||submergedWeapon||target.domain==='torpedo'&&(move==='torpedo-chase'||move==='outcome-wide'))&&target.height!==undefined){
-         const submerged=submergedSub||submergedWeapon;
+       if((target.domain==='submarine'||submergedWeapon||target.domain==='torpedo'&&(move==='torpedo-chase'||move==='outcome-wide'))&&(planted?anchor.height:target.height)!==undefined){
+         const submerged=subUnderwater||submergedWeapon;
          const bound=submerged?-this.curve.waterView.underwaterClearance:this.curve.actionChase.waterClearance;
          const limit=Math.asin(T.MathUtils.clamp((bound-origin.y-knobs.elevation)/distance,-1,1))/rad;
          pitch=submerged?Math.min(pitch,limit):Math.max(pitch,limit);

@@ -25,6 +25,8 @@ internal sealed class CinemaCamera
     private readonly Dictionary<string,(WeaponBase Shot,ObjectBase Launcher,Vector3 Local,Vector3 LocalDirection,float At,double Sim)> departures=new Dictionary<string,(WeaponBase,ObjectBase,Vector3,Vector3,float,double)>();
     private Vector3 mountOffset,cutFocus;private float bombTilt,lookbackPitch,pairSpan;private string backlitFallback="wide";
     private readonly CinemaFormationCamera groupCamera=new CinemaFormationCamera();
+    private ContactObservation[] contactPicture=Array.Empty<ContactObservation>();
+    private long contactScene=-1;
     private readonly CinemaAirMount airMount=new CinemaAirMount();private string mountFallback="air-portrait";
     private bool flybyPassed;private float refuelRange,lightBearing,nextBacklight;private long sceneId=-1;
     private readonly Dictionary<string,Vessel> wrecks=new Dictionary<string,Vessel>();
@@ -51,8 +53,9 @@ internal sealed class CinemaCamera
         if(!held||reportedLost)return false;
         if(move=="fly-by")return true; // Keep the composed eye through the departure.
         if(move!="pass")return false;
-        // Let native Flyby perform its initial placement and keep the runway roll intact.
-        if(shotTime<1.5f||subject is Aircraft plane&&!plane._isInFlight)return false;
+        // Activation places the native eye under DirectorWrite. Suppress later resets
+        // throughout the runway roll without mistaking them for a completed pass.
+        if(shotTime<1.5f||subject is Aircraft plane&&!plane._isInFlight)return true;
         flybyPassed=true;return true;
     }
     public bool AcceptsDetails=>held&&link.Latest?.On==true;
@@ -77,6 +80,7 @@ internal sealed class CinemaCamera
         if(repeated)return;if(recentDetail.Count>=256)recentDetail.Clear();recentDetail[key]=now;detail.Enqueue((reason,actor,other,GameTime.missionElapsedTime,now));
     }
     public void Observe(ObservationEnvelope snapshot){
+        contactPicture=snapshot.Contacts;contactScene=snapshot.SceneGeneration;
         if(!AcceptsDetails){subs.Clear();return;}var next=new Dictionary<string,(bool,bool)>();
         try{foreach(var unit in snapshot.OwnUnits){if(unit.Kind!=UnitKind.Submarine||source.CameraSubject(snapshot.SceneGeneration,unit.ActorId) is not Submarine s||s==null||s.IsDestroyed)continue;
             bool surface=s.IsFullySurfaced&&unit.TacticalState?.HeightMetres is double h&&h>-10;
@@ -147,6 +151,10 @@ internal sealed class CinemaCamera
             return;}
         if(move=="wreck"){if(!VisibleHull(subject as Vessel)){SubjectLost();return;}lens.Apply(cam,t);Aim(cam,WreckAim(subject!),Mathf.Min(.1f,Time.unscaledDeltaTime),18);return;}
         if(subject==null||subject.IsDestroyed||subject.IsDespawned||rp.getSelectedObject()!=subject){SubjectLost();return;}
+        bool check=now>=nextCheck;
+        if(check){nextCheck=now+.35f;
+            if(target.StartsWith("track-",StringComparison.Ordinal)&&!MatchesPartner(target,subject)){rp.deselectObjectAndDetachCamera();SubjectLost();return;}
+            if(target.StartsWith("shot-",StringComparison.Ordinal)&&telemetry.CinemaWeapon(target)==null){SubjectLost();return;}}
         if(CinemaFraming.UsesAirframePose(move)){
             if(airMount.Hold(subject,move,pan,now)){lens.Apply(cam,t);return;}
             Repair(cam,subject,mountFallback,"Airframe mount clearance");return;}
@@ -154,17 +162,15 @@ internal sealed class CinemaCamera
             if(groupCamera.Tick(cam,rp,pan,subject,t,motionT,keys.Path)){lens.Apply(cam,t);return;}
             Repair(cam,subject,move=="flight-quarter"?"wingman":"bow-escort","Formation camera clearance or attachment");return;}
         if(flybyPassed&&move=="pass"){Repair(cam,subject,subject is Aircraft?"wingman":"bow","Pass complete");t=motionT=0;}
-        if(now>=nextCheck){nextCheck=now+.35f;
-            if(target.StartsWith("track-",StringComparison.Ordinal)&&source.CameraSubject(scene,target)==null){rp.deselectObjectAndDetachCamera();SubjectLost();return;}
-            if(target.StartsWith("shot-",StringComparison.Ordinal)&&telemetry.CinemaWeapon(target)==null){SubjectLost();return;}
-            if((subject is Aircraft or Helicopter)&&(move=="wide"&&t>1||move=="pass"&&t>2||move=="fly-by"&&t>passSeconds+2.5f)){
+        if(check){
+            if((subject is Aircraft or Helicopter)&&(move=="wide"&&t>1||move=="pass"&&t>2&&!(subject is Aircraft rolling&&!rolling._isInFlight)||move=="fly-by"&&t>passSeconds+2.5f)){
                 if(pan.Missed){Repair(cam,subject,subject is Helicopter?"air-profile":"wingman","Recover subject");t=motionT=0;}
                 else pan.Sample(subject.getUnityPosition(),subject.transform.forward*panLength,subject.transform.right*panLength*.8f,move=="fly-by"?.055f:.09f);}
             bool unsafeEye=(move=="underside"||move=="sub-silhouette")&&!CanShootUnder(subject,motionT,cam.getDistanceToPivot());
             bool lostLight=CinemaFraming.IsLightShot(move)&&!TryLight(subject,move=="sub-silhouette",out _);
             if(unsafeEye||lostLight){if(move=="backlit")RestoreBacklit(cam,subject,"Light changed");else Repair(cam,subject,ElevationFallback(subject),unsafeEye?"Eye clearance":"Light changed");t=motionT=0;}}
         lens.Apply(cam,t);var ease=Mathf.SmoothStep(0,1,t/1.4f)*(1-Mathf.SmoothStep(0,1,(t-14)/4));var dt=Mathf.Min(Time.unscaledDeltaTime,.1f);
-        bool planting=move=="wide"&&subject is not Vessel&&cam.CurrentMode==Mode.Follow&&t>.12f;
+        bool planting=move=="wide"&&subject is not (Vessel or Submarine)&&cam.CurrentMode==Mode.Follow&&t>.12f;
         if(planting){
             var eye=eyeMotion.Sampled?eyeMotion.Fix:Utils.worldPositionFromUnityToLongLat(cam.getCameraUnityPosition(),Globals._currentCenterTile);
             freeView=eyeMotion.Sampled?eyeMotion.Rotation:CameraManager.Main.transform.rotation;
@@ -178,7 +184,7 @@ internal sealed class CinemaCamera
         else if(move=="wide"&&cam.CurrentMode==Mode.Free){
             if(planting||brake.Active){brake.Advance(rp,Time.unscaledDeltaTime);pan.HoldView(freeView);return;}
             var c=cam.getCurrentCamera();var drift=Mathf.SmoothStep(0,1,(t-.12f-CinemaFraming.BrakeSeconds)/1.4f);
-            rp.moveInDirection(Vector3.right*(direction*.18f*ease*drift),true);
+            if(subject is not Submarine)rp.moveInDirection(Vector3.right*(direction*.18f*ease*drift),true);
             var aim=subject.getUnityPosition()+Vector3.up*subject.getCameraPivotHeight()-cam.getCameraUnityPosition();
             if(aim.sqrMagnitude>.000001f){var rotation=Quaternion.LookRotation(aim).eulerAngles;var pitch=Mathf.DeltaAngle(0,rotation.x);var yaw=rotation.y+direction*3;
                 c.rotateXY(Mathf.Clamp(Mathf.DeltaAngle(-c.getCameraPitch(),pitch),-8*dt,8*dt),Mathf.Clamp(Mathf.DeltaAngle(c.getCameraHeading(),yaw),-12*dt,12*dt));}}
@@ -199,14 +205,14 @@ internal sealed class CinemaCamera
             // Pan from a planted camera, carrying a little lead room; the unit supplies most of the motion across frame.
             var origin=subject.getGeoPosition();var point=origin.GeoOffsetByDistanceOnHeading(passLead,Utils.UnityYawToTrueHeading(TravelYaw(subject),origin));
             var look=point.ToUnity()+Vector3.up*subject.getCameraPivotHeight();
-            Aim(cam,look,dt,14);rp.moveInDirection(Vector3.right*(direction*.09f*ease),true);
+            Aim(cam,look,dt,14);
         }
         else if(CinemaFraming.IsFollowComposition(move)&&!CinemaFraming.IsDeckFollow(move)&&cam.CurrentMode==Mode.Follow){
             var pose=FollowingPose(motionT);var heading=TrackingBearing(subject);var c=cam.getCurrentCamera();
             var eye=TrackingEye(cam,subject,pose.Pitch,TrackingDistance(pose.Distance));
             if(move=="backlit"&&eye.Pitch>7){RestoreBacklit(cam,subject,"Horizon clearance");t=motionT=0;}
             else{
-                if(CinemaFraming.IsWeaponChase(move)||move=="weapon-lookback"||move=="backlit")c.setPivotAngles(eye.Pitch,heading+pose.Yaw);
+                if(CinemaFraming.IsWeaponChase(move)||move=="weapon-lookback"||move=="backlit"||move=="weapon-profile"&&subject is Missile)c.setPivotAngles(eye.Pitch,heading+pose.Yaw);
                 else c.rotateXY(CinemaFraming.PanStep(Mathf.DeltaAngle(-c.getCameraPitch(),eye.Pitch),dt,.25f,6),CinemaFraming.PanStep(Mathf.DeltaAngle(c.getCameraHeading(),heading+pose.Yaw),dt,.22f,24));
                 ((FollowCamera)c).setWantedDistanceToPivot(eye.Range);
             }
@@ -359,11 +365,9 @@ internal sealed class CinemaCamera
             if(!CanShootUnder(actor,0,cam.getDistanceToPivot()))move=ElevationFallback(actor);
         }
         if(CinemaFraming.IsFollowComposition(move))SetTracking(cam,actor,0);
-        else{var pose=move=="wide"?(actor is Submarine?CinemaFraming.SubWideEye(direction):CinemaFraming.WideEye(direction)):(Yaw:direction*62f,Pitch:9f,Distance:1.25f);
-            float range=move=="wide"&&actor is Submarine sub&&!sub.IsFullySurfaced?Math.Min(panLength*pose.Distance,Utils.heightInMeterToUnity(CinemaFraming.SubmergedMaxRangeM)):baseDistance*pose.Distance;
-            cam.setDistanceToPivot(range);
-            var eye=actor is Submarine?TrackingEye(cam,actor,pose.Pitch,range):(Pitch:pose.Pitch,Range:range);
-            cam.getCurrentCamera().setPivotAngles(eye.Pitch,TravelYaw(actor)+pose.Yaw);}
+        else{var pose=move=="wide"?CinemaFraming.WideEye(direction):(Yaw:direction*62f,Pitch:9f,Distance:1.25f);
+            cam.setDistanceToPivot(baseDistance*pose.Distance);
+            cam.getCurrentCamera().setPivotAngles(pose.Pitch,TravelYaw(actor)+pose.Yaw);}
         if(move=="pass")cam.setCurrentMode(Mode.Flyby,true,false);
     }
     private void BeginPlanned(CameraManager cam,ObjectBase actor,string recipe){
@@ -371,7 +375,10 @@ internal sealed class CinemaCamera
         if(move is "sail-by" or "fly-by"){if(PlantPass(cam,rp,actor,move=="fly-by"))return;move=move=="fly-by"?"wingman":"wide";}
         if(move=="sub-launch"){if(PlantSubLaunch(cam,rp,actor))return;move="bow";}
         if(IsShipDetail(move)){if(PlantDetail(cam,rp,actor))return;move="bow";}
-        if(move=="wide"&&actor is Vessel&&PlantShipWide(cam,rp,actor))return;
+        if(move=="wide"&&actor is Vessel or Submarine){
+            if(PlantShipWide(cam,rp,actor))return;
+            if(actor is Submarine)move="orbit";
+        }
         if((CinemaFraming.IsDeckFollow(move)||CinemaFraming.IsRunwayChase(move)||move=="approach-left")&&actor is not Aircraft)move="tracking";
         BeginFollow(cam,actor);
     }
@@ -461,9 +468,15 @@ internal sealed class CinemaCamera
             else{if(mountFallback=="air-evasion")ComposeEvasion(actual,scene,shot.Secondary);BeginPlanned(cam,actual,mountFallback);}}
         else if(CinemaFraming.IsFormationShot(move)){
             var group=shot.Formation;
-            if(group==null||group.Length<1||group.Length>2||string.IsNullOrEmpty(group[0])||
-               !groupCamera.Begin(cam,rp,actual,AdmittedObject(scene,group[0]),
-                   group.Length==2&&!string.IsNullOrEmpty(group[1])?AdmittedObject(scene,group[1]):null,move,direction,keys.Path))
+            bool framed=false;
+            if(group is {Length:1 or 2}&&!string.IsNullOrEmpty(group[0])){
+                string? second=group.Length==2&&!string.IsNullOrEmpty(group[1])?group[1]:null;
+                if(s is Vehicle&&move!="flight-quarter")
+                    framed=groupCamera.BeginContacts(cam,rp,actual,SurfacePlot(scene,id),SurfacePlot(scene,group[0]),second==null?null:SurfacePlot(scene,second),move,direction,keys.Path);
+                else framed=groupCamera.Begin(cam,rp,actual,source.CameraSubject(scene,group[0]) as ObjectBase,
+                    second==null?null:source.CameraSubject(scene,second) as ObjectBase,move,direction,keys.Path);
+            }
+            if(!framed)
                 BeginPlanned(cam,actual,move=="flight-quarter"?"wingman":"bow-escort");}
         else if(CinemaFraming.IsLaunchDetail(move)){if(!PlantLaunch(cam,rp,actual,shot.Other,now))BeginPlanned(cam,actual,"bow");}
         else BeginPlanned(cam,actual,move);
@@ -505,11 +518,12 @@ internal sealed class CinemaCamera
         return actor.getUnityPosition()+Utils.heightInMeterToUnity(hullMetres)*(frame.LookAhead*forward+frame.LookHeight*Vector3.up);}
     private bool PlantSubLaunch(CameraManager cam,RenderPosition rp,ObjectBase actor){
         if(actor is not Submarine sub)return false;
-        hullMetres=Mathf.Clamp(actor._obp?._length??80,25,220);
+        float length=actor._obp?._length??0;hullMetres=Mathf.Clamp(length>0?length:80,25,220);
         if(!CinemaFraming.CanPlantDetail(hullMetres,(float)(actor.getVelocityInKnots()*source.CurrentSimulationRate)))return false;
         bool submerged=!sub.IsFullySurfaced&&actor.getUnityPosition().y<0;
         float scaleM=submerged?Mathf.Min(hullMetres,CinemaFraming.SubmergedMaxRangeM/.88f):hullMetres;
         var frame=CinemaFraming.SubLaunch(0,direction,keys.Path);var point=actor.getGeoPosition();var heading=Utils.UnityYawToTrueHeading(actor.getHeading(),point);
+        if(scaleM*Mathf.Sqrt(frame.Ahead*frame.Ahead+frame.Across*frame.Across)<hullMetres*.45f)return false;
         var nm=scaleM/1852;var vantage=point.GeoOffsetByDistanceOnHeading(frame.Ahead*nm,heading).GeoOffsetByDistanceOnHeading(Math.Abs(frame.Across)*nm,heading+(frame.Across<0?-90:90));
         if(vantage.IsInvalid())return false;var terrain=TerrainUtils.GetHeightAt(vantage,false,false,false);
         if(float.IsNaN(terrain)||float.IsInfinity(terrain))return false;
@@ -527,7 +541,8 @@ internal sealed class CinemaCamera
         bool submerged=hull is Submarine sub&&!sub.IsFullySurfaced&&hull.getUnityPosition().y<0;
         var pose=hull is Submarine?CinemaFraming.SubWideEye(direction):CinemaFraming.WideEye(direction);float yaw=TravelYaw(hull)+pose.Yaw;
         var pivot=hull.getUnityPosition()+Vector3.up*hull.getCameraPivotHeight();
-        float dist=hull is Submarine?Mathf.Min(panLength*pose.Distance,Utils.heightInMeterToUnity(CinemaFraming.SubmergedMaxRangeM)):baseDistance*pose.Distance;
+        float dist=hull is Submarine?panLength*pose.Distance:baseDistance*pose.Distance;
+        if(submerged)dist=Mathf.Min(dist,Utils.heightInMeterToUnity(CinemaFraming.SubmergedMaxRangeM));
         var station=pivot-Quaternion.Euler(pose.Pitch,yaw,0)*Vector3.forward*dist;
         var geo=Utils.worldPositionFromUnityToLongLat(station,Globals._currentCenterTile);if(geo.IsInvalid())return false;
         var floor=TerrainUtils.GetHeightAt(geo,false,false,false);
@@ -565,11 +580,10 @@ internal sealed class CinemaCamera
         vantage.SetHeightUnity(Math.Max(Math.Max(0,terrain)+Utils.heightInMeterToUnity(4),point.y+Utils.heightInMeterToUnity(frame.Height*hullMetres)));
         CinemaEyeMotion.PlaceFree(cam,rp,vantage,true);AimAt(cam,DetailAim(actor,0));return true;
     }
-    private ObjectBase? AdmittedObject(long scene,string id){
-        var candidate=source.CameraSubject(scene,id);
-        if(candidate is ObjectBase own)return Filmable(own)?own:null;
-        if(candidate is Vehicle v&&v.Side.HasValue&&v.Class.HasValue&&Filmable(v.BaseObject)&&ReferenceEquals(v.BaseObject!.GetMapVehicle(Globals._playerTaskforce),v))return v.BaseObject;
-        return null;
+    private ContactObservation? SurfacePlot(long scene,string id){
+        if(contactScene!=scene||source.CameraSubject(scene,id) is not Vehicle)return null;
+        return Array.Find(contactPicture,c=>c.TrackId==id&&c.Affiliation==ContactAffiliation.Hostile&&
+            c.Details is {ReportedType:"surface",Identification:ContactIdentification.Identified,TrackState:ContactTrackState.Tracking}&&c.PositionEstimate!=null);
     }
     private bool PlantPass(CameraManager cam,RenderPosition rp,ObjectBase actor,bool air){
         float knots=actor.getVelocityInKnots();double rate=source.CurrentSimulationRate;

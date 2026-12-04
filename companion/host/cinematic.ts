@@ -1,6 +1,7 @@
 import {EventEmitter} from 'node:events';import {randomUUID} from 'node:crypto';import {mkdir,readFile,rename,writeFile} from 'node:fs/promises';import {join} from 'node:path';
 import {cameraMoves,holdThroughCrossing,type CinemaLock,type CinemaPreferences,type CinemaDisplay,type CinemaShot} from '../shared/cinematic.ts';import type {Row} from '../shared/replay.ts';import type {LiveSession} from './live.ts';
 import {FilmEditor} from './cinematic-editor.ts';import {cameraLink} from './cinematic-link.ts';
+import {displayContactMotion} from '../shared/contact-motion.ts';
 
 export function validCinema(p:unknown):p is CinemaPreferences{return !!p&&typeof p==='object'&&typeof (p as Row).enabled==='boolean';}
 export class Cinematic extends EventEmitter{
@@ -17,7 +18,7 @@ export class Cinematic extends EventEmitter{
   private notify(){this.emit('display',this.display());}
   async set(p:CinemaPreferences){const changed=this.prefs.enabled!==p.enabled;this.prefs={enabled:p.enabled};
     if(changed){this.reset();this.epoch++;}
-    const shot=changed&&p.enabled&&this.live.snapshot?this.editor.observe(this.live.snapshot,this.now()):undefined;
+    const shot=changed&&p.enabled&&this.live.snapshot?this.reviewPicture(this.live.snapshot):undefined;
     if(shot)this.issue(shot,'enable');else this.send();this.notify();this.log('settings',{...this.prefs});
     const text=JSON.stringify(this.prefs);const save=this.saveTail.then(async()=>{await mkdir(this.data,{recursive:true,mode:0o700});const name=join(this.data,'cinematic.json'),tmp=name+'.'+randomUUID();await writeFile(tmp,text,{mode:0o600});await rename(tmp,name);});this.saveTail=save.catch(()=>{});await save;
   }
@@ -38,11 +39,12 @@ export class Cinematic extends EventEmitter{
   private reset(){this.clearExpiry();clearTimeout(this.switcher);this.switcher=undefined;this.pausedTotal=0;this.pausedAt=undefined;this.editor=new FilmEditor();this.subject='';}
   private drop(){this.link?.close();this.link=undefined;this.online=false;this.session='';this.epoch++;this.reset();this.notify();}
   private state=()=>{if(this.session&&(!this.live.state.session||this.live.state.session!==this.match))this.drop();};
+  private reviewPicture(s:Row){return this.editor.observe(s,this.now(),c=>displayContactMotion(c,this.live.contactHistory.motion.read(s,c)).courseDeg);}
   private onFrame=()=>{this.nextFrame??=setImmediate(()=>{this.nextFrame=undefined;try{this.observe();}catch{this.subject='Shot unavailable';this.notify();}});};
   private observe=()=>{const s=this.live.snapshot;if(!s||this.closed)return;
     if(s.session_id!==this.session){this.drop();this.session=s.session_id;this.match=this.live.state.session??'';const id=this.session;
       void cameraLink(this.live.presentationDirectory,id,online=>{if(this.session!==id)return;this.online=online;if(!online){this.epoch++;this.reset();}this.send();this.notify();},r=>{if(this.session===id)this.nativeEvent(r);}).then(link=>{if(this.session!==id||this.closed)link.close();else{this.link=link;this.send();}}).catch(()=>{});}
-    if(this.prefs.enabled){this.clock(!!s.simulation_rate);this.issue(this.editor.observe(s,this.now()),'snapshot');if(s.simulation_rate)this.armExpiry();else this.clearExpiry();}
+    if(this.prefs.enabled){this.clock(!!s.simulation_rate);this.issue(this.reviewPicture(s),'snapshot');if(s.simulation_rate)this.armExpiry();else this.clearExpiry();}
   };
   private nativeEvent(r:Row){if(r.kind==='toggle'){void this.set({enabled:!this.prefs.enabled}).catch(()=>{});return;}
     if(!this.prefs.enabled)return;

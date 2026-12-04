@@ -15,13 +15,15 @@ internal static class CinemaBounds
     {
         if(cache.TryGetValue(actor,out var hit))return (hit.LengthM,hit.SpanM);
         float length=actor._obp?._length??0,span=0;
-        if(TryMeasure(actor,out float measuredLength,out float measuredSpan)){
+        bool measured=TryMeasure(actor,out float measuredLength,out float measuredSpan);
+        if(measured){
             if(measuredLength>length)length=measuredLength;
             span=measuredSpan;
         }
         length=Mathf.Clamp(length>0?length:17f,8f,90f);
         span=Mathf.Clamp(span>0?span:length*.8f,6f,95f);
-        cache.Add(actor,new Entry{LengthM=length,SpanM=span});
+        // A selected airframe may not have an active visual model until a later cut.
+        if(measured)cache.Add(actor,new Entry{LengthM=length,SpanM=span});
         return (length,span);
     }
 
@@ -68,6 +70,6 @@ internal static class CinemaBounds
         if(!found)return false;
         spanM=Utils.unityHeightToMeter(maxX-minX);
         lengthM=Utils.unityHeightToMeter(maxZ-minZ);
-        return lengthM>2f&&spanM>2f;
+        return lengthM is >2f and <=150f && spanM is >2f and <=150f;
     }
 }

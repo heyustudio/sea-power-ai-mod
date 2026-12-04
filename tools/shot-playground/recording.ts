@@ -1,6 +1,7 @@
 import {FilmEditor} from '../../companion/host/cinematic-editor.ts';
 import {metres,reportedWeaponGap} from '../../companion/host/cinematic-desk.ts';
 import {at,snapshotPlot,type Row} from '../../companion/shared/replay.ts';
+import {ContactMotionHistory,estimatedContactMotions} from '../../companion/shared/contact-motion.ts';
 import {filmStore,holdThroughCrossing,type CinemaShot,type Standby} from '../../companion/shared/cinematic.ts';
 import type {Domain} from '../../companion/shared/ntds.ts';
 
@@ -36,6 +37,7 @@ function hitPreview(cut:Cut,hit:Row,previous:Frame,at:number):Impact|undefined{
 export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promise<Reel>{
   const reel:Reel={scenes:[],samples:0,skipped:0,limited:false};let key='',scene:Scene|undefined,editor=new FilmEditor(),points=0,total=0,sequence=0,lastSeq=-1;
   let clock=-Infinity,switchAt=Infinity,deskKey='';
+  const motionHistory=new ContactMotionHistory();
   let witness:{cut:Cut;due:number;bestGap:number}|undefined;
   let approach:{cut:Cut;target?:string;bestGap:number;gap:number}|undefined;
   function record(c:CinemaShot|undefined,time:number){if(!scene)return;clock=time;
@@ -69,14 +71,15 @@ export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promi
     if(!s||!Number.isSafeInteger(s.snapshot_sequence)||!Array.isArray(s.own_units)||!Array.isArray(s.contacts)||finite(s.simulation_s)===undefined)continue;
     const nextKey=`${s.session_id}:${s.scene_generation}`,previous=scene?.frames.at(-1),rate=finite(s.simulation_rate)??1;
     const dt=previous?(s.simulation_s-previous.sim)/Math.max(1,previous.rate||rate):0;
-    if(!scene||nextKey!==key||dt<0||dt>5){key=nextKey;editor=new FilmEditor();sequence=0;clock=-Infinity;switchAt=Infinity;witness=undefined;approach=undefined;deskKey='';scene={label:`Segment ${reel.scenes.length+1} · scene ${s.scene_generation}`,frames:[],cuts:[],events:[],desk:[]};reel.scenes.push(scene);}
+    if(!scene||nextKey!==key||dt<0||dt>5){key=nextKey;editor=new FilmEditor();motionHistory.clear();sequence=0;clock=-Infinity;switchAt=Infinity;witness=undefined;approach=undefined;deskKey='';scene={label:`Segment ${reel.scenes.length+1} · scene ${s.scene_generation}`,frames:[],cuts:[],events:[],desk:[]};reel.scenes.push(scene);}
     const delta=scene.frames.length?dt:0,time=(scene.frames.at(-1)?.time??0)+delta;
     if(total+delta>limit||points>750_000){reel.limited=true;break;}total+=delta;
     if(previous?.rate)advance(time);
     const eligible=new Set(s.contacts.filter((c:Row)=>c.affiliation===3&&c.details?.identification===3&&c.details?.track_state===1).map((c:Row)=>c.track_id));
     const destroyed=new Set(s.own_units.filter((u:Row)=>u.tactical_state?.damage_state==='destroyed').map((u:Row)=>u.actor_id));
     const actors:Actor[]=[];const bombs=new Set((s.own_weapons_in_flight??[]).filter((w:Row)=>filmStore(w.weapon_domain,w.weapon_type)==='bomb').map((w:Row)=>w.shot_id));
-    for(const p of snapshotPlot(s)){
+    motionHistory.observe(s);const motions=estimatedContactMotions(motionHistory,s);
+    for(const p of snapshotPlot(s,motions)){
       if(!p.position||Math.abs(p.position[0])>180||Math.abs(p.position[1])>90||destroyed.has(p.id)||p.kind==='Contact'&&!eligible.has(p.id))continue;
       const h=finite(p.details?.heightFt);actors.push({id:p.id,label:p.label,domain:bombs.has(p.id)?'bomb':p.domain,estimated:p.kind==='Contact',lat:p.position[1],lon:p.position[0],
         height:h===undefined?undefined:h*.3048,heading:finite(p.heading)??finite(p.details?.courseDeg),knots:finite(p.details?.speedKnots)});
@@ -120,7 +123,7 @@ export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promi
     for(const e of s.battlefield_events??[]){if(!Number.isSafeInteger(e.sequence)||e.sequence<=sequence)continue;sequence=e.sequence;
       if(typeof e.kind!=='string'||(e.simulation_s??s.simulation_s)<scene.frames[0].sim)continue;
       scene.events.push({time,sim:e.simulation_s??s.simulation_s,kind:e.kind,subject:[e.actor_id,e.launcher_id,e.track_id,e.deck_actor_id].find(id=>actors.some(a=>a.id===id))});}
-    switchAt=Infinity;const now=Math.max(time,clock);record(editor.observe(s,now),now);
+    switchAt=Infinity;const now=Math.max(time,clock);record(editor.observe(s,now,c=>motions[c.track_id]?.courseDeg),now);
     points+=actors.length;reel.samples++;
   }
   if(!reel.scenes.some(s=>s.frames.some(f=>f.actors.length)))throw Error('No positioned subjects in companion snapshots. Choose a match .jsonl file.');

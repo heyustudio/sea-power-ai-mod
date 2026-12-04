@@ -1,6 +1,7 @@
 using System;
 using SeaPower;
 using SeaPowerAi.Adapter.Core;
+using SeaPowerAi.Contracts;
 using UnityEngine;
 using Groups=SeaPowerAi.Adapter.Core.CinemaGroupFraming;
 
@@ -14,15 +15,9 @@ internal sealed class CinemaFormationCamera
     private float nextCheck;
     private Groups.Style style;
 
-    private bool Member(ObjectBase? actor,ObjectBase leader){
-        if(actor==null||actor.IsDestroyed||actor.IsDespawned)return false;
-        if(style==Groups.Style.Flight)
-            return actor._taskforce==Globals._playerTaskforce&&leader.Formation!=null&&
-                ReferenceEquals(actor.Formation,leader.Formation)&&actor is Aircraft plane&&plane._isInFlight;
-        if(actor is not Vessel||actor._taskforce!=leader._taskforce)return false;
-        return leader._taskforce!=Globals._playerTaskforce||
-            (leader.Formation!=null&&ReferenceEquals(actor.Formation,leader.Formation));
-    }
+    private bool Member(ObjectBase? actor,ObjectBase leader)=>actor!=null&&!actor.IsDestroyed&&!actor.IsDespawned&&
+        leader.Formation!=null&&ReferenceEquals(actor.Formation,leader.Formation)&&actor._taskforce==Globals._playerTaskforce&&
+        (style==Groups.Style.Flight?actor is Aircraft plane&&plane._isInFlight:actor is Vessel);
 
     private static Groups.Hull Hull(ObjectBase actor,Vector3 origin){
         var d=actor.getUnityPosition()-origin;float scale=Utils.unityHeightToMeter(1);bool air=actor is Aircraft;
@@ -41,11 +36,35 @@ internal sealed class CinemaFormationCamera
 
     internal bool Begin(CameraManager cam,RenderPosition rp,ObjectBase leader,ObjectBase? first,ObjectBase? second,string move,int direction,int take){
         style=move=="flight-quarter"?Groups.Style.Flight:move=="ship-line"?Groups.Style.ShipLine:Groups.Style.Ships;
-        if((style==Groups.Style.Flight||leader._taskforce==Globals._playerTaskforce)&&!leader.IsFormationLeader)return false;
-        if(!Member(leader,leader)||!rp.IsCameraAttachedToTarget)return false;
+        if(!leader.IsFormationLeader||!Member(leader,leader)||!rp.IsCameraAttachedToTarget)return false;
         var origin=leader.getUnityPosition();hulls[0]=Hull(leader,origin);int count=1;
         if(first!=null&&first!=leader&&Member(first,leader))hulls[count++]=Hull(first,origin);
         if(second!=null&&second!=leader&&second!=first&&Member(second,leader))hulls[count++]=Hull(second,origin);
+        return PlaceGroup(cam,leader,origin,count,direction,take);
+    }
+
+    internal bool BeginContacts(CameraManager cam,RenderPosition rp,ObjectBase leader,ContactObservation? anchor,
+        ContactObservation? first,ContactObservation? second,string move,int direction,int take){
+        if(leader is not Vessel||!rp.IsCameraAttachedToTarget||anchor?.PositionEstimate==null)return false;
+        style=move=="ship-line"?Groups.Style.ShipLine:Groups.Style.Ships;
+        static Vector3 PlotPosition(GeoPoint p)=>new GeoPosition(p.LatitudeDegrees,p.LongitudeDegrees).ToUnity();
+        var origin=PlotPosition(anchor.PositionEstimate);int count=0;
+        void Add(ContactObservation row){
+            var delta=(PlotPosition(row.PositionEstimate!)-origin)*Utils.unityHeightToMeter(1);
+            var v=row.ReportedMotion?.VelocityNativeXZ;
+            bool course=v is {Length:2}&&(v[0]!=0||v[1]!=0);
+            float heading=course?(float)(Math.Atan2(v![0],v[1])*180/Math.PI):0;
+            // The camera follows the admitted lead model. Compose the other hulls from the
+            // side's relative plot fixes, using a square proxy if no course was reported.
+            hulls[count++]=new Groups.Hull(new Groups.Point(delta.x,0,delta.z),heading,126,beam:course?0:126);
+        }
+        Add(anchor);
+        if(first!=null&&first.TrackId!=anchor.TrackId)Add(first);
+        if(second!=null&&second.TrackId!=anchor.TrackId&&second.TrackId!=first?.TrackId)Add(second);
+        return PlaceGroup(cam,leader,leader.getUnityPosition(),count,direction,take);
+    }
+
+    private bool PlaceGroup(CameraManager cam,ObjectBase leader,Vector3 origin,int count,int direction,int take){
         var aspect=CameraManager.Main.aspect;
         bool Place(int n){
             for(int mirror=0;mirror<2;mirror++){

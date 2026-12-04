@@ -720,12 +720,15 @@ test('identified enemy surface groups compose formation shots from the player pl
   const s=frame(),e=new FilmEditor();s.own_units[0].identity.class_label='Virginia';
   s.own_units=[s.own_units[0]];
   s.contacts=[
-    {...contact(),track_id:'track-a',classification:{label:'Kiev'},position_estimate:{latitude_deg:2,longitude_deg:3},reported_motion:{heading_deg:90}},
-    {...contact(),track_id:'track-b',classification:{label:'Sovremennyy'},position_estimate:{latitude_deg:2.012,longitude_deg:3.01},reported_motion:{heading_deg:95}},
-    {...contact(),track_id:'track-c',classification:{label:'Udaloy'},position_estimate:{latitude_deg:1.99,longitude_deg:3.012},reported_motion:{heading_deg:88}},
+    {...contact(),track_id:'track-a',classification:{label:'Kiev'},position_estimate:{latitude_deg:2,longitude_deg:3}},
+    {...contact(),track_id:'track-b',classification:{label:'Sovremennyy'},position_estimate:{latitude_deg:2.012,longitude_deg:3.01}},
+    {...contact(),track_id:'track-c',classification:{label:'Udaloy'},position_estimate:{latitude_deg:1.99,longitude_deg:3.012}},
   ];
   e.applied(e.observe(s,0)!.id,0);
   const cut=e.expire(20)!;assert.equal(cut.move,'ship-formation');assert.equal(cut.formation?.length,2);
+  const crossing=new FilmEditor();
+  crossing.applied(crossing.observe(s,0,c=>c.track_id==='track-a'?0:c.track_id==='track-b'?90:180)!.id,0);
+  assert.equal(crossing.expire(20)?.formation,undefined,'nearby tracks on different reported courses do not make a formation shot');
 });
 test('surface wrecks survive long terminal holds, skip immediate duplicate wrecks, and air losses retain wingmates',()=>{
   const e=new FilmEditor(),s=frame();s.contacts=[contact()];e.applied(e.observe(s,0)!.id,0);
@@ -748,6 +751,15 @@ test('surface wrecks survive long terminal holds, skip immediate duplicate wreck
   const react=a.observe(as,10)!;assert.deepEqual([react.reason,react.subject],['reaction','wing']);a.applied(react.id,10);
   as.own_units[3]={...as.own_units[3],tactical_state:{damage_state:'destroyed'}};
   const soloLoss=a.observe(as,20)!;assert.deepEqual([soloLoss.reason,soloLoss.subject],['loss','solo']);
+});
+test('a loss after detaching does not cut to the former wingmate',()=>{
+  const s=frame(),e=new FilmEditor();
+  const jet=(actor_id:string,lon:number)=>({actor_id,kind:3,position:{latitude_deg:2,longitude_deg:lon},tactical_state:{formation_id:'flight',height_m:500}});
+  s.own_units=[s.own_units[0],jet('lead',3),jet('wing',3.01)];
+  e.applied(e.observe(s,0)!.id,0);
+  s.own_units[1]={...s.own_units[1],tactical_state:{height_m:500}};e.observe(s,1);
+  s.own_units[1]={...s.own_units[1],tactical_state:{height_m:500,damage_state:'destroyed'}};
+  const shot=e.observe(s,10)!;assert.deepEqual([shot.reason,shot.subject],['loss','lead']);
 });
 test('nighttime framing avoids dark vertical silhouettes and de-prioritizes dark enemy helicopters',()=>{
   for(const reason of ['roster','arrival','station'] as const){
