@@ -2,6 +2,11 @@ import type {Plot,Row} from './replay.ts';
 
 export type Ownership=Record<string,string>;
 
+export function activeCommanders(owners?:Ownership):ReadonlySet<string>|undefined{
+  if(!owners)return;
+  return new Set(['Theater',...Object.values(owners)]);
+}
+
 /** New recordings carry complete ownership snapshots. Older recordings can recover
  * transfers from recorded assignment and release results, never model prose. */
 export function ownershipUpdate(current:Ownership,row:Row):Ownership|undefined{

@@ -1148,12 +1148,16 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 }
 .section-tabs button[aria-pressed="true"],
 .section-tabs button[aria-pressed="true"]:hover:not(:disabled){
-  color:var(--task-ink,var(--amber-bright));
-  box-shadow:var(--bevel-lit-olive),inset 0 -2px 0 var(--task-ink,var(--amber-bright));
+  color:var(--amber-bright);
+  box-shadow:var(--bevel-lit-olive),inset 0 -2px 0 var(--amber-bright);
 }
 .section-tabs button[aria-pressed="true"]:active:not(:disabled){
-  box-shadow:var(--bevel-lit-olive-down),inset 0 -2px 0 var(--task-ink,var(--amber-bright));
+  box-shadow:var(--bevel-lit-olive-down),inset 0 -2px 0 var(--amber-bright);
 }
+.feed-tabs button.feed-inactive{opacity:.48;filter:saturate(.4)}
+.feed-tabs button.feed-inactive:hover:not(:disabled){opacity:.78;filter:saturate(.7)}
+.feed-tabs button.feed-inactive[aria-pressed="true"]{opacity:.72;filter:none}
+.feed-tabs button.feed-inactive[aria-pressed="true"]:hover:not(:disabled){opacity:.86;filter:none}
 .section-tabs button:focus-visible{outline-offset:-2px}
 .feed-bar .icon-button{height:var(--control-size);color:var(--plate-ink)}
 
