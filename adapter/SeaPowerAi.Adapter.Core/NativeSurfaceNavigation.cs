@@ -356,7 +356,7 @@ public sealed partial class NativeSurfaceNavigation
             if (task==null) return false;
             if (platform&&routeBinding!=null)
             {
-                if (!IsWaypointOf(task,actor)) return false;
+                if (!CanReplaceUserTask(task,actor)) return false;
             }
             else
             {
