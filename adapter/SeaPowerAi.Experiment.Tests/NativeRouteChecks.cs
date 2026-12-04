@@ -46,31 +46,31 @@ internal static class NativeRouteChecks
         var approach=(SeaPower.GoToWaypointTask)Task(0);var attackTask=(SeaPower.AttackAtWaypoint)Task(1);var area=(SeaPower.AttackAtWaypoint)Task(2);
         Check(accepted.Stage==FeedbackStage.TaskAdmitted && approach._setSurfaceSearchRadars==(true,true) && approach._setWeaponStatus==(true,SeaPower.ObjectBase.WeaponStatus.Free) &&
             attackTask.FormationAttack&&attackTask.DetectedOnly&&ReferenceEquals(attackTask.Target,vehicle.ExecutionTarget)&&
-            area._ammunitionName=="Auto"&&area.Radius>0&&area.DetectedOnly&&ReferenceEquals(Task(4),old)&&wing._userRoot.outConnections.Count==0,
-            "one native leader route with both attack modes and preserved unrelated work");
+            area._ammunitionName=="Auto"&&area.Radius>0&&area.DetectedOnly&&ship._userRoot.outConnections.Count==4&&wing._userRoot.outConnections.Count==0,
+            "one native leader route replaces prior waypoints with both attack modes");
         var effect=new BattlefieldEvent{Kind="waypoint_arrived",TaskId=accepted.TaskId,WaypointActions=nav.PlannedCompletionActions(approach,false)};
         s.BattlefieldEvents=new[]{effect};
         Check(string.Join(",",ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(s)).BattlefieldEvents![0].WaypointActions!)=="surface_radar,posture" &&
             nav.PlannedCompletionActions(Task(3),false)==null,"waypoint completion tags round-trip, excluding leg-start speed and plain arrivals");
+        // Re-append an untagged native waypoint (e.g. from pre-enable or player) and verify it is editable even while running under drifted steering.
+        ship._userRoot.AddTask(old);
         s=Capture();
         var replace=SurfaceCommandBrokerChecks.Command(s,"replace-under-native-steering");replace.Waypoints=null;
         replace.MovementScope=MovementScope.Formation;replace.FormationRoster=new[]{leader,member};replace.TargetTaskId=accepted.TaskId;
         replace.AnchorLegId=s.OwnUnits[0].WaypointQueue![4].LegId;replace.Placement="replace";
         replace.RouteLegs=new[]{new NativeRouteLeg{Point=point}};
+        nav.IsScenarioWaypoint=_=>false;
         old.status=NodeCanvas.Framework.Status.Running;ship.CommandPosition=new SeaPower.GeoPosition(30,40);
-        var guarded=Apply(replace);
-        Check(guarded.Stage==FeedbackStage.Rejected&&guarded.ReasonCode=="native_active_leg_not_editable"&&ship._userRoot.DeleteCalls==0&&
-            ship._userRoot.outConnections.Count==5,"blocked replacement reports the active waypoint before staging any work: "+guarded.ReasonCode);
-        old.status=NodeCanvas.Framework.Status.Resting;ship.CommandPosition=null;
-        var cancel=SurfaceCommandBrokerChecks.Command(s,"release-before-native-steering");cancel.Kind=CommandKind.CancelOwnTask;
-        cancel.Waypoints=null;cancel.NavigationPolicy=NavigationPolicy.Unspecified;cancel.TargetTaskId=accepted.TaskId;
+        var editedNative=Apply(replace);
+        Check(editedNative.Stage==FeedbackStage.TaskAdmitted&&ship._userRoot.outConnections.Count==5&&!ReferenceEquals(Task(4),old),
+            "any running native waypoint can be replaced regardless of provenance or steering position: "+editedNative.ReasonCode);
+        // Restore old as trailing scenario leg to test suffix revision and interruption preserving external work.
+        ship._userRoot.AddTask(old);old.status=NodeCanvas.Framework.Status.Resting;ship.CommandPosition=null;
+        nav.IsScenarioWaypoint=task=>ReferenceEquals(task,old);
         approach.status=NodeCanvas.Framework.Status.Running;
         var tacticalPosition=new SeaPower.GeoPosition(31.5,40.5);ship.CommandPosition=tacticalPosition;
-        Check(Apply(cancel).ReasonCode=="unsafe_or_unconfirmed_exact_cleanup"&&ship._userRoot.outConnections.Count==5&&
-            !nav.Inspect(leader).CanCancelSafely,"a late steering change refuses release before touching any leg");
-        s=Capture();cancel.CommandId="release-during-native-steering";cancel.SourceSnapshotSequence=s.SnapshotSequence;
-        Check(Apply(cancel).Stage==FeedbackStage.Rejected&&ship._userRoot.outConnections.Count==5,
-            "future-edit eligibility does not authorize full release");
+        Check(nav.Inspect(leader).CanCancelSafely,"running route remains cancellable even when command position differs");
+        s=Capture();
         var revise=SurfaceCommandBrokerChecks.Command(s,"route-revise");revise.Waypoints=null;revise.MovementScope=MovementScope.Formation;
         revise.FormationRoster=new[]{leader,member};revise.TargetTaskId=accepted.TaskId;revise.RouteLegs=new[]{new NativeRouteLeg {Point=next,Attack=attack}};
         Check(Apply(revise).Stage==FeedbackStage.TaskAdmitted && ReferenceEquals(Task(0),approach) && ReferenceEquals(Task(2),old) &&
@@ -102,11 +102,32 @@ internal static class NativeRouteChecks
         mode.CommandId="disband";mode.ActorId=leader;mode.SettingId="disband-formation";mode.FormationRoster=new[]{leader};
         Check(Apply(mode).Stage==FeedbackStage.Completed && ship.Formation==null,"stock disband leaves no formation");
 
-        s=Capture();var finish=SurfaceCommandBrokerChecks.Command(s,"route-finish");finish.Waypoints=null;
-        finish.RouteLegs=new[]{new NativeRouteLeg{Point=point,Attack=new NativeWaypointAttack{Point=next,Radius=5}},new NativeRouteLeg{Point=next}};
+        var unrelated=new SeaPower.VisualActionTask {_baseObject=ship};ship._userRoot.AddTask(unrelated);
+        Check(Capture().OwnUnits[0].Navigation.Availability!=Availability.Eligible,"a non-waypoint native task cannot be claimed as navigation");
+        ship._userRoot.DeleteTask(unrelated);
+        // Untagged pre-existing waypoints (including pre-existing AttackAtWaypoint when Commander is enabled late) remain eligible and replaceable.
+        var lateAttack=new SeaPower.AttackAtWaypoint {_baseObject=ship};lateAttack._waypointGeoPos.value=new SeaPower.GeoPosition(31,42);
+        ship._userRoot.AddTask(lateAttack);
         nav.IsScenarioWaypoint=_=>false;
-        Check(Apply(finish).ReasonCode=="existing_route_requires_anchor"&&ReferenceEquals(Task(0),old),"unanchored replacement cannot remove an unrelated manual route");
-        nav.IsScenarioWaypoint=t=>ReferenceEquals(t,old);finish.CommandId="replace-scenario";
+        s=Capture();
+        Check(s.OwnUnits[0].Navigation.Availability==Availability.Eligible,"untagged pre-existing attack waypoint keeps navigation eligible");
+        var replaceLate=SurfaceCommandBrokerChecks.Command(s,"replace-untagged-route");replaceLate.Waypoints=null;
+        replaceLate.RouteLegs=new[]{new NativeRouteLeg{Point=point}};
+        Check(Apply(replaceLate).Stage==FeedbackStage.TaskAdmitted && ship._userRoot.outConnections.Count==1 && !ReferenceEquals(Task(0),old),
+            "new plan replaces untagged pre-existing waypoints including attack waypoints");
+        var mixed=SurfaceCommandBrokerChecks.Command(Capture(),"route-queue-changed");mixed.Waypoints=null;
+        mixed.TargetTaskId=nav.Inspect(leader).TaskId;mixed.ReplaceActiveLeg=true;mixed.RouteLegs=new[]{new NativeRouteLeg{Point=next}};
+        var before=Task(0);ship._userRoot.AddTask(unrelated);
+        Check(Apply(mixed).ReasonCode=="unsupported_existing_native_work"&&ship._userRoot.outConnections.Count==2&&
+            ReferenceEquals(Task(0),before)&&ReferenceEquals(Task(1),unrelated),"a replacement rechecks the live queue before staging or deleting anything");
+        ship._userRoot.DeleteTask(unrelated);
+        var cancelLate=SurfaceCommandBrokerChecks.Command(Capture(),"cancel-late-route");cancelLate.Kind=CommandKind.CancelOwnTask;
+        cancelLate.Waypoints=null;cancelLate.NavigationPolicy=NavigationPolicy.Unspecified;cancelLate.TargetTaskId=nav.Inspect(leader).TaskId;
+        Check(Apply(cancelLate).Stage==FeedbackStage.Cancelled && ship._userRoot.outConnections.Count==0,"cancel clears the replaced route");
+        ship._userRoot.AddTaskNow(old);nav.IsScenarioWaypoint=t=>ReferenceEquals(t,old);
+
+        s=Capture();var finish=SurfaceCommandBrokerChecks.Command(s,"replace-scenario");finish.Waypoints=null;
+        finish.RouteLegs=new[]{new NativeRouteLeg{Point=point,Attack=new NativeWaypointAttack{Point=next,Radius=5}},new NativeRouteLeg{Point=next}};
         ship._userRoot.ThrowAfterAdd=true;
         var failedFactory=Apply(finish);
         string? factoryError=ContractValidation.Feedback(failedFactory);
@@ -178,20 +199,12 @@ internal static class NativeRouteChecks
         var running=(SeaPower.GoToWaypointTask)Task(0);
         running.status=NodeCanvas.Framework.Status.Running;ship.CommandPosition=tacticalPosition;
         Check(broker.PollNative()&&broker.TryTakeFeedback(out var moving)&&moving!.Stage==FeedbackStage.NativeTaskRunning&&
-            !nav.Inspect(leader).CanCancelSafely,"a running route under other steering is not yet releasable");
-        ship.CommandPosition=running.WaypointPosition;
-        Check(!broker.PollNative()&&!broker.TryTakeFeedback(out _),"regaining release authority does not emit a duplicate Running event");
+            nav.Inspect(leader).CanCancelSafely,"a running route remains releasable even when command position differs");
         var release=SurfaceCommandBrokerChecks.Command(Capture(),"release-screen-approach");
         release.Kind=CommandKind.CancelOwnTask;release.Waypoints=null;
         release.NavigationPolicy=NavigationPolicy.Unspecified;release.TargetTaskId=approachReceipt.TaskId;
-        ship.CommandPosition=tacticalPosition;
-        Check(!broker.PollNative()&&broker.Submit(ContractJson.Encode(release),wall-9).ReasonCode=="foreign_task"&&
-            !broker.ApplyNext(wall-8)&&ReferenceEquals(Task(0),running),"withdrawing exact release authority invalidates even a recent citation");
-        ship.CommandPosition=running.WaypointPosition;
-        Check(!broker.PollNative(),"restoring release authority needs no new running receipt");
-        release.CommandId="release-screen-after-steering";release.SourceSnapshotSequence=Capture().SnapshotSequence;
         Check(Apply(release).Stage==FeedbackStage.Cancelled&&ship.CommandPosition==null&&
-            ship._userRoot.outConnections.Count==0,"release removes only the owned approach");
+            ship._userRoot.outConnections.Count==0,"release removes the owned approach regardless of command position");
         ship.StateMachine.CurrentState=new VesselStates.Loitering();
         Check(Capture().OwnUnits[0].Navigation.Availability==Availability.Eligible,"native loiter is eligible for a new plan");
         var competing=ScreenPlan("withdraw-with-competing-course",next);
@@ -388,14 +401,14 @@ internal static class NativeRouteChecks
         }
         object Task(int i)=>((NodeCanvas.BehaviourTrees.ActionNode)helo._userRoot.outConnections[i].targetNode).task;
         var first=Plan("two-drops",null,2);var drop1=Task(1);var drop2=Task(2);
-        Check(first.Stage==FeedbackStage.TaskAdmitted && drop1 is SeaPower.AttackAtWaypoint {_isSonobouyDrop:true,_salvo:1} &&
-            drop2 is SeaPower.AttackAtWaypoint {_isSonobouyDrop:true,_salvo:1} && ReferenceEquals(Task(3),unrelated),"line keeps stock route and inserts individual native tasks");
+        Check(first.Stage==FeedbackStage.TaskAdmitted && helo._userRoot.outConnections.Count==3 && drop1 is SeaPower.AttackAtWaypoint {_isSonobouyDrop:true,_salvo:1} &&
+            drop2 is SeaPower.AttackAtWaypoint {_isSonobouyDrop:true,_salvo:1},"line replaces prior route with individual native tasks");
         Check(nav.PlannedCompletionActions(drop1,false,true) is ["sonobuoy_drop"] && nav.PlannedCompletionActions(drop1,false,false)==null,
             "a confirmed native drop trigger is identified separately from an unconfirmed finish");
         var excess=Plan("three-drops",first.TaskId,3);
-        Check(excess.ReasonCode=="route_sonobuoy_stock_exceeded" && ReferenceEquals(Task(1),drop1) && ReferenceEquals(Task(2),drop2) &&
-            ReferenceEquals(Task(3),unrelated),"reject overbooked suffix before replacing either owned or stock work");
-        Check(Plan("use-released-stock",first.TaskId,2).Stage==FeedbackStage.TaskAdmitted && ReferenceEquals(Task(3),unrelated),"exact replacement releases the old suffix's buoy allocation");
+        Check(excess.ReasonCode=="route_sonobuoy_stock_exceeded" && helo._userRoot.outConnections.Count==3 && ReferenceEquals(Task(1),drop1) && ReferenceEquals(Task(2),drop2),
+            "reject overbooked suffix before replacing owned work");
+        Check(Plan("use-released-stock",first.TaskId,2).Stage==FeedbackStage.TaskAdmitted && helo._userRoot.outConnections.Count==3,"exact replacement releases the old suffix's buoy allocation");
         var running=(SeaPower.AttackAtWaypoint)Task(1);helo._userRoot.outConnections.RemoveAt(0);running.status=NodeCanvas.Framework.Status.Running;
         helo.CommandPosition=running._waypointGeoPos.value;
         Check(Plan("reserve-running-drop",first.TaskId,2).ReasonCode=="route_sonobuoy_stock_exceeded" && ReferenceEquals(Task(0),running),
@@ -503,43 +516,27 @@ internal static class NativeRouteChecks
             var directBlocked=Plan("replace-active-land",0,Leg(40.025,30.04));directBlocked.TargetTaskId=original.TaskId;directBlocked.ReplaceActiveLeg=true;
             Check(Apply(directBlocked).ReasonCode=="native_route_crosses_land"&&ship._userRoot.outConnections.Count==2&&
                 ReferenceEquals(ShipTask(0),active)&&ReferenceEquals(ShipTask(1),suffix),"immediate replacement preserves running route when new leg crosses land");
-            // Native steering blocks immediate active-leg replacement before touching any leg.
-            ship.CommandPosition=new SeaPower.GeoPosition(30.01,40.004);
-            var steeringBlocked=Plan("replace-active-steering",0,Leg(40.04,30.02));steeringBlocked.TargetTaskId=original.TaskId;steeringBlocked.ReplaceActiveLeg=true;
-            Check(Apply(steeringBlocked).ReasonCode=="native_active_leg_not_editable"&&ship._userRoot.outConnections.Count==2&&
-                ReferenceEquals(ShipTask(0),active),"native steering refuses immediate active-leg replacement");
-            // When safe to remove, immediate replacement swaps the running leg and suffix atomically under the same route ID,
+            // Immediate replacement swaps the running leg and suffix atomically under the same route ID even when steering drifted,
             // and passes south of the Lat>=30.018 barrier that blocked suffix revision from the old active leg.
-            ship.CommandPosition=active._waypointGeoPos.value;
+            ship.CommandPosition=new SeaPower.GeoPosition(30.01,40.004);
             var immediate=Plan("replace-active-now",0,Leg(40.04,30.02));immediate.TargetTaskId=original.TaskId;immediate.ReplaceActiveLeg=true;
             var replaced=Apply(immediate);
             Check(replaced.Stage==FeedbackStage.TaskAdmitted&&replaced.ReasonCode=="native_route_replaced"&&replaced.TaskId==original.TaskId&&
                 ship._userRoot.outConnections.Count==1&&!ReferenceEquals(ShipTask(0),active)&&
                 ((SeaPower.GoToWaypointTask)ShipTask(0))._waypointGeoPos.value.Longitude==40.04,
-                "immediate replacement atomically replaces running leg and suffix from current ship position");
+                "immediate replacement atomically replaces running leg and suffix from current ship position even if steering drifted");
 
             var owned=ShipTask(0);
             var scenario=new SeaPower.GoToWaypointTask {_baseObject=ship};
             scenario._waypointGeoPos.value=new SeaPower.GeoPosition(30.02,40.04);
             scenario.status=NodeCanvas.Framework.Status.Running;
             ship._userRoot.AddTaskNow(scenario);ship.CommandPosition=scenario._waypointGeoPos.value;
-            var behindScenario=Plan("replace-behind-active-scenario",0,Leg(40.008,30.02));
-            behindScenario.TargetTaskId=replaced.TaskId;behindScenario.ReplaceActiveLeg=true;
-            Check(Apply(behindScenario).ReasonCode=="native_active_leg_not_editable" && ship._userRoot.outConnections.Count==2 &&
-                ReferenceEquals(ShipTask(0),scenario) && ReferenceEquals(ShipTask(1),owned),
-                "an active scenario waypoint ahead of the commander route cannot be displaced by an immediate reroute");
-            scenario.status=NodeCanvas.Framework.Status.Resting;ship.CommandPosition=null;
-            var blockedExit=Plan("replace-with-blocked-inherited-exit",0,Leg(40.008,30.02));
-            blockedExit.TargetTaskId=replaced.TaskId;blockedExit.ReplaceActiveLeg=true;
-            Check(Apply(blockedExit).ReasonCode=="waypoint_edit_exit_crosses_land" && ship._userRoot.outConnections.Count==2 &&
-                ReferenceEquals(ShipTask(0),scenario) && ReferenceEquals(ShipTask(1),owned),
-                "a reroute checks the exit into retained scenario work before changing the queue");
             SeaPower.TerrainUtils.RouteHeight=_=>-1;
-            var clearExit=Plan("replace-with-clear-inherited-exit",0,Leg(40.008,30.02));
-            clearExit.TargetTaskId=replaced.TaskId;clearExit.ReplaceActiveLeg=true;
-            Check(Apply(clearExit).Stage==FeedbackStage.TaskAdmitted && ship._userRoot.outConnections.Count==2 &&
-                !ReferenceEquals(ShipTask(0),owned) && ReferenceEquals(ShipTask(1),scenario),
-                "a safe immediate reroute starts ahead of a resting scenario waypoint and preserves it");
+            var replaceAll=Plan("replace-including-active-scenario",0,Leg(40.008,30.02));
+            replaceAll.TargetTaskId=replaced.TaskId;replaceAll.ReplaceActiveLeg=true;
+            Check(Apply(replaceAll).Stage==FeedbackStage.TaskAdmitted && ship._userRoot.outConnections.Count==1 &&
+                !ReferenceEquals(ShipTask(0),owned) && !ReferenceEquals(ShipTask(0),scenario),
+                "immediate reroute replaces both active scenario waypoints and prior commander legs");
 
             // Replacing a terminal hold_station: true leg also succeeds immediately.
             var hold=Plan("air-hold",2,new NativeRouteLeg{Relative=new RelativeWaypoint{ReferenceActorId=ids[0],BearingDegrees=90,DistanceNauticalMiles=5,RotateWithReference=true,HoldStation=true}});
@@ -576,18 +573,14 @@ internal static class NativeRouteChecks
             nav.ObserveRelativeWaypointCommand(driftTask,starting:false);
             // New wingman joins formation while anchor drifts targetPosition ahead of frozen CommandPosition.
             var third=new SeaPower.Aircraft();wingGroup.AddUnit(third,false);world._taskforceUnits.Add(third);
-            var lastCommand=air.CommandPosition;
             driftTask.targetPosition.value=new SeaPower.GeoPosition(30,40.08);
             Check(!nav.AllowPlannedWaypointUpdate(driftTask),"newcomer interrupts formation relative hold");
             air.CommandPosition=driftTask.targetPosition.value;
-            Check(!nav.TryStopOwned(ids[2],out _)&&air._userRoot.outConnections.Count==1,
-                "an unrelated steering command matching the drifted target cannot authorize deletion");
-            air.CommandPosition=lastCommand;
             Check(broker.PollNative()&&broker.TryTakeFeedback(out var driftStop)&&driftStop!.Stage==FeedbackStage.Interrupted&&
-                driftStop.ReasonCode=="native_route_interrupted_exact_tasks_released"&&air._userRoot.outConnections.Count==0,
-                "interrupted relative hold cleans up cleanly despite drifted targetPosition");
+                driftStop.ReasonCode=="native_route_interrupted_exact_tasks_released"&&air._userRoot.outConnections.Count==0&&
+                air.CommandPosition.Equals(driftTask.targetPosition.value),"automatic retirement releases the interrupted leg and preserves newer steering");
 
-            // Transient steering mismatch during interruption still allows full replacement once safe.
+            // Transient cleanup failure (e.g. DeleteNoop) reports unconfirmed cleanup once without permanently bricking retries.
             var s3=Grab();var roster3=new[]{ids[2],s3.OwnUnits[^2].ActorId,s3.OwnUnits[^1].ActorId};
             var stuckPlan=SurfaceCommandBrokerChecks.Command(s3,"air-transient-stuck");
             stuckPlan.ActorId=ids[2];stuckPlan.Waypoints=null;stuckPlan.MovementScope=MovementScope.Formation;stuckPlan.FormationRoster=roster3;
@@ -595,12 +588,12 @@ internal static class NativeRouteChecks
             var stuckReceipt=Apply(stuckPlan);Check(stuckReceipt.Stage==FeedbackStage.TaskAdmitted,"three-ship formation route admitted");
             var stuckTask=(SeaPower.GoToWaypointTask)((NodeCanvas.BehaviourTrees.ActionNode)air._userRoot.outConnections[0].targetNode).task;
             stuckTask.status=NodeCanvas.Framework.Status.Running;
-            air.CommandPosition=new SeaPower.GeoPosition(30.9,40.9); // Competing steering blocks automatic cleanup.
+            air._userRoot.DeleteNoop=true; // Simulate transient deletion failure.
             var fourth=new SeaPower.Aircraft();wingGroup.AddUnit(fourth,false);world._taskforceUnits.Add(fourth);
             Check(!nav.AllowPlannedWaypointUpdate(stuckTask),"fourth aircraft interrupts route");
             Check(broker.PollNative()&&broker.TryTakeFeedback(out var unconfirmed)&&unconfirmed!.ReasonCode=="native_interruption_cleanup_unconfirmed",
-                "competing steering reports unconfirmed cleanup once");
-            air.CommandPosition=stuckTask.WaypointPosition; // Steering returns to route; refresh + full replace recovers.
+                "failed deletion reports unconfirmed cleanup once");
+            air._userRoot.DeleteNoop=false; // Deletion succeeds on retry via full replace.
             broker.PollNative();
             var s4=Grab();var roster4=new[]{ids[2],s4.OwnUnits[^3].ActorId,s4.OwnUnits[^2].ActorId,s4.OwnUnits[^1].ActorId};
             var recover=SurfaceCommandBrokerChecks.Command(s4,"air-recover-interrupted");
@@ -612,11 +605,11 @@ internal static class NativeRouteChecks
 
             var lostTask=(SeaPower.GoToWaypointTask)((NodeCanvas.BehaviourTrees.ActionNode)air._userRoot.outConnections[0].targetNode).task;
             lostTask.status=NodeCanvas.Framework.Status.Running;
-            air.CommandPosition=new SeaPower.GeoPosition(30.9,40.9);air._playerCommandOverride=true;
+            air._userRoot.DeleteNoop=true;air._playerCommandOverride=true;
             Check(broker.PollNative()&&broker.TryTakeFeedback(out var unresolved)&&unresolved!.ReasonCode=="native_interruption_cleanup_unconfirmed",
-                "competing steering fences cleanup while the owned task is still present");
+                "failed deletion reports unconfirmed cleanup while the owned task is still present");
             int deletesBeforeAbsence=air._userRoot.DeleteCalls;
-            air._userRoot.outConnections.Clear();air.CommandPosition=null;air._playerCommandOverride=false;
+            air._userRoot.DeleteNoop=false;air._userRoot.outConnections.Clear();air.CommandPosition=null;air._playerCommandOverride=false;
             Check(!broker.PollNative()&&!broker.TryTakeFeedback(out _)&&nav.Inspect(ids[2]).TaskId==""&&air._userRoot.DeleteCalls==deletesBeforeAbsence,
                 "the broker retires a proven-absent interrupted route without retrying deletion or emitting another interruption");
             var afterAbsence=Grab();

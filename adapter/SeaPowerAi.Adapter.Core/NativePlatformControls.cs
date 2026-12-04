@@ -24,12 +24,10 @@ public sealed class NativePlatformControls
     private readonly ConstructorInfo makePoint,jamAtPoint;
     private readonly MethodInfo setOrderValue;
     private readonly object identify;
-    private readonly Member ecm,inoperable,ecmParams,ecmType,orderTarget;
+    private readonly Member ecm,inoperable,ecmParams,ecmType;
     private readonly object noOrder;
     private readonly MethodInfo ceaseJamming;
-    private readonly Member pointTargeted,jamPosition,jamTarget;
-    private readonly Dictionary<string,(object Order,object Target)> identification=new Dictionary<string,(object,object)>(StringComparer.Ordinal);
-    private readonly Dictionary<string,List<(object Emitter,object Controller,object Point)>> orderedJam=new(StringComparer.Ordinal);
+    private readonly Member pointTargeted,jamTarget;
     public NativeCompanionOrders? Companion {get;set;}
     public NativePlatformControls(Assembly game,NativePlayerObservationSource source)
     {
@@ -58,11 +56,11 @@ public sealed class NativePlatformControls
         visualSensors=Bind(parameters.ValueType,"_visualSensors");ecmSystems=Bind(parameters.ValueType,"_ecmSystems");
         Type jammer=ecmSystems.ValueType.GetGenericArguments()[0];inoperable=Bind(system,"Inoperable");
         ecm=Bind(jammer,"_ecm");ecmParams=Bind(ecm.ValueType,"_ep");ecmType=Bind(ecmParams.ValueType,"_type");
-        pointTargeted=Bind(jammer,"_geoPositionTargeted");jamPosition=Bind(jammer,"_associatedTargetPosition");jamTarget=Bind(jammer,"_associatedTarget");
+        pointTargeted=Bind(jammer,"_geoPositionTargeted");jamTarget=Bind(jammer,"_associatedTarget");
         currentOrder=Bind(actor,"CurrentOrder");orderValue=Bind(currentOrder.ValueType,"Value");orderType=Bind(orderValue.ValueType,"OrderType");
         Type plot=game.GetType("SeaPower.Vehicle",true)!;
         contactTarget=Bind(plot,"Object");identify=Enum.Parse(orderType.ValueType,"Identify");
-        orderTarget=Bind(orderValue.ValueType,"TargetUnit");noOrder=Enum.Parse(orderType.ValueType,"None");
+        noOrder=Enum.Parse(orderType.ValueType,"None");
         readRelation=plot.GetMethod("CurrentRelationship",Type.EmptyTypes) ?? throw new MissingMethodException("native_plot_relationship");
         overrideRelation=plot.GetMethod("OverrideRelationship",new[]{readRelation.ReturnType}) ?? throw new MissingMethodException("native_mark_contact");
         Type geo=game.GetType("SeaPower.GeoPosition",true)!;
@@ -187,62 +185,37 @@ public sealed class NativePlatformControls
         return applied;
     }
     private object? Order(object actor)=>currentOrder.Read(actor) is object order ? orderValue.Read(order) : null;
-    private bool CanIdentify(object actor,object? order)=>order!=null && Convert.ToInt32(orderType.Read(order),CultureInfo.InvariantCulture)==0 &&
+    private bool HasVisualOrder(object actor)=>Order(actor) is object order && Equals(orderType.Read(order),identify);
+    private bool CanIdentify(object actor,object? order)=>order!=null && orderType.Read(order) is object type && (Equals(type,noOrder)||Equals(type,identify)) &&
         parameters.Read(actor) is object p && visualSensors.Read(p) is IList visual && visual.Count>0;
     private IList? Emitters(object actor)=>parameters.Read(actor) is object p ? ecmSystems.Read(p) as IList : null;
-    private object? EligibleController(object? emitter)=>emitter!=null && Powered(emitter) && Operable(emitter) &&
-        ecm.Read(emitter) is object controller && ecmParams.Read(controller) is object config &&
+    private object? OffensiveController(object emitter)=>ecm.Read(emitter) is object controller && ecmParams.Read(controller) is object config &&
         Convert.ToInt32(ecmType.Read(config),CultureInfo.InvariantCulture) is 1 or 2 ? controller : null;
     private bool CanJam(object actor)
     {
-        if (Emitters(actor) is IList emitters) foreach (object? emitter in emitters) if (EligibleController(emitter)!=null) return true;
+        if (Emitters(actor) is IList emitters) foreach (object? emitter in emitters)
+            if (emitter!=null && Powered(emitter) && Operable(emitter) && OffensiveController(emitter)!=null) return true;
         return false;
     }
-    private bool AtPoint(object emitter,object point)=>(bool)pointTargeted.Read(emitter)! && jamTarget.Read(emitter)==null && Equals(jamPosition.Read(emitter),point);
-    private bool CheckPointJams(string id,object actor,bool stop=false)
-    {
-        if (!orderedJam.TryGetValue(id,out var owned)) return false;
-        var fitted=Emitters(actor);bool matched=false;
-        for (int i=owned.Count-1;i>=0;i--)
-        {
-            var jam=owned[i];
-            if (fitted?.Contains(jam.Emitter)==true && ReferenceEquals(ecm.Read(jam.Emitter),jam.Controller) && AtPoint(jam.Emitter,jam.Point))
-            {
-                matched=true;if (!stop) continue;
-                ceaseJamming.Invoke(jam.Controller,null);
-            }
-            owned.RemoveAt(i); // Consumed, no longer fitted, stopped, or retasked outside the bridge.
-        }
-        if (owned.Count==0) orderedJam.Remove(id);
-        return matched;
-    }
-    private bool StartPointJam(string id,object actor,object point)
+    private bool IsJamming(object emitter)=>(bool)pointTargeted.Read(emitter)! || jamTarget.Read(emitter)!=null;
+    private bool CheckActiveJams(object actor,bool stop=false)
     {
         if (Emitters(actor) is not IList emitters) return false;
-        bool eligible=false;var candidates=new List<(object Emitter,object Controller,object Point)>();
-        foreach (object emitter in emitters) if (EligibleController(emitter) is object controller)
+        bool matched=false;
+        foreach (object? emitter in emitters)
         {
-            eligible=true;
-            if (!AtPoint(emitter,point)) candidates.Add((emitter,controller,point)); // Do not claim pre-existing work at the same point.
+            if (emitter==null || !IsJamming(emitter) || OffensiveController(emitter) is not object controller) continue;
+            matched=true;
+            if (!stop) return true;
+            ceaseJamming.Invoke(controller,null);
         }
-        if (!eligible) return false;
-        CheckPointJams(id,actor);
-        jamAtPoint.Invoke(new[]{actor,null,point,(object)false,true});
-        CheckPointJams(id,actor); // Retire any previously owned points displaced by the new order.
-        foreach (var jam in candidates) if (AtPoint(jam.Emitter,point))
-        {
-            if (!orderedJam.TryGetValue(id,out var owned)) orderedJam.Add(id,owned=new());
-            owned.Add(jam);
-        }
-        return true;
+        return matched;
     }
-    private bool OwnVisualOrder(string id,object actor)
+    private bool StartPointJam(object actor,object point)
     {
-        if (!identification.TryGetValue(id,out var issued)) return false;
-        if (ReferenceEquals(Order(actor),issued.Order) && Equals(orderType.Read(issued.Order),identify) &&
-            ReferenceEquals(orderTarget.Read(issued.Order),issued.Target)) return true;
-        // The game can reuse this order slot. Once a replacement is seen, a later similar order isn't ours.
-        identification.Remove(id);return false;
+        if (!CanJam(actor)) return false;
+        jamAtPoint.Invoke(new[]{actor,null,point,(object)false,true});
+        return true;
     }
     private object Position(GeoPoint p)=>makePoint.Invoke(new object[]{p.LatitudeDegrees,p.LongitudeDegrees,0d});
     public void ProjectCapabilities(ObservationEnvelope row)
@@ -257,7 +230,7 @@ public sealed class NativePlatformControls
             if (sensorModes.SnorkelSetting(actor) is PlatformSetting snorkelSetting) settings.Add(snorkelSetting);
             ProjectSensorSettings(actor,settings);
             unit.PlatformControls=new PlatformControls {CommandSpeedKnots=speed.Read(actor) is object state ? NativePlayerObservationSource.FiniteNumber(commandSpeed.Read(state)) : null,Settings=settings.ToArray(),
-                CanVisualIdentify=CanIdentify(actor,Order(actor)),CanJam=CanJam(actor),CanCancelAction=OwnVisualOrder(unit.ActorId,actor) | CheckPointJams(unit.ActorId,actor)};
+                CanVisualIdentify=CanIdentify(actor,Order(actor)),CanJam=CanJam(actor),CanCancelAction=HasVisualOrder(actor) || CheckActiveJams(actor)};
             if (unit.Kind==UnitKind.Surface)
             {
                 unit.MaximumSpeedKnots=Convert.ToDouble(maximumSpeed.Read(actor),CultureInfo.InvariantCulture);
@@ -295,12 +268,9 @@ public sealed class NativePlatformControls
         string? value=command.SettingValue;
         if (command.SettingId=="cancel-action")
         {
-            if (value=="visual_identify" && OwnVisualOrder(command.ActorId,actor))
-            {
-                setOrderValue.Invoke(identification[command.ActorId].Order,new[]{noOrder,null,makePoint.Invoke(new object[]{0d,0d,0d})});
-                identification.Remove(command.ActorId);
-            }
-            else if (value=="jam") {if (!CheckPointJams(command.ActorId,actor,stop:true)) {reason="no_matching_owned_action";return false;}}
+            if (value=="visual_identify" && HasVisualOrder(actor))
+                setOrderValue.Invoke(Order(actor),new[]{noOrder,null,makePoint.Invoke(new object[]{0d,0d,0d})});
+            else if (value=="jam") {if (!CheckActiveJams(actor,stop:true)) {reason="no_matching_owned_action";return false;}}
             else {reason="no_matching_owned_action";return false;}
         }
         else if (command.SettingId=="mark-contact")
@@ -318,11 +288,10 @@ public sealed class NativePlatformControls
             if (!source.TryResolveReportedContact(command.SceneGeneration,command.TrackId!,out var plot,out var estimate,out _) || !(contactTarget.Read(plot) is object target))
             {reason="native_visual_contact_unavailable";return false;}
             setOrderValue.Invoke(order,new[]{identify,target,Position(estimate!)});
-            identification[command.ActorId]=(order!,target);
         }
         else if (command.SettingId=="jam-point")
         {
-            if (!StartPointJam(command.ActorId,actor,Position(command.Waypoints![0]))) {reason="native_jammer_unavailable";return false;}
+            if (!StartPointJam(actor,Position(command.Waypoints![0]))) {reason="native_jammer_unavailable";return false;}
         }
         else if (command.SettingId=="weapons")
         {

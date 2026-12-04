@@ -31,14 +31,17 @@ internal sealed class WorkshopMenu
     internal WorkshopMenu(WorkshopHost host,Action<bool> setMaster){this.host=host;this.setMaster=setMaster;}
     internal void Refresh(){shape=null;}
     internal static void CreatedCampaign(LinearCampaignView __instance)=>campaignView=new WeakReference<LinearCampaignView>(__instance);
+    private static bool CampaignBriefingOpen(LinearCampaignView campaign)=>campaign.IsLoaded&&campaign.IsVisible&&
+        campaign.DataContext is LinearCampaignMapViewModel {IsMissionBriefingVisible:true};
     internal void Tick(double now,bool inEncyclopedia){
         if(now<nextCheck)return;nextCheck=now+.2;
         var old=state;state=host.State;
         if(state?["master"]?.Value<bool>() is bool master)setMaster(master);
         if(inEncyclopedia)return;
         var current=MenuSystemViewModel.InstanceExists(false)?MenuSystemViewModel.Instance.CurrentWindow as UserControl:null;
-        if(!InMission&&current is BlankMenuView&&campaignView!=null&&campaignView.TryGetTarget(out var campaign)&&campaign.IsLoaded&&campaign.IsVisible)current=campaign;
-        if(current is not (MainMenuView or PauseMenuView or MissionBriefView or ScenarioMenuView or CampaignMenuView or CampaignView or LinearCampaignView or InstantActionView or TutorialMenuView))current=null;
+        if(!InMission&&current is BlankMenuView&&campaignView!=null&&campaignView.TryGetTarget(out var campaign)&&CampaignBriefingOpen(campaign))current=campaign;
+        if(current is not (MainMenuView or ScenarioMenuView or MissionBriefView or PauseMenuView) &&
+            !(current is LinearCampaignView linear && CampaignBriefingOpen(linear)))current=null;
         if(!ReferenceEquals(current,window)){Detach();window=current;}
         if(window==null)return;
         if(setup!=null){setup.Tick();return;}
@@ -59,7 +62,7 @@ internal sealed class WorkshopMenu
     private void Open(string page){
         if(state?["port"]?.Value<int>() is not int port)return;
         // The mission scripting runtime owns a network-isolated Chromium process, including at briefing.
-        if(InMission||window is PauseMenuView or MissionBriefView){host.OpenBrowser(page);return;}
+        if(InMission||window is MissionBriefView){host.OpenBrowser(page);return;}
         failedPage=null;
         var viewport=new Border();
         var body=new StackPanel{Margin=new Thickness(4)};body.Children.Add(viewport);
@@ -110,13 +113,18 @@ internal sealed class WorkshopMenu
         }else{
             frame=panel;
             var launcher=Button(panel,"",()=>{expanded=true;shape=null;host.Send(new{action="status"});});
-            Bind(()=>launcher.Content=Enabled?"Commander ON":"Commander OFF");
+            var on=new TextBlock();
+            on.Inlines.Add(new Run("Commander "));
+            on.Inlines.Add(new Run("ON"){FontWeight=FontWeights.Bold});
+            Bind(()=>launcher.Content=Enabled?on:"Commander OFF");
         }
         frame.HorizontalAlignment=HorizontalAlignment.Right;frame.VerticalAlignment=VerticalAlignment.Top;
-        frame.Margin=new Thickness(12);frame.Width=expanded?320:150;Attach(frame,100);
+        // Clear the 44x44 top-right close button (Margin 28) on the linear campaign modal briefing overlay.
+        frame.Margin=window is LinearCampaignView?new Thickness(12,28,84,12):new Thickness(12);
+        frame.Width=expanded?320:150;Attach(frame,100);
         if(!expanded)return;
         // Read a fresh receipt before enabling a control; opening this panel never writes a preference.
-        bool OutsideMission()=>!InMission&&window is not (MissionBriefView or PauseMenuView);
+        bool OutsideMission()=>!InMission&&window is not MissionBriefView;
         Check(panel,"Enable Commander",()=>Enabled,()=>state!=null&&(!Enabled||OutsideMission()),v=>{
             if(v||OutsideMission())host.Send(new{action="master",enabled=v,path=MissionPath});
         });
