@@ -4,9 +4,9 @@ import {mkdtemp,mkdir,open,readFile,readdir,rename,rm,stat,writeFile} from 'node
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import { gzipSync, strToU8, zipSync } from 'fflate';
-import { indexTrace, original, promptPlacementAt, snapshotPlot, at, nearest, logEntries, replayOpening } from '../shared/replay.ts';
+import { indexTrace, indexTaskRoles, original, promptPlacementAt, snapshotPlot, at, nearest, logEntries, replayOpening, replayOwnersAt, taskRoleAt } from '../shared/replay.ts';
 import { readAcmi, acmiPlot } from '../shared/acmi.ts';
-import {focusPlots} from '../shared/ownership.ts';
+import {activeCommanders,focusPlots} from '../shared/ownership.ts';
 import {compactRecording,deleteRecording,listRecordings,recordedChat} from '../host/replay-files.ts';
 import {recordedTacview,saveReplayMetadata,tacviewBytes} from '../host/tacview-replay.ts';
 import {nativeTacviewFixture} from './fixture-tacview.ts';
@@ -66,13 +66,25 @@ test('assignment messages use the unit names recorded in their own scene',async(
   assert.deepEqual(cropped.marks[0].message?.assignmentUnits,['Tarbox 3-1','unrecorded']);
 });
 
-test('replay feed roles come from recorded evidence and distinguish reused group names',async()=>{
+test('replay feed roles come from recorded evidence, stay visible before activation, and distinguish reused group names',async()=>{
   const prompt={event:'agent_prompt',thread:'Screen',text:'Report status.',simulation_s:12,data:{role:'strike'}};
+  const subPrompt={event:'agent_prompt',thread:'Wolfpack',text:'Maintain depth.',simulation_s:24,data:{role:'submarine'}};
   const assignment={event:'agent_tool',thread:'Theater',text:'assign_task_group',simulation_s:18,data:{name:'Screen',active:true,role:'fleet'}};
-  const rows=[{...prompt,thread:'Submarine Patrol',data:{}},prompt,
-    {...assignment,simulation_s:17,data:{...assignment.data,active:false,role:'strike'}},assignment];
+  const rows=[
+    {scene_generation:1,snapshot_sequence:1,simulation_s:0,own_units:[]},
+    {...prompt,thread:'Submarine Patrol',data:{}},prompt,
+    {...assignment,simulation_s:17,data:{...assignment.data,active:false,role:'strike'}},assignment,
+    {scene_generation:2,snapshot_sequence:2,simulation_s:0,own_units:[]},
+    {...subPrompt,simulation_s:1,thread:'Screen'},subPrompt,
+  ];
   const {marks}=await indexTrace(new Blob(rows.map(row=>JSON.stringify(row)+'\n')));
-  assert.deepEqual(marks.map(mark=>mark.taskRole),[undefined,{name:'Screen',role:'strike'},undefined,{name:'Screen',role:'fleet'}]);
+  assert.deepEqual(marks.filter(m=>m.scene===1).map(m=>m.taskRole),[undefined,{name:'Screen',role:'strike'},undefined,{name:'Screen',role:'fleet'}]);
+  const index=indexTaskRoles(marks);
+  assert.deepEqual([0,12,17,18,0].map(t=>taskRoleAt(index,1,'Screen',t)),['strike','strike','strike','fleet','strike']);
+  assert.equal(taskRoleAt(index,1,'Wolfpack',0),'submarine');
+  assert.equal(taskRoleAt(index,1,'Submarine Patrol',0),undefined);
+  assert.equal(taskRoleAt(index,2,'Screen',0),'submarine');
+  assert.equal(taskRoleAt(index,3,'Screen',0),'strike','scene clocks can restart; use the first role in file order as fallback');
 });
 
 test('replay seeks prompt placement by session, thread and submission without changing the original row',async t=>{
@@ -342,13 +354,21 @@ test('ownership follows the playhead and dims only friendly units outside the se
   const snapshots=snapshotPlot({own_units:units,contacts:[{track_id:'u'},{track_id:'f',affiliation:1}],
     own_weapons_in_flight:[{shot_id:'w',launcher_id:'b',position:{longitude_deg:1,latitude_deg:2}}]});
   const assign=(simulation_s:number,actors:string[],text='assign_group')=>({event:'agent_tool',thread:'Theater',text,simulation_s,data:{name:'Survey',actors,changed:true}});
-  const {marks,ownership}=await indexTrace(new Blob([
+  const {marks,ownership,scenes}=await indexTrace(new Blob([
     {scene_generation:1,snapshot_sequence:1,simulation_s:0,own_units:units},assign(10,['a']),
     {event:'agent_tool',text:'release_units',thread:'Survey',simulation_s:15,data:{actors:['a']}},
     {event:'commander_ownership',scene_generation:1,simulation_s:20,owners:{b:'Survey'}},assign(21,['a']),
     {scene_generation:2,snapshot_sequence:2,simulation_s:0,own_units:units},assign(5,['a'],'assign_task_group'),
+    {scene_generation:3,snapshot_sequence:3,simulation_s:0,own_units:units},
+    {event:'commander_ownership',scene_generation:4,simulation_s:0,owners:{}},
   ].map(r=>JSON.stringify(r)+'\n')));
-  const first=ownership.filter(r=>r.scene===1),ownersAt=(time:number)=>at(first,time)?.owners;
+  assert.deepEqual(scenes,[1,2,3,4]);
+  const first=ownership.filter(r=>r.scene===1),ownersAt=(time:number)=>replayOwnersAt(first,time);
+  const unknown=replayOwnersAt(ownership.filter(r=>r.scene===3),25);
+  assert.equal(activeCommanders(unknown),undefined,'rosters in other scenes do not establish inactivity in this scene');
+  assert.equal(focusPlots(snapshots,'Survey',unknown),snapshots);
+  assert.deepEqual([0,10,15,21].map(t=>[...activeCommanders(ownersAt(t))!]),
+    [['Theater'],['Theater','Survey'],['Theater'],['Theater','Survey']]);
   assert.deepEqual([10,15,21,10].map(t=>focusPlots(snapshots,'Survey',ownersAt(t)).map(p=>p.dimmed)),
     [[false,true,false,false,true],[true,true,false,false,true],[true,false,false,false,false],[false,true,false,false,true]]);
   assert.deepEqual([10,15,21,10].map(t=>focusPlots(snapshots,'Theater',ownersAt(t)).map(p=>p.dimmed)),

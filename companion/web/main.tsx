@@ -9,7 +9,7 @@ import type { Coord, Mark, Plot, PlotWaypoint, Row, SavedRecording, Trace } from
 import type {CommanderSide} from '../shared/settings.ts';
 import './style.css';
 import {ntdsGlyph,sideAffiliation,sideColors,symbolLabel} from '../shared/ntds.ts';
-import {at,colors,snapshotPlot} from '../shared/replay.ts';
+import {at,colors,replayOwnersAt,snapshotPlot} from '../shared/replay.ts';
 import {destroyedColor,snapshotWithLosses,type SnapshotLoss} from '../shared/snapshot-losses.ts';
 import {focusPlots,focusSelection,type Ownership} from '../shared/ownership.ts';
 import type {LiveState} from '../host/live.ts';
@@ -107,9 +107,11 @@ function Workspace(props:{onStop:()=>void}){
   const referencePage=()=>page()==='commanders'||page()==='catalog';
   const replayHasPicture=()=>page()!=='replays'||!!match()&&(!indexed()||counts().some(Boolean));
   const showMap=()=>mapShown()&&!referencePage()&&!showSetup()&&replayHasPicture();
-  const [marks,setMarks]=createSignal<Mark[]>([]),[thread,setThread]=createSignal(''),[liveThread,setLiveThread]=createSignal(''),[selected,setSelected]=createSignal<Mark>(),[detail,setDetail]=createSignal<Row>(),[object,setObject]=createSignal('');
+  const [marks,setMarks]=createSignal<Mark[]>([]),[replayOwnership,setReplayOwnership]=createSignal<Trace['ownership']>([]),[thread,setThread]=createSignal(''),[liveThread,setLiveThread]=createSignal(''),[selected,setSelected]=createSignal<Mark>(),[detail,setDetail]=createSignal<Row>(),[object,setObject]=createSignal('');
   const [orderRecords,setOrderRecords]=createSignal<Row[]>([]);
-  const [replayFrame,setReplayFrame]=createSignal<{rows:Plot[];playerRows?:Plot[];owners?:Ownership;snapshotTime?:number;inventory?:UnitInventory;inspection?:TrackInspection;object?:string}>({rows:[]}),[liveOwners,setLiveOwners]=createSignal<Ownership>({});
+  const sceneOwnership=createMemo(()=>replayOwnership().filter(row=>row.scene===scene()));
+  const replayOwners=createMemo(()=>replayOwnersAt(sceneOwnership(),time()));
+  const [replayFrame,setReplayFrame]=createSignal<{rows:Plot[];playerRows?:Plot[];owners?:Ownership;snapshotTime?:number;inventory?:UnitInventory;inspection?:TrackInspection;object?:string}>({rows:[]}),[liveOwners,setLiveOwners]=createSignal<Ownership>();
   const [indexed,setIndexed]=createSignal(false);
   const [logs,setLogs]=createSignal<{label:string;time:number|null}[]>([]);
   async function loadSettings(){
@@ -118,7 +120,7 @@ function Workspace(props:{onStop:()=>void}){
   }
   const [live,setLive]=createSignal<LiveState>({phase:'waiting',title:'',description:'',briefing:''}),[native,setNative]=createSignal<Row>(),[recordings,setRecordings]=createStore<SavedRecording[]>([]);
   const [opponent,setOpponent]=createSignal<LiveState>({phase:'waiting',title:'Opposing side',description:'',briefing:''}),[opponentSnapshot,setOpponentSnapshot]=createSignal<Row>();
-  const [opponentMotions,setOpponentMotions]=createSignal<Record<string,DisplayMotion>>(),[opponentOwners,setOpponentOwners]=createSignal<Ownership>({});
+  const [opponentMotions,setOpponentMotions]=createSignal<Record<string,DisplayMotion>>(),[opponentOwners,setOpponentOwners]=createSignal<Ownership>();
   const [liveLosses,setLiveLosses]=createSignal<SnapshotLoss[]>([]),[opponentLosses,setOpponentLosses]=createSignal<SnapshotLoss[]>([]);
   const [opponentChat,setOpponentChat]=createSignal<ChatLine[]>([]),[opponentEnabled,setOpponentEnabled]=createSignal<boolean>(),[opponentBrief,setOpponentBrief]=createSignal('');
   const [opponentBusy,setOpponentBusy]=createSignal(false),[opponentError,setOpponentError]=createSignal(''),[viewOpponent,setViewOpponent]=createSignal(false);
@@ -238,7 +240,7 @@ function Workspace(props:{onStop:()=>void}){
     const owners=match()?replayFrame().owners:viewOwners();
     return owners?(owners[plot.id]??'Theater'):undefined;
   }
-  function closeReplay(){if(!match())return;id++;worker?.terminate();worker=undefined;setIndexed(false);setPlaying(false);setSelected();setDetail();setCounts([0,0]);setScenes([]);setReplayMissions({});setTime(0);setEnd(0);setSource('snapshot');setObject('');map?.reset();setMatch();setRecordingGroup();}
+  function closeReplay(){if(!match())return;id++;worker?.terminate();worker=undefined;setIndexed(false);setPlaying(false);setSelected();setDetail();setCounts([0,0]);setScenes([]);setReplayMissions({});setReplayOwnership([]);setTime(0);setEnd(0);setSource('snapshot');setObject('');map?.reset();setMatch();setRecordingGroup();}
   function navigate(next:Page){if(page()===next)return;setNotice('');if(next==='live')closeReplay();if(next==='replays')void updateRecordings();else setPlaying(false);setPage(next);}
   function seek(){if(indexed())worker?.postMessage({type:'seek',id:++id,source:source(),scene:scene(),time:time(),object:object()});}
   createEffect(seek);
@@ -269,14 +271,14 @@ function Workspace(props:{onStop:()=>void}){
     if(!match()){setObject('');if(page()==='live')setMapFull(false);}
   }
   function liveState(state:LiveState){
-    if(state.session!==live().session){playerHistory.reset();clearLivePicture();setLiveThread('');setLiveOwners({});setChat([]);}
+    if(state.session!==live().session){playerHistory.reset();clearLivePicture();setLiveThread('');setLiveOwners();setChat([]);}
     if(state.phase!=='disconnected'||state.reconnect!==live().reconnect||state.error!==live().error)setReconnectError('');
     setStreamIssue('');setLive(state);
     if(!showSetup())setLaunchResult();
   }
   function opponentState(state:LiveState){
     const previous=opponent();
-    if(previous.session!==state.session){opponentHistory.reset();setOpponentSnapshot();setOpponentMotions();setOpponentOwners({});setOpponentChat([]);if(viewOpponent()){setLiveThread('');setObject('');}}
+    if(previous.session!==state.session){opponentHistory.reset();setOpponentSnapshot();setOpponentMotions();setOpponentOwners();setOpponentChat([]);if(viewOpponent()){setLiveThread('');setObject('');}}
     if(state.phase!=='live'&&state.phase!=='paused'){setOpponentSnapshot();setOpponentMotions();}
     if(previous.briefing&&!state.briefing){setOpponentBrief('');setEditingOpponent(false);if(viewOpponent())chooseSide(false);}
     setOpponent(state);
@@ -326,7 +328,7 @@ function Workspace(props:{onStop:()=>void}){
       setIndexed(false);setPlaying(false);setAttachingTacview(false);setFindingTacview(m.capture===true);
       // Collapsing the range would clamp the slider even when the resumed time hasn't changed.
       if(resumeAt===undefined){setSpeed(1);setStart(0);setEnd(0);}
-      setSelected();setDetail();setObject('');setMarks([]);setLogs([]);setReplayFrame({rows:[]});setReplayClocks({});setReplayMissions({});setTacviewClock();setCounts([0,0]);setScenes([]);setTime(resumeAt??0);setThread('');setMatch(m);setRecordingGroup(group);setReplaySide(side??'player');map?.reset();setNotice('Opening recording…');
+      setSelected();setDetail();setObject('');setMarks([]);setReplayOwnership([]);setLogs([]);setReplayFrame({rows:[]});setReplayClocks({});setReplayMissions({});setTacviewClock();setCounts([0,0]);setScenes([]);setTime(resumeAt??0);setThread('');setMatch(m);setRecordingGroup(group);setReplaySide(side??'player');map?.reset();setNotice('Opening recording…');
     });
     next.onerror=e=>{if(worker===next)setNotice('Replay worker: '+e.message);};next.onmessage=({data:d})=>{if(worker!==next)return;if(d.type==='opened'){
       batch(()=>{
@@ -334,7 +336,7 @@ function Workspace(props:{onStop:()=>void}){
         openedAt=time;
         setScenes(d.scenes);setScene(scene);setReplayClocks(d.clocks);setReplayMissions(d.missions);setTacviewClock(d.tacviewClock);setCounts([d.snapshotCount,d.acmiCount]);setSource(source);setReplaySide(d.side);
         if(!d.snapshotCount&&!d.acmiCount)setMapFull(false);
-        setMarks(d.marks);setLogs(d.logs);setStart(Number.isFinite(start)?start:0);setTime(time);setEnd(d.end);
+        setMarks(d.marks);setReplayOwnership(d.ownership);setLogs(d.logs);setStart(Number.isFinite(start)?start:0);setTime(time);setEnd(d.end);
         setNotice([d.skipped?`Skipped ${d.skipped} unreadable rows.`:'',d.warning].filter(Boolean).join(' '));setIndexed(true);
       });
     }else if(d.type==='tacview-loaded'){
@@ -356,7 +358,7 @@ function Workspace(props:{onStop:()=>void}){
       void saveMatch(saved).catch(()=>{if(worker===next)setNotice('Tacview is open; browser storage could not retain the imported file.');});
        setTacviewClock(d.tacviewClock);setCounts([counts()[0],d.acmiCount]);setStart(Math.min(start(),d.start));setEnd(Math.max(end(),d.end));setSource('tacview');setObject('');setAttachingTacview(false);setFindingTacview(false);setNotice('');
     }else if(d.type==='attach-error'){setAttachingTacview(false);setNotice(d.message);
-    }else if(d.type==='frame'&&id===d.id)setReplayFrame(d);else if(d.type==='detail'&&selected()?.offset===d.offset)batch(()=>{setDetail(d.row);setOrderRecords(d.updates);});else if(d.type==='error')setNotice(d.message);};
+    }else if(d.type==='frame'&&id===d.id)setReplayFrame({...d,owners:replayOwners()});else if(d.type==='detail'&&selected()?.offset===d.offset)batch(()=>{setDetail(d.row);setOrderRecords(d.updates);});else if(d.type==='error')setNotice(d.message);};
     next.postMessage({type:'open',trace:m.trace,acmi,logs:m.logs,capture:m.capture?m.id:undefined,tacviewCaptures,resumeAt,side});
   }
   function openRecording(group:SavedRecording,capture=group.player??group.opponent,resumeAt?:number){
@@ -474,11 +476,11 @@ function Workspace(props:{onStop:()=>void}){
          </Show>
         </Show></Show>
       </div>}>
-           {session=><LiveChat session={session} opposing={viewOpponent()} enabled={(viewOpponent()?opponentEnabled()===true&&!opponentBusy():playEnabled()===true&&!savingPlay())&&!streamDown()} lines={viewOpponent()?opponentChat():chat()} thread={liveThread()} onThread={setLiveThread} actorNames={liveActorNames()} timeLabel={liveTime}/>}
+           {session=><LiveChat session={session} opposing={viewOpponent()} enabled={(viewOpponent()?opponentEnabled()===true&&!opponentBusy():playEnabled()===true&&!savingPlay())&&!streamDown()} lines={viewOpponent()?opponentChat():chat()} owners={viewOwners()} thread={liveThread()} onThread={setLiveThread} actorNames={liveActorNames()} timeLabel={liveTime}/>}
      </Show>
         </>}>{development&&<LiveSetup playerControl={playerControl()} cinemaControl={cinemaControl()} snapshotsControl={snapshotsControl()} optionError={playError()||filmError()||snapshotsError()} canLaunch={canLaunchGame()&&chooseBeforeGame()} busy={launching()||savingPlay()||savingFilm()||savingSnapshots()||playEnabled()===undefined||!film()} inGame={!chooseBeforeGame()} launch={scenarioLaunch()} feedback={launchResult()} onLaunch={(s,against)=>{setBrowsingScenarios(false);void launchGame(s,against);}}/>}</Show>
     </Show>
-      <Show when={page()==='replays'&&match()}><ReplayFeed title={match()!.capture?match()!.title:replayMission()?.title??match()!.title} briefing={replayMission()} marks={marks()} time={time()} scene={scene()} multiScene={scenes().length>1} thread={thread()} timeLabel={replayTime}
+      <Show when={page()==='replays'&&match()}><ReplayFeed title={match()!.capture?match()!.title:replayMission()?.title??match()!.title} briefing={replayMission()} marks={marks()} owners={replayOwners()} time={time()} scene={scene()} multiScene={scenes().length>1} thread={thread()} timeLabel={replayTime}
         opposing={replaySide()==='opponent'} sideTabs={match()?.capture||match()?.trace?<SideTabs opposing={replaySide()==='opponent'} onChoose={recordingGroup()?.player&&recordingGroup()?.opponent?switchRecordingSide:undefined}/>:undefined}
       onThread={name=>{inspect();setThread(name);}} selected={selected()} detail={detail()} orderRecords={orderRecords()} onExpand={inspect}
        onBack={()=>{closeReplay();setNotice('');void updateRecordings();}} notice={notice()} logs={logs()} canAttach={indexed()&&counts()[1]===0&&!attachingTacview()&&!findingTacview()}

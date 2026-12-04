@@ -1,6 +1,6 @@
 // Recorded data is never a source of live agent knowledge. Keep archive formats at this boundary.
 import {ownedDomain,reportedDomain,sideAffiliation,sideColors,snapshotAffiliation,weaponDomain,type Domain,type Affiliation} from './ntds.ts';
-import type {CommanderSide} from './settings.ts';
+import type {CommanderSide,TaskRole} from './settings.ts';
 import {addressTitle,chatMessage,feedTaskRole,peerMessageKey,promptAddress,promptKey,replyAddress,sentMessageAddress,structuredPrompt,type ChatAddress,type ChatMessage,type FeedTaskRole,type PromptPlacement} from './chat.ts';
 import {activityCounts,orderAction,orderSummary,orderTitle,receiptLabel,toolTitle,type ActivityCount} from './feed-display.ts';
 import {ownershipUpdate,type Ownership} from './ownership.ts';
@@ -170,7 +170,7 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
       if(row.event==='commander_ownership')authoritative=true;
       if(!authoritative||row.event==='commander_ownership'){
         const next=ownershipUpdate(owners,row);
-        if(next){owners=next;ownership.push({time,scene,owners});}
+        if(next){owners=next;ownership.push({time,scene,owners});if(scene!==0)scenes.add(scene);}
       }
       if(row.event==='commander_ownership'||row.event==='cinematic_director')continue; // Spectator diagnostics do not belong in the commander feed.
       const text=typeof row.text==='string'&&['agent_prompt','agent_reply','agent_failure','agent_status'].includes(kind)?row.text:undefined;
@@ -257,6 +257,31 @@ export function at<T extends {time:number}>(rows: T[], t: number): T | undefined
   while (lo<hi) { const mid=(lo+hi)>>>1; if (rows[mid].time<=t) lo=mid+1; else hi=mid; }
   return rows[lo-1];
 }
+/** Within a scene the roles follow simulation time; across scenes only file offsets are chronological. */
+export function indexTaskRoles(marks:readonly Mark[]){
+  const byScene=new Map<number,Map<string,{time:number;role:TaskRole}[]>>();
+  const first=new Map<string,{offset:number;role:TaskRole}>();
+  for(const {taskRole,time,scene,offset} of marks){
+    if(!taskRole)continue;
+    const {name,role}=taskRole,earliest=first.get(name);
+    if(!earliest||offset<earliest.offset)first.set(name,{offset,role});
+    let groups=byScene.get(scene);
+    if(!groups){groups=new Map();byScene.set(scene,groups);}
+    const prior=groups.get(name);
+    if(!prior)groups.set(name,[{time,role}]);
+    else if(prior.at(-1)?.role!==role)prior.push({time,role});
+  }
+  return {byScene,first};
+}
+export function taskRoleAt(index:ReturnType<typeof indexTaskRoles>,scene:number,name:string,time:number):TaskRole|undefined{
+  const history=index.byScene.get(scene)?.get(name);
+  if(history?.length)return (at(history,time)??history[0]).role;
+  return index.first.get(name)?.role;
+}
+export function replayOwnersAt(sceneOwnership:Trace['ownership'],time:number):Ownership|undefined{
+  return sceneOwnership.length?(at(sceneOwnership,time)?.owners??emptyRoster):undefined;
+}
+const emptyRoster:Ownership=Object.freeze({});
 export function nearest<T extends {time:number}>(rows:T[],time:number):T|undefined{
   let lo=0,hi=rows.length;
   while(lo<hi){const mid=(lo+hi)>>>1;if(rows[mid].time<time)lo=mid+1;else hi=mid;}
