@@ -120,8 +120,9 @@ test('Theater groups wide ESM tracks with null age and track_state 0/2 without g
     return events.pending(c,()=>false,true).immediate;
   };
   const first=step(10,[esm('e1',2)]);assert.ok(events.theaterDigest.shouldWake(first));events.theaterDigest.delivered(first,10);
-  const second=step(20,[esm('e1',2,2),esm('e2',2.2)]);assert.ok(events.theaterDigest.shouldWake(second));events.theaterDigest.delivered(second,20);
-  // Roster update (e.g. assigning a launching aircraft) and dormant ghost tracks do not reset or inflate counts.
+  // Delegated task-group sectors establish after one delivered turn; roster updates and dormant ghosts stay suppressed.
+  const second=step(20,[esm('e1',2,2),esm('e2',2.2)]);
+  assert.equal(events.theaterDigest.shouldWake(second),false,'delegated ESM sector suppresses after one delivered turn');
   events.setOwners({'cap-1':'Screen','cap-2':'Screen','cap-3':'Screen'});
   const third=step(30,[esm('e1',2,2),esm('e2',2.2,2),esm('e3',2.4)]);
   assert.equal(events.theaterDigest.shouldWake(third),false,'ESM churn stays grouped across ownership changes and dormant ghosts');
@@ -136,12 +137,10 @@ test('Theater groups wide ESM tracks with null age and track_state 0/2 without g
   assert.equal(events.theaterDigest.shouldWake(step(60,[shared])),true,'a fresh report carried by the shared plot alone does not date this fix');
 
   events.theaterDigest.clear();
-  for(const [at,id] of [[70,'undated-1'],[80,'undated-2']] as const)
-    events.theaterDigest.delivered(step(at,[esm(id,2,2)]),at);
+  events.theaterDigest.delivered(step(70,[esm('undated-1',2,2)]),70);
   assert.equal(events.theaterDigest.shouldWake(step(90,[esm('fresh',2)])),true,'undated retained ellipses cannot establish the history that suppresses a fresh notice');
 
-  for(const [at,id] of [[100,'loose-1'],[110,'loose-2']] as const)
-    events.theaterDigest.delivered(step(at,[{...esm(id,2,1),age_sim_s:90,uncertainty_ellipse:{semi_major_nmi:1}}]),at);
+  events.theaterDigest.delivered(step(100,[{...esm('loose-1',2,1),age_sim_s:90,uncertainty_ellipse:{semi_major_nmi:1}}]),100);
   const tight={...esm('dated-position',2,1),age_sim_s:1,uncertainty_ellipse:{semi_major_nmi:1}};
   assert.equal(events.theaterDigest.shouldWake(step(120,[tight])),true,'a fresh detection does not turn a stale position into a tight fix');
 });
@@ -215,29 +214,29 @@ test('Theater groups comparable air and surface notices after two delivered turn
   const air=(id:string,lon=1,aff=0,ident=1,label?:string,err=.1)=>({...contact(id,lon,aff,ident),age_sim_s:1,uncertainty_radius_nmi:err,
     ...(label?{classification:{label}}:{})});
   const first=batch(1,[air('one'),air('two')]);assert.ok(e.theaterDigest.shouldWake(first));e.theaterDigest.delivered(first,1);
-  const second=batch(8,[air('three')]);assert.ok(e.theaterDigest.shouldWake(second));e.theaterDigest.delivered(second,8);
-  const third=batch(18,[air('four')]);assert.equal(e.theaterDigest.shouldWake(third),false);
-  assert.equal(e.theaterDigest.shouldWake([...third,...batch(100,[air('five')])]),false,'short churn window stays suppressed');
-  assert.ok(e.theaterDigest.shouldWake([...third,...batch(200,[air('six')])]),'sustained churn reopens after 180s');
+  const second=batch(8,[air('one'),air('two'),air('three')]);assert.ok(e.theaterDigest.shouldWake(second));e.theaterDigest.delivered(second,8);
+  const third=batch(18,[air('one'),air('two'),air('three'),air('four')]);assert.equal(e.theaterDigest.shouldWake(third),false);
+  assert.equal(e.theaterDigest.shouldWake([...third,...batch(100,[air('one'),air('two'),air('five')])]),false,'short churn window stays suppressed');
+  assert.ok(e.theaterDigest.shouldWake([...third,...batch(200,[air('one'),air('two'),air('six')])]),'sustained churn reopens after 180s');
   assert.ok(e.theaterDigest.shouldWake(batch(35,[air('near',.1)])),'close contact within 20 nmi wakes immediately');
-  assert.ok(e.theaterDigest.shouldWake(batch(320,[air('later')])),'retention expires after 300s');
+  assert.ok(e.theaterDigest.shouldWake(batch(320,[air('later-1'),air('later-2')])),'retention expires after 300s');
 
   // Hostile identified air tracks cover subsequent unknown/detected blips in the same sector.
   const e2=new MissionEvents();e2.observe(s,true);
   const b2=(at:number,entries:Row[])=>{const c=e2.cursor;e2.observe({...s,simulation_s:at,contacts:entries},true);return e2.pending(c,()=>true,true).immediate;};
-  const h1=b2(1,[air('f1',2,3,3,'FRS.1',35)]);assert.ok(e2.theaterDigest.shouldWake(h1));e2.theaterDigest.delivered(h1,1);
-  const h2=b2(10,[air('f2',2.05,3,3,'FRS.1',35)]);assert.ok(e2.theaterDigest.shouldWake(h2));e2.theaterDigest.delivered(h2,10);
-  assert.equal(e2.theaterDigest.shouldWake(b2(20,[air('u1',2.02,0,1,undefined,35)])),false,'wide ESM unknown blip covered by heard FRS.1');
-  assert.equal(e2.theaterDigest.shouldWake(b2(25,[air('f3',2.03,3,3,'FRS.1',35)])),false,'wide ESM FRS.1 churn suppressed');
-  assert.ok(e2.theaterDigest.shouldWake(b2(30,[air('f4',2.03,3,3,'FRS.1',.1)])),'tight fix upgrade still wakes Theater');
+  const h1=b2(1,[air('f1',1,3,3,'FRS.1',35)]);assert.ok(e2.theaterDigest.shouldWake(h1));e2.theaterDigest.delivered(h1,1);
+  const h2=b2(10,[air('f2',1.05,3,3,'FRS.1',35)]);assert.ok(e2.theaterDigest.shouldWake(h2));e2.theaterDigest.delivered(h2,10);
+  assert.equal(e2.theaterDigest.shouldWake(b2(20,[air('u1',1.02,0,1,undefined,35)])),false,'wide ESM unknown blip covered by heard FRS.1');
+  assert.equal(e2.theaterDigest.shouldWake(b2(25,[air('f3',1.03,3,3,'FRS.1',35)])),false,'wide ESM FRS.1 churn suppressed');
+  assert.ok(e2.theaterDigest.shouldWake(b2(30,[air('f4',1.03,3,3,'FRS.1',.1)])),'tight fix upgrade still wakes Theater');
 
   // Surface contacts are also grouped, while a new class label (e.g. Invincible near Type 42) wakes immediately.
-  const surf=(id:string,lon=2,aff=3,ident=3,label='Type 42',err=.5)=>({...contact(id,lon,aff,ident),age_sim_s:1,uncertainty_radius_nmi:err,
+  const surf=(id:string,lon=1,aff=3,ident=3,label='Type 42',err=.5)=>({...contact(id,lon,aff,ident),age_sim_s:1,uncertainty_radius_nmi:err,
     details:{identification:ident,track_state:1,reported_type:'surface'},classification:{label}});
   const s1=b2(40,[surf('s1')]);assert.ok(e2.theaterDigest.shouldWake(s1));e2.theaterDigest.delivered(s1,40);
   const s2=b2(50,[surf('s2')]);assert.ok(e2.theaterDigest.shouldWake(s2));e2.theaterDigest.delivered(s2,50);
   assert.equal(e2.theaterDigest.shouldWake(b2(60,[surf('s3')])),false,'repeat distant surface contact suppressed');
-  assert.ok(e2.theaterDigest.shouldWake(b2(65,[surf('s4',2,3,3,'Invincible')])), 'distinct surface class wakes immediately');
+  assert.ok(e2.theaterDigest.shouldWake(b2(65,[surf('s4',1,3,3,'Invincible')])), 'distinct surface class wakes immediately');
 
   // Missile salvo churn suppresses after one wake in the same engagement zone when units there are delegated.
   const e3=new MissionEvents(),s3={session_id:'link',scene_generation:1,simulation_s:0,contacts:[],own_units:[unit('striker',2)]};
@@ -275,7 +274,7 @@ test('missiles do not wake aircraft via visual detection or guns; deck-spotting 
 test('distant wide fixes group only against fresh evidence using the same reference unit',()=>{
   const digest=new TheaterContactDigest();
   const notice=(at:number,anchor:string,age:number)=>{
-    const c={...contact(`contact-${at}`,2),age_sim_s:age,uncertainty_ellipse:{semi_major_nmi:35}};
+    const c={...contact(`contact-${at}`,1,3),age_sim_s:age,uncertainty_ellipse:{semi_major_nmi:35}};
     const e={kind:'contact_new',simulation_s:at,track_id:c.track_id};
     digest.capture(e,c,{own_units:[unit(anchor,0)],contacts:[c]},{});
     return [e];
@@ -352,15 +351,15 @@ test('a gap cannot establish a range crossing between the two recorded fixes',()
   assert.equal(wake.change,'newly_relevant');assert.equal(wake.snapshot_sequence,16);
 });
 
-test('Theater can group repeats after delegating its entire roster',()=>{
+test('Theater groups repeats after one turn when its entire roster is delegated',()=>{
   const events=new MissionEvents(),s={session_id:'link',scene_generation:1,simulation_s:0,own_units:[unit('own',0)],contacts:[]};
   events.setOwners({own:'Transit'});events.observe(s,true);
   for(let t=1;t<=3;t++){
     const cursor=events.cursor;
-    events.observe({...s,simulation_s:t,contacts:[{...contact('air'+t,1),age_sim_s:1,uncertainty_radius_nmi:.1}]},true);
+    events.observe({...s,simulation_s:t,contacts:[{...contact('air'+t,1,3),age_sim_s:1,uncertainty_radius_nmi:.1}]},true);
     const batch=events.pending(cursor,()=>false,true).immediate;
-    assert.equal(events.theaterDigest.shouldWake(batch),t<=2);
-    if(t<=2)events.theaterDigest.delivered(batch,t);
+    assert.equal(events.theaterDigest.shouldWake(batch),t===1);
+    if(t===1)events.theaterDigest.delivered(batch,t);
   }
 });
 
@@ -399,35 +398,101 @@ test('Theater suppresses unidentified distant air churn across count ticks, alti
     const c=events.cursor;events.observe({...base,simulation_s:at,own_units,contacts},true);
     return events.pending(c,()=>true,true).immediate;
   };
-  const t1=step(10,[blip('a1',2),blip('a2',2.05)]);assert.ok(events.theaterDigest.shouldWake(t1));events.theaterDigest.delivered(t1,10);
-  const t2=step(20,[blip('a1',2),blip('a2',2.05),blip('a3',2.1)]);assert.ok(events.theaterDigest.shouldWake(t2));events.theaterDigest.delivered(t2,20);
+  const t1=step(10,[blip('a1',1),blip('a2',1.05)]);assert.ok(events.theaterDigest.shouldWake(t1));events.theaterDigest.delivered(t1,10);
+  const t2=step(20,[blip('a1',1),blip('a2',1.05),blip('a3',1.1)]);assert.ok(events.theaterDigest.shouldWake(t2));events.theaterDigest.delivered(t2,20);
   // Count tick 3 -> 4 (< 2*3), altitude band shift (high -> low), 20 nmi CAP offset, coasting ellipse, and closer recovering bomber stay suppressed.
-  assert.equal(events.theaterDigest.shouldWake(step(30,[blip('a1',2),blip('a2',2.05),blip('a3',2.1),blip('a4',2.33,300)])),false,
+  assert.equal(events.theaterDigest.shouldWake(step(30,[blip('a1',1),blip('a2',1.05),blip('a3',1.1),blip('a4',1.33,300)])),false,
     'incremental count tick, altitude shift, and CAP-width offset for unknown distant aircraft stay suppressed');
-  assert.equal(events.theaterDigest.shouldWake(step(40,[blip('a5',2.05,30000,0,1,2,38,6)])),false,
+  assert.equal(events.theaterDigest.shouldWake(step(40,[blip('a5',1.05,30000,0,1,2,38,6)])),false,
     'coasting wide ellipse with fresh age matches established sector without waking');
-  assert.equal(events.theaterDigest.shouldWake(step(50,[blip('a6',2.1,5000)],[recon,rtbAt(1)])),false,
+  assert.equal(events.theaterDigest.shouldWake(step(50,[blip('a1',1),blip('a6',1.1,5000)],[recon,rtbAt(0.5)])),false,
     'recovering Theater aircraft flying closer does not flip the distant anchor');
-  const returning={...rtbAt(1),tactical_state:{native_actions:[]},platform_controls:{activity:'BingoFuel'}};
-  assert.equal(events.theaterDigest.shouldWake(step(52,[blip('bingo',2.1)],[recon,returning])),false,
+  const returning={...rtbAt(0.5),tactical_state:{native_actions:[]},platform_controls:{activity:'BingoFuel'}};
+  assert.equal(events.theaterDigest.shouldWake(step(52,[blip('a1',1),blip('bingo',1.1)],[recon,returning])),false,
     'reported recovery activity is sufficient when cancel_rtb is unavailable');
   // Close contact within 20 nmi of even a recovering aircraft still wakes immediately.
-  assert.ok(events.theaterDigest.shouldWake(step(55,[blip('close',1.1,5000)],[recon,rtbAt(1)])),
+  assert.ok(events.theaterDigest.shouldWake(step(55,[blip('close',0.6,5000)],[recon,rtbAt(0.5)])),
     'contact within 20 nmi of a recovering Theater unit still wakes immediately');
   // Doubling count (3 -> 6) wakes immediately.
-  assert.ok(events.theaterDigest.shouldWake(step(60,Array.from({length:6},(_,i)=>blip(`double-${i}`,2+i*.02)))),
+  assert.ok(events.theaterDigest.shouldWake(step(60,Array.from({length:6},(_,i)=>blip(`double-${i}`,1+i*.02)))),
     'doubling simultaneous count wakes Theater');
   // Reopen at 200s carries forward established suppression past the 300s expiry of t1/t2.
-  const reopen=[...step(70,[blip('r1',2)]),...step(260,[blip('r2',2)])];
+  const reopen=[...step(70,[blip('a1',1),blip('r1',1.02)]),...step(260,[blip('a1',1),blip('r2',1.02)])];
   assert.ok(events.theaterDigest.shouldWake(reopen));
   events.theaterDigest.delivered(reopen,260);
-  assert.equal(events.theaterDigest.shouldWake(step(330,[blip('r3',2)])),false,
+  assert.equal(events.theaterDigest.shouldWake(step(330,[blip('a1',1),blip('r3',1.02)])),false,
     'established suppression carries across a 180s reopen turn after initial turns age out');
   // Identified hostile aircraft changing altitude band still wakes.
-  const h1=step(400,[blip('h1',2,30000,3,3)]);events.theaterDigest.delivered(h1,400);
-  const h2=step(410,[blip('h2',2,30000,3,3)]);events.theaterDigest.delivered(h2,410);
-  assert.ok(events.theaterDigest.shouldWake(step(420,[blip('h3',2,500,3,3)])),'hostile identified air contact dropping low still wakes');
-  assert.equal(events.theaterDigest.shouldWake(step(701,[blip('h4',2,30000,3,3)])),false,
+  const h1=step(400,[blip('h1',1,30000,3,3)]);events.theaterDigest.delivered(h1,400);
+  const h2=step(410,[blip('h2',1,30000,3,3)]);events.theaterDigest.delivered(h2,410);
+  assert.ok(events.theaterDigest.shouldWake(step(420,[blip('h3',1,500,3,3)])),'hostile identified air contact dropping low still wakes');
+  assert.equal(events.theaterDigest.shouldWake(step(701,[blip('h4',1,30000,3,3)])),false,
     'the second independent delivery establishes the sector until that observation expires');
-  assert.ok(events.theaterDigest.shouldWake(step(711,[blip('h5',2,30000,3,3)])),'fresh evidence expires after 300 seconds');
+  assert.ok(events.theaterDigest.shouldWake(step(711,[blip('h5',1,30000,3,3)])),'fresh evidence expires after 300 seconds');
+});
+
+test('Theater filters single unknown air blips, digests close task-group fights, calms far-field contacts, and settles non-urgent contact notices',()=>{
+  const events=new MissionEvents();
+  const ship=stocked('ship',25),recon={...unit('recon',2),kind:3};
+  events.setOwners({ship:'Screen'});
+  const base={session_id:'link',scene_generation:1,simulation_s:0,snapshot_sequence:1,own_units:[ship,recon],contacts:[]};
+  events.observe(base,true);
+  let seq=1;
+  const step=(at:number,contacts:Row[])=>{
+    const c=events.cursor;
+    events.observe({...base,simulation_s:at,snapshot_sequence:++seq,contacts},true);
+    return events.pending(c,id=>id==='recon',true).immediate;
+  };
+  const air=(id:string,lon:number,aff=0,ident=1,label?:string)=>({...contact(id,lon,aff,ident),age_sim_s:1,uncertainty_radius_nmi:.1,
+    ...(label?{classification:{label}}:{})});
+
+  // Rule 3: single distant unknown aircraft is deferred; hostile/surface/sub or a 2-aircraft cluster wakes.
+  const soloUnknown=step(10,[air('u1',1,0,1)]);
+  assert.equal(events.theaterDigest.shouldWake(soloUnknown),false,'single unknown air blip >20 nmi from Theater unit stays deferred');
+  const pairUnknown=step(12,[air('u1',1,0,1),air('u2',1.02,0,1)]);
+  assert.equal(events.theaterDigest.shouldWake(pairUnknown),true,'2-aircraft unknown cluster wakes Theater');
+  assert.equal(events.theaterDigest.settleSince(pairUnknown),12,'non-urgent contact cluster is eligible for settle coalescing');
+
+  const sub=step(15,[{...contact('sub-1',1,0,1),age_sim_s:1,details:{identification:1,track_state:1,reported_type:'submarine'}}]);
+  assert.equal(events.theaterDigest.shouldWake(sub),true,'unknown submarine wakes Theater');
+  assert.equal(events.theaterDigest.settleSince(sub),undefined,'submarine wakes immediately without settling');
+
+  const nearRecon=step(18,[air('near-recon',2.1,0,1)]);
+  assert.equal(events.theaterDigest.shouldWake(nearRecon),true,'unknown air within 20 nmi of Theater-owned unit wakes');
+  assert.equal(events.theaterDigest.settleSince(nearRecon),undefined,'threat within 20 nmi of Theater-owned unit bypasses settle');
+
+  const theaterMissile=step(20,[{...contact('m-theater',2.5,3,3),age_sim_s:1,uncertainty_radius_nmi:.1,
+    details:{identification:3,track_state:1,reported_type:'missile'}}]);
+  assert.equal(events.theaterDigest.shouldWake(theaterMissile),true,'missile approaching Theater-owned unit wakes');
+  assert.equal(events.theaterDigest.settleSince(theaterMissile),undefined,'missile anchored to Theater-owned unit bypasses settle');
+
+  // Rule 1 + Rule 4: close-in fight around delegated Screen (<=20 nmi from ship, >100 nmi from recon) anchors to Screen and suppresses after 1 wake.
+  const raid1=step(30,[air('raid-1',0.15,3,3,'GR.3')]);
+  assert.equal(events.theaterDigest.shouldWake(raid1),true,'first hostile contact in Screen fight wakes Theater once');
+  assert.equal(events.theaterDigest.settleSince(raid1),30,'delegated task-group contact stays inside settle window');
+  events.theaterDigest.delivered(raid1,30);
+  const raid2=step(40,[air('raid-1',0.15,3,3,'GR.3'),air('raid-2',0.12,3,3,'GR.3')]);
+  assert.equal(events.theaterDigest.shouldWake(raid2),false,'close-in follow-up inside delegated task group fight does not re-wake Theater');
+  const oppositeAxis=step(45,[air('raid-1',0.15,3,3,'GR.3'),air('north-1',0,3,3,'A-4Q')].map(c=>c.track_id==='north-1'?{...c,position_estimate:{latitude_deg:0.15,longitude_deg:0}}:c));
+  assert.equal(events.theaterDigest.shouldWake(oppositeAxis),true,'new threat axis (>45 deg) still wakes Theater');
+
+  // Rule 4: far-field contacts (>100 nmi from all own units) establish after 1 turn and stay quiet past 300s (until 600s reopen / 900s retention).
+  const far1=step(100,[air('far-1',4.5,3,3,'FRS.1')]);
+  assert.equal(events.theaterDigest.shouldWake(far1),true);
+  events.theaterDigest.delivered(far1,100);
+  assert.equal(events.theaterDigest.shouldWake(step(200,[air('far-2',4.55,3,3,'FRS.1')])),false,'far-field sector suppresses after 1 turn');
+  assert.equal(events.theaterDigest.shouldWake(step(500,[air('far-3',4.52,3,3,'FRS.1')])),false,'far-field retention extends past 300s');
+  assert.equal(events.theaterDigest.shouldWake(step(520,[air('far-close',4.2,3,3,'FRS.1')])),true,'far-field contact closing >=10 nmi wakes immediately');
+  assert.equal(events.theaterDigest.shouldWake(step(1010,[air('far-4',4.52,3,3,'FRS.1')])),true,'far-field retention expires after 900s');
+
+  // When two task groups both cover the same contact, anchor to the nearest engaged group regardless of registration order.
+  const digest=new TheaterContactDigest();
+  const farGroup={...unit('strike',1),kind:3},nearGroup=unit('escort',0.1);
+  const c1=air('shared-1',0.12,3,3,'GR.3'),c2=air('shared-2',0.13,3,3,'GR.3');
+  const e1={kind:'contact_new',simulation_s:10,track_id:c1.track_id};
+  digest.capture(e1,c1,{own_units:[farGroup,nearGroup],contacts:[c1]},{strike:'Strike',escort:'Screen'},['Strike','Screen']);
+  digest.delivered([e1],10);
+  const e2={kind:'contact_new',simulation_s:20,track_id:c2.track_id};
+  digest.capture(e2,c2,{own_units:[farGroup,nearGroup],contacts:[c1,c2]},{strike:'Strike',escort:'Screen'},['Screen','Strike']);
+  assert.equal(digest.shouldWake([e2]),false,'nearest bubble owner keeps the sector anchor stable across group order');
 });

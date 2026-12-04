@@ -15,7 +15,7 @@ const reportUpdates=`Use the supplied picture. A baseline replaces it. Apply a d
 const activityReason=`Read observed_activity_reason alongside the unit’s activity and target.`;
 const contactIdentification=`For contacts, distinguish the current game report from history. Use contact_info when identification matters.`;
 const markingRules=`Marking rules of thumb: mark an unknown aircraft hostile if clearly fast (>500 kts) alone or moving in formation at any speed. Mark an unknown ship hostile if reporting at least 20 knots or moving in formation with a known hostile ship. No hail or class ID is required for these cues. Don't override friendly or neutral labels using these cues. Correct a contradicted mark.`;
-const referenceLookup=`Use lookup_reference for missing Sea Power platform or weapon specifications that matter. Use a game name from your reports or a reference_id.`;
+const referenceLookup=`Use lookup_reference for missing Sea Power platform or weapon specifications that matter. Use a game name from your reports or a reference_id. Batch independent read and lookup calls in parallel in one step.`;
 const replyStyle=`Lead with the request, decision, or plan change. Use plain language and name the unit involved. Add a reason, deadline, or uncertainty only if it affects what the recipient should do. If no further action is warranted, reply briefly with your decision and end the turn.`;
 const radioStyle=`Make your final reply a short radio report for the player's command staff. Keep it in character and leave tool names, payloads, and internal reasoning out of the report.`;
 

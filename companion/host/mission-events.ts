@@ -15,7 +15,7 @@ type Warning={key:string;deferredFor?:string|null};
 type LandWarningState={active:boolean;lastAt:number;lastDist:number};
 const localEvents=new Set(['own_unit_hit','own_unit_destroyed','own_aircraft_took_off','own_aircraft_landed','final_waypoint_reached','waypoint_finished_unconfirmed']);
 const routeEvents=new Set(['waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed','attack_waypoint_triggered']);
-const strategicEvents=new Set(['own_unit_destroyed','own_aircraft_took_off','own_aircraft_landed']);
+const strategicEvents=new Set(['own_unit_destroyed','own_aircraft_landed']);
 const bufferSize=128;
 const warningCooldownSimS=45;
 const landWakeMaxNmi=5;
@@ -177,6 +177,7 @@ export class MissionEvents {
         }
       }
       const destroyed=new Set(s.battlefield_events?.filter((e:Row)=>e.kind==='contact_destroyed').map((e:Row)=>e.track_id));
+      const digestCandidates:{event:MissionEvent;contact:Row}[]=[];
       for(const c of s.contacts){
         const id=c.track_id,old=tracks.get(id),affiliation=reportedAffiliation(c),identification=reportedIdentification(c);
         const last=this.lastAffiliation.get(id);this.lastAffiliation.set(id,affiliation);
@@ -190,7 +191,7 @@ export class MissionEvents {
           const event={kind:isNew?'contact_new':'contact_changed',simulation_s:at,track_id:id,affiliation,affiliation_basis:reportedAffiliationBasis(c),
             identification,label:c.classification?.label??c.details?.reported_type,reported_type:c.details?.reported_type};
           add(event,{plotWake:isNew||changed?'watched':'task-watch',plannedActors:planned.get(id)});
-          if(isNew||changed)this.theaterDigest.capture(event,c,s,this.owners);
+          if(isNew||changed)digestCandidates.push({event,contact:c});
         }
         // A first fix on a brand-new hostile track is already covered by its contact notice.
         if(!(isNew&&changed)&&usableFix(c)!==(old?usableFix(old):false))
@@ -198,6 +199,7 @@ export class MissionEvents {
       }
       const actors=new Map<string,Row>(before.own_units.map((u:Row)=>[u.actor_id,u]));
       this.bubbles.observe(s,discontinuity?new Map():tracks,actors,this.owners,affiliationChanges,(event,owner)=>add(event,{owner,taskOnly:true}));
+      for(const {event,contact} of digestCandidates)this.theaterDigest.capture(event,contact,s,this.owners,this.bubbles.ownersOf(contact.track_id));
       for(const c of s.contacts)tracks.delete(c.track_id);
       for(const [id,c] of tracks)if(usableFix(c)&&!destroyed.has(id))add({kind:'target_fix_lost',simulation_s:at,track_id:id},{plotWake:'task-watch',plannedActors:planned.get(id)});
       for(const u of s.own_units){
