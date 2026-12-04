@@ -4,6 +4,7 @@ import type {Ownership} from '../shared/ownership.ts';
 import {ContactBubbles,retainContactEvidence} from './contact-wakes.ts';
 import {TheaterContactDigest} from './theater-contact-digest.ts';
 import {reportedReceipt} from '../shared/feed-display.ts';
+import {distanceNmi,validPoint} from './point-ref.ts';
 
 export type MissionEvent=Row & {kind:string;simulation_s:number};
 const objectiveStates=['active','completed','failed','cancelled'] as const;
@@ -11,14 +12,26 @@ export const reportedObjectiveState=(code:number):typeof objectiveStates[number]
 type Routing={actors?:string[];theater?:boolean;taskOnly?:boolean;plotWake?:'watched'|'task-watch';owner?:string;plannedActors?:string[];loopStep?:boolean};
 type Alert=Routing & {event:MissionEvent};
 type Warning={key:string;deferredFor?:string|null};
+type LandWarningState={active:boolean;lastAt:number;lastDist:number};
 const localEvents=new Set(['own_unit_hit','own_unit_destroyed','own_aircraft_took_off','own_aircraft_landed','final_waypoint_reached','waypoint_finished_unconfirmed']);
 const routeEvents=new Set(['waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed','attack_waypoint_triggered']);
 const strategicEvents=new Set(['own_unit_destroyed','own_aircraft_took_off','own_aircraft_landed']);
 const bufferSize=128;
 const warningCooldownSimS=45;
+const landWakeMaxNmi=5;
+const landUrgentNmi=2;
+const landCooldownSimS=60;
+const landWaypointMarginNmi=0.5;
 const reportKey=(r:Row)=>JSON.stringify([r.kind,r.time,r.text_chunks]);
 const usableFix=(c:Row)=>!!reportedContactPoint(c)&&c.details?.track_state!==2&&c.details?.track_state!==3;
 export const isThreatWarning=(e:MissionEvent)=>e.kind==='own_unit_missile_inbound'||e.kind==='own_unit_under_fire';
+
+function waypointStopsBeforeLand(unit:Row,landDistanceNmi:number){
+  if(landDistanceNmi<=landUrgentNmi||!validPoint(unit.position))return false;
+  const first=unit.waypoint_queue?.[0];
+  if(!first||first.kind!=='navigate'||!validPoint(first.point))return false;
+  return distanceNmi(unit.position,first.point)+landWaypointMarginNmi<=landDistanceNmi;
+}
 
 function activeTargetTracks(unit:Row):string[]{
   return [unit.tactical_state?.activity_target_track_id,
@@ -69,7 +82,8 @@ export class MissionEvents {
   private objectives=new Map<string,number>();
   private objectivesKnown=false;
   private reports=new Set<string>();
-  private landWarnings=new Set<string>();
+  private landWarnings=new Map<string,LandWarningState>();
+  private destroyedActors=new Set<string>();
   private lastAffiliation=new Map<string,ReturnType<typeof reportedAffiliation>>();
   private nativeSequence=0;
   private alerts:(Alert & {id:number})[]=[];
@@ -124,14 +138,14 @@ export class MissionEvents {
   observe(s:Row,enabled:boolean){
     const before=this.previous;this.previous=s;
     const same=!!before&&before.session_id===s.session_id&&before.scene_generation===s.scene_generation;
-    if(!same){this.objectives.clear();this.objectivesKnown=false;this.reports.clear();this.lastAffiliation.clear();this.nativeSequence=0;this.alerts=[];this.losses=[];this.landWarnings.clear();}
+    if(!same){this.objectives.clear();this.objectivesKnown=false;this.reports.clear();this.lastAffiliation.clear();this.nativeSequence=0;this.alerts=[];this.losses=[];this.landWarnings.clear();this.destroyedActors.clear();}
     const rewind=same&&(s.simulation_s<before.simulation_s||s.snapshot_sequence<before.snapshot_sequence);
     const discontinuity=!same||!enabled||rewind||s.snapshot_sequence>before.snapshot_sequence+1;
     if(discontinuity){
       this.bubbles.clear();this.theaterDigest.clear();
     }
     if(!same||!enabled){this.taskEvictions.clear();this.theaterEviction=this.allTasksEviction=this.serial;}
-    if(!same||!enabled||rewind)this.lastWarningAt.clear();
+    if(!same||!enabled||rewind){this.lastWarningAt.clear();this.landWarnings.clear();}
     if(!enabled){this.alerts=[];this.landWarnings.clear();}
     const add=(event:MissionEvent,routing:Routing={})=>{
       if(same&&enabled)this.alerts.push({id:++this.serial,event,...routing});
@@ -189,10 +203,22 @@ export class MissionEvents {
       for(const u of s.own_units){
         const id=u.actor_id,name=u.identity?.display_name,prior=actors.get(id);
         const terrain=u.tactical_state?.course_terrain;
-        if(terrain?.status==='land_ahead'&&!this.landWarnings.has(id)){
-          this.landWarnings.add(id);
-          add({kind:'own_unit_land_ahead',simulation_s:terrain.observed_simulation_s??at,actor_id:id,name,course_terrain:terrain},{actors:[id]});
-        }else if(!terrain||terrain.status==='clear')this.landWarnings.delete(id);
+        const dist=typeof terrain?.distance_to_land_on_course_nmi==='number'?terrain.distance_to_land_on_course_nmi:Infinity;
+        const prevLand=this.landWarnings.get(id);
+        if(terrain?.status==='land_ahead'&&dist<=landWakeMaxNmi&&!waypointStopsBeforeLand(u,dist)){
+          const observedAt=terrain.observed_simulation_s??at;
+          const shouldWake=!prevLand
+            ||!prevLand.active&&(observedAt-prevLand.lastAt>=landCooldownSimS||dist<=landUrgentNmi||dist<=prevLand.lastDist-2)
+            ||prevLand.active&&prevLand.lastDist>landUrgentNmi&&dist<=landUrgentNmi;
+          if(shouldWake){
+            this.landWarnings.set(id,{active:true,lastAt:observedAt,lastDist:dist});
+            add({kind:'own_unit_land_ahead',simulation_s:observedAt,actor_id:id,name,course_terrain:terrain},{actors:[id]});
+          }else if(!prevLand.active){
+            prevLand.active=true;
+          }
+        }else if(prevLand&&(!terrain||terrain.status==='clear'||dist>landWakeMaxNmi||waypointStopsBeforeLand(u,dist))){
+          prevLand.active=false;
+        }
         if(!prior){
           // Aircraft/helicopters spotting on deck emit own_aircraft_took_off once airborne.
           if((u.kind===3||u.kind===4)&&u.tactical_state?.activity==='NoMotionController')continue;
@@ -211,7 +237,7 @@ export class MissionEvents {
       }
       if(this.landWarnings.size){
         const present=new Set(s.own_units.map((u:Row)=>u.actor_id));
-        for(const id of this.landWarnings)if(!present.has(id))this.landWarnings.delete(id);
+        for(const id of this.landWarnings.keys())if(!present.has(id))this.landWarnings.delete(id);
       }
     }else for(const c of s.contacts)this.lastAffiliation.set(c.track_id,reportedAffiliation(c));
     const last=this.nativeSequence;
@@ -220,6 +246,7 @@ export class MissionEvents {
       this.nativeSequence=Math.max(this.nativeSequence,event.sequence);
       if(event.kind==='contact_destroyed'||event.kind==='own_unit_destroyed'){
         this.losses.push(event);if(this.losses.length>bufferSize)this.losses.shift();
+        if(event.kind==='own_unit_destroyed'&&typeof event.actor_id==='string'&&event.actor_id)this.destroyedActors.add(event.actor_id);
       }
       if(event.kind==='contact_destroyed'&&event.track_id){
         // The tracker/engagement can vanish in the same snapshot as the kill.
@@ -230,7 +257,7 @@ export class MissionEvents {
         add(event,{actors:[...relevant]});
       }
       else if(isThreatWarning(event)){
-        if(typeof event.actor_id==='string'&&event.actor_id&&!this.losses.some(loss=>loss.actor_id===event.actor_id)){
+        if(typeof event.actor_id==='string'&&event.actor_id&&!this.destroyedActors.has(event.actor_id)){
           const unit=s.own_units?.find((u:Row)=>u.actor_id===event.actor_id)??before?.own_units?.find((u:Row)=>u.actor_id===event.actor_id);
           const state=unit?.tactical_state;
           const subject=state?.formation_id&&state.following_formation!==false?`formation:${state.formation_id}`:`actor:${event.actor_id}`;
@@ -239,6 +266,7 @@ export class MissionEvents {
           add(event,{actors:[event.actor_id]});
         }
       }
+      else if(event.kind==='own_unit_hit'&&typeof event.actor_id==='string'&&this.destroyedActors.has(event.actor_id))continue;
       else if(event.kind==='own_unit_hit'&&event.actor_id&&event.launcher_id)add(event,{actors:[event.actor_id,event.launcher_id]});
       else if(event.task_id?.startsWith('route-')&&event.actor_id&&routeEvents.has(event.kind)){
         add(event,{actors:[event.actor_id],loopStep:loopArrival(event,s,same?before:undefined)});

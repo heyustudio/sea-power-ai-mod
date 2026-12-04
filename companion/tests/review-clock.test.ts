@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createModels} from '@earendil-works/pi-ai/models';
 import {fauxAssistantMessage,fauxProvider,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
-import {LiveSession} from '../host/live.ts';
+import {LiveSession,simulationPausedMessage} from '../host/live.ts';
 import {ReviewClock} from '../host/review-clock.ts';
 import {openTheater,type ChatLine} from '../host/theater.ts';
 import type {Row} from '../shared/replay.ts';
@@ -102,5 +102,46 @@ test('simultaneous opening tasks stagger routine reviews, defer during slow sim,
     // Both roles are now due; Theater cannot jump an older task deadline on a delayed tick.
     const overdueTask=nextReply('Alpha');wall=1000;advance(230);await overdueTask;
     assert.deepEqual(routinePrompts().at(-1),['Alpha',230]);
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('orders rejected while simulation is paused report the pause clearly and wake the commander on resume',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-pause-order-')),session='pause-order';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Pause fixture',briefing:'',description:'',session};
+  const emit=(t:number,rate:number)=>{
+    live.snapshot={session_id:'link',scene_generation:1,simulation_s:t,simulation_rate:rate,snapshot_sequence:t,contacts:[],
+      own_units:[{actor_id:'A',kind:1,speed:{availability:2},maximum_speed_knots:30,tactical_state:{doctrine:'tight'}}],battlefield_events:[]};
+    live.emit('snapshot',live.snapshot);
+  };emit(10,1);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  let step=0;let sawPausedError='';
+  fake.setResponses(Array.from({length:10},()=>context=>{
+    const last=context.messages.at(-1);
+    if(last?.role==='toolResult'){
+      const txt=last.content.flatMap(b=>b.type==='text'?[b.text]:[]).join('');
+      if(txt.includes('Simulation is paused'))sawPausedError=txt;
+      return fauxAssistantMessage('Waiting for resume.');
+    }
+    if(step++===0){
+      emit(30,0); // Pause arrives right before the commander submits an order.
+      return fauxAssistantMessage(fauxToolCall('act',{actor_id:'A',link_id:'link',action:{op:'set_unit_speed',speed_knots:12}}),{stopReason:'toolUse'});
+    }
+    return fauxAssistantMessage('Resumed and ready.');
+  }));
+  const nextReply=(text:string)=>new Promise<void>((ok,fail)=>{
+    const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`No reply: ${text}`));},4000);
+    function listen(l:ChatLine){if(l.event==='agent_reply'&&l.text===text){clearTimeout(timer);live.off('chat',listen);ok();}}live.on('chat',listen);
+  });
+  let wall=0;const theater=await openTheater(live,dir,models,defaults,session,()=>wall);try{
+    live.playEnabled=true;
+    const pausedTurn=nextReply('Waiting for resume.');
+    emit(30,1);await pausedTurn;
+    assert.ok(sawPausedError.includes(simulationPausedMessage),'paused order receives explicit pause message instead of stale session');
+    // Still paused even after full review interval -> no review fires while paused.
+    wall=500;emit(31,0);await new Promise<void>(ok=>setImmediate(ok));
+    assert.equal(live.chat.filter(l=>l.event==='agent_reply').length,1,'no scheduled review fires while paused');
+    // Unpausing immediately wakes the pause-interrupted commander even before normal wall/sim intervals.
+    wall=5;const resumedTurn=nextReply('Resumed and ready.');
+    emit(32,1);await resumedTurn;
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });

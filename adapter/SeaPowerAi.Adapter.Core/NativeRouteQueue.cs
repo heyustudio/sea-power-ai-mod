@@ -349,8 +349,8 @@ public sealed partial class NativeSurfaceNavigation
             (keepHold&&legs.Length>0) || (suffix.Count>0&&(legs[legs.Length-1].Finish!=null||legs[legs.Length-1].Relative?.HoldStation==true))) {reason="native_route_capacity_or_terminal_leg";return false;}
         if (previous!=null && legs.Length>0 && (item.Legs.Count>0||suffix.Count>0) &&
             (!ReferenceEquals(previous.Formation,item.Formation) || previous.FormationScope!=item.FormationScope ||
-             !(previous.Roster==null ? item.Roster==null : item.Roster!=null && previous.Roster.SetEquals(item.Roster))))
-        {reason="native_running_leg_scope_changed";return false;}
+             !(previous.Roster==null ? item.Roster==null : item.Roster!=null && item.Roster.IsSubsetOf(previous.Roster))))
+        {reason="native_running_leg_scope_changed";return false;} // Losing a follower does not widen the kept running leg's participant set.
 
         var prepared=new List<(NativeRouteLeg Leg,object? Absolute,NativePlayerObservationSource.ActorCleanupAuthority? Anchor,object? Target,object? TargetPoint,object? Visual,string? Ammo)>();
         Dictionary<string,int>? buoyRemaining=null;

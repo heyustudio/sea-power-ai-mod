@@ -41,7 +41,7 @@ import {isThreatWarning,MissionEvents,reportedObjectiveState,type MissionEvent} 
 import {canOrderRefuel,movementActions,waypointToolArgs,nativeWaypointOptions,routeCommand,validatePlanInput} from './native-route.ts';
 import {resolveProfile,taskRoles,type MatchSettings,type Role,type Settings,type TaskRole} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
-import type {LiveSession} from './live.ts';
+import {simulationPausedMessage,type LiveSession} from './live.ts';
 
 import type {ChatLine,PromptPlacement} from '../shared/chat.ts';
 export type {ChatLine} from '../shared/chat.ts';
@@ -335,6 +335,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const scene=fresh().scene_generation,card=await live.engagementRange(session,args.actor_id,args.weapon_id,args.track_id);requirePlay(epoch);
       const preview=fresh().scene_generation===scene&&card&&(card.status!=='ok'||card.scene_generation===scene)?card:{status:'engagement_range_unavailable'};
        if(!worker)record('agent_tool','preview_engagement_range',{args,result:preview},name);return result(preview);}});
+  const pausedOrders=new Set<ConversationId>();
   async function assignedOrder(conversation:ConversationId,tool:string,args:{actor_id:string;link_id:string;leader_id?:string},send:(thread:string)=>Promise<Row>,describe?:(receipt:Row)=>Row,authority:'unit'|'deck'='unit'){
     const expires=Date.now()+4000,epoch=live.playEpoch;
     for(;;){
@@ -345,6 +346,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         }else assertControl(all,assignment?.id,args.actor_id);
         if(args.leader_id)assertControl(all,assignment?.id,args.leader_id);
         if(args.link_id!==fresh().session_id)throw Error('Stale connection; use read_report for the current link_id');
+        if(fresh().simulation_rate===0){pausedOrders.add(conversation);throw Error(simulationPausedMessage);}
         if(!live.movementCredit())return;
         return {name,actorName:unit?.identity?.display_name,reply:send(name)};
       },epoch);
@@ -375,7 +377,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),routeCommand(s,a,formationMembers(s,a.actor_id)));
   });}});
   function syncHandoffs(before:Assignment[],after:Assignment[]){
-    for(const group of before)if(!after.some(g=>g.id===group.id)){clock.forget(group.id);cursors.delete(group.id);eventCursors.delete(group.id);reads.forget(group.id);forgetRequest(group.id);}
+    for(const group of before)if(!after.some(g=>g.id===group.id)){clock.forget(group.id);pausedOrders.delete(group.id);cursors.delete(group.id);eventCursors.delete(group.id);reads.forget(group.id);forgetRequest(group.id);}
     publishOwnership(after);
   }
   function publishOwnership(roster:Assignment[]){
@@ -700,7 +702,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     missionEvents.observe(fresh(),live.playEnabled);
     let resumeReview=false;
     function quiesce(){
-      clock.reset();clearRequests();reads.clear();resumeReview=true;
+      clock.reset();pausedOrders.clear();clearRequests();reads.clear();resumeReview=true;
       if(quiescing)return;
       // Fence new work immediately. Let admissions already crossing the Pi boundary settle
       // before withdrawing queued inputs, including those for retired ownerless groups.
@@ -749,12 +751,13 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           const id=group?.id??root.id,isTheater=!group;
           if(queuedWarnings.has(id)||inFlight.has(id)||(isTheater&&snap.simulation_s<theaterOpeningSimS))continue;
           const interval=reviewInterval(isTheater?'theater':assignmentRole(group));
-          if(!clock.due(id,now,snap.simulation_s,interval))continue;
-          const dueAt=clock.overdueAt(id);
+          const pausedResume=pausedOrders.has(id);
+          if(!pausedResume&&!clock.due(id,now,snap.simulation_s,interval))continue;
+          const dueAt=pausedResume?-Infinity:clock.overdueAt(id);
           // With equal deadlines, Theater is first. Older work wins once already overdue.
           if(routineWinner===undefined||dueAt<earliestDue){routineWinner=id;earliestDue=dueAt;}
         }
-        if(routineWinner!==undefined&&!clock.slotReady(now,baseReviewInterval,activeCount))routineWinner=undefined;
+        if(routineWinner!==undefined&&!pausedOrders.has(routineWinner)&&!clock.slotReady(now,baseReviewInterval,activeCount))routineWinner=undefined;
         for(const group of [undefined,...roster]){
           if(rosterChanged())break;
           const id=group?.id??root.id,isTheater=!group;if(queuedWarnings.has(id))continue;
@@ -767,7 +770,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           // Keep one event batch for the next available Lite turn; operator messages steer independently.
           if(lite&&warningsOnly)continue;
           if(warningsOnly&&!triggers.some(isThreatWarning))continue;
-          const routine=!warningsOnly&&id===routineWinner&&clock.generation===generation&&clock.due(id,wallSeconds(),s.simulation_s,interval);
+          const routine=!warningsOnly&&id===routineWinner&&clock.generation===generation&&(pausedOrders.has(id)||clock.due(id,wallSeconds(),s.simulation_s,interval));
           if(lite&&!routine&&wallSeconds()<nextLiteNotice)continue;
           if(!triggers.length&&!routine&&!gap){if(!deferred.length)eventCursors.set(id,latest);continue;}
           if(isTheater&&!routine&&!gap&&!missionEvents.theaterDigest.shouldWake(triggers))continue;
@@ -792,6 +795,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
             const receipt=await deliver(c,name,reviewPrompt(isTheater,routine,eligible,packet,deferred,reviewMode),eligible.length?`event-${id}-${s.snapshot_sequence}-${latest}`:`review-${id}-${s.snapshot_sequence}`,
               eligible.length?'Game events':'Review clock',epoch,{triggers:eligible.length?eligible:undefined,scheduled:routine,placed:()=>{
                 if(!playing(epoch))return;
+                pausedOrders.delete(id);
                 update?.placed();
                 if(isTheater)missionEvents.theaterDigest.delivered(eligible,s.simulation_s);
                 eventCursors.set(id,latest);
@@ -819,7 +823,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     }
     const onSnapshot=(s:Row)=>{if(stopped||live.state.session!==session||s.session_id!==link)return;const epoch=live.playEpoch;missionEvents.observe(s,live.playEnabled);
       if(!playing(epoch))return;
-      if(live.compressionHeld){clock.reset();return;} // Review once with a fresh report when the rate is lowered, not once per missed interval.
+      if(live.compressionHeld){clock.reset();pausedOrders.clear();return;} // Review once with a fresh report when the rate is lowered, not once per missed interval.
+      if(s.simulation_rate<=0)return;
       requestTick();};live.on('snapshot',onSnapshot);
     const onReceipt=(f:Row)=>{if(!stopped&&live.playEnabled&&f.session_id===link&&f.task_id?.startsWith('route-')&&
       (f.stage===7||f.reason_code==='native_route_finished_not_effect_proof'))missionEvents.routeOutcome(f,f.simulation_s??live.snapshot?.simulation_s??0);};

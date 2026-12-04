@@ -383,6 +383,8 @@ namespace SeaPower
     public sealed class IniHandler
     {
         public static int CacheVersion {get;set;}
+        internal static readonly System.Collections.Concurrent.ConcurrentDictionary<string,System.Collections.Generic.Dictionary<string,System.Collections.Generic.Dictionary<string,string>>> _cache=
+            new System.Collections.Concurrent.ConcurrentDictionary<string,System.Collections.Generic.Dictionary<string,System.Collections.Generic.Dictionary<string,string>>>();
         public System.Collections.Generic.Dictionary<(string,string),string> Values=new System.Collections.Generic.Dictionary<(string,string),string>();
         public string readValue(string section,string key,string fallback,bool performLogging)
         {if (performLogging) throw new Exception("capture must not emit native INI logs");return Values.TryGetValue((section,key),out var value) ? value : fallback;}

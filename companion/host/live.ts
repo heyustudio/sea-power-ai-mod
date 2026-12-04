@@ -42,6 +42,7 @@ export function missionStarted(row:Row,previous:Row|undefined){return row.simula
 
 const previewPhase=(stage:string)=>stage==='briefing'||stage==='briefing-ready'?'briefing':stage==='selected'?'selected':'menu';
 const discoveryError='Companion discovery unavailable';
+export const simulationPausedMessage='Simulation is paused; orders cannot be applied until time resumes';
 
 export class LiveSession extends EventEmitter{
   state:LiveState={phase:'waiting',title:'',description:'',briefing:''};snapshot:Row|undefined;profile:Row|undefined;
@@ -269,7 +270,8 @@ export class LiveSession extends EventEmitter{
     {kind:7;setting_id:'join-formation'|'merge-formation';setting_value:'start';formation_roster?:string[];target_formation_roster:string[];target_actor_id:string}|
     {kind:7;setting_id:'refuel-aircraft'|'force-recover-launch';setting_value:'start';target_actor_id:string}):Promise<Row>{
     const row=this.snapshot,unit=row?.own_units.find((u:Row)=>u.actor_id===actor);
-    if(this.ended||!this.playEnabled||!this.wire||!row||this.state.session!==session||linkId!==row.session_id||row.simulation_rate===0||Date.now()-(this.state.capturedAt??0)>10000)throw Error('Live command session is not ready; read a fresh report');
+    if(this.ended||!this.playEnabled||!this.wire||!row||this.state.session!==session||linkId!==row.session_id||Date.now()-(this.state.capturedAt??0)>10000)throw Error('Live command session is not ready; read a fresh report');
+    if(row.simulation_rate===0)throw Error(simulationPausedMessage);
     if(this.compressionHeld)throw Error(`New AI orders are held above ${this.commandRateLimit}× time compression`);
     if(!unit)throw Error('Unit not currently owned');
     if(body.kind===2&&(unit.speed?.availability!==2||!Number.isFinite(body.speed_knots)))throw Error('Speed control unavailable for this unit');

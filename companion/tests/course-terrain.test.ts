@@ -49,13 +49,19 @@ test('the live wire selects only moving coastal ships and withdraws forecasts wh
   assert.deepEqual(await bridge.coastalShips(),{session_id:'link',scene_generation:1,actor_ids:[]},'unchanged selection sends no intervening frame');
 });
 
-test('land ahead wakes only the controlling commander, and closer or unknown samples do not rearm it',()=>{
+test('land ahead wakes only inside 5 nmi, respects waypoints stopping short of shore, and dampens rapid flicker',()=>{
   const events=new MissionEvents(),owns=(id:string)=>id==='ship';
-  const frame=(time:number,terrain:Row)=>({session_id:'link',scene_generation:1,simulation_s:time,contacts:[],
-    own_units:[{actor_id:'ship',kind:1,tactical_state:{course_terrain:terrain}}]});
-  const terrain={status:'land_ahead',distance_to_land_on_course_nmi:8,observed_simulation_s:2,intersection:{latitude_deg:12,longitude_deg:2}};
+  const frame=(time:number,terrain:Row,extra:Row={})=>({session_id:'link',scene_generation:1,simulation_s:time,contacts:[],
+    own_units:[{actor_id:'ship',kind:1,position:{latitude_deg:0,longitude_deg:0},tactical_state:{course_terrain:terrain},...extra}]});
+  const farTerrain={status:'land_ahead',distance_to_land_on_course_nmi:8,observed_simulation_s:2,intersection:{latitude_deg:0,longitude_deg:0.133}};
+  const terrain={status:'land_ahead',distance_to_land_on_course_nmi:4,observed_simulation_s:10,intersection:{latitude_deg:0,longitude_deg:0.067}};
   events.observe(frame(1,{status:'clear'}),true);
-  const approaching=frame(2,terrain);events.observe(approaching,true);
+  events.observe(frame(2,farTerrain),true);
+  assert.deepEqual(events.since(0,owns,false),[],'distant land ahead (>5 nmi) does not wake immediately');
+  // Active navigate waypoint stopping >= 0.5 nmi short of shore suppresses non-urgent wakes.
+  events.observe(frame(5,{...terrain,observed_simulation_s:5},{waypoint_queue:[{kind:'navigate',point:{latitude_deg:0,longitude_deg:0.04}}]}),true);
+  assert.deepEqual(events.since(0,owns,false),[],'waypoint stopping short of shore suppresses land_ahead wake');
+  const approaching=frame(10,terrain);events.observe(approaching,true);
   const triggers=events.since(0,owns,false);
   assert.deepEqual(triggers.map(e=>e.kind),['own_unit_land_ahead']);
   assert.deepEqual(events.since(0,owns,true),triggers,'Theater wakes only if it owns the ship');
@@ -64,11 +70,37 @@ test('land ahead wakes only the controlling commander, and closer or unknown sam
   assert.deepEqual(playerReport(approaching).own_units[0].course_terrain,terrain);
   assert.deepEqual(JSON.parse(reviewPrompt(true,false,triggers).split('\n')[1]).triggering_events[0].course_terrain,terrain);
   const cursor=events.cursor;
-  events.observe(frame(3,{...terrain,distance_to_land_on_course_nmi:7}),true);
-  events.observe(frame(4,{status:'unknown'}),true);
-  events.observe(frame(5,terrain),true);
+  events.observe(frame(11,{...terrain,distance_to_land_on_course_nmi:3.5,observed_simulation_s:11}),true);
+  events.observe(frame(12,{status:'unknown'}),true);
+  events.observe(frame(13,{...terrain,observed_simulation_s:13}),true);
   assert.deepEqual(events.since(cursor,owns,false),[]);
-  events.observe(frame(6,{status:'clear'}),true);
-  events.observe(frame(7,terrain),true);
-  assert.equal(events.since(cursor,owns,false).length,1);
+  // Brief clear flicker within 60s cooldown does not re-trigger at similar distance.
+  events.observe(frame(20,{status:'clear'}),true);
+  events.observe(frame(25,{...terrain,observed_simulation_s:25}),true);
+  assert.deepEqual(events.since(cursor,owns,false),[],'brief clear flicker within cooldown does not re-wake');
+  // Crossing inside urgent 2 nmi threshold wakes immediately even during cooldown.
+  events.observe(frame(30,{...terrain,distance_to_land_on_course_nmi:1.8,observed_simulation_s:30}),true);
+  assert.equal(events.since(cursor,owns,false).length,1,'urgent close-in land ahead overrides cooldown');
+  const afterUrgent=events.cursor;
+  // Clearing and re-entering after 60s cooldown re-arms normally.
+  events.observe(frame(40,{status:'clear'}),true);
+  events.observe(frame(95,{...terrain,observed_simulation_s:95}),true);
+  assert.equal(events.since(afterUrgent,owns,false).length,1,'re-arms after cooldown');
+});
+
+test('own_unit_hit events after own_unit_destroyed are suppressed',()=>{
+  const events=new MissionEvents(),owns=()=>true;
+  const frame=(time:number,battlefield_events:Row[]=[])=>({session_id:'link',scene_generation:1,simulation_s:time,contacts:[],
+    own_units:time<20?[{actor_id:'sub',kind:2}]:[],battlefield_events});
+  events.observe(frame(10),true);
+  events.observe(frame(20,[
+    {sequence:1,kind:'own_unit_hit',actor_id:'sub',simulation_s:19.9},
+    {sequence:2,kind:'own_unit_destroyed',actor_id:'sub',label:'Santa Fe',simulation_s:20},
+    {sequence:3,kind:'own_unit_hit',actor_id:'sub',simulation_s:20.2},
+  ]),true);
+  assert.deepEqual(events.since(0,owns,false).map(e=>[e.sequence,e.kind]),[[1,'own_unit_hit'],[2,'own_unit_destroyed']]);
+  const cursor=events.cursor;
+  events.observe(frame(40,[{sequence:4,kind:'own_unit_hit',actor_id:'sub',simulation_s:39.5}]),true);
+  assert.deepEqual(events.since(cursor,owns,true),[],'post-death wreck hits do not wake Theater');
+  assert.deepEqual(events.since(cursor,owns,false),[],'post-death wreck hits do not wake task commanders');
 });
