@@ -305,7 +305,7 @@ export class FilmEditor{
     if(formation.length)return {move:'ship-formation',formation};
   }
   private airGroup(beat:Beat,now:number):{move:Move;formation:string[]}|undefined{
-    const action=['under-fire','warning','run-in','ingress','reaction','jettison'].includes(beat.reason);
+    const action=['under-fire','run-in','ingress','reaction','jettison'].includes(beat.reason);
     if(!action&&!['opening','roster','reframe','arrival','station'].includes(beat.reason)||now-this.lastFlightQuarter<(action?22:65)||this.rate>3)return;
     const lead=this.units.get(beat.subject),s=lead?.tactical_state,group=s?.formation_id;
     if(lead?.kind!==3||!group||!lead.position||!(s?.height_m>=10)||!(lead.speed_knots>=110)||!Number.isFinite(s?.heading_deg))return;
@@ -353,7 +353,7 @@ export class FilmEditor{
     const spentPlatformAction=review&&this.shortPlatformAction;
     const softExpiry=!!current&&!this.missing&&(this.shortPlatformAction||shortAir(this.onAirMove,current.reason))&&
       hot&&scene.at>this.cutAt+.5&&now-scene.at<5&&age<16;
-    const resolving=this.missing||!softExpiry&&(spentPlatformAction||review&&!!current&&(['refuel','loss','sinking','warning'].includes(current.reason)||projectileBeat(current.reason)||shortAir(this.onAirMove,current.reason)||this.onAirMove==='air-portrait'&&!quietBeat(current.reason)||this.onAirMove==='fly-by'||current.reason==='takeoff'&&this.onAirMove==='pass'));
+    const resolving=this.missing||!softExpiry&&(spentPlatformAction||review&&!!current&&(['refuel','loss','sinking','warning'].includes(current.reason)||projectileBeat(current.reason)||shortAir(this.onAirMove,current.reason)||this.onAirMove==='air-portrait'||this.onAirMove==='fly-by'||current.reason==='takeoff'&&this.onAirMove==='pass'));
     const quietReviewDue=allowRoster&&review&&!resolving&&!softExpiry&&!!current&&quietBeat(current.reason);
     let roster:string|undefined;
     const readyRoster=allowRoster&&deadline!==undefined&&now>=deadline-4&&!hot&&!sustained;
@@ -417,7 +417,7 @@ export class FilmEditor{
         r==='roster'||r==='reframe'?(deadline===undefined?sceneLimit:deadline-this.cutAt):combat(r)?(this.fastCuts.filter(t=>now-t<10).length>=3?4:2.2):importance[r]>=40?5:same?5:7;
       const p:Standby={subject:b.subject,reason:r,move:angle,narrative:b.narrative,action:b.action,score:Math.round(score)};
       if(typeof target==='string'&&this.tracks.has(target))p.secondary=target;
-      if(r==='warning'&&b.other&&(angle==='air-evasion'||angle==='air-mount-aft'))p.secondary=b.other;
+      if(r==='warning'&&b.other&&(angle==='air-evasion'||angle==='air-mount-aft'||angle==='air-maneuver'))p.secondary=b.other;
       if(group)p.formation=group.formation;
       // A firing mount or fragile contact can vanish immediately after acquisition. Keep its
       // final eye briefly; a filmed loss is continuation, not another unrelated location.

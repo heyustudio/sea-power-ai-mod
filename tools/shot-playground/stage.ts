@@ -135,7 +135,7 @@ export class Stage{
         move=target.domain==='aircraft'?'air-profile':target.domain==='surface'?'bow':'orbit';
     }
     let pass=this.curve.passes[move],placement=pass?.placement[Math.round(Math.abs(startKnots)*rate)];
-    if(pass&&!placement){move=move==='fly-by'?(target.domain==='aircraft'&&(target.height??0)>0?'wingman':'air-portrait'):'wide';pass=undefined;}
+    if(pass&&!placement){move=move==='fly-by'?(target.domain==='aircraft'&&(target.height??0)>0?'wingman':target.domain==='aircraft'?'air-profile':target.domain==='surface'?'bow':'orbit'):'wide';pass=undefined;}
     const head=target.heading??0;let detail=this.curve.details[move];
     let subDetail=move==='sub-launch'?this.curve.subLaunch?.[take]:undefined;
     if(subDetail){const h=anchor.heading??0,scale=submergedAtCut?Math.min(len,this.curve.waterView.subMaxRange/.88):len;
