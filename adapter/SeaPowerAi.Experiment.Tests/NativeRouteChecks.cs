@@ -107,8 +107,28 @@ internal static class NativeRouteChecks
         nav.IsScenarioWaypoint=_=>false;
         Check(Apply(finish).ReasonCode=="existing_route_requires_anchor"&&ReferenceEquals(Task(0),old),"unanchored replacement cannot remove an unrelated manual route");
         nav.IsScenarioWaypoint=t=>ReferenceEquals(t,old);finish.CommandId="replace-scenario";
-        ship._userRoot.ThrowAfterAdd=true;Check(Apply(finish).Stage==FeedbackStage.Rejected&&ship._userRoot.outConnections.Count==1&&ReferenceEquals(Task(0),old),"failed native factory preserves the inherited route");
+        ship._userRoot.ThrowAfterAdd=true;
+        var failedFactory=Apply(finish);
+        string? factoryError=ContractValidation.Feedback(failedFactory);
+        Check(factoryError==null,"publisher accepts partial admission feedback: "+factoryError);
+        failedFactory=ContractJson.Decode<CommandFeedback>(ContractJson.Encode(failedFactory));
+        Check(failedFactory.Stage==FeedbackStage.Rejected&&failedFactory.ReasonCode=="native_route_partial_admission"&&
+            failedFactory.RouteAdmissionFailure is {LegNumber:1,Detail:"native_leg_exception_invalidoperationexception"}&&
+            ship._userRoot.outConnections.Count==1&&ReferenceEquals(Task(0),old),"failed native factory reports leg number and detail while preserving the inherited route");
         ship._userRoot.ThrowAfterAdd=false;
+
+        ship.RefuseAttackTask=true;
+        var refusedAttackPlan=SurfaceCommandBrokerChecks.Command(Capture(),"refused-attack-leg");refusedAttackPlan.Waypoints=null;
+        refusedAttackPlan.RouteLegs=new[]{new NativeRouteLeg{Point=point},new NativeRouteLeg{Point=next,Attack=new NativeWaypointAttack{Point=next,Radius=5}}};
+        var refusedAttack=Apply(refusedAttackPlan);
+        Check(ContractValidation.Feedback(refusedAttack)==null,"publisher accepts refused attack waypoint feedback");
+        refusedAttack=ContractJson.Decode<CommandFeedback>(ContractJson.Encode(refusedAttack));
+        Check(refusedAttack.Stage==FeedbackStage.Rejected&&refusedAttack.ReasonCode=="native_route_partial_admission"&&
+            refusedAttack.RouteAdmissionFailure is {LegNumber:2,Detail:"native_attack_waypoint_refused"}&&
+            ship._userRoot.outConnections.Count==1&&ReferenceEquals(Task(0),old),"refused attack leg reports exact leg number and native_attack_waypoint_refused");
+        refusedAttack.RouteAdmissionFailure=null;
+        Check(ContractValidation.Feedback(refusedAttack)=="invalid_route_admission_failure","the live receipt cannot omit which leg failed staging");
+        ship.RefuseAttackTask=false;
 
         var remaining=new SeaPower.GoToWaypointTask {_baseObject=ship};remaining._waypointGeoPos.value=new SeaPower.GeoPosition(31,40);
         remaining._setCourse.value=remaining._setTurn.value=remaining._toCurrentPosition.value=false;ship._userRoot.AddTaskNow(remaining);
@@ -370,6 +390,8 @@ internal static class NativeRouteChecks
         var first=Plan("two-drops",null,2);var drop1=Task(1);var drop2=Task(2);
         Check(first.Stage==FeedbackStage.TaskAdmitted && drop1 is SeaPower.AttackAtWaypoint {_isSonobouyDrop:true,_salvo:1} &&
             drop2 is SeaPower.AttackAtWaypoint {_isSonobouyDrop:true,_salvo:1} && ReferenceEquals(Task(3),unrelated),"line keeps stock route and inserts individual native tasks");
+        Check(nav.PlannedCompletionActions(drop1,false,true) is ["sonobuoy_drop"] && nav.PlannedCompletionActions(drop1,false,false)==null,
+            "a confirmed native drop trigger is identified separately from an unconfirmed finish");
         var excess=Plan("three-drops",first.TaskId,3);
         Check(excess.ReasonCode=="route_sonobuoy_stock_exceeded" && ReferenceEquals(Task(1),drop1) && ReferenceEquals(Task(2),drop2) &&
             ReferenceEquals(Task(3),unrelated),"reject overbooked suffix before replacing either owned or stock work");

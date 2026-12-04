@@ -25,10 +25,10 @@ const waypoint=obj({
   emcon:opt(bool()),air_radar:opt(bool()),surface_radar:opt(bool()),active_sonar:opt(bool()),
   posture:opt(oneOf(['hold','tight','free'],{description:'Stock posture only; preserves the unit’s surface auto-attack override.'})),
   attack:opt(attack),
-  finish:opt(union([returnToBase,refuel],{description:'Final-leg arrival order.'})),
+  finish:opt(oneOf(['return_to_base','refuel'],{description:'Final-leg arrival order: return_to_base starts recovery (blocks new routes); refuel requires tanker_id before BingoFuel.'})),
   tanker_id:opt(tankerId),
 });
-const line=obj({sonobuoy_line:obj({start:pointRef,end:pointRef,weapon_id:weaponId,spacing_nmi:union([lit(1),lit(2),lit(4),lit(5),lit(8),lit(10)])},
+const line=obj({sonobuoy_line:obj({start:pointRef,end:pointRef,weapon_id:weaponId,spacing_nmi:oneOf([1,2,4,5,8,10])},
   {description:'The approach and each drop count toward the leg limit.'})});
 const leg=union([waypoint,line]);
 export const waypointToolArgs=obj({...unitArgs,

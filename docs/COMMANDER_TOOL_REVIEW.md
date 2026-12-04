@@ -51,7 +51,7 @@ Routine reports include `last_detection_sim_s` when the track's detection time i
 
 `plan` writes to Sea Power’s native route queue. Use it to sequence approach, waypoint actions, and exit. You can queue ship waypoints during flight operations; Sea Power keeps the deck’s heading hold until those operations end.
 
-For surface ships and submarines, the bridge samples fixed movement legs against native terrain before changing the queue. A land rejection (`native_route_crosses_land`) leaves the previous route intact and returns `native_receipt.route_land_intersection` with the one-based `leg_number` from the submitted `legs` and `point` (`latitude_deg`, `longitude_deg`) near the first sampled intersection in travel order. For a loop's closing leg, the number is `1` (the return to the first waypoint). Use that point to plan a detour. Only land blocks a route, not shallow water or the submarine's requested depth. Unavailable terrain or an unknown leg origin does not block a route; a fixed destination can still be checked on its own. Admission is not a clearance guarantee: sampling can miss small obstacles, and doesn't cover turns or formation width.
+For surface ships and submarines, the bridge samples fixed movement legs against native terrain before changing the queue. A land rejection (`native_route_crosses_land`) leaves the previous route intact and returns `native_receipt.route_land_intersection` with the one-based `leg_number` from the submitted `legs` and `point` (`latitude_deg`, `longitude_deg`) near the first sampled intersection in travel order. For a loop's closing leg, the number is `1` (the return to the first waypoint). Use that point to plan a detour. Only land blocks a route, not shallow water or the submarine's requested depth. Unavailable terrain or an unknown leg origin does not block a route; a fixed destination can still be checked on its own. Admission is not a clearance guarantee: sampling can miss small obstacles, and doesn't cover turns or formation width. If native staging fails on a leg (`native_route_partial_admission`), `native_receipt.route_admission_failure` reports the one-based `leg_number` and a `detail` token (for example `native_attack_waypoint_refused` or `native_route_insertion_unconfirmed`).
 
 **Example: approach with radar activation, native formation track attack, then continue.**
 
@@ -118,7 +118,7 @@ An eligible independent unit or follower can take its own waypoint plan with `mo
 
 Both forms accept 1–32 `rounds` and optional `salvo`: `per_launcher` (default — each participating launcher in a formation fires `rounds`) or `total` (cap `rounds` across the formation). Native fit and salvo constraints still apply. An explicit formation attack needs a non-`local` formation mode.
 
-**Sonobuoy line.** When `native_waypoint_options.sonobuoy_line` is true on a unit-scope aircraft, provide a leg with `sonobuoy_line: { start, end, weapon_id, spacing_nmi }`. Start and end are point references; spacing takes a stock choice (1, 2, 4, 5, 8, or 10 nmi). The companion queues an approach to the start, then individual native point drops, using the stock interval and endpoint rule. The approach and each drop count as legs in the eight-leg limit; a line cannot be part of a navigation loop. `native_route` lists the expanded legs. Watch `sonobuoy_deployed` for actual drops. The aircraft's mode at release determines depth.
+**Sonobuoy line.** When `native_waypoint_options.sonobuoy_line` is true on a unit-scope aircraft, provide a leg with `sonobuoy_line: { start, end, weapon_id, spacing_nmi }`. Start and end are point references; spacing takes a stock choice (1, 2, 4, 5, 8, or 10 nmi). The companion queues an approach to the start, then individual native point drops, using the stock interval and endpoint rule. The approach and each drop count as legs in the eight-leg limit; a line cannot be part of a navigation loop. `native_route` lists the expanded legs, and a staging failure’s `leg_number` counts those legs. A `sonobuoy_drop` trigger with no other waypoint actions is deferred until the next report. Watch `sonobuoy_deployed` for actual deployment. The aircraft's mode at release determines depth.
 
 **Source:** [waypoint schema and operand resolution](../companion/host/native-route.ts), [`plan` declaration](../companion/host/theater.ts), [native audit](NATIVE_ACTIONS.md#native-waypoint-planning).
 
@@ -195,7 +195,7 @@ Use `read_report` with `section: "deck"` and the deck's `actor_id` in `actor_ids
 
 | `op` | Additional fields |
 | --- | --- |
-| `launch` | `aircraft_id`, `loadout_id`, and `count` (1–16 and subject to deck availability). Use `flight_deck.standby_aircraft`. |
+| `launch` | `aircraft_id`, `loadout_id`, and `count` (1–16, within both the aircraft and selected loadout `max_launch_count`). Use `flight_deck.standby_aircraft`. |
 | `authorize_launch` | `launch_id` of a ready, held group in `flight_deck.pending_groups`. |
 | `cancel_launch` | Use `launch_id` from `flight_deck.owned_pending` to cancel aircraft still pending spawn. Use `aircraft_actor_id` from `flight_deck.force_recoverable_aircraft` to Force Recover one eligible grounded aircraft already in the launch workflow. |
 

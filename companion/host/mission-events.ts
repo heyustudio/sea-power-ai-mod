@@ -27,7 +27,9 @@ function activeTargetTracks(unit:Row):string[]{
 }
 
 function deferredWaypoint({event,loopStep}:Alert){
-  return loopStep||event.kind==='waypoint_arrived'&&!(Array.isArray(event.waypoint_actions)&&event.waypoint_actions.length);
+  const actions=event.waypoint_actions;
+  if(event.kind==='attack_waypoint_triggered')return actions?.length===1&&actions[0]==='sonobuoy_drop';
+  return loopStep||event.kind==='waypoint_arrived'&&!(Array.isArray(actions)&&actions.length);
 }
 
 function loopArrival(event:MissionEvent,current:Row,previous:Row|undefined){

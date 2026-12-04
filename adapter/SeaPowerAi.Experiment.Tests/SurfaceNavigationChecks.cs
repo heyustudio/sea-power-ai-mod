@@ -205,9 +205,11 @@ namespace SeaPower
     }
     public partial class ObjectBase
     {
-        public AttackAtWaypoint SetAttackAtWaypointTask(string ammo,ObjectBase? target,GeoPosition drop,GeoPosition waypoint,
+        public bool RefuseAttackTask;
+        public AttackAtWaypoint? SetAttackAtWaypointTask(string ammo,ObjectBase? target,GeoPosition drop,GeoPosition waypoint,
             int count,VisualActionTask? after,EngageTask.SalvoType salvo,float radius,bool formation,bool detectedOnly,string? roles,string? filters)
         {
+            if (RefuseAttackTask) return null;
             bool buoy=ammo!="Auto"&&AmmunitionNameToAmmunitionDictionary[ammo]._ap._subType==Ammunition.Type.Sonobuoy;
             if (buoy && (target!=null || count!=1 || salvo!=EngageTask.SalvoType.PerLauncher || radius!=0 || formation || !detectedOnly ||
                 roles!=null || filters!=null || drop.Latitude!=waypoint.Latitude || drop.Longitude!=waypoint.Longitude))
