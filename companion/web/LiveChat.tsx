@@ -2,6 +2,7 @@ import {createEffect,createMemo,createSignal,For,Show,onCleanup,onMount} from 's
 import type {ChatLine} from '../shared/chat.ts';
 import {chatMessage,feedTaskRole,messageStatus,peerMessageKey,promptAddress,promptKey,receivedPeerText,replyAddress,sentMessageAddress,withoutPeerEchoes} from '../shared/chat.ts';
 import type {TaskRole} from '../shared/settings.ts';
+import {activeCommanders,type Ownership} from '../shared/ownership.ts';
 import {activityCounts} from '../shared/feed-display.ts';
 import {activity,collapseActivity,type ChatItem} from './chat-display.ts';
 import type {TimeLabel} from '../shared/mission-clock.ts';
@@ -39,7 +40,7 @@ function LiveRow(props:{line:ChatLine;opposing?:boolean;peerText?:string;receive
   </ChatRow>;
 }
 
-export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean;lines:ChatLine[];thread:string;onThread:(name:string)=>void;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel}){
+export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean;lines:ChatLine[];owners?:Ownership;thread:string;onThread:(name:string)=>void;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel}){
   const [draft,setDraft]=createSignal(''),[sending,setSending]=createSignal(false),[error,setError]=createSignal('');
   const [replacement,setReplacement]=createSignal<number>();
   const pending=createMemo(()=>props.lines.filter(l=>l.session===props.session&&l.event==='agent_prompt'&&l.data?.player_message===true&&l.data.placement==='queued'));
@@ -75,6 +76,7 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
     return {groups,roles};
   });
   const names=createMemo(()=>[...threads().groups.keys()]);
+  const activeThreads=createMemo(()=>activeCommanders(props.owners));
   const lines=createMemo(()=>thread()?threads().groups.get(thread())??[]:
     withoutPeerEchoes(props.lines.filter(line=>line.session===props.session),line=>line.event,peerMessageKey));
   const replying=()=>lines().some(line=>line.event==='agent_partial');
@@ -143,7 +145,9 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
   function showFeed(name:string){setFollowing(true);props.onThread(name);}
   return <section class="live-chat" aria-label="Commander messages">
     <div class="feed-bar">
-      <FeedTabs threads={names()} roleFor={name=>threads().roles.get(name)} active={thread()} opposing={props.opposing} onChoose={showFeed}/>
+      <FeedTabs threads={names()} roleFor={name=>threads().roles.get(name)}
+        inactive={name=>{const active=activeThreads();return !!active&&!active.has(name);}}
+        active={thread()} opposing={props.opposing} onChoose={showFeed}/>
     </div>
     <div class="feed-body crt-screen">
       <div class="feed-scroll" ref={viewport} classList={{following:following()}} onScroll={trackScroll} tabIndex={0} role="region" aria-label={`${thread()||'All'} feed`}>

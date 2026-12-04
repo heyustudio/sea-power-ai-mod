@@ -1,6 +1,6 @@
 // Recorded data is never a source of live agent knowledge. Keep archive formats at this boundary.
 import {ownedDomain,reportedDomain,sideAffiliation,sideColors,snapshotAffiliation,weaponDomain,type Domain,type Affiliation} from './ntds.ts';
-import type {CommanderSide} from './settings.ts';
+import type {CommanderSide,TaskRole} from './settings.ts';
 import {addressTitle,chatMessage,feedTaskRole,peerMessageKey,promptAddress,promptKey,replyAddress,sentMessageAddress,structuredPrompt,type ChatAddress,type ChatMessage,type FeedTaskRole,type PromptPlacement} from './chat.ts';
 import {activityCounts,orderAction,orderSummary,orderTitle,receiptLabel,toolTitle,type ActivityCount} from './feed-display.ts';
 import {ownershipUpdate,type Ownership} from './ownership.ts';
@@ -255,6 +255,24 @@ export function at<T extends {time:number}>(rows: T[], t: number): T | undefined
   let lo=0, hi=rows.length;
   while (lo<hi) { const mid=(lo+hi)>>>1; if (rows[mid].time<=t) lo=mid+1; else hi=mid; }
   return rows[lo-1];
+}
+export type TaskRoleIndex={byScene:Map<string,{time:number;role:TaskRole}[]>;fallback:Map<string,TaskRole>};
+export function indexTaskRoles(marks:readonly Mark[],sceneMarks:readonly Mark[]=marks):TaskRoleIndex{
+  const byScene=new Map<string,{time:number;role:TaskRole}[]>();
+  for(const {taskRole,time} of sceneMarks){
+    if(!taskRole)continue;
+    const {name,role}=taskRole,prior=byScene.get(name);
+    if(!prior)byScene.set(name,[{time,role}]);
+    else if(prior.at(-1)?.role!==role)prior.push({time,role});
+  }
+  const fallback=new Map<string,TaskRole>();
+  for(const {taskRole} of marks)if(taskRole&&!fallback.has(taskRole.name))fallback.set(taskRole.name,taskRole.role);
+  return {byScene,fallback};
+}
+export function taskRoleAt(index:TaskRoleIndex,name:string,time:number):TaskRole|undefined{
+  const history=index.byScene.get(name);
+  if(history?.length)return (at(history,time)??history[0]).role;
+  return index.fallback.get(name);
 }
 export function nearest<T extends {time:number}>(rows:T[],time:number):T|undefined{
   let lo=0,hi=rows.length;

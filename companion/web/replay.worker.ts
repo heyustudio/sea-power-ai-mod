@@ -53,7 +53,7 @@ self.onmessage=async({data:d})=>{try{
     const logs=[];for(const f of d.logs??[])logs.push(...logEntries(await f.text()));
     const initialMap=initial?.map;
     if(initialMap)recording=initialMap;
-    self.postMessage({type:'opened',marks:trace?.marks??[],scenes:trace?.scenes??[],clocks:trace?.clocks??{},missions:trace?.missions??{},tacviewClock:initialMap?.clock,skipped:trace?.skipped??0,snapshotCount:trace?.snapshots.length??0,
+    self.postMessage({type:'opened',marks:trace?.marks??[],ownership:trace?.ownership??[],scenes:trace?.scenes??[],clocks:trace?.clocks??{},missions:trace?.missions??{},tacviewClock:initialMap?.clock,skipped:trace?.skipped??0,snapshotCount:trace?.snapshots.length??0,
        acmiCount:initialMap?.tracks.size??0,opening:replayOpening(trace,initialMap?.start,d.resumeAt,initialMap?.end),side,
         end:Math.max(trace?.end??0,initialMap?.end??0),logs,warning:initial?.warning});
     if(pendingTacview){
@@ -78,7 +78,7 @@ self.onmessage=async({data:d})=>{try{
     const inventory=picture&&d.source==='snapshot'&&trackId?unitInventory(picture.row,trackId):undefined;
     const inspection=picture&&d.source==='snapshot'&&trackId?trackInspection(picture.row,trackId,frame?.launchDecks):undefined;
     self.postMessage({type:'frame',id:d.id,rows,playerRows:d.source==='tacview'?playerRows:undefined,snapshotTime:frame?.time,inventory,inspection,object:d.object,
-      owners:roster?(at(roster,d.time)?.owners??{}):undefined});
+      owners:trace?.ownership.length?(at(roster??[],d.time)?.owners??{}):undefined});
   }else if(d.type==='detail'&&blob){const mark:Mark=d.mark,source=blob;
     const [row,updates]=await Promise.all([original(source,mark),Promise.all((mark.updates??[]).map(update=>original(source,update)))]);
     self.postMessage({type:'detail',offset:mark.offset,row,updates});}

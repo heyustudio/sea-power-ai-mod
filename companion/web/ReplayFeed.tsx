@@ -1,7 +1,7 @@
 import {createEffect,createMemo,createSignal,For,Show,onCleanup,type JSX} from 'solid-js';
-import {at,nearest,promptPlacementAt,type Mark,type Row} from '../shared/replay.ts';
+import {at,indexTaskRoles,nearest,promptPlacementAt,taskRoleAt,type Mark,type Row,type Trace} from '../shared/replay.ts';
 import {messageStatus,withoutPeerEchoes,type ChatLine} from '../shared/chat.ts';
-import type {TaskRole} from '../shared/settings.ts';
+import {activeCommanders} from '../shared/ownership.ts';
 import type {MissionBriefing} from '../shared/mission-briefing.ts';
 import {activity,collapseActivity} from './chat-display.ts';
 import {ActivityRow,ChatRow,ReviewDetails,SentMessage} from './ChatFeed.tsx';
@@ -12,26 +12,19 @@ import {FeedTabs} from './FeedTabs.tsx';
 import {ReplayMenu} from './ReplayMenu.tsx';
 import {MessageBody} from './MessageBody.tsx';
 
-export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:Mark[];time:number;scene:number;multiScene:boolean;thread:string;onThread:(name:string)=>void;timeLabel:(time:number,scene:number)=>string;
+export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:Mark[];ownership:Trace['ownership'];time:number;scene:number;multiScene:boolean;thread:string;onThread:(name:string)=>void;timeLabel:(time:number,scene:number)=>string;
   selected?:Mark;detail?:Row;orderRecords:Row[];onExpand:(mark?:Mark)=>void;onBack:()=>void;notice:string;
   logs:{label:string;time:number|null}[];onAttach:()=>void;canAttach:boolean;findingTacview:boolean;missingTacview:boolean;sideTabs?:JSX.Element;opposing:boolean}){
   let viewport!:HTMLDivElement,frame=0,entrySeek:number|undefined;
   const elements=new Map<number,HTMLElement>(),groupElements=new Map<number,HTMLElement>();
   const sceneMarks=createMemo(()=>props.marks.filter(m=>!props.multiScene||m.scene===props.scene||m.scene===0));
+  const sceneOwnership=createMemo(()=>props.ownership.filter(r=>!props.multiScene||r.scene===props.scene));
+  const activeThreads=createMemo(()=>props.ownership.length?activeCommanders(at(sceneOwnership(),props.time)?.owners??{}):undefined);
   const threads=createMemo(()=>{
     const names=new Set(props.marks.map(m=>m.thread));
     return names.delete('Theater')?['Theater',...names]:[...names];
   });
-  const taskRolesByName=createMemo(()=>{
-    const history=new Map<string,{time:number;role:TaskRole}[]>();
-    for(const {taskRole,time} of sceneMarks()){
-      if(!taskRole)continue;
-      const {name,role}=taskRole,prior=history.get(name);
-      if(!prior)history.set(name,[{time,role}]);
-      else if(prior.at(-1)?.role!==role)prior.push({time,role});
-    }
-    return history;
-  });
+  const taskRoles=createMemo(()=>indexTaskRoles(props.marks,sceneMarks()));
   const visible=createMemo(()=>props.thread?sceneMarks().filter(m=>m.thread===props.thread):withoutPeerEchoes(sceneMarks(),mark=>mark.kind,mark=>mark.peerKey));
   const rows=createMemo(()=>collapseActivity(visible(),mark=>mark.activity,mark=>mark.scene));
   const activityOffsets=createMemo(()=>{
@@ -112,7 +105,9 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
       <h1 title={props.title}>{props.title}</h1>
     </div>{props.sideTabs}</div></header>
     <div class="feed-bar">
-      <FeedTabs threads={threads()} roleFor={name=>at(taskRolesByName().get(name)??[],props.time)?.role} active={props.thread} opposing={props.opposing} onChoose={props.onThread}/>
+      <FeedTabs threads={threads()} roleFor={name=>taskRoleAt(taskRoles(),name,props.time)}
+        inactive={name=>{const active=activeThreads();return !!active&&!active.has(name);}}
+        active={props.thread} opposing={props.opposing} onChoose={props.onThread}/>
       <ReplayMenu title={props.title} briefing={props.briefing} canLocate={!!near()} onLocate={locate} canAttach={props.canAttach} onAttach={props.onAttach}/>
     </div>
     <div class="feed-scroll replay-scroll crt-screen" ref={viewport} tabIndex={0} role="region" aria-label={`${props.thread||'All feeds'} timeline`}>
