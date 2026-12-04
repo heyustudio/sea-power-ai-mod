@@ -82,6 +82,7 @@ internal sealed class WorkshopMenu
         windowResources??=(ResourceDictionary)GUI.LoadXaml("Assets/Scripts/Campaign/Window.xaml");
         var popover=new SeapowerUI.Window{Header=title,Content=body,Style=(Style)windowResources[typeof(SeapowerUI.Window)],
             Template=(ControlTemplate)windowResources["WindowLayoutNoScroll"],ResizeHandleWidth=0,
+            Foreground=window?.TryFindResource("Brush.Foreground.Normal") as Brush??new SolidColorBrush(Color.FromRgb(0x94,0x9a,0xa1)),
             Closable=true,CloseAction=new DelegateCommand(_=>close()),CanResize=false,Draggable=false};
         // The native drag-delta handler can move a window even when Draggable is false.
         popover.Loaded+=(_,__)=>{if(popover.HeaderThumb is Thumb grip)grip.IsHitTestVisible=false;};
@@ -113,10 +114,7 @@ internal sealed class WorkshopMenu
         }else{
             frame=panel;
             var launcher=Button(panel,"",()=>{expanded=true;shape=null;host.Send(new{action="status"});});
-            var on=new TextBlock();
-            on.Inlines.Add(new Run("Commander "));
-            on.Inlines.Add(new Run("ON"){FontWeight=FontWeights.Bold});
-            Bind(()=>launcher.Content=Enabled?on:"Commander OFF");
+            Bind(()=>launcher.Content=Enabled?"Commander ON":"Commander OFF");
         }
         frame.HorizontalAlignment=HorizontalAlignment.Right;frame.VerticalAlignment=VerticalAlignment.Top;
         // Clear the 44x44 top-right close button (Margin 28) on the linear campaign modal briefing overlay.

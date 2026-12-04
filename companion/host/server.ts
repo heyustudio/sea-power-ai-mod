@@ -113,7 +113,7 @@ async function prepareOpposingOpening(session:string,selected:NonNullable<Return
   if(opposing.state.briefing||opposing.snapshot?.mission_reports?.length)return;
   try{
     const missionPath=nativeMission||opposing.previewPath;
-    const triggers=missionPath?await readEnemyTriggerSummary(game,missionPath):undefined;
+    const triggers=missionPath||opposing.stagedMissionPath?await readEnemyTriggerSummary(game,missionPath,opposing.stagedMissionPath):undefined;
     if(signal.aborted||triggers?.hasNativeOpposingOpening)return;
     await waitForOpening(signal);
     if(signal.aborted||opposing.state.briefing||opposing.snapshot?.mission_reports?.length)return;

@@ -190,6 +190,14 @@ test('readEnemyTriggerSummary reads stock campaign INIs safely and rejects path 
       assert.equal(await readEnemyTriggerSummary(game,path),undefined);
     }
   }
+
+  // Generated linear-campaign / Task Force Mode Temp paths resolve via the bridge-staged mission.ini.
+  const staged=join(game,'discovery','mission.ini');
+  await mkdir(dirname(staged),{recursive:true});await writeFile(staged,await readFile(target));
+  const tempPath='C:\\users\\steamuser\\AppData\\Local\\Temp\\Triassic Games\\Sea Power\\linear_campaign\\task_force_mode_mission_3.ini';
+  assert.equal((await readEnemyTriggerSummary(game,tempPath,staged))?.name,'Campaign Test');
+  assert.equal(await readEnemyTriggerSummary(game,'campaigns/../../outside.ini',staged),undefined);
+  assert.equal(await readEnemyTriggerSummary(game,tempPath,join(game,'outside.ini')),undefined);
 });
 
 test('buildBriefWriterInput combines live player context, opponent force/routes and triggers, and skips empty fixtures',()=>{

@@ -1,15 +1,24 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using System.Threading;
 using HarmonyLib;
 
 namespace SeaPowerAi.PlayerBridge;
 
-// Optional companion discovery. Only the game's own selected mission is read;
+// Optional companion discovery. Only the game's own selected/loaded mission is read;
 // no window is opened. Hooks copy strings; only the transport worker touches disk.
 internal sealed class CompanionPreview
 {
+    private const int MissionFileLimit=4*1024*1024, BriefingFileLimit=128*1024;
+    private sealed class PreviewState
+    {
+        public string Packet="menu\n\n\n", MissionPath="", Language="en";
+        public bool EnrichFromIni;
+        public long Generation;
+    }
     private readonly Harmony harmony=new Harmony("studio.heyu.seapower.companion.preview");
     private readonly Harmony missionHooks=new Harmony("studio.heyu.seapower.companion.mission");
     private readonly Type mission;
@@ -21,9 +30,9 @@ internal sealed class CompanionPreview
     private readonly string directory;
     private static CompanionPreview? current;
     private bool started,working;
-    private volatile string packet="menu\n\n\n";
-    private string? selectedFile;
-    private string? written;
+    private volatile PreviewState pending=new PreviewState();
+    private long nextGeneration,stagedGeneration=-1,writtenGeneration=-1;
+    private string? selectedFile,stagedTitle,stagedDescription,written;
     private long nextHeartbeat;
     internal readonly CompanionBriefings Briefings;
     internal readonly CompanionAutoExit AutoExit;
@@ -59,42 +68,176 @@ internal sealed class CompanionPreview
         if(value){Openings?.Start(missionHooks);Briefings.Start(missionHooks);AutoExit.Start(missionHooks);ScenarioWaypoints.Start(missionHooks);}
         else{Openings?.Stop();Briefings.Stop();AutoExit.Stop();missionHooks.UnpatchSelf();}
     }
+    private static string CurrentLanguage()=>SeaPower.LanguageResourceHandler.InstanceExists(false)&&
+        !string.IsNullOrWhiteSpace(SeaPower.LanguageResourceHandler.Instance.Language)?SeaPower.LanguageResourceHandler.Instance.Language.Trim():"en";
+    private void SetState(string packet,string missionPath="",bool enrich=false)=>pending=new PreviewState {
+        Packet=packet,MissionPath=missionPath,Language=CurrentLanguage(),EnrichFromIni=enrich,Generation=Interlocked.Increment(ref nextGeneration)};
     private static void Loading(){
         if(current is not {} p)return;
-        var path=SeaPower.Globals.currentMissionFilePath;
+        var path=SeaPower.Globals.currentMissionFilePath??"";
         p.Openings?.Clear();
-        if(!p.beforeLoad(path)){p.selectedFile=null;p.packet="menu\n\n\n";return;}
-        // Campaigns can load directly, without a scenario-picker selection. Do
-        // not attribute that recording or briefing to the last menu selection.
-        if(p.Openings!=null&&!string.Equals(p.selectedFile,path,StringComparison.OrdinalIgnoreCase))
-            p.packet="loading\n"+Text(Path.GetFileNameWithoutExtension(path))+"\n\n"+Text(path);
+        if(!p.beforeLoad(path)){p.selectedFile=null;p.SetState("menu\n\n\n");return;}
+        // Campaigns (including Task Force Mode temp missions) load directly without
+        // a scenario-picker selection. Stage the loaded .ini and briefing XML on the worker.
+        if(!string.Equals(p.selectedFile,path,StringComparison.OrdinalIgnoreCase))
+            p.SetState("loading\n"+Text(Path.GetFileNameWithoutExtension(path))+"\n\n"+Text(path),path,enrich:true);
+        else p.SetState(p.pending.Packet,path);
     }
     internal void Stop(){if(started){SetWorking(false);current=null;harmony.UnpatchSelf();}}
     private static void Selection(object? __0)=>current?.Read(__0,"selected");
     private static void Briefing(object? __0)=>current?.Read(__0,"briefing");
     private static void BeforeUnload(){if(current is {} p){p.Briefings.Clear();p.beforeUnload();}}
-    private static void AfterUnload(){if(current is {} p){p.Openings?.Clear();p.Briefings.Clear();p.selectedFile=null;p.packet="mission-ended\n\n\n";p.afterUnload();}}
+    private static void AfterUnload(){if(current is {} p){p.Openings?.Clear();p.Briefings.Clear();p.selectedFile=null;p.SetState("mission-ended\n\n\n");p.afterUnload();}}
     private static string Text(object? s)=>Uri.EscapeDataString(s is string text && text.Length<=8192 ? text : "");
-    internal void LaunchState(string stage,CompanionScenario scenario)=>packet=stage+"\n"+Text(scenario.Title)+"\n"+Text(scenario.Description)+"\n"+Text(scenario.Path)+"\n"+scenario.Token;
-    internal void ClearLaunch(CompanionScenario scenario){if(packet.EndsWith("\n"+scenario.Token,StringComparison.Ordinal))packet="menu\n\n\n";}
+    internal void LaunchState(string stage,CompanionScenario scenario)=>SetState(stage+"\n"+Text(scenario.Title)+"\n"+Text(scenario.Description)+"\n"+Text(scenario.Path)+"\n"+scenario.Token,scenario.Path);
+    internal void ClearLaunch(CompanionScenario scenario){if(pending.Packet.EndsWith("\n"+scenario.Token,StringComparison.Ordinal))SetState("menu\n\n\n");}
     private void Read(object? item,string state)
     {
         try
         {
             selectedFile=null;
-            if(item==null || !mission.IsInstanceOfType(item)){packet="menu\n\n\n";SelectedFile?.Invoke("");return;}
+            if(item==null || !mission.IsInstanceOfType(item)){SetState("menu\n\n\n");SelectedFile?.Invoke("");return;}
             var raw=file.GetValue(item,null) as string??"";SelectedFile?.Invoke(raw);
             var name=Text(title.GetValue(item,null));var desc=Text(description.GetValue(item,null));var path=Text(raw);
-            selectedFile=raw;packet=state+"\n"+name+"\n"+desc+"\n"+path;
+            selectedFile=raw;SetState(state+"\n"+name+"\n"+desc+"\n"+path,raw);
         }
-        catch(Exception ex) when(!(ex is OutOfMemoryException)){packet="menu\n\n\n";}
+        catch(Exception ex) when(!(ex is OutOfMemoryException)){SetState("menu\n\n\n");}
     }
     internal void Publish(long ms)
     {
-        string value=packet;if(value==written && ms<nextHeartbeat)return;
-        var path=Path.Combine(directory,"preview");var temp=path+".tmp";
-        File.WriteAllText(temp,value,new UTF8Encoding(false));
+        var state=pending;
+        if(state.Generation!=stagedGeneration)
+        {
+            stagedTitle=null;stagedDescription=null;
+            if(string.IsNullOrEmpty(state.MissionPath)) ClearStaged();
+            else StageMission(state.MissionPath,state.Language,out stagedTitle,out stagedDescription);
+            stagedGeneration=state.Generation;
+        }
+        string value=state.EnrichFromIni&&!string.IsNullOrEmpty(stagedTitle)
+            ? "loading\n"+Text(stagedTitle)+"\n"+Text(stagedDescription??"")+"\n"+Text(state.MissionPath)
+            : state.Packet;
+        if(value==written && state.Generation==writtenGeneration && ms<nextHeartbeat)return;
+        WriteAtomic(Path.Combine(directory,"preview"),value);
+        written=value;writtenGeneration=state.Generation;nextHeartbeat=ms+3000;
+    }
+    private void ClearStaged()
+    {
+        DeleteIfPresent(Path.Combine(directory,"mission.ini"));
+        DeleteIfPresent(Path.Combine(directory,"briefing.xml"));
+    }
+    private void StageMission(string missionPath,string lang,out string? name,out string? desc)
+    {
+        name=null;desc=null;
+        try
+        {
+            if(!missionPath.EndsWith(".ini",StringComparison.OrdinalIgnoreCase) || ReadBoundedText(missionPath,MissionFileLimit) is not string iniText)
+            {ClearStaged();return;}
+            WriteAtomic(Path.Combine(directory,"mission.ini"),iniText);
+            var sections=ParseLanguageSections(iniText);
+            name=ReadLocalized(sections,lang,"name")?.Replace("\\n"," ").Trim();
+            desc=ReadLocalized(sections,lang,"description")?.Replace("\\n","\n").Trim();
+            string? xml=FindBriefingXml(missionPath,sections,lang);
+            if(xml!=null) WriteAtomic(Path.Combine(directory,"briefing.xml"),xml);
+            else DeleteIfPresent(Path.Combine(directory,"briefing.xml"));
+        }
+        catch(Exception ex) when(!(ex is OutOfMemoryException)){ClearStaged();}
+    }
+    private static Dictionary<string,Dictionary<string,string>> ParseLanguageSections(string text)
+    {
+        var result=new Dictionary<string,Dictionary<string,string>>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string,string>? section=null;
+        using var reader=new StringReader(text);
+        for(string? raw;(raw=reader.ReadLine())!=null;)
+        {
+            string line=raw.Trim().TrimStart('\uFEFF');
+            if(line.Length==0||line[0]==';')continue;
+            if(line[0]=='[')
+            {
+                int end=line.IndexOf(']');
+                string header=end>1?line.Substring(1,end-1).Trim():"";
+                if(header.StartsWith("Language_",StringComparison.OrdinalIgnoreCase))
+                {
+                    if(!result.TryGetValue(header,out section)) result[header]=section=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+                }
+                else section=null;
+                continue;
+            }
+            if(section==null)continue;
+            int eq=line.IndexOf('=');
+            if(eq<=0)continue;
+            string key=line.Substring(0,eq).Trim();
+            if(!section.ContainsKey(key))section[key]=line.Substring(eq+1).Trim();
+        }
+        return result;
+    }
+    private static string? ReadLocalized(Dictionary<string,Dictionary<string,string>> sections,string lang,string key)
+    {
+        if(sections.TryGetValue("Language_"+lang,out var loc)&&loc.TryGetValue(key,out var val)&&!string.IsNullOrWhiteSpace(val))return val;
+        if(!string.Equals(lang,"en",StringComparison.OrdinalIgnoreCase)&&sections.TryGetValue("Language_en",out var en)&&en.TryGetValue(key,out var fallback)&&!string.IsNullOrWhiteSpace(fallback))return fallback;
+        return null;
+    }
+    private static string? FindBriefingXml(string missionPath,Dictionary<string,Dictionary<string,string>> sections,string lang)
+    {
+        string folder=missionPath.Substring(0,missionPath.Length-4)+"_briefing";
+        string missionDir=Path.GetDirectoryName(missionPath)??"";
+        string? stockRoot=null;
+        string normalizedMission=missionPath.Replace('\\','/');
+        const string marker="/StreamingAssets/original/";
+        int idx=normalizedMission.LastIndexOf(marker,StringComparison.OrdinalIgnoreCase);
+        if(idx>=0)stockRoot=missionPath.Substring(0,idx+marker.Length);
+        var candidates=new List<string>();
+        void AddCandidate(string? raw)
+        {
+            if(string.IsNullOrWhiteSpace(raw))return;
+            string cleaned=raw!.Trim().Replace('\\','/');
+            const string alias="missions/_briefing/";
+            if(cleaned.StartsWith(alias,StringComparison.OrdinalIgnoreCase))
+                cleaned=Path.Combine(folder,cleaned.Substring(alias.Length));
+            if(Path.IsPathRooted(cleaned))candidates.Add(cleaned);
+            else
+            {
+                if(missionDir.Length>0)candidates.Add(Path.Combine(missionDir,cleaned));
+                if(stockRoot!=null)candidates.Add(Path.Combine(stockRoot,cleaned));
+            }
+        }
+        foreach(string code in string.Equals(lang,"en",StringComparison.OrdinalIgnoreCase)?new[]{"en"}:new[]{lang,"en"})
+        {
+            if(sections.TryGetValue("Language_"+code,out var sec))
+            {
+                if(sec.TryGetValue("MissionBriefingLeftPane",out var pane))AddCandidate(pane);
+                if(sec.TryGetValue("MissionBriefingAssetsDirectory",out var dir)&&!string.IsNullOrWhiteSpace(dir))
+                    AddCandidate(dir.Trim().TrimEnd('/','\\')+"/BriefingText_"+code+".xml");
+            }
+            candidates.Add(Path.Combine(folder,"BriefingText_"+code+".xml"));
+        }
+        foreach(string candidate in candidates)
+        {
+            if(!candidate.EndsWith(".xml",StringComparison.OrdinalIgnoreCase)&&!candidate.EndsWith(".xaml",StringComparison.OrdinalIgnoreCase))continue;
+            if(ReadBoundedText(candidate,BriefingFileLimit) is string xml&&xml.Length>0)return xml;
+        }
+        return null;
+    }
+    private static string? ReadBoundedText(string path,int limit)
+    {
+        try
+        {
+            if(!File.Exists(path)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)return null;
+            using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+            if(stream.Length>limit)return null;
+            using var reader=new StreamReader(stream,Encoding.UTF8,detectEncodingFromByteOrderMarks:true);
+            return reader.ReadToEnd();
+        }
+        catch(Exception ex) when(!(ex is OutOfMemoryException)){return null;}
+    }
+    private static void WriteAtomic(string path,string content)
+    {
+        var temp=path+".tmp";
+        File.WriteAllText(temp,content,new UTF8Encoding(false));
         if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);
-        written=value;nextHeartbeat=ms+3000;
+    }
+    private static void DeleteIfPresent(string path)
+    {
+        try{if(File.Exists(path))File.Delete(path);}
+        catch(Exception ex) when(!(ex is OutOfMemoryException)){}
     }
 }

@@ -527,6 +527,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         // Don't reopen on the debriefing scene. The native unload callback retires the old mission's entire object universe.
         if(mode==Attach.NextMission)
             while(missionUnloads==channel.PreviousMissionUnloads){if(gameClosing.WaitOne(CommandTickMilliseconds)||generation!=captureGeneration)return null;if(!channel.Opposing)preview?.Publish(lifetime.ElapsedMilliseconds);}
+        if(!channel.Opposing)preview?.Publish(lifetime.ElapsedMilliseconds);
         string nonce=Guid.NewGuid().ToString("N"),ready=Path.Combine(directory,"ready");
         string request=Path.Combine(directory,"request-"+nonce);
         string readyText=nonce+"\n"+CompanionBridgeRevision;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {dirname,join} from 'node:path';
 import {LiveSession,missionStarted} from '../host/live.ts';
 import {connectFixtureOffer,fixtureBridge,fixtureReady,fixtureRendezvous} from './fixture-bridge.ts';
 
@@ -188,5 +188,31 @@ for(const outcome of ['victory','defeat'] as const)test(`bridge keeps the match 
     const sent=live.setDoctrine(match,'A','tight','Theater','wire'),order=await bridge.command();assert.equal(order.source_snapshot_sequence,3);
     await bridge.receipt({...order,stage:8,reason_code:'native_setting_order_returned_check_observation'});await sent;
     await bridge.invalidate({reason_code:'scene_changed'});assert.equal(live.state.session,undefined);assert.equal(live.snapshot,undefined);
+  }finally{await live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+});
+
+test('campaign missions sync staged title, description and XML briefing before recording the session',{timeout:5000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-campaign-brief-')),live=new LiveSession(dir,dir);
+  const bridge=await fixtureBridge(live,dir);
+  try{
+    const offerDir=dirname(live.stagedMissionPath!);
+    const tempIni='C:\\users\\steamuser\\AppData\\Local\\Temp\\Triassic Games\\Sea Power\\linear_campaign\\task_force_mode_mission_3.ini';
+    await writeFile(join(offerDir,'briefing.xml'),'<Border><StackPanel><TextBlock Text="OPERATION ORDER 2/82"/><TextBlock>Approach from northeast toward Cumberland Bay.<LineBreak/>Conserve ordnance.</TextBlock></StackPanel></Border>');
+    await writeFile(join(offerDir,'mission.ini'),'[Language_en]\nName=UK01 - Operation Paraquet\n');
+    await writeFile(join(offerDir,'preview'),['loading','UK01 - Operation Paraquet','Retake South Georgia.',tempIni].map(encodeURIComponent).join('\n'));
+    // Deliver the first live snapshot immediately without waiting for the 750 ms preview scan.
+    await bridge.observation({session_id:'wire',execution_profile_id:'fixture-profile',scene_generation:1,
+      snapshot_sequence:1,simulation_s:0.4,simulation_rate:1,contacts:[],own_units:[{actor_id:'A'}]});
+    assert.equal(live.state.title,'UK01 - Operation Paraquet');
+    assert.equal(live.state.description,'Retake South Georgia.');
+    assert.match(live.state.briefing,/OPERATION ORDER 2\/82/);
+    assert.match(live.state.briefing,/Cumberland Bay/);
+    const session=live.state.session!;
+    await live.close();
+    const lines=(await readFile(join(dir,'matches',session+'.jsonl'),'utf8')).trim().split('\n').map(l=>JSON.parse(l));
+    const header=lines.find(l=>l.event==='companion_session');
+    assert.equal(header?.title,'UK01 - Operation Paraquet');
+    assert.equal(header?.description,'Retake South Georgia.');
+    assert.match(header?.briefing??'',/OPERATION ORDER 2\/82/);
   }finally{await live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });

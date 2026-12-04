@@ -241,8 +241,26 @@ export function parseEnemyTriggerSummary(iniText:string):EnemyTriggerSummary|und
   return summary;
 }
 
-export async function readEnemyTriggerSummary(game:string,rawPath:string):Promise<EnemyTriggerSummary|undefined>{
-  const ini=await readMissionIni(game,rawPath);
+async function readStagedMissionIni(stagedPath?:string):Promise<string|undefined>{
+  if(!stagedPath||/[\x00-\x1f]/.test(stagedPath))return;
+  try{
+    const actual=await realpath(stagedPath);
+    if(!actual.endsWith(sep+'mission.ini'))return;
+    const fd=await open(actual,constants.O_RDONLY|(constants.O_NONBLOCK??0)|(constants.O_NOFOLLOW??0));
+    try{
+      const info=await fd.stat();
+      if(!info.isFile()||info.size>missionFileLimit)return;
+      const buf=Buffer.alloc(info.size);
+      const {bytesRead}=await fd.read(buf,0,buf.length,0);
+      return buf.subarray(0,bytesRead).toString('utf8');
+    }finally{await fd.close();}
+  }catch{return;}
+}
+
+export async function readEnemyTriggerSummary(game:string,rawPath:string,stagedPath?:string):Promise<EnemyTriggerSummary|undefined>{
+  const trimmed=rawPath.trim();
+  if(trimmed&&(/[\x00-\x1f]/.test(trimmed)||trimmed.replaceAll('\\','/').split('/').includes('..')))return;
+  const ini=(trimmed?await readMissionIni(game,trimmed):undefined)??await readStagedMissionIni(stagedPath);
   if(!ini)return;
   return parseEnemyTriggerSummary(ini);
 }
