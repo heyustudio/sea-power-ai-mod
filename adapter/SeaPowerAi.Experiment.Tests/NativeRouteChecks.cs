@@ -87,8 +87,27 @@ internal static class NativeRouteChecks
         revise.CommandId="stale-middle";Check(Apply(revise).ReasonCode=="waypoint_anchor_changed"&&ReferenceEquals(Task(2),priorAttack),"retired leg ID cannot silently retarget");
         revise.CommandId="insert-after";revise.Placement="after";revise.AnchorLegId=queue[0].LegId;
         Check(Apply(revise).WaypointQueue?.Length==5 && ReferenceEquals(Task(0),approach)&&ReferenceEquals(Task(3),priorAttack),"insert after active waypoint");
-        var newcomer=new SeaPower.Vessel{Formation=group};group.Stations.Add(new SeaPower.Station{UnitObject=newcomer});
-        Check(!nav.AllowPlannedWaypointAttack(priorAttack),"pending formation attack cannot enlist an unadmitted new member");
+        // Losing a follower must not block keep_active_leg revisions on the leader's running route.
+        wing.IsDestroyed=true;
+        var afterCasualty=Capture();
+        var keepAfterLoss=SurfaceCommandBrokerChecks.Command(afterCasualty,"keep-active-after-loss");keepAfterLoss.Waypoints=null;
+        keepAfterLoss.MovementScope=MovementScope.Formation;keepAfterLoss.FormationRoster=new[]{leader};
+        keepAfterLoss.TargetTaskId=accepted.TaskId;keepAfterLoss.RouteLegs=new[]{new NativeRouteLeg{Point=next}};
+        Check(Apply(keepAfterLoss).Stage==FeedbackStage.TaskAdmitted && ReferenceEquals(Task(0),approach),
+            "keep_active_leg succeeds after a formation follower is destroyed");
+        wing.IsDestroyed=false;
+        // Adding a new member widens the participant set and must still reject keep_active_leg edits.
+        var newcomer=new SeaPower.Vessel{Formation=group};group.Stations.Add(new SeaPower.Station{UnitObject=newcomer});side._taskforceUnits.Add(newcomer);
+        var withNewcomer=Capture();
+        var newcomerId=withNewcomer.OwnUnits[2].ActorId;
+        var keepWithNewcomer=SurfaceCommandBrokerChecks.Command(withNewcomer,"keep-active-with-newcomer");keepWithNewcomer.Waypoints=null;
+        keepWithNewcomer.MovementScope=MovementScope.Formation;keepWithNewcomer.FormationRoster=new[]{leader,member,newcomerId};
+        keepWithNewcomer.TargetTaskId=accepted.TaskId;keepWithNewcomer.RouteLegs=new[]{new NativeRouteLeg{Point=next}};
+        Check(Apply(keepWithNewcomer).ReasonCode=="native_running_leg_scope_changed",
+            "keep_active_leg rejects when a new member joined the formation");
+        side._taskforceUnits.Remove(newcomer);
+        // Restore priorAttack check after testing roster narrowing/widening.
+        Check(!nav.AllowPlannedWaypointAttack(Task(1)),"pending formation route cannot enlist an unadmitted new member");
         Check(broker.PollNative() && broker.TryTakeFeedback(out var stopped) && stopped!.Stage==FeedbackStage.Interrupted &&
             ship._userRoot.outConnections.Count==1 && ReferenceEquals(Task(0),old),"interruption cancels only the exact owned legs");
 

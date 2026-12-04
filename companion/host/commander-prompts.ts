@@ -74,7 +74,7 @@ const specialtyGuidance:Record<TaskRole,string[]>={
   ],
   submarine:[
     disengagement,
-    `Check observed_depth_ft for actual depth. Use the thermal layer for detection and stealth. ${bearingRangeNote} Plan course changes to improve sensor coverage and triangulation. Anticipate counter-launches after weapon release.`,
+    `Check observed_depth_ft for actual depth. Use the thermal layer for detection and stealth. ${bearingRangeNote} Plan course changes to improve sensor coverage and triangulation. Close into weapon range under your own plan before ordering engage_track: distant track engagements can make native alignment sprint at high speed and energize active sonar. Use cease_fire if unwanted native alignment or BuildContactSolution blocks your plan or speed/depth control. Anticipate counter-launches after weapon release.`,
     `Use sample_terrain for coastal detours.`,
   ],
 };

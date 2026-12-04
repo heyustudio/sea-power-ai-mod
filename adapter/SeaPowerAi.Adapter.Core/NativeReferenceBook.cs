@@ -14,6 +14,7 @@ public sealed partial class NativeReferenceBook
 {
     private readonly MethodInfo exists,metadataExists;
     private readonly PropertyInfo instance,metadataInstance,loaded,platforms,weapons,unitData;
+    private readonly FieldInfo iniCache;
     private readonly Dictionary<(Type,string),MemberInfo?> members=new Dictionary<(Type,string),MemberInfo?>();
     private static readonly string[] Sections={"overview","armament","sensors_ew","air_wing","stealth","cost","performance","guidance","effects","service"};
     private const int ListLimit=256;
@@ -28,6 +29,8 @@ public sealed partial class NativeReferenceBook
         (metadataExists,metadataInstance)=Singleton(singleton.MakeGenericType(provider));
         loaded=RequireProperty(catalog,"UnitsLoaded");platforms=RequireProperty(catalog,"MuseumObjectEntries");weapons=RequireProperty(catalog,"WeaponMuseumEntries");
         unitData=RequireProperty(provider,"UnitData");
+        iniCache=game.GetType("SeaPower.IniHandler",true)!.GetField("_cache",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static)
+            ?? throw new MissingFieldException("SeaPower.IniHandler","_cache");
     }
     private static (MethodInfo,PropertyInfo) Singleton(Type type) => (
         type.GetMethod("InstanceExists",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static,null,new[]{typeof(bool)},null)??throw new MissingMethodException(type.FullName,"InstanceExists"),
@@ -122,13 +125,85 @@ public sealed partial class NativeReferenceBook
             row["system_detail"]=Fields(details,"DisplayName LongName KindText FireRate RoundsLoaded ReloadTime ReloadText BurstText SalvoText SalvoFireTime PreLaunchDelay HorizontalSpeed VerticalSpeed IsRotatable IsCiws WeaponsPerContainer MissileInterceptChance AircraftInterceptChance AmmunitionText DispersionText");
         return row;
     }
-    private object Sensor(object sensor)
+    private Dictionary<string,Dictionary<string,string>>? CachedSensorsIni()
+    {
+        if(iniCache?.GetValue(null) is not IDictionary cache)return null;
+        if(cache["virtual_sensors.ini"] is Dictionary<string,Dictionary<string,string>> merged)return merged;
+        foreach(DictionaryEntry entry in cache)
+        {
+            if(entry.Key is not string key||entry.Value is not Dictionary<string,Dictionary<string,string>> sections)continue;
+            if(key.EndsWith("/sensors.ini",StringComparison.OrdinalIgnoreCase)||key.EndsWith("\\sensors.ini",StringComparison.OrdinalIgnoreCase)||
+               string.Equals(key,"sensors.ini",StringComparison.OrdinalIgnoreCase))return sections;
+        }
+        return null;
+    }
+    private static string? SensorIniValue(Dictionary<string,Dictionary<string,string>>? ini,string? section,string key)
+    {
+        if(ini==null||string.IsNullOrEmpty(section))return null;
+        if(!ini.TryGetValue(section!,out var values))
+        {
+            foreach(var pair in ini)if(Same(pair.Key,section)){values=pair.Value;break;}
+            if(values==null)return null;
+        }
+        if(values.TryGetValue(key,out var direct))return direct;
+        foreach(var pair in values)if(Same(pair.Key,key))return pair.Value;
+        return null;
+    }
+    private static bool TryParseArcPair(string text,out double min,out double max,out double width)
+    {
+        min=max=width=0;
+        var parts=text.Split(',');
+        if(parts.Length!=2||!double.TryParse(parts[0].Trim(),NumberStyles.Float,CultureInfo.InvariantCulture,out min)||
+           !double.TryParse(parts[1].Trim(),NumberStyles.Float,CultureInfo.InvariantCulture,out max))return false;
+        if(double.IsNaN(min)||double.IsInfinity(min)||double.IsNaN(max)||double.IsInfinity(max))return false;
+        width=max>=min ? max-min : 360d-min+max;
+        if(width<=0||width>360)return false;
+        min=Math.Round(min,4);max=Math.Round(max,4);width=Math.Round(width,4);
+        return true;
+    }
+    private static string FormatAngle(double value)=>value.ToString("0.##",CultureInfo.InvariantCulture)+"°";
+    private static (double HorizontalFov,double[] HorizontalArc,double[]? VerticalArc,string Formatted)? ParseViewArcs(string? raw)
+    {
+        if(string.IsNullOrWhiteSpace(raw))return null;
+        string trimmed=raw!.Trim();
+        int comment=trimmed.IndexOf("//",StringComparison.Ordinal);if(comment>=0)trimmed=trimmed.Substring(0,comment).Trim();
+        int hash=trimmed.IndexOf('#');if(hash>=0)trimmed=trimmed.Substring(0,hash).Trim();
+        if(trimmed.Length==0)return null;
+        var pipe=trimmed.Split('|');
+        if(pipe.Length==1 && !pipe[0].Contains(","))
+        {
+            if(!double.TryParse(pipe[0].Trim(),NumberStyles.Float,CultureInfo.InvariantCulture,out double width)||
+               double.IsNaN(width)||double.IsInfinity(width)||width<=0||width>360)return null;
+            width=Math.Round(width,4);double half=Math.Round(width/2d,4);
+            return (width,new[]{-half,half},null,FormatAngle(width));
+        }
+        if(!TryParseArcPair(pipe[0],out double hMin,out double hMax,out double hWidth))return null;
+        string hText=$"{FormatAngle(hWidth)} ({FormatAngle(hMin)}..{FormatAngle(hMax)})";
+        if(pipe.Length>=2 && TryParseArcPair(pipe[1],out double vMin,out double vMax,out double vWidth))
+            return (hWidth,new[]{hMin,hMax},new[]{vMin,vMax},$"{hText} x {FormatAngle(vWidth)} ({FormatAngle(vMin)}..{FormatAngle(vMax)})");
+        return (hWidth,new[]{hMin,hMax},null,hText);
+    }
+    private object Sensor(object sensor,Dictionary<string,object?> fovByRef,Dictionary<string,Dictionary<string,string>>? sensorsIni)
     {
         var row=Fields(sensor,"DisplayName Type TypeText GroupKind FireControlGradeText FireControlGainText FireControlStartingSolutionText TargetChannels WeaponChannels CanDetectAir CanDetectSurface LookDownApplicable Frequency SonarFrequency SonarType OutputPower Gain PeakPower ActiveGain JamChannels JamChanceText CanDeceive");
         Units(row,sensor,"InNauticalMiles","_nmi","AirRangeSmall AirRangeLarge SurfaceRangeSmall SurfaceRangeLarge LandRange MinRange MaxRange LookDownMaxRange PassiveRangeCalculated PassiveRangeLoud PassiveRangeQuiet ActiveRangeCalculated");
         Units(row,sensor,"InFeet","_ft","MinAltitude MaxAltitude");
         row["frequencies"]=Scalars(Read(sensor,"Frequencies"));
         row["facts"]=Values(Read(sensor,"DetailFacts")).Select(fact=>Fields(fact,"Label Value")).ToArray();
+        var sensorRef=Text(Read(sensor,"IniRef"));var displayName=Text(Read(sensor,"DisplayName"));
+        string? fovKey=sensorRef??displayName;
+        object? unitFov=sensorRef!=null&&fovByRef.TryGetValue(sensorRef,out var byRef)?byRef:
+            displayName!=null&&fovByRef.TryGetValue(displayName,out var byName)?byName:null;
+        var parsed=ParseViewArcs(SensorIniValue(sensorsIni,sensorRef??displayName,"ViewArcs"));
+        if(unitFov is string overrideText && overrideText.Length>0)row["field_of_view"]=overrideText;
+        else if(parsed is { } arcs)
+        {
+            row["horizontal_fov_deg"]=arcs.HorizontalFov;
+            row["horizontal_view_arc_deg"]=arcs.HorizontalArc;
+            if(arcs.VerticalArc!=null)row["vertical_view_arc_deg"]=arcs.VerticalArc;
+            row["field_of_view"]=arcs.Formatted;
+            if(fovKey!=null && !fovByRef.ContainsKey(fovKey))fovByRef[fovKey]=arcs.Formatted;
+        }
         return row;
     }
     private Dictionary<string,object?> Platform(object entry,string section)
@@ -151,10 +226,15 @@ public sealed partial class NativeReferenceBook
                 var load=Fields(loadout,"Name DisplayName DisplayNameWithServiceYear DisplayReadyUpDuration CombatRadiusText");
                 load["ammunition"]=Ammunition(Read(loadout,"AmmunitionAmounts"));load["date_alternatives"]=Map(Read(loadout,"DateBasedAlternatives"),Alternatives);return load;
             }).ToArray()};
-        if(Include("sensors_ew"))row["sensors_ew"]=new Dictionary<string,object?> {
-            ["systems"]=Values(Read(entry,"SensorEntries")).Select(Sensor).ToArray(),
-            ["field_of_view_by_system"]=Map(Read(entry,"SensorFieldOfViewByRef"),Scalar),
-            ["sensor_indices_removed_by_loadout"]=Map(Read(entry,"LoadoutSensorsToRemove"),Scalars)};
+        if(Include("sensors_ew"))
+        {
+            var fovByRef=Map(Read(entry,"SensorFieldOfViewByRef"),Scalar);
+            var sensorsIni=CachedSensorsIni();
+            row["sensors_ew"]=new Dictionary<string,object?> {
+                ["systems"]=Values(Read(entry,"SensorEntries")).Select(s=>Sensor(s,fovByRef,sensorsIni)).ToArray(),
+                ["field_of_view_by_system"]=fovByRef,
+                ["sensor_indices_removed_by_loadout"]=Map(Read(entry,"LoadoutSensorsToRemove"),Scalars)};
+        }
         if(Include("air_wing"))row["air_wing"]=new Dictionary<string,object?> {
             ["aircraft"]=Values(Read(entry,"AircraftEntries")).Where(Published).Select(Link).ToArray(),["reference_counts"]=Map(Read(entry,"AircraftCounts"),Scalar)};
         if(Include("stealth")&&Read(meta,"_sensorData") is object data)

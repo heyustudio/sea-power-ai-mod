@@ -29,6 +29,15 @@ namespace SeaPowerAi.Experiment.Tests
                     _loadouts=new Dictionary<string,object> {{"Default",new {Name="Default",DisplayName="Default reference fit",
                         AmmunitionAmounts=new Dictionary<string,int>{{"reference-round",4}}}}}
                 };
+                SeaPower.IniHandler._cache["systems/sensors.ini"]=new Dictionary<string,Dictionary<string,string>> {
+                    ["Weather_Radar"]=new Dictionary<string,string> {["ViewArcs"]="-30,30|-30,30 // unmerged fallback"}
+                };
+                SeaPower.IniHandler._cache["virtual_sensors.ini"]=new Dictionary<string,Dictionary<string,string>> {
+                    ["Weather_Radar"]=new Dictionary<string,string> {["ViewArcs"]="-60,60|-60,60 // nose cone"},
+                    ["Wide_Radar"]=new Dictionary<string,string> {["ViewArcs"]="260.0"},
+                    ["Aft_Radar"]=new Dictionary<string,string> {["ViewArcs"]="120,-120|-65,65"},
+                    ["Optics"]=new Dictionary<string,string> {["ViewArcs"]="-90,90|-30,30"}
+                };
                 var request=ContractJson.Decode<ReferenceRequest>(ContractJson.Encode(new ReferenceRequest{RequestId="fixture",ReferenceId="vessels:reference-frigate"}));
                 Dictionary<string,object?> PublicResult(ReferenceRequest q){var value=book.Lookup(q);value.Remove("request_id");return value;}
                 var ship=PublicResult(request);var weapon=PublicResult(new ReferenceRequest {ReferenceId="ammunition:reference-round"});
@@ -38,11 +47,30 @@ namespace SeaPowerAi.Experiment.Tests
                 var weaponSections=json.GetProperty("weapon").GetProperty("reference").GetProperty("sections");
                 Check(shipSections.GetProperty("overview").GetProperty("speed").GetInt32()==24,"class speed is projected");
                 Check(shipSections.GetProperty("armament").GetProperty("mounts")[0].GetProperty("ammunition_reference_ids")[0].GetString()=="ammunition:reference-round","weapon references are linked");
-                Check(shipSections.GetProperty("sensors_ew").GetProperty("systems")[0].GetProperty("max_range_nmi").GetInt32()==22,"native length is normalized");
+                var sensorSystems=shipSections.GetProperty("sensors_ew").GetProperty("systems");
+                var sensorFov=shipSections.GetProperty("sensors_ew").GetProperty("field_of_view_by_system");
+                Check(sensorSystems[0].GetProperty("max_range_nmi").GetInt32()==22,"native length is normalized");
+                Check(sensorSystems[0].GetProperty("horizontal_fov_deg").GetDouble()==120 &&
+                    sensorSystems[0].GetProperty("horizontal_view_arc_deg")[0].GetDouble()==-60 &&
+                    sensorSystems[0].GetProperty("horizontal_view_arc_deg")[1].GetDouble()==60 &&
+                    sensorFov.GetProperty("Weather_Radar").GetString()=="120° (-60°..60°) x 120° (-60°..60°)",
+                    "radar ViewArcs from cached sensors.ini are exposed on the sensor and field_of_view_by_system");
+                Check(sensorSystems[1].GetProperty("horizontal_fov_deg").GetDouble()==260 &&
+                    sensorSystems[1].GetProperty("horizontal_view_arc_deg")[0].GetDouble()==-130 &&
+                    sensorSystems[1].GetProperty("horizontal_view_arc_deg")[1].GetDouble()==130 &&
+                    sensorFov.GetProperty("Wide_Radar").GetString()=="260°",
+                    "single-width radar ViewArcs expose centered horizontal arc");
+                Check(sensorSystems[2].GetProperty("horizontal_fov_deg").GetDouble()==120 &&
+                    sensorSystems[2].GetProperty("horizontal_view_arc_deg")[0].GetDouble()==120 &&
+                    sensorSystems[2].GetProperty("horizontal_view_arc_deg")[1].GetDouble()==-120,
+                    "aft-wrapped ViewArcs preserve arc bounds and width");
+                Check(sensorSystems[3].GetProperty("field_of_view").GetString()=="300° x 116°" &&
+                    sensorFov.GetProperty("Optics").GetString()=="300° x 116°",
+                    "unit-level SensorFieldOfViewByRef overrides sensors.ini default");
                 Check(shipSections.GetProperty("armament").GetProperty("loadouts")[0].GetProperty("ammunition")[0].GetProperty("reference_rounds").GetInt32()==4,"resolved reference loadout, not live stores");
                 Check(shipSections.GetProperty("cost").GetProperty("definition_cost_fields").GetProperty("task_force_cost").GetInt32()==1200,"cost comes from the cached definition");
                 Check(weaponSections.GetProperty("performance").GetProperty("max_launch_range_nmi").GetInt32()==12,"weapon entry selected by ID");
-                Check(json.GetProperty("section_lookup").GetProperty("reference").GetProperty("sections").GetProperty("sensors_ew").GetProperty("systems").GetArrayLength()==1,"section lookup returns one table");
+                Check(json.GetProperty("section_lookup").GetProperty("reference").GetProperty("sections").GetProperty("sensors_ew").GetProperty("systems").GetArrayLength()==4,"section lookup returns one table");
                 Check((string?)book.Lookup(new ReferenceRequest {ReferenceId="ammunition:hidden"})["status"]=="not_found","hidden game entry is excluded");
                 Check((string?)book.Lookup(new ReferenceRequest {ReferenceId="track-1"})["status"]=="not_found","contact handles are not resolved");
                 var store=new SurfaceWeapon {AmmunitionCode="reference-round",WeaponId="fixture",AvailableRounds=1,WeaponType="Missile"};
@@ -65,7 +93,7 @@ namespace SeaPowerAi.Experiment.Tests
                 Check(hidden.ReferenceRangeNmi==null && empty.ReferenceRangeNmi==null && ambiguous.PossibleWeaponRanges==null,"no label guesses, hidden definitions or nominal stock fallback");
                 if(output!=null){File.WriteAllText(output,JsonSerializer.Serialize(new {fixture="Authored test data, not from a running game",data=json},new JsonSerializerOptions {WriteIndented=true}));}
             }
-            finally {ready.UnitsLoaded=false;ready.MuseumObjectEntries.Clear();ready.WeaponMuseumEntries.Clear();SeaPower.UnitMetadataProvider.Cache.Remove(("vessels","reference-frigate"));SeaPower.Singleton<SeaPower.EncyclopedicDataManager>.Exists=true;}
+            finally {ready.UnitsLoaded=false;ready.MuseumObjectEntries.Clear();ready.WeaponMuseumEntries.Clear();SeaPower.UnitMetadataProvider.Cache.Remove(("vessels","reference-frigate"));SeaPower.IniHandler._cache.Clear();SeaPower.Singleton<SeaPower.EncyclopedicDataManager>.Exists=true;}
             Console.WriteLine("Resolved reference fixtures passed (public catalog only; no Unity session).");
         }
     }
@@ -89,7 +117,13 @@ namespace SeaPower
         public bool HiddenInEncyclopedia=>false;
         public object[] WeaponSystemEntries=>new object[]{new {DisplayName="Test launcher",FireRateText="Fixture fire rate",AmmoRefs=new[]{"reference-round"}}};
         public object[] WeaponEntries=>new object[]{new MuseumWeaponEntry()};
-        public object[] SensorEntries=>new object[]{new {DisplayName="Test radar",TargetChannels=2,MaxRange=new {InNauticalMiles=22}}};
+        public object[] SensorEntries=>new object[]{
+            new {IniRef="Weather_Radar",DisplayName="Test radar",TargetChannels=2,MaxRange=new {InNauticalMiles=22}},
+            new {IniRef="Wide_Radar",DisplayName="Wide radar",MaxRange=new {InNauticalMiles=40}},
+            new {IniRef="Aft_Radar",DisplayName="Aft radar",MaxRange=new {InNauticalMiles=15}},
+            new {IniRef="Optics",DisplayName="Optics"}
+        };
+        public Dictionary<string,string> SensorFieldOfViewByRef=>new Dictionary<string,string> {["Optics"]="300° x 116°"};
     }
     public sealed class MuseumWeaponEntry
     {
