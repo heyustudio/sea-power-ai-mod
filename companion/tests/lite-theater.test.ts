@@ -56,6 +56,7 @@ for(const side of ['player','opponent'] as const)test(`Lite ${side} loads only i
   assert.match(requests[0].system,/On an event-only turn, intervene only if a trigger changes a decision/);
   assert.match(requests[0].system,/Waypoint actions report orders triggered\./);
   assert.match(requests[0].system,/Use contact_info when identification matters\./);
+  assert.match(requests[0].system,/Batch independent read and lookup calls in parallel in one step\./);
   assert.match(requests[0].system,/check flight_deck\.pending_groups/);
   assert.match(requests[0].system,/queue the approach, target-bound attack leg, and exit together/);
   assert.match(requests[0].system,/For ASW searches, use the aircraft's advertised sonobuoy line option\./);

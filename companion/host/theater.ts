@@ -48,6 +48,7 @@ export type {ChatLine} from '../shared/chat.ts';
 type Assignment={name:string;id:ConversationId;role?:TaskRole;actors:string[];order:string};
 const assignmentRole=(a:Pick<Assignment,'role'>):TaskRole=>a.role??'fleet';
 const theaterOpeningSimS=30;
+const theaterContactSettleSimS=15;
 const assignments=defineDoc<{items:Assignment[]}>({kind:'commander.assignments',version:1,scope:'conversation',history:'latest',fork:'initial',initial:()=>({items:[]}),checkpointWhen:()=>false});
 const exactEngagementId=reportedId('Exact owned engagement task_id from active_tasks.');
 const fittedWeaponId=reportedId('Fitted weapon_id from this unit’s weapons.');
@@ -775,6 +776,10 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           if(lite&&!routine&&wallSeconds()<nextLiteNotice)continue;
           if(!triggers.length&&!routine&&!gap){if(!deferred.length)eventCursors.set(id,latest);continue;}
           if(isTheater&&!routine&&!gap&&!missionEvents.theaterDigest.shouldWake(triggers))continue;
+          if(isTheater&&!lite&&!routine&&!gap){
+            const settle=missionEvents.theaterDigest.settleSince(triggers);
+            if(settle!==undefined&&s.simulation_s>=settle&&s.simulation_s-settle<theaterContactSettleSimS)continue;
+          }
           const c=isTheater?root:await harness.conversation(id,ctx);if(!c||!playing(epoch)||live.compressionHeld||!(live.snapshot?.simulation_rate>0))continue;
           if(rosterChanged())break;
           const eligible=triggers.filter(e=>!isThreatWarning(e)||missionEvents.warningOwnedBy(e,group?.name));

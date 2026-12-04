@@ -175,8 +175,10 @@ test('unowned deck takeoffs and landings do not wake the deck ship task commande
     {kind:'own_aircraft_took_off',actor_id:'jet',deck_actor_id:'carrier',simulation_s:2,sequence:1},
     {kind:'own_aircraft_landed',actor_id:'jet',deck_actor_id:'carrier',simulation_s:2,sequence:2},
   ]},true);
-  // Theater (owns jet and all decks) wakes on both events.
+  // Theater (owns jet and all decks) wakes on both events when jet is unassigned.
   assert.deepEqual(events.since(0,id=>id!=='carrier',true).map(e=>e.kind),['own_aircraft_took_off','own_aircraft_landed']);
+  // Once jet is already assigned to a task group, Theater wakes on landing (deck ops) but not on wingman/assigned takeoff.
+  assert.deepEqual(events.since(0,id=>id!=='carrier'&&id!=='jet',true).map(e=>e.kind),['own_aircraft_landed']);
   // CVBG_Defense (owns carrier only, not jet) does NOT wake on unowned aircraft deck activity.
   assert.deepEqual(events.since(0,id=>id==='carrier',false),[]);
   // An aircraft owner DOES wake on its own aircraft's takeoff/landing.

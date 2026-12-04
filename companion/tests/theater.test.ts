@@ -482,8 +482,9 @@ test('a task receives documented entry evidence and the fresh plot; Theater rece
   const dir=await mkdtemp(join(tmpdir(),'sp-contact-bubble-')),session='bubble-fixture';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Contact bubble fixture',briefing:'',description:'',session};
   const point=(longitude_deg:number)=>({latitude_deg:0,longitude_deg});
+  let seq=0;
   const advance=(t:number,contacts:Row[]=[])=>{
-    live.snapshot={session_id:'link',scene_generation:1,snapshot_sequence:t,simulation_s:t,simulation_rate:1,contacts,own_units:[
+    live.snapshot={session_id:'link',scene_generation:1,snapshot_sequence:++seq,simulation_s:t,simulation_rate:1,contacts,own_units:[
       {actor_id:'ship',kind:1,position:point(0),surface_weapons:{known:true,entries:[{weapon_id:'fixture',weapon_type:'Missile',target_roles:'AAW',available_rounds:1,reference_range_nmi:5}]}},{actor_id:'hawkeye',position:point(3)}]};
     live.emit('snapshot',live.snapshot);
   };advance(10);
@@ -504,7 +505,13 @@ test('a task receives documented entry evidence and the fresh plot; Theater rece
       details:{reported_type:'missile',identification:3,track_state:1,detections_known:true,detections:[{observer_actor_id:'hawkeye',age_sim_s:0.5,source:'local'}]}};
     const air={...missile,track_id:'new-air',position_estimate:point(.09),details:{...missile.details,reported_type:'aircraft',identification:1,
       detected_signatures:[{key:'Radar_Weather_Radar',category:'ESM',label:'Airliner Weather Radar'}]}};
-    const done=Promise.all([nextReply('Theater'),nextReply('Transit')]);advance(31,[missile,air]);await done;
+    const transitDone=nextReply('Transit');advance(31,[missile,air]);await transitDone;
+    // Theater holds non-urgent contact notices for the 15s sim-time settle window so fast classifications coalesce into one wake.
+    const theaterRepliesBefore=live.chat.filter(l=>l.thread==='Theater'&&l.event==='agent_reply').length;
+    advance(38,[missile,{...air,details:{...air.details,identification:3}}]);
+    await new Promise<void>(ok=>setImmediate(ok));
+    assert.equal(live.chat.filter(l=>l.thread==='Theater'&&l.event==='agent_reply').length,theaterRepliesBefore,'Theater waits during the contact settle window');
+    const rootDone=nextReply('Theater');advance(46,[missile,{...air,details:{...air.details,identification:3}}]);await rootDone;
     const wake=live.chat.filter(l=>l.thread==='Transit'&&l.event==='agent_prompt').at(-1)!;
     const packet=JSON.parse(wake.text.split('\n')[1]);
     assert.equal(packet.scheduled_review_due,false);
@@ -521,7 +528,7 @@ test('a task receives documented entry evidence and the fresh plot; Theater rece
     const notice=JSON.parse(rootWake.text.split('\n')[1]);
     assert.equal(notice.scheduled_review_due,false);assert.equal(notice.battlefield_delta,undefined);
     assert.deepEqual(notice.triggering_events.map((e:Row)=>[e.kind,e.track_id,e.reported_type]),[
-      ['contact_new','new-missile','missile'],['contact_new','new-air','aircraft'],
+      ['contact_new','new-missile','missile'],['contact_new','new-air','aircraft'],['contact_changed','new-air','aircraft'],
     ]);
     assert.ok(notice.triggering_events.every((e:Row)=>!('relevant_actor_ids' in e)));
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
