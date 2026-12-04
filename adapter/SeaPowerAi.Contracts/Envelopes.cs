@@ -424,6 +424,13 @@ public sealed class RouteLandIntersection : StrictMessage
 }
 
 [DataContract]
+public sealed class RouteAdmissionFailure : StrictMessage
+{
+    [DataMember(Name="leg_number",IsRequired=true)] public int LegNumber {get;set;}
+    [DataMember(Name="detail",IsRequired=true)] public string Detail {get;set;}="";
+}
+
+[DataContract]
 public sealed class CommandFeedback : StampedMessage
 {
     [DataMember(Name = "command_id", IsRequired = true)] public string CommandId { get; set; } = "";
@@ -434,6 +441,7 @@ public sealed class CommandFeedback : StampedMessage
     [DataMember(Name="radio_identification",EmitDefaultValue=false)] public RadioIdentificationResult? RadioIdentification {get;set;}
     [DataMember(Name="radio_identifications",EmitDefaultValue=false)] public RadioIdentificationResult[]? RadioIdentifications {get;set;}
     [DataMember(Name="route_land_intersection",EmitDefaultValue=false)] public RouteLandIntersection? RouteLandIntersection {get;set;}
+    [DataMember(Name="route_admission_failure",EmitDefaultValue=false)] public RouteAdmissionFailure? RouteAdmissionFailure {get;set;}
     [DataMember(Name="waypoint_queue",EmitDefaultValue=false)] public QueuedWaypoint[]? WaypointQueue {get;set;}
     [DataMember(Name="formation_route_effects",EmitDefaultValue=false)] public FormationRouteEffect[]? FormationRouteEffects {get;set;}
     [DataMember(Name = "stage", IsRequired = true)] public FeedbackStage Stage { get; set; }

@@ -5,7 +5,7 @@ import {reportedId,unitArgs} from './tool-inputs.ts';
 export const wireLaunchLimit=16;
 export const flightDeckToolArgs=obj({...unitArgs,action:union([
   obj({op:lit('launch'),aircraft_id:reportedId('Aircraft ID from flight_deck.standby_aircraft.'),
-    loadout_id:reportedId('Available loadout ID for the selected standby aircraft.'),count:num({minimum:1,maximum:wireLaunchLimit,multipleOf:1})}),
+    loadout_id:reportedId('Available loadout ID for the selected standby aircraft.'),count:num({minimum:1,maximum:wireLaunchLimit,multipleOf:1,description:'Launch count within the aircraft and selected loadout max_launch_count.'})}),
   obj({op:lit('authorize_launch'),launch_id:reportedId('Exact ready launch_id from flight_deck.pending_groups.')}),
   obj({op:lit('cancel_launch'),
     launch_id:opt(reportedId('Exact cancellable launch_id from flight_deck.owned_pending. Cancels aircraft still pending spawn.')),
@@ -19,8 +19,12 @@ export function checkStandbySelection(unit:Row,aircraftId:string,loadoutId:strin
   const state=unit.tactical_state;
   if(!state?.native_actions?.includes('launch_aircraft'))throw Error('Standby launch is not currently available on this deck');
   const stock=state.aircraft?.find((a:Row)=>a.aircraft_id===aircraftId&&a.count>0);
-  if(!stock?.loadouts?.some((fit:Row)=>fit.loadout_id===loadoutId&&fit.available===true))throw Error('Aircraft or loadout unavailable in this deck’s standby inventory');
-  if(!Number.isInteger(count)||count<1||count>wireLaunchLimit||!(count<=stock.count&&count<=stock.max_launch_count))throw Error('Count exceeds available stock or launch group limits, or is not a positive integer');
+  const fit=stock?.loadouts?.find((l:Row)=>l.loadout_id===loadoutId&&l.available===true);
+  if(!fit)throw Error('Aircraft or loadout unavailable in this deck’s standby inventory');
+  if(!Number.isInteger(count)||count<1||count>wireLaunchLimit||!(count<=stock.count&&count<=stock.max_launch_count))
+    throw Error('Count exceeds available stock or launch group limits, or is not a positive integer');
+  if(typeof fit.max_launch_count==='number'&&count>fit.max_launch_count)
+    throw Error(`Count exceeds available stores for ${fit.name??loadoutId} (max ${fit.max_launch_count})`);
 }
 
 export function readyOnDeck(unit:Row,launchId:string):boolean {
@@ -42,6 +46,7 @@ export function deckReport(unit:Row,includeStores=false){
     can_launch_standby:unit.tactical_state.native_actions?.includes('launch_aircraft')===true,
     standby_aircraft:unit.tactical_state.aircraft?.filter((a:Row)=>a.count>0).map((a:Row)=>({aircraft_id:a.aircraft_id,name:a.name,count:a.count,max_launch_count:a.max_launch_count??null,
        loadouts:a.loadouts.map((fit:Row)=>({loadout_id:fit.loadout_id,name:fit.name,available:fit.available??null,
+         ...(fit.max_launch_count!=null?{max_launch_count:fit.max_launch_count}:{}),
          ...(includeStores?{stores:fit.stores??null}:{})}))}))??null,
      can_cancel_pending:unit.tactical_state.native_actions?.includes('cancel_launch')===true,
      force_recoverable_aircraft:deck.force_recoverable_aircraft??null,

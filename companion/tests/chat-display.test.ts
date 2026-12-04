@@ -4,7 +4,7 @@ import {promptAddress,replyAddress,sentMessageAddress,structuredPrompt,type Chat
 import {activity,collapseActivity,eventFact,messagePreview,reviewText} from '../web/chat-display.ts';
 import {commanderNameColor,taskFeedColor} from '../shared/commander-colors.ts';
 import {indexTrace} from '../shared/replay.ts';
-import {activityCounts,receiptLabel,reportedReceipt} from '../shared/feed-display.ts';
+import {activityCounts,commanderReceipt,receiptLabel,reportedReceipt} from '../shared/feed-display.ts';
 
 const prompt:ChatLine={event:'agent_prompt',thread:'Theater',session:'fixture',simulation_s:74,text:'Check the current report.\n{"scheduled_review_due":false}'};
 
@@ -34,6 +34,8 @@ test('routine receipts give the same factual event to the commander and replay; 
     const row={stage:8,task_id:'task-1',reason_code};assert.equal(receiptLabel(row),event);assert.deepEqual(reportedReceipt(row),{stage:8,task_id:'task-1',event});
   }
   const refusal={stage:10,reason_code:'waypoint_anchor_changed'};assert.equal(reportedReceipt(refusal),refusal);
+  const admission={stage:10,command_id:'cmd-1',simulation_s:5,reason_code:'native_route_partial_admission',route_admission_failure:{leg_number:3,detail:'native_attack_waypoint_refused'}};
+  assert.deepEqual(commanderReceipt(admission).route_admission_failure,admission.route_admission_failure);
 });
 
 test('only automatic inputs and tools are collapsed; operator and peer messages stay readable',()=>{

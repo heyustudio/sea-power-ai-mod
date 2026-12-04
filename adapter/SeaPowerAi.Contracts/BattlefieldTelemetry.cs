@@ -136,6 +136,7 @@ public sealed class AircraftLoadout : StrictMessage
     [DataMember(Name="loadout_id",IsRequired=true)] public string LoadoutId {get;set;}="";
     [DataMember(Name="name",IsRequired=true)] public string Name {get;set;}="";
     [DataMember(Name="available",EmitDefaultValue=false)] public bool? Available {get;set;}
+    [DataMember(Name="max_launch_count",EmitDefaultValue=false)] public int? MaxLaunchCount {get;set;}
     [DataMember(Name="stores",EmitDefaultValue=false)] public AircraftLoadoutStore[]? Stores {get;set;}
 }
 

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {compile,union,type Schema} from '@earendil-works/pi-schema';
-import {flightDeckToolArgs,validateFlightDeckInput} from '../host/deck.ts';
+import {actToolArgs} from '../host/theater.ts';
+import {flightDeckToolArgs,validateFlightDeckInput,checkStandbySelection,deckReport} from '../host/deck.ts';
 import {weaponActions} from '../host/native-orders.ts';
 import {movementActions,nativeWaypointOptions,routeCommand,validatePlanInput,waypointToolArgs} from '../host/native-route.ts';
 import {formationToolArgs,validateFormationInput} from '../host/formation.ts';
@@ -60,7 +61,8 @@ test('plan validates routes and movementActions validates immediate movement ord
     [{...unit,legs:[{point,vertical:'high'}]},/expected one of/],
     [{...unit,legs:[{speed:'half'}]},/point|sonobuoy_line/],
     [{...unit,legs:[{relative:{reference_actor_id:'B',bearing_deg:20,distance_nmi:3,rotate_with_reference:false,hold_station:true}}]},/relative/],
-    [{...unit,legs:[{point,finish:'return_to_station'}]},/finish/],
+    [{...unit,legs:[{point,finish:'return_to_station'}]},/finish.*expected one of \["return_to_base","refuel"\]/],
+    [{...unit,legs:[{sonobuoy_line:{start:point,end:point,weapon_id:'buoy',spacing_nmi:6}}]},/spacing_nmi.*expected one of \[1,2,4,5,8,10\]/],
     [{...unit,legs:[{point,finish:'refuel'}]},/finish: refuel requires tanker_id/],
     [{...unit,legs:[{point,tanker_id:'B'}]},/tanker_id is only allowed when finish is refuel/],
     [{...unit,legs:[{point,attack:{track_id:'track-1',weapon_id:'store',rounds:1.5}}]},/multiple of 1/],
@@ -81,6 +83,31 @@ test('plan validates routes and movementActions validates immediate movement ord
     [{op:'refuel'},/tanker_id/],
     [{op:'return_to_base',movement_scope:'formation'},/unknown field/],
   ]);
+  check(actToolArgs,[
+    {...unit,action:{op:'silent_running',state:'on'}},
+    {...unit,action:{op:'cease_fire'}},
+    {...unit,action:{op:'formation_cease_fire'}},
+  ],[
+    [{...unit,action:{op:'set_silent_running',state:'on'}},/action\/op.*expected one of.*silent_running/],
+  ]);
+});
+
+test('per-loadout max_launch_count is reported and enforced before dispatch',()=>{
+  const deckUnit={tactical_state:{native_actions:['launch_aircraft'],flight_deck:{deck_kind:'airfield'},
+    aircraft:[{aircraft_id:'b52',name:'B-52G',count:4,max_launch_count:4,loadouts:[
+      {loadout_id:'loadout-0',name:'Strike',available:true,max_launch_count:4},
+      {loadout_id:'loadout-1',name:'Anti Ship Heavy',available:true,max_launch_count:1},
+      {loadout_id:'loadout-2',name:'Empty',available:false},
+    ]}]}};
+  const report=deckReport(deckUnit);
+  assert.deepEqual(report.flight_deck?.standby_aircraft?.[0].loadouts,[
+    {loadout_id:'loadout-0',name:'Strike',available:true,max_launch_count:4},
+    {loadout_id:'loadout-1',name:'Anti Ship Heavy',available:true,max_launch_count:1},
+    {loadout_id:'loadout-2',name:'Empty',available:false},
+  ]);
+  assert.doesNotThrow(()=>checkStandbySelection(deckUnit,'b52','loadout-1',1));
+  assert.throws(()=>checkStandbySelection(deckUnit,'b52','loadout-1',2),/available stores for Anti Ship Heavy \(max 1\)/);
+  assert.doesNotThrow(()=>checkStandbySelection(deckUnit,'b52','loadout-0',4));
 });
 
 test('aircraft waypoints use altitude_ft while submarines keep vertical depth bands',()=>{
