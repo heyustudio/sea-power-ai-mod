@@ -521,7 +521,8 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
   border:1px solid #141a1f;border-radius:var(--r-key);box-shadow:var(--bevel-well);
   font:400 12px/1.2 var(--font-led);
 }
-.replay-menu,.provider-row-menu{inset:auto;position-area:bottom span-left;justify-self:end;position-try-fallbacks:flip-block;margin:.25rem 0 0}
+.provider-row-menu{inset:auto;position-area:bottom span-left;justify-self:end;position-try-fallbacks:flip-block;margin:.25rem 0 0}
+.replay-menu{inset:auto;position-area:top span-left;justify-self:end;position-try-fallbacks:flip-block;margin:0 0 .25rem}
 :is(.companion-menu,.replay-menu,.provider-row-menu) button{
   display:flex;align-items:center;gap:.55rem;width:100%;text-align:left;
   background:transparent;border:1px solid transparent;border-radius:var(--r-key);box-shadow:none;color:var(--plate-ink);
@@ -1077,18 +1078,24 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 .mission-title .icon-button{width:1.95rem;height:1.95rem}
 .session-heading h1{
   color:var(--plate-ink);text-shadow:var(--deboss-text);
-  font:700 .98rem/1.2 var(--font-panel);letter-spacing:.08em;text-transform:uppercase;
+  font:700 .98rem/1.25 var(--font-panel);letter-spacing:.08em;text-transform:uppercase;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
+.session-heading h1:has(.title-button){overflow:visible}
 .mission-title .title-button{
-  display:block;max-width:100%;padding:0;margin:0;border:0;background:none;box-shadow:none;
-  color:inherit;text-shadow:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;text-align:left;
+  display:block;max-width:calc(100% + .5rem);padding:.22rem .25rem;margin:-.22rem -.25rem;border:0;background:transparent;box-shadow:none;
+  color:var(--plate-ink);text-shadow:var(--deboss-text);
+  font:inherit;letter-spacing:inherit;text-transform:inherit;text-align:left;text-box-trim:none;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:var(--r-pip);
-  transition:color .12s ease,text-shadow .12s ease;
+  transition:color .08s ease,text-shadow .08s ease;
 }
 .mission-title .title-button:hover:not(:disabled){
-  color:#05080b;
-  text-shadow:0 0 8px rgba(245,250,255,.78),0 0 3px rgba(255,255,255,.5);
+  color:#052c10;
+  text-shadow:0 0 5px rgba(72,216,96,.52);
+}
+.opponent-view .mission-title .title-button:hover:not(:disabled){
+  color:#4a0c07;
+  text-shadow:0 0 5px rgba(235,96,56,.5);
 }
 .session-controls{margin-top:.55rem;gap:.45rem .6rem;flex-wrap:wrap}
 .session-controls>p{margin:0;color:var(--plate-muted);font-weight:600;font-size:.84rem}
@@ -1393,6 +1400,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 .transport input[type=range]{flex:1}
 .transport time{white-space:nowrap;color:var(--led-green);font:400 13px var(--font-led);letter-spacing:.05em;text-shadow:var(--led-green-glow)}
 .transport select{align-self:stretch;height:auto;font:400 .9rem var(--font-led);font-variant-numeric:tabular-nums}
+.transport>.icon-button{margin-inline-start:auto;height:2.1rem;width:2.1rem;flex:none}
 
 /* REFERENCE PAGES: COMMANDERS & CATALOG */
 .chat-only .reference-scroll{max-width:none;padding:0;scrollbar-gutter:stable both-edges}

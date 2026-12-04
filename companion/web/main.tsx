@@ -22,6 +22,7 @@ import {SideTabs} from './SideTabs.tsx';
 import {PaneDivider} from './PaneDivider.tsx';
 import type {ScenarioLaunchState} from '../shared/scenarios.ts';
 import {ReplayFeed} from './ReplayFeed.tsx';
+import {ReplayMenu} from './ReplayMenu.tsx';
 import {ReplayEntry} from './ReplayEntry.tsx';
 import {PageHeading} from './PageHeading.tsx';
 import {ActionCatalog} from './ActionCatalog.tsx';
@@ -420,6 +421,8 @@ function Workspace(props:{onStop:()=>void}){
   }
   async function importFiles(input:FileList|null){if(!input?.length)return;const fs=[...input],trace=fs.find(f=>/\.jsonl$/i.test(f.name)),acmi=fs.find(f=>/\.(acmi|zip|gz)$/i.test(f.name)),log=fs.filter(f=>/\.html?$/i.test(f.name));if(!trace&&!acmi){setNotice('Select a trace (.jsonl) or Tacview recording (.acmi, .zip, .gz).');return;}
     const m:MatchFiles={id:crypto.randomUUID(),title:(acmi??trace)!.name,trace,acmi,logs:log,created:Date.now()};load(m);try{await saveMatch(m);setLibrary(await listMatches());}catch{setNotice('Session is open; browser storage could not retain the imported files.');}fileInput.value='';}
+  const [replayLocate,setReplayLocate]=createSignal<(()=>void)|undefined>();
+  const canAttachReplay=()=>indexed()&&counts()[1]===0&&!attachingTacview()&&!findingTacview();
   function inspect(m?:Mark){batch(()=>{setPlaying(false);setSelected(m);setDetail();if(m)setTime(m.time);});if(m)worker?.postMessage({type:'detail',mark:m});}
   function movePlayhead(t:number){setPlaying(false);setTime(Math.max(start(),Math.min(end(),t)));}
   function togglePlaying(){if(!playing()&&time()>=end())setTime(start());setPlaying(!playing());}
@@ -501,9 +504,9 @@ function Workspace(props:{onStop:()=>void}){
       <Show when={page()==='replays'&&match()}><ReplayFeed title={match()!.capture?match()!.title:replayMission()?.title??match()!.title} briefing={replayMission()} marks={marks()} owners={replayOwners()} time={time()} scene={scene()} multiScene={scenes().length>1} thread={thread()} timeLabel={replayTime}
         opposing={replaySide()==='opponent'} sideTabs={match()?.capture||match()?.trace?<SideTabs opposing={replaySide()==='opponent'} onChoose={recordingGroup()?.player&&recordingGroup()?.opponent?switchRecordingSide:undefined}/>:undefined}
       onThread={name=>{inspect();setThread(name);}} selected={selected()} detail={detail()} orderRecords={orderRecords()} onExpand={inspect}
-       onBack={()=>{closeReplay();setNotice('');void updateRecordings();}} notice={notice()} logs={logs()} canAttach={indexed()&&counts()[1]===0&&!attachingTacview()&&!findingTacview()}
+       onBack={()=>{closeReplay();setNotice('');void updateRecordings();}} notice={notice()} logs={logs()}
        findingTacview={indexed()&&findingTacview()&&!counts()[0]} missingTacview={indexed()&&!!match()?.capture&&!counts().some(Boolean)&&!attachingTacview()&&!findingTacview()}
-     onAttach={()=>tacviewInput.click()}/></Show>
+     onAttach={()=>tacviewInput.click()} onLocateControl={fn=>setReplayLocate(()=>fn)}/></Show>
     <Show when={page()!=='live'&&!(page()==='replays'&&match())}><div class="scroll" classList={{'reference-scroll':referencePage()}}>
    {development&&<Show when={page()==='catalog'}><ActionCatalog/></Show>}
     <Show when={page()==='replays'&&!match()}><PageHeading title="Replay library"><button type="button" class="label-button" onClick={()=>fileInput.click()}><HugeiconsIcon icon={FileUploadIcon} aria-hidden="true"/>Import recording…</button></PageHeading>
@@ -527,6 +530,7 @@ function Workspace(props:{onStop:()=>void}){
        <div class="transport-timeline"><ClockButton text={replayTime(time())} mode={replayMode()} modes={replayModes()} onChange={changeClock}/><input type="range" aria-label="Playhead" aria-valuetext={replayTime(time())}
          disabled={!playbackReady()} min={start()} max={end()} step="any" value={time()} onInput={e=>movePlayhead(+e.currentTarget.value)}/><time>{replayTime(end())}</time></div>
       <Show when={scenes().length>1}><select aria-label="Replay scene" title="Replay scene" value={scene()} onChange={e=>{inspect();setObject('');setScene(+e.currentTarget.value);}}><For each={scenes()}>{s=><option value={s} selected={s===scene()}>Scene {s}</option>}</For></select></Show>
+      <ReplayMenu canLocate={!!replayLocate()} onLocate={()=>replayLocate()?.()} canAttach={canAttachReplay()} onAttach={()=>tacviewInput.click()}/>
     </div></footer></Show>
    <input hidden ref={fileInput} type="file" multiple accept=".jsonl,.acmi,.gz,.zip,.html,.htm" onChange={e=>void importFiles(e.currentTarget.files)}/>
     <input hidden ref={tacviewInput} type="file" accept=".acmi,.gz,.zip" onChange={e=>{const file=e.currentTarget.files?.[0];if(file&&!attachingTacview()){setAttachingTacview(true);setNotice('Opening Tacview…');worker?.postMessage({type:'attach-tacview',file});}e.currentTarget.value='';}}/></main>;

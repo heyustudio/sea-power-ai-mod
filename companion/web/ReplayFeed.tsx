@@ -9,13 +9,12 @@ import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {ArrowLeft02Icon} from '@hugeicons/core-free-icons';
 import {IconButton} from './IconButton.tsx';
 import {FeedTabs} from './FeedTabs.tsx';
-import {BriefingDialog,hasBriefing,MissionTitle} from './BriefingDialog.tsx';
-import {ReplayMenu} from './ReplayMenu.tsx';
+import {MissionTitle} from './BriefingDialog.tsx';
 import {MessageBody} from './MessageBody.tsx';
 
 export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:Mark[];owners?:Ownership;time:number;scene:number;multiScene:boolean;thread:string;onThread:(name:string)=>void;timeLabel:(time:number,scene:number)=>string;
   selected?:Mark;detail?:Row;orderRecords:Row[];onExpand:(mark?:Mark)=>void;onBack:()=>void;notice:string;
-  logs:{label:string;time:number|null}[];onAttach:()=>void;canAttach:boolean;findingTacview:boolean;missingTacview:boolean;sideTabs?:JSX.Element;opposing:boolean}){
+  logs:{label:string;time:number|null}[];onAttach:()=>void;findingTacview:boolean;missingTacview:boolean;sideTabs?:JSX.Element;opposing:boolean;onLocateControl?:(locate?:()=>void)=>void}){
   let viewport!:HTMLDivElement,frame=0,entrySeek:number|undefined;
   const elements=new Map<number,HTMLElement>(),groupElements=new Map<number,HTMLElement>();
   const sceneMarks=createMemo(()=>props.marks.filter(m=>!props.multiScene||m.scene===props.scene||m.scene===0));
@@ -35,14 +34,13 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
   const near=createMemo(()=>props.selected?.time===props.time?props.selected:nearest(messages().length?messages():visible(),props.time));
   const nearGroup=()=>activityOffsets().get(near()?.offset??-1);
   const [showLogs,setShowLogs]=createSignal(false);
-  const [showBriefing,setShowBriefing]=createSignal(false);
-  const briefingAvailable=()=>hasBriefing(props.briefing);
-  createEffect(()=>{if(!briefingAvailable())setShowBriefing(false);});
   function locate(){
     const m=near(),el=m&&(elements.get(m.offset)??groupElements.get(nearGroup()??-1));if(!el||!el.isConnected)return;
     const bounds=viewport.getBoundingClientRect(),line=el.getBoundingClientRect();
     if(line.top<bounds.top+4||line.bottom>bounds.bottom-4)viewport.scrollTop+=line.top-bounds.top-viewport.clientHeight*.25;
   }
+  createEffect(()=>{props.onLocateControl?.(near()?locate:undefined);});
+  onCleanup(()=>props.onLocateControl?.(undefined));
   createEffect(()=>{
     const t=props.time;visible();cancelAnimationFrame(frame);
     if(entrySeek!==t)frame=requestAnimationFrame(locate);
@@ -104,14 +102,12 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
   }
   return <section class="replay-feed" aria-label="Replay transcript">
     <header class="session-bar"><div class="session-heading"><div class="mission-title"><IconButton label="Back to library" onClick={props.onBack}><HugeiconsIcon icon={ArrowLeft02Icon} aria-hidden="true"/></IconButton>
-      <MissionTitle title={props.title} briefing={props.briefing} onOpen={()=>setShowBriefing(true)}/>
+      <MissionTitle title={props.title} briefing={props.briefing}/>
     </div>{props.sideTabs}</div></header>
     <div class="feed-bar">
       <FeedTabs threads={threads()} roleFor={name=>taskRoleAt(taskRoles(),props.scene,name,props.time)} owners={props.owners}
         active={props.thread} opposing={props.opposing} onChoose={props.onThread}/>
-      <ReplayMenu hasBriefing={briefingAvailable()} onViewBriefing={()=>setShowBriefing(true)} canLocate={!!near()} onLocate={locate} canAttach={props.canAttach} onAttach={props.onAttach}/>
     </div>
-    <Show when={showBriefing()}><BriefingDialog title={props.title} briefing={props.briefing} close={()=>setShowBriefing(false)}/></Show>
     <div class="feed-scroll replay-scroll crt-screen" ref={viewport} tabIndex={0} role="region" aria-label={`${props.thread||'All feeds'} timeline`}>
       <div class="feed-content">
         <Show when={props.notice}><p class="notice" role="status">{props.notice}</p></Show>
