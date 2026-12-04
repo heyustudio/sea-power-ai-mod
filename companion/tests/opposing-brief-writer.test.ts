@@ -32,7 +32,7 @@ test('parsePositionNm converts both geo and arc-minute NM offsets accurately',()
   assert.equal(parsePositionNm('10,0,10',undefined),undefined);
 });
 
-test('parseEnemyTriggerSummary keeps victory, loss, and area trigger details intact for the brief writer',()=>{
+test('parseEnemyTriggerSummary preserves complete trigger scripts with inline coordinates, unit lookup, and labels',()=>{
   const ini=`[Language_en]
 Name=Strait Passage
 Description=Escort the convoy through the strait.
@@ -53,10 +53,14 @@ EnemyTaskforce=Taskforce2
 Type=usn_cg_ticonderoga
 Waypoints=geo,38.0,25.0,0
 
+[Taskforce1Vessel2]
+Type=usn_ffg_perry
+
 [Taskforce2Vessel3]
 Type=wp_cvhg_kiev
 
 [Trigger1]
+Name=Kiev reaches exit
 Condition_Condition1_Type=UnitsInTheArea
 Condition_Condition1_PositionNM=49.47814,0,155.51
 Condition_Condition1_AreaRadiusNM=4
@@ -66,14 +70,23 @@ Condition_Condition1_MinimumUnits=1
 Action_Victory=Taskforce2
 
 [Trigger2]
+Name=Kiev sunk - start countdown
 Condition_Condition1_Type=UnitDestroyed
 Condition_Condition1_Units=Taskforce2Vessel3
-Action_Victory=Taskforce1
+Condition_Condition2_Type=UnitDestroyed
+Condition_Condition2_Units=Taskforce1Vessel1
+ConditionsCompleted=<Condition1> AND NOT <Condition2>
+Action_EnableTriggers=Trigger3
 
 [Trigger3]
-Condition_Condition1_Type=UnitDestroyed
-Condition_Condition1_Units=Taskforce1Vessel1
-Action_Victory=Taskforce2
+Name=Survived thirty minutes after Kiev loss
+Disabled=True
+Condition_Condition1_Type=Time
+Condition_Condition1_Time=1800
+Condition_Condition2_Type=UnitDestroyed
+Condition_Condition2_Units=Taskforce1Vessel1
+ConditionsCompleted=<Condition1> AND NOT <Condition2>
+Action_Victory=Taskforce1
 
 [Trigger4]
 Condition_Condition1_Type=UnitsInTheArea
@@ -82,24 +95,25 @@ Condition_Condition1_AreaRadiusNM=5
 Condition_Condition1_AreaLabel=PlayerSafeLabel
 Condition_Condition1_Units=Taskforce1Vessel1
 Action_Victory=Taskforce1
-
-[Trigger5]
-Condition_Type=Time
-Condition_Time=1800
-Action_Victory=Taskforce2
 `;
   const summary=parseEnemyTriggerSummary(ini);
   assert.ok(summary);
   assert.equal(summary.hasNativeOpposingOpening,false);
-  assert.equal(summary.triggers.length,5);
-  const serialized=JSON.stringify(summary);
-  assert.ok(serialized.includes('Kiev (wp_cvhg_kiev)'));
-  assert.ok(serialized.includes('USS Yorktown (usn_cg_ticonderoga)'));
-  assert.ok(serialized.includes('40.0318° N, 26.2046° E'));
-  assert.ok(serialized.includes('Bosporus exit'));
-  assert.ok(serialized.includes('Player Harbor'));
-  assert.ok(serialized.includes('39.0000° N, 24.0000° E'));
-  assert.ok(serialized.includes('30 min (1800s)'));
+  assert.equal(summary.playerTaskforce,'Taskforce1');
+  assert.equal(summary.enemyTaskforce,'Taskforce2');
+  assert.ok(summary.triggerScript?.includes('Disabled=True'));
+  assert.ok(summary.triggerScript?.includes('Action_EnableTriggers=Trigger3'));
+  assert.ok(summary.triggerScript?.includes('ConditionsCompleted=<Condition1> AND NOT <Condition2>'));
+  assert.ok(summary.triggerScript?.includes('Condition_Condition1_PositionNM=49.47814,0,155.51 ; 40.0318° N, 26.2046° E'));
+  assert.ok(summary.triggerScript?.includes('Condition_Condition1_PositionNM=geo,39.0000,24.0000,0 ; 39.0000° N, 24.0000° E'));
+  assert.deepEqual(summary.unitIndex,{
+    Taskforce2Vessel3:'Kiev (wp_cvhg_kiev)',
+    Taskforce1Vessel1:'USS Yorktown (usn_cg_ticonderoga)',
+  });
+  assert.deepEqual(summary.triggerLabels,{
+    EscapeLabel:'Bosporus exit',
+    PlayerSafeLabel:'Player Harbor',
+  });
   assert.equal(parseEnemyTriggerSummary(ini.replace('EnemyTaskforce=Taskforce2','EnemyTaskforce=Taskforce1')),undefined);
 });
 
@@ -142,7 +156,7 @@ test('readEnemyTriggerSummary reads stock campaign INIs safely and rejects path 
 
   const fromRelative=await readEnemyTriggerSummary(game,'campaigns/test-camp/missions/M01.ini');
   assert.equal(fromRelative?.name,'Campaign Test');
-  assert.equal(fromRelative?.triggers[0]?.conditions[0]?.area_center,'11.0000° N, 21.0000° E');
+  assert.ok(fromRelative?.triggerScript?.includes('11.0000° N, 21.0000° E'));
 
   const fromProton=await readEnemyTriggerSummary(game,'Z:\\any\\Sea Power_Data\\StreamingAssets\\original\\campaigns\\test-camp\\missions\\M01.ini');
   assert.equal(fromProton?.name,'Campaign Test');
