@@ -31,12 +31,12 @@ internal sealed class CinemaFormationCamera
         var fix=Utils.worldPositionFromUnityToLongLat(eye,Globals._currentCenterTile);
         if(fix.IsInvalid())return false;
         var floor=TerrainUtils.GetHeightAt(fix,false,false,false);
-        return !float.IsNaN(floor)&&!float.IsInfinity(floor)&&eye.y>=Math.Max(0,floor)+Utils.heightInMeterToUnity(style==Groups.Style.Flight?30:4);
+        return !float.IsNaN(floor)&&!float.IsInfinity(floor)&&eye.y>=Math.Max(0,floor)+Utils.heightInMeterToUnity(style==Groups.Style.Flight?12:4);
     }
 
     internal bool Begin(CameraManager cam,RenderPosition rp,ObjectBase leader,ObjectBase? first,ObjectBase? second,string move,int direction,int take){
         style=move=="flight-quarter"?Groups.Style.Flight:move=="ship-line"?Groups.Style.ShipLine:Groups.Style.Ships;
-        if(!leader.IsFormationLeader||!Member(leader,leader)||!rp.IsCameraAttachedToTarget)return false;
+        if((style!=Groups.Style.Flight&&!leader.IsFormationLeader)||!Member(leader,leader)||!rp.IsCameraAttachedToTarget)return false;
         var origin=leader.getUnityPosition();hulls[0]=Hull(leader,origin);int count=1;
         if(first!=null&&first!=leader&&Member(first,leader))hulls[count++]=Hull(first,origin);
         if(second!=null&&second!=leader&&second!=first&&Member(second,leader))hulls[count++]=Hull(second,origin);
@@ -66,10 +66,17 @@ internal sealed class CinemaFormationCamera
 
     private bool PlaceGroup(CameraManager cam,ObjectBase leader,Vector3 origin,int count,int direction,int take){
         var aspect=CameraManager.Main.aspect;
+        float minEyeY=float.NegativeInfinity;
+        if(style==Groups.Style.Flight){
+            var fix=leader.getGeoPosition();
+            float floor=fix.IsInvalid()?0:TerrainUtils.GetHeightAt(fix,false,false,false);
+            float baseM=!float.IsNaN(floor)&&!float.IsInfinity(floor)&&floor!=-10000f?Math.Max(0,Utils.unityHeightToMeter(floor)):0;
+            minEyeY=baseM+12f-Utils.unityHeightToMeter(origin.y);
+        }
         bool Place(int n){
             for(int mirror=0;mirror<2;mirror++){
                 int side=mirror==0?direction:-direction;
-                if(!Groups.TryFrame(hulls,n,style,aspect,side,take,out station)||
+                if(!Groups.TryFrame(hulls,n,style,aspect,side,take,out station,minEyeY)||
                    !SafeEye(origin+Unity(station.Eye)))continue;
                 // Native Follow updates in the game's camera pass. Set the arm and off-axis
                 // aim once; do not retain or sample other members while the shot is on air.

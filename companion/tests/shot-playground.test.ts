@@ -32,6 +32,9 @@ test('flight-quarter fits a three-jet echelon from the leader end and rejects un
   assert.equal(groupStation([echelon[0],obscured],'flight',7,16/9,1,1),undefined);
   assert.deepEqual(groupStation([echelon[0],obscured,echelon[1]],'flight',7,16/9,1,1),
     groupStation(echelon.slice(0,2),'flight',7,16/9,1,1));
+  const seaSkim=[jet(0,0,0),jet(186,0,92),jet(371,0,187)];
+  const low=groupStation(seaSkim,'flight',7,16/9,1,0,-3)!;
+  assert.equal(low.count,3);assert.ok(low.eye.y>=-3);
 });
 test('a moving or lost composition subject never changes the rendered pose after acquisition',()=>{
   // Use the real shot renderer without WebGL: only the camera transform is under test.

@@ -50,7 +50,7 @@ public static class CinemaFraming
     public static bool IsFormationShot(string move)=>move is "ship-formation" or "ship-line" or "flight-quarter";
     public static bool IsAirMount(string move)=>move is "air-mount-under" or "air-mount-aft" or "air-mount-cockpit";
     public static bool UsesAirframePose(string move)=>IsAirMount(move)||move=="air-maneuver";
-    public static bool IsAirFollow(string move)=>move is "air-profile" or "air-launch-wide" or "air-portrait" or "air-release" or "air-landing" or "air-evasion";
+    public static bool IsAirFollow(string move)=>move is "air-profile" or "air-launch-wide" or "air-wide" or "air-portrait" or "air-release" or "air-landing" or "air-evasion";
     // Positions are in airframe lengths. Put the eye outside the model; a visible wing
     // edge sells the mount without requiring a pylon or a cockpit attachment point.
     public static (float X,float Y,float Z,float Yaw,float Pitch) AirMount(string move,int side,int take){
@@ -110,8 +110,9 @@ public static class CinemaFraming
         if(move=="air-release")return (sign*.11f,.125f,.13f,0);
         if(move=="air-profile")return (sign*(.055f+.025f*sweep),.04f,.04f,0);
         if(move=="air-launch-wide")return (sign*.16f,.09f,.48f,0);
+        if(move=="air-wide")return (sign*(.09f+.03f*sweep),-.04f,.10f,0);
         if(IsRunwayChase(move))return (sign*.035f,.055f,0,0);
-        if(move=="air-evasion")return (sign*.095f,-.035f,.09f,0);
+        if(move=="air-evasion")return (sign*.11f,-.035f,.12f,0);
         if(move=="air-portrait")return (sign*(path==0?.015f+.01f*sweep:.063f+.023f*sweep),-.03f+.018f*(1-sweep*sweep),path==0?0:.04f,0);
         if(IsRefuel(move))return (sign*.02f*sweep,-.018f,0,0);
         if(IsLightShot(move))return (sign*.055f,-.025f,0,0);
@@ -250,6 +251,12 @@ public static class CinemaFraming
             return move switch{
                 "air-profile"=>(s*(80+cut*6+4*ease),3+cut*1.5f+ease,2.95f+.09f*cut),
                 "air-launch-wide"=>(s*(73+cut*7+4*ease),5+cut*1.5f,3.55f+.12f*cut),
+                "air-wide"=>cut switch{
+                    0=>(s*(42f+8*ease),11f+2*ease,7.2f), // wide rear-quarter action chase
+                    1=>(s*(78f-8*ease),9f+2*ease,7.6f), // wide beam/broadside
+                    2=>(s*(26f+10*ease),14f+2*ease,7.5f), // elevated aft quarter looking ahead
+                    _=>(s*(118f+8*ease),13f+2*ease,7.9f) // wide front quarter
+                },
                 "air-portrait"=>cut switch{
                     0=>(s*(4f+3*ease),2.1f+ease,2.12f), // nearly centered, low astern
                     1=>(s*(86f-6*ease),3f+2*ease,2.32f), // shallow broadside
@@ -257,7 +264,7 @@ public static class CinemaFraming
                     _=>(s*(135f+6*ease),17f+4*ease,2.30f) // higher front quarter
                 },
                 "air-release"=>(s*(54+cut*5+4*ease),8+cut*2,2.25f+.08f*cut),
-                _=>(s*(78+cut*10+6*ease),9+cut*2,2.35f+.08f*cut)
+                _=>(s*(56+cut*12+8*ease),10+cut*1.8f,5.4f+.28f*cut)
             };}
         var drift=Ease(seconds/(move switch{"wake"=>14,"overhead"=>12,"tracking"=>10,"weapon-profile"=>6,_=>9}));var sign=side<0?-1:1;
         // Exact integral of the old orbit's ease-in, cruise and ease-out rates.
@@ -312,9 +319,9 @@ public static class CinemaFraming
             "ship-line"=>new Lens(ShipLineFov,ShipLineFov,stabilized:true),
             "flight-quarter"=>new Lens(FlightQuarterFov,FlightQuarterFov,stabilized:true),
             "air-portrait"=>new Lens(27,27,stabilized:true), "air-release"=>new Lens(32,32,stabilized:true),
-            "air-profile"=>new Lens(30,30,stabilized:true), "air-launch-wide"=>new Lens(46,46,stabilized:true),
+            "air-profile"=>new Lens(30,30,stabilized:true), "air-launch-wide" or "air-wide"=>new Lens(46,46,stabilized:true),
             "air-maneuver"=>new Lens(34,34,stabilized:true),
-            "air-landing"=>new Lens(30,30,stabilized:true), "air-evasion"=>new Lens(32,32,stabilized:true),
+            "air-landing"=>new Lens(30,30,stabilized:true), "air-evasion"=>new Lens(44,44,stabilized:true),
             "air-mount-under"=>new Lens(82,82,stabilized:true), "air-mount-aft" or "air-mount-cockpit"=>new Lens(78,78,stabilized:true),
             "overhead"=>new Lens(40,44,2,7), "underside"=>new Lens(36,36),
             "hull-close"=>new Lens(42,25,.8f,5), "deck-rake"=>new Lens(28,28),

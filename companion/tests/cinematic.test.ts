@@ -583,7 +583,7 @@ test('stock under-fire warning can frame the threatened unit via fast cue or sna
     e.native('track-3','under-fire',3.5,1);
     assert.equal(e.pendingDeadline,undefined,'a hostile contact is not the threatened own unit');
     s.battlefield_events=[warning];const cut=(direct?e.native('air','under-fire',4,2):e.observe(s,4))!;
-    assert.deepEqual([cut.reason,cut.subject,cut.move,cut.other],['under-fire','air','air-portrait',undefined]);e.applied(cut.id,4);
+    assert.deepEqual([cut.reason,cut.subject,cut.move,cut.other],['under-fire','air','air-wide',undefined]);e.applied(cut.id,4);
     s.battlefield_events=[warning];assert.equal(e.observe(s,9),undefined);
     assert.equal(e.native('air','under-fire',10,2),undefined);assert.equal(e.expire(10),undefined);
   }
@@ -810,4 +810,41 @@ test('submarine launches frame the front quarter and sub-launched missiles cut q
   assert.equal(tLaunch.move,'sub-launch');te.applied(tLaunch.id,10);
   ts.own_weapons_in_flight=[{shot_id:'shot-601',launcher_id:'sub',weapon_domain:'torpedo',weapon_type:'Torpedo',position:{latitude_deg:1,longitude_deg:2.1},height_m:-25}];
   assert.equal(te.observe(ts,12.5),undefined);
+});
+test('sea-skimming formations earn flight-quarter on wingmen and combat beats, and low underside is gated out',()=>{
+  const s=frame(),e=new FilmEditor();
+  const jet=(actor_id:string,longitude_deg:number,is_leader:boolean)=>({actor_id,kind:3,speed_knots:560,position:{latitude_deg:1,longitude_deg},
+    tactical_state:{is_leader,formation_id:'strike',heading_deg:180,height_m:25}});
+  s.own_units[1]=jet('lead',2,true);s.own_units.push(jet('wing-2',2.002,false),jet('wing-3',2.004,false));
+  e.applied(e.observe(s,0)!.id,0);
+  const combat=e.native('wing-2','under-fire',4,1)!;
+  assert.deepEqual([combat.subject,combat.move,combat.formation],['wing-2','flight-quarter',['lead','wing-3']]);
+  e.applied(combat.id,4);
+  const lowChoices=new Set(Array.from({length:8},(_,i)=>framing('roster','air',560,false,i,[],80)));
+  assert.ok(!lowChoices.has('underside'),'sea-skimming aircraft must not propose underside');
+  // Tight air-portrait holds cap at 9s and actually resolve at expiry even on quiet beats.
+  const ps=frame(),pe=new FilmEditor();
+  pe.applied(pe.observe(ps,0)!.id,0);
+  const p=pe.observe(ps,20)!;pe.applied(p.id,20,'air-portrait');
+  assert.equal(pe.sceneDeadline,29);
+  assert.ok(pe.expire(29),'quiet air-portrait must cut away when its 9s deadline expires');
+});
+test('warning attaches the nearest plotted hostile missile track without flight-quarter preemption, and mid-low turning jets earn air-maneuver',()=>{
+  const s=frame(),e=new FilmEditor();s.simulation_s=0;
+  s.own_units[1]={actor_id:'air',kind:3,speed_knots:560,position:{latitude_deg:1,longitude_deg:2},tactical_state:{is_leader:true,formation_id:'strike',height_m:80,heading_deg:358}};
+  s.own_units.push({actor_id:'wing',kind:3,speed_knots:560,position:{latitude_deg:1,longitude_deg:2.002},tactical_state:{is_leader:false,formation_id:'strike',height_m:80,heading_deg:358}});
+  s.contacts=[
+    {track_id:'track-far',affiliation:3,details:{track_state:1,identification:3,reported_type:'missile'},location_kind:1,position_estimate:{latitude_deg:1.1,longitude_deg:2}},
+    {track_id:'track-near',affiliation:3,details:{track_state:1,identification:3,reported_type:'missile'},location_kind:1,position_estimate:{latitude_deg:1.01,longitude_deg:2}},
+  ];
+  e.applied(e.observe(s,0)!.id,0);
+  const warn=e.detail('air','pressure','',4)!;
+  assert.deepEqual([warn.move,warn.secondary,warn.formation],['air-evasion','track-near',undefined]);
+  e.applied(warn.id,4);
+  s.simulation_s=1;const next=e.observe(s,16);if(next)e.applied(next.id,16);
+  s.contacts.push({track_id:'track-near-2',affiliation:3,details:{track_state:1,identification:3,reported_type:'missile'},location_kind:1,position_estimate:{latitude_deg:1.005,longitude_deg:2}});
+  s.simulation_s=2;s.own_units[1]={...s.own_units[1],tactical_state:{is_leader:true,formation_id:'strike',height_m:80,heading_deg:14}};
+  e.observe(s,19);
+  const turnWarn=e.detail('air','pressure','track-near-2',19)!;
+  assert.deepEqual([turnWarn.move,turnWarn.secondary],['air-maneuver','track-near-2']);
 });

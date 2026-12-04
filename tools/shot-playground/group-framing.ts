@@ -20,19 +20,19 @@ function project(points:Vector3[],eye:Vector3,right:Vector3,vertical:Vector3,for
     l=Math.min(l,x);r=Math.max(r,x);b=Math.min(b,y);t=Math.max(t,y);}
   return {l,r,b,t};
 }
-function frame(hulls:Hull[],style:Style,fov:number,aspect:number,side:number,take:number):GroupStation|undefined{
+function frame(hulls:Hull[],style:Style,fov:number,aspect:number,side:number,take:number,minEyeY=-Infinity):GroupStation|undefined{
   const air=style==='flight',line=style==='line';
   const delta=hulls[1].centre.clone().sub(hulls[0].centre),axis=Math.atan2(-delta.x,delta.z)/rad;
   const largest=Math.max(...hulls.map(h=>h.length)),centre=hulls.reduce((v,h)=>v.add(h.centre),new Vector3()).divideScalar(hulls.length);
   if(!air)centre.y+=largest*.085;
   const points=hulls.map(corners),tan=Math.tan(fov*rad*.5);let best:GroupStation|undefined,high=-Infinity;
-  for(let a=0;a<(air?12:line?8:24);a++)for(let h=0;h<(air?5:line?2:4);h++){
+  for(let a=0;a<(air?12:line?8:24);a++)for(let h=0;h<(air?7:line?2:4);h++){
     const angle=air?axis+side*(1+a*1.35):line?axis+side*(1+a*.62):axis+side*(a<12?5+a*7.5:185+(a-12)*7.5);
     const pitch=air?Math.atan2(-delta.y,Math.hypot(delta.x,delta.z))+(-5+h*2.5)*rad:(line?1.15+h*.85:5+5*h)*rad;
     const offset=bearing(angle).multiplyScalar(Math.cos(pitch)).addScaledVector(up,Math.sin(pitch));
     const maxRange=air?Math.max(2200,largest*95):line?7000:5100;
     for(let range=Math.max(air?65:90,largest*.9);range<=maxRange;range*=1.13){
-      const eye=centre.clone().addScaledVector(offset,range);if(!air&&eye.y<(line?8:22))continue;
+      const eye=centre.clone().addScaledVector(offset,range);if(!air&&eye.y<(line?8:22)||eye.y<minEyeY)continue;
       const aim=centre.clone();let boxes:Box[]|undefined;
       for(let pass=0;pass<3;pass++){
         const forward=aim.clone().sub(eye).normalize(),right=new Vector3().crossVectors(forward,up).normalize(),vertical=new Vector3().crossVectors(right,forward);
@@ -56,7 +56,7 @@ function frame(hulls:Hull[],style:Style,fov:number,aspect:number,side:number,tak
 export function groupStation(hulls:Hull[],style:Style,fov:number,aspect:number,side:number,take:number,minEyeY=-Infinity){
   if(!(aspect>=.5&&aspect<=4))return;
   const place=(group:Hull[])=>{
-    for(const direction of [side,-side]){const result=frame(group,style,fov,aspect,direction,take);if(result&&result.eye.y>=minEyeY)return result;}
+    for(const direction of [side,-side]){const result=frame(group,style,fov,aspect,direction,take,minEyeY);if(result&&result.eye.y>=minEyeY)return result;}
   };
   for(let n=Math.min(hulls.length,style==='line'?2:3);n>=2;n--){const group=hulls.slice(0,n);
     const result=place(group);if(result)return result;}
