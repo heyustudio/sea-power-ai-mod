@@ -59,19 +59,21 @@ namespace SeaPowerAi.Experiment.Tests
             plane.Numbers=0;
             Check(!queue.Launch(deck,command)&&deck.FlightDeckTasks.Count==2,"stale squadron stock cannot exceed the remaining aircraft inventory");
             plane.Numbers=6;
-            command.SettingValue=groups[0].LaunchId;
-            Check(!queue.Cancel(deck,command),"authorizing a scenario task does not confer cancellation ownership");
+            command.SettingValue=groups[1].LaunchId;
+            Check(!queue.Cancel(other,command) && queue.Cancel(deck,command) && !queue.Cancel(deck,command),
+                "pre-existing pending launch can be cancelled once on its own deck, never on a foreign deck");
             Check(queue.Launch(deck,command),"stock launch path returns exact pending task");
-            var report=queue.Observe(deck,1,"actor-1")!;command.SettingValue=report.OwnedPending[0].LaunchId;
-            Check(report.PendingCount==3 && report.OwnedPending.Length==1 && !queue.Cancel(other,command),"foreign deck cannot use a pending ID");
+            var report=queue.Observe(deck,1,"actor-1")!;
+            var created=Array.Find(report.OwnedPending,p=>p.LaunchId!=groups[0].LaunchId&&p.LaunchId!=groups[1].LaunchId)!;
+            command.SettingValue=created.LaunchId;
+            Check(report.PendingCount==2 && report.OwnedPending.Length==2 && !queue.Cancel(other,command),"foreign deck cannot use a pending ID");
             var spawned=new SeaPower.LaunchTask();
             deck.FlightDeckTasks.Add(spawned);
-            command.ActorId="actor-2";Check(!queue.Cancel(deck,command),"exact result cannot be reused under another actor");
-            command.ActorId="actor-1";Check(queue.Cancel(deck,command) && !queue.Cancel(deck,command),"cancel only one exact pending request");
+            Check(queue.Cancel(deck,command) && !queue.Cancel(deck,command),"cancel only one exact pending request");
             var after=queue.Observe(deck,1,"actor-1")!;
-            Check(deck.FlightDeckTasks.Count==3 && ReferenceEquals(deck.FlightDeckTasks[0],prepared) && ReferenceEquals(deck.FlightDeckTasks[2],spawned) &&
-                after.OwnedPending.Length==0 && after.LaunchTaskCount==1,
-                "cancel retires only the pending group; scenario groups and already spawned aircraft remain");
+            Check(deck.FlightDeckTasks.Count==2 && ReferenceEquals(deck.FlightDeckTasks[0],prepared) && ReferenceEquals(deck.FlightDeckTasks[1],spawned) &&
+                after.OwnedPending.Length==1 && after.LaunchTaskCount==1,
+                "cancel retires only the named pending group; other pending groups and already spawned aircraft remain");
 
             var blocker=new SeaPower.Aircraft();var sibling=new SeaPower.Aircraft();var arriving=new SeaPower.Aircraft();
             spawned.Vehicle=blocker;
@@ -97,7 +99,7 @@ namespace SeaPowerAi.Experiment.Tests
             Check(queue.ForceRecoverLaunch(deck,blocker) && !queue.ForceRecoverLaunch(deck,blocker),"Force Recover exactly once even while native cleanup is still queued");
             var settling=queue.Observe(deck,1,"actor-1",SideId)!;
             Check(settling.LaunchTaskCount==2 && settling.ForceRecoverableAircraft!.Length==0 && deck.LastRecovered==blocker &&
-                deck.FlightDeckTasks.Contains(prepared) && deck.FlightDeckTasks.Count==5,"request acknowledgement is separate from task clearance; unrelated work remains");
+                deck.FlightDeckTasks.Contains(prepared) && deck.FlightDeckTasks.Count==4,"request acknowledgement is separate from task clearance; unrelated work remains");
         }
 
         private static void RecoveryReceipts()

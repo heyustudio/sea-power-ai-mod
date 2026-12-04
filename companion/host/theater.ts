@@ -370,7 +370,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     if(error instanceof ReplacementError)return result({status:error.status,reason:error.message,replaces_submission});
     throw error;
   })});
-  const plan=defineTool({name:'plan',description:'Set or replace a unit’s native route with legs (immediately replacing any active commander route unless keep_active_leg: true). For an attack waypoint, put point and attack on the same leg. For a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>{validatePlanInput(a);return assignedOrder(api.conversationId,'plan',a,name=>{
+  const plan=defineTool({name:'plan',description:'Set or replace a unit’s native route with legs (immediately replacing any existing route unless keep_active_leg: true). For an attack waypoint, put point and attack on the same leg. For a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>{validatePlanInput(a);return assignedOrder(api.conversationId,'plan',a,name=>{
     const s=fresh();
     return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),routeCommand(s,a,formationMembers(s,a.actor_id)));
   });}});

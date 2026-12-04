@@ -20,16 +20,8 @@ public sealed class NativeFlightDeckQueue
         squadrons,squadronCount,callsigns,vehicleIndex,squadronIndex,loadoutIndex,requestedCount;
     private readonly Type pendingType,launchType,parametersType;
     private readonly MethodInfo create,allow,abort,canLaunch,canForceRecover,tryForceRecover;
-    private readonly Dictionary<string,Owned> owned=new Dictionary<string,Owned>(StringComparer.Ordinal);
+    private readonly ConditionalWeakTable<object,object> cancelRequested=new();
     private readonly ConditionalWeakTable<Dictionary<string,int>,AircraftLoadoutStore[]> storesByFit=new();
-
-    private sealed class Owned
-    {
-        public object Deck=null!,Task=null!;
-        public string ActorId="";
-        public long Scene;
-        public PendingAircraftLaunch Info=null!;
-    }
 
     public NativeFlightDeckQueue(Assembly game,Type deck,Type vehicle,Type fit,Type squadron,Type parameters)
     {
@@ -161,10 +153,7 @@ public sealed class NativeFlightDeckQueue
                 vehicleIndex.Write(args,t);squadronIndex.Write(args,s);loadoutIndex.Write(args,fitIndex);requestedCount.Write(args,count);
                 // Same resolved overload and default ready-up value as the stock explicit launch button.
                 object? task=create.Invoke(deck,new[]{type,fit,group,callsign,args,(object)true,float.NaN});
-                if (task==null || !pendingType.IsInstanceOfType(task) || Id(task) is not string launchId) return false;
-                owned.Add(launchId,new Owned {Deck=deck,Task=task,ActorId=command.ActorId,Scene=command.SceneGeneration,
-                    Info=new PendingAircraftLaunch {LaunchId=launchId,AircraftId=command.AircraftId!,LoadoutId=id,Count=count}});
-                return true;
+                return task!=null && pendingType.IsInstanceOfType(task) && Id(task)!=null;
             }
             return false;
         }
@@ -175,16 +164,22 @@ public sealed class NativeFlightDeckQueue
     {
         if (Queue(deck) is not IList queue) return null;
         var result=new FlightDeckStatus {LandingInProgress=(bool)landing.Read(deck)!};
-        var pending=new HashSet<object>(NativePlayerObservationSource.IdentityComparer.Instance);
+        int pendingCount=0;
         var groups=new List<PendingAircraftGroup>();
+        var active=new List<PendingAircraftLaunch>();
         var recoverable=new List<string>();
         foreach (object? task in queue)
         {
             if (task==null) continue;
             if (pendingType.IsInstanceOfType(task))
             {
-                pending.Add(task);
-                if (groups.Count<64 && Describe(task) is PendingAircraftGroup group) groups.Add(group);
+                pendingCount++;
+                if (groups.Count<64 && Describe(task) is PendingAircraftGroup group)
+                {
+                    groups.Add(group);
+                    active.Add(new PendingAircraftLaunch {LaunchId=group.LaunchId,AircraftId=group.AircraftId,
+                        LoadoutId=group.LoadoutId,Count=group.Count,CancelRequested=cancelRequested.TryGetValue(task,out _)});
+                }
             }
             else if (launchType.IsInstanceOfType(task))
             {
@@ -194,17 +189,7 @@ public sealed class NativeFlightDeckQueue
                     recoverable.Add(id);
             }
         }
-        result.PendingCount=pending.Count;result.PendingGroups=groups.ToArray();
-        var active=new List<PendingAircraftLaunch>();var retired=new List<string>();
-        foreach (var record in owned.Values)
-        {
-            if (record.Scene!=scene || record.ActorId!=actorId || !ReferenceEquals(record.Deck,deck)) continue;
-            var info=record.Info;
-            if (!pending.Contains(record.Task)) {retired.Add(info.LaunchId);continue;}
-            if (active.Count<64) active.Add(new PendingAircraftLaunch {LaunchId=info.LaunchId,AircraftId=info.AircraftId,
-                LoadoutId=info.LoadoutId,Count=info.Count,CancelRequested=info.CancelRequested});
-        }
-        foreach (string id in retired) owned.Remove(id);
+        result.PendingCount=pendingCount;result.PendingGroups=groups.ToArray();
         result.OwnedPending=active.ToArray();
         if(recoverableActorId!=null)result.ForceRecoverableAircraft=recoverable.ToArray();
         return result;
@@ -238,13 +223,15 @@ public sealed class NativeFlightDeckQueue
 
     public bool Cancel(object deck,CommandEnvelope command)
     {
-        if (!owned.TryGetValue(command.SettingValue!,out var record) || record.Scene!=command.SceneGeneration || record.ActorId!=command.ActorId ||
-            !ReferenceEquals(record.Deck,deck) || record.Info.CancelRequested || Queue(deck) is not IList queue ||
-            uid.Read(record.Task) is not Guid guid || guid==Guid.Empty) return false;
-        bool present=false;foreach (object? task in queue) if (ReferenceEquals(task,record.Task)) {present=true;break;}
-        if (!present) return false;
-        record.Info.CancelRequested=true; // Stock removal may be deferred; don't submit it twice.
-        abort.Invoke(deck,new object[]{guid,false});
-        return true;
+        if (Queue(deck) is not IList queue) return false;
+        foreach (object? task in queue)
+        {
+            if (task==null || !pendingType.IsInstanceOfType(task) || (bool)cancelled.Read(task)! || Id(task)!=command.SettingValue ||
+                cancelRequested.TryGetValue(task,out _) || uid.Read(task) is not Guid guid || guid==Guid.Empty) continue;
+            cancelRequested.Add(task,new object()); // Stock removal may be deferred; don't submit it twice.
+            abort.Invoke(deck,new object[]{guid,false});
+            return true;
+        }
+        return false;
     }
 }

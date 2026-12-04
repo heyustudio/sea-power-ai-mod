@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using HarmonyLib;
 using Newtonsoft.Json.Linq;
 using Noesis;
 using SeaPower;
@@ -24,6 +26,8 @@ internal sealed class WorkshopMenu
     private bool expanded,syncing,noOpponent;
     private JObject? state;
     private static WeakReference<LinearCampaignView>? campaignView;
+    private static readonly PropertyInfo? campaignBriefingVisible=AccessTools.Property(
+        typeof(LinearCampaignView).Assembly.GetType("SeapowerUI.ViewModels.LinearCampaignViewModel"),"IsMissionBriefingVisible");
     private double nextCheck;
     internal volatile bool Enabled;
     internal bool InMission;
@@ -31,14 +35,17 @@ internal sealed class WorkshopMenu
     internal WorkshopMenu(WorkshopHost host,Action<bool> setMaster){this.host=host;this.setMaster=setMaster;}
     internal void Refresh(){shape=null;}
     internal static void CreatedCampaign(LinearCampaignView __instance)=>campaignView=new WeakReference<LinearCampaignView>(__instance);
+    private static bool CampaignBriefingOpen(LinearCampaignView campaign)=>campaign.IsLoaded&&campaign.IsVisible&&
+        campaign.DataContext is object vm&&campaignBriefingVisible?.GetValue(vm,null) is true;
     internal void Tick(double now,bool inEncyclopedia){
         if(now<nextCheck)return;nextCheck=now+.2;
         var old=state;state=host.State;
         if(state?["master"]?.Value<bool>() is bool master)setMaster(master);
         if(inEncyclopedia)return;
         var current=MenuSystemViewModel.InstanceExists(false)?MenuSystemViewModel.Instance.CurrentWindow as UserControl:null;
-        if(!InMission&&current is BlankMenuView&&campaignView!=null&&campaignView.TryGetTarget(out var campaign)&&campaign.IsLoaded&&campaign.IsVisible)current=campaign;
-        if(current is not (MainMenuView or PauseMenuView or MissionBriefView or ScenarioMenuView or CampaignMenuView or CampaignView or LinearCampaignView or InstantActionView or TutorialMenuView))current=null;
+        if(!InMission&&current is BlankMenuView&&campaignView!=null&&campaignView.TryGetTarget(out var campaign)&&CampaignBriefingOpen(campaign))current=campaign;
+        if(current is not (MainMenuView or ScenarioMenuView or MissionBriefView or PauseMenuView) &&
+            !(current is LinearCampaignView linear && CampaignBriefingOpen(linear)))current=null;
         if(!ReferenceEquals(current,window)){Detach();window=current;}
         if(window==null)return;
         if(setup!=null){setup.Tick();return;}
@@ -59,7 +66,7 @@ internal sealed class WorkshopMenu
     private void Open(string page){
         if(state?["port"]?.Value<int>() is not int port)return;
         // The mission scripting runtime owns a network-isolated Chromium process, including at briefing.
-        if(InMission||window is PauseMenuView or MissionBriefView){host.OpenBrowser(page);return;}
+        if(InMission||window is MissionBriefView){host.OpenBrowser(page);return;}
         failedPage=null;
         var viewport=new Border();
         var body=new StackPanel{Margin=new Thickness(4)};body.Children.Add(viewport);
@@ -110,13 +117,33 @@ internal sealed class WorkshopMenu
         }else{
             frame=panel;
             var launcher=Button(panel,"",()=>{expanded=true;shape=null;host.Send(new{action="status"});});
-            Bind(()=>launcher.Content=Enabled?"Commander ON":"Commander OFF");
+            // Match Sea Power's Color.SeaPowerRed (#c04a3c); switch to button hover foreground while hovered so "ON" stays legible on the red hover fill.
+            var accent=new SolidColorBrush(Color.FromRgb(0xc0,0x4a,0x3c));
+            Run? onStatus=null;
+            void PaintOn(){if(onStatus==null)return;if(launcher.IsMouseOver)onStatus.ClearValue(TextElement.ForegroundProperty);else onStatus.Foreground=accent;}
+            launcher.MouseEnter+=(_,__)=>PaintOn();
+            launcher.MouseLeave+=(_,__)=>PaintOn();
+            Bind(()=>{
+                if(Enabled){
+                    var label=new TextBlock();
+                    label.Inlines.Add(new Run("Commander "));
+                    onStatus=new Run("ON"){FontWeight=FontWeights.Bold};
+                    PaintOn();
+                    label.Inlines.Add(onStatus);
+                    launcher.Content=label;
+                }else{
+                    onStatus=null;
+                    launcher.Content="Commander OFF";
+                }
+            });
         }
         frame.HorizontalAlignment=HorizontalAlignment.Right;frame.VerticalAlignment=VerticalAlignment.Top;
-        frame.Margin=new Thickness(12);frame.Width=expanded?320:150;Attach(frame,100);
+        // Clear the 44x44 top-right close button (Margin 28) on the linear campaign modal briefing overlay.
+        frame.Margin=window is LinearCampaignView?new Thickness(12,28,84,12):new Thickness(12);
+        frame.Width=expanded?320:150;Attach(frame,100);
         if(!expanded)return;
         // Read a fresh receipt before enabling a control; opening this panel never writes a preference.
-        bool OutsideMission()=>!InMission&&window is not (MissionBriefView or PauseMenuView);
+        bool OutsideMission()=>!InMission&&window is not MissionBriefView;
         Check(panel,"Enable Commander",()=>Enabled,()=>state!=null&&(!Enabled||OutsideMission()),v=>{
             if(v||OutsideMission())host.Send(new{action="master",enabled=v,path=MissionPath});
         });

@@ -353,16 +353,22 @@ public sealed partial class NativeSurfaceNavigation
             object link=existing[i]!;object? node=connectionTarget.Read(link);
             if (node==null || !actionNodeType.IsInstanceOfType(node)) return false;
             object? task=nodeTask.Read(node);
-            if (task==null) return false;
-            bool absolute=task.GetType()==waypointType;
-            if ((!absolute && (!platform || !platformMovement!.IsRelative(task) && !(routeBinding?.IsAttack(task)==true&&IsScenarioWaypoint(task)))) || !ReferenceEquals(baseObject.GetValue(task),actor)) return false;
-            if (absolute && ((bool)setCourse.Read(task)! || (bool)setTurn.Read(task)! || (bool)toCurrent.Read(task)!)) return false;
-            string taskState=Convert.ToString(status.Read(task),CultureInfo.InvariantCulture) ?? "";
-            if (i==0 ? taskState!="Resting" && taskState!="Running" : taskState!="Resting") return false;
+            if (task==null || actionListType.IsInstanceOfType(task) || !baseObject.DeclaringType!.IsInstanceOfType(task) || !ReferenceEquals(baseObject.GetValue(task),actor)) return false;
+            if (routeBinding==null)
+            {
+                bool absolute=task.GetType()==waypointType;
+                if (!absolute && (!platform || !platformMovement!.IsRelative(task))) return false;
+                if (absolute && ((bool)setCourse.Read(task)! || (bool)setTurn.Read(task)! || (bool)toCurrent.Read(task)!)) return false;
+                string taskState=Convert.ToString(status.Read(task),CultureInfo.InvariantCulture) ?? "";
+                if (i==0 ? taskState!="Resting" && taskState!="Running" : taskState!="Resting") return false;
+            }
             savedLinks[i]=link;savedTasks[i]=task;
         }
-        object? current=commandPosition.Read(actor);
-        if (current!=null && (savedTasks.Length==0 || ((savedTasks[0].GetType()==waypointType || routeBinding?.IsAttack(savedTasks[0])==true) && !PointMatches(current,point.Read(savedTasks[0]))))) return false;
+        if (routeBinding==null)
+        {
+            object? current=commandPosition.Read(actor);
+            if (current!=null && (savedTasks.Length==0 || (savedTasks[0].GetType()==waypointType && !PointMatches(current,point.Read(savedTasks[0]))))) return false;
+        }
         links=savedLinks;tasks=savedTasks;return true;
     }
     private bool RetainedRouteMatches(Owned item,bool containsOwned)

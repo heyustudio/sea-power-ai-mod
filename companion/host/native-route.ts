@@ -13,7 +13,7 @@ const subDepthBands=['surface','periscope','shallow','above_layer','below_layer'
 const salvo={weapon_id:weaponId,rounds:num({minimum:1,maximum:32,multipleOf:1}),
   salvo:opt(oneOf(['per_launcher','total'],{description:'Defaults to per_launcher (each aircraft in a formation fires rounds). Use total to cap rounds across the formation.'}))};
 const attack=obj({track_id:opt(trackId),point:opt(pointRef),...salvo},
-  {description:'Provide one target: track_id or point. A new attack-first plan replaces scenario waypoints.'});
+  {description:'Provide one target: track_id or point.'});
 const returnToBase=lit('return_to_base',{description:'Start recovery. New routes are blocked during recovery.'});
 const returnToStation=lit('return_to_station',{description:'Return an eligible formation follower to its assigned station.'});
 const refuel=lit('refuel',{description:'Provide tanker_id before BingoFuel.'});
@@ -33,8 +33,8 @@ const line=obj({sonobuoy_line:obj({start:pointRef,end:pointRef,weapon_id:weaponI
 const leg=union([waypoint,line]);
 export const waypointToolArgs=obj({...unitArgs,
   movement_scope:opt(oneOf(movementScopes,{description:'Use formation on a leader; otherwise use navigation_scope. Roster changes invalidate plans submitted to the previous roster.'})),
-  keep_active_leg:opt(bool({description:'Keep the current running leg and revise only unstarted future legs (or pass legs: [] to clear unstarted legs). Omit to replace any active commander route immediately.'})),
-  legs:arr(leg,{maxItems:8,description:'Route legs. Replaces any existing commander route immediately unless keep_active_leg: true. An empty list requires keep_active_leg: true. During ship flight operations, waypoints queue while the deck retains steering.'}),
+  keep_active_leg:opt(bool({description:'Keep the current running leg and revise only unstarted future legs (or pass legs: [] to clear unstarted legs). Omit to replace any existing route immediately.'})),
+  legs:arr(leg,{maxItems:8,description:'Route legs. Replaces any existing route immediately unless keep_active_leg: true. An empty list requires keep_active_leg: true. During ship flight operations, waypoints queue while the deck retains steering.'}),
   loop:opt(bool({description:'Repeat a navigation circuit of 2–8 legs.'}))});
 export const movementActions=[
   obj({op:returnToBase}),
