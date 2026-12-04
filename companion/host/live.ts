@@ -1,7 +1,7 @@
-import {EventEmitter} from 'node:events';import {createWriteStream,type WriteStream} from 'node:fs';
+import {EventEmitter} from 'node:events';import {createWriteStream,readFileSync,type WriteStream} from 'node:fs';
 import {finished} from 'node:stream/promises';
 import {readdir,readFile,link,rm,writeFile,stat,lstat,mkdir} from 'node:fs/promises';import {dirname,join,resolve} from 'node:path';import {randomUUID} from 'node:crypto';
-import {briefingPane} from './scenarios.ts';
+import {briefingPane,readStagedBriefing,readStagedBriefingSync} from './scenarios.ts';
 import {developmentRoot} from './desktop-launch.ts';
 import {receiveBridge,replayMetadataFrame,commanderPromptFrame} from './wire.ts';import type {Row} from '../shared/replay.ts';
 import {updateChat,type ChatLine} from '../shared/chat.ts';
@@ -141,6 +141,7 @@ export class LiveSession extends EventEmitter{
   get playEpoch(){return this.playRevision;}
   get presentationDirectory(){return this.directory;}
   get previewPath(){return this.previewFile;}
+  get stagedMissionPath(){return this.directory?join(this.opposing?dirname(this.directory):this.directory,'mission.ini'):undefined;}
   get currentMissionId(){return this.profile&&this.snapshot&&!this.recordingUnloaded?this.missionId:undefined;}
   isRecording(id:string){return this.state.session===id||this.replayWrites.has(id)||[...this.traceWriters.values()].includes(id);}
   get commandRateLimit(){return this.state.commandRateLimit??10;}
@@ -506,10 +507,11 @@ export class LiveSession extends EventEmitter{
          this.disconnected(reason??'disconnected',{bridgeDetected:false,title:'',description:'',briefing:'',scenarioToken:undefined,scenarioStage:undefined});}return false;}
         if(best!==this.directory){this.drop();this.recordingSession=undefined;this.recordingUnloaded=false;this.nonce='';this.preview=this.previewFile=this.scenarioTitle='';this.directory=best;if(this.opponentStarted)this.clearOpponent();this.setState({phase:'menu',title:'',description:'',briefing:this.opponentBrief,side:undefined,session:undefined,error:undefined,capturedAt:undefined,
          commandRateLimit:undefined,bridgeDetected:true,reconnect:undefined,scenarioToken:undefined,scenarioStage:undefined});}
-        const text=await readFile(join(this.opposing?dirname(best):best,'preview'),'utf8');
+        const baseDir=this.opposing?dirname(best):best;
+        const text=await readFile(join(baseDir,'preview'),'utf8');
         // The unload notice and socket EOF can arrive in either order.
          if(this.recordingSession&&text!==this.preview&&text.startsWith('mission-ended\n'))this.missionUnloaded();
-        if(text!==this.preview){const [phase,title='',description='',file='',token='']=text.split('\n').map(s=>decodeURIComponent(s));const briefing=this.opposing?this.opponentBrief:file===this.previewFile?this.state.briefing:await briefingPane(this.game,file);
+        if(text!==this.preview){const [phase,title='',description='',file='',token='']=text.split('\n').map(s=>decodeURIComponent(s));const briefing=this.opposing?this.opponentBrief:file===this.previewFile&&phase!=='loading'?this.state.briefing:(await readStagedBriefing(baseDir))||await briefingPane(this.game,file);
         const phaseBeforePlay=previewPhase(phase),transition=phase==='mission-ended'||phaseBeforePlay!=='menu';
         const normalExit=this.state.error==='scene_changed'||this.state.error==='mission_unavailable';
           this.preview=text;this.previewFile=file;this.scenarioTitle=title;this.setState({phase:this.snapshot||this.state.phase==='disconnected'&&!(transition&&normalExit)?this.state.phase:phaseBeforePlay,title:this.opposing?'Opposing side':title,description:this.opposing?'':description,briefing,
@@ -568,6 +570,19 @@ export class LiveSession extends EventEmitter{
        }catch{this.drop();this.disconnected('bridge_connection_unavailable');return false;}finally{await rm(tmp,{force:true});}
     }catch{if(!this.wire?.authenticated&&!this.state.error)this.setState({error:discoveryError});return false;}
   }
+  private syncPreviewBeforeSession(){
+    if(!this.directory)return;
+    const baseDir=this.opposing?dirname(this.directory):this.directory;
+    let text='';try{text=readFileSync(join(baseDir,'preview'),'utf8');}catch{return;}
+    if(text===this.preview&&(this.opposing||this.state.briefing))return;
+    let parts:string[];try{parts=text.split('\n').map(s=>decodeURIComponent(s));}catch{return;}
+    const [phase,title='',description='',file='']=parts;
+    if(phase==='menu'||phase==='mission-ended')return;
+    const staged=this.opposing?'':readStagedBriefingSync(baseDir);
+    const briefing=this.opposing?this.opponentBrief:staged||(file===this.previewFile?this.state.briefing:'');
+    this.preview=text;this.previewFile=file;this.scenarioTitle=title;
+    this.state={...this.state,title:this.opposing?'Opposing side':title,description:this.opposing?'':description,briefing};
+  }
   private frame(kind:number,row:Row,coast:CoastalShips){
     if(kind===commanderPromptFrame){void this.receiveCommanderPrompt(row);return;}
     if(kind===replayMetadataFrame){
@@ -589,7 +604,7 @@ export class LiveSession extends EventEmitter{
       }
       if(!missionStarted(row,this.snapshot)){if(this.state.phase!=='briefing')this.setState({phase:'briefing',error:undefined,reconnect:undefined});return;}
       if(this.opposing)this.opponentStarted=true;
-      if(!this.trace&&!this.snapshot){this.chat=[];this.owners={};this.emit('ownership',this.owners);this.deckRequests.clear();const session=matchIdForProfile(this.profile),dir=join(this.data,'matches'),path=join(dir,session+'.jsonl');const resumed=reconnectTrace(path);
+      if(!this.trace&&!this.snapshot){this.syncPreviewBeforeSession();this.chat=[];this.owners={};this.emit('ownership',this.owners);this.deckRequests.clear();const session=matchIdForProfile(this.profile),dir=join(this.data,'matches'),path=join(dir,session+'.jsonl');const resumed=reconnectTrace(path);
         if(this.opposing&&!this.opponentBrief){
           this.opponentBrief=savedGeneratedOpening(dir,session);
           this.state={...this.state,briefing:this.opponentBrief};

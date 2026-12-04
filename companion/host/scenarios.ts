@@ -1,10 +1,11 @@
-import {open,readdir,realpath} from 'node:fs/promises';import {basename,dirname,join,relative,resolve,sep} from 'node:path';import {createHash} from 'node:crypto';
+import {constants,openSync,fstatSync,readSync,closeSync} from 'node:fs';import {open,readdir,realpath} from 'node:fs/promises';import {basename,dirname,join,relative,resolve,sep} from 'node:path';import {createHash} from 'node:crypto';
 import type {Scenario,ScenarioBriefing} from '../shared/scenarios.ts';
 
 // The only intentionally listed hidden mission; it stays out of normal play's picker.
 export const legacyOpponent='missions/Legacy/All Your Guam Belong to Us (Blue Side).ini';
 
 const stockRoot=(game:string)=>join(game,'Sea Power_Data/StreamingAssets/original');
+const briefingLimit=131072;
 async function boundedBytes(root:string,path:string,limit:number){
   try{const actual=await realpath(path);if(actual!==path||!actual.startsWith(root+sep))return;
     const fd=await open(actual,'r');try{const info=await fd.stat();if(!info.isFile()||info.size>limit)return;
@@ -14,12 +15,34 @@ async function boundedBytes(root:string,path:string,limit:number){
 const bounded=async(root:string,path:string,limit:number)=>(await boundedBytes(root,path,limit))?.toString('utf8')??'';
 const missionLimit=4*1024*1024;
 const entities=(s:string)=>s.replace(/&(?:amp|lt|gt|quot|apos|#10|#xA);/g,x=>({'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&apos;':"'",'&#10;':'\n','&#xA;':'\n'})[x]!);
+export function parseBriefingXml(xml:string){
+  if(!xml)return '';
+  return [...xml.matchAll(/<TextBlock\b([^>]*?)(?:\/>|>([\s\S]*?)<\/TextBlock>)/g)].map(m=>entities((m[1].match(/\bText="([^"]*)"/)?.[1]??m[2]??'')
+    .replace(/<Run\b[^>]*?\bText="([^"]*)"[^>]*\/>/g,'$1').replace(/<LineBreak\s*\/>/g,'\n').replace(/<[^>]*>/g,'').trim())).filter(Boolean).join('\n\n').replace(/\r\n?/g,'\n').replace(/\n(?:[\t ]*\n){2,}/g,'\n\n').slice(0,12000);
+}
+export async function readStagedBriefing(dir:string){
+  try{
+    const fd=await open(join(dir,'briefing.xml'),constants.O_RDONLY|(constants.O_NONBLOCK??0)|(constants.O_NOFOLLOW??0));
+    try{const info=await fd.stat();if(!info.isFile()||info.size>briefingLimit)return '';
+      const b=Buffer.alloc(info.size);const {bytesRead}=await fd.read(b,0,b.length,0);
+      return parseBriefingXml(b.subarray(0,bytesRead).toString('utf8'));
+    }finally{await fd.close();}
+  }catch{return '';}
+}
+export function readStagedBriefingSync(dir:string){
+  try{
+    const fd=openSync(join(dir,'briefing.xml'),constants.O_RDONLY|(constants.O_NONBLOCK??0)|(constants.O_NOFOLLOW??0));
+    try{const info=fstatSync(fd);if(!info.isFile()||info.size>briefingLimit)return '';
+      const b=Buffer.alloc(info.size);const bytesRead=readSync(fd,b,0,b.length,0);
+      return parseBriefingXml(b.subarray(0,bytesRead).toString('utf8'));
+    }finally{closeSync(fd);}
+  }catch{return '';}
+}
 export async function briefingPane(game:string,raw:string){
   const rel=raw.replaceAll('\\','/').replace(/^.*\/StreamingAssets\/original\//i,'');
   if(!/^(?:missions|campaigns)\/.+\.ini$/i.test(rel))return '';
-  try{const root=await realpath(stockRoot(game));const xml=await bounded(root,resolve(root,rel.slice(0,-4)+'_briefing','BriefingText_en.xml'),131072);
-    return [...xml.matchAll(/<TextBlock\b([^>]*?)(?:\/>|>([\s\S]*?)<\/TextBlock>)/g)].map(m=>entities((m[1].match(/\bText="([^"]*)"/)?.[1]??m[2]??'')
-      .replace(/<Run\b[^>]*?\bText="([^"]*)"[^>]*\/>/g,'$1').replace(/<LineBreak\s*\/>/g,'\n').replace(/<[^>]*>/g,'').trim())).filter(Boolean).join('\n\n').replace(/\r\n?/g,'\n').replace(/\n(?:[\t ]*\n){2,}/g,'\n\n').slice(0,12000);
+  try{const root=await realpath(stockRoot(game));const xml=await bounded(root,resolve(root,rel.slice(0,-4)+'_briefing','BriefingText_en.xml'),briefingLimit);
+    return parseBriefingXml(xml);
   }catch{return '';}
 }
 function sections(text:string){
