@@ -14,14 +14,22 @@ internal sealed class CinemaFormationCamera
     private float nextCheck;
     private Groups.Style style;
 
-    private bool Member(ObjectBase? actor,ObjectBase leader)=>actor!=null&&!actor.IsDestroyed&&!actor.IsDespawned&&
-        leader.Formation!=null&&ReferenceEquals(actor.Formation,leader.Formation)&&actor._taskforce==Globals._playerTaskforce&&
-        (style==Groups.Style.Flight?actor is Aircraft plane&&plane._isInFlight:actor is Vessel);
+    private bool Member(ObjectBase? actor,ObjectBase leader){
+        if(actor==null||actor.IsDestroyed||actor.IsDespawned)return false;
+        if(style==Groups.Style.Flight)
+            return actor._taskforce==Globals._playerTaskforce&&leader.Formation!=null&&
+                ReferenceEquals(actor.Formation,leader.Formation)&&actor is Aircraft plane&&plane._isInFlight;
+        if(actor is not Vessel||actor._taskforce!=leader._taskforce)return false;
+        return leader._taskforce!=Globals._playerTaskforce||
+            (leader.Formation!=null&&ReferenceEquals(actor.Formation,leader.Formation));
+    }
 
     private static Groups.Hull Hull(ObjectBase actor,Vector3 origin){
         var d=actor.getUnityPosition()-origin;float scale=Utils.unityHeightToMeter(1);bool air=actor is Aircraft;
-        var length=actor._obp?._length??0;if(!(length>0))length=air?17:126;
-        return new Groups.Hull(new Groups.Point(d.x*scale,d.y*scale,d.z*scale),actor.getHeading(),Mathf.Clamp(length,air?7:30,air?90:550),air);
+        if(air){var dims=CinemaBounds.Airframe(actor);
+            return new Groups.Hull(new Groups.Point(d.x*scale,d.y*scale,d.z*scale),actor.getHeading(),dims.LengthM,true,dims.SpanM);}
+        var length=actor._obp?._length??0;if(!(length>0))length=126;
+        return new Groups.Hull(new Groups.Point(d.x*scale,d.y*scale,d.z*scale),actor.getHeading(),Mathf.Clamp(length,30,550),false);
     }
     private static Vector3 Unity(Groups.Point p)=>new Vector3(p.X,p.Y,p.Z)*Utils.heightInMeterToUnity(1);
     private bool SafeEye(Vector3 eye){
@@ -33,7 +41,8 @@ internal sealed class CinemaFormationCamera
 
     internal bool Begin(CameraManager cam,RenderPosition rp,ObjectBase leader,ObjectBase? first,ObjectBase? second,string move,int direction,int take){
         style=move=="flight-quarter"?Groups.Style.Flight:move=="ship-line"?Groups.Style.ShipLine:Groups.Style.Ships;
-        if(!leader.IsFormationLeader||!Member(leader,leader)||!rp.IsCameraAttachedToTarget)return false;
+        if((style==Groups.Style.Flight||leader._taskforce==Globals._playerTaskforce)&&!leader.IsFormationLeader)return false;
+        if(!Member(leader,leader)||!rp.IsCameraAttachedToTarget)return false;
         var origin=leader.getUnityPosition();hulls[0]=Hull(leader,origin);int count=1;
         if(first!=null&&first!=leader&&Member(first,leader))hulls[count++]=Hull(first,origin);
         if(second!=null&&second!=leader&&second!=first&&Member(second,leader))hulls[count++]=Hull(second,origin);

@@ -368,7 +368,7 @@ test('arrival never interrupts higher-priority action or substitutes an unconfir
 test('filmed formation arrivals stay one passage, while an actual launch still cuts',()=>{
   const e=new FilmEditor(),s=frame();s.own_units.push({actor_id:'wing',kind:3});for(const u of s.own_units.slice(1))u.tactical_state={formation_id:'flight-1'};
   const first=e.observe(s,0)!;e.applied(first.id,0);const arrival=(id:string,now:number)=>{s.battlefield_events=[{sequence:now,kind:'waypoint_arrived',actor_id:id}];return e.observe(s,now);};
-  const a=arrival('air',10)!;e.applied(a.id,10);assert.equal(arrival('wing',23),undefined);const launch=e.native('wing','launch',24,24)!;assert.equal(launch.reason,'launch');e.applied(launch.id,24);
+  const a=arrival('air',10)!;e.applied(a.id,10,'air-profile');assert.equal(arrival('wing',23),undefined);const launch=e.native('wing','launch',24,24)!;assert.equal(launch.reason,'launch');e.applied(launch.id,24);
   assert.notEqual(arrival('air',48)?.reason,'arrival','finishing the brief release shot must not reopen the passage');assert.equal(arrival('wing',125)?.reason,'arrival');
 });
 test('angle memory remembers an acquired fallback and preserves side through a launcher-to-missile cut',()=>{
@@ -563,7 +563,7 @@ test('ordinary surface, ground and submarine action shots review after seven spe
     const action=reason==='gunfire'?e.detail(subject,'gunfire','',4):e.native(subject,reason,4,1);
     assert.ok(action);e.applied(action.id,5);
     if(domain==='land')assert.ok(['orbit','push'].includes(action.move));
-    if(domain==='submarine')assert.ok(['orbit','tracking'].includes(action.move));
+    if(domain==='submarine')assert.ok((reason==='launch'?['sub-launch','wide','sail-by']:['orbit','tracking']).includes(action.move));
     assert.equal(e.sceneDeadline,12);
     assert.equal(e.expire(11.99),undefined);
     assert.notEqual(e.expire(12)?.subject,undefined,'the next picture can cut at the review, not at the quiet-shot limit');
@@ -630,7 +630,7 @@ test('short finals rotate across acquired aircraft, keeping the deck camera on c
     const moves=[];for(const [i,id] of ['air','b','c','d'].entries()){
       const t=10+10*i,shot=e.detail('ship','short-final',id,t)!;assert.deepEqual([shot.subject,shot.other],[id,'ship']);moves.push(shot.move);
       e.applied(shot.id,t);assert.equal(e.native(id,'landing',t+2,i+1,'ship'),undefined);
-    }assert.deepEqual(moves,['air-landing','approach-left','air-mount-under','air-landing']);
+    }assert.deepEqual(moves,['air-landing','approach-left','air-mount-aft','air-landing']);
   }
 });
 test('legacy settings restore only the camera switch; chat has no director listener or output',async()=>{
@@ -674,4 +674,128 @@ test('independent camera wire rejects unauthenticated and previous-generation cu
     const readLocks=once(events,'native');socket.write(lockState.slice(0,6000));socket.write(lockState.slice(6000)+'\n');
     await readLocks;assert.deepEqual(feedback.at(-1)?.locks,locks);socket.destroy();}
   finally{link.close();await rm(dir,{recursive:true,force:true});}
+});
+test('fly-by and takeoff pass use short post-crossing deadlines instead of quiet holds',()=>{
+  const s=frame(),e=new FilmEditor();e.applied(e.observe(s,0)!.id,0);
+  s.battlefield_events=[{sequence:1,kind:'waypoint_arrived',actor_id:'air'}];
+  const fly=e.observe(s,10)!;assert.equal(fly.move,'fly-by');e.applied(fly.id,10);
+  assert.equal(e.sceneDeadline,17.5);assert.equal(e.expire(17.49),undefined);assert.notEqual(e.expire(17.5),undefined);
+  const p=new FilmEditor(),ps=frame();ps.own_units.push({actor_id:'air-b',kind:3});p.applied(p.observe(ps,0)!.id,0);
+  const first=p.detail('air','roll','ship',5)!;p.applied(first.id,5);
+  const gun=p.detail('ship','gunfire','',10)!;p.applied(gun.id,10);
+  const pass=p.detail('air-b','roll','ship',60)!;assert.equal(pass.move,'pass');p.applied(pass.id,60);
+  assert.equal(p.sceneDeadline,72);
+});
+test('active defensive fire holds the engagement at platform review instead of cutting away to roster',()=>{
+  const s=frame(),e=new FilmEditor();
+  const helo={...contact(),track_id:'track-helo',details:{track_state:1,identification:3,reported_type:'helicopter'},classification:{label:'helicopter'}};
+  s.contacts=[contact(),helo];e.applied(e.observe(s,0)!.id,0);
+  const launch=e.detail('track-3','missile-release','shot-1',10)!;e.applied(launch.id,10);
+  // Suppressed burst keeps the engagement hot during the 7s platform review.
+  assert.equal(e.detail('track-3','missile-release','shot-2',14),undefined);
+  assert.equal(e.detail('track-3','gunfire','',14.5),undefined);
+  assert.equal(e.expire(17.1),undefined,'must not cut away to a hovering helicopter mid-salvo');
+  assert.equal(e.expire(19.6)?.reason,'roster','once firing pauses for 5s, normal review resumes');
+});
+test('fixed land bases never trigger deck or deck-ops reframe shots, and generic tracks share one class bucket',()=>{
+  const s=frame(),e=new FilmEditor();
+  s.own_units.push({actor_id:'afb',kind:5,identity:{class_label:'Airbase'},tactical_state:{flight_deck:{launch_task_count:0}}});
+  e.applied(e.observe(s,0)!.id,0);
+  s.own_units[2].tactical_state.flight_deck.launch_task_count=2;
+  assert.equal(e.observe(s,10),undefined,'land airbase launch queue does not earn a deck cut');
+  const roll=e.detail('air','roll','afb',15)!;e.applied(roll.id,15,'air-mount-aft');
+  assert.notEqual(e.expire(22.1)?.subject,'afb','deck-ops reframe must skip fixed land bases');
+  const r=new FilmEditor(),rs=frame();rs.own_units[0].identity.class_label='Virginia';rs.own_units[1].identity={class_label:'F-4E'};
+  rs.contacts=[
+    {...contact(),track_id:'h1',details:{track_state:1,identification:3,reported_type:'helicopter'},classification:{label:'helicopter'}},
+    {...contact(),track_id:'h2',details:{track_state:1,identification:3,reported_type:'helicopter'},classification:{label:'helicopter'}},
+    {...contact(),track_id:'h3',details:{track_state:1,identification:3,reported_type:'helicopter'},classification:{label:'helicopter'}},
+  ];
+  r.applied(r.observe(rs,0)!.id,0);
+  const picks=[];
+  for(let i=0;i<2;i++){const shot=r.expire(20+20*i)!;picks.push(shot.subject);r.applied(shot.id,20+20*i);}
+  assert.ok(picks.includes('air'),'three generic helicopters share one bucket instead of crowding out F-4Es');
+});
+test('identified enemy surface groups compose formation shots from the player plot',()=>{
+  const s=frame(),e=new FilmEditor();s.own_units[0].identity.class_label='Virginia';
+  s.own_units=[s.own_units[0]];
+  s.contacts=[
+    {...contact(),track_id:'track-a',classification:{label:'Kiev'},position_estimate:{latitude_deg:2,longitude_deg:3},reported_motion:{heading_deg:90}},
+    {...contact(),track_id:'track-b',classification:{label:'Sovremennyy'},position_estimate:{latitude_deg:2.012,longitude_deg:3.01},reported_motion:{heading_deg:95}},
+    {...contact(),track_id:'track-c',classification:{label:'Udaloy'},position_estimate:{latitude_deg:1.99,longitude_deg:3.012},reported_motion:{heading_deg:88}},
+  ];
+  e.applied(e.observe(s,0)!.id,0);
+  const cut=e.expire(20)!;assert.equal(cut.move,'ship-formation');assert.equal(cut.formation?.length,2);
+});
+test('surface wrecks survive long terminal holds, skip immediate duplicate wrecks, and air losses retain wingmates',()=>{
+  const e=new FilmEditor(),s=frame();s.contacts=[contact()];e.applied(e.observe(s,0)!.id,0);
+  e.detail('ship','missile-release','shot-90',4);
+  const chase=e.detail('shot-90','terminal-ready','ship',6)!;e.applied(chase.id,6);
+  s.contacts=[];s.battlefield_events=[{sequence:1,kind:'contact_destroyed',track_id:'track-3'}];
+  assert.equal(e.observe(s,7),undefined);
+  e.witness(chase.id,'shot-90',16,false);
+  const wreck=e.witness(chase.id,'shot-90',19.2,true)!;
+  assert.deepEqual([wreck.move,wreck.subject],['wreck','track-3'],'wreck survives a 12s crossing hold');
+  e.applied(wreck.id,19.2);
+  assert.equal(e.detail('track-3','sinking','',28),undefined,'do not immediately recut to a second wreck on the same hull');
+  // Wingmate continuity after aircraft loss + solo own aircraft loss aftermath.
+  const a=new FilmEditor(),as=frame();
+  as.own_units[1]={actor_id:'lead',kind:3,position:{latitude_deg:2,longitude_deg:3},tactical_state:{formation_id:'cap-1',height_m:500}};
+  as.own_units.push({actor_id:'wing',kind:3,position:{latitude_deg:2.02,longitude_deg:3.02},tactical_state:{formation_id:'cap-1',height_m:500}});
+  as.own_units.push({actor_id:'solo',kind:3,position:{latitude_deg:3,longitude_deg:4},tactical_state:{height_m:500}});
+  a.applied(a.observe(as,0)!.id,0);
+  as.own_units[1]={...as.own_units[1],tactical_state:{damage_state:'destroyed'}};
+  const react=a.observe(as,10)!;assert.deepEqual([react.reason,react.subject],['reaction','wing']);a.applied(react.id,10);
+  as.own_units[3]={...as.own_units[3],tactical_state:{damage_state:'destroyed'}};
+  const soloLoss=a.observe(as,20)!;assert.deepEqual([soloLoss.reason,soloLoss.subject],['loss','solo']);
+});
+test('nighttime framing avoids dark vertical silhouettes and de-prioritizes dark enemy helicopters',()=>{
+  for(const reason of ['roster','arrival','station'] as const){
+    for(let take=0;take<8;take++){
+      const move=framing(reason,'air',300,false,take,[],1500,take,true);
+      assert.ok(!['underside','overhead','fly-by'].includes(move),`night ${reason} chose dark silhouette ${move}`);
+    }
+  }
+  const s=frame(),e=new FilmEditor();
+  // Guam local night (~20:00 local, solar elevation < -15 deg).
+  s.mission_clock={local_offset_hours:9,zulu_at_zero_s:488700300};s.simulation_s=15000;
+  s.own_units[0]={...s.own_units[0],position:{latitude_deg:13.5,longitude_deg:144.8},identity:{class_label:'Virginia'}};
+  s.own_units[1]={...s.own_units[1],position:{latitude_deg:13.6,longitude_deg:144.9},identity:{class_label:'F-4E'},speed_knots:300,tactical_state:{height_m:1500}};
+  s.contacts=[
+    {...contact(),track_id:'h1',position_estimate:{latitude_deg:14,longitude_deg:144},details:{track_state:1,identification:3,reported_type:'helicopter'},classification:{label:'Ka-25TS'}},
+    {...contact(),track_id:'s1',position_estimate:{latitude_deg:14.1,longitude_deg:144},details:{track_state:1,identification:3,reported_type:'surface'},classification:{label:'Kiev'}},
+  ];
+  e.applied(e.observe(s,0)!.id,0);
+  const first=e.expire(20)!;assert.equal(first.subject,'s1','at night, ships outrank dark enemy helicopters on roster');
+});
+test('submarine launches frame the front quarter and sub-launched missiles cut quickly to side profile or lookback without blocking terminal',()=>{
+  assert.equal(framing('launch','sub',8,true,0,[]),'sub-launch');
+  assert.equal(framing('launch','sub',8,true,0,['sub-launch']),'wide');
+  assert.equal(framing('launch','sub',8,true,0,['wide','sub-launch']),'sail-by');
+  assert.equal(framing('launch','sub',2,true,0,['wide','sub-launch']),'sub-launch');
+  const followMoves=new Set<string>();
+  for(let i=0;i<32;i++){
+    const s=frame(),e=new FilmEditor();s.session_id=`sub-missile-${i}`;
+    s.own_units.push({actor_id:'sub',kind:2,speed_knots:8,position:{latitude_deg:1,longitude_deg:2.1},tactical_state:{height_m:-25}});
+    s.contacts=[contact()];e.applied(e.observe(s,0)!.id,0);
+    const launch=e.detail('sub','missile-release','shot-501',10)!;
+    assert.deepEqual([launch.subject,launch.reason,launch.move],['sub','launch','sub-launch']);e.applied(launch.id,10);
+    s.own_weapons_in_flight=[{shot_id:'shot-501',launcher_id:'sub',weapon_domain:'missile',weapon_type:'ASM',target_track_id:'track-3',position:{latitude_deg:1,longitude_deg:2.1},height_m:-24}];
+    assert.equal(e.observe(s,10.6),undefined); // waits for 1.25s cut window
+    const follow=e.expire(11.26)!;
+    assert.deepEqual([follow.subject,follow.reason,follow.other],['shot-501','weapon-follow','sub']);
+    assert.ok(follow.move==='weapon-profile'||follow.move==='weapon-lookback');
+    followMoves.add(follow.move);e.applied(follow.id,11.26);
+    const terminal=e.detail('shot-501','terminal-ready','sub',40)!;
+    assert.deepEqual([terminal.subject,terminal.reason,terminal.move],['shot-501','weapon-terminal','weapon-chase']);
+  }
+  assert.deepEqual(followMoves,new Set(['weapon-profile','weapon-lookback']));
+  // Submarine torpedoes stay on the front-quarter launch shot rather than cutting early to weapon-follow.
+  const ts=frame(),te=new FilmEditor();
+  ts.own_units.push({actor_id:'sub',kind:2,speed_knots:8,position:{latitude_deg:1,longitude_deg:2.1},tactical_state:{height_m:-25}});
+  te.applied(te.observe(ts,0)!.id,0);
+  const tLaunch=te.detail('sub','torpedo-release','shot-601',10)!;
+  assert.equal(tLaunch.move,'sub-launch');te.applied(tLaunch.id,10);
+  ts.own_weapons_in_flight=[{shot_id:'shot-601',launcher_id:'sub',weapon_domain:'torpedo',weapon_type:'Torpedo',position:{latitude_deg:1,longitude_deg:2.1},height_m:-25}];
+  assert.equal(te.observe(ts,12.5),undefined);
 });

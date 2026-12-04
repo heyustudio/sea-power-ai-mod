@@ -61,8 +61,8 @@ test('a moving or lost composition subject never changes the rendered pose after
 });
 test('the preview keeps a submarine close underwater, a mast above water, and a shallow torpedo underwater',()=>{
   const camera=new PerspectiveCamera(50,16/9,.1,200000),world=new World();world.background=new Color();
-  const curve={step:10,wideEye:[105,17,2.8],holdBearing:[],runwayChases:[],poses:{orbit:[[[62,9,1.25]]],waterline:[[[62,3,1.25]]],'torpedo-chase':[[[12,3,2.4]]]},
-    pans:{},motionLead:30,motionPeriod:48,launchDetails:{},lenses:{orbit:[46],waterline:[42],'torpedo-chase':[46],'outcome-wide':[46]},passes:{},details:{},lengthScaled:['torpedo-chase'],
+  const curve={step:10,wideEye:[105,17,2.8],subWideEye:[128,6,.85],holdBearing:[],runwayChases:[],poses:{orbit:[[[62,9,1.25]]],waterline:[[[62,3,1.25]]],'torpedo-chase':[[[12,3,2.4]]]},
+    pans:{},motionLead:30,motionPeriod:48,launchDetails:{},lenses:{wide:[60],orbit:[46],waterline:[42],'torpedo-chase':[46],'outcome-wide':[46]},passes:{},details:{},lengthScaled:['torpedo-chase'],
     actionChase:{waterClearance:2},waterView:{underwaterClearance:.45,subMaxRange:75,subRangeLengths:.85}} as unknown as Curves;
   const stage:Stage=Object.assign(Object.create(Stage.prototype),{camera,world,curve,renderer:{render(){}},fleet:new Map(),geo:new Map(),loaded:new Set(),impactMarker:new Mesh(),
     sea:{material:{uniforms:{time:{},phase:{value:new Vector2()}}}},paths:new LineSegments(new BufferGeometry().setAttribute('position',new Float32BufferAttribute(new Float32Array(40*6),3)))});
@@ -73,7 +73,8 @@ test('the preview keeps a submarine close underwater, a mast above water, and a 
       {side:1,distance:1,zoom:0,elevation:0,shake:false},{...motionKeys(0,0),path:0});
     assert.equal(camera.position.y>0,above);
     if(requested==='wide'){
-      assert.equal(shot.move,'orbit');assert.ok(camera.position.distanceTo(new Vector3(0,depth,0))<=74*.85+1e-6);
+      assert.equal(shot.move,'wide');assert.ok(camera.position.z<0,'front-quarter submarine wide sits ahead of midships');
+      assert.ok(camera.position.distanceTo(new Vector3(0,depth,0))<=74*.85+1e-6);
     }
   }
 });

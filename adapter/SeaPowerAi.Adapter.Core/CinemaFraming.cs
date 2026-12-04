@@ -31,11 +31,17 @@ public static class CinemaFraming
         return ((side<0?-1:1)*(32+16*drift),9+4*drift,1.52f+.42f*drift);
     }
     public static (float Yaw,float Pitch,float Distance) WideEye(int side)=>((side<0?-1:1)*105f,17f,2.8f);
+    public static (float Yaw,float Pitch,float Distance) SubWideEye(int side)=>((side<0?-1:1)*128f,6f,SubmergedRangeLengths);
 
     // Ship-local offsets in hull lengths, camera planted once; only the point of interest moves.
     // Positive direction means looking to starboard (observer on the port side), like Follow yaw.
     public static (float Ahead,float Across,float Height,float LookAhead,float LookHeight) ShipDetail(bool deck,float t,int side){
         var e=Ease(t/9);return deck?(.27f,-side*.63f,.19f,.24f-.42f*e,.075f):(.31f,-side*.83f,.045f,.17f-.14f*e,.06f);
+    }
+    // Submarine-local offsets in hull lengths for a planted front-quarter bow launch camera.
+    public static (float Ahead,float Across,float Height,float LookAhead,float LookHeight) SubLaunch(float t,int side,int take){
+        var e=Ease(t/5);float s=side<0?-1:1,trim=(take&3)*.03f;
+        return (.64f+trim,-s*(.54f+trim*.5f),-.03f+.02f*(take&3),.26f+.10f*e,.03f);
     }
     public const float DetailMinLength=12, DetailMaxLength=550, DetailTravelPerSecond=.19f, DetailClearance=.54f;
     public static bool CanPlantDetail(float lengthM,float wallKnots)=>lengthM>=DetailMinLength&&lengthM<=DetailMaxLength&&Math.Abs(wallKnots)*.514444f<=lengthM*DetailTravelPerSecond;
@@ -314,7 +320,7 @@ public static class CinemaFraming
             "hull-close"=>new Lens(42,25,.8f,5), "deck-rake"=>new Lens(28,28),
             "wake"=>new Lens(46,66,1,8), "wide"=>new Lens(60,60), "pair"=>new Lens(58,58),
             "refuel-quarter"=>new Lens(32,32,stabilized:true),"refuel-aft"=>new Lens(39,39,stabilized:true),
-            "backlit"=>new Lens(29,29),"sub-silhouette"=>new Lens(44,44),"wreck"=>new Lens(38,38),
+            "backlit"=>new Lens(29,29),"sub-silhouette"=>new Lens(44,44),"sub-launch"=>new Lens(42,42),"wreck"=>new Lens(38,38),
             "launch-close"=>new Lens(44,44),"launch-quarter"=>new Lens(39,39),"weapon-lookback"=>new Lens(37,37,stabilized:true),"helo-lift"=>new Lens(22,22,stabilized:true),
             "firing-quarter"=>new Lens(22,22,stabilized:true),"release-oblique"=>new Lens(32,32),"bomb-glide"=>new Lens(46,46,stabilized:true),"outcome-wide"=>new Lens(46,46),
             "bow"=>new Lens(50,35,1,7),

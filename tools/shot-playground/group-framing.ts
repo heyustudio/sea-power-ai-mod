@@ -1,7 +1,7 @@
 import {Vector3} from 'three';
 
 // Matches CinemaGroupFraming.cs. Here north is -Z (Three.js); all distances are metres.
-export type Hull={centre:Vector3;heading:number;length:number;air?:boolean};
+export type Hull={centre:Vector3;heading:number;length:number;air?:boolean;beam?:number};
 type Style='ships'|'line'|'flight';
 type Box={l:number;r:number;b:number;t:number};
 export type GroupStation={eye:Vector3;aim:Vector3;count:number};
@@ -10,7 +10,7 @@ const bearing=(a:number)=>new Vector3(Math.sin(a*rad),0,-Math.cos(a*rad));
 const size=({l,r,b,t}:Box)=>Math.max(r-l,t-b)*.5;
 const area=({l,r,b,t}:Box)=>(r-l)*(t-b);
 const overlap=(a:Box,b:Box)=>Math.max(0,Math.min(a.r,b.r)-Math.max(a.l,b.l))*Math.max(0,Math.min(a.t,b.t)-Math.max(a.b,b.b));
-function corners(h:Hull){const bow=bearing(h.heading).multiplyScalar(h.length*.53),beam=bearing(h.heading+90).multiplyScalar(h.length*(h.air?.40:.13));
+function corners(h:Hull){const bow=bearing(h.heading).multiplyScalar(h.length*.53),beam=bearing(h.heading+90).multiplyScalar(h.beam&&h.beam>0?h.beam*.53:h.length*(h.air?.40:.13));
   return Array.from({length:8},(_,i)=>h.centre.clone().addScaledVector(bow,i&1?-1:1).addScaledVector(beam,i&2?-1:1).addScaledVector(up,h.length*(h.air?(i&4?.18:-.16):(i&4?.23:-.02))));}
 function project(points:Vector3[],eye:Vector3,right:Vector3,vertical:Vector3,forward:Vector3,tan:number,aspect:number):Box|undefined{
   let l=Infinity,r=-Infinity,b=Infinity,t=-Infinity;
@@ -30,7 +30,8 @@ function frame(hulls:Hull[],style:Style,fov:number,aspect:number,side:number,tak
     const angle=air?axis+side*(1+a*1.35):line?axis+side*(1+a*.62):axis+side*(a<12?5+a*7.5:185+(a-12)*7.5);
     const pitch=air?Math.atan2(-delta.y,Math.hypot(delta.x,delta.z))+(-5+h*2.5)*rad:(line?1.15+h*.85:5+5*h)*rad;
     const offset=bearing(angle).multiplyScalar(Math.cos(pitch)).addScaledVector(up,Math.sin(pitch));
-    for(let range=Math.max(air?65:90,largest*.9);range<=(air?2200:line?7000:5100);range*=1.13){
+    const maxRange=air?Math.max(2200,largest*95):line?7000:5100;
+    for(let range=Math.max(air?65:90,largest*.9);range<=maxRange;range*=1.13){
       const eye=centre.clone().addScaledVector(offset,range);if(!air&&eye.y<(line?8:22))continue;
       const aim=centre.clone();let boxes:Box[]|undefined;
       for(let pass=0;pass<3;pass++){
