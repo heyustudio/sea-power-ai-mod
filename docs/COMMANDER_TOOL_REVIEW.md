@@ -77,8 +77,8 @@ For surface ships and submarines, the bridge samples fixed movement legs against
 | --- | --- | --- |
 | `actor_id`, `link_id` | Yes | Address an owned unit using its current ID and link. For a formation route, address its leader. |
 | `movement_scope` | On a leader | `formation` for a leader; `unit` is the default otherwise. The host supplies the formation roster; it is not a model operand. |
-| `legs` | Yes | One to eight legs (or `[]` with `keep_active_leg: true`). Replaces the commander route now unless `keep_active_leg: true`. If another native task is steering, use `keep_active_leg: true` to revise future commander legs. A retained running leg counts toward the eight-leg limit. |
-| `keep_active_leg` | Optional | Set `true` to keep the current running leg and revise only unstarted owned legs, including while native steering makes the active leg unsafe to release. |
+| `legs` | Yes | One to eight legs (or `[]` with `keep_active_leg: true`). A new plan replaces the addressed unit’s waypoint queue, including inherited waypoints. A retained running leg counts toward the eight-leg limit. |
+| `keep_active_leg` | Optional | Set `true` on an existing commander route to revise only its unstarted legs and preserve its running leg. |
 | `loop` | Optional | `true` repeats two to eight navigation legs after verified completion. No attacks, `sonobuoy_line`, or terminal action inside a loop. |
 
 Immediate movement orders (`return_to_base`, `cancel_rtb`, `return_to_station`, `refuel`, `release_route`) live under `act`. A final leg with `finish: "return_to_base"` or `finish: "refuel"` schedules recovery or refueling on arrival instead.

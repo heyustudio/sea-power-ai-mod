@@ -60,8 +60,19 @@ namespace SeaPowerAi.Experiment.Tests
             Check(!queue.Launch(deck,command)&&deck.FlightDeckTasks.Count==2,"stale squadron stock cannot exceed the remaining aircraft inventory");
             plane.Numbers=6;
             command.SettingValue=groups[1].LaunchId;
+            deck.DeferAbort=true;
             Check(!queue.Cancel(other,command) && queue.Cancel(deck,command) && !queue.Cancel(deck,command),
                 "pre-existing pending launch can be cancelled once on its own deck, never on a foreign deck");
+            preparing._stateMachine.CurrentStateName="HandleAwaitSpawnTask";
+            var cancelling=queue.Observe(deck,1,"actor-1")!;
+            Check(cancelling.PendingGroups![1].Phase=="cancelling"&&cancelling.OwnedPending[1].CancelRequested&&
+                !queue.LaunchPrepared(deck,groups[1].LaunchId)&&!preparing.launchAllowed,"a deferred abort cannot race with a ready-group authorization");
+            deck.DeferAbort=false;deck.FlightDeckTasks.Remove(preparing);
+            var unknownFit=new SeaPower.PendingLaunchTask(plane,1,"HandleReadyUpTask"){_loadoutIndex=-1};
+            deck.FlightDeckTasks.Add(unknownFit);
+            var missing=queue.Observe(deck,1,"actor-1")!;command.SettingValue=missing.OwnedPending[1].LaunchId;
+            Check(missing.PendingGroups!.Length==1&&missing.OwnedPending[1].LoadoutId==null&&queue.Cancel(deck,command),
+                "an unknown loadout does not hide an exact cancellable pending task");
             Check(queue.Launch(deck,command),"stock launch path returns exact pending task");
             var report=queue.Observe(deck,1,"actor-1")!;
             var created=Array.Find(report.OwnedPending,p=>p.LaunchId!=groups[0].LaunchId&&p.LaunchId!=groups[1].LaunchId)!;
@@ -240,6 +251,7 @@ namespace SeaPower
         public List<object> FlightDeckTasks {get;}=new List<object>();
         public List<VehicleTypeOnBoard> _vehiclesOnBoard=new List<VehicleTypeOnBoard>();
         public bool LaunchesDisabled {get;set;}
+        public bool DeferAbort;
         public bool LandingInProgress {get;set;}
         public ObjectBase? LastRecovered {get;private set;}
         public Dictionary<Loadout,int> MaxLaunchByLoadout {get;}=new Dictionary<Loadout,int>();
@@ -265,7 +277,7 @@ namespace SeaPower
         public void abortLaunchTask(Guid uid,bool bulk)
         {
             if (bulk) throw new Exception("bulk abort");
-            FlightDeckTasks.RemoveAll(t=>t is PendingLaunchTask launch && launch._uid==uid);
+            if(!DeferAbort)FlightDeckTasks.RemoveAll(t=>t is PendingLaunchTask launch && launch._uid==uid);
         }
     }
 }

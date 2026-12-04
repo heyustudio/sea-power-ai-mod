@@ -186,27 +186,28 @@ public sealed class NativePlatformControls
     }
     private object? Order(object actor)=>currentOrder.Read(actor) is object order ? orderValue.Read(order) : null;
     private bool HasVisualOrder(object actor)=>Order(actor) is object order && Equals(orderType.Read(order),identify);
-    private bool CanIdentify(object actor,object? order)=>order!=null && (Convert.ToInt32(orderType.Read(order),CultureInfo.InvariantCulture)==0 || Equals(orderType.Read(order),identify)) &&
+    private bool CanIdentify(object actor,object? order)=>order!=null && orderType.Read(order) is object type && (Equals(type,noOrder)||Equals(type,identify)) &&
         parameters.Read(actor) is object p && visualSensors.Read(p) is IList visual && visual.Count>0;
     private IList? Emitters(object actor)=>parameters.Read(actor) is object p ? ecmSystems.Read(p) as IList : null;
-    private object? EligibleController(object? emitter)=>emitter!=null && Powered(emitter) && Operable(emitter) &&
-        ecm.Read(emitter) is object controller && ecmParams.Read(controller) is object config &&
+    private object? OffensiveController(object emitter)=>ecm.Read(emitter) is object controller && ecmParams.Read(controller) is object config &&
         Convert.ToInt32(ecmType.Read(config),CultureInfo.InvariantCulture) is 1 or 2 ? controller : null;
     private bool CanJam(object actor)
     {
-        if (Emitters(actor) is IList emitters) foreach (object? emitter in emitters) if (EligibleController(emitter)!=null) return true;
+        if (Emitters(actor) is IList emitters) foreach (object? emitter in emitters)
+            if (emitter!=null && Powered(emitter) && Operable(emitter) && OffensiveController(emitter)!=null) return true;
         return false;
     }
-    private bool IsJamming(object? emitter)=>emitter!=null && ((bool)pointTargeted.Read(emitter)! || jamTarget.Read(emitter)!=null);
+    private bool IsJamming(object emitter)=>(bool)pointTargeted.Read(emitter)! || jamTarget.Read(emitter)!=null;
     private bool CheckActiveJams(object actor,bool stop=false)
     {
         if (Emitters(actor) is not IList emitters) return false;
         bool matched=false;
         foreach (object? emitter in emitters)
         {
-            if (!IsJamming(emitter) || ecm.Read(emitter) is not object controller) continue;
+            if (emitter==null || !IsJamming(emitter) || OffensiveController(emitter) is not object controller) continue;
             matched=true;
-            if (stop) ceaseJamming.Invoke(controller,null);
+            if (!stop) return true;
+            ceaseJamming.Invoke(controller,null);
         }
         return matched;
     }

@@ -353,18 +353,23 @@ public sealed partial class NativeSurfaceNavigation
             object link=existing[i]!;object? node=connectionTarget.Read(link);
             if (node==null || !actionNodeType.IsInstanceOfType(node)) return false;
             object? task=nodeTask.Read(node);
-            if (task==null || actionListType.IsInstanceOfType(task) || !baseObject.DeclaringType!.IsInstanceOfType(task) || !ReferenceEquals(baseObject.GetValue(task),actor)) return false;
-            if (routeBinding==null)
+            if (task==null) return false;
+            if (platform&&routeBinding!=null)
+            {
+                if (!IsWaypointOf(task,actor)) return false;
+            }
+            else
             {
                 bool absolute=task.GetType()==waypointType;
                 if (!absolute && (!platform || !platformMovement!.IsRelative(task))) return false;
+                if (!ReferenceEquals(baseObject.GetValue(task),actor)) return false;
                 if (absolute && ((bool)setCourse.Read(task)! || (bool)setTurn.Read(task)! || (bool)toCurrent.Read(task)!)) return false;
                 string taskState=Convert.ToString(status.Read(task),CultureInfo.InvariantCulture) ?? "";
                 if (i==0 ? taskState!="Resting" && taskState!="Running" : taskState!="Resting") return false;
             }
             savedLinks[i]=link;savedTasks[i]=task;
         }
-        if (routeBinding==null)
+        if (!platform||routeBinding==null)
         {
             object? current=commandPosition.Read(actor);
             if (current!=null && (savedTasks.Length==0 || (savedTasks[0].GetType()==waypointType && !PointMatches(current,point.Read(savedTasks[0]))))) return false;
@@ -809,7 +814,7 @@ public sealed partial class NativeSurfaceNavigation
     public bool TryStopOwned(string actorId,out string reason)
     {
         AssertThread();
-        if (nativeRoutes.TryGetValue(actorId,out var route)) return StopRoute(route,out reason);
+        if (nativeRoutes.TryGetValue(actorId,out var route)) return StopRoute(route,out reason,preserveOtherSteering:true);
         if (!owned.TryGetValue(actorId,out var item)) {reason="no_owned_native_resource";return true;}
         try {return CleanUp(item,out reason);}
         catch (Exception exception) when (!(exception is OutOfMemoryException)) {reason="native_cleanup_fault_unconfirmed";return false;}

@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
-using HarmonyLib;
 using Newtonsoft.Json.Linq;
 using Noesis;
 using SeaPower;
@@ -26,8 +24,6 @@ internal sealed class WorkshopMenu
     private bool expanded,syncing,noOpponent;
     private JObject? state;
     private static WeakReference<LinearCampaignView>? campaignView;
-    private static readonly PropertyInfo? campaignBriefingVisible=AccessTools.Property(
-        typeof(LinearCampaignView).Assembly.GetType("SeapowerUI.ViewModels.LinearCampaignViewModel"),"IsMissionBriefingVisible");
     private double nextCheck;
     internal volatile bool Enabled;
     internal bool InMission;
@@ -36,7 +32,7 @@ internal sealed class WorkshopMenu
     internal void Refresh(){shape=null;}
     internal static void CreatedCampaign(LinearCampaignView __instance)=>campaignView=new WeakReference<LinearCampaignView>(__instance);
     private static bool CampaignBriefingOpen(LinearCampaignView campaign)=>campaign.IsLoaded&&campaign.IsVisible&&
-        campaign.DataContext is object vm&&campaignBriefingVisible?.GetValue(vm,null) is true;
+        campaign.DataContext is LinearCampaignMapViewModel {IsMissionBriefingVisible:true};
     internal void Tick(double now,bool inEncyclopedia){
         if(now<nextCheck)return;nextCheck=now+.2;
         var old=state;state=host.State;
@@ -117,14 +113,10 @@ internal sealed class WorkshopMenu
         }else{
             frame=panel;
             var launcher=Button(panel,"",()=>{expanded=true;shape=null;host.Send(new{action="status"});});
-            Bind(()=>{
-                if(Enabled){
-                    var label=new TextBlock();
-                    label.Inlines.Add(new Run("Commander "));
-                    label.Inlines.Add(new Run("ON"){FontWeight=FontWeights.Bold});
-                    launcher.Content=label;
-                }else launcher.Content="Commander OFF";
-            });
+            var on=new TextBlock();
+            on.Inlines.Add(new Run("Commander "));
+            on.Inlines.Add(new Run("ON"){FontWeight=FontWeights.Bold});
+            Bind(()=>launcher.Content=Enabled?on:"Commander OFF");
         }
         frame.HorizontalAlignment=HorizontalAlignment.Right;frame.VerticalAlignment=VerticalAlignment.Top;
         // Clear the 44x44 top-right close button (Margin 28) on the linear campaign modal briefing overlay.

@@ -284,14 +284,14 @@
       "arguments": {"actor_id": "owned_actor", "track_id": "positioned_side_track"},
       "native": {"evidence": "inspected", "members": ["SeaPower.Order.SetOrderValue", "SeaPower.Order.setOrder"], "notes": "Identify uses a native order slot and platform states, not a direct classification setter. Submarine/air role, pursuit, altitude and order-cancellation semantics not mapped to this adapter."},
       "effect": "Start native visual identification against an admitted contact, not reveal it immediately.", "observe": ["native order/activity", "subsequent plot identification"],
-      "lifecycle": "Uses the actor's current order slot. Existing cancellation is only for the matching owned visual order.",
+      "lifecycle": "Uses the actor's current order slot. An active visual-identification order can be retargeted or cancelled.",
       "bridge": {"operations": ["visual_identify", "cancel_action"], "evidence": {"surface": "live"}, "notes": "Live order acknowledgement, not proven visual identification effect."}
     },
     {
       "id": "cancel_platform_action", "family": "plot", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],
-      "arguments": {"actor_id": "owned_actor", "action": "advertised_owned_action"},
-      "native": {"evidence": "inspected", "members": ["SeaPower.Order.SetOrderValue", "SeaPower.ECM.ceaseOffensiveJam"], "notes": "Cancel the addressed unit's matching owned visual order or its still-owned point jams, checked per fitted emitter."},
-      "effect": "Stop the addressed actor's matching native action if it is still owned by the adapter.", "observe": ["absence of the matching action", "unchanged unrelated tasks"],
+      "arguments": {"actor_id": "owned_actor", "action": "active_action_kind"},
+      "native": {"evidence": "inspected", "members": ["SeaPower.Order.SetOrderValue", "SeaPower.ECM.ceaseOffensiveJam"], "notes": "Cancel the addressed unit's active visual order or its active offensive jams, checked per fitted emitter."},
+      "effect": "Stop the selected action kind on the addressed actor, including work begun before attachment.", "observe": ["absence of the matching action", "unchanged unrelated tasks"],
       "lifecycle": "Not a generic clear-orders command. Use exact task release for queue resources.", "bridge": {"operations": ["cancel_action"], "evidence": {"surface": "offline"}}
     },
     {
@@ -343,7 +343,7 @@
       "arguments": {"route_leg": "stock pace, vertical, sensors, posture, visual identification, recovery or station return"},
       "native": {"evidence": "inspected", "members": ["SeaPower.GoToWaypointTask.OnExecute", "SeaPower.GoToWaypointTask.OnFinished", "SeaPower.GoToRelativePoint.CompleteWaypoint", "SeaPower.VisualActionTask.ExecuteCompletionOrder"], "notes": "Pace and applicable height state take effect on leg start; completion settings are distinct and may propagate under native formation behavior."},
       "effect": "Attach fitted settings and completion orders to an owned native route instead of waking the model for each leg.", "observe": ["owned route legs", "waypoint finish", "later observed platform settings"],
-      "lifecycle": "A plan edit replaces only unstarted owned legs, not the current leg or external queue. Route-changing completion orders use stock semantics.", "bridge": {"operations": ["plan"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound"}}
+      "lifecycle": "A new plan replaces existing waypoints. Keeping the active leg revises only unstarted commander legs. Route-changing completion orders use stock semantics.", "bridge": {"operations": ["plan"], "evidence": {"surface": "offline", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound", "mobile_ground": "bound"}}
     },
     {
       "id": "drop_sonobuoy_at_waypoint", "family": "weapons", "platforms": ["fixed_wing", "helicopter"],
@@ -426,7 +426,7 @@
       "arguments": {"actor_id": "owned_deck_host", "launch_id": "exact_ready_held_native_pending_group"},
       "native": {"evidence": "inspected", "members": ["SeaPower.FlightDeck.get_FlightDeckTasks", "SeaPower.HandleAwaitSpawnTask.onEnter", "SeaPower.PendingLaunchTask.AllowLaunchFunc"], "notes": "Use the one-way Launch action in the ready state. Do not toggle launch permission, create another task, or replace the prepared loadout."},
       "effect": "Authorize an exact already-prepared group to enter the stock launch sequence.", "observe": ["group ID, count, native preparation phase, and loaded fit", "launch authorization", "actual airborne actor IDs"],
-      "lifecycle": "Recheck ready, still held, and on the owned deck at execution. Authorization is not airborne, and does not grant cancellation rights on pre-existing tasks.",
+      "lifecycle": "Recheck ready, still held, and on the owned deck at execution. A pending cancellation prevents authorization. Authorization alone is not airborne.",
       "bridge": {"operations": ["authorize_launch"], "evidence": {"surface": "live", "installation": "live"}, "notes": "Guam v4: native authorization on three shipborne SH-2F groups and three Andersen groups. At Andersen two B-52Gs, one P-3C and one E-3A became airborne. Terra issued follow-up orders to aircraft from each Andersen group. This is not a recovery or mission-result claim."}
     },
     {
@@ -454,8 +454,8 @@
     },
     {
       "id": "cancel_pending_launch", "family": "flight_deck", "platforms": ["surface", "installation"],
-      "arguments": {"actor_id": "owned_deck_host", "request_id": "exact_owned_pending_launch"},
-      "native": {"evidence": "inspected", "members": ["SeaPower.FlightDeck.abortLaunchTask", "SeaPower.PendingLaunchTask.AbortLaunchFunc"], "notes": "Stock callback passes the pending task GUID. The native body matches a PendingLaunchTask, changes reserves/assignments and schedules removal. The bridge retains both exact native object identity and GUID behind its opaque launch ID."},
+      "arguments": {"actor_id": "owned_deck_host", "launch_id": "exact_pending_launch_on_deck"},
+      "native": {"evidence": "inspected", "members": ["SeaPower.FlightDeck.abortLaunchTask", "SeaPower.PendingLaunchTask.AbortLaunchFunc"], "notes": "The bridge matches the pending task GUID on the addressed deck. The stock callback changes reserves/assignments and schedules removal. A deferred cancellation is sent once per task."},
       "effect": "Abort a matching eligible pending launch; native stock/accounting changes are not a host rollback.", "observe": ["task GUID and phase", "confirmed absence", "native stock/slot changes"],
       "lifecycle": "Not AbortAllLaunchTasks and not a recall after spawn. A confirmed abort request is distinct from confirmed queue removal.", "bridge": {"operations": ["cancel_launch"], "evidence": {"surface": "offline", "installation": "offline"}}
     },

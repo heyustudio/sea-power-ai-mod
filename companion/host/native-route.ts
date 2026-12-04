@@ -33,7 +33,7 @@ const line=obj({sonobuoy_line:obj({start:pointRef,end:pointRef,weapon_id:weaponI
 const leg=union([waypoint,line]);
 export const waypointToolArgs=obj({...unitArgs,
   movement_scope:opt(oneOf(movementScopes,{description:'Use formation on a leader; otherwise use navigation_scope. Roster changes invalidate plans submitted to the previous roster.'})),
-  keep_active_leg:opt(bool({description:'Keep the current running leg and revise only unstarted future legs (or pass legs: [] to clear unstarted legs). Omit to replace any existing route immediately.'})),
+  keep_active_leg:opt(bool({description:'Revise only the unstarted legs of an existing commander route. Keep its active leg, or pass legs: [] to clear just its unstarted legs.'})),
   legs:arr(leg,{maxItems:8,description:'Route legs. Replaces any existing route immediately unless keep_active_leg: true. An empty list requires keep_active_leg: true. During ship flight operations, waypoints queue while the deck retains steering.'}),
   loop:opt(bool({description:'Repeat a navigation circuit of 2–8 legs.'}))});
 export const movementActions=[

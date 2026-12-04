@@ -102,6 +102,9 @@ internal static class NativeRouteChecks
         mode.CommandId="disband";mode.ActorId=leader;mode.SettingId="disband-formation";mode.FormationRoster=new[]{leader};
         Check(Apply(mode).Stage==FeedbackStage.Completed && ship.Formation==null,"stock disband leaves no formation");
 
+        var unrelated=new SeaPower.VisualActionTask {_baseObject=ship};ship._userRoot.AddTask(unrelated);
+        Check(Capture().OwnUnits[0].Navigation.Availability!=Availability.Eligible,"a non-waypoint native task cannot be claimed as navigation");
+        ship._userRoot.DeleteTask(unrelated);
         // Untagged pre-existing waypoints (including pre-existing AttackAtWaypoint when Commander is enabled late) remain eligible and replaceable.
         var lateAttack=new SeaPower.AttackAtWaypoint {_baseObject=ship};lateAttack._waypointGeoPos.value=new SeaPower.GeoPosition(31,42);
         ship._userRoot.AddTask(lateAttack);
@@ -112,6 +115,12 @@ internal static class NativeRouteChecks
         replaceLate.RouteLegs=new[]{new NativeRouteLeg{Point=point}};
         Check(Apply(replaceLate).Stage==FeedbackStage.TaskAdmitted && ship._userRoot.outConnections.Count==1 && !ReferenceEquals(Task(0),old),
             "new plan replaces untagged pre-existing waypoints including attack waypoints");
+        var mixed=SurfaceCommandBrokerChecks.Command(Capture(),"route-queue-changed");mixed.Waypoints=null;
+        mixed.TargetTaskId=nav.Inspect(leader).TaskId;mixed.ReplaceActiveLeg=true;mixed.RouteLegs=new[]{new NativeRouteLeg{Point=next}};
+        var before=Task(0);ship._userRoot.AddTask(unrelated);
+        Check(Apply(mixed).ReasonCode=="unsupported_existing_native_work"&&ship._userRoot.outConnections.Count==2&&
+            ReferenceEquals(Task(0),before)&&ReferenceEquals(Task(1),unrelated),"a replacement rechecks the live queue before staging or deleting anything");
+        ship._userRoot.DeleteTask(unrelated);
         var cancelLate=SurfaceCommandBrokerChecks.Command(Capture(),"cancel-late-route");cancelLate.Kind=CommandKind.CancelOwnTask;
         cancelLate.Waypoints=null;cancelLate.NavigationPolicy=NavigationPolicy.Unspecified;cancelLate.TargetTaskId=nav.Inspect(leader).TaskId;
         Check(Apply(cancelLate).Stage==FeedbackStage.Cancelled && ship._userRoot.outConnections.Count==0,"cancel clears the replaced route");
@@ -564,13 +573,12 @@ internal static class NativeRouteChecks
             nav.ObserveRelativeWaypointCommand(driftTask,starting:false);
             // New wingman joins formation while anchor drifts targetPosition ahead of frozen CommandPosition.
             var third=new SeaPower.Aircraft();wingGroup.AddUnit(third,false);world._taskforceUnits.Add(third);
-            var lastCommand=air.CommandPosition;
             driftTask.targetPosition.value=new SeaPower.GeoPosition(30,40.08);
             Check(!nav.AllowPlannedWaypointUpdate(driftTask),"newcomer interrupts formation relative hold");
             air.CommandPosition=driftTask.targetPosition.value;
             Check(broker.PollNative()&&broker.TryTakeFeedback(out var driftStop)&&driftStop!.Stage==FeedbackStage.Interrupted&&
-                driftStop.ReasonCode=="native_route_interrupted_exact_tasks_released"&&air._userRoot.outConnections.Count==0,
-                "interrupted relative hold cleans up cleanly despite drifted targetPosition");
+                driftStop.ReasonCode=="native_route_interrupted_exact_tasks_released"&&air._userRoot.outConnections.Count==0&&
+                air.CommandPosition.Equals(driftTask.targetPosition.value),"automatic retirement releases the interrupted leg and preserves newer steering");
 
             // Transient cleanup failure (e.g. DeleteNoop) reports unconfirmed cleanup once without permanently bricking retries.
             var s3=Grab();var roster3=new[]{ids[2],s3.OwnUnits[^2].ActorId,s3.OwnUnits[^1].ActorId};

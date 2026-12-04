@@ -54,7 +54,7 @@ public sealed class NativeFlightDeckQueue
     private static bool ValidId(string? value)=>value!=null && AircraftIdPattern.IsMatch(value);
     private string? Callsign(object group)=>callsigns.Read(group) is IList calls && calls.Count>0 ? calls[0] as string : null;
     private string? Id(object task)=>uid.Read(task) is Guid guid && guid!=Guid.Empty ? "deck-launch-"+guid.ToString("N") : null;
-    private string Phase(object task)=>(machine.Read(task) is object state ? stateName.Read(state) as string : null) switch {
+    private string Phase(object task)=>cancelRequested.TryGetValue(task,out _) ? "cancelling" : (machine.Read(task) is object state ? stateName.Read(state) as string : null) switch {
         "HandleAwaitDeckSpaceTask"=>"awaiting_deck_space", "HandleAwaitGroundCrewTask"=>"awaiting_ground_crew",
         "HandleReadyUpTask"=>"preparing", "HandleAwaitSpawnTask"=>"ready", "HandlePendingLaunchTask"=>"spawning", _=>"unknown"};
 
@@ -77,9 +77,9 @@ public sealed class NativeFlightDeckQueue
         return result;
     }
 
-    private PendingAircraftGroup? Describe(object task)
+    private PendingAircraftGroup? Describe(object task,string id)
     {
-        if ((bool)cancelled.Read(task)! || Id(task) is not string id || vehicleType.Read(task) is not object type ||
+        if (vehicleType.Read(task) is not object type ||
             aircraftFile.Read(type) is not string file || !ValidId(file) ||
             aircraftName.Read(type) is not string name || !ContractValidation.DisplayText(name) ||
             loadouts.Read(type) is not IList fits || fitIndex.Read(task) is not int index || index<0 || index>=fits.Count || fits[index] is not object fit ||
@@ -174,12 +174,12 @@ public sealed class NativeFlightDeckQueue
             if (pendingType.IsInstanceOfType(task))
             {
                 pendingCount++;
-                if (groups.Count<64 && Describe(task) is PendingAircraftGroup group)
-                {
-                    groups.Add(group);
-                    active.Add(new PendingAircraftLaunch {LaunchId=group.LaunchId,AircraftId=group.AircraftId,
-                        LoadoutId=group.LoadoutId,Count=group.Count,CancelRequested=cancelRequested.TryGetValue(task,out _)});
-                }
+                if ((bool)cancelled.Read(task)! || Id(task) is not string id) continue;
+                var group=groups.Count<64?Describe(task,id):null;
+                if(group!=null)groups.Add(group);
+                // Cancellation needs the pending task's identity, even when its fit cannot be described.
+                if(active.Count<64)active.Add(new PendingAircraftLaunch {LaunchId=id,AircraftId=group?.AircraftId,
+                    LoadoutId=group?.LoadoutId,Count=group?.Count,CancelRequested=cancelRequested.TryGetValue(task,out _)});
             }
             else if (launchType.IsInstanceOfType(task))
             {

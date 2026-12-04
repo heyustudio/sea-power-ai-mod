@@ -169,7 +169,10 @@ public static class PlatformControlChecks
         var route=(SeaPower.GoToWaypointTask)((NodeCanvas.BehaviourTrees.ActionNode)ship._userRoot.outConnections[0].targetNode).task;
         snapshot=Capture();var cancelJam=VisualAction("cancel-point-jam",true);cancelJam.SettingValue="jam";
         var operatorPoint=new SeaPower.GeoPosition(22,33);retasked._associatedTargetPosition=operatorPoint;
+        var defensive=new SeaPower.SensorSystemECM {_associatedTarget=track.ExecutionTarget};defensive._ecm._ep._type=0;
+        ship._obp._ecmSystems.Add(defensive);
         Check(Apply(cancelJam).Stage==FeedbackStage.Completed && !jammer._geoPositionTargeted && !retasked._geoPositionTargeted &&
+            ReferenceEquals(defensive._associatedTarget,track.ExecutionTarget) &&
             ship._userRoot.outConnections.Count==1 && ReferenceEquals(((NodeCanvas.BehaviourTrees.ActionNode)ship._userRoot.outConnections[0].targetNode).task,route),
             "jam cancellation stops all active offensive jams on the unit while preserving the waypoint");
         snapshot=Capture();var again=VisualAction("no-active-jam",true);again.SettingValue="jam";

@@ -93,9 +93,9 @@ public sealed class FlightDeckStatus : StrictMessage
 public sealed class PendingAircraftLaunch : StrictMessage
 {
     [DataMember(Name="launch_id",IsRequired=true)] public string LaunchId {get;set;}="";
-    [DataMember(Name="aircraft_id",IsRequired=true)] public string AircraftId {get;set;}="";
-    [DataMember(Name="loadout_id",IsRequired=true)] public string LoadoutId {get;set;}="";
-    [DataMember(Name="count",IsRequired=true)] public int Count {get;set;}
+    [DataMember(Name="aircraft_id",EmitDefaultValue=false)] public string? AircraftId {get;set;}
+    [DataMember(Name="loadout_id",EmitDefaultValue=false)] public string? LoadoutId {get;set;}
+    [DataMember(Name="count",EmitDefaultValue=false)] public int? Count {get;set;}
     [DataMember(Name="cancel_requested",IsRequired=true)] public bool CancelRequested {get;set;}
 }
 

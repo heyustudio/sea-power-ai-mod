@@ -15,15 +15,16 @@ public sealed partial class NativeSurfaceNavigation
     private readonly ConditionalWeakTable<object,string> waypointIds=new ConditionalWeakTable<object,string>();
     private long nextWaypoint;
     private string LegId(object task)=>waypointIds.GetValue(task,_=>"leg-"+(++nextWaypoint).ToString(CultureInfo.InvariantCulture));
+    private bool IsWaypointOf(object task,object actor)=>(task.GetType()==waypointType || platformMovement!.IsRelative(task) || routeBinding!.IsAttack(task)) &&
+        ReferenceEquals(baseObject.GetValue(task),actor);
     private QueuedWaypoint[]? WaypointQueue(object actor)
     {
         var nativeRoot=root.Read(actor);if(nativeRoot==null||!ReferenceEquals(rootActor.Read(nativeRoot),actor)||(bool)graphDestroyed.Read(nativeRoot)!)return null;
         if(connections.Read(nativeRoot) is not IList links || links.Count>MaximumRootConnections)return null;
         var queue=new QueuedWaypoint[links.Count];
         for(int i=0;i<links.Count;i++){
-            var task=TaskAt(links,i);if(task==null||!baseObject.DeclaringType!.IsInstanceOfType(task)||!ReferenceEquals(baseObject.GetValue(task),actor))return null;
+            var task=TaskAt(links,i);if(task==null||!IsWaypointOf(task,actor))return null;
             bool relative=platformMovement!.IsRelative(task),attack=routeBinding!.IsAttack(task);
-            if(!relative&&!attack&&task.GetType()!=waypointType)return null;
             bool ours=plannedTasks.TryGetValue(task,out var work);
             queue[i]=new QueuedWaypoint {LegId=LegId(task),Source=ours?"commander":IsScenarioWaypoint(task)?"scenario":"native",
                 Kind=relative?"relative":attack?"attack":"navigate",Started=Status(task)=="Running"||ours&&work.Leg.Started,
@@ -313,7 +314,7 @@ public sealed partial class NativeSurfaceNavigation
             {reason="native_route_not_editable";return false;}
             int anchor=-1;
             for(int i=0;i<links.Count;i++)if(TaskAt(links,i) is object task && waypointIds.TryGetValue(task,out var id)&&id==command.AnchorLegId){anchor=i;break;}
-            if(anchor<0){reason="waypoint_anchor_changed";return false;}
+            if(anchor<0||!IsWaypointOf(TaskAt(links,anchor)!,actor)){reason="waypoint_anchor_changed";return false;}
             var selected=TaskAt(links,anchor)!;insertion=anchor+(command.Placement=="after"?1:0);
             if(insertion==0 && Preflight(actor,out _,true)!=null){reason="native_active_leg_not_editable";return false;}
             if(command.Placement=="replace"){
@@ -323,7 +324,8 @@ public sealed partial class NativeSurfaceNavigation
         }else if(replaceAll){
             if(previous!=null && Preflight(actor,out _,true)!=null){reason="native_active_leg_not_editable";return false;}
             for(int i=0;i<links.Count;i++){
-                var task=TaskAt(links,i)!;
+                var task=TaskAt(links,i);
+                if(task==null||!IsWaypointOf(task,actor)){reason="unsupported_existing_native_work";return false;}
                 if(routeBinding.IsAttack(task)&&routeBinding.Triggered(task)){reason="waypoint_already_triggered";return false;}
                 remove.Add(task);
             }
@@ -607,7 +609,7 @@ public sealed partial class NativeSurfaceNavigation
         // A reactive target can keep moving after this task stops writing steering.
         return PointMatches(current,plannedTasks.TryGetValue(task,out var work)?work.Leg.LastRelativeCommand:platformMovement.LastRelativePosition.Read(task));
     }
-    private bool RemoveLegs(QueuedRoute r,List<QueuedLeg> legs,out string reason)
+    private bool RemoveLegs(QueuedRoute r,List<QueuedLeg> legs,out string reason,bool preserveOtherSteering=false)
     {
         reason="unsafe_or_unconfirmed_exact_cleanup";
         if (!CanEditRoute(r)) return false;
@@ -616,21 +618,26 @@ public sealed partial class NativeSurfaceNavigation
             for(int i=legs.Count-1;i>=0;i--)
             {
                 var task=legs[i].Task;if (IndexOf(RootConnections(r.Root),task)<0)continue;
-                delete.Invoke(r.Root,new[]{task});
+                // Native OnStop clears CommandPosition when it deletes a running leg. Passive cleanup
+                // must not clear a newer steering destination just because the old leg is still running.
+                var actor=r.Authority.Actor;
+                var other=preserveOtherSteering&&!MatchesCommandPosition(actor,task)?commandPosition.Read(actor):null;
+                try {delete.Invoke(r.Root,new[]{task});}
+                finally {if(other!=null&&commandPosition.Read(actor)==null&&CanEditRoute(r))commandPosition.Write(actor,other);}
                 if (IndexOf(RootConnections(r.Root),task)>=0) return false;
             }
         }
         catch (Exception ex) when (!(ex is OutOfMemoryException)) {return false;}
         reason="exact_native_route_absence_confirmed";return true;
     }
-    private bool StopRoute(QueuedRoute r,out string reason)
+    private bool StopRoute(QueuedRoute r,out string reason,bool preserveOtherSteering=false)
     {
         if (!CanEditRoute(r)) {reason="unsafe_or_unconfirmed_exact_cleanup";return false;}
         var present=PresentLegs(r);
         r.Interrupted=true;
         var future=present.FindAll(l=>Status(l.Task)!="Running");
         if(future.Count>0&&!RemoveLegs(r,future,out reason))return false;
-        if (!RemoveLegs(r,present.FindAll(l=>!future.Contains(l)),out reason)) return false;
+        if (!RemoveLegs(r,present.FindAll(l=>!future.Contains(l)),out reason,preserveOtherSteering)) return false;
         ForgetRoute(r);return true;
     }
     private SurfaceNavigationStatus InspectRoute(QueuedRoute r)
