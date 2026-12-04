@@ -2,7 +2,7 @@ import {createEffect,createMemo,createSignal,For,Show,onCleanup,onMount} from 's
 import type {ChatLine} from '../shared/chat.ts';
 import {chatMessage,feedTaskRole,messageStatus,peerMessageKey,promptAddress,promptKey,receivedPeerText,replyAddress,sentMessageAddress,withoutPeerEchoes} from '../shared/chat.ts';
 import type {TaskRole} from '../shared/settings.ts';
-import {activeCommanders,type Ownership} from '../shared/ownership.ts';
+import type {Ownership} from '../shared/ownership.ts';
 import {activityCounts} from '../shared/feed-display.ts';
 import {activity,collapseActivity,type ChatItem} from './chat-display.ts';
 import type {TimeLabel} from '../shared/mission-clock.ts';
@@ -76,7 +76,6 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
     return {groups,roles};
   });
   const names=createMemo(()=>[...threads().groups.keys()]);
-  const activeThreads=createMemo(()=>activeCommanders(props.owners));
   const lines=createMemo(()=>thread()?threads().groups.get(thread())??[]:
     withoutPeerEchoes(props.lines.filter(line=>line.session===props.session),line=>line.event,peerMessageKey));
   const replying=()=>lines().some(line=>line.event==='agent_partial');
@@ -145,8 +144,7 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
   function showFeed(name:string){setFollowing(true);props.onThread(name);}
   return <section class="live-chat" aria-label="Commander messages">
     <div class="feed-bar">
-      <FeedTabs threads={names()} roleFor={name=>threads().roles.get(name)}
-        inactive={name=>{const active=activeThreads();return !!active&&!active.has(name);}}
+      <FeedTabs threads={names()} roleFor={name=>threads().roles.get(name)} owners={props.owners}
         active={thread()} opposing={props.opposing} onChoose={showFeed}/>
     </div>
     <div class="feed-body crt-screen">
