@@ -34,6 +34,8 @@ import {WaypointCard} from './WaypointCard.tsx';
 import type {DisplayMotion} from '../shared/contact-motion.ts';
 import {unitInventory,type UnitInventory} from '../shared/unit-inventory.ts';
 import {trackInspection,type TrackInspection} from '../shared/track-inspection.ts';
+import {snapshotBriefing,type MissionBriefing} from '../shared/mission-briefing.ts';
+import {MissionTitle} from './BriefingDialog.tsx';
 
 const development=import.meta.env.MODE==='development';
 const playerPages=[['live','Play'],['replays','Replays'],['commanders','Commanders']] as const;
@@ -149,6 +151,22 @@ function Workspace(props:{onStop:()=>void}){
   const liveMode=createMemo(()=>liveModes().includes(clockMode())?clockMode():'elapsed');
   const liveTime=(t:number)=>formatMissionTime(t,liveMode(),liveMode()==='elapsed'?undefined:liveClock());
   const liveTitle=()=>live().title||'Live commander';
+  const liveBriefing=createMemo<MissionBriefing|undefined>(()=>{
+    if(viewOpponent()){
+      const brief=opponent().briefing.trim();
+      return brief?{briefing:brief}:undefined;
+    }
+    const snap=snapshotBriefing(native());
+    const description=live().description.trim()||snap.description;
+    const briefing=live().briefing.trim()||snap.briefing;
+    const orders=snap.orders;
+    if(!description&&!briefing&&!orders)return;
+    return {
+      ...(description?{description}:{}),
+      ...(briefing&&briefing!==description?{briefing}:{}),
+      ...(orders&&orders!==description&&orders!==briefing?{orders}:{}),
+    };
+  });
   const [liveMotions,setLiveMotions]=createSignal<Record<string,DisplayMotion>>();
   const [chat,setChat]=createSignal<ChatLine[]>([]);
   const [film,setFilm]=createSignal<import('../shared/cinematic.ts').CinemaDisplay>(),[savingFilm,setSavingFilm]=createSignal(false),[filmError,setFilmError]=createSignal('');
@@ -446,7 +464,7 @@ function Workspace(props:{onStop:()=>void}){
     <Show when={showSetup()} fallback={<>
      <section class="session-bar" aria-label="Game session">
           <div class="session-heading">
-               <div class="mission-title"><Show when={hasScenarioLauncher()}><IconButton label="Back to scenario selection" onClick={()=>{setMapFull(false);setBrowsingScenarios(true);}}><HugeiconsIcon icon={ArrowLeft02Icon} aria-hidden="true"/></IconButton></Show><h1 title={liveTitle()}>{liveTitle()}</h1></div>
+               <div class="mission-title"><Show when={hasScenarioLauncher()}><IconButton label="Back to scenario selection" onClick={()=>{setMapFull(false);setBrowsingScenarios(true);}}><HugeiconsIcon icon={ArrowLeft02Icon} aria-hidden="true"/></IconButton></Show><MissionTitle title={liveTitle()} briefing={liveBriefing()}/></div>
              <SideTabs opposing={viewOpponent()} onChoose={viewOpponent()||opponent().briefing||opponentSnapshot()?chooseSide:undefined}/>
           </div>
            <div class="session-controls">

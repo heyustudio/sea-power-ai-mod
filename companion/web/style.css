@@ -241,11 +241,11 @@ small{display:block;color:var(--crt-muted);font-size:.8rem}
 }
 button:not(:disabled),select,summary,input[type=checkbox]{cursor:pointer}
 button:disabled{opacity:.46;filter:saturate(.38)}
-:where(button:not(.track,.waypoint,.card-unit-link,.fact-link)):hover:not(:disabled){
+:where(button:not(.track,.waypoint,.card-unit-link,.fact-link,.title-button)):hover:not(:disabled){
   background:var(--key-face-hover);
   color:#06090c;
 }
-:where(button:not(.track,.waypoint,.card-unit-link,.fact-link)):active:not(:disabled){
+:where(button:not(.track,.waypoint,.card-unit-link,.fact-link,.title-button)):active:not(:disabled){
   box-shadow:var(--bevel-key-down);
   transform:translateY(1px);
 }
@@ -1079,6 +1079,16 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
   color:var(--plate-ink);text-shadow:var(--deboss-text);
   font:700 .98rem/1.2 var(--font-panel);letter-spacing:.08em;text-transform:uppercase;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.mission-title .title-button{
+  display:block;max-width:100%;padding:0;margin:0;border:0;background:none;box-shadow:none;
+  color:inherit;text-shadow:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;text-align:left;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:var(--r-pip);
+  transition:color .12s ease,text-shadow .12s ease;
+}
+.mission-title .title-button:hover:not(:disabled){
+  color:#05080b;
+  text-shadow:0 0 8px rgba(245,250,255,.78),0 0 3px rgba(255,255,255,.5);
 }
 .session-controls{margin-top:.55rem;gap:.45rem .6rem;flex-wrap:wrap}
 .session-controls>p{margin:0;color:var(--plate-muted);font-weight:600;font-size:.84rem}

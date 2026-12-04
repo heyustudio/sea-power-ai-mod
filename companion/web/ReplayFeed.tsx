@@ -9,6 +9,7 @@ import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {ArrowLeft02Icon} from '@hugeicons/core-free-icons';
 import {IconButton} from './IconButton.tsx';
 import {FeedTabs} from './FeedTabs.tsx';
+import {BriefingDialog,hasBriefing,MissionTitle} from './BriefingDialog.tsx';
 import {ReplayMenu} from './ReplayMenu.tsx';
 import {MessageBody} from './MessageBody.tsx';
 
@@ -34,6 +35,9 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
   const near=createMemo(()=>props.selected?.time===props.time?props.selected:nearest(messages().length?messages():visible(),props.time));
   const nearGroup=()=>activityOffsets().get(near()?.offset??-1);
   const [showLogs,setShowLogs]=createSignal(false);
+  const [showBriefing,setShowBriefing]=createSignal(false);
+  const briefingAvailable=()=>hasBriefing(props.briefing);
+  createEffect(()=>{if(!briefingAvailable())setShowBriefing(false);});
   function locate(){
     const m=near(),el=m&&(elements.get(m.offset)??groupElements.get(nearGroup()??-1));if(!el||!el.isConnected)return;
     const bounds=viewport.getBoundingClientRect(),line=el.getBoundingClientRect();
@@ -100,13 +104,14 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
   }
   return <section class="replay-feed" aria-label="Replay transcript">
     <header class="session-bar"><div class="session-heading"><div class="mission-title"><IconButton label="Back to library" onClick={props.onBack}><HugeiconsIcon icon={ArrowLeft02Icon} aria-hidden="true"/></IconButton>
-      <h1 title={props.title}>{props.title}</h1>
+      <MissionTitle title={props.title} briefing={props.briefing} onOpen={()=>setShowBriefing(true)}/>
     </div>{props.sideTabs}</div></header>
     <div class="feed-bar">
       <FeedTabs threads={threads()} roleFor={name=>taskRoleAt(taskRoles(),props.scene,name,props.time)} owners={props.owners}
         active={props.thread} opposing={props.opposing} onChoose={props.onThread}/>
-      <ReplayMenu title={props.title} briefing={props.briefing} canLocate={!!near()} onLocate={locate} canAttach={props.canAttach} onAttach={props.onAttach}/>
+      <ReplayMenu hasBriefing={briefingAvailable()} onViewBriefing={()=>setShowBriefing(true)} canLocate={!!near()} onLocate={locate} canAttach={props.canAttach} onAttach={props.onAttach}/>
     </div>
+    <Show when={showBriefing()}><BriefingDialog title={props.title} briefing={props.briefing} close={()=>setShowBriefing(false)}/></Show>
     <div class="feed-scroll replay-scroll crt-screen" ref={viewport} tabIndex={0} role="region" aria-label={`${props.thread||'All feeds'} timeline`}>
       <div class="feed-content">
         <Show when={props.notice}><p class="notice" role="status">{props.notice}</p></Show>
