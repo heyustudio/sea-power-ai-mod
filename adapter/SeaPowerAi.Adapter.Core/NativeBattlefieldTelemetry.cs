@@ -193,7 +193,7 @@ public sealed class NativeBattlefieldTelemetry
     public void RecordWaypointFinish(BattlefieldEvent finished,object task,NativeSurfaceNavigation navigation,bool refuelOrdered)
     {
         // The native callback returned; do not infer power state, identification or landing.
-        finished.WaypointActions=navigation.PlannedCompletionActions(task,refuelOrdered);
+        finished.WaypointActions=navigation.PlannedCompletionActions(task,refuelOrdered,finished.Kind=="attack_waypoint_triggered");
         Enqueue(finished);
     }
 

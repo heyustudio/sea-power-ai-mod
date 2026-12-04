@@ -239,7 +239,7 @@ test('routine sonobuoy drop triggers stay deferred while weapon attack triggers 
   const base={session_id:'link',scene_generation:1,simulation_s:1,contacts:[],own_units:[helo]};
   events.setOwners({helo:'ASW'});events.observe(base,true);
   const c0=events.cursor;
-  const buoyDrop={sequence:1,kind:'attack_waypoint_triggered',actor_id:'helo',task_id:'route-1',simulation_s:10,waypoint:drop};
+  const buoyDrop={sequence:1,kind:'attack_waypoint_triggered',actor_id:'helo',task_id:'route-1',simulation_s:10,waypoint:drop,waypoint_actions:['sonobuoy_drop']};
   events.observe({...base,simulation_s:10,own_units:[{...helo,native_route:helo.native_route.slice(1)}],battlefield_events:[buoyDrop]},true);
   assert.deepEqual(events.pending(c0,id=>id==='helo',false,undefined,'ASW'),{immediate:[],deferred:[buoyDrop]},
     'sonobuoy drop attack_waypoint_triggered is deferred');
@@ -250,8 +250,10 @@ test('routine sonobuoy drop triggers stay deferred while weapon attack triggers 
     'torpedo attack_waypoint_triggered wakes immediately');
   // A sonobuoy leg with explicit waypoint_actions (e.g. radar/posture change) still wakes.
   const c2=events.cursor;
-  const withAction={...buoyDrop,sequence:3,simulation_s:30,waypoint_actions:['surface_radar']};
+  const withAction={...buoyDrop,sequence:3,simulation_s:30,waypoint_actions:['sonobuoy_drop','surface_radar']};
+  const revised={...torpDrop,waypoint:drop,sequence:4,simulation_s:30};
   events.observe({...base,simulation_s:25,own_units:[helo],battlefield_events:[]},true);
-  events.observe({...base,simulation_s:30,own_units:[helo],battlefield_events:[withAction]},true);
-  assert.deepEqual(events.pending(c2,id=>id==='helo',false,undefined,'ASW').immediate,[withAction]);
+  events.observe({...base,simulation_s:30,own_units:[{...helo,native_route:[]}],battlefield_events:[withAction,revised]},true);
+  assert.deepEqual(events.pending(c2,id=>id==='helo',false,undefined,'ASW').immediate,[withAction,revised],
+    'a reused route ID and point do not identify a trigger as a buoy drop');
 });

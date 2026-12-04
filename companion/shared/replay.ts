@@ -10,6 +10,7 @@ import {snapshotBriefing,type MissionBriefing} from './mission-briefing.ts';
 import {SnapshotLossHistory,type SnapshotLoss} from './snapshot-losses.ts';
 import {electronicWarfare,type ElectronicWarfare} from './electronic-warfare.ts';
 import {destinationCoord} from './ground-motion.ts';
+import {isReturningToBase} from './aircraft-recovery.ts';
 export type Row = Record<string, any>;
 export type Coord = [number, number];
 export type WaypointAttack={trackId?:string;targetLabel?:string;point?:Coord;weaponId?:string;weaponLabel?:string;rounds?:number;salvo?:string;radiusNmi?:number};
@@ -275,8 +276,6 @@ export function recoveryBase(unit:Row,launchDecks?:ReadonlyMap<string,string>):{
   if(launch)return {id:launch,estimated:true};
 }
 
-const isRtbActivity=(activity:unknown)=>typeof activity==='string'&&/^(?:returntobase|returningtobase|bingofuel)$/i.test(activity.replace(/[\s_-]+/g,''));
-const isReturningToBase=(u:Row)=>isRtbActivity(u.platform_controls?.activity)||isRtbActivity(u.tactical_state?.activity)||u.tactical_state?.native_actions?.includes('cancel_rtb')===true;
 const isEngagementActivity=(activity:unknown)=>typeof activity==='string'&&/^(?:aligning|attack(?:ing)?)$/i.test(activity.replace(/[\s_-]+/g,''));
 const samePoint=(a:Coord,b:Coord)=>Math.abs(a[0]-b[0])<1e-5&&Math.abs(a[1]-b[1])<1e-5;
 

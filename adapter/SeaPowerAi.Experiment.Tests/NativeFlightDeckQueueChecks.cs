@@ -53,6 +53,12 @@ namespace SeaPowerAi.Experiment.Tests
             Check(queue.LaunchPrepared(deck,groups[0].LaunchId) && !queue.LaunchPrepared(deck,groups[0].LaunchId) &&
                 prepared.launchAllowed && deck.FlightDeckTasks.Count==2,"authorize exact ready group once without creating a task");
             var command=new CommandEnvelope {ActorId="actor-1",SceneGeneration=1,AircraftId="plane",LoadoutId="loadout-0",AircraftCount=1};
+            deck.MaxLaunchByLoadout[plane.Loadouts[0]]=0;
+            Check(!queue.Launch(deck,command)&&deck.FlightDeckTasks.Count==2,"stock eligibility is checked again after the loadout report");
+            deck.MaxLaunchByLoadout.Clear();
+            plane.Numbers=0;
+            Check(!queue.Launch(deck,command)&&deck.FlightDeckTasks.Count==2,"stale squadron stock cannot exceed the remaining aircraft inventory");
+            plane.Numbers=6;
             command.SettingValue=groups[0].LaunchId;
             Check(!queue.Cancel(deck,command),"authorizing a scenario task does not confer cancellation ownership");
             Check(queue.Launch(deck,command),"stock launch path returns exact pending task");
@@ -129,6 +135,13 @@ namespace SeaPowerAi.Experiment.Tests
             }
             var row=Capture(1000);
             var deck=row.OwnUnits[0];var otherDeck=row.OwnUnits[2];
+            var fit=new AircraftLoadout {LoadoutId="loadout-0",Name="Survey",Available=true,MaxLaunchCount=2};
+            deck.TacticalState!.Aircraft=new[]{new AircraftInventory {AircraftId="plane",Name="Survey plane",Count=3,MaxLaunchCount=2,Loadouts=new[]{fit}}};
+            Check(ContractValidation.Observation(row,true)==null,"loadout maximum within current stock and group size is valid");
+            fit.MaxLaunchCount=3;
+            Check(ContractValidation.Observation(row,true)=="invalid_loadout_launch_count","loadout maximum cannot exceed squadron capacity");
+            fit.MaxLaunchCount=null;
+            Check(ContractValidation.Observation(row,true)==null,"an unreported loadout maximum remains valid");
             string aircraft=row.OwnUnits[1].ActorId,otherAircraft=row.OwnUnits[3].ActorId;
             var eligible=deck.TacticalState!.FlightDeck!.ForceRecoverableAircraft!;
             Check(eligible.Length==1 && eligible[0]==aircraft,"observation advertises the exact grounded aircraft");

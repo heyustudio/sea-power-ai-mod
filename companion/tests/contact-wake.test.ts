@@ -289,6 +289,9 @@ test('distant wide fixes group only against fresh evidence using the same refere
   digest.delivered(notice(6,'first',30),6);
   digest.delivered(notice(7,'first',30),7);
   assert.equal(digest.shouldWake(notice(8,'first',1)),true);
+  digest.delivered(notice(10,'first',1),320);
+  digest.delivered(notice(11,'first',1),321);
+  assert.equal(digest.shouldWake(notice(322,'first',1)),true,'delivery of an old event cannot make its observation fresh again');
 });
 
 test('exact watched tracks still wake outside the bubble or with a bearing only',()=>{
@@ -405,11 +408,14 @@ test('Theater suppresses unidentified distant air churn across count ticks, alti
     'coasting wide ellipse with fresh age matches established sector without waking');
   assert.equal(events.theaterDigest.shouldWake(step(50,[blip('a6',2.1,5000)],[recon,rtbAt(1)])),false,
     'recovering Theater aircraft flying closer does not flip the distant anchor');
+  const returning={...rtbAt(1),tactical_state:{native_actions:[]},platform_controls:{activity:'BingoFuel'}};
+  assert.equal(events.theaterDigest.shouldWake(step(52,[blip('bingo',2.1)],[recon,returning])),false,
+    'reported recovery activity is sufficient when cancel_rtb is unavailable');
   // Close contact within 20 nmi of even a recovering aircraft still wakes immediately.
   assert.ok(events.theaterDigest.shouldWake(step(55,[blip('close',1.1,5000)],[recon,rtbAt(1)])),
     'contact within 20 nmi of a recovering Theater unit still wakes immediately');
   // Doubling count (3 -> 6) wakes immediately.
-  assert.ok(events.theaterDigest.shouldWake(step(60,[blip('a1',2),blip('a2',2.02),blip('a3',2.04),blip('a4',2.06),blip('a5',2.08),blip('a6',2.1),blip('a7',2.12)])),
+  assert.ok(events.theaterDigest.shouldWake(step(60,Array.from({length:6},(_,i)=>blip(`double-${i}`,2+i*.02)))),
     'doubling simultaneous count wakes Theater');
   // Reopen at 200s carries forward established suppression past the 300s expiry of t1/t2.
   const reopen=[...step(70,[blip('r1',2)]),...step(260,[blip('r2',2)])];
@@ -421,4 +427,7 @@ test('Theater suppresses unidentified distant air churn across count ticks, alti
   const h1=step(400,[blip('h1',2,30000,3,3)]);events.theaterDigest.delivered(h1,400);
   const h2=step(410,[blip('h2',2,30000,3,3)]);events.theaterDigest.delivered(h2,410);
   assert.ok(events.theaterDigest.shouldWake(step(420,[blip('h3',2,500,3,3)])),'hostile identified air contact dropping low still wakes');
+  assert.equal(events.theaterDigest.shouldWake(step(701,[blip('h4',2,30000,3,3)])),false,
+    'the second independent delivery establishes the sector until that observation expires');
+  assert.ok(events.theaterDigest.shouldWake(step(711,[blip('h5',2,30000,3,3)])),'fresh evidence expires after 300 seconds');
 });

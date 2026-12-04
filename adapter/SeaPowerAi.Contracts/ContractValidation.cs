@@ -482,9 +482,11 @@ public static class ContractValidation
                 feedback.ReasonCode!="native_route_crosses_land" || feedback.Stage!=FeedbackStage.Rejected || feedback.TaskId!=null)
                 return "invalid_route_land_intersection";
         }
-        if (feedback.RouteAdmissionFailure is RouteAdmissionFailure admission)
+        if (feedback.RouteAdmissionFailure!=null || feedback.ReasonCode=="native_route_partial_admission")
         {
-            if (admission.ExtensionData!=null || admission.LegNumber<1 || admission.LegNumber>MaximumWaypoints || !Token(admission.Detail) ||
+            var admission=feedback.RouteAdmissionFailure;
+            if (admission==null || admission.ExtensionData!=null || admission.LegNumber<1 || admission.LegNumber>MaximumWaypoints || !Token(admission.Detail) ||
+                (feedback.Stage==FeedbackStage.Rejected && feedback.TaskId!=null) ||
                 feedback.ReasonCode!="native_route_partial_admission" || feedback.Stage is not (FeedbackStage.Rejected or FeedbackStage.Interrupted))
                 return "invalid_route_admission_failure";
         }
@@ -583,6 +585,13 @@ public static class ContractValidation
                     (fuel.CommandMach is double mach && (unit.Kind!=UnitKind.Aircraft || fuel.Basis=="unlimited" || !Finite(mach) || mach<0))))
                 return "invalid_aircraft_fuel_range";
             if (unit.TacticalState?.DamageState is string damage && damage is not ("undamaged" or "light" or "moderate" or "severe" or "critical" or "destroyed" or "unknown")) return "invalid_damage_state";
+            if(unit.TacticalState?.Aircraft is { } aircraft)
+                foreach(var type in aircraft){
+                    if(type?.Loadouts==null)return "invalid_aircraft_loadout";
+                    foreach(var fit in type.Loadouts)
+                        if(fit==null || fit.MaxLaunchCount is int max && (max is <1 or >16 || max>type.Count ||
+                            type.MaxLaunchCount==null || max>type.MaxLaunchCount || fit.Available!=true))return "invalid_loadout_launch_count";
+                }
             if (unit.TacticalState?.CriticalEffects is string[] effects && (effects.Length>3 ||
                 Array.Exists(effects,e=>e is not ("immobile" or "sinking" or "severe_fire")))) return "invalid_critical_effects";
             if (unit.SurfaceWeapons!=null)

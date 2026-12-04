@@ -150,7 +150,7 @@ public sealed class NativeFlightDeckQueue
         for (int t=0;t<types.Count;t++)
         {
             object type=types[t]!;if (!Equals(aircraftFile.Read(type),command.AircraftId)) continue;
-            if (loadouts.Read(type) is not IList fits || fitIndex>=fits.Count || squadrons.Read(type) is not IList groups) return false;
+            if ((int)aircraftCount.Read(type)!<count || loadouts.Read(type) is not IList fits || fitIndex>=fits.Count || squadrons.Read(type) is not IList groups) return false;
             for (int s=0;s<groups.Count;s++)
             {
                 object group=groups[s]!;

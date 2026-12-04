@@ -1,5 +1,6 @@
 import type {Row} from '../shared/replay.ts';
 import type {Ownership} from '../shared/ownership.ts';
+import {isReturningToBase} from '../shared/aircraft-recovery.ts';
 import type {MissionEvent} from './mission-events.ts';
 import {reportedContactPoint} from './contacts.ts';
 import {distanceNmi,type Point} from './point-ref.ts';
@@ -64,27 +65,24 @@ export class TheaterContactDigest {
     const rawError=c.uncertainty_ellipse?.semi_major_nmi??c.uncertainty_radius_nmi;
     const tight=fix.freshPosition&&Number.isFinite(rawError)&&rawError>=0&&rawError<=10;
     const error=Number.isFinite(rawError)&&rawError>=0?rawError:30;
-    let nearest:Row|undefined,distance=Infinity,ownedByTheater=false,minTheaterDistance=Infinity;
-    const recovering=(u:Row)=>(u.kind===3||u.kind===4)&&(u.tactical_state?.native_actions?.includes('cancel_rtb')===true||u.tactical_state?.activity==='BingoFuel');
+    let nearest:Row|undefined,distance=Infinity,bestTier=Infinity,minTheaterDistance=Infinity;
     // Prefer an active Theater-held unit as the distant anchor so returning aircraft
     // flying past a known sector do not flip the reference ID. Keep close-range
     // checks across all live Theater-held units, including recovering aircraft.
-    for(const tier of [0,1,2]){
-      for(const u of s.own_units){
-        if(u.tactical_state?.damage_state==='destroyed')continue;
-        if((u.kind===3||u.kind===4)&&u.tactical_state?.activity==='NoMotionController')continue;
-        const assigned=Boolean(owners[u.actor_id]);
-        const gap=distanceNmi(u.position,point);
-        if(!assigned&&gap<minTheaterDistance)minTheaterDistance=gap;
-        const unitTier=assigned?2:recovering(u)?1:0;
-        if(unitTier!==tier)continue;
-        if(gap<distance){nearest=u;distance=gap;ownedByTheater=!assigned;}
+    for(const u of s.own_units){
+      if(u.tactical_state?.damage_state==='destroyed')continue;
+      if((u.kind===3||u.kind===4)&&(u.platform_controls?.activity??u.tactical_state?.activity)==='NoMotionController')continue;
+      const gap=distanceNmi(u.position,point);if(!Number.isFinite(gap))continue;
+      const assigned=Boolean(owners[u.actor_id]);
+      if(!assigned)minTheaterDistance=Math.min(minTheaterDistance,gap);
+      const tier=assigned?2:isReturningToBase(u)?1:0;
+      if(tier<bestTier||tier===bestTier&&gap<distance){
+        nearest=u;distance=gap;bestTier=tier;
       }
-      if(nearest)break;
     }
     if(!nearest)return;
-    const closeDistance=ownedByTheater?Math.min(distance,minTheaterDistance):distance;
-    if(closeDistance<=20&&(type!=='missile'||ownedByTheater))return;
+    const ownedByTheater=bestTier!==2;
+    if(minTheaterDistance<=20||!ownedByTheater&&type!=='missile'&&distance<=20)return;
     const height=c.details?.reported_height_ft;
     const band=(type==='aircraft'||type==='helicopter')&&Number.isFinite(height)?(height<1000?'low':height<10000?'middle':'high'):null;
     const affiliation=c.affiliation??0,identification=c.details?.identification??0;
@@ -107,14 +105,14 @@ export class TheaterContactDigest {
     let maxCount=0,minDistance=Infinity,seenEstablished=false;
     for(let i=this.history.length-1;i>=0;i--){
       const h=this.history[i];
-      if(at-h.at>=retentionSimS)break;
+      if(h.at>at||at-h.at>=retentionSimS)continue;
       if(!coversInfo(h,f))continue;
       turns.add(h.turn);
       if(h.established)seenEstablished=true;
       if(h.count>maxCount)maxCount=h.count;
       if(h.distance<minDistance)minDistance=h.distance;
     }
-    return {established:seenEstablished||turns.size>=requiredTurns,maxCount,minDistance};
+    return {established:seenEstablished||turns.size>=requiredTurns,establishedOnDelivery:seenEstablished||turns.size+1>=requiredTurns,maxCount,minDistance};
   }
   private repeat(f:Notice,at:number){
     const {established,maxCount,minDistance}=this.matchHistory(f,at);
@@ -137,10 +135,10 @@ export class TheaterContactDigest {
     const additions:Heard[]=[];
     for(const e of events){
       const f=this.facts.get(e);
-      if(!f?.timed)continue;
-      const prior=this.matchHistory(f,at);
-      additions.push({...f,count:Math.max(f.count,prior.maxCount),at,turn:this.turn,
-        ...(prior.established?{established:true}:{})});
+      if(!f?.timed||at-e.simulation_s>=retentionSimS)continue;
+      const prior=this.matchHistory(f,e.simulation_s);
+      additions.push({...f,count:Math.max(f.count,prior.maxCount),at:e.simulation_s,turn:this.turn,
+        established:prior.establishedOnDelivery});
     }
     this.history.push(...additions);
     if(this.history.length>256)this.history.splice(0,this.history.length-256);

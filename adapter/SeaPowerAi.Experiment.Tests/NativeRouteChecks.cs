@@ -126,6 +126,8 @@ internal static class NativeRouteChecks
         Check(refusedAttack.Stage==FeedbackStage.Rejected&&refusedAttack.ReasonCode=="native_route_partial_admission"&&
             refusedAttack.RouteAdmissionFailure is {LegNumber:2,Detail:"native_attack_waypoint_refused"}&&
             ship._userRoot.outConnections.Count==1&&ReferenceEquals(Task(0),old),"refused attack leg reports exact leg number and native_attack_waypoint_refused");
+        refusedAttack.RouteAdmissionFailure=null;
+        Check(ContractValidation.Feedback(refusedAttack)=="invalid_route_admission_failure","the live receipt cannot omit which leg failed staging");
         ship.RefuseAttackTask=false;
 
         var remaining=new SeaPower.GoToWaypointTask {_baseObject=ship};remaining._waypointGeoPos.value=new SeaPower.GeoPosition(31,40);
@@ -388,6 +390,8 @@ internal static class NativeRouteChecks
         var first=Plan("two-drops",null,2);var drop1=Task(1);var drop2=Task(2);
         Check(first.Stage==FeedbackStage.TaskAdmitted && drop1 is SeaPower.AttackAtWaypoint {_isSonobouyDrop:true,_salvo:1} &&
             drop2 is SeaPower.AttackAtWaypoint {_isSonobouyDrop:true,_salvo:1} && ReferenceEquals(Task(3),unrelated),"line keeps stock route and inserts individual native tasks");
+        Check(nav.PlannedCompletionActions(drop1,false,true) is ["sonobuoy_drop"] && nav.PlannedCompletionActions(drop1,false,false)==null,
+            "a confirmed native drop trigger is identified separately from an unconfirmed finish");
         var excess=Plan("three-drops",first.TaskId,3);
         Check(excess.ReasonCode=="route_sonobuoy_stock_exceeded" && ReferenceEquals(Task(1),drop1) && ReferenceEquals(Task(2),drop2) &&
             ReferenceEquals(Task(3),unrelated),"reject overbooked suffix before replacing either owned or stock work");

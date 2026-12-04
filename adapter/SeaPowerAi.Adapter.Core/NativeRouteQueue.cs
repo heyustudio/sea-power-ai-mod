@@ -738,11 +738,12 @@ public sealed partial class NativeSurfaceNavigation
         return work.Route.Id;
     }
 
-    public string[]? PlannedCompletionActions(object task,bool refuelOrdered)
+    public string[]? PlannedCompletionActions(object task,bool refuelOrdered,bool attackTriggered=false)
     {
         if(FindLeg(task) is not { } work)return null;
         // These settings are invoked by the native completion callback, not at leg start.
         var order=work.Leg.Order;var actions=new List<string>();
+        if(attackTriggered&&sonobuoyWaypoint?.IsDrop(task)==true)actions.Add("sonobuoy_drop");
         if(order.Emcon==true)actions.Add("emcon");
         if(order.AirRadar!=null)actions.Add("air_radar");
         if(order.SurfaceRadar!=null)actions.Add("surface_radar");
