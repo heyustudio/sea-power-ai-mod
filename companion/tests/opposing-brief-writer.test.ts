@@ -114,6 +114,8 @@ Action_Victory=Taskforce1
     EscapeLabel:'Bosporus exit',
     PlayerSafeLabel:'Player Harbor',
   });
+  const withNextSection=parseEnemyTriggerSummary(ini+'\n[Environment] ; not a trigger\nOtherSetting=OutsideTrigger\n');
+  assert.equal(withNextSection?.triggerScript,summary.triggerScript);
   assert.equal(parseEnemyTriggerSummary(ini.replace('EnemyTaskforce=Taskforce2','EnemyTaskforce=Taskforce1')),undefined);
 });
 
@@ -129,6 +131,7 @@ Condition_Condition1_Time=5
 Action_Taskforce2_Message=OpposingOrders
 `;
   assert.equal(parseEnemyTriggerSummary(withOpener)?.hasNativeOpposingOpening,true);
+  assert.equal(parseEnemyTriggerSummary(withOpener+'Disabled=True\n')?.hasNativeOpposingOpening,false,'a delayed message is not an opening');
   assert.equal(parseEnemyTriggerSummary(withOpener+'Condition_Condition2_Type=UnitDestroyed\n')?.hasNativeOpposingOpening,false);
   const many=Array.from({length:16},(_,i)=>`[Trigger${i+2}]\nCondition_Type=Time\nCondition_Time=600\nAction_Victory=Taskforce2\n`).join('');
   assert.equal(parseEnemyTriggerSummary(withOpener.replace('[Trigger1]',many+'[Trigger1]'))?.hasNativeOpposingOpening,true);
@@ -145,6 +148,20 @@ Action_Victory=Taskforce2
 Action_Taskforce2_Message=RedWin
 `;
   assert.equal(parseEnemyTriggerSummary(endOnly)?.hasNativeOpposingOpening,false);
+});
+
+test('a trigger chain that exceeds the byte limit is omitted together with its lookups, without hiding a native opener',()=>{
+  const header='[Mission]\nPlayerTaskforce=Taskforce1\nEnemyTaskforce=Taskforce2\n[Language_en]\nZone=Starting area\nWelcome=Opening message\n';
+  const start='[Trigger1]\nCondition_Type=Time\nCondition_Time=120\nCondition_AreaLabel=Zone\nAction_EnableTriggers=Trigger2\n';
+  const delayed=`[Trigger2]\nDisabled=True\nName=${'海'.repeat(11000)}\nAction_EnableTriggers=Trigger3\n`;
+  const opening='[Trigger3]\nCondition_Type=Time\nCondition_Time=5\nAction_Taskforce2_Message=Welcome\n';
+  const summary=parseEnemyTriggerSummary(header+start+delayed+opening);
+  assert.ok(summary?.hasNativeOpposingOpening);
+  const input=buildBriefWriterInput({triggers:summary,opponentSnapshot:{own_units:[{actor_id:'A',kind:1}]}});
+  assert.ok(input?.own_force);
+  assert.equal(input.trigger_scripts,undefined);
+  assert.equal(input.trigger_labels,undefined);
+  assert.equal(input.trigger_units,undefined);
 });
 
 test('readEnemyTriggerSummary reads stock campaign INIs safely and rejects path traversal',async t=>{
@@ -378,6 +395,7 @@ Action_Victory=Taskforce2
   // Call 1: sandboxed brief writer — no tools, receives intact INI trigger + opening player objectives only
   assert.equal(calls[0].tools,undefined,'brief writer sends zero tools');
   const writerPayload=JSON.stringify(calls[0].messages);
+  assert.ok(writerPayload.includes('Action_Victory=Taskforce2'));
   assert.ok(writerPayload.includes('40.0318° N, 26.2046° E'));
   assert.ok(writerPayload.includes('Intercept Kiev with secret player squadron Alpha'));
   assert.ok(!writerPayload.includes('Later objective update')&&!writerPayload.includes('Later intelligence update'));
@@ -385,6 +403,7 @@ Action_Victory=Taskforce2
   // Call 2: Opponent Theater — receives ONLY the generated brief, never raw player objectives or player briefing
   assert.ok(Array.isArray(calls[1].tools)&&calls[1].tools.length>0,'Opponent Theater has commander tools');
   const theaterPayload=JSON.stringify(calls[1].messages);
+  assert.ok(!theaterPayload.includes('Action_Victory=Taskforce2'),'raw trigger fields stay out of Opponent Theater');
   assert.ok(theaterPayload.includes(generatedBrief),'Opponent Theater receives the generated opposing brief');
   assert.ok(!theaterPayload.includes('Player-only secret intel'),'raw player briefing stays sandboxed out of Opponent Theater');
   assert.ok(!theaterPayload.includes('secret player squadron Alpha'),'raw player objectives stay sandboxed out of Opponent Theater');

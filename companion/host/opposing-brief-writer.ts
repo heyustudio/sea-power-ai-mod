@@ -12,7 +12,7 @@ import {withModelDeadline} from './model-deadline.ts';
 const missionFileLimit=4*1024*1024;
 const maxBriefLength=4000;
 const maxOwnUnits=40;
-const maxTriggerScriptLength=32_000;
+const maxTriggerBytes=32_000;
 export const briefWriterDeadlineMs=45_000;
 
 export interface EnemyTriggerSummary{
@@ -86,16 +86,16 @@ function parseIniSections(text:string){
   for(const raw of text.replace(/^\uFEFF/,'').split(/\r?\n/)){
     const line=raw.trim();
     if(!line||line.startsWith(';'))continue;
-    const header=/^\[([^\]]+)\]$/.exec(line);
-    if(header){
+    if(line.startsWith('[')){
+      current=undefined;currentTrigger=undefined;
+      const header=/^\[([^\]]+)\]\s*(?:[;#].*)?$/.exec(line);
+      if(!header)continue;
       const name=header[1].trim();
       current=sections.get(name);
       if(!current){current=new Map();sections.set(name,current);}
       if(/^trigger\d+$/i.test(name)){
         currentTrigger={name,lines:[`[${name}]`]};
         triggerBlocks.push(currentTrigger);
-      }else{
-        currentTrigger=undefined;
       }
       continue;
     }
@@ -162,12 +162,12 @@ export function parseEnemyTriggerSummary(iniText:string):EnemyTriggerSummary|und
 
   let hasNativeOpposingOpening=false;
   const annotatedBlocks:string[]=[];
-  const labels:Record<string,string>={};
-  let scriptLength=0;
+  const labels=new Map<string,string>();
+  let scriptBytes=0;
 
   for(const block of triggerBlocks){
     const fields=sections.get(block.name);
-    if(fields&&!hasNativeOpposingOpening){
+    if(fields&&!hasNativeOpposingOpening&&fields.get('disabled')?.toLowerCase()!=='true'){
       const victory=(fields.get('action_victory')??'').toLowerCase();
       const enemyMsgVal=(fields.get(enemyMsgKey)??'').toLowerCase();
       if(!victory&&enemyMsgVal&&lang?.get(enemyMsgVal)){
@@ -192,7 +192,8 @@ export function parseEnemyTriggerSummary(iniText:string):EnemyTriggerSummary|und
       }
     }
 
-    if(scriptLength>=maxTriggerScriptLength)continue;
+    // Keep checking for a native opener even if the script will not fit.
+    if(scriptBytes>maxTriggerBytes)continue;
     const rendered=block.lines.map(line=>{
       const eq=line.indexOf('=');
       if(eq<=0)return line;
@@ -202,36 +203,42 @@ export function parseEnemyTriggerSummary(iniText:string):EnemyTriggerSummary|und
         if(coord)return `${line} ; ${coord}`;
       }else if(/(?:arealabel|timerlabel)$/i.test(key)&&val){
         const text=lang?.get(val.toLowerCase());
-        if(text&&!(val in labels))labels[val]=text.slice(0,160);
+        if(text)labels.set(val,text.slice(0,160));
       }
       return line;
     }).join('\n');
-    const nextLength=scriptLength+(annotatedBlocks.length?2:0)+rendered.length;
-    if(nextLength<=maxTriggerScriptLength){
-      annotatedBlocks.push(rendered);
-      scriptLength=nextLength;
-    }
+    scriptBytes+=Buffer.byteLength(rendered)+(annotatedBlocks.length?2:0);
+    if(scriptBytes<=maxTriggerBytes)annotatedBlocks.push(rendered);
   }
 
-  const triggerScript=annotatedBlocks.length?annotatedBlocks.join('\n\n'):undefined;
-  const unitIndex:Record<string,string>={};
-  if(triggerScript){
-    for(const match of triggerScript.matchAll(/\bTaskforce\d+(?:Vessel|Submarine|Aircraft|Helicopter|LandUnit)\d+\b/gi)){
-      const token=match[0],resolved=allUnits.get(token.toLowerCase());
-      if(resolved&&!(token in unitIndex))unitIndex[token]=resolved;
-    }
-  }
-
-  return {
+  const summary:EnemyTriggerSummary={
     name:lang?.get('name'),
     description:lang?.get('description')?.replace(/\\n/g,'\n'),
     playerTaskforce:playerTf,
     enemyTaskforce:enemyTf,
     hasNativeOpposingOpening,
-    ...(triggerScript?{triggerScript}:{}),
-    ...(Object.keys(unitIndex).length?{unitIndex}:{}),
-    ...(Object.keys(labels).length?{triggerLabels:labels}:{}),
   };
+  // A partial script can detach a timer from its enabling trigger. Fall back to the opening material instead.
+  if(!annotatedBlocks.length||scriptBytes>maxTriggerBytes)return summary;
+  summary.triggerScript=annotatedBlocks.join('\n\n');
+  const units=new Map<string,string>();
+  for(const match of summary.triggerScript.matchAll(/\bTaskforce\d+(?:Vessel|Submarine|Aircraft|Helicopter|LandUnit)\d+\b/gi)){
+    const token=match[0],resolved=allUnits.get(token.toLowerCase());
+    if(resolved)units.set(token,resolved);
+  }
+  // The script takes priority. Add lookup entries only while their encoded text fits the remaining budget.
+  let remaining=maxTriggerBytes-scriptBytes;
+  function lookup(entries:Map<string,string>){
+    const accepted:[string,string][]=[];
+    for(const [key,value] of entries){
+      const size=Buffer.byteLength(JSON.stringify({[key]:value}));
+      if(size<=remaining){accepted.push([key,value]);remaining-=size;}
+    }
+    return accepted.length?Object.fromEntries(accepted):undefined;
+  }
+  summary.unitIndex=lookup(units);
+  summary.triggerLabels=lookup(labels);
+  return summary;
 }
 
 export async function readEnemyTriggerSummary(game:string,rawPath:string):Promise<EnemyTriggerSummary|undefined>{
