@@ -29,8 +29,9 @@ public static class CinemaGroupFraming
         public readonly float Length;
         internal readonly Vector3 Bow,Beam;
         internal readonly bool Air;
-        public Hull(Vector3 centre,float heading,float length,bool air=false){
-            Centre=centre;Length=length;Air=air;Bow=Bearing(heading)*length*.53f;Beam=Bearing(heading+90)*length*(air?.40f:.13f);}
+        public Hull(Vector3 centre,float heading,float length,bool air=false,float beam=0){
+            Centre=centre;Length=length;Air=air;Bow=Bearing(heading)*length*.53f;
+            Beam=Bearing(heading+90)*(beam>0?beam*.53f:length*(air?.40f:.13f));}
     }
     public readonly struct Station
     {
@@ -79,7 +80,8 @@ public static class CinemaGroupFraming
             float pitch=air?(float)(Math.Atan2(-delta.Y,Math.Sqrt(delta.X*delta.X+delta.Z*delta.Z))/Rad)-5+h*2.5f:
                 line?1.15f+h*.85f:5+5*h;
             var bearing=Bearing(angle);var offset=bearing*(float)Math.Cos(pitch*Rad)+Vector3.UnitY*(float)Math.Sin(pitch*Rad);
-            for(float range=Math.Max(air?65:90,largest*.9f);range<=(air?2200:line?7000:5100);range*=1.13f){
+            float maxRange=air?Math.Max(2200,largest*95):line?7000:5100;
+            for(float range=Math.Max(air?65:90,largest*.9f);range<=maxRange;range*=1.13f){
                 var eye=centre+offset*range;
                 if(!air&&eye.Y<(line?8:22))continue;
                 var aim=centre;bool valid=true;

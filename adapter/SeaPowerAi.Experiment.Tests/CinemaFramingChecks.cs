@@ -70,6 +70,13 @@ internal static class CinemaFramingChecks
         var hull=CinemaFraming.ShipDetail(false,0,1);var deck=CinemaFraming.ShipDetail(true,0,-1);var finish=CinemaFraming.ShipDetail(true,20,-1);
         Check(hull.Across<-.54f&&deck.Across>.54f&&deck.Height>3*hull.Height,"Plant outside the hull on the requested side at distinct elevations");
         Check(deck.Across==finish.Across&&deck.Ahead==finish.Ahead&&deck.LookAhead>0&&finish.LookAhead<0,"The deck camera stays put as its aim travels from fore to aft");
+        var subStart=CinemaFraming.SubLaunch(0,1,0);var subEnd=CinemaFraming.SubLaunch(6,1,0);var subMirror=CinemaFraming.SubLaunch(0,-1,0);
+        Check(subStart.Ahead>.5f&&subStart.Across<-.5f&&subMirror.Across==-subStart.Across&&subStart.LookAhead>.2f&&subEnd.LookAhead>subStart.LookAhead&&
+            CinemaFraming.Lens.For("sub-launch").At(0)==42&&CinemaFraming.Lens.For("sub-launch").At(10)==42,
+            "Submarine bow launch plants a front-quarter Free camera ahead of the bow with forward lead");
+        var subWide=CinemaFraming.SubWideEye(1);var subWideMirror=CinemaFraming.SubWideEye(-1);
+        Check(subWide.Yaw>110&&subWideMirror.Yaw==-subWide.Yaw&&subWide.Distance<=CinemaFraming.SubmergedRangeLengths,
+            "Submarine wide eye frames the front quarter within underwater range");
         Check(CinemaFraming.CanPlantDetail(126,20)&&CinemaFraming.CanPlantDetail(40,0)&&!CinemaFraming.CanPlantDetail(40,100)&&!CinemaFraming.CanPlantDetail(float.NaN,4),"Allow a stationary close-up, reject unknown hull dimensions and unframeable travel");
         var closeLaunch=CinemaFraming.LaunchDetail(false,0,1);var quarterLaunch=CinemaFraming.LaunchDetail(true,0,1);
         Check(quarterLaunch.Across>closeLaunch.Across&&quarterLaunch.HullMix>closeLaunch.HullMix&&quarterLaunch.Rise>closeLaunch.Rise,"A medium launcher view makes room for the hull and the plume");
@@ -135,6 +142,13 @@ internal static class CinemaFramingChecks
         var echelon=new[]{Jet(0,0,0),Jet(186,-5,-92),Jet(371,-10,-187)};
         Check(CinemaGroupFraming.TryFrame(echelon,3,CinemaGroupFraming.Style.Flight,16/9f,1,1,out var flightShot)&&flightShot.Count==3&&flightShot.Eye.X<0,"Use a distant lead-quarter station for a readable loose echelon");
         foreach(var jet in echelon)Check(CinemaGroupFraming.StillFramed(jet,flightShot.Eye,flightShot.Aim,CinemaGroupFraming.Style.Flight,16/9f),"The telephoto frame contains every chosen aircraft");
+        var bombers=new[]{new CinemaGroupFraming.Hull(new CinemaGroupFraming.Point(0,0,0),0,48.5f,true,56.4f),new CinemaGroupFraming.Hull(new CinemaGroupFraming.Point(320,-12,-280),0,48.5f,true,56.4f)};
+        var fighterProxy=new[]{Jet(0,0,0),Jet(320,-12,-280)};
+        Check(CinemaGroupFraming.TryFrame(fighterProxy,2,CinemaGroupFraming.Style.Flight,16/9f,1,1,out var smallShot),"Fighter-sized proxy frames closer");
+        Check(CinemaGroupFraming.TryFrame(bombers,2,CinemaGroupFraming.Style.Flight,16/9f,1,1,out var bomberShot)&&bomberShot.Count==2&&
+            CinemaGroupFraming.Point.Distance(bomberShot.Eye,bomberShot.Aim)>CinemaGroupFraming.Point.Distance(smallShot.Eye,smallShot.Aim)*1.4f,
+            "Heavy wide-span bombers back out substantially farther than a 17m fighter proxy");
+        foreach(var bomber in bombers)Check(CinemaGroupFraming.StillFramed(bomber,bomberShot.Eye,bomberShot.Aim,CinemaGroupFraming.Style.Flight,16/9f),"Both heavy bombers stay inside the telephoto frame without nose, tail or wingtip clipping");
         for(int take=0;take<4;take++){
             var start=CinemaFraming.FlightQuarterSway(0,take);
             Check(start==(0f,0f),"The optical sway eases in from the composed frame");
