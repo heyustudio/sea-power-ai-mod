@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {EventEmitter,once} from 'node:events';
 import {createServer} from 'node:http';
-import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,rm,symlink,writeFile} from 'node:fs/promises';
 import {dirname,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createInterface} from 'node:readline';
@@ -19,6 +19,7 @@ import {
   readEnemyTriggerSummary,
 } from '../host/opposing-brief-writer.ts';
 import {LiveSession} from '../host/live.ts';
+import {claimBriefWriter} from '../host/match-files.ts';
 import {indexTrace,type Row} from '../shared/replay.ts';
 import {defaults} from './fixture-settings.ts';
 import {connectFixtureOffer,fixtureReady,fixtureRendezvous} from './fixture-bridge.ts';
@@ -100,6 +101,8 @@ Action_Victory=Taskforce2
   assert.ok(!serialized.includes('USS Secret Flagship'),'never leaks player unit override');
   assert.ok(!serialized.includes('usn_cg_secret_cruiser'),'never leaks player unit type');
   assert.ok(!serialized.includes('PlayerSafeLabel')&&!serialized.includes('39.0000'),'never leaks player-only area');
+  assert.ok(!JSON.stringify(parseEnemyTriggerSummary(ini.replace('Condition_Condition1_Units=Taskforce2Vessel3','Condition_Condition1_Units=Taskforce2Vessel3,Taskforce1Vessel1'))).includes('Bosporus exit'));
+  assert.equal(parseEnemyTriggerSummary(ini.replace('EnemyTaskforce=Taskforce2','EnemyTaskforce=Taskforce1')),undefined);
 });
 
 test('parseEnemyTriggerSummary detects native opposing opening orders and ignores end-of-mission messages',()=>{
@@ -114,6 +117,9 @@ Condition_Condition1_Time=5
 Action_Taskforce2_Message=OpposingOrders
 `;
   assert.equal(parseEnemyTriggerSummary(withOpener)?.hasNativeOpposingOpening,true);
+  assert.equal(parseEnemyTriggerSummary(withOpener+'Condition_Condition2_Type=UnitDestroyed\n')?.hasNativeOpposingOpening,false);
+  const many=Array.from({length:16},(_,i)=>`[Trigger${i+2}]\nCondition_Type=Time\nCondition_Time=600\nAction_Victory=Taskforce2\n`).join('');
+  assert.equal(parseEnemyTriggerSummary(withOpener.replace('[Trigger1]',many+'[Trigger1]'))?.hasNativeOpposingOpening,true);
 
   const endOnly=`[Language_en]
 RedWin=Victory|You won.|Exit
@@ -144,7 +150,17 @@ test('readEnemyTriggerSummary reads stock campaign INIs safely and rejects path 
   assert.equal(fromProton?.name,'Campaign Test');
 
   assert.equal(await readEnemyTriggerSummary(game,'campaigns/../../outside.ini'),undefined);
+  assert.equal(await readEnemyTriggerSummary(game,join(game,'outside.ini')),undefined);
+  assert.equal(await readEnemyTriggerSummary(game,'missions/../campaigns/test-camp/missions/M01.ini'),undefined);
   assert.equal(await readEnemyTriggerSummary(game,'/etc/passwd'),undefined);
+  for(const path of [join(game,'Sea Power_Data/StreamingAssets/user/missions/User.ini'),join(game,'steamapps/workshop/content/1286220/123/missions/Subscribed.ini')]){
+    await mkdir(dirname(path),{recursive:true});await writeFile(path,await readFile(target));
+    assert.equal((await readEnemyTriggerSummary(game,path))?.name,'Campaign Test');
+    if(process.platform!=='win32'){
+      await rm(path);await symlink(join(game,'outside.ini'),path);
+      assert.equal(await readEnemyTriggerSummary(game,path),undefined);
+    }
+  }
 });
 
 test('buildBriefWriterInput combines live player context, opponent force/routes and triggers, and skips empty fixtures',()=>{
@@ -218,6 +234,12 @@ test('applyGeneratedOpening updates opposing state and persists companion_briefi
     simulation_s:2,simulation_rate:1,contacts:[],own_units:[{actor_id:'A'}]});
   const session=side.state.session!;
   assert.equal(side.state.briefing,'');
+  const matches=join(dir,'matches');
+  assert.equal(claimBriefWriter(matches,session),true);
+  assert.equal(claimBriefWriter(matches,session),false,'a restart before Theater creates its database cannot repeat the call');
+  await peer.observation({...side.snapshot!,snapshot_sequence:2,mission_reports:[{kind:'message',text_chunks:['Use the new timetable.']}]});
+  assert.equal(side.applyGeneratedOpening(session,'Stale draft.'),false,'a native message arrived during generation');
+  await peer.observation({...side.snapshot!,snapshot_sequence:3,mission_reports:[]});
   assert.equal(side.applyGeneratedOpening(session,'Defend the convoy and keep transports afloat.'),true);
   assert.equal(side.state.briefing,'Defend the convoy and keep transports afloat.');
   assert.equal(side.applyGeneratedOpening(session,'Cannot overwrite existing orders.'),false);
@@ -227,6 +249,15 @@ test('applyGeneratedOpening updates opposing state and persists companion_briefi
   const indexed=await indexTrace(new Blob([raw]));
   assert.equal(indexed.missions[3]?.briefing,'Defend the convoy and keep transports afloat.');
   assert.ok(!indexed.marks.some(m=>m.kind==='companion_briefing'),'companion_briefing stays metadata, not a feed entry');
+
+  const resumed=new LiveSession(dir,dir,()=>parent),ticket2='e'.repeat(32);
+  t.after(()=>resumed.close());
+  resumed.configureOpponent(true,'');await fixtureReady(red,ticket2);await resumed.scan();
+  const fresh=await connectFixtureOffer(resumed,red,ticket2,{role:2,native_settings:[{code:'companion_match_id',known:true,value:session}]});
+  t.after(()=>fresh.socket.destroy());
+  await fresh.observation({session_id:'new-link',scene_generation:3,execution_profile_id:'fixture-profile',snapshot_sequence:1,
+    simulation_s:40,simulation_rate:1,contacts:[],own_units:[]});
+  assert.equal(resumed.state.briefing,indexed.missions[3]?.briefing,'a new live host restores exactly the recorded opening');
 });
 
 test('host generates a sandboxed opposing brief once per match and keeps raw player text out of Opponent Theater',{timeout:15000},async t=>{
@@ -302,10 +333,15 @@ Action_Victory=Taskforce2
   };
   const blue=await attach(parent,1,'1'.repeat(32)),opp=await attach(red,2,'2'.repeat(32));
   t.after(()=>{blue.socket.destroy();opp.socket.destroy();});
+  const mission_id=crypto.randomUUID();
+  blue.replayMetadata({mission_id,profile_id:'player-prof'});
+  opp.replayMetadata({mission_id,profile_id:'opp-prof'});
 
   blue.publish({session_id:'blue-wire',scene_generation:1,execution_profile_id:'player-prof',snapshot_sequence:1,simulation_s:31,simulation_rate:1,
     contacts:[],own_units:[],player_objectives:{known:true,entries:[{objective_id:'obj-1',state:0,text_chunks:['Intercept Kiev with secret player squadron Alpha']}]},
-    mission_briefing:{known:true,text_chunks:['Player-only secret intel: ambush from the south.']}});
+     mission_briefing:{known:true,text_chunks:['Player-only secret intel: ambush from the south.']}});
+  blue.publish({session_id:'blue-wire',scene_generation:1,execution_profile_id:'player-prof',snapshot_sequence:2,simulation_s:32,simulation_rate:1,
+    contacts:[],own_units:[],player_objectives:{known:true,entries:[{text_chunks:['Later objective update']}]},mission_reports:[{kind:'message',text_chunks:['Later intelligence update']}]});
   opp.publish({session_id:'opp-wire',scene_generation:1,execution_profile_id:'opp-prof',snapshot_sequence:1,simulation_s:31,simulation_rate:1,
     contacts:[],own_units:[{actor_id:'actor-1',kind:1,identity:{display_name:'Kiev',class_label:'Kiev'},position:{latitude_deg:38.1,longitude_deg:25.5}}]});
 
@@ -332,6 +368,7 @@ Action_Victory=Taskforce2
   const writerPayload=JSON.stringify(calls[0].messages);
   assert.ok(writerPayload.includes('40.0318° N, 26.2046° E'));
   assert.ok(writerPayload.includes('Intercept Kiev with secret player squadron Alpha'));
+  assert.ok(!writerPayload.includes('Later objective update')&&!writerPayload.includes('Later intelligence update'));
   assert.ok(!writerPayload.includes('USS Classified Escort'));
 
   // Call 2: Opponent Theater — receives ONLY the generated brief, never raw player objectives or player briefing

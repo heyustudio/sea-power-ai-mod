@@ -30,6 +30,7 @@ test('opponent picker exposes the legacy mission only in opposing mode and refre
   assert.deepEqual(opponent.map(x=>x.title).sort(),['Legacy fixture','Ready']);
   const legacy=opponent.find(x=>x.title==='Legacy fixture')!;
   assert.equal(await catalog.get(legacy.id),undefined);assert.equal((await catalog.get(legacy.id,true))?.title,'Legacy fixture');
+  await write(legacyOpponent,mission('New title'));assert.equal((await catalog.get(legacy.id,true))?.title,'New title');
   await rm(join(root,legacyOpponent));assert.equal(await catalog.get(legacy.id,true),undefined);
 });
 

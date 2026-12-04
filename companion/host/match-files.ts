@@ -23,6 +23,24 @@ export function reconnectTrace(path:string){
   if(!existsSync(path)||!statSync(path).size)return false;
   const fd=openSync(path,'a+');try{const byte=Buffer.alloc(1);readSync(fd,byte,0,1,statSync(path).size-1);if(byte[0]!==10)writeSync(fd,'\n');}finally{closeSync(fd);}return true;
 }
+// Reserve before contacting the provider: even an interruption before Theater opens
+// its SQLite file must not start a second paid request on reattach.
+export function claimBriefWriter(dir:string,id:string){
+  if(existsSync(join(dir,id+'.sqlite')))return false;
+  try{writeFileSync(join(dir,id+'.opening'),'',{flag:'wx',mode:0o600});return true;}
+  catch(error){if((error as NodeJS.ErrnoException).code==='EEXIST')return false;throw error;}
+}
+export function saveGeneratedOpening(dir:string,id:string,brief:string){
+  const file=join(dir,id+'.opening');
+  writeFileSync(file+'.tmp',brief,{mode:0o600});renameSync(file+'.tmp',file);
+}
+export function savedGeneratedOpening(dir:string,id:string){
+  const file=join(dir,id+'.opening');
+  try{
+    if(statSync(file).size>16_000)return '';
+    return readFileSync(file,'utf8').trim();
+  }catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')console.warn('Could not read the saved opposing opening.');return '';}
+}
 /** Small write-ahead record for unacknowledged calls, independent of Pi or replay backpressure. */
 export class PendingOrders {
   private readonly dir:string;

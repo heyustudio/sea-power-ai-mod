@@ -13,13 +13,14 @@ import {endpointProviders,EndpointError} from './endpoint-providers.ts';
 import {profileLibrary,ProfileError} from './profile-library.ts';
 import {nextMatchSettings,activeRoles,readiness,resolveProfile,type CommanderSide,type ProviderChoice} from '../shared/settings.ts';
 import {defaultProfileSettings} from '../shared/default-profile.ts';
-import {LiveSession,gamePath} from './live.ts';
+import {LiveSession,gamePath,type LiveState} from './live.ts';
+import type {Row} from '../shared/replay.ts';
 import {browserEvents} from './browser-events.ts';
 import {Cinematic,validCinema} from './cinematic.ts';
 import {ScenarioCatalog} from './scenarios.ts';
 import {ScenarioLauncher} from './scenario-launch.ts';
 import {catalog} from './catalog.ts';
-import {freezeProfiles} from './match-files.ts';
+import {claimBriefWriter,freezeProfiles} from './match-files.ts';
 import {openTheater,type ChatLine} from './theater.ts';
 import {buildBriefWriterInput,generateOpposingBrief,readEnemyTriggerSummary} from './opposing-brief-writer.ts';
 import {ReplacementError,type MessageOptions} from './message-inbox.ts';
@@ -91,34 +92,42 @@ function finishRecording(id:string,flushed:Promise<boolean>){
   archiveWrites.add(job);
 }
 live.on('recording_ended',finishRecording);opposing.on('recording_ended',finishRecording);
-function waitForPlayerSnapshot(signal:AbortSignal,timeoutMs=2000){
-  if(live.snapshot||signal.aborted)return Promise.resolve();
+// Freeze only the authored text at the first player observation, not later reports or objective changes.
+let playerOpening:{session:string;state:Pick<LiveState,'title'|'description'|'briefing'>;mission_briefing:Row|undefined;player_objectives:Row|undefined}|undefined;
+live.on('state',()=>{if(playerOpening?.session!==live.state.session)playerOpening=undefined;});
+live.on('snapshot',row=>{
+  const {session,title,description,briefing}=live.state;
+  if(!playerOpening&&session)playerOpening={session,state:{title,description,briefing},mission_briefing:row.mission_briefing,player_objectives:row.player_objectives};
+});
+function pairedOpening(){return live.currentMissionId&&live.currentMissionId===opposing.currentMissionId?playerOpening:undefined;}
+function waitForOpening(signal:AbortSignal){
+  if(pairedOpening()||signal.aborted)return Promise.resolve();
   return new Promise<void>(done=>{
-    const finish=()=>{clearTimeout(timer);live.off('snapshot',finish);signal.removeEventListener('abort',finish);done();};
-    const timer=setTimeout(finish,timeoutMs);timer.unref();
-    live.once('snapshot',finish);signal.addEventListener('abort',finish,{once:true});
+    const check=()=>{if(pairedOpening())finish();};
+    const finish=()=>{clearTimeout(timer);live.off('snapshot',check);live.off('recordings',check);signal.removeEventListener('abort',finish);done();};
+    const timer=setTimeout(finish,2000);timer.unref();
+    live.on('snapshot',check);live.on('recordings',check);signal.addEventListener('abort',finish,{once:true});
   });
 }
 async function prepareOpposingOpening(session:string,selected:NonNullable<ReturnType<typeof nextMatchSettings>>,signal:AbortSignal){
   if(opposing.state.briefing||opposing.snapshot?.mission_reports?.length)return;
-  if(await stat(join(matches,session+'.sqlite')).then(()=>true,()=>false))return;
-  const missionPath=nativeMission||live.previewPath;
-  const triggers=missionPath?await readEnemyTriggerSummary(game,missionPath):undefined;
-  if(signal.aborted||triggers?.hasNativeOpposingOpening)return;
-  if(!live.snapshot)await waitForPlayerSnapshot(signal);
-  if(signal.aborted||opposing.state.briefing||opposing.snapshot?.mission_reports?.length)return;
-  const input=buildBriefWriterInput({playerState:live.state,playerSnapshot:live.snapshot,opponentSnapshot:opposing.snapshot,triggers});
-  if(!input)return;
-  opposing.reportChat({event:'agent_status',text:'Preparing opposing opening orders…',session,thread:'Theater',simulation_s:opposing.snapshot?.simulation_s??0});
   try{
+    const missionPath=nativeMission||opposing.previewPath;
+    const triggers=missionPath?await readEnemyTriggerSummary(game,missionPath):undefined;
+    if(signal.aborted||triggers?.hasNativeOpposingOpening)return;
+    await waitForOpening(signal);
+    if(signal.aborted||opposing.state.briefing||opposing.snapshot?.mission_reports?.length)return;
+    const player=pairedOpening();
+    const input=buildBriefWriterInput({playerState:player?.state,playerSnapshot:player,opponentSnapshot:opposing.snapshot,triggers});
+    if(!input||!claimBriefWriter(matches,session))return;
+    opposing.reportChat({event:'agent_status',text:'Preparing opposing opening orders…',session,thread:'Theater',simulation_s:opposing.snapshot?.simulation_s??0});
     const brief=await generateOpposingBrief({models,settings:selected,input,signal});
     if(signal.aborted)return;
-    if(brief)opposing.applyGeneratedOpening(session,brief);
-    else opposing.reportChat({event:'agent_status',text:'Could not generate opposing opening orders; continuing from own picture and existing assignments.',session,thread:'Theater',simulation_s:opposing.snapshot?.simulation_s??0});
+    if(brief){opposing.applyGeneratedOpening(session,brief);return;}
   }catch(e){
     if(signal.aborted)throw e;
-    opposing.reportChat({event:'agent_status',text:'Could not generate opposing opening orders; continuing from own picture and existing assignments.',session,thread:'Theater',simulation_s:opposing.snapshot?.simulation_s??0});
   }
+  opposing.reportChat({event:'agent_status',text:'Could not generate opposing opening orders; continuing from own picture and existing assignments.',session,thread:'Theater',simulation_s:opposing.snapshot?.simulation_s??0});
 }
 function commanderFor(sideSession:LiveSession,side:CommanderSide,prepareOpening?:(session:string,settings:NonNullable<ReturnType<typeof nextMatchSettings>>,signal:AbortSignal)=>Promise<void>){
 const nextSettings=()=>nextMatchSettings(library.value,side);
@@ -301,7 +310,7 @@ async function nativeRequest(line:string){
     case 'unload':
       nativeMission='';nativeMissionLoaded=false;live.missionUnloaded();opposing.missionUnloaded();restoreTeams();break;
     case 'selection':
-      if(v.path!==nativeMission){nativeMission=v.path;opposing.clearPendingOpening();}
+      if(typeof v.path==='string'&&v.path!==nativeMission){nativeMission=v.path;opposing.clearPendingOpening();}
       break;
     case 'mission':
       nativeMissionLoaded=true;
@@ -399,7 +408,6 @@ const listener=createServer(async(req,res)=>{
       if(!selected){res.writeHead(404).end('Scenario not found');return;}
       if(stopping){res.writeHead(503).end('Companion is shutting down');return;}
       if(withOpponent&&!captureEnabled){res.writeHead(409).end('Enable Commander in Sea Power before launching with an opposing commander.');return;}
-      nativeMission=selected.relative;
       const error=await launch.start(selected,withOpponent?{channel:opposing,orders:''}:undefined);
       if(error){res.writeHead(409,{'Content-Type':'text/plain; charset=utf-8'}).end(error);return;}
       res.writeHead(202).end();return;

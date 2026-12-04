@@ -66,8 +66,7 @@ export class ScenarioCatalog{
     const entry=(await this.entries()).get(id);if(!entry)return;
     if(entry.stockVisible)return entry;
     if(!opponent)return;
-    const root=await realpath(stockRoot(this.game)).catch(()=>undefined);
-    if(root&&await boundedBytes(root,resolve(root,entry.relative),missionLimit))return entry;
+    // Recheck the hidden exception at launch; the file can be replaced while listed.
     this.cache=undefined;
     return (await this.entries()).get(id);
   }
