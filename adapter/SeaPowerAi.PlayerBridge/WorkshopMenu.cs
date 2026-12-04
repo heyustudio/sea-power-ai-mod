@@ -117,24 +117,13 @@ internal sealed class WorkshopMenu
         }else{
             frame=panel;
             var launcher=Button(panel,"",()=>{expanded=true;shape=null;host.Send(new{action="status"});});
-            // Match Sea Power's Color.SeaPowerRed (#c04a3c); switch to button hover foreground while hovered so "ON" stays legible on the red hover fill.
-            var accent=new SolidColorBrush(Color.FromRgb(0xc0,0x4a,0x3c));
-            Run? onStatus=null;
-            void PaintOn(){if(onStatus==null)return;if(launcher.IsMouseOver)onStatus.ClearValue(TextElement.ForegroundProperty);else onStatus.Foreground=accent;}
-            launcher.MouseEnter+=(_,__)=>PaintOn();
-            launcher.MouseLeave+=(_,__)=>PaintOn();
             Bind(()=>{
                 if(Enabled){
                     var label=new TextBlock();
                     label.Inlines.Add(new Run("Commander "));
-                    onStatus=new Run("ON"){FontWeight=FontWeights.Bold};
-                    PaintOn();
-                    label.Inlines.Add(onStatus);
+                    label.Inlines.Add(new Run("ON"){FontWeight=FontWeights.Bold});
                     launcher.Content=label;
-                }else{
-                    onStatus=null;
-                    launcher.Content="Commander OFF";
-                }
+                }else launcher.Content="Commander OFF";
             });
         }
         frame.HorizontalAlignment=HorizontalAlignment.Right;frame.VerticalAlignment=VerticalAlignment.Top;
