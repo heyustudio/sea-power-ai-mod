@@ -208,7 +208,7 @@ export class MissionEvents {
         if(terrain?.status==='land_ahead'&&dist<=landWakeMaxNmi&&!waypointStopsBeforeLand(u,dist)){
           const observedAt=terrain.observed_simulation_s??at;
           const shouldWake=!prevLand
-            ||!prevLand.active&&(observedAt-prevLand.lastAt>=landCooldownSimS||dist<=landUrgentNmi||dist<=prevLand.lastDist-2)
+            ||!prevLand.active&&(observedAt-prevLand.lastAt>=landCooldownSimS||prevLand.lastDist>landUrgentNmi&&dist<=landUrgentNmi||dist<=prevLand.lastDist-2)
             ||prevLand.active&&prevLand.lastDist>landUrgentNmi&&dist<=landUrgentNmi;
           if(shouldWake){
             this.landWarnings.set(id,{active:true,lastAt:observedAt,lastDist:dist});

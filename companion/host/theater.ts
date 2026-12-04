@@ -346,8 +346,9 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         }else assertControl(all,assignment?.id,args.actor_id);
         if(args.leader_id)assertControl(all,assignment?.id,args.leader_id);
         if(args.link_id!==fresh().session_id)throw Error('Stale connection; use read_report for the current link_id');
-        if(fresh().simulation_rate===0){pausedOrders.add(conversation);throw Error(simulationPausedMessage);}
+        if(fresh().simulation_rate<=0){pausedOrders.add(conversation);throw Error(simulationPausedMessage);}
         if(!live.movementCredit())return;
+        pausedOrders.delete(conversation);
         return {name,actorName:unit?.identity?.display_name,reply:send(name)};
       },epoch);
       // Wait outside the ownership lease; resolve fresh ownership and operands on admission.

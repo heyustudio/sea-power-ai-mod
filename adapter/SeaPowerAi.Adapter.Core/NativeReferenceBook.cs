@@ -128,6 +128,7 @@ public sealed partial class NativeReferenceBook
     private Dictionary<string,Dictionary<string,string>>? CachedSensorsIni()
     {
         if(iniCache?.GetValue(null) is not IDictionary cache)return null;
+        if(cache["virtual_sensors.ini"] is Dictionary<string,Dictionary<string,string>> merged)return merged;
         foreach(DictionaryEntry entry in cache)
         {
             if(entry.Key is not string key||entry.Value is not Dictionary<string,Dictionary<string,string>> sections)continue;

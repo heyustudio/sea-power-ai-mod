@@ -30,6 +30,9 @@ namespace SeaPowerAi.Experiment.Tests
                         AmmunitionAmounts=new Dictionary<string,int>{{"reference-round",4}}}}}
                 };
                 SeaPower.IniHandler._cache["systems/sensors.ini"]=new Dictionary<string,Dictionary<string,string>> {
+                    ["Weather_Radar"]=new Dictionary<string,string> {["ViewArcs"]="-30,30|-30,30 // unmerged fallback"}
+                };
+                SeaPower.IniHandler._cache["virtual_sensors.ini"]=new Dictionary<string,Dictionary<string,string>> {
                     ["Weather_Radar"]=new Dictionary<string,string> {["ViewArcs"]="-60,60|-60,60 // nose cone"},
                     ["Wide_Radar"]=new Dictionary<string,string> {["ViewArcs"]="260.0"},
                     ["Aft_Radar"]=new Dictionary<string,string> {["ViewArcs"]="120,-120|-65,65"},

@@ -82,6 +82,10 @@ test('land ahead wakes only inside 5 nmi, respects waypoints stopping short of s
   events.observe(frame(30,{...terrain,distance_to_land_on_course_nmi:1.8,observed_simulation_s:30}),true);
   assert.equal(events.since(cursor,owns,false).length,1,'urgent close-in land ahead overrides cooldown');
   const afterUrgent=events.cursor;
+  // Flickering clear and re-entering at the same close distance still respects the cooldown.
+  events.observe(frame(32,{status:'clear'}),true);
+  events.observe(frame(34,{...terrain,distance_to_land_on_course_nmi:1.8,observed_simulation_s:34}),true);
+  assert.deepEqual(events.since(afterUrgent,owns,false),[],'close-in flicker within cooldown does not re-wake');
   // Clearing and re-entering after 60s cooldown re-arms normally.
   events.observe(frame(40,{status:'clear'}),true);
   events.observe(frame(95,{...terrain,observed_simulation_s:95}),true);
