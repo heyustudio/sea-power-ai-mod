@@ -380,3 +380,45 @@ test('handoff removes only departing evidence from both latches and pending noti
   assert.deepEqual(frame(visual),[],'surviving evidence does not notify twice');
   assert.equal(events.pending(next,id=>id!=='escort',false,undefined,'Scout').immediate.length,1);
 });
+
+test('Theater suppresses unidentified distant air churn across count ticks, altitude bands, coasting ellipses, and recovering anchors',()=>{
+  const events=new MissionEvents();
+  const recon={...unit('recon',0),kind:3};
+  const rtbAt=(lon:number)=>({...unit('rtb',lon),kind:3,tactical_state:{native_actions:['cancel_rtb']}});
+  const base={session_id:'link',scene_generation:1,simulation_s:0,own_units:[recon,rtbAt(-1)],contacts:[]};
+  events.observe(base,true);
+  const blip=(id:string,lon:number,height=30000,aff=0,ident=1,state=1,err=0.1,age:number|null=1)=>({
+    ...contact(id,lon,aff,ident),age_sim_s:age,
+    ...(err>10?{uncertainty_ellipse:{semi_major_nmi:err,semi_minor_nmi:1}}:{uncertainty_radius_nmi:err}),
+    details:{identification:ident,track_state:state,reported_type:'aircraft',reported_height_ft:height},
+  });
+  const step=(at:number,contacts:Row[],own_units=base.own_units)=>{
+    const c=events.cursor;events.observe({...base,simulation_s:at,own_units,contacts},true);
+    return events.pending(c,()=>true,true).immediate;
+  };
+  const t1=step(10,[blip('a1',2),blip('a2',2.05)]);assert.ok(events.theaterDigest.shouldWake(t1));events.theaterDigest.delivered(t1,10);
+  const t2=step(20,[blip('a1',2),blip('a2',2.05),blip('a3',2.1)]);assert.ok(events.theaterDigest.shouldWake(t2));events.theaterDigest.delivered(t2,20);
+  // Count tick 3 -> 4 (< 2*3), altitude band shift (high -> low), 20 nmi CAP offset, coasting ellipse, and closer recovering bomber stay suppressed.
+  assert.equal(events.theaterDigest.shouldWake(step(30,[blip('a1',2),blip('a2',2.05),blip('a3',2.1),blip('a4',2.33,300)])),false,
+    'incremental count tick, altitude shift, and CAP-width offset for unknown distant aircraft stay suppressed');
+  assert.equal(events.theaterDigest.shouldWake(step(40,[blip('a5',2.05,30000,0,1,2,38,6)])),false,
+    'coasting wide ellipse with fresh age matches established sector without waking');
+  assert.equal(events.theaterDigest.shouldWake(step(50,[blip('a6',2.1,5000)],[recon,rtbAt(1)])),false,
+    'recovering Theater aircraft flying closer does not flip the distant anchor');
+  // Close contact within 20 nmi of even a recovering aircraft still wakes immediately.
+  assert.ok(events.theaterDigest.shouldWake(step(55,[blip('close',1.1,5000)],[recon,rtbAt(1)])),
+    'contact within 20 nmi of a recovering Theater unit still wakes immediately');
+  // Doubling count (3 -> 6) wakes immediately.
+  assert.ok(events.theaterDigest.shouldWake(step(60,[blip('a1',2),blip('a2',2.02),blip('a3',2.04),blip('a4',2.06),blip('a5',2.08),blip('a6',2.1),blip('a7',2.12)])),
+    'doubling simultaneous count wakes Theater');
+  // Reopen at 200s carries forward established suppression past the 300s expiry of t1/t2.
+  const reopen=[...step(70,[blip('r1',2)]),...step(260,[blip('r2',2)])];
+  assert.ok(events.theaterDigest.shouldWake(reopen));
+  events.theaterDigest.delivered(reopen,260);
+  assert.equal(events.theaterDigest.shouldWake(step(330,[blip('r3',2)])),false,
+    'established suppression carries across a 180s reopen turn after initial turns age out');
+  // Identified hostile aircraft changing altitude band still wakes.
+  const h1=step(400,[blip('h1',2,30000,3,3)]);events.theaterDigest.delivered(h1,400);
+  const h2=step(410,[blip('h2',2,30000,3,3)]);events.theaterDigest.delivered(h2,410);
+  assert.ok(events.theaterDigest.shouldWake(step(420,[blip('h3',2,500,3,3)])),'hostile identified air contact dropping low still wakes');
+});

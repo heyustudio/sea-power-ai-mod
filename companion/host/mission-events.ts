@@ -2,6 +2,7 @@ import type {Row} from '../shared/replay.ts';
 import {reportedAffiliation,reportedAffiliationBasis,reportedIdentification,reportedContactPoint} from './contacts.ts';
 import type {Ownership} from '../shared/ownership.ts';
 import {ContactBubbles,retainContactEvidence} from './contact-wakes.ts';
+import {distanceNmi,validPoint} from './point-ref.ts';
 import {TheaterContactDigest} from './theater-contact-digest.ts';
 import {reportedReceipt} from '../shared/feed-display.ts';
 
@@ -37,6 +38,26 @@ function loopArrival(event:MissionEvent,current:Row,previous:Row|undefined){
   const now=owner(current),before=owner(previous);
   // Routes can keep their ID across revisions. Wake if the snapshots disagree about looping.
   return !!(now||before)&&(!now||now.native_route_loop===true)&&(!before||before.native_route_loop===true);
+}
+
+function sonobuoyDropArrival(event:MissionEvent,current:Row,previous:Row|undefined){
+  if(event.kind!=='attack_waypoint_triggered'||(Array.isArray(event.waypoint_actions)&&event.waypoint_actions.length))return false;
+  const owner=(frame?:Row)=>frame?.own_units?.find((u:Row)=>u.actor_id===event.actor_id&&
+    u.owned_tasks?.some((task:Row)=>task.kind===1&&task.task_id===event.task_id));
+  const unit=owner(previous)??owner(current);
+  const route=unit?.native_route;
+  if(!Array.isArray(route)||!route.length)return false;
+  const entries=unit.surface_weapons?.entries;
+  if(!Array.isArray(entries))return false;
+  const isSonobuoy=(leg:Row)=>typeof leg?.attack?.weapon_id==='string'&&
+    entries.some((w:Row)=>w.weapon_id===leg.attack.weapon_id&&w.weapon_type==='Sonobuoy');
+  const attacks=route.filter((leg:Row)=>leg?.attack);
+  if(!attacks.length)return false;
+  if(validPoint(event.waypoint)){
+    const matched=attacks.filter((leg:Row)=>validPoint(leg.point)&&distanceNmi(leg.point,event.waypoint)<=0.1);
+    return matched.length>0&&matched.every(isSonobuoy);
+  }
+  return attacks.every(isSonobuoy);
 }
 
 /** Compare consecutive player-side observations, not agent reads. Retain short-lived facts while a turn is busy. */
@@ -239,7 +260,7 @@ export class MissionEvents {
       }
       else if(event.kind==='own_unit_hit'&&event.actor_id&&event.launcher_id)add(event,{actors:[event.actor_id,event.launcher_id]});
       else if(event.task_id?.startsWith('route-')&&event.actor_id&&routeEvents.has(event.kind)){
-        add(event,{actors:[event.actor_id],loopStep:loopArrival(event,s,same?before:undefined)});
+        add(event,{actors:[event.actor_id],loopStep:loopArrival(event,s,same?before:undefined)||sonobuoyDropArrival(event,s,same?before:undefined)});
       }
       else if(localEvents.has(event.kind)){
         // Theater's event-only notice may arrive after recovery removes the aircraft.

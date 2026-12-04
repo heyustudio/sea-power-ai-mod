@@ -112,17 +112,34 @@ public sealed class NativeFlightDeckQueue
             if (squadrons.Read(type) is IList groups)
                 foreach (object group in groups)
                     if (Callsign(group)!=null) maximum=Math.Max(maximum,(int)squadronCount.Read(group)!);
+            int maxGroup=Math.Min(16,Math.Min(count,maximum));
             var choices=new List<AircraftLoadout>();
             for (int i=0;i<Math.Min(32,fits.Count);i++)
             {
                 if (fits[i] is not object fit) continue;
                 string? title=loadoutName.Read(fit) as string;
-                if (ContractValidation.DisplayText(title)) choices.Add(new AircraftLoadout {LoadoutId="loadout-"+i,Name=title!,
-                    Available=maximum>0 && (bool)canLaunch.Invoke(deck,new[]{fit,(object)1})!,Stores=Stores(fit)});
+                if (!ContractValidation.DisplayText(title)) continue;
+                int loadoutMax=MaxLaunchableCount(deck,fit,maxGroup);
+                choices.Add(new AircraftLoadout {LoadoutId="loadout-"+i,Name=title!,
+                    Available=loadoutMax>0,MaxLaunchCount=loadoutMax>0 ? loadoutMax : (int?)null,Stores=Stores(fit)});
             }
-            result.Add(new AircraftInventory {AircraftId=id!,Name=label!,Count=count,MaxLaunchCount=Math.Min(16,Math.Min(count,maximum)),Loadouts=choices.ToArray()});
+            result.Add(new AircraftInventory {AircraftId=id!,Name=label!,Count=count,MaxLaunchCount=maxGroup,Loadouts=choices.ToArray()});
         }
         return result.ToArray();
+    }
+
+    private int MaxLaunchableCount(object deck,object fit,int maxGroup)
+    {
+        if (maxGroup<=0) return 0;
+        if ((bool)canLaunch.Invoke(deck,new[]{fit,(object)maxGroup})!) return maxGroup;
+        if (maxGroup==1 || !(bool)canLaunch.Invoke(deck,new[]{fit,(object)1})!) return 0;
+        int lo=1,hi=maxGroup-1;
+        while (lo<hi)
+        {
+            int mid=(lo+hi+1)/2;
+            if ((bool)canLaunch.Invoke(deck,new[]{fit,(object)mid})!) lo=mid; else hi=mid-1;
+        }
+        return lo;
     }
 
     public bool Launch(object deck,CommandEnvelope command)

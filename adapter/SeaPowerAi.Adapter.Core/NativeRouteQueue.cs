@@ -277,9 +277,9 @@ public sealed partial class NativeSurfaceNavigation
 
     private static bool SubDepth(string vertical)=>vertical is "surface" or "periscope" or "shallow" or "above_layer" or "below_layer" or "deep" or "very_deep";
 
-    internal bool TryQueueRoute(CommandEnvelope command,NativeSurfaceEngagement? stores,out string taskId,out string reason,out RouteLandIntersection? land)
+    internal bool TryQueueRoute(CommandEnvelope command,NativeSurfaceEngagement? stores,out string taskId,out string reason,out RouteLandIntersection? land,out RouteAdmissionFailure? admissionFailure)
     {
-        AssertThread();taskId="";reason="native_route_unavailable";land=null;
+        AssertThread();taskId="";reason="native_route_unavailable";land=null;admissionFailure=null;
         if (routeBinding==null || !source.CommandsOwnedPlatform(command.SceneGeneration) || selectedScene!=command.SceneGeneration || owned.ContainsKey(command.ActorId)) return false;
         var authority=source.RetainCleanupAuthority(command.SceneGeneration,command.ActorId);if (authority==null) return false;
         object actor=authority.Actor;object? group=formation.Read(actor);
@@ -448,8 +448,9 @@ public sealed partial class NativeSurfaceNavigation
         item.Id=previous?.Id??"route-"+(++nextTask).ToString(CultureInfo.InvariantCulture);
         object? after=insertion==0?null:TaskAt(links,insertion-1);
         var staged=new List<QueuedLeg>();
-        foreach (var p in prepared)
+        for (int legIndex=0;legIndex<prepared.Count;legIndex++)
         {
+            var p=prepared[legIndex];
             object? task=null;int index=after==null?0:IndexOf(links,after)+1,countBefore=links.Count;
             try
             {
@@ -491,6 +492,7 @@ public sealed partial class NativeSurfaceNavigation
                     if(candidate!=null&&routeBinding.IsAttack(candidate)&&ReferenceEquals(baseObject.GetValue(candidate),actor))task=candidate;
                 }
                 if(task!=null&&IndexOf(links,task)>=0)staged.Add(new QueuedLeg{Task=task,Order=p.Leg});
+                admissionFailure=new RouteAdmissionFailure {LegNumber=legIndex+1,Detail=AdmissionFailureDetail(ex)};
                 reason="native_route_partial_admission";RollbackStaged(item,previous,staged,ref taskId);
                 return false;
             }
@@ -524,6 +526,22 @@ public sealed partial class NativeSurfaceNavigation
         catch (Exception ex) when (!(ex is OutOfMemoryException))
         {item.Interrupted=true;reason="native_independent_maneuver_unconfirmed";if (StopRoute(item,out _)) taskId="";return false;}
         reason=edit?"native_waypoint_edited":previous==null?"native_route_queued":replaceActive?"native_route_replaced":"native_route_future_revised";return true;
+    }
+
+    private static string AdmissionFailureDetail(Exception ex)
+    {
+        var inner=ex is System.Reflection.TargetInvocationException tie && tie.InnerException!=null ? tie.InnerException : ex;
+        if (inner is InvalidOperationException && inner.Message is "native_attack_waypoint_refused" or "native_attack_waypoint_position" or "native_attack_waypoint_move" or "native_route_insertion_unconfirmed")
+            return inner.Message;
+        var name=inner.GetType().Name;
+        var chars=new char[Math.Min(48,name.Length)];
+        int length=0;
+        foreach (char ch in name)
+        {
+            if (length==chars.Length) break;
+            chars[length++]=(ch is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9')) ? char.ToLowerInvariant(ch) : '_';
+        }
+        return length>0 ? "native_leg_exception_"+new string(chars,0,length) : "native_leg_exception";
     }
 
     private void RollbackStaged(QueuedRoute item,QueuedRoute? previous,List<QueuedLeg> staged,ref string taskId)

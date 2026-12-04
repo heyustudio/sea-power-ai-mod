@@ -51,7 +51,7 @@ Routine reports include `last_detection_sim_s` when the track's detection time i
 
 `plan` writes to Sea Power’s native route queue. Use it to sequence approach, waypoint actions, and exit. You can queue ship waypoints during flight operations; Sea Power keeps the deck’s heading hold until those operations end.
 
-For surface ships and submarines, the bridge samples fixed movement legs against native terrain before changing the queue. A land rejection (`native_route_crosses_land`) leaves the previous route intact and returns `native_receipt.route_land_intersection` with the one-based `leg_number` from the submitted `legs` and `point` (`latitude_deg`, `longitude_deg`) near the first sampled intersection in travel order. For a loop's closing leg, the number is `1` (the return to the first waypoint). Use that point to plan a detour. Only land blocks a route, not shallow water or the submarine's requested depth. Unavailable terrain or an unknown leg origin does not block a route; a fixed destination can still be checked on its own. Admission is not a clearance guarantee: sampling can miss small obstacles, and doesn't cover turns or formation width.
+For surface ships and submarines, the bridge samples fixed movement legs against native terrain before changing the queue. A land rejection (`native_route_crosses_land`) leaves the previous route intact and returns `native_receipt.route_land_intersection` with the one-based `leg_number` from the submitted `legs` and `point` (`latitude_deg`, `longitude_deg`) near the first sampled intersection in travel order. For a loop's closing leg, the number is `1` (the return to the first waypoint). Use that point to plan a detour. Only land blocks a route, not shallow water or the submarine's requested depth. Unavailable terrain or an unknown leg origin does not block a route; a fixed destination can still be checked on its own. Admission is not a clearance guarantee: sampling can miss small obstacles, and doesn't cover turns or formation width. If native staging fails on a leg (`native_route_partial_admission`), `native_receipt.route_admission_failure` reports the one-based `leg_number` and a `detail` token (for example `native_attack_waypoint_refused` or `native_route_insertion_unconfirmed`).
 
 **Example: approach with radar activation, native formation track attack, then continue.**
 
@@ -195,7 +195,7 @@ Use `read_report` with `section: "deck"` and the deck's `actor_id` in `actor_ids
 
 | `op` | Additional fields |
 | --- | --- |
-| `launch` | `aircraft_id`, `loadout_id`, and `count` (1–16 and subject to deck availability). Use `flight_deck.standby_aircraft`. |
+| `launch` | `aircraft_id`, `loadout_id`, and `count` (1–16, within both the aircraft and selected loadout `max_launch_count`). Use `flight_deck.standby_aircraft`. |
 | `authorize_launch` | `launch_id` of a ready, held group in `flight_deck.pending_groups`. |
 | `cancel_launch` | Use `launch_id` from `flight_deck.owned_pending` to cancel aircraft still pending spawn. Use `aircraft_actor_id` from `flight_deck.force_recoverable_aircraft` to Force Recover one eligible grounded aircraft already in the launch workflow. |
 

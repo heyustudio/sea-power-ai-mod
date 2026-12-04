@@ -52,6 +52,24 @@ const assignments=defineDoc<{items:Assignment[]}>({kind:'commander.assignments',
 const exactEngagementId=reportedId('Exact owned engagement task_id from active_tasks.');
 const fittedWeaponId=reportedId('Fitted weapon_id from this unit’s weapons.');
 const positionedTrackId=reportedId('Track id with a current position_estimate.');
+export const actToolArgs=obj({...unitArgs,action:union([
+  obj({op:lit('radio_identify',{description:'Read radio_results for the hail outcome. Check the side plot for identification.'}),track_ids:arr(trackId,{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),
+  obj({op:lit('mark_contact'),track_id:trackId,affiliation:oneOf(knownAffiliations)}),obj({op:lit('visual_identify'),track_id:positionedTrackId}),
+  obj({op:lit('jam_point'),destination:pointRef}),obj({op:lit('cancel_action'),action:oneOf(['visual_identify','jam'])}),
+  obj({op:lit('set_unit_speed'),speed_knots:num(),movement_scope:opt(oneOf(movementScopes,{description:'Use the reported speed_scope.'}))}),
+  obj({op:lit('set_vertical_preset'),action:oneOf(['set_height','set_depth']),preset_id:reportedId('Preset ID from this unit’s vertical_presets for the selected action.')}),
+  obj({op:lit('silent_running'),state:oneOf(['on','off'])}),obj({op:lit('set_doctrine'),value:oneOf(doctrineValues,{description:'Use doctrine_choices. Verify observed_doctrine and resolved_auto_engagement.auto_attack_surface.'})}),
+  obj({op:lit('set_emcon'),state:oneOf(emconStates)}),obj({op:lit('set_submarine_mast'),action:oneOf(snorkelActions)}),
+  obj({op:lit('set_sensor_power'),setting_id:reportedId('Setting ID from this unit’s sensor_power.'),state:oneOf(powerStates)}),obj({op:lit('set_radar_role'),role:oneOf(radarRoles),state:oneOf(powerStates)}),
+  obj({op:lit('set_sonar_mode'),setting_id:reportedId('Setting ID from this unit’s sonar_modes.'),mode:oneOf(sonarModes)}),
+  obj({op:lit('set_towed_array'),system_id:reportedId('System ID from this unit’s towed_arrays.'),state:oneOf(arrayActions)}),
+  obj({op:lit('set_sonobuoy_mode'),mode:oneOf(sonobuoyModes)}),
+  ...weaponActions,
+  ...movementActions,
+  obj({op:lit('release_engagement'),task_id:exactEngagementId}),
+  obj({op:lit('cease_fire',{description:'Clear this unit’s attack work, including attack waypoints; stop offensive jamming and laser guidance; set Weapons Tight. Use plan to order withdrawal, or act with return_to_base for recovery.'})}),
+  obj({op:lit('formation_cease_fire',{description:'Address the leader to stop native formation attacks without recall. Independent members may continue.'})}),
+])});
 function availableActions(u:Row,r:Row,lite:boolean){
   const choices=(entries?:Row)=>Object.values(entries??{}).some((v:Row)=>v.choices?.length);
   const stores=u.surface_weapons,canEngage=stores?.known&&stores.remaining_request_budget>0&&u.engage_contact?.availability===2;
@@ -433,26 +451,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         setting_id:a.op==='set_control_mode'?'formation-mode':a.op==='detach'?'detach-formation':'disband-formation',setting_value:'mode' in a?a.mode:'start'});
     });
   }});
-  const act=defineTool({name:'act',description:'Issue one immediate order using the unit’s advertised actions and choices. Check the next observation to verify its effect.',parameters:obj({...unitArgs,action:union([
-    obj({op:lit('radio_identify',{description:'Read radio_results for the hail outcome. Check the side plot for identification.'}),track_ids:arr(trackId,{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),
-    obj({op:lit('mark_contact'),track_id:trackId,affiliation:oneOf(knownAffiliations)}),obj({op:lit('visual_identify'),track_id:positionedTrackId}),
-    obj({op:lit('jam_point'),destination:pointRef}),obj({op:lit('cancel_action'),action:oneOf(['visual_identify','jam'])}),
-    obj({op:lit('set_unit_speed'),speed_knots:num(),movement_scope:opt(oneOf(movementScopes,{description:'Use the reported speed_scope.'}))}),
-    obj({op:lit('set_vertical_preset'),action:oneOf(['set_height','set_depth']),preset_id:reportedId('Preset ID from this unit’s vertical_presets for the selected action.')}),
-    obj({op:lit('silent_running'),state:oneOf(['on','off'])}),obj({op:lit('set_doctrine'),value:oneOf(doctrineValues,{description:'Use doctrine_choices. Verify observed_doctrine and resolved_auto_engagement.auto_attack_surface.'})}),
-    obj({op:lit('set_emcon'),state:oneOf(emconStates)}),obj({op:lit('set_submarine_mast'),action:oneOf(snorkelActions)}),
-    obj({op:lit('set_sensor_power'),setting_id:reportedId('Setting ID from this unit’s sensor_power.'),state:oneOf(powerStates)}),obj({op:lit('set_radar_role'),role:oneOf(radarRoles),state:oneOf(powerStates)}),
-    obj({op:lit('set_sonar_mode'),setting_id:reportedId('Setting ID from this unit’s sonar_modes.'),mode:oneOf(sonarModes)}),
-    obj({op:lit('set_towed_array'),system_id:reportedId('System ID from this unit’s towed_arrays.'),state:oneOf(arrayActions)}),
-    obj({op:lit('set_sonobuoy_mode'),mode:oneOf(sonobuoyModes)}),
-    ...weaponActions,
-    ...movementActions,
-    obj({op:lit('release_engagement'),task_id:exactEngagementId}),
-    obj({op:union([
-      lit('cease_fire',{description:'Clear this unit’s attack work, including attack waypoints; stop offensive jamming and laser guidance; set Weapons Tight.'}),
-      lit('formation_cease_fire',{description:'Address the leader to stop native formation attacks without recall. Independent members may continue.'}),
-    ],{description:'Use plan to order withdrawal, or act with return_to_base for recovery.'})}),
-  ])}),replay:'unsafe',execute:async(args,api)=>{
+  const act=defineTool({name:'act',description:'Issue one immediate order using the unit’s advertised actions and choices. Check the next observation to verify its effect.',parameters:actToolArgs,replay:'unsafe',execute:async(args,api)=>{
     const action={...args.action,actor_id:args.actor_id,link_id:args.link_id};
     if(action.op==='cease_fire'||action.op==='formation_cease_fire')return assignedOrder(api.conversationId,'act',action,name=>{
       if(action.op==='cease_fire')return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,setting_id:'cease-fire',setting_value:'start'});

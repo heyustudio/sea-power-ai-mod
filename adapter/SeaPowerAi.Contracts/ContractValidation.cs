@@ -482,6 +482,12 @@ public static class ContractValidation
                 feedback.ReasonCode!="native_route_crosses_land" || feedback.Stage!=FeedbackStage.Rejected || feedback.TaskId!=null)
                 return "invalid_route_land_intersection";
         }
+        if (feedback.RouteAdmissionFailure is RouteAdmissionFailure admission)
+        {
+            if (admission.ExtensionData!=null || admission.LegNumber<1 || admission.LegNumber>MaximumWaypoints || !Token(admission.Detail) ||
+                feedback.ReasonCode!="native_route_partial_admission" || feedback.Stage is not (FeedbackStage.Rejected or FeedbackStage.Interrupted))
+                return "invalid_route_admission_failure";
+        }
         if (feedback.RadioIdentification!=null)
         {
             var radio=feedback.RadioIdentification;

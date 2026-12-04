@@ -111,6 +111,7 @@ public sealed class SurfaceCommandBroker
               ActorId=e.ActorId,RemovedWaypoints=e.RemovedWaypoints,DisplacedRouteId=e.DisplacedRouteId}),
         RouteLandIntersection=value.RouteLandIntersection is RouteLandIntersection land ? new RouteLandIntersection {LegNumber=land.LegNumber,
             Point=new GeoPoint {LatitudeDegrees=land.Point.LatitudeDegrees,LongitudeDegrees=land.Point.LongitudeDegrees}} : null,
+        RouteAdmissionFailure=value.RouteAdmissionFailure is RouteAdmissionFailure admission ? new RouteAdmissionFailure {LegNumber=admission.LegNumber,Detail=admission.Detail} : null,
          SimulationSeconds=value.SimulationSeconds,MovementOwner=value.MovementOwner,InterruptionCheck=value.InterruptionCheck};
 
     public void Retain(ObservationEnvelope observation,long capturedWallMs)
@@ -331,7 +332,7 @@ public sealed class SurfaceCommandBroker
             {
                 if (command.RouteLegs!=null)
                 {
-                    bool ok=native.TryQueueRoute(command,engagement,out string route,out string routeReason,out var land);
+                    bool ok=native.TryQueueRoute(command,engagement,out string route,out string routeReason,out var land,out var admissionFailure);
                     var view=native.Inspect(command.ActorId);
                     lock (gate)
                     {
@@ -342,6 +343,7 @@ public sealed class SurfaceCommandBroker
                      result=Outcome(command,ok?(view.TaskId.Length==0?FeedbackStage.Completed:FeedbackStage.TaskAdmitted):route.Length>0||routeReason=="native_route_partially_replaced"?FeedbackStage.Interrupted:FeedbackStage.Rejected,
                          routeReason,simulation,route.Length==0?null:route);
                      result.RouteLandIntersection=land;
+                     result.RouteAdmissionFailure=admissionFailure;
                      if(ok||routeReason=="native_route_partially_replaced")result.WaypointQueue=native.CurrentWaypointQueue(command.SceneGeneration,command.ActorId);
                 }
                 else
