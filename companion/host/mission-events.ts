@@ -199,7 +199,7 @@ export class MissionEvents {
       }
       const actors=new Map<string,Row>(before.own_units.map((u:Row)=>[u.actor_id,u]));
       this.bubbles.observe(s,discontinuity?new Map():tracks,actors,this.owners,affiliationChanges,(event,owner)=>add(event,{owner,taskOnly:true}));
-      for(const {event,contact} of digestCandidates)this.theaterDigest.capture(event,contact,s,this.owners,this.bubbles.ownerOf(contact.track_id));
+      for(const {event,contact} of digestCandidates)this.theaterDigest.capture(event,contact,s,this.owners,this.bubbles.ownersOf(contact.track_id));
       for(const c of s.contacts)tracks.delete(c.track_id);
       for(const [id,c] of tracks)if(usableFix(c)&&!destroyed.has(id))add({kind:'target_fix_lost',simulation_s:at,track_id:id},{plotWake:'task-watch',plannedActors:planned.get(id)});
       for(const u of s.own_units){

@@ -461,6 +461,11 @@ test('Theater filters single unknown air blips, digests close task-group fights,
   assert.equal(events.theaterDigest.shouldWake(nearRecon),true,'unknown air within 20 nmi of Theater-owned unit wakes');
   assert.equal(events.theaterDigest.settleSince(nearRecon),undefined,'threat within 20 nmi of Theater-owned unit bypasses settle');
 
+  const theaterMissile=step(20,[{...contact('m-theater',2.5,3,3),age_sim_s:1,uncertainty_radius_nmi:.1,
+    details:{identification:3,track_state:1,reported_type:'missile'}}]);
+  assert.equal(events.theaterDigest.shouldWake(theaterMissile),true,'missile approaching Theater-owned unit wakes');
+  assert.equal(events.theaterDigest.settleSince(theaterMissile),undefined,'missile anchored to Theater-owned unit bypasses settle');
+
   // Rule 1 + Rule 4: close-in fight around delegated Screen (<=20 nmi from ship, >100 nmi from recon) anchors to Screen and suppresses after 1 wake.
   const raid1=step(30,[air('raid-1',0.15,3,3,'GR.3')]);
   assert.equal(events.theaterDigest.shouldWake(raid1),true,'first hostile contact in Screen fight wakes Theater once');
@@ -479,4 +484,15 @@ test('Theater filters single unknown air blips, digests close task-group fights,
   assert.equal(events.theaterDigest.shouldWake(step(500,[air('far-3',4.52,3,3,'FRS.1')])),false,'far-field retention extends past 300s');
   assert.equal(events.theaterDigest.shouldWake(step(520,[air('far-close',4.2,3,3,'FRS.1')])),true,'far-field contact closing >=10 nmi wakes immediately');
   assert.equal(events.theaterDigest.shouldWake(step(1010,[air('far-4',4.52,3,3,'FRS.1')])),true,'far-field retention expires after 900s');
+
+  // When two task groups both cover the same contact, anchor to the nearest engaged group regardless of registration order.
+  const digest=new TheaterContactDigest();
+  const farGroup={...unit('strike',1),kind:3},nearGroup=unit('escort',0.1);
+  const c1=air('shared-1',0.12,3,3,'GR.3'),c2=air('shared-2',0.13,3,3,'GR.3');
+  const e1={kind:'contact_new',simulation_s:10,track_id:c1.track_id};
+  digest.capture(e1,c1,{own_units:[farGroup,nearGroup],contacts:[c1]},{strike:'Strike',escort:'Screen'},['Strike','Screen']);
+  digest.delivered([e1],10);
+  const e2={kind:'contact_new',simulation_s:20,track_id:c2.track_id};
+  digest.capture(e2,c2,{own_units:[farGroup,nearGroup],contacts:[c1,c2]},{strike:'Strike',escort:'Screen'},['Screen','Strike']);
+  assert.equal(digest.shouldWake([e2]),false,'nearest bubble owner keeps the sector anchor stable across group order');
 });

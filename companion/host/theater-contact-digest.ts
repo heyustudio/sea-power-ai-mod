@@ -63,7 +63,7 @@ export class TheaterContactDigest {
   private turn=0;
   clear(){this.history=[];this.facts=new WeakMap();}
 
-  capture(e:MissionEvent,c:Row,s:Row,owners:Ownership,bubbleOwner?:string){
+  capture(e:MissionEvent,c:Row,s:Row,owners:Ownership,bubbleOwners?:readonly string[]){
     const type=c.details?.reported_type;
     if(!trackedTypes.has(type))return;
     const fix=digestFix(c);
@@ -73,7 +73,7 @@ export class TheaterContactDigest {
     const tight=fix.freshPosition&&Number.isFinite(rawError)&&rawError>=0&&rawError<=10;
     const error=Number.isFinite(rawError)&&rawError>=0?rawError:30;
     let nearestTheater:Row|undefined,theaterDist=Infinity,theaterTier=Infinity,minTheaterDistance=Infinity;
-    let nearestTask:Row|undefined,taskDist=Infinity,nearestBubble:Row|undefined,bubbleDist=Infinity,minAnyDistance=Infinity;
+    let nearestTask:Row|undefined,taskDist=Infinity,nearestBubble:Row|undefined,bubbleDist=Infinity,nearestBubbleOwner='',minAnyDistance=Infinity;
     // Prefer an active Theater-held unit as the distant anchor so returning aircraft
     // flying past a known sector do not flip the reference ID. Keep close-range
     // checks across all live Theater-held units, including recovering aircraft.
@@ -89,13 +89,13 @@ export class TheaterContactDigest {
         if(tier<theaterTier||tier===theaterTier&&gap<theaterDist){nearestTheater=u;theaterDist=gap;theaterTier=tier;}
       }else{
         if(gap<taskDist){nearestTask=u;taskDist=gap;}
-        if(bubbleOwner&&owner===bubbleOwner&&gap<bubbleDist){nearestBubble=u;bubbleDist=gap;}
+        if(bubbleOwners?.includes(owner)&&gap<bubbleDist){nearestBubble=u;bubbleDist=gap;nearestBubbleOwner=owner;}
       }
     }
     if(minTheaterDistance<=closeDistanceNmi)return;
     let nearest:Row|undefined,distance=Infinity,anchor='',ownedByTheater=true;
     if(nearestBubble){
-      nearest=nearestBubble;distance=bubbleDist;anchor=`group:${bubbleOwner}`;ownedByTheater=false;
+      nearest=nearestBubble;distance=bubbleDist;anchor=`group:${nearestBubbleOwner}`;ownedByTheater=false;
     }else if(!nearestTheater){
       if(!nearestTask)return;
       nearest=nearestTask;distance=taskDist;anchor=`group:${owners[nearestTask.actor_id]}`;ownedByTheater=false;
@@ -163,7 +163,10 @@ export class TheaterContactDigest {
       if(e.kind!=='contact_new'&&e.kind!=='contact_changed')return undefined;
       const f=this.facts.get(e);
       if(!f)return undefined;
-      if(!singleUnknownAir(f)&&!this.repeat(f,e.simulation_s))earliest=Math.min(earliest,e.simulation_s);
+      if(!singleUnknownAir(f)&&!this.repeat(f,e.simulation_s)){
+        if(f.type==='missile'&&f.ownedByTheater)return undefined;
+        earliest=Math.min(earliest,e.simulation_s);
+      }
     }
     return Number.isFinite(earliest)?earliest:undefined;
   }

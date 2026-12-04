@@ -117,8 +117,13 @@ function crossedRange(reasons:Row[],prior:Row|undefined,previousUnits:Map<string
 export class ContactBubbles {
   private groups=new Map<string,Map<string,Entry>>();
   clear(){this.groups.clear();}
-  ownerOf(trackId:string):string|undefined{
-    for(const [who,tracks] of this.groups)if(tracks.has(trackId))return who;
+  ownersOf(trackId:string):string[]{
+    const owners:string[]=[];
+    for(const [who,tracks] of this.groups){
+      const entry=tracks.get(trackId);
+      if(entry&&(entry.targets.size||entry.threats.size||entry.visualAt.size))owners.push(who);
+    }
+    return owners;
   }
   retainOwners(owners:Ownership,changed:ReadonlySet<string>){
     const active=new Set(Object.values(owners));
