@@ -21,6 +21,7 @@ import {ScenarioLauncher} from './scenario-launch.ts';
 import {catalog} from './catalog.ts';
 import {freezeProfiles} from './match-files.ts';
 import {openTheater,type ChatLine} from './theater.ts';
+import {buildBriefWriterInput,generateOpposingBrief,readEnemyTriggerSummary} from './opposing-brief-writer.ts';
 import {ReplacementError,type MessageOptions} from './message-inbox.ts';
 import {promptRequestId} from './commander-traffic.ts';
 import {chatRange,compactRecording,deleteRecording,listRecordings,recordedChat} from './replay-files.ts';
@@ -90,23 +91,52 @@ function finishRecording(id:string,flushed:Promise<boolean>){
   archiveWrites.add(job);
 }
 live.on('recording_ended',finishRecording);opposing.on('recording_ended',finishRecording);
-function commanderFor(live:LiveSession,side:CommanderSide){
+function waitForPlayerSnapshot(signal:AbortSignal,timeoutMs=2000){
+  if(live.snapshot||signal.aborted)return Promise.resolve();
+  return new Promise<void>(done=>{
+    const finish=()=>{clearTimeout(timer);live.off('snapshot',finish);signal.removeEventListener('abort',finish);done();};
+    const timer=setTimeout(finish,timeoutMs);timer.unref();
+    live.once('snapshot',finish);signal.addEventListener('abort',finish,{once:true});
+  });
+}
+async function prepareOpposingOpening(session:string,selected:NonNullable<ReturnType<typeof nextMatchSettings>>,signal:AbortSignal){
+  if(opposing.state.briefing||opposing.snapshot?.mission_reports?.length)return;
+  if(await stat(join(matches,session+'.sqlite')).then(()=>true,()=>false))return;
+  const missionPath=nativeMission||live.previewPath;
+  const triggers=missionPath?await readEnemyTriggerSummary(game,missionPath):undefined;
+  if(signal.aborted||triggers?.hasNativeOpposingOpening)return;
+  if(!live.snapshot)await waitForPlayerSnapshot(signal);
+  if(signal.aborted||opposing.state.briefing||opposing.snapshot?.mission_reports?.length)return;
+  const input=buildBriefWriterInput({playerState:live.state,playerSnapshot:live.snapshot,opponentSnapshot:opposing.snapshot,triggers});
+  if(!input)return;
+  opposing.reportChat({event:'agent_status',text:'Preparing opposing opening orders…',session,thread:'Theater',simulation_s:opposing.snapshot?.simulation_s??0});
+  try{
+    const brief=await generateOpposingBrief({models,settings:selected,input,signal});
+    if(signal.aborted)return;
+    if(brief)opposing.applyGeneratedOpening(session,brief);
+    else opposing.reportChat({event:'agent_status',text:'Could not generate opposing opening orders; continuing from own picture and existing assignments.',session,thread:'Theater',simulation_s:opposing.snapshot?.simulation_s??0});
+  }catch(e){
+    if(signal.aborted)throw e;
+    opposing.reportChat({event:'agent_status',text:'Could not generate opposing opening orders; continuing from own picture and existing assignments.',session,thread:'Theater',simulation_s:opposing.snapshot?.simulation_s??0});
+  }
+}
+function commanderFor(sideSession:LiveSession,side:CommanderSide,prepareOpening?:(session:string,settings:NonNullable<ReturnType<typeof nextMatchSettings>>,signal:AbortSignal)=>Promise<void>){
 const nextSettings=()=>nextMatchSettings(library.value,side);
 let matchProfiles=nextSettings(),matchId:string|undefined,agent:ReturnType<typeof openTheater>|undefined;
 let previousClose=Promise.resolve(),retryOpenAfter=0,startup:AbortController|undefined;
-live.on('state',()=>{if(stopping||matchId===live.state.session)return;matchId=live.state.session;matchProfiles=matchId?freezeProfiles(matches,matchId,nextSettings()):nextSettings();const old=agent;agent=undefined;
+sideSession.on('state',()=>{if(stopping||matchId===sideSession.state.session)return;matchId=sideSession.state.session;matchProfiles=matchId?freezeProfiles(matches,matchId,nextSettings()):nextSettings();const old=agent;agent=undefined;
   startup?.abort();retryOpenAfter=0;
   if(old)previousClose=previousClose.then(()=>old).then(x=>x.close()).catch(()=>{});});
-live.on('play_mode',()=>{startup?.abort();retryOpenAfter=0;});
+sideSession.on('play_mode',()=>{startup?.abort();retryOpenAfter=0;});
 function startAgent(automatic:boolean){
-  const session=matchId,snapshot=live.snapshot,epoch=live.playEpoch;
-  if(stopping||!captureEnabled||!live.playEnabled||!session||!snapshot)return;
-  if(automatic&&(agent||snapshot.simulation_rate<=0||live.compressionHeld||Date.now()<retryOpenAfter))return;
+  const session=matchId,snapshot=sideSession.snapshot,epoch=sideSession.playEpoch;
+  if(stopping||!captureEnabled||!sideSession.playEnabled||!session||!snapshot)return;
+  if(automatic&&(agent||snapshot.simulation_rate<=0||sideSession.compressionHeld||Date.now()<retryOpenAfter))return;
   if(agent)return agent;
   const selected=matchProfiles,closing=previousClose,link=snapshot.session_id;
   const auth=new AbortController();startup=auth;
-  const current=()=>!stopping&&live.state.session===session&&live.snapshot?.session_id===link&&live.playEnabled&&live.playEpoch===epoch&&
-    (!automatic||live.snapshot!.simulation_rate>0&&!live.compressionHeld);
+  const current=()=>!stopping&&sideSession.state.session===session&&sideSession.snapshot?.session_id===link&&sideSession.playEnabled&&sideSession.playEpoch===epoch&&
+    (!automatic||sideSession.snapshot!.simulation_rate>0&&!sideSession.compressionHeld);
   const opening=(async()=>{
     try{
       await closing; // A quick reattach can reopen the same match database.
@@ -114,18 +144,22 @@ function startAgent(automatic:boolean){
       if(!selected)throw new CommanderConfigError('Connect a provider and choose a profile before starting the mission.');
       await checkTeam(models,selected,side,auth.signal);
       if(!current())throw Error('Commander mode or match changed');
+      if(prepareOpening){
+        await prepareOpening(session,selected,auth.signal);
+        if(!current())throw Error('Commander mode or match changed');
+      }
     }finally{if(startup===auth)startup=undefined;}
-    return openTheater(live,data,models,selected,session);
+    return openTheater(sideSession,data,models,selected,session);
   })();agent=opening;
   void opening.catch(e=>{if(agent!==opening)return;agent=undefined;
-    if(current()){retryOpenAfter=Date.now()+15000;live.reportChat({event:'agent_failure',text:e instanceof CommanderConfigError?e.message:'Commander could not start; check the provider and model in Commanders.',session,thread:'Theater',simulation_s:live.snapshot?.simulation_s??0});}});
+    if(current()){retryOpenAfter=Date.now()+15000;sideSession.reportChat({event:'agent_failure',text:e instanceof CommanderConfigError?e.message:'Commander could not start; check the provider and model in Commanders.',session,thread:'Theater',simulation_s:sideSession.snapshot?.simulation_s??0});}});
   return opening;
 }
 // First eligible observation starts the commander even with no browser, including after a late enable.
-live.on('snapshot',()=>{startAgent(true);});
+sideSession.on('snapshot',()=>{startAgent(true);});
 return {startAgent,get current(){return matchId?matchProfiles:undefined;},get matchId(){return matchId;},get agent(){return agent;},close(){startup?.abort();const old=agent;agent=undefined;return previousClose.then(()=>old).then(x=>x?.close()).catch(()=>{});}};
 }
-const playerCommander=commanderFor(live,'player'),opponentCommander=commanderFor(opposing,'opponent');
+const playerCommander=commanderFor(live,'player'),opponentCommander=commanderFor(opposing,'opponent',prepareOpposingOpening);
 type TheaterPrompt=MessageOptions & {session:string|undefined;text:string;request_id?:string};
 async function sendTheaterPrompt(side:LiveSession,runtime:typeof playerCommander,prompt:TheaterPrompt,linkCurrent=()=>true){
   if(!captureEnabled)return {status:409 as const,reason:'Enable Commander in Sea Power first.'};
@@ -207,9 +241,9 @@ function sideReadiness(side:CommanderSide){
   return readiness(runtime.matchId?runtime.current:nextMatchSettings(library.value,side),catalogState);
 }
 let nativeMission='',nativeMissionLoaded=false;
-async function prepareMission(path:string){
+function prepareMission(path:string){
   if(nativeMission&&nativeMission!==path)opposing.clearPendingOpening();
-  nativeMission=path;opposing.setPreparedOpening(await scenarios.opposingOrdersForFile(path)??'');
+  nativeMission=path;
 }
 function preferredReady(side:CommanderSide){
   return (side==='player'?preferPlayer:preferOpponent)&&readiness(nextMatchSettings(library.value,side),catalogState)==='ready';
@@ -271,12 +305,12 @@ async function nativeRequest(line:string){
       break;
     case 'mission':
       nativeMissionLoaded=true;
-      if(captureEnabled&&typeof v.path==='string')await prepareMission(v.path);
+      if(captureEnabled&&typeof v.path==='string')prepareMission(v.path);
       break;
     case 'master':
       if(typeof v.enabled!=='boolean')throw Error('Invalid capture setting');
       if(captureEnabled!==v.enabled){
-        if(v.enabled&&typeof v.path==='string'){nativeMissionLoaded=true;await prepareMission(v.path);}
+        if(v.enabled&&typeof v.path==='string'){nativeMissionLoaded=true;prepareMission(v.path);}
         await savePreference('master',v.enabled);live.emit('capture_mode');
         if(captureEnabled){
           restoreTeams();
@@ -365,7 +399,8 @@ const listener=createServer(async(req,res)=>{
       if(!selected){res.writeHead(404).end('Scenario not found');return;}
       if(stopping){res.writeHead(503).end('Companion is shutting down');return;}
       if(withOpponent&&!captureEnabled){res.writeHead(409).end('Enable Commander in Sea Power before launching with an opposing commander.');return;}
-      const error=await launch.start(selected,withOpponent?{channel:opposing,orders:selected.opposingOrders??''}:undefined);
+      nativeMission=selected.relative;
+      const error=await launch.start(selected,withOpponent?{channel:opposing,orders:''}:undefined);
       if(error){res.writeHead(409,{'Content-Type':'text/plain; charset=utf-8'}).end(error);return;}
       res.writeHead(202).end();return;
     }

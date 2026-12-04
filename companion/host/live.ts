@@ -93,6 +93,13 @@ export class LiveSession extends EventEmitter{
       this.opponentBrief=brief;this.setState({briefing:brief});
     }
   }
+  applyGeneratedOpening(session:string,brief:string){
+    const opening=brief.trim();
+    if(!this.opposing||!opening||opening.length>4000||this.state.session!==session||this.opponentBrief)return false;
+    this.opponentBrief=opening;this.setState({briefing:opening});
+    this.record({event:'companion_briefing',briefing:opening,scene_generation:this.snapshot?.scene_generation,simulation_s:this.snapshot?.simulation_s??0});
+    return true;
+  }
   private clearOpponent(){this.opponentBrief='';this.opponentStarted=false;this.opponentLaunch=undefined;this.playEnabled=this.nextOpponentEnabled();}
   missionUnloaded(){
     if(this.opposing){this.clearOpponent();this.setState({briefing:''});}
@@ -127,6 +134,7 @@ export class LiveSession extends EventEmitter{
   }
   get playEpoch(){return this.playRevision;}
   get presentationDirectory(){return this.directory;}
+  get previewPath(){return this.previewFile;}
   isRecording(id:string){return this.state.session===id||this.replayWrites.has(id)||[...this.traceWriters.values()].includes(id);}
   get commandRateLimit(){return this.state.commandRateLimit??10;}
   get compressionHeld(){return (this.snapshot?.simulation_rate??0)>this.commandRateLimit;}

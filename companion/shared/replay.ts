@@ -172,6 +172,14 @@ export async function indexTrace(blob: Blob): Promise<Trace> {
         const next=ownershipUpdate(owners,row);
         if(next){owners=next;ownership.push({time,scene,owners});if(scene!==0)scenes.add(scene);}
       }
+      if(row.event==='companion_briefing'){
+        if(typeof row.briefing==='string'&&row.briefing.trim()){
+          const target=Number.isFinite(row.scene_generation)?row.scene_generation:scene;
+          const mission=missions[target]??={};
+          if(!mission.briefing)mission.briefing=row.briefing.trim();
+        }
+        continue;
+      }
       if(row.event==='commander_ownership'||row.event==='cinematic_director')continue; // Spectator diagnostics do not belong in the commander feed.
       const text=typeof row.text==='string'&&['agent_prompt','agent_reply','agent_failure','agent_status'].includes(kind)?row.text:undefined;
       const packet=structuredPrompt(row);
