@@ -23,9 +23,8 @@ export function browserEvents(res:ServerResponse){
   res.on('drain',drain);
   res.once('close',()=>{clearTimeout(timer);res.off('drain',drain);queue.length=0;});
 
-  function send(kind:string,value:unknown){
+  function enqueue(kind:string,text:string){
     if(res.destroyed||res.writableEnded)return;
-    const text=`event: ${kind}\ndata: ${JSON.stringify(value)}\n\n`;
     if(!blocked){write(text);return;}
     // Keep the finite bootstrap in order, then at most one waiting full snapshot per side.
     // Put its replacement at the tail so it cannot jump ahead of a state transition.
@@ -41,5 +40,9 @@ export function browserEvents(res:ServerResponse){
     queue.push({kind,text,backlogBytes,replaceable});
     if(large)largeEventQueued=true;else queuedBytes+=backlogBytes;
   }
-  return {send,finishBootstrap(){initial=false;}};
+  function send(kind:string,value:unknown){
+    if(res.destroyed||res.writableEnded)return;
+    enqueue(kind,`event: ${kind}\ndata: ${JSON.stringify(value)}\n\n`);
+  }
+  return {send,sendRaw:enqueue,finishBootstrap(){initial=false;}};
 }

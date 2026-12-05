@@ -8,7 +8,7 @@ namespace SeaPowerAi.PlayerBridge;
 // spawned airframe so mounts, runway chases, flybys and formation framing scale honestly.
 internal static class CinemaBounds
 {
-    private sealed class Entry { internal float LengthM,SpanM,SpineTopM,BottomM,NoseM; }
+    private sealed class Entry { internal float LengthM,SpanM,SpineTopM,BottomM,NoseM,RetryAt; internal bool Measured; }
     private static readonly ConditionalWeakTable<ObjectBase,Entry> cache=new ConditionalWeakTable<ObjectBase,Entry>();
 
     internal static (float LengthM,float SpanM) Airframe(ObjectBase actor)
@@ -19,7 +19,9 @@ internal static class CinemaBounds
 
     internal static (float LengthM,float SpanM,float SpineTopM,float BottomM,float NoseM) AirframeExtents(ObjectBase actor)
     {
-        if(cache.TryGetValue(actor,out var hit))return (hit.LengthM,hit.SpanM,hit.SpineTopM,hit.BottomM,hit.NoseM);
+        float now=Time.unscaledTime;
+        if(cache.TryGetValue(actor,out var hit)&&(hit.Measured||now<hit.RetryAt))
+            return (hit.LengthM,hit.SpanM,hit.SpineTopM,hit.BottomM,hit.NoseM);
         float length=actor._obp?._length??0,span=0;
         bool measured=TryMeasure(actor,out float measuredLength,out float measuredSpan,out float spineTopM,out float bottomM,out float noseM);
         if(measured){
@@ -29,8 +31,12 @@ internal static class CinemaBounds
         length=Mathf.Clamp(length>0?length:17f,8f,90f);
         span=Mathf.Clamp(span>0?span:length*.8f,6f,95f);
         if(!measured){spineTopM=length*.14f;bottomM=-length*.10f;noseM=length*.5f;}
-        // A selected airframe may not have an active visual model until a later cut.
-        if(measured)cache.Add(actor,new Entry{LengthM=length,SpanM=span,SpineTopM=spineTopM,BottomM=bottomM,NoseM=noseM});
+        // A selected airframe may not have an active visual model until a later cut;
+        // back off briefly on misses instead of re-scanning renderers every cut check.
+        var entry=hit??new Entry();
+        entry.LengthM=length;entry.SpanM=span;entry.SpineTopM=spineTopM;entry.BottomM=bottomM;entry.NoseM=noseM;
+        entry.Measured=measured;entry.RetryAt=measured?float.PositiveInfinity:now+3f;
+        if(hit==null)cache.Add(actor,entry);
         return (length,span,spineTopM,bottomM,noseM);
     }
 

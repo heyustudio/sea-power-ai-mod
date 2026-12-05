@@ -328,22 +328,25 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 }
                 if (capture.SceneGeneration!=link.SelectedScene) {StopMain(link,"scene_changed");DrainStopping(link);return;}
                 phase="native_projection";
-                link.Controls?.ProjectCapabilities(capture.Observation!);
-                executor.ProjectCapabilities(capture.Observation!);
-                link.Engagement?.ProjectCapabilities(capture.Observation!);
-                link.Radio?.ProjectCapabilities(capture.Observation!);
-                link.Hooks?.Capture(capture.Observation!);
-                link.Jamming?.Project(capture.Observation!);
-                executor.ProjectCourseTerrain(capture.Observation!,capture.CapturedWallMilliseconds,coastalShips);
-                link.LastProjectedCoastalShips=coastalShips;
-                link.Controls?.Companion?.Project(capture.Observation!,executor);
-                if(link.Reference!=null&&!link.RangeProjectionFailed){
-                    try{link.Reference.ProjectRanges(capture.Observation!,reader.ReferenceRevision);}
-                    catch(Exception e) when(!(e is OutOfMemoryException)){
-                        link.RangeProjectionFailed=true;Logger.LogWarning("contact_reference_ranges_unavailable");
+                using (reader.BeginProjection())
+                {
+                    link.Controls?.ProjectCapabilities(capture.Observation!);
+                    executor.ProjectCapabilities(capture.Observation!);
+                    link.Engagement?.ProjectCapabilities(capture.Observation!);
+                    link.Radio?.ProjectCapabilities(capture.Observation!);
+                    link.Hooks?.Capture(capture.Observation!);
+                    link.Jamming?.Project(capture.Observation!);
+                    executor.ProjectCourseTerrain(capture.Observation!,capture.CapturedWallMilliseconds,coastalShips);
+                    link.LastProjectedCoastalShips=coastalShips;
+                    link.Controls?.Companion?.Project(capture.Observation!,executor);
+                    if(link.Reference!=null&&!link.RangeProjectionFailed){
+                        try{link.Reference.ProjectRanges(capture.Observation!,reader.ReferenceRevision);}
+                        catch(Exception e) when(!(e is OutOfMemoryException)){
+                            link.RangeProjectionFailed=true;Logger.LogWarning("contact_reference_ranges_unavailable");
+                        }
                     }
+                    link.Cinema?.Observe(capture.Observation!);
                 }
-                link.Cinema?.Observe(capture.Observation!);
                 link.ReplayMission??=tacviewReplay?.Mission;
                 link.Mailbox.Publish(capture);
                 link.PublishedPause=companionRoot!=null && capture.Observation!.SimulationRate==0;
@@ -418,8 +421,46 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             tacviewReplay?.Stop();
         }finally{
             foreach(var channel in new[]{player,opponent})if(channel.Active is {Drained:false} link){StopMain(link,"game_destroyed");DrainStopping(link,force:true);}
+            NativeBattlefieldHooks.UnpatchAll();
+            NativeJammingObservation.UnpatchAll();
             workshopHost?.Dispose();
+            CleanupOwnDiscoveryDirectory();
         }
+    }
+    private string? ownedDiscoveryDirectory;
+    private void CleanupOwnDiscoveryDirectory()
+    {
+        if (string.IsNullOrEmpty(ownedDiscoveryDirectory)) return;
+        try { if (Directory.Exists(ownedDiscoveryDirectory)) Directory.Delete(ownedDiscoveryDirectory, true); }
+        catch (Exception e) when (!(e is OutOfMemoryException)) { }
+    }
+    private static void PruneStaleDiscoveryDirectories(string parentDirectory)
+    {
+        try
+        {
+            if (!Directory.Exists(parentDirectory)) return;
+            var cutoff = DateTime.UtcNow.AddHours(-24);
+            foreach (var dir in Directory.GetDirectories(parentDirectory))
+            {
+                string name = Path.GetFileName(dir);
+                if (name.Length != 32) continue;
+                bool hex = true;
+                for (int i = 0; i < 32; i++)
+                {
+                    char c = name[i];
+                    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) { hex = false; break; }
+                }
+                if (!hex) continue;
+                string previewFile = Path.Combine(dir, "preview");
+                DateTime lastWrite = File.Exists(previewFile) ? File.GetLastWriteTimeUtc(previewFile) : Directory.GetLastWriteTimeUtc(dir);
+                if (lastWrite < cutoff)
+                {
+                    try { Directory.Delete(dir, true); }
+                    catch (Exception e) when (!(e is OutOfMemoryException)) { }
+                }
+            }
+        }
+        catch (Exception e) when (!(e is OutOfMemoryException)) { }
     }
     private static double Duration(string? text)=>text=="off" ? double.PositiveInfinity :
         double.TryParse(text,NumberStyles.Float,CultureInfo.InvariantCulture,out double seconds) &&
@@ -450,7 +491,10 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             }
             if(packaged){
                 string data=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Sea Power Commander");
-                companionRoot=Path.Combine(data,"discovery",Guid.NewGuid().ToString("N"));
+                string discoveryParent=Path.Combine(data,"discovery");
+                PruneStaleDiscoveryDirectories(discoveryParent);
+                companionRoot=Path.Combine(discoveryParent,Guid.NewGuid().ToString("N"));
+                ownedDiscoveryDirectory=companionRoot;
                 workshopHost=new WorkshopHost(package,Paths.GameRootPath,data,companionRoot);
                 // Restore before publishing the menu or starting the capture workers, even when the user
                 // goes straight into a mission. Only the companion writes this preference.
@@ -472,7 +516,11 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 workshopMenu=new WorkshopMenu(workshopHost,SetCaptureEnabled);
                 workshopHost.Send(new{action="status"});
             }
-            if(companionRoot!=null){linkDirectory=Path.Combine(companionRoot,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(linkDirectory);
+            if(companionRoot!=null){
+                if(!packaged)PruneStaleDiscoveryDirectories(companionRoot);
+                linkDirectory=Path.Combine(companionRoot,Guid.NewGuid().ToString("N"));
+                if(!packaged)ownedDiscoveryDirectory=linkDirectory;
+                Directory.CreateDirectory(linkDirectory);
                 tacviewReplay=new NativeTacviewReplay(Paths.GameRootPath,Logger);
                 preview=new CompanionPreview(game,linkDirectory,BeforeMissionUnload,AfterMissionUnload,
                     ()=>player.Active is {PlayerMode:true,Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null},
@@ -578,7 +626,10 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             string wireSession=Guid.NewGuid().ToString("N");
             link.Source=new NativePlayerObservationSource(game,wireSession,allowSurfaceCommands:true,capturePlayerObjectives:objectives,
                 captureMissionBriefing:briefing,surfaceEngagementMode:engagementMode,enableRadioIdentification:radioEnabled,
-                  companionIdentity:companionRoot!=null?channel.Identity:null,maximumCommandRate:maximumSimulationRate,opposing:channel.Opposing);
+                  companionIdentity:companionRoot!=null?channel.Identity:null,maximumCommandRate:maximumSimulationRate,opposing:channel.Opposing)
+            {
+                CollectClassificationDiagnostics=false,
+            };
             if(companionRoot!=null)link.Jamming=new NativeJammingObservation(link.Source,Logger);
             link.Navigation=new NativeSurfaceNavigation(game,link.Source,requireExplicitSelection:true);
             link.Navigation.IsScenarioWaypoint=ScenarioWaypoints.Contains;

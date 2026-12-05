@@ -38,9 +38,9 @@ public sealed class WireMessage
         if (kind==WireKind.CommanderPromptStatus && length>1024)throw new ArgumentException("commander_prompt_status_too_large");
     }
     /// <summary>Serialize directly into the frame's owned buffer. The writer borrows the stream for this call.</summary>
-    public static WireMessage FromWriter(WireKind kind,Action<Stream> write)
+    public static WireMessage FromWriter(WireKind kind,Action<Stream> write,int initialCapacity=0)
     {
-        using (var buffer=new MemoryStream())
+        using (var buffer=initialCapacity>0?new MemoryStream(initialCapacity):new MemoryStream())
         {
             write(buffer);
             return FromBuffer(kind,buffer);
@@ -208,10 +208,11 @@ public sealed class LoopbackClient : IDisposable
             var socket=client;
             receiver=new Thread(()=>ReceiveWorker(socket,stream)) {IsBackground=true,Name="SeaPowerAi.Transport.Receive"};receiver.Start();receiverStarted=true;
             WireMessage? message;
+            var header=new byte[5];
             while ((message=Next())!=null)
             {
                 int length=message.Length+1;
-                byte[] header={(byte)(length>>24),(byte)(length>>16),(byte)(length>>8),(byte)length,(byte)message.Kind};
+                header[0]=(byte)(length>>24);header[1]=(byte)(length>>16);header[2]=(byte)(length>>8);header[3]=(byte)length;header[4]=(byte)message.Kind;
                 client.SendTimeout=ProgressTimeoutMs;
                 stream.Write(header,0,header.Length);
                 var data=message.Data;

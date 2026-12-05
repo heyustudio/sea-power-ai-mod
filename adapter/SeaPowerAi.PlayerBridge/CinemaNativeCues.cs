@@ -25,7 +25,7 @@ internal sealed class CinemaNativeCues
     private readonly Dictionary<WeaponBase,CinemaLink.Lock> locks=new Dictionary<WeaponBase,CinemaLink.Lock>();
     private readonly List<(WeaponBase Shot,string Id,string Launcher,float At)> awaitingPlot=new List<(WeaponBase,string,string,float)>();
     private readonly List<WeaponBase> expired=new List<WeaponBase>();
-    private sealed class Burst { internal float RayAt, CueAt; }
+    private sealed class Burst { internal float RayAt, CueAt, RefuelAt; }
     private readonly ConditionalWeakTable<ObjectBase,Burst> bursts=new ConditionalWeakTable<ObjectBase,Burst>();
     private sealed class Focus { public ObjectBase? Target; }
     private readonly ConditionalWeakTable<WeaponBase,Focus> incoming=new ConditionalWeakTable<WeaponBase,Focus>();
@@ -131,7 +131,12 @@ internal sealed class CinemaNativeCues
         if(now<burst.CueAt)return;burst.CueAt=now+2.5f;
         if(p.Filmable(____launchPlatform) is string actor)p.camera.Detail("gunfire",actor,p.Filmable(____targetObject)??"");
     }catch(Exception e) when(!(e is OutOfMemoryException)) {}}
-    private static void TracerEmitted(ObjectBase ____baseObject){try{if(Here() is {} p&&p.Owned(____baseObject) is string actor)p.camera.Detail("gunfire",actor);}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
+    private static void TracerEmitted(ObjectBase ____baseObject){try{
+        if(Here() is not {} p||____baseObject==null)return;
+        float now=Time.unscaledTime;var burst=p.bursts.GetOrCreateValue(____baseObject);
+        if(now<burst.CueAt)return;burst.CueAt=now+2.5f;
+        if(p.Owned(____baseObject) is string actor)p.camera.Detail("gunfire",actor);
+    }catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     internal static bool Locked(WeaponBase w){var seeker=w.getSeeker();return (w is Missile||w is Torpedo)&&launched(w)&&!w.IsDestroyed&&!w.IsDespawned&&w._taskforce!=null&&w._taskforce==Globals._playerTaskforce&&
         seeker!=null&&seeker.isActive()&&lockTarget(seeker)!=null&&seeker.getLockedOnCountermeasure()==null;}
     // Both missile and torpedo fixed updates dispatch their seeker search through this method.
@@ -158,7 +163,11 @@ internal sealed class CinemaNativeCues
             foreach(var w in expired)locksChanged|=locks.Remove(w);expired.Clear();}
         if(locksChanged){locksChanged=false;var rows=new CinemaLink.Lock[locks.Count];locks.Values.CopyTo(rows,0);link.Locks(epoch,rows);}
     }
-    private static void FuelTransferred(object __instance,object __0,float __result){try{if(__result>0&&Here() is {} p&&p.Owned(__0) is string receiver&&p.Owned(p.owner.GetValue(__instance)) is string tanker)p.camera.Detail("refuel",tanker,receiver);
+    private static void FuelTransferred(object __instance,object __0,float __result){try{
+        if(__result<=0||Here() is not {} p||__0 is not ObjectBase target||target==null)return;
+        float now=Time.unscaledTime;var burst=p.bursts.GetOrCreateValue(target);
+        if(now<burst.RefuelAt)return;burst.RefuelAt=now+10f;
+        if(p.Owned(target) is string receiver&&p.Owned(p.owner.GetValue(__instance)) is string tanker)p.camera.Detail("refuel",tanker,receiver);
     }catch(Exception e) when(!(e is OutOfMemoryException)) {}}
 
     // The pinned build has two explicit ID writes: ForceID and the no-metadata override.

@@ -447,13 +447,20 @@ test('deleting a recording checks the selected sides and removes both traces wit
 
   const selection={id:player,player,opponent};
   const inactive=()=>false;
+  // Seed companion sidecars that must also be removed on deletion.
+  await Promise.all([
+    writeFile(join(dir,player+'.sqlite'),'db'),writeFile(join(dir,player+'.sqlite-wal'),'wal'),writeFile(join(dir,player+'.sqlite-shm'),'shm'),
+    writeFile(join(dir,player+'.profiles.json'),'{}'),writeFile(join(dir,opponent+'.opening'),'brief'),
+    mkdir(join(dir,player+'.pending')).then(()=>writeFile(join(dir,player+'.pending','order'),'{}')),
+    mkdir(join(dir,'tacview'),{recursive:true}).then(()=>writeFile(join(dir,'tacview',player+'.json'),'{}')),
+  ]);
   assert.equal(await deleteRecording(dir,{id:player,player},inactive),'changed');
   assert.equal(await deleteRecording(dir,{...selection,opponent:other},inactive),'changed');
   assert.equal(await deleteRecording(dir,selection,id=>id===opponent),'active');
-  assert.deepEqual((await readdir(dir)).sort(),[player+'.jsonl',player+'.mission',opponent+'.jsonl',opponent+'.mission',other+'.jsonl']);
   assert.equal(await deleteRecording(dir,selection,inactive),'deleted');
   assert.equal(await deleteRecording(dir,selection,inactive),'missing');
-  assert.deepEqual(await readdir(dir),[other+'.jsonl']);
+  assert.deepEqual((await readdir(dir)).sort(),[other+'.jsonl','tacview']);
+  assert.deepEqual(await readdir(join(dir,'tacview')),[]);
   assert.equal(await readFile(tacview,'utf8'),acmi);
   assert.equal(await deleteRecording(dir,{id:other,player:other},inactive),'deleted');
 });
@@ -466,7 +473,8 @@ test('compaction keeps a seekable transcript, recorded clock and Tacview associa
   const snapshot={snapshot_sequence:1,scene_generation:4,simulation_s:12,own_units:[{actor_id:'A',identity:{display_name:'Lookout'},position:{latitude_deg:3,longitude_deg:8}}],contacts:[],
     mission_clock:{zulu_at_zero_s:20},mission_briefing:{known:true,source:'native_start_orders',text_chunks:['Watch the harbor.']},padding:'x'.repeat(100_000)};
   const reply={event:'agent_reply',thread:'Theater',text:'Watching the harbor.',simulation_s:17};
-  const rows=[{event:'companion_session',title:'Harbor',control_role:'player',simulation_s:12},snapshot,reply,{...snapshot,snapshot_sequence:2,simulation_s:60}];
+  const director={event:'cinematic_director',stage:'proposed',simulation_s:18};
+  const rows=[{event:'companion_session',title:'Harbor',control_role:'player',simulation_s:12},snapshot,reply,director,{...snapshot,snapshot_sequence:2,simulation_s:60}];
   await writeFile(file,rows.map(row=>JSON.stringify(row)+'\n').join(''));
   const [before]=await listRecordings(dir);
   await saveReplayMetadata(dir,id,{mission:id,file:native.file});
@@ -476,7 +484,7 @@ test('compaction keeps a seekable transcript, recorded clock and Tacview associa
   await compactRecording(file,()=>false);
   const [saved]=await listRecordings(dir),text=await readFile(file,'utf8');
   assert.equal(saved.created,before.created);assert.ok(Math.abs(saved.ended!-before.ended!)<2);
-  assert.ok(text.length<2000);assert.doesNotMatch(text,/snapshot_sequence|latitude_deg/);
+  assert.ok(text.length<2000);assert.doesNotMatch(text,/snapshot_sequence|latitude_deg|cinematic_director/);
   const blob=new Blob([text]),trace=await indexTrace(blob);
   assert.deepEqual(trace.snapshots,[]);assert.equal(trace.end,60);assert.equal(trace.missions[4].orders,'Watch the harbor.');
   assert.equal(trace.clocks[4][0].clock.zulu_at_zero_s,20);

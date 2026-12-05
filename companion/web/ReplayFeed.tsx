@@ -1,4 +1,4 @@
-import {createEffect,createMemo,createSignal,For,Show,onCleanup,type JSX} from 'solid-js';
+import {createEffect,createMemo,createSelector,createSignal,For,Show,onCleanup,type JSX} from 'solid-js';
 import {indexTaskRoles,nearest,promptPlacementAt,taskRoleAt,type Mark,type Row} from '../shared/replay.ts';
 import {messageStatus,withoutPeerEchoes,type ChatLine} from '../shared/chat.ts';
 import type {Ownership} from '../shared/ownership.ts';
@@ -33,6 +33,9 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
   const messages=createMemo(()=>visible().filter(m=>['agent_prompt','agent_reply','agent_failure','agent_status'].includes(m.kind)));
   const near=createMemo(()=>props.selected?.time===props.time?props.selected:nearest(messages().length?messages():visible(),props.time));
   const nearGroup=()=>activityOffsets().get(near()?.offset??-1);
+  const isNearRow=createSelector(()=>near()?.offset??-1);
+  const isNearGroup=createSelector(()=>nearGroup()??-1);
+  const isSelectedRow=createSelector(()=>props.selected?.offset??-1);
   const [showLogs,setShowLogs]=createSignal(false);
   function locate(){
     const m=near(),el=m&&(elements.get(m.offset)??groupElements.get(nearGroup()??-1));if(!el||!el.isConnected)return;
@@ -63,14 +66,14 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
     const address=inline?m.address:undefined;
     const detail=issue?'Issue':m.kind==='agent_status'?'Model status':undefined;
     const label=issue?`${m.thread} · Issue`:m.label;
-    const open=()=>props.selected?.offset===m.offset;
+    const open=()=>isSelectedRow(m.offset);
     const seek=(button:HTMLButtonElement)=>expand(button,open()?undefined:m);
-    const update=()=>m.updates?.findLast(u=>u.time<=props.time)?.label;
-    const placement=()=>prompt||m.delivery?messageStatus(m.delivery,promptPlacementAt(m,props.time),m.placements?.findLast(p=>p.time<=props.time)?.superseded_by):undefined;
+    const update=()=>m.updates?.length?m.updates.findLast(u=>u.time<=props.time)?.label:undefined;
+    const placement=()=>prompt||m.delivery?messageStatus(m.delivery,m.placements?.length?promptPlacementAt(m,props.time):'placement not recorded',m.placements?.length?m.placements.findLast(p=>p.time<=props.time)?.superseded_by:undefined):undefined;
     const context=()=>[m.kind==='command'?'Order sent':m.kind==='agent_tool'?'Tool result':undefined,!prompt&&m.preview,update()].filter(Boolean).join(' · ');
     onCleanup(()=>elements.delete(m.offset));
     return <ChatRow sender={address?.sender??m.thread} recipient={address?.recipient} detail={inline?detail:undefined} opposing={props.opposing} time={formatTime(m)} status={placement()}
-      input={prompt&&inline} issue={issue} current={near()?.offset===m.offset}
+      input={prompt&&inline} issue={issue} current={isNearRow(m.offset)}
       rowRef={el=>elements.set(m.offset,el)} onTime={inline?seek:undefined} recordOpen={open()}
       disclosure={inline?undefined:{title:prompt?m.activity?.[0]?.label??label:label,context:context(),open:open(),onToggle:seek}}>
       <Show when={inline}>
@@ -116,7 +119,7 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
         <For each={rows()}>{({first,group})=>{
           if(!group)return <ReplayRow mark={first}/>;
           onCleanup(()=>groupElements.delete(first.offset));
-          return <ActivityRow group={group} time={formatTime(first)} opposing={props.opposing} current={nearGroup()===first.offset}
+          return <ActivityRow group={group} time={formatTime(first)} opposing={props.opposing} current={isNearGroup(first.offset)}
             rowRef={el=>groupElements.set(first.offset,el)}>
             <For each={group.records}>{mark=><ReplayRow mark={mark}/>}</For>
           </ActivityRow>;

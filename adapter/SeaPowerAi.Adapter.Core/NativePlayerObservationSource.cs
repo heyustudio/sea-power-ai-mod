@@ -84,9 +84,39 @@ public sealed class NativePlayerObservationSource
     private int? catalogVersion;
     private ExecutionProfileDeclaration? profile;
     private string[] surfaceCommandActorIds=Array.Empty<string>();
-    private bool ownedPlatform;
+    private bool ownedPlatform, inProjection;
+    private object? projectionSide;
+    private IList? projectionRegistry;
+    private long projectionGeneration;
     internal string? SurfaceEngagementMode {get;}
     internal bool RadioIdentificationEnabled {get;}
+    public bool CollectClassificationDiagnostics {get;set;}=true;
+
+    public readonly struct ProjectionScope : IDisposable
+    {
+        private readonly NativePlayerObservationSource source;
+        internal ProjectionScope(NativePlayerObservationSource source)=>this.source=source;
+        public void Dispose()=>source.EndProjection();
+    }
+
+    public ProjectionScope BeginProjection()
+    {
+        AssertThread();
+        object? current=CurrentTaskforce();
+        if (activeSide!=null && ReferenceEquals(current,activeSide) && SceneReady(current) &&
+            ReferenceEquals(plot.Read(current),activePlot) && ReferenceEquals(plotSide.Read(activePlot),current) &&
+            Convert.ToInt32(side.Read(current),CultureInfo.InvariantCulture)==lastSide &&
+            !(bool)reactiveBool.Read(enemyControl.Read())! && Number(sim.Read())>=lastSimulation && (long)tick.Read()!>=lastTick)
+        {
+            inProjection=true;projectionSide=current;projectionGeneration=generation;projectionRegistry=(IList)units.Read(current)!;
+        }
+        return new ProjectionScope(this);
+    }
+
+    private void EndProjection()
+    {
+        inProjection=false;projectionSide=null;projectionRegistry=null;
+    }
 
     // Resolve the native read allowlist once. The plot readers use reported data only.
     // The optional loss tracker can read the stock Destroyed flag of already admitted units.
@@ -247,11 +277,22 @@ public sealed class NativePlayerObservationSource
     internal object? ResolveControlledActor(long sceneGeneration,string actorId)
     {
         AssertThread();
-        object? current=CurrentTaskforce();
-        if (sceneGeneration!=generation || activeSide==null || !ReferenceEquals(current,activeSide) || !SceneReady(current) ||
-            !ReferenceEquals(plot.Read(current),activePlot) || !ReferenceEquals(plotSide.Read(activePlot),current) || Convert.ToInt32(side.Read(current),CultureInfo.InvariantCulture)!=lastSide ||
-            (bool)reactiveBool.Read(enemyControl.Read())! || Number(sim.Read())<lastSimulation || (long)tick.Read()!<lastTick) return null;
-        var registry=(IList)units.Read(current)!;
+        object? current;
+        IList registry;
+        if (inProjection && sceneGeneration==projectionGeneration && projectionSide!=null && projectionRegistry!=null)
+        {
+            current=projectionSide;registry=projectionRegistry;
+            if (actorRosterIndices.TryGetValue(actorId,out int idx) && idx<registry.Count && registry[idx] is object cached &&
+                actorIds.TryGetValue(cached,out string cachedId) && cachedId==actorId) return cached;
+        }
+        else
+        {
+            current=CurrentTaskforce();
+            if (sceneGeneration!=generation || activeSide==null || !ReferenceEquals(current,activeSide) || !SceneReady(current) ||
+                !ReferenceEquals(plot.Read(current),activePlot) || !ReferenceEquals(plotSide.Read(activePlot),current) || Convert.ToInt32(side.Read(current),CultureInfo.InvariantCulture)!=lastSide ||
+                (bool)reactiveBool.Read(enemyControl.Read())! || Number(sim.Read())<lastSimulation || (long)tick.Read()!<lastTick) return null;
+            registry=(IList)units.Read(current)!;
+        }
         // Most lookups run during projection of the same roster. A moved or removed
         // actor still needs a fresh identity and authority check against the live list.
         if (actorRosterIndices.TryGetValue(actorId,out int index) && index<registry.Count && registry[index] is object actor &&
@@ -563,7 +604,7 @@ public sealed class NativePlayerObservationSource
         }
         var contacts=new List<ContactObservation>();
         var retainedContacts=new Dictionary<string,object>(StringComparer.Ordinal);
-        var diagnostics=new List<ClassificationDiagnostic>(contacts.Capacity);
+        var diagnostics=CollectClassificationDiagnostics ? new List<ClassificationDiagnostic>() : null;
         var trackIds=new HashSet<int>();
         foreach (object? vehicle in plots)
         {
@@ -614,7 +655,7 @@ public sealed class NativePlayerObservationSource
                 double epoch=Number(detectedEpoch.Read(vehicle));
                 if (epoch>=0 && liveSeconds>=epoch) age=liveSeconds-epoch;
             }
-            diagnostics.Add(new ClassificationDiagnostic(plotId,availability));
+            diagnostics?.Add(new ClassificationDiagnostic(plotId,availability));
             SharedPositionReport? sharedPosition=null;
             phase="contact_motion";
             var reportedMotion=motion.Read(vehicle,liveSeconds,contactDetails,observers,out sharedPosition);
@@ -638,6 +679,6 @@ public sealed class NativePlayerObservationSource
             MissionAreas=missionAreas,
              SimulationSeconds=seconds,SimulationRate=rate,MissionClock=clockReader?.Capture(seconds),Lane=ObservationLane.ControlledSideKnowledge,
             OwnUnits=ownRecords.ToArray(),Contacts=contacts.ToArray()};
-        return new PlayerCapture(CaptureState.Snapshot,IsOpposing?"opponent_plot":"player_plot",generation,observation,profile,diagnostics.ToArray());
+        return new PlayerCapture(CaptureState.Snapshot,IsOpposing?"opponent_plot":"player_plot",generation,observation,profile,diagnostics==null ? Array.Empty<ClassificationDiagnostic>() : diagnostics.ToArray());
     }
 }

@@ -2,6 +2,7 @@ import {createEffect,createMemo,createResource,createSignal,For,Show,type JSX} f
 import type {Scenario,ScenarioBriefing,ScenarioLaunchState} from '../shared/scenarios.ts';
 import {LiveToggle} from './LiveToggle.tsx';
 import {PageHeading} from './PageHeading.tsx';
+import seaTexture from './textures/north-atlantic-sea.jpg';
 
 async function get<T>(path:string):Promise<T>{const r=await fetch(path);if(!r.ok)throw Error('Request failed');return r.json();}
 const scenarioKey='sea-power.scenario';
@@ -36,7 +37,7 @@ export function LiveSetup(props:{playerControl:JSX.Element;cinemaControl:JSX.Ele
   });
   function select(id:string){choose(id);try{localStorage.setItem(scenarioKey,id);}catch{/* Apply for this page. */}}
   const pending=()=>props.launch?.phase==='starting'||props.launch?.phase==='loading';
-  return <section class="live-setup scroll" aria-labelledby="setup-title">
+  return <section class="live-setup scroll" aria-labelledby="setup-title" style={{'--setup-sea-bg':`url(${seaTexture})`}}>
     <PageHeading id="setup-title" title="Choose a scenario"/>
     <div class="setup-browser bolted-panel">
       <nav class="scenario-picker inset-panel" aria-label="Installed scenarios">

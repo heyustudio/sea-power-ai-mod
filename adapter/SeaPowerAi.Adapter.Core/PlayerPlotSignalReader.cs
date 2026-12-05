@@ -13,6 +13,7 @@ namespace SeaPowerAi.Adapter.Core;
 /// </summary>
 internal sealed class PlayerPlotSignalReader
 {
+    private static readonly string[] RadarSizeLabels={"very small","very large","meager","small","medium","large","huge"};
     private readonly Member world,created,entityManager,entity,bestTrack,hasSignal,signal,signalData,sensorType,signalValue;
     private readonly MethodInfo sharedReport,hasData,getData;
     private readonly MethodInfo? displaySignal;
@@ -89,7 +90,7 @@ internal sealed class PlayerPlotSignalReader
         int type=Convert.ToInt32(sensorType.Read(data),CultureInfo.InvariantCulture);
         double value=(double)signalValue.Read(data)!;
         if (double.IsNaN(value) || double.IsInfinity(value)) return;
-        if (type==8) details.SignalStrengthDecibels=double.Parse(value.ToString("F1",CultureInfo.InvariantCulture),CultureInfo.InvariantCulture);
+        if (type==8) details.SignalStrengthDecibels=Math.Round(value,1,MidpointRounding.AwayFromZero);
         else if (type==10 && value>=0) details.EsmSignalWatts=value;
     }
 
@@ -100,7 +101,7 @@ internal sealed class PlayerPlotSignalReader
         // Reuse the stock display cue only for an actually admitted radar report. This
         // grants the same coarse size as the player's contact panel, not true hull class.
         if (sensor<4 || sensor>6 || !(displaySignal?.Invoke(vehicle,null) is string formatted)) return null;
-        foreach (string size in new[]{"very small","very large","meager","small","medium","large","huge"})
+        foreach (string size in RadarSizeLabels)
             if (formatted.IndexOf(size,StringComparison.OrdinalIgnoreCase)>=0) return size;
         return formatted.Length<=128 && SeaPowerAi.Contracts.ContractValidation.DisplayText(formatted) ? formatted : null;
     }

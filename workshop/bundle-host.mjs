@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 
 const app = resolve(process.argv[2]);
 const require = createRequire(import.meta.url);
-const options = { bundle: true, platform: 'node', target: 'node24', metafile: true, legalComments: 'inline' };
+const options = { bundle: true, minify: true, platform: 'node', target: 'node24', metafile: true, legalComments: 'inline' };
 
 // Keep all JS at the same depth: catalogs, UI assets and the QuickJS worker are
 // resolved relative to import.meta.url, including when it names a shared chunk.

@@ -50,8 +50,9 @@ internal sealed class PlayerPlotSignatureReader
         object? metadata=(bool)metadataExists.Invoke(null,new object[]{false})! ? metadataInstance.Read() : null;
         keys=metadata==null ? null : (Dictionary<int,string>?)idMap.Read(metadata);
         categories=metadata==null ? null : (Dictionary<string,string>?)categoryMap.Read(metadata);
-        language=keys!=null&&(bool)languageExists.Invoke(null,new object[]{false})! ? languageInstance.Read() : null;
-        labels.Clear();
+        object? nextLanguage=keys!=null&&(bool)languageExists.Invoke(null,new object[]{false})! ? languageInstance.Read() : null;
+        if(!ReferenceEquals(language,nextLanguage) || labels.Count>=512) labels.Clear();
+        language=nextLanguage;
     }
 
     public void Read(object manager,object? state,ContactDetails details)

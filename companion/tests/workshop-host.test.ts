@@ -149,10 +149,51 @@ test('Workshop: parent EOF drains native replay metadata, invalidation and final
     assert.deepEqual(await exited,[0,null]);
     const trace=await readFile(join(matches,status.session+'.jsonl'),'utf8');
     assert.match(trace,/"event":"replay_archive"/);
+    assert.doesNotMatch(trace,/"snapshot_sequence"|"cinematic_director"/);
     assert.match(trace,/"reason_code":"game_destroyed"\}\n\{"command_id":"fixture-final","stage":9\}/);
     const source=await recordedTacview(game,matches,status.session);assert.ok(source);
     try{assert.equal(source.size,Buffer.byteLength(native.acmi));}finally{await source.handle.close();}
   }finally{bridge.socket.destroy();}
+});
+
+test('Workshop: default recording skips raw snapshots live, supports Range reads, and omits director telemetry', {timeout:12_000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-workshop-lean-')),offer=join(dir,'discovery','1'.repeat(32)),ticket='b'.repeat(32);
+  await mkdir(offer,{recursive:true});await fixtureReady(offer,ticket);await writeFile(join(offer,'preview'),'briefing\nLean\n\n');
+  const child=startWorkshop(dir),exited=once(child,'exit');
+  t.after(async()=>{if(child.exitCode===null&&child.signalCode===null)child.kill();await exited;await rm(dir,{recursive:true,force:true});});
+  const stdoutLines:string[]=[];
+  const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
+  const next=async()=>{const {done,value}=await lines.next();if(done)throw Error('Closed');stdoutLines.push(value);return JSON.parse(value);};
+  const first=await next();
+  assert.ok(stdoutLines.every(l=>l.startsWith('{')),'Workshop stdout carries JSON control frames only');
+  const origin=`http://127.0.0.1:${first.port}`;
+  child.stdin.write(JSON.stringify({action:'master',enabled:true})+'\n');assert.equal((await next()).master,true);
+  child.stdin.write(JSON.stringify({action:'cinematic',enabled:true})+'\n');assert.equal((await next()).cinematic,true);
+  const offerFile=join(offer,'request-'+ticket);
+  for(let i=0;i<150&&!await readFile(offerFile).then(()=>true,()=>false);i++)await delay(20);
+  const bridge=await connectFixtureOffer(new EventEmitter(),offer,ticket);
+  try{
+    bridge.publish({session_id:'lean-wire',scene_generation:1,execution_profile_id:'fixture-profile',snapshot_sequence:1,
+      simulation_s:10,simulation_rate:1,contacts:[],own_units:[{actor_id:'actor-1',kind:1,identity:{display_name:'USS Lean'},position:{latitude_deg:32,longitude_deg:18}}]});
+    let status;
+    do{status=await (await fetch(origin+'/api/status')).json();if(!status.session)await delay(10);}while(!status.session);
+    bridge.publish({session_id:'lean-wire',scene_generation:1,execution_profile_id:'fixture-profile',snapshot_sequence:2,
+      simulation_s:25,simulation_rate:1,contacts:[],own_units:[{actor_id:'actor-1',kind:1,identity:{display_name:'USS Lean'},position:{latitude_deg:32.1,longitude_deg:18.1}}]});
+    await delay(80);
+    // Verify live trace on disk never wrote raw snapshots, and HTTP Range works.
+    const liveRes=await fetch(`${origin}/api/matches/${status.session}`);
+    assert.equal(liveRes.status,200);
+    assert.equal(liveRes.headers.get('accept-ranges'),'bytes');
+    const liveText=await liveRes.text();
+    assert.match(liveText,/"event":"replay_archive"/);
+    assert.match(liveText,/"event":"replay_context"/);
+    assert.doesNotMatch(liveText,/"snapshot_sequence"|"latitude_deg"|"cinematic_director"/);
+    const partial=await fetch(`${origin}/api/matches/${status.session}`,{headers:{Range:'bytes=0-19'}});
+    assert.equal(partial.status,206);
+    assert.equal(await partial.text(),liveText.slice(0,20));
+    const entries=await readdir(join(dir,'matches'));
+    assert.ok(!entries.includes(status.session+'.pending'),'no empty .pending dir created when AI is off');
+  }finally{bridge.socket.destroy();child.stdin.end();assert.deepEqual(await exited,[0,null]);}
 });
 
 test('staged host ships a compact payload and a working QuickJS worker', {skip:!process.env.COMPANION_SMOKE_ENTRY,timeout:10000},async t=>{

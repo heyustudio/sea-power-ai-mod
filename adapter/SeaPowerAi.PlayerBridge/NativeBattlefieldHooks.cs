@@ -14,7 +14,7 @@ internal sealed class NativeBattlefieldHooks
     private const string PatchId="SeaPowerAi.PlayerBridge.Battlefield";
     private static readonly Harmony harmony=new Harmony(PatchId);
     private static readonly List<NativeBattlefieldHooks> active=new List<NativeBattlefieldHooks>(2);
-    private static bool ownHitsFromBlast;
+    private static bool patched,telemetryPatched,triggerPatched,ownHitsFromBlast;
     private readonly NativeBattlefieldTelemetry? telemetry;
     private readonly NativeSurfaceNavigation navigation;
     private readonly NativeLandingObservation? landings;
@@ -55,41 +55,44 @@ internal sealed class NativeBattlefieldHooks
     }
     private static MethodInfo Require(Type type,string name)=>type.GetMethod(name,BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance|BindingFlags.Static)
         ?? throw new MissingMethodException(type.FullName,name);
+    private static HarmonyMethod Callback(string name)=>new HarmonyMethod(typeof(NativeBattlefieldHooks).GetMethod(name,BindingFlags.Static|BindingFlags.NonPublic));
     private void Hook(MethodInfo method,string callback,bool before=false)
     {
-        var patch=new HarmonyMethod(typeof(NativeBattlefieldHooks).GetMethod(callback,BindingFlags.Static|BindingFlags.NonPublic));
+        var patch=Callback(callback);
         if (before) harmony.Patch(method,prefix:patch);else harmony.Patch(method,postfix:patch);
     }
+    private void HookBoth(MethodInfo method,string prefix,string postfix)=>harmony.Patch(method,prefix:Callback(prefix),postfix:Callback(postfix));
     public void Start()
     {
         if (active.Contains(this)) return;
         active.Add(this);
-        if(active.Count>1){if(!ownHitsFromBlast)telemetry?.NoteEventHookFault();return;}
-        if (telemetry!=null)
+        if (telemetry!=null && !telemetryPatched)
         {
+            telemetryPatched=true;
             ownHitsFromBlast=false;
-            try {harmony.Patch(blastHit,transpiler:new HarmonyMethod(typeof(NativeBattlefieldHooks).GetMethod(nameof(ObserveFirstBlastHit),BindingFlags.Static|BindingFlags.NonPublic)));}
+            try {harmony.Patch(blastHit,transpiler:Callback(nameof(ObserveFirstBlastHit)));}
             catch(Exception error) when (!(error is OutOfMemoryException)) {ownHitsFromBlast=false;}
             if(!ownHitsFromBlast)telemetry.NoteEventHookFault();
             Hook(launch,nameof(OnLaunch));Hook(hit,nameof(OnHit));
             HookPlayerThreatAlerts();
             // Harmony shares __state only between prefix/postfix on the same declaring type.
-            Hook(intercept,nameof(BeforeIntercept),true);Hook(intercept,nameof(OnIntercept));
+            // Combine prefix+postfix into one Patch call per method to avoid double IL emission & JIT.
+            HookBoth(intercept,nameof(BeforeIntercept),nameof(OnIntercept));
             Hook(destruction,nameof(OnDestruction));
             Hook(samed,nameof(OnOwnIntercepted));Hook(ciwsed,nameof(OnOwnIntercepted));Hook(failure,nameof(OnWeaponFailure));
-            Hook(sonobuoyDeployment,nameof(BeforeSonobuoyDeployment),true);Hook(sonobuoyDeployment,nameof(OnSonobuoyDeployment));
-            Hook(waypointFinish,nameof(BeforeWaypointFinish),true);
-            Hook(relativeFinish,nameof(BeforeRelativeFinish),true);
-            Hook(waypointFinish,nameof(AfterWaypointFinish));Hook(relativeFinish,nameof(AfterWaypointFinish));
+            HookBoth(sonobuoyDeployment,nameof(BeforeSonobuoyDeployment),nameof(OnSonobuoyDeployment));
+            HookBoth(waypointFinish,nameof(BeforeWaypointFinish),nameof(AfterWaypointFinish));
+            HookBoth(relativeFinish,nameof(BeforeRelativeFinish),nameof(AfterWaypointFinish));
             Hook(waypointUpdate,nameof(BeforeWaypointUpdate),true);Hook(waypointStart,nameof(BeforeWaypointStart),true);
-            Hook(relativeStart,nameof(BeforeRelativeWaypoint),true);Hook(relativeUpdate,nameof(BeforeRelativeWaypoint),true);
-            Hook(relativeStart,nameof(AfterRelativeWaypoint));Hook(relativeUpdate,nameof(AfterRelativeWaypoint));
+            HookBoth(relativeStart,nameof(BeforeRelativeWaypoint),nameof(AfterRelativeWaypoint));
+            HookBoth(relativeUpdate,nameof(BeforeRelativeWaypoint),nameof(AfterRelativeWaypoint));
             Hook(attackUpdate,nameof(BeforeAttackWaypointUpdate),true);
-            if(landings!=null)foreach(var exit in landings.Exits){Hook(exit,nameof(BeforeLandingExit),true);Hook(exit,nameof(AfterLandingExit));}
-            if(takeoffs!=null)foreach(var exit in takeoffs.Exits){Hook(exit,nameof(BeforeTakeoffExit),true);Hook(exit,nameof(AfterTakeoffExit));}
+            if(landings!=null)foreach(var exit in landings.Exits)HookBoth(exit,nameof(BeforeLandingExit),nameof(AfterLandingExit));
+            if(takeoffs!=null)foreach(var exit in takeoffs.Exits)HookBoth(exit,nameof(BeforeTakeoffExit),nameof(AfterTakeoffExit));
         }
-        Hook(popup.Factory,nameof(OnPopup));
-        if(openings==null)Hook(triggerAction,nameof(OnTrigger));
+        else if (telemetry!=null && !ownHitsFromBlast) telemetry.NoteEventHookFault();
+        if (!patched) {patched=true;Hook(popup.Factory,nameof(OnPopup));}
+        if (openings==null && !triggerPatched) {triggerPatched=true;Hook(triggerAction,nameof(OnTrigger));}
     }
     private void HookPlayerThreatAlerts()
     {
@@ -108,9 +111,17 @@ internal sealed class NativeBattlefieldHooks
     }
     public void Stop()
     {
-        if (!active.Remove(this)) return;
-        if(active.Count==0)harmony.UnpatchSelf();
+        active.Remove(this);
         popupsToDismiss.Clear();
+    }
+    internal static void UnpatchAll()
+    {
+        active.Clear();
+        if (patched || telemetryPatched || triggerPatched)
+        {
+            patched=telemetryPatched=triggerPatched=false;
+            harmony.UnpatchSelf();
+        }
     }
     public void Capture(ObservationEnvelope row)
     {
@@ -205,11 +216,13 @@ internal sealed class NativeBattlefieldHooks
     private static bool BeforeRelativeWaypoint(object __instance,MethodBase __originalMethod,out NativeBattlefieldHooks? __state)
     {
         __state=null;
-        foreach(var hooks in active)
+        for(int i=0;i<active.Count;i++)
         {
+            var hooks=active[i];
             if(!hooks.navigation.IsPlannedWaypoint(__instance))continue;
             bool allowed=false;
-            TryOne(hooks,h=>allowed=h.navigation.AllowPlannedWaypointUpdate(__instance,__originalMethod.Name=="OnExecute"));
+            try {allowed=hooks.navigation.AllowPlannedWaypointUpdate(__instance,__originalMethod.Name=="OnExecute");}
+            catch (Exception error) when (!(error is OutOfMemoryException)) {hooks.telemetry?.NoteEventHookFault();}
             if(allowed)__state=hooks;
             return allowed;
         }
@@ -218,15 +231,20 @@ internal sealed class NativeBattlefieldHooks
     private static void AfterRelativeWaypoint(object __instance,MethodBase __originalMethod,NativeBattlefieldHooks? __state,bool __runOriginal)
     {
         if(__runOriginal&&__state!=null)
-            TryOne(__state,h=>h.navigation.ObserveRelativeWaypointCommand(__instance,__originalMethod.Name=="OnExecute"));
+        {
+            try {__state.navigation.ObserveRelativeWaypointCommand(__instance,__originalMethod.Name=="OnExecute");}
+            catch (Exception error) when (!(error is OutOfMemoryException)) {__state.telemetry?.NoteEventHookFault();}
+        }
     }
     private static bool AllowWaypoint(object task,bool attack,bool starting=false)
     {
-        foreach(var hooks in active)
+        for(int i=0;i<active.Count;i++)
         {
+            var hooks=active[i];
             if(!hooks.navigation.IsPlannedWaypoint(task))continue;
             bool allowed=false;
-            TryOne(hooks,h=>allowed=attack?h.navigation.AllowPlannedWaypointAttack(task):h.navigation.AllowPlannedWaypointUpdate(task,starting));
+            try {allowed=attack?hooks.navigation.AllowPlannedWaypointAttack(task):hooks.navigation.AllowPlannedWaypointUpdate(task,starting);}
+            catch (Exception error) when (!(error is OutOfMemoryException)) {hooks.telemetry?.NoteEventHookFault();}
             return allowed;
         }
         return true;
@@ -243,7 +261,15 @@ internal sealed class NativeBattlefieldHooks
     private static void AfterTakeoffExit((NativeBattlefieldHooks Hooks,NativeTakeoffObservation.Start Start)? __state)
     {if(__state is { } entry)TryOne(entry.Hooks,h=>{if(h.takeoffs?.After(entry.Start) is { } e)h.telemetry?.RecordAircraftTakeoff(e.Actor,e.Deck);});}
     private static void OnDestruction(object __instance,bool __0)
-    {if(__0)Try(h=>h.telemetry?.RecordDestruction(__instance));}
+    {
+        if(!__0||active.Count==0)return;
+        for(int i=0;i<active.Count;i++)
+        {
+            var hooks=active[i];
+            try {hooks.telemetry?.RecordDestruction(__instance);}
+            catch (Exception error) when (!(error is OutOfMemoryException)) {hooks.telemetry?.NoteEventHookFault();}
+        }
+    }
     private static void OnPopup(object __0,object __result)=>Try(h=>{
         var report=h.popup.ReadReport(__0);
         if (report==null) return;

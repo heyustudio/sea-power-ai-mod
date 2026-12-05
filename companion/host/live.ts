@@ -29,6 +29,7 @@ import type {Ownership} from '../shared/ownership.ts';
 import {commanderReportText,commanderReportTime,commanderPromptTextLimit,promptRequestId,type CommanderPromptRejection,type CommanderPromptScope} from './commander-traffic.ts';
 import {taskFeedColor,theaterColor} from '../shared/commander-colors.ts';
 import {replayMetadata,saveReplayMetadata,type ReplayMetadata} from './tacview-replay.ts';
+import {replayContextFromSnapshot} from './replay-files.ts';
 
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(developmentRoot(),'Sea Power'));
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
@@ -52,6 +53,7 @@ export class LiveSession extends EventEmitter{
   private readonly playerDirectory?:()=>string;
   private scenarioTitle='';
   private wire?:Awaited<ReturnType<typeof receiveBridge>>;private trace?:WriteStream;private traceGap=0;
+  private traceHasRawSnapshots=false;private traceContextSig='';private traceLatestTime?:number;private traceContextTime?:number;private traceEndTime?:number;
   private readonly traceWriters=new Map<WriteStream,string>();
   private readonly replayWrites=new Map<string,Promise<void>>();
   private pendingReplay?:ReplayMetadata;
@@ -418,6 +420,8 @@ export class LiveSession extends EventEmitter{
   }
   private readonly observeOpponent:boolean;
   allowCapture=()=>true;
+  saveSnapshots=()=>true;
+  recordDirectorEnabled=true;
   constructor(game:string,data:string,playerDirectory?:()=>string,discoveryRoot=join(game,'BepInEx/config/SeaPowerCompanion'),observeOpponent=false){super();this.game=game;this.root=discoveryRoot;this.data=data;this.playerDirectory=playerDirectory;this.observeOpponent=observeOpponent;}
   start(){if(this.timer)return;void this.scan();this.timer=setInterval(()=>void this.scan(),900);this.timer.unref();}
   async stopCapture(){
@@ -438,7 +442,15 @@ export class LiveSession extends EventEmitter{
     const flushed=this.trace?finished(this.trace,{cleanup:true}).catch(()=>{}):Promise.resolve();this.drop();
     if(finalize){this.disconnected('game_destroyed');this.finishRecording();}return Promise.all([flushed,...this.replayWrites.values()]).then(()=>{});}
   private setState(change:Partial<LiveState>){this.state={...this.state,...change};this.emit('state',this.state);}
-  private drop(){this.wire?.close();this.wire=undefined;this.promptScope=undefined;this.promptInFlight=undefined;this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;this.trace?.end();this.trace=undefined;this.traceGap=0;this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();this.wakeCommandWaiters();
+  private closeTrace(){
+    const out=this.trace;if(!out)return;
+    if(!this.traceHasRawSnapshots&&this.traceEndTime!==undefined&&this.traceEndTime!==this.traceContextTime){
+      this.traceContextTime=this.traceEndTime;
+      out.write(JSON.stringify({event:'replay_clock',simulation_s:this.traceEndTime})+'\n');
+    }
+    this.trace=undefined;this.traceGap=0;out.end();
+  }
+  private drop(){this.wire?.close();this.wire=undefined;this.promptScope=undefined;this.promptInFlight=undefined;this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;this.closeTrace();this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();this.wakeCommandWaiters();
     const offer=this.offerPath;this.offerPath=undefined;if(offer)return rm(offer,{force:true}).catch(()=>{});}
   private disconnected(error:string,change:Partial<LiveState>={}){
     this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined,commandRateLimit:undefined,reconnect:undefined,error,...change});
@@ -469,7 +481,22 @@ export class LiveSession extends EventEmitter{
     const task=this.referenceTail.then(read);this.referenceTail=task.then(()=>{this.referenceQueued--;});return task;
   }
   private record(row:Row,required=false){const out=this.trace;if(!out)return;if(out.writableNeedDrain&&!required){this.traceGap++;return;}
+    if(!this.saveSnapshots()&&row.event!=='replay_archive'&&row.event!=='replay_context'&&row.event!=='replay_clock'&&row.event!=='companion_session'&&row.event!=='companion_reattach'&&
+      this.traceLatestTime!==undefined&&this.traceLatestTime!==this.traceContextTime&&![row?.simulation_s,row?.feedback?.simulation_s,row?.context?.battlefield?.simulation_s].some(Number.isFinite)){
+      this.traceContextTime=this.traceLatestTime;
+      out.write(JSON.stringify({event:'replay_clock',simulation_s:this.traceLatestTime})+'\n');
+    }
     if(this.traceGap){out.write(JSON.stringify({event:'recording_gap',omitted:this.traceGap,simulation_s:row.simulation_s})+'\n');this.traceGap=0;}out.write(JSON.stringify(row)+'\n');}
+  private recordSnapshot(row:Row){
+    if(this.saveSnapshots()){this.traceHasRawSnapshots=true;this.record(row);return;}
+    if(Number.isFinite(row.simulation_s)){this.traceLatestTime=row.simulation_s;this.traceEndTime=Math.max(this.traceEndTime??0,row.simulation_s);}
+    const context=replayContextFromSnapshot(row);
+    const next=JSON.stringify(context);
+    if(next!==this.traceContextSig){
+      this.traceContextSig=next;this.traceContextTime=this.traceLatestTime;
+      this.record({event:'replay_context',simulation_s:this.traceLatestTime,...context},true);
+    }
+  }
   private persistReplay(id:string){
     const metadata=this.pendingReplay;if(!metadata)return;
     this.pendingReplay=undefined;
@@ -479,12 +506,13 @@ export class LiveSession extends EventEmitter{
     this.replayWrites.set(id,write);
   }
   private finishRecording(){
-    const session=this.recordingSession;this.recordingSession=undefined;this.recordingUnloaded=false;
+    const session=this.recordingSession,needsCompaction=this.traceHasRawSnapshots;this.recordingSession=undefined;this.recordingUnloaded=false;this.traceHasRawSnapshots=false;
+    this.journal?.cleanup();this.journal=undefined;
     if(!session)return;
     const writers=[...this.traceWriters].filter(([,id])=>id===session).map(([out])=>finished(out,{cleanup:true}));
-    this.emit('recording_ended',session,Promise.all([...writers,this.replayWrites.get(session)]).then(()=>true,()=>false));
+    this.emit('recording_ended',session,Promise.all([...writers,this.replayWrites.get(session)]).then(()=>true,()=>false),needsCompaction);
   }
-  recordDirector(detail:Row){if(this.snapshot)this.record({...detail,event:'cinematic_director',wall_ms:Date.now(),simulation_s:this.snapshot.simulation_s,snapshot_sequence:this.snapshot.snapshot_sequence,scene_generation:this.snapshot.scene_generation});}
+  recordDirector(detail:Row){if(this.recordDirectorEnabled&&this.snapshot)this.record({...detail,event:'cinematic_director',wall_ms:Date.now(),simulation_s:this.snapshot.simulation_s,snapshot_sequence:this.snapshot.snapshot_sequence,scene_generation:this.snapshot.scene_generation});}
   async reconnect(){
     if(this.state.reconnect!=='available')return false;
     const ticket=this.availableTicket;
@@ -616,11 +644,14 @@ export class LiveSession extends EventEmitter{
         // receipt rows between disk writes without allowing unbounded recording pressure.
         const out=createWriteStream(path,{flags:'a',mode:0o600,highWaterMark:1024*1024});this.trace=out;
         this.recordingSession=session;this.recordingUnloaded=false;
+        this.traceHasRawSnapshots=resumed;this.traceContextSig='';this.traceLatestTime=undefined;this.traceContextTime=undefined;this.traceEndTime=undefined;
         this.traceWriters.set(out,session);out.once('close',()=>this.traceWriters.delete(out));
         this.journal=new PendingOrders(dir,session);this.pendingRecovery=this.journal.uncertain();
         out.on('error',()=>{if(this.trace===out){this.trace=undefined;this.setState({error:'Recording unavailable; live view continues'});}});
+        const createdMs=Date.now();
+        if(!resumed&&!this.saveSnapshots())this.record({event:'replay_archive',created_ms:createdMs},true);
         this.record({terra_trace_format:1,event:resumed?'companion_reattach':'companion_session',title:this.scenarioTitle||this.state.title,description:this.state.description||undefined,briefing:this.state.briefing||undefined,
-           created_ms:resumed?undefined:Date.now(),recovery_destinations_recorded:true,
+           created_ms:resumed?undefined:createdMs,recovery_destinations_recorded:true,
           side:this.profile.controlled_side_id,control_role:this.opposing?'opponent':'player',native_settings:this.profile.native_settings,
           wire_session:row.session_id,command_rate_limit:this.commandRateLimit,uncertain_orders:this.pendingRecovery,simulation_s:row.simulation_s});
         this.persistReplay(session);
@@ -628,7 +659,7 @@ export class LiveSession extends EventEmitter{
         this.setState({session,error:undefined,reconnect:undefined,phase:row.simulation_rate===0?'paused':'live',side:this.profile.controlled_side_id});}
       for(const [key,req] of this.deckRequests){const unit=row.own_units.find((u:Row)=>u.actor_id===req.actor),entries=unit?.tactical_state?.flight_deck?.[req.list];
         if(!unit||(Array.isArray(entries)&&!entries.some((p:Row|string)=>(typeof p==='string'?p:p.launch_id)===req.id)))this.deckRequests.delete(key);}
-        this.contactHistory.observe(row);this.snapshot=row;this.record(row);this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};
+        this.contactHistory.observe(row);this.snapshot=row;this.recordSnapshot(row);this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};
        if(this.opposing&&!this.opponentBrief){
          const intro=row.mission_reports?.find((r:Row)=>r.kind==='briefing');
          const briefing=intro?.text_chunks?.join('').trim();
@@ -644,7 +675,7 @@ export class LiveSession extends EventEmitter{
        // The publisher can flush terminal receipts after invalidation and before closing the socket.
        if(this.invalidationReason==='game_destroyed')return;
        const missionEnded=this.invalidationReason==='scene_changed'||this.invalidationReason==='mission_unavailable';
-      this.trace?.end();this.trace=undefined;
+      this.closeTrace();
       if(this.opposing&&missionEnded)this.clearOpponent();
       this.disconnected(this.invalidationReason??'disconnected',this.opposing?{briefing:this.opponentBrief}:{});
       if(missionEnded)this.finishRecording();}

@@ -57,7 +57,13 @@ export async function readAcmi(blob: Blob): Promise<Recording> {
     }
     if(changed) {if(!history) tracks.set(id,history=[]);if(history.at(-1)?.time===time)history[history.length-1]=state;else history.push(state);}
   }
-  function chunk(b:Uint8Array,final=false){pending+=decoder.decode(b,{stream:!final});let i;while((i=pending.indexOf('\n'))!==-1){line(pending.slice(0,i));pending=pending.slice(i+1);}if(final && pending)line(pending);}
+  function chunk(b:Uint8Array,final=false){
+    pending+=decoder.decode(b,{stream:!final});
+    let pos=0,i:number;
+    while((i=pending.indexOf('\n',pos))!==-1){line(pending.slice(pos,i));pos=i+1;}
+    pending=pos?pending.slice(pos):pending;
+    if(final && pending){line(pending);pending='';}
+  }
   const prefix=new Uint8Array(await blob.slice(0,4).arrayBuffer());let feed=(b:Uint8Array,final:boolean)=>chunk(b,final);
   if(prefix[0]===31 && prefix[1]===139){const z=new Gunzip(chunk);feed=(b,f)=>z.push(b,f);}
   else if(prefix[0]===80&&prefix[1]===75){let found=false;const z=new Unzip(file=>{if(!found&&/\.acmi$/i.test(file.name)){found=true;file.ondata=(err,b,f)=>{if(err)throw err;chunk(b,f);};file.start();}});z.register(UnzipInflate);feed=(b,f)=>z.push(b,f);}
@@ -68,7 +74,11 @@ export async function readAcmi(blob: Blob): Promise<Recording> {
 }
 export function acmiPlot(recording:Recording,time:number):Plot[]{
   const out:Plot[]=[];if(time<recording.start||time>recording.end)return out;
-  for(const [id,rows] of recording.tracks){const s=at(rows,time);if(!s||s.deleted||s.lon===undefined||s.lat===undefined)continue;
+  for(const [id,rows] of recording.tracks){
+    if(!rows.length||rows[0].time>time)continue;
+    const last=rows[rows.length-1];
+    if(last.deleted&&last.time<=time)continue;
+    const s=at(rows,time);if(!s||s.deleted||s.lon===undefined||s.lat===undefined)continue;
     const domain=recorderDomain(s.type),dot=domain==='unknown';
     if(dot&&time-(s.spawnedAt??s.time)>=unknownTrackLifetimeS)continue;
     const affiliation=({blue:'friendly',red:'hostile',green:'neutral'} as const)[s.color?.toLowerCase() as 'blue'|'red'|'green']??'unknown';

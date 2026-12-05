@@ -1,4 +1,4 @@
-import {createMemo,For,Show} from 'solid-js';
+import {createMemo,Index,Show} from 'solid-js';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {Cancel01Icon} from '@hugeicons/core-free-icons';
 import {symbolLabel} from '../shared/ntds.ts';
@@ -28,15 +28,15 @@ function InventoryDetails(props:{inventory:UnitInventory}){
   return <details class="track-inventory crt-screen"><summary>Weapons &amp; flight deck</summary>
     <Show when={props.inventory.weapons}>{weapons=><section>
       <h3>Reported weapons</h3>
-      <Show when={weapons().length} fallback={<small>No supported weapons reported.</small>}><ul><For each={weapons()}>{w=><li>{w.label}<span>{[w.rounds==null?'Count unknown':`${w.rounds} rounds`,w.rangeNmi!=null?`${formatNumber.format(w.rangeNmi)} nmi`:undefined].filter(Boolean).join(' · ')}</span></li>}</For></ul></Show>
+      <Show when={weapons().length} fallback={<small>No supported weapons reported.</small>}><ul><Index each={weapons()}>{w=><li>{w().label}<span>{[w().rounds==null?'Count unknown':`${w().rounds} rounds`,w().rangeNmi!=null?`${formatNumber.format(w().rangeNmi!)} nmi`:undefined].filter(Boolean).join(' · ')}</span></li>}</Index></ul></Show>
     </section>}</Show>
     <Show when={props.inventory.aircraft}>{aircraft=><section>
       <h3>Aircraft inventory</h3>
-      <Show when={aircraft().length} fallback={<small>No aircraft reported.</small>}><ul><For each={aircraft()}>{a=><li><div>{a.name}<Show when={a.loadouts.length}><small>{a.loadouts.join(', ')}</small></Show></div><span>×{a.count}</span></li>}</For></ul></Show>
+      <Show when={aircraft().length} fallback={<small>No aircraft reported.</small>}><ul><Index each={aircraft()}>{a=><li><div>{a().name}<Show when={a().loadouts.length}><small>{a().loadouts.join(', ')}</small></Show></div><span>×{a().count}</span></li>}</Index></ul></Show>
     </section>}</Show>
     <Show when={props.inventory.deck}>{deck=><section>
       <h3>Flight deck</h3><small>{deck().pending} pending · {deck().launchTasks} launch tasks{deck().recovering?' · Recovery in progress':''}</small>
-      <ul><For each={deck().groups}>{g=><li><div>{g.name}<small>{[g.loadout,humanize(g.phase)].filter(Boolean).join(' · ')}</small></div><span>×{g.count}</span></li>}</For></ul>
+      <ul><Index each={deck().groups}>{g=><li><div>{g().name}<small>{[g().loadout,humanize(g().phase)].filter(Boolean).join(' · ')}</small></div><span>×{g().count}</span></li>}</Index></ul>
     </section>}</Show>
   </details>;
 }
@@ -201,10 +201,10 @@ export function TrackCard(props:{
     <FactList rows={facts()} onSelect={props.onSelect}/>
     <Show when={engagements().length}><section class="track-section crt-screen" aria-label="Active engagements">
       <h3>Active engagements</h3>
-      <ul class="track-compact-list"><For each={engagements()}>{e=><li>
-        <button type="button" class="fact-link" onClick={()=>props.onSelect(e.trackId)}>{e.label}</button>
-        <span>{e.phases.map(p=>phaseLabels[p]??humanize(p)).join(' · ')}</span>
-      </li>}</For></ul>
+      <ul class="track-compact-list"><Index each={engagements()}>{e=><li>
+        <button type="button" class="fact-link" onClick={()=>props.onSelect(e().trackId)}>{e().label}</button>
+        <span>{e().phases.map(p=>phaseLabels[p]??humanize(p)).join(' · ')}</span>
+      </li>}</Index></ul>
     </section></Show>
     <Show when={routeWaypoints().length}><section class="track-section crt-screen" aria-label="Unit route">
       <h3>{routeWaypoints().every(w=>w.kind==='rtb')?'Return to base':`Route · ${routeWaypoints().length} ${routeWaypoints().length===1?'waypoint':'waypoints'}${t().routeLoop?' (loop)':''}`}</h3>
@@ -212,12 +212,12 @@ export function TrackCard(props:{
     </section></Show>
     <Show when={detections().length}><section class="track-section crt-screen" aria-label="Contact detections">
       <h3>Detected by</h3>
-      <ul class="track-compact-list"><For each={detections()}>{d=><li>
-        <Show when={d.observerActorId} fallback={<span>{d.observerLabel??'Own force'}</span>}>
-          <button type="button" class="fact-link" onClick={()=>props.onSelect(d.observerActorId!)}>{d.observerLabel??d.observerActorId}</button>
+      <ul class="track-compact-list"><Index each={detections()}>{d=><li>
+        <Show when={d().observerActorId} fallback={<span>{d().observerLabel??'Own force'}</span>}>
+          <button type="button" class="fact-link" onClick={()=>props.onSelect(d().observerActorId!)}>{d().observerLabel??d().observerActorId}</button>
         </Show>
-        <span>{d.sensorLabel}</span>
-      </li>}</For></ul>
+        <span>{d().sensorLabel}</span>
+      </li>}</Index></ul>
     </section></Show>
     <Show when={props.inventory}>{inventory=><InventoryDetails inventory={inventory()}/>}</Show>
   </section>;

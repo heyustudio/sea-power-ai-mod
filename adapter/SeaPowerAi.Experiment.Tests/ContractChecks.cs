@@ -159,6 +159,11 @@ public static class ContractChecks
             OwnUnits=new[] {new OwnUnitObservation {ActorId="own-1",Kind=UnitKind.Submarine,MovementOwner=MovementOwner.NativeProsecution}},
             Contacts=new[] {new ContactObservation {TrackId="track-1",AgeSimulationSeconds=3,LocationKind=ContactLocationKind.BearingOnly,BearingDegrees=90,BearingFromActorId="own-1"}} };
         Check(ContractValidation.Observation(Read<ObservationEnvelope>(Write(observation)),true)==null,"side-knowledge bearing-only observation round trip");
+        using (var validated=new MemoryStream())
+        {
+            ContractJson.WriteValidated(validated,observation);
+            Check(Encoding.UTF8.GetString(validated.ToArray())==Write(observation),"WriteValidated matches Write byte-for-byte");
+        }
         var receivingUnit=observation.OwnUnits[0];var jammerTrack=observation.Contacts[0];
         receivingUnit.Position=new GeoPoint();
         receivingUnit.ElectronicWarfare=new ElectronicWarfareObservation{Jammed=true,JamBearingsTrueDegrees=new[]{0.0,290.0},JamBearingsObservedSimulationSeconds=29};

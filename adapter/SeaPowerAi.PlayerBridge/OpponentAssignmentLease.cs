@@ -18,6 +18,7 @@ internal sealed class OpponentAssignmentLease
 {
     private readonly Harmony harmony=new Harmony("SeaPowerAi.PlayerBridge.OpponentAssignment");
     private static readonly OpponentNativeAiBoundary Boundary=new();
+    private static readonly HashSet<Type> BlockedStateTypes=new();
     [ThreadStatic] private static ObjectBase? activeStateMachineOwner;
     private bool installed;
 
@@ -82,6 +83,12 @@ internal sealed class OpponentAssignmentLease
             PatchPrefix(typeof(ObjectBase),"get_AllowCombatSpeedControl",nameof(MatchPlayerCombatSpeedControl));
 
             // 5. Opponent-only Submarine and Vessel state-machine transition filtering
+            if (BlockedStateTypes.Count==0)
+            {
+                var gameAssembly=typeof(Submarine).Assembly;
+                foreach (var name in OpponentNativeAiBoundary.OpponentOnlyStateNames)
+                    if (gameAssembly.GetType(name,false) is Type stateType) BlockedStateTypes.Add(stateType);
+            }
             harmony.Patch(AccessTools.DeclaredMethod(typeof(Submarine),"OnFixedUpdate")
                 ?? throw new MissingMethodException(typeof(Submarine).FullName,"OnFixedUpdate"),
                 prefix:new HarmonyMethod(typeof(OpponentAssignmentLease),nameof(EnterUnitFixedUpdate)),
@@ -157,11 +164,18 @@ internal sealed class OpponentAssignmentLease
         ref StateMachine.Transition? __result)
     {
         if (activeStateMachineOwner==null || !Suppressed(activeStateMachineOwner)) return true;
-        __result=OpponentNativeAiBoundary.SelectAllowedTransition(
-            ____anyTransitions,
-            ____currentTransitions,
-            static t=>t.To?.GetType().FullName,
-            static t=>t.Condition());
+        __result=BlockedStateTypes.Count>0
+            ? OpponentNativeAiBoundary.SelectAllowedTransition(
+                ____anyTransitions,
+                ____currentTransitions,
+                BlockedStateTypes,
+                static t=>t.To?.GetType(),
+                static t=>t.Condition())
+            : OpponentNativeAiBoundary.SelectAllowedTransition(
+                ____anyTransitions,
+                ____currentTransitions,
+                static t=>t.To?.GetType().FullName,
+                static t=>t.Condition());
         return false;
     }
 

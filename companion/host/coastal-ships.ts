@@ -82,7 +82,7 @@ export class CoastalShips {
       let fix=this.fixes.get(id);
       if(!fix||distanceNmi(fix.point,point)>fix.reuseNmi){
         const distance=this.distance(point);
-        fix={point,near:distance<=coastBandNmi,reuseNmi:Math.min(5,Math.abs(distance-coastBandNmi)/2)};
+        fix={point,near:distance<=coastBandNmi,reuseNmi:Math.max(0.25,Math.min(5,Math.abs(distance-coastBandNmi)/2))};
         this.fixes.set(id,fix);
       }
       if(fix.near)ids.push(id);

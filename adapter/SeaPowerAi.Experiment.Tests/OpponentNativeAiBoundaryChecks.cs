@@ -93,6 +93,13 @@ internal static class OpponentNativeAiBoundaryChecks
         };
         var chosen=OpponentNativeAiBoundary.SelectAllowedTransition(anyTransitions,currentTransitions,t=>t.To.GetType().FullName,t=>t.Condition());
         Check(chosen?.To is SubmarineStates.AvoidingCollision,"opponent-only transitions must be skipped while preserving AvoidingCollision");
+        var blockedTypes=new HashSet<Type>
+        {
+            typeof(SubmarineStates.TorpedoEvasion),typeof(SubmarineStates.GoingToPeriscopeDepth),
+            typeof(SubmarineStates.Sprint),typeof(SubmarineStates.ClearBafflesTurningBack),typeof(VesselStates.BuildContactSolution),
+        };
+        var fastChosen=OpponentNativeAiBoundary.SelectAllowedTransition(anyTransitions,currentTransitions,blockedTypes,t=>t.To.GetType(),t=>t.Condition());
+        Check(fastChosen?.To is SubmarineStates.AvoidingCollision,"Type-set transition filter matches FullName filter");
 
         // When only opponent-only transitions match, returns null.
         var onlyOpponent=new List<StubTransition>
