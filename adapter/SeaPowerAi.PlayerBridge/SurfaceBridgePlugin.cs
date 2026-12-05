@@ -24,7 +24,7 @@ namespace SeaPowerAi.PlayerBridge;
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     // Keep in sync with companion/host/live.ts when changing the live bridge contract.
-    private const string CompanionBridgeRevision="companion-33";
+    private const string CompanionBridgeRevision="companion-34";
     private readonly Stopwatch lifetime=new Stopwatch();
     private readonly ManualResetEvent gameClosing=new ManualResetEvent(false);
     private readonly ManualResetEvent captureRequested=new ManualResetEvent(false);
@@ -50,6 +50,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private bool CaptureEnabled=>!inEncyclopedia&&(workshopMenu?.Enabled??true);
     private NativeAirOperations? airOperations;
     private CommanderTraffic? commanderTraffic;
+    private PlayerUnitControlMenu? playerControlMenu;
     private readonly Channel player=new Channel(),opponent=new Channel(true);
     private ConfigEntry<KeyboardShortcut>? cinemaShortcut;
     private enum Attach { Stop, Automatic, ManualRead, ManualEncoding, NextMission }
@@ -59,9 +60,10 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public readonly bool Opposing;
         public readonly CompanionMatchIdentity Identity=new CompanionMatchIdentity();
         public readonly CaptureReattachBudget Reattach=new CaptureReattachBudget();
+        public readonly PlayerUnitControl? PlayerControl;
         public volatile Link? Active;
         public int PreviousMissionUnloads;
-        public Channel(bool opposing=false){Opposing=opposing;}
+        public Channel(bool opposing=false){Opposing=opposing;if(!opposing)PlayerControl=new PlayerUnitControl();}
     }
 
     // One authenticated link and broker per taskforce. Unity owns native state.
@@ -75,6 +77,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public NativeRadioIdentification? Radio;
         public NativePlatformControls? Controls;
         public NativeBattlefieldHooks? Hooks;
+        public PlayerUnitControl? PlayerControl;
+        public Action<string,string>? RecordDeckLaunchAircraft;
         public NativeJammingObservation? Jamming;
         public OpponentAssignmentLease? OpponentLease;
         public CinemaCamera? Cinema;
@@ -180,6 +184,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         if(menu!=null){
             commanderTraffic??=new CommanderTraffic(Logger,QueueCommanderPrompt);
             commanderTraffic.SetEnabled(CaptureEnabled);
+            if(playerControlMenu==null){playerControlMenu=new PlayerUnitControlMenu(ActivePlayerUnitControl,Logger);playerControlMenu.Start();}
         }
         if(menu!=null && CaptureEnabled && airOperations==null){airOperations=new NativeAirOperations();airOperations.Start(ControlsAirOperations);}
         var playerLink=player.Active;
@@ -209,6 +214,11 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             scenario?.Tick(menu,opposingLink is {Drained:false,StopReason:null,WorkerStopReason:null,NextTick:>0});
     }
     private static Link? TrafficLink(Link? link)=>link is {Drained:false,StopRequested:false,StopReason:null,WorkerStopReason:null}?link:null;
+    private PlayerUnitControlMenu.ActiveState? ActivePlayerUnitControl()
+    {
+        if (!CaptureEnabled || TrafficLink(player.Active) is not {Selected:true,PlayerMode:true,PlayerControl:{} control} link) return null;
+        return new PlayerUnitControlMenu.ActiveState(link.Source,control,()=>{link.PublishedPause=false;link.NextTick=0;});
+    }
     private bool QueueCommanderPrompt(CommanderPrompt prompt)=>CaptureEnabled&&
         TrafficLink(player.Active) is {PlayerMode:true,PromptScope:{} scope} link&&scope.Matches(prompt)&&
         Interlocked.CompareExchange(ref link.PromptToSend,prompt,null)==null;
@@ -338,7 +348,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                     link.Jamming?.Project(capture.Observation!);
                     executor.ProjectCourseTerrain(capture.Observation!,capture.CapturedWallMilliseconds,coastalShips);
                     link.LastProjectedCoastalShips=coastalShips;
-                    link.Controls?.Companion?.Project(capture.Observation!,executor);
+                    link.Controls?.Companion?.Project(capture.Observation!,executor,link.RecordDeckLaunchAircraft);
+                    link.PlayerControl?.Observe(capture.Observation!);
                     if(link.Reference!=null&&!link.RangeProjectionFailed){
                         try{link.Reference.ProjectRanges(capture.Observation!,reader.ReferenceRevision);}
                         catch(Exception e) when(!(e is OutOfMemoryException)){
@@ -383,7 +394,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     }
     private void BeforeMissionUnload(){commanderTraffic?.Reset();foreach(var channel in new[]{player,opponent})if(channel.Active is {Drained:false} link)StopMain(link,"scene_changed");}
     private void AfterMissionUnload(){
-        player.Identity.Invalidate();opponent.Identity.Invalidate();missionUnloads++;
+        player.Identity.Invalidate();opponent.Identity.Invalidate();player.PlayerControl?.Clear();missionUnloads++;
         if(workshopMenu is {} ui){
             ui.InMission=false;ui.MissionPath=null;ui.Refresh();
             if(ui.Enabled||workshopHost!.State!=null)workshopHost!.Send(new{action="unload"});
@@ -423,6 +434,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             foreach(var channel in new[]{player,opponent})if(channel.Active is {Drained:false} link){StopMain(link,"game_destroyed");DrainStopping(link,force:true);}
             NativeBattlefieldHooks.UnpatchAll();
             NativeJammingObservation.UnpatchAll();
+            PlayerUnitControlMenu.Stop();
             workshopHost?.Dispose();
             CleanupOwnDiscoveryDirectory();
         }
@@ -646,7 +658,12 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                  companionRoot==null&&Environment.GetEnvironmentVariable("SPAI_SURFACE_DISMISS_MISSION_POPUPS")=="yes",companionRoot!=null?new NativeLandingObservation(game,link.Source):null,
                   companionRoot!=null?new NativeTakeoffObservation(game,link.Source):null,opposing:channel.Opposing,openings:preview?.Openings);
             if(channel.Opposing)link.OpponentLease=new OpponentAssignmentLease();
-            link.Broker=new SurfaceCommandBroker(link.Navigation,link.Engagement,link.Radio,link.Controls);
+            if(!channel.Opposing&&companionRoot!=null&&channel.PlayerControl is {} control){
+                control.ResetLinkSequence();
+                link.PlayerControl=control;
+                link.RecordDeckLaunchAircraft=control.RecordDeckLaunchAircraft;
+            }
+            link.Broker=new SurfaceCommandBroker(link.Navigation,link.Engagement,link.Radio,link.Controls,link.PlayerControl);
             if(companionRoot!=null)
                 try {link.Reference=new NativeReferenceBook(game);}
                 catch(MissingMemberException) {Logger.LogWarning("resolved_reference_bindings_unavailable");}

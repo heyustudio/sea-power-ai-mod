@@ -169,7 +169,7 @@ public sealed class NativeFlightDeckQueue
         return false;
     }
 
-    public FlightDeckStatus? Observe(object deck,long scene,string actorId,Func<object,string?>? recoverableActorId=null)
+    public FlightDeckStatus? Observe(object deck,long scene,string actorId,Func<object,string?>? recoverableActorId=null,Action<string,string>? onLaunchingAircraft=null)
     {
         if (Queue(deck) is not IList queue || tasksToRemove.Read(deck) is not IList removing) return null;
         var result=new FlightDeckStatus {LandingInProgress=(bool)landing.Read(deck)!};
@@ -195,9 +195,12 @@ public sealed class NativeFlightDeckQueue
             else if (launchType.IsInstanceOfType(task))
             {
                 result.LaunchTaskCount++;
-                if(recoverableActorId!=null && recoverable.Count<64 && taskVehicle.Read(task) is object aircraft &&
-                    CanRecoverLaunch(deck,queue,aircraft) && recoverableActorId(aircraft) is string id && !recoverable.Contains(id))
-                    recoverable.Add(id);
+                if(recoverableActorId!=null && taskVehicle.Read(task) is object aircraft && recoverableActorId(aircraft) is string id)
+                {
+                    onLaunchingAircraft?.Invoke(actorId,id);
+                    if(recoverable.Count<64 && CanRecoverLaunch(deck,queue,aircraft) && !recoverable.Contains(id))
+                        recoverable.Add(id);
+                }
             }
         }
         result.PendingCount=pendingCount;result.PendingGroups=groups.ToArray();

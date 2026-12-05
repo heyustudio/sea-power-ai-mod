@@ -108,6 +108,22 @@ public static class NativeBindingProbe
                 if(prop==null || prop.PropertyType!=typeof(bool) || prop.GetSetMethod(true)==null)
                     throw new MissingMemberException(typeName,"Selected(bool)");
             }
+            phase="player_unit_control_menu_hooks";
+            var objVm=game.GetType("SeapowerUI.ViewModels.ObjectBaseViewModel",true)!;
+            if(objVm.GetMethod("GetContextMenuItems",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)==null)
+                throw new MissingMethodException("ObjectBaseViewModel","GetContextMenuItems");
+            if(objVm.GetField("_objectBase",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public)?.FieldType!=game.GetType("SeaPower.ObjectBase",true))
+                throw new MissingFieldException("ObjectBaseViewModel","_objectBase");
+            var formType=game.GetType("SeaPower.UnitFormation",true)!;
+            if(formType.GetMethod("GetContextMenuItems",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)==null)
+                throw new MissingMethodException("UnitFormation","GetContextMenuItems");
+            if(formType.GetProperty("Stations",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)==null)
+                throw new MissingMemberException("UnitFormation","Stations");
+            if(game.GetType("SeaPower.Station",true)!.GetProperty("UnitObject",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)?.PropertyType!=game.GetType("SeaPower.ObjectBase",true))
+                throw new MissingMemberException("Station","UnitObject");
+            var menuItem=game.GetType("SeapowerUI.ViewModels.ContextMenuItem",true)!;
+            if(menuItem.GetProperty("IsCheckable",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public)?.GetSetMethod(false)==null)
+                throw new MissingMemberException("ContextMenuItem","IsCheckable");
             phase="resolved_reference_metadata";_=new NativeReferenceBook(game);
             phase="radio_identification_constructor";_=new NativeRadioIdentification(game,source);
             Console.WriteLine("native_metadata_bindings_ok; no_capture_tasks_or_unity_methods_invoked");return 0;
