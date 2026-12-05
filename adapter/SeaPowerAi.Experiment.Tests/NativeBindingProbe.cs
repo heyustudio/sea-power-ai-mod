@@ -65,9 +65,38 @@ public static class NativeBindingProbe
                 surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode,companionIdentity:new CompanionMatchIdentity(),opposing:true);
             _=new NativeSurfaceNavigation(game,opposing,requireExplicitSelection:true);
             foreach(var (type,method) in new[]{("Trigger","TryActionTrigger"),("RichMissionMessages","FormatPopupMessageText"),
-                 ("Taskforce","CheckAI"),("UnitFormation","CheckAI"),("AI","HandleCarrierFunctions")})
+                 ("Taskforce","CheckAI"),("Taskforce","CheckAlertState"),("Taskforce","RaiseAlert"),("Taskforce","CancelAlert"),
+                 ("UnitFormation","CheckAI"),("UnitFormation","CheckForRadarScan"),("UnitFormation","RaiseAlert"),
+                 ("AI","HandleCarrierFunctions"),("AI","UpdateJammerPositioning"),("AI","CheckRetreatAfterWeaponsExpended"),
+                 ("AI","KeepTowedArrayStreamed"),("AI","CheckForRaiseAlert"),("AI","CancelAlert"),
+                 ("AI","UpdateAutoCruiseMissileTargets"),("AI","UpdateDefensiveMissileTargets"),("AI","UpdateTaskforceCuedMissileTargets"),
+                 ("AI","FireSubmarineMissileVolley"),("AI","FireTaskforceCuedMissiles"),
+                 ("Submarine","HoldCuedFiringConnection"),("Submarine","OnFixedUpdate"),("Vessel","OnFixedUpdate"),
+                 ("StateMachine","getTransition"),("TorpedoWireController","get_CanControl"),
+                 ("SensorUtils","CheckForLikelyHostile"),("Aircraft","get_CanUseAIStates"),("ObjectBase","get_AllowCombatSpeedControl")})
                 _=game.GetType("SeaPower."+type,true)!.GetMethod(method,BindingFlags.DeclaredOnly|BindingFlags.Static|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)
                     ?? throw new MissingMethodException(type,method);
+            foreach(var (type,field) in new[]{
+                 ("AI","_baseObject"),("AI","_onAlert"),("AI","_turnOffAirSearchRadarsTime"),("AI","_turnOffSurfaceSearchRadarsTime"),
+                 ("AI","_objectToAttack"),("AI","_objectToClassify"),("AI","_objectToIdentify"),("AI","_objectToReacquire"),
+                 ("AI","_autoSelectedMissileTargets"),("AI","_defensiveMissileTargets"),("AI","_taskforceCuedMissileTargets"),
+                 ("TorpedoWireController","_submarine"),("ObjectBase","_speedSetByPlayer"),("ObjectBase","_ai"),("BaseSystem","_baseObject"),
+                 ("StateMachine","_anyTransitions"),("StateMachine","_currentTransitions"),
+                 ("Submarine","state_default"),("Submarine","_clearDatumUntil"),("Submarine","_pendingClearDatum"),
+                 ("Vessel","state_default"),("Taskforce","_isOnAlert"),("Taskforce","_taskforceUnits"),("Taskforce","Formations"),
+                 ("UnitFormation","_taskforce"),("UnitFormation","_isOnAlert")})
+                _=game.GetType("SeaPower."+type,true)!.GetField(field,BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)
+                    ?? throw new MissingFieldException(type,field);
+            var smType=game.GetType("SeaPower.StateMachine",true)!;
+            if(smType.GetProperty("CurrentState",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)==null)
+                throw new MissingMemberException("StateMachine","CurrentState");
+            if(Array.Find(smType.GetMethods(BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic),
+                m=>m.Name=="setState" && m.GetParameters().Length==1)==null)
+                throw new MissingMethodException("StateMachine","setState(IState)");
+            var courseProp=game.GetType("SeaPower.ObjectBase",true)!.GetProperty("CourseCommand",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)
+                ?? throw new MissingMemberException("ObjectBase","CourseCommand");
+            if(courseProp.PropertyType.GetProperty("Value",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)?.CanWrite!=true)
+                throw new MissingMemberException("ObjectBase.CourseCommand","Value");
             var launch=game.GetType("SeaPower.FlightDeck",true)!.GetMethod("launchVehicle",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,
                 null,new[]{game.GetType("SeaPower.Elevator",true)!,typeof(int),typeof(int),typeof(int),typeof(int),
                     game.GetType("SeaPower.UnitFormation",true)!.MakeByRefType(),typeof(bool),game.GetType("SeaPower.LaunchTaskParameters",true)!},null);

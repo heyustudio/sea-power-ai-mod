@@ -159,6 +159,10 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   }
   const reviewInterval=(role:Role)=>resolveProfile(settings,role).reviewIntervalSeconds;
   const rosterInterval=(groups:Assignment[])=>groups.reduce((min,g)=>Math.min(min,reviewInterval(assignmentRole(g))),settings.theater.reviewIntervalSeconds);
+  const hasOperationalUnits=(s:Row,group:Assignment)=>group.actors.some(actorId=>{
+    const unit=s.own_units.find((u:Row)=>u.actor_id===actorId);
+    return unit!==undefined&&unit.tactical_state?.damage_state!=='destroyed';
+  });
   const clock=new ReviewClock(live.opposing?0.5:0),inFlight=new Map<ConversationId,number>(),missionEvents=new MissionEvents(),eventCursors=new Map<ConversationId,number>();let stopped=false,dispatching=false;
   let playRun=withCancel(ctx),quiescing:Promise<void>|undefined,pauseFailed=false;
   const admitting=new Set<Promise<unknown>>();
@@ -573,8 +577,11 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
             await deliver(c,w.name,`Recovery review\n${JSON.stringify({reason:'model_request_interrupted',...facts,...update.packet})}`,
               `recover-${api.taskId}`,'Recovery',w.epoch,{recover:true,triggers,placed:()=>{
                 if(!active())return;update.placed();eventCursors.set(id,latest);
-                if(clock.generation===generation)
-                  clock.schedule(id,wallSeconds(),reviewInterval(roleFor(id)),s.simulation_s,rosterInterval(all),all.length+1);
+                if(clock.generation===generation){
+                  const operational=all.filter(g=>hasOperationalUnits(s,g));
+                  if(id===root.id||operational.some(g=>g.id===id))
+                    clock.schedule(id,wallSeconds(),reviewInterval(roleFor(id)),s.simulation_s,rosterInterval(operational),operational.length+1);
+                }
               }});
             return true;
           },w.epoch);
@@ -625,18 +632,28 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const g=change.target;
       if(g&&change.first)conversationRoles.set(g.id,assignmentRole(g));
       if(change.rosterChanged)syncHandoffs(change.before,change.after);
-      if(!g||!change.first||!playing(epoch))return {...change,opening:undefined};
-      const s=fresh(),report=prepareReport(g.id,s,change.after),latest=missionEvents.cursor,generation=clock.generation;
-      const interval=reviewInterval(assignmentRole(g));
+      if(!g||!playing(epoch))return {...change,opening:undefined};
+      const s=fresh(),interval=reviewInterval(assignmentRole(g)),generation=clock.generation;
+      const scheduleAfter=()=>{
+        if(!playing(epoch)||clock.generation!==generation)return;
+        const operational=change.after.filter(x=>hasOperationalUnits(s,x));
+        if(operational.some(x=>x.id===g.id))
+          clock.schedule(g.id,wallSeconds(),interval,s.simulation_s,rosterInterval(operational),operational.length+1);
+      };
+      if(!change.first){
+        if(!change.rosterChanged||clock.has(g.id)||!hasOperationalUnits(s,g))return {...change,opening:undefined};
+        return {...change,opening:{packet:undefined,placed:scheduleAfter}};
+      }
+      const report=prepareReport(g.id,s,change.after),latest=missionEvents.cursor;
       return {...change,opening:{packet:report.packet,placed:()=>{
         if(!playing(epoch))return;
         report.placed();eventCursors.set(g.id,latest);
-        if(clock.generation===generation)clock.schedule(g.id,wallSeconds(),interval,s.simulation_s,rosterInterval(change.after),change.after.length+1);
+        scheduleAfter();
       }}};
     },epoch);
     const groupRole=target?assignmentRole(target):prevRole;
     const r={name:args.name,...(groupRole?{role:groupRole}:{}),actors:target?.actors??[],order:target?.order,active:!!target,changed:rosterChanged||orderChanged};record('agent_tool','assign_task_group',r);
-    if(target&&r.changed)await notify(target,JSON.stringify({from:'Theater',assignment:{name:target.name,...(opening?{role:assignmentRole(target)}:{}),
+    if(target&&r.changed)await notify(target,JSON.stringify({from:'Theater',assignment:{name:target.name,...(opening?.packet?{role:assignmentRole(target)}:{}),
       ...(rosterChanged?{actors:target.actors}:{}),...(orderChanged?{order:target.order}:{})},...opening?.packet}),`assign-${api.taskId}`,epoch,opening?.placed,orderChanged?target.order:undefined);
     await Promise.all(after.filter(g=>g.id!==target?.id&&g.actors.length!==before.find(b=>b.id===g.id)?.actors.length).map(g=>notify(g,JSON.stringify({from:'Theater',assignment:{name:g.name,actors:g.actors}}),`transfer-${api.taskId}-${g.id}`,epoch)));
     return result(r);
@@ -747,10 +764,12 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           if(ownerView===live.owners)return false;
           tickAgain=true;return true;
         };
-        const now=wallSeconds(),activeCount=roster.length+1,baseReviewInterval=rosterInterval(roster),generation=clock.generation;
+        const operationalRoster=roster.filter(g=>hasOperationalUnits(snap,g));
+        const now=wallSeconds(),activeCount=operationalRoster.length+1,baseReviewInterval=rosterInterval(operationalRoster),generation=clock.generation;
         let routineWinner:ConversationId|undefined,earliestDue=Infinity;
         for(const group of [undefined,...roster]){
           const id=group?.id??root.id,isTheater=!group;
+          if(!isTheater&&!hasOperationalUnits(snap,group)){pausedOrders.delete(id);clock.forget(id);continue;}
           if(queuedWarnings.has(id)||inFlight.has(id)||(isTheater&&snap.simulation_s<theaterOpeningSimS))continue;
           const interval=reviewInterval(isTheater?'theater':assignmentRole(group));
           const pausedResume=pausedOrders.has(id);
@@ -772,7 +791,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           // Keep one event batch for the next available Lite turn; operator messages steer independently.
           if(lite&&warningsOnly)continue;
           if(warningsOnly&&!triggers.some(isThreatWarning))continue;
-          const routine=!warningsOnly&&id===routineWinner&&clock.generation===generation&&(pausedOrders.has(id)||clock.due(id,wallSeconds(),s.simulation_s,interval));
+          const operational=isTheater||hasOperationalUnits(s,group);
+          const routine=operational&&!warningsOnly&&id===routineWinner&&clock.generation===generation&&(pausedOrders.has(id)||clock.due(id,wallSeconds(),s.simulation_s,interval));
           if(lite&&!routine&&wallSeconds()<nextLiteNotice)continue;
           if(!triggers.length&&!routine&&!gap){if(!deferred.length)eventCursors.set(id,latest);continue;}
           if(isTheater&&!routine&&!gap&&!missionEvents.theaterDigest.shouldWake(triggers))continue;
@@ -807,7 +827,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
                 eventCursors.set(id,latest);
                 const placedAt=wallSeconds();
                 if(lite)nextLiteNotice=placedAt+5;
-                if(includeReport&&clock.generation===generation)clock.schedule(id,placedAt,interval,s.simulation_s,baseReviewInterval,activeCount);
+                if(operational&&includeReport&&clock.generation===generation)clock.schedule(id,placedAt,interval,s.simulation_s,baseReviewInterval,activeCount);
               }});
             if(!playing(epoch))break;
             if(routine&&clock.generation===generation&&(receipt.placement==='placed'||receipt.placement==='queued'))

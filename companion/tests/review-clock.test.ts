@@ -145,3 +145,66 @@ test('orders rejected while simulation is paused report the pause clearly and wa
     emit(32,1);await resumedTurn;
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
+
+test('task groups with zero operational units skip scheduled reviews while keeping event notices and resuming on reassignment',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-empty-group-')),session='empty-group';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Empty group fixture',briefing:'',description:'',session};
+  let ownUnits:Row[]=[{actor_id:'A'},{actor_id:'B'},{actor_id:'C'}];
+  const advance=(t:number,battlefield_events:Row[]=[])=>{
+    live.snapshot={session_id:'link',scene_generation:1,simulation_s:t,simulation_rate:1,snapshot_sequence:t,contacts:[],own_units:ownUnits,battlefield_events};
+    live.emit('snapshot',live.snapshot);
+  };advance(10);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  let theaterStep=0;
+  let reassignC=false;
+  fake.setResponses(Array.from({length:25},()=>(_,__,___,model)=>{
+    if(model.id===defaults.theater.model){
+      if(theaterStep===0){theaterStep++;return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'Alpha',role:'strike',actors:['A'],order:'Strike.'}),{stopReason:'toolUse'});}
+      if(theaterStep===1){theaterStep++;return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'Bravo',role:'fleet',actors:['B'],order:'Screen.'}),{stopReason:'toolUse'});}
+      if(reassignC){reassignC=false;return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'Alpha',actors:['C'],order:'Strike with C.'}),{stopReason:'toolUse'});}
+    }
+    return fauxAssistantMessage('Checked.');
+  }));
+  const nextReply=(thread:string)=>new Promise<void>((ok,fail)=>{
+    const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`No reply from ${thread}`));},4000);
+    function listen(l:ChatLine){if(l.thread===thread&&l.event==='agent_reply'){clearTimeout(timer);live.off('chat',listen);ok();}}live.on('chat',listen);
+  });
+  const settings={...defaults,strike:{...defaults.fleet,reviewIntervalSeconds:30}};
+  let wall=0;const theater=await openTheater(live,dir,models,settings,session,()=>wall);try{
+    live.playEnabled=true;
+    const opened=Promise.all([nextReply('Theater'),nextReply('Alpha'),nextReply('Bravo')]);
+    advance(30);await opened;
+
+    // Actor A is destroyed (removed from own_units): both Theater and Alpha receive the destruction event notice.
+    ownUnits=[{actor_id:'B'},{actor_id:'C'}];
+    const lossNotices=Promise.all([nextReply('Theater'),nextReply('Alpha')]);
+    wall=40;advance(50,[{sequence:1,kind:'own_unit_destroyed',actor_id:'A',label:'Unit A',simulation_s:50}]);await lossNotices;
+
+    // Even well past Alpha's 30s strike interval, Alpha gets NO scheduled review while it has 0 operational units.
+    wall=110;advance(120);await new Promise<void>(ok=>setImmediate(ok));
+    const routineThreads=()=>live.chat.filter(l=>l.event==='agent_prompt'&&l.data?.sender==='Review clock').map(l=>l.thread);
+    assert.deepEqual(routineThreads(),['Theater'],'dead Alpha must not receive scheduled reviews');
+
+    // Actor B is still in own_units with damage_state: 'destroyed' (non-operational).
+    // Bravo receives its damage event notice, then skips subsequent scheduled reviews.
+    const bravoDamageNotice=nextReply('Bravo');
+    ownUnits=[{actor_id:'B',tactical_state:{damage_state:'destroyed'}},{actor_id:'C'}];
+    wall=115;advance(125);await bravoDamageNotice;
+    wall=280;advance(280);await new Promise<void>(ok=>setImmediate(ok));
+    assert.deepEqual(routineThreads(),['Theater'],'group whose only unit has damage_state destroyed must also skip scheduled reviews');
+
+    // Reassign operational unit C to Alpha via Theater's next scheduled review.
+    reassignC=true;
+    const theaterReassign=nextReply('Theater'),alphaAssigned=nextReply('Alpha');
+    wall=320;advance(320);await Promise.all([theaterReassign,alphaAssigned]);
+
+    // Alpha must wait its configured 30s interval after reassignment instead of firing a back-to-back scheduled review.
+    wall=345;advance(345);await new Promise<void>(ok=>setImmediate(ok));
+    assert.deepEqual(routineThreads(),['Theater','Theater'],'Alpha must not fire a back-to-back scheduled review immediately after reassignment');
+
+    // Once Alpha's 30s strike interval elapses, scheduled reviews resume cleanly.
+    const alphaRoutine=nextReply('Alpha');
+    wall=360;advance(360);await alphaRoutine;
+    assert.deepEqual(routineThreads(),['Theater','Theater','Alpha'],'Alpha resumes scheduled reviews once its interval elapses');
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});

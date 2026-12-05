@@ -74,6 +74,10 @@ export class ReviewClock {
     this.resetCount++;
   }
 
+  has(id:number){
+    return this.entries.has(id);
+  }
+
   forget(id:number){
     this.entries.delete(id);
   }

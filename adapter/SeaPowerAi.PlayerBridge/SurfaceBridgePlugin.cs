@@ -284,13 +284,18 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 Interlocked.Exchange(ref link.ReferenceAnswer,answer);
             }
         }
+        if(link.Selected && link.OpponentLease is { } lease)
+        {
+            try {lease.Sync(link.PlayerMode);}
+            catch (Exception exception) when (!(exception is OutOfMemoryException))
+            {StopMain(link,"opponent_boundary_fault",exception.GetType().Name);DrainStopping(link);return;}
+        }
         bool captureDue=now>=link.NextTick,commandDue=link.Selected && now>=link.NextCommandTick;
         if (!captureDue && !commandDue) return;
         var reader=link.Source;var executor=link.Navigation;var commands=link.Broker;
         string phase="native_dispatch";
         try
         {
-            if(link.Selected&&link.PlayerMode&&link.OpponentLease is {Installed:false} lease)lease.Start(()=>link.PlayerMode);
             if (commandDue)
             {
                 double rate=reader.CurrentSimulationRate;
