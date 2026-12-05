@@ -66,17 +66,24 @@ internal sealed class CinemaFormationCamera
 
     private bool PlaceGroup(CameraManager cam,ObjectBase leader,Vector3 origin,int count,int direction,int take){
         var aspect=CameraManager.Main.aspect;
-        float minEyeY=float.NegativeInfinity;
+        float minEyeY=float.NegativeInfinity,maxLeaderRangeM=float.PositiveInfinity;
         if(style==Groups.Style.Flight){
             var fix=leader.getGeoPosition();
             float floor=fix.IsInvalid()?0:TerrainUtils.GetHeightAt(fix,false,false,false);
             float baseM=!float.IsNaN(floor)&&!float.IsInfinity(floor)&&floor!=-10000f?Math.Max(0,Utils.unityHeightToMeter(floor)):0;
             minEyeY=baseM+12f-Utils.unityHeightToMeter(origin.y);
+        }else{
+            // Probe this leader's native Follow max zoom arm so TryFrame skips unreachable far-side stations.
+            CinemaEyeMotion.SetDirectorMode(cam,CameraManager.Mode.Follow);
+            float probe=Utils.heightInMeterToUnity(12000f);
+            cam.setDistanceToPivot(probe);
+            float clamped=cam.getDistanceToPivot();
+            if(clamped>0&&clamped<probe*.99f)maxLeaderRangeM=Utils.unityHeightToMeter(clamped)*.98f;
         }
         bool Place(int n){
             for(int mirror=0;mirror<2;mirror++){
                 int side=mirror==0?direction:-direction;
-                if(!Groups.TryFrame(hulls,n,style,aspect,side,take,out station,minEyeY)||
+                if(!Groups.TryFrame(hulls,n,style,aspect,side,take,out station,minEyeY,maxLeaderRangeM)||
                    !SafeEye(origin+Unity(station.Eye)))continue;
                 // Native Follow updates in the game's camera pass. Set the arm and off-axis
                 // aim once; do not retain or sample other members while the shot is on air.

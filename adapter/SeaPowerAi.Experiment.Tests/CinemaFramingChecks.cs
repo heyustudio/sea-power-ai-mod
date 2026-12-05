@@ -272,6 +272,25 @@ internal static class CinemaFramingChecks
             var visibleHalfWidth=pass.Across*(4/3.0)*Math.Tan(CinemaFraming.TelephotoFov*Math.PI/360);
             Check(halfSpan<visibleHalfWidth,$"The centered aircraft fits at closest approach on a 4:3 display ({knots} kn, {rate}x, length {lengthM}m)");
         }
+        // Ship formations respect leader native Follow max zoom across all path takes (e.g. Nimitz + escort at 2.4 km).
+        var carrierPair=new[]{Ship(0,0,333),Ship(540,2330,133)};
+        Check(CinemaGroupFraming.TryFrame(carrierPair,2,CinemaGroupFraming.Style.Ships,16/9f,1,2,out var unbounded)&&
+            CinemaGroupFraming.Point.Distance(unbounded.Eye,carrierPair[0].Centre)>3600f,
+            "Unbounded far-side take exceeds the carrier's native Follow max range");
+        foreach(int take in new[]{0,1,2,3}){
+            Check(CinemaGroupFraming.TryFrame(carrierPair,2,CinemaGroupFraming.Style.Ships,16/9f,1,take,out var bounded,maxLeaderRange:3600f)&&
+                CinemaGroupFraming.Point.Distance(bounded.Eye,carrierPair[0].Centre)<=3600.01f,
+                $"Ship formation take {take} must pick a station within native Follow max range instead of failing");
+        }
+        // Mounted lookback near-clip clearance keeps dorsal spine and belly strictly beyond Camera.nearClipPlane.
+        float aftClear=CinemaFraming.NearClipVerticalClearance(3.5f,78f,13f,true);
+        float underClear=CinemaFraming.NearClipVerticalClearance(3.5f,82f,15f,false);
+        Check(aftClear>3.5f&&aftClear<5.5f&&underClear>2.0f&&underClear<3.5f&&CinemaFraming.NearClipVerticalClearance(0,78f,13f,true)==0,
+            "Near-clip vertical clearance scales with nearClip, lens FOV, and pitch for dorsal and underwing mounts");
+        // Deep underwater torpedo chase pulls closer in murky water while shallow torpedoes stay unscaled.
+        Check(CinemaFraming.Tracking("torpedo-chase",0,1).Distance<=1.7f&&CinemaFraming.TorpedoDepthScale(-20f)==1f&&
+            CinemaFraming.TorpedoDepthScale(-140f)<.8f&&CinemaFraming.TorpedoDepthScale(-250f)>=.68f,
+            "Torpedo chase stays close and tightens smoothly at deep underwater depths");
         Console.WriteLine("Cinema framing checks passed: pass geometry and projected framing, bounded shake, lens pulls and subject-specific tracking (offline).");
     }
 }

@@ -3,7 +3,7 @@ import {isWeaponChase,motionSeed,type FilmBeat,type Move} from '../shared/cinema
 export type Profile='surface'|'air'|'helo'|'sub'|'fixed';
 type Seen=Move|'aftermath';
 export const departures=['departure-right','pass','air-mount-aft','departure-quarter'] as const;
-export const arrivals=['air-landing','approach-left','air-mount-aft'] as const;
+export const arrivals=['air-landing','fly-by','approach-left'] as const;
 export const airLaunches=['air-profile','air-launch-wide','air-profile','air-release','air-maneuver'] as const;
 const roster:Record<Profile,Move[]>={surface:['hull-close','bow-escort','deck-rake','overhead','sail-by','bow'],air:['air-profile','fly-by','air-wide','air-portrait','overhead','wingman','underside'],helo:['air-profile','air-portrait'],sub:['orbit','sub-silhouette','tracking'],fixed:['orbit','push']};
 export function elevationFits(move:'overhead'|'underside',profile:Profile|undefined,heightM?:number){

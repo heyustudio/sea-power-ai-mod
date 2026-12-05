@@ -18,7 +18,7 @@ internal sealed class CinemaOutcomeCamera
     private Round? following,planted;
     private readonly CinemaOutcomeHold hold=new CinemaOutcomeHold();
     private readonly CinemaEyeMotion motion;private CinemaBrake brake;
-    private GeoPosition eye,aim;private Quaternion view;private bool needsPlant,fixedView;private float nextReview,clock,entryFov;
+    private GeoPosition eye,aim;private Quaternion view;private bool needsPlant,fixedView,continueEye;private float nextReview,clock,entryFov;
     internal CinemaOutcomeCamera(CinemaEyeMotion motion){this.motion=motion;}
     internal string Description {get;private set;}="";
     internal bool Shooting=>hold.Active;
@@ -30,9 +30,10 @@ internal sealed class CinemaOutcomeCamera
         if(r==null){r=new Round{Weapon=w,Id=id,Launcher=launcher};if(following!=null&&slots[next]==following)next=(next+1)%slots.Length;slots[next]=r;next=(next+1)%slots.Length;}
         if(onAir){following=r;r.Terminal=terminal;r.Closest=float.PositiveInfinity;}
     }
-    internal void Leave(){following=planted=null;hold.Clear();brake=default;needsPlant=false;}
+    internal void Leave(){following=planted=null;hold.Clear();brake=default;needsPlant=false;continueEye=false;}
     internal void Reset(){Leave();Array.Clear(slots,0,slots.Length);next=0;nextReview=clock=0;}
     private static bool Valid(WeaponBase w)=>w!=null&&!w.IsDespawned&&!w.IsDestroyed;
+    private static bool ReadyInWater(WeaponBase w)=>w is not Torpedo||w.getUnityPosition().y<0;
     private static float Gap(WeaponBase w,ObjectBase? partner){
         float gap=partner!=null&&!partner.IsDespawned
             ? Utils.unityHeightToMeter(Vector3.Distance(w.getUnityPosition(),partner.getUnityPosition()))
@@ -76,10 +77,10 @@ internal sealed class CinemaOutcomeCamera
                 if(current.Partner!=null&&!current.Partner.IsDestroyed&&!current.Partner.IsDespawned&&!float.IsInfinity(current.Gap)){
                     if(current.Closing>0)current.Closest=Math.Min(current.Closest,current.Gap);
                     else if(CinemaOutcomeHold.Passed(current.Gap,current.Closest))Start(current,cam,true);}}
-            if(!hold.Active&&Near(current,current.Weapon is Bomb?.35f:.8f))Start(current,cam,false);}
+            if(!hold.Active&&ReadyInWater(current.Weapon)&&Near(current,current.Weapon is Bomb?.35f:.8f))Start(current,cam,false);}
         if(clock<nextReview)return;nextReview=clock+.16f;
         for(int i=0;i<slots.Length;i++){var r=slots[i];if(r==null)continue;if(!Valid(r.Weapon)){slots[i]=null;continue;}
-            if(r==following||r.Offered)continue;Sample(r);
+            if(r==following||r.Offered||!ReadyInWater(r.Weapon))continue;Sample(r);
             if(!r.TerminalOffered&&r.Weapon is Missile or Torpedo&&r.Partner!=null&&!r.Partner.IsDestroyed&&!r.Partner.IsDespawned&&
                 CinemaOutcomeHold.ClosingWithin(r.Gap,r.Closing,7.5f)){r.TerminalOffered=true;cue("terminal-ready",r.Id,r.Launcher);}
             if(Near(r,2.4f)){r.Offered=true;cue("outcome-ready",r.Id,r.Launcher);}}
@@ -97,7 +98,14 @@ internal sealed class CinemaOutcomeCamera
         if(fix.IsInvalid()||pos.IsInvalid())return;
         view=rendered?motion.Rotation:CameraManager.Main.transform.rotation;
         eye=pos;aim=fix;entryFov=rendered?motion.Fov:cam.CameraFOV;
-        Description="Free · held shot direction";fixedView=keepView;planted=r;r.Offered=true;needsPlant=true;hold.Start(r.Gap,ended);
+        continueEye=rendered;fixedView=keepView;
+        // Steep diving/pop-up attacks can put the target near or below the bottom of the frozen frame.
+        // Keep the world-fixed braking eye, but smoothly pan onto the single round into impact.
+        if(keepView&&!ended&&r.Partner!=null&&!r.Partner.IsDestroyed&&!r.Partner.IsDespawned){
+            var p=Quaternion.Inverse(view)*(r.Partner.getUnityPosition()-pos.ToUnity());
+            if(!CinemaFraming.InsideHeldView(p.x,p.y,p.z,entryFov,CameraManager.Main.aspect)||r.Weapon.transform.forward.y<-.18f)fixedView=false;
+        }
+        Description=fixedView?"Free · held shot direction":"Free · tracking impact";planted=r;r.Offered=true;needsPlant=true;hold.Start(r.Gap,ended);
     }
     internal bool TryKeepView(WeaponBase w){
         if(!Valid(w)||w.CurrentIntendedTargetObject is not ObjectBase other||other==null)return false;
@@ -127,14 +135,14 @@ internal sealed class CinemaOutcomeCamera
     internal void Render(CameraManager cam,RenderPosition rp,CinemaLens lens,CinemaPan pan,float dt,Action<bool> report){
         if(!hold.Active||planted==null)return;
         if(needsPlant){
-            if(fixedView&&motion.Sampled){
+            if(continueEye&&motion.Sampled){
                 GeoPosition? stopShortOf=null;
                 if(hold.Resolved)stopShortOf=aim;
                 else if(planted.Partner!=null&&!planted.Partner.IsDestroyed&&!planted.Partner.IsDespawned)stopShortOf=planted.Partner.getGeoPosition();
                 brake=motion.Brake(eye,stopShortOf);
-                if(brake.Active)Description="Free · easing into fixed view";}
+                if(brake.Active)Description=fixedView?"Free · easing into fixed view":"Free · easing into impact track";}
             rp.deselectObjectAndDetachCamera();CinemaEyeMotion.PlaceFree(cam,rp,eye);
-            if(fixedView)pan.BeginFixedView(cam,view);
+            if(fixedView||continueEye)pan.BeginFixedView(cam,view);
             lens.Set(cam,entryFov);needsPlant=false;report(false);}
         brake.Advance(rp,dt);
         var w=planted.Weapon;float gap=planted.Gap;
@@ -142,12 +150,16 @@ internal sealed class CinemaOutcomeCamera
             gap=Gap(w,planted.Partner);
             if(!fixedView){var fix=w.getGeoPosition();if(!fix.IsInvalid())aim=fix;}
         }else hold.End();}
-        // A continuing shot keeps its outgoing orientation. Only a separate side
-        // return aims from its new station as the round crosses.
+        // A level continuing shot keeps its outgoing orientation. Diving attacks and separate
+        // side returns pan smoothly from their world-fixed eye onto the single round.
         if(fixedView)pan.HoldView(view);
         else{
             var ray=aim.ToUnity()-cam.getCameraUnityPosition();
-            if(ray.sqrMagnitude>1e-12f)CinemaPan.SetPivotRotation(cam,Quaternion.LookRotation(ray));}
+            if(ray.sqrMagnitude>1e-12f){
+                var wanted=Quaternion.LookRotation(ray);
+                if(continueEye){view=Quaternion.RotateTowards(view,wanted,55f*Mathf.Max(dt,0));pan.HoldView(view);}
+                else CinemaPan.SetPivotRotation(cam,wanted);
+            }else if(continueEye)pan.HoldView(view);}
         if(hold.Advance(dt,gap))return;
         Leave();report(true);
     }
