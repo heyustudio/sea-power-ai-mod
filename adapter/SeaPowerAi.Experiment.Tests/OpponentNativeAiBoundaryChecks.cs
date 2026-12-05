@@ -1,0 +1,204 @@
+using System;
+using System.Collections.Generic;
+using SeaPowerAi.Adapter.Core;
+
+namespace SeaPowerAi.Experiment.Tests
+{
+internal static class OpponentNativeAiBoundaryChecks
+{
+    public static void Run()
+    {
+        var boundary=new OpponentNativeAiBoundary();
+        var enemy=new StubTaskforce();
+        var player=new StubTaskforce();
+
+        // Starts inactive: nothing suppressed, neither side touched.
+        Check(!boundary.Active && !boundary.Suppresses(enemy) && !boundary.Suppresses(player),"inactive boundary must not suppress either side");
+
+        boundary.Bind(enemy);
+        Check(!boundary.Suppresses(enemy),"bound but inactive boundary must not suppress enemy");
+
+        // Prepare mid-game state before enabling Opponent AI:
+        // - enemy submarine is mid-baffle-clear with stale radar/alert timers and auto-missile targets
+        // - enemy vessel is in FormationSprint
+        // - enemy vessel2 is in shared AvoidingCollision (must NOT be disrupted!)
+        // - enemy destroyed sub is in TorpedoEvasion (must be skipped!)
+        var sub=new StubSubmarine(new SubmarineStates.ClearBafflesTurningBack()) { _clearDatumUntil=1200.0, _pendingClearDatum=true };
+        sub._ai._onAlert=true;
+        sub._ai._turnOffAirSearchRadarsTime=950.0;
+        sub._ai._turnOffSurfaceSearchRadarsTime=960.0;
+        sub._ai._turnOffTowedSonarsTime=970.0;
+        sub._ai._objectToAttack=new object();
+        sub._ai._objectToClassify=new object();
+        sub._ai._objectToIdentify=new object();
+        sub._ai._objectToReacquire=new object();
+        sub._ai._autoSelectedMissileTargets.Add(new object());
+        sub._ai._defensiveMissileTargets.Add(new object());
+        sub._ai._taskforceCuedMissileTargets.Add(new object());
+
+        var vessel=new StubVessel(new VesselStates.FormationSprint());
+        vessel._ai._onAlert=true;
+        vessel._ai._turnOffAirSearchRadarsTime=880.0;
+
+        var avoiding=new StubVessel(new VesselStates.AvoidingCollision());
+        var wreck=new StubSubmarine(new SubmarineStates.TorpedoEvasion()) { IsDestroyed=true };
+
+        enemy._isOnAlert=true;
+        var formation=new StubFormation { _isOnAlert=true };
+        enemy.Formations.Add(formation);
+        enemy._taskforceUnits.Add(sub);
+        enemy._taskforceUnits.Add(vessel);
+        enemy._taskforceUnits.Add(avoiding);
+        enemy._taskforceUnits.Add(wreck);
+
+        // Mid-game enable: false -> true runs takeover sweep once.
+        int enableCount=0,disableCount=0,swept=0;
+        Check(boundary.Sync(true,onEnable:()=>{ enableCount++; swept=OpponentNativeAiBoundary.SweepTakeover(enemy); }),"false->true must report transition");
+        Check(enableCount==1 && swept==2,"sweep must exit exactly the two live opponent-only states");
+        Check(boundary.Active && boundary.Suppresses(enemy) && !boundary.Suppresses(player),"enemy suppressed, player untouched");
+        Check(!enemy._isOnAlert && !formation._isOnAlert,"taskforce and formation alert flags cleared on takeover");
+        Check(ReferenceEquals(sub.StateMachine.CurrentState,sub.state_default),"submarine exited ClearBafflesTurningBack to default");
+        Check(ReferenceEquals(vessel.StateMachine.CurrentState,vessel.state_default),"vessel exited FormationSprint to default");
+        Check(avoiding.StateMachine.CurrentState is VesselStates.AvoidingCollision,"shared AvoidingCollision state must be preserved");
+        Check(wreck.StateMachine.CurrentState is SubmarineStates.TorpedoEvasion,"destroyed unit must not be mutated");
+        Check(!sub._ai._onAlert && sub._ai._turnOffAirSearchRadarsTime==-1.0 && sub._ai._turnOffSurfaceSearchRadarsTime==-1.0 && sub._ai._turnOffTowedSonarsTime==-1.0,
+            "stale alert and radar/sonar timers reset to native -1 sentinel");
+        Check(sub._clearDatumUntil==0.0 && !sub._pendingClearDatum,"submarine clear-datum state cleared");
+        Check(sub._ai._objectToAttack==null && sub._ai._objectToClassify==null && sub._ai._objectToIdentify==null && sub._ai._objectToReacquire==null,
+            "stale autonomous contact-prosecution targets cleared");
+        Check(sub._ai._autoSelectedMissileTargets.Count==0 && sub._ai._defensiveMissileTargets.Count==0 && sub._ai._taskforceCuedMissileTargets.Count==0,
+            "stale auto-selected missile target lists cleared");
+
+        // Idempotent enable does not re-sweep.
+        Check(!boundary.Sync(true,onEnable:()=>enableCount++),"repeated true->true must be a no-op");
+        Check(enableCount==1,"idempotent Sync must not re-run onEnable");
+
+        // Transition filtering: opponent-only high-priority transitions are skipped without blocking lower-priority shared transitions.
+        var anyTransitions=new List<StubTransition>
+        {
+            new(new SubmarineStates.TorpedoEvasion(),()=>true),
+            new(new SubmarineStates.GoingToPeriscopeDepth(),()=>true),
+            new(new SubmarineStates.AvoidingCollision(),()=>true),
+        };
+        var currentTransitions=new List<StubTransition>
+        {
+            new(new SubmarineStates.Sprint(),()=>true),
+            new(new SubmarineStates.Default(),()=>true),
+        };
+        var chosen=OpponentNativeAiBoundary.SelectAllowedTransition(anyTransitions,currentTransitions,t=>t.To.GetType().FullName,t=>t.Condition());
+        Check(chosen?.To is SubmarineStates.AvoidingCollision,"opponent-only transitions must be skipped while preserving AvoidingCollision");
+
+        // When only opponent-only transitions match, returns null.
+        var onlyOpponent=new List<StubTransition>
+        {
+            new(new SubmarineStates.ClearBafflesTurningBack(),()=>true),
+            new(new VesselStates.BuildContactSolution(),()=>true),
+        };
+        Check(OpponentNativeAiBoundary.SelectAllowedTransition(onlyOpponent,null,t=>t.To.GetType().FullName,t=>t.Condition())==null,
+            "opponent-only transitions must yield null when no shared transition matches");
+
+        // Shared vessel SprintAndDrift (doctrine-gated, not opponent-only) stays allowed.
+        Check(!OpponentNativeAiBoundary.IsOpponentOnlyState("VesselStates.Sprint")
+            && !OpponentNativeAiBoundary.IsOpponentOnlyState("VesselStates.Drift")
+            && !OpponentNativeAiBoundary.IsOpponentOnlyState("SubmarineStates.EmergencySurface")
+            && !OpponentNativeAiBoundary.IsOpponentOnlyState("SubmarineStates.Aligning")
+            && !OpponentNativeAiBoundary.IsOpponentOnlyState("VesselStates.Aligning"),
+            "shared/safety states must never be classified as opponent-only");
+
+        // Mid-game disable: true -> false restores native opponent AI immediately.
+        Check(boundary.Sync(false,onDisable:()=>disableCount++),"true->false must report transition");
+        Check(disableCount==1 && !boundary.Active && !boundary.Suppresses(enemy),"mid-game disable must restore native opponent AI");
+
+        // Mid-game re-enable: if native AI re-entered GoingToPeriscopeDepth while off, re-enabling sweeps it back cleanly.
+        sub.StateMachine.setState(new SubmarineStates.GoingToPeriscopeDepth());
+        Check(boundary.Sync(true,onEnable:()=>{ enableCount++; swept=OpponentNativeAiBoundary.SweepTakeover(enemy); }),"mid-game re-enable must transition");
+        Check(enableCount==2 && swept==1 && ReferenceEquals(sub.StateMachine.CurrentState,sub.state_default),
+            "mid-game re-enable must exit GoingToPeriscopeDepth back to default");
+
+        // Reset clears everything cleanly.
+        boundary.Reset();
+        Check(!boundary.Active && boundary.ControlledSide==null && !boundary.Suppresses(enemy),"Reset must clear active and side binding");
+
+        Console.WriteLine("Opponent native AI boundary checks passed: systematic state filter, takeover sweep, and mid-game toggle/restore (authored).");
+    }
+
+    private static void Check(bool ok,string message)
+    {
+        if (!ok) throw new Exception("OpponentNativeAiBoundary check failed: "+message);
+    }
+
+    private sealed class StubTaskforce
+    {
+        public bool _isOnAlert;
+        public List<StubFormation> Formations {get;}=new();
+        public List<object> _taskforceUnits {get;}=new();
+    }
+
+    private sealed class StubFormation
+    {
+        public bool _isOnAlert;
+    }
+
+    private sealed class StubAi
+    {
+        public bool _onAlert;
+        public double _turnOffAirSearchRadarsTime=-1.0;
+        public double _turnOffSurfaceSearchRadarsTime=-1.0;
+        public double _turnOffTowedSonarsTime=-1.0;
+        public object? _objectToAttack,_objectToClassify,_objectToIdentify,_objectToReacquire;
+        public List<object> _autoSelectedMissileTargets=new();
+        public List<object> _defensiveMissileTargets=new();
+        public List<object> _taskforceCuedMissileTargets=new();
+    }
+
+    private sealed class StubStateMachine
+    {
+        public object CurrentState {get;private set;}
+        public StubStateMachine(object initial)=>CurrentState=initial;
+        public void setState(object next)=>CurrentState=next;
+    }
+
+    private sealed class StubSubmarine
+    {
+        public bool IsDestroyed {get;set;}
+        public StubAi _ai=new();
+        public double _clearDatumUntil;
+        public bool _pendingClearDatum;
+        public SubmarineStates.Default state_default=new();
+        public StubStateMachine StateMachine {get;}
+        public StubSubmarine(object initialState)=>StateMachine=new StubStateMachine(initialState);
+    }
+
+    private sealed class StubVessel
+    {
+        public bool IsDestroyed {get;set;}
+        public StubAi _ai=new();
+        public VesselStates.Default state_default=new();
+        public StubStateMachine StateMachine {get;}
+        public StubVessel(object initialState)=>StateMachine=new StubStateMachine(initialState);
+    }
+
+    private sealed class StubTransition
+    {
+        public object To {get;}
+        public Func<bool> Condition {get;}
+        public StubTransition(object to,Func<bool> condition){To=to;Condition=condition;}
+    }
+}
+}
+
+namespace SubmarineStates
+{
+    internal sealed class Default {}
+    internal sealed class ClearBafflesTurningBack {}
+    internal sealed class GoingToPeriscopeDepth {}
+    internal sealed class TorpedoEvasion {}
+    internal sealed class AvoidingCollision {}
+}
+
+namespace VesselStates
+{
+    internal sealed class FormationSprint {}
+    internal sealed class AvoidingCollision {}
+    internal sealed class BuildContactSolution {}
+}

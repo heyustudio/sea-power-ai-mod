@@ -65,7 +65,15 @@ public static class NativeBindingProbe
                 surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode,companionIdentity:new CompanionMatchIdentity(),opposing:true);
             _=new NativeSurfaceNavigation(game,opposing,requireExplicitSelection:true);
             foreach(var (type,method) in new[]{("Trigger","TryActionTrigger"),("RichMissionMessages","FormatPopupMessageText"),
-                 ("Taskforce","CheckAI"),("UnitFormation","CheckAI"),("AI","HandleCarrierFunctions")})
+                 ("Taskforce","CheckAI"),("Taskforce","CheckAlertState"),("Taskforce","RaiseAlert"),("Taskforce","CancelAlert"),
+                 ("UnitFormation","CheckAI"),("UnitFormation","CheckForRadarScan"),("UnitFormation","RaiseAlert"),
+                 ("AI","HandleCarrierFunctions"),("AI","UpdateJammerPositioning"),("AI","CheckRetreatAfterWeaponsExpended"),
+                 ("AI","KeepTowedArrayStreamed"),("AI","CheckForRaiseAlert"),("AI","CancelAlert"),
+                 ("AI","UpdateAutoCruiseMissileTargets"),("AI","UpdateDefensiveMissileTargets"),("AI","UpdateTaskforceCuedMissileTargets"),
+                 ("AI","FireSubmarineMissileVolley"),("AI","FireTaskforceCuedMissiles"),
+                 ("Submarine","HoldCuedFiringConnection"),("Submarine","OnFixedUpdate"),("Vessel","OnFixedUpdate"),
+                 ("StateMachine","getTransition"),("TorpedoWireController","get_CanControl"),
+                 ("SensorUtils","CheckForLikelyHostile"),("Aircraft","get_CanUseAIStates"),("ObjectBase","get_AllowCombatSpeedControl")})
                 _=game.GetType("SeaPower."+type,true)!.GetMethod(method,BindingFlags.DeclaredOnly|BindingFlags.Static|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)
                     ?? throw new MissingMethodException(type,method);
             var launch=game.GetType("SeaPower.FlightDeck",true)!.GetMethod("launchVehicle",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,

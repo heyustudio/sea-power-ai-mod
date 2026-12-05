@@ -498,7 +498,7 @@ public sealed class NativePlayerObservationSource
                 if (ownedPlatform)
                 {
                     settings.Add(new NativeSetting{Code="command_max_simulation_rate",Known=true,Value=maximumCommandRate.ToString(CultureInfo.InvariantCulture)});
-                    if(IsOpposing)settings.Add(new NativeSetting{Code="opponent_assignment",Known=true,Value="companion-taskforce-formation-deck"});
+                    if(IsOpposing)settings.Add(new NativeSetting{Code="opponent_assignment",Known=true,Value="companion-player-parity-v1"});
                 }
                 profile.NativeSettings=settings.ToArray();
             }
