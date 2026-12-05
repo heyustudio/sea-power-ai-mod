@@ -1,5 +1,5 @@
 export type CinemaPreferences={enabled:boolean};
-export type FilmBeat='opening'|'reframe'|'roster'|'arrival'|'identification'|'reveal'|'station'|'mast'|'surface'|'refuel'|'buoy'|'approach'|'takeoff'|'run-in'|'launch'|'bomb-drop'|'weapon-follow'|'weapon-terminal'|'weapon-outcome'|'intercept'|'gunfire'|'under-fire'|'weapon-lock'|'loss'|'sinking'|'damage'|'impact'|'reaction'|'warning'|'jettison'|'ingress'|'deck';
+export type FilmBeat='opening'|'reframe'|'roster'|'focus'|'arrival'|'identification'|'reveal'|'station'|'mast'|'surface'|'refuel'|'buoy'|'approach'|'takeoff'|'run-in'|'launch'|'bomb-drop'|'weapon-follow'|'weapon-terminal'|'weapon-outcome'|'intercept'|'gunfire'|'under-fire'|'weapon-lock'|'loss'|'sinking'|'damage'|'impact'|'reaction'|'warning'|'jettison'|'ingress'|'deck';
 export const airCloseMoves=['air-portrait','air-release','air-landing','air-evasion','air-mount-under','air-mount-aft','air-profile','air-launch-wide','air-wide','air-maneuver','air-mount-cockpit','departure-quarter'] as const;
 export const cameraMoves=['orbit','push','pass','trail','wide','pair','ship-formation','ship-line','flight-quarter','refuel-quarter','refuel-aft','backlit','sub-silhouette','sub-launch','wreck','waterline','sail-by','fly-by','wake','bow','tracking','launch-wide','launch-quarter','launch-close','firing-quarter','release-oblique','bomb-glide','outcome-wide','weapon-profile','weapon-lookback','helo-lift','hull-close','deck-rake','overhead','underside','bow-escort','wingman','weapon-chase','weapon-chase-tele','weapon-chase-reveal','torpedo-chase','weapon-pass','departure-right','approach-left','landing-deck',...airCloseMoves] as const;
 export const isAirMount=(move?:string)=>move==='air-mount-under'||move==='air-mount-aft'||move==='air-mount-cockpit';
@@ -29,5 +29,5 @@ export function motionKeys(salt:number,id:number){
 }
 export type MotionKeys=ReturnType<typeof motionKeys>;
 export type Standby={subject:string;move:Move;reason:FilmBeat;score:number;narrative:string;action:string;secondary?:string;formation?:string[]};
-export type CinemaShot={id:number;subject:string;other?:string;secondary?:string;formation?:string[];move:Move;direction:number;reason:FilmBeat;motion?:MotionKeys;lossFix?:{lat:number;lon:number;heightM:number;label:string};narrative?:string;action?:string};
+export type CinemaShot={id:number;subject:string;other?:string;secondary?:string;formation?:string[];move:Move;direction:number;reason:FilmBeat;focus?:boolean;motion?:MotionKeys;lossFix?:{lat:number;lon:number;heightM:number;label:string};narrative?:string;action?:string};
 export type CinemaDisplay=CinemaPreferences & {connected:boolean;subject:string};

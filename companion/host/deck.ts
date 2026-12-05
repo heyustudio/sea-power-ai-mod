@@ -52,6 +52,7 @@ export function deckReport(unit:Row,includeStores=false){
      force_recoverable_aircraft:deck.force_recoverable_aircraft??null,
     owned_pending:deck.owned_pending?.map((p:Row)=>({launch_id:p.launch_id,aircraft_id:p.aircraft_id,loadout_id:p.loadout_id,count:p.count,cancel_requested:p.cancel_requested}))??null,
      pending_groups:deck.pending_groups?.map((g:Row)=>({launch_id:g.launch_id,name:g.name,count:g.count,loadout_name:g.loadout_name,phase:g.phase,launch_allowed:g.launch_allowed,
+       ...(g.source?{source:g.source}:{}),
        ...(includeStores?{stores:g.stores??null}:{})}))??null}};
 }
 // Deck and aircraft identity are observed together at takeoff. There is no native pending-group ID in this event.

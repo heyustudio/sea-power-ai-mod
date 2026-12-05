@@ -660,6 +660,9 @@ test('the cinematic shortcut hands over the camera with Player commanders off',{
       assert.equal(state.epoch,epoch+1);assert.equal(state.on,enabled);
       assert.equal(state.shot?.subject,enabled?'ship':undefined);
     }
+    socket.write(JSON.stringify({kind:'select',epoch:state.epoch,subject:'air'})+'\n');
+    do{state=JSON.parse((await lines.next()).value!);}while(state.shot?.subject!=='air');
+    assert.deepEqual([state.shot.subject,state.shot.reason],['air','focus']);
   }finally{socket?.destroy();await cinema.close();await rm(dir,{recursive:true,force:true});}
   assert.equal(live.listenerCount('play_mode'),0);
 });
@@ -921,4 +924,54 @@ test('sonobuoy drops share a global cooldown and hold for 12s below identificati
   const after=e.expire(22)!;e.applied(after.id,22);
   assert.equal(e.native('air-2','buoy',27,2),undefined,'second ASW aircraft respects global buoy cooldown');
   assert.equal(e.native('air-2','buoy',135,3)?.reason,'buoy','buoy can cut again after global cooldown expires');
+});
+test('player unit selection locks cinematic focus for 30s, cycles suitable shots, and resumes directing after timeout',()=>{
+  const s=frame(),e=new FilmEditor();
+  s.own_units.push({actor_id:'escort',kind:1,speed_knots:18,position:{latitude_deg:1.01,longitude_deg:2.01},tactical_state:{is_leader:false,formation_id:'tf-1',heading_deg:0}});
+  s.own_units[0]={...s.own_units[0],speed_knots:18,position:{latitude_deg:1,longitude_deg:2},tactical_state:{is_leader:true,formation_id:'tf-1',heading_deg:0}};
+  s.own_units[1]={...s.own_units[1],speed_knots:320,position:{latitude_deg:1.2,longitude_deg:2.2},tactical_state:{height_m:1200}};
+  const opening=e.observe(s,0)!;e.applied(opening.id,0);
+  assert.equal(opening.subject,'ship');
+  // Selecting an unidentified/unknown entity does nothing.
+  assert.equal(e.focus('track-unknown',2),undefined);
+  // Selecting air cuts immediately and ignores unrelated ship combat during the 30s window.
+  const first=e.focus('air',3)!;
+  assert.deepEqual([first.subject,first.reason,first.focus],['air','focus',true]);
+  e.applied(first.id,3);
+  assert.equal(e.detail('ship','missile-release','shot-1',5),undefined,'unrelated unit beats do not steal player focus');
+  // Re-selecting the same already-filmed unit extends the 30s window without forcing a cut.
+  assert.equal(e.focus('air',6),undefined);
+  assert.equal(e.pendingDeadline,36);
+  // Combat beat on the focused unit itself DOES cut to an action shot on that unit.
+  const action=e.detail('air','gunfire','',8)!;
+  assert.deepEqual([action.subject,action.reason],['air','gunfire']);
+  e.applied(action.id,8);
+  // When the action shot expires inside the focus window, focus cycles to a fresh shot on the same unit.
+  const cycled=e.expire(15)!;
+  assert.deepEqual([cycled.subject,cycled.reason],['air','focus']);
+  assert.notEqual(cycled.move,first.move,'focus cycles framing angles');
+  e.applied(cycled.id,15);
+  // After 30s from last selection (t=36), focus expires and autonomous directing resumes.
+  const resumed=e.detail('ship','missile-release','shot-2',36)!;
+  assert.deepEqual([resumed.subject,resumed.reason],['ship','launch']);
+  // Selecting a formation prefers a formation shot immediately, even inside formation cooldown.
+  e.applied(resumed.id,36);
+  const formShot=e.focus('ship',40,true)!;
+  assert.equal(formShot.subject,'ship');
+  assert.ok(formShot.move==='ship-formation'||formShot.move==='ship-line','formation focus prefers formation framing');
+  // Selecting while paused holds focus until unpause, and focused loss releases focus after aftermath.
+  const pe=new FilmEditor(),ps=frame();
+  pe.applied(pe.observe(ps,0)!.id,0);
+  ps.simulation_rate=0;pe.observe(ps,5);
+  assert.equal(pe.focus('air',5,false,false),undefined,'paused selection records focus without cutting');
+  ps.simulation_rate=1;
+  const onResume=pe.observe(ps,6)!;
+  assert.deepEqual([onResume.subject,onResume.reason],['air','focus']);
+  pe.applied(onResume.id,6);
+  ps.own_units[1]={...ps.own_units[1],tactical_state:{damage_state:'destroyed'}};
+  const lostShot=pe.observe(ps,8)!;
+  assert.deepEqual([lostShot.subject,lostShot.reason],['air','loss']);
+  pe.applied(lostShot.id,8);
+  const afterLoss=pe.expire(11)!;
+  assert.equal(afterLoss.subject,'ship','after focused unit loss finishes, director releases focus early');
 });

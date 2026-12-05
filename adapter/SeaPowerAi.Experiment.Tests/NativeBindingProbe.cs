@@ -101,6 +101,13 @@ public static class NativeBindingProbe
                 null,new[]{game.GetType("SeaPower.Elevator",true)!,typeof(int),typeof(int),typeof(int),typeof(int),
                     game.GetType("SeaPower.UnitFormation",true)!.MakeByRefType(),typeof(bool),game.GetType("SeaPower.LaunchTaskParameters",true)!},null);
             if(launch?.ReturnType!=game.GetType("SeaPower.ObjectBase",true))throw new MissingMethodException("FlightDeck","launchVehicle");
+            phase="cinema_selection_hooks";
+            foreach(var typeName in new[]{"SeapowerUI.MapUnitViewModel","SeapowerUI.MapFormationViewModel"})
+            {
+                var prop=game.GetType(typeName,true)!.GetProperty("Selected",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic);
+                if(prop==null || prop.PropertyType!=typeof(bool) || prop.GetSetMethod(true)==null)
+                    throw new MissingMemberException(typeName,"Selected(bool)");
+            }
             phase="resolved_reference_metadata";_=new NativeReferenceBook(game);
             phase="radio_identification_constructor";_=new NativeRadioIdentification(game,source);
             Console.WriteLine("native_metadata_bindings_ok; no_capture_tasks_or_unity_methods_invoked");return 0;

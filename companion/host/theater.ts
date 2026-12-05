@@ -269,10 +269,11 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const commander=owners.get(u.id)??'Theater';
       return {...u,commander,...(u.flight_deck?{flight_deck:{...u.flight_deck,commander:'Theater'}}:{}),
         native_route:raw.native_route??null,waypoint_queue:raw.waypoint_queue,native_route_loop:raw.native_route_loop===true,
+        ...(raw.player_command_cooldown_s>0?{player_command_cooldown_s:raw.player_command_cooldown_s}:{}),
         can_tanker:raw.tactical_state?.can_tanker===true,can_receive_fuel:raw.tactical_state?.can_receive_fuel===true,
         native_waypoint_options:u.navigation_scope||raw.native_route?.length?nativeWaypointOptions(raw,u):null};
     }),...storeObservations(s),recent_observed_takeoffs:takeoffReports(s),recent_observed_landings:landingReports(s),
-      recent_unit_events:s.battlefield_events?.filter((e:Row)=>['own_unit_hit','own_unit_destroyed','waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed','attack_waypoint_triggered'].includes(e.kind))??null,
+      recent_unit_events:s.battlefield_events?.filter((e:Row)=>['own_unit_hit','own_unit_destroyed','waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed','attack_waypoint_triggered','player_intervention'].includes(e.kind))??null,
       battlefield_events_degraded:s.battlefield_events_degraded??false,
        assignments:Object.fromEntries(all.map(g=>[g.name,{role:assignmentRole(g),actors:g.actors,order:g.order}])),play_enabled:live.playEnabled,command_rate_limit:live.commandRateLimit,unconfirmed_orders:live.unconfirmedOrders()};
   }

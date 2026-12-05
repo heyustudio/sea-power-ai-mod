@@ -210,6 +210,8 @@ public sealed class NativeBattlefieldTelemetry
         if(events.Count==64)events.Dequeue();value.Sequence=++sequence;events.Enqueue(value);
     }
 
+    public void RecordExternalEvent(BattlefieldEvent value)=>Enqueue(value);
+
     public void RecordLaunch(object side,object shot)
     {
         if (!ReferenceEquals(source.ControlledSide,side) || !(bool)launched.Read(shot)!) return;

@@ -102,7 +102,7 @@ public static class ContractValidation
         if(queue==null)return true;
         var ids=new HashSet<string>(StringComparer.Ordinal);
         return queue.Length<=64&&Array.TrueForAll(queue,w=>w!=null&&w.ExtensionData==null&&Token(w.LegId)&&ids.Add(w.LegId)&&
-            w.Source is ("scenario" or "native" or "commander") && w.Kind is ("navigate" or "relative" or "attack") && (w.Point==null||Point(w.Point)));
+            w.Source is ("scenario" or "native" or "commander" or "player") && w.Kind is ("navigate" or "relative" or "attack") && (w.Point==null||Point(w.Point)));
     }
 
     public static bool Capability(Availability availability, CapabilityReason reason)
@@ -518,6 +518,9 @@ public static class ContractValidation
             (feedback.InterruptionCheck!="task_membership_unknown" && feedback.InterruptionCheck!="movement_owner_not_native_route" &&
               feedback.InterruptionCheck!="retained_route_changed" && feedback.InterruptionCheck!="running_command_position_mismatch" &&
               feedback.InterruptionCheck!="relative_anchor_unavailable"))) return "invalid_interruption_check";
+        if (feedback.CooldownRemainingSeconds is double cooldown &&
+            (!Finite(cooldown) || cooldown<=0 || cooldown>60 || feedback.Stage!=FeedbackStage.Rejected || feedback.ReasonCode!="player_command_cooldown"))
+            return "invalid_player_cooldown";
         if ((feedback.Stage == FeedbackStage.ActuationApplied || feedback.Stage == FeedbackStage.ObservedEffect) && feedback.MovementOwner != MovementOwner.NativeRoute) return "conflicting_actuator_owner";
         return null;
     }
@@ -623,6 +626,9 @@ public static class ContractValidation
             }
             if(unit.NativeRoute is NativeRouteLeg[] route && (route.Length>MaximumWaypoints || Array.Exists(route,leg=>!RouteLeg(leg,unit.ActorId)))) return "invalid_native_route";
               if(!ValidQueue(unit.WaypointQueue))return "invalid_waypoint_queue";
+              if(unit.PlayerCommandCooldownSeconds is double unitCooldown && (!Finite(unitCooldown) || unitCooldown<=0 || unitCooldown>60)) return "invalid_player_cooldown";
+              if(unit.TacticalState?.FlightDeck?.PendingGroups is { } pendingGroups &&
+                  Array.Exists(pendingGroups,g=>g!=null && g.Source!=null && g.Source is not ("commander" or "player" or "scenario"))) return "invalid_flight_deck_group_source";
               if(unit.PlatformControls is {RouteFromQueue:true} mapped &&
                   (mapped.Waypoints!=null || unit.WaypointQueue is not {Length:>0} absolute || Array.Exists(absolute,w=>w.Point==null)))
                   return "invalid_platform_route";

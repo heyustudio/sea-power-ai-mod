@@ -54,6 +54,12 @@ export class Cinematic extends EventEmitter{
   private nativeEvent(r:Row){if(r.kind==='toggle'){void this.set({enabled:!this.prefs.enabled}).catch(()=>{});return;}
     if(!this.prefs.enabled)return;
     const now=this.now(),at=Number.isFinite(r.at)?r.at:undefined;
+    if(r.kind==='select'&&typeof r.subject==='string'&&r.subject.length>0&&r.subject.length<=128){
+      this.log('player_select',{subject:r.subject,reason:r.reason||null,native_simulation_s:at});
+      const unpaused=!!this.live.snapshot?.simulation_rate;
+      const shot=this.editor.focus(r.subject,now,r.reason==='formation',unpaused);
+      if(unpaused){this.issue(shot,'player_select',at);this.armExpiry();}
+      return;}
     if(r.kind==='locks'&&Array.isArray(r.locks)&&r.locks.every((l:Row)=>l&&typeof l.shot==='string'&&typeof l.launcher==='string'&&/^shot--?\d+$/.test(l.shot)&&/^actor-\d+$/.test(l.launcher))){
       const locks:CinemaLock[]=r.locks.map((l:Row)=>({shot:l.shot,launcher:l.launcher,kind:l.kind==='missile'||l.kind==='torpedo'?l.kind:undefined}));this.log('lock_state',{locks});this.cue(()=>this.editor.weaponLocks(locks,now));return;}
     if(r.kind==='beat'&&this.live.snapshot?.simulation_rate){this.log('beat',{subject:r.subject,reason:r.reason,sequence:r.sequence,other:r.other,native_simulation_s:at});this.cue(()=>this.editor.native(r.subject,r.reason,now,r.sequence,r.other));return;}

@@ -27,7 +27,9 @@ internal sealed class CinemaCameraInput
     private readonly CinemaLens lens;
     private readonly CinemaSelectionIdle selectionIdle=new CinemaSelectionIdle();
     private CompositeDisposable? selectionSubscriptions;
-    private bool publishingSelection;
+    private bool publishingSelection,pendingSelect,pendingFormation;
+    private float pendingSelectAt;
+    private ISelectableObject? pendingSelected;
     internal CinemaCameraInput(Action beforeReplay,CinemaLens lens,Func<bool> skipFlybyPlacement){this.beforeReplay=beforeReplay;this.lens=lens;this.skipFlybyPlacement=skipFlybyPlacement;}
     [ThreadStatic] internal static bool DirectorWrite;
     private static bool AllowCameraWrite()=>owner==null||DirectorWrite;
@@ -39,10 +41,25 @@ internal sealed class CinemaCameraInput
         WatchSelection(ui.SecondMap,subscriptions);
     }
     private void WatchSelection(SceneMapViewModel? map,CompositeDisposable subscriptions){
-        if(map?.SelectedObject is {} selection)subscriptions.Add(selection.Skip(1).Subscribe(_=>RecordPlayerSelection()));
+        if(map?.SelectedObject is {} selection)subscriptions.Add(selection.Skip(1).Subscribe(v=>RecordPlayerSelection(v,false)));
     }
-    private void RecordPlayerSelection(){
-        if(!DirectorWrite&&!publishingSelection)selectionIdle.RecordSelection(Time.realtimeSinceStartupAsDouble);
+    private void RecordPlayerSelection(ISelectableObject? selected=null,bool formation=false){
+        if(DirectorWrite||publishingSelection)return;
+        selectionIdle.RecordSelection(Time.realtimeSinceStartupAsDouble);
+        float now=Time.unscaledTime;
+        // Same-frame MapFormationViewModel.Selected + Map.SelectedObject share one selection event.
+        bool keepFormation=pendingSelect&&now-pendingSelectAt<.05f&&pendingFormation;
+        pendingSelected=selected??(pendingSelect&&now-pendingSelectAt<.05f?pendingSelected:null);
+        pendingFormation=formation||keepFormation;
+        pendingSelectAt=now;
+        pendingSelect=true;
+    }
+    internal bool TryConsumeSelection(float now,out ISelectableObject? selected,out bool formation){
+        if(!pendingSelect||now-pendingSelectAt<.22f){selected=null;formation=false;return false;}
+        selected=pendingSelected??Globals._mainGameViewModel?.SelectedObject?.Value??Globals._mainGameViewModel?.Map?.SelectedObject?.Value;
+        formation=pendingFormation;
+        pendingSelect=false;pendingFormation=false;pendingSelected=null;
+        return selected!=null;
     }
     internal void FollowSelection(MainGameViewModel ui,ObjectBase actor,NativePlayerObservationSource source,long scene,string target){
         if(pushSingleSelection==null||!selectionIdle.CanFollow(Time.realtimeSinceStartupAsDouble))return;
@@ -94,6 +111,7 @@ internal sealed class CinemaCameraInput
     internal void Release(){
         if(!ReferenceEquals(owner,this))return;
         owner=null;selectionIdle.Reset();
+        pendingSelect=false;pendingFormation=false;pendingSelected=null;
         selectionSubscriptions?.Dispose();selectionSubscriptions=null;
     }
     internal void Stop(){Release();if(installed){installed=false;hooks.UnpatchSelf();}}
@@ -114,8 +132,8 @@ internal sealed class CinemaCameraInput
         hooks.Patch(AccessTools.DeclaredMethod(typeof(InteractionStateManager),"PushState"),prefix:Patch(nameof(BeforePushState)));
 
         // The reactive stream reports changes; these input paths also catch selecting the same unit again.
-        foreach(var type in new[]{typeof(MapUnitViewModel),typeof(MapFormationViewModel)})
-            hooks.Patch(AccessTools.DeclaredPropertySetter(type,"Selected"),prefix:Patch(nameof(BeforePlayerSelection)));
+        hooks.Patch(AccessTools.DeclaredPropertySetter(typeof(MapUnitViewModel),"Selected"),prefix:Patch(nameof(BeforeUnitSelection)));
+        hooks.Patch(AccessTools.DeclaredPropertySetter(typeof(MapFormationViewModel),"Selected"),prefix:Patch(nameof(BeforeFormationSelection)));
         hooks.Patch(AccessTools.DeclaredMethod(typeof(EngagementTrackViewModel),"SelectTrack"),prefix:Patch(nameof(BeforePlayerSelection)));
         hooks.Patch(AccessTools.DeclaredMethod(AccessTools.Inner(typeof(MainGameViewModel),"<>c"),"<OnStart>b__246_1"),transpiler:Patch(nameof(SelectFromInput)));
         hooks.Patch(AccessTools.DeclaredMethod(typeof(InputHandler),"handleMouseInputs"),transpiler:Patch(nameof(SelectFromInput)));
@@ -136,11 +154,14 @@ internal sealed class CinemaCameraInput
         return false;
     }
     private static void BeforePlayerSelection()=>owner?.RecordPlayerSelection();
+    private static void BeforeUnitSelection(bool __0){if(__0)owner?.RecordPlayerSelection();}
+    private static void BeforeFormationSelection(bool __0){if(__0)owner?.RecordPlayerSelection(null,true);}
     private static void SelectUnitWithoutMovingCamera(RenderPosition position,ObjectBase actor,bool smooth,bool keepRotation,bool checkLeader){
         if(owner==null){position.switchToObject(actor,smooth,keepRotation,checkLeader);return;}
         if(actor==null||actor.IsDestroyed||actor.IsDespawned||Globals._mainGameViewModel?.Map?.SelectedObject is not {} selection)return;
-        owner.RecordPlayerSelection();
-        selection.Value=MapSelection(actor);
+        var mapped=MapSelection(actor);
+        owner.RecordPlayerSelection(mapped,false);
+        selection.Value=mapped;
     }
     private void RoutePlayerSelection(Type type,params string[] methods){foreach(var method in methods)
         hooks.Patch(AccessTools.DeclaredMethod(type,method),transpiler:Patch(nameof(ReadPlayerSelection)));}
