@@ -83,12 +83,14 @@ export function inspectFormation(snapshot:Row,actor:string){
     members:snapshot.own_units.filter((u:Row)=>formationKey(u)===formationKey(unit)).map(member)};
 }
 type Roster={actors:string[];id:number};
+const playerOwner=-2;
 export const ownerOf=(groups:readonly Roster[],actor:string)=>groups.find(g=>g.actors.includes(actor))?.id;
 export function requireWholeFormations(s:Row,groups:readonly Roster[]){
   const owners=new Map<string,number|undefined>();
   for(const unit of s.own_units){
+    if(unit.tactical_state?.damage_state==='destroyed')continue;
     const key=formationKey(unit);if(!key)continue;
-    const owner=ownerOf(groups,unit.actor_id);
+    const owner=unit.player_controlled===true?playerOwner:ownerOf(groups,unit.actor_id);
     if(owners.has(key)&&owners.get(key)!==owner)throw Error(`Assign or release the entire native formation (${key})`);
     owners.set(key,owner);
   }
@@ -98,6 +100,7 @@ export function formationConflicts(s:Row,groups:readonly Roster[]){
   for(const unit of s.own_units){
     const key=formationKey(unit);if(!key||seen.has(key))continue;seen.add(key);
     const members=formationMembers(s,unit.actor_id)!;
+    if(members.some(id=>s.own_units.some((u:Row)=>u.actor_id===id&&u.player_controlled===true)))continue;
     const owners=new Set(members.map(id=>ownerOf(groups,id)));
     if(owners.size<2)continue;
     const leader=unit.tactical_state?.formation_leader_id??members.find(id=>s.own_units.some((u:Row)=>u.actor_id===id&&u.formation_control===2));

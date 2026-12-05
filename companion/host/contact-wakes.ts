@@ -137,7 +137,7 @@ export class ContactBubbles {
     const groups=new Map<string,Member[]>();
     const present=new Set<string>();
     for(const u of s.own_units){
-      const who=owners[u.actor_id];if(!who||u.tactical_state?.damage_state==='destroyed')continue;
+      const who=owners[u.actor_id];if(!who||who==='Player'||u.tactical_state?.damage_state==='destroyed')continue;
       present.add(u.actor_id);
       let units=groups.get(who);if(!units){units=[];groups.set(who,units);}units.push(member(u));
     }

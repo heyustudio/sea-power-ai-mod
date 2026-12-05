@@ -234,6 +234,7 @@ export class MissionEvents {
         if(!prior){
           // Aircraft/helicopters spotting on deck emit own_aircraft_took_off once airborne.
           if((u.kind===3||u.kind===4)&&u.tactical_state?.activity==='NoMotionController')continue;
+          if(u.player_controlled===true)continue;
           add({kind:'owned_unit_added',simulation_s:at,actor_id:id,name},{actors:[id],theater:true});continue;
         }
         const state=u.tactical_state,old=prior.tactical_state;

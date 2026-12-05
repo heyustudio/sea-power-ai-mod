@@ -65,7 +65,7 @@ public sealed class NativeCompanionOrders
     public bool CanBootstrap(long scene,string id)=>source.ResolveControlledActor(scene,id) is object actor && !(bool)destroyed.Read(actor)! &&
         (Deck(actor)!=null || (Ready(actor) && source.Kind(actor)!=UnitKind.Unknown && (!source.IsAircraft(actor) || InFlight(actor))));
 
-    public void Project(ObservationEnvelope row,NativeSurfaceNavigation navigation)
+    public void Project(ObservationEnvelope row,NativeSurfaceNavigation navigation,Action<string,string>? onLaunchingAircraft=null)
     {
         foreach (var unit in row.OwnUnits)
         {
@@ -76,7 +76,7 @@ public sealed class NativeCompanionOrders
             {
                 bool deckAlive=!(bool)destroyed.Read(actor)!;
                 state.Aircraft=deckQueue.Standby(flightDeck);
-                state.FlightDeck=deckQueue.Observe(flightDeck,row.SceneGeneration,unit.ActorId,deckAlive?GroundedAircraftId:null);
+                state.FlightDeck=deckQueue.Observe(flightDeck,row.SceneGeneration,unit.ActorId,deckAlive?GroundedAircraftId:null,deckAlive?onLaunchingAircraft:null);
                 if (state.FlightDeck!=null) state.FlightDeck.DeckKind=DeckKind(p);
                 if (deckAlive && state.FlightDeck!=null)
                 {

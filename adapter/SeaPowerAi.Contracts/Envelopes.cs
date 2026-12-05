@@ -195,6 +195,7 @@ public sealed class OwnUnitObservation : StrictMessage
     [DataMember(Name="native_route_loop",EmitDefaultValue=false)] public bool NativeRouteLoop {get;set;}
     [DataMember(Name="waypoint_queue",EmitDefaultValue=false)] public QueuedWaypoint[]? WaypointQueue {get;set;}
     [DataMember(Name="native_waypoint_sensors",EmitDefaultValue=false)] public string[]? NativeWaypointSensors {get;set;}
+    [DataMember(Name="player_controlled",EmitDefaultValue=false)] public bool PlayerControlled {get;set;}
     [DataMember(Name="formation_details",EmitDefaultValue=false)] public FormationDetails? FormationDetails {get;set;}
     [DataMember(Name = "position", EmitDefaultValue = false)] public GeoPoint? Position { get; set; }
     // Magnitude of the signed native unit velocity; absent if unavailable.

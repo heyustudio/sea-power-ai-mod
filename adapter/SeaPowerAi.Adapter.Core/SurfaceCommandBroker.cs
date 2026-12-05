@@ -33,6 +33,7 @@ public sealed class SurfaceCommandBroker
     private readonly NativeSurfaceEngagement? engagement;
     private readonly NativeRadioIdentification? radio;
     private readonly NativePlatformControls? controls;
+    private readonly PlayerUnitControl? playerControl;
     private readonly Dictionary<string,Entry> activeEngagements=new Dictionary<string,Entry>(StringComparer.Ordinal);
     private readonly Dictionary<string,SurfaceEngagementStatus> ownedEngagements=new Dictionary<string,SurfaceEngagementStatus>(StringComparer.Ordinal);
     private readonly Queue<Entry> pending=new Queue<Entry>();
@@ -64,7 +65,7 @@ public sealed class SurfaceCommandBroker
         public long CapturedWall;
         public CommandFeedback Latest=null!;
     }
-    public SurfaceCommandBroker(NativeSurfaceNavigation native,NativeSurfaceEngagement? engagement=null,NativeRadioIdentification? radio=null,NativePlatformControls? controls=null) {this.native=native;this.engagement=engagement;this.radio=radio;this.controls=controls;}
+    public SurfaceCommandBroker(NativeSurfaceNavigation native,NativeSurfaceEngagement? engagement=null,NativeRadioIdentification? radio=null,NativePlatformControls? controls=null,PlayerUnitControl? playerControl=null) {this.native=native;this.engagement=engagement;this.radio=radio;this.controls=controls;this.playerControl=playerControl;}
     public bool HasPendingApplications {get {lock (gate) return pending.Count!=0 || applying;}}
     public int DiscardUnappliedAfterTransportFailure()
     {
@@ -295,6 +296,7 @@ public sealed class SurfaceCommandBroker
         {
             var command=entry.Command;
             double simulation=current.Simulation;
+            if (rejection==null && playerControl!=null && playerControl.IsBlocked(command)) rejection="player_controlled";
             if (rejection==null && !native.CheckCommandBoundary(command,out simulation,out string boundaryReason)) rejection=boundaryReason;
             if (rejection!=null) result=Outcome(command,FeedbackStage.Rejected,rejection,simulation);
             else if (command.Kind==CommandKind.SetPlatformSetting && command.SettingId is "cease-fire" or "formation-cease-fire")
