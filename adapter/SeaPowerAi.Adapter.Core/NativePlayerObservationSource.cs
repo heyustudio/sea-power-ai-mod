@@ -283,8 +283,6 @@ public sealed class NativePlayerObservationSource
         if (inProjection && sceneGeneration==projectionGeneration && projectionSide!=null && projectionRegistry!=null)
         {
             current=projectionSide;registry=projectionRegistry;
-            if (actorRosterIndices.TryGetValue(actorId,out int idx) && idx<registry.Count && registry[idx] is object cached &&
-                actorIds.TryGetValue(cached,out string cachedId) && cachedId==actorId) return cached;
         }
         else
         {

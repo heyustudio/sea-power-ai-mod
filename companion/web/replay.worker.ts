@@ -11,7 +11,7 @@ let trace:Trace|undefined, blob:Blob|undefined, captureUrl:string|undefined, rec
 let side:CommanderSide='player';
 const snapshots=new Map<number,Snapshot[]>();
 let cachedFrame:Snapshot|undefined,cachedRead:Promise<{row:Row;plots:Plot[]}>|undefined;
-let lastSentKey='';
+let captureTag:string|undefined;
 async function captureFile(url:string,optional=false){
   const r=await fetch(url);if(optional&&r.status===404)return;
   if(!r.ok)throw Error('Capture could not be opened.');return r.blob();
@@ -19,8 +19,8 @@ async function captureFile(url:string,optional=false){
 async function readRecord(ref:{offset:number;length:number}):Promise<Row>{
   if(blob)return original(blob,ref);
   if(!captureUrl)throw Error('Capture is not loaded.');
-  const r=await fetch(captureUrl,{headers:{Range:`bytes=${ref.offset}-${ref.offset+ref.length-1}`}});
-  if(!r.ok)throw Error('Could not read recorded entry.');
+  const r=await fetch(captureUrl,{headers:{Range:`bytes=${ref.offset}-${ref.offset+ref.length-1}`,...(captureTag?{'If-Match':captureTag}:{})}});
+  if(r.status!==206){await r.body?.cancel();throw Error('Recording changed or is unavailable. Reopen it from the library.');}
   return JSON.parse(await r.text());
 }
 self.onmessage=async({data:d})=>{try{
@@ -36,7 +36,7 @@ self.onmessage=async({data:d})=>{try{
     }
     self.postMessage({type:'live-history',session:d.session,start,end,chat});
   }else if(d.type==='open'){
-    lastSentKey='';cachedFrame=undefined;cachedRead=undefined;blob=undefined;captureUrl=undefined;snapshots.clear();
+    cachedFrame=undefined;cachedRead=undefined;blob=undefined;captureUrl=undefined;captureTag=undefined;snapshots.clear();
     const loadTrace=async()=>{
       if(d.trace){
         const local:Blob=d.trace;
@@ -48,6 +48,7 @@ self.onmessage=async({data:d})=>{try{
         if(!r.ok)throw Error('Capture could not be opened.');
         if(r.body&&r.headers.get('Accept-Ranges')==='bytes'){
           captureUrl=url;
+          captureTag=r.headers.get('ETag')??undefined;
           trace=await indexTrace(r.body);
         }else{
           const loaded=await r.blob();
@@ -87,20 +88,19 @@ self.onmessage=async({data:d})=>{try{
     }
   }else if(d.type==='attach-tacview'){
     try{
-      const next=await readAcmi(d.file);recording=next;lastSentKey='';
+      const next=await readAcmi(d.file);recording=next;
       self.postMessage({type:'attached-tacview',acmiCount:next.tracks.size,start:next.start,end:next.end,tacviewClock:next.clock,file:d.file});
     }catch(e){self.postMessage({type:'attach-error',message:String(e)});}
   }else if(d.type==='seek'){
     const frame=at(snapshots.get(d.scene)??[],d.time);
     const sceneLosses=trace?.losses[d.scene]??[];
-    if(d.source==='snapshot'){
-      let activeLosses=0;
-      for(let i=0;i<sceneLosses.length;i++)if(sceneLosses[i].destroyedAt<=d.time)activeLosses++;
-      const key=`${d.scene}:${frame?.offset??-1}:${d.object??''}:${activeLosses}`;
-      if(key===lastSentKey)return;
-      lastSentKey=key;
-    }else lastSentKey='';
-    if(frame!==cachedFrame){cachedFrame=frame;cachedRead=frame&&(blob||captureUrl)?readRecord(frame).then(row=>({row,plots:snapshotPlot(row,frame.motions,side,frame.launchDecks)})):undefined;}
+    if(frame!==cachedFrame){
+      cachedFrame=frame;
+      cachedRead=frame&&readRecord(frame).then(row=>({row,plots:snapshotPlot(row,frame.motions,side,frame.launchDecks)})).catch(error=>{
+        if(cachedFrame===frame){cachedFrame=undefined;cachedRead=undefined;}
+        throw error;
+      });
+    }
     const picture=await cachedRead,playerRows=picture?.plots??[];
     const rows=d.source==='snapshot'?snapshotWithLosses(playerRows,sceneLosses,d.time,side):recording?acmiPlot(recording,d.time):[];
     const trackId=typeof d.object==='string'&&!d.object.startsWith('wp:')?d.object:'';

@@ -6,6 +6,8 @@ import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 import {LiveSession,missionStarted} from '../host/live.ts';
 import {connectFixtureOffer,fixtureBridge,fixtureReady,fixtureRendezvous} from './fixture-bridge.ts';
+import {compactRecording} from '../host/replay-files.ts';
+import {indexTrace} from '../shared/replay.ts';
 
 test('a populated native observation at the stock briefing is not permission to start the commander',()=>{
   const preview={session_id:'match-a',scene_generation:4,simulation_s:0,simulation_rate:0,own_units:[{actor_id:'A'}]};
@@ -60,6 +62,23 @@ test('a mission unload seen before socket EOF finalizes the recording once the w
   bridge.socket.destroy();
   const [ended,flushed]=await ending;
   assert.equal(ended,id);assert.equal(await flushed,true);assert.equal(live.isRecording(id!),false);
+});
+
+test('turning off snapshots keeps the final clock through compaction',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-replay-clock-')),live=new LiveSession(dir,dir);
+  t.after(async()=>{await live.close();await rm(dir,{recursive:true,force:true});});
+  const bridge=await fixtureBridge(live,dir);t.after(()=>bridge.socket.destroy());
+  const observe=(time:number)=>bridge.observation({session_id:'clock',execution_profile_id:'fixture-profile',scene_generation:1,
+    snapshot_sequence:time,simulation_s:time,simulation_rate:1,contacts:[],own_units:[]});
+  await observe(10);live.saveSnapshots=()=>false;await observe(20);await observe(100);
+  const session=live.state.session!,file=join(dir,'matches',session+'.jsonl');
+  await live.stopCapture();assert.ok(live.isRecording(session),'capture can resume in the same mission');
+  const ending=once(live,'recording_ended');live.missionUnloaded();
+  const [,flushed,needsCompaction]=await ending;
+  assert.equal(await flushed,true);assert.equal(needsCompaction,true);
+  await compactRecording(file,()=>false);
+  const replay=await indexTrace(new Blob([await readFile(file,'utf8')]));
+  assert.equal(replay.end,100);assert.equal(replay.snapshots.length,0);
 });
 
 test('a prepared opponent only takes a bridge offer from its own scenario ticket',{timeout:8000},async t=>{

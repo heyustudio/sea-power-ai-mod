@@ -563,7 +563,7 @@ test('a late native Tacview download cannot replace a manual attachment',{timeou
   assert.equal(messages.at(-1)?.rows[0].label,'Manual');
 });
 
-test('replay worker streams HTTP Range captures without blob buffering and skips redundant snapshot seeks',{timeout:5000},async t=>{
+test('replay worker answers overlapping seeks while sharing the snapshot Range read',{timeout:5000},async t=>{
   const rows=[
     {event:'companion_session',title:'Range check',control_role:'player',simulation_s:10},
     {scene_generation:1,snapshot_sequence:1,simulation_s:10,own_units:[{actor_id:'actor-1',kind:1,identity:{display_name:'USS Range'},position:{latitude_deg:35,longitude_deg:15}}],contacts:[]},
@@ -572,6 +572,7 @@ test('replay worker streams HTTP Range captures without blob buffering and skips
   ];
   const bytes=Buffer.from(rows.map(r=>JSON.stringify(r)+'\n').join(''),'utf8');
   const rangeRequests:string[]=[];
+  const tag='"fixture-version"';
   let blobCalled=false;
   const messages:Row[]=[];
   const worker={
@@ -586,12 +587,13 @@ test('replay worker streams HTTP Range captures without blob buffering and skips
     assert.equal(path,'/api/matches/range-capture');
     const range=(init?.headers as Record<string,string>|undefined)?.Range;
     if(range){
+      assert.equal((init?.headers as Record<string,string>)['If-Match'],tag);
       rangeRequests.push(range);
       const m=/^bytes=(\d+)-(\d+)$/.exec(range)!;
       const slice=bytes.subarray(Number(m[1]),Number(m[2])+1);
       return Promise.resolve(new Response(slice,{status:206,headers:{'Content-Type':'application/x-ndjson','Accept-Ranges':'bytes'}}));
     }
-    const res=new Response(bytes,{status:200,headers:{'Content-Type':'application/x-ndjson','Accept-Ranges':'bytes'}});
+    const res=new Response(bytes,{status:200,headers:{'Content-Type':'application/x-ndjson','Accept-Ranges':'bytes','ETag':tag}});
     res.blob=()=>{blobCalled=true;throw Error('Expected streaming read instead of r.blob()');};
     return Promise.resolve(res);
   });
@@ -601,21 +603,19 @@ test('replay worker streams HTTP Range captures without blob buffering and skips
   const opened=messages.find(m=>m.type==='opened')!;
   assert.equal(opened.snapshotCount,2);assert.equal(opened.marks.length,2);
 
-  // First seek fetches snapshot 1 via Range; second seek on same frame/selection/loss count short-circuits.
-  await worker.onmessage({data:{type:'seek',id:1,scene:1,time:10,source:'snapshot',object:''}});
-  await worker.onmessage({data:{type:'seek',id:2,scene:1,time:10.25,source:'snapshot',object:''}});
-  assert.equal(messages.filter(m=>m.type==='frame').length,1,'unchanged snapshot tick must short-circuit');
+  await Promise.all([worker.onmessage({data:{type:'seek',id:1,scene:1,time:10,source:'snapshot',object:''}}),
+    worker.onmessage({data:{type:'seek',id:2,scene:1,time:10.25,source:'snapshot',object:''}})]);
+  assert.deepEqual(messages.filter(m=>m.type==='frame').map(m=>m.id),[1,2]);
   assert.equal(rangeRequests.length,1);
 
-  // Selecting an object invalidates the short-circuit and reuses cachedRead without another Range fetch.
+  // Selecting an object reuses the snapshot without another Range fetch.
   await worker.onmessage({data:{type:'seek',id:3,scene:1,time:10.25,source:'snapshot',object:'actor-1'}});
-  assert.equal(messages.filter(m=>m.type==='frame').length,2);
   assert.equal(messages.at(-1)?.inspection?.kind,'unit');
   assert.equal(rangeRequests.length,1);
 
-  // Crossing the loss timestamp at t=18 invalidates the short-circuit even on snapshot 1 (t=18 < t=20).
+  // Crossing a loss timestamp updates the map even while displaying the same snapshot.
   await worker.onmessage({data:{type:'seek',id:4,scene:1,time:18,source:'snapshot',object:'actor-1'}});
-  assert.equal(messages.filter(m=>m.type==='frame').length,3);
+  assert.equal(messages.at(-1)?.rows[0].kind,'Destroyed');
 
   // Inspecting a transcript mark fetches its exact byte slice via Range.
   const replyMark=opened.marks.find((m:Row)=>m.kind==='agent_reply')!;

@@ -24,7 +24,12 @@ export class Cinematic extends EventEmitter{
   }
   private send(){this.link?.send({on:this.prefs.enabled,epoch:this.epoch,shot:this.prefs.enabled?this.editor.shot:null});}
   private log(stage:string,details:Row={}){this.live.recordDirector?.({stage,epoch:this.epoch,...details});}
-  private issue(shot:CinemaShot|undefined,source:string,at?:number){if(shot){this.clearExpiry();this.log('proposed',{...shot,decision:this.editor.decision,standby:this.editor.preview.slice(0,4),source,native_simulation_s:at});this.send();}}
+  private issue(shot:CinemaShot|undefined,source:string,at?:number){
+    if(!shot)return;
+    this.clearExpiry();
+    if(this.live.recordDirectorEnabled)this.log('proposed',{...shot,decision:this.editor.decision,standby:this.editor.preview,source,native_simulation_s:at});
+    this.send();
+  }
   private cue(work:()=>void){this.editor.collect(work);this.switcher??=setTimeout(()=>{this.switcher=undefined;if(!this.prefs.enabled||!this.live.snapshot?.simulation_rate)return;
     this.issue(this.editor.expire(this.now()),'switcher');this.armExpiry();},35);}
   private clearExpiry(){clearTimeout(this.expiry);this.expiry=undefined;this.due=undefined;}

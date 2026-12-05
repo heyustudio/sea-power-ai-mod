@@ -1,5 +1,5 @@
 import {open,readdir,rm,rmdir,type FileHandle} from 'node:fs/promises';
-import {createReadStream,createWriteStream,lstatSync,renameSync,rmSync,unlinkSync} from 'node:fs';
+import {createWriteStream,lstatSync,renameSync,rmSync,unlinkSync} from 'node:fs';
 import {createInterface} from 'node:readline';
 import {join} from 'node:path';
 import {Readable} from 'node:stream';
@@ -89,7 +89,6 @@ export async function deleteRecording(dir:string,selection:RecordingSelection,is
   if(!group)return 'missing';
   if(group.player!==selection.player||group.opponent!==selection.opponent)return 'changed';
   const sides=[group.opponent,group.player].filter((id):id is string=>!!id);
-  if(sides.some(isActive))return 'active';
   const missions=new Set<string>();
   for(const side of sides){
     const mission=await recordedMission(dir,side);
@@ -98,6 +97,7 @@ export async function deleteRecording(dir:string,selection:RecordingSelection,is
 
   // Keep the live-session check and unlinks in one turn. Remove the opponent first
   // so the group keeps its library ID if removing the player trace fails.
+  if(sides.some(isActive))return 'active';
   for(const side of sides){
     unlinkSync(join(dir,side+'.jsonl'));
     for(const suffix of ['.mission','.sqlite','.sqlite-wal','.sqlite-shm','.profiles.json','.opening']){
@@ -143,6 +143,9 @@ export async function compactRecording(file:string,isRecording:()=>boolean){
             if(next!==signature){signature=next;contextTime=latestTime;yield JSON.stringify({event:'replay_context',simulation_s:latestTime,...context})+'\n';}
           }else{
             if(row?.event==='companion_reattach'||row?.event==='replay_context')signature='';
+            if((row?.event==='replay_context'||row?.event==='replay_clock')&&Number.isFinite(row.simulation_s)){
+              contextTime=latestTime=row.simulation_s;endTime=Math.max(endTime??0,row.simulation_s);
+            }
             if(latestTime!==undefined&&latestTime!==contextTime&&![row?.simulation_s,row?.feedback?.simulation_s,row?.context?.battlefield?.simulation_s].some(Number.isFinite)){
               contextTime=latestTime;yield JSON.stringify({event:'replay_clock',simulation_s:latestTime})+'\n';
             }

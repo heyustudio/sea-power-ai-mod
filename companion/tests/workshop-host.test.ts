@@ -180,17 +180,14 @@ test('Workshop: default recording skips raw snapshots live, supports Range reads
     bridge.publish({session_id:'lean-wire',scene_generation:1,execution_profile_id:'fixture-profile',snapshot_sequence:2,
       simulation_s:25,simulation_rate:1,contacts:[],own_units:[{actor_id:'actor-1',kind:1,identity:{display_name:'USS Lean'},position:{latitude_deg:32.1,longitude_deg:18.1}}]});
     await delay(80);
-    // Verify live trace on disk never wrote raw snapshots, and HTTP Range works.
+    // Pin the live download in the worker; only finalized bytes support later range reads.
     const liveRes=await fetch(`${origin}/api/matches/${status.session}`);
     assert.equal(liveRes.status,200);
-    assert.equal(liveRes.headers.get('accept-ranges'),'bytes');
+    assert.equal(liveRes.headers.get('accept-ranges'),null);
     const liveText=await liveRes.text();
     assert.match(liveText,/"event":"replay_archive"/);
     assert.match(liveText,/"event":"replay_context"/);
     assert.doesNotMatch(liveText,/"snapshot_sequence"|"latitude_deg"|"cinematic_director"/);
-    const partial=await fetch(`${origin}/api/matches/${status.session}`,{headers:{Range:'bytes=0-19'}});
-    assert.equal(partial.status,206);
-    assert.equal(await partial.text(),liveText.slice(0,20));
     const entries=await readdir(join(dir,'matches'));
     assert.ok(!entries.includes(status.session+'.pending'),'no empty .pending dir created when AI is off');
     // Seed transient runtime sidecars and verify mission unload removes them while keeping the transcript.
@@ -208,6 +205,11 @@ test('Workshop: default recording skips raw snapshots live, supports Range reads
     assert.ok(!afterUnload.includes(status.session+'.sqlite'));
     assert.ok(!afterUnload.includes(status.session+'.sqlite-wal'));
     assert.ok(!afterUnload.includes(status.session+'.pending'));
+    const url=`${origin}/api/matches/${status.session}`;
+    const final=await fetch(url);assert.equal(final.headers.get('accept-ranges'),'bytes');await final.text();
+    const partial=await fetch(url,{headers:{Range:'bytes=0-19','If-Match':final.headers.get('ETag')!}});
+    assert.equal(partial.status,206);assert.equal(await partial.text(),liveText.slice(0,20));
+    assert.equal((await fetch(url,{headers:{Range:'bytes=0-19','If-Match':'"previous-file"'}})).status,412);
   }finally{bridge.socket.destroy();child.stdin.end();assert.deepEqual(await exited,[0,null]);}
 });
 

@@ -82,7 +82,8 @@ const playMode=(side=live)=>({enabled:side.playEnabled,epoch:side.playEpoch});
 let preferPlayer=live.playEnabled,playWrites=Promise.resolve();
 let replayDeletes=Promise.resolve();
 const recordingActive=(id:string)=>live.isRecording(id)||opposing.isRecording(id);
-const archiveWrites=new Set<Promise<void>>();
+const archiveWrites=new Map<Promise<void>,string>();
+const stableRecording=(id:string)=>!recordingActive(id)&&![...archiveWrites.values()].includes(id);
 const retention=new Map<string,boolean>();
 for(const side of [live,opposing])side.on('state',()=>{
   const id=side.state.session;if(id&&!retention.has(id))retention.set(id,saveSnapshots);
@@ -95,9 +96,9 @@ function finishRecording(id:string,flushed:Promise<boolean>,needsCompaction=true
       await Promise.all([playerCommander.drained(),opponentCommander.drained()]);
       if(!recordingActive(id))await cleanupFinishedMatch(matches,id);
     }
-  }).catch(()=>console.warn('Could not remove snapshots from a completed recording.'))
+  }).catch(()=>console.warn('Could not finalize the completed recording.'))
     .finally(()=>{archiveWrites.delete(job);live.emit('recordings');});
-  archiveWrites.add(job);
+  archiveWrites.set(job,id);
 }
 live.on('recording_ended',finishRecording);opposing.on('recording_ended',finishRecording);
 // Freeze only the authored text at the first player observation, not later reports or objective changes.
@@ -174,7 +175,7 @@ function startAgent(automatic:boolean){
 }
 // First eligible observation starts the commander even with no browser, including after a late enable.
 sideSession.on('snapshot',()=>{startAgent(true);});
-return {startAgent,get current(){return matchId?matchProfiles:undefined;},get matchId(){return matchId;},get agent(){return agent;},drained(){return previousClose;},close(){startup?.abort();const old=agent;agent=undefined;return previousClose.then(()=>old).then(x=>x?.close()).catch(()=>{});}};
+return {startAgent,get current(){return matchId?matchProfiles:undefined;},get matchId(){return matchId;},get agent(){return agent;},drained(){return previousClose;},close(){startup?.abort();const old=agent;agent=undefined;previousClose=previousClose.then(()=>old).then(x=>x?.close()).catch(()=>{});return previousClose;}};
 }
 const playerCommander=commanderFor(live,'player'),opponentCommander=commanderFor(opposing,'opponent',prepareOpposingOpening);
 type TheaterPrompt=MessageOptions & {session:string|undefined;text:string;request_id?:string};
@@ -526,7 +527,7 @@ const listener=createServer(async(req,res)=>{
     if(req.method==='DELETE'&&replay&&!replay[2]){
       if(req.headers.origin!==`http://${host}`){res.writeHead(403).end();return;}
       const selection={id:replay[1],player:url.searchParams.get('player')??undefined,opponent:url.searchParams.get('opponent')??undefined};
-      const deleting=replayDeletes.then(()=>deleteRecording(matches,selection,recordingActive));
+      const deleting=replayDeletes.then(()=>deleteRecording(matches,selection,id=>!stableRecording(id)));
       replayDeletes=deleting.then(()=>{},()=>{});
       const result=await deleting;
       if(result==='active'){res.writeHead(409).end('This match is still recording. Finish the match before deleting it.');return;}
@@ -534,6 +535,8 @@ const listener=createServer(async(req,res)=>{
       res.writeHead(result==='missing'?404:204).end();return;
     }
     if(req.method==='GET'&&replay){
+      // An open handle still refers to its old contents if compaction replaces the path during stat().
+      const stableAtOpen=!replay[2]&&stableRecording(replay[1]);
       const trace=await open(join(matches,replay[1]+'.jsonl'),'r').catch(()=>undefined);
       if(!trace){res.writeHead(404).end();return;}
       try{
@@ -561,17 +564,20 @@ const listener=createServer(async(req,res)=>{
           return;
         }
         if(!info.size||res.destroyed){res.writeHead(404).end();return;}
-        const range=typeof req.headers.range==='string'?/^bytes=(\d+)-(\d*)$/.exec(req.headers.range.trim()):null;
+        const stable=stableAtOpen&&stableRecording(replay[1]);
+        const tag=`"${info.ino}-${info.size}-${info.ctimeMs}"`;
+        if(req.headers['if-match']&&(!stable||req.headers['if-match']!==tag)){res.writeHead(412).end();return;}
+        const range=stable&&typeof req.headers.range==='string'?/^bytes=(\d+)-(\d*)$/.exec(req.headers.range.trim()):null;
         if(range){
           const start=Number(range[1]),end=range[2]?Math.min(Number(range[2]),info.size-1):info.size-1;
           if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>end||start>=info.size){
             res.writeHead(416,{'Content-Range':`bytes */${info.size}`,'Cache-Control':'no-store'}).end();return;
           }
-          res.writeHead(206,{'Content-Type':'application/x-ndjson','Accept-Ranges':'bytes','Content-Range':`bytes ${start}-${end}/${info.size}`,
+          res.writeHead(206,{'Content-Type':'application/x-ndjson','Accept-Ranges':'bytes','ETag':tag,'Content-Range':`bytes ${start}-${end}/${info.size}`,
             'Content-Length':end-start+1,'Cache-Control':'no-store'});
           await pipeline(trace.createReadStream({start,end,autoClose:false}),res).catch(()=>res.destroy());return;
         }
-        res.writeHead(200,{'Content-Type':'application/x-ndjson','Accept-Ranges':'bytes','Content-Length':info.size,'Cache-Control':'no-store'});
+        res.writeHead(200,{'Content-Type':'application/x-ndjson',...(stable?{'Accept-Ranges':'bytes','ETag':tag}:{}),'Content-Length':info.size,'Cache-Control':'no-store'});
         await pipeline(trace.createReadStream({start:0,end:info.size-1,autoClose:false}),res).catch(()=>res.destroy());return;
       }finally{await trace.close();}
     }
@@ -659,7 +665,7 @@ async function shutdown(restartPort?:number){
   // Closing the wire lets the game's bridge clean up only its own work. Do not stop Sea Power.
   launch.close();const filmSaved=cinema.close(),flushed=live.close(workshop),opponentFlushed=opposing.close(workshop);
   const closed=new Promise<void>(ok=>listener.close(()=>ok()));listener.closeAllConnections();
-   providers.close();await Promise.all([filmSaved,flushed,opponentFlushed,closed,playWrites,replayDeletes,...archiveWrites,catalogWrites,library.flushed(),playerCommander.close(),opponentCommander.close()]);
+  providers.close();await Promise.all([filmSaved,flushed,opponentFlushed,closed,playWrites,replayDeletes,...archiveWrites.keys(),catalogWrites,library.flushed(),playerCommander.close(),opponentCommander.close()]);
   if(restartPort!==undefined){
     try{
       // Replace this host on the same port, without --open (the existing tab reloads itself).

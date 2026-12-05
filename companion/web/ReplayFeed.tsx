@@ -69,7 +69,7 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
     const open=()=>isSelectedRow(m.offset);
     const seek=(button:HTMLButtonElement)=>expand(button,open()?undefined:m);
     const update=()=>m.updates?.length?m.updates.findLast(u=>u.time<=props.time)?.label:undefined;
-    const placement=()=>prompt||m.delivery?messageStatus(m.delivery,m.placements?.length?promptPlacementAt(m,props.time):'placement not recorded',m.placements?.length?m.placements.findLast(p=>p.time<=props.time)?.superseded_by:undefined):undefined;
+    const placement=()=>prompt||m.delivery?messageStatus(m.delivery,promptPlacementAt(m,props.time),m.placements?.findLast(p=>p.time<=props.time)?.superseded_by):undefined;
     const context=()=>[m.kind==='command'?'Order sent':m.kind==='agent_tool'?'Tool result':undefined,!prompt&&m.preview,update()].filter(Boolean).join(' · ');
     onCleanup(()=>elements.delete(m.offset));
     return <ChatRow sender={address?.sender??m.thread} recipient={address?.recipient} detail={inline?detail:undefined} opposing={props.opposing} time={formatTime(m)} status={placement()}
