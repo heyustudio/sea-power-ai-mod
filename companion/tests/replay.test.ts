@@ -7,7 +7,7 @@ import { gzipSync, strToU8, zipSync } from 'fflate';
 import { indexTrace, indexTaskRoles, original, promptPlacementAt, snapshotPlot, at, nearest, logEntries, replayOpening, replayOwnersAt, taskRoleAt } from '../shared/replay.ts';
 import { readAcmi, acmiPlot } from '../shared/acmi.ts';
 import {activeCommanders,focusPlots} from '../shared/ownership.ts';
-import {compactRecording,deleteRecording,listRecordings,recordedChat} from '../host/replay-files.ts';
+import {cleanupFinishedMatch,compactRecording,deleteRecording,listRecordings,recordedChat} from '../host/replay-files.ts';
 import {recordedTacview,saveReplayMetadata,tacviewBytes} from '../host/tacview-replay.ts';
 import {nativeTacviewFixture} from './fixture-tacview.ts';
 import {mergeChatHistory,peerMessageKey,withoutPeerEchoes,type ChatLine} from '../shared/chat.ts';
@@ -561,4 +561,82 @@ test('a late native Tacview download cannot replace a manual attachment',{timeou
   await worker.onmessage({data:{type:'seek',id:1,scene:0,time:0,source:'tacview'}});
   assert.deepEqual(messages.map(m=>m.type),['opened','attached-tacview','frame']);
   assert.equal(messages.at(-1)?.rows[0].label,'Manual');
+});
+
+test('replay worker streams HTTP Range captures without blob buffering and skips redundant snapshot seeks',{timeout:5000},async t=>{
+  const rows=[
+    {event:'companion_session',title:'Range check',control_role:'player',simulation_s:10},
+    {scene_generation:1,snapshot_sequence:1,simulation_s:10,own_units:[{actor_id:'actor-1',kind:1,identity:{display_name:'USS Range'},position:{latitude_deg:35,longitude_deg:15}}],contacts:[]},
+    {event:'agent_reply',thread:'Theater',simulation_s:12,text:'Holding course.'},
+    {scene_generation:1,snapshot_sequence:2,simulation_s:20,own_units:[],contacts:[],battlefield_events:[{kind:'own_unit_destroyed',actor_id:'actor-1',simulation_s:18}]},
+  ];
+  const bytes=Buffer.from(rows.map(r=>JSON.stringify(r)+'\n').join(''),'utf8');
+  const rangeRequests:string[]=[];
+  let blobCalled=false;
+  const messages:Row[]=[];
+  const worker={
+    onmessage:(_: {data:Row})=>Promise.resolve(),
+    postMessage(message:Row){messages.push(message);},
+  };
+  const self=Object.getOwnPropertyDescriptor(globalThis,'self');
+  Object.defineProperty(globalThis,'self',{value:worker,configurable:true});
+  t.after(()=>{if(self)Object.defineProperty(globalThis,'self',self);else Reflect.deleteProperty(globalThis,'self');});
+  t.mock.method(globalThis,'fetch',(path:string,init?:RequestInit)=>{
+    if(path.endsWith('/tacview'))return Promise.resolve(new Response(null,{status:404}));
+    assert.equal(path,'/api/matches/range-capture');
+    const range=(init?.headers as Record<string,string>|undefined)?.Range;
+    if(range){
+      rangeRequests.push(range);
+      const m=/^bytes=(\d+)-(\d+)$/.exec(range)!;
+      const slice=bytes.subarray(Number(m[1]),Number(m[2])+1);
+      return Promise.resolve(new Response(slice,{status:206,headers:{'Content-Type':'application/x-ndjson','Accept-Ranges':'bytes'}}));
+    }
+    const res=new Response(bytes,{status:200,headers:{'Content-Type':'application/x-ndjson','Accept-Ranges':'bytes'}});
+    res.blob=()=>{blobCalled=true;throw Error('Expected streaming read instead of r.blob()');};
+    return Promise.resolve(res);
+  });
+  await import(new URL('../web/replay.worker.ts?range-test',import.meta.url).href);
+  await worker.onmessage({data:{type:'open',capture:'range-capture',tacviewCaptures:['range-capture']}});
+  assert.equal(blobCalled,false,'Accept-Ranges response must stream directly into indexTrace');
+  const opened=messages.find(m=>m.type==='opened')!;
+  assert.equal(opened.snapshotCount,2);assert.equal(opened.marks.length,2);
+
+  // First seek fetches snapshot 1 via Range; second seek on same frame/selection/loss count short-circuits.
+  await worker.onmessage({data:{type:'seek',id:1,scene:1,time:10,source:'snapshot',object:''}});
+  await worker.onmessage({data:{type:'seek',id:2,scene:1,time:10.25,source:'snapshot',object:''}});
+  assert.equal(messages.filter(m=>m.type==='frame').length,1,'unchanged snapshot tick must short-circuit');
+  assert.equal(rangeRequests.length,1);
+
+  // Selecting an object invalidates the short-circuit and reuses cachedRead without another Range fetch.
+  await worker.onmessage({data:{type:'seek',id:3,scene:1,time:10.25,source:'snapshot',object:'actor-1'}});
+  assert.equal(messages.filter(m=>m.type==='frame').length,2);
+  assert.equal(messages.at(-1)?.inspection?.kind,'unit');
+  assert.equal(rangeRequests.length,1);
+
+  // Crossing the loss timestamp at t=18 invalidates the short-circuit even on snapshot 1 (t=18 < t=20).
+  await worker.onmessage({data:{type:'seek',id:4,scene:1,time:18,source:'snapshot',object:'actor-1'}});
+  assert.equal(messages.filter(m=>m.type==='frame').length,3);
+
+  // Inspecting a transcript mark fetches its exact byte slice via Range.
+  const replyMark=opened.marks.find((m:Row)=>m.kind==='agent_reply')!;
+  await worker.onmessage({data:{type:'detail',mark:replyMark}});
+  const detail=messages.find(m=>m.type==='detail')!;
+  assert.equal(detail.row.text,'Holding course.');
+  assert.equal(rangeRequests.length,2);
+});
+
+test('cleanupFinishedMatch removes transient SQLite files and empty pending dirs while keeping traces and unsettled orders',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-cleanup-match-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const clean='00000000-0000-0000-0000-000000000011',busy='00000000-0000-0000-0000-000000000012';
+  await Promise.all([
+    writeFile(join(dir,clean+'.jsonl'),'{}'),writeFile(join(dir,clean+'.mission'),clean),
+    writeFile(join(dir,clean+'.sqlite'),'db'),writeFile(join(dir,clean+'.sqlite-wal'),'wal'),writeFile(join(dir,clean+'.sqlite-shm'),'shm'),
+    mkdir(join(dir,clean+'.pending')),
+    writeFile(join(dir,busy+'.sqlite'),'db'),
+    mkdir(join(dir,busy+'.pending')).then(()=>writeFile(join(dir,busy+'.pending','order'),'{}')),
+  ]);
+  await cleanupFinishedMatch(dir,clean);
+  await cleanupFinishedMatch(dir,busy);
+  assert.deepEqual((await readdir(dir)).sort(),[clean+'.jsonl',clean+'.mission',busy+'.pending']);
 });

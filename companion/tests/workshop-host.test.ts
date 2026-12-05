@@ -193,6 +193,21 @@ test('Workshop: default recording skips raw snapshots live, supports Range reads
     assert.equal(await partial.text(),liveText.slice(0,20));
     const entries=await readdir(join(dir,'matches'));
     assert.ok(!entries.includes(status.session+'.pending'),'no empty .pending dir created when AI is off');
+    // Seed transient runtime sidecars and verify mission unload removes them while keeping the transcript.
+    await writeFile(join(dir,'matches',status.session+'.sqlite'),'db');
+    await writeFile(join(dir,'matches',status.session+'.sqlite-wal'),'wal');
+    await mkdir(join(dir,'matches',status.session+'.pending'),{recursive:true});
+    bridge.socket.write(wireFrame(5,{reason_code:'scene_changed'}));
+    for(let i=0;i<100;i++){
+      const after=await readdir(join(dir,'matches'));
+      if(!after.includes(status.session+'.sqlite')&&!after.includes(status.session+'.sqlite-wal')&&!after.includes(status.session+'.pending'))break;
+      await delay(20);
+    }
+    const afterUnload=await readdir(join(dir,'matches'));
+    assert.ok(afterUnload.includes(status.session+'.jsonl'));
+    assert.ok(!afterUnload.includes(status.session+'.sqlite'));
+    assert.ok(!afterUnload.includes(status.session+'.sqlite-wal'));
+    assert.ok(!afterUnload.includes(status.session+'.pending'));
   }finally{bridge.socket.destroy();child.stdin.end();assert.deepEqual(await exited,[0,null]);}
 });
 

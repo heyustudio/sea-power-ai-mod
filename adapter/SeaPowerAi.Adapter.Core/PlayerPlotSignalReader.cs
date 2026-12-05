@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq.Expressions;
 using System.Reflection;
 using SeaPowerAi.Contracts;
 using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
@@ -15,8 +17,11 @@ internal sealed class PlayerPlotSignalReader
 {
     private static readonly string[] RadarSizeLabels={"very small","very large","meager","small","medium","large","huge"};
     private readonly Member world,created,entityManager,entity,bestTrack,hasSignal,signal,signalData,sensorType,signalValue;
-    private readonly MethodInfo sharedReport,hasData,getData;
+    private readonly MethodInfo sharedReport;
+    private readonly Func<object,object,bool> hasData;
+    private readonly Func<object,object,object> getData;
     private readonly MethodInfo? displaySignal;
+    private readonly Dictionary<object,object?> capturedSignals=new Dictionary<object,object?>(NativePlayerObservationSource.IdentityComparer.Instance);
     private object? manager;
 
     public PlayerPlotSignalReader(Assembly game,bool displayCues=false)
@@ -37,7 +42,17 @@ internal sealed class PlayerPlotSignalReader
             ?? throw new MissingMethodException("player_shared_signal_report");
         if (sharedReport.ReturnType!=typeof(bool) || signalData.ValueType!=data || signalValue.ValueType!=typeof(double))
             throw new InvalidOperationException("unsupported_player_signal_shape");
-        hasData=ComponentMethod("HasComponent",data);getData=ComponentMethod("GetComponentData",data);
+        hasData=BindRead<bool>(ComponentMethod("HasComponent",data));
+        getData=BindRead<object>(ComponentMethod("GetComponentData",data));
+    }
+
+    private static Func<object,object,TResult> BindRead<TResult>(MethodInfo getter)
+    {
+        var target=Expression.Parameter(typeof(object),"target");
+        var arg=Expression.Parameter(typeof(object),"arg");
+        Expression value=Expression.Call(Expression.Convert(target,getter.DeclaringType!),getter,
+            Expression.Convert(arg,getter.GetParameters()[0].ParameterType));
+        return Expression.Lambda<Func<object,object,TResult>>(Expression.Convert(value,typeof(TResult)),target,arg).Compile();
     }
 
     private MethodInfo ComponentMethod(string name,Type component)
@@ -55,9 +70,12 @@ internal sealed class PlayerPlotSignalReader
     public void BeginCapture()
     {
         manager=null;
+        capturedSignals.Clear();
         object? current=world.Read();
         if (current!=null && (bool)created.Read(current)!) manager=entityManager.Read(current);
     }
+
+    internal bool TryGetCaptured(object vehicle,out object? data)=>capturedSignals.TryGetValue(vehicle,out data);
 
     private object? Signal(object vehicle)
     {
@@ -75,16 +93,17 @@ internal sealed class PlayerPlotSignalReader
         }
         else
         {
-            object?[] track={best};
-            if (!(bool)hasData.Invoke(manager,track)!) return null;
-            data=getData.Invoke(manager,track);
+            if (best==null || !hasData(manager,best)) return null;
+            data=getData(manager,best);
         }
         return data;
     }
 
     public void Read(object vehicle,ContactDetails details)
     {
-        object? data=Signal(vehicle);if (data==null) return;
+        object? data=Signal(vehicle);
+        capturedSignals[vehicle]=data;
+        if (data==null) return;
         // Native formatter emits dB only for PassiveSonar=8; ESM=10 is watts, other
         // sensors use non-dB descriptions. Preserve displayed one-decimal precision.
         int type=Convert.ToInt32(sensorType.Read(data),CultureInfo.InvariantCulture);
@@ -94,9 +113,12 @@ internal sealed class PlayerPlotSignalReader
         else if (type==10 && value>=0) details.EsmSignalWatts=value;
     }
 
-    public string? RadarEcho(object vehicle)
+    public string? RadarEcho(object vehicle,NativePlayerObservationSource? capturedSource=null)
     {
-        object? data=Signal(vehicle);if (data==null) return null;
+        object? data;
+        if (capturedSource==null || !capturedSource.TryGetCapturedSignal(vehicle,out data))
+            data=Signal(vehicle);
+        if (data==null) return null;
         int sensor=Convert.ToInt32(sensorType.Read(data),CultureInfo.InvariantCulture);
         // Reuse the stock display cue only for an actually admitted radar report. This
         // grants the same coarse size as the player's contact panel, not true hull class.
