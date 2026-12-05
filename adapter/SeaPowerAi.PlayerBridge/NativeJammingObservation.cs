@@ -17,10 +17,12 @@ internal sealed class NativeJammingObservation
 {
     private static readonly Harmony harmony=new Harmony("SeaPowerAi.PlayerBridge.Jamming");
     private static readonly List<NativeJammingObservation> active=new List<NativeJammingObservation>(2);
+    private static bool patched;
     private readonly NativePlayerObservationSource source;
     private readonly ManualLogSource log;
     private readonly Dictionary<ObjectBase,double[]> bearings=new Dictionary<ObjectBase,double[]>(NativePlayerObservationSource.IdentityComparer.Instance);
     private readonly Dictionary<Vehicle,(double At,double Until)> detected=new Dictionary<Vehicle,(double,double)>();
+    private readonly List<Vehicle> expiredDetected=new List<Vehicle>();
     private double bearingSampleTime;
     private bool projectionFault,observationFault;
 
@@ -31,7 +33,8 @@ internal sealed class NativeJammingObservation
     {
         if(active.Contains(this))return;
         active.Add(this);
-        if(active.Count!=1)return;
+        if(patched)return;
+        patched=true;
         try
         {
             harmony.Patch(AccessTools.DeclaredMethod(typeof(Taskforce),nameof(Taskforce.updateTaskforceContacts)),
@@ -44,8 +47,16 @@ internal sealed class NativeJammingObservation
 
     public void Stop()
     {
-        if(active.Remove(this)&&active.Count==0)harmony.UnpatchSelf();
+        active.Remove(this);
         bearings.Clear();detected.Clear();
+    }
+
+    internal static void UnpatchAll()
+    {
+        active.Clear();
+        if(!patched)return;
+        patched=false;
+        harmony.UnpatchSelf();
     }
 
     private static NativeJammingObservation? ForSide(Taskforce side)
@@ -151,12 +162,25 @@ internal sealed class NativeJammingObservation
     private void Project(ObservationEnvelope observation,Taskforce side)
     {
         double now=observation.SimulationSeconds;
-        foreach(var expired in detected.Where(pair=>pair.Value.At>now||pair.Value.Until<now).Select(pair=>pair.Key).ToArray())detected.Remove(expired);
-        var own=observation.OwnUnits.ToDictionary(unit=>unit.ActorId,StringComparer.Ordinal);
+        if(detected.Count>0)
+        {
+            expiredDetected.Clear();
+            foreach(var pair in detected)
+                if(pair.Value.At>now||pair.Value.Until<now)expiredDetected.Add(pair.Key);
+            for(int i=0;i<expiredDetected.Count;i++)detected.Remove(expiredDetected[i]);
+        }
+        var own=new Dictionary<string,OwnUnitObservation>(observation.OwnUnits.Length,StringComparer.Ordinal);
+        for(int i=0;i<observation.OwnUnits.Length;i++)own[observation.OwnUnits[i].ActorId]=observation.OwnUnits[i];
         foreach(var unit in side._taskforceUnits)
         {
             if(unit==null||unit._taskforce!=side||source.OwnActorId(unit) is not string id||!own.TryGetValue(id,out var row))continue;
-            bool jammed=unit._ECMSystemsTryingToJamMe.Any(emitter=>IsDirectedEmitter(emitter)&&emitter._baseObject._taskforce!=side);
+            bool jammed=false;
+            var jammers=unit._ECMSystemsTryingToJamMe;
+            for(int i=0;i<jammers.Count;i++)
+            {
+                var emitter=jammers[i];
+                if(IsDirectedEmitter(emitter)&&emitter._baseObject._taskforce!=side){jammed=true;break;}
+            }
             row.ElectronicWarfare=new ElectronicWarfareObservation{Jammed=jammed};
             if(jammed&&bearingSampleTime>=0&&bearingSampleTime<=now&&bearings.TryGetValue(unit,out var directions))
             {

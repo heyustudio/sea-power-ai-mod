@@ -25,7 +25,7 @@ import {openTheater,type ChatLine} from './theater.ts';
 import {buildBriefWriterInput,generateOpposingBrief,readEnemyTriggerSummary} from './opposing-brief-writer.ts';
 import {ReplacementError,type MessageOptions} from './message-inbox.ts';
 import {promptRequestId} from './commander-traffic.ts';
-import {chatRange,compactRecording,deleteRecording,listRecordings,recordedChat} from './replay-files.ts';
+import {chatRange,cleanupFinishedMatch,compactRecording,deleteRecording,listRecordings,recordedChat} from './replay-files.ts';
 import {captureId,recordedTacview,tacviewBytes} from './tacview-replay.ts';
 import {estimatedContactMotions} from '../shared/contact-motion.ts';
 import {SnapshotLossHistory} from '../shared/snapshot-losses.ts';
@@ -65,6 +65,10 @@ const live=new LiveSession(game,data,undefined,discovery);
 const opposing=new LiveSession(game,data,()=>live.presentationDirectory,discovery,workshop);
 live.allowCapture=()=>captureEnabled;
 opposing.allowCapture=()=>captureEnabled;
+live.saveSnapshots=()=>saveSnapshots;
+opposing.saveSnapshots=()=>saveSnapshots;
+live.recordDirectorEnabled=!workshop;
+opposing.recordDirectorEnabled=!workshop;
 const scenarios=new ScenarioCatalog(game),launch=new ScenarioLauncher(game,live);
 const cinema=new Cinematic(live,data);await cinema.start();
 const {models,azure,hasSavedCredentials,resetCatalog}=companionProviders(),endpoints=await endpointProviders(models),library=await profileLibrary(data);
@@ -78,18 +82,23 @@ const playMode=(side=live)=>({enabled:side.playEnabled,epoch:side.playEpoch});
 let preferPlayer=live.playEnabled,playWrites=Promise.resolve();
 let replayDeletes=Promise.resolve();
 const recordingActive=(id:string)=>live.isRecording(id)||opposing.isRecording(id);
-const archiveWrites=new Set<Promise<void>>();
+const archiveWrites=new Map<Promise<void>,string>();
+const stableRecording=(id:string)=>!recordingActive(id)&&![...archiveWrites.values()].includes(id);
 const retention=new Map<string,boolean>();
 for(const side of [live,opposing])side.on('state',()=>{
   const id=side.state.session;if(id&&!retention.has(id))retention.set(id,saveSnapshots);
 });
-function finishRecording(id:string,flushed:Promise<boolean>){
+function finishRecording(id:string,flushed:Promise<boolean>,needsCompaction=true){
   const preference=playWrites.then(()=>{const keep=retention.get(id)??saveSnapshots;retention.delete(id);return keep;});
   const job=Promise.all([flushed,preference]).then(async([complete,keepSnapshots])=>{
-    if(complete&&!keepSnapshots&&!recordingActive(id))await compactRecording(join(matches,id+'.jsonl'),()=>recordingActive(id));
-  }).catch(()=>console.warn('Could not remove snapshots from a completed recording.'))
+    if(complete&&!keepSnapshots&&needsCompaction&&!recordingActive(id))await compactRecording(join(matches,id+'.jsonl'),()=>recordingActive(id));
+    if(complete&&!recordingActive(id)){
+      await Promise.all([playerCommander.drained(),opponentCommander.drained()]);
+      if(!recordingActive(id))await cleanupFinishedMatch(matches,id);
+    }
+  }).catch(()=>console.warn('Could not finalize the completed recording.'))
     .finally(()=>{archiveWrites.delete(job);live.emit('recordings');});
-  archiveWrites.add(job);
+  archiveWrites.set(job,id);
 }
 live.on('recording_ended',finishRecording);opposing.on('recording_ended',finishRecording);
 // Freeze only the authored text at the first player observation, not later reports or objective changes.
@@ -166,7 +175,7 @@ function startAgent(automatic:boolean){
 }
 // First eligible observation starts the commander even with no browser, including after a late enable.
 sideSession.on('snapshot',()=>{startAgent(true);});
-return {startAgent,get current(){return matchId?matchProfiles:undefined;},get matchId(){return matchId;},get agent(){return agent;},close(){startup?.abort();const old=agent;agent=undefined;return previousClose.then(()=>old).then(x=>x?.close()).catch(()=>{});}};
+return {startAgent,get current(){return matchId?matchProfiles:undefined;},get matchId(){return matchId;},get agent(){return agent;},drained(){return previousClose;},close(){startup?.abort();const old=agent;agent=undefined;previousClose=previousClose.then(()=>old).then(x=>x?.close()).catch(()=>{});return previousClose;}};
 }
 const playerCommander=commanderFor(live,'player'),opponentCommander=commanderFor(opposing,'opponent',prepareOpposingOpening);
 type TheaterPrompt=MessageOptions & {session:string|undefined;text:string;request_id?:string};
@@ -208,6 +217,18 @@ function displayLosses(side:LiveSession){
   return history;
 }
 const playerLosses=displayLosses(live),opponentLosses=displayLosses(opposing);
+function snapshotEncoder(side:LiveSession,losses:SnapshotLossHistory,prefix=''){
+  let lastSnapshot:Row|undefined,lastState:LiveState|undefined,lastLosses=0,lastText='';
+  return ()=>{
+    const snapshot=side.snapshot;if(!snapshot)return;
+    if(snapshot!==lastSnapshot||side.state!==lastState||losses.losses.length!==lastLosses){
+      lastSnapshot=snapshot;lastState=side.state;lastLosses=losses.losses.length;
+      lastText=`event: ${prefix}snapshot\ndata: ${JSON.stringify({state:side.state,snapshot,motions:estimatedContactMotions(side.contactHistory.motion,snapshot),losses:losses.losses})}\n\n`;
+    }
+    return lastText;
+  };
+}
+const playerSnapshotText=snapshotEncoder(live,playerLosses),opponentSnapshotText=snapshotEncoder(opposing,opponentLosses,'opponent_');
 type Preference='enabled'|'opponent'|'master'|'autoExitOnCompletion'|'saveSnapshots';
 function savePreference(key:Preference,enabled:boolean,brief=''){
   const ids=[live.state.session,opposing.state.session];
@@ -432,7 +453,7 @@ const listener=createServer(async(req,res)=>{
     }
     if(req.method==='GET' && url.pathname==='/api/events'){
        res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','Connection':'keep-alive'});
-       const {send,finishBootstrap}=browserEvents(res);
+       const {send,sendRaw,finishBootstrap}=browserEvents(res);
        const master=()=>send('capture_mode',{enabled:captureEnabled,workshop,hasProfile:library.value.profiles.length>0});
        live.on('capture_mode',master);res.on('close',()=>live.off('capture_mode',master));master();
        if(url.searchParams.get('view')==='library'){
@@ -443,9 +464,9 @@ const listener=createServer(async(req,res)=>{
         state();other();autoExit();finishBootstrap();
         res.on('close',()=>{live.off('state',state);opposing.off('state',other);live.off('recordings',recordings);live.off('auto_exit',autoExit);});return;
       }
-      function streamSide(side:LiveSession,losses:SnapshotLossHistory,prefix=''){
-        const state=()=>send(prefix+'state',side.state);const frame=()=>{const snapshot=side.snapshot;
-          if(snapshot)send(prefix+'snapshot',{state:side.state,snapshot,motions:estimatedContactMotions(side.contactHistory.motion,snapshot),losses:losses.losses});};
+      function streamSide(side:LiveSession,encode:()=>string|undefined,prefix=''){
+        const state=()=>send(prefix+'state',side.state);const frame=()=>{const text=encode();
+          if(text)sendRaw(prefix+'snapshot',text);};
         const chat=(line:ChatLine)=>send(prefix+'chat',line),ownership=()=>send(prefix+'ownership',side.owners);
         const play=()=>send(prefix+'play_mode',playMode(side));
         side.on('chat',chat);side.on('state',state);side.on('snapshot',frame);side.on('ownership',ownership);side.on('play_mode',play);
@@ -456,7 +477,7 @@ const listener=createServer(async(req,res)=>{
           history(){if(side.snapshot)send(prefix+'chat_history',side.chat);},
         };
       }
-      const player=streamSide(live,playerLosses),opponent=streamSide(opposing,opponentLosses,'opponent_');
+      const player=streamSide(live,playerSnapshotText),opponent=streamSide(opposing,opponentSnapshotText,'opponent_');
       const film=()=>send('cinematic',cinema.display());cinema.on('display',film);film();
       const autoExit=()=>send('auto_exit',{enabled:live.autoExitOnCompletion});live.on('auto_exit',autoExit);autoExit();
        const snapshots=()=>send('save_snapshots',{enabled:saveSnapshots});live.on('save_snapshots',snapshots);snapshots();
@@ -506,7 +527,7 @@ const listener=createServer(async(req,res)=>{
     if(req.method==='DELETE'&&replay&&!replay[2]){
       if(req.headers.origin!==`http://${host}`){res.writeHead(403).end();return;}
       const selection={id:replay[1],player:url.searchParams.get('player')??undefined,opponent:url.searchParams.get('opponent')??undefined};
-      const deleting=replayDeletes.then(()=>deleteRecording(matches,selection,recordingActive));
+      const deleting=replayDeletes.then(()=>deleteRecording(matches,selection,id=>!stableRecording(id)));
       replayDeletes=deleting.then(()=>{},()=>{});
       const result=await deleting;
       if(result==='active'){res.writeHead(409).end('This match is still recording. Finish the match before deleting it.');return;}
@@ -514,6 +535,8 @@ const listener=createServer(async(req,res)=>{
       res.writeHead(result==='missing'?404:204).end();return;
     }
     if(req.method==='GET'&&replay){
+      // An open handle still refers to its old contents if compaction replaces the path during stat().
+      const stableAtOpen=!replay[2]&&stableRecording(replay[1]);
       const trace=await open(join(matches,replay[1]+'.jsonl'),'r').catch(()=>undefined);
       if(!trace){res.writeHead(404).end();return;}
       try{
@@ -541,7 +564,20 @@ const listener=createServer(async(req,res)=>{
           return;
         }
         if(!info.size||res.destroyed){res.writeHead(404).end();return;}
-        res.writeHead(200,{'Content-Type':'application/x-ndjson','Content-Length':info.size,'Cache-Control':'no-store'});
+        const stable=stableAtOpen&&stableRecording(replay[1]);
+        const tag=`"${info.ino}-${info.size}-${info.ctimeMs}"`;
+        if(req.headers['if-match']&&(!stable||req.headers['if-match']!==tag)){res.writeHead(412).end();return;}
+        const range=stable&&typeof req.headers.range==='string'?/^bytes=(\d+)-(\d*)$/.exec(req.headers.range.trim()):null;
+        if(range){
+          const start=Number(range[1]),end=range[2]?Math.min(Number(range[2]),info.size-1):info.size-1;
+          if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>end||start>=info.size){
+            res.writeHead(416,{'Content-Range':`bytes */${info.size}`,'Cache-Control':'no-store'}).end();return;
+          }
+          res.writeHead(206,{'Content-Type':'application/x-ndjson','Accept-Ranges':'bytes','ETag':tag,'Content-Range':`bytes ${start}-${end}/${info.size}`,
+            'Content-Length':end-start+1,'Cache-Control':'no-store'});
+          await pipeline(trace.createReadStream({start,end,autoClose:false}),res).catch(()=>res.destroy());return;
+        }
+        res.writeHead(200,{'Content-Type':'application/x-ndjson',...(stable?{'Accept-Ranges':'bytes','ETag':tag}:{}),'Content-Length':info.size,'Cache-Control':'no-store'});
         await pipeline(trace.createReadStream({start:0,end:info.size-1,autoClose:false}),res).catch(()=>res.destroy());return;
       }finally{await trace.close();}
     }
@@ -589,8 +625,10 @@ const listener=createServer(async(req,res)=>{
     const path=resolve(root,'.'+decodeURIComponent(url.pathname==='/'?'/index.html':url.pathname));
     if(!path.startsWith(resolve(root)+sep)){res.writeHead(404).end();return;}
     let file;try{file=await stat(path);}catch{res.writeHead(404).end();return;}if(!file.isFile()){res.writeHead(404).end();return;}
+    const cache=extname(path)==='.html'?'no-cache':url.pathname.startsWith('/assets/')?'public, max-age=31536000, immutable':
+      (url.pathname.startsWith('/fonts/')||url.pathname.startsWith('/textures/')||url.pathname.startsWith('/charts/'))?'public, max-age=3600':undefined;
     res.writeHead(200,{'Content-Type':types[extname(path)]??'application/octet-stream','Content-Length':file.size,
-      ...(extname(path)==='.html'?{'Cache-Control':'no-cache'}:{})});
+      ...(cache?{'Cache-Control':cache}:{})});
     if(req.method==='HEAD'){res.end();return;}const stream=createReadStream(path);stream.on('error',()=>res.destroy());res.on('close',()=>stream.destroy());stream.pipe(res);
   }catch{if(!res.headersSent)res.writeHead(500);res.end('Companion request failed');}
 });
@@ -601,12 +639,14 @@ listener.listen(port,'127.0.0.1',()=>{
   if(captureEnabled||nativeAuthorization)live.start();
   if(captureEnabled)opposing.start();
   const addr=listener.address(),url=`http://127.0.0.1:${typeof addr==='object'&&addr?.port}/`;
-  console.log(`Sea Power Commander: ${url}`);if(openDesktop)void openBrowser(url);
+  if(!workshop)console.log(`Sea Power Commander: ${url}`);if(openDesktop)void openBrowser(url);
   if(nativeMenu){
     nativeReady=true;nativeState();
+    let lastCinemaEnabled=cinema.prefs.enabled;
     const changed=()=>nativeState();
+    const cinemaChanged=()=>{if(cinema.prefs.enabled!==lastCinemaEnabled){lastCinemaEnabled=cinema.prefs.enabled;nativeState();}};
     live.on('play_mode',changed);opposing.on('play_mode',changed);live.on('state',changed);opposing.on('state',changed);
-    live.on('save_snapshots',changed);cinema.on('display',changed);
+    live.on('save_snapshots',changed);cinema.on('display',cinemaChanged);
   }
   if(workshop){
     const input=createInterface({input:process.stdin});
@@ -625,7 +665,7 @@ async function shutdown(restartPort?:number){
   // Closing the wire lets the game's bridge clean up only its own work. Do not stop Sea Power.
   launch.close();const filmSaved=cinema.close(),flushed=live.close(workshop),opponentFlushed=opposing.close(workshop);
   const closed=new Promise<void>(ok=>listener.close(()=>ok()));listener.closeAllConnections();
-   providers.close();await Promise.all([filmSaved,flushed,opponentFlushed,closed,playWrites,replayDeletes,...archiveWrites,catalogWrites,library.flushed(),playerCommander.close(),opponentCommander.close()]);
+  providers.close();await Promise.all([filmSaved,flushed,opponentFlushed,closed,playWrites,replayDeletes,...archiveWrites.keys(),catalogWrites,library.flushed(),playerCommander.close(),opponentCommander.close()]);
   if(restartPort!==undefined){
     try{
       // Replace this host on the same port, without --open (the existing tab reloads itself).

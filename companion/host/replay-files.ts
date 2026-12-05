@@ -1,5 +1,5 @@
-import {open,readdir,rm,type FileHandle} from 'node:fs/promises';
-import {createReadStream,createWriteStream,lstatSync,renameSync,unlinkSync} from 'node:fs';
+import {open,readdir,rm,rmdir,type FileHandle} from 'node:fs/promises';
+import {createWriteStream,lstatSync,renameSync,rmSync,unlinkSync} from 'node:fs';
 import {createInterface} from 'node:readline';
 import {join} from 'node:path';
 import {Readable} from 'node:stream';
@@ -8,6 +8,14 @@ import type {Row,SavedRecording} from '../shared/replay.ts';
 import {captureId,recordedMission} from './tacview-replay.ts';
 
 type CaptureOpening={id:string;created:number;ended:number;title?:string;opponent:boolean;mission?:string};
+
+export function replayContextFromSnapshot(row:Row){
+  return {
+    scene_generation:row.scene_generation,mission_clock:row.mission_clock,mission_briefing:row.mission_briefing,
+    own_units:(row.own_units??[]).filter((u:Row)=>u.identity?.display_name).map((u:Row)=>({actor_id:u.actor_id,identity:{display_name:u.identity.display_name}})),
+    contacts:(row.contacts??[]).filter((c:Row)=>c.classification?.label||c.details?.class_label).map((c:Row)=>({track_id:c.track_id,classification:{label:c.classification?.label??c.details.class_label}})),
+  };
+}
 
 async function openingRows(fd:FileHandle){
   const buffer=Buffer.alloc(64*1024),{bytesRead}=await fd.read(buffer,0,buffer.length,0);
@@ -24,25 +32,32 @@ function recordingStart(first:Row|undefined,birthtime:number,mtime:number):numbe
 
 /** Index only the beginning of each capture; the full recording may be gigabytes. */
 export async function listRecordings(dir:string,isRecording:(id:string)=>boolean=()=>false):Promise<SavedRecording[]>{
-  const entries=await readdir(dir,{withFileTypes:true}).catch(()=>[]);
-  const captures=(await Promise.all(entries.filter(e=>e.isFile()&&e.name.endsWith('.jsonl')&&captureId.test(e.name.slice(0,-6))).map(async e=>{
-    const file=join(dir,e.name);
-    try{
-      const fd=await open(file,'r');
-      let info,rows;
-      try{info=await fd.stat();if(!info.isFile())return;rows=await openingRows(fd);}finally{await fd.close();}
-      const capture:CaptureOpening={id:e.name.slice(0,-6),created:recordingStart(rows[0],info.birthtimeMs,info.mtimeMs),ended:info.mtimeMs,opponent:false};
-      for(const row of rows){
-        if(row.event==='companion_session'||row.event==='companion_reattach'){
-          capture.opponent=row.control_role==='opponent'||row.title==='Opposing side';
-          if(typeof row.title==='string'&&row.title.trim()&&row.title!=='Opposing side')capture.title=row.title.trim().slice(0,200);
+  const entries=(await readdir(dir,{withFileTypes:true}).catch(()=>[]))
+    .filter(e=>e.isFile()&&e.name.endsWith('.jsonl')&&captureId.test(e.name.slice(0,-6)));
+  const captures:CaptureOpening[]=[];
+  const concurrency=16;
+  let next=0;
+  await Promise.all(Array.from({length:Math.min(concurrency,entries.length)},async()=>{
+    while(next<entries.length){
+      const e=entries[next++];
+      const file=join(dir,e.name);
+      try{
+        const fd=await open(file,'r');
+        let info,rows;
+        try{info=await fd.stat();if(!info.isFile())continue;rows=await openingRows(fd);}finally{await fd.close();}
+        const capture:CaptureOpening={id:e.name.slice(0,-6),created:recordingStart(rows[0],info.birthtimeMs,info.mtimeMs),ended:info.mtimeMs,opponent:false};
+        for(const row of rows){
+          if(row.event==='companion_session'||row.event==='companion_reattach'){
+            capture.opponent=row.control_role==='opponent'||row.title==='Opposing side';
+            if(typeof row.title==='string'&&row.title.trim()&&row.title!=='Opposing side')capture.title=row.title.trim().slice(0,200);
+          }
+          if(row.event==='replay_context'||Number.isFinite(row.snapshot_sequence))break;
         }
-        if(row.event==='replay_context'||Number.isFinite(row.snapshot_sequence))break;
-      }
-      capture.mission=await recordedMission(dir,capture.id);
-      return capture;
-    }catch{return undefined;}
-  }))).filter((r):r is CaptureOpening=>!!r);
+        capture.mission=await recordedMission(dir,capture.id);
+        captures.push(capture);
+      }catch{/* Skip unreadable/vanished trace. */}
+    }
+  }));
   const players=captures.filter(c=>!c.opponent),opponents=captures.filter(c=>c.opponent);
   const groups=new Map(players.map(c=>[c.id,{id:c.id,created:c.created,ended:c.ended,title:c.title??'Untitled recording',player:c.id} as SavedRecording]));
   const playerMissions=new Map<string,string|undefined>(),opponentMissions=new Map<string,string|undefined>();
@@ -62,19 +77,43 @@ export async function listRecordings(dir:string,isRecording:(id:string)=>boolean
 
 type RecordingSelection=Pick<SavedRecording,'id'|'player'|'opponent'>;
 
+/** Remove transient match runtime artifacts once a mission has permanently unloaded. */
+export async function cleanupFinishedMatch(dir:string,id:string){
+  if(!captureId.test(id))return;
+  for(const suffix of ['.sqlite','.sqlite-wal','.sqlite-shm'])await rm(join(dir,id+suffix),{force:true}).catch(()=>{});
+  await rmdir(join(dir,id+'.pending')).catch(()=>{});
+}
+
 export async function deleteRecording(dir:string,selection:RecordingSelection,isActive:(id:string)=>boolean){
   const group=(await listRecordings(dir)).find(r=>r.id===selection.id);
   if(!group)return 'missing';
   if(group.player!==selection.player||group.opponent!==selection.opponent)return 'changed';
   const sides=[group.opponent,group.player].filter((id):id is string=>!!id);
-  if(sides.some(isActive))return 'active';
+  const missions=new Set<string>();
+  for(const side of sides){
+    const mission=await recordedMission(dir,side);
+    if(mission)missions.add(mission);
+  }
 
   // Keep the live-session check and unlinks in one turn. Remove the opponent first
   // so the group keeps its library ID if removing the player trace fails.
+  if(sides.some(isActive))return 'active';
   for(const side of sides){
     unlinkSync(join(dir,side+'.jsonl'));
-    try{unlinkSync(join(dir,side+'.mission'));}
-    catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
+    for(const suffix of ['.mission','.sqlite','.sqlite-wal','.sqlite-shm','.profiles.json','.opening']){
+      try{unlinkSync(join(dir,side+suffix));}
+      catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
+    }
+    rmSync(join(dir,side+'.pending'),{recursive:true,force:true});
+  }
+  if(missions.size){
+    const remaining=await readdir(dir,{withFileTypes:true}).catch(()=>[]);
+    const referenced=new Set<string>();
+    for(const e of remaining)if(e.isFile()&&e.name.endsWith('.mission')){
+      const m=await recordedMission(dir,e.name.slice(0,-8));
+      if(m)referenced.add(m);
+    }
+    for(const mission of missions)if(!referenced.has(mission))await rm(join(dir,'tacview',mission+'.json'),{force:true}).catch(()=>{});
   }
   return 'deleted';
 }
@@ -95,17 +134,18 @@ export async function compactRecording(file:string,isRecording:()=>boolean){
         for await(const line of lines){
           let row:Row|undefined;
           try{row=JSON.parse(line);}catch{/* Preserve any unreadable rows for replay diagnostics. */}
-          if(row?.event==='replay_archive')continue;
+          if(row?.event==='replay_archive'||row?.event==='cinematic_director')continue;
           if(Number.isFinite(row?.snapshot_sequence)&&Array.isArray(row?.own_units)){
             if(Number.isFinite(row.simulation_s)){latestTime=row.simulation_s;endTime=Math.max(endTime??0,row.simulation_s);}
             // Names, briefing and clock support the transcript without keeping a battlefield frame.
-            const context={scene_generation:row.scene_generation,mission_clock:row.mission_clock,mission_briefing:row.mission_briefing,
-              own_units:row.own_units.filter((u:Row)=>u.identity?.display_name).map((u:Row)=>({actor_id:u.actor_id,identity:{display_name:u.identity.display_name}})),
-              contacts:(row.contacts??[]).filter((c:Row)=>c.classification?.label||c.details?.class_label).map((c:Row)=>({track_id:c.track_id,classification:{label:c.classification?.label??c.details.class_label}}))};
+            const context=replayContextFromSnapshot(row);
             const next=JSON.stringify(context);
             if(next!==signature){signature=next;contextTime=latestTime;yield JSON.stringify({event:'replay_context',simulation_s:latestTime,...context})+'\n';}
           }else{
             if(row?.event==='companion_reattach'||row?.event==='replay_context')signature='';
+            if((row?.event==='replay_context'||row?.event==='replay_clock')&&Number.isFinite(row.simulation_s)){
+              contextTime=latestTime=row.simulation_s;endTime=Math.max(endTime??0,row.simulation_s);
+            }
             if(latestTime!==undefined&&latestTime!==contextTime&&![row?.simulation_s,row?.feedback?.simulation_s,row?.context?.battlefield?.simulation_s].some(Number.isFinite)){
               contextTime=latestTime;yield JSON.stringify({event:'replay_clock',simulation_s:latestTime})+'\n';
             }

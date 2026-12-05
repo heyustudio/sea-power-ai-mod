@@ -1,4 +1,4 @@
-import {createMemo,createSignal,For,Show,untrack,type JSX} from 'solid-js';
+import {createMemo,createSignal,For,Index,Show,untrack,type JSX} from 'solid-js';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {Tick01Icon, ArrowRight01Icon, Clock01Icon} from '@hugeicons/core-free-icons';
 import type {ChatLine} from '../shared/chat.ts';
@@ -52,9 +52,9 @@ export function ActivityRow<T>(props:{group:NonNullable<ChatItem<T>['group']>;ti
           {index()>0?', ':''}<strong><CommanderName name={name} opposing={props.opposing}/></strong>
         </>}</For>
       </span><HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true"/></span>
-      <span class="activity-counts"><For each={[...props.group.counts]}>{([label,count],index)=><>
-        {index()>0?' · ':''}<span>{label} ({count})</span>
-      </>}</For></span>
+      <span class="activity-counts"><Index each={[...props.group.counts]}>{(entry,index)=><>
+        {index>0?' · ':''}<span>{entry()[0]} ({entry()[1]})</span>
+      </>}</Index></span>
     </summary>
     <Show when={open()}><div class="activity-records">{props.children}</div></Show>
   </details>;

@@ -23,11 +23,15 @@ public sealed partial class NativeSurfaceNavigation
         ReferenceEquals(baseObject.GetValue(task),actor);
     private QueuedWaypoint[]? WaypointQueue(object actor)
     {
-        var nativeRoot=root.Read(actor);if(nativeRoot==null||!ReferenceEquals(rootActor.Read(nativeRoot),actor)||(bool)graphDestroyed.Read(nativeRoot)!)return null;
-        if(connections.Read(nativeRoot) is not IList links || links.Count>MaximumRootConnections)return null;
-        var queue=new QueuedWaypoint[links.Count];
-        for(int i=0;i<links.Count;i++){
-            var task=TaskAt(links,i);if(task==null||!IsWaypointOf(task,actor))return null;
+        return WaypointQueueFromTasks(actor,ReadRootTasks(actor,root.Read(actor)));
+    }
+    private QueuedWaypoint[]? WaypointQueueFromTasks(object actor,object?[]? tasks)
+    {
+        if(tasks==null)return null;
+        if(tasks.Length==0)return Array.Empty<QueuedWaypoint>();
+        var queue=new QueuedWaypoint[tasks.Length];
+        for(int i=0;i<tasks.Length;i++){
+            var task=tasks[i];if(task==null||!IsWaypointOf(task,actor))return null;
             bool relative=platformMovement!.IsRelative(task),attack=routeBinding!.IsAttack(task);
             bool ours=plannedTasks.TryGetValue(task,out var work);
             queue[i]=new QueuedWaypoint {LegId=LegId(task),Source=ours?"commander":IsScenarioWaypoint(task)?"scenario":"native",

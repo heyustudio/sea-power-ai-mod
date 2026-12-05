@@ -73,8 +73,35 @@ public sealed class OpponentNativeAiBoundary
 
     public bool Suppresses(object? side)=>active && controlledSide!=null && ReferenceEquals(controlledSide,side);
 
+    public static IReadOnlyCollection<string> OpponentOnlyStateNames=>OpponentOnlyStates;
+
     public static bool IsOpponentOnlyState(string? fullStateTypeName)=>
         fullStateTypeName!=null && OpponentOnlyStates.Contains(fullStateTypeName);
+
+    /// <summary>Fast transition filter using pre-resolved state Type references (zero Type.FullName/string hashing).</summary>
+    public static T? SelectAllowedTransition<T>(IList<T>? anyTransitions,IList<T>? currentTransitions,
+        HashSet<Type> blockedTypes,Func<T,Type?> targetStateType,Func<T,bool> condition) where T : class
+    {
+        if (anyTransitions!=null)
+        {
+            for (int i=0;i<anyTransitions.Count;i++)
+            {
+                var t=anyTransitions[i];
+                var type=targetStateType(t);
+                if ((type==null || !blockedTypes.Contains(type)) && condition(t)) return t;
+            }
+        }
+        if (currentTransitions!=null)
+        {
+            for (int i=0;i<currentTransitions.Count;i++)
+            {
+                var t=currentTransitions[i];
+                var type=targetStateType(t);
+                if ((type==null || !blockedTypes.Contains(type)) && condition(t)) return t;
+            }
+        }
+        return null;
+    }
 
     /// <summary>
     /// Evaluate state-machine transitions while filtering out opponent-only target states,

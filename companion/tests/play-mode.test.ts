@@ -421,6 +421,9 @@ test('a saved-off host offers an indefinite bridge, records a running match, and
     }
     try{
       assert.equal((await events.take('play_mode')).enabled,false);assert.equal((await otherTab.take('play_mode')).enabled,false);
+      assert.deepEqual(await events.take('save_snapshots'),{enabled:false});
+      assert.deepEqual(await (await putSnapshots(origin,true)).json(),{enabled:true});
+      assert.deepEqual(await events.take('save_snapshots'),{enabled:true});
       await frame(1,1);await frame(2,14400);
       const team=await (await fetch(origin+'/api/commanders')).json();assert.equal(team.current.player.theater.model,'gpt-6.2-sol');
       const assigned=await post(origin,'/api/commanders',{revision:team.library.revision,side:'player',id:'imported-economy'});assert.equal(assigned.status,200);
@@ -433,8 +436,6 @@ test('a saved-off host offers an indefinite bridge, records a running match, and
       const disabled=await putMode(origin,false);assert.equal(disabled.status,200);await disabled.json();
       assert.equal((await events.take('play_mode')).enabled,false);assert.equal((await otherTab.take('play_mode')).enabled,false);
       await frame(4,14402);
-      assert.deepEqual(await (await putSnapshots(origin,true)).json(),{enabled:true});
-      assert.deepEqual(await events.take('save_snapshots'),{enabled:true});
       const ending=bridge.invalidate({reason_code:'scene_changed'});
       await events.take('recordings');bridgeEvents.emit('state');await ending;
     }finally{await Promise.all([events.close(),otherTab.close()]);bridge.socket.destroy();}

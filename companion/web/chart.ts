@@ -30,16 +30,34 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
   map.touchZoomRotate.disableRotation();
   map.keyboard.disableRotation();
   map.addControl(new maplibregl.NavigationControl({showCompass:false}),'bottom-left');map.addControl(new maplibregl.ScaleControl({unit:'nautical'}),'bottom-right');
-  let last:Plot[]=[],selected='',recordedColors=false;let needsFit=true;
+  let last:Plot[]=[],selected='',recordedColors=false;let needsFit=true,hadLines=false;
   type CaptionNode={plot:Plot;text:string;marker:maplibregl.Marker;span:HTMLElement};
   const captions:CaptionNode[]=[],context=document.createElement('canvas').getContext('2d')!;
+  const textWidths=new Map<string,number>();
+  let cachedFont='',cachedLineHeight=0;
   let placement:ReturnType<typeof layoutTrackLabels>|undefined;
   let frame=0;
+  function clearFontMetrics(){cachedFont='';cachedLineHeight=0;textWidths.clear();}
+  function measureWidth(text:string){
+    let width=textWidths.get(text);
+    if(width===undefined){
+      if(textWidths.size>=1024)textWidths.clear();
+      width=context.measureText(text).width;
+      textWidths.set(text,width);
+    }
+    return width;
+  }
   function queueLabels(){if(!frame)frame=requestAnimationFrame(placeLabels);}
   function placeLabels(){
     frame=0;const view=container.getBoundingClientRect();if(!view.width||!view.height||!captions.length){placement=undefined;return;}
-    const css=getComputedStyle(captions[0].span);context.font=`${css.fontSize} ${css.fontFamily}`;
-    const height=Math.ceil(parseFloat(css.lineHeight));
+    if(!cachedFont){
+      const css=getComputedStyle(captions[0].span);
+      cachedFont=`${css.fontSize} ${css.fontFamily}`;
+      cachedLineHeight=Math.ceil(parseFloat(css.lineHeight));
+      context.font=cachedFont;
+      textWidths.clear();
+    }
+    const height=cachedLineHeight;
     // Batch geometry reads before any DOM writes. Markers supply the actual wrapped
     // world copy, icon dimensions and screen center used by MapLibre.
     const points:LabelPoint[]=captions.map(({plot:p,marker,text})=>{
@@ -50,10 +68,11 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     const obstacles=Array.from(container.parentElement!.querySelectorAll('.mapbar,.symbol-key summary,.symbol-key[open] .symbol-panel,.track-card,.maplibregl-ctrl'),el=>{
       const r=el.getBoundingClientRect();return {left:r.left-view.left,top:r.top-view.top,right:r.right-view.left,bottom:r.bottom-view.top};
     });
-    placement=layoutTrackLabels(points,view.width,view.height,height,s=>context.measureText(s).width,selected,obstacles,placement);
+    placement=layoutTrackLabels(points,view.width,view.height,height,measureWidth,selected,obstacles,placement);
     for(const {plot,span} of captions){const label=placement.get(plot.id);span.hidden=!label;if(!label)continue;
       if(span.textContent!==label.text)span.textContent=label.text;
-      span.style.transform=`translate(${label.dx}px,${label.dy}px)`;
+      const transform=`translate(${label.dx}px,${label.dy}px)`;
+      if(span.style.transform!==transform)span.style.transform=transform;
     }
   }
   const observer=new ResizeObserver(([entry])=>{if(entry.contentRect.width&&entry.contentRect.height){map.resize();if(needsFit)draw(last);queueLabels();}});observer.observe(container);
@@ -69,11 +88,15 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     const fan=!p.position&&p.bearing,angle=fan?(fan.degrees-mapBearing)*Math.PI/180:0;
     const [x,y]=fan?[24*Math.sin(angle),-24*Math.cos(angle)]:[0,0],offset=marker.getOffset();
     if(offset.x!==x||offset.y!==y)marker.setOffset([x,y]);
-    marker.setLngLat(pos);
-    const el=marker.getElement();el.style.color=p.color;el.classList.toggle('track-dimmed',!!p.dimmed);
+    const currentPos=marker.getLngLat();
+    if(currentPos.lng!==pos[0]||currentPos.lat!==pos[1])marker.setLngLat(pos);
+    const el=marker.getElement();
+    if(el.dataset.color!==p.color){el.dataset.color=p.color;el.style.color=p.color;}
+    el.classList.toggle('track-dimmed',!!p.dimmed);
     const jamming=jammingBadge(p),ew=p.electronicWarfare;
     const bearings=el.children[1] as HTMLElement,badge=el.children[2] as HTMLElement;
-    badge.hidden=!jamming;badge.textContent=jamming?'☼':'';
+    badge.hidden=!jamming;
+    const badgeGlyph=jamming?'☼':'';if(badge.textContent!==badgeGlyph)badge.textContent=badgeGlyph;
     el.classList.toggle('track-bearing-badge',!p.position);
     bearings.classList.toggle('estimated',ew?.jam_bearing_basis==='estimated_from_own_emitter');
     const headings=p.position?ew?.jam_bearings_true_deg:undefined;
@@ -84,10 +107,13 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
         const arc=document.createElement('i');arc.style.transform=`rotate(${heading-mapBearing}deg)`;return arc;
       }));
     }
-    el.classList.toggle('track-dot',dot);el.setAttribute('aria-pressed',String(p.id===selected));
+    el.classList.toggle('track-dot',dot);
+    const pressed=String(p.id===selected);if(el.getAttribute('aria-pressed')!==pressed)el.setAttribute('aria-pressed',pressed);
     const description=`${p.label} · ${symbolLabel(p.affiliation,recordedColors)} · ${p.domain}${p.destroyedAt!==undefined?' · Destroyed · last reported position':motionLabel?` · ${motionLabel}`:''}${fan?' · Bearing only':''}${jamming?` · ${jamming}`:''}`;
-    el.title=dot?'':description;el.setAttribute('aria-label',description);
-    el.firstElementChild!.textContent=glyph;const span=el.lastElementChild as HTMLElement;
+    const title=dot?'':description;if(el.title!==title)el.title=title;
+    if(el.getAttribute('aria-label')!==description)el.setAttribute('aria-label',description);
+    if(el.firstElementChild!.textContent!==glyph)el.firstElementChild!.textContent=glyph;
+    const span=el.lastElementChild as HTMLElement;
     if(p.position)captions.push({plot:p,text:label,marker,span});else span.hidden=true;
     return marker;
   },(p,wp,prevPos,activeRoute,marker)=>{
@@ -109,32 +135,40 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     }
     const offset=marker.getOffset();
     if(Math.abs(offset.x-ox)>.5||Math.abs(offset.y-oy)>.5)marker.setOffset([ox,oy]);
-    marker.setLngLat(wp.position);
+    const currentPos=marker.getLngLat();
+    if(currentPos.lng!==wp.position[0]||currentPos.lat!==wp.position[1])marker.setLngLat(wp.position);
     const el=marker.getElement();
-    el.dataset.id=wp.id;
-    el.style.color=wp.kind==='attack'?engagementColor:p.color;
+    if(el.dataset.id!==wp.id)el.dataset.id=wp.id;
+    const wpColor=wp.kind==='attack'?engagementColor:p.color;
+    if(el.dataset.color!==wpColor){el.dataset.color=wpColor;el.style.color=wpColor;}
     el.classList.toggle('waypoint-attack',wp.kind==='attack');
     el.classList.toggle('waypoint-relative',wp.kind==='relative');
     el.classList.toggle('waypoint-rtb',wp.kind==='rtb');
     el.classList.toggle('waypoint-started',wp.started===true);
     el.classList.toggle('waypoint-active-route',activeRoute);
     el.classList.toggle('waypoint-dimmed',!!(p.dimmed||p.routeDimmed));
-    el.setAttribute('aria-pressed',String(wp.id===selected));
+    const pressed=String(wp.id===selected);if(el.getAttribute('aria-pressed')!==pressed)el.setAttribute('aria-pressed',pressed);
     const description=waypointDescription(p,wp);
-    el.title=description;el.setAttribute('aria-label',description);
+    if(el.title!==description)el.title=description;
+    if(el.getAttribute('aria-label')!==description)el.setAttribute('aria-label',description);
     const num=el.lastElementChild as HTMLElement;
     const badge=waypointBadge(wp);
     if(num.textContent!==badge)num.textContent=badge;
     return marker;
   });
   function draw(rows:Plot[],focus=false){last=rows;const source=map.getSource<GeoJSONSource>('lines');if(!source)return;
-    const bounds=new maplibregl.LngLatBounds();captions.length=0;source.setData(overlays(rows,focus||needsFit?pos=>bounds.extend(pos):undefined,selected));queueLabels();
+    const bounds=new maplibregl.LngLatBounds();captions.length=0;
+    const collection=overlays(rows,focus||needsFit?pos=>bounds.extend(pos):undefined,selected);
+    const hasLines=collection.features.length>0;
+    if(hasLines||hadLines){source.setData(collection);hadLines=hasLines;}
+    queueLabels();
     if(!bounds.isEmpty()&&container.clientWidth&&container.clientHeight){map.resize();map.fitBounds(bounds,{padding:62,maxZoom:8,duration:0});needsFit=false;}
   }
   function resetPlacement(){placement=undefined;}
+  const onFontsLoaded=()=>{clearFontMetrics();queueLabels();};
   map.on('load',()=>draw(last));map.on('rotateend',()=>draw(last));map.on('move',queueLabels);
   map.on('zoom',resetPlacement);map.on('rotate',resetPlacement);map.on('pitch',resetPlacement);
   const pane=container.parentElement!;pane.addEventListener('toggle',queueLabels,true);
-  document.fonts.addEventListener('loadingdone',queueLabels);
-  return {draw:(rows:Plot[],id:string,tacview:boolean)=>{selected=id;recordedColors=tacview;draw(rows);},reset:()=>{needsFit=true;resetPlacement();},fit:()=>draw(last,true),destroy:()=>{observer.disconnect();pane.removeEventListener('toggle',queueLabels,true);document.fonts.removeEventListener('loadingdone',queueLabels);map.remove();cancelAnimationFrame(frame);}};
+  document.fonts.addEventListener('loadingdone',onFontsLoaded);
+  return {draw:(rows:Plot[],id:string,tacview:boolean)=>{selected=id;recordedColors=tacview;draw(rows);},reset:()=>{needsFit=true;resetPlacement();},fit:()=>draw(last,true),destroy:()=>{observer.disconnect();pane.removeEventListener('toggle',queueLabels,true);document.fonts.removeEventListener('loadingdone',onFontsLoaded);map.remove();cancelAnimationFrame(frame);}};
 }

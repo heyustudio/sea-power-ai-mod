@@ -139,7 +139,7 @@ public sealed class NativeBattlefieldTelemetry
                     "Air"=>"aircraft", "Helicopter"=>"helicopter", "Submarine"=>"submarine", "Surface"=>"surface",
                     "Missile"=>"missile", "Torpedo"=>"torpedo", "Biologic"=>"biologic", "AirDecoy"=>"air_decoy", "SubDecoy"=>"underwater_decoy",
                     "ActiveSonobouy" or "PassiveSonobouy"=>"sonobuoy", "Invisible" or null=>null, _=>"land"};
-                contact.Details.RadarEchoSize=signals.RadarEcho(plot);
+                contact.Details.RadarEchoSize=signals.RadarEcho(plot,source);
                 if (reportedAltitude.Read(plot) is object estimatedHeight && reportedEstimate.Read(reportedValue.Read(estimatedHeight)) is float nativeHeight)
                     contact.Details.ReportedHeightFeet=Number(toFeet.Invoke(null,new object[]{nativeHeight}));
             }

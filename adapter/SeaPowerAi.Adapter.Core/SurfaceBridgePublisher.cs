@@ -159,9 +159,9 @@ public sealed class SurfaceBridgePublisher : IDisposable
             {
                 observation=compressObservations
                     ? WireMessage.FromWriter(WireKind.CompressedObservation,stream=>{
-                        using (var compressed=new GZipStream(stream,CompressionLevel.Fastest,true)) ContractJson.Write(compressed,row);
-                    })
-                    : WireMessage.FromWriter(WireKind.Observation,stream=>ContractJson.Write(stream,row));
+                        using (var compressed=new GZipStream(stream,CompressionLevel.Fastest,true)) ContractJson.WriteValidated(compressed,row);
+                    },initialCapacity:32768)
+                    : WireMessage.FromWriter(WireKind.Observation,stream=>ContractJson.WriteValidated(stream,row),initialCapacity:131072);
             }
             catch(SerializationException error) {throw new ObservationEncodingException(error);}
             broker.RetainValidated(row,capture.CapturedWallMilliseconds);

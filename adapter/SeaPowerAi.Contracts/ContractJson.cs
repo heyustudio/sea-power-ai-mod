@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -18,11 +19,12 @@ public static class ContractJson
         public PropertyInfo Property = null!;
         public bool Required;
     }
-    private static readonly Dictionary<Type, Dictionary<string, Member>> Models = new Dictionary<Type, Dictionary<string, Member>>();
-    private static readonly object CacheLock = new object();
+    private static readonly ConcurrentDictionary<Type, Dictionary<string, Member>> Models = new ConcurrentDictionary<Type, Dictionary<string, Member>>();
+    private static readonly ConcurrentDictionary<Type, DataContractJsonSerializer> Serializers = new ConcurrentDictionary<Type, DataContractJsonSerializer>();
 
     private static Dictionary<string, Member> Model(Type type)
     {
+        if (Models.TryGetValue(type, out Dictionary<string, Member> cached)) return cached;
         if (type != typeof(CommandEnvelope) && type != typeof(ObservationEnvelope) && type != typeof(MissionClock) && type != typeof(CommandFeedback) && type != typeof(RouteLandIntersection) && type != typeof(RouteAdmissionFailure) && type != typeof(QueuedWaypoint) &&
             type != typeof(ExecutionProfileDeclaration) && type != typeof(GeoPoint) && type != typeof(RelativeWaypoint) && type != typeof(NativeRouteLeg) && type != typeof(NativeWaypointAttack) && type != typeof(OwnUnitObservation) &&
             type != typeof(ContactObservation) && type != typeof(ElectronicWarfareObservation) && type != typeof(ReferenceReach) && type != typeof(NativeSetting) && type != typeof(AutomaticBehavior) &&
@@ -38,18 +40,16 @@ public static class ContractJson
             type != typeof(FlightDeckStatus) && type != typeof(PendingAircraftLaunch) && type != typeof(PendingAircraftGroup) && type != typeof(ReferenceRequest) &&
             type != typeof(CommanderReport) && type != typeof(CommanderPrompt) && type != typeof(CommanderPromptStatus))
             throw new SerializationException("unsupported_contract_type");
-        lock (CacheLock)
+        return Models.GetOrAdd(type, static t =>
         {
-            if (Models.TryGetValue(type, out Dictionary<string, Member> model)) return model;
-            model = new Dictionary<string, Member>(StringComparer.Ordinal);
-            foreach (var property in type.GetProperties(BindingFlags.Instance | BindingFlags.Public))
+            var model = new Dictionary<string, Member>(StringComparer.Ordinal);
+            foreach (var property in t.GetProperties(BindingFlags.Instance | BindingFlags.Public))
             {
                 var member = property.GetCustomAttribute<DataMemberAttribute>();
                 if (member != null) model.Add(member.Name ?? property.Name, new Member { Property = property, Required = member.IsRequired });
             }
-            Models.Add(type, model);
             return model;
-        }
+        });
     }
     // Observation queues include stock waypoints as well as the bounded owned plan.
     // Command admission still applies the stricter per-command waypoint limit.
@@ -104,9 +104,20 @@ public static class ContractJson
         Model(typeof(T)); Walk(value, typeof(T), false, 0, typeof(T));
         Serializer(typeof(T)).WriteObject(destination, value);
     }
-    private static DataContractJsonSerializer Serializer(Type type) => new DataContractJsonSerializer(type,
-        new DataContractJsonSerializerSettings { MaxItemsInObjectGraph = int.MaxValue,
-            IgnoreExtensionDataObject = false, EmitTypeInformation = EmitTypeInformation.Never });
+    /// <summary>Fast write for internally constructed DTOs already validated by ContractValidation.</summary>
+    public static void WriteValidated<T>(Stream destination,T value) where T : StrictMessage
+    {
+        if (value == null) throw new SerializationException("invalid_root");
+        Model(typeof(T));
+        Serializer(typeof(T)).WriteObject(destination, value);
+    }
+    private static DataContractJsonSerializer Serializer(Type type) => Serializers.GetOrAdd(type, static t =>
+        new DataContractJsonSerializer(t, new DataContractJsonSerializerSettings
+        {
+            MaxItemsInObjectGraph = int.MaxValue,
+            IgnoreExtensionDataObject = false,
+            EmitTypeInformation = EmitTypeInformation.Never,
+        }));
 
     // Framework JSON readers accept extensions such as trailing commas and ignore a second
     // root. Check the complete RFC-8259 syntax first, without creating an object graph.

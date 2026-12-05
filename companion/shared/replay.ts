@@ -58,7 +58,7 @@ export function replayOpening(trace?:Trace,tacviewStart?:number,resumeAt?:number
   return {source,scene:frame?.scene??(transcriptScene||trace?.scenes[0]||0),time,start} as const;
 }
 
-export async function* lines(blob: Blob): AsyncGenerator<[string, number, number]> {
+export async function* lines(source: Blob | ReadableStream<Uint8Array>): AsyncGenerator<[string, number, number]> {
   const decoder = new TextDecoder();
   let parts: Uint8Array[] = [], size = 0, offset = 0;
   function finish(part: Uint8Array): [string, number, number] {
@@ -70,7 +70,7 @@ export async function* lines(blob: Blob): AsyncGenerator<[string, number, number
     const result: [string, number, number] = [decoder.decode(bytes), offset, bytes.length];
     offset += bytes.length + 1; parts = []; size = 0; return result;
   }
-  const reader = blob.stream().getReader();
+  const reader = (source instanceof ReadableStream ? source : source.stream()).getReader();
   try { for (;;) {
     const {value, done} = await reader.read(); if (done) break;
     let p = 0, nl: number;
@@ -84,7 +84,7 @@ export function promptPlacementAt(mark:Mark,time:number){
   if(time<mark.time)return 'not yet submitted';
   return mark.placements?.findLast(change=>change.time<=time)?.placement??'placement not recorded';
 }
-export async function indexTrace(blob: Blob): Promise<Trace> {
+export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promise<Trace> {
   const snapshots: Snapshot[] = [], marks: Mark[] = [], scenes = new Set<number>();
   const ownership:Trace['ownership']=[];let owners:Ownership={},authoritative=false;
   const clocks:Trace['clocks']={};

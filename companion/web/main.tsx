@@ -1,9 +1,9 @@
-import { batch, createEffect, createMemo, createSignal, For, Show, onCleanup, onMount } from 'solid-js';
+import { batch, createEffect, createMemo, createSignal, For, lazy, Show, onCleanup, onMount } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {MapIcon, FullScreenIcon, SquareArrowShrink01Icon, FocusIcon, HelpCircleIcon, PlayIcon, PauseIcon, ArrowLeft01Icon, ArrowRight01Icon, ArrowLeft02Icon, FileUploadIcon} from '@hugeicons/core-free-icons';
-import { chart } from './chart.ts';
+import type { chart } from './chart.ts';
 import { deleteMatch, listMatches, saveMatch, type MatchFiles } from './library.ts';
 import type { Coord, Mark, Plot, PlotWaypoint, Row, SavedRecording, Trace } from '../shared/replay.ts';
 import type {CommanderSide} from '../shared/settings.ts';
@@ -16,7 +16,6 @@ import type {LiveState} from '../host/live.ts';
 import {mergeChatHistory,updateChat,type ChatLine} from '../shared/chat.ts';
 import {LiveChat} from './LiveChat.tsx';
 import {LiveHistory} from './live-history.ts';
-import {LiveSetup} from './LiveSetup.tsx';
 import {LiveToggle} from './LiveToggle.tsx';
 import {SideTabs} from './SideTabs.tsx';
 import {PaneDivider} from './PaneDivider.tsx';
@@ -25,7 +24,6 @@ import {ReplayFeed} from './ReplayFeed.tsx';
 import {ReplayMenu} from './ReplayMenu.tsx';
 import {ReplayEntry} from './ReplayEntry.tsx';
 import {PageHeading} from './PageHeading.tsx';
-import {ActionCatalog} from './ActionCatalog.tsx';
 import {CommandersPage} from './CommandersPage.tsx';
 import {clockModes,clockName,formatMissionTime,readMissionClock,sameMissionClock,type ClockMode,type ClockChange,type MissionClock} from '../shared/mission-clock.ts';
 import {IconButton} from './IconButton.tsx';
@@ -39,6 +37,8 @@ import {snapshotBriefing,type MissionBriefing} from '../shared/mission-briefing.
 import {MissionTitle} from './BriefingDialog.tsx';
 
 const development=import.meta.env.MODE==='development';
+const LiveSetup=import.meta.env.MODE==='development'?lazy(()=>import('./LiveSetup.tsx').then(m=>({default:m.LiveSetup}))):null;
+const ActionCatalog=import.meta.env.MODE==='development'?lazy(()=>import('./ActionCatalog.tsx').then(m=>({default:m.ActionCatalog}))):null;
 const playerPages=[['live','Play'],['replays','Replays'],['commanders','Commanders']] as const;
 const pages=development?[...playerPages,['catalog','Catalog']] as const:playerPages;
 const clockKey='sea-power.clock-mode';
@@ -76,8 +76,16 @@ function ClockButton(props:{text:string;mode:ClockMode;modes:readonly ClockMode[
     <button class="clock-switch" type="button" title={hint()} aria-label={`${props.text} · ${hint()}`} onClick={()=>props.onChange(next())}><time>{props.text}</time></button>
   </Show>;
 }
+function sameStringMap(a:Map<string,string>,b:Map<string,string>){
+  if(a.size!==b.size)return false;
+  for(const [k,v] of a)if(b.get(k)!==v)return false;
+  return true;
+}
+function sameBriefing(a:MissionBriefing|undefined,b:MissionBriefing|undefined){
+  return a?.description===b?.description&&a?.briefing===b?.briefing&&a?.orders===b?.orders;
+}
 function Workspace(props:{onStop:()=>void}){
-  let node!:HTMLDivElement,fileInput!:HTMLInputElement,tacviewInput!:HTMLInputElement,map:ReturnType<typeof chart>|undefined,worker:Worker|undefined,id=0;
+  let node!:HTMLDivElement,fileInput!:HTMLInputElement,tacviewInput!:HTMLInputElement,map:ReturnType<typeof chart>|undefined,chartLoading:Promise<void>|undefined,disposed=false,worker:Worker|undefined,id=0;
   const [library,setLibrary]=createSignal<MatchFiles[]>([]),[match,setMatch]=createSignal<MatchFiles>(),[notice,setNotice]=createSignal('');
   const importedLibrary=createMemo(()=>library().filter(m=>!m.capture));
   const [recordingGroup,setRecordingGroup]=createSignal<SavedRecording>();
@@ -167,7 +175,7 @@ function Workspace(props:{onStop:()=>void}){
       ...(briefing&&briefing!==description?{briefing}:{}),
       ...(orders&&orders!==description&&orders!==briefing?{orders}:{}),
     };
-  });
+  },undefined,{equals:sameBriefing});
   const [liveMotions,setLiveMotions]=createSignal<Record<string,DisplayMotion>>();
   const [chat,setChat]=createSignal<ChatLine[]>([]);
   const [film,setFilm]=createSignal<import('../shared/cinematic.ts').CinemaDisplay>(),[savingFilm,setSavingFilm]=createSignal(false),[filmError,setFilmError]=createSignal('');
@@ -221,7 +229,7 @@ function Workspace(props:{onStop:()=>void}){
     return snapshotWithLosses(plots,opposing?opponentLosses():liveLosses(),snapshot.simulation_s,side);
   });
   const liveActorNames=createMemo(()=>new Map<string,string>(viewSnapshot()?.own_units?.filter((u:Row)=>u.identity?.display_name)
-    .map((u:Row)=>[u.actor_id,u.identity.display_name])));
+    .map((u:Row)=>[u.actor_id,u.identity.display_name])),undefined,{equals:sameStringMap});
   const mapRows=createMemo(()=>{
     if(!showMap())return [];
     const focused=match()
@@ -265,10 +273,21 @@ function Workspace(props:{onStop:()=>void}){
   createEffect(seek);
   createEffect(()=>{
     if(!showMap())return;
-    if(!map&&!chartError()){try{map=chart(node,setObject);}catch{setChartError(true);}}
-     map?.draw(mapRows(),object(),truth());
+    const rows=mapRows(),selectedId=object(),tacview=truth();
+    if(map){map.draw(rows,selectedId,tacview);return;}
+    if(!chartError()&&!chartLoading){
+      chartLoading=import('./chart.ts').then(({chart:createChart})=>{
+        if(disposed)return;
+        try{map=createChart(node,setObject);map.draw(mapRows(),object(),truth());}
+        catch{setChartError(true);}
+      },()=>{if(!disposed)setChartError(true);});
+    }
   });
-  const playingTimer=window.setInterval(()=>{if(playing()){setTime(t=>Math.min(end(),t+.25*speed()));if(time()>=end())setPlaying(false);}},250);
+  createEffect(()=>{
+    if(!playing())return;
+    const timer=window.setInterval(()=>{setTime(t=>Math.min(end(),t+.25*speed()));if(time()>=end())setPlaying(false);},250);
+    onCleanup(()=>clearInterval(timer));
+  });
   const adaptLayout=(e:MediaQueryListEvent)=>{if(!explicitLayout&&!mapFull())setMapShown(!e.matches);};
   const exitFull=(e:KeyboardEvent)=>{
     // Let the browser dismiss the top-layer control before handling map shortcuts.
@@ -337,7 +356,7 @@ function Workspace(props:{onStop:()=>void}){
     window.addEventListener('keydown',exitFull);
     if(development)void loadSettings();
     try{setLibrary(await listMatches());}catch{setNotice('Could not load local replay library.');}
-  });onCleanup(()=>{clearInterval(playingTimer);worker?.terminate();playerHistory.reset();opponentHistory.reset();map?.destroy();narrow.removeEventListener('change',adaptLayout);window.removeEventListener('keydown',exitFull);});
+  });onCleanup(()=>{disposed=true;worker?.terminate();playerHistory.reset();opponentHistory.reset();map?.destroy();narrow.removeEventListener('change',adaptLayout);window.removeEventListener('keydown',exitFull);});
   function load(m:MatchFiles,group?:SavedRecording,resumeAt?:number){worker?.terminate();const next=new Worker(new URL('./replay.worker.ts',import.meta.url),{type:'module'});worker=next;
     const side=group?(m.id===group.opponent?'opponent':'player'):undefined;
     const tacviewCaptures=[group?.player,group?.opponent].filter((id):id is string=>!!id);
@@ -499,7 +518,7 @@ function Workspace(props:{onStop:()=>void}){
       </div>}>
            {session=><LiveChat session={session} opposing={viewOpponent()} enabled={(viewOpponent()?opponentEnabled()===true&&!opponentBusy():playEnabled()===true&&!savingPlay())&&!streamDown()} lines={viewOpponent()?opponentChat():chat()} owners={viewOwners()} thread={liveThread()} onThread={setLiveThread} actorNames={liveActorNames()} timeLabel={liveTime}/>}
      </Show>
-        </>}>{development&&<LiveSetup playerControl={playerControl()} cinemaControl={cinemaControl()} snapshotsControl={snapshotsControl()} optionError={playError()||filmError()||snapshotsError()} canLaunch={canLaunchGame()&&chooseBeforeGame()} busy={launching()||savingPlay()||savingFilm()||savingSnapshots()||playEnabled()===undefined||!film()} inGame={!chooseBeforeGame()} launch={scenarioLaunch()} feedback={launchResult()} onLaunch={(s,against)=>{setBrowsingScenarios(false);void launchGame(s,against);}}/>}</Show>
+        </>}>{development&&LiveSetup&&<LiveSetup playerControl={playerControl()} cinemaControl={cinemaControl()} snapshotsControl={snapshotsControl()} optionError={playError()||filmError()||snapshotsError()} canLaunch={canLaunchGame()&&chooseBeforeGame()} busy={launching()||savingPlay()||savingFilm()||savingSnapshots()||playEnabled()===undefined||!film()} inGame={!chooseBeforeGame()} launch={scenarioLaunch()} feedback={launchResult()} onLaunch={(s,against)=>{setBrowsingScenarios(false);void launchGame(s,against);}}/>}</Show>
     </Show>
       <Show when={page()==='replays'&&match()}><ReplayFeed title={match()!.capture?match()!.title:replayMission()?.title??match()!.title} briefing={replayMission()} marks={marks()} owners={replayOwners()} time={time()} scene={scene()} multiScene={scenes().length>1} thread={thread()} timeLabel={replayTime}
         opposing={replaySide()==='opponent'} sideTabs={match()?.capture||match()?.trace?<SideTabs opposing={replaySide()==='opponent'} onChoose={recordingGroup()?.player&&recordingGroup()?.opponent?switchRecordingSide:undefined}/>:undefined}
@@ -508,7 +527,7 @@ function Workspace(props:{onStop:()=>void}){
        findingTacview={indexed()&&findingTacview()&&!counts()[0]} missingTacview={indexed()&&!!match()?.capture&&!counts().some(Boolean)&&!attachingTacview()&&!findingTacview()}
      onAttach={()=>tacviewInput.click()} onLocateControl={fn=>setReplayLocate(()=>fn)}/></Show>
     <Show when={page()!=='live'&&!(page()==='replays'&&match())}><div class="scroll" classList={{'reference-scroll':referencePage()}}>
-   {development&&<Show when={page()==='catalog'}><ActionCatalog/></Show>}
+   {development&&ActionCatalog&&<Show when={page()==='catalog'}><ActionCatalog/></Show>}
     <Show when={page()==='replays'&&!match()}><PageHeading title="Replay library"><button type="button" class="label-button" onClick={()=>fileInput.click()}><HugeiconsIcon icon={FileUploadIcon} aria-hidden="true"/>Import recording…</button></PageHeading>
        <Show when={recordings.length||importedLibrary().length} fallback={<p class="empty">No recordings yet. Import a trace or Tacview recording to get started.</p>}>
         <div class="replay-library bolted-panel"><div class="replay-list crt-screen">

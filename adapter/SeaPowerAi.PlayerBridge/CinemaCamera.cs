@@ -81,12 +81,14 @@ internal sealed class CinemaCamera
     }
     public void Observe(ObservationEnvelope snapshot){
         contactPicture=snapshot.Contacts;contactScene=snapshot.SceneGeneration;
-        if(!AcceptsDetails){subs.Clear();return;}var next=new Dictionary<string,(bool,bool)>();
+        if(!AcceptsDetails){subs.Clear();return;}
+        Dictionary<string,(bool,bool)>? next=null;
         try{foreach(var unit in snapshot.OwnUnits){if(unit.Kind!=UnitKind.Submarine||source.CameraSubject(snapshot.SceneGeneration,unit.ActorId) is not Submarine s||s==null||s.IsDestroyed)continue;
             bool surface=s.IsFullySurfaced&&unit.TacticalState?.HeightMetres is double h&&h>-10;
             bool mast=(s.isSnorkelMastOut()||s.isPeriscopeMastOut()||s.isRadarMastOut()||s.isESMMastOut())&&unit.TacticalState?.HeightMetres is double depth&&depth>-22;
-            if(subs.TryGetValue(unit.ActorId,out var prior)){if(surface&&!prior.Surface)Detail("surface",unit.ActorId);else if(mast&&!prior.Mast&&!surface)Detail("mast",unit.ActorId);}next[unit.ActorId]=(surface,mast);
-        }}catch(Exception e) when(!(e is OutOfMemoryException)){}subs=next;
+            if(subs.TryGetValue(unit.ActorId,out var prior)){if(surface&&!prior.Surface)Detail("surface",unit.ActorId);else if(mast&&!prior.Mast&&!surface)Detail("mast",unit.ActorId);}(next??=new Dictionary<string,(bool,bool)>())[unit.ActorId]=(surface,mast);
+        }}catch(Exception e) when(!(e is OutOfMemoryException)){}
+        if(next!=null)subs=next;else if(subs.Count>0)subs.Clear();
     }
     private static int Rank(string kind)=>kind switch{"own_unit_destroyed"=>8,"own_unit_hit"=>7,"own_unit_under_fire"=>6,"own_unit_missile_inbound"=>6,"weapon_launched"=>5,
         "own_aircraft_took_off"=>4,"sonobuoy_deployed"=>3,"fuel_tank_jettisoned" or "countermeasure_released"=>2,_=>0};

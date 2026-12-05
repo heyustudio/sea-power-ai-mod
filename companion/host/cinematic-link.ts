@@ -6,8 +6,8 @@ import type {Row} from '../shared/replay.ts';
 export async function cameraLink(dir:string,session:string,changed:(online:boolean)=>void,native:(r:Row)=>void){
   if(!/^[a-f0-9]{32}$/.test(session))throw Error('Invalid wire session');
   const key=randomBytes(32).toString('hex'),ticket=join(dir,'cinema-'+session),tmp=ticket+'.'+randomUUID();let peer:Socket|undefined;
-  let state:Row|undefined,closed=false;const clients=new Set<Socket>();
-  const send=()=>{if(state&&peer&&!peer.destroyed){if(peer.writableLength>8192){peer.destroy();return;}peer.write(JSON.stringify(state)+'\n');}};
+  let state:Row|undefined,payload='',closed=false;const clients=new Set<Socket>();
+  const send=()=>{if(payload&&peer&&!peer.destroyed){if(peer.writableLength>8192){peer.destroy();return;}peer.write(payload);}};
   const server=createServer(s=>{if(clients.size>=4){s.destroy();return;}clients.add(s);s.setNoDelay(true);s.setTimeout(4000,()=>s.destroy());s.setEncoding('utf8');
     const parts:string[]=[];let authLength=0;
     s.on('error',()=>{});s.on('close',()=>{clients.delete(s);if(s===peer){peer=undefined;if(!closed)changed(false);}});
@@ -28,5 +28,5 @@ export async function cameraLink(dir:string,session:string,changed:(online:boole
   const addr=server.address();if(!addr||typeof addr==='string')throw Error('No cinema listener');
   try{await writeFile(tmp,`${addr.port}\n${key}\n`,{mode:0o600,flag:'wx'});await rename(tmp,ticket);}catch(e){server.close();throw e;}finally{await rm(tmp,{force:true});}
   const timer=setInterval(send,900);timer.unref();
-  return {send(next:Row){state=next;send();},close(){closed=true;clearInterval(timer);for(const c of clients)c.destroy();server.close();void rm(ticket,{force:true}).catch(()=>{});}};
+  return {send(next:Row){state=next;payload=JSON.stringify(next)+'\n';send();},close(){closed=true;clearInterval(timer);for(const c of clients)c.destroy();server.close();void rm(ticket,{force:true}).catch(()=>{});}};
 }

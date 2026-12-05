@@ -7,7 +7,7 @@ import { gzipSync, strToU8, zipSync } from 'fflate';
 import { indexTrace, indexTaskRoles, original, promptPlacementAt, snapshotPlot, at, nearest, logEntries, replayOpening, replayOwnersAt, taskRoleAt } from '../shared/replay.ts';
 import { readAcmi, acmiPlot } from '../shared/acmi.ts';
 import {activeCommanders,focusPlots} from '../shared/ownership.ts';
-import {compactRecording,deleteRecording,listRecordings,recordedChat} from '../host/replay-files.ts';
+import {cleanupFinishedMatch,compactRecording,deleteRecording,listRecordings,recordedChat} from '../host/replay-files.ts';
 import {recordedTacview,saveReplayMetadata,tacviewBytes} from '../host/tacview-replay.ts';
 import {nativeTacviewFixture} from './fixture-tacview.ts';
 import {mergeChatHistory,peerMessageKey,withoutPeerEchoes,type ChatLine} from '../shared/chat.ts';
@@ -447,13 +447,20 @@ test('deleting a recording checks the selected sides and removes both traces wit
 
   const selection={id:player,player,opponent};
   const inactive=()=>false;
+  // Seed companion sidecars that must also be removed on deletion.
+  await Promise.all([
+    writeFile(join(dir,player+'.sqlite'),'db'),writeFile(join(dir,player+'.sqlite-wal'),'wal'),writeFile(join(dir,player+'.sqlite-shm'),'shm'),
+    writeFile(join(dir,player+'.profiles.json'),'{}'),writeFile(join(dir,opponent+'.opening'),'brief'),
+    mkdir(join(dir,player+'.pending')).then(()=>writeFile(join(dir,player+'.pending','order'),'{}')),
+    mkdir(join(dir,'tacview'),{recursive:true}).then(()=>writeFile(join(dir,'tacview',player+'.json'),'{}')),
+  ]);
   assert.equal(await deleteRecording(dir,{id:player,player},inactive),'changed');
   assert.equal(await deleteRecording(dir,{...selection,opponent:other},inactive),'changed');
   assert.equal(await deleteRecording(dir,selection,id=>id===opponent),'active');
-  assert.deepEqual((await readdir(dir)).sort(),[player+'.jsonl',player+'.mission',opponent+'.jsonl',opponent+'.mission',other+'.jsonl']);
   assert.equal(await deleteRecording(dir,selection,inactive),'deleted');
   assert.equal(await deleteRecording(dir,selection,inactive),'missing');
-  assert.deepEqual(await readdir(dir),[other+'.jsonl']);
+  assert.deepEqual((await readdir(dir)).sort(),[other+'.jsonl','tacview']);
+  assert.deepEqual(await readdir(join(dir,'tacview')),[]);
   assert.equal(await readFile(tacview,'utf8'),acmi);
   assert.equal(await deleteRecording(dir,{id:other,player:other},inactive),'deleted');
 });
@@ -466,7 +473,8 @@ test('compaction keeps a seekable transcript, recorded clock and Tacview associa
   const snapshot={snapshot_sequence:1,scene_generation:4,simulation_s:12,own_units:[{actor_id:'A',identity:{display_name:'Lookout'},position:{latitude_deg:3,longitude_deg:8}}],contacts:[],
     mission_clock:{zulu_at_zero_s:20},mission_briefing:{known:true,source:'native_start_orders',text_chunks:['Watch the harbor.']},padding:'x'.repeat(100_000)};
   const reply={event:'agent_reply',thread:'Theater',text:'Watching the harbor.',simulation_s:17};
-  const rows=[{event:'companion_session',title:'Harbor',control_role:'player',simulation_s:12},snapshot,reply,{...snapshot,snapshot_sequence:2,simulation_s:60}];
+  const director={event:'cinematic_director',stage:'proposed',simulation_s:18};
+  const rows=[{event:'companion_session',title:'Harbor',control_role:'player',simulation_s:12},snapshot,reply,director,{...snapshot,snapshot_sequence:2,simulation_s:60}];
   await writeFile(file,rows.map(row=>JSON.stringify(row)+'\n').join(''));
   const [before]=await listRecordings(dir);
   await saveReplayMetadata(dir,id,{mission:id,file:native.file});
@@ -476,7 +484,7 @@ test('compaction keeps a seekable transcript, recorded clock and Tacview associa
   await compactRecording(file,()=>false);
   const [saved]=await listRecordings(dir),text=await readFile(file,'utf8');
   assert.equal(saved.created,before.created);assert.ok(Math.abs(saved.ended!-before.ended!)<2);
-  assert.ok(text.length<2000);assert.doesNotMatch(text,/snapshot_sequence|latitude_deg/);
+  assert.ok(text.length<2000);assert.doesNotMatch(text,/snapshot_sequence|latitude_deg|cinematic_director/);
   const blob=new Blob([text]),trace=await indexTrace(blob);
   assert.deepEqual(trace.snapshots,[]);assert.equal(trace.end,60);assert.equal(trace.missions[4].orders,'Watch the harbor.');
   assert.equal(trace.clocks[4][0].clock.zulu_at_zero_s,20);
@@ -553,4 +561,82 @@ test('a late native Tacview download cannot replace a manual attachment',{timeou
   await worker.onmessage({data:{type:'seek',id:1,scene:0,time:0,source:'tacview'}});
   assert.deepEqual(messages.map(m=>m.type),['opened','attached-tacview','frame']);
   assert.equal(messages.at(-1)?.rows[0].label,'Manual');
+});
+
+test('replay worker answers overlapping seeks while sharing the snapshot Range read',{timeout:5000},async t=>{
+  const rows=[
+    {event:'companion_session',title:'Range check',control_role:'player',simulation_s:10},
+    {scene_generation:1,snapshot_sequence:1,simulation_s:10,own_units:[{actor_id:'actor-1',kind:1,identity:{display_name:'USS Range'},position:{latitude_deg:35,longitude_deg:15}}],contacts:[]},
+    {event:'agent_reply',thread:'Theater',simulation_s:12,text:'Holding course.'},
+    {scene_generation:1,snapshot_sequence:2,simulation_s:20,own_units:[],contacts:[],battlefield_events:[{kind:'own_unit_destroyed',actor_id:'actor-1',simulation_s:18}]},
+  ];
+  const bytes=Buffer.from(rows.map(r=>JSON.stringify(r)+'\n').join(''),'utf8');
+  const rangeRequests:string[]=[];
+  const tag='"fixture-version"';
+  let blobCalled=false;
+  const messages:Row[]=[];
+  const worker={
+    onmessage:(_: {data:Row})=>Promise.resolve(),
+    postMessage(message:Row){messages.push(message);},
+  };
+  const self=Object.getOwnPropertyDescriptor(globalThis,'self');
+  Object.defineProperty(globalThis,'self',{value:worker,configurable:true});
+  t.after(()=>{if(self)Object.defineProperty(globalThis,'self',self);else Reflect.deleteProperty(globalThis,'self');});
+  t.mock.method(globalThis,'fetch',(path:string,init?:RequestInit)=>{
+    if(path.endsWith('/tacview'))return Promise.resolve(new Response(null,{status:404}));
+    assert.equal(path,'/api/matches/range-capture');
+    const range=(init?.headers as Record<string,string>|undefined)?.Range;
+    if(range){
+      assert.equal((init?.headers as Record<string,string>)['If-Match'],tag);
+      rangeRequests.push(range);
+      const m=/^bytes=(\d+)-(\d+)$/.exec(range)!;
+      const slice=bytes.subarray(Number(m[1]),Number(m[2])+1);
+      return Promise.resolve(new Response(slice,{status:206,headers:{'Content-Type':'application/x-ndjson','Accept-Ranges':'bytes'}}));
+    }
+    const res=new Response(bytes,{status:200,headers:{'Content-Type':'application/x-ndjson','Accept-Ranges':'bytes','ETag':tag}});
+    res.blob=()=>{blobCalled=true;throw Error('Expected streaming read instead of r.blob()');};
+    return Promise.resolve(res);
+  });
+  await import(new URL('../web/replay.worker.ts?range-test',import.meta.url).href);
+  await worker.onmessage({data:{type:'open',capture:'range-capture',tacviewCaptures:['range-capture']}});
+  assert.equal(blobCalled,false,'Accept-Ranges response must stream directly into indexTrace');
+  const opened=messages.find(m=>m.type==='opened')!;
+  assert.equal(opened.snapshotCount,2);assert.equal(opened.marks.length,2);
+
+  await Promise.all([worker.onmessage({data:{type:'seek',id:1,scene:1,time:10,source:'snapshot',object:''}}),
+    worker.onmessage({data:{type:'seek',id:2,scene:1,time:10.25,source:'snapshot',object:''}})]);
+  assert.deepEqual(messages.filter(m=>m.type==='frame').map(m=>m.id),[1,2]);
+  assert.equal(rangeRequests.length,1);
+
+  // Selecting an object reuses the snapshot without another Range fetch.
+  await worker.onmessage({data:{type:'seek',id:3,scene:1,time:10.25,source:'snapshot',object:'actor-1'}});
+  assert.equal(messages.at(-1)?.inspection?.kind,'unit');
+  assert.equal(rangeRequests.length,1);
+
+  // Crossing a loss timestamp updates the map even while displaying the same snapshot.
+  await worker.onmessage({data:{type:'seek',id:4,scene:1,time:18,source:'snapshot',object:'actor-1'}});
+  assert.equal(messages.at(-1)?.rows[0].kind,'Destroyed');
+
+  // Inspecting a transcript mark fetches its exact byte slice via Range.
+  const replyMark=opened.marks.find((m:Row)=>m.kind==='agent_reply')!;
+  await worker.onmessage({data:{type:'detail',mark:replyMark}});
+  const detail=messages.find(m=>m.type==='detail')!;
+  assert.equal(detail.row.text,'Holding course.');
+  assert.equal(rangeRequests.length,2);
+});
+
+test('cleanupFinishedMatch removes transient SQLite files and empty pending dirs while keeping traces and unsettled orders',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-cleanup-match-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const clean='00000000-0000-0000-0000-000000000011',busy='00000000-0000-0000-0000-000000000012';
+  await Promise.all([
+    writeFile(join(dir,clean+'.jsonl'),'{}'),writeFile(join(dir,clean+'.mission'),clean),
+    writeFile(join(dir,clean+'.sqlite'),'db'),writeFile(join(dir,clean+'.sqlite-wal'),'wal'),writeFile(join(dir,clean+'.sqlite-shm'),'shm'),
+    mkdir(join(dir,clean+'.pending')),
+    writeFile(join(dir,busy+'.sqlite'),'db'),
+    mkdir(join(dir,busy+'.pending')).then(()=>writeFile(join(dir,busy+'.pending','order'),'{}')),
+  ]);
+  await cleanupFinishedMatch(dir,clean);
+  await cleanupFinishedMatch(dir,busy);
+  assert.deepEqual((await readdir(dir)).sort(),[clean+'.jsonl',clean+'.mission',busy+'.pending']);
 });

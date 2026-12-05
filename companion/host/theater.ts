@@ -159,8 +159,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   }
   const reviewInterval=(role:Role)=>resolveProfile(settings,role).reviewIntervalSeconds;
   const rosterInterval=(groups:Assignment[])=>groups.reduce((min,g)=>Math.min(min,reviewInterval(assignmentRole(g))),settings.theater.reviewIntervalSeconds);
-  const hasOperationalUnits=(s:Row,group:Assignment)=>group.actors.some(actorId=>{
-    const unit=s.own_units.find((u:Row)=>u.actor_id===actorId);
+  const hasOperationalUnits=(s:Row,group:Assignment,unitsById?:Map<string,Row>)=>group.actors.some(actorId=>{
+    const unit=unitsById?unitsById.get(actorId):s.own_units.find((u:Row)=>u.actor_id===actorId);
     return unit!==undefined&&unit.tactical_state?.damage_state!=='destroyed';
   });
   const clock=new ReviewClock(live.opposing?0.5:0),inFlight=new Map<ConversationId,number>(),missionEvents=new MissionEvents(),eventCursors=new Map<ConversationId,number>();let stopped=false,dispatching=false;
@@ -764,12 +764,13 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           if(ownerView===live.owners)return false;
           tickAgain=true;return true;
         };
-        const operationalRoster=roster.filter(g=>hasOperationalUnits(snap,g));
+        const snapUnits=new Map<string,Row>(snap.own_units.map((u:Row)=>[u.actor_id,u]));
+        const operationalRoster=roster.filter(g=>hasOperationalUnits(snap,g,snapUnits));
         const now=wallSeconds(),activeCount=operationalRoster.length+1,baseReviewInterval=rosterInterval(operationalRoster),generation=clock.generation;
         let routineWinner:ConversationId|undefined,earliestDue=Infinity;
         for(const group of [undefined,...roster]){
           const id=group?.id??root.id,isTheater=!group;
-          if(!isTheater&&!hasOperationalUnits(snap,group)){pausedOrders.delete(id);clock.forget(id);continue;}
+          if(!isTheater&&!hasOperationalUnits(snap,group,snapUnits)){pausedOrders.delete(id);clock.forget(id);continue;}
           if(queuedWarnings.has(id)||inFlight.has(id)||(isTheater&&snap.simulation_s<theaterOpeningSimS))continue;
           const interval=reviewInterval(isTheater?'theater':assignmentRole(group));
           const pausedResume=pausedOrders.has(id);
@@ -791,7 +792,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           // Keep one event batch for the next available Lite turn; operator messages steer independently.
           if(lite&&warningsOnly)continue;
           if(warningsOnly&&!triggers.some(isThreatWarning))continue;
-          const operational=isTheater||hasOperationalUnits(s,group);
+          const operational=isTheater||hasOperationalUnits(s,group,s===snap?snapUnits:undefined);
           const routine=operational&&!warningsOnly&&id===routineWinner&&clock.generation===generation&&(pausedOrders.has(id)||clock.due(id,wallSeconds(),s.simulation_s,interval));
           if(lite&&!routine&&wallSeconds()<nextLiteNotice)continue;
           if(!triggers.length&&!routine&&!gap){if(!deferred.length)eventCursors.set(id,latest);continue;}

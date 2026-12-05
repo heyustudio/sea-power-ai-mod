@@ -545,12 +545,10 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 .companion-stopped h1{color:var(--amber-bright);font-family:var(--font-panel);text-transform:uppercase;letter-spacing:.1em}
 
 /* SCENARIO PICKER / MAIN LAUNCH CONSOLE (Bolted Stamped-Steel Module) */
-.chat-only .workspace-pane:has(>.live-setup){
+.chat-only .scroll.live-setup{
   background:
     linear-gradient(180deg,rgba(10,15,20,.58) 0%,rgba(10,15,20,.44) 50%,rgba(10,15,20,.64) 100%),
-    url('/textures/north-atlantic-sea.jpg') center center/cover no-repeat #192026;
-}
-.chat-only .scroll.live-setup{
+    var(--setup-sea-bg,none) center center/cover no-repeat #192026;
   max-width:none;width:100%;margin-inline:0;
   display:flex;flex-direction:column;gap:0;
   padding:var(--page-pad-block) var(--page-pad-inline) 2.25rem;
@@ -1185,7 +1183,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 .feed-scroll.following{overflow-anchor:none}
 .feed-scroll:focus-visible{outline-offset:-2px}
 .feed-content{--chat-row-padding:.7rem;--chat-row-rail:3px;max-width:62rem;margin-inline:auto}
-.replay-scroll .chat-line{content-visibility:auto;contain-intrinsic-size:auto 48px}
+.replay-scroll .chat-line,.live-chat .chat-line{content-visibility:auto;contain-intrinsic-size:auto 48px}
 .chat-line:not(.activity-group,.chat-activity),.activity-summary,.chat-record-toggle,.reply-state{padding:var(--chat-row-padding)}
 :where(.live-chat) .chat-line,.reply-state{border-inline-start:var(--chat-row-rail) solid transparent}
 .chat-line{min-width:0;border-bottom:1px solid var(--crt-line)}

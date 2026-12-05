@@ -468,17 +468,53 @@ public sealed partial class NativeSurfaceNavigation
         selectedActors=(string[])actors.Clone();selectedScene=sceneGeneration;reason="explicit_surface_actor_profile_selected";return true;
     }
 
-    private GeoPoint[]? ProjectWaypoints(object actor)
+    private object?[]? ReadRootTasks(object actor,object? nativeRoot)
     {
-        object? nativeRoot=root.Read(actor);
         if (nativeRoot==null || (bool)graphDestroyed.Read(nativeRoot)! || !ReferenceEquals(rootActor.Read(nativeRoot),actor)) return null;
-        var route=new List<GeoPoint>();
-        if (!(connections.Read(nativeRoot) is IList links) || links.Count>MaximumRootConnections) return null;
-        foreach (object link in links)
+        if (connections.Read(nativeRoot) is not IList links || links.Count>MaximumRootConnections) return null;
+        if (links.Count==0) return Array.Empty<object?>();
+        var tasks=new object?[links.Count];
+        for (int i=0;i<links.Count;i++) tasks[i]=TaskAt(links,i);
+        return tasks;
+    }
+
+    private bool IsPreservableRoute(object actor,object?[]? tasks,bool platform=false)
+    {
+        if (tasks==null || tasks.Length>=MaximumRootConnections) return false;
+        for (int i=0;i<tasks.Length;i++)
         {
-            object? node=connectionTarget.Read(link);
-            if (node==null || !actionNodeType.IsInstanceOfType(node)) return null;
-            object? task=nodeTask.Read(node);
+            object? task=tasks[i];
+            if (task==null) return false;
+            if (platform&&routeBinding!=null)
+            {
+                if (!CanReplaceUserTask(task,actor)) return false;
+            }
+            else
+            {
+                bool absolute=task.GetType()==waypointType;
+                if (!absolute && (!platform || !platformMovement!.IsRelative(task))) return false;
+                if (!ReferenceEquals(baseObject.GetValue(task),actor)) return false;
+                if (absolute && ((bool)setCourse.Read(task)! || (bool)setTurn.Read(task)! || (bool)toCurrent.Read(task)!)) return false;
+                string taskState=Convert.ToString(status.Read(task),CultureInfo.InvariantCulture) ?? "";
+                if (i==0 ? taskState!="Resting" && taskState!="Running" : taskState!="Resting") return false;
+            }
+        }
+        if (!platform||routeBinding==null)
+        {
+            object? current=commandPosition.Read(actor);
+            if (current!=null && (tasks.Length==0 || (tasks[0]!.GetType()==waypointType && !PointMatches(current,point.Read(tasks[0]!))))) return false;
+        }
+        return true;
+    }
+
+    private GeoPoint[]? ProjectWaypoints(object actor,object?[]? tasks)
+    {
+        if (tasks==null) return null;
+        if (tasks.Length==0) return Array.Empty<GeoPoint>();
+        var route=new GeoPoint[tasks.Length];
+        for (int i=0;i<tasks.Length;i++)
+        {
+            object? task=tasks[i];
             if (task==null || (task.GetType()!=waypointType && sonobuoyWaypoint?.IsDrop(task)!=true && routeBinding?.IsAttack(task)!=true) || !ReferenceEquals(baseObject.GetValue(task),actor)) return null;
             if ((bool)setCourse.Read(task)! || (bool)setTurn.Read(task)! || (bool)toCurrent.Read(task)!) return null;
             object? destination=point.Read(task);
@@ -487,9 +523,9 @@ public sealed partial class NativeSurfaceNavigation
                 LongitudeDegrees=Convert.ToDouble(longitude.Read(destination),CultureInfo.InvariantCulture)};
             if (double.IsNaN(geo.LatitudeDegrees) || geo.LatitudeDegrees< -90 || geo.LatitudeDegrees>90 ||
                 double.IsNaN(geo.LongitudeDegrees) || geo.LongitudeDegrees< -180 || geo.LongitudeDegrees>180) return null;
-            route.Add(geo);
+            route[i]=geo;
         }
-        return route.ToArray();
+        return route;
     }
 
     // Main-thread projection for the separately armed command plugin only. The read-only
@@ -525,23 +561,24 @@ public sealed partial class NativeSurfaceNavigation
             bool human=(bool)manual.Read(nativeActor)!;
             Type? state=MovementState(nativeActor);
             bool route=!human && RouteController(nativeActor,ownedPlatform,state) && courseValue.Read(course.Read(nativeActor))==null;
+            string? blocked=Preflight(nativeActor,out object? nativeRoot,ownedPlatform);
+            object?[]? rootTasks=ReadRootTasks(nativeActor,nativeRoot ?? root.Read(nativeActor));
             if (actor.PlatformControls is PlatformControls platform)
             {
-                platform.Waypoints=ProjectWaypoints(nativeActor);
+                platform.Waypoints=ProjectWaypoints(nativeActor,rootTasks);
                 platform.Activity=human ? "Manual override" : route && platform.Waypoints?.Length>0 && commandPosition.Read(nativeActor)!=null ?
                     "Heading to waypoint" : state?.Name;
             }
             actor.MovementOwner=human ? MovementOwner.HumanOverride : route ? MovementOwner.NativeRoute : MovementOwner.Unknown;
             actor.MovementOwnerReasonCode=human ? "human_override" : route ? "surface_default_route_controller" :
                 state==vesselAirOps ? "native_air_operations_steering" : "unmapped_or_competing_controller";
-            string? blocked=Preflight(nativeActor,out object? nativeRoot,ownedPlatform);
             bool eligible=blocked==null && actor.FormationControl!=FormationControl.Unknown && !owned.ContainsKey(actor.ActorId) && !nativeRoutes.ContainsKey(actor.ActorId) &&
-                ReadPreservableRoute(nativeActor,nativeRoot!,out _,out _,ownedPlatform);
+                IsPreservableRoute(nativeActor,rootTasks,ownedPlatform);
             actor.Navigation=Capability(eligible);
             actor.MaximumWaypoints=eligible ? 1 : 0;
             var inspection=Inspect(actor.ActorId);
             if (routeBinding!=null&&(eligible||nativeRoutes.ContainsKey(actor.ActorId))) actor.NativeWaypointSensors=routeBinding.Sensors(nativeActor);
-            if(routeBinding!=null && (eligible||nativeRoutes.ContainsKey(actor.ActorId)))actor.WaypointQueue=WaypointQueue(nativeActor);
+            if(routeBinding!=null && (eligible||nativeRoutes.ContainsKey(actor.ActorId)))actor.WaypointQueue=WaypointQueueFromTasks(nativeActor,rootTasks);
             if(source.HasCompanionIdentity && actor.PlatformControls is {Waypoints:{Length:>0} absolute} map &&
                 actor.WaypointQueue is { } queue && SameRoutePoints(absolute,queue))
             {map.Waypoints=null;map.RouteFromQueue=true;}
