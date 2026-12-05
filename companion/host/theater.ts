@@ -632,22 +632,28 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const g=change.target;
       if(g&&change.first)conversationRoles.set(g.id,assignmentRole(g));
       if(change.rosterChanged)syncHandoffs(change.before,change.after);
-      if(!g||!change.first||!playing(epoch))return {...change,opening:undefined};
-      const s=fresh(),report=prepareReport(g.id,s,change.after),latest=missionEvents.cursor,generation=clock.generation;
-      const interval=reviewInterval(assignmentRole(g));
+      if(!g||!playing(epoch))return {...change,opening:undefined};
+      const s=fresh(),interval=reviewInterval(assignmentRole(g)),generation=clock.generation;
+      const scheduleAfter=()=>{
+        if(!playing(epoch)||clock.generation!==generation)return;
+        const operational=change.after.filter(x=>hasOperationalUnits(s,x));
+        if(operational.some(x=>x.id===g.id))
+          clock.schedule(g.id,wallSeconds(),interval,s.simulation_s,rosterInterval(operational),operational.length+1);
+      };
+      if(!change.first){
+        if(!change.rosterChanged||clock.has(g.id)||!hasOperationalUnits(s,g))return {...change,opening:undefined};
+        return {...change,opening:{packet:undefined,placed:scheduleAfter}};
+      }
+      const report=prepareReport(g.id,s,change.after),latest=missionEvents.cursor;
       return {...change,opening:{packet:report.packet,placed:()=>{
         if(!playing(epoch))return;
         report.placed();eventCursors.set(g.id,latest);
-        if(clock.generation===generation){
-          const operational=change.after.filter(x=>hasOperationalUnits(s,x));
-          if(operational.some(x=>x.id===g.id))
-            clock.schedule(g.id,wallSeconds(),interval,s.simulation_s,rosterInterval(operational),operational.length+1);
-        }
+        scheduleAfter();
       }}};
     },epoch);
     const groupRole=target?assignmentRole(target):prevRole;
     const r={name:args.name,...(groupRole?{role:groupRole}:{}),actors:target?.actors??[],order:target?.order,active:!!target,changed:rosterChanged||orderChanged};record('agent_tool','assign_task_group',r);
-    if(target&&r.changed)await notify(target,JSON.stringify({from:'Theater',assignment:{name:target.name,...(opening?{role:assignmentRole(target)}:{}),
+    if(target&&r.changed)await notify(target,JSON.stringify({from:'Theater',assignment:{name:target.name,...(opening?.packet?{role:assignmentRole(target)}:{}),
       ...(rosterChanged?{actors:target.actors}:{}),...(orderChanged?{order:target.order}:{})},...opening?.packet}),`assign-${api.taskId}`,epoch,opening?.placed,orderChanged?target.order:undefined);
     await Promise.all(after.filter(g=>g.id!==target?.id&&g.actors.length!==before.find(b=>b.id===g.id)?.actors.length).map(g=>notify(g,JSON.stringify({from:'Theater',assignment:{name:g.name,actors:g.actors}}),`transfer-${api.taskId}-${g.id}`,epoch)));
     return result(r);

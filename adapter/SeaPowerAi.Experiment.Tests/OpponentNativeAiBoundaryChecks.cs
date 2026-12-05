@@ -40,6 +40,9 @@ internal static class OpponentNativeAiBoundaryChecks
         vessel._ai._onAlert=true;
         vessel._ai._turnOffAirSearchRadarsTime=880.0;
 
+        var baffleVessel=new StubVessel(new VesselStates.ClearBafflesTurningBack());
+        baffleVessel.CourseCommand.Value=new object();
+
         var avoiding=new StubVessel(new VesselStates.AvoidingCollision());
         var wreck=new StubSubmarine(new SubmarineStates.TorpedoEvasion()) { IsDestroyed=true };
 
@@ -48,21 +51,24 @@ internal static class OpponentNativeAiBoundaryChecks
         enemy.Formations.Add(formation);
         enemy._taskforceUnits.Add(sub);
         enemy._taskforceUnits.Add(vessel);
+        enemy._taskforceUnits.Add(baffleVessel);
         enemy._taskforceUnits.Add(avoiding);
         enemy._taskforceUnits.Add(wreck);
 
         // Mid-game enable: false -> true runs takeover sweep once.
         int enableCount=0,disableCount=0,swept=0;
         Check(boundary.Sync(true,onEnable:()=>{ enableCount++; swept=OpponentNativeAiBoundary.SweepTakeover(enemy); }),"false->true must report transition");
-        Check(enableCount==1 && swept==2,"sweep must exit exactly the two live opponent-only states");
+        Check(enableCount==1 && swept==3,"sweep must exit exactly the three live opponent-only states");
         Check(boundary.Active && boundary.Suppresses(enemy) && !boundary.Suppresses(player),"enemy suppressed, player untouched");
         Check(!enemy._isOnAlert && !formation._isOnAlert,"taskforce and formation alert flags cleared on takeover");
         Check(ReferenceEquals(sub.StateMachine.CurrentState,sub.state_default),"submarine exited ClearBafflesTurningBack to default");
         Check(ReferenceEquals(vessel.StateMachine.CurrentState,vessel.state_default),"vessel exited FormationSprint to default");
+        Check(ReferenceEquals(baffleVessel.StateMachine.CurrentState,baffleVessel.state_default) && baffleVessel.CourseCommand.Value==null,
+            "vessel exiting ClearBafflesTurningBack must clear reciprocal CourseCommand.Value");
         Check(avoiding.StateMachine.CurrentState is VesselStates.AvoidingCollision,"shared AvoidingCollision state must be preserved");
         Check(wreck.StateMachine.CurrentState is SubmarineStates.TorpedoEvasion,"destroyed unit must not be mutated");
-        Check(!sub._ai._onAlert && sub._ai._turnOffAirSearchRadarsTime==-1.0 && sub._ai._turnOffSurfaceSearchRadarsTime==-1.0 && sub._ai._turnOffTowedSonarsTime==-1.0,
-            "stale alert and radar/sonar timers reset to native -1 sentinel");
+        Check(!sub._ai._onAlert && sub._ai._turnOffAirSearchRadarsTime==-1.0 && sub._ai._turnOffSurfaceSearchRadarsTime==-1.0 && sub._ai._turnOffTowedSonarsTime==970.0,
+            "stale alert and radar-scan timers reset to native -1 sentinel while preserving shared towed-sonar dip timer");
         Check(sub._clearDatumUntil==0.0 && !sub._pendingClearDatum,"submarine clear-datum state cleared");
         Check(sub._ai._objectToAttack==null && sub._ai._objectToClassify==null && sub._ai._objectToIdentify==null && sub._ai._objectToReacquire==null,
             "stale autonomous contact-prosecution targets cleared");
@@ -169,10 +175,16 @@ internal static class OpponentNativeAiBoundaryChecks
         public StubSubmarine(object initialState)=>StateMachine=new StubStateMachine(initialState);
     }
 
+    private sealed class StubReactiveProperty
+    {
+        public object? Value {get;set;}
+    }
+
     private sealed class StubVessel
     {
         public bool IsDestroyed {get;set;}
         public StubAi _ai=new();
+        public StubReactiveProperty CourseCommand {get;}=new();
         public VesselStates.Default state_default=new();
         public StubStateMachine StateMachine {get;}
         public StubVessel(object initialState)=>StateMachine=new StubStateMachine(initialState);
@@ -199,6 +211,7 @@ namespace SubmarineStates
 namespace VesselStates
 {
     internal sealed class FormationSprint {}
+    internal sealed class ClearBafflesTurningBack {}
     internal sealed class AvoidingCollision {}
     internal sealed class BuildContactSolution {}
 }

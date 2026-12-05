@@ -141,13 +141,25 @@ public sealed class OpponentNativeAiBoundary
         if (machine==null) return false;
         var machineType=machine.GetType();
         object? current=ReadMember(machineType,machine,"CurrentState");
-        if (current==null || !IsOpponentOnlyState(current.GetType().FullName)) return false;
+        string? currentName=current?.GetType().FullName;
+        if (currentName==null || !IsOpponentOnlyState(currentName)) return false;
         object? defaultState=ReadMember(unitType,unit,"state_default");
         if (defaultState==null) return false;
         var setState=FindSingleArgSetState(machineType);
         if (setState==null) return false;
         setState.Invoke(machine,new[]{defaultState});
+        // VesselStates.ClearBafflesTurningBack sets a 180-degree CourseCommand on enter and has an empty onExit().
+        // Clear CourseCommand.Value so the ship does not stay locked on a reciprocal course after takeover.
+        if (currentName=="VesselStates.ClearBafflesTurningBack") ClearCourseCommand(unitType,unit);
         return true;
+    }
+
+    private static void ClearCourseCommand(Type unitType,object unit)
+    {
+        object? course=ReadMember(unitType,unit,"CourseCommand");
+        if (course==null) return;
+        var valueProp=course.GetType().GetProperty("Value",MemberFlags);
+        if (valueProp!=null && valueProp.CanWrite) valueProp.SetValue(course,null,null);
     }
 
     private static void ClearStaleAiState(Type unitType,object unit)
@@ -160,7 +172,6 @@ public sealed class OpponentNativeAiBoundary
         SetField(aiType,ai,"_onAlert",false);
         SetField(aiType,ai,"_turnOffAirSearchRadarsTime",-1.0);
         SetField(aiType,ai,"_turnOffSurfaceSearchRadarsTime",-1.0);
-        SetField(aiType,ai,"_turnOffTowedSonarsTime",-1.0);
         SetField(aiType,ai,"_objectToAttack",null);
         SetField(aiType,ai,"_objectToClassify",null);
         SetField(aiType,ai,"_objectToIdentify",null);

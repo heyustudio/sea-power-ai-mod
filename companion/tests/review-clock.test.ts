@@ -175,27 +175,36 @@ test('task groups with zero operational units skip scheduled reviews while keepi
     const opened=Promise.all([nextReply('Theater'),nextReply('Alpha'),nextReply('Bravo')]);
     advance(30);await opened;
 
-    // Actor A is destroyed (removed from own_units): Alpha still receives the destruction event notice.
+    // Actor A is destroyed (removed from own_units): both Theater and Alpha receive the destruction event notice.
     ownUnits=[{actor_id:'B'},{actor_id:'C'}];
-    const lossNotice=nextReply('Alpha');
-    wall=40;advance(50,[{sequence:1,kind:'own_unit_destroyed',actor_id:'A',label:'Unit A',simulation_s:50}]);await lossNotice;
+    const lossNotices=Promise.all([nextReply('Theater'),nextReply('Alpha')]);
+    wall=40;advance(50,[{sequence:1,kind:'own_unit_destroyed',actor_id:'A',label:'Unit A',simulation_s:50}]);await lossNotices;
 
     // Even well past Alpha's 30s strike interval, Alpha gets NO scheduled review while it has 0 operational units.
     wall=110;advance(120);await new Promise<void>(ok=>setImmediate(ok));
     const routineThreads=()=>live.chat.filter(l=>l.event==='agent_prompt'&&l.data?.sender==='Review clock').map(l=>l.thread);
     assert.deepEqual(routineThreads(),['Theater'],'dead Alpha must not receive scheduled reviews');
 
-    // Actor B is still alive (damage_state: 'destroyed' counts as non-operational too).
+    // Actor B is still in own_units with damage_state: 'destroyed' (non-operational).
+    // Bravo receives its damage event notice, then skips subsequent scheduled reviews.
+    const bravoDamageNotice=nextReply('Bravo');
     ownUnits=[{actor_id:'B',tactical_state:{damage_state:'destroyed'}},{actor_id:'C'}];
-    wall=200;advance(200);await new Promise<void>(ok=>setImmediate(ok));
+    wall=115;advance(125);await bravoDamageNotice;
+    wall=280;advance(280);await new Promise<void>(ok=>setImmediate(ok));
     assert.deepEqual(routineThreads(),['Theater'],'group whose only unit has damage_state destroyed must also skip scheduled reviews');
 
-    // Reassign operational unit C to Alpha via Theater's next scheduled review; Alpha resumes scheduled reviews afterwards.
+    // Reassign operational unit C to Alpha via Theater's next scheduled review.
     reassignC=true;
     const theaterReassign=nextReply('Theater'),alphaAssigned=nextReply('Alpha');
     wall=320;advance(320);await Promise.all([theaterReassign,alphaAssigned]);
+
+    // Alpha must wait its configured 30s interval after reassignment instead of firing a back-to-back scheduled review.
+    wall=345;advance(345);await new Promise<void>(ok=>setImmediate(ok));
+    assert.deepEqual(routineThreads(),['Theater','Theater'],'Alpha must not fire a back-to-back scheduled review immediately after reassignment');
+
+    // Once Alpha's 30s strike interval elapses, scheduled reviews resume cleanly.
     const alphaRoutine=nextReply('Alpha');
-    wall=380;advance(380);await alphaRoutine;
-    assert.deepEqual(routineThreads(),['Theater','Theater','Alpha'],'Alpha resumes scheduled reviews once assigned an operational unit');
+    wall=360;advance(360);await alphaRoutine;
+    assert.deepEqual(routineThreads(),['Theater','Theater','Alpha'],'Alpha resumes scheduled reviews once its interval elapses');
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
