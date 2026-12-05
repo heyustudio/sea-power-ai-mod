@@ -12,7 +12,6 @@ public sealed partial class NativeSurfaceNavigation
     private readonly NativeRouteBinding? routeBinding;
     private readonly NativeRouteTerrain? routeTerrain;
     public Func<object,bool> IsScenarioWaypoint {private get;set;}=_=>false;
-    public bool TrackPlayerWaypoints {get;set;}
     private readonly ConditionalWeakTable<object,string> waypointIds=new ConditionalWeakTable<object,string>();
     private long nextWaypoint;
     private string LegId(object task)=>waypointIds.GetValue(task,_=>"leg-"+(++nextWaypoint).ToString(CultureInfo.InvariantCulture));
@@ -35,7 +34,7 @@ public sealed partial class NativeSurfaceNavigation
             var task=tasks[i];if(task==null||!IsWaypointOf(task,actor))return null;
             bool relative=platformMovement!.IsRelative(task),attack=routeBinding!.IsAttack(task);
             bool ours=plannedTasks.TryGetValue(task,out var work);
-            queue[i]=new QueuedWaypoint {LegId=LegId(task),Source=ours?"commander":IsScenarioWaypoint(task)?"scenario":TrackPlayerWaypoints?"player":"native",
+            queue[i]=new QueuedWaypoint {LegId=LegId(task),Source=ours?"commander":IsScenarioWaypoint(task)?"scenario":"native",
                 Kind=relative?"relative":attack?"attack":"navigate",Started=Status(task)=="Running"||ours&&work.Leg.Started,
                 Point=!relative&&point.Read(task) is object p?source.Point(p):null};
         }

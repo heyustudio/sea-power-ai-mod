@@ -33,7 +33,6 @@ public sealed class SurfaceCommandBroker
     private readonly NativeSurfaceEngagement? engagement;
     private readonly NativeRadioIdentification? radio;
     private readonly NativePlatformControls? controls;
-    private readonly PlayerInterventionTracker? playerInterventions;
     private readonly Dictionary<string,Entry> activeEngagements=new Dictionary<string,Entry>(StringComparer.Ordinal);
     private readonly Dictionary<string,SurfaceEngagementStatus> ownedEngagements=new Dictionary<string,SurfaceEngagementStatus>(StringComparer.Ordinal);
     private readonly Queue<Entry> pending=new Queue<Entry>();
@@ -65,7 +64,7 @@ public sealed class SurfaceCommandBroker
         public long CapturedWall;
         public CommandFeedback Latest=null!;
     }
-    public SurfaceCommandBroker(NativeSurfaceNavigation native,NativeSurfaceEngagement? engagement=null,NativeRadioIdentification? radio=null,NativePlatformControls? controls=null,PlayerInterventionTracker? playerInterventions=null) {this.native=native;this.engagement=engagement;this.radio=radio;this.controls=controls;this.playerInterventions=playerInterventions;}
+    public SurfaceCommandBroker(NativeSurfaceNavigation native,NativeSurfaceEngagement? engagement=null,NativeRadioIdentification? radio=null,NativePlatformControls? controls=null) {this.native=native;this.engagement=engagement;this.radio=radio;this.controls=controls;}
     public bool HasPendingApplications {get {lock (gate) return pending.Count!=0 || applying;}}
     public int DiscardUnappliedAfterTransportFailure()
     {
@@ -113,7 +112,7 @@ public sealed class SurfaceCommandBroker
         RouteLandIntersection=value.RouteLandIntersection is RouteLandIntersection land ? new RouteLandIntersection {LegNumber=land.LegNumber,
             Point=new GeoPoint {LatitudeDegrees=land.Point.LatitudeDegrees,LongitudeDegrees=land.Point.LongitudeDegrees}} : null,
         RouteAdmissionFailure=value.RouteAdmissionFailure is RouteAdmissionFailure admission ? new RouteAdmissionFailure {LegNumber=admission.LegNumber,Detail=admission.Detail} : null,
-         SimulationSeconds=value.SimulationSeconds,MovementOwner=value.MovementOwner,CooldownRemainingSeconds=value.CooldownRemainingSeconds,InterruptionCheck=value.InterruptionCheck};
+         SimulationSeconds=value.SimulationSeconds,MovementOwner=value.MovementOwner,InterruptionCheck=value.InterruptionCheck};
 
     public void Retain(ObservationEnvelope observation,long capturedWallMs)
     {
@@ -296,16 +295,8 @@ public sealed class SurfaceCommandBroker
         {
             var command=entry.Command;
             double simulation=current.Simulation;
-            double cooldownRemaining=0;
-            if (rejection==null && playerInterventions!=null && playerInterventions.TryGetCooldownRemaining(command,out cooldownRemaining))
-                rejection="player_command_cooldown";
             if (rejection==null && !native.CheckCommandBoundary(command,out simulation,out string boundaryReason)) rejection=boundaryReason;
-            if (rejection!=null)
-            {
-                result=Outcome(command,FeedbackStage.Rejected,rejection,simulation);
-                if (rejection=="player_command_cooldown" && cooldownRemaining>0)
-                    result.CooldownRemainingSeconds=Math.Min(PlayerInterventionTracker.CooldownSeconds,Math.Max(1,Math.Ceiling(cooldownRemaining)));
-            }
+            if (rejection!=null) result=Outcome(command,FeedbackStage.Rejected,rejection,simulation);
             else if (command.Kind==CommandKind.SetPlatformSetting && command.SettingId is "cease-fire" or "formation-cease-fire")
             {
                 bool ok=native.TryCeaseFire(command,out string reason);
@@ -414,7 +405,6 @@ public sealed class SurfaceCommandBroker
                     }
                 }
             }
-            if (result.Stage!=FeedbackStage.Rejected) playerInterventions?.RecordBridgeCommand(command,nowMs);
             var inspection=native.Inspect(command.ActorId);
             lock (gate) owned[command.ActorId]=inspection;
             if (engagement!=null) {var point=engagement.Inspect(command.ActorId);lock (gate) KeepEngagementInspection(command.ActorId,point);}

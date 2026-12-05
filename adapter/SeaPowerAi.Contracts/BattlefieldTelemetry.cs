@@ -110,7 +110,6 @@ public sealed class PendingAircraftGroup : StrictMessage
     [DataMember(Name="count",IsRequired=true)] public int Count {get;set;}
     [DataMember(Name="phase",IsRequired=true)] public string Phase {get;set;}="";
     [DataMember(Name="launch_allowed",IsRequired=true)] public bool LaunchAllowed {get;set;}
-    [DataMember(Name="source",EmitDefaultValue=false)] public string? Source {get;set;}
     [DataMember(Name="stores",EmitDefaultValue=false)] public AircraftLoadoutStore[]? Stores {get;set;}
 }
 
@@ -181,5 +180,4 @@ public sealed class BattlefieldEvent : StrictMessage
     [DataMember(Name="waypoint",EmitDefaultValue=false)] public GeoPoint? Waypoint {get;set;}
     // Completion orders that were reached, not proof of their effects.
     [DataMember(Name="waypoint_actions",EmitDefaultValue=false)] public string[]? WaypointActions {get;set;}
-    [DataMember(Name="player_actions",EmitDefaultValue=false)] public string[]? PlayerActions {get;set;}
 }

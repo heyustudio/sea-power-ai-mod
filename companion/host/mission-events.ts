@@ -283,11 +283,6 @@ export class MissionEvents {
       else if(event.task_id?.startsWith('route-')&&event.actor_id&&routeEvents.has(event.kind)){
         add(event,{actors:[event.actor_id],loopStep:loopArrival(event,s,same?before:undefined)});
       }
-      else if(event.kind==='player_intervention'&&typeof event.actor_id==='string'&&event.actor_id){
-        const name=s.own_units.find((u:Row)=>u.actor_id===event.actor_id)?.identity?.display_name;
-        const formation=Array.isArray(event.player_actions)&&event.player_actions.includes('formation_changed');
-        add(name?{...event,name}:event,{actors:[event.actor_id],theater:Boolean(event.deck_actor_id)||formation});
-      }
       else if(localEvents.has(event.kind)){
         // Theater's event-only notice may arrive after recovery removes the aircraft.
         const name=event.kind==='own_aircraft_landed'?(s.own_units.find((u:Row)=>u.actor_id===event.actor_id)?.identity?.display_name??

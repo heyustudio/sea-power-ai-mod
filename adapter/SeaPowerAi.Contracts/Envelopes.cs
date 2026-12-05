@@ -195,7 +195,6 @@ public sealed class OwnUnitObservation : StrictMessage
     [DataMember(Name="native_route_loop",EmitDefaultValue=false)] public bool NativeRouteLoop {get;set;}
     [DataMember(Name="waypoint_queue",EmitDefaultValue=false)] public QueuedWaypoint[]? WaypointQueue {get;set;}
     [DataMember(Name="native_waypoint_sensors",EmitDefaultValue=false)] public string[]? NativeWaypointSensors {get;set;}
-    [DataMember(Name="player_command_cooldown_s",EmitDefaultValue=false)] public double? PlayerCommandCooldownSeconds {get;set;}
     [DataMember(Name="formation_details",EmitDefaultValue=false)] public FormationDetails? FormationDetails {get;set;}
     [DataMember(Name = "position", EmitDefaultValue = false)] public GeoPoint? Position { get; set; }
     // Magnitude of the signed native unit velocity; absent if unavailable.
@@ -449,6 +448,5 @@ public sealed class CommandFeedback : StampedMessage
     [DataMember(Name = "movement_owner", IsRequired = true)] public MovementOwner MovementOwner { get; set; }
     [DataMember(Name = "simulation_s", IsRequired = true)] public double SimulationSeconds { get; set; }
     [DataMember(Name = "reason_code", IsRequired = true)] public string ReasonCode { get; set; } = "";
-    [DataMember(Name = "cooldown_remaining_s", EmitDefaultValue = false)] public double? CooldownRemainingSeconds { get; set; }
     [DataMember(Name = "interruption_check", EmitDefaultValue = false)] public string? InterruptionCheck { get; set; }
 }

@@ -92,7 +92,6 @@ const outcomes:Record<string,string>={
   native_route_future_cleared:'Future legs cleared',native_running_not_actuator_proof:'Task running',owned_task_absent_not_completion_proof:'Task left queue',
   worker_checked_not_applied:'Queued for game',
   unsupported_time_compression:'Time compression exceeded bridge limit',
-  player_command_cooldown:'Held for player command (30s cooldown)',
 };
 export function receiptLabel(row:Row){return outcomes[row.reason_code]??stages[row.stage]??'Bridge update';}
 // Keep native diagnostics in the recording. Present routine outcomes as events to commanders.
@@ -103,8 +102,8 @@ export function reportedReceipt(row:Row){
 
 const receiptStatuses=['unconfirmed','received','queued','accepted','running','applied','observed','interrupted','acknowledged','cancelled','rejected','expired'];
 export function commanderReceipt(row:Row){
-  const {command_id,task_id,simulation_s,stage,reason_code,reason,cooldown_remaining_s,route_land_intersection,route_admission_failure,waypoint_queue,formation_route_effects}=row;
+  const {command_id,task_id,simulation_s,stage,reason_code,reason,route_land_intersection,route_admission_failure,waypoint_queue,formation_route_effects}=row;
   const status=receiptStatuses[stage]??'unconfirmed',event=outcomes[reason_code];
   return {status,command_id,task_id,simulation_s,event,
-    reason:reason??(event===undefined?reason_code:undefined),cooldown_remaining_s,route_land_intersection,route_admission_failure,waypoint_queue,formation_route_effects};
+    reason:reason??(event===undefined?reason_code:undefined),route_land_intersection,route_admission_failure,waypoint_queue,formation_route_effects};
 }

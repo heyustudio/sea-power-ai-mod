@@ -21,7 +21,6 @@ public sealed class NativeFlightDeckQueue
     private readonly Type pendingType,launchType,parametersType;
     private readonly MethodInfo create,allow,abort,canLaunch,canForceRecover,tryForceRecover;
     private readonly ConditionalWeakTable<Dictionary<string,int>,AircraftLoadoutStore[]> storesByFit=new();
-    public Action<string>? OnCommanderLaunch {get;set;}
 
     public NativeFlightDeckQueue(Assembly game,Type deck,Type vehicle,Type fit,Type squadron,Type parameters)
     {
@@ -163,12 +162,7 @@ public sealed class NativeFlightDeckQueue
                 vehicleIndex.Write(args,t);squadronIndex.Write(args,s);loadoutIndex.Write(args,fitIndex);requestedCount.Write(args,count);
                 // Same resolved overload and default ready-up value as the stock explicit launch button.
                 object? task=create.Invoke(deck,new[]{type,fit,group,callsign,args,(object)true,float.NaN});
-                if (task!=null && pendingType.IsInstanceOfType(task) && Id(task) is string launchId)
-                {
-                    OnCommanderLaunch?.Invoke(launchId);
-                    return true;
-                }
-                return false;
+                return task!=null && pendingType.IsInstanceOfType(task) && Id(task)!=null;
             }
             return false;
         }

@@ -18,7 +18,7 @@ const fields={summary:'class damage_state observed_activity fuel_remaining_pct f
 export function scopedReport(report:Row,ids?:string[],section?:typeof reportSections[number]){
   const units:Row[]=report.own_units.filter((u:Row)=>!ids||ids.includes(u.id));
   const keys=section?['id','name','commander',...fields[section].split(' ')]:undefined;
-  return {snapshot_sequence:report.snapshot_sequence,simulation_s:report.simulation_s,simulation_rate:report.simulation_rate,own_units:keys?units.map(u=>({...Object.fromEntries(keys.map(k=>[k,u[k]??null])),...(u.player_command_cooldown_s>0?{player_command_cooldown_s:u.player_command_cooldown_s}:{})})):units,
+  return {snapshot_sequence:report.snapshot_sequence,simulation_s:report.simulation_s,simulation_rate:report.simulation_rate,own_units:keys?units.map(u=>Object.fromEntries(keys.map(k=>[k,u[k]??null]))):units,
     ...(ids?{unavailable_actor_ids:ids.filter(id=>!units.some(u=>u.id===id))}:{})};
 }
 type Entry={path:(string|number)[];value:unknown;append_text?:true};

@@ -24,9 +24,8 @@ namespace SeaPowerAi.PlayerBridge;
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     // Keep in sync with companion/host/live.ts when changing the live bridge contract.
-    private const string CompanionBridgeRevision="companion-34";
+    private const string CompanionBridgeRevision="companion-33";
     private readonly Stopwatch lifetime=new Stopwatch();
-    private long lastPlayerInputWallMs=-1;
     private readonly ManualResetEvent gameClosing=new ManualResetEvent(false);
     private readonly ManualResetEvent captureRequested=new ManualResetEvent(false);
     private readonly object linkActivation=new object();
@@ -76,9 +75,6 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public NativeRadioIdentification? Radio;
         public NativePlatformControls? Controls;
         public NativeBattlefieldHooks? Hooks;
-        public NativeBattlefieldTelemetry? Telemetry;
-        public Action<BattlefieldEvent>? RecordExternalEvent;
-        public PlayerInterventionTracker? PlayerInterventions;
         public NativeJammingObservation? Jamming;
         public OpponentAssignmentLease? OpponentLease;
         public CinemaCamera? Cinema;
@@ -187,10 +183,6 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         }
         if(menu!=null && CaptureEnabled && airOperations==null){airOperations=new NativeAirOperations();airOperations.Start(ControlsAirOperations);}
         var playerLink=player.Active;
-        bool typingInTraffic=commanderTraffic?.IsTyping==true;
-        bool playerInputEdge=(!typingInTraffic && UnityEngine.Input.anyKeyDown) || UnityEngine.Input.GetMouseButtonDown(0) || UnityEngine.Input.GetMouseButtonDown(1) ||
-            UnityEngine.Input.GetMouseButtonUp(0) || UnityEngine.Input.GetMouseButtonUp(1);
-        if(playerInputEdge)lastPlayerInputWallMs=lifetime.ElapsedMilliseconds;
         // A player can still edit orders on the paused plot. Coalesce input edges into the next observation.
         if((playerLink?.PublishedPause==true || opposingLink?.PublishedPause==true) &&
             (UnityEngine.Input.anyKeyDown || UnityEngine.Input.GetMouseButtonUp(0) || UnityEngine.Input.GetMouseButtonUp(1))){
@@ -307,7 +299,6 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             if (commandDue)
             {
                 double rate=reader.CurrentSimulationRate;
-                link.PlayerInterventions?.Tick(lifetime.ElapsedMilliseconds,rate);
                 link.NextCommandTick=now+(rate==0 ? 1 : CommandTickMilliseconds/1000.0);
                 bool allowed=companionRoot!=null ? SurfaceCommandBroker.AllowsCompanionCommandRate(rate) : SurfaceCommandBroker.AllowsCommandRate(rate,maximumSimulationRate);
                 // Refuse a command if compression rose after the host's last observation; don't apply it later.
@@ -348,7 +339,6 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                     executor.ProjectCourseTerrain(capture.Observation!,capture.CapturedWallMilliseconds,coastalShips);
                     link.LastProjectedCoastalShips=coastalShips;
                     link.Controls?.Companion?.Project(capture.Observation!,executor);
-                    link.PlayerInterventions?.Observe(capture.Observation!,capture.CapturedWallMilliseconds,lastPlayerInputWallMs,link.RecordExternalEvent);
                     if(link.Reference!=null&&!link.RangeProjectionFailed){
                         try{link.Reference.ProjectRanges(capture.Observation!,reader.ReferenceRevision);}
                         catch(Exception e) when(!(e is OutOfMemoryException)){
@@ -643,18 +633,11 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             if(companionRoot!=null)link.Jamming=new NativeJammingObservation(link.Source,Logger);
             link.Navigation=new NativeSurfaceNavigation(game,link.Source,requireExplicitSelection:true);
             link.Navigation.IsScenarioWaypoint=ScenarioWaypoints.Contains;
-            link.Navigation.TrackPlayerWaypoints=!channel.Opposing;
             link.Engagement=engagementMode==null ? null : new NativeSurfaceEngagement(game,link.Source,observeNativeEngagements:companionRoot!=null);
             link.Radio=radioEnabled&&!channel.Opposing ? new NativeRadioIdentification(game,link.Source) : null;
             link.Controls=ownedPlatform ? new NativePlatformControls(game,link.Source) : null;
             if (link.Controls!=null) link.Controls.Companion=new NativeCompanionOrders(game,link.Source);
             var battlefield=link.Controls==null ? null : new NativeBattlefieldTelemetry(game,link.Source);
-            link.Telemetry=battlefield;
-            if(battlefield!=null)link.RecordExternalEvent=battlefield.RecordExternalEvent;
-            if(!channel.Opposing&&companionRoot!=null){
-                link.PlayerInterventions=new PlayerInterventionTracker();
-                if(link.Controls?.Companion!=null)link.Controls.Companion.OnCommanderLaunch=link.PlayerInterventions.RecordCommanderDeckLaunch;
-            }
             if(!channel.Opposing&&companionRoot!=null&&linkDirectory!=null&&battlefield!=null){try{
                 link.Cinema=new CinemaCamera(new CinemaLink(linkDirectory,wireSession),link.Source,battlefield);battlefield.PresentationCue=link.Cinema.Offer;
                 battlefield.PresentationIntercept=(actor,track)=>link.Cinema.Detail("intercept",actor,track);
@@ -663,7 +646,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                  companionRoot==null&&Environment.GetEnvironmentVariable("SPAI_SURFACE_DISMISS_MISSION_POPUPS")=="yes",companionRoot!=null?new NativeLandingObservation(game,link.Source):null,
                   companionRoot!=null?new NativeTakeoffObservation(game,link.Source):null,opposing:channel.Opposing,openings:preview?.Openings);
             if(channel.Opposing)link.OpponentLease=new OpponentAssignmentLease();
-            link.Broker=new SurfaceCommandBroker(link.Navigation,link.Engagement,link.Radio,link.Controls,link.PlayerInterventions);
+            link.Broker=new SurfaceCommandBroker(link.Navigation,link.Engagement,link.Radio,link.Controls);
             if(companionRoot!=null)
                 try {link.Reference=new NativeReferenceBook(game);}
                 catch(MissingMemberException) {Logger.LogWarning("resolved_reference_bindings_unavailable");}

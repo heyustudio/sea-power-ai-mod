@@ -48,7 +48,6 @@ internal sealed class CommanderTraffic
     private CommanderPrompt? attempt;
     private long receiptDeadline;
     private bool Sending=>receiptDeadline!=0;
-    internal bool IsTyping=>input?.IsKeyboardFocusWithin==true;
     private bool promptEnabled;
     private bool enabled,failed;
 

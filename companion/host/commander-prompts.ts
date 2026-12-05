@@ -18,7 +18,6 @@ const markingRules=`Marking rules of thumb: mark an unknown aircraft hostile if 
 const referenceLookup=`Use lookup_reference for missing Sea Power platform or weapon specifications that matter. Use a game name from your reports or a reference_id. Batch independent read and lookup calls in parallel in one step.`;
 const replyStyle=`Lead with the request, decision, or plan change. Use plain language and name the unit involved. Add a reason, deadline, or uncertainty only if it affects what the recipient should do. If no further action is warranted, reply briefly with your decision and end the turn.`;
 const radioStyle=`Make your final reply a short radio report for the player's command staff. Keep it in character and leave tool names, payloads, and internal reasoning out of the report.`;
-const playerCollaboration=`Player decisions: player_intervention events and orders marked source: "player" (waypoints, pending deck launches) are direct in-game orders from the player. Respect them and coordinate other units to support the player without asking. A unit with player_command_cooldown_s cannot accept AI orders until that 30-second window expires; afterward, keep active player routes and orders running unless the tactical situation changes, a threat appears, or the order finishes.`;
 
 // Native work: deck orders belong to Theater and Lite; maneuver orders belong to Task and Lite.
 const unitOrders=`Use the unit ID as actor_id, the current link_id, and advertised actions, IDs and choices. Keep useful orders running. Never resend an unconfirmed order; after a refusal change the request or wait for conditions to change.`;
@@ -96,7 +95,7 @@ export const theaterPolicy=(opposing=false)=>[
   `On observed takeoff, retain aircraft for shared coverage, or assign them to tasks. Deck ownership does not decide the airborne assignment. Give each strike package and its dedicated escorts to one strike commander before ingress.`,
   coastalTerrain,
   ...fullShared,
-  ...(opposing?[`Your reply stays in your thread.`]:[playerCollaboration,radioStyle]),
+  ...(opposing?[`Your reply stays in your thread.`]:[radioStyle]),
   replyStyle,
 ].join('\n\n');
 
@@ -114,7 +113,7 @@ export const taskPolicy=(name:string,role:TaskRole='fleet',opposing=false)=>[
   `Once the assigned objective is met, decide whether units still in the area with usable ammunition should engage a target of opportunity or continue egress. Weigh its value against current threats, endurance, and recovery prospects.`,
   ...specialtyGuidance[role],
   ...fullShared,
-  ...(opposing?[`Your reply stays in your thread.`]:[playerCollaboration,radioStyle]),
+  ...(opposing?[`Your reply stays in your thread.`]:[radioStyle]),
   replyStyle,
 ].join('\n\n');
 
@@ -134,7 +133,7 @@ export const liteTheaterPolicy=(opposing:boolean)=>[
   `${disengagement} ${recoveryOrder}`,
   sonobuoySearch,
   `For submarines, check observed_depth_ft for actual depth. ${bearingRangeNote}`,
-  ...(opposing?[]:[playerCollaboration,radioStyle]),
+  ...(opposing?[]:[radioStyle]),
   replyStyle,
 ].join('\n\n');
 
@@ -150,10 +149,10 @@ export const openingMarker='\nOpening scenario: ';
 // Compact subjects for notices that don't need the whole report.
 function subject(e:MissionEvent){
   const {kind,simulation_s,track_id,actor_id,launcher_id,deck_actor_id,objective_id,name,label,reported_type,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,
-    damage_state,previous_damage_state,critical_effects,new_critical_effects,waypoint,waypoint_actions,player_actions,course_terrain}=e;
+    damage_state,previous_damage_state,critical_effects,new_critical_effects,waypoint,waypoint_actions,course_terrain}=e;
   const headline=typeof e.text==='string'?e.text.trim().split('\n',1)[0].slice(0,120):undefined;
   return {kind,simulation_s,track_id,actor_id,launcher_id,deck_actor_id,objective_id,name,label,reported_type,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,headline,
-    damage_state,previous_damage_state,critical_effects,new_critical_effects,waypoint,waypoint_actions,player_actions,course_terrain};
+    damage_state,previous_damage_state,critical_effects,new_critical_effects,waypoint,waypoint_actions,course_terrain};
 }
 export function reviewPrompt(theater:boolean,scheduled:boolean,triggers:MissionEvent[],update?:Row,deferred:MissionEvent[]=[],mode:'player'|'opponent'|'lite'='player'){
   const heading=scheduled?'Scheduled review':'Event notice';
