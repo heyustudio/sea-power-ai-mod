@@ -37,7 +37,7 @@ internal sealed class CinemaCamera
     private int deferredId;private float deferredAge;
     private (float Yaw,float Pitch) firingAim;
     private CinemaLink.Keys keys=new CinemaLink.Keys();private float motionClock;
-    private CameraManager? framingOwner;private bool savedSmooth,savedLock;
+    private CameraManager? framingOwner;private bool savedSmooth,savedLock,pausedSelectionSent;
     private BattlefieldEvent? cue;
     private readonly Queue<(string Reason,string Subject,string Other,double At,float Wall)> detail=new Queue<(string,string,string,double,float)>();
     private readonly Dictionary<string,float> recentDetail=new Dictionary<string,float>();
@@ -123,7 +123,9 @@ internal sealed class CinemaCamera
             // The director supplies the pivot angles. Stock smoothing and rotation lock can overwrite them.
             if(savedLock)cam.ToggleFollowCamRotationLock();
             if(savedSmooth)cam.SetFollowCamSmoothRotation(false);}
+        if(input.TryConsumeSelection(Time.unscaledTime,out var picked,out bool formation))ReportPlayerSelection(scene,picked,formation);
         if(cam.IsRenderingPaused||GameTime.IsPaused()){cue=null;return;}
+        if(pausedSelectionSent){pausedSelectionSent=false;input.ExtendSelectionIdle();}
         var now=Time.unscaledTime;
         native.PublishLocks(link,epoch,now);if(now>=nextListCheck){nextListCheck=now+1;ObserveWrecks();}
         while(detail.Count>0){var d=detail.Dequeue();if(now-d.Wall<=2||d.Reason is "sinking" or "hull-loss")link.Report("detail",epoch,subject:d.Subject,reason:d.Reason,at:d.At,other:d.Other);}
@@ -132,6 +134,7 @@ internal sealed class CinemaCamera
             "own_aircraft_took_off"=>"takeoff","sonobuoy_deployed"=>"buoy","fuel_tank_jettisoned" or "countermeasure_released"=>"jettison",_=>"launch"};
             if(id!=null)link.Report("beat",epoch,subject:id,reason:reason,sequence:ev.Sequence,at:ev.SimulationSeconds,other:ev.ShotId??ev.DeckActorId??"");}
         outcome.Review(Time.unscaledDeltaTime,cam,outcomeCue);
+        if(outcome.Shooting&&state.Shot is CinemaLink.Shot focusInterrupt&&focusInterrupt.Id!=consumed&&(focusInterrupt.Focus||focusInterrupt.Reason=="focus"))outcome.Leave();
         if(outcome.Shooting){if(target.StartsWith("track-",StringComparison.Ordinal)&&now>=nextCheck){nextCheck=now+.25f;if(source.CameraSubject(scene,target)==null)outcome.LostAdmission();}
             var pending=state.Shot;if(pending?.Id!=deferredId){deferredId=pending?.Id??0;deferredAge=0;}else deferredAge+=Time.unscaledDeltaTime;
             pan.Set(default);outcome.Render(cam,rp,lens,pan,Time.unscaledDeltaTime,witnessReceipt);
@@ -139,7 +142,7 @@ internal sealed class CinemaCamera
                 consumed=pending.Id;link.Report("shot",epoch,"Cut window passed",subject:pending.Subject,reason:"expired",id:pending.Id,at:GameTime.missionElapsedTime);}
             return;}
         // Network/Unity stalls may compress host proposals into adjacent frames. Hold from the actual native cut.
-        if(state.Shot is CinemaLink.Shot shot&&shot.Id!=consumed&&(now-cut>=1.25f||shot.Reason=="bomb-drop"||shot.Reason=="loss"&&shot.Subject==target)){consumed=shot.Id;
+        if(state.Shot is CinemaLink.Shot shot&&shot.Id!=consumed&&(now-cut>=1.25f||shot.Reason=="bomb-drop"||shot.Focus||shot.Reason=="focus"||shot.Reason=="loss"&&shot.Subject==target)){consumed=shot.Id;
             // The editor is the single cut authority; acknowledge only the view actually acquired.
             if(!Frame(scene,shot,now))link.Report("shot",epoch,"Subject unavailable",subject:shot.Subject,reason:"unavailable",id:shot.Id,at:GameTime.missionElapsedTime);}
         if(outcome.Shooting){pan.Set(default);outcome.Render(cam,rp,lens,pan,0,witnessReceipt);return;}
@@ -389,9 +392,40 @@ internal sealed class CinemaCamera
         if((CinemaFraming.IsDeckFollow(move)||CinemaFraming.IsRunwayChase(move)||move=="approach-left")&&actor is not Aircraft)move="tracking";
         BeginFollow(cam,actor);
     }
+    private void ReportPlayerSelection(long scene,SeapowerUI.ISelectableObject? picked,bool formation){
+        string? id=null;
+        if(picked is ObjectBase actor){
+            if(actor.IsDestroyed||actor.IsDespawned)return;
+            id=source.CinemaActorId(actor);
+            if(id==null&&actor is WeaponBase weapon){
+                var shotId="shot-"+weapon.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if(telemetry.CinemaWeapon(shotId)!=null)id=shotId;
+            }
+            if(id==null&&actor.GetMapVehicle(Globals._playerTaskforce) is Vehicle mapped&&mapped.Side.HasValue&&mapped.Class.HasValue){
+                var trackId=source.CinemaTrackId(mapped);
+                if(trackId!=null&&ReferenceEquals(source.CameraSubject(scene,trackId),mapped))id=trackId;
+            }
+        }else if(picked is Vehicle plot){
+            if(plot.BaseObject is ObjectBase own&&!own.IsDestroyed&&!own.IsDespawned){
+                id=source.CinemaActorId(own);
+                if(id==null&&own is WeaponBase weapon){
+                    var shotId="shot-"+weapon.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    if(telemetry.CinemaWeapon(shotId)!=null)id=shotId;
+                }
+            }
+            if(id==null&&plot.Side.HasValue&&plot.Class.HasValue){
+                var trackId=source.CinemaTrackId(plot);
+                if(trackId!=null&&ReferenceEquals(source.CameraSubject(scene,trackId),plot))id=trackId;
+            }
+        }
+        if(id!=null){
+            if(GameTime.IsPaused())pausedSelectionSent=true;
+            link.Report("select",epoch,subject:id,reason:formation?"formation":"",at:GameTime.missionElapsedTime);
+        }
+    }
     private bool Frame(long scene,CinemaLink.Shot shot,float now){var id=shot.Subject;var recipe=shot.Move;
-        bool locked=shot.Reason=="weapon-lock",terminal=shot.Reason=="weapon-terminal",drop=shot.Reason=="bomb-drop",filmRound=drop||shot.Reason is "weapon-follow" or "weapon-outcome" or "weapon-terminal";
-        var s=locked||filmRound&&id.StartsWith("shot-",StringComparison.Ordinal)?telemetry.CinemaWeapon(id):source.CameraSubject(scene,id);var rp=RenderPosition.Instance;var cam=CameraManager.Instance;
+        bool locked=shot.Reason=="weapon-lock",terminal=shot.Reason=="weapon-terminal",drop=shot.Reason=="bomb-drop",filmRound=drop||shot.Reason is "weapon-follow" or "weapon-outcome" or "weapon-terminal",focus=shot.Reason=="focus";
+        var s=locked||(filmRound||focus)&&id.StartsWith("shot-",StringComparison.Ordinal)?telemetry.CinemaWeapon(id):source.CameraSubject(scene,id);var rp=RenderPosition.Instance;var cam=CameraManager.Instance;
         if(recipe=="wreck")return FrameWreck(shot,now);
         if(drop){
             if(recipe!="bomb-glide"||!departures.TryGetValue(id,out var releasedBomb)||releasedBomb.Shot is not Bomb||now-releasedBomb.At>1.2f||
@@ -727,6 +761,6 @@ internal sealed class CinemaCamera
             }
             if(savedSmooth)cam.SetFollowCamSmoothRotation(true);
             if(savedLock!=cam.FollowCamRotationLock)cam.ToggleFollowCamRotationLock();
-        }finally{held=false;input.Release();CinemaCameraInput.DirectorWrite=wasDirectorWrite;framingOwner=null;subject=null;saved=null;lens.Release();}
+        }finally{held=false;pausedSelectionSent=false;input.Release();CinemaCameraInput.DirectorWrite=wasDirectorWrite;framingOwner=null;subject=null;saved=null;lens.Release();}
     }
 }
