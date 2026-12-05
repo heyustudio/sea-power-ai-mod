@@ -6,6 +6,7 @@ import {symbolLabel} from '../shared/ntds.ts';
 import {coordDisplacement} from '../shared/ground-motion.ts';
 import {engagementColor,jammingBadge,trackMarker,trackOverlays,waypointBadge,waypointDescription} from './track-overlays.ts';
 import {layoutTrackLabels,type LabelPoint} from './track-labels.ts';
+import {createMapWheelClassifier,type WheelLike} from './wheel-gestures.ts';
 
 const empty=():GeoJSON.FeatureCollection=>({type:'FeatureCollection',features:[]});
 // Geographic graticule, anchored to the chart as it pans and zooms.
@@ -168,7 +169,17 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
   const onFontsLoaded=()=>{clearFontMetrics();queueLabels();};
   map.on('load',()=>draw(last));map.on('rotateend',()=>draw(last));map.on('move',queueLabels);
   map.on('zoom',resetPlacement);map.on('rotate',resetPlacement);map.on('pitch',resetPlacement);
+  const canvasContainer=map.getCanvasContainer();
+  const mapWheel=createMapWheelClassifier();
+  const onWheel=(e:WheelEvent)=>{
+    const gesture=mapWheel.classify(e as WheelEvent&WheelLike,performance.now(),container.clientHeight||400);
+    if(gesture.action!=='pan')return;
+    e.preventDefault();
+    e.stopPropagation();
+    if(gesture.dx||gesture.dy)map.panBy([gesture.dx,gesture.dy],{animate:false},{originalEvent:e});
+  };
+  canvasContainer.addEventListener('wheel',onWheel,{passive:false,capture:true});
   const pane=container.parentElement!;pane.addEventListener('toggle',queueLabels,true);
   document.fonts.addEventListener('loadingdone',onFontsLoaded);
-  return {draw:(rows:Plot[],id:string,tacview:boolean)=>{selected=id;recordedColors=tacview;draw(rows);},reset:()=>{needsFit=true;resetPlacement();},fit:()=>draw(last,true),destroy:()=>{observer.disconnect();pane.removeEventListener('toggle',queueLabels,true);document.fonts.removeEventListener('loadingdone',onFontsLoaded);map.remove();cancelAnimationFrame(frame);}};
+  return {draw:(rows:Plot[],id:string,tacview:boolean)=>{selected=id;recordedColors=tacview;draw(rows);},reset:()=>{needsFit=true;mapWheel.reset();resetPlacement();},fit:()=>draw(last,true),destroy:()=>{observer.disconnect();canvasContainer.removeEventListener('wheel',onWheel,true);pane.removeEventListener('toggle',queueLabels,true);document.fonts.removeEventListener('loadingdone',onFontsLoaded);map.remove();cancelAnimationFrame(frame);}};
 }

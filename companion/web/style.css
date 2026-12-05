@@ -801,6 +801,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
   border-right-color:#2a3138;border-bottom-color:#323a42;
   border-radius:var(--r-sub);
   overflow:hidden;
+  overscroll-behavior:none;
   box-shadow:var(--bevel-crt);
 }
 .ocean > .chart::after{
@@ -1145,6 +1146,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 
 /* Feed Tabs Strip */
 .live-chat,.replay-feed{flex:1;min-height:0;display:flex;flex-direction:column}
+.replay-feed{overscroll-behavior-x:none}
 .feed-bar{
   flex:none;align-items:flex-start;padding:.4rem .65rem;gap:.45rem;
   background-color:var(--plate-dark);background-image:var(--plate-sub-tint),var(--metal-grain);background-size:100% 100%,320px 320px;
@@ -1369,6 +1371,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
   --screw-y:5px;
   padding:.5rem 2rem;
   border:0;border-top:2px solid #13171b;border-radius:0;
+  overscroll-behavior-x:none;
   box-shadow:var(--bevel-plate),0 -2px 4px rgba(0,0,0,.52);
 }
 .transport,.transport-timeline,.transport-buttons{display:flex;align-items:center;gap:.45rem}
