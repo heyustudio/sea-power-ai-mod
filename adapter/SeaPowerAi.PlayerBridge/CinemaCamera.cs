@@ -163,8 +163,11 @@ internal sealed class CinemaCamera
             Repair(cam,subject,move=="flight-quarter"?"air-wide":"bow-escort","Formation camera clearance or attachment");return;}
         if(flybyPassed&&move=="pass"){Repair(cam,subject,subject is Aircraft?"wingman":"bow","Pass complete");t=motionT=0;}
         if(check){
-            if((subject is Aircraft or Helicopter)&&(move=="wide"&&t>1||move=="pass"&&t>2&&!(subject is Aircraft rolling&&!rolling._isInFlight)||move=="fly-by"&&t>passSeconds+2.5f)){
-                if(pan.Missed){Repair(cam,subject,subject is Helicopter?"air-profile":"wingman","Recover subject");t=motionT=0;}
+            if((subject is Aircraft or Helicopter)&&(move=="wide"&&t>1||move=="pass"&&t>2&&!(subject is Aircraft rolling&&!rolling._isInFlight)||move=="fly-by"&&t>passSeconds+2.5f&&!flybyPassed)){
+                if(pan.Missed){
+                    if(move=="fly-by"){flybyPassed=true;link.Report("shot",epoch,"Fly-by complete",subject:target,reason:"expired",id:acquired,at:GameTime.missionElapsedTime);}
+                    else{Repair(cam,subject,subject is Helicopter?"air-profile":"wingman","Recover subject");t=motionT=0;}
+                }
                 else pan.Sample(subject.getUnityPosition(),subject.transform.forward*panLength,subject.transform.right*panLength*.8f,move=="fly-by"?.055f:.09f);}
             bool unsafeEye=(move=="underside"||move=="sub-silhouette")&&!CanShootUnder(subject,motionT,cam.getDistanceToPivot());
             bool lostLight=CinemaFraming.IsLightShot(move)&&!TryLight(subject,move=="sub-silhouette",out _);
@@ -242,6 +245,8 @@ internal sealed class CinemaCamera
         if(move=="tracking"&&wingPair)return panLength*3.5f;
         if(move=="pair")return CinemaFraming.PairDistance(baseDistance,pairSpan,multiplier);
         float distance=(CinemaFraming.UsesSubjectLength(move)?panLength:baseDistance)*multiplier;
+        if(subject is Torpedo&&move=="torpedo-chase")
+            distance*=CinemaFraming.TorpedoDepthScale(Utils.unityHeightToMeter(subject.getUnityPosition().y));
         if(subject is Submarine sub&&!sub.IsFullySurfaced&&move!="waterline")
             return Math.Min(distance,Math.Min(panLength*CinemaFraming.SubmergedRangeLengths,Utils.heightInMeterToUnity(CinemaFraming.SubmergedMaxRangeM)));
         return move=="weapon-chase"?Math.Min(distance,CinemaFraming.ActionMaxLengths*panLength*keys.Range):distance;}
@@ -664,7 +669,7 @@ internal sealed class CinemaCamera
     }
     // The render subject may already have despawned on the hit frame. Establish its last player-plot location, not an arbitrary surviving unit.
     private bool Aftermath(CinemaLink.Shot shot){var fix=shot.LossFix;
-        if(fix==null||!(Math.Abs(fix.Lat)<=90&&Math.Abs(fix.Lon)<=180&&Math.Abs(fix.HeightM)<=100000))return false;
+        if(fix==null||!(Math.Abs(fix.Lat)<=90&&Math.Abs(fix.Lon)<=180&&Math.Abs(fix.HeightM)<=100000)||fix.HeightM<-20)return false;
         var point=new GeoPosition(fix.Lat,fix.Lon,Utils.heightInFeetToUnity((float)Math.Max(0,fix.HeightM)*3.28084f));
         var rp=RenderPosition.Instance;var cam=CameraManager.Instance;
         bool continuing=airEyeSubject==shot.Subject&&eyeMotion.Sampled;

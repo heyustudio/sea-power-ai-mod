@@ -21,16 +21,34 @@ internal sealed class CinemaAirMount
         if(actor._taskforce!=Globals._playerTaskforce||!Eligible(actor,move))return false;
         bool centered=move=="air-mount-aft";
         int sides=centered?1:2;
+        var extents=CinemaBounds.AirframeExtents(actor);
+        float nearClip=CameraManager.Main!=null?CameraManager.Main.nearClipPlane:0;
+        float fov=CinemaFraming.Lens.For(move).At(0);
+        float spineTop=Utils.heightInMeterToUnity(extents.SpineTopM);
+        float bottom=Utils.heightInMeterToUnity(extents.BottomM);
         for(int i=0;i<sides;i++){
             var pose=CinemaFraming.AirMount(move,i==0?side:-side,take);
             view=Quaternion.Euler(pose.Pitch,pose.Yaw,0);
+            float baseX=pose.X*length,baseY=pose.Y*length,baseZ=pose.Z*length;
+            if(nearClip>0){
+                if(move=="air-mount-aft"){
+                    float minY=spineTop+CinemaFraming.NearClipVerticalClearance(nearClip,fov,pose.Pitch,true);
+                    if(minY>baseY){float lift=minY-baseY;baseY=minY;baseZ+=lift*.45f;}
+                }else if(move=="air-mount-under"){
+                    float maxY=bottom-CinemaFraming.NearClipVerticalClearance(nearClip,fov,pose.Pitch,false);
+                    if(maxY<baseY)baseY=maxY;
+                }else if(move=="air-mount-cockpit"){
+                    float minY=spineTop+CinemaFraming.NearClipVerticalClearance(nearClip,fov,pose.Pitch,true);
+                    if(minY>baseY)baseY=minY;
+                }
+            }
             // Find clearance without turning centered or underwing views into side views.
             int attempts=move=="air-maneuver"?1:3;
             for(int offset=0;offset<attempts;offset++){
-                point=length*(move switch{
-                    "air-mount-under"=>new Vector3(pose.X,pose.Y-offset*.055f,pose.Z),
-                    "air-mount-cockpit" or "air-mount-aft"=>new Vector3(pose.X,pose.Y+offset*.05f,pose.Z),
-                    _=>new Vector3(pose.X+Mathf.Sign(pose.X)*offset*.08f,pose.Y,pose.Z)});
+                point=move switch{
+                    "air-mount-under"=>new Vector3(baseX,baseY-length*offset*.055f,baseZ),
+                    "air-mount-cockpit" or "air-mount-aft"=>new Vector3(baseX,baseY+length*offset*.05f,baseZ),
+                    _=>new Vector3(baseX+Mathf.Sign(pose.X)*length*offset*.08f,baseY,baseZ)};
                 if(!Clear(actor,centered))continue;
                 nextClearance=0;return true;
             }

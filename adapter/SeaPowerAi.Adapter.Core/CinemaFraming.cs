@@ -64,6 +64,17 @@ public static class CinemaFraming
         // Look forward from below and aft so more of the underside frames the top edge.
         return (s*(.05f+trim*.5f),-.275f,-.64f,-s*16f,15);
     }
+    // Minimum vertical offset from a horizontal airframe surface so the nearest
+    // visible frustum intersection with that surface stays beyond the camera near clip plane.
+    public static float NearClipVerticalClearance(float nearClip,float verticalFovDeg,float pitchDeg,bool aboveSurface,float margin=1.25f){
+        if(!(nearClip>0)||!(verticalFovDeg>0&&verticalFovDeg<179))return 0;
+        double halfV=verticalFovDeg*Math.PI/360,pitch=pitchDeg*Math.PI/180;
+        double sinP=Math.Sin(pitch),cosP=Math.Cos(pitch),tanV=Math.Tan(halfV);
+        double slope=aboveSurface?sinP+cosP*tanV:cosP*tanV-sinP;
+        return slope>0?(float)(nearClip*margin*slope):0;
+    }
+    // Pull deep underwater torpedo chases closer so murky deep-water fog doesn't swallow the silhouette.
+    public static float TorpedoDepthScale(float heightM)=>heightM>=-40?1f:Clamp(1f-(Math.Min(160,-heightM)-40f)/120f*.32f,.68f,1f);
     public static float EvasionLead(float seconds)=>.28f*(1-Ease(seconds/2.5f));
     public const float ShipFormationFov=18,ShipLineFov=6,FlightQuarterFov=7;
     public static bool IsLaunchDetail(string move)=>move is "launch-quarter" or "launch-close";
@@ -230,7 +241,7 @@ public static class CinemaFraming
         if(move=="landing-deck")return ((side<0?-1:1)*145f,4f,9f);
         if(move is "weapon-chase-tele" or "weapon-chase-reveal")return ((side<0?-1:1)*(18f+6f*Ease(seconds/9)),4f,3.6f);
         if(move=="weapon-chase")return (0,0,1.35f); // ChaseEye sets angles from the actual viewport and take.
-        if(move=="torpedo-chase")return ((side<0?-1:1)*12f,3f,2.4f);
+        if(move=="torpedo-chase")return ((side<0?-1:1)*12f,3f,1.65f);
         if(IsStablePlatform(move))return Platform(move=="bow-escort",seconds,side<0?-1:1,take);
         if(IsRefuel(move)){bool aft=move=="refuel-aft";float slide=Ease(seconds/15);
             return (side*((aft?25:78)+4*(take&3)+5*slide),(aft?12:8)+2*(take&3)+slide,aft?2.7f:2.1f);}

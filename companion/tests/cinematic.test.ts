@@ -102,8 +102,8 @@ test('a takeoff mount uses its short hold only while it is actually on air',()=>
     for(const [id,now] of [['air',5],['air-b',60]] as const){const shot=e.detail(id,'roll','ship',now)!;assert.ok(e.applied(shot.id,now));
       assert.ok(e.applied(e.detail('ship','gunfire','',now+5)!.id,now+5));}
     const mount=e.detail('air-c','roll','ship',115)!;assert.equal(mount.move,'air-mount-aft');
-    e.applied(mount.id,115,failsAtCut?'departure-quarter':undefined);assert.equal(e.sceneDeadline,failsAtCut?145:122);
-    if(!failsAtCut){e.reframed(mount.id,'departure-quarter');assert.equal(e.sceneDeadline,145);}
+    e.applied(mount.id,115,failsAtCut?'departure-quarter':undefined);assert.equal(e.sceneDeadline,failsAtCut?128:122);
+    if(!failsAtCut){e.reframed(mount.id,'departure-quarter');assert.equal(e.sceneDeadline,128);}
   }
 });
 test('quiet shots review at 20 seconds and give unpictured classes room across both sides',()=>{
@@ -630,7 +630,7 @@ test('short finals rotate across acquired aircraft, keeping the deck camera on c
     const moves=[];for(const [i,id] of ['air','b','c','d'].entries()){
       const t=10+10*i,shot=e.detail('ship','short-final',id,t)!;assert.deepEqual([shot.subject,shot.other],[id,'ship']);moves.push(shot.move);
       e.applied(shot.id,t);assert.equal(e.native(id,'landing',t+2,i+1,'ship'),undefined);
-    }assert.deepEqual(moves,['air-landing','approach-left','air-mount-aft','air-landing']);
+    }assert.deepEqual(moves,['air-landing','fly-by','approach-left','air-landing']);
   }
 });
 test('legacy settings restore only the camera switch; chat has no director listener or output',async()=>{
@@ -847,4 +847,78 @@ test('warning attaches the nearest plotted hostile missile track without flight-
   e.observe(s,19);
   const turnWarn=e.detail('air','pressure','track-near-2',19)!;
   assert.deepEqual([turnWarn.move,turnWarn.secondary],['air-maneuver','track-near-2']);
+});
+test('standoff glide bombs release after 12s while letting outcome-ready catch the impact',()=>{
+  const s=frame(),e=new FilmEditor();s.contacts=[contact()];e.applied(e.observe(s,0)!.id,0);
+  const bomb={shot_id:'shot-620',launcher_id:'air',name:'AGM-62',weapon_type:'Guided Bomb',weapon_domain:'unknown',target_track_id:'track-3',position:{latitude_deg:2,longitude_deg:3.25},height_m:10800};
+  const drop=e.detail('air','bomb-release',bomb.shot_id,10)!;assert.deepEqual([drop.reason,drop.move],['bomb-drop','bomb-glide']);
+  e.applied(drop.id,10);s.own_weapons_in_flight=[bomb];e.observe(s,11);
+  assert.equal(e.sceneDeadline,22,'long standoff glide bomb must not hold for 90s');
+  assert.equal(e.expire(21.99),undefined);
+  const cut=e.expire(22)!;assert.notEqual(cut.subject,bomb.shot_id);e.applied(cut.id,22);
+  // Later when the glide bomb arrives at the target, outcome-ready returns for the impact.
+  const impact=e.detail(bomb.shot_id,'outcome-ready','air',120)!;assert.deepEqual([impact.reason,impact.subject],['weapon-outcome',bomb.shot_id]);
+});
+test('resolving wreck and air-mount shots do not deadlock during hot engagements without a same-story successor',()=>{
+  const s=frame(),e=new FilmEditor();s.contacts=[contact()];e.applied(e.observe(s,0)!.id,0);
+  const sink=e.detail('track-3','sinking','',10)!;assert.equal(sink.move,'wreck');e.applied(sink.id,10);
+  assert.equal(e.sceneDeadline,22);
+  const next=e.expire(22)!;assert.equal(next.reason,'roster','roster must beat onAir=0 when resolving a hot wreck');
+  // Air-mount-cockpit reframe in a hot story also exits cleanly at 7s.
+  const e2=new FilmEditor(),s2=frame();s2.own_units.push({actor_id:'escort',kind:1});e2.applied(e2.observe(s2,0)!.id,0);
+  const gun=e2.detail('air','gunfire','',10)!;e2.applied(gun.id,10,'air-mount-cockpit');
+  assert.equal(e2.sceneDeadline,17);
+  assert.ok(e2.expire(17),'resolving cockpit mount must not wait for 40s hot expiry');
+});
+test('fly-by recovery reframe preserves the 7.5s pass deadline instead of stretching to 30s',()=>{
+  const s=frame(),e=new FilmEditor();s.own_units[1]={...s.own_units[1],speed_knots:350,platform_controls:{activity:'Navigate'}};
+  e.applied(e.observe(s,0)!.id,0);
+  s.own_units[1]={...s.own_units[1],platform_controls:{activity:'EngageAirContact'}};
+  const pass=e.observe(s,10)!;assert.equal(pass.move,'fly-by');e.applied(pass.id,10);
+  e.reframed(pass.id,'wingman');
+  assert.equal(e.sceneDeadline,17.5,'a reframed fly-by must keep its 7.5s pass budget');
+  assert.ok(e.expire(17.5),'reframed fly-by must cut cleanly at 7.5s');
+});
+test('takeoff and approach non-mount moves resolve at 13s and landing lookbacks stay rare',()=>{
+  const s=frame(),e=new FilmEditor();e.applied(e.observe(s,0)!.id,0);
+  const dep=e.detail('air','roll','ship',5)!;assert.equal(dep.move,'departure-right');e.applied(dep.id,5);
+  assert.equal(e.sceneDeadline,18);assert.ok(e.expire(18),'takeoff departure-right resolves at 13s');
+  const a=new FilmEditor(),sa=frame();sa.own_units.push({actor_id:'helo',kind:4});a.applied(a.observe(sa,0)!.id,0);
+  const heloApp=a.detail('ship','short-final','helo',10)!;assert.equal(heloApp.move,'pair');a.applied(heloApp.id,10);
+  assert.equal(a.sceneDeadline,23);assert.ok(a.expire(23),'helo approach pair resolves at 13s');
+  // Landing lookbacks are rare inserts across many approaches, not 1-in-3.
+  let mounts=0,flybys=0,landings=0;
+  for(let i=0;i<30;i++){
+    const le=new FilmEditor(),ls=frame();ls.session_id=`land-${i}`;ls.own_units[1]={...ls.own_units[1],speed_knots:130};
+    le.applied(le.observe(ls,0)!.id,0);
+    const shot=le.detail('ship','short-final','air',150)!;
+    if(shot.move==='air-mount-aft')mounts++;else if(shot.move==='fly-by')flybys++;else if(shot.move==='air-landing')landings++;
+  }
+  assert.ok(mounts>0&&mounts<=8,`landing air-mount-aft should be rare (got ${mounts}/30)`);
+  assert.ok(landings>=20,'close chase remains primary on first landings');
+});
+test('air-dropped parachute torpedoes wait until submerged for weapon-terminal and deep sub losses skip blank ocean',()=>{
+  const s=frame(),e=new FilmEditor();
+  const sub={...contact(),track_id:'track-sub',details:{track_state:1,identification:3,reported_type:'submarine',reported_height_ft:-600}};
+  s.contacts=[sub];e.applied(e.observe(s,0)!.id,0);
+  const torp={shot_id:'shot-901',launcher_id:'air',weapon_domain:'torpedo',weapon_type:'Torpedo',target_track_id:'track-sub',position:{latitude_deg:2,longitude_deg:3.0005},height_m:140};
+  const rel=e.detail('air','torpedo-release',torp.shot_id,5)!;e.applied(rel.id,5);
+  s.own_weapons_in_flight=[torp];e.observe(s,6);
+  torp.height_m=40; // falling rapidly on parachute in mid-air (remaining < 7.5s, must be ignored above water)
+  assert.equal(e.observe(s,7),undefined,'parachute torpedo above water must not trigger weapon-terminal');
+  torp.height_m=-20; // enters water and closes on the submerged submarine
+  const term=e.observe(s,8)!;assert.deepEqual([term.reason,term.move,term.subject],['weapon-terminal','torpedo-chase','shot-901']);
+  // Deeply submerged enemy submarine destruction skips empty-ocean last_position cut.
+  const e2=new FilmEditor(),s2=frame();s2.contacts=[sub];e2.applied(e2.observe(s2,0)!.id,0);
+  s2.contacts=[];s2.battlefield_events=[{sequence:1,kind:'contact_destroyed',track_id:'track-sub'}];
+  assert.equal(e2.observe(s2,10),undefined,'deeply submerged enemy sub loss must not cut to blank surface ocean');
+});
+test('sonobuoy drops share a global cooldown and hold for 12s below identification',()=>{
+  const s=frame(),e=new FilmEditor();s.own_units.push({actor_id:'air-2',kind:3});
+  e.applied(e.observe(s,0)!.id,0);
+  const first=e.native('air','buoy',10,1)!;assert.equal(first.reason,'buoy');e.applied(first.id,10);
+  assert.equal(e.sceneDeadline,22,'buoy holds 12s instead of 20s');
+  const after=e.expire(22)!;e.applied(after.id,22);
+  assert.equal(e.native('air-2','buoy',27,2),undefined,'second ASW aircraft respects global buoy cooldown');
+  assert.equal(e.native('air-2','buoy',135,3)?.reason,'buoy','buoy can cut again after global cooldown expires');
 });
