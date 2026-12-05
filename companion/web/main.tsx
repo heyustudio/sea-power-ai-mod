@@ -35,6 +35,7 @@ import {unitInventory,type UnitInventory} from '../shared/unit-inventory.ts';
 import {trackInspection,type TrackInspection} from '../shared/track-inspection.ts';
 import {snapshotBriefing,type MissionBriefing} from '../shared/mission-briefing.ts';
 import {MissionTitle} from './BriefingDialog.tsx';
+import {createTimelineWheelScrubber,type WheelLike} from './wheel-gestures.ts';
 
 const development=import.meta.env.MODE==='development';
 const LiveSetup=import.meta.env.MODE==='development'?lazy(()=>import('./LiveSetup.tsx').then(m=>({default:m.LiveSetup}))):null;
@@ -84,8 +85,20 @@ function sameStringMap(a:Map<string,string>,b:Map<string,string>){
 function sameBriefing(a:MissionBriefing|undefined,b:MissionBriefing|undefined){
   return a?.description===b?.description&&a?.briefing===b?.briefing&&a?.orders===b?.orders;
 }
+function hasHorizontalScroll(target:EventTarget|null,boundary:HTMLElement){
+  let el=target instanceof Element?target:null;
+  while(el&&el!==boundary){
+    if(el instanceof HTMLElement&&el.scrollWidth>el.clientWidth+1){
+      const overflowX=getComputedStyle(el).overflowX;
+      if(overflowX==='auto'||overflowX==='scroll')return true;
+    }
+    el=el.parentElement;
+  }
+  return false;
+}
 function Workspace(props:{onStop:()=>void}){
-  let node!:HTMLDivElement,fileInput!:HTMLInputElement,tacviewInput!:HTMLInputElement,map:ReturnType<typeof chart>|undefined,chartLoading:Promise<void>|undefined,disposed=false,worker:Worker|undefined,id=0;
+  let node!:HTMLDivElement,paneNode!:HTMLElement,timelineInput:HTMLInputElement|undefined,fileInput!:HTMLInputElement,tacviewInput!:HTMLInputElement,map:ReturnType<typeof chart>|undefined,chartLoading:Promise<void>|undefined,disposed=false,worker:Worker|undefined,id=0,scrubFrame=0,scrubDelta=0;
+  const footerScrubber=createTimelineWheelScrubber(false),feedScrubber=createTimelineWheelScrubber(true);
   const [library,setLibrary]=createSignal<MatchFiles[]>([]),[match,setMatch]=createSignal<MatchFiles>(),[notice,setNotice]=createSignal('');
   const importedLibrary=createMemo(()=>library().filter(m=>!m.capture));
   const [recordingGroup,setRecordingGroup]=createSignal<SavedRecording>();
@@ -267,7 +280,7 @@ function Workspace(props:{onStop:()=>void}){
     const owners=match()?replayFrame().owners:viewOwners();
     return owners?(owners[plot.id]??'Theater'):undefined;
   }
-  function closeReplay(){if(!match())return;id++;worker?.terminate();worker=undefined;setIndexed(false);setPlaying(false);setSelected();setDetail();setCounts([0,0]);setScenes([]);setReplayMissions({});setReplayOwnership([]);setTime(0);setEnd(0);setSource('snapshot');setObject('');map?.reset();setMatch();setRecordingGroup();}
+  function closeReplay(){if(!match())return;cancelScrub();id++;worker?.terminate();worker=undefined;setIndexed(false);setPlaying(false);setSelected();setDetail();setCounts([0,0]);setScenes([]);setReplayMissions({});setReplayOwnership([]);setTime(0);setEnd(0);setSource('snapshot');setObject('');map?.reset();setMatch();setRecordingGroup();}
   function navigate(next:Page){if(page()===next)return;setNotice('');if(next==='live')closeReplay();if(next==='replays')void updateRecordings();else setPlaying(false);setPage(next);}
   function seek(){if(indexed())worker?.postMessage({type:'seek',id:++id,source:source(),scene:scene(),time:time(),object:object()});}
   createEffect(seek);
@@ -354,10 +367,11 @@ function Workspace(props:{onStop:()=>void}){
     if(page()==='replays')void updateRecordings();
     narrow.addEventListener('change',adaptLayout);
     window.addEventListener('keydown',exitFull);
+    paneNode.addEventListener('wheel',onPaneWheel,{passive:false});
     if(development)void loadSettings();
     try{setLibrary(await listMatches());}catch{setNotice('Could not load local replay library.');}
-  });onCleanup(()=>{disposed=true;worker?.terminate();playerHistory.reset();opponentHistory.reset();map?.destroy();narrow.removeEventListener('change',adaptLayout);window.removeEventListener('keydown',exitFull);});
-  function load(m:MatchFiles,group?:SavedRecording,resumeAt?:number){worker?.terminate();const next=new Worker(new URL('./replay.worker.ts',import.meta.url),{type:'module'});worker=next;
+  });onCleanup(()=>{disposed=true;cancelScrub();worker?.terminate();playerHistory.reset();opponentHistory.reset();map?.destroy();narrow.removeEventListener('change',adaptLayout);window.removeEventListener('keydown',exitFull);paneNode.removeEventListener('wheel',onPaneWheel);});
+  function load(m:MatchFiles,group?:SavedRecording,resumeAt?:number){cancelScrub();worker?.terminate();const next=new Worker(new URL('./replay.worker.ts',import.meta.url),{type:'module'});worker=next;
     const side=group?(m.id===group.opponent?'opponent':'player'):undefined;
     const tacviewCaptures=[group?.player,group?.opponent].filter((id):id is string=>!!id);
     const acmi=m.acmi??tacviewCaptures.map(id=>library().find(entry=>entry.capture&&entry.id===id)?.acmi).find(Boolean);
@@ -444,6 +458,33 @@ function Workspace(props:{onStop:()=>void}){
   const canAttachReplay=()=>indexed()&&counts()[1]===0&&!attachingTacview()&&!findingTacview();
   function inspect(m?:Mark){batch(()=>{setPlaying(false);setSelected(m);setDetail();if(m)setTime(m.time);});if(m)worker?.postMessage({type:'detail',mark:m});}
   function movePlayhead(t:number){setPlaying(false);setTime(Math.max(start(),Math.min(end(),t)));}
+  function cancelScrub(){if(scrubFrame)cancelAnimationFrame(scrubFrame);scrubFrame=0;scrubDelta=0;footerScrubber.reset();feedScrubber.reset();}
+  function queueScrub(deltaSeconds:number){
+    if(!deltaSeconds)return;
+    scrubDelta+=deltaSeconds;
+    if(!scrubFrame){
+      scrubFrame=requestAnimationFrame(()=>{
+        scrubFrame=0;const delta=scrubDelta;scrubDelta=0;
+        if(delta&&playbackReady())movePlayhead(time()+delta);
+      });
+    }
+  }
+  function onFooterWheel(e:WheelEvent){
+    if(!playbackReady())return;
+    const result=footerScrubber.handle(e as WheelEvent&WheelLike,end()-start(),speed(),timelineInput?.clientWidth??0);
+    if(!result.handled)return;
+    e.preventDefault();
+    queueScrub(result.deltaSeconds);
+  }
+  function onPaneWheel(e:WheelEvent){
+    if(page()!=='replays'||!match()||!playbackReady())return;
+    if(e.target instanceof Element&&e.target.closest('dialog'))return;
+    if(hasHorizontalScroll(e.target,paneNode)){feedScrubber.reset();return;}
+    const result=feedScrubber.handle(e as WheelEvent&WheelLike,end()-start(),speed(),timelineInput?.clientWidth??0);
+    if(!result.handled)return;
+    e.preventDefault();
+    queueScrub(result.deltaSeconds);
+  }
   function togglePlaying(){if(!playing()&&time()>=end())setTime(start());setPlaying(!playing());}
   const playbackReady=()=>indexed()&&end()>start();
   const stepLabel=(dir:string)=>`${dir} ${speed()} ${speed()===1?'second':'seconds'}`;
@@ -481,7 +522,7 @@ function Workspace(props:{onStop:()=>void}){
     </Show></Show>
   </div>
      <Show when={showMap()&&!mapFull()}><PaneDivider onFeedWidth={setFeedWidth}/></Show>
-     <aside class="workspace-pane">
+     <aside class="workspace-pane" ref={paneNode}>
     <Show when={page()==='live'}>
     <Show when={showSetup()} fallback={<>
      <section class="session-bar" aria-label="Game session">
@@ -539,14 +580,14 @@ function Workspace(props:{onStop:()=>void}){
       <Show when={page()==='commanders'}><CommandersPage sessions={`${live().session??''}:${opponent().session??''}`}/></Show>
     <Show when={notice()}><p class="notice" role="status">{notice()}</p></Show>
     </div></Show></aside></section>
-     <Show when={page()==='replays'&&match()}><footer class="replay-footer bolted-panel"><div class="transport">
+     <Show when={page()==='replays'&&match()}><footer class="replay-footer bolted-panel" ref={el=>{el.addEventListener('wheel',onFooterWheel,{passive:false});onCleanup(()=>el.removeEventListener('wheel',onFooterWheel));}}><div class="transport">
       <div class="transport-buttons" role="group" aria-label="Playback">
         <IconButton label={stepLabel('Back')} disabled={!playbackReady()||time()<=start()} onClick={()=>movePlayhead(time()-speed())}><HugeiconsIcon icon={ArrowLeft01Icon} aria-hidden="true"/></IconButton>
         <IconButton class="playback-main" label={playing()?'Pause':'Play'} disabled={!playbackReady()} onClick={togglePlaying}><Show when={playing()} fallback={<HugeiconsIcon icon={PlayIcon} aria-hidden="true"/>}><HugeiconsIcon icon={PauseIcon} aria-hidden="true"/></Show></IconButton>
         <IconButton label={stepLabel('Forward')} disabled={!playbackReady()||time()>=end()} onClick={()=>movePlayhead(time()+speed())}><HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true"/></IconButton>
       </div>
       <select aria-label="Playback speed" title="Playback speed" value={speed()} onChange={e=>setSpeed(+e.currentTarget.value)}><For each={speeds}>{s=><option value={s} selected={s===speed()}>{s}×</option>}</For></select>
-       <div class="transport-timeline"><ClockButton text={replayTime(time())} mode={replayMode()} modes={replayModes()} onChange={changeClock}/><input type="range" aria-label="Playhead" aria-valuetext={replayTime(time())}
+       <div class="transport-timeline"><ClockButton text={replayTime(time())} mode={replayMode()} modes={replayModes()} onChange={changeClock}/><input ref={el=>{timelineInput=el;onCleanup(()=>{if(timelineInput===el)timelineInput=undefined;});}} type="range" aria-label="Playhead" aria-valuetext={replayTime(time())}
          disabled={!playbackReady()} min={start()} max={end()} step="any" value={time()} onInput={e=>movePlayhead(+e.currentTarget.value)}/><time>{replayTime(end())}</time></div>
       <Show when={scenes().length>1}><select aria-label="Replay scene" title="Replay scene" value={scene()} onChange={e=>{inspect();setObject('');setScene(+e.currentTarget.value);}}><For each={scenes()}>{s=><option value={s} selected={s===scene()}>Scene {s}</option>}</For></select></Show>
       <ReplayMenu canLocate={!!replayLocate()} onLocate={()=>replayLocate()?.()} canAttach={canAttachReplay()} onAttach={()=>tacviewInput.click()}/>
